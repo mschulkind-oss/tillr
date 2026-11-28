@@ -438,6 +438,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
     { kind: 'tooling', command: 'go test ./...', evidence: 'timed out', paths: 'tools/a_test.go' },
     { kind: 'seat', tried: 'two designs', missing: 'cannot keep both locks' },
     { kind: 'owner', question: 'which option should we ship?' },
+    { kind: 'delivery', fork: 'pi' },
   ]) {
     rmSync(offer, { force: true });
     const res = run(args, { attempted: () => true });
@@ -457,6 +458,9 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
     [{ kind: 'tooling', command: 'go test', evidence: 'hung' }, /missing required field.*paths/],
     [{ kind: 'seat', missing: 'something' }, /missing required field.*tried/],
     [{ kind: 'owner' }, /missing required field.*question/],
+    [{ kind: 'delivery' }, /missing required field.*fork/],
+    [{ kind: 'delivery', fork: 'pi tillr-pi' }, /one fork name/],
+    [{ kind: 'delivery', fork: '.forks/pi' }, /one fork name/],
   ]) {
     assert.throws(() => run(args, { attempted: () => true }), pattern);
     assert.equal(existsSync(offer), false);
@@ -476,7 +480,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
   obstacleTool({ registerTool: (value) => { registered = value; } });
   assert.equal(registered.name, 'obstacle');
   assert.deepEqual(registered.parameters.required, ['kind']);
-  assert.deepEqual(registered.parameters.properties.kind.enum, ['definition', 'owner', 'seat', 'tooling', 'trunk']);
+  assert.deepEqual(registered.parameters.properties.kind.enum, ['definition', 'delivery', 'owner', 'seat', 'tooling', 'trunk']);
 });
 
 test('land refuses committed unformatted Go files with their names until formatted', (t) => {

@@ -116,6 +116,38 @@
   "kind": "owner"
  },
  {
+  "name": "delivery complete",
+  "report": "OBSTACLE: delivery\nFORK: pi\nRESULT: blocked",
+  "ending": true,
+  "kind": "delivery"
+ },
+ {
+  "name": "delivery tool-call form",
+  "report": "obstacle: delivery\nfork: pi\nRESULT: blocked",
+  "ending": true,
+  "kind": "delivery"
+ },
+ {
+  "name": "delivery missing fork",
+  "report": "OBSTACLE: delivery\nRESULT: blocked",
+  "ending": false
+ },
+ {
+  "name": "delivery multi-token fork",
+  "report": "OBSTACLE: delivery\nFORK: pi tillr-pi\nRESULT: blocked",
+  "ending": false
+ },
+ {
+  "name": "delivery comma-separated fork",
+  "report": "OBSTACLE: delivery\nFORK: pi,tillr-pi\nRESULT: blocked",
+  "ending": false
+ },
+ {
+  "name": "delivery path-slashed fork",
+  "report": "OBSTACLE: delivery\nFORK: .forks/pi\nRESULT: blocked",
+  "ending": false
+ },
+ {
   "name": "last obstacle wins",
   "report": "OBSTACLE: owner\nOBSTACLE: seat\nQUESTION: q\nRESULT: blocked",
   "ending": false

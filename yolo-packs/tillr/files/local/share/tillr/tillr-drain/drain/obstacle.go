@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -44,6 +45,7 @@ const (
 	ObstacleTooling    = "tooling"
 	ObstacleSeat       = "seat"
 	ObstacleOwner      = "owner"
+	ObstacleDelivery   = "delivery"
 )
 
 // obstacleRequired is each kind's required fields, in the order a brief lists them.
@@ -53,6 +55,7 @@ var obstacleRequired = map[string][]string{
 	ObstacleTooling:    {"COMMAND", "EVIDENCE", "PATHS"},
 	ObstacleSeat:       {"TRIED", "MISSING"},
 	ObstacleOwner:      {"QUESTION"},
+	ObstacleDelivery:   {"FORK"},
 }
 
 // obstacleFields is every field name an obstacle report may carry.
@@ -325,6 +328,11 @@ func (o Obstacle) problem() string {
 			}
 		}
 	}
+	if o.Kind == ObstacleDelivery {
+		if fork := o.Field("FORK"); len(strings.Fields(fork)) != 1 || strings.ContainsAny(fork, ",/") {
+			return "the " + o.Kind + " obstacle's `FORK:` must be one fork name with no comma or slash, and " + strconv.Quote(fork) + " is not"
+		}
+	}
 	return ""
 }
 
@@ -414,7 +422,7 @@ func missingOutputDetail(problem string) string {
 
 // ObstacleContract is the one statement of the worker's two endings, the text every
 // return to a worker carries.
-const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
+const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
 
 // obstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle, by kind, or "" for a report that names none.

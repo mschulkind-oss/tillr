@@ -38,12 +38,13 @@ var ObstacleRequired = map[string][]string{
 	"tooling":    {"COMMAND", "EVIDENCE", "PATHS"},
 	"seat":       {"TRIED", "MISSING"},
 	"owner":      {"QUESTION"},
+	"delivery":   {"FORK"},
 }
 
 var obstacleRequired = ObstacleRequired
 
 var obstacleFields = []string{
-	"criteria", "evidence", "paths", "checks", "base", "command", "tried", "missing", "question",
+	"criteria", "evidence", "paths", "checks", "base", "command", "tried", "missing", "question", "fork",
 }
 
 var (
@@ -562,6 +563,11 @@ func validateObstacle(args map[string]any) (map[string]any, error) {
 			if strings.HasPrefix(p, "/") || p == ".." || strings.HasPrefix(p, "../") {
 				return nil, &refusalError{fmt.Sprintf("The %s obstacle's paths must be repository-relative, and %s is not.", kind, p)}
 			}
+		}
+	}
+	if kind == "delivery" {
+		if fork := fields["FORK"]; len(strings.Fields(fork)) != 1 || strings.ContainsAny(fork, ",/") {
+			return nil, &refusalError{fmt.Sprintf("The %s obstacle's fork must be one fork name with no comma or slash, and %q is not.", kind, fork)}
 		}
 	}
 	return map[string]any{"kind": kind, "fields": fields}, nil

@@ -143,6 +143,7 @@ the one that holds:
 | `tooling` | A tool or the harness is defective: a hung suite, a broken adapter, a missing binary | `COMMAND:` the command; `EVIDENCE:` its output; `PATHS:` the tool's paths | The loop files a defect item for the tool, and this item waits on it |
 | `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the change you made and what its tests showed; `MISSING:` what you could not do | The item moves to a stronger model, or to the design seat for a plan |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
+| `delivery` | The change belongs in a fork checkout this run was not staged for | `FORK:` the one fork name from `bin/pi-forks.list`, with no comma or slash | The loop restages the item onto that fork |
 
 These are not obstacles, and are work to continue: a patch that does not apply cleanly, a
 merge conflict, a test that fails, a suite that takes long, and work not

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OBSTACLE_REQUIRED, SEAT_NEEDS_ATTEMPT } from "./keep-going.ts";
+import { forkProblem, OBSTACLE_REQUIRED, SEAT_NEEDS_ATTEMPT } from "./keep-going.ts";
 
 function readRecord(path: string) {
 	try {
@@ -26,6 +26,7 @@ export interface ObstacleArgs {
 	tried?: string;
 	missing?: string;
 	question?: string;
+	fork?: string;
 }
 
 export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields: Record<string, string> } {
@@ -56,6 +57,10 @@ export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields
 				throw new Error(`The ${kind} obstacle's paths must be repository-relative, and ${path} is not.`);
 			}
 		}
+	}
+	if (kind === "delivery") {
+		const problem = forkProblem(fields.FORK);
+		if (problem) throw new Error(`The ${kind} obstacle's fork ${problem}.`);
 	}
 	return { kind, fields };
 }
@@ -129,6 +134,7 @@ export default function obstacle(pi: any) {
 				tried: { type: "string" },
 				missing: { type: "string" },
 				question: { type: "string" },
+				fork: { type: "string", description: "For a delivery obstacle, name the one fork (from bin/pi-forks.list) the change belongs in." },
 			},
 			additionalProperties: false,
 		},
