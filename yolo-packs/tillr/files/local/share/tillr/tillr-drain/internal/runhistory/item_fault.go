@@ -69,6 +69,12 @@ func ClearItemFaultTx(tx *store.Tx, f ItemFault, at time.Time) error {
 // ClearItemFaultByTx records the clearing and who made it as `by`. An operator's
 // clearing also carries hand-action kind 4 as `hand_action`.
 func ClearItemFaultByTx(tx *store.Tx, f ItemFault, at time.Time, by string) error {
+	return ClearItemFaultWithTx(tx, f, at, by, nil)
+}
+
+// ClearItemFaultWithTx is ClearItemFaultByTx with extra payload fields naming what made
+// the clearing, such as the blocker item and its resolution.
+func ClearItemFaultWithTx(tx *store.Tx, f ItemFault, at time.Time, by string, extra map[string]any) error {
 	raw, err := json.Marshal(f)
 	if err != nil {
 		return err
@@ -76,6 +82,9 @@ func ClearItemFaultByTx(tx *store.Tx, f ItemFault, at time.Time, by string) erro
 	fields := map[string]any{}
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return err
+	}
+	for k, v := range extra {
+		fields[k] = v
 	}
 	fields["by"] = by
 	if kind := handaction.For(by, 0, handaction.ClearFault); kind != 0 {

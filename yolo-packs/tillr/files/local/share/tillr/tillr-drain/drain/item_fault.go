@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
@@ -84,7 +85,35 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return tx.Append(event.Event{Kind: itemFaultKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: l.cfg.Now().UTC()})
+	seq, err := tx.Append(event.Event{Kind: itemFaultKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: l.cfg.Now().UTC()})
+	if err != nil {
+		return 0, err
+	}
+	// An item clearing fact is also a scheduling edge: the faulted item waits on the blocker.
+	return seq, itemfaultclear.RecordEdge(tx, f)
+}
+
+// clearLandedItemFaults clears each fault whose item clearing fact has landed.
+func (l *Loop) clearLandedItemFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	var due bool
+	if err := l.readStore(ctx, func(r *store.Reader) (err error) {
+		due, err = itemfaultclear.AnyDue(r)
+		return err
+	}); err != nil || !due {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC())
+		return err
+	})
 }
 
 // ClearItemFault acknowledges a diagnosed fault, binding the act to the latest
