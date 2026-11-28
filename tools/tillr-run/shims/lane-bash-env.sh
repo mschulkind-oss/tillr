@@ -10,7 +10,9 @@
 #   2. re-reads config.env, so the pinned boundary paths cannot be edited from the shell;
 #   3. puts $TILLR_SHIM_BIN back on PATH if a startup file dropped it (behind any
 #      read-only triage-guard bin directory);
-#   4. runs the hooks it displaced: TILLR_PREV_SEAT_BASH_ENV (the triage guard's) and
+#   4. defines kill(): `kill -l` and %job specs reach the builtin, a pid or process group goes to
+#      $TILLR_SHIM_BIN/kill, which signals only what this run started;
+#   5. runs the hooks it displaced: TILLR_PREV_SEAT_BASH_ENV (the triage guard's) and
 #      TILLR_PREV_BASH_ENV (the caller's BASH_ENV, usually bash-shim.sh), each once.
 
 if [ "${__TILLR_LANE_BASH_ENV_PID:-}" = "$$" ]; then
@@ -48,6 +50,45 @@ __tillr_lane_prev_seat=${TILLR_PREV_SEAT_BASH_ENV:-}
 if [ -n "$__tillr_lane_prev_seat" ] && [ "$__tillr_lane_prev_seat" != "$__tillr_lane_self" ] && [ -r "$__tillr_lane_prev_seat" ]; then
     . "$__tillr_lane_prev_seat"
 fi
+
+# The builtin cannot be shadowed from PATH, so a function carries the same rule into `bash -c`.
+# -l/-L list signals and %job specs name this shell's own jobs: neither reaches another process.
+kill() {
+    if [ -z "${TILLR_SHIM_BIN:-}" ] || [ ! -x "$TILLR_SHIM_BIN/kill" ]; then
+        builtin kill "$@"
+        return
+    fi
+    local __a __target=0 __job=0 __end=0 __skip=0
+    for __a in "$@"; do
+        if [ "$__skip" = 1 ]; then
+            __skip=0
+            continue
+        fi
+        if [ "$__end" = 0 ]; then
+            case $__a in
+                -l | -L | -l* | -L* | --list | --table)
+                    builtin kill "$@"
+                    return
+                    ;;
+                --) __end=1; continue ;;
+                -s | -n | -q) __skip=1; continue ;;
+                -[A-Za-z]*) continue ;;
+            esac
+        fi
+        case $__a in
+            -[0-9]*) [ "$__end" = 0 ] && [ "$__target" = 0 ] && [ "$__job" = 0 ] && continue ;;
+        esac
+        case $__a in
+            %*) __job=1 ;;
+            *) __target=1 ;;
+        esac
+    done
+    if [ "$__job" = 1 ] && [ "$__target" = 0 ]; then
+        builtin kill "$@"
+        return
+    fi
+    command "$TILLR_SHIM_BIN/kill" "$@"
+}
 
 # Sourced from bash-shim.sh, the tracer is already running: chain to nothing.
 __tillr_lane_prev=

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lane shim: cp refuses protected shared state (D-LS6); anything else reaches the next cp on PATH.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/paths.sh"
+shim_main_cp "$@"

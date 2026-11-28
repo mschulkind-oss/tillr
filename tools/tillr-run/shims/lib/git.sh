@@ -1,0 +1,342 @@
+# git.sh — shared git state rules (D-LS5). POSIX sh.
+#
+# Active only when the run delivers by landing (TILLR_GIT_LANDING=1) and the repository the command
+# addresses is the live one: its --git-common-dir equals $TILLR_REPO_COMMON_DIR, or a local push
+# destination does. Every other repository (a `git init` fixture in $TMPDIR) goes straight to the
+# next git on PATH.
+
+# shim__git_scan args...: splits the global options from the subcommand.
+#   __gq    the global options, shell-quoted     __gsub   the subcommand ("" when none)
+#   __grest the arguments after the subcommand, shell-quoted
+shim__git_scan() {
+    __gq= __gsub= __grest=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -C | -c | --git-dir | --work-tree | --namespace | --super-prefix | --config-env)
+                [ $# -ge 2 ] || return 0
+                __gq="$__gq $(shim__q "$1") $(shim__q "$2")"
+                shift 2
+                ;;
+            -*)
+                __gq="$__gq $(shim__q "$1")"
+                shift
+                ;;
+            *)
+                __gsub=$1
+                shift
+                for __gs_a in "$@"; do __grest="$__grest $(shim__q "$__gs_a")"; done
+                return 0
+                ;;
+        esac
+    done
+}
+
+# shim__git_run <args...>: the real git with the caller's global options.
+shim__git_run() {
+    eval "\"\$__greal\" $__gq \"\$@\""
+}
+
+# shim__git_common <dir-or-empty>: the physical common directory of the repository at <dir>
+# (the caller's own when empty); empty output when it is not a repository.
+shim__git_common_of() {
+    if [ -n "$1" ]; then
+        __gc=$("$__greal" -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    else
+        __gc=$(shim__git_run rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 1
+    fi
+    [ -n "$__gc" ] || return 1
+    (cd -P -- "$__gc" 2>/dev/null && pwd -P)
+}
+
+# shim__git_branch_protected <name>: a branch the lane must not move (name without refs/heads/).
+shim__git_branch_protected() {
+    case $1 in
+        main | patch/*) return 0 ;;
+        tillr/*)
+            [ -n "${TILLR_LANE_BRANCH:-}" ] || return 1
+            [ "$1" = "$TILLR_LANE_BRANCH" ] && return 1
+            return 0
+            ;;
+    esac
+    return 1
+}
+
+# shim__git_ref_protected <ref>
+shim__git_ref_protected() {
+    case $1 in
+        refs/tillr/*) return 0 ;;
+        refs/heads/*) shim__git_branch_protected "${1#refs/heads/}" ;;
+        heads/*) shim__git_branch_protected "${1#heads/}" ;;
+        refs/*) return 1 ;;
+        HEAD)
+            __gr_cur=$(shim__git_run symbolic-ref -q HEAD 2>/dev/null) || return 1
+            shim__git_branch_protected "${__gr_cur#refs/heads/}"
+            ;;
+        *) shim__git_branch_protected "$1" ;;
+    esac
+}
+
+# shim__git_current_protected: HEAD is a branch the lane must not move.
+shim__git_current_protected() {
+    __gc_cur=$(shim__git_run symbolic-ref -q HEAD 2>/dev/null) || return 1
+    shim__git_branch_protected "${__gc_cur#refs/heads/}"
+}
+
+shim__git_deny() { # rule why remedy target
+    SHIM_RULE=$1 SHIM_WHY=$2 SHIM_REMEDY=$3 SHIM_HIT=${4:-}
+    return 1
+}
+
+shim__git_judge_update_ref() {
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -m) shift ;;
+            --stdin)
+                shim__git_deny update-ref "update-ref --stdin cannot be checked against the live repository's protected refs" \
+                    "name each ref on the command line, on your own branch only" "--stdin"
+                return
+                ;;
+            -*) ;;
+            *)
+                if shim__git_ref_protected "$1"; then
+                    shim__git_deny update-ref "$1 is a protected ref of the live repository (refs/tillr/*, main, patch/*, trunk HEAD, or another lane's branch)" \
+                        "move only refs/heads/${TILLR_LANE_BRANCH:-<your lane branch>}; refs in a git init fixture under \$TMPDIR are unrestricted" "$1"
+                    return
+                fi
+                return 0
+                ;;
+        esac
+        shift
+    done
+    return 0
+}
+
+shim__git_judge_branch() {
+    __gb_mut=0 __gb_list=0 __gb_names=
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -d | -D | --delete) __gb_mut=3 ;;
+            -m | -M | --move | -c | -C | --copy) [ "$__gb_mut" = 3 ] || __gb_mut=2 ;;
+            -f | --force | --edit-description | --unset-upstream | --set-upstream-to=*) [ "$__gb_mut" = 0 ] && __gb_mut=1 ;;
+            -u)
+                [ "$__gb_mut" = 0 ] && __gb_mut=1
+                [ $# -gt 1 ] && shift
+                ;;
+            --set-upstream-to)
+                [ "$__gb_mut" = 0 ] && __gb_mut=1
+                [ $# -gt 1 ] && shift
+                ;;
+            -l | --list | -a | -r | --show-current | -v | -vv | --verbose | --contains | --no-contains | --merged | --no-merged | --points-at)
+                __gb_list=1
+                case $1 in --contains | --no-contains | --merged | --no-merged | --points-at) [ $# -gt 1 ] && shift ;; esac
+                ;;
+            -*) ;;
+            *) __gb_names="$__gb_names $(shim__q "$1")" ;;
+        esac
+        shift
+    done
+    [ "$__gb_list" = 1 ] && [ "$__gb_mut" = 0 ] && return 0
+    eval "set -- $__gb_names"
+    if [ $# -eq 0 ]; then
+        # No names: a listing, or an edit of the current branch.
+        [ "$__gb_mut" = 0 ] && return 0
+        __gb_curb=$(shim__git_run symbolic-ref -q --short HEAD 2>/dev/null) || return 0
+        set -- "$__gb_curb"
+    fi
+    case $__gb_mut in
+        0 | 1) set -- "$1" ;;
+        3) ;;
+        2)
+            if [ $# -eq 1 ]; then
+                __gb_curb=$(shim__git_run symbolic-ref -q --short HEAD 2>/dev/null) && set -- "$__gb_curb" "$1"
+            else
+                set -- "$1" "$2"
+            fi
+            ;;
+    esac
+    for __gb_n in "$@"; do
+        if shim__git_branch_protected "$__gb_n"; then
+            shim__git_deny branch "branch $__gb_n is main, a patch/* delivery branch, or another lane's branch" \
+                "change only your own lane branch ${TILLR_LANE_BRANCH:-}; the loop moves the trunk and delivery branches" "$__gb_n"
+            return
+        fi
+    done
+    return 0
+}
+
+shim__git_judge_force_branch() { # checkout -B / switch -C
+    __gf_flag=$1
+    shift
+    while [ $# -gt 0 ]; do
+        case $1 in
+            $__gf_flag | --force-create)
+                if [ $# -gt 1 ] && shim__git_branch_protected "$2"; then
+                    shim__git_deny branch "$__gf_flag $2 resets main, a patch/* delivery branch, or another lane's branch" \
+                        "change only your own lane branch ${TILLR_LANE_BRANCH:-}" "$2"
+                    return
+                fi
+                ;;
+        esac
+        shift
+    done
+    return 0
+}
+
+shim__git_judge_reset() {
+    shim__git_current_protected || return 0
+    __gr_flag=0
+    __gr_end=0
+    for __gr_a in "$@"; do
+        [ "$__gr_end" = 1 ] && continue
+        case $__gr_a in
+            --) __gr_end=1 ;;
+            --soft | --mixed | --hard | --merge | --keep) __gr_flag=1 ;;
+            -*) ;;
+            *) shim__git_run rev-parse --verify -q "$__gr_a^{commit}" >/dev/null 2>&1 && __gr_flag=1 ;;
+        esac
+    done
+    if [ "$__gr_flag" = 1 ]; then
+        shim__git_deny reset "reset would move the checked-out main, patch/* or another lane's branch of the live repository" \
+            "reset only your own lane branch ${TILLR_LANE_BRANCH:-}" "reset"
+        return
+    fi
+    return 0
+}
+
+shim__git_judge_worktree() {
+    __gw_act=
+    __gw_paths=
+    for __gw_a in "$@"; do
+        case $__gw_a in
+            -*) ;;
+            *)
+                if [ -z "$__gw_act" ]; then
+                    __gw_act=$__gw_a
+                else
+                    __gw_paths="$__gw_paths $(shim__q "$__gw_a")"
+                fi
+                ;;
+        esac
+    done
+    case $__gw_act in
+        list | '') return 0 ;;
+        prune)
+            shim__git_deny worktree "worktree prune drops records of every worktree of the live repository" \
+                "remove only worktrees you made under \$TILLR_SCRATCH_DIR, with git worktree remove <path>" "prune"
+            return
+            ;;
+        add | remove | move | unlock | lock | repair) ;;
+        *) return 0 ;;
+    esac
+    eval "set -- $__gw_paths"
+    if [ $# -eq 0 ]; then
+        shim__git_deny worktree "worktree $__gw_act without a path addresses every worktree of the live repository" \
+            "name a worktree under \$TILLR_SCRATCH_DIR" "$__gw_act"
+        return
+    fi
+    __gw_n=0
+    for __gw_p in "$@"; do
+        __gw_n=$((__gw_n + 1))
+        # add <path> [<commit-ish>]: only the first operand is a path.
+        [ "$__gw_act" = add ] && [ "$__gw_n" -gt 1 ] && break
+        __gw_phys=$(shim_phys "$__gw_p")
+        if ! shim_within "$__gw_phys" "${TILLR_SCRATCH_DIR:-}"; then
+            shim__git_deny worktree "worktree $__gw_act of $__gw_phys is outside this run's scratch directory" \
+                "make and remove worktrees only under \$TILLR_SCRATCH_DIR (\${TILLR_SCRATCH_DIR:-the run scratch})" "$__gw_phys"
+            return
+        fi
+    done
+    return 0
+}
+
+# shim__git_local_dest <remote-or-path>: the physical common dir of a local push destination.
+shim__git_local_dest() {
+    __gl_d=$1
+    case $__gl_d in
+        file://*) __gl_d=${__gl_d#file://} ;;
+        /* | ./* | ../* | '~'* | .) ;;
+        *)
+            __gl_url=$(shim__git_run remote get-url "$__gl_d" 2>/dev/null) || return 1
+            __gl_d=${__gl_url#file://}
+            case $__gl_d in /* | ./* | ../*) ;; *) return 1 ;; esac
+            ;;
+    esac
+    shim__git_common_of "$__gl_d"
+}
+
+# shim__git_judge <sub args...>: sets SHIM_RULE/SHIM_WHY/SHIM_REMEDY/SHIM_HIT and returns 1 to refuse.
+shim__git_judge() {
+    case $__gsub in
+        update-ref) shim__git_judge_update_ref "$@" ;;
+        branch) shim__git_judge_branch "$@" ;;
+        checkout) shim__git_judge_force_branch -B "$@" ;;
+        switch) shim__git_judge_force_branch -C "$@" ;;
+        reset) shim__git_judge_reset "$@" ;;
+        worktree) shim__git_judge_worktree "$@" ;;
+        pull)
+            shim__git_deny pull "git pull moves the live repository's checked-out branch from another ref" \
+                "fetch is not needed in a lane: your branch already holds the trunk you were staged on; rebase onto what the loop gives you" "pull"
+            ;;
+        receive-pack)
+            shim__git_deny receive-pack "receive-pack writes refs into the live repository" \
+                "only the loop lands commits onto the trunk" "receive-pack"
+            ;;
+        gc | repack | prune | pack-refs)
+            shim__git_deny maintenance "git $__gsub rewrites the live repository's object and ref storage under every lane" \
+                "leave maintenance to the owner; run it in a git init fixture if you are testing it" "$__gsub"
+            ;;
+        fetch)
+            for __gj_a in "$@"; do
+                case $__gj_a in
+                    --update-head-ok)
+                        shim__git_deny fetch-update-head "fetch --update-head-ok overwrites the checked-out branch's head in the live repository" \
+                            "fetch without --update-head-ok into refs outside the checked-out branches" "--update-head-ok"
+                        return
+                        ;;
+                esac
+            done
+            return 0
+            ;;
+        push)
+            shim__git_deny push "git push from or to the live repository moves shared refs" \
+                "only the loop delivers commits; commit on your lane branch and call land" "push"
+            ;;
+    esac
+}
+
+# shim__git_dest_live <push/receive-pack args...>: does the first non-option operand name the live repository?
+shim__git_dest_live() {
+    for __gm_a in "$@"; do
+        case $__gm_a in -*) continue ;; esac
+        if [ "$__gsub" = receive-pack ]; then
+            __gm_dest=$(shim__git_common_of "$__gm_a") || __gm_dest=
+        else
+            __gm_dest=$(shim__git_local_dest "$__gm_a") || __gm_dest=
+        fi
+        [ -n "$__gm_dest" ] && [ "$__gm_dest" = "$TILLR_REPO_COMMON_DIR" ]
+        return
+    done
+    return 1
+}
+
+shim_main_git() {
+    if [ "${TILLR_GIT_LANDING:-}" != 1 ] || [ -z "${TILLR_REPO_COMMON_DIR:-}" ]; then
+        shim_forward git "$@"
+    fi
+    shim__git_scan "$@"
+    case $__gsub in
+        update-ref | branch | checkout | switch | reset | worktree | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push) ;;
+        *) shim_forward git "$@" ;;
+    esac
+    __greal=$(shim_resolve git) || shim_forward git "$@"
+    __glive=0
+    __gcommon=$(shim__git_common_of "") || __gcommon=
+    [ -n "$__gcommon" ] && [ "$__gcommon" = "$TILLR_REPO_COMMON_DIR" ] && __glive=1
+    if [ "$__glive" = 0 ] && { [ "$__gsub" = push ] || [ "$__gsub" = receive-pack ]; }; then
+        # A fixture pushing into the live repository by path (or by a remote that names it).
+        eval "shim__git_dest_live $__grest" && __glive=1
+    fi
+    [ "$__glive" = 1 ] || shim_forward git "$@"
+    eval "shim__git_judge $__grest" && shim_forward git "$@"
+    shim_guard git "$SHIM_RULE" "$SHIM_WHY" "$SHIM_REMEDY" "$SHIM_HIT" "$@"
+}

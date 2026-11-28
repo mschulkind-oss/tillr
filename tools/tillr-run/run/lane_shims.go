@@ -35,6 +35,7 @@ type LaneShimSpec struct {
 	ExecID     string // run-constant TILLR_LANE_EXEC_ID
 	WorkDir    string // used to find the shared git common directory
 	LogDir     string // where shim-refusals.jsonl goes when TraceDir is empty
+	GitLanding bool   // the run delivers by landing on a git trunk: the git shim's refusals apply
 }
 
 // InstallLaneShims stages <DurableDir>/shims (bin 0555, lane-bash-env.sh, lib, and a
@@ -92,6 +93,9 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_LANE_ID", lookupEnvValue(env, "TILLR_LANE_ID")},
 		{"TILLR_ITEM_ID", lookupEnvValue(env, "TILLR_ITEM_ID")},
 		{"TILLR_TRIAGE_GUARD_BIN", triageBin},
+	}
+	if spec.GitLanding {
+		pins = append(pins, struct{ key, val string }{"TILLR_GIT_LANDING", "1"})
 	}
 	var cfg bytes.Buffer
 	cfg.WriteString("# tillr-run wrote this read-only file: boundary paths the lane shims trust.\n")

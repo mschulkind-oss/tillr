@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lane shim: git refuses writes to the shared repository's protected refs, push, worktrees outside
+# scratch and maintenance (D-LS5); every other repository and command reaches the next git on PATH
+# (# tillr-git-guard).
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/paths.sh"
+. "$TILLR_SHIM_DIR/lib/git.sh"
+shim_main_git "$@"

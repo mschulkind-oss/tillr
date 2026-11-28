@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -60,6 +61,8 @@ func runIn(t *testing.T, env []string, extra []string, name string, args ...stri
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Env = append(append([]string(nil), env...), extra...)
+	// Its own process group, so a signal aimed at group 0 cannot reach the test process.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var out, errb strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	err := cmd.Run()

@@ -260,7 +260,7 @@ func TestExecGitGuardDoesNotInvokeGitDuringSetup(t *testing.T) {
 		LaneID:     "lane-1",
 		Backend:    "command",
 		WorkingDir: "worktree",
-		Command:    []string{"/bin/sh", "-c", "command -v git"},
+		Command:    []string{"/bin/sh", "-c", `printf '%s\n' "$PATH"`},
 	}
 	env, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()})
 	if err != nil {
@@ -277,8 +277,11 @@ func TestExecGitGuardDoesNotInvokeGitDuringSetup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(logBytes), filepath.Join("git-guard", "git")) {
-		t.Fatalf("expected git-guard/git in PATH, got:\n%s", logBytes)
+	// PATH is [<shims/bin>:]<git-guard>:...: the lane shim runs first and the guard stays behind it.
+	guardAt := strings.Index(string(logBytes), filepath.Join(req.RunID, "git-guard"))
+	shimAt := strings.Index(string(logBytes), filepath.Join("shims", "bin"))
+	if guardAt < 0 || shimAt < 0 || shimAt > guardAt {
+		t.Fatalf("expected shims/bin ahead of git-guard in PATH, got:\n%s", logBytes)
 	}
 	if raw, err := os.ReadFile(calls); !os.IsNotExist(err) {
 		t.Fatalf("git was invoked during worktree setup: %s (%v)", raw, err)

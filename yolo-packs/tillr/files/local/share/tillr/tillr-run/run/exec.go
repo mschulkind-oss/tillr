@@ -549,6 +549,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		ExecID:     execID,
 		WorkDir:    workDir,
 		LogDir:     filepath.Join(filepath.Dir(root), "loop", req.RunID),
+		GitLanding: !nonLanding,
 	}, env)
 	if err != nil {
 		logFile.Close()

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Lane shim: just refuses the repository's lifecycle recipes (done, tillr-build, tillr-roll,
+# tillr-keep, tillr-restart, pack-docs); every other recipe and every other justfile passes.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/paths.sh"
+. "$TILLR_SHIM_DIR/lib/just.sh"
+shim_main_just "$@"

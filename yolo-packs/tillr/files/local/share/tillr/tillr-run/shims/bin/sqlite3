@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lane shim: sqlite3 refuses databases in the live loop store and gate state (D-LS7).
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/paths.sh"
+. "$TILLR_SHIM_DIR/lib/store.sh"
+shim_main_sqlite3 "$@"

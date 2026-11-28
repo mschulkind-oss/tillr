@@ -8,5 +8,5 @@ import "embed"
 // FS holds the runtime files. The Go sources and README in this directory are not part
 // of it.
 //
-//go:embed lane-bash-env.sh lib
+//go:embed lane-bash-env.sh lib bin
 var FS embed.FS

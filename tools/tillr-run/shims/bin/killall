@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lane shim: killall matches processes by name, so it can end the gate's and other lanes' suites (D-LS4).
+# Refused unconditionally and not bypassable.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+shim_refuse killall by-name "killall signals every process matching a name or pattern, including other lanes' and the landing gate's" \
+    "stop only a process you started: record its pid when you start it and use kill <pid>, or kill -<pgid> for its process group." "" "$@"

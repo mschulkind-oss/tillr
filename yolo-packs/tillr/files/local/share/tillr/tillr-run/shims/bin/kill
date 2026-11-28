@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lane shim: kill signals only processes this run started (D-LS4). Not bypassable.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/kill.sh"
+shim_main_kill "$@"
