@@ -295,6 +295,97 @@ func TestIdleLoopRunDoesNotReplanUntilChange(t *testing.T) {
 	}
 }
 
+// changeOnIdleReport makes a store change synchronously from inside the loop's
+// "waiting for a trigger" report. The report is written after the pass's plan
+// read and before the loop records what it is idle on, so the change lands in
+// exactly the window a descheduled loop goroutine opens on a slow machine.
+type changeOnIdleReport struct {
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	change func()
+	once   sync.Once
+	done   chan struct{}
+}
+
+func (s *changeOnIdleReport) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n, err := s.buf.Write(p)
+	if strings.Contains(s.buf.String(), "waiting for a trigger") {
+		s.once.Do(func() {
+			s.change()
+			close(s.done)
+		})
+	}
+	return n, err
+}
+
+// A hold that changes after the pass read its plan but before the loop records
+// what it is idle on must still wake the loop: the idle record may not absorb a
+// change the plan never saw.
+func TestIdleLoopRunReplansAfterChangeBetweenPlanAndIdleRecord(t *testing.T) {
+	f := newRefusalLoopFixture(t, "held-a", "held-b")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	l.cfg.ExitWhenDrained = false
+	l.cfg.NoNotify = true
+	l.cfg.StorePollInterval = 10 * time.Millisecond
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
+		return err
+	})
+
+	var planCalls atomic.Int64
+	var settledCalls int64
+	sig := &changeOnIdleReport{done: make(chan struct{})}
+	sig.change = func() {
+		settledCalls = planCalls.Load()
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, "held-a")
+			return err
+		})
+	}
+	l.cfg.Report = sig
+	planDefinitionCalls.Store(&planCalls)
+	t.Cleanup(func() { planDefinitionCalls.Store(nil) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.Run(ctx)
+		done <- err
+	}()
+
+	select {
+	case <-sig.done:
+	case err := <-done:
+		t.Fatalf("loop exited before reaching idle wait: %v", err)
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for loop to enter idle wait")
+	}
+	if settledCalls == 0 {
+		t.Fatal("expected at least one planDefinition call before entering idle wait")
+	}
+	deadline := time.Now().Add(hangGuard)
+	for time.Now().Before(deadline) && planCalls.Load() <= settledCalls {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := planCalls.Load(); got <= settledCalls {
+		t.Fatalf("hold changed before the idle record did not wake Loop.Run to re-plan: got %d, want > %d", got, settledCalls)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Loop.Run returned error on cancel: %v", err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for Loop.Run to stop")
+	}
+}
+
 func TestIdleLoopWithHeldItemsRunsRollingCheckOnIntervalAndTrunkMove(t *testing.T) {
 	f, l := passFixture(t, "held-a", "held-b")
 	steps := &unknownDocumentRollingSteps{}

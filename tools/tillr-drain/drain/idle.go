@@ -103,6 +103,64 @@ func (l *Loop) heldReasonsSnapshot() map[string]string {
 	return out
 }
 
+// idleStoreRows is the part of the idle fingerprint read from items, lanes and
+// runs: the rows a hold change, a lease or a finished run moves even when no
+// event records the change.
+type idleStoreRows struct {
+	states        []idleStateCount
+	leasedLanes   int
+	runCount      int
+	maxFinishedAt int64
+}
+
+func (a idleStoreRows) equal(b idleStoreRows) bool {
+	return a.leasedLanes == b.leasedLanes && a.runCount == b.runCount &&
+		a.maxFinishedAt == b.maxFinishedAt && slices.Equal(a.states, b.states)
+}
+
+func readIdleStoreRows(r *store.Reader) (idleStoreRows, error) {
+	var rows idleStoreRows
+	itemRows, err := r.Query(`SELECT state, COUNT(*), COALESCE(MAX(updated_at), 0) FROM items GROUP BY state ORDER BY state`)
+	if err != nil {
+		return rows, err
+	}
+	for itemRows.Next() {
+		var sc idleStateCount
+		if err := itemRows.Scan(&sc.state, &sc.count, &sc.maxUpdatedAt); err != nil {
+			itemRows.Close()
+			return rows, err
+		}
+		rows.states = append(rows.states, sc)
+	}
+	if err := itemRows.Close(); err != nil {
+		return rows, err
+	}
+	if err := itemRows.Err(); err != nil {
+		return rows, err
+	}
+	if err := r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE state = ?`, LaneStateLeased).Scan(&rows.leasedLanes); err != nil {
+		return rows, err
+	}
+	if err := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(finished_at), 0) FROM runs`).Scan(&rows.runCount, &rows.maxFinishedAt); err != nil {
+		return rows, err
+	}
+	return rows, nil
+}
+
+// recordPlanStoreRows keeps the idle rows read in the plan's own snapshot, so
+// captureIdleState can tell a change made after the plan read from the state
+// the plan answered.
+func (l *Loop) recordPlanStoreRows(r *store.Reader) error {
+	rows, err := readIdleStoreRows(r)
+	if err != nil {
+		return err
+	}
+	l.mu.Lock()
+	l.idleWait.planRows = &rows
+	l.mu.Unlock()
+	return nil
+}
+
 func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 	latestSeq int64,
 	nonTelemetryEvent bool,
@@ -157,33 +215,13 @@ func (l *Loop) readIdleStoreFingerprint(ctx context.Context, afterSeq int64) (
 			}
 		}
 
-		itemRows, qErr := r.Query(`SELECT state, COUNT(*), COALESCE(MAX(updated_at), 0) FROM items GROUP BY state ORDER BY state`)
+		storeRows, qErr := readIdleStoreRows(r)
 		if qErr != nil {
 			return qErr
 		}
-		for itemRows.Next() {
-			var sc idleStateCount
-			if scanErr := itemRows.Scan(&sc.state, &sc.count, &sc.maxUpdatedAt); scanErr != nil {
-				itemRows.Close()
-				return scanErr
-			}
-			states = append(states, sc)
-		}
-		if closeErr := itemRows.Close(); closeErr != nil {
-			return closeErr
-		}
-		if rowsErr := itemRows.Err(); rowsErr != nil {
-			return rowsErr
-		}
-
-		if qErr := r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE state = ?`, LaneStateLeased).Scan(&leasedLanes); qErr != nil {
-			return qErr
-		}
-		if qErr := r.QueryRow(`SELECT COUNT(*), COALESCE(MAX(finished_at), 0) FROM runs`).Scan(&runCount, &maxFinishedAt); qErr != nil {
-			return qErr
-		}
+		states, leasedLanes, runCount, maxFinishedAt = storeRows.states, storeRows.leasedLanes, storeRows.runCount, storeRows.maxFinishedAt
 		if afterSeq < 0 {
-			if qErr := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE design_doc <> '')`).Scan(&hasDesignDocs); qErr != nil {
+			if qErr = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM items WHERE design_doc <> '')`).Scan(&hasDesignDocs); qErr != nil {
 				return qErr
 			}
 			windows, qErr = readBackendWindows(r, l.cfg.Now().UTC())
@@ -248,6 +286,18 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 	}
 	head, _, states, leasedLanes, runCount, maxFinishedAt, hasDesignDocs, windows, rollingWatermark, rollingLastRunAt, err := l.readIdleStoreFingerprint(ctx, -1)
 	if err != nil {
+		return nil
+	}
+	// The pass's holds answer the store its plan read. A hold, lease or run that
+	// changed after that read and before this one would otherwise be absorbed
+	// into the idle record and never wake a re-plan, so record nothing and let
+	// the next pass plan the changed store. With no plan read recorded there is
+	// nothing to compare, and the record is taken as read.
+	l.mu.Lock()
+	planned := l.idleWait.planRows
+	l.mu.Unlock()
+	current := idleStoreRows{states: states, leasedLanes: leasedLanes, runCount: runCount, maxFinishedAt: maxFinishedAt}
+	if planned != nil && !planned.equal(current) {
 		return nil
 	}
 	if !l.actorsActive() && hasDesignDocs {

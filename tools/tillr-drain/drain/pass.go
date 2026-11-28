@@ -1636,7 +1636,10 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		var plans []plannedApplication
 		var leases []LaneLease
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
-			return l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap)
+			if err := l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap); err != nil {
+				return err
+			}
+			return l.recordPlanStoreRows(r)
 		})
 		return plans, leases, err
 	}
@@ -1700,7 +1703,10 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 			wtSnap = l.cachedWorktreeSnapshot()
 		}
 		err := s.ReadTx(ctx, func(r *store.Reader) error {
-			return l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap)
+			if err := l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap); err != nil {
+				return err
+			}
+			return l.recordPlanStoreRows(r)
 		})
 		if err != nil || !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
 			return plans, leases, err
@@ -3513,7 +3519,7 @@ plans:
 		endCollect()
 	}
 	if timing.Applied > 0 || timing.TickID != "" {
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return "", nil
 	}
 	if len(restartWaiting) > 0 || len(restartConflictWaiting) > 0 {
@@ -3522,7 +3528,7 @@ plans:
 	}
 	if l.consumeTriageWake() {
 		l.dispatchAlertTriage(ctx)
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return "", nil
 	}
 	l.mu.Lock()
@@ -3530,15 +3536,15 @@ plans:
 	coordCompleted := l.coordinatorCompletionEpochLocked() != coordEpoch
 	l.mu.Unlock()
 	if !purePass && l.hasSplitClosingResults() {
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return "", nil
 	}
 	if coordCompleted {
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return "", nil
 	}
 	if l.activeCount() > 0 || l.activeTriageCount() > 0 || l.hasSplitClosingWork() || coordinatorPending || stageLaunchBusy {
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return l.waitForTrigger(ctx, leases, at, result)
 	}
 	for _, hold := range holds {
@@ -3580,7 +3586,7 @@ plans:
 		len(l.stageLaunch.Stage.Runs) > 0 || len(l.stageLaunch.Launch.Runs) > 0
 	l.mu.Unlock()
 	if coordChanged {
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		return "", nil
 	}
 	return l.planNothing(ctx, holds, leases, at, result)

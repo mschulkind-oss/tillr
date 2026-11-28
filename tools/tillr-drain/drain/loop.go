@@ -780,9 +780,14 @@ type Loop struct {
 	// beforeSessionOpen is a test seam, run just before a session write opens the store,
 	// with whether that open creates and migrates it.
 	beforeSessionOpen func(create bool)
-	// waitingDetail retains all holds, not just the five printed examples, so a
-	// changed reason outside the summary still reports a changed queue.
-	waitingDetail            string
+	// idleWait.detail retains all holds, not just the five printed examples, so
+	// a changed reason outside the summary still reports a changed queue.
+	// idleWait.planRows is the idle fingerprint's item, lane and run rows as the
+	// latest full plan read them, guarded by mu.
+	idleWait struct {
+		detail   string
+		planRows *idleStoreRows
+	}
 	idleState                *idlePlanState
 	nextCommentPoll          time.Time
 	hasAnswers               bool
@@ -1578,7 +1583,7 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 		l.syncedSHA = sha
 		l.mu.Unlock()
 		l.syncClearSeq = clearSeq
-		l.waitingDetail = ""
+		l.idleWait.detail = ""
 		l.resetPassQuestions(ctx)
 		if err := l.settleOwnerAnswers(ctx, sha); err != nil {
 			return "", err
@@ -1888,10 +1893,10 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	if len(leases) == 0 {
 		detail := fmt.Sprintf("a full tick planned nothing dispatchable: %s", held)
 		if !l.cfg.ExitWhenDrained {
-			if l.waitingDetail != detail {
+			if l.idleWait.detail != detail {
 				l.reportf("loop: a full tick planned nothing dispatchable: %s; waiting for a trigger%s\n", waitingHolds(holds), l.profileStatusSuffix())
 			}
-			l.waitingDetail = detail
+			l.idleWait.detail = detail
 			result.Detail = detail
 			l.idleState = l.captureIdleState(ctx, holds, at)
 			if l.idleState == nil && l.trunkMovedSinceSync(ctx) {
@@ -1946,14 +1951,14 @@ func (l *Loop) reportRestartWaiting(gateWaiting, conflictWaiting []Decision, res
 		lineParts = append(lineParts, formatClause("candidate(s) waiting for the restart to stage conflict repair", conflictWaiting, 5))
 	}
 	detail := strings.Join(detailParts, "; ")
-	if l.waitingDetail != detail {
+	if l.idleWait.detail != detail {
 		waitFor := "waiting for the restart answer or a changed fact"
 		if len(gateWaiting) == 0 && len(conflictWaiting) > 0 {
 			waitFor = "waiting for the restart answer or a trunk move"
 		}
 		l.reportf("loop: %s; %s%s\n", strings.Join(lineParts, "; "), waitFor, l.profileStatusSuffix())
 	}
-	l.waitingDetail = detail
+	l.idleWait.detail = detail
 	result.Detail = detail
 }
 
