@@ -24,6 +24,7 @@ func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail st
 	}
 	defer s.Close()
 	f := ItemFault{ItemID: c.ItemID, RunID: c.RunID, LaneID: c.LaneID, HeadSHA: c.HeadSHA, WorkerHeadSHA: c.WorkerHeadSHA, Reason: reason, Detail: detail}
+	f.DeclareClearingFact()
 	if reason == ReasonGateStalled || reason == StopGateHarnessError {
 		f.GateDigest = l.installedGateDigest()
 	}
@@ -48,7 +49,9 @@ func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail st
 }
 
 func (l *Loop) holdItemFaultTx(tx *store.Tx, c Candidate, reason, detail string) error {
-	return l.recordItemFaultTx(tx, ItemFault{ItemID: c.ItemID, RunID: c.RunID, LaneID: c.LaneID, HeadSHA: c.HeadSHA, WorkerHeadSHA: c.WorkerHeadSHA, Reason: reason, Detail: detail})
+	f := ItemFault{ItemID: c.ItemID, RunID: c.RunID, LaneID: c.LaneID, HeadSHA: c.HeadSHA, WorkerHeadSHA: c.WorkerHeadSHA, Reason: reason, Detail: detail}
+	f.DeclareClearingFact()
+	return l.recordItemFaultTx(tx, f)
 }
 
 func (l *Loop) recordItemFaultTx(tx *store.Tx, f ItemFault) error {

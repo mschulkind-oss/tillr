@@ -34,8 +34,15 @@ type Hold struct {
 	GateDigest       string `json:"gate_digest,omitempty"`
 	RetryAck         string `json:"retry_ack,omitempty"`
 	RepeatConflictID string `json:"repeat_conflict_id,omitempty"`
-	AtMS             int64  `json:"-"`
-	Seq              int64  `json:"-"`
+	// Clearing fact (design §5.4): ClearKind is "check-and-commit", "item" or "none"; empty
+	// on a hold recorded before it was declared. ClearChecks is comma-joined check IDs,
+	// ClearCommit the commit the check must contain, ClearItem the item that must land.
+	ClearKind   string `json:"clear_kind,omitempty"`
+	ClearChecks string `json:"clear_checks,omitempty"`
+	ClearCommit string `json:"clear_commit,omitempty"`
+	ClearItem   string `json:"clear_item,omitempty"`
+	AtMS        int64  `json:"-"`
+	Seq         int64  `json:"-"`
 }
 
 // Read also reads historical boundary convictions. An old store needs no new

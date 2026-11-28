@@ -959,6 +959,7 @@ export interface ItemData {
   owner_decisions: OwnerDecisionView[];
   landing_calls?: LandingCallView[];
   parked_on_call?: boolean;
+  item_fault?: { reason: string; detail: string; seq: number; clear_kind?: string; clearing_fact: string };
   state_moves: StateMoveView[];
   verify_refusals?: VerifyRefusalView[];
   work_summary?: string;

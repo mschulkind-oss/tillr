@@ -1605,8 +1605,10 @@ type itemData struct {
 	OwnerDecisions []ownerDecisionView `json:"owner_decisions"`
 	// LandingCalls are the item's landing calls, each with its derived state; ParkedOnCall is
 	// true while its session is suspended on an unanswered one.
-	LandingCalls   []landingCallView   `json:"landing_calls"`
-	ParkedOnCall   bool                `json:"parked_on_call"`
+	LandingCalls []landingCallView `json:"landing_calls"`
+	ParkedOnCall bool              `json:"parked_on_call"`
+	// ItemFault is the item's active fault with its clearing fact; absent when none is active.
+	ItemFault      *itemFaultView      `json:"item_fault,omitempty"`
 	StateMoves     []stateMoveView     `json:"state_moves"`
 	VerifyRefusals []verifyRefusalView `json:"verify_refusals"`
 	LinkedAlerts   []watch.LinkedAlert `json:"linked_alerts"`
@@ -1783,6 +1785,10 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	}
 	out.LandingCalls = callsForItem(itemCalls, id)
 	out.ParkedOnCall = parkedOnCall(out.LandingCalls)
+	out.ItemFault, err = readItemFaultView(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
 	out.GraphRevisions, err = readGraphRevisions(r, id)
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "graph revisions could not read the store: %v", err)
