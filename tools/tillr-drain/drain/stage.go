@@ -1185,23 +1185,25 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 	if err := os.MkdirAll(laneDir, 0o755); err != nil {
 		return Externalf("creating the lane directory %s: %v", laneDir, err)
 	}
-	if spec.RetryCandidate != nil {
-		if _, err := os.Stat(worktree); err == nil {
-			status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
-			if err != nil {
-				return err
-			}
+	// Any existing worktree is checked, whatever its head: reuse and clearing both delete
+	// untracked and modified files, so uncovered ones are refused before either runs.
+	if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
+		status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(status) != "" {
 			covered, err := s.preservedLaneDirtyCovered(ctx, spec.LaneID, worktree)
 			if err != nil {
 				return err
 			}
-			if strings.TrimSpace(status) != "" && !covered {
+			if !covered {
 				first := strings.TrimSpace(strings.Split(strings.TrimSpace(status), "\n")[0])
 				return laneRefusalf(spec.LaneID, ReasonLaneUncommittedWork, "commit or remove the files, or reset the lane deliberately", "lane %s holds uncommitted work (%s)", spec.LaneID, first)
 			}
-		} else if !os.IsNotExist(err) {
-			return err
 		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
 	endRefuse := timeHandoffPhase(ctx, "refuse_unlanded_commit")
 	if err := s.refuseUnlandedCommit(ctx, spec, worktree); err != nil {
