@@ -645,7 +645,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.WaitingOn = append(row.WaitingOn, d.QuestionID)
 		case (d.Reason == ReasonBackendClosed || strings.HasPrefix(d.Reason, ReasonBackendMissing) || d.BackendHoldCause != "") && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
-		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonTrunkBroken || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
+		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
 		case d.Reason == ReasonOwnerOnlyOwed && it.OwnerOwed != nil:
 			row.Why, row.Mover = it.OwnerOwed.Explanation(), it.OwnerOwed.Mover()
@@ -1140,7 +1140,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				answer.Summary.OwnerWaiting++
 			} else if liveWorker {
 				// The worker has the next move, not drain.
-			} else if (d.Reason == ReasonForkHeld && d.DeferredBy != "") || (d.Reason == ReasonWorktreeBound && d.DeferredBy != "") || (row.ClassSource == "store" && row.Class == "waits on work" && row.Mover != "plan" && row.Mover != "design") {
+			} else if ((d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld) && d.DeferredBy != "") || (d.Reason == ReasonWorktreeBound && d.DeferredBy != "") || (row.ClassSource == "store" && row.Class == "waits on work" && row.Mover != "plan" && row.Mover != "design") {
 				// A fork holder or named waiter is the mover, not the drain.
 				// Planning waits still use their existing design-seat action below.
 			} else {
@@ -1326,6 +1326,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	}
 	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
 	decorateForkHolds(&answer, items, works)
+	decoratePathHolds(&answer)
 	current := make([]alarms.Hold, 0, len(answer.Rows))
 	for _, row := range answer.Rows {
 		d := row.Decision
@@ -1444,7 +1445,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", where, "the owner; clear the item's blocked state"
 	case ReasonDeskCapacity, ReasonDocumentDeskBusy:
 		return "waits on work", "desk", d.DeferredBy
-	case ReasonForkHeld:
+	case ReasonForkHeld, ReasonPathHeld:
 		return "waits on work", where, d.DeferredBy
 	case ReasonNoLane:
 		return "waits on work", where, "the next pass"
@@ -2172,6 +2173,21 @@ func shadowRotation(r *store.Reader, tick *Pass) (map[string]laneRefusal, error)
 	}
 	tick.AvailableLanes = &lanes
 	return refused, nil
+}
+
+// decoratePathHolds names the holding item (already the mover) and the contended files
+// on every shared-path-held row.
+func decoratePathHolds(answer *WhyAnswer) {
+	for i := range answer.Rows {
+		row := &answer.Rows[i]
+		d := row.Decision
+		if row.Reason != ReasonPathHeld || d.DeferredBy == "" || len(d.ContendedPaths) == 0 {
+			continue
+		}
+		what := fmt.Sprintf("%s holds %s", d.DeferredBy, strings.Join(d.ContendedPaths, ", "))
+		row.Why = ReasonPathHeld + ": " + what
+		row.tableReason = row.Why
+	}
 }
 
 // decorateForkHolds ensures every fork-held row names what holds the fork and

@@ -1,0 +1,107 @@
+package drain
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+)
+
+// commitFiles writes files in a fresh repository and answers the base and head shas.
+func pathHeldRepo(t *testing.T, files map[string]string) (root, base, head string) {
+	t.Helper()
+	root = t.TempDir()
+	runGitPlain := func(args ...string) string {
+		return runGit(t, root, args...)
+	}
+	runGitPlain("init", "-q")
+	os.WriteFile(filepath.Join(root, "seed"), []byte("x"), 0o644)
+	runGitPlain("add", "-A")
+	runGitPlain("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "seed")
+	base = strings.TrimSpace(runGitPlain("rev-parse", "HEAD"))
+	for name, body := range files {
+		full := filepath.Join(root, name)
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte(body), 0o644)
+	}
+	runGitPlain("add", "-A")
+	runGitPlain("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "work")
+	head = strings.TrimSpace(runGitPlain("rev-parse", "HEAD"))
+	return root, base, head
+}
+
+func pathHeldPlanner(works map[string]*pendingWork, states map[string]string) *planner {
+	return &planner{itemStates: states, works: works, latest: map[string]string{}, obstacleHolds: nil, tick: Pass{loopHolds: map[string]string{}}}
+}
+
+func TestPathHeldLivePathsSeedFromCommittedDiff(t *testing.T) {
+	root, base, head := pathHeldRepo(t, map[string]string{
+		"tools/tillr/foo.go":                      "package x",
+		"tools/tillr/buildstamp/support-revision": "rev",
+		"tools/tillr-view/web/dist/app.js":        "js",
+	})
+	ready := defaultDefinition().Ready
+	items := []itemRow{{ItemID: "item-a", State: ready}, {ItemID: "item-b", State: ready}, {ItemID: "item-c", State: ready}}
+	works := map[string]*pendingWork{
+		"item-a": {Candidate: &Candidate{ItemID: "item-a", BaseSHA: base, HeadSHA: head}},
+		// item-c holds the same diff but is parked on a fault with no live run.
+		"item-c": {Done: true, Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
+	}
+	p := pathHeldPlanner(works, map[string]string{"item-a": ready, "item-b": ready, "item-c": ready})
+	p.seedLivePaths(items, works, map[string]ItemFault{"item-c": {}}, root)
+
+	want := []string{"tools/tillr/foo.go", "yolo-packs/tillr/files/local/share/tillr/tillr/foo.go"}
+	if got := p.ownPaths["item-a"]; !slices.Equal(got, want) {
+		t.Fatalf("claim = %v, want %v (support-revision and web/dist are shared outputs)", got, want)
+	}
+	if _, ok := p.ownPaths["item-c"]; ok {
+		t.Fatalf("a parked item with no live run holds nothing: %v", p.ownPaths["item-c"])
+	}
+	holder, contended := p.livePaths.Contended("item-b", 1, []string{"tools/tillr/foo.go", "tools/tillr/other.go"})
+	if holder != "item-a" || !slices.Equal(contended, []string{"tools/tillr/foo.go"}) {
+		t.Fatalf("holder, contended = %q, %v", holder, contended)
+	}
+	if holder, _ := p.livePaths.Contended("item-b", 1, []string{"tools/tillr/other.go"}); holder != "" {
+		t.Fatalf("a disjoint item must not be held: %q", holder)
+	}
+}
+
+func TestPathHeldConflictRepairSerialIdleHoldersBlockLaterItemsOnly(t *testing.T) {
+	live := pathclaims.Live{}
+	paths := []string{"docs/a.md"}
+	live.Add(pathclaims.Holder{Item: "item-a", Order: 0}, paths)
+	live.Add(pathclaims.Holder{Item: "item-b", Order: 1}, paths)
+	if holder, _ := live.Contended("item-a", 0, paths); holder != "" {
+		t.Fatalf("the earliest idle holder must dispatch first, held by %q", holder)
+	}
+	if holder, got := live.Contended("item-b", 1, paths); holder != "item-a" || !slices.Equal(got, paths) {
+		t.Fatalf("the later idle holder waits on the earlier: %q %v", holder, got)
+	}
+	// Once item-a dispatches it claims the file live, and item-b stays held.
+	live.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, paths)
+	if holder, _ := live.Contended("item-b", 1, paths); holder != "item-a" {
+		t.Fatalf("holder = %q", holder)
+	}
+	// A mirror-only squash conflict claims nothing of its own.
+	root, base, head := pathHeldRepo(t, map[string]string{"docs/z.md": "z"})
+	got := pathclaims.CandidatePaths(root, base, head, []string{"CONFLICT (content): Merge conflict in tools/tillr/buildstamp/support-revision"})
+	if !slices.Equal(got, []string{"docs/z.md"}) {
+		t.Fatalf("claim = %v", got)
+	}
+}
+
+func TestPathHeldDecisionNamesHolderAndPaths(t *testing.T) {
+	d := Decision{ItemID: "item-b", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: "item-a", ContendedPaths: []string{"docs/a.md"}}
+	if got := holdText(d); !strings.Contains(got, "item-a") || !strings.Contains(got, "docs/a.md") {
+		t.Fatalf("holdText = %q", got)
+	}
+	if !strings.Contains(heldDetail([]Decision{d}), "1 deferred item(s)") {
+		t.Fatal("a path hold is a deferral, not a held item")
+	}
+	if class, _, mover := whyPresentation(d); class != "waits on work" || mover != "item-a" {
+		t.Fatalf("class, mover = %q, %q", class, mover)
+	}
+}

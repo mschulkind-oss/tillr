@@ -609,7 +609,7 @@ func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn str
 				return ""
 			}
 			switch dec.Reason {
-			case ReasonToolingDefect, ReasonForkHeld, ReasonAwaitsRewrite:
+			case ReasonToolingDefect, ReasonForkHeld, ReasonPathHeld, ReasonAwaitsRewrite:
 				return "wait-item"
 			}
 			rule := holdrules.For(dec.Reason)

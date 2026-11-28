@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
@@ -226,6 +227,8 @@ type Decision struct {
 	// DeferredBy names the resource hold's blocker, such as a fork owner,
 	// the trunk's fixer, or a closed backend.
 	DeferredBy string `json:"deferred_by,omitempty"`
+	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.
+	ContendedPaths []string `json:"contended_paths,omitempty"`
 	// Backend holds carry the closure evidence and what can reopen the backend.
 	BackendHoldCause string `json:"backend_hold_cause,omitempty"`
 	BackendHoldMover string `json:"backend_hold_mover,omitempty"`
@@ -1009,6 +1012,7 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][]itemEdge, faults map[string]ItemFault, works map[string]*pendingWork, inputs map[string]*RunInputs, retries map[string]retryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time) ([]record.Envelope, map[string]string, error) {
 	claimed := map[string]string{}
 	p.items = items
+	p.seedLivePaths(items, works, faults, root)
 	known, err := deliveryCatalog(root)
 	if err != nil {
 		return nil, nil, err
@@ -1120,6 +1124,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			// run without owning its fork. Check before it can take a free lane,
 			// just as for a fresh dispatch. Running work and settlement still proceed.
 			var fork, forkHolder string
+			pathHolder, contended := "", []string(nil)
+			if err == nil && !depHold && !waiting && !ownerNextNode && isDispatch(decision) && p.writesRepo(decision) {
+				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, p.ownPaths[item.ItemID])
+			}
 			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) &&
 				!(decision.Workflow != nil && classificationNode(decision.Workflow.Stages[decision.NodeIndex])) {
 				fork = item.Delivery.ActiveFork()
@@ -1129,7 +1137,7 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				}
 				forkHolder, _ = p.forkHeldBy(fork, self)
 			}
-			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" {
+			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" && pathHolder == "" {
 				if detachedNode {
 					// A released first node has no staged state to resume. Keep the
 					// selected request, but stage it fresh on the newly assigned lane.
@@ -1269,6 +1277,13 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			if forkHolder != "" && (isDispatch(decision) || decision.Action == ActionJudge) {
 				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonForkHeld, DeferredBy: forkHolder}
 				identifyDecision(&decision)
+			}
+			if pathHolder != "" && isDispatch(decision) {
+				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: pathHolder, ContendedPaths: contended}
+				identifyDecision(&decision)
+			} else if isDispatch(decision) && p.writesRepo(decision) && len(p.ownPaths[item.ItemID]) > 0 {
+				// A dispatch that kept its lane and backend claims every path at once.
+				p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, p.ownPaths[item.ItemID])
 			}
 			if detachedNode && decision.Action == ActionHold {
 				// The recorded lane is historical, not a reservation for the waiting node.
@@ -1619,6 +1634,10 @@ type planner struct {
 	// forks includes live leases and unfinished examinations, then adds this plan's
 	// own dispatches. Disjoint item fences can still deliver one patch branch.
 	forks []plannedFork
+	// livePaths maps each repository file to the item holding it (committed candidate
+	// diff, conflict repair or a dispatch this plan made); ownPaths is each item's own set.
+	livePaths pathclaims.Live
+	ownPaths  map[string][]string
 	// fixerOpen is the open fixer item's id, or "" when the trunk is green. While it is
 	// set, every ordinary item holds with ReasonTrunkBroken: staging ordinary work from a
 	// base whose checks never passed is the defect the fixer exists to repair.
@@ -2100,7 +2119,7 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 func identifyDecision(decision *Decision) {
 	// A resource deferral does not move an otherwise queued item into held.
 	// Pending runs and candidates retain their independently derived positions.
-	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
+	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonPathHeld || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
 		decision.From = "queued"
 	}
 	decision.Position, decision.Transition = decision.From, decision.Action
@@ -2456,6 +2475,65 @@ func fenceAdmitsNothing(fence []string) bool {
 		}
 	}
 	return false
+}
+
+// seedLivePaths records, before any item is decided, the files every unfinished item
+// already holds: its committed candidate diff (item base to head) and its unresolved
+// non-mirror squash-conflict paths. An item parked on an owner, question, fault, closed
+// backend, repeating call, broken trunk or blocker, with no live run and no landing in
+// progress, holds nothing (D-SPS7).
+func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, faults map[string]ItemFault, root string) {
+	p.livePaths = pathclaims.Live{}
+	p.ownPaths = map[string][]string{}
+	if root == "" {
+		return
+	}
+	for idx, it := range items {
+		if p.finished(it.State) {
+			continue
+		}
+		var base, head string
+		var reports []string
+		work := works[it.ItemID]
+		live := work != nil && !work.Done
+		if work != nil && work.Candidate != nil && live {
+			base, head, reports = work.Candidate.BaseSHA, work.Candidate.HeadSHA, work.ConflictPaths
+		} else if p.latest[it.ItemID] != "" {
+			if e := p.returnedEnding(it.ItemID); e != nil && !e.Restart {
+				if ws := e.WorkerSession; ws != nil {
+					base, head = ws.BaseSHA, ws.HeadSHA
+				}
+				if e.Cause == RefusalConflict {
+					reports = p.history.endings[p.latest[it.ItemID]].ConflictPaths
+				}
+			}
+		}
+		if base == "" && len(reports) == 0 {
+			continue
+		}
+		_, faulted := faults[it.ItemID]
+		_, obstructed := p.obstacleHolds[it.ItemID]
+		_, waiting := p.waits[it.ItemID]
+		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || p.fixerOpen != "" || it.OwnerOwed != nil
+		if parked && !live {
+			continue
+		}
+		paths := pathclaims.CandidatePaths(root, base, head, reports)
+		if len(paths) == 0 {
+			continue
+		}
+		p.ownPaths[it.ItemID] = paths
+		p.livePaths.Add(pathclaims.Holder{Item: it.ItemID, Live: live, Order: idx}, paths)
+	}
+}
+
+// writesRepo answers whether the dispatch is a writing run: a workflow stage with write
+// access, or a run outside a workflow.
+func (p *planner) writesRepo(d Decision) bool {
+	if d.Workflow == nil {
+		return true
+	}
+	return d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "write"
 }
 
 // forkHeldBy finds the live or planned holder. A continuing node may reuse its

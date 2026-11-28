@@ -601,6 +601,20 @@ func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storeP
 				}
 			}
 		}
+		if found && last.Reason == "shared-path-held" {
+			// The holder is the mover (set above from deferred_by); the files name the contention.
+			var paths string
+			err := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.contended_paths'), '[]') FROM events
+ WHERE kind='drain.decision' AND object_type='item' AND object_id=? AND json_valid(payload)
+ ORDER BY seq DESC LIMIT 1`, item.ItemID).Scan(&paths)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) && !isMissingTable(err) {
+				return nil, err
+			}
+			var files []string
+			if json.Unmarshal([]byte(paths), &files) == nil && len(files) > 0 {
+				row.Why += ": " + strings.Join(files, ", ")
+			}
+		}
 		if found && (last.Reason == "eval-failed" || last.Reason == "judge-unreadable" || last.Reason == "words-missing" || last.Reason == "words-altered" || last.Reason == "idea-no-outcome") {
 			var detail string
 			err := r.QueryRow(`SELECT json_extract(payload,'$.detail') FROM events

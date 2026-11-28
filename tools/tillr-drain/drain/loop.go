@@ -2052,6 +2052,9 @@ func holdText(hold Decision) string {
 	if strings.HasPrefix(hold.Reason, ReasonSeatUnmapped+": ") {
 		return fmt.Sprintf("%s (%s; mover: %s)", hold.ItemID, hold.Reason, holdrules.For(hold.Reason).Mover)
 	}
+	if hold.Reason == ReasonPathHeld && hold.DeferredBy != "" {
+		return fmt.Sprintf("%s (%s behind %s on %s)", hold.ItemID, hold.Reason, hold.DeferredBy, strings.Join(hold.ContendedPaths, ", "))
+	}
 	if hold.DeferredBy != "" {
 		return fmt.Sprintf("%s (%s behind %s)", hold.ItemID, hold.Reason, hold.DeferredBy)
 	}
@@ -2081,7 +2084,7 @@ func heldDetail(holds []Decision) string {
 	var held, deferred []string
 	for _, hold := range holds {
 		text := holdText(hold)
-		if hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit || hold.Reason == ReasonForkHeld {
+		if hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit || hold.Reason == ReasonForkHeld || hold.Reason == ReasonPathHeld {
 			deferred = append(deferred, text)
 		} else {
 			held = append(held, text)
