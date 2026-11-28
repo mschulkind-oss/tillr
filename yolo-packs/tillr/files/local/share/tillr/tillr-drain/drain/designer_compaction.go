@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -118,7 +119,12 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		return nil, err
 	}
 	var previous *lastDesigner
+	var held bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var he error
+		if held, he = storelog.SessionHoldsCall(r, d.DesignerSessionID); he != nil {
+			return he
+		}
 		batch, e := item.ReadCommentBatch(r, d.ItemID)
 		if e != nil {
 			return e
@@ -137,6 +143,11 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 	s.Close()
 	if err != nil {
 		return nil, err
+	}
+	if held {
+		// D-LC10: compaction would drop the call a promptless resume replays.
+		l.reportf("loop: compact %s skipped: session holds an open or answered landing call\n", d.DesignerSessionID)
+		return nil, nil
 	}
 	if previous == nil || previous.SessionID != d.DesignerSessionID {
 		return nil, fmt.Errorf("designer checkpoint changed before compaction")

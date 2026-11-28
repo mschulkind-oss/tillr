@@ -376,6 +376,19 @@ func JudgmentSeen(tx *store.Tx, kind, objectType, id string) (int, error) {
 	return seen, err
 }
 
+// SessionHoldsCall reports whether any landing call recorded for the session is
+// still unfinished: offered (open, or landed and awaiting proof) or answered, with
+// neither call.delivered nor call.closed. A session compaction pass must skip such a
+// session, because compaction removes the trailing tool call that resume replays.
+func SessionHoldsCall(r *store.Reader, session string) (bool, error) {
+	var held bool
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events o
+    WHERE o.object_type='call' AND o.kind='call.offered' AND json_valid(o.payload)
+      AND json_extract(o.payload,'$.session_id')=?
+      AND NOT EXISTS(SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN ('call.delivered','call.closed')))`, session).Scan(&held)
+	return held, err
+}
+
 // GateJudgmentEpoch returns the highest transition sequence authorizing a fresh gate examination.
 func GateJudgmentEpoch(r *store.Reader, runID string) (int64, error) {
 	var seq int64

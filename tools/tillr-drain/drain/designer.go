@@ -83,7 +83,7 @@ func (l *Loop) compactDesigner(ctx context.Context, d Decision) error {
 		return nil
 	}
 	journal, err := l.ensureDesignerCompaction(ctx, d)
-	if err != nil {
+	if err != nil || journal == nil {
 		return err
 	}
 	receipt := *journal.Receipt
