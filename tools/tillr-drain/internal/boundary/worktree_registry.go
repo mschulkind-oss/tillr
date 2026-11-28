@@ -73,68 +73,16 @@ func AcquireRegistryLock(ctx context.Context, path string) (func(), error) {
 // directory or `.git` file is gone, so find it by the administrative directory's
 // backpointer rather than through the checkout.
 func UnlockRegisteredWorktree(ctx context.Context, repo, common, work string) (string, time.Time, bool, error) {
-	if common == "" {
-		resolved, err := BoundaryGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		if err != nil {
-			return "", time.Time{}, false, err
-		}
-		common = strings.TrimSpace(resolved)
+	reg, found, err := findLockedRegistration(ctx, repo, common, work)
+	if err != nil || !found {
+		return "", time.Time{}, false, err
 	}
-	absWork, err := filepath.Abs(work)
+	reason, err := os.ReadFile(filepath.Join(reg.admin, "locked"))
 	if err != nil {
 		return "", time.Time{}, false, err
 	}
-	registry := filepath.Join(common, "worktrees")
-	entries, err := os.ReadDir(registry)
-	if os.IsNotExist(err) {
-		return "", time.Time{}, false, nil
-	}
-	if err != nil {
+	if _, err := heavy.GitOutput(ctx, repo, "worktree", "unlock", reg.worktree); err != nil {
 		return "", time.Time{}, false, err
 	}
-	target := filepath.Join(absWork, ".git")
-	canonical := target
-	if parent, err := filepath.EvalSymlinks(filepath.Dir(absWork)); err == nil {
-		canonical = filepath.Join(parent, filepath.Base(absWork), ".git")
-	} else if !os.IsNotExist(err) {
-		return "", time.Time{}, false, err
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		admin := filepath.Join(registry, entry.Name())
-		lock := filepath.Join(admin, "locked")
-		info, statErr := os.Stat(lock)
-		if os.IsNotExist(statErr) {
-			continue
-		}
-		backpointer, readErr := os.ReadFile(filepath.Join(admin, "gitdir"))
-		if os.IsNotExist(readErr) {
-			continue // An incomplete registration without a path cannot name this checkout.
-		}
-		if readErr != nil {
-			return "", time.Time{}, false, readErr
-		}
-		gitfile := strings.TrimSuffix(string(backpointer), "\n")
-		if !filepath.IsAbs(gitfile) {
-			gitfile = filepath.Join(admin, gitfile)
-		}
-		path := filepath.Clean(gitfile)
-		if path != canonical && path != target {
-			continue
-		}
-		if statErr != nil {
-			return "", time.Time{}, false, statErr
-		}
-		reason, err := os.ReadFile(lock)
-		if err != nil {
-			return "", time.Time{}, false, err
-		}
-		if _, err := heavy.GitOutput(ctx, repo, "worktree", "unlock", filepath.Dir(path)); err != nil {
-			return "", time.Time{}, false, err
-		}
-		return strings.TrimSpace(string(reason)), info.ModTime(), true, nil
-	}
-	return "", time.Time{}, false, nil
+	return strings.TrimSpace(string(reason)), reg.lock.ModTime(), true, nil
 }

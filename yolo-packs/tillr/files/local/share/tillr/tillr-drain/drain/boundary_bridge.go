@@ -218,6 +218,10 @@ func listWorktreesLocked(ctx context.Context, repo string) ([]Worktree, error) {
 	return boundary.ListWorktreesLocked(ctx, repo)
 }
 
+func releaseAbandonedRegistration(ctx context.Context, repo, work string) error {
+	return boundary.ReleaseAbandonedRegistration(ctx, repo, work)
+}
+
 func boundaryGit(ctx context.Context, dir string, args ...string) (string, error) {
 	return boundary.BoundaryGit(ctx, dir, args...)
 }

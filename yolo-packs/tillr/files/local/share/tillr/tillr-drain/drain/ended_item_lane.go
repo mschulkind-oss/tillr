@@ -778,6 +778,13 @@ func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate
 		}
 	}
 	return withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+		// Git neither removes nor prunes a locked registration, so deleting the directory
+		// of one would leave the branch claimed by a path that no longer exists. An
+		// abandoned "initializing" lock is released first; any other lock leaves the
+		// directory and its registration alone.
+		if err := releaseAbandonedRegistration(ctx, l.cfg.Root, worktree); err != nil {
+			return err
+		}
 		if _, err := l.git(ctx, l.cfg.Root, "worktree", "remove", "--force", worktree); err != nil {
 			if rmErr := os.RemoveAll(worktree); rmErr != nil {
 				return fmt.Errorf("git worktree remove: %v; remove dir: %w", err, rmErr)

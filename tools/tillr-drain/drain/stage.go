@@ -1393,6 +1393,13 @@ func (s *LaneStager) clearWorktree(ctx context.Context, worktree string) error {
 	if err := authorizeWorktreeRoot(s.Root); err != nil {
 		return err
 	}
+	// A `git worktree add` killed mid-checkout leaves its registration locked
+	// "initializing", which neither remove nor prune clears; with no live process holding
+	// it, it is unlocked here. A registration a live process holds, or one locked on
+	// purpose, is refused before anything is deleted.
+	if err := releaseAbandonedRegistration(ctx, s.Root, worktree); err != nil {
+		return err
+	}
 	// A worktree that is not registered answers "not a working tree" and is removed below; a
 	// registered one that git refuses to remove has its directory removed here and its
 	// registration pruned after.
