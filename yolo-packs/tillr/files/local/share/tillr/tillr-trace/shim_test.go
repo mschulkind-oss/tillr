@@ -339,3 +339,69 @@ func TestBashShimSourcesSeatBashEnv(t *testing.T) {
 		t.Fatalf("with TILLR_TRACE_DIR: got %+v", res)
 	}
 }
+
+func writeShimLog(t *testing.T, loopDir, runID string, lines ...string) {
+	t.Helper()
+	dir := filepath.Join(loopDir, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shim-refusals.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRefusalsReportsCountsAndBypasses(t *testing.T) {
+	loop := t.TempDir()
+	writeShimLog(t, loop, "run-a",
+		`{"kind":"shim.refusal","run_id":"run-a","lane_id":"l1","item_id":"i1","tool":"git","rule":"shared-ref-write"}`,
+		`{"kind":"shim.refusal","run_id":"run-a","lane_id":"l1","item_id":"i1","tool":"git","rule":"shared-ref-write"}`,
+		`{"kind":"shim.bypass","run_id":"run-a","lane_id":"l1","item_id":"i1","tool":"git","rule":"shared-ref-write","reason":"scratch ref"}`)
+	writeShimLog(t, loop, "run-b",
+		`{"kind":"shim.refusal","lane_id":"l2","item_id":"i2","tool":"git","rule":"shared-ref-write"}`,
+		`not json`)
+	rep := qRefusals(loop, 0)
+	if rep.RunsScanned != 2 || len(rep.Refusals) != 1 || rep.Refusals[0].Count != 3 {
+		t.Fatalf("report = %+v", rep)
+	}
+	g := rep.Refusals[0]
+	if len(g.Lanes) != 2 || len(g.Runs) != 2 {
+		t.Fatalf("group = %+v", g)
+	}
+	if len(rep.Bypasses) != 1 || rep.Bypasses[0].Reason != "scratch ref" {
+		t.Fatalf("bypasses = %+v", rep.Bypasses)
+	}
+	if got := qRefusals(loop, 1); got.RunsScanned != 1 {
+		t.Fatalf("limit not applied: %+v", got)
+	}
+}
+
+func TestRunDocumentCarriesShimRecords(t *testing.T) {
+	loop := t.TempDir()
+	writeShimLog(t, loop, "run-x",
+		`{"kind":"shim.refusal","lane_id":"l","tool":"rm","rule":"protected-path"}`,
+		`{"kind":"shim.bypass","tool":"rm","rule":"protected-path","reason":"cleanup"}`)
+	refs, byps := runShimRecords("run-x", []string{filepath.Join(loop, "run-x")})
+	if len(refs) != 1 || len(byps) != 1 || refs[0].RunID != "run-x" || byps[0].Reason != "cleanup" {
+		t.Fatalf("refs=%+v byps=%+v", refs, byps)
+	}
+	refs, byps = runShimRecords("run-none", []string{filepath.Join(loop, "run-none")})
+	if refs == nil || byps == nil || len(refs)+len(byps) != 0 {
+		t.Fatalf("absent log must give empty non-nil lists")
+	}
+	lines := strings.Join(renderShimLines(runShimRecords("run-x", []string{filepath.Join(loop, "run-x")})), "\n")
+	if !strings.Contains(lines, "rm/protected-path") || !strings.Contains(lines, "cleanup") {
+		t.Fatalf("lines = %q", lines)
+	}
+}
+
+func TestRefusalsCLINoStoreNeeded(t *testing.T) {
+	loop := t.TempDir()
+	writeShimLog(t, loop, "run-a", `{"kind":"shim.refusal","tool":"go","rule":"whole-suite"}`)
+	if rc := runCLI([]string{"refusals", "--loop-dir", loop, "--json"}); rc != 0 {
+		t.Fatalf("rc=%d", rc)
+	}
+	if rc := runCLI([]string{"refusals", "--bogus"}); rc != 2 {
+		t.Fatalf("rc=%d", rc)
+	}
+}

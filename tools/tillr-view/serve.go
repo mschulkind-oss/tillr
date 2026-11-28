@@ -1901,6 +1901,10 @@ type runData struct {
 	// about the run, oldest first.
 	Timing   runTiming       `json:"timing"`
 	Schedule []scheduleEntry `json:"schedule"`
+	// ShimRefusals and ShimBypasses are the lane shims' records for this run, read through tillr-trace.
+	// They appear on Run Detail only, never on status or Home (OQ-LS4).
+	ShimRefusals []shimRecord `json:"shim_refusals"`
+	ShimBypasses []shimRecord `json:"shim_bypasses"`
 }
 
 type runDetail struct {
@@ -1980,7 +1984,9 @@ func (s *server) runPayload(r *store.Reader, req *http.Request) (any, *apiFailur
 			UsageTokens: run.UsageTokens,
 			CostUSD:     run.CostUSD,
 		},
-		ClaimChecks: []claimView{},
+		ClaimChecks:  []claimView{},
+		ShimRefusals: []shimRecord{},
+		ShimBypasses: []shimRecord{},
 	}
 	saved, err := preserved.ReadPreservedWork(r)
 	if err != nil {
@@ -2010,6 +2016,12 @@ func (s *server) runPayload(r *store.Reader, req *http.Request) (any, *apiFailur
 		}
 		out.ClaimChecks = append(out.ClaimChecks, claimView{c.ClaimText, c.ObservedStatus,
 			c.DiscrepancyReason, state, c.ObservedAt})
+	}
+	if len(read.ShimRefusals) > 0 {
+		out.ShimRefusals = read.ShimRefusals
+	}
+	if len(read.ShimBypasses) > 0 {
+		out.ShimBypasses = read.ShimBypasses
 	}
 	out.Cost = costView{Tokens: run.UsageTokens, CostTotalUSD: run.CostUSD,
 		Note: "the store holds the run's total tokens and cost; a turn count comes from the run's own log"}

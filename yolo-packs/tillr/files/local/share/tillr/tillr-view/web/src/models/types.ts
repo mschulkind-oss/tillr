@@ -1024,7 +1024,21 @@ export interface SavedWork {
   pruned?: boolean;
 }
 
+/** One shim.refusal or shim.bypass line of a run's shim-refusals.jsonl. */
+export interface ShimRecord {
+  kind: string;
+  ts: number;
+  lane_id?: string;
+  tool: string;
+  rule: string;
+  reason?: string;
+  argv?: string[];
+  target?: string;
+}
+
 export interface RunData {
+  shim_refusals?: ShimRecord[];
+  shim_bypasses?: ShimRecord[];
   usage?: RunUsage;
   preserved_work?: SavedWork[];
   run: RunDetail;

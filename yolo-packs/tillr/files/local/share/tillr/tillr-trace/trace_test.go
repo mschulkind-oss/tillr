@@ -1217,7 +1217,7 @@ func TestRunDocumentIsTheShapeTillrViewReads(t *testing.T) {
 	makeStore(t, store, []storeRunSeed{{runID: "run-doc-1", itemID: "574", laneID: "lane-1"}})
 
 	doc := runJSONDoc(t, "--trace-root", root, "--store", store, "run", "run-doc-1")
-	if len(doc) != 3 || doc["run"] == nil || doc["events"] == nil || doc["claims"] == nil {
+	if len(doc) != 5 || doc["shim_refusals"] == nil || doc["shim_bypasses"] == nil || doc["run"] == nil || doc["events"] == nil || doc["claims"] == nil {
 		t.Fatalf("unexpected doc keys: %v", doc)
 	}
 	runObj := doc["run"].(map[string]any)

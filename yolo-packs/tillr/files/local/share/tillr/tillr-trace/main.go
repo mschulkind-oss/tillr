@@ -1,25 +1,28 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
 
 const mainUsage = `usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
-                   {tick,audit,run,cost,discrepancies} ...
+                   {tick,audit,run,cost,discrepancies,refusals} ...
 
 Answers over recorded run artifacts, read on demand. Never a source of truth,
 and keeps nothing: every command reads the artifacts it needs and writes no file.
 
 positional arguments:
-  {tick,audit,run,cost,discrepancies}
+  {tick,audit,run,cost,discrepancies,refusals}
     tick                one tick, in order
     audit               one run: asked, ran, changed, cost
     run                 one run's row, events and claims, as JSON (what tillr-view reads)
     cost                per lane, per model, per route
     discrepancies       claims the record does not support
+    refusals            lane-shim refusals per (tool, rule) and every recorded bypass
 
 options:
   -h, --help            show this help message and exit
@@ -43,7 +46,9 @@ func subHelp(cmd string) string {
 	case "audit":
 		return "usage: tillr-trace audit [-h] run_id\n\noptions:\n  -h, --help  show this help message and exit\n"
 	case "run":
-		return "usage: tillr-trace run [-h] run_id\n\noptions:\n  -h, --help  show this help message and exit\n"
+		return "usage: tillr-trace run [-h] [--json] run_id\n\nPrints the run as one JSON document, including shim_refusals and shim_bypasses read from the run's shim-refusals.jsonl.\n\noptions:\n  -h, --help  show this help message and exit\n  --json      accepted for symmetry; the run document is always JSON\n"
+	case "refusals":
+		return fmt.Sprintf("usage: tillr-trace refusals [-h] [--runs N] [--loop-dir LOOP_DIR] [--json]\n\nScans <loop-dir>/run-*/shim-refusals.jsonl on demand and reports refusal counts per (tool, rule) and every shim.bypass with its reason. Writes nothing.\n\noptions:\n  -h, --help           show this help message and exit\n  --runs N             %s\n  --loop-dir LOOP_DIR  the drain's per-run record directory (default: the store's sibling loop)\n  --json               print JSON instead of text\n", runsHelp())
 	case "cost":
 		return fmt.Sprintf("usage: tillr-trace cost [-h] [--runs N]\n\noptions:\n  -h, --help  show this help message and exit\n  --runs N    %s\n", runsHelp())
 	case "discrepancies":
@@ -126,9 +131,9 @@ func runCLI(args []string) int {
 	rest := args[i+1:]
 
 	switch cmd {
-	case "tick", "audit", "run", "cost", "discrepancies":
+	case "tick", "audit", "run", "cost", "discrepancies", "refusals":
 	default:
-		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies')", cmd))
+		return dieUsage(fmt.Sprintf("argument command: invalid choice: '%s' (choose from 'tick', 'audit', 'run', 'cost', 'discrepancies', 'refusals')", cmd))
 	}
 
 	// Parse subcommand arguments.
@@ -139,6 +144,7 @@ func runCLI(args []string) int {
 		runsN     = DefaultRuns
 		since     string
 		allClaims bool
+		asJSON    bool
 	)
 
 	var pos []string
@@ -168,6 +174,38 @@ func runCLI(args []string) int {
 			if name == "--last" && !hasEq {
 				tickLast = true
 			} else {
+				return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
+			}
+		case "run":
+			if name == "--json" && !hasEq {
+				asJSON = true
+			} else {
+				return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
+			}
+		case "refusals":
+			switch name {
+			case "--json":
+				if hasEq {
+					return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
+				}
+				asJSON = true
+			case "--loop-dir":
+				v, ok := needVal("--loop-dir")
+				if !ok {
+					return dieUsage("argument --loop-dir: expected one argument")
+				}
+				loopDir = v
+			case "--runs":
+				v, ok := needVal("--runs")
+				if !ok {
+					return dieUsage("argument --runs: expected one argument")
+				}
+				n, err := strconv.Atoi(v)
+				if err != nil {
+					return dieUsage(fmt.Sprintf("argument --runs: invalid int value: '%s'", v))
+				}
+				runsN = n
+			default:
 				return dieUsage(fmt.Sprintf("unrecognized arguments: %s", arg))
 			}
 		case "cost":
@@ -231,10 +269,30 @@ func runCLI(args []string) int {
 			return dieUsage(fmt.Sprintf("unrecognized arguments: %s", strings.Join(pos[1:], " ")))
 		}
 		runID = pos[0]
-	case "cost", "discrepancies":
+	case "cost", "discrepancies", "refusals":
 		if len(pos) > 0 {
 			return dieUsage(fmt.Sprintf("unrecognized arguments: %s", strings.Join(pos, " ")))
 		}
+	}
+
+	_ = asJSON
+	if cmd == "refusals" {
+		dir := loopDir
+		if dir == "" {
+			dir = filepath.Join(filepath.Dir(storePath), "loop")
+		}
+		report := qRefusals(dir, runsN)
+		if asJSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetEscapeHTML(false)
+			if err := enc.Encode(report); err != nil {
+				fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
+				return 1
+			}
+		} else {
+			fmt.Println(renderRefusals(report))
+		}
+		return 0
 	}
 
 	corpus, err := newCorpus(traceRoot, storePath, loopDir)
@@ -267,12 +325,18 @@ func runCLI(args []string) int {
 		if corpus.known(runID) {
 			corpus.load([]string{runID}, nil, true)
 		}
-		fmt.Println(renderAudit(qAudit(corpus.DB, runID)))
+		audit := renderAudit(qAudit(corpus.DB, runID))
+		if refs, byps := runShimRecords(runID, corpus.runDirs()[runID]); len(refs)+len(byps) > 0 {
+			audit += "\n" + strings.Join(renderShimLines(refs, byps), "\n")
+		}
+		fmt.Println(audit)
 	case "run":
 		if corpus.known(runID) {
 			corpus.load([]string{runID}, nil, true)
 		}
-		if err := writeRun(qRun(corpus.DB, runID), os.Stdout); err != nil {
+		doc := qRun(corpus.DB, runID)
+		doc.ShimRefusals, doc.ShimBypasses = runShimRecords(runID, corpus.runDirs()[runID])
+		if err := writeRun(doc, os.Stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "tillr-trace: error: %v\n", err)
 			return 1
 		}

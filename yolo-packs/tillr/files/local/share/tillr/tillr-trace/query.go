@@ -217,6 +217,9 @@ type RunDocument struct {
 	Run    *RunMeta   `json:"run"`
 	Claims []RunClaim `json:"claims"`
 	Events []RunEvent `json:"events"`
+
+	ShimRefusals []ShimRecord `json:"shim_refusals"`
+	ShimBypasses []ShimRecord `json:"shim_bypasses"`
 }
 
 func qRun(db *sql.DB, runID string) RunDocument {
@@ -232,6 +235,9 @@ func qRun(db *sql.DB, runID string) RunDocument {
 			Run:    nil,
 			Claims: []RunClaim{},
 			Events: []RunEvent{},
+
+			ShimRefusals: []ShimRecord{},
+			ShimBypasses: []ShimRecord{},
 		}
 	}
 
@@ -287,6 +293,9 @@ func qRun(db *sql.DB, runID string) RunDocument {
 		Run:    run,
 		Claims: claims,
 		Events: events,
+
+		ShimRefusals: []ShimRecord{},
+		ShimBypasses: []ShimRecord{},
 	}
 }
 

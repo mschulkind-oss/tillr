@@ -15,6 +15,7 @@ import { RefusalState, refusalCode } from "./RefusalState";
 import { RunUsageFigures, UsageSummary } from "./Usage";
 import { DependencyLinks } from "./DependencyLinks";
 import { PreservedWork } from "./PreservedWork";
+import { ShimRefusalsPanel } from "./ShimRefusalsPanel";
 import { ItemGraph } from "./ItemGraph";
 import { DrainScheduleLedger, TimeOrderStream, WallTimeCard } from "./RunTiming";
 
@@ -252,6 +253,7 @@ export function RunPage({ id, route, live, paused }: { id: string; route: string
       <RunUsageFigures usage={data.usage} />
       <WallTimeCard timing={data.timing} />
       <PreservedWork records={data.preserved_work ?? []} />
+      <ShimRefusalsPanel refusals={data.shim_refusals ?? []} bypasses={data.shim_bypasses ?? []} />
       <nav aria-label="Run artifacts">{["brief", "fence", "base_sha", "request", "gate.verdict", "land.attempt"].map(kind => <button key={kind} onClick={() => setParam("artifact", kind)}>Open {kind}</button>)}</nav>
       {timeline.error ? <p role="alert">Timeline refused: {timeline.error.message}</p> : !timeline.data ? <p>Reading timeline spans…</p> : null}
       {gate.error ? <p role="alert">Gate refused: {gate.error.message}</p> : !gate.data ? <p>Reading gate spans…</p> : null}

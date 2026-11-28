@@ -1522,6 +1522,21 @@ type runTrace struct {
 	Row    runIndex
 	Events []obsEvent
 	Claims []claimCheck
+	// ShimRefusals and ShimBypasses are the run's shim-refusals.jsonl lines as tillr-trace read them.
+	ShimRefusals []shimRecord
+	ShimBypasses []shimRecord
+}
+
+// shimRecord is one shim.refusal or shim.bypass line of a run, in the shape the Run Detail page shows.
+type shimRecord struct {
+	Kind   string   `json:"kind"`
+	TS     float64  `json:"ts"`
+	LaneID string   `json:"lane_id,omitempty"`
+	Tool   string   `json:"tool"`
+	Rule   string   `json:"rule"`
+	Reason string   `json:"reason,omitempty"`
+	Argv   []string `json:"argv,omitempty"`
+	Target string   `json:"target,omitempty"`
 }
 
 // run reads one run's artifacts. Each call parses them again, so a handler reads once and
@@ -1567,6 +1582,8 @@ func (t *traceReader) run(runID string) (runTrace, error) {
 			DiscrepancyReason *string `json:"discrepancy_reason"`
 			ObservedAt        string  `json:"observed_at"`
 		} `json:"claims"`
+		ShimRefusals []shimRecord `json:"shim_refusals"`
+		ShimBypasses []shimRecord `json:"shim_bypasses"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return runTrace{}, fmt.Errorf("%s run %s answered a document that is not the run shape: %v", t.bin, runID, err)
@@ -1588,6 +1605,7 @@ func (t *traceReader) run(runID string) (runTrace, error) {
 		out.Events = append(out.Events, obsEvent{ObsID: e.ObsID, Kind: e.Kind, TSStart: e.TSStart, TSEnd: e.TSEnd,
 			DurationMS: e.DurationMS, Seam: e.Seam, SpanID: e.SpanID, Summary: e.Summary, Payload: string(e.Payload)})
 	}
+	out.ShimRefusals, out.ShimBypasses = doc.ShimRefusals, doc.ShimBypasses
 	for _, c := range doc.Claims {
 		reason := ""
 		if c.DiscrepancyReason != nil {
