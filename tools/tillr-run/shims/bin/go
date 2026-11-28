@@ -1,0 +1,8 @@
+#!/bin/sh
+# Lane shim: go refuses unnarrowed whole-module `go test` runs and unnarrowed runs of a package
+# with more than 25 tests when the loop staged no suite grant for the module (go/whole-suite);
+# every other go command reaches the next go on PATH.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/paths.sh"
+. "$TILLR_SHIM_DIR/lib/go.sh"
+shim_main_go "$@"

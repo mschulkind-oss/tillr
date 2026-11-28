@@ -758,6 +758,9 @@ func RunShard(
 
 // Run executes the uncached or cached sharded test runner.
 func Run(module string, count int, durations map[string]map[string]float64, scratch, timeout string, opts RunOptions) ([]TestEvent, error) {
+	if err := CheckWholeSuiteWorkerRefusal(module); err != nil {
+		return nil, err
+	}
 	opts = opts.normalized()
 	if opts.Cache {
 		return RunCached(module, count, durations, scratch, timeout, opts)

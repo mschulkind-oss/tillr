@@ -1,0 +1,209 @@
+# go.sh — the whole-suite guardrail (OQ-LS2, OQ-ER2). POSIX sh. Sourced after paths.sh.
+#
+# go/whole-suite has no bypass variable: only a loop-written suite grant lets a lane run a whole
+# module. A grant is the file $TILLR_LOOP_STORE/suite-grants/<run id>/<module with / as __>.json;
+# a run spends it once, by renaming it to <name>.used.
+
+# shim__go_count <dir>: how many top-level Test, Fuzz and Example functions the *_test.go files
+# directly in <dir> declare.
+shim__go_count() {
+    __gn=0
+    for __gf in "$1"/*_test.go; do
+        [ -f "$__gf" ] || continue
+        while IFS= read -r __gl || [ -n "$__gl" ]; do
+            case $__gl in
+                'func Test'* | 'func Fuzz'* | 'func Example'*)
+                    __gr=${__gl#func }
+                    __gr=${__gr#Test}
+                    __gr=${__gr#Fuzz}
+                    __gr=${__gr#Example}
+                    case $__gr in
+                        '(' | '('* | [!a-z]*'('*) __gn=$((__gn + 1)) ;;
+                    esac
+                    ;;
+            esac
+        done <"$__gf"
+    done
+    printf '%s\n' "$__gn"
+}
+
+# shim__go_narrow <pattern>: does a -run pattern select fewer than every test?
+shim__go_narrow() {
+    __gp=$(printf '%s' "$1" | tr -d '^$()[:space:]')
+    case $__gp in
+        '' | . | '.*' | '.+' | '.*.*') return 1 ;;
+    esac
+    return 0
+}
+
+# shim__go_module <dir>: the directory holding the go.mod that governs <dir>.
+shim__go_module() {
+    __gm=$1
+    while :; do
+        if [ -f "$__gm/go.mod" ]; then
+            printf '%s\n' "$__gm"
+            return 0
+        fi
+        [ "$__gm" = / ] && return 1
+        __gm=${__gm%/*}
+        [ -n "$__gm" ] || __gm=/
+    done
+}
+
+# shim__go_repo_module <module dir>: is it a module of the repository (not a fixture under $TMPDIR
+# or the run scratch)? Prints its path relative to the lane target or the repository root.
+shim__go_repo_module() {
+    __gq=$1
+    [ "${TILLR_GIT_LANDING:-}" = 1 ] || return 1
+    shim_within "$__gq" "${TILLR_SCRATCH_DIR:-}" && return 1
+    if [ -n "${TMPDIR:-}" ]; then
+        __gt=$(shim_phys "$TMPDIR" 1)
+        # A TMPDIR that contains the lane or the repository is not a fixture directory.
+        if shim_within "$__gq" "$__gt" && ! shim_within "${TILLR_TARGET_DIR:-/nonexistent}" "$__gt" &&
+            ! shim_within "${TILLR_REPO_ROOT:-/nonexistent}" "$__gt"; then
+            return 1
+        fi
+    fi
+    for __gz in "${TILLR_TARGET_DIR:-}" "${TILLR_REPO_ROOT:-}"; do
+        [ -n "$__gz" ] || continue
+        if shim_within "$__gq" "$__gz"; then
+            __gx=${__gq#"$__gz"}
+            __gx=${__gx#/}
+            printf '%s\n' "${__gx:-.}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# shim__go_grant <rel module>: spend the loop's suite grant for this run and module, if any.
+shim__go_grant() {
+    [ -n "${TILLR_LOOP_STORE:-}" ] && [ -n "${TILLR_RUN_ID:-}" ] || return 1
+    __gg=$TILLR_LOOP_STORE/suite-grants/$TILLR_RUN_ID/$(printf '%s' "$1" | sed 's|/|__|g').json
+    [ -f "$__gg" ] || return 1
+    __gv=$(shim_resolve mv) || return 1
+    "$__gv" "$__gg" "$__gg.used" 2>/dev/null
+}
+
+# shim__go_edited <module dir>: a `go test ... -run` line per package directory whose *_test.go
+# files this lane edited (committed since main, staged, modified or untracked).
+shim__go_edited() {
+    __ge_git=$(shim_resolve git) || return 0
+    __ge_base=$("$__ge_git" -C "$1" merge-base HEAD main 2>/dev/null) || __ge_base=HEAD
+    __ge_files=$({
+        "$__ge_git" -C "$1" diff --name-only --relative "$__ge_base" 2>/dev/null
+        "$__ge_git" -C "$1" ls-files -o --exclude-standard 2>/dev/null
+    } | sed -n '/_test\.go$/p' | sort -u)
+    __ge_dirs=
+    for __ge_f in $__ge_files; do
+        case $__ge_f in */*) __ge_d=${__ge_f%/*} ;; *) __ge_d=. ;; esac
+        case " $__ge_dirs " in *" $__ge_d "*) ;; *) __ge_dirs="$__ge_dirs $__ge_d" ;; esac
+    done
+    for __ge_d in $__ge_dirs; do
+        __ge_names=
+        for __ge_f in $__ge_files; do
+            case $__ge_f in */*) __ge_fd=${__ge_f%/*} ;; *) __ge_fd=. ;; esac
+            [ "$__ge_fd" = "$__ge_d" ] && [ -f "$1/$__ge_f" ] || continue
+            __ge_names="$__ge_names $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(.*/\1/p' "$1/$__ge_f")"
+        done
+        __ge_names=$(printf '%s\n' $__ge_names | sort -u | tr '\n' '|')
+        __ge_names=${__ge_names%|}
+        [ -n "$__ge_names" ] || continue
+        case $__ge_d in .) __ge_pkg=. ;; *) __ge_pkg=./$__ge_d ;; esac
+        printf '         cd %s && go test %s -run '"'"'^(%s)$'"'"'\n' "$__ge_rel" "$__ge_pkg" "$__ge_names"
+    done
+}
+
+# shim__go_judge args...: 0 passes the command through; 1 refuses with SHIM_WHY and SHIM_HIT.
+shim__go_judge() {
+    __gj_all=$*
+    __gj_dir=$(pwd -P)
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -C) __gj_dir=${2:-.}; shift; [ $# -gt 0 ] && shift ;;
+            -C=*) __gj_dir=${1#-C=}; shift ;;
+            -*) shift ;;
+            *) break ;;
+        esac
+        case $__gj_dir in /*) ;; *) __gj_dir=$(pwd -P)/$__gj_dir ;; esac
+    done
+    [ "${1:-}" = test ] || return 0
+    shift
+    __gj_run= __gj_pkgs= __gj_pass=0
+    while [ $# -gt 0 ]; do
+        __gj_a=$1
+        shift
+        case $__gj_a in
+            -args | --args) break ;;
+            -c | --c | -list | --list | -list=* | --list=* | -h | -help | --help | -n | --n) __gj_pass=1 ;;
+            -exec | --exec)
+                [ "${1:-}" = true ] && __gj_pass=1
+                [ $# -gt 0 ] && shift
+                ;;
+            -exec=true | --exec=true) __gj_pass=1 ;;
+            -run | --run)
+                if shim__go_narrow "${1:-}"; then __gj_run=1; fi
+                [ $# -gt 0 ] && shift
+                ;;
+            -run=* | --run=*)
+                if shim__go_narrow "${__gj_a#*=}"; then __gj_run=1; fi
+                ;;
+            -*=*) ;;
+            -*)
+                __gj_f=${__gj_a#-}
+                __gj_f=${__gj_f#-}
+                case $__gj_f in
+                    C | run | exec | tags | count | timeout | p | parallel | bench | benchtime | cpu | o | vet | coverprofile | covermode | coverpkg | mod | modfile | ldflags | gcflags | asmflags | gccgoflags | skip | shuffle | blockprofile | blockprofilerate | cpuprofile | memprofile | memprofilerate | mutexprofile | mutexprofilefraction | outputdir | trace | fuzz | fuzztime | fuzzminimizetime | pkgdir | toolexec | overlay | installsuffix | test.*)
+                        [ $# -gt 0 ] && shift
+                        ;;
+                esac
+                ;;
+            *) __gj_pkgs="$__gj_pkgs $(shim__q "$__gj_a")" ;;
+        esac
+    done
+    [ "$__gj_pass" = 1 ] && return 0
+    [ "$__gj_run" = 1 ] && return 0
+    __gj_mod=$(shim__go_module "$__gj_dir") || return 0
+    __gj_mod=$(shim_phys "$__gj_mod" 1)
+    __ge_rel=$(shim__go_repo_module "$__gj_mod") || return 0
+    [ -n "$__gj_pkgs" ] || __gj_pkgs=" ."
+    __gj_total=0 __gj_whole=0
+    eval "set -- $__gj_pkgs"
+    for __gj_p in "$@"; do
+        case $__gj_p in
+            *...*) __gj_whole=1 ;;
+            . | ./* | ../* | /*)
+                case $__gj_p in /*) __gj_pd=$__gj_p ;; *) __gj_pd=$__gj_dir/$__gj_p ;; esac
+                [ -d "$__gj_pd" ] || continue
+                __gj_total=$((__gj_total + $(shim__go_count "$__gj_pd")))
+                ;;
+        esac
+    done
+    if [ "$__gj_whole" != 1 ] && [ "$__gj_total" -le 25 ]; then
+        return 0
+    fi
+    shim__go_grant "$__ge_rel" && return 0
+    SHIM_HIT=$__ge_rel
+    if [ "$__gj_whole" = 1 ]; then
+        SHIM_WHY="unsharded \`go test ${__gj_all#test }\` in \`$__ge_rel\` bypasses the machine-wide test slot pool; the gate runs the affected suites once and returns any failing case to this session"
+    else
+        SHIM_WHY="an unnarrowed \`go test\` of $__gj_total tests in \`$__ge_rel\` bypasses the machine-wide test slot pool; the gate runs the affected suites once and returns any failing case to this session"
+    fi
+    SHIM_EDITED=$(shim__go_edited "$__gj_mod")
+    return 1
+}
+
+shim_main_go() {
+    shim__go_judge "$@" && shim_forward go "$@"
+    __gw_remedy="run \`cd $SHIM_HIT && go test -exec true ./...\` to compile-check the module"
+    if [ -n "$SHIM_EDITED" ]; then
+        __gw_remedy="$__gw_remedy, and the tests you edited:
+$SHIM_EDITED"
+    else
+        __gw_remedy="$__gw_remedy, and \`cd $SHIM_HIT && go test ./<pkg> -run '^TestName\$'\` for a named test."
+    fi
+    __gw_remedy="$__gw_remedy
+  For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
+    # No shim_guard: TILLR_SHIM_BYPASS_GO_WHOLE_SUITE is never honored (OQ-ER2).
+    shim_refuse go whole-suite "$SHIM_WHY" "$__gw_remedy" "$SHIM_HIT" "$@"
+}

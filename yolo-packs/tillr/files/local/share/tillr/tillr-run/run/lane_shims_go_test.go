@@ -1,0 +1,120 @@
+package run
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func writeTests(t *testing.T, dir string, n int) {
+	t.Helper()
+	var b strings.Builder
+	b.WriteString("package mod\n\nimport \"testing\"\n\n")
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&b, "func TestCase%d(t *testing.T) {}\n\n", i)
+	}
+	b.WriteString("func helperTestNot(t *testing.T) {}\n")
+	mustWrite(t, filepath.Join(dir, "cases_test.go"), b.String(), 0o644)
+}
+
+func TestGoShimWholeSuite(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	big := filepath.Join(mod, "big")
+	small := filepath.Join(mod, "small")
+	writeTests(t, big, 26)
+	writeTests(t, small, 25)
+	fx := filepath.Join(filepath.Dir(r.realBin), "tmp", "fx")
+	mustWrite(t, filepath.Join(fx, "go.mod"), "module fx\n\ngo 1.21\n", 0o644)
+	writeTests(t, fx, 40)
+	// Edited tests: an untracked test file in the lane.
+	mustWrite(t, filepath.Join(mod, "edited", "edited_test.go"), "package mod\n\nimport \"testing\"\n\nfunc TestEditedOne(t *testing.T) {}\n", 0o644)
+
+	refused := []string{
+		"cd tools/mod && go test ./...",
+		"cd tools/mod && go test -count=1 -v ./...",
+		"cd tools/mod && go test ./big",
+		"cd tools/mod && go test -run . ./big",
+		"cd tools/mod && go test -run '.*' ./...",
+		"go -C tools/mod test ./...",
+		"cd tools/mod/big && go test",
+		"cd tools/mod && go test -skip TestCase1 -timeout 5m ./...",
+		"cd tools/mod && TILLR_SHIM_BYPASS_GO_WHOLE_SUITE='the whole module is needed here' go test ./...",
+	}
+	passed := []string{
+		"cd tools/mod && go build ./...",
+		"cd tools/mod && go vet ./...",
+		"cd tools/mod && go list ./...",
+		"cd tools/mod && go tool cover -h",
+		"cd tools/mod && go test -c ./big",
+		"cd tools/mod && go test -exec true ./...",
+		"cd tools/mod && go test ./big -run '^TestCase3$'",
+		"cd tools/mod && go test -run=TestCase3 ./...",
+		"cd tools/mod && go test ./small",
+		"cd tools/mod && go test -list . ./...",
+		"cd " + fx + " && go test ./...",
+		"cd " + fx + " && go test -count=1 .",
+	}
+	for _, shell := range []string{"/bin/sh", "bash"} {
+		for _, cmd := range refused {
+			cmd = "cd " + r.lane1 + " && " + cmd
+			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
+			if code != 1 || strings.Contains(out, "real-go") || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
+				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "shards tools/mod -k 6") {
+				t.Errorf("%s %q: exit %d out %q err %q", shell, cmd, code, out, errOut)
+			}
+			if strings.Contains(errOut, "TILLR_SHIM_BYPASS") {
+				t.Errorf("the refusal advertises a bypass variable: %q", errOut)
+			}
+		}
+		for _, cmd := range passed {
+			if !strings.HasPrefix(cmd, "cd /") {
+				cmd = "cd " + r.lane1 + " && " + cmd
+			}
+			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
+			if code != 0 || !strings.Contains(out, "real-go") {
+				t.Errorf("%s %q: exit %d out %q err %q", shell, cmd, code, out, errOut)
+			}
+		}
+	}
+	// The diff-derived command names edited tests.
+	_, errOut, _ := r.sh(t, "cd "+r.lane1+"/tools/mod && go test ./...")
+	if !strings.Contains(errOut, "go test ./edited -run '^(TestEditedOne)$'") {
+		t.Errorf("no diff-derived -run command: %q", errOut)
+	}
+	log := r.refusals(t)
+	for _, want := range []string{`"kind":"shim.refusal"`, `"tool":"go"`, `"rule":"whole-suite"`, `"target":"tools/mod"`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("refusal log lacks %s: %s", want, log)
+		}
+	}
+	if strings.Contains(log, `"kind":"shim.bypass"`) {
+		t.Errorf("a whole-suite bypass was recorded: %s", log)
+	}
+	// A loop-written grant lets one run through.
+	grant := filepath.Join(r.store, "suite-grants", "run-1", "tools__mod.json")
+	mustWrite(t, grant, `{"module":"tools/mod","reason":"broad change","granted_by":"drain"}`, 0o644)
+	out, errOut, code := r.sh(t, "cd "+r.lane1+"/tools/mod && go test ./...")
+	if code != 0 || !strings.Contains(out, "real-go") {
+		t.Errorf("granted run: exit %d out %q err %q", code, out, errOut)
+	}
+	if !exists(grant+".used") || exists(grant) {
+		t.Errorf("grant was not spent")
+	}
+	if _, _, code := r.sh(t, "cd "+r.lane1+"/tools/mod && go test ./..."); code != 1 {
+		t.Errorf("a spent grant allowed a second run: exit %d", code)
+	}
+}
+
+func TestGoShimOffForARunThatDoesNotLand(t *testing.T) {
+	r := newLaneRigWith(t, false)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	if out, _, code := r.sh(t, "cd "+mod+" && go test ./..."); code != 0 || !strings.Contains(out, "real-go") {
+		t.Errorf("exit %d out %q", code, out)
+	}
+}

@@ -185,17 +185,29 @@ func LocateRepoRoot(startPath string, fallbackToExe bool, stopAtTempRoots bool) 
 // CheckCachedWorkerRefusal enforces D-ER9: --cache is refused on repository modules
 // or .forks/ when TILLR_RUN_ID is set, while allowing fixtures under TMPDIR/YOLO_DURABLE_DIR.
 func CheckCachedWorkerRefusal(module string) error {
-	runID := strings.TrimSpace(os.Getenv("TILLR_RUN_ID"))
-	if runID == "" {
+	if strings.TrimSpace(os.Getenv("TILLR_RUN_ID")) == "" {
 		return nil
 	}
+	repo, forks := workerRepositoryModule(module)
+	if forks {
+		return &ShardError{Message: fmt.Sprintf("--cache is refused inside .forks/ when TILLR_RUN_ID is set: %s", module)}
+	}
+	if repo {
+		return &ShardError{Message: fmt.Sprintf("--cache is refused on repository module %s when TILLR_RUN_ID is set", module)}
+	}
+	return nil
+}
+
+// workerRepositoryModule reports whether module is a repository module (repo) or sits under
+// .forks/ (forks); a fixture under TMPDIR or YOLO_DURABLE_DIR is neither.
+func workerRepositoryModule(module string) (repo, forks bool) {
 	absModule, err := filepath.Abs(module)
 	if err != nil {
 		absModule = module
 	}
 	resolvedModule := resolvePath(module)
 	if containsPart(absModule, ".forks") || containsPart(resolvedModule, ".forks") {
-		return &ShardError{Message: fmt.Sprintf("--cache is refused inside .forks/ when TILLR_RUN_ID is set: %s", module)}
+		return false, true
 	}
 	repoRootSet := make(map[string]struct{})
 	if cwd, err := os.Getwd(); err == nil {
@@ -222,7 +234,7 @@ func CheckCachedWorkerRefusal(module string) error {
 		}
 	}
 	if len(matchingRepos) == 0 {
-		return nil
+		return false, false
 	}
 	deepestRepo := matchingRepos[0]
 	for _, r := range matchingRepos[1:] {
@@ -248,10 +260,10 @@ func CheckCachedWorkerRefusal(module string) error {
 			}
 		}
 		if deepestTemp != deepestRepo && isRelativeTo(deepestTemp, deepestRepo) {
-			return nil
+			return false, false
 		}
 	}
-	return &ShardError{Message: fmt.Sprintf("--cache is refused on repository module %s when TILLR_RUN_ID is set", module)}
+	return true, false
 }
 
 // BuildEnv returns a clean Go build/test environment with CGO_ENABLED=0, -trimpath,
