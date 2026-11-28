@@ -82,7 +82,7 @@ func TestBlockedForkItemWithNoLiveRunAllowsSecondForkItemAndPreservesBuiltWork(t
 		return err
 	})
 	whileLive := mustPlan(t, l)
-	if d := whileLive[1].decision; d.ItemID != "item-b" || d.Action != ActionHold || d.Reason != ReasonForkHeld || d.DeferredBy != "item-a" {
+	if d := plannedFor(t, whileLive, "item-b").decision; d.ItemID != "item-b" || d.Action != ActionHold || d.Reason != ReasonForkHeld || d.DeferredBy != "item-a" {
 		t.Fatalf("while item-a is live, item-b should be fork-held behind item-a: %+v", d)
 	}
 
@@ -112,13 +112,13 @@ func TestBlockedForkItemWithNoLiveRunAllowsSecondForkItemAndPreservesBuiltWork(t
 	// Now item-a is blocked on item-blocker with no live run.
 	// c5: item-b for the same fork must be dispatched, not fork-held.
 	plans := mustPlan(t, l)
-	if d := plans[0].decision; d.ItemID != "item-a" || d.Action != ActionHold || d.Reason != ReasonBlocked {
+	if d := plannedFor(t, plans, "item-a").decision; d.ItemID != "item-a" || d.Action != ActionHold || d.Reason != ReasonBlocked {
 		t.Fatalf("item-a should be held as blocked: %+v", d)
 	}
-	if d := plans[1].decision; d.ItemID != "item-b" || !isDispatch(d) || d.LaneID != "lane-2" {
+	if d := plannedFor(t, plans, "item-b").decision; d.ItemID != "item-b" || !isDispatch(d) || d.LaneID != "lane-2" {
 		t.Fatalf("item-b should be dispatched on lane-2 when blocked item-a has no live run: %+v", d)
 	}
-	ok, workB, err := l.applyPlan(ctx, plans[1], trunk, l.cfg.Now())
+	ok, workB, err := l.applyPlan(ctx, plannedFor(t, plans, "item-b"), trunk, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("applyPlan(item-b) should succeed when blocked item-a has no live run: %v, %v", ok, err)
 	}
@@ -148,10 +148,10 @@ func TestBlockedForkItemWithNoLiveRunAllowsSecondForkItemAndPreservesBuiltWork(t
 
 	// c6: item-a is now unblocked; it resumes verify and its built fork work is still there.
 	resumedPlans := mustPlan(t, l)
-	if d := resumedPlans[0].decision; d.ItemID != "item-a" || !isDispatch(d) || d.LaneID != "lane-1" || d.NodeIndex != 1 {
+	if d := plannedFor(t, resumedPlans, "item-a").decision; d.ItemID != "item-a" || !isDispatch(d) || d.LaneID != "lane-1" || d.NodeIndex != 1 {
 		t.Fatalf("unblocked item-a should resume verify on lane-1: %+v", d)
 	}
-	ok, resumedWork, err := l.applyPlan(ctx, resumedPlans[0], trunk, l.cfg.Now())
+	ok, resumedWork, err := l.applyPlan(ctx, plannedFor(t, resumedPlans, "item-a"), trunk, l.cfg.Now())
 	if err != nil || !ok {
 		t.Fatalf("applyPlan(resumed item-a) = %v, %v", ok, err)
 	}
@@ -191,7 +191,12 @@ func TestWhyNamesForkHolderAndMover(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			row := answer.Rows[1]
+			var row WhyRow
+			for _, r := range answer.Rows {
+				if r.ItemID == "item-b" {
+					row = r
+				}
+			}
 			if row.ItemID != "item-b" || row.Reason != ReasonForkHeld || !slices.Equal(row.WaitingOn, []string{"item-a"}) {
 				t.Fatalf("unexpected fork-held row: %+v", row)
 			}
@@ -250,7 +255,12 @@ func TestWhyNamesForkHolderAndMover(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			row := answer.Rows[1]
+			var row WhyRow
+			for _, r := range answer.Rows {
+				if r.ItemID == "item-b" {
+					row = r
+				}
+			}
 			if row.ItemID != "item-b" || row.Reason != ReasonForkHeld || !slices.Equal(row.WaitingOn, []string{"item-a"}) {
 				t.Fatalf("unexpected fork-held row: %+v", row)
 			}
@@ -267,4 +277,17 @@ func TestWhyNamesForkHolderAndMover(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// plannedFor finds an item's plan: a blocker is planned ahead of the items waiting on
+// it, so a plan's index is no longer its stored queue place.
+func plannedFor(t *testing.T, plans []plannedApplication, id string) plannedApplication {
+	t.Helper()
+	for _, p := range plans {
+		if p.decision.ItemID == id {
+			return p
+		}
+	}
+	t.Fatalf("no plan for %s", id)
+	return plannedApplication{}
 }

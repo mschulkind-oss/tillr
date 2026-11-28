@@ -221,6 +221,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, err
 	}
+	items, err = promoteBlockers(r, items, edges, def)
+	if err != nil {
+		return answer, err
+	}
 	splits, err := item.ReadSplitsForItems(r, openItemIDs)
 	if err != nil {
 		return answer, readFailure(err)

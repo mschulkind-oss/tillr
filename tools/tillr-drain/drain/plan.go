@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/dispatchorder"
 	"maps"
 	"os"
 	"path/filepath"
@@ -425,6 +426,13 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 		edges = details.edges
 	} else {
 		edges, err = readEdgesForItems(r, openItemIDs)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if details == nil || details.items == nil {
+		// A caller that supplies its items has ordered them already.
+		items, err = promoteBlockers(r, items, edges, def)
 		if err != nil {
 			return nil, err
 		}
@@ -3696,6 +3704,45 @@ func readItems(r *store.Reader) ([]itemRow, error) {
 		items = append(items, row)
 	}
 	return items, nil
+}
+
+// promoteBlockers returns items in dispatch order: each item blocking unfinished items,
+// through blocked_by edges or item:<id> waits, sits ahead of its waiters and holds their
+// express standing while the wait lasts. Stored rank and express are not written.
+func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEdge, def definition.Definition) ([]itemRow, error) {
+	in := make([]dispatchorder.Item, len(items))
+	waits := map[string][]string{}
+	for i, row := range items {
+		in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: finishedState(def, row.State)}
+		for _, e := range edges[row.ItemID] {
+			if e.Kind == item.EdgeKindBlockedBy {
+				waits[row.ItemID] = append(waits[row.ItemID], e.Target)
+			}
+		}
+		if row.State == def.Blocked {
+			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
+			if err != nil {
+				return nil, readFailure(err)
+			}
+			if waiting != nil {
+				if dep, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok {
+					waits[row.ItemID] = append(waits[row.ItemID], dep)
+				}
+			}
+		}
+	}
+	res := dispatchorder.Promote(in, waits)
+	byID := make(map[string]itemRow, len(items))
+	for _, row := range items {
+		byID[row.ItemID] = row
+	}
+	out := make([]itemRow, 0, len(items))
+	for _, id := range res.Order {
+		row := byID[id]
+		row.Express = res.Express[id]
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func overrideIDs(policy *Policy) []string {
