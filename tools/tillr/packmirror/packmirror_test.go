@@ -372,3 +372,62 @@ func TestSupportRevisionDeterministicAndExclusions(t *testing.T) {
 		t.Fatalf("mirror %q != source %q", string(gotMirror), string(gotSrc))
 	}
 }
+
+func TestSupportRevisionIncludesRunShims(t *testing.T) {
+	for rel, want := range map[string]string{
+		"tools/tillr-run/shims/lane-bash-env.sh": "tillr-run/shims/lane-bash-env.sh",
+		"tools/tillr-run/shims/lib/shim-lib.sh":  "tillr-run/shims/lib/shim-lib.sh",
+		"tools/tillr-run/shims/bin/kill":         "tillr-run/shims/bin/kill",
+	} {
+		got, ok := SupportFileLogicalPath(rel)
+		if !ok || got != want {
+			t.Errorf("SupportFileLogicalPath(%q) = %q, %v; want %q", rel, got, ok, want)
+		}
+	}
+	for _, rel := range []string{
+		"tools/tillr-run/shims/embed.go",
+		"tools/tillr-run/shims/shims_test.go",
+		"tools/tillr-run/shims/README.md",
+		"tools/tillr-run/shims/testdata/x.sh",
+	} {
+		if got, ok := SupportFileLogicalPath(rel); ok {
+			t.Errorf("SupportFileLogicalPath(%q) = %q; want not a support file", rel, got)
+		}
+	}
+
+	repo := t.TempDir()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("init")
+	write("tools/tillr-run/shims/lane-bash-env.sh", "# v1\n")
+	write("tools/tillr-run/shims/embed.go", "package shims\n")
+	run("add", ".")
+	rev1, err := ComputeSupportRevision(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("tools/tillr-run/shims/embed.go", "package shims // changed\n")
+	if rev, _ := ComputeSupportRevision(repo); rev != rev1 {
+		t.Fatalf("a Go source edit changed SupportRevision")
+	}
+	write("tools/tillr-run/shims/lane-bash-env.sh", "# v2\n")
+	if rev, _ := ComputeSupportRevision(repo); rev == rev1 {
+		t.Fatalf("a shim edit did not change SupportRevision")
+	}
+}

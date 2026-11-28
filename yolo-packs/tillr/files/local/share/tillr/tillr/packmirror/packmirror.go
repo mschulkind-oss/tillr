@@ -620,6 +620,15 @@ func SupportFileLogicalPath(repoRel string) (string, bool) {
 		}
 		return "tillr-run/backends/" + rest, true
 	}
+	if rest, ok := strings.CutPrefix(p, "tools/tillr-run/shims/"); ok {
+		if rest == "" || strings.HasSuffix(rest, ".go") || rest == "README.md" || strings.HasSuffix(rest, "/README.md") {
+			return "", false
+		}
+		if strings.HasPrefix(rest, "testdata/") || strings.Contains(rest, "/testdata/") {
+			return "", false
+		}
+		return "tillr-run/shims/" + rest, true
+	}
 	if p == "tools/tillr-trace/bash-shim.sh" {
 		return "tillr-trace/bash-shim.sh", true
 	}
@@ -652,6 +661,7 @@ func ComputeSupportRevision(root string) (string, error) {
 	cmd := exec.Command(
 		"git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--",
 		"tools/tillr-run/backends",
+		"tools/tillr-run/shims",
 		"tools/tillr-trace/bash-shim.sh",
 		"tools/tillr-gate",
 		WorkflowsDir,

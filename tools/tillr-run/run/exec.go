@@ -426,7 +426,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
 		nonLanding = true
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_NON_LANDING"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
 		env = withoutEnv(env, key)
 	}
 	if nonLanding {
@@ -515,6 +515,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		"TILLR_ITEM_ID="+req.ItemID,
 		"TILLR_LANE_ID="+laneID,
 		"TILLR_RUN_EXEC_ID="+execID,
+		"TILLR_LANE_EXEC_ID="+execID,
 	)
 	env = append(withoutEnv(env, "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
 	if req.Seat == triageSeatName {
@@ -533,6 +534,25 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			logFile.Close()
 			return record.Envelope{}, err
 		}
+	}
+	shimStore := ""
+	if s != nil && s.Path() != "" {
+		shimStore = filepath.Dir(s.Path())
+	}
+	env, err = InstallLaneShims(LaneShimSpec{
+		DurableDir: durableDir,
+		RepoRoot:   triageRepoRoot(root, env),
+		LaneRoot:   root,
+		TargetDir:  workDir,
+		OutputDir:  lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
+		StoreDir:   shimStore,
+		ExecID:     execID,
+		WorkDir:    workDir,
+		LogDir:     filepath.Join(filepath.Dir(root), "loop", req.RunID),
+	}, env)
+	if err != nil {
+		logFile.Close()
+		return record.Envelope{}, err
 	}
 	mark := newExecMark(execID, req.RunID)
 	// The terminal write is the record a stop must not lose: the caller's context is

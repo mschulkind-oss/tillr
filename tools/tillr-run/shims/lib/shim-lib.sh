@@ -1,0 +1,168 @@
+# shim-lib.sh — the shared helper every lane shim sources. POSIX sh, no bashisms.
+#
+# A shim under <shims>/bin starts with:
+#
+#     . "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+#
+# which locates the staged shim directory from the shim's own path, pins
+# TILLR_SHIM_DIR / TILLR_SHIM_BIN, and sources the read-only config.env the runner wrote
+# (so a worker's `TILLR_TARGET_DIR=/x shim ...` cannot widen its own boundary).
+#
+# Functions:
+#   shim_resolve <tool>                      next executable on PATH, minus $TILLR_SHIM_BIN
+#   shim_forward <tool> [args...]            exec that executable (never a hardcoded /bin path)
+#   shim_refuse  <tool> <rule> <why> <remedy> <target> [argv...]
+#                                            two-line stderr diagnostic, refusal record, exit 1
+#   shim_bypass  <tool> <rule> <target> [argv...]
+#                                            0 = a recorded bypass is honored; 1 = not asked for or
+#                                            not allowed yet; exits 1 on a bad reason or audit failure
+#   shim_guard   <tool> <rule> <why> <remedy> <target> [argv...]
+#                                            a bypassable refusal: forwards when a bypass is honored,
+#                                            else refuses
+
+__shim_self_dir=$(cd "$(dirname "${__SHIM_LIB:-$0}")/.." 2>/dev/null && pwd -P)
+TILLR_SHIM_DIR=$__shim_self_dir
+if [ -r "$TILLR_SHIM_DIR/config.env" ]; then
+    . "$TILLR_SHIM_DIR/config.env"
+fi
+TILLR_SHIM_BIN=${TILLR_SHIM_BIN:-$TILLR_SHIM_DIR/bin}
+if [ -z "${TILLR_SHIM_LOG:-}" ]; then
+    if [ -n "${TILLR_TRACE_DIR:-}" ]; then
+        TILLR_SHIM_LOG=$TILLR_TRACE_DIR/shim-refusals.jsonl
+    else
+        TILLR_SHIM_LOG=$TILLR_SHIM_DIR/../shim-refusals.jsonl
+    fi
+fi
+
+# shim_resolve strips only $TILLR_SHIM_BIN from PATH, so every guard behind it
+# (# tillr-git-guard, the yolo block shims) still runs.
+shim_resolve() {
+    __r_name=$1
+    __r_ifs=$IFS
+    IFS=:
+    case $- in *f*) __r_f=1 ;; *) __r_f=0; set -f ;; esac
+    for __r_dir in $PATH; do
+        [ -n "$__r_dir" ] || __r_dir=.
+        case $__r_dir in
+            "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/) continue ;;
+        esac
+        if [ -f "$__r_dir/$__r_name" ] && [ -x "$__r_dir/$__r_name" ]; then
+            [ "$__r_f" = 1 ] || set +f
+            IFS=$__r_ifs
+            printf '%s\n' "$__r_dir/$__r_name"
+            return 0
+        fi
+    done
+    [ "$__r_f" = 1 ] || set +f
+    IFS=$__r_ifs
+    return 1
+}
+
+shim_forward() {
+    __f_tool=$1
+    shift
+    __f_real=$(shim_resolve "$__f_tool") || {
+        printf 'tillr-shim (%s/forward): no executable named %s behind the shim on PATH\n' "$__f_tool" "$__f_tool" >&2
+        printf '  Remedy: install %s or put it on PATH.\n' "$__f_tool" >&2
+        exit 1
+    }
+    exec "$__f_real" "$@"
+}
+
+# shim__esc <string> prints the JSON string body for <string>.
+shim__esc() {
+    printf '%s' "$1" | LC_ALL=C tr -d '\000-\010\013\014\016-\037' |
+        sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' -e 's/\r/\\r/g' |
+        sed -e ':a' -e 'N' -e '$!ba' -e 's/\n/\\n/g'
+}
+
+shim__ts() {
+    __t_now=$(date +%s.%N 2>/dev/null) || __t_now=$(date +%s)
+    case $__t_now in
+        *.*) printf '%s.%.3s' "${__t_now%%.*}" "${__t_now#*.}" ;;
+        *) printf '%s' "$__t_now" ;;
+    esac
+}
+
+# shim__record <kind> <tool> <rule> <reason|""> <target> [argv...] appends one line to
+# $TILLR_SHIM_LOG. Returns non-zero when the append failed.
+shim__record() {
+    __k_kind=$1 __k_tool=$2 __k_rule=$3 __k_reason=$4 __k_target=$5
+    shift 5
+    __k_argv=
+    for __k_a in "$@"; do
+        __k_argv="$__k_argv${__k_argv:+,}\"$(shim__esc "$__k_a")\""
+    done
+    __k_extra=
+    if [ "$__k_kind" = shim.bypass ]; then
+        __k_extra=$(printf ',"reason":"%s"' "$(shim__esc "$__k_reason")")
+    fi
+    __k_line=$(printf '{"v":1,"kind":"%s","ts":%s,"run_id":"%s","lane_id":"%s","item_id":"%s","tool":"%s","rule":"%s"%s,"cwd":"%s","argv":[%s],"target":"%s"}' \
+        "$__k_kind" "$(shim__ts)" "$(shim__esc "${TILLR_RUN_ID:-}")" "$(shim__esc "${TILLR_LANE_ID:-}")" \
+        "$(shim__esc "${TILLR_ITEM_ID:-}")" "$__k_tool" "$__k_rule" "$__k_extra" \
+        "$(shim__esc "$(pwd 2>/dev/null)")" "$__k_argv" "$(shim__esc "$__k_target")")
+    { printf '%s\n' "$__k_line" >>"$TILLR_SHIM_LOG"; } 2>/dev/null
+}
+
+shim_refuse() {
+    __s_tool=$1 __s_rule=$2 __s_why=$3 __s_remedy=$4 __s_target=${5:-}
+    [ $# -ge 5 ] && shift 5 || shift $#
+    printf 'tillr-shim (%s/%s): refused in lane worker (%s, %s): %s\n' \
+        "$__s_tool" "$__s_rule" "${TILLR_LANE_ID:-?}" "${TILLR_RUN_ID:-?}" "$__s_why" >&2
+    printf '  Remedy: %s\n' "$__s_remedy" >&2
+    # Fail-open on the log write: the refusal below happens whether or not it landed.
+    shim__record shim.refusal "$__s_tool" "$__s_rule" "" "$__s_target" "$@" || true
+    exit 1
+}
+
+shim__upper() {
+    printf '%s' "$1" | tr 'a-z-' 'A-Z_'
+}
+
+# shim__prior_refusal <tool> <rule>: has this run already been refused on (tool, rule)?
+shim__prior_refusal() {
+    [ -r "$TILLR_SHIM_LOG" ] || return 1
+    while IFS= read -r __p_line || [ -n "$__p_line" ]; do
+        case $__p_line in
+            *'"kind":"shim.refusal"'*'"run_id":"'"$(shim__esc "${TILLR_RUN_ID:-}")"'"'*'"tool":"'"$1"'"'*'"rule":"'"$2"'"'*)
+                return 0 ;;
+        esac
+    done <"$TILLR_SHIM_LOG"
+    return 1
+}
+
+shim_bypass() {
+    __b_tool=$1 __b_rule=$2 __b_target=${3:-}
+    [ $# -ge 3 ] && shift 3 || shift $#
+    __b_var=TILLR_SHIM_BYPASS_$(shim__upper "$__b_tool")_$(shim__upper "$__b_rule")
+    eval "__b_isset=\${$__b_var+x}"
+    [ -n "$__b_isset" ] || return 1
+    eval "__b_reason=\${$__b_var}"
+    __b_flat=$(printf '%s' "$__b_reason" | tr -d '[:space:]' | tr 'A-Z' 'a-z')
+    case $__b_flat in
+        '' | 1 | true | yes | 0 | false | no | y | n | on | off)
+            printf 'tillr-shim (%s/%s): bypass rejected: %s needs a prose reason, not an empty or boolean value\n' \
+                "$__b_tool" "$__b_rule" "$__b_var" >&2
+            printf '  Remedy: set %s to one sentence saying why this shim must be bypassed.\n' "$__b_var" >&2
+            exit 1
+            ;;
+    esac
+    # A bypass is honored only after this run was refused on the same (tool, rule).
+    shim__prior_refusal "$__b_tool" "$__b_rule" || return 1
+    if ! shim__record shim.bypass "$__b_tool" "$__b_rule" "$__b_reason" "$__b_target" "$@"; then
+        printf 'tillr-shim (%s/%s): bypass refused: the audit record could not be written to %s\n' \
+            "$__b_tool" "$__b_rule" "$TILLR_SHIM_LOG" >&2
+        printf '  Remedy: restore write access to the run trace directory, or drop %s.\n' "$__b_var" >&2
+        exit 1
+    fi
+    return 0
+}
+
+shim_guard() {
+    __g_tool=$1 __g_rule=$2 __g_why=$3 __g_remedy=$4 __g_target=${5:-}
+    [ $# -ge 5 ] && shift 5 || shift $#
+    if shim_bypass "$__g_tool" "$__g_rule" "$__g_target" "$@"; then
+        shim_forward "$__g_tool" "$@"
+    fi
+    shim_refuse "$__g_tool" "$__g_rule" "$__g_why" "$__g_remedy" "$__g_target" "$@"
+}

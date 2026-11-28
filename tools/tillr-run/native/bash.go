@@ -329,6 +329,12 @@ func (t *Toolset) execBash(ctx context.Context, args bashArgs) (string, bool) {
 		}
 		cmd.Env = env
 	}
+	// The guards above re-prepend themselves to PATH and replace BASH_ENV; put the run's
+	// lane shims back in their place. TILLR_LANE_EXEC_ID stays as exec.go stamped it, while
+	// TILLR_RUN_EXEC_ID rotated per call.
+	if durableDir != "" {
+		cmd.Env = run.WireLaneShimEnv(durableDir, cmd.Env)
+	}
 
 	// 6. Wire a direct OS pipe so Process.Wait returns as soon as the shell
 	//    exits, allowing EndExecProcesses to reap any grandchildren still

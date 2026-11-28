@@ -1,0 +1,333 @@
+package run
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const testShimTool = `#!/bin/sh
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+case "$1" in
+    --guarded) shift; shim_guard probe rule-one "probe refused" "run the real thing" "/some/target" "$@" ;;
+    --plain) shift; shim_refuse probe plain-rule "never bypassable" "do something else" "" "$@" ;;
+esac
+shim_forward probe "$@"
+`
+
+// stagedShims stages a shim tree with one probe shim and answers the env a worker sees.
+func stagedShims(t *testing.T) (shimDir, logPath string, env []string) {
+	t.Helper()
+	root := t.TempDir()
+	durable := filepath.Join(root, "scratch")
+	logDir := filepath.Join(root, "loop")
+	real := filepath.Join(root, "realbin")
+	for _, d := range []string{durable, real} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"PATH=" + real + ":/usr/bin:/bin", "HOME=" + root, "TILLR_RUN_ID=run-x", "TILLR_LANE_ID=lane-x", "TILLR_ITEM_ID=item-x"}
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: durable, RepoRoot: root, LaneRoot: root, TargetDir: root,
+		ExecID: "exec-constant", LogDir: logDir,
+	}, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shimDir = filepath.Join(canonicalPath(durable), "shims")
+	bin := filepath.Join(shimDir, "bin")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "probe"), []byte(testShimTool), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return shimDir, filepath.Join(canonicalPath(logDir), "shim-refusals.jsonl"), env
+}
+
+func runIn(t *testing.T, env []string, extra []string, name string, args ...string) (string, string, int) {
+	t.Helper()
+	if name == "probe" {
+		// Resolve through the worker's PATH, not the test's.
+		args = append([]string{"-c", `probe "$@"`, "sh"}, args...)
+		name = "/bin/sh"
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Env = append(append([]string(nil), env...), extra...)
+	var out, errb strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return out.String(), errb.String(), code
+}
+
+func TestInstallLaneShimsStagesReadOnlyTree(t *testing.T) {
+	shimDir, _, env := stagedShims(t)
+	// stagedShims opened bin for the probe; the staging itself must have left it 0555.
+	cfg := filepath.Join(shimDir, "config.env")
+	info, err := os.Stat(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o444 {
+		t.Errorf("config.env mode = %v, want 0444", info.Mode().Perm())
+	}
+	data, _ := os.ReadFile(cfg)
+	for _, want := range []string{"export TILLR_LANE_EXEC_ID='exec-constant'", "export TILLR_SHIM_BIN='" + filepath.Join(shimDir, "bin") + "'"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("config.env lacks %q:\n%s", want, data)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(shimDir, "lane-bash-env.sh")); err != nil {
+		t.Error(err)
+	}
+	if got := lookupEnvValue(env, "TILLR_LANE_EXEC_ID"); got != "exec-constant" {
+		t.Errorf("TILLR_LANE_EXEC_ID = %q", got)
+	}
+}
+
+func TestInstallLaneShimsBinMode(t *testing.T) {
+	root := t.TempDir()
+	if _, err := InstallLaneShims(LaneShimSpec{DurableDir: root, ExecID: "e"}, []string{"PATH=/usr/bin"}); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(root, "shims", "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o555 {
+		t.Errorf("bin mode = %v, want 0555", info.Mode().Perm())
+	}
+	// Staging twice (a resume) must work over the read-only tree.
+	if _, err := InstallLaneShims(LaneShimSpec{DurableDir: root, ExecID: "e"}, []string{"PATH=/usr/bin"}); err != nil {
+		t.Fatalf("restaging: %v", err)
+	}
+}
+
+func TestWireLaneShimEnvPathOrder(t *testing.T) {
+	root := t.TempDir()
+	durable := canonicalPath(root)
+	env, err := InstallLaneShims(LaneShimSpec{DurableDir: durable, ExecID: "e"}, []string{"PATH=/usr/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(durable, "shims", "bin")
+	guard := filepath.Join(durable, "git-guard")
+	triage := filepath.Join(durable, triageBinDirName)
+
+	// Guards prepend themselves after staging (native tool calls); wiring restores the order.
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+guard+":"+bin+":/usr/bin")
+	got := lookupEnvValue(WireLaneShimEnv(durable, env), "PATH")
+	if want := bin + ":" + guard + ":/usr/bin"; got != want {
+		t.Errorf("PATH = %q, want %q", got, want)
+	}
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+triage+":"+guard+":/usr/bin")
+	got = lookupEnvValue(WireLaneShimEnv(durable, env), "PATH")
+	if want := triage + ":" + bin + ":" + guard + ":/usr/bin"; got != want {
+		t.Errorf("PATH = %q, want %q", got, want)
+	}
+}
+
+func TestShimRefusalFormatLogAndExit(t *testing.T) {
+	_, logPath, env := stagedShims(t)
+	_, errOut, code := runIn(t, env, nil, "probe", "--plain", "a b", `q"uote`)
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	lines := strings.Split(strings.TrimSpace(errOut), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "tillr-shim (probe/plain-rule): refused in lane worker (lane-x, run-x): never bypassable") ||
+		lines[1] != "  Remedy: do something else" {
+		t.Errorf("stderr = %q", errOut)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"kind":"shim.refusal"`, `"tool":"probe"`, `"rule":"plain-rule"`, `"argv":["a b","q\"uote"]`, `"run_id":"run-x"`} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("log lacks %s: %s", want, data)
+		}
+	}
+}
+
+func TestShimRefusalFailsOpenOnLogIO(t *testing.T) {
+	_, logPath, env := stagedShims(t)
+	if err := os.RemoveAll(filepath.Dir(logPath)); err != nil {
+		t.Fatal(err)
+	}
+	_, errOut, code := runIn(t, env, nil, "probe", "--plain")
+	if code != 1 || !strings.Contains(errOut, "Remedy:") {
+		t.Fatalf("exit = %d stderr = %q; want 1 with a remedy", code, errOut)
+	}
+}
+
+func TestShimBypassRequiresPriorRefusalAndReason(t *testing.T) {
+	_, logPath, env := stagedShims(t)
+	const bypass = "TILLR_SHIM_BYPASS_PROBE_RULE_ONE="
+	reason := bypass + "reproducing a lock diagnostic"
+
+	// Pre-exported before any denial: still refused, and no bypass is recorded.
+	_, _, code := runIn(t, env, []string{reason}, "probe", "--guarded", "x")
+	if code != 1 {
+		t.Fatalf("pre-denial bypass exit = %d, want 1", code)
+	}
+	data, _ := os.ReadFile(logPath)
+	if strings.Contains(string(data), "shim.bypass") || !strings.Contains(string(data), "shim.refusal") {
+		t.Fatalf("log after first call: %s", data)
+	}
+
+	// Now a refusal for this (tool, rule) exists, so the reason is honored and forwarded.
+	out, _, code := runIn(t, env, []string{reason}, "probe", "--guarded", "x")
+	if code != 0 || strings.TrimSpace(out) != "real-probe x" {
+		t.Fatalf("honored bypass: exit %d stdout %q", code, out)
+	}
+	data, _ = os.ReadFile(logPath)
+	if !strings.Contains(string(data), `"kind":"shim.bypass"`) || !strings.Contains(string(data), `"reason":"reproducing a lock diagnostic"`) {
+		t.Errorf("no bypass record: %s", data)
+	}
+
+	// A bypass for another rule is not honored by this refusal.
+	_, _, code = runIn(t, env, []string{"TILLR_SHIM_BYPASS_PROBE_PLAIN_RULE=because I said so"}, "probe", "--plain")
+	if code != 1 {
+		t.Errorf("exit = %d", code)
+	}
+	before, _ := os.ReadFile(logPath)
+	for _, bad := range []string{"", "   ", "1", "true", "YES", "yes"} {
+		_, errOut, code := runIn(t, env, []string{bypass + bad}, "probe", "--guarded", "x")
+		if code != 1 || !strings.Contains(errOut, "bypass rejected") {
+			t.Errorf("reason %q: exit %d stderr %q", bad, code, errOut)
+		}
+	}
+	after, _ := os.ReadFile(logPath)
+	if strings.Count(string(after), "shim.bypass") != strings.Count(string(before), "shim.bypass") {
+		t.Errorf("a rejected reason was recorded as a bypass")
+	}
+}
+
+func TestShimBypassFailsClosedWhenAuditCannotBeWritten(t *testing.T) {
+	_, logPath, env := stagedShims(t)
+	if _, _, code := runIn(t, env, nil, "probe", "--guarded"); code != 1 {
+		t.Fatal("setup refusal")
+	}
+	if err := os.Chmod(logPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0); err == nil {
+		f.Close()
+		t.Skip("log stays writable (running as root)")
+	}
+	out, _, code := runIn(t, env, []string{"TILLR_SHIM_BYPASS_PROBE_RULE_ONE=need it"}, "probe", "--guarded")
+	if code != 1 || out != "" {
+		t.Errorf("exit %d stdout %q; want a refusal that forwards nothing", code, out)
+	}
+}
+
+func TestShimForwardStripsOnlyShimBin(t *testing.T) {
+	root := t.TempDir()
+	guard := filepath.Join(root, "guard")
+	real := filepath.Join(root, "real")
+	for _, d := range []string{guard, real} {
+		os.MkdirAll(d, 0o755)
+	}
+	os.WriteFile(filepath.Join(guard, "probe"), []byte("#!/bin/sh\necho guard-probe\n"), 0o755)
+	os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe\n"), 0o755)
+	shimDir, _, env := stagedShims(t)
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+filepath.Join(shimDir, "bin")+":"+guard+":"+real+":/usr/bin:/bin")
+	out, _, code := runIn(t, env, nil, "probe")
+	if code != 0 || strings.TrimSpace(out) != "guard-probe" {
+		t.Errorf("exit %d out %q; the next guard on PATH must run, not the last binary", code, out)
+	}
+}
+
+func repoFile(t *testing.T, rel string) string {
+	t.Helper()
+	p, err := filepath.Abs(filepath.Join("..", "..", rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestLaneBashEnvChainsWithoutDoubleSourcing(t *testing.T) {
+	bashShim := repoFile(t, "tillr-trace/bash-shim.sh")
+	if _, err := os.Stat(bashShim); err != nil {
+		t.Skip("bash-shim.sh not beside tillr-run")
+	}
+	cases := []struct {
+		name  string
+		setup func(env []string, hook string) []string
+		shim  bool
+	}{
+		{"command node: BASH_ENV is lane-bash-env", func(env []string, hook string) []string {
+			return append(env, "TILLR_SEAT_BASH_ENV="+hook)
+		}, false},
+		{"adapter with bash-shim.sh", func(env []string, hook string) []string {
+			return append(env, "TILLR_SEAT_BASH_ENV="+hook, "BASH_ENV="+bashShim)
+		}, true},
+		{"triage hook is both BASH_ENV and the seat env", func(env []string, hook string) []string {
+			return append(env, "TILLR_SEAT_BASH_ENV="+hook, "BASH_ENV="+hook)
+		}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			durable := canonicalPath(filepath.Join(root, "scratch"))
+			hook := filepath.Join(root, "hook.sh")
+			count := filepath.Join(root, "count")
+			os.WriteFile(hook, []byte("echo x >> "+count+"\n"), 0o644)
+			traceDir := filepath.Join(root, "trace")
+			os.MkdirAll(traceDir, 0o755)
+			env := []string{"PATH=/usr/bin:/bin", "HOME=" + root, "TILLR_RUN_ID=r"}
+			env = tc.setup(env, hook)
+			env = append(env, "TILLR_TRACE_DIR="+traceDir)
+			env, err := InstallLaneShims(LaneShimSpec{DurableDir: durable, ExecID: "e", TraceDir: traceDir}, env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, errOut, code := runIn(t, env, nil, "bash", "-c", `echo "$TILLR_LANE_EXEC_ID"; echo "$PATH"`)
+			if code != 0 {
+				t.Fatalf("exit %d: %s", code, errOut)
+			}
+			if !strings.HasPrefix(out, "e\n"+filepath.Join(durable, "shims", "bin")+":") {
+				t.Errorf("worker env = %q", out)
+			}
+			got, _ := os.ReadFile(count)
+			if n := strings.Count(string(got), "x"); n != 1 {
+				t.Errorf("prior seat hook ran %d times, want 1", n)
+			}
+			if tc.shim {
+				if data, _ := os.ReadFile(filepath.Join(traceDir, "proc-exec.jsonl")); len(data) == 0 {
+					t.Error("bash-shim.sh recorded nothing")
+				}
+			}
+		})
+	}
+}
+
+func TestWireLaneShimEnvKeepsLaneExecID(t *testing.T) {
+	durable := canonicalPath(t.TempDir())
+	env, err := InstallLaneShims(LaneShimSpec{DurableDir: durable, ExecID: "run-constant"}, []string{"PATH=/usr/bin", "TILLR_RUN_EXEC_ID=first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// native/bash.go rotates TILLR_RUN_EXEC_ID per tool call and then rewires.
+	env = append(withoutEnv(env, "TILLR_RUN_EXEC_ID"), "TILLR_RUN_EXEC_ID=per-call")
+	env = WireLaneShimEnv(durable, env)
+	if got := lookupEnvValue(env, "TILLR_LANE_EXEC_ID"); got != "run-constant" {
+		t.Errorf("TILLR_LANE_EXEC_ID = %q after a tool call, want run-constant", got)
+	}
+}
