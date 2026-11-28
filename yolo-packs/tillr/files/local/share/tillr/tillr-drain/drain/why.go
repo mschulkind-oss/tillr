@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"maps"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -88,7 +90,11 @@ type WhyRow struct {
 	LinkedAlerts []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
 	SplitParent  *WhySplitParent          `json:"split_parent,omitempty"`
 	SplitPart    *WhySplitPart            `json:"split_part,omitempty"`
-	tableReason  string
+	// QuestionHolds names every open question a held task waits on, with each question's
+	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
+	QuestionHolds []rollup.Question `json:"question_holds,omitempty"`
+	Rollup        *rollup.Design    `json:"rollup,omitempty"`
+	tableReason   string
 }
 
 // TableReason is the short reason for the human-readable queue table. The
@@ -1313,6 +1319,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		if len(linkedAlerts) > 0 {
 			row.LinkedAlerts = linkedAlerts
 		}
+		if err := applyQuestionHolds(r, questions, it, d, &row); err != nil {
+			return answer, readFailure(err)
+		}
 		answer.Rows = append(answer.Rows, row)
 	}
 	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
@@ -2279,4 +2288,40 @@ func decorateForkHolds(answer *WhyAnswer, items []itemRow, works map[string]*pen
 		row.tableReason = ReasonForkHeld + ": " + what
 		row.Mover = mover
 	}
+}
+
+// applyQuestionHolds names the exact questions a task waits on, not only the first, and
+// rolls a partly built design's tasks up on its own item (Section 5.2 of the per-step
+// question holds design). Other rows are left as they are.
+func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d Decision, row *WhyRow) error {
+	if d.Action != ActionHold {
+		return nil
+	}
+	switch {
+	case d.Reason == ReasonQuestionOpen && len(d.QuestionRefs) > 0 && !strings.HasPrefix(it.ItemID, "item-design-"):
+		holds := questionwhy.Holds(questions, d.QuestionRefs, it.QuestionWaits)
+		waitingOn, why, mover := questionwhy.Task(holds)
+		row.QuestionHolds, row.WaitingOn, row.Mover = holds, waitingOn, mover
+		row.Why = ReasonQuestionOpen + ": " + why
+	case (d.Reason == ReasonQuestionOpen || d.Reason == ReasonWaitsOnPieces) && strings.HasPrefix(it.ItemID, "item-design-") && it.DesignDoc != "":
+		design, err := questionwhy.ReadRollup(r, questions, it.DesignDoc)
+		if err != nil || design.Total == 0 {
+			return err
+		}
+		row.Rollup = &design
+		waitingOn, why := questionwhy.Parent(design)
+		row.Why = d.Reason + ": " + why
+		if d.Reason == ReasonQuestionOpen && len(waitingOn) > 0 {
+			var refs []string
+			for _, t := range design.Tasks {
+				for _, q := range t.Questions {
+					if !slices.Contains(refs, q.Ref) {
+						refs = append(refs, q.Ref)
+					}
+				}
+			}
+			row.WaitingOn, row.Mover = waitingOn, "owner; answer "+strings.Join(refs, ", ")
+		}
+	}
+	return nil
 }
