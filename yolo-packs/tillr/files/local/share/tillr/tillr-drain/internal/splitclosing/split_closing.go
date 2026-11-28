@@ -155,6 +155,73 @@ type Env struct {
 	BraceLiteralCount  func(brief string) int
 }
 
+// ErrNoTerminalRecord is the run result of a closing run that ended (no live run face,
+// no tracked result) without writing a terminal record: for example when its lane's
+// scratch was deleted under it. The loop starts such a check again.
+var ErrNoTerminalRecord = errors.New("exited without a terminal record")
+
+// MoverLoop names the loop as what moves a hold: the loop starts the run again by
+// itself, with no operator command.
+const MoverLoop = "loop"
+
+// IsNoRecordHold reports whether a recorded split-closing hold came from a closing
+// run that ended without a terminal record. Such a hold, whatever mover it recorded,
+// is cleared so the loop runs the check again; no time limit or retry count applies.
+func IsNoRecordHold(h *HeldPayload) bool {
+	return h != nil && strings.Contains(h.Reason, ErrNoTerminalRecord.Error())
+}
+
+// IsRetriableHold reports whether ReadState clears a recorded hold so the loop
+// starts the run again without an operator command.
+func IsRetriableHold(h *HeldPayload) bool {
+	return IsRetriableLocatorHold(h) || IsNoRecordHold(h)
+}
+
+// LaneID names the lane directory a split-closing run is staged in.
+func LaneID(runID string) string {
+	return "lane_" + runID
+}
+
+// RunningLanes answers the lane of every split-closing run that has started and that
+// the loop has not yet settled: the lanes Advance still reads a result from. The
+// ended-item collector keeps these lanes, since no item of that name exists.
+func RunningLanes(r *store.Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT DISTINCT object_id FROM events WHERE object_type='item' AND kind=?`, StartedKind)
+	if err != nil {
+		return nil, err
+	}
+	var parents []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		parents = append(parents, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	out := map[string]bool{}
+	for _, parent := range parents {
+		st, err := ReadState(r, parent)
+		if err != nil {
+			return nil, err
+		}
+		if st.Started == nil {
+			continue
+		}
+		lane := st.Started.LaneID
+		if lane == "" {
+			lane = LaneID(st.Started.RunID)
+		}
+		out[lane] = true
+	}
+	return out, nil
+}
+
 // IsRetriableLocatorHold reports whether a recorded split-closing hold came from
 // the pre-fix bare-path locator rejection that parked on the dead "review" mover.
 // Post-fix holds record mover "operator" (never "review"), so clearing this hold
@@ -234,7 +301,7 @@ func ReadState(r *store.Reader, parent string) (State, error) {
 	if latestStarted != nil && !settledRuns[latestStarted.RunID] {
 		st.Started = latestStarted
 	}
-	if IsRetriableLocatorHold(st.Held) {
+	if IsRetriableHold(st.Held) {
 		st.Held = nil
 	}
 	return st, nil
@@ -257,7 +324,7 @@ func FormatFindingWhy(f *FindingPayload) string {
 }
 
 func Dirs(root, laneRoot string, laneDirFn func(string) string, runID string) (laneID, laneDir, durableDir string) {
-	laneID = "lane_" + runID
+	laneID = LaneID(runID)
 	if laneRoot != "" {
 		laneDir = laneDirFn(laneID)
 		durableDir = run.DurableDir(laneDir, runID)
@@ -984,6 +1051,9 @@ func settleCheck(ctx context.Context, env Env, s *store.Store, parent string, st
 		return true, nil
 	}
 
+	if errors.Is(runErr, ErrNoTerminalRecord) {
+		return hold(fmt.Sprintf("closing check run %s failed: %v; the loop runs the check again", runID, runErr), MoverLoop)
+	}
 	if runErr != nil || rec.State == run.StateTimedOut || rec.EndCause == run.EndTimeLimit || (rec.ExitCode != nil && *rec.ExitCode != 0) {
 		reason := fmt.Sprintf("closing check run %s failed", runID)
 		if runErr != nil {
@@ -1219,6 +1289,9 @@ func settleExtend(ctx context.Context, env Env, s *store.Store, parent string, s
 		return true, nil
 	}
 
+	if errors.Is(runErr, ErrNoTerminalRecord) {
+		return hold(fmt.Sprintf("design extension run %s failed: %v; the loop runs the extension again", runID, runErr), MoverLoop)
+	}
 	if runErr != nil || rec.State == run.StateTimedOut || rec.EndCause == run.EndTimeLimit || (rec.ExitCode != nil && *rec.ExitCode != 0) {
 		reason := fmt.Sprintf("design extension run %s failed", runID)
 		if runErr != nil {

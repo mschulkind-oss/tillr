@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -892,6 +893,13 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 	for id := range l.gateLand.Land.Runs {
 		activeRunIDs[id] = true
 	}
+	// A split-closing run's lane names no item, so the item lookup below would read it
+	// as removed; a closing run this process is running keeps its lane.
+	closingLanes := map[string]bool{}
+	for id := range l.splitClosing.active {
+		activeRunIDs[id] = true
+		closingLanes[splitclosing.LaneID(id)] = true
+	}
 	l.mu.Unlock()
 	if len(onDisk) == 0 && len(poolScratchOnDisk) == 0 {
 		return nil
@@ -926,6 +934,18 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			return err
 		}
 		rows.Close()
+		// A split-closing run the store records as started and not yet settled keeps
+		// its lane too (after a restart, before the loop reads the run's result).
+		running, err := splitclosing.RunningLanes(r)
+		if err != nil {
+			return err
+		}
+		for lane := range running {
+			closingLanes[lane] = true
+		}
+		for lane := range closingLanes {
+			busy[lane] = true
+		}
 
 		idleLanes := make([]string, 0, len(onDisk))
 		for _, lane := range onDisk {

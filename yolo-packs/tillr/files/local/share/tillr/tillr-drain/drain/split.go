@@ -1064,7 +1064,7 @@ func (l *Loop) checkSplitClosingRun(ctx context.Context, runID string) (splitclo
 	}
 
 	return splitclosing.RunResult{
-		Err: fmt.Errorf("run %s exited without a terminal record", runID),
+		Err: fmt.Errorf("run %s %w", runID, splitclosing.ErrNoTerminalRecord),
 	}, splitclosing.RunStateFinished, nil
 }
 

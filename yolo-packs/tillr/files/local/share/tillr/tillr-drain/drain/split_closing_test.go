@@ -1745,3 +1745,228 @@ func TestSplitClosingAutoRerunsPreFixLocatorHoldWithoutOperatorCommand(t *testin
 		t.Fatalf("parent state after auto-rerun = %q, want %q", got, StateLanded)
 	}
 }
+
+// splitClosingStmtHash reads the parent's current split statement hash.
+func splitClosingStmtHash(t *testing.T, ctx context.Context, l *Loop, parent string) string {
+	t.Helper()
+	var stmtHash string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT statement FROM item_splits WHERE parent_id=?`, parent).Scan(&raw); err != nil {
+			return err
+		}
+		stmtHash = item.CriterionHash(string(raw))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return stmtHash
+}
+
+// endedLaneCollections counts drain.ended-worktree-collected records naming lane.
+func endedLaneCollections(t *testing.T, ctx context.Context, l *Loop, lane string) int {
+	t.Helper()
+	var n int
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND json_extract(payload, '$.lane_id')=?`, endedWorktreeCollectedKind, lane).Scan(&n)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func assertClosingLaneKept(t *testing.T, ctx context.Context, l *Loop, lane string, subs ...string) {
+	t.Helper()
+	for _, sub := range subs {
+		if _, err := os.Stat(filepath.Join(l.laneDirPath(lane), sub)); err != nil {
+			t.Fatalf("closing lane %s lost %s while its check runs: %v", lane, sub, err)
+		}
+	}
+	if n := endedLaneCollections(t, ctx, l, lane); n != 0 {
+		t.Fatalf("closing lane %s collected as an ended item %d time(s) while its check runs", lane, n)
+	}
+}
+
+func TestSplitClosingCheckLaneKeptByEndedItemCollector(t *testing.T) {
+	t.Run("running in this process", func(t *testing.T) {
+		f, l, steps, parent, parts := splitClosingFixture(t)
+		ctx := context.Background()
+		landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+		landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+		if l.cfg.LaneRoot == "" {
+			t.Fatal("fixture has no lane root; the collector would not run")
+		}
+
+		started := make(chan string, 1)
+		release := make(chan struct{})
+		steps.onClosingCtx = func(_ context.Context, req run.Request, _ string, evalOut string) (run.Record, string, error) {
+			started <- req.RunID
+			<-release
+			head := runGit(t, f.root, "rev-parse", TrunkRef)
+			tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+			writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
+			now := l.cfg.Now().UTC().Format(time.RFC3339)
+			code := 0
+			return run.Record{
+				RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+				Seat: req.Seat, Workflow: req.Workflow, State: run.StateExited, ExitCode: &code,
+				StartedAt: now, FinishedAt: now, ArtifactRefs: []run.ArtifactRef{},
+			}, "RESULT: done\n", nil
+		}
+		if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || !worked {
+			t.Fatalf("start closing check: worked=%v err=%v", worked, err)
+		}
+		runID := <-started
+		lane := splitclosing.LaneID(runID)
+
+		if err := l.reclaimEndedItemLanes(ctx); err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+		assertClosingLaneKept(t, ctx, l, lane, filepath.Join("scratch", runID, BriefFile))
+
+		close(release)
+		deadline := time.Now().Add(hangGuard)
+		for {
+			l.mu.Lock()
+			active := len(l.splitClosing.active)
+			l.mu.Unlock()
+			if active == 0 {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("timed out waiting for the closing check to finish")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || !worked {
+			t.Fatalf("settle closing check: worked=%v err=%v", worked, err)
+		}
+		if got := itemStateInStore(t, f, parent); got != StateLanded {
+			t.Fatalf("parent state after closing check = %q, want %q", got, StateLanded)
+		}
+		if _, err := os.Stat(filepath.Join(RunDir(f.root, runID), "closing-check.json")); err != nil {
+			t.Fatalf("closing check recorded no result: %v", err)
+		}
+	})
+
+	t.Run("started in the store and not yet settled", func(t *testing.T) {
+		f, l, _, parent, parts := splitClosingFixture(t)
+		ctx := context.Background()
+		landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+		landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+
+		runID := "closing-" + parent + "-1"
+		lane := splitclosing.LaneID(runID)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffectOn(tx, splitClosingStartedKind, "item", parent, splitclosing.StartedPayload{
+				ItemID: parent, RunID: runID, Kind: splitclosing.RunKindCheck,
+				StatementHash: splitClosingStmtHash(t, ctx, l, parent), LaneID: lane,
+				Seat: "review", Workflow: item.SplitClosingWorkflow, NodeID: item.SplitClosingNode,
+			}, l.cfg.Now().Add(-time.Hour))
+		})
+		if err := os.MkdirAll(filepath.Join(l.laneDirPath(lane), "scratch", runID), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := l.reclaimEndedItemLanes(ctx); err != nil {
+			t.Fatal(err)
+		}
+		assertClosingLaneKept(t, ctx, l, lane, filepath.Join("scratch", runID))
+	})
+}
+
+func TestSplitClosingCheckEndedWithoutRecordRerunByLoop(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+
+	// A closing check started by an earlier loop whose run face is gone and wrote no
+	// terminal record.
+	oldRunID := "closing-" + parent + "-1"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffectOn(tx, splitClosingStartedKind, "item", parent, splitclosing.StartedPayload{
+			ItemID: parent, RunID: oldRunID, Kind: splitclosing.RunKindCheck,
+			StatementHash: splitClosingStmtHash(t, ctx, l, parent), LaneID: splitclosing.LaneID(oldRunID),
+			Seat: "review", Workflow: item.SplitClosingWorkflow, NodeID: item.SplitClosingNode,
+		}, l.cfg.Now().Add(-time.Hour))
+	})
+
+	if worked, err := l.advanceSplitClosingChecks(ctx, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("settle record-less check: worked=%v err=%v", worked, err)
+	}
+	var held splitclosing.HeldPayload
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, splitClosingHeldKind, parent).Scan(&raw); err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &held)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if held.RunID != oldRunID || held.Mover != splitclosing.MoverLoop ||
+		!strings.Contains(held.Reason, "exited without a terminal record") || !strings.Contains(held.Reason, "the loop runs the check again") {
+		t.Fatalf("hold = %+v, want mover %q naming the loop's rerun", held, splitclosing.MoverLoop)
+	}
+	if len(steps.runs) != 0 {
+		t.Fatalf("settling the record-less check started a run: %+v", steps.runs)
+	}
+
+	steps.onReview = func(_ run.Request, _ string, evalOut string) error {
+		head := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
+		return nil
+	}
+	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("rerun closing check: worked=%v err=%v", worked, err)
+	}
+	if len(steps.runs) != 1 || steps.runs[0].RunID == oldRunID {
+		t.Fatalf("expected 1 fresh closing check run, got %+v", steps.runs)
+	}
+	if got := itemStateInStore(t, f, parent); got != StateLanded {
+		t.Fatalf("parent state after rerun = %q, want %q", got, StateLanded)
+	}
+}
+
+func TestSplitClosingRerunsRecordedNoRecordHoldWithoutOperatorCommand(t *testing.T) {
+	f, l, steps, parent, parts := splitClosingFixture(t)
+	ctx := context.Background()
+	landPartOnTrunk(t, f, parts["first"], "run-first", "first.txt", "A works\n", 101)
+	landPartOnTrunk(t, f, parts["second"], "run-second", "second.txt", "B works\n", 102)
+
+	// The hold recorded before this fix: mover "operator", no remedy.
+	oldRunID := "closing-" + parent + "-1"
+	stmtHash := splitClosingStmtHash(t, ctx, l, parent)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, splitClosingStartedKind, "item", parent, splitclosing.StartedPayload{
+			ItemID: parent, RunID: oldRunID, Kind: splitclosing.RunKindCheck, StatementHash: stmtHash,
+			LaneID: splitclosing.LaneID(oldRunID), Seat: "review", Workflow: item.SplitClosingWorkflow, NodeID: item.SplitClosingNode,
+		}, l.cfg.Now().Add(-time.Hour)); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, splitClosingHeldKind, "item", parent, splitclosing.HeldPayload{
+			ItemID: parent, RunID: oldRunID, StatementHash: stmtHash,
+			Reason: "closing check run " + oldRunID + " failed: run " + oldRunID + " exited without a terminal record",
+			Mover:  "operator",
+		}, l.cfg.Now().Add(-30*time.Minute))
+	})
+
+	steps.onReview = func(_ run.Request, _ string, evalOut string) error {
+		head := runGit(t, f.root, "rev-parse", TrunkRef)
+		tree := runGit(t, f.root, "rev-parse", head+"^{tree}")
+		writeClosingEvalOutput(t, f, parent, evalOut, head, tree, "pass", nil)
+		return nil
+	}
+	if worked, err := advanceSplitClosingAndSettle(t, ctx, l, "", &LoopResult{}); err != nil || !worked {
+		t.Fatalf("rerun closing check: worked=%v err=%v", worked, err)
+	}
+	if len(steps.runs) != 1 || steps.runs[0].Seat != "review" {
+		t.Fatalf("expected 1 fresh closing check run, got %+v", steps.runs)
+	}
+	if got := itemStateInStore(t, f, parent); got != StateLanded {
+		t.Fatalf("parent state after rerun = %q, want %q", got, StateLanded)
+	}
+}
