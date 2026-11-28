@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/faultclear"
 	"os/exec"
 	"sort"
 	"strings"
@@ -472,6 +473,74 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// clearProvedItemFaults ends every active check-and-commit item fault whose named checks
+// a recorded proof passed, after the fault was raised, on a commit containing the
+// fault's commit (design §5.4).
+func (l *Loop) clearProvedItemFaults(ctx context.Context) error {
+	if l.cfg.Root == "" {
+		return nil
+	}
+	proofs, err := readCheckProofs(ctx, l.cfg.Root)
+	if err != nil || len(proofs) == 0 {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	var held map[string]ItemFault
+	var lost string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		if held, err = ReadItemFaults(r); err != nil {
+			return err
+		}
+		th, err := readTrunkHistory(r)
+		lost = th.Lost
+		return err
+	}); err != nil {
+		return err
+	}
+	type proved struct {
+		hold   ItemFault
+		proof  checkProof
+		checks []string
+	}
+	var cleared []proved
+	for _, h := range held {
+		proof, checks, ok, err := faultclear.Proving(h, proofs, func(commit string) (bool, error) {
+			return proofPastRed(ctx, l.cfg.Root, lost, h.ClearCommit, commit)
+		})
+		if err != nil {
+			return err
+		}
+		if ok {
+			cleared = append(cleared, proved{h, proof, checks})
+		}
+	}
+	if len(cleared) == 0 {
+		return nil
+	}
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		current, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, c := range cleared {
+			if cur, ok := current[c.hold.ItemID]; !ok || cur.Seq != c.hold.Seq {
+				continue
+			}
+			if err := faultclear.Clear(tx, c.hold, c.proof, c.checks, at); err != nil {
+				return err
+			}
+			l.reportf("loop: %s fault %s cleared: %s\n", c.hold.ItemID, c.hold.Reason, c.proof.Describe(c.checks))
+		}
+		return nil
+	})
 }
 
 func fixerProvedGreen(r *store.Reader, fixerID string) (string, error) {

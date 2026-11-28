@@ -1013,6 +1013,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.resolveProvedFixers(ctx); err != nil {
 			return err
 		}
+		if err := l.clearProvedItemFaults(ctx); err != nil {
+			return err
+		}
 		if err := l.settleResolvedFixerRuns(ctx); err != nil {
 			return err
 		}
