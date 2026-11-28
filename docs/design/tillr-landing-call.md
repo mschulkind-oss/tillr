@@ -8,16 +8,18 @@ tags:
   - sessions
   - pi
   - claude
+  - native
   - design
-summary: "A worker ends its run by calling one tool, land. The commit on its branch at that moment is the offer. The harness ends the process with the call unanswered; the gate, the judge and the lander work without it; and a refusal, a conflict or a later revert comes back as that call's result in the same session. A landing that holds never wakes the session. Decides the contract, the record, the pi mechanism (replay of the unanswered call), the Claude Code mechanism (PreToolUse deferral and promptless resume), the footer form for harnesses that cannot suspend, and the build order."
-next: "Build step 5: hold the call open until the landing is proven, with reverted and conflict as its answers. OQ-LC1 is blocked until worktrees belong to items."
+summary: "A worker ends its run by calling one tool, land. The commit on its branch at that moment is the offer. The harness ends the process with the call unanswered; the gate, the judge and the lander work without it; and a refusal, a conflict or a later revert comes back as that call's result in the same session. A landing that holds never wakes the session. Decides the contract, the record, the pi mechanism (replay of the unanswered call), the Claude Code mechanism (PreToolUse deferral and promptless resume), the native Go adapter's in-process parking and tool_result replay, the footer form for harnesses that cannot suspend, and the build order."
+next: "Rule OQ-LC1 on post-landing worktree retention, and build the four ready tasks in tillr-landing-call-plan.md: deliver conflict as the call's tool result on the worker's branch, keep the worker's branch checked out on revert returns, surface open-call state in tillr-view, and skip session compaction while a call is open or answered (D-LC10)."
 depends-on:
   - landing-principles.md
+  - tillr-vocabulary.md
 ---
 
 # A landing is a suspended tool call: the worker offers a commit and hears back only when it has something to fix
 
-**Status:** Built on pi and on Claude Code: the `land`, `obstacle` and `no_change` tools, the call record, the answer chooser, delivery as the call's own result, and the capability probes. One step is not built: holding the call open across the landing until the proof ([Section 10](#10-build-order)). `D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review; `D-LC12` implements an owner ruling.
+**Status:** Built on pi, Claude Code and the `native` Go adapter: the `land`, `obstacle` and `no_change` tools, the call record, holding a landed call open (`call.landed`) until `refs/tillr/green` proves it (`proven`) or a revert answers it (`reverted`), the answer chooser, `tool-result` delivery, and capability detection. Item-owned worktrees and bounded idle collection are also built ([the vocabulary](./tillr-vocabulary.md)). Still unbuilt ([Section 10.1](#101-what-remains-to-build), decomposed in [the companion plan](./tillr-landing-call-plan.md)): delivering `conflict` as the call's `tool_result` and keeping the worker's own branch checked out on `conflict` and `reverted` returns, surfacing call state and open-call counts in `tillr-view`, and guarding session compaction while a call is open or answered (`D-LC10`). `D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review (the owner may overturn any of them); `D-LC12` implements the owner's 2026-11-20 ruling on Claude Code.
 
 > **In short.** The worker's last act is a tool call, and the call is the whole of what it knows about landing. tillr answers it only when the worker has something to fix, as the result of that same call in that same session; a change that lands and holds costs no further turn.
 
@@ -30,13 +32,13 @@ depends-on:
 - each suspending harness's replay of an unanswered or deferred tool call, which makes the stored answer the call's result when the session is opened again;
 - an **ending capability** each harness adapter declares, so a harness that cannot suspend keeps the report footer.
 
-**Cost.** pi must provide three capabilities ([Section 6.5](#65-what-pi-must-provide)); Claude Code needs none beyond its stock `PreToolUse` `permissionDecision: "defer"` and promptless `--resume`. A second form of everything (`footer`) remains for harnesses that cannot suspend. While worktrees are a fixed set of lanes, a worktree is released when its item lands, so a late revert can find it taken ([Section 5.2](#52-states)).
+**Cost.** pi must provide three capabilities ([Section 6.5](#65-what-pi-must-provide)); Claude Code needs none beyond its stock `PreToolUse` `permissionDecision: "defer"` and promptless `--resume`; the `native` Go adapter implements parking and replay directly in `tillr-run` ([Section 7.2](#72-the-mechanism-on-the-native-go-adapter)). A second form of everything (`footer`) remains for harnesses that cannot suspend. Each item owns `<lane-root>/<item-id>/worktree`, kept idle after merge until `proven` unless evicted by the worktree count or disk budget ([Section 5.2](#52-states), [OQ-LC1](#OQ-LC1)).
 
-**Start at [Section 3](#3-the-contract-from-the-workers-seat)**, the contract. [Section 4](#4-landed-and-proven-one-call-two-events), [Section 6](#6-the-mechanism-on-pi) and [Section 7.1](#71-the-mechanism-on-claude-code) carry the rest.
+**Start at [Section 3](#3-the-contract-from-the-workers-seat)**, the contract. [Section 4](#4-landed-and-proven-one-call-two-events), [Section 6](#6-the-mechanism-on-pi), [Section 7.1](#71-the-mechanism-on-claude-code) and [Section 7.2](#72-the-mechanism-on-the-native-go-adapter) carry the rest.
 
-**Needs your ruling:** None open. **Blocked:** [OQ-LC1](#OQ-LC1), until worktrees belong to items.
+**Needs your ruling:** [OQ-LC1](#OQ-LC1) — whether a landed item's worktree stays idle until the full suite proves the landing (collecting earlier only at the count or disk cap) or is deleted at merge and restored on revert; plus review of designer decisions `D-LC1` to `D-LC11` and `D-LC13`.
 
-**Reads with:** [the graph design](./tillr-graph-is-the-path.md) (every act is a node with a stated ending), [the vocabulary](./tillr-vocabulary.md) (proposes that a worktree belongs to its item), [the landing principles](./landing-principles.md) (the rulings a landing change is checked against), [the pi adapter's guide](../../tools/tillr-run/backends/pi/README.md), [the Claude adapter's guide](../../tools/tillr-run/backends/claude/README.md) and [the drain's guide](../../tools/tillr-drain/README.md).
+**Reads with:** [the graph design](./tillr-graph-is-the-path.md) (every act is a node with a stated ending), [the vocabulary](./tillr-vocabulary.md) (item-owned worktrees and bounded idle collection), [the native backend design](./tillr-native-agent-backend.md) (in-process `call-suspends` on `native`), [the landing principles](./landing-principles.md) (the rulings a landing change is checked against), [the pi adapter's guide](../../tools/tillr-run/backends/pi/README.md), [the Claude adapter's guide](../../tools/tillr-run/backends/claude/README.md) and [the drain's guide](../../tools/tillr-drain/README.md).
 
 ---
 
@@ -44,9 +46,9 @@ depends-on:
 
 Four owner rulings bind this design:
 
-- **The suspended call is independent of what the gate runs.** The worker delivers what it thinks it should deliver; tillr gates it by whatever mechanism applies and sends it back only if there is something to change.
-- **The experience is the same on every harness that can suspend.** A Claude Code worker gets the same suspended delivery call as a pi worker, not an ended turn followed by a resumed user message (`D-LC12`).
-- **A worktree belongs to its item.** It is a resource the item acquires and keeps, not a slot in a fixed pool. This is a direction, not yet built ([OQ-LC1](#OQ-LC1)).
+- **The suspended call is independent of what the gate runs** (2026-11-18): *"It seems like this suspended tool call thing is somewhat orthogonal to what the gate actually runs. So I think I want to design and implement this suspended tool call and then keep talking about the gate."* The worker delivers what it thinks it should deliver; tillr gates it by whatever mechanism applies and sends it back only if there is something to change.
+- **The experience is the same on every harness that can suspend** (2026-11-20, `D-LC12`): *"I still want the experience of that suspended tool call to be the same. Like the agent delivers whatever they think they should deliver and then we gate it by whatever mechanism that we should be gating things and send it back if there's a change."* A Claude Code or `native` worker gets the same suspended delivery call as a pi worker, not an ended turn followed by a resumed user message.
+- **A worktree belongs to its item** (2026-11-18, [the vocabulary](./tillr-vocabulary.md#3-what-a-lane-was-and-the-worktree-as-a-resource)): *"Worktrees are just resources that items acquire and hold for some duration with garbage collection."* Item-owned worktrees (`<lane-root>/<item-id>/worktree`) and count/disk budget collection are built (`tools/tillr-drain/drain/ended_item_lane.go`, `worktree_collect.go`); whether a landed item keeps its worktree idle until `proven` or deletes it at merge is [OQ-LC1](#OQ-LC1).
 - **The trunk strategy stands.** The fast gate runs before the merge; the whole suite runs on the trunk afterwards; a red result is repaired by automatic revert or by a fixer; only a proven commit is pushed.
 
 The rulings of [the graph design](./tillr-graph-is-the-path.md) hold throughout: nothing is counted, no clock fails work, a refusal returns to the same session as often as needed, a killed run resumes as itself, a held state names its mover, and the owner is reached only by a written question.
@@ -55,7 +57,7 @@ The rulings of [the graph design](./tillr-graph-is-the-path.md) hold throughout:
 
 - A footer worker ends with `RESULT: done`, or with a named obstacle and `RESULT: blocked` ([the brief template](../../tools/tillr-run/backends/brief-template.md), "Report shape").
 - The drain examines the run: fence, optional judge, gate, lander. A refusal dispatches the item again as `returned-with-evidence`, in the worker's own session when the adapter can resume it, with the evidence as a new user message ([the drain's guide](../../tools/tillr-drain/README.md)).
-- A squash conflict and a reverted landing return to the session that wrote the change when its lane and session remain. Otherwise a fresh session starts with the evidence, and the reason is recorded: `lane-unavailable`, `session-missing` or `seat-changed`.
+- A squash conflict and a reverted landing return to the session that wrote the change when its session remains in the item's directory. Otherwise a fresh session starts with the evidence, and the reason is recorded: `lane-unavailable`, `session-missing`, `seat-changed`, `resume-failed` or `cannot-resume`.
 
 ## 2. The words
 
@@ -65,7 +67,7 @@ Each term is used in this sense for the rest of the document.
 | :--- | :--- | :--- |
 | **Item** | One unit of work in tillr's queue, with criteria and a fence (the paths it may write) | — |
 | **Worker session** | The saved conversation of the agent that builds an item's change: a transcript the harness keeps on disk, plus whatever the model provider has cached of it | Not a process. Between two turns nothing runs |
-| **Harness** | The agent program that runs a session: pi, Claude Code, muse or agy. An **adapter** is tillr's wrapper around one | — |
+| **Harness** | The agent program that runs a session: pi, Claude Code, `native`, muse or agy. An **adapter** is tillr's wrapper around one | — |
 | **Node** | One act on an item, recorded in the item's graph, with a stated ending ([the graph design](./tillr-graph-is-the-path.md)) | Not a session: several nodes can continue one session |
 | **Trunk** | The branch landings go to | — |
 | **Landing** | The lander ([`tillr-land`](../../tools/tillr-land/README.md)) putting an item's change on the trunk as one squashed commit | Not the push to a remote |
@@ -177,11 +179,11 @@ If a fact you cannot change stops you, name the obstacle as below instead.
 
 ### 3.7 A No-Change Finding Is a Third Tool on the Planned-Build Workflow
 
-On `planned-build@v1`'s unsplit whole-item `work` stage (`id: "work"`, `seat: "build"`, `access: "write"`), a worker whose reproductions establish that nothing in the repository needs changing ends with `no_change`, a third suspended tool call alongside `land` and `obstacle` ([`D-JL34`](./tillr-judge-and-lifecycle.md#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34), `D-LC13`). It is `tools/tillr-run/backends/pi/no_change.ts` on pi, `mcp__tillr__no_change` in `tools/tillr-run/claude/landing.go` (`tillr-run claude-landing`) on Claude Code, and `RESULT: no_change` with `CAUSE:`, `EVIDENCE:` and `WHY_NO_CHANGE:` under `footer`. Other workflows and split `build-pieces@v1` pieces do not load or expose it.
+On `planned-build@v1`'s unsplit whole-item `work` stage (`id: "work"`, `seat: "build"`, `access: "write"`), a worker whose reproductions establish that nothing in the repository needs changing ends with `no_change`, a third suspended tool call alongside `land` and `obstacle` ([`D-JL34`](./tillr-judge-and-lifecycle.md#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34), `D-LC13`). It is `tools/tillr-run/backends/pi/no_change.ts` on pi, `mcp__tillr__no_change` in `tools/tillr-run/claude/landing.go` (`tillr-run claude-landing`) on Claude Code, `no_change` in `tools/tillr-run/native/ending.go` on `native`, and `RESULT: no_change` with `CAUSE:`, `EVIDENCE:` and `WHY_NO_CHANGE:` under `footer`. Other workflows and split `build-pieces@v1` pieces do not load or expose it.
 
 - **Arguments.** A no-change finding has no diff, so the tool takes three non-empty trimmed string fields, `cause`, `evidence` and `why_no_change`, which `verify` checks and `tillr item show` persists.
 - **Why a third tool.** `land` offers a commit (`HEAD != base`) for the gate and the trunk merge; `obstacle` reports that the worker is stopped from finishing; `no_change` submits a completed nothing-to-change finding (`HEAD == base`) for the workflow's `verify` judge.
-- **Immediate checks.** Before parking, `no_change` rejects a missing or blank field; `HEAD != base` (a commit exists, so call `land`); uncommitted or untracked paths; an identical `(base, cause, evidence, why_no_change)` already refused; another open ending call; and, on pi, an owed background-task wake.
+- **Immediate checks.** Before parking, `no_change` rejects a missing or blank field; `HEAD != base` (a commit exists, so call `land`); uncommitted or untracked paths; an identical `(base, cause, evidence, why_no_change)` already refused; another open ending call; and, on pi, an owed background-task wake (neither Claude Code nor `native` loads pi's background-task extension).
 - **Offer, answer and silent close.** On a pass the tool writes the offer file with `tool: "no_change"` and the finding, and parks. When `verify` passes the finding, the drain records the judge verdicts, stores the finding on the item, closes the item, and closes the call silently with reason `closed-no-change`. When `verify` fails it, the call receives `refused` with stage `judge` as its result, unless a reason starts `plan-wrong:`, which closes the call and returns the item to `plan`.
 
 ## 4. Landed and proven: one call, two events
@@ -238,7 +240,7 @@ stateDiagram-v2
 - **One answer.** The store refuses a second answer for a call id. The chooser (`chooseLandingCallAnswer`) is a pure function of the landing nodes' endings; writing the answer is the effect.
 - **An answer is immutable** once chosen. Delivering it twice delivers the same text.
 - **After delivery the call is finished.** The worker's next `land` is a new call with a new id.
-- **The worktree is released at the landing** (`D-LC11`). Lanes are a fixed set, and holding one through a long red would take it from new work exactly when the trunk needs repair. A later answer is delivered in the worker's own session when its worktree and session remain, and takes the `fresh-session` form of [Section 5.3](#53-delivery-forms) otherwise, with the reason recorded. Once a worktree belongs to its item, the release can wait until no call of the item is open or answered, at the cost of disk and not of a lane. Whether it should is [OQ-LC1](#OQ-LC1). The worktree lifecycle itself is not designed here.
+- **Post-landing worktree retention** (`D-LC11`, [OQ-LC1](#OQ-LC1)). Each item owns `<lane-root>/<item-id>/worktree` and a pinned branch ref `refs/tillr/items/<item-id>` ([the vocabulary](./tillr-vocabulary.md)). In the tree today (`ended_item_lane.go`, `worktree_collect.go`), a landed item's worktree and scratch stay idle until `refs/tillr/green` proves the landing — evicting oldest-idle first only when the configured worktree count or disk budget is exceeded — and are deleted once proven while the pinned ref and logs remain. Whether the owner keeps that idle-until-proven rule or deletes the worktree and scratch right at merge (restoring the checkout from `refs/tillr/items/<item-id>` on revert) is [OQ-LC1](#OQ-LC1). A later `reverted` answer resumes the worker's own session when its session transcript remains (`tool-result` on `call-suspends`, `message` on `footer`) and takes the `fresh-session` form of [Section 5.3](#53-delivery-forms) otherwise, with the reason recorded. The worktree budget and collection rules themselves live in [the vocabulary](./tillr-vocabulary.md).
 
 ### 5.3 Delivery forms
 
@@ -313,7 +315,7 @@ sequenceDiagram
 | The model asks for `land` and other tools in one message | The other calls run and their results are saved; only `land` is left unanswered. The offer is the head `execute()` read |
 | The parked process does not exit | The adapter's exit bound applies (120 seconds, then a signal); the offer file still decides the ending |
 
-**tillr never compacts a session that has an open or answered call** (`D-LC10`). Compaction, where the session's size calls for it, happens after delivery.
+**tillr never compacts a session that has an open or answered call** (`D-LC10`, designer's decision). Compaction, where the session's size calls for it, happens after delivery. Today `ensureDesignerCompaction` (`tools/tillr-drain/drain/designer_compaction.go`) compacts long designer comment-reply sessions between turns without checking `call.*` and worker sessions have no drain-driven compaction pass; the explicit `call.*` guard remains unbuilt ([Section 10.1](#101-what-remains-to-build)).
 
 ### 6.4 The keep-going extension and the settled-session rule
 
@@ -348,9 +350,10 @@ A version string cannot tell two builds apart. So the pi adapter is treated as `
 | **pi without it** | `footer` | The footer and keep-going; answers as the session's next message |
 | **Claude Code with deferred-tool resume** | `call-suspends` | [Section 7.1](#71-the-mechanism-on-claude-code): stdio MCP tools, `PreToolUse` deferral, a `Stop` hook for missing calls, promptless `--resume` replay, a capability probe at loop start |
 | **Claude Code without it** (an older binary, or `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` set) | `footer` | The footer; answers as the session's next message |
+| **`native` Go adapter** | `call-suspends` | [Section 7.2](#72-the-mechanism-on-the-native-go-adapter): in-process Go tools `land`, `obstacle` and `no_change`, unanswered `tool_use` flush to `<session-id>.jsonl`, `tool_result` replay on `SessionTurn`, static capability (no subprocess probe) |
 | **muse, agy** | `footer` | The footer. Neither adapter can resume a session, so every answer is `fresh-session` |
 
-The contract is the same across capabilities: the offer is the commit at the moment of ending, the answers are the closed set of [Section 3.3](#33-what-can-come-back) with one shared text, and nothing is counted. On both pi and Claude Code, `call-suspends` delivers the answer as the suspended call's own `tool_result`.
+The contract is the same across capabilities: the offer is the commit at the moment of ending, the answers are the closed set of [Section 3.3](#33-what-can-come-back) with one shared text, and nothing is counted. On pi, Claude Code and `native`, `call-suspends` delivers the answer as the suspended call's own `tool_result`.
 
 ### 7.1 The mechanism on Claude Code
 
@@ -390,6 +393,14 @@ When a worker run's staged ending capability is `call-suspends`, `run-claude` wi
 - **Transcript delivery check.** `landingResultPersisted` in `tools/tillr-drain/drain/landing_call.go` recognizes both pi's session format and Claude Code's session JSONL rows: a `type: "user"` row whose `message.content` holds a `tool_result` block for the answer's call id, with `is_error == true` and text matching the answer (tolerating Claude Code's trailing-newline trim on MCP error results). `reconcileLandingDelivery` records `call.delivered` from it.
 - **Capability probe at loop start.** `backends/claude/ending-capability` declares `call-suspends`, and `probeClaudeEndingCapability` probes the installed `claude` binary once at loop start: it runs `claude -p --setting-sources "" --continue` with empty standard input in an empty temporary directory and checks standard error for `"No deferred tool marker found in the resumed session"`. If `claude` is absent, predates deferred-tool resume, or has `CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME` set, the drain records `footer` for the Claude adapter and uses the footer form.
 
+### 7.2 The mechanism on the native Go adapter
+
+The `native` adapter ([the native backend design](./tillr-native-agent-backend.md)) compiles directly into `tillr-run`, so its agent loop owns tool dispatch, session persistence and parking without an external CLI or hook protocol:
+
+- **Static capability.** [`tools/tillr-run/backends/native/ending-capability`](../../tools/tillr-run/backends/native/ending-capability) declares `call-suspends`. Because `native` is part of `tillr-run` itself, `recordEndingCapabilities` reads that file directly with no subprocess probe at loop start.
+- **In-process ending tools and park.** [`tools/tillr-run/native/ending.go`](../../tools/tillr-run/native/ending.go) registers `land`, `obstacle` and (on `planned-build@v1`'s unsplit `work` stage) `no_change`, running the [Section 3.2](#32-what-is-answered-at-once) checks in Go via shared validation helpers in `tools/tillr-run/claude`. A failed check returns an `is_error: true` `tool_result` inside the running turn; a passing call writes `landing-offer.json` and updates `landing-state.json` atomically, flushes the assistant message with its unanswered `tool_use` to `<artifactDir>/sessions/<session-id>.jsonl`, emits `{"type":"parked","toolCallIds":[…]}` on the stream, and exits `0`. [`tools/tillr-run/native/keep_going.go`](../../tools/tillr-run/native/keep_going.go) nudges a plain-text stop that made no ending call.
+- **Promptless replay and delivery reconciliation.** When reopened with `SessionTurn` and a staged `landing-answer.json`, `native` checks `<session-id>.jsonl` for the unanswered `tool_use`, appends the matching `is_error: true` `tool_result` row directly into the session log before requesting the next model turn, and falls back to `message` when the transcript does not hold the unanswered call. `nativeLandingResultPersisted` in `tools/tillr-drain/drain/landing_call.go` verifies the persisted `tool_result` row so `reconcileLandingDelivery` records `call.delivered`.
+
 ## 8. In the graph's words
 
 - **The work node ends `submitted`, and the call is its stated ending.** The ending record is the offer: call id and commit. It is written by the tool, not composed by the model.
@@ -404,7 +415,7 @@ When a worker run's staged ending capability is `call-suspends`, `run-claude` wi
 | :--- | :--- |
 | `RESULT: done` or `RESULT: blocked` is read from the report's last line | The offer file is the ending; no result word is looked for |
 | Keep-going nudges a worker with no commit or with uncommitted paths | The checks of [Section 3.2](#32-what-is-answered-at-once) return as the call's own result |
-| Keep-going nudges a missing footer | Keep-going (pi) or the `Stop` hook (Claude Code) answers a worker that ended without an ending call |
+| Keep-going nudges a missing footer | Keep-going (pi and `native`) or the `Stop` hook (Claude Code) answers a worker that ended without an ending call |
 | A refusal is a new user message followed by the brief | The answer is the call's tool result. The brief is not repeated: the session has it |
 | A returned turn must make a new commit | An unchanged offer is answered at once, inside the call |
 
@@ -420,41 +431,43 @@ Every form is chosen per node at its start, so the footer form keeps working bes
 | 2 | The call record, the offer and answer files, the answer chooser, and the ending capability | Built |
 | 3 | The three pi capabilities of [Section 6.5](#65-what-pi-must-provide) | Built; the drain probes for them |
 | 4 | The `land` tool, the brief ending, and answers as tool results on pi | Built |
-| 5 | The call stays open until proven; `reverted` and `conflict` are its answers | Partly built: the store closes a call on `proven`, `superseded` or `withdrawn` and records a `reverted` answer; the live flow does not yet hold the call open across the landing |
-| 6 | `obstacle` as a tool | Built on pi and Claude Code |
+| 5 | The call stays open until proven; `reverted` and `conflict` are its answers | Partly built: `call.landed` holds the call open across the merge, `reconcileLandingCalls` closes it silently at `proven`, and `appendRevert` records `reverted` and delivers it via `stageLandingAnswer`; `conflict` `tool-result` delivery, keeping the worker's own branch checked out on `conflict` and `reverted` returns, and the `tillr-view` open-call surfaces remain ([Section 10.1](#101-what-remains-to-build)) |
+| 6 | `obstacle` and `no_change` as tools | Built on pi, Claude Code and `native` |
 | 7 | Claude Code's `call-suspends` form ([Section 7.1](#71-the-mechanism-on-claude-code)) | Built |
+| 8 | The `native` Go adapter's `call-suspends` form ([Section 7.2](#72-the-mechanism-on-the-native-go-adapter)) | Built |
+| 9 | Session-compaction guard for open and answered calls (`D-LC10`) | Not built ([Section 10.1](#101-what-remains-to-build)) |
 
-### 10.1 The unbuilt step: keep the call open until the landing is proven
+### 10.1 What remains to build
 
-A landing that the full suite later reverts should come back as the answer to the call that offered it. This step closes a call at proven instead of at landed and makes `reverted` and `conflict` answers. It touches `tools/tillr-drain/`, `tools/tillr-land/` and `tools/tillr-view/`. Done means:
+Holding a landed call open until `refs/tillr/green` proves it (`recordLandingCallLanded` in `loop.go`, `reconcileLandingCalls` in `landing_call_lifecycle.go`) and recording and delivering `reverted` answers (`appendRevert` in `heavy_revert.go`, `stageLandingAnswer` in `landing_call.go`) are in the tree. Four code changes and one owner-ruled policy slice remain across `tools/tillr-drain/` and `tools/tillr-view/`:
 
-- A landed call stays open until the green pointer reaches its landing, then closes as `proven`.
-- A revert pinned to that landing becomes the call's one answer, delivered as its result, carrying the check's output and both commits.
-- A squash or take-in conflict becomes the answer `conflict` with its paths and the trunk commit, and the worktree is left on the worker's own branch.
-- While worktrees are a fixed set of lanes, the item's worktree is released at the landing. A `reverted` answer is delivered in the worker's own session when its worktree and session remain, and otherwise starts a fresh session with the recorded reason.
-- The item's page shows the call's state, "landed, proof pending" among them, and the number of open calls is visible for the whole queue.
+- **Conflict answer delivery on the worker's own branch (`tools/tillr-drain/drain/conflict.go`).** `recordConflict` already records `call.answered` with `Kind: "conflict"`, `conflict_paths` and `trunk_before`, and `replayOntoTrunk` fast-forwards non-overlapping trunk moves silently. When `replayOntoTrunk` does not apply cleanly, `conflict.go` still resets the worktree onto `main` and dispatches `ConflictBrief` via `ResumePrompt`; wire `stageLandingAnswer` onto the conflict-repair dispatch and keep the worktree on the worker's own branch so a `call-suspends` session receives `ANSWER: conflict` as the `land` call's `tool_result`.
+- **Revert return on the worker's own branch (`tools/tillr-drain/drain/worker_session.go`).** On `RefusalReverted`, `stageWorkerSession` still omits `spec.Continue = true`, resetting the item's worktree to the post-revert `main` tip while delivering `ANSWER: reverted` into the session. Keep the worker's candidate branch checked out (restoring it from `refs/tillr/items/<item-id>` if budget collection evicted the directory) so the reverted commit sits at `HEAD` alongside the `reverted` answer's landed sha, revert sha and failing check output.
+- **Call state and open-call counts in `tools/tillr-view/`.** Show the item's open or answered call state (including `"landed, proof pending"` and whether a session is parked) on the item's view and surface the queue-wide count of open calls (`rg 'call\.offered|call\.landed|proof pending' tools/tillr-view/` returns nothing today).
+- **Session-compaction guard (`D-LC10`, `tools/tillr-drain/drain/designer_compaction.go`).** Check `call.*` before any drain-driven session compaction so a session holding an open or answered (undelivered) call is never compacted before replay.
+- **Post-landing worktree retention ([OQ-LC1](#OQ-LC1)).** Once the owner rules on [OQ-LC1](#OQ-LC1), either keep `collectEndedItemDir`'s idle-until-proven behavior under option A or delete the item's worktree and scratch at merge (restoring from `refs/tillr/items/<item-id>` on revert) under option B.
 
 ## 11. Risks
 
 | Risk | What would show it | What changes |
 | :--- | :--- | :--- |
 | A model treats a call that "never returns" as a reason to hedge, and ends with a message first | Nudges for a missing call, counted from the event log | The brief text. The mechanism does not depend on it |
-| A parked session is opened by hand, without the tool loaded | The harness answers the unanswered call with its own error | The answer is still in the store and is delivered as a message. The item's page shows a parked session, so a person can tell before opening one |
-| A late `reverted` answer finds the worktree given to another item, and a fresh session starts cold | The recorded reason `lane-unavailable` | Hold the worktree until proven, once worktrees belong to items ([OQ-LC1](#OQ-LC1)) |
-| The installed pi lacks the capabilities | The recorded capability stays `footer` | Nothing breaks: the footer form is used |
+| A parked session is opened by hand, without the tool loaded | The harness answers the unanswered call with its own error | The answer is still in the store and is delivered as a message. Once `tillr-view` shows parked-session state ([Section 10.1](#101-what-remains-to-build)), a person can tell before opening one |
+| Budget eviction (or merge-time deletion under option B of [OQ-LC1](#OQ-LC1)) removes a landed item's worktree before a late `reverted` answer arrives | `drain.worktree-collected` before `RefusalReverted` on the same item | Re-stage the item's checkout from `refs/tillr/items/<item-id>` while keeping the saved session transcript; only a missing session transcript or seat change falls back to `fresh-session` |
+| The installed pi or `claude` binary lacks the capabilities | The recorded capability stays `footer` | Nothing breaks: the footer form is used |
 | An expired cache makes a late `reverted` cost more than a new session would | Token cost per resumed turn, by cache state, from the usage ledger | Compact after delivery when the conversation is large; the choice of the same session does not rest on price |
 | A second transcript mechanism is rebuilt by habit (an outside append "just for success") | A review finding | [Section 6.1](#61-the-form-chosen-and-the-two-rejected) is the ruling: the store is the record of a landed call |
 
 ### 11.1 What is not measured
 
 - How long a judge takes between the offer and the answer.
-- How often a reverted item's lane is still free when the `reverted` answer is chosen.
+- How often the worktree count or disk budget evicts a landed item's idle worktree before its proof finishes ([OQ-LC1](#OQ-LC1)).
 - Whether an upgrade of `claude` past 2.1.329 changes the deferral or resume behavior of [Section 7.1](#71-the-mechanism-on-claude-code). The loop-start probe catches the loss of deferred-tool resume; the adapter's tests (`tools/tillr-run/claude/landing_test.go`) cover the rest against a stand-in.
 
 ## 12. What this does not cover
 
 - **What the gate runs**, and which checks sit before or after the merge. [Section 4](#4-landed-and-proven-one-call-two-events) is written to hold for any split.
-- **The worktree lifecycle.** This design states one event for it, the release in [Section 5.2](#52-states), and nothing else. [The vocabulary](./tillr-vocabulary.md) proposes the lifecycle.
+- **The worktree budget and collection rules.** This design states only how post-landing retention interacts with an open landing call ([Section 5.2](#52-states), [OQ-LC1](#OQ-LC1)); [the vocabulary](./tillr-vocabulary.md) governs item-owned worktrees and bounded collection.
 - **Items that complete without a landing** (a definition whose run ends at a hook). They make no offer and have no call.
 - **Read-only runs, judges and design seats.** They do not land; their endings are the graph design's.
 - **Keeping a session's cache warm** past its lifetime. It is cost, noted in [Section 4](#4-landed-and-proven-one-call-two-events), not scope.
@@ -462,31 +475,36 @@ A landing that the full suite later reverts should come back as the answer to th
 
 ## Decision Ledger
 
-`D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review; the owner may overturn them. `D-LC12` implements the owner's ruling of 2026-11-20. The Built column is read from the tree.
+`D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review; the owner may overturn any of them. `D-LC12` implements the owner's ruling of 2026-11-20. The Built column is read from the tree.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| `D-LC1` | A worker's committed change ends with `land`, with no arguments. The commit at the branch head at that moment is the offer. **Rejected:** a claimed-criteria argument or worker summary (neither is evidence for a commit) and a commit argument (the worker has one branch). | 2026-11-18, amended 2026-11-21 | [Section 3.1](#31-the-call) | Yes, on pi and Claude Code |
-| `D-LC2` | Checks the worker can fix at once (no commit, uncommitted paths, an unchanged offer, a second open call, a wake still owed) return inside the call and end nothing. | 2026-11-18 | [Section 3.2](#32-what-is-answered-at-once) | Yes (`land.ts` on pi; the `PreToolUse` hook on Claude Code) |
-| `D-LC3` | The answers are a closed set: `refused` (fence, judge, gate), `conflict`, `reverted`, `design-answer`. Machinery outcomes and a clean take-in are never answers. | 2026-11-18 | [Section 3.3](#33-what-can-come-back) | Partly: the chooser and `tool-result` delivery are built; `reverted` and `conflict` on a call held open to the proof are step 5 |
-| `D-LC4` | A named obstacle is a second tool, `obstacle`, with typed fields. **Rejected:** an argument of `land`, which would admit an offer that is also a refusal; and keeping the footer on a harness that can suspend. | 2026-11-18 | [Section 3.5](#35-a-named-obstacle-is-a-second-tool) | Yes, on pi and Claude Code |
-| `D-LC5` | Landed and proven are both recorded and neither opens the session. The call closes at proven, and a revert is the open call's answer. **Rejected:** closing at landed, which needs a paid turn or an outside edit to say so and a second delivery form for a revert. | 2026-11-18 | [Section 4](#4-landed-and-proven-one-call-two-events) | Partly: silent closure and `reverted` answer recording (`landing_call_lifecycle.go`, `answerLandingRefusal`); holding open across the landing is step 5 |
-| `D-LC6` | One call record per call in the store, written only by the drain; one answer per call, immutable; the delivery form is recorded. | 2026-11-18 | [Section 5](#5-the-record) | Yes (`landing_call.go`) |
-| `D-LC7` | On pi the answer is produced by the tool when the harness replays the unanswered call. **Rejected:** appending a result to the session file from outside (no supported interface), and a tool that waits (a process per call). | 2026-11-18 | [Section 6.1](#61-the-form-chosen-and-the-two-rejected) | Yes |
-| `D-LC8` | pi provides three capabilities: park, open without a prompt, and a features flag. The pi adapter is `call-suspends` only when the installed binary prints `parked-tool-calls`. **Rejected:** an interim form that parks by killing the process. | 2026-11-18 | [Section 6.5](#65-what-pi-must-provide) | Yes (`probePiEndingCapability`) |
-| `D-LC9` | A node's ending form is fixed when it starts. The footer remains the form for an adapter that cannot suspend, and for a pi or Claude Code binary without the feature. | 2026-11-18 | [Section 6.6](#66-how-the-drain-knows) | Yes (`brief_ending.go`, `recordEndingCapabilities`) |
-| `D-LC10` | tillr never compacts a session with an open or answered call. | 2026-11-18 | [Section 6.3](#63-failure-cases) | — |
-| `D-LC11` | While worktrees are a fixed set of lanes, an item's worktree is released at its landing, not held until the landing is proven. A later `reverted` answer reaches the worker's own session when its worktree and session remain, and a fresh session otherwise, with the reason recorded. **Rejected for now:** holding the worktree until proven, which takes a lane out of use through a long red ([OQ-LC1](#OQ-LC1)). | 2026-11-18 | [Section 5.2](#52-states) | Yes, in message form |
-| `D-LC12` | Owner ruling: on Claude Code a worker's run also uses `call-suspends`. An adapter-managed stdio MCP server exposes the tools; a `PreToolUse` hook denies, defers or allows; a `Stop` hook blocks a plain-text stop without an ending call; `run-claude` delivers answers by promptless `--resume`, falling back to `message`; the drain probes `claude` at loop start. **Rejected:** `call-then-message`, a blocking MCP call across a live gate, and mid-call signals or outside JSONL edits. | 2026-11-20 | [Section 7.1](#71-the-mechanism-on-claude-code) | Yes (`claude/landing.go`, `probeClaudeEndingCapability`) |
-| `D-LC13` | On `planned-build@v1`'s unsplit `work` stage, expose `no_change({cause, evidence, why_no_change})` alongside `land` and `obstacle`, with its own immediate checks; close the call silently when `verify` passes, and deliver `refused` with stage `judge` when it does not. **Rejected:** overloading `land` or `obstacle`, or exposing `no_change` outside `planned-build@v1`. | 2026-11-22 | [Section 3.7](#37-a-no-change-finding-is-a-third-tool-on-the-planned-build-workflow) | Yes (`no_change.ts`, `claude/landing.go`, `no_change_test.go`) |
+| `D-LC1` | Designer's decision; the owner may overturn this. A worker's committed change ends with `land`, with no arguments. The commit at the branch head at that moment is the offer. **Rejected:** a claimed-criteria argument or worker summary (neither is evidence for a commit) and a commit argument (the worker has one branch). | 2026-11-18, amended 2026-11-21 | [Section 3.1](#31-the-call) | Yes, on pi, Claude Code and `native` |
+| `D-LC2` | Designer's decision; the owner may overturn this. Checks the worker can fix at once (no commit, uncommitted paths, an unchanged offer, a second open call, a wake still owed) return inside the call and end nothing. | 2026-11-18 | [Section 3.2](#32-what-is-answered-at-once) | Yes (`land.ts` on pi; the `PreToolUse` hook on Claude Code; `native/ending.go` on `native`) |
+| `D-LC3` | Designer's decision; the owner may overturn this. The answers are a closed set: `refused` (fence, judge, gate), `conflict`, `reverted`, `design-answer`. Machinery outcomes and a clean take-in are never answers. | 2026-11-18 | [Section 3.3](#33-what-can-come-back) | Partly: the chooser, `refused`, `reverted` and `design-answer` `tool-result` delivery, and `conflict` answer recording are built; `conflict` `tool-result` delivery on the worker's own branch remains ([Section 10.1](#101-what-remains-to-build)) |
+| `D-LC4` | Designer's decision; the owner may overturn this. A named obstacle is a second tool, `obstacle`, with typed fields. **Rejected:** an argument of `land`, which would admit an offer that is also a refusal; and keeping the footer on a harness that can suspend. | 2026-11-18 | [Section 3.5](#35-a-named-obstacle-is-a-second-tool) | Yes, on pi, Claude Code and `native` |
+| `D-LC5` | Designer's decision; the owner may overturn this. Landed and proven are both recorded and neither opens the session. The call closes at proven, and a revert is the open call's answer. **Rejected:** closing at landed, which needs a paid turn or an outside edit to say so and a second delivery form for a revert. | 2026-11-18 | [Section 4](#4-landed-and-proven-one-call-two-events) | Partly: `recordLandingCallLanded`, silent closure at `proven` (`reconcileLandingCalls`) and `reverted` recording/delivery (`appendRevert`, `stageLandingAnswer`) are built; keeping the worker's own branch checked out on a `reverted` return and the `tillr-view` surfaces remain ([Section 10.1](#101-what-remains-to-build)) |
+| `D-LC6` | Designer's decision; the owner may overturn this. One call record per call in the store, written only by the drain; one answer per call, immutable; the delivery form is recorded. | 2026-11-18 | [Section 5](#5-the-record) | Yes (`landing_call.go`) |
+| `D-LC7` | Designer's decision; the owner may overturn this. On pi the answer is produced by the tool when the harness replays the unanswered call. **Rejected:** appending a result to the session file from outside (no supported interface), and a tool that waits (a process per call). | 2026-11-18 | [Section 6.1](#61-the-form-chosen-and-the-two-rejected) | Yes |
+| `D-LC8` | Designer's decision; the owner may overturn this. pi provides three capabilities: park, open without a prompt, and a features flag. The pi adapter is `call-suspends` only when the installed binary prints `parked-tool-calls`. **Rejected:** an interim form that parks by killing the process. | 2026-11-18 | [Section 6.5](#65-what-pi-must-provide) | Yes (`probePiEndingCapability`) |
+| `D-LC9` | Designer's decision; the owner may overturn this. A node's ending form is fixed when it starts. The footer remains the form for an adapter that cannot suspend, and for a pi or Claude Code binary without the feature. | 2026-11-18 | [Section 6.6](#66-how-the-drain-knows) | Yes (`brief_ending.go`, `recordEndingCapabilities`) |
+| `D-LC10` | Designer's decision; the owner may overturn this. tillr never compacts a session with an open or answered call. | 2026-11-18 | [Section 6.3](#63-failure-cases) | — |
+| `D-LC11` | Designer's decision; the owner may overturn this. A late `reverted` answer resumes the worker's own session when its session transcript remains (`tool-result` on `call-suspends`, `message` on `footer`) and starts a `fresh-session` otherwise, with the reason recorded; under item-owned worktrees (`ended_item_lane.go`, `worktree_collect.go`), the item's worktree stays idle until `proven` unless evicted by the count or disk budget, pending the owner's ruling on [OQ-LC1](#OQ-LC1). | 2026-11-18, updated 2026-11-28 | [Section 5.2](#52-states) | Partly: `reverted` resumes the worker session via `stageLandingAnswer`, while `stageWorkerSession` still resets the checkout to `main` instead of keeping the worker's branch |
+| `D-LC12` | Owner ruling (2026-11-20, *"I still want the experience of that suspended tool call to be the same. Like the agent delivers whatever they think they should deliver and then we gate it by whatever mechanism that we should be gating things and send it back if there's a change."*): every suspending worker backend uses `call-suspends`. Designer's adapter mechanics (the owner may overturn these): on Claude Code an adapter-managed stdio MCP server exposes the tools, a `PreToolUse` hook denies, defers or allows, a `Stop` hook blocks a plain-text stop without an ending call, `run-claude` delivers answers by promptless `--resume` falling back to `message`, and the drain probes `claude` at loop start; on `native`, `tillr-run` executes the same checks, park flush and `tool_result` replay in Go with static `call-suspends`. **Rejected:** `call-then-message`, a blocking MCP call across a live gate, and mid-call signals or outside JSONL edits. | 2026-11-20, updated 2026-11-28 | [Section 7.1](#71-the-mechanism-on-claude-code), [Section 7.2](#72-the-mechanism-on-the-native-go-adapter) | Yes (`claude/landing.go`, `probeClaudeEndingCapability`, `native/ending.go`) |
+| `D-LC13` | Designer's decision; the owner may overturn this. On `planned-build@v1`'s unsplit `work` stage, expose `no_change({cause, evidence, why_no_change})` alongside `land` and `obstacle`, with its own immediate checks; close the call silently when `verify` passes, and deliver `refused` with stage `judge` when it does not. **Rejected:** overloading `land` or `obstacle`, or exposing `no_change` outside `planned-build@v1`. | 2026-11-22 | [Section 3.7](#37-a-no-change-finding-is-a-third-tool-on-the-planned-build-workflow) | Yes (`no_change.ts`, `claude/landing.go`, `native/ending.go`, `no_change_test.go`) |
 
 ## Open Questions
 
-1. 🔒 **OQ-LC1: Should an item keep its worktree after it lands, until the full suite has passed on it?**
+1. 💬 **OQ-LC1: When an item's commit merges to the trunk, should tillr keep the item's working directory on disk until the full test suite passes on that merge, or delete the directory right at the merge?**
 
-   <!-- vantage: question id=OQ-LC1 blocked-on="worktrees that belong to items: the vocabulary design proposes them, and none is built" -->
+   After an item passes the fast gate and merges to `main`, it waits minutes (or longer during trunk repair) for the full suite to pass and wakes again only if the suite reverts the merge. Each item's directory holds ~62 MB of Git checkout plus up to 14–21 GB of build and test scratch, while its saved Git branch pointer and conversation transcript live outside that directory and survive deletion.
 
-   Waits on worktrees that belong to their items, which [the vocabulary](./tillr-vocabulary.md) proposes and nothing builds yet. Until then worktrees are a fixed set, a worktree is released when its item lands, and a reverted change goes back to the worker that wrote it only if its worktree is still free. Once an item owns its worktree, keeping it until the full suite passes costs disk and not a slot, and the question is asked then.
+   - **A — Keep the directory and scratch idle until the full suite passes, deleting earlier only at the count or disk cap (what runs today).** Peak disk stays within the cap, and a quick revert wakes the worker with its checkout and untracked build state intact.
+   - **B — Delete the directory and scratch at merge, and recreate the checkout from the saved branch pointer only on a revert.** Every merge frees its scratch immediately; a revert checks out a clean working tree before waking the same conversation.
+
+   <!-- vantage: question id=OQ-LC1 leaning="A (Keep the directory and scratch idle until the full suite passes, deleting earlier only at the count or disk cap) — the count and disk cap already bounds peak disk use, and keeping the warm directory avoids re-staging on a quick revert." -->
+
+   _Leaning:_ Option **A** — the count and disk cap already bounds peak disk use during landing bursts, and keeping the directory until proof preserves the warm checkout when a revert happens quickly.
 
    **Answer:**
    > _(empty — fill in when decided)_
