@@ -213,6 +213,25 @@ func headOf(cwd string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// movedBeyondBranch reports whether base is a commit the branch shares history
+// with but does not contain: the staged base moved ahead of the branch's
+// merge-base, so an offer that is not a descendant of it would be gated and
+// squashed against a trunk it never took in. A base git cannot resolve, or one
+// with no common history, is not judged.
+func movedBeyondBranch(cwd, base, head string) bool {
+	if base == "" || base == head {
+		return false
+	}
+	if _, err := gitRun(cwd, "rev-parse", "--verify", "--quiet", base+"^{commit}"); err != nil {
+		return false
+	}
+	mb, err := gitRun(cwd, "merge-base", base, head)
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(mb) != base
+}
+
 func dirtyPaths(cwd string) ([]string, error) {
 	seen := make(map[string]struct{})
 	var paths []string
@@ -425,6 +444,9 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}
 		if len(dirty) > 0 {
 			return nil, &RefusalError{"Commit or remove these uncommitted paths:\n" + strings.Join(dirty, "\n")}
+		}
+		if movedBeyondBranch(req.CWD, req.BaseSHA, head) {
+			return nil, &RefusalError{fmt.Sprintf("This branch does not contain the staged base %s, which moved ahead of where the branch started. Merge or rebase onto %s, commit, and call `%s` again.", req.BaseSHA, req.BaseSHA, landLabel)}
 		}
 		if unformatted := unformattedPaths(req.CWD); len(unformatted) > 0 {
 			return nil, &RefusalError{

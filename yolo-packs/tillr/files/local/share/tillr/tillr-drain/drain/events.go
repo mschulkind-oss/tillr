@@ -129,6 +129,8 @@ type refusalPayload struct {
 	// than a second fix request.
 	ConflictPaths []string `json:"conflict_paths,omitempty"`
 	FixRunID      string   `json:"fix_run_id,omitempty"`
+	// TrunkBefore is the trunk commit the conflict was read against.
+	TrunkBefore string `json:"trunk_before,omitempty"`
 	// Reason and Detail are the staging refusal's own fields: the hold reason the loop
 	// records for an item whose own content could not be staged, and the refusal's message,
 	// which names the field an operator has to edit. No run exists for that refusal, so the

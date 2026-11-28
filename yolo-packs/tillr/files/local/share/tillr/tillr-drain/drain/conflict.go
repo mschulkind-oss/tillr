@@ -70,6 +70,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if err != nil {
 		return "", false, err
 	}
+	landed.TrunkBefore = mainSHA
 	// Reapply only the worker's change. The pinned prepared head retains the gate
 	// evidence, but its loop-owned retirement must be regenerated after repair, not
 	// attributed to the worker as an edit of its own item block.
@@ -271,6 +272,15 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	// conflict, the session is not resumed and the lane is restaged on the trunk instead.
 	// Either way no recorded base is older than the trunk the conflict was read on.
 	base := mainSHA
+	keepBranch := false
+	answerAsToolResult := false
+	if reason == "resumed-worker" {
+		suspends, err := l.offeredSuspendingCall(ctx, candidate.RunID)
+		if err != nil {
+			return "", false, l.holdRepair(ctx, basis, err)
+		}
+		answerAsToolResult = suspends
+	}
 	if reason == "resumed-worker" {
 		if preparedHead != "" && reapplyHead != preparedHead {
 			if _, err := l.git(ctx, candidate.Worktree, "reset", "--hard", reapplyHead); err != nil {
@@ -283,7 +293,14 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 				return "", false, l.holdRepair(ctx, basis, err)
 			}
 			if moved == "" {
-				reason = "trunk-conflict"
+				// A parked landing call is answered where it waits: the worker keeps its
+				// own branch at its candidate commit and reconciles it with the trunk.
+				// Otherwise the lane is restaged on the trunk with the conflict brief.
+				if answerAsToolResult {
+					base, keepBranch = mainSHA, true
+				} else {
+					reason = "trunk-conflict"
+				}
 			} else {
 				reapplyHead, preparedHead = moved, ""
 			}
@@ -292,7 +309,9 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			base = worker.BaseSHA
 		}
 	}
-	if reason == "resumed-worker" {
+	if keepBranch {
+		fix.SessionTurn = true
+	} else if reason == "resumed-worker" {
 		fix.SessionTurn = true
 		fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
 	} else if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
@@ -321,17 +340,6 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		spec.Continue = true
 		spec.SessionID = worker.SessionID
 	}
-	if err := l.stageLane(ctx, spec); err != nil {
-		return "", false, l.holdRepair(ctx, basis, err)
-	}
-	if err := l.recordConflict(ctx, candidate, landed, fixRunID, key, false); err != nil {
-		return "", false, err
-	}
-	l.mu.Lock()
-	result.ConflictFixes++
-	l.mu.Unlock()
-	l.reportf("loop: %s conflicted on %s; staging conflict-fix run %s with %d path(s)\n",
-		candidate.ItemID, shortSHA(mainSHA), fixRunID, len(spec.Conflict.Paths))
 	// The fix keeps the candidate's id plus its suffix, but it is its own attempt.
 	// Allocate the next attempt ordinal the same way the planner does, rather than
 	// counting run rows across multi-node workflow attempts.
@@ -348,6 +356,34 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	}
 	stampDecisionRequest(decision, &fix)
 	identifyDecision(&decision)
+	if keepBranch {
+		// The conflict answers the parked call, so the answer must be on record
+		// before it is staged as the call's result.
+		if err := l.recordConflict(ctx, candidate, landed, fixRunID, key, false); err != nil {
+			return "", false, err
+		}
+		if err := l.stageLandingAnswer(ctx, decision, &spec); err != nil {
+			return "", false, l.holdRepair(ctx, basis, err)
+		}
+		answered := run.DurableDir(l.laneDirPath(candidate.LaneID), fixRunID)
+		if _, statErr := os.Stat(filepath.Join(answered, landingAnswerFile)); statErr != nil {
+			// The call was already settled, so no result can carry the conflict.
+			fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
+		}
+	}
+	if err := l.stageLane(ctx, spec); err != nil {
+		return "", false, l.holdRepair(ctx, basis, err)
+	}
+	if !keepBranch {
+		if err := l.recordConflict(ctx, candidate, landed, fixRunID, key, false); err != nil {
+			return "", false, err
+		}
+	}
+	l.mu.Lock()
+	result.ConflictFixes++
+	l.mu.Unlock()
+	l.reportf("loop: %s conflicted on %s; staging conflict-fix run %s with %d path(s)\n",
+		candidate.ItemID, shortSHA(mainSHA), fixRunID, len(spec.Conflict.Paths))
 	if err := l.handoffRepairWithStage(ctx, candidate, decision, base, heldFence, heldStage); err != nil {
 		return "", false, err
 	}
@@ -471,6 +507,7 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 		TickID:        candidate.TickID,
 		ConflictPaths: landed.ConflictPaths,
 		FixRunID:      fixRunID,
+		TrunkBefore:   landed.TrunkBefore,
 		Evidence:      key,
 		WorkerSession: candidate.WorkerSession,
 	}

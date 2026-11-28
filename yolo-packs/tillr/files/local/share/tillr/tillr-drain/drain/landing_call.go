@@ -106,6 +106,10 @@ type landingAnswer struct {
 	Text     string           `json:"text"`
 	Evidence []string         `json:"evidence,omitempty"`
 	Findings []landingFinding `json:"findings,omitempty"`
+	// ConflictPaths and TrunkBefore describe a conflict answer: the CONFLICT lines
+	// and the trunk commit the candidate must be reconciled with.
+	ConflictPaths []string `json:"conflict_paths,omitempty"`
+	TrunkBefore   string   `json:"trunk_before,omitempty"`
 }
 
 // The event stream is the call record. The existence check and append share the
@@ -646,19 +650,29 @@ func (l *Loop) readRefusalEvidence(runID string, refusal refusalPayload) refusal
 // A judge's negative verdict returns to a parked landing call. Footer workers
 // keep the ordinary judge hold; they have no call to reopen.
 func (l *Loop) captureJudgeLandingSession(ctx context.Context, c Candidate) (*WorkerSession, error) {
-	db, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	var suspends bool
-	err = db.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.ending_capability')=?)`, callOffered, c.RunID, run.EndingCallSuspends).Scan(&suspends)
-	})
+	suspends, err := l.offeredSuspendingCall(ctx, c.RunID)
 	if err != nil || !suspends {
 		return nil, err
 	}
 	return l.captureWorkerSession(ctx, c)
+}
+
+// offeredSuspendingCall reports whether the run parked its session on a
+// call-suspends landing call, which a result can later answer.
+func (l *Loop) offeredSuspendingCall(ctx context.Context, runID string) (bool, error) {
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	var suspends bool
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.ending_capability')=?)`, callOffered, runID, run.EndingCallSuspends).Scan(&suspends)
+	})
+	return suspends, err
 }
 
 // answerLandingRefusal answers the run's open landing call with the refusal, quoting ev,
@@ -722,6 +736,9 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	if refusal.Detail != "" {
 		fmt.Fprintln(&text, refusal.Detail)
 	}
+	if refusal.Step == RefusalConflict && refusal.TrunkBefore != "" {
+		fmt.Fprintf(&text, "Trunk commit: %s\nMerge or rebase your branch onto %s, resolve the conflicting paths above, commit, and call `land` again.\n", refusal.TrunkBefore, refusal.TrunkBefore)
+	}
 	head := candidate.HeadSHA
 	if head == "" {
 		head = call.Commit
@@ -737,6 +754,9 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	}
 	commands := ev.commands
 	answer := landingAnswer{CallID: call.CallID, Kind: choice.Kind, Stage: choice.Stage}
+	if refusal.Step == RefusalConflict {
+		answer.ConflictPaths, answer.TrunkBefore = refusal.ConflictPaths, refusal.TrunkBefore
+	}
 	if c := candidate.Judge; c != nil && choice.Stage == "judge" {
 		var output item.JudgeOutput
 		if json.Unmarshal(c.Raw, &output) == nil {

@@ -1186,6 +1186,8 @@ type LandOutcome struct {
 	Result          string
 	Reason          string
 	ConflictPaths   []string
+	// TrunkBefore is the trunk commit a squash conflict was read against.
+	TrunkBefore string
 }
 
 // Land runs the land program in the repository and maps its answer: 0 is a landing, 1 is a
