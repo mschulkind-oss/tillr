@@ -3,13 +3,14 @@ title: "A closed backend is probed and reopened inside tillr, and only a failed 
 status: in-review
 stage: DESIGN
 tags: [tillr, drain, backends, alarms, watch, triage, design]
-summary: "When an infrastructure failure closes a backend, the drain loop itself tests that same backend once with a minimal single-turn prompt in the backend's own adapter environment. A passing probe reopens the backend; a failing one records scrubbed evidence, names a truthful mover, and routes to a repair item, the operating session or the owner. No model fallback and no timer retry. Automatic probing is not built; the watch rule that alerts on every closure is. Three decisions are open for the owner."
-next: "Rule OQ-BP1 (when a probe runs on a closure), OQ-BP2 (how the smoke check is derived) and OQ-BP3 (who receives a failed probe)."
+summary: "When an infrastructure failure closes a backend, the drain loop itself tests that same backend once with a minimal single-turn prompt in the backend's own adapter environment. A passing probe reopens the backend; a failing one records scrubbed evidence, names a truthful mover, and routes to a repair item, the operating session or the owner. No model fallback and no timer retry. Automatic probing is not built; the shipped watch rule that alerts on every closure is, and Slice 1 is planned with no question wait while three decisions remain open for the owner."
+next: "Build Slice 1 from tillr-closed-backend-probe-plan.md; rule OQ-BP1 (when a probe runs on a closure), OQ-BP2 (how the smoke check is derived) and OQ-BP3 (who receives a failed probe) to release Slices 2 to 6."
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
   - tillr-alert-triage-seat.md
   - tillr-judge-and-lifecycle.md
+  - tillr-per-step-question-holds.md
   - tillr-watch.md
 vantage:
   status-chip: true
@@ -17,7 +18,7 @@ vantage:
 
 # A closed backend is probed and reopened inside tillr, and only a failed probe escalates
 
-**Status:** Automatic probing (`D-BP1` to `D-BP8`) is not built, and [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3) are open. What is built is the watch rule of `D-BP9`: [`config/tillr/watch/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml) opens a high-severity alert as soon as a backend closes. The owner's statements in [§1](#1-the-rulings-and-the-case) (`R-BP1` to `R-BP5`) are the only owner rulings; every mechanism here is the designer's decision, and the owner may overturn any of them.
+**Status:** Automatic probing (`D-BP1` to `D-BP8`) is not built, and [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3) are open. What is built is the shipped watch rule of `D-BP9` ([`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), routed to `receiver = "triage"`) and [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on. Build tasks and per-step question waits live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md): Slice 1 (`D-BP5` structured probe record, credential redactor and failure evidence file) waits on none of [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3), while Slices 2 to 6 wait on the specific questions they need ([per-step question holds](./tillr-per-step-question-holds.md)). Only the owner's dated statements quoted verbatim in [§1](#1-the-rulings-and-the-case) (`R-BP1` to `R-BP5`) are owner rulings; every mechanism here (`D-BP1` to `D-BP9`) is the designer's decision, and the owner may overturn any of them.
 
 > **In short.** When an infrastructure outcome closes a backend, `tillr-drain loop` tests that same backend once with a minimal single-turn prompt inside the backend's own adapter environment. If the probe passes, the drain records it and reopens the backend without waking anyone. If it fails, or a reopened backend closes again at once, the backend stays closed on an alarm, the scrubbed failure evidence is recorded, and tillr either files one repair item or escalates.
 
@@ -30,20 +31,20 @@ vantage:
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, lane, seat and verdict. **The operating session** is the foreground agent session that watches the drain. Three terms are used with exact meanings here:
 
 - **Backend smoke probe**: a bounded, tool-free, sessionless single-turn model call against one named backend, in that backend's adapter environment and model configuration, recorded as a `drain.backend-probe` event.
-- **Inputs digest** (coined here): a digest of the non-secret inputs that decide whether a closed backend's probe can behave differently: its policy entry, its adapter scripts, and for the `pi` adapter its harness build and extension set.
+- **Inputs digest** (coined here): a digest of the non-secret inputs that decide whether a closed backend's probe can behave differently: its policy entry, its adapter scripts, for the `pi` adapter its harness build and extension set, and for the `native` adapter its `tillr-run` binary revision.
 - **Self-repair reachability** (coined here): whether every seat needed to plan, build, review and verify a repair item is mapped to an open backend. When the closed backend serves one of them, tillr cannot land its own repair.
 
 ---
 
 ## 1. The rulings and the case
 
-Five owner rulings bind the design:
+Five dated statements of the owner bind the design verbatim:
 
-1. **`R-BP1`.** What the operating session can settle without the owner belongs inside tillr ([landing principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)).
-2. **`R-BP2`.** No fallback to another model or backend: "I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong."
-3. **`R-BP3`.** An unavailable backend or judge raises a visible alarm and is fixed.
-4. **`R-BP4`.** The watcher and alert triage apply no remedies ([`OQ-TW2`](./tillr-watch.md#OQ-TW2)).
-5. **`R-BP5`.** Every alert gets an investigation and a recorded action.
+1. **`R-BP1` (2026-11-21, [landing principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)).** What the operating session can settle without the owner belongs inside tillr: *"I guess a working principle should be that if you ever feel that you as the whale could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."*
+2. **`R-BP2` (2026-11-20, [judge and lifecycle §4.15](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** No fallback to another model or backend: *"why does Terra having some error mean that we automatically flip to Sol? I don't like that. I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong. We don't need to just randomly try something else."*
+3. **`R-BP3` (2026-11-20, [judge and lifecycle §4.15](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)).** An unavailable backend or judge raises a visible alarm and is fixed: *"What does it mean for a judge's model to be unavailable? We have never had that. If it's unavailable, you raise a giant alarm and we fix it."*
+4. **`R-BP4` (2026-11-21, [`OQ-TW2`](./tillr-watch.md#OQ-TW2)).** The watcher and alert triage apply no remedies: *"Every single one of these sounds like a fallback to cover an issue. We don't cover issues. We use this to find the issues and fix them."*
+5. **`R-BP5` (2026-11-22, [`D-TW64`](./tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65)).** Every alert gets an investigation and a recorded action: *"There shouldn't be a know about and don't file. There also shouldn't be an alert that we don't know why it fired, so we need an investigation and action."*
 
 Probing the same backend is neither a fallback nor a cooldown:
 
@@ -56,15 +57,15 @@ This amends [`D-JL24`](./tillr-judge-and-lifecycle.md#a-failed-run-holds-with-it
 
 | Surface | Behavior | Gap |
 | :--- | :--- | :--- |
-| Closure recording (`RecordBackendOutcomes` in [`backend_outcomes.go`](../../tools/tillr-drain/drain/backend_outcomes.go)) | Classifies each run ending and records whether it closes its backend | Nothing inside tillr then tests whether the backend is down |
-| Manual probe (`ProbeBackend` in [`backend_availability.go`](../../tools/tillr-drain/drain/backend_availability.go); `tillr drain probe-backend`) | Runs a caller-supplied command, records `drain.backend-probe` with `success` only, and reopens the backend on exit 0 | The caller invents the command; output is discarded, so a failed probe leaves no evidence; the event names no actor, trigger or inputs |
-| Adapters ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`run-muse`](../../tools/tillr-run/backends/muse/run-muse)) | Each resolves its own harness binary, agent directory, environment and flags for a worker run | A bare command on the ambient `PATH` tests a different environment and can pass while lane workers still fail |
-| Movers ([`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go)) | A closed backend names `operator` as its mover | The operator is not watching between check-ins ([landing principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)) |
-| Watch rule (`drain-backend-closed.toml`, `D-BP9`) | Opens an alert on a closing outcome and on a failed probe; clears on a passing probe or a non-closing outcome | It wakes the operating session for every closure, including one a single probe would reopen |
+| Closure recording (`RecordBackendOutcomes` in [`backend_outcomes.go`](../../tools/tillr-drain/drain/backend_outcomes.go); `RecordBackendOutcomesWith` in [`internal/policy/backend_outcomes.go`](../../tools/tillr-drain/internal/policy/backend_outcomes.go)) | Classifies each non-`command` run ending and records `backend_outcomes` plus `drain.backend-outcome` (`terminal_seq`, `class`, `closes`, `cause`) | Nothing inside tillr then tests whether the backend is down |
+| Manual probe ([`backend_probe.go`](../../tools/tillr-drain/backend_probe.go); `ProbeBackend` in [`backend_availability.go`](../../tools/tillr-drain/drain/backend_availability.go); `ProbeBackendWith` in [`internal/policy/backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go)) | Runs a caller-supplied command after `--`, records `drain.backend-probe` with `success` only, and reopens the backend on exit 0 | The caller invents the command; stdout and stderr go to `io.Discard`, so a failed probe leaves no evidence; the event names no actor, trigger or inputs |
+| Adapters ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi), [`run-claude`](../../tools/tillr-run/backends/claude/run-claude), [`run-agy`](../../tools/tillr-run/backends/agy/run-agy), [`run-muse`](../../tools/tillr-run/backends/muse/run-muse), [`run-native`](../../tools/tillr-run/backends/native/run-native)) | Each requires `preflight_brief` and resolves its own harness binary, agent directory, environment and flags for a worker run | A bare command on the ambient `PATH` tests a different environment and can pass while lane workers still fail |
+| Movers ([`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), [`backend_availability.go`](../../tools/tillr-drain/drain/backend_availability.go), [`alarms.go`](../../tools/tillr-drain/alarms/alarms.go), [`tools/tillr-view/alarms.go`](../../tools/tillr-view/alarms.go)) | A closed backend names `operator` as its mover on holds and alarms | The operator is not watching between check-ins ([landing principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act)) |
+| Shipped watch rule ([`drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), `D-BP9`) | Opens an alert on a closing `drain.backend-outcome` (`receiver = "triage"`) and clears on a passing `drain.backend-probe` or non-interrupted non-closing outcome | It does not match a failed `drain.backend-probe`, and it dispatches triage (which escalates live recovery to the operating session) for every closure, including one a single probe would reopen |
 
 ## 3. Who inside tillr probes a closed backend
 
-**`D-BP1`.** The drain loop itself, as a deterministic process step beside its quota refresh, serialized per backend and outside store write transactions.
+**`D-BP1` *(designer's decision, from an operator request; the owner may overturn it)*.** The drain loop itself, as a deterministic process step beside its quota refresh, serialized per backend and outside store write transactions.
 
 1. **A recorded fact decides it.** Whether a backend answers a minimal prompt is an empirical fact, not a judgment of prose and not yet a confirmed defect, so the drain acts and records the fact it acted on.
 2. **The watcher and the triage seat apply no remedies (`R-BP4`).** Neither may run a state-changing probe.
@@ -73,7 +74,7 @@ This amends [`D-JL24`](./tillr-judge-and-lifecycle.md#a-failed-run-holds-with-it
 
 ## 4. What smoke check runs
 
-**`D-BP2`.** A smoke check tests the same binary, agent directory, environment, model route, effort, account and harness flags that a worker run on that backend uses, writes nothing to the repository, and spends minimal tokens.
+**`D-BP2` *(designer's decision, from an operator request; the owner may overturn it)*.** A smoke check tests the same binary, agent directory, environment, model route, effort, account and harness flags that a worker run on that backend uses, writes nothing to the repository, and spends minimal tokens.
 
 A local lookup is not enough: a profile or quota query can succeed while every model call is refused, and each adapter changes the child's environment in ways a bare command does not reproduce. Only one real completed turn proves the backend can run work.
 
@@ -89,7 +90,7 @@ The probe uses the closing run's model route where the backend rotates among sev
 
 ## 5. When the smoke probe runs, and when it refuses to repeat
 
-Every trigger is a function of recorded store events and the current inputs digest, never a timer or a counter (`D-BP3`).
+Every trigger is a function of recorded store events and the current inputs digest, never a timer or a counter (`D-BP3`, designer's decision from an operator request; the owner may overturn it).
 
 ### 5.1 The three triggers
 
@@ -103,7 +104,7 @@ Every trigger is a function of recorded store events and the current inputs dige
 
 A provider can answer a ten-token prompt while failing every real run. Without a guard, each closure would be reopened by a passing probe and the drain would burn one queued item after another.
 
-**`D-BP4`.** Before a closing-outcome probe, the drain reads the backend's previous outcome. If that also closed the backend, was reopened by an automatic probe under the same inputs digest, and no run on the backend ended outside infrastructure in between, the probe's verdict is falsified. The drain runs no subprocess, records a failed probe with the trigger `falsified-by-repeat` naming both runs, leaves the backend closed, and escalates. This compares two adjacent records; it is not a count.
+**`D-BP4` *(designer's decision; the owner may overturn it)*.** Before a closing-outcome probe, the drain reads the backend's previous outcome. If that also closed the backend, was reopened by an automatic probe under the same inputs digest, and no run on the backend ended outside infrastructure in between, the probe's verdict is falsified. The drain runs no subprocess, records a failed probe with the trigger `falsified-by-repeat` naming both runs, leaves the backend closed, and escalates. This compares two adjacent records; it is not a count.
 
 ### 5.3 What never triggers an automatic probe
 
@@ -114,7 +115,7 @@ A provider can answer a ten-token prompt while failing every real run. Without a
 
 ## 6. How the probe result is recorded and shown
 
-**`D-BP5`.** The `drain.backend-probe` event keeps its top-level `success` so existing readers work, and adds who ran it, the trigger, the closing outcome and run, the inputs digest, the route, the exit code, the duration and a one-line summary.
+**`D-BP5` *(designer's decision, from an operator request; the owner may overturn it)*.** The `drain.backend-probe` event keeps its top-level `success` so existing readers work, and adds who ran it, the trigger, the closing outcome and run, the inputs digest, the route, the exit code, the duration and a one-line summary.
 
 - **Evidence without leaked credentials.** A failed probe's output goes, size-capped, to an owner-only file under the loop's scratch directory. Only a short summary enters the store, after a redactor strips authorization headers, key prefixes, URL credentials, cookies and secret assignments.
 - **A truthful mover on every surface.** The fixed `operator` mover is replaced by the actual one, projected from store events:
@@ -131,14 +132,14 @@ A provider can answer a ten-token prompt while failing every real run. Without a
 
 ### 7.1 The self-repair reachability rule
 
-**`D-BP6`.** Before settling a failed probe inside tillr, two facts are checked:
+**`D-BP6` *(designer's decision; the owner may overturn it)*.** Before settling a failed probe inside tillr, two facts are checked:
 
 1. **Can triage run?** If the closed backend hosts the triage seat, the alert is escalated to the operating session at once.
 2. **Can a filed repair land?** A repair item needs its plan, build, review and verify seats on open backends. If the closed backend serves any of them, filing an item and settling quietly would deadlock, so the item is still filed or linked and the alert is escalated.
 
 ### 7.2 Routing the three failure classes
 
-**`D-BP7`.**
+**`D-BP7` *(designer's decision, from an operator request; the owner may overturn it)*.**
 
 | Failure class | Destination |
 | :--- | :--- |
@@ -173,16 +174,16 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ## 10. The build, in slices that each land alone
 
-`D-BP8`. No slice below is built.
+`D-BP8` *(designer's decision; the owner may overturn it)*. No slice below is built. Concrete task definitions and per-step question waits live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md); [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on is already built.
 
 | Slice | What lands | Follows |
 | ---: | :--- | :--- |
-| 1 | The structured probe event, the redactor and the evidence file | — |
-| 2 | The adapters' `--probe` mode and the derived smoke check, usable from the manual command without a supplied command | [`OQ-BP2`](#OQ-BP2) |
-| 3 | Automatic probing in the loop on a closing outcome and on an input change, with the back-to-back guard | 1, 2, [`OQ-BP1`](#OQ-BP1) |
-| 4 | Truthful movers and probe status across the hold rules, the alarms, `tillr drain why` and the Observatory | 1, 3 |
-| 5 | The watch rule moves from every closure to failed probes only, so a passing probe wakes nobody. Under option C of [`OQ-BP1`](#OQ-BP1) the existing rule stays | 1, 3, [`OQ-BP1`](#OQ-BP1) |
-| 6 | The reachability check, routing through alert triage or directly, and the escalation packet | 3, 4, 5, [`OQ-BP3`](#OQ-BP3), and the [alert triage seat](./tillr-alert-triage-seat.md) |
+| 1 | The structured probe event, the redactor and the evidence file (`internal/policy`) | — |
+| 2 | The five adapters' `--probe` mode and the derived smoke check, usable from the manual command without a supplied command | 1, [`OQ-BP2`](#OQ-BP2) |
+| 3 | Automatic probing in the loop on a closing outcome and on an input change, with the back-to-back guard | 1, 2, [`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2) |
+| 4 | Truthful movers and probe status across the hold rules, the alarms, `tillr drain why` and the Observatory | 1, 3, [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) |
+| 5 | The shipped watch rule moves from every closure to failed probes only, so a passing probe wakes nobody. Under option C of [`OQ-BP1`](#OQ-BP1) the existing rule stays | 1, 3, [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) |
+| 6 | The reachability check, routing through alert triage or directly, and the escalation packet | 3, 4, 5, [`OQ-BP3`](#OQ-BP3) |
 
 ## 11. What this does not do
 
@@ -261,21 +262,21 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ## Decision Ledger
 
-Rows `R-BP1` to `R-BP5` are the owner's rulings. Rows `D-BP1` to `D-BP9` are the designer's decisions, and the owner may overturn any of them.
+Rows `R-BP1` to `R-BP5` quote the owner's dated statements verbatim. Rows `D-BP1` to `D-BP9` are the designer's decisions, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| R-BP1 | **Owner ruling.** A problem the operating session could solve without the owner goes to a responsible agent, process or item inside tillr | 2026-11-21, owner | [§1](#1-the-rulings-and-the-case) | — |
-| R-BP2 | **Owner ruling.** No fallback to another model or backend | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | — |
-| R-BP3 | **Owner ruling.** An unavailable backend or judge raises a visible alarm and is fixed | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | The alarm surfaces |
-| R-BP4 | **Owner ruling.** The watcher and alert triage apply no remedies | 2026-11-21, owner | [§1](#1-the-rulings-and-the-case), [§3](#3-who-inside-tillr-probes-a-closed-backend) | — |
-| R-BP5 | **Owner ruling.** Every alert gets an investigation and a recorded action | 2026-11-22, owner | [§1](#1-the-rulings-and-the-case), [§7](#7-what-is-handed-upward-when-the-probe-fails) | — |
-| D-BP1 | The drain loop probes and reopens a closed backend; the manual command stays. **Rejected:** probing from the watcher, from the triage seat, or by a queued run on a lane | 2026-11-22, designer | [§3](#3-who-inside-tillr-probes-a-closed-backend) | — |
-| D-BP2 | A smoke check is a bounded, tool-free, sessionless single turn in the backend's own adapter environment on the closing run's route. **Rejected:** bare harness calls, quota probes and local profile queries | 2026-11-22, designer | [§4](#4-what-smoke-check-runs) | — |
-| D-BP3 | Automatic probing is driven by events and inputs: at most one probe per closing outcome and one per new inputs digest. **Rejected:** periodic re-probing | 2026-11-22, designer | [§5.1](#51-the-three-triggers), [§5.3](#53-what-never-triggers-an-automatic-probe) | — |
-| D-BP4 | The back-to-back guard: a closure that follows a probe-reopened closure with no good run between is recorded as falsified, without a second probe | 2026-11-22, designer | [§5.2](#52-the-back-to-back-guard) | — |
-| D-BP5 | The probe event carries its provenance and a redacted summary; full output goes to an owner-only file; the mover shown is the actual one | 2026-11-22, designer | [§6](#6-how-the-probe-result-is-recorded-and-shown) | — |
-| D-BP6 | Self-repair reachability is checked before a failed probe is settled inside tillr | 2026-11-22, designer | [§7.1](#71-the-self-repair-reachability-rule) | — |
-| D-BP7 | A failed probe routes to a repair item, the operating session or the owner by failure class | 2026-11-22, designer | [§7.2](#72-routing-the-three-failure-classes), [§7.3](#73-the-failed-probe-escalation-packet) | — |
-| D-BP8 | The build is the six slices of [§10](#10-the-build-in-slices-that-each-land-alone) | 2026-11-22, designer | [§10](#10-the-build-in-slices-that-each-land-alone) | — |
-| D-BP9 | Until automatic probing is built, and permanently under option C of [`OQ-BP1`](#OQ-BP1), a watch rule alerts on every closing outcome and clears on a passing probe or a non-closing outcome | 2026-11-22, designer | [§2](#2-what-exists-today) | Yes: `config/tillr/watch/drain-backend-closed.toml` |
+| R-BP1 | **Owner ruling.** A problem the operating session could solve without the owner goes to a responsible agent, process or item inside tillr (*"I guess a working principle should be that if you ever feel that you as the whale could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."*) | 2026-11-21, owner | [§1](#1-the-rulings-and-the-case) | — |
+| R-BP2 | **Owner ruling.** No fallback to another model or backend (*"why does Terra having some error mean that we automatically flip to Sol? I don't like that. I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong. We don't need to just randomly try something else."*) | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | — |
+| R-BP3 | **Owner ruling.** An unavailable backend or judge raises a visible alarm and is fixed (*"What does it mean for a judge's model to be unavailable? We have never had that. If it's unavailable, you raise a giant alarm and we fix it."*) | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | The alarm surfaces |
+| R-BP4 | **Owner ruling.** The watcher and alert triage apply no remedies (*"Every single one of these sounds like a fallback to cover an issue. We don't cover issues. We use this to find the issues and fix them."*) | 2026-11-21, owner | [§1](#1-the-rulings-and-the-case), [§3](#3-who-inside-tillr-probes-a-closed-backend) | — |
+| R-BP5 | **Owner ruling.** Every alert gets an investigation and a recorded action (*"There shouldn't be a know about and don't file. There also shouldn't be an alert that we don't know why it fired, so we need an investigation and action."*) | 2026-11-22, owner | [§1](#1-the-rulings-and-the-case), [§7](#7-what-is-handed-upward-when-the-probe-fails) | — |
+| D-BP1 | **Designer's decision (from an operator request); the owner may overturn it.** The drain loop probes and reopens a closed backend; the manual command stays. **Rejected:** probing from the watcher, from the triage seat, or by a queued run on a lane | 2026-11-22, designer | [§3](#3-who-inside-tillr-probes-a-closed-backend) | — |
+| D-BP2 | **Designer's decision (from an operator request); the owner may overturn it.** A smoke check is a bounded, tool-free, sessionless single turn in the backend's own adapter environment on the closing run's route. **Rejected:** bare harness calls, quota probes and local profile queries | 2026-11-22, designer | [§4](#4-what-smoke-check-runs) | — |
+| D-BP3 | **Designer's decision (from an operator request); the owner may overturn it.** Automatic probing is driven by events and inputs: at most one probe per closing outcome and one per new inputs digest. **Rejected:** periodic re-probing | 2026-11-22, designer | [§5.1](#51-the-three-triggers), [§5.3](#53-what-never-triggers-an-automatic-probe) | — |
+| D-BP4 | **Designer's decision; the owner may overturn it.** The back-to-back guard: a closure that follows a probe-reopened closure with no good run between is recorded as falsified, without a second probe | 2026-11-22, designer | [§5.2](#52-the-back-to-back-guard) | — |
+| D-BP5 | **Designer's decision (from an operator request); the owner may overturn it.** The probe event carries its provenance and a redacted summary; full output goes to an owner-only file; the mover shown is the actual one | 2026-11-22, designer | [§6](#6-how-the-probe-result-is-recorded-and-shown) | — |
+| D-BP6 | **Designer's decision; the owner may overturn it.** Self-repair reachability is checked before a failed probe is settled inside tillr | 2026-11-22, designer | [§7.1](#71-the-self-repair-reachability-rule) | — |
+| D-BP7 | **Designer's decision (from an operator request); the owner may overturn it.** A failed probe routes to a repair item, the operating session or the owner by failure class | 2026-11-22, designer | [§7.2](#72-routing-the-three-failure-classes), [§7.3](#73-the-failed-probe-escalation-packet) | — |
+| D-BP8 | **Designer's decision; the owner may overturn it.** The build is the six slices of [§10](#10-the-build-in-slices-that-each-land-alone), planned with per-step question holds in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) | 2026-11-22, designer | [§10](#10-the-build-in-slices-that-each-land-alone) | — |
+| D-BP9 | **Designer's decision; the owner may overturn it.** Until automatic probing is built, and permanently under option C of [`OQ-BP1`](#OQ-BP1), a shipped watch rule alerts on every closing outcome and clears on a passing probe or a non-closing outcome | 2026-11-22, designer | [§2](#2-what-exists-today) | Yes: `tools/tillr-watch/rules/drain-backend-closed.toml` |
