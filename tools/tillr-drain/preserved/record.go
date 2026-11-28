@@ -2,6 +2,11 @@ package preserved
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -10,7 +15,135 @@ const (
 	Kind       = "drain.work-preserved"
 	PrunedKind = "drain.work-pruned"
 	Prefix     = "refs/tillr/preserved/"
+	// EndedKind is the event kind recording work saved from an ended item's lane.
+	EndedKind = "drain.ended-work-saved"
+	// EndedPrefix is the ref namespace for that work.
+	EndedPrefix = "refs/tillr/ended/"
+	// MaxEventFiles caps the files lists written to SQLite events. The full lists
+	// stay in the commit message of the ref.
+	MaxEventFiles = 64
+	// MaxTopDirs caps top_untracked_dirs.
+	MaxTopDirs = 5
 )
+
+// UntrackedInventory describes the non-ignored untracked paths found before staging.
+type UntrackedInventory struct {
+	Files   int64
+	Bytes   int64
+	TopDirs []string
+	// Skipped are paths that are neither regular files, symlinks nor directories
+	// (sockets, FIFOs, device nodes); they are left out of staging.
+	Skipped []string
+}
+
+// InventoryUntracked lstats each path (relative to dir) from git ls-files --others
+// --exclude-standard -z. Top directories are the first path component, most files first.
+func InventoryUntracked(dir string, paths []string) UntrackedInventory {
+	var inv UntrackedInventory
+	counts := map[string]int{}
+	for _, path := range paths {
+		info, err := os.Lstat(filepath.Join(dir, path))
+		if err != nil {
+			continue
+		}
+		mode := info.Mode()
+		if !mode.IsRegular() && mode&os.ModeSymlink == 0 && !mode.IsDir() {
+			inv.Skipped = append(inv.Skipped, path)
+			continue
+		}
+		inv.Files++
+		if mode.IsRegular() {
+			inv.Bytes += info.Size()
+		}
+		top := "."
+		if first, _, ok := strings.Cut(strings.TrimSuffix(path, "/"), "/"); ok {
+			top = first
+		}
+		counts[top]++
+	}
+	for d := range counts {
+		inv.TopDirs = append(inv.TopDirs, d)
+	}
+	sort.Slice(inv.TopDirs, func(i, j int) bool {
+		a, b := inv.TopDirs[i], inv.TopDirs[j]
+		if counts[a] != counts[b] {
+			return counts[a] > counts[b]
+		}
+		return a < b
+	})
+	if len(inv.TopDirs) > MaxTopDirs {
+		inv.TopDirs = inv.TopDirs[:MaxTopDirs]
+	}
+	return inv
+}
+
+// CapFiles returns at most MaxEventFiles entries and how many were left out.
+func CapFiles(files []PreservedFile) ([]PreservedFile, int) {
+	if len(files) <= MaxEventFiles {
+		return files, 0
+	}
+	return files[:MaxEventFiles], len(files) - MaxEventFiles
+}
+
+// EndedWorkSaved is drain.ended-work-saved's payload. The commit message of
+// refs/tillr/ended/<run> holds the full record; the event caps Files and IndexFiles.
+type EndedWorkSaved struct {
+	RunID      string          `json:"run_id"`
+	ItemID     string          `json:"item_id"`
+	ItemState  string          `json:"item_state"`
+	LaneID     string          `json:"lane_id"`
+	Ref        string          `json:"ref"`
+	IndexRef   string          `json:"index_ref,omitempty"`
+	Repository string          `json:"repository"`
+	Reason     string          `json:"reason"`
+	KeptFiles  int64           `json:"kept_files"`
+	KeptBytes  int64           `json:"kept_bytes"`
+	Files      []PreservedFile `json:"files"`
+	IndexFiles []PreservedFile `json:"index_files,omitempty"`
+	Unmerged   []string        `json:"unmerged,omitempty"`
+	Summary    string          `json:"summary"`
+
+	FilesTotal       int      `json:"files_total,omitempty"`
+	FilesOmitted     int      `json:"files_omitted,omitempty"`
+	IndexFilesOmit   int      `json:"index_files_omitted,omitempty"`
+	UntrackedFiles   int64    `json:"untracked_files,omitempty"`
+	UntrackedBytes   int64    `json:"untracked_bytes,omitempty"`
+	TopUntrackedDirs []string `json:"top_untracked_dirs,omitempty"`
+	SkippedSpecial   []string `json:"skipped_special,omitempty"`
+}
+
+// ForEvent returns the payload with its file lists capped.
+func (p EndedWorkSaved) ForEvent() EndedWorkSaved {
+	p.FilesTotal = len(p.Files)
+	p.Files, p.FilesOmitted = CapFiles(p.Files)
+	p.IndexFiles, p.IndexFilesOmit = CapFiles(p.IndexFiles)
+	return p
+}
+
+// ForEvent returns the record with its file lists capped.
+func (p PreservedWork) ForEvent() PreservedWork {
+	p.FilesTotal = len(p.Files)
+	p.Files, p.FilesOmitted = CapFiles(p.Files)
+	p.IndexFiles, p.IndexFilesOmit = CapFiles(p.IndexFiles)
+	return p
+}
+
+// ReadEndedWork projects drain.ended-work-saved events in append order.
+func ReadEndedWork(r *store.Reader) ([]EndedWorkSaved, error) {
+	events, err := r.EventsOfKind(0, EndedKind)
+	if err != nil {
+		return nil, err
+	}
+	out := []EndedWorkSaved{}
+	for _, e := range events {
+		var p EndedWorkSaved
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
 
 func init() {
 	for _, kind := range []string{Kind, PrunedKind} {
@@ -47,6 +180,14 @@ type PreservedWork struct {
 	// from the working copy.
 	Unmerged []string `json:"unmerged,omitempty"`
 	Pruned   bool     `json:"pruned,omitempty"`
+
+	FilesTotal       int      `json:"files_total,omitempty"`
+	FilesOmitted     int      `json:"files_omitted,omitempty"`
+	IndexFilesOmit   int      `json:"index_files_omitted,omitempty"`
+	UntrackedFiles   int64    `json:"untracked_files,omitempty"`
+	UntrackedBytes   int64    `json:"untracked_bytes,omitempty"`
+	TopUntrackedDirs []string `json:"top_untracked_dirs,omitempty"`
+	SkippedSpecial   []string `json:"skipped_special,omitempty"`
 }
 
 // ReadPreservedWork projects settlement and retention events in append order.

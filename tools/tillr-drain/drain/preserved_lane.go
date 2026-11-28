@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 
@@ -49,6 +50,18 @@ func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktr
 		parent, err := s.git(ctx, worktree, "rev-parse", "--verify", p.Ref+"^1")
 		if err != nil || strings.TrimSpace(parent) != strings.TrimSpace(head) {
 			continue
+		}
+		if p.FilesOmitted > 0 || p.IndexFilesOmit > 0 {
+			// The event caps its lists; the commit message holds the full record.
+			body, err := s.git(ctx, worktree, "show", "-s", "--format=%B", p.Ref)
+			if err != nil {
+				continue
+			}
+			var full PreservedWork
+			if json.Unmarshal([]byte(body), &full) != nil {
+				continue
+			}
+			p.Files, p.IndexFiles = full.Files, full.IndexFiles
 		}
 		snapshot, err := l.snapshotWork(ctx, lane, p.RunID)
 		if err != nil {

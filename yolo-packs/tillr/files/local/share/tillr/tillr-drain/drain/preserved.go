@@ -39,6 +39,7 @@ type workSnapshot struct {
 	// copy; indexNote says why no staged snapshot was kept apart, when none was.
 	unmerged  []string
 	indexNote string
+	untracked preserved.UntrackedInventory
 }
 
 // preserveWork finishes all Git work before the short event write. The separate
@@ -183,7 +184,8 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 			if len(snapshot.files) == 0 && len(snapshot.indexFiles) == 0 {
 				return nil
 			}
-			p = PreservedWork{RunID: runID, LaneID: lane, Ref: ref, Repository: target, Reason: reason, Files: snapshot.files, Summary: snapshot.summary, Unmerged: snapshot.unmerged}
+			p = PreservedWork{RunID: runID, LaneID: lane, Ref: ref, Repository: target, Reason: reason, Files: snapshot.files, Summary: snapshot.summary, Unmerged: snapshot.unmerged,
+				UntrackedFiles: snapshot.untracked.Files, UntrackedBytes: snapshot.untracked.Bytes, TopUntrackedDirs: snapshot.untracked.TopDirs, SkippedSpecial: snapshot.untracked.Skipped}
 			p.ItemID, err = l.preservationItem(ctx, runID)
 			if err != nil {
 				return err
@@ -254,7 +256,7 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 	if !exists || old != nil {
 		return nil
 	}
-	if err := appendJudgment(ctx, l.cfg.Store, workPreservedKind, "run", runID, p, l.cfg.Now().UTC()); err != nil {
+	if err := appendJudgment(ctx, l.cfg.Store, workPreservedKind, "run", runID, p.ForEvent(), l.cfg.Now().UTC()); err != nil {
 		return err
 	}
 	l.reportf("loop: earlier work exists at %s: %s (%s)\n", p.Ref, p.Summary, p.Reason)
@@ -390,7 +392,22 @@ func (l *Loop) snapshotWork(ctx context.Context, lane, runID string) (workSnapsh
 	if _, err := git("read-tree", snapshot.head); err != nil {
 		return snapshot, err
 	}
-	if _, err := git("add", "-A", "--", "."); err != nil {
+	listed, err := l.git(ctx, target, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return snapshot, err
+	}
+	var untrackedPaths []string
+	for _, path := range strings.Split(listed, "\x00") {
+		if path != "" {
+			untrackedPaths = append(untrackedPaths, path)
+		}
+	}
+	snapshot.untracked = preserved.InventoryUntracked(target, untrackedPaths)
+	addArgs := []string{"add", "-A", "--", "."}
+	for _, path := range snapshot.untracked.Skipped {
+		addArgs = append(addArgs, ":(exclude,literal)"+path)
+	}
+	if _, err := git(addArgs...); err != nil {
 		return snapshot, err
 	}
 	tree, err := git("write-tree")

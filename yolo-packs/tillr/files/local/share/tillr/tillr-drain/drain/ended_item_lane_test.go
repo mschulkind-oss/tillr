@@ -6,9 +6,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -837,5 +839,50 @@ func assertNoSQLiteTempSortOrEphemeral(t *testing.T, storePath string, queries [
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSnapshotWorkInventoriesUntrackedAndSkipsSpecialFiles(t *testing.T) {
+	laneRoot := t.TempDir()
+	wt := filepath.Join(laneRoot, "lane-1", WorktreeDir)
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", wt}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(wt, "seed"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "seed")
+	git("commit", "-q", "-m", "seed")
+	if err := os.MkdirAll(filepath.Join(wt, "out"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"out/a", "out/b", "top"} {
+		if err := os.WriteFile(filepath.Join(wt, name), []byte("12345"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syscall.Mkfifo(filepath.Join(wt, "pipe"), 0o644); err != nil {
+		t.Skipf("mkfifo: %v", err)
+	}
+	l := &Loop{cfg: LoopConfig{Root: wt, LaneRoot: laneRoot}}
+	snap, err := l.snapshotWork(context.Background(), "lane-1", "run-x")
+	if err != nil {
+		t.Fatalf("snapshotWork: %v", err)
+	}
+	u := snap.untracked
+	if u.Files != 3 || u.Bytes != 15 || len(u.TopDirs) == 0 || u.TopDirs[0] != "out" {
+		t.Fatalf("inventory = %+v", u)
+	}
+	if len(snap.files) != 3 {
+		t.Fatalf("files = %+v, want the three regular files", snap.files)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"maps"
 	"os"
 	"os/exec"
@@ -78,23 +79,7 @@ type EndedWorktreeCollectFailed struct {
 	Reason    string `json:"reason"`
 }
 
-// EndedWorkSaved is drain.ended-work-saved's payload.
-type EndedWorkSaved struct {
-	RunID      string          `json:"run_id"`
-	ItemID     string          `json:"item_id"`
-	ItemState  string          `json:"item_state"`
-	LaneID     string          `json:"lane_id"`
-	Ref        string          `json:"ref"`
-	IndexRef   string          `json:"index_ref,omitempty"`
-	Repository string          `json:"repository"`
-	Reason     string          `json:"reason"`
-	KeptFiles  int64           `json:"kept_files"`
-	KeptBytes  int64           `json:"kept_bytes"`
-	Files      []PreservedFile `json:"files"`
-	IndexFiles []PreservedFile `json:"index_files,omitempty"`
-	Unmerged   []string        `json:"unmerged,omitempty"`
-	Summary    string          `json:"summary"`
-}
+type EndedWorkSaved = preserved.EndedWorkSaved
 
 // terminalItemState answers the item's state and whether it has ended for good (any
 // finished state in the store's definition, or removed from items).
@@ -248,6 +233,11 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 			Files:      snapshot.files,
 			Summary:    snapshot.summary,
 			Unmerged:   snapshot.unmerged,
+
+			UntrackedFiles:   snapshot.untracked.Files,
+			UntrackedBytes:   snapshot.untracked.Bytes,
+			TopUntrackedDirs: snapshot.untracked.TopDirs,
+			SkippedSpecial:   snapshot.untracked.Skipped,
 		}
 		if same, ok := l.sharesRepository(ctx, target); ok && same {
 			p.Repository = l.cfg.Root
@@ -278,7 +268,7 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		return false, err
 	}
 	if !recorded {
-		if err := appendJudgment(ctx, l.cfg.Store, endedWorkSavedKind, "run", runID, p, l.cfg.Now().UTC()); err != nil {
+		if err := appendJudgment(ctx, l.cfg.Store, endedWorkSavedKind, "run", runID, p.ForEvent(), l.cfg.Now().UTC()); err != nil {
 			return false, err
 		}
 		l.reportf("loop: saved uncommitted work from ended item %s (%s) on %s at %s: %s\n", p.ItemID, p.ItemState, lane, p.Ref, p.Summary)
