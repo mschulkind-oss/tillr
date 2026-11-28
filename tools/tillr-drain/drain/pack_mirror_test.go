@@ -979,3 +979,92 @@ func TestStagePackMirrorRefusesBrokenCandidateSyncWithoutFallback(t *testing.T) 
 		}
 	})
 }
+
+// A candidate the loop repaired onto the trunk (a mirror-only conflict) is recorded as a
+// drain.prepared-candidate before the loop regenerates its mirror. On 2026-11-28 the
+// regeneration's own drain.prepared-candidate was then dropped as an already-seen judgment,
+// so after a restart cut the gate the next loop compared the lane's HEAD (the candidate
+// plus the loop's mirror commit) with the earlier head and held candidate-record-mismatch.
+// The newest candidate record must name the prepared head, and only a commit the loop did
+// not make is still a mismatch.
+func TestRestartDuringGateReexaminesAMirrorRepairedPreparedCandidate(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	lane := l.laneTarget("lane-1")
+	const source = "tools/tillr-watch/"
+	const mirror = "yolo-packs/tillr/files/local/share/tillr/tillr-watch/"
+	for path, body := range map[string]string{
+		"yolo-packs/tillr/pack.json": "{}\n",
+		source + "script":            "old",
+		mirror + "script":            "old",
+	} {
+		writePackFixture(t, f.root, path, body)
+	}
+	writeCurrentPackRecipe(t, f.root)
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-m", "pack fixture")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, lane, "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(lane, source, "script"), "new")
+	runGit(t, lane, "add", source)
+	runGit(t, lane, "commit", "-m", "feat: update watch source only")
+	worker := runGit(t, lane, "rev-parse", "HEAD")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), source+"\n")
+	c := Candidate{ItemID: "item-a", LaneID: "lane-1", RunID: "run-mirror-repaired", Worktree: lane, BaseSHA: base, HeadSHA: worker}
+	// The mirror-only conflict repair records its repaired head first.
+	if err := l.recordMirrorRebasedCandidate(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+
+	cut := errors.New("the loop restarted in place during the gate")
+	var gated []string
+	l.cfg.Steps = packMirrorGate{Steps: l.cfg.Steps, gate: func(c Candidate) (GateOutcome, error) {
+		gated = append(gated, c.HeadSHA)
+		return GateOutcome{}, cut
+	}}
+	if _, _, err := l.verify(ctx, &c, &LoopResult{}, nil); !errors.Is(err, cut) || len(gated) != 1 {
+		t.Fatalf("first gate: gated=%v, err=%v", gated, err)
+	}
+	prepared := runGit(t, lane, "rev-parse", "HEAD")
+	if prepared == worker || gated[0] != prepared {
+		t.Fatalf("gate saw %v, want the prepared head %s on top of %s", gated, prepared, worker)
+	}
+
+	// A replacement loop folds the newest candidate record for the run.
+	reload := func() Candidate {
+		t.Helper()
+		var saved Candidate
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var raw []byte
+			if err := r.QueryRow(`SELECT payload FROM events WHERE kind IN (?, ?, ?) AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+				candidateReadyKind, candidateRetirementKind, candidatePreparedKind, c.RunID).Scan(&raw); err != nil {
+				return err
+			}
+			return json.Unmarshal(raw, &saved)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	saved := reload()
+	if saved.WorkerHeadSHA != worker || saved.RetirementTreeSHA != runGit(t, lane, "rev-parse", prepared+"^{tree}") {
+		t.Fatalf("newest candidate record does not bind the prepared head: %+v", saved)
+	}
+	if _, _, err := l.verify(ctx, &saved, &LoopResult{}, nil); !errors.Is(err, cut) || len(gated) != 2 || gated[1] != prepared {
+		t.Fatalf("re-examined gate: gated=%v, err=%v", gated, err)
+	}
+	if fault, ok := faultOf(t, f, c.ItemID); ok {
+		t.Fatalf("the prepared head was held: %+v", fault)
+	}
+
+	// A commit the loop did not make is still a foreign change.
+	writeForkFile(t, filepath.Join(lane, source, "script"), "foreign")
+	runGit(t, lane, "commit", "-am", "foreign change")
+	saved = reload()
+	if _, _, err := l.verify(ctx, &saved, &LoopResult{}, nil); !errors.Is(err, errItemFaultHeld) || len(gated) != 2 {
+		t.Fatalf("foreign commit: gated=%v, err=%v, want the item held", gated, err)
+	}
+	if fault, ok := faultOf(t, f, c.ItemID); !ok || fault.Reason != ReasonCandidateMismatch {
+		t.Fatalf("fault = %+v (%v), want candidate-record-mismatch", fault, ok)
+	}
+}

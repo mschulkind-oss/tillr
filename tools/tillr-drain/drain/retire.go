@@ -66,7 +66,13 @@ func (l *Loop) prepareCandidate(ctx context.Context, candidate Candidate, retire
 	// Persist the tree before the ref-changing commit. Recovery validates HEAD's parent
 	// and tree against this intent; an interruption before the commit fails explicitly,
 	// rather than silently landing the old worker tree.
-	if err := appendJudgment(ctx, l.cfg.Store, kind, "run", candidate.RunID, candidate, l.cfg.Now().UTC()); err != nil {
+	//
+	// The binding is always appended, never deduplicated as a judgment: a mirror-only
+	// conflict repair already recorded an unbound drain.prepared-candidate for this run, and
+	// a skipped append left that record newest, so a restart during the gate compared the
+	// prepared HEAD with the pre-maintenance head and held the loop's own commit as a
+	// mismatch. Re-entry cannot double it: a recorded binding returns early above.
+	if err := l.recordCandidateBinding(ctx, kind, candidate); err != nil {
 		return candidate, err
 	}
 	if _, err := l.git(ctx, candidate.Worktree, "commit", "-m", message); err != nil {
@@ -77,6 +83,22 @@ func (l *Loop) prepareCandidate(ctx context.Context, candidate Candidate, retire
 		l.reportf("loop: prepared %s (pack mirror: %t, document retirement: %t) at %s\n", candidate.ItemID, mirrored, retired, candidate.HeadSHA)
 	}
 	return candidate, err
+}
+
+// recordCandidateBinding appends the run's prepared-candidate record unconditionally, so
+// the newest candidate record a replacement loop folds names the prepared head's binding.
+func (l *Loop) recordCandidateBinding(ctx context.Context, kind string, candidate Candidate) error {
+	if l.cfg.Store == "" {
+		return Usagef("the loop cannot append %s: it was given no store", kind)
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendEffect(tx, kind, candidate.RunID, candidate, l.cfg.Now().UTC())
+	})
 }
 
 func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bool, error) {
