@@ -2,14 +2,15 @@
 title: "When a saved ended-item ref ends, and bounding untracked files in lane saves"
 status: in-review
 stage: DESIGN
-updated: 2026-11-25
+updated: 2026-11-28
 tags: [tillr, drain, refs, watch, preservation, design]
-summary: "Defines when refs/tillr/ended/<run> is removed by SweepRefs, how every ended-item save opens a run-grouped watch episode and is disposed of with a commit-bound receipt, how reopened items recover unpruned saves, and how snapshotWork bounds non-ignored untracked files before Git hashes blobs into .git/objects/ or bloats .tillr/state.db. Nothing here is built. Three questions await the owner (OQ-EW1 to OQ-EW3), and D-EW1 to D-EW6 are the designer's decisions."
-next: "Rule OQ-EW1, OQ-EW2 and OQ-EW3; once ruled under OQ-PR21, file and build slices 1 to 5 of Section 8."
+summary: "Defines when refs/tillr/ended/<run> is removed by SweepRefs, how every ended-item save opens a run-grouped watch episode and is disposed of with a commit-bound receipt, how active and reopened items recover unpruned saves, and how snapshotWork bounds non-ignored untracked files before Git hashes blobs into .git/objects/ or bloats .tillr/state.db. Under OQ-PR8, five question-independent tasks in tillr-ended-item-saves-plan.md build immediately while three tasks wait on OQ-EW1 to OQ-EW3; D-EW1 to D-EW6 are the designer's decisions."
+next: "Drain unheld tasks t1 to t5 from tillr-ended-item-saves-plan.md; rule OQ-EW1, OQ-EW2 and OQ-EW3 to release dependent tasks t6 to t8."
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
   - tillr-judge-and-lifecycle.md
+  - tillr-per-step-question-holds.md
   - tillr-watch.md
   - tillr-watch-alert-workflow.md
   - tillr-alert-triage-seat.md
@@ -19,7 +20,7 @@ vantage:
 
 # When a saved ended-item ref ends, and bounding untracked files in lane saves
 
-**Status:** Not built. Today `planRefSweep` in [`tools/tillr-drain/drain/refs.go`](../../tools/tillr-drain/drain/refs.go) retains every `refs/tillr/ended/<run>` ref unconditionally, no watch rule reads `drain.ended-work-saved`, and `snapshotWork` in [`tools/tillr-drain/drain/preserved.go`](../../tools/tillr-drain/drain/preserved.go) runs `git add -A -- .` over every non-ignored untracked file with no bound. Only the dated statements quoted in [§2](#2-governing-rulings) are owner rulings; the 2026-11-25 consumer-repository case in [§1](#1-the-case-and-what-the-tree-does-today) comes from a filed command-line request, and `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
+**Status:** Companion implementation plan cut in [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md); code slices not yet built. On `HEAD` (`6662c2e0bd6b`), `planRefSweep` in [`tools/tillr-drain/drain/refs.go`](../../tools/tillr-drain/drain/refs.go) still retains every `refs/tillr/ended/<run>` ref unconditionally, [`tools/tillr-watch/rules/drain-ended-work-large.toml`](../../tools/tillr-watch/rules/drain-ended-work-large.toml) (`554eab2d`) alerts only after a save exceeds `1 MiB` (`kept_bytes > 1048576`) with no `clear_when`, and `snapshotWork` in [`tools/tillr-drain/drain/preserved.go`](../../tools/tillr-drain/drain/preserved.go) still runs `git add -A -- .` over every non-ignored untracked file before any size check runs. Only the dated statements quoted in [§2](#2-governing-rulings) are owner rulings; the 2026-11-25 consumer-repository case in [§1](#1-the-case-and-what-the-tree-does-today) comes from a filed command-line request, and `D-EW1` to `D-EW6` in the [Decision Ledger](#decision-ledger) are the designer's decisions, which the owner may overturn.
 
 > **In short.** A `refs/tillr/ended/<run>` ref ends in `SweepRefs` under `land.lock` — never on item closure alone, never on reading alone, and never inside `tillr-watch` — when the item is still finished and one of three recorded facts holds for that exact commit: the trunk already holds every changed path's bytes, custody moved to an operator ref or a landed follow-up item, or an authorized actor recorded a commit-bound `drop` disposition with evidence. Before staging untracked files, `snapshotWork` enumerates and `lstat`s non-ignored untracked entries so thousands of build-output files are never hashed into `.git/objects/` or serialized whole into `.tillr/state.db`.
 
@@ -41,18 +42,20 @@ vantage:
 
 ## 1. The case and what the tree does today
 
-A command-line request filed on 2026-11-25 reported that a consumer repository held `13` refs under `refs/tillr/ended/<run>`, all belonging to closed items: `9` of them were junk that the operator deleted by hand, and `2` of them held roughly `7,190` files of build output each. Four facts in the tree at `1ffbe3b665` explain why.
+A command-line request filed on 2026-11-25 reported that a consumer repository held `13` refs under `refs/tillr/ended/<run>`, all belonging to closed items: `9` of them were junk that the operator deleted by hand, and `2` of them held roughly `7,190` files of build output each. Four facts in the tree at `6662c2e0bd6b` (first surveyed at `1ffbe3b665`) explain why.
 
 ### 1.1 Where `refs/tillr/ended/<run>` is written
 
-`saveEndedItemWork` in [`tools/tillr-drain/drain/ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) (introduced in `a34334e21b` on 2026-11-22 and updated in `b2b5407048` and `9cb58a6279`) snapshots uncommitted files left in a lane whose item has already reached a finished state (`closed`, `resolved-elsewhere`, `landed`, or `"removed"` when absent from `items`). Four call sites invoke it:
+`saveEndedItemWork` in [`tools/tillr-drain/drain/ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) (introduced in `a34334e21b` on 2026-11-22 and updated in `b2b5407048`, `9cb58a6279`, `362ea9ab`, `554eab2d`, `a8b94963`, and `615c50a4`) snapshots uncommitted files left in a lane or item directory before resetting or deleting that worktree. Six call paths invoke it today:
 
-1. `reclaimEndedItemLanes` (`ended_item_lane.go`, called during each pass from `pass.go`), scanning idle on-disk lanes whose most recent run belonged to an ended item.
-2. `settleTerminalItem` (`terminal_item.go`), when a pending run settles as `item-already-terminal`.
-3. Orphaned workflow release (`pass.go`, with reason `"workflow released after item ended (" + state + ")"`).
-4. `abandonFromBase` (`loop.go`), when settling a run whose item is already terminal.
+1. `reclaimEndedItemLanes` (`ended_item_lane.go`, invoked from background collection in `worktree_collect.go`), scanning idle pool lanes whose most recent run belonged to an ended item (`closed`, `resolved-elsewhere`, `landed`, or `"removed"` when absent from `items`).
+2. `collectEndedItemDir` (`ended_item_lane.go`, called from `reclaimEndedItemLanes`), saving uncommitted files from an ended item's item-owned directory (`<lane-root>/<item-id>/worktree`) before `deleteEndedItemWorktree` runs `git worktree remove --force`.
+3. `collectOneIdleWorktree` (`worktree_collect.go`), saving uncommitted files with reason `"idle collection (" + waitReason + ")"` before worktree-budget eviction removes an **active** waiting item's idle directory.
+4. `settleTerminalItem` (`terminal_item.go`), when a pending run settles as `item-already-terminal`.
+5. Orphaned workflow release (`pass.go`, with reason `"workflow released after item ended (" + state + ")"`).
+6. `abandonFromBase` (`loop.go`), when settling a run whose item is already terminal.
 
-When `git --no-optional-locks status --porcelain --untracked-files=all` is non-empty, `saveEndedItemWork` calls `snapshotWork` (`preserved.go`), writes a commit at `refs/tillr/ended/<run>` (with a second parent `refs/tillr/ended/<run>^2` when staged index contents differ from both `HEAD` and the working tree) whose commit message is the JSON `EndedWorkSaved` record, appends `drain.ended-work-saved` (`object_type = "run"`, `object_id = <run>`), pins `HEAD` at `refs/tillr/runs/<run>`, and resets the lane (`git reset --hard` and `git clean -fd`).
+When `git --no-optional-locks status --porcelain --untracked-files=all` is non-empty, `saveEndedItemWork` calls `snapshotWork` (`preserved.go`), measures `kept_files` and `kept_bytes` (`554eab2d`), writes a commit at `refs/tillr/ended/<run>` (with a second parent `refs/tillr/ended/<run>^2` when staged index contents differ from both `HEAD` and the working tree) whose commit message is the JSON `EndedWorkSaved` record, appends `drain.ended-work-saved` (`object_type = "run"`, `object_id = <run>`), and lets the caller pin `HEAD` and reset the pool lane (`git reset --hard` and `git clean -fd`) or remove the item's `worktree/` directory.
 
 ### 1.2 Why `refs/tillr/ended/<run>` never ends today
 
@@ -61,22 +64,22 @@ In [`tools/tillr-drain/drain/refs.go`](../../tools/tillr-drain/drain/refs.go):
 - `planRefSweep` matches `endedWorkPrefix` (`"refs/tillr/ended/"`) with one unconditional arm: `ref.Reason = "ended item's saved uncommitted work; retained"` and `Remove = false`.
 - `pruneRunRefs` checks `"refs/tillr/runs"`, `"refs/tillr/landed"`, `preservedPrefix`, and `remoteSyncRefPrefix` with `git for-each-ref --count=1`, omitting `endedWorkPrefix`.
 
-Unlike `refs/tillr/preserved/<run>` — which is written while an item can still run again and deleted by `planRefSweep` once that item finishes (`drain.work-pruned`) — `refs/tillr/ended/<run>` is written *after* the item has already finished. Copying `preserved/`'s rule onto `ended/` would delete every `refs/tillr/ended/<run>` on the next pass. Meanwhile, a `closed` or `landed` item can re-enter active work through `Reopen` in [`tools/tillr-item/item/lifecycle.go`](../../tools/tillr-item/item/lifecycle.go) or `ReturnLanded` on revert ([the item-states reference](../reference/tillr-item-states.md#blocking-and-closure)), yet `preservedFacts` (`preserved.go`) cites only `refs/tillr/preserved/` and ignores `refs/tillr/ended/`.
+Unlike `refs/tillr/preserved/<run>` — which is written while an item can still run again and deleted by `planRefSweep` once that item finishes (`drain.work-pruned`) — `refs/tillr/ended/<run>` is ordinarily written *after* the item has already finished. Copying `preserved/`'s rule onto `ended/` would delete every ended-item `refs/tillr/ended/<run>` on the next pass. Meanwhile, a `closed` or `landed` item can re-enter active work through `Reopen` in [`tools/tillr-item/item/lifecycle.go`](../../tools/tillr-item/item/lifecycle.go) or `ReturnLanded` on revert ([the item-states reference](../reference/tillr-item-states.md#blocking-and-closure)), and `collectOneIdleWorktree` (`615c50a4`) can write `refs/tillr/ended/<run>` while an item is still active and waiting, yet `preservedFacts` (`preserved.go`) cites only `refs/tillr/preserved/` and ignores `refs/tillr/ended/`.
 
 ### 1.3 Why saves accumulate invisibly
 
-Running `rg -n 'ended-work|ended_work|refs/tillr/ended' config/ tools/ docs/` matches only `tools/tillr-drain/drain/`:
+Across the watch, inventory, and view surfaces on `HEAD`:
 
-- No rule under `config/tillr/watch/` reads `drain.ended-work-saved`.
-- `tillr-view` renders only `refs/tillr/preserved/`.
-- `tillr store inventory` ([the queue-persistence reference](../reference/tillr-queue-persistence.md#epoch-record-and-store-inventory-tillr-store-inventory)) counts `refs/tillr/runs/*`, `refs/tillr/lanes/*`, and `refs/tillr/preserved/*`, lumping `refs/tillr/ended/*` into `other`.
-- [The drain README's ref table](../../tools/tillr-drain/README.md#ref-lifetimes-and-backlog-cleanup) omits `ended/<run>`, and [its uncommitted-work section](../../tools/tillr-drain/README.md#earlier-uncommitted-work) still describes the pre-`a34334e21b` `drain.lane-discarded` path.
+- [`tools/tillr-watch/rules/drain-ended-work-large.toml`](../../tools/tillr-watch/rules/drain-ended-work-large.toml) (`554eab2d`) warns only when `event.kept_bytes > 1048576` (`1 MiB`) and carries no `clear_when`; saves at or under `1 MiB` (such as `7` two-byte scratch saves in the 2026-11-25 case, or normal uncommitted source edits) open no watch episode at all.
+- `tillr-view` (`tools/tillr-view/preserved.go` and `serve.go`) renders only `refs/tillr/preserved/` (`github.com/mschulkind-oss/tillr-drain/preserved`).
+- `tillr store inventory` (`tools/tillr-store/inventory.go`) counts `refs/tillr/ended` dynamically by prefix segment and prints its description as `"undescribed"` because `refDescriptions` lists only `runs`, `items`, `items-long`, and `preserved`.
+- [The drain README's ref table](../../tools/tillr-drain/README.md#ref-lifetimes-and-backlog-cleanup) still omits `ended/<run>`, and [its uncommitted-work section](../../tools/tillr-drain/README.md#earlier-uncommitted-work) still describes the pre-`a34334e21b` `drain.lane-discarded` path even though the item-worktree collection prose now mentions `refs/tillr/ended/<run>`.
 
 ### 1.4 Why untracked build output bloats `.git/objects/` and `.tillr/state.db`
 
-`snapshotWork` in [`tools/tillr-drain/drain/preserved.go`](../../tools/tillr-drain/drain/preserved.go) creates a temporary `GIT_INDEX_FILE`, runs `git read-tree <HEAD>`, and runs `git add -A -- .` followed by `git write-tree`. That command skips `.gitignore`-matched paths and hashes **every** non-ignored untracked file in the worktree with no bound on file count, single-file size, or total bytes. When a build or test step writes ~`7,190` files into an unignored directory:
+`snapshotWork` in [`tools/tillr-drain/drain/preserved.go`](../../tools/tillr-drain/drain/preserved.go) creates a temporary `GIT_INDEX_FILE`, runs `git read-tree <HEAD>`, and runs `git add -A -- .` followed by `git write-tree`. That command skips `.gitignore`-matched paths and hashes **every** non-ignored untracked file in the worktree with no bound on file count, single-file size, or total bytes. `measureEndedWorkKept` (`554eab2d`) runs only *after* `snapshotWork` returns, so when a build or test step writes ~`7,190` files into an unignored directory:
 
-1. `git add -A -- .` hashes ~`7,190` blobs into `.git/objects/`, which stay pinned as long as `refs/tillr/ended/<run>` exists.
+1. `git add -A -- .` has already hashed ~`7,190` blobs into `.git/objects/`, which stay pinned as long as `refs/tillr/ended/<run>` exists.
 2. `snapshotSummary` builds ~`7,190` `PreservedFile` structs, and `saveEndedItemWork` writes the full JSON slice twice: into the `refs/tillr/ended/<run>` commit message and into `.tillr/state.db`'s append-only `events` table (`drain.ended-work-saved`).
 3. `preserveWork` (`refs/tillr/preserved/<run>`) calls the same `snapshotWork` helper, so an active item's lane preservation has the same unbounded `git add -A -- .` exposure.
 
@@ -92,7 +95,7 @@ Only dated owner rulings govern this design as settled policy:
    > "I guess a working principle should be that if you ever feel that you as [the operator] could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."
    Alongside [authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for), deleting a ref whose bytes are already on the trunk or held elsewhere destroys nothing and is mechanical bookkeeping, whereas discarding the last copy of unpublished work is irreversible loss and belongs to the owner unless settled policy classifies it cleanly.
 4. **No timers, TTLs, or arbitrary count caps ([Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), `R-AW3`).** A saved ref never expires by age or because `N` newer saves arrived.
-5. **Decision provenance ([provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).** Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), decisions that touch irreversible work loss or repository safety wait on the owner's ruling ([OQ-EW1](#OQ-EW1) to [OQ-EW3](#OQ-EW3)); under `D-PR2`, every engineering and mechanism choice proposed here (`D-EW1` to `D-EW6`) is marked as the designer's decision for the owner to keep or overturn.
+5. **Decision provenance and per-step question holds ([provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [per-step question holds](./tillr-per-step-question-holds.md)).** Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21) and [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (ruled 2026-11-27, Option B), only the build tasks that depend on [`OQ-EW1`](#OQ-EW1), [`OQ-EW2`](#OQ-EW2), or [`OQ-EW3`](#OQ-EW3) wait on those owner rulings, while question-independent tasks build immediately from [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md); under `D-PR2`, every engineering and mechanism choice proposed here (`D-EW1` to `D-EW6`) is marked as the designer's decision for the owner to keep or overturn.
 
 ---
 
@@ -110,9 +113,9 @@ The request names two example triggers — *"when the operator resolves the aler
 
 ### 3.4 Reopened and reverted items
 
-`closed` and `landed` are not irreversible states: `tillr item reopen` returns a closed item to `in-queue`, and automatic revert (`ReturnLanded`) returns a landed item to `in-queue`. Under the designer's decision (`D-EW1`):
+`closed` and `landed` are not irreversible states (`tillr item reopen` returns a closed item to `in-queue`, and `ReturnLanded` returns a reverted landed item to `in-queue`), and `collectOneIdleWorktree` can also write `refs/tillr/ended/<run>` while a waiting item is still active. Under the designer's decision (`D-EW1`):
 
-1. Whenever the owning item's current state is not finished (`!finishedState(declared.Parsed, state)` and not `"removed"`), `planRefSweep` retains `refs/tillr/ended/<run>` with reason `"ended-work save; item reopened and active"`, even if an earlier `drop` disposition was recorded before the sweep ran.
+1. Whenever the owning item's current state is not finished (`!finishedState(declared.Parsed, state)` and not `"removed"`), `planRefSweep` retains `refs/tillr/ended/<run>` with reason `"ended-work save; item active"`, even if an earlier `drop` disposition was recorded before the sweep ran.
 2. `preservedFacts` in [`tools/tillr-drain/drain/preserved.go`](../../tools/tillr-drain/drain/preserved.go) reads unpruned `refs/tillr/ended/<run>` records for the item alongside `refs/tillr/preserved/<run>` and cites them in the next worker's brief as recovery evidence.
 
 ---
@@ -155,15 +158,15 @@ After recording any disposition, `dispose-ended` runs an opportunistic `SweepRef
 
 By the designer's decision (`D-EW3`), ended-item saves become first-class across watch and read faces:
 
-1. **Standing watch rule `config/tillr/watch/drain-ended-work-saved.toml`:**
-   - Pattern: `predicate_match` on `drain.ended-work-saved`.
-   - Grouping: **`group_by = ["run_id"]`**, never `item_id`. Under [`D-TW63`](./tillr-watch.md#D-TW63), item-subject episodes auto-close immediately when their item is `landed` or `closed`, and `drain.ended-work-saved` fires *only* for ended items. Grouping by `run_id` keeps one episode open per saved run, with `run_id`, `item_id`, `item_state`, `lane_id`, `ref`, and `summary` exposed in variables and guidance.
-   - Auto-clear (`clear_when`): clears condition state (`resolved_reason = "condition-cleared"`) when `drain.ended-work-disposed` or `drain.ended-work-pruned` is recorded for that `run_id`.
+1. **Standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml`:**
+   - Pattern: `predicate_match` on `drain.ended-work-saved` (`receiver = "triage"`, `also_notify = ["subscribers"]`), complementing `drain-ended-work-large.toml` (`> 1 MiB` foreground warning) so sub-`1 MiB` saves never accumulate silently.
+   - Grouping: **`group_by = "run_id"`**, never `item_id`. Under [`D-TW63`](./tillr-watch.md#D-TW63), item-subject episodes auto-close immediately when their item is `landed` or `closed`, and `drain.ended-work-saved` fires primarily for ended items. Grouping by `run_id` keeps one episode open per saved run, with `run_id`, `item_id`, `item_state`, `lane_id`, `ref`, and `summary` exposed in variables and guidance.
+   - Auto-clear (`clear_when`): clears condition state (`resolved_reason = "condition-cleared"`) when `drain.ended-work-disposed` or `drain.ended-work-pruned` is recorded for that `run_id` (and `drain-ended-work-large.toml` gains the corresponding `ref`-grouped `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned`).
    - Investigation and settlement: under [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2), `condition-cleared` never settles the episode. Even when `trunk-contains` prunes a redundant save automatically, triage ([the alert triage seat](./tillr-alert-triage-seat.md)) or the operator investigates *why* the ended item left uncommitted files in its lane and settles the episode with `fix-fault` (for example, filing a `.gitignore` or runner-cleanup item), `fix-rule`, or a bounded `silence`.
 2. **Inventory, view, and README surfaces:**
-   - `tillr store inventory` reports `refs/tillr/ended/*` as its own ref bucket alongside `runs/*`, `lanes/*`, and `preserved/*` instead of hiding it inside `other`.
-   - `tillr view` item pages list unpruned `refs/tillr/ended/<run>` saves (and their disposition status) alongside `refs/tillr/preserved/<run>`.
-   - `tillr drain sweep-refs --dry-run` reports each retained `refs/tillr/ended/<run>` with its item state, summary, and specific hold reason (`awaiting disposition`, `promoted to <item_id>`, or `item reopened and active`).
+   - `tillr store inventory` (`tools/tillr-store/inventory.go`) describes `ended` (and operator `held` / `recovery`) in `refDescriptions` alongside `runs`, `items`, `items-long`, and `preserved` instead of reporting `"undescribed"`.
+   - `tillr view` item and run pages list unpruned `refs/tillr/ended/<run>` saves (and their disposition status) alongside `refs/tillr/preserved/<run>`.
+   - `tillr drain sweep-refs --dry-run` reports each retained `refs/tillr/ended/<run>` with its item state, summary, and specific hold reason (`awaiting disposition`, `promoted to <item_id>`, or `ended-work save; item active`).
    - [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md) updates both its uncommitted-work prose and its `refs/tillr/` lifetime table when the build lands.
 
 ### 4.5 Existing refs on upgrade (`D-EW6`)
@@ -200,7 +203,7 @@ Because `preserveWork` (`refs/tillr/preserved/<run>`) shares `snapshotWork`, app
 
 When non-ignored untracked files exceed the `D-EW4` bound (such as the `7,190`-file build-output directories in the 2026-11-25 case), the drain faces a genuine trade-off between **preventing irreversible deletion of untracked source files** and **reclaiming lane capacity immediately**:
 
-- **Holding the lane without `git clean -fd` (Option A of [OQ-EW2](#OQ-EW2), designer's leaning):** `saveEndedItemWork` saves tracked and staged edits (`git add -u`) to `refs/tillr/ended/<run>`, pins `HEAD` at `refs/tillr/runs/<run>`, skips hashing the oversized untracked tree, **does not** run `git clean -fd`, and holds that one lane out of rotation with `drain.lane-refused` (`reason = "untracked-save-bound-exceeded"`, naming the item, run, untracked count, total bytes, and top directory prefixes). `drain-lane-refused` alerts immediately; zero untracked source files are ever deleted silently, `.git/objects/` is untouched, sibling lanes keep draining, and triage files the missing `.gitignore` or build-directory defect ([`D-JL33`](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33)).
+- **Holding the lane or item worktree without cleaning (Option A of [OQ-EW2](#OQ-EW2), designer's leaning):** `saveEndedItemWork` saves tracked and staged edits (`git add -u`) to `refs/tillr/ended/<run>`, pins `HEAD`, skips hashing the oversized untracked tree, **does not** run `git clean -fd` on a pool lane or `git worktree remove --force` on an item-owned worktree, and holds that checkout with `drain.lane-refused` (`reason = "untracked-save-bound-exceeded"`, naming the item, run, untracked count, total bytes, and top directory prefixes). `drain-lane-refused` alerts immediately; zero untracked source files are ever deleted silently, `.git/objects/` is untouched, sibling lanes keep draining, and triage files the missing `.gitignore` or build-directory defect ([`D-JL33`](./tillr-judge-and-lifecycle.md#420-leftover-work-in-a-lane-is-an-alert-never-an-automatic-sweeper-d-jl33)).
 - **Omitting untracked files and resetting the lane (Option B of [OQ-EW2](#OQ-EW2)):** save tracked and staged edits to `refs/tillr/ended/<run>`, record the omitted untracked counts and top directory prefixes in `drain.ended-work-saved`, and run `git clean -fd` so the lane stays in rotation. Keeps full lane capacity unattended, at the cost of irreversibly deleting any new untracked source files that shared the worktree with the oversized build output.
 - **Never saving untracked files in ended-item saves (Option C of [OQ-EW2](#OQ-EW2)):** `saveEndedItemWork` saves tracked and staged edits only and cleans every untracked file. Simplest, and silently discards every brand-new file left uncommitted when an item ends.
 
@@ -245,15 +248,18 @@ Once `drain-ended-work-saved` opens an alert episode requiring investigation on 
 
 ## 8. The build, in slices that each land alone
 
-Nothing in this document is built in this commit. Under [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), slices wait on the owner's rulings on [OQ-EW1](#OQ-EW1), [OQ-EW2](#OQ-EW2), and [OQ-EW3](#OQ-EW3), and then land independently in this order (`D-EW6`):
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27, Option B) and [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), the companion plan [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md) splits the five question-independent engineering tasks (`t1` to `t5`, `Waits on questions: none`) from the three tasks whose behavior turns on an unanswered owner question (`t6` to `t8`, `D-EW6`):
 
-| Slice | What lands | Depends on |
-| ---: | :--- | :--- |
-| 1 | Pre-add untracked enumeration and bounds in `snapshotWork` (`D-EW4`), the over-bound behavior ruled in [OQ-EW2](#OQ-EW2), idle-lane behavior ruled in [OQ-EW3](#OQ-EW3), and the `64`-entry SQLite event payload cap (`D-EW5`). | [`OQ-EW2`](#OQ-EW2), [`OQ-EW3`](#OQ-EW3) |
-| 2 | `drain.ended-work-disposed`, `drain.ended-work-pruned`, `tillr drain dispose-ended` with SHA verification and actor enforcement from [OQ-EW1](#OQ-EW1), `SweepRefs` / `pruneRunRefs` ending predicates (`trunk-contains`, `custody-transferred`, `disposed-drop`), and `tools/tillr-drain/README.md` updates (`D-EW1`, `D-EW2`, `D-EW6`). | [`OQ-EW1`](#OQ-EW1) |
-| 3 | Reopened-item recovery: `preservedFacts` cites unpruned `refs/tillr/ended/<run>` saves on active items and `promote`-linked target items (`D-EW1`, `D-EW2`). | Slice 2 |
-| 4 | Standing watch rule `config/tillr/watch/drain-ended-work-saved.toml` grouped by `run_id` with `clear_when` on disposition or prune, plus watch rule tests (`D-EW3`). | Slice 2 |
-| 5 | `tillr store inventory` `refs/tillr/ended/*` bucket and `tillr view` item-page rendering of ended-item saves and dispositions (`D-EW3`). | Slice 2 |
+| Task | What lands | Waits on |
+| :--- | :--- | :--- |
+| `t1` | Shared `EndedWorkSaved` / `ReadEndedWork` projection in `tools/tillr-drain/preserved`, pre-add `git ls-files --others --exclude-standard -z` + `lstat` inventory (`skipped_special` for sockets/FIFOs/devices, `untracked_files`, `untracked_bytes`, `top_untracked_dirs`) in `snapshotWork`, and the `64`-entry SQLite event payload cap (`D-EW4`, `D-EW5`). | `none` |
+| `t2` | `drain.ended-work-disposed`, `drain.ended-work-pruned`, `tillr drain dispose-ended` for non-destructive `promote` and `hold` dispositions with SHA verification, `SweepRefs` / `pruneRunRefs` mechanical ending predicates (`trunk-contains`, `custody-transferred`) plus active-item retention and upgrade retention, and `tools/tillr-drain/README.md` updates (`D-EW1`, `D-EW2`, `D-EW6`). | `none` (`After: t1`) |
+| `t3` | Active, reopened, and promoted item recovery: `preservedFacts` cites unpruned `refs/tillr/ended/<run>` saves on active items (reopened, reverted, or idle-evicted) and `promote`-linked target items (`D-EW1`, `D-EW2`). | `none` (`After: t2`) |
+| `t4` | Standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` grouped by `run_id` with `clear_when` on disposition or prune, `clear_when` on `drain-ended-work-large.toml`, `shipped_watch_kinds.json` registration, and watch rule tests (`D-EW3`). | `none` (`After: t2`) |
+| `t5` | `tillr store inventory` `ended` / `held` / `recovery` ref descriptions and `tillr view` item/run page rendering of ended-item saves and dispositions (`D-EW3`). | `none` (`After: t2`) |
+| `t6` | `tillr drain dispose-ended --disposition drop` with commit-SHA, evidence-packet, and actor enforcement plus the `SweepRefs` `disposed-drop` predicate (`D-EW2`). | [`OQ-EW1`](#OQ-EW1) (`After: t2`) |
+| `t7` | Configurable `[preservation]` untracked bounds (`256` files, `2 MiB` single file, `16 MiB` total) in `.tillr.toml` and `snapshotWork` / `saveEndedItemWork`, plus the ruled over-bound lane and item-worktree behavior (`D-EW4`). | [`OQ-EW2`](#OQ-EW2) (`After: t1`) |
+| `t8` | Idle ended-item pool-lane and directory reclamation policy in `reclaimEndedItemLanes` versus `D-JL33`. | [`OQ-EW3`](#OQ-EW3) (`After: t4, t7`) |
 
 ---
 
@@ -342,7 +348,7 @@ Every row in this ledger is the designer's decision, made in response to the 202
 | :--- | :--- | :--- | :--- | :--- |
 | D-EW1 | **Designer's decision; the owner may overturn this.** Neither item closure alone, a bare read receipt, nor `tillr watch settle` alone deletes `refs/tillr/ended/<run>`; reopening an item (`Reopen` or `ReturnLanded`) blocks deletion of any surviving `refs/tillr/ended/<run>` and `preservedFacts` cites unpruned ended-item saves in the reopened item's brief. **Rejected:** delete on item closed, delete on read, delete inside `tillr-watch`, and age/count TTLs. | 2026-11-25, designer | [§3](#3-evaluating-the-candidate-triggers-for-ending-a-ref) | No |
 | D-EW2 | **Designer's decision; the owner may overturn this.** `SweepRefs` (and `pruneRunRefs`) under `land.lock` is the sole deleter of `refs/tillr/ended/<run>`, deleting at expected-old SHA `S` and appending `drain.ended-work-pruned` when `!live[run]`, `!needed[run]`, the item is still finished or removed, and one of three facts holds: `trunk-contains` (changed paths match `TrunkRef^{tree}`), `custody-transferred` (`refs/tillr/held/*` or `refs/tillr/recovery/*` holds `S`, or a `promote`d `target_item_id` reached `landed` / `resolved-elsewhere`), or `disposed-drop` (`drain.ended-work-disposed` with `disposition = "drop"` and `sha == S` via `tillr drain dispose-ended`). | 2026-11-25, designer | [§4.1](#41-one-deleter-sweeprefs-under-landlock-d-ew2)–[§4.3](#43-recording-a-disposition-tillr-drain-dispose-ended-d-ew2) | No |
-| D-EW3 | **Designer's decision; the owner may overturn this.** Ship standing watch rule `config/tillr/watch/drain-ended-work-saved.toml` grouped by `run_id` (never `item_id`, avoiding `D-TW63` immediate closure) with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` while preserving mandatory root-cause settlement under [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2); report `refs/tillr/ended/*` explicitly in `tillr store inventory`, `tillr view`, `tillr drain sweep-refs --dry-run`, and `tools/tillr-drain/README.md`. | 2026-11-25, designer | [§4.4](#44-alerting-triage-and-read-surfaces-d-ew3) | No |
+| D-EW3 | **Designer's decision; the owner may overturn this.** Ship standing watch rule `tools/tillr-watch/rules/drain-ended-work-saved.toml` grouped by `run_id` (never `item_id`, avoiding `D-TW63` immediate closure) with `clear_when` on `drain.ended-work-disposed` or `drain.ended-work-pruned` (and add matching `clear_when` to `drain-ended-work-large.toml`) while preserving mandatory root-cause settlement under [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2); describe `refs/tillr/ended/*` explicitly in `tillr store inventory`, `tillr view`, `tillr drain sweep-refs --dry-run`, and `tools/tillr-drain/README.md`. | 2026-11-25, designer (path updated 2026-11-28) | [§4.4](#44-alerting-triage-and-read-surfaces-d-ew3) | No |
 | D-EW4 | **Designer's decision; the owner may overturn this.** Before staging untracked files in `snapshotWork` (for both `ended/` and `preserved/`), enumerate `git ls-files --others --exclude-standard -z` and `lstat` entries without hashing blobs: skip non-regular special files (`skipped_special`) and enforce default configurable bounds of `256` untracked regular files, `2 MiB` (`2,097,152` bytes) per untracked file, and `16 MiB` (`16,777,216` bytes) total untracked bytes, while staging tracked modifications via `git add -u`. **Rejected:** post-`git add -A` size checks. | 2026-11-25, designer | [§5.1](#51-pre-add-untracked-enumeration-d-ew4) | No |
 | D-EW5 | **Designer's decision; the owner may overturn this.** Keep the complete JSON file manifest in the `refs/tillr/ended/<run>` (and `refs/tillr/preserved/<run>`) commit message, and cap `files` and `index_files` in the SQLite event payload (`drain.ended-work-saved`, `drain.work-preserved`) at `64` entries plus `total_files`, `truncated_files`, `untracked_files`, `untracked_bytes`, and up to `8` `top_untracked_dirs` summaries. | 2026-11-25, designer | [§5.3](#53-bounding-the-sqlite-event-payload-while-keeping-the-full-manifest-on-the-commit-d-ew5) | No |
-| D-EW6 | **Designer's decision; the owner may overturn this.** On upgrade, `SweepRefs` prunes existing `refs/tillr/ended/<run>` refs that match `trunk-contains` or `operator-ref-holds` and retains all other existing refs as `awaiting disposition` in `store inventory` and `sweep-refs --dry-run`; build lands in the five independent slices of [§8](#8-the-build-in-slices-that-each-land-alone) after [`OQ-EW1`](#OQ-EW1) to [`OQ-EW3`](#OQ-EW3) are ruled. | 2026-11-25, designer | [§4.5](#45-existing-refs-on-upgrade-d-ew6), [§8](#8-the-build-in-slices-that-each-land-alone) | No |
+| D-EW6 | **Designer's decision; the owner may overturn this.** On upgrade, `SweepRefs` prunes existing `refs/tillr/ended/<run>` refs that match `trunk-contains` or `operator-ref-holds` and retains all other existing refs as `awaiting disposition` in `store inventory` and `sweep-refs --dry-run`; under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), question-independent tasks `t1` to `t5` of [`tillr-ended-item-saves-plan.md`](./tillr-ended-item-saves-plan.md) build immediately while `t6` to `t8` wait on [`OQ-EW1`](#OQ-EW1) to [`OQ-EW3`](#OQ-EW3). | 2026-11-25, designer (per-step split 2026-11-28) | [§4.5](#45-existing-refs-on-upgrade-d-ew6), [§8](#8-the-build-in-slices-that-each-land-alone) | No |
