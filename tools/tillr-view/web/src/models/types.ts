@@ -140,7 +140,23 @@ export interface WhySplitPart {
   required: boolean;
 }
 
+/** One open question a task waits on: `<doc>#<id>`, Vantage's title and the planner's reason. */
+export interface QuestionRef { ref: string; title?: string; reason?: string }
+export interface RollupTask { item_id: string; state: string; questions?: QuestionRef[] }
+/** A routed design's companion tasks counted landed / draining / waiting. */
+export interface DesignRollup { design: string; total: number; landed: number; draining: number; waiting: number; tasks: RollupTask[] }
+export interface RoadmapEntry {
+  position: number; design: string; status: "partly built" | "built" | "not planned" | string;
+  summary: string; rollup: DesignRollup | null; waiting?: RollupTask[];
+}
+export interface RoadmapData { entries: RoadmapEntry[] }
+
 export interface WaitingRow {
+  /** The open questions a question-held task waits on (`question_holds` in the drain's own why). */
+  question_refs?: QuestionRef[];
+  question_holds?: QuestionRef[];
+  /** Set on a routed design's own item. */
+  rollup?: DesignRollup;
   alarm?: BackendAlarm;
   graph_changes?: string[];
   place?: number;

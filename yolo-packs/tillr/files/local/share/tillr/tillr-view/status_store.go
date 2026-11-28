@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -13,8 +14,10 @@ import (
 // write faces already maintain, not a second copy of them.
 type storeDomain struct {
 	// deadRuns reads the dead runs once for this snapshot; the lane and node readers share it.
-	deadRuns   func() (map[string]bool, error)
-	residue    *syncResidue
+	deadRuns func() (map[string]bool, error)
+	residue  *syncResidue
+	// waits are the recorded per-task question waits (D-PSH2), read with the items.
+	waits      map[string][]questionWait
 	items      []storeItem
 	criteria   map[string][]storeCriterion
 	edges      map[string][]storeEdge
@@ -58,6 +61,9 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 			return nil, err
 		}
 		d.items = nil
+	}
+	if d.waits, err = readRecordedWaits(r); err != nil && !isMissingTable(err) {
+		return nil, err
 	}
 	if rows, err := r.Query(`SELECT item_id, criterion_id, text, state FROM item_criteria ORDER BY item_id, criterion_id`); err == nil {
 		for rows.Next() {
@@ -288,4 +294,26 @@ func (v view) assembleStoreSubject(itemID string, source vantage.QuestionSource)
 		assembly.questionsState = answer.State
 	}
 	return assembly, nil
+}
+
+// decorateQuestionRollups adds each companion task's open questions and each design item's
+// roll-up to the item records a status report carries.
+func (d *storeDomain) decorateQuestionRollups(source vantage.QuestionSource, records ...*itemRecord) {
+	if d == nil || len(d.waits) == 0 {
+		return
+	}
+	rollups := buildQuestionRollups(d.items, d.waits, source)
+	for _, rec := range records {
+		if rec == nil {
+			continue
+		}
+		if qs := rollups.tasks[rec.ItemID]; len(qs) > 0 {
+			rec.QuestionRefs = qs
+		}
+		if strings.HasPrefix(rec.ItemID, "item-design-") {
+			if roll, ok := rollups.designs[rec.DesignDoc]; ok && roll.Partly() {
+				rec.Rollup = &roll
+			}
+		}
+	}
 }

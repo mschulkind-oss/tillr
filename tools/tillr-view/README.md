@@ -871,6 +871,45 @@ page says replies are not being confirmed. These pages only read loop-owned reco
 `GET /api/v1/designs` supplies designers and arrival counts, while the item
 and document routes carry their comment and designer details.
 
+## Partly built designs and the questions each task waits on
+
+A routed design's companion tasks (items that name the design and carry the `item-<slug>-`
+id stem) each wait on their own open questions, recorded by `tillr-item wait-question` and
+the companion plan. The faces show it without writing anything
+([design](../../docs/design/tillr-per-step-question-holds.md), Section 5):
+
+- `tillr view waiting` and `GET /api/v1/waiting`: a question-held task row reads
+  `question-open: waits on <doc>#<id> ("title") — reason`, with `Mover` `owner; answer <refs>`.
+  Rows gain `question_refs` (task) and `rollup` (the design's own `item-design-*` row).
+  The parent row's why reads `waits-on-pieces: 2/5 landed, 1 draining (t3), 2 waiting on
+  questions (t4 -> a, t5 -> b)`, or `question-open: partly built (...)` once only
+  held tasks remain.
+- `tillr view status`: item records gain the same `question_refs` and `rollup`; the text
+  prints `partly built: ...` and `waits on: ...` under the item.
+- `tillr view waiting --by-roadmap [--json]` and `GET /api/v1/roadmap`: one entry per design
+  the mirrored roadmap links in its spine, in the sync's order.
+
+JSON shapes:
+
+```text
+question_refs: [{"ref": "<doc>#<id>", "title": "...", "reason": "..."}]   (title, reason omitted when empty)
+rollup: {"design": "<doc>", "total": 5, "landed": 2, "draining": 1, "waiting": 2,
+         "tasks": [{"item_id": "...", "state": "...", "questions": [question_refs...]}]}
+GET /api/v1/roadmap data: {"entries": [{"position": 1, "design": "<doc>",
+         "status": "partly built" | "built" | "not planned", "summary": "2/5 landed, ...",
+         "rollup": rollup | null, "waiting": [{"item_id", "state", "questions": [...]}]}]}
+```
+
+A task with no recorded waits is a legacy item and shows no `question_refs`. The snapshot's
+items carry neither field. The observatory's Home and Items pages read their rows through
+`fetchWaiting`, which calls `GET /api/v1/why` (the drain's own `why` answer, whose rows name
+the task questions `question_holds`), not `/api/v1/waiting`; the pages draw a row's `rollup`
+as a segmented landed / running / waiting bar that expands to the design's tasks, and each
+question as an `#OQ-*` chip linking into Vantage. Only `tillr view waiting` and
+`GET /api/v1/waiting` carry `question_refs` and `rollup` from this program's own reading of
+the recorded waits. The Roadmap tab (`/roadmap`) reads `GET /api/v1/roadmap`. These views
+only read; they have no control that changes a task's waits.
+
 ## What it refuses
 
 - **A failed `serve` open is retried on the next API read.** After repairing or creating

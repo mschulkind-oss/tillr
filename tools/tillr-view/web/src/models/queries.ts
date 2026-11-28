@@ -23,6 +23,7 @@ import {
   fetchPasses,
   fetchPassHistory,
   fetchWaiting,
+  fetchRoadmap,
 } from "./api";
 import type {
   AlertFilterParams,
@@ -147,6 +148,9 @@ export const usePassHistoryQuery = (range: string, pages: number, enabled: boole
   }, enabled, false, paused, true);
 export const useWaitingQuery = (enabled: boolean, paused = false) =>
   useRead(queryKeys.waiting(), fetchWaiting, enabled, false, paused);
+
+export const useRoadmapQuery = (enabled: boolean, paused = false) =>
+  useRead(["roadmap"], fetchRoadmap, enabled, false, paused);
 
 export const useSnapshotQuery = (live: boolean, paused = false) =>
   useRead(queryKeys.snapshot(), fetchSnapshot, true, live, paused);

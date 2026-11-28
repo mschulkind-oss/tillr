@@ -1,5 +1,7 @@
 package main
 
+import "github.com/mschulkind-oss/tillr-item/rollup"
+
 // The payload shapes in this file are copies of shapes other utilities own. Design §5.9
 // makes the record stream the only coupling between utilities — "no utility calls
 // another in-process" — so tillr-view decodes what it needs with its own structs rather
@@ -41,6 +43,11 @@ type itemRecord struct {
 	// empty for an item that names a document, and the empty list above is only the
 	// first of those.
 	QuestionsState string `json:"questions_state,omitempty"`
+	// QuestionRefs are the open questions a companion task waits on (title and dependency
+	// reason included), and Rollup is the landed / draining / waiting count on a design's
+	// own item; both come from the recorded waits and the question index, never the record.
+	QuestionRefs []rollup.Question `json:"question_refs,omitempty"`
+	Rollup       *rollup.Design    `json:"rollup,omitempty"`
 }
 
 // criterion is one acceptance criterion of an item.

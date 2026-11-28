@@ -1,3 +1,4 @@
+import { RowQuestions } from "./DesignRollup";
 import { localTime } from "../models/board";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { RunningWork, formatRunningWorkSummaryLine } from "./RunningWork";
@@ -110,8 +111,8 @@ export function EntityText({ value, snapshot, rows = [], passes = [] }: { value:
 }
 
 const CLASSES = ["alarm", "needs you", "needs a cause", "waits on work", "waits on the loop", "ready", "moving"];
-export function Home({ snapshot, waiting, waitingError, passes, passesError, runningWork, runningWorkError, now, whySource, designsWaiting, alerts, alertsError }: {
-  whySource?: WhySource; designsWaiting?: WaitingRow[];
+export function Home({ vantageBaseUrl = "", snapshot, waiting, waitingError, passes, passesError, runningWork, runningWorkError, now, whySource, designsWaiting, alerts, alertsError }: {
+  whySource?: WhySource; designsWaiting?: WaitingRow[]; vantageBaseUrl?: string;
   lanes?: LaneRow[]; lanesError?: Error | null;
   runningWork?: RunningWorkPayload; runningWorkError?: Error | null; now?: number;
   snapshot?: SnapshotData; waiting?: WaitingRow[]; waitingError?: Error | null;
@@ -144,7 +145,7 @@ export function Home({ snapshot, waiting, waitingError, passes, passesError, run
                 <td>{row.place ?? "—"}</td>
                 <td>{row.observation || row.document || <><EntityLink kind="item" id={row.item_id} state={row.class} />{row.split_part ? <> ({row.split_part.parent_title ? `${row.split_part.parent_title} · ` : ""}part {row.split_part.part_label})</> : null}</>}
                   <div className="home__mover">mover: <EntityText value={row.mover} snapshot={snapshot} rows={rows} passes={passes} /></div></td>
-                <td><ClassState value={row.class} /></td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}</td><td>{row.since}{row.waited ? ` · waited ${row.waited}` : ""}</td>
+                <td><ClassState value={row.class} /></td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}<RowQuestions row={row} baseUrl={vantageBaseUrl} /></td><td>{row.since}{row.waited ? ` · waited ${row.waited}` : ""}</td>
               </tr>)}</tbody></table>
             {group.length > 8 ? <a href={`/items?class=${encodeURIComponent(value)}`}>{group.length - 8} more {value}</a> : null}
           </section>;

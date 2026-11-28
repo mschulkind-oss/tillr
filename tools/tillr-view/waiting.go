@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-item/rollup"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/quota"
@@ -55,6 +56,11 @@ type waitingRow struct {
 	LaneReason  string          `json:"lane_reason,omitempty"`
 	SplitParent *whySplitParent `json:"split_parent,omitempty"`
 	SplitPart   *whySplitPart   `json:"split_part,omitempty"`
+	// QuestionRefs are the open questions a question-held companion task waits on, each with
+	// its title and the planner's dependency reason (docs/design/tillr-per-step-question-holds.md
+	// Section 5.1). Rollup is the landed / draining / waiting count on a design's own item.
+	QuestionRefs []rollup.Question `json:"question_refs,omitempty"`
+	Rollup       *rollup.Design    `json:"rollup,omitempty"`
 }
 
 // waitingRule is the view's copy of a holdrules.Rule. The rules themselves live in
@@ -78,6 +84,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	questionsCmd := fs.String("questions-cmd", "", questionsCmdHelp)
 	plannerFlag := fs.String("tillr-drain", "", "the tillr-drain whose `why` answers (default: the one beside this executable, then PATH); it must be this program's build")
+	byRoadmap := fs.Bool("by-roadmap", false, "group designs by the mirrored roadmap's order with each design's landed / draining / waiting roll-up and exact question holds")
 	nowFlag := fs.String("now", "", "the clock quota windows and lease times are measured against, RFC 3339 (default: now)")
 	if code := parseFlags(fs, args); code != record.ExitOK {
 		return record.Envelope{}, code
@@ -95,6 +102,12 @@ func waitingFace(args []string) (record.Envelope, int) {
 	}
 	ctx := context.Background()
 	questions := &vantage.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	if *byRoadmap {
+		if err := byRoadmapFace(os.Stdout, *path, *root, questions, *asJSON); err != nil {
+			return record.Envelope{}, exitFor(err)
+		}
+		return record.Envelope{}, record.ExitOK
+	}
 	var rows []waitingRow
 	var active []alarms.Alarm
 	var err error
@@ -122,6 +135,11 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return e
 				}
 				rows = mergeQuotaWaiting(rows, quotas)
+				rollups, e := readQuestionRollups(r, questions)
+				if e != nil {
+					return e
+				}
+				decorateWaitingRollups(rows, rollups)
 				extra, e := waitingCommentIntake(r)
 				if e != nil {
 					return e
@@ -317,6 +335,19 @@ func assembleWaiting(r *store.Reader, questions vantage.QuestionSource, storePat
 }
 
 func assembleWaitingAt(r *store.Reader, questions vantage.QuestionSource, storePath string, now time.Time) ([]waitingRow, error) {
+	rows, err := assembleWaitingRows(r, questions, storePath, now)
+	if err != nil {
+		return nil, err
+	}
+	rollups, err := readQuestionRollups(r, questions)
+	if err != nil {
+		return nil, err
+	}
+	decorateWaitingRollups(rows, rollups)
+	return rows, nil
+}
+
+func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, storePath string, now time.Time) ([]waitingRow, error) {
 	items, err := readOpenItems(r)
 	if err != nil && !isMissingTable(err) {
 		return nil, err

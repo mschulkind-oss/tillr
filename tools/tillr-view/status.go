@@ -180,6 +180,11 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 			return statusPayload{}, usagef("%v", err)
 		}
 		p.Items = board.items
+		recs := make([]*itemRecord, len(p.Items))
+		for i := range p.Items {
+			recs[i] = &p.Items[i]
+		}
+		v.domain.decorateQuestionRollups(source, recs...)
 		p.Candidates = board.candidates
 		p.Runs = board.runs
 		p.Gate = gateSummaryOf(v.ticks())
@@ -212,6 +217,7 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 	}
 
 	p.Item = assembly.item
+	v.domain.decorateQuestionRollups(source, p.Item)
 	p.Questions = assembly.questions
 	p.QuestionsSource = assembly.questionsSource
 	p.QuestionsState = assembly.questionsState

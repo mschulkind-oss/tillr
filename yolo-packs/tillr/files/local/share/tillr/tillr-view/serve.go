@@ -420,6 +420,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/snapshot", arrival(s.get(s.snapshotPayload)))
 	mux.HandleFunc("POST /api/v1/items/{id}/place", s.placeHandler)
 	mux.HandleFunc("POST /api/v1/ideas", s.ideaHandler)
+	mux.HandleFunc("GET /api/v1/roadmap", s.vantage.prefetch(s.get(s.roadmapPayload)))
 	// No index prefetch: a recorded pass needs none, and the planner fallback asks for it itself.
 	mux.HandleFunc("GET /api/v1/why", s.getOutsideTx(s.whyPayload))
 	mux.HandleFunc("GET /api/v1/waiting", s.vantage.prefetch(s.get(s.waitingPayload)))

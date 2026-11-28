@@ -56,9 +56,11 @@ func statusText(p statusPayload) string {
 	fmt.Fprintf(&b, "status at %s\n", p.GeneratedAt.UTC().Format(time.RFC3339))
 	for _, it := range p.Items {
 		fmt.Fprintf(&b, "item: %s [%s] %s\n", it.ItemID, it.State, it.Title)
+		writeItemQuestions(&b, it)
 	}
 	if p.Item != nil {
 		fmt.Fprintf(&b, "item: %s [%s] %s\n", p.Item.ItemID, p.Item.State, p.Item.Title)
+		writeItemQuestions(&b, *p.Item)
 	}
 	if p.Found != nil && !*p.Found {
 		fmt.Fprintf(&b, "item: %s not found\n", p.Subject.ID)
@@ -115,4 +117,14 @@ func statusText(p statusPayload) string {
 		fmt.Fprintf(&b, "unshared_open: %d%s\nstale_doc_blocks: %d\n", *p.UnsharedOpen, age, *p.StaleDocBlocks)
 	}
 	return b.String()
+}
+
+// writeItemQuestions prints the design roll-up or the per-task question holds under an item.
+func writeItemQuestions(b *strings.Builder, it itemRecord) {
+	if it.Rollup != nil {
+		fmt.Fprintf(b, "  partly built: %s\n", it.Rollup.Summary())
+	}
+	if len(it.QuestionRefs) > 0 {
+		fmt.Fprintf(b, "  waits on: %s\n", questionRefsText(it.QuestionRefs))
+	}
 }

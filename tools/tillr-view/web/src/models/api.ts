@@ -24,6 +24,7 @@ import type {
   WhySource,
   DocumentIndexStatus,
   QuestionsData,
+  RoadmapData,
   RunData,
   SnapshotData,
   TimelineData,
@@ -68,6 +69,8 @@ export async function placeItem(id: string, destination: ItemPlacement): Promise
   const body = await response.json() as ApiFailure;
   if (!response.ok) throw new ApiError(body.error?.code ?? "http_error", body.error?.message ?? `${response.status} ${response.statusText}`, response.status);
 }
+
+export const fetchRoadmap = (signal?: AbortSignal) => read<RoadmapData>("/api/v1/roadmap", signal);
 
 export const fetchDesigns = (signal?: AbortSignal) => read<DesignsData>("/api/v1/designs", signal);
 

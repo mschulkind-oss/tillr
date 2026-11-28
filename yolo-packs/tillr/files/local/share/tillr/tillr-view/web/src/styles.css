@@ -2800,3 +2800,10 @@ kbd {
 .state-badge--alert-acknowledged, .state-badge--alert-silenced { background: var(--waiting-soft); color: var(--waiting); text-decoration: none; }
 .state-badge--alert-resolved { background: var(--landed-soft); color: var(--landed); text-decoration: none; }
 .muted { color: var(--ink-2); font-size: 0.9em; }
+
+.design-rollup__bar { display: inline-flex; width: 8rem; height: 0.6rem; background: var(--surface-2, #ddd); border-radius: 3px; overflow: hidden; vertical-align: middle; margin-right: 0.4rem; }
+.design-rollup__landed { background: #2f855a; }
+.design-rollup__running { background: #3182ce; }
+.design-rollup__waiting { background: #d69e2e; }
+.design-rollup__tasks { margin: 0.3rem 0 0 1rem; padding: 0; list-style: none; }
+.roadmap__entries li { margin: 0.4rem 0; }

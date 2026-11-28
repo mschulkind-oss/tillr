@@ -1,3 +1,4 @@
+import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { DesignsWaiting, WhySourceLine } from "./WhyPass";
@@ -109,7 +110,7 @@ function useRowKeys(ids: string[], focused: string | null, focus: (id: string) =
 }
 
 const CLASSES = ["alarm", "needs you", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"];
-export function ItemsView({ waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting }: { whySource?: WhySource; designsWaiting?: WaitingRow[]; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
+export function ItemsView({ vantageBaseUrl = "", waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting }: { vantageBaseUrl?: string; whySource?: WhySource; designsWaiting?: WaitingRow[]; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -203,7 +204,7 @@ export function ItemsView({ waiting, snapshot, error, writesEnabled = false, onM
             if (below && next) dropAt(next.item_id);
             else dropAt(row.item_id, below);
           }}>
-          <td>{row.place ?? "—"}</td><td>{row.observation || row.document || <><EntityLink kind="item" id={row.item_id} />{(row.split_part ?? item?.split_part) ? <> ({(row.split_part ?? item?.split_part)!.parent_title ? `${(row.split_part ?? item?.split_part)!.parent_title} · ` : ""}part {(row.split_part ?? item?.split_part)!.part_label})</> : null}{item?.split_progress ? <> · {item.split_progress}</> : null}</>}{item?.kind === "idea" ? <> <span className="chip">idea</span> {item.title}</> : null}</td><td><ClassState value={row.class} />{row.class === "moving" && row.position === "running" ? " (running)" : null}</td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}</td>
+          <td>{row.place ?? "—"}</td><td>{row.observation || row.document || <><EntityLink kind="item" id={row.item_id} />{(row.split_part ?? item?.split_part) ? <> ({(row.split_part ?? item?.split_part)!.parent_title ? `${(row.split_part ?? item?.split_part)!.parent_title} · ` : ""}part {(row.split_part ?? item?.split_part)!.part_label})</> : null}{item?.split_progress ? <> · {item.split_progress}</> : null}</>}{item?.kind === "idea" ? <> <span className="chip">idea</span> {item.title}</> : null}</td><td><ClassState value={row.class} />{row.class === "moving" && row.position === "running" ? " (running)" : null}</td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}<RowQuestions row={row} baseUrl={vantageBaseUrl} /></td>
           <td><EntityText value={row.mover} snapshot={snapshot} rows={waiting} /></td><td>{row.since}</td><td>{item?.latest_run ? <><EntityLink kind="run" id={item.latest_run.run_id} state={item.latest_run.state} />{item.latest_run.seat ? ` · ${item.latest_run.seat}` : ""}</> : "—"}</td>
           {writesEnabled ? <td>{canMove(row) ? <>
             {orderedMoves ? <button type="button" className="ledger__drag" aria-label={`Drag ${row.item_id}`} disabled={moving !== null} draggable={moving === null}
