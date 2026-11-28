@@ -554,12 +554,44 @@ func iceboxHoldReason(r *store.Reader, row itemRow, root string, iceboxDocs map[
 	if err != nil {
 		return "", err
 	}
+	iceboxDocs = withoutEntriesOfNamedRoadmaps(iceboxDocs, sources)
 	for _, text := range sources {
 		if entry, ok := matchEarliestIceboxDoc(text, iceboxDocs); ok {
 			return formatIceboxHold(entry), nil
 		}
 	}
 	return "", nil
+}
+
+// withoutEntriesOfNamedRoadmaps drops every Icebox entry whose roadmap file the item's
+// words also name. Words that name the roadmap parking a design ask to change that
+// roadmap's entry (moving the design out of the Icebox, say), which is the remedy the
+// hold itself names, so that entry must not hold them. Words that name only the design
+// file are build work on the parked design and stay held. The design_doc column is not
+// subject to this: an item recorded against the parked design is always held.
+func withoutEntriesOfNamedRoadmaps(iceboxDocs map[string]iceboxEntry, sources []string) map[string]iceboxEntry {
+	named := map[string]bool{}
+	for _, entry := range iceboxDocs {
+		if named[entry.Roadmap] {
+			continue
+		}
+		for _, text := range sources {
+			if findDesignDocMention(text, entry.Roadmap) >= 0 {
+				named[entry.Roadmap] = true
+				break
+			}
+		}
+	}
+	if len(named) == 0 {
+		return iceboxDocs
+	}
+	kept := make(map[string]iceboxEntry, len(iceboxDocs))
+	for doc, entry := range iceboxDocs {
+		if !named[entry.Roadmap] {
+			kept[doc] = entry
+		}
+	}
+	return kept
 }
 
 func readItemWordsSources(r *store.Reader, itemID string, hasProse, hasCriteria bool) ([]string, error) {

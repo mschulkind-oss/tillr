@@ -317,3 +317,36 @@ func TestPlanUsesPreloadedQuestionIndexForDocumentPrerequisites(t *testing.T) {
 		t.Fatalf("preloaded plan decision = %+v, want Action=%q Reason=%q", d, ActionHold, wantReason)
 	}
 }
+
+// An item whose words name both an iceboxed design and the roadmap that parks it asks to
+// change that roadmap's entry, so the entry does not hold it; an item naming only the
+// design is a build item for the parked design and stays held.
+func TestPlanIceboxLetsAnItemNamingTheParkingRoadmapRun(t *testing.T) {
+	f, l := passFixture(t)
+	for _, dir := range []string{"docs/tillr", "docs/design"} {
+		if err := os.MkdirAll(filepath.Join(f.root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/tillr-autoqa.md"), "# AutoQA\n")
+	writeForkFile(t, filepath.Join(f.root, "docs/tillr/roadmap.md"), "# tillr Roadmap\n\n## Icebox\n\n- **AutoQA** — [design](../design/tillr-autoqa.md)\n")
+	runGit(t, f.root, "add", "docs")
+	runGit(t, f.root, "commit", "-qm", "roadmap with icebox design")
+
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
+	questions := &VantageQuestions{Root: f.root, Command: []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`}}
+
+	moveID := fileFixtureRequestWith(t, f, "Move the AutoQA entry for docs/design/tillr-autoqa.md out of the Icebox in docs/tillr/roadmap.md and onto the spine.\n", "design", "", nil, false)
+	buildID := fileFixtureRequestWith(t, f, "Build docs/design/tillr-autoqa.md.\n", "build", item.SingleWorkerWorkflow, []string{"docs/"}, false)
+
+	lanes := []string{"lane-1", "lane-2"}
+	decisions := planDecisions(t, f.storePath, Pass{Now: "2026-11-28T12:00:00Z", AvailableLanes: &lanes, StorePath: f.storePath}, l.cfg.Policy, questions)
+
+	if d := decisions[moveID]; d.Action != ActionDispatch {
+		t.Fatalf("roadmap-entry item = %+v, want dispatch", d)
+	}
+	const wantReason = `icebox: "AutoQA" in docs/tillr/roadmap.md`
+	if d := decisions[buildID]; d.Action != ActionHold || d.Reason != wantReason {
+		t.Fatalf("build item for the parked design = %+v, want Action=%q Reason=%q", d, ActionHold, wantReason)
+	}
+}
