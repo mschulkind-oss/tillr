@@ -1,0 +1,33 @@
+{
+  "name": "conflict-answer",
+  "version": 1,
+  "stages": [
+    {
+      "id": "answer",
+      "kind": "agent",
+      "seat": "design",
+      "access": "write",
+      "prompt": "Answer the raised definition conflict in conflict.json. Confirm every existing code symbol, Go type, decoder allowlist, hook flag, and tracked config file your answer relies on before committing; if only the owner can decide or the existing spec already answers the worker, commit nothing and end blocked naming NEXT-ACTOR: owner or NEXT-ACTOR: build."
+    },
+    {
+      "id": "check",
+      "kind": "agent",
+      "seat": "review",
+      "access": "read_only",
+      "outputs": {
+        "verdict": "json"
+      },
+      "prompt": "Audit the committed conflict answer against conflict.json and the live repository tree across the five factual categories (missing-path, wrong-symbol-or-type, wrong-schema-or-decoder, breaks-tracked-config, ledger-or-conflict-mismatch). Write artifacts/verdict as strict JSON; never critique design taste or scope."
+    }
+  ],
+  "edges": [
+    {
+      "from_node": "answer",
+      "to_node": "check"
+    }
+  ],
+  "exit": {
+    "requires_nodes": ["answer", "check"],
+    "requires_candidate": "commit_required"
+  }
+}
