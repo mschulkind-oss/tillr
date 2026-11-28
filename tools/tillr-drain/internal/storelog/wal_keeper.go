@@ -93,11 +93,15 @@ func RecordCheckpoint(now time.Time, c store.Checkpointed, notRestarted int, pas
 
 // CheckpointParams supplies the state accessors and callbacks for CheckpointIfDue.
 type CheckpointParams struct {
-	Owner            *store.CheckpointOwner
-	Due              bool
-	Now              time.Time
-	WaitClaimGate    func(ctx context.Context) error
-	RefreshSession   func(ctx context.Context, next time.Time) error
+	Owner          *store.CheckpointOwner
+	Due            bool
+	Now            time.Time
+	WaitClaimGate  func(ctx context.Context) error
+	RefreshSession func(ctx context.Context, next time.Time) error
+	// RefreshBusy, when set, receives a RefreshSession error that is SQLite's busy answer
+	// (store.IsBusy) and how long the refresh waited; the cycle is then not run this tick
+	// and CheckpointIfDue answers nil. When nil, a busy refresh is returned like any other.
+	RefreshBusy      func(err error, waited time.Duration)
 	BeforeCheckpoint func()
 	AfterCheckpoint  func(store.Checkpointed)
 	RecordState      func(now time.Time, c store.Checkpointed) int
@@ -117,7 +121,15 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 		}
 	}
 	if p.RefreshSession != nil {
+		// A refresh that meets another connection's write lock is the same liveness write
+		// the heartbeat's beat makes, and is treated as that beat is: reported, not a fault.
+		// The cycle stays due, so the next heartbeat runs it.
+		start := time.Now()
 		if err := p.RefreshSession(ctx, p.Now.Add(CheckpointAllowance)); err != nil {
+			if p.RefreshBusy != nil && store.IsBusy(err) && ctx.Err() == nil {
+				p.RefreshBusy(err, time.Since(start))
+				return nil
+			}
 			return err
 		}
 	}

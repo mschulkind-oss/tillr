@@ -7,14 +7,22 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// placeFromOrder reads the whole order and, for each item, whether an earlier sync
+// placed it from the same source (its siblings). Its arguments are UpdateKind and the
+// source's id. The siblings are one uncorrelated subquery, a single pass over the update
+// events: a per-item EXISTS rescanned every update event's payload once for each item,
+// inside sync's write transaction, and held the store's write lock for about 49 seconds
+// on 2026-11-28 (TestPlaceFromOrderReadsTheUpdateEventsOnce).
+const placeFromOrder = `SELECT item_id,rank,state,
+   item_id IN (SELECT object_id FROM events WHERE kind=? AND object_type='item'
+     AND object_id IS NOT NULL AND json_extract(payload,'$.placed_from')=?)
+   FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`
+
 // placeFrom reads the current order, not the plan's snapshot: earlier imports
 // may already have respaced it. Missing or unkeyed sources are historical marks,
 // not refusals. Terminal sources retain a key and are deliberately included.
 func placeFrom(tx *store.Tx, id, from string, at time.Time) error {
-	rows, err := tx.Reader().Query(`SELECT item_id,rank,state,
-   EXISTS (SELECT 1 FROM events WHERE object_type='item' AND object_id=items.item_id
-     AND kind=? AND json_extract(payload,'$.placed_from')=?)
-   FROM items ORDER BY CASE WHEN rank='' THEN 1 ELSE 0 END,rank,item_id`, UpdateKind, from)
+	rows, err := tx.Reader().Query(placeFromOrder, UpdateKind, from)
 	if err != nil {
 		return Internalf("reading source placement: %v", err)
 	}

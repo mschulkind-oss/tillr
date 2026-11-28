@@ -247,6 +247,16 @@ func (l *Loop) beat(ctx context.Context, next time.Time) error {
 	return err
 }
 
+// checkpointRefreshBusy is a due checkpoint cycle whose session refresh met another
+// connection's write lock: the same liveness write a beat makes, so it is what beat does
+// with a busy store -- recorded and reported, never a fault. On 2026-11-28 at 08:43 ET a
+// busy beat was tolerated and the same tick's checkpoint refresh, behind the same lock,
+// ended the session. The cycle stays due and runs at the next heartbeat.
+func (l *Loop) checkpointRefreshBusy(err error, waited time.Duration) {
+	l.recordBusyWrite("checkpoint-session-refresh", waited, l.cfg.Now())
+	l.reportf("loop: the checkpoint did not run, the store was busy: %v\n", err)
+}
+
 // keepSessionAlive refreshes the same session while synchronous startup, staging,
 // planning, or rolling work prevents the pass goroutine from reaching its next read.
 // A failed heartbeat cancels that work and returns a fault, never false liveness; a

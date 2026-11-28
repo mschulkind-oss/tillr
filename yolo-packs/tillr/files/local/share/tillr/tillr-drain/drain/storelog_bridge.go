@@ -182,7 +182,7 @@ func (l *Loop) checkpointIfDue(ctx context.Context) error {
 	owner, now, due := l.checkpointTarget()
 	return storelog.CheckpointIfDue(ctx, storelog.CheckpointParams{
 		Owner: owner, Due: due, Now: now, WaitClaimGate: claimGateFor(l.cfg.Store).wait,
-		RefreshSession: l.refreshSession, BeforeCheckpoint: l.beforeCheckpoint, AfterCheckpoint: l.checkpointed,
+		RefreshSession: l.refreshSession, RefreshBusy: l.checkpointRefreshBusy, BeforeCheckpoint: l.beforeCheckpoint, AfterCheckpoint: l.checkpointed,
 		RecordState: l.recordCheckpointState, RecordMissed: l.recordCheckpointNotRestarted, Report: l.reportCheckpoint,
 	})
 }
