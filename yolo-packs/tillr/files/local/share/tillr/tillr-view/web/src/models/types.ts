@@ -448,6 +448,7 @@ export interface ServerCounts {
    * store's dispatch rows. A server older than the field omits it, and the header says the
    * question count is unknown rather than drawing zero. */
   question_holds?: number;
+  open_landing_calls?: number;
 }
 
 /** One question Vantage's index reports, as the board's questions route answers it. */
@@ -956,6 +957,8 @@ export interface ItemData {
   attempts: AttemptView[];
   runs: ItemRunView[];
   owner_decisions: OwnerDecisionView[];
+  landing_calls?: LandingCallView[];
+  parked_on_call?: boolean;
   state_moves: StateMoveView[];
   verify_refusals?: VerifyRefusalView[];
   work_summary?: string;
@@ -1443,4 +1446,21 @@ export interface LinkedAlertView {
   linked_by?: string;
   note?: string;
   event_seq: number;
+}
+
+export interface LandingCallView {
+  call_id: string;
+  item_id: string;
+  tool?: string;
+  run_id?: string;
+  session_id?: string;
+  state: "open" | "landed, proof pending" | "answered" | "delivered" | "closed";
+  parked: boolean;
+  offer_commit?: string;
+  landed_commit?: string;
+  answer_kind?: string;
+  answer_stage?: string;
+  delivery_form?: string;
+  close_reason?: string;
+  offered_at_ms: number;
 }

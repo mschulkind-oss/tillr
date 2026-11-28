@@ -886,11 +886,12 @@ var serveCases = []serveCase{
 			t.Fatal("status --store assembled no counts")
 		}
 		cli := map[string]any{
-			"by_state":       payload.Counts.ByState,
-			"dispatchable":   payload.Counts.Dispatchable,
-			"blocked":        payload.Counts.Blocked,
-			"runs_live":      payload.Counts.RunsLive,
-			"question_holds": payload.Counts.QuestionHolds,
+			"by_state":           payload.Counts.ByState,
+			"dispatchable":       payload.Counts.Dispatchable,
+			"blocked":            payload.Counts.Blocked,
+			"runs_live":          payload.Counts.RunsLive,
+			"question_holds":     payload.Counts.QuestionHolds,
+			"open_landing_calls": payload.Counts.OpenLandingCalls,
 		}
 		cliRaw, err := json.Marshal(cli)
 		if err != nil {

@@ -194,6 +194,17 @@ sync, not current documents. With no table or row, text says `no sync has been r
 and JSON counts are null, never zero. A record stream instead reports its latest supplied
 sync observation, or null when it carries none.
 
+Landing calls are read from the store's `call.*` events. `GET /api/v1/items/{id}` returns
+`landing_calls` (every call the item made, in offer order) and `parked_on_call`; a store-backed
+`status --item <id>` returns the same two fields. Each call's `state` is `open` (parked,
+awaiting gate, judge or land), `landed, proof pending` (`call.landed` recorded, awaiting
+`refs/tillr/green`), `answered` (awaiting resume delivery), `delivered`, or `closed`
+(`close_reason` says `proven`, `superseded`, `withdrawn` or `closed-no-change`). `parked` is
+true for `open` and `landed, proof pending`, and `parked_on_call` is true when the item has
+such a call. The `counts` object of store-backed `status` and `/api/v1/snapshot` adds
+`open_landing_calls`, the number of calls across the queue that are parked, including those
+landed with the proof pending.
+
 Store-backed `status` and `/api/v1/snapshot` include a `push` summary with
 its destination, published SHA, and the newest push hold's kind, detail, mover and
 start time. Counts compare `refs/tillr/green` (proven) and the configured landing branch (default `refs/heads/main`)

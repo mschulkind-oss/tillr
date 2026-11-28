@@ -909,6 +909,9 @@ type boardCounts struct {
 	// dispatch rows, so the header and the rail cannot disagree about what is waiting on a
 	// ruling. The questions route answers the index's list; this count is the planner's.
 	QuestionHolds int `json:"question_holds"`
+	// OpenLandingCalls is the landing calls still parked on the worker: offered and neither
+	// answered nor closed, including one landed with the proof pending.
+	OpenLandingCalls int `json:"open_landing_calls"`
 }
 
 // terminalItemStates are the states an item waits no longer on: an edge naming one of
@@ -1237,6 +1240,11 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// The four figures are boardCountsOf's, not this loop's: the same function answers
 	// `tillr view status --store`, so the two faces cannot disagree (§5.6).
 	counts := boardCountsOf(items, runs, candidates, attempts, edgesByItem, holds, history)
+	allCalls, err := readLandingCalls(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	counts.OpenLandingCalls = openLandingCalls(allCalls)
 	places := itemPlaces(items)
 	states := itemStates(items)
 	splitProgress, splitParts, err := splitSnapshotDecorations(r)
@@ -1595,6 +1603,10 @@ type itemData struct {
 	ClosedBlockers []string            `json:"closed_blockers"`
 	Runs           []itemRunView       `json:"runs"`
 	OwnerDecisions []ownerDecisionView `json:"owner_decisions"`
+	// LandingCalls are the item's landing calls, each with its derived state; ParkedOnCall is
+	// true while its session is suspended on an unanswered one.
+	LandingCalls   []landingCallView   `json:"landing_calls"`
+	ParkedOnCall   bool                `json:"parked_on_call"`
 	StateMoves     []stateMoveView     `json:"state_moves"`
 	VerifyRefusals []verifyRefusalView `json:"verify_refusals"`
 	LinkedAlerts   []watch.LinkedAlert `json:"linked_alerts"`
@@ -1765,6 +1777,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	itemCalls, err := readLandingCalls(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.LandingCalls = callsForItem(itemCalls, id)
+	out.ParkedOnCall = parkedOnCall(out.LandingCalls)
 	out.GraphRevisions, err = readGraphRevisions(r, id)
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "graph revisions could not read the store: %v", err)

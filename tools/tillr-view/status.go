@@ -70,6 +70,10 @@ type statusPayload struct {
 	// Runs are the runs of what this report is about: the run.record payloads of the
 	// lanes the subject was dispatched on, or every run in a board report.
 	Runs []runRecord `json:"runs"`
+	// LandingCalls are the subject's landing calls and ParkedOnCall says whether its session is
+	// suspended on an unanswered one. Both appear only in a store-backed subject report.
+	LandingCalls []landingCallView `json:"landing_calls,omitempty"`
+	ParkedOnCall *bool             `json:"parked_on_call,omitempty"`
 	// Gate is the gate's own wall time: the most recent tick's, the budget it was measured
 	// against, and the recent trend, in a board report. A subject report carries none,
 	// because the gate is a property of the tick and not of one item. It is null for a source
@@ -209,6 +213,11 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 	p.QuestionsState = assembly.questionsState
 	p.Candidates = assembly.candidates
 	p.Runs = assembly.runs
+	if v.domain != nil {
+		p.LandingCalls = callsForItem(v.domain.calls, subject.ID)
+		parked := parkedOnCall(p.LandingCalls)
+		p.ParkedOnCall = &parked
+	}
 	return p, record.ExitOK
 }
 

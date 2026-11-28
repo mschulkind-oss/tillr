@@ -31,6 +31,8 @@ type storeDomain struct {
 	// history is the planner's read of the same rows, so the CLI's Dispatchable and the
 	// snapshot's are one arithmetic (design §5.6).
 	history *dispatchHistory
+	// calls is every landing call the store records, derived from its call.* events.
+	calls []landingCallView
 }
 
 // readStoreDomain reads every row status assembles from. A table a store does not carry
@@ -90,6 +92,9 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	if d.allocations, err = readAllocations(r); err != nil && !isMissingTable(err) {
 		return nil, err
 	}
+	if d.calls, err = readLandingCalls(r); err != nil {
+		return nil, err
+	}
 	if d.history, err = readDispatchHistory(r, d.runs); err != nil {
 		return nil, err
 	}
@@ -123,7 +128,9 @@ func (d *storeDomain) boardCounts() boardCounts {
 	if live := liveRuns(d.lanes, d.runs, d.allocations); len(live) > 0 {
 		runs = append(append([]storeRun{}, d.runs...), live...)
 	}
-	return boardCountsOf(d.items, runs, d.candidates, attempts, d.edges, questionHolds(d.dispatches), d.history)
+	counts := boardCountsOf(d.items, runs, d.candidates, attempts, d.edges, questionHolds(d.dispatches), d.history)
+	counts.OpenLandingCalls = openLandingCalls(d.calls)
+	return counts
 }
 
 // item answers one item row.
