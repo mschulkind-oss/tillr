@@ -149,6 +149,17 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 		return "", err
 	}
 	if outcome == "unjudged" {
+		var settled bool
+		err := r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`,
+			missingWorktreeSettledKind, runID,
+		).Scan(&settled)
+		if err != nil {
+			return "", err
+		}
+		if settled {
+			return "", nil
+		}
 		return ReasonRunUnjudged, nil
 	}
 	if outcome == "refused" {

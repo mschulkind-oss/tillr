@@ -1419,7 +1419,8 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			hold := ""
 			_, hasRetry := retries[item.ItemID]
 			obstacleReleased := p.latest[item.ItemID] != "" && p.releasedObstacles[item.ItemID] == p.latest[item.ItemID]
-			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !p.waitReleased(item.ItemID) {
+			missingWorktreeReleased := p.latest[item.ItemID] != "" && p.history.missingWorktreeSettled[p.latest[item.ItemID]]
+			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !p.waitReleased(item.ItemID) {
 				hold, err = commandNodeHold(r, item.ItemID)
 				if err != nil {
 					return nil, nil, readFailure(err)
@@ -2510,6 +2511,9 @@ func (p *planner) waitReleased(itemID string) bool {
 // run on its own backend, rather than treating machinery failure as judged work.
 func (p *planner) mayBeARetry(itemID string) bool {
 	if p.waitReleased(itemID) || acquittedRefusal(p.history.refusals[p.latest[itemID]]) {
+		return false
+	}
+	if p.latest[itemID] != "" && p.history.missingWorktreeSettled[p.latest[itemID]] {
 		return false
 	}
 	if p.latest[itemID] != "" && p.releasedObstacles[itemID] == p.latest[itemID] {
@@ -4086,10 +4090,11 @@ type runHistory struct {
 	gateResults map[string]string
 	// endings is every refusal's own record, keyed by run id: its detail, its failing
 	// checks and its evidence key. A returned ending is built from it.
-	endings         map[string]refusalPayload
-	obstacleCalls   map[string]*WorkerSession
-	judgeWriters    map[string]string
-	obstacleEndings map[string]obstacles.Hold
+	endings                map[string]refusalPayload
+	obstacleCalls          map[string]*WorkerSession
+	judgeWriters           map[string]string
+	obstacleEndings        map[string]obstacles.Hold
+	missingWorktreeSettled map[string]bool
 }
 
 // readRunHistory reads the item-object events and answers, per item, whether its history
@@ -4098,7 +4103,7 @@ type runHistory struct {
 // Item-object state writes are recognized by the state in their payload, regardless of
 // kind. Other evidence (including a wait release without a state) is folded by kind.
 func readRunHistory(r *store.Reader) (runHistory, error) {
-	events, err := r.EventsOfKind(0, GateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind)
+	events, err := r.EventsOfKind(0, GateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind, missingWorktreeSettledKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -4116,7 +4121,7 @@ func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHisto
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
 	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind)
+	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind, missingWorktreeSettledKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -4193,6 +4198,7 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 		known: map[string]bool{}, ranBefore: map[string]bool{}, judged: map[string]bool{}, waitReleases: map[string]string{},
 		refusals: map[string]string{}, judgeHolds: map[string]string{}, gateResults: map[string]string{},
 		endings: map[string]refusalPayload{}, obstacleCalls: map[string]*WorkerSession{}, judgeWriters: map[string]string{}, obstacleEndings: map[string]obstacles.Hold{},
+		missingWorktreeSettled: map[string]bool{},
 	}
 	var obstacleRunIDs []string
 	obstacleSeen := map[string]bool{}
@@ -4223,6 +4229,10 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 			if h.RunID != "" {
 				history.obstacleEndings[h.RunID] = h
 			}
+		}
+		if e.Kind == missingWorktreeSettledKind && e.ObjectType == "run" && e.ObjectID != nil {
+			history.missingWorktreeSettled[*e.ObjectID] = true
+			continue
 		}
 		if e.Kind == GateVerdictKind && e.ObjectType == "run" && e.ObjectID != nil {
 			history.judged[*e.ObjectID] = true

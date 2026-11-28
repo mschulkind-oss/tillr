@@ -1382,7 +1382,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			if err != nil {
 				return Decision{}, err
 			}
-			if len(leases) != 0 {
+			if len(leases) != 0 && !isRetainedPreservationLease(work, d, leases) {
 				d.Action, d.Reason, d.To = ActionHold, ReasonNoLane, ""
 			}
 		}
@@ -2658,7 +2658,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if err != nil {
 				return err
 			}
-			if len(leases) > 0 {
+			if len(leases) > 0 && !isRetainedPreservationLease(work, d, leases) {
 				return nil
 			}
 			if work.LaneReleased || work.ReopenedPausedJudge {
@@ -3849,7 +3849,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 			// the reset trunk head on replay.
 			pinned, pinErr := l.git(ctx, l.lanePinRepository(d.LaneID), "for-each-ref", "--format=%(objectname)", pinRef(d.RunRequest.RunID))
 			err = pinErr
-			if err == nil && strings.TrimSpace(pinned) == "" {
+			if err == nil && strings.TrimSpace(pinned) == "" && !l.laneWorktreeMissing(d.LaneID) {
 				head, headErr := l.revParse(ctx, l.laneTarget(d.LaneID), "HEAD")
 				err = headErr
 				if err == nil {

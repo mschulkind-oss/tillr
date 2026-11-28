@@ -1031,6 +1031,9 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 		if err := l.releaseUnsettledExaminationFaults(ctx); err != nil {
 			return err
 		}
+		if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+			return err
+		}
 		if err := l.releaseStaleBaseConflicts(ctx); err != nil {
 			return err
 		}

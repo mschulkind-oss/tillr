@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"database/sql"
 	"strings"
 	"time"
 
@@ -31,6 +32,50 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 	if err != nil {
 		return nil, err
 	}
+	faultItemIDs := make([]string, 0, len(works)+len(rawLanes))
+	faultRunIDs := make([]string, 0, len(works)+len(rawLanes))
+	seenFaultItem := map[string]bool{}
+	seenFaultRun := map[string]bool{}
+	addFaultScope := func(itemID, runID string) {
+		if itemID != "" && !seenFaultItem[itemID] {
+			seenFaultItem[itemID] = true
+			faultItemIDs = append(faultItemIDs, itemID)
+		}
+		if runID != "" && !seenFaultRun[runID] {
+			seenFaultRun[runID] = true
+			faultRunIDs = append(faultRunIDs, runID)
+		}
+	}
+	for itemID, w := range works {
+		addFaultScope(itemID, workRunID(w))
+	}
+	for _, members := range roByLease {
+		for _, m := range members {
+			addFaultScope(m.ItemID, m.RunID)
+		}
+	}
+	for _, row := range rawLanes {
+		if row.state != LaneStateLeased {
+			continue
+		}
+		runID := row.runID.String
+		if !isPoolLaneName(row.laneID) {
+			addFaultScope(row.laneID, runID)
+		} else {
+			addFaultScope("", runID)
+		}
+		if runID != "" {
+			if w := lookupPendingWork(works, byRun, "", runID, row.laneID); w != nil {
+				addFaultScope(w.Decision.ItemID, runID)
+			} else if itemID, qErr := runItemID(r, runID); qErr == nil && itemID != "" {
+				addFaultScope(itemID, runID)
+			}
+		}
+	}
+	faults, err := ReadItemFaultsForItems(r, faultItemIDs, faultRunIDs)
+	if err != nil {
+		return nil, err
+	}
 
 	nowMS := at.UnixMilli()
 	leasedLanes := map[string]bool{}
@@ -55,18 +100,32 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 				if work != nil && isCommandRunInWork(work, m.RunID) {
 					continue
 				}
+				if held, err := endedRunHeldOnFault(r, faults, m.ItemID, m.RunID, work); err != nil {
+					return nil, err
+				} else if held {
+					continue
+				}
 				active[m.RunID] = row.laneID
 			}
 			continue
 		}
 		work := lookupPendingWork(works, byRun, "", runID, row.laneID)
+		itemID := ""
 		if work != nil {
-			if expressByID[work.Decision.ItemID] {
+			itemID = work.Decision.ItemID
+			if expressByID[itemID] {
 				continue
 			}
 			if isCommandRunInWork(work, runID) {
 				continue
 			}
+		} else if !isPoolLaneName(row.laneID) {
+			itemID = row.laneID
+		}
+		if held, err := endedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
+			return nil, err
+		} else if held {
+			continue
 		}
 		key := runID
 		if key == "" {
@@ -87,6 +146,13 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		}
 		if work.DirtyHold != nil || work.RedCapHold != nil || work.RepairHold != nil || work.GateStall != nil {
 			continue
+		}
+		if _, held := faults[itemID]; held {
+			if finished, err := workCurrentNodeTerminal(r, work); err != nil {
+				return nil, err
+			} else if finished {
+				continue
+			}
 		}
 		if expressByID[itemID] {
 			continue
@@ -175,6 +241,53 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 	}
 
 	return active, nil
+}
+
+func runItemID(r *store.Reader, runID string) (string, error) {
+	if runID == "" {
+		return "", nil
+	}
+	var itemID sql.NullString
+	err := r.QueryRow(`SELECT item_id FROM runs WHERE run_id = ?`, runID).Scan(&itemID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	return itemID.String, err
+}
+
+func endedRunHeldOnFault(r *store.Reader, faults map[string]ItemFault, itemID, runID string, work *pendingWork) (bool, error) {
+	if len(faults) == 0 {
+		return false, nil
+	}
+	if itemID == "" && work != nil {
+		itemID = work.Decision.ItemID
+	}
+	if itemID == "" && runID != "" {
+		var err error
+		itemID, err = runItemID(r, runID)
+		if err != nil {
+			return false, err
+		}
+	}
+	if itemID == "" {
+		return false, nil
+	}
+	if _, held := faults[itemID]; !held {
+		return false, nil
+	}
+	if runID != "" {
+		rec, err := terminalRecord(r, runID)
+		if err != nil {
+			return false, err
+		}
+		if rec != nil {
+			return true, nil
+		}
+	}
+	if work != nil {
+		return workCurrentNodeTerminal(r, work)
+	}
+	return false, nil
 }
 
 func lookupPendingWork(works, byRun map[string]*pendingWork, itemID, runID, laneID string) *pendingWork {

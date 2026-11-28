@@ -218,6 +218,20 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					inUse[w.Decision.ItemID] = true
 				}
 			}
+			if faults, fErr := ReadItemFaults(r); fErr != nil {
+				return fErr
+			} else {
+				for itemID, f := range faults {
+					if f.Reason != ReasonPreserveFailed {
+						continue
+					}
+					busyItems[itemID] = true
+					inUse[itemID] = true
+					if f.LaneID != "" {
+						inUse[f.LaneID] = true
+					}
+				}
+			}
 
 			roRows, err := queryEndedLaneRows(r, `SELECT item_id FROM read_only_runs WHERE settled = 0`)
 			if err != nil {
@@ -591,6 +605,9 @@ func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn str
 	if evErr == nil && len(payload) > 0 {
 		var dec Decision
 		if err := json.Unmarshal(payload, &dec); err == nil && dec.Action == ActionHold {
+			if dec.Reason == ReasonPreserveFailed {
+				return ""
+			}
 			switch dec.Reason {
 			case ReasonToolingDefect, ReasonForkHeld, ReasonAwaitsRewrite:
 				return "wait-item"
@@ -679,6 +696,19 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 			if !w.Done && ((itemID != "" && w.Decision.ItemID == itemID) || (!w.LaneReleased && w.Decision.LaneID == laneID)) {
 				inUse = true
 				return nil
+			}
+		}
+		if faults, fErr := ReadItemFaults(r); fErr != nil {
+			return fErr
+		} else {
+			for fItemID, f := range faults {
+				if f.Reason != ReasonPreserveFailed {
+					continue
+				}
+				if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {
+					inUse = true
+					return nil
+				}
 			}
 		}
 		if itemID == "" {

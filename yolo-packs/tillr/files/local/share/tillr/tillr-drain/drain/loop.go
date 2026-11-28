@@ -3044,15 +3044,17 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			if err := l.recordBackendWindow(ctx, record); err != nil {
 				return laneOutcome{err: err}
 			}
-			paths, err := l.uncommittedPaths(ctx, l.laneTarget(lane))
-			if err != nil {
-				return laneOutcome{err: err}
+			if !l.laneWorktreeMissing(lane) {
+				paths, err := l.uncommittedPaths(ctx, l.laneTarget(lane))
+				if err != nil {
+					return laneOutcome{err: err}
+				}
+				head, err := l.revParse(ctx, l.laneTarget(lane), "HEAD")
+				if err != nil {
+					return laneOutcome{err: err}
+				}
+				interrupted = interrupted || len(paths) > 0 || head != l.settleBase(lane, mainSHA)
 			}
-			head, err := l.revParse(ctx, l.laneTarget(lane), "HEAD")
-			if err != nil {
-				return laneOutcome{err: err}
-			}
-			interrupted = interrupted || len(paths) > 0 || head != l.settleBase(lane, mainSHA)
 		}
 		if interrupted && (refused || record.State == run.StatePaused) {
 			prepared = true
@@ -3120,6 +3122,19 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	// A hand landing may have committed while this run was being taken up or continued.
 	if err := l.checkItemTerminal(ctx, request.ItemID, "settle"); err != nil {
 		return laneOutcome{err: err}
+	}
+	if l.laneWorktreeMissing(lane) {
+		settled, err := l.settleMissingWorktreePreservation(ctx, lane, request.RunID, "lane worktree missing at settlement")
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		l.reportf("loop: %s lane worktree %s no longer exists (work kept: %t: %s); settling without preservation fault\n", request.RunID, l.laneTarget(lane), settled.WorkKept, settled.Reason)
+		if decision.Workflow != nil {
+			if err := l.nodeOutcome(ctx, decision, "unjudged"); err != nil {
+				return laneOutcome{err: err}
+			}
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, "", l.settleBase(lane, mainSHA), settled.Reason)}
 	}
 	if decision.Workflow != nil {
 		if ClassifyAttempt(record, log) == AttemptUnjudged && !commandStage(decision) && !evaluatorNode(decision) {

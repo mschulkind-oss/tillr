@@ -50,6 +50,10 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
 		for _, w := range works {
 			owner := w.Examiner
 			if w.Examining && owner == nil {
@@ -66,7 +70,11 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 				return err
 			}
 			keepLease := false
-			if w.Candidate != nil && !w.LaneReleased {
+			if awaits, err := runAwaitsPreservation(tx.Reader(), w, faults); err != nil {
+				return err
+			} else if awaits {
+				keepLease = true
+			} else if w.Candidate != nil && !w.LaneReleased {
 				dir := detachedGateDir(l.cfg.Root, l.cfg.Store, w.Candidate.Worktree, id)
 				liveGate, doneGate := hasDetachedGateInDir(dir, *w.Candidate, false)
 				keepLease = liveGate || doneGate
@@ -353,6 +361,13 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				w2 := pending[w.Decision.ItemID]
 				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Examining || w2.Examiner != nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID {
 					return nil
+				}
+				faults, err := ReadItemFaults(tx.Reader())
+				if err != nil {
+					return err
+				}
+				if awaits, err := runAwaitsPreservation(tx.Reader(), w2, faults); err != nil || awaits {
+					return err
 				}
 				var state string
 				var runID, leasedUntil sql.NullString

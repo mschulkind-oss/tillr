@@ -157,6 +157,9 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		return false, err
 	}
 	target := l.laneTarget(lane)
+	if l.laneWorktreeMissing(lane) {
+		return false, nil
+	}
 	if _, err := os.Stat(target); os.IsNotExist(err) {
 		return false, nil
 	} else if err != nil {

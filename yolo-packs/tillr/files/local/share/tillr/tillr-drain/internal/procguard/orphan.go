@@ -279,28 +279,29 @@ func (ev ReapEvidence[W]) OwnerDead(owner *LoopOwner) bool {
 // PendingWorkView is the narrow read-only projection of a pending work entry needed
 // by GatherReapEvidence and ReapDeadLoopRuns without importing package drain.
 type PendingWorkView[W any] struct {
-	Raw               W
-	ItemID            string
-	LaneID            string
-	RunID             string
-	ParentRunID       string
-	ReadOnlyGroup     string
-	LoopID            string
-	Owner             *LoopOwner
-	Examiner          *LoopOwner
-	Done              bool
-	Ready             bool
-	Examining         bool
-	Orphaned          bool
-	LaneReleased      bool
-	HasWorkflow       bool
-	HasParallel       bool
-	ParallelRunIDs    []string
-	SingleRecoverable bool
-	StampedBackend    string
-	StampedSeat       string
-	StampedWorkflow   string
-	StampedNode       string
+	Raw                W
+	ItemID             string
+	LaneID             string
+	RunID              string
+	ParentRunID        string
+	ReadOnlyGroup      string
+	LoopID             string
+	Owner              *LoopOwner
+	Examiner           *LoopOwner
+	Done               bool
+	Ready              bool
+	Examining          bool
+	Orphaned           bool
+	LaneReleased       bool
+	AwaitsPreservation bool
+	HasWorkflow        bool
+	HasParallel        bool
+	ParallelRunIDs     []string
+	SingleRecoverable  bool
+	StampedBackend     string
+	StampedSeat        string
+	StampedWorkflow    string
+	StampedNode        string
 }
 
 // GatherHost provides the loop capabilities needed by GatherReapEvidence.
@@ -517,7 +518,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 // OffRotationStranded answers whether an unfinished run holds a lane this loop does not run
 // under a lease with no expiry.
 func OffRotationStranded[W any](work PendingWorkView[W], unbounded map[string]string, isActive func(string) bool, isDocumentDesk func(string) bool, isRotatedLane func(string) bool) bool {
-	if work.Done || work.LaneReleased || work.RunID == "" || work.HasParallel {
+	if work.Done || work.LaneReleased || work.AwaitsPreservation || work.RunID == "" || work.HasParallel {
 		return false
 	}
 	if isActive(work.RunID) || unbounded[work.RunID] != work.LaneID || isDocumentDesk(work.LaneID) {
@@ -764,10 +765,6 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				// one kept a dead examiner's lane leased, and its candidate unjudged, for
 				// hours (TestADeadExaminersCandidateIsJudgedInItsOwnLaneDespiteAStrayChild).
 				if !ev.Faces[work.RunID] {
-					res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, work.LaneID, work.RunID)
-					if err != nil {
-						return err
-					}
 					if err := h.AppendEffect(tx, ExaminationOwnerKind, work.RunID, (*LoopOwner)(nil), at); err != nil {
 						return err
 					}
@@ -776,11 +773,17 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							return err
 						}
 					}
-					if n, err := res.RowsAffected(); err != nil {
-						return err
-					} else if n > 0 {
-						if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{LaneID: work.LaneID, Cause: LaneReleaseReap}, at); err != nil {
+					if !work.AwaitsPreservation {
+						res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, work.LaneID, work.RunID)
+						if err != nil {
 							return err
+						}
+						if n, err := res.RowsAffected(); err != nil {
+							return err
+						} else if n > 0 {
+							if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{LaneID: work.LaneID, Cause: LaneReleaseReap}, at); err != nil {
+								return err
+							}
 						}
 					}
 				}
@@ -817,8 +820,10 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			if work.ParentRunID != "" && ev.Live[work.ParentRunID] {
 				continue
 			}
-			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id IN (?,?,?) AND state=?`, run.LaneStateIdle, work.LaneID, id, work.ParentRunID, work.ReadOnlyGroup, run.LaneStateLeased); err != nil {
-				return err
+			if !work.AwaitsPreservation {
+				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id IN (?,?,?) AND state=?`, run.LaneStateIdle, work.LaneID, id, work.ParentRunID, work.ReadOnlyGroup, run.LaneStateLeased); err != nil {
+					return err
+				}
 			}
 			if err := h.AppendEffect(tx, ExaminationReleasedKind, id, struct{}{}, at); err != nil {
 				return err

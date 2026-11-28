@@ -104,6 +104,10 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 	if terminal || (old != nil && old.Pruned) {
 		return nil
 	}
+	if l.laneWorktreeMissing(lane) {
+		_, err := l.settleMissingWorktreePreservation(ctx, lane, runID, reason)
+		return err
+	}
 	target := l.laneTarget(lane)
 	base = l.baseInCheckout(ctx, lane, base)
 	ref := preservedPrefix + runID

@@ -1,0 +1,350 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func readMissingWorktreeSettled(t *testing.T, f refusalLoopFixture, runID string) (MissingWorktreeSettled, bool) {
+	t.Helper()
+	var rec MissingWorktreeSettled
+	var found bool
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		err := r.QueryRow(
+			`SELECT payload FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+			missingWorktreeSettledKind, runID,
+		).Scan(&raw)
+		if err != nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	return rec, found
+}
+
+// TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAgain
+// verifies that an ended run whose lane worktree no longer exists settles without a
+// preserve-failed fault, auto-clears any stale preserve-failed hold on a missing
+// worktree, records whether work was kept (via a preserved ref or recorded candidate,
+// or not kept and why), and offers the item again on the next pass.
+func TestEndedRunWithMissingWorktreeSettlesWithoutPreserveFailedAndOffersItemAgain(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("no-preserved-ref-or-candidate", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		lane := d.LaneID
+		wt := l.laneTarget(lane)
+
+		// Remove the lane worktree while leaving the lane directory (brief/logs) intact,
+		// and record a pre-existing preserve-failed hold as on the two stuck items.
+		runGit(t, f.root, "worktree", "remove", "--force", wt)
+		if _, err := os.Stat(wt); !os.IsNotExist(err) {
+			t.Fatalf("worktree still exists after remove: %v", err)
+		}
+		if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: lane}, ReasonPreserveFailed, "lane worktree "+wt+" has no .git"); err != nil {
+			t.Fatalf("holdItemFault: %v", err)
+		}
+
+		// Automatic recovery clears the stale preserve-failed hold with no operator command.
+		if err := l.releaseMissingWorktreePreserveFaults(ctx); err != nil {
+			t.Fatalf("releaseMissingWorktreePreserveFaults: %v", err)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if f, held := faults[d.ItemID]; held {
+				t.Fatalf("preserve-failed hold was not cleared automatically: %+v", f)
+			}
+			return nil
+		})
+
+		// Settle the ended run: must succeed with no preserve-failed fault.
+		p := mustPlan(t, l)[0]
+		if p.decision.Action != ActionSettle {
+			t.Fatalf("plan after auto-clear = %+v, want ActionSettle", p.decision)
+		}
+		ok, work, err := l.applyPlan(ctx, p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("claim examination: %v / %v", ok, err)
+		}
+		l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
+		done := <-l.completions
+		l.examinations.Wait()
+		if done.outcome.err != nil || done.outcome.stop != "" {
+			t.Fatalf("settlement failed on missing worktree: stop=%q err=%v", done.outcome.stop, done.outcome.err)
+		}
+
+		// No preserve-failed fault is recorded; missing-worktree record says work was not kept.
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if fault, held := faults[d.ItemID]; held {
+				t.Fatalf("unexpected item fault after settlement: %+v", fault)
+			}
+			works, err := readPending(r)
+			if err != nil {
+				return err
+			}
+			if w := works[d.ItemID]; w == nil || !w.Done {
+				t.Fatalf("pending work = %+v, want Done=true", w)
+			}
+			return nil
+		})
+		settled, ok := readMissingWorktreeSettled(t, f, rec.RunID)
+		if !ok {
+			t.Fatalf("missing %s event for %s", missingWorktreeSettledKind, rec.RunID)
+		}
+		if settled.WorkKept || !strings.Contains(settled.Reason, "no preserved ref or recorded candidate") {
+			t.Fatalf("missing-worktree record = %+v, want WorkKept=false with reason", settled)
+		}
+
+		// The item is offered again on the next pass.
+		nextPlan := mustPlan(t, l)[0].decision
+		if nextPlan.Action != ActionDispatch || nextPlan.ItemID != d.ItemID {
+			t.Fatalf("next plan = %+v, want ActionDispatch for %s", nextPlan, d.ItemID)
+		}
+	})
+
+	t.Run("preserved-ref-kept", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		lane := d.LaneID
+		wt := l.laneTarget(lane)
+
+		// Preserve the work first, then remove the worktree so only the preserved ref remains.
+		if err := l.preserveWork(ctx, lane, rec.RunID, "saved before worktree gone"); err != nil {
+			t.Fatalf("preserveWork: %v", err)
+		}
+		runGit(t, f.root, "worktree", "remove", "--force", wt)
+
+		p := mustPlan(t, l)[0]
+		if p.decision.Action != ActionSettle {
+			t.Fatalf("plan = %+v, want ActionSettle", p.decision)
+		}
+		ok, work, err := l.applyPlan(ctx, p, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
+		if err != nil || !ok {
+			t.Fatalf("claim examination: %v / %v", ok, err)
+		}
+		l.launchExamination(ctx, p.decision, work, l.cfg.Now(), &PassTiming{}, nil)
+		done := <-l.completions
+		l.examinations.Wait()
+		if done.outcome.err != nil || done.outcome.stop != "" {
+			t.Fatalf("settlement failed: stop=%q err=%v", done.outcome.stop, done.outcome.err)
+		}
+
+		settled, ok := readMissingWorktreeSettled(t, f, rec.RunID)
+		if !ok {
+			t.Fatalf("missing %s event for %s", missingWorktreeSettledKind, rec.RunID)
+		}
+		if !settled.WorkKept || settled.KeptRef != preservedPrefix+rec.RunID {
+			t.Fatalf("missing-worktree record = %+v, want WorkKept=true with preserved ref", settled)
+		}
+		nextPlan := mustPlan(t, l)[0].decision
+		if nextPlan.Action != ActionDispatch || nextPlan.ItemID != d.ItemID {
+			t.Fatalf("next plan = %+v, want ActionDispatch for %s", nextPlan, d.ItemID)
+		}
+	})
+
+	t.Run("recorded-candidate-kept", func(t *testing.T) {
+		f, l, d, rec := savedFixture(t)
+		lane := d.LaneID
+		wt := l.laneTarget(lane)
+		head := runGit(t, wt, "rev-parse", "HEAD")
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, candidateReadyKind, rec.RunID, Candidate{
+				ItemID: d.ItemID, LaneID: lane, RunID: rec.RunID,
+				Worktree: wt, BaseSHA: head, HeadSHA: head,
+			}, l.cfg.Now())
+		})
+		runGit(t, f.root, "worktree", "remove", "--force", wt)
+
+		if err := l.preserveWork(ctx, lane, rec.RunID, "settled with recorded candidate"); err != nil {
+			t.Fatalf("preserveWork on missing worktree with candidate: %v", err)
+		}
+		settled, ok := readMissingWorktreeSettled(t, f, rec.RunID)
+		if !ok {
+			t.Fatalf("missing %s event for %s", missingWorktreeSettledKind, rec.RunID)
+		}
+		if !settled.WorkKept || settled.CandidateHeadSHA != head {
+			t.Fatalf("missing-worktree record = %+v, want WorkKept=true with CandidateHeadSHA=%s", settled, head)
+		}
+	})
+}
+
+// TestLaneIsNotReapedWhileRunAwaitsPreservation verifies that a lane holding an ended
+// run that still awaits preservation (whether after a dead examiner or while held on
+// preserve-failed) is not reaped to idle and its worktree is not collected before its
+// work is kept.
+func TestLaneIsNotReapedWhileRunAwaitsPreservation(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.ItemWorktrees = true
+	l.cfg.WorktreeCountOverride = 1
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if p.decision.ItemID != "item-a" {
+		t.Fatalf("first plan = %+v, want item-a", p.decision)
+	}
+	deadOwnerClaim(t, f, l, p)
+	id := p.decision.RunRequest.RunID
+	lane := p.decision.LaneID
+	wt := l.laneTarget(lane)
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); os.IsNotExist(err) {
+		runGit(t, f.root, "worktree", "add", "--detach", wt, base)
+	}
+	writeForkFile(t, filepath.Join(wt, "unpreserved.txt"), "important work\n")
+
+	dead, err := currentLoopOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead.PID = 2147483647
+
+	// Record normal-exit and a dead examiner holding the lane with no candidate and
+	// no preservation event yet.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().Format("2006-01-02T15:04:05Z07:00")
+		if err := applyTerminal(tx, run.Record{
+			RunID: id, ItemID: "item-a", LaneID: lane, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: at, FinishedAt: at,
+			ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit,
+		}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationOwnerKind, id, dead, l.cfg.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, id, lane)
+		return err
+	})
+
+	next := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	next.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+	next.cfg.ItemWorktrees = true
+	next.cfg.WorktreeCountOverride = 1
+
+	// Reaping dead loop runs must clear the dead examiner without reaping the lane
+	// or emitting drain.lane-released(cause=reap).
+	var gen string
+	if _, err := next.reapDeadAndExpired(ctx, next.cfg.Now().UTC(), &gen); err != nil {
+		t.Fatalf("reapDeadAndExpired: %v", err)
+	}
+	if state, runID, _ := laneRow(t, f, lane); state != run.LaneStateLeased || runID != id {
+		t.Fatalf("lane after reap = %s/%s, want leased to %s while awaiting preservation", state, runID, id)
+	}
+	if got := laneReleases(t, f, id); len(got) != 0 {
+		t.Fatalf("laneReleases after reap = %v, want none while awaiting preservation", got)
+	}
+
+	// Idle worktree collection under a tight bound must also leave the worktree intact.
+	if _, err := next.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(wt, "unpreserved.txt")); err != nil || string(raw) != "important work\n" {
+		t.Fatalf("worktree work was removed or altered before preservation: %q / %v", raw, err)
+	}
+
+	// The replacement loop can still claim and settle the run on its retained lane.
+	plans := mustPlan(t, next)
+	if len(plans) == 0 || plans[0].decision.ItemID != "item-a" || plans[0].decision.Action != ActionSettle {
+		t.Fatalf("replacement plan = %+v, want ActionSettle for item-a", plans)
+	}
+	ok, _, err := next.applyPlan(ctx, plans[0], base, next.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("replacement applyPlan on retained preservation lease: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestEndedRunHeldOnFaultDoesNotCountTowardRunningAgentLimit verifies that an ended
+// run held on an item fault (such as preserve-failed) does not consume a slot of the
+// running-agent limit, whether its lane lease is still held or already idle.
+func TestEndedRunHeldOnFaultDoesNotCountTowardRunningAgentLimit(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a", "item-b")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.ItemWorktrees = true
+	l.cfg.Lanes = []string{"lane-1"} // running-agent limit = 1
+
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if p.decision.ItemID != "item-a" {
+		t.Fatalf("first plan = %+v, want item-a", p.decision)
+	}
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("dispatch item-a: ok=%v err=%v", ok, err)
+	}
+	runID := p.decision.RunRequest.RunID
+	lane := p.decision.LaneID
+
+	// End item-a's run with normal-exit, keep its examination lease unbounded, and hold
+	// item-a on preserve-failed.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		at := l.cfg.Now().Format("2006-01-02T15:04:05Z07:00")
+		if err := applyTerminal(tx, run.Record{
+			RunID: runID, ItemID: "item-a", LaneID: lane, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: at, FinishedAt: at,
+			ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit,
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = ?, leased_until = NULL WHERE lane_id = ?`, run.LaneStateLeased, runID, lane)
+		return err
+	})
+	if err := l.holdItemFault(ctx, Candidate{ItemID: "item-a", RunID: runID, LaneID: lane}, ReasonPreserveFailed, "lane worktree missing"); err != nil {
+		t.Fatalf("holdItemFault: %v", err)
+	}
+
+	checkNotCounted := func(label string) {
+		t.Helper()
+		fixtureRead(t, f, func(r *store.Reader) error {
+			works, byRun, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			active, err := collectActiveOrdinaryAgents(r, l.cfg.Now(), works, byRun, nil)
+			if err != nil {
+				return err
+			}
+			if len(active) != 0 {
+				t.Fatalf("%s: collectActiveOrdinaryAgents = %v, want empty (ended fault-held run must not count)", label, active)
+			}
+			return nil
+		})
+		planB := planFor(t, l, "item-b")
+		if planB.Action != ActionDispatch {
+			t.Fatalf("%s: item-b planned %+v, want ActionDispatch (not deferred on agent-limit)", label, planB)
+		}
+	}
+
+	// Case 1: examination lease still held with leased_until = NULL.
+	checkNotCounted("leased-unbounded")
+
+	// Case 2: lane lease is idle while !work.Done and preserve-failed fault is active.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ?`, run.LaneStateIdle, lane)
+		return err
+	})
+	checkNotCounted("lane-idle-pending")
+}

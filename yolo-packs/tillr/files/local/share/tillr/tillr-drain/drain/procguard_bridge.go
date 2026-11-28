@@ -258,12 +258,7 @@ func (l *Loop) canCheckInterruptedSession(ctx context.Context, d Decision) (bool
 }
 
 func readPendingViews(r *store.Reader) ([]procguard.PendingWorkView[*pendingWork], error) {
-	works, err := readPending(r)
-	out := make([]procguard.PendingWorkView[*pendingWork], 0, len(works))
-	for _, w := range works {
-		out = append(out, toPendingWorkView(w))
-	}
-	return out, err
+	return readPendingWorkViews(r)
 }
 
 func toPendingWorkView(w *pendingWork) procguard.PendingWorkView[*pendingWork] {
