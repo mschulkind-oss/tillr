@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -93,10 +92,16 @@ func PopulateClosedBackendRecords(r *store.Reader, closed, prev map[string]Backe
 	return nil
 }
 
-// ProbeBackendWith runs an operator-chosen smoke check, not a quota reading or a
-// timer. Its exit is recorded even on failure; only exit zero reopens a backend.
-// Output is discarded so credentials cannot enter the event log.
+// ProbeBackendWith runs an operator-chosen smoke check as a manual probe.
 func ProbeBackendWith(ctx context.Context, path, root, backend string, argv []string, recordOutcomes func(context.Context, string) error) error {
+	return ProbeBackendProvenance(ctx, path, root, backend, argv, ManualProbeProvenance(argv), recordOutcomes)
+}
+
+// ProbeBackendProvenance runs a smoke check, not a quota reading or a timer. Its
+// result is recorded even on failure; only exit zero reopens a backend. Combined
+// output is captured up to 64 KiB, redacted, and kept only as a one-line summary
+// and, on failure, an owner-only evidence file.
+func ProbeBackendProvenance(ctx context.Context, path, root, backend string, argv []string, prov ProbeProvenance, recordOutcomes func(context.Context, string) error) error {
 	if strings.TrimSpace(backend) == "" || backend == "command" || len(argv) == 0 || argv[0] == "" {
 		return drainmodel.Usagef("probe-backend needs --store, --backend and a smoke-check command after --")
 	}
@@ -112,14 +117,35 @@ func ProbeBackendWith(ctx context.Context, path, root, backend string, argv []st
 	defer s.Close()
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
+	var out limitedBuffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	started := time.Now()
 	probeErr := heavyrun.RunCheckGroupStarted(cmd, nil)
+	p := BackendProbePayload{Success: probeErr == nil, Actor: prov.Actor, Trigger: prov.Trigger, InputsDigest: prov.InputsDigest, Route: prov.Route,
+		DurationMS: time.Since(started).Milliseconds()}
+	if cmd.ProcessState != nil {
+		p.ExitCode = cmd.ProcessState.ExitCode()
+	} else if probeErr != nil {
+		p.ExitCode = -1
+	}
+	text := out.buf.String()
+	if probeErr != nil && strings.TrimSpace(text) == "" {
+		text = probeErr.Error()
+	}
+	p.Summary = ProbeSummary(text)
+	at := time.Now().UTC()
+	if probeErr != nil {
+		if p.EvidencePath, err = WriteProbeEvidence(root, backend, at, out.buf.Bytes()); err != nil {
+			return err
+		}
+	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		at := time.Now().UTC()
-		payload, err := json.Marshal(struct {
-			Success bool `json:"success"`
-		}{probeErr == nil})
+		var err error
+		if p.ClosingOutcomeSeq, p.ClosingRunID, err = closingOutcome(tx, backend); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(p)
 		if err != nil {
 			return err
 		}
@@ -133,7 +159,7 @@ func ProbeBackendWith(ctx context.Context, path, root, backend string, argv []st
 		return err
 	}
 	if probeErr != nil {
-		return drainmodel.Externalf("backend %s probe failed: %v; backend remains closed", backend, probeErr)
+		return drainmodel.Externalf("backend %s probe failed: %v; backend remains closed (evidence %s)", backend, probeErr, p.EvidencePath)
 	}
 	return nil
 }

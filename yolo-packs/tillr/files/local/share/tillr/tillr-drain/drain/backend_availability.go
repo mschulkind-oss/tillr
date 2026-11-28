@@ -175,7 +175,7 @@ func readInfrastructureClosedFrom(r *store.Reader, byRun map[string]*pendingWork
 
 // ProbeBackend runs an operator-chosen smoke check, not a quota reading or a
 // timer. Its exit is recorded even on failure; only exit zero reopens a backend.
-// Output is discarded so credentials cannot enter the event log.
+// Output is redacted and bounded before any of it is recorded.
 func ProbeBackend(ctx context.Context, path, root, backend string, argv []string) error {
 	return policy.ProbeBackendWith(ctx, path, root, backend, argv, RecordBackendOutcomes)
 }
@@ -258,4 +258,9 @@ func describeQuotaHold(r *store.Reader, d *Decision, p *Policy, at time.Time) er
 
 func describeQuotaHoldFromStatuses(d *Decision, b Backend, name string, statuses []QuotaStatus, at time.Time) {
 	d.BackendHoldCause, d.BackendHoldMover = policy.DescribeQuotaHoldFromStatuses(b, name, statuses, at)
+}
+
+// ProbeBackendAs is ProbeBackend with explicit provenance for non-manual callers.
+func ProbeBackendAs(ctx context.Context, path, root, backend string, argv []string, prov policy.ProbeProvenance) error {
+	return policy.ProbeBackendProvenance(ctx, path, root, backend, argv, prov, RecordBackendOutcomes)
 }
