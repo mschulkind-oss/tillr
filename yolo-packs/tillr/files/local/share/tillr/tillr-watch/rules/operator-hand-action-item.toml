@@ -1,0 +1,27 @@
+# docs/design/operator-decisions-inside-tillr.md rule T6: a hand action of a kind whose
+# taker has landed means a taker failed. Landed kinds: 3 (close-landed, the closing check
+# for work already on the trunk) and 4 (clear-fault, the drain clearing a fault when its
+# clearing fact holds). Add a kind to the match when its taker slice lands. The item
+# lifecycle event records the actor in lifecycle_by; only an operator action records
+# hand_action. The rule only notifies and writes nothing (D-TW2).
+[[rule]]
+id = "operator-hand-action-item"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["item.update"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.lifecycle_by == "operator" and (event.hand_action == 3 or event.hand_action == 4)'
+window = "24h"
+
+[rule.guidance]
+summary = "The operator took hand action {{event.hand_action}} on {{subject}} (actor {{event.lifecycle_by}}), a kind a taker now covers."
+check = ["Run tillr drain why {{subject}} to see why the taker did not act first."]
+do = ["File a defect for the failed taker; hand-action kinds are 3 (close an item whose fix landed) and 4 (clear a fault)."]
+
+[rule.delivery]
+receiver = "triage"

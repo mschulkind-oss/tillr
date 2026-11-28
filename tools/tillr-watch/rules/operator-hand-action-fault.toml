@@ -1,0 +1,23 @@
+# Companion of operator-hand-action-item for fault clearings, whose event records the
+# actor in `by`. Landed kind: 4 (clear-fault). Notification only (D-TW2).
+[[rule]]
+id = "operator-hand-action-fault"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.item-fault-cleared"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.by == "operator" and event.hand_action == 4'
+window = "24h"
+
+[rule.guidance]
+summary = "The operator took hand action {{event.hand_action}} (clear-fault) on {{subject}} (actor {{event.by}}), a kind the drain now covers."
+check = ["Run tillr drain why {{subject}} to see the fault's clearing fact."]
+do = ["File a defect for the drain failing to clear the fault itself."]
+
+[rule.delivery]
+receiver = "triage"

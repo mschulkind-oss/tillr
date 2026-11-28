@@ -47,6 +47,9 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-obstacle-hold":       "triage",
 		"drain-backend-closed":      "triage",
 		"drain-unrequested-start":   "triage",
+		// Group D (2 rules): operator hand actions a taker now covers.
+		"operator-hand-action-item":  "triage",
+		"operator-hand-action-fault": "triage",
 		// Group C (2 rules): loop liveness.
 		"drain-loop-no-pass": "operator-session",
 		"drain-loop-fault":   "operator-session",

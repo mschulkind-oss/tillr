@@ -15,6 +15,7 @@
   "drain.heavy-fault",
   "drain.heavy-progress",
   "drain.item-fault",
+  "drain.item-fault-cleared",
   "drain.lane-kept",
   "drain.lane-refused",
   "drain.lane-released",
