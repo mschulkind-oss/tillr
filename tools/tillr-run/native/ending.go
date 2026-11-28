@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-run/claude"
@@ -105,7 +106,7 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 	defs = append(defs, ToolDef{
 		Name:        toolObstacle,
 		Description: "Report an obstacle that prevents finishing this run. Provide kind and that kind's required fields.",
-		InputSchema: json.RawMessage(`{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["definition","owner","seat","tooling","trunk"]},"criteria":{"type":"string"},"evidence":{"type":"string"},"paths":{"type":"string","description":"For a tooling obstacle, name the tool's repository-relative paths."},"checks":{"type":"string"},"base":{"type":"string"},"command":{"type":"string"},"tried":{"type":"string"},"missing":{"type":"string"},"question":{"type":"string"}},"additionalProperties":false}`),
+		InputSchema: json.RawMessage(`{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["definition","owner","seat","tooling","trunk"]},"criteria":{"type":"string"},"evidence":{"type":"string"},"decisions":{"type":"string","description":"For a definition obstacle, optionally list the settled decision IDs the request breaks: <id>, ... or <path>#<id>."},"paths":{"type":"string","description":"For a tooling obstacle, name the tool's repository-relative paths."},"checks":{"type":"string"},"base":{"type":"string"},"command":{"type":"string"},"tried":{"type":"string"},"missing":{"type":"string"},"question":{"type":"string"}},"additionalProperties":false}`),
 	})
 	if ec.AllowNoChange {
 		defs = append(defs, ToolDef{
@@ -270,8 +271,12 @@ func executeFooterEndingTool(ec endingConfig, name string, input map[string]any)
 		fields, _ := parsed["fields"].(map[string]string)
 		var b strings.Builder
 		fmt.Fprintf(&b, "OBSTACLE: %s\n", kind)
-		for _, reqField := range claude.ObstacleRequired[kind] {
+		names := append(append([]string(nil), claude.ObstacleRequired[kind]...), claude.ObstacleOptional[kind]...)
+		for _, reqField := range names {
 			val := fields[reqField]
+			if val == "" && !slices.Contains(claude.ObstacleRequired[kind], reqField) {
+				continue
+			}
 			if strings.Contains(val, "\n") {
 				fmt.Fprintf(&b, "%s:\n%s\n", reqField, val)
 			} else {

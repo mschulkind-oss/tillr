@@ -432,6 +432,12 @@ func TestObstacleIsValidatedAndDeferredInThePiOfferShape(t *testing.T) {
 	if d != "deny" {
 		t.Fatalf("seat without attempt: (%q, %q)", d, r)
 	}
+	if parsed, err := validateObstacle(map[string]any{"kind": "definition", "criteria": "c1", "evidence": "e", "decisions": " D-1, d.md#R-2 "}); err != nil || parsed["fields"].(map[string]string)["DECISIONS"] != "D-1, d.md#R-2" {
+		t.Fatalf("decisions not preserved: %v %v", parsed, err)
+	}
+	if parsed, err := validateObstacle(map[string]any{"kind": "definition", "criteria": "c1", "evidence": "e"}); err != nil || parsed["fields"].(map[string]string)["DECISIONS"] != "" {
+		t.Fatalf("omitted decisions: %v %v", parsed, err)
+	}
 	d, _ = f.pre(obstacleTool, "toolu_1", map[string]any{"kind": "owner", "question": "Which?"})
 	if d != "defer" {
 		t.Fatalf("owner obstacle: %q, want defer", d)

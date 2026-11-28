@@ -73,7 +73,12 @@ export const OBSTACLE_REQUIRED: Record<string, string[]> = {
 	delivery: ["FORK"],
 };
 
-const FIELDS = new Set(["OBSTACLE", ...Object.values(OBSTACLE_REQUIRED).flat()]);
+// Optional fields: a report may carry them, and omitting one never makes it incomplete.
+export const OBSTACLE_OPTIONAL: Record<string, string[]> = {
+	definition: ["DECISIONS"],
+};
+
+const FIELDS = new Set(["OBSTACLE", ...Object.values(OBSTACLE_REQUIRED).flat(), ...Object.values(OBSTACLE_OPTIONAL).flat()]);
 export const NO_CHANGE_REQUIRED = ["CAUSE", "EVIDENCE", "WHY_NO_CHANGE"] as const;
 const NO_CHANGE_FIELDS = new Set<string>(NO_CHANGE_REQUIRED);
 
@@ -196,7 +201,7 @@ export const SEAT_NEEDS_ATTEMPT =
 // The worker's two endings, in the words every return to a worker carries (obstacle.go's
 // ObstacleContract).
 export const OBSTACLE_CONTRACT =
-	"A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE) when the item's words are wrong or contradict the tree; `trunk` (CHECKS, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles.";
+	"A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE, and optional DECISIONS: the IDs of the settled decisions it breaks, as `<id>, ...` or `<path>#<id>`) when the item's words are wrong or contradict the tree; `trunk` (CHECKS, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles.";
 
 function goalObstacleProblem(text: string, footer: Footer | undefined, committed: boolean, clean: boolean): string | undefined {
 	if (footer !== "blocked" && footer !== "trunk-broken") return undefined;

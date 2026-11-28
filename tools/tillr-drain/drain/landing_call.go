@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -375,8 +376,12 @@ func obstacleFromOffer(raw *landingOfferObstacle) Obstacle {
 func formatObstacleReport(o Obstacle) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s\n", ObstacleField, o.Kind)
-	for _, name := range obstacleRequired[o.Kind] {
+	names := append(append([]string(nil), obstacleRequired[o.Kind]...), obstacleOptional[o.Kind]...)
+	for _, name := range names {
 		val := o.Field(name)
+		if val == "" && !slices.Contains(obstacleRequired[o.Kind], name) {
+			continue
+		}
 		if strings.Contains(val, "\n") {
 			fmt.Fprintf(&b, "%s:\n%s\n", name, val)
 		} else {

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forkProblem, OBSTACLE_REQUIRED, SEAT_NEEDS_ATTEMPT } from "./keep-going.ts";
+import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, SEAT_NEEDS_ATTEMPT } from "./keep-going.ts";
 
 function readRecord(path: string) {
 	try {
@@ -19,6 +19,7 @@ export interface ObstacleArgs {
 	kind: string;
 	criteria?: string;
 	evidence?: string;
+	decisions?: string;
 	paths?: string;
 	checks?: string;
 	base?: string;
@@ -46,6 +47,11 @@ export function validateObstacleArgs(args: ObstacleArgs): { kind: string; fields
 	}
 	if (missing.length) {
 		throw new Error(`The ${kind} obstacle is missing required field(s): ${missing.join(", ")}.`);
+	}
+	for (const name of OBSTACLE_OPTIONAL[kind] ?? []) {
+		const raw = (args as Record<string, unknown>)[name.toLowerCase()];
+		const value = typeof raw === "string" ? raw.trim() : "";
+		if (value) fields[name] = value;
 	}
 	if (kind === "tooling") {
 		const entries = fields.PATHS.split(/[\s,]+/).map((p) => p.replace(/^[`*-]+|[`*-]+$/g, "")).filter(Boolean);
@@ -127,6 +133,7 @@ export default function obstacle(pi: any) {
 				kind: { type: "string", enum: Object.keys(OBSTACLE_REQUIRED).sort() },
 				criteria: { type: "string" },
 				evidence: { type: "string" },
+				decisions: { type: "string", description: "For a definition obstacle, optionally list the settled decision IDs the request breaks: `<id>, ...` or `<path>#<id>`." },
 				paths: { type: "string", description: "For a tooling obstacle, name the tool’s repository-relative paths." },
 				checks: { type: "string" },
 				base: { type: "string" },

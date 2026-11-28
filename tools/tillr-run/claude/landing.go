@@ -43,8 +43,14 @@ var ObstacleRequired = map[string][]string{
 
 var obstacleRequired = ObstacleRequired
 
+// ObstacleOptional maps a kind to its optional uppercase field names: a report may carry
+// them, and omitting one never makes the obstacle incomplete.
+var ObstacleOptional = map[string][]string{
+	"definition": {"DECISIONS"},
+}
+
 var obstacleFields = []string{
-	"criteria", "evidence", "paths", "checks", "base", "command", "tried", "missing", "question", "fork",
+	"criteria", "evidence", "decisions", "paths", "checks", "base", "command", "tried", "missing", "question", "fork",
 }
 
 var (
@@ -564,6 +570,11 @@ func validateObstacle(args map[string]any) (map[string]any, error) {
 			fields[name] = val
 		} else {
 			missing = append(missing, lower)
+		}
+	}
+	for _, name := range ObstacleOptional[kind] {
+		if val := strings.TrimSpace(strField(args, strings.ToLower(name))); val != "" {
+			fields[name] = val
 		}
 	}
 	if len(missing) > 0 {

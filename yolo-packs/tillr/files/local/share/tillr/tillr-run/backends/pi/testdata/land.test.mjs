@@ -434,6 +434,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
 
   for (const args of [
     { kind: 'definition', criteria: 'c1', evidence: 'contradicts tree' },
+    { kind: 'definition', criteria: 'c1', evidence: 'contradicts tree', decisions: 'D-1, d.md#R-2' },
     { kind: 'trunk', checks: 'go-build', base: '0123456789ab' },
     { kind: 'tooling', command: 'go test ./...', evidence: 'timed out', paths: 'tools/a_test.go' },
     { kind: 'seat', tried: 'two designs', missing: 'cannot keep both locks' },

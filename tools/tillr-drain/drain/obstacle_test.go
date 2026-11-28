@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -190,5 +191,40 @@ func TestTheShippedPoliciesEscalateThroughTheirOwnBackends(t *testing.T) {
 	}
 	if escalating == 0 {
 		t.Fatal("no shipped policy escalates the build seat")
+	}
+}
+
+func TestDefinitionObstacleCarriesOptionalDecisions(t *testing.T) {
+	if got := obstacleRequired[ObstacleDefinition]; !slices.Equal(got, []string{"CRITERIA", "EVIDENCE"}) {
+		t.Fatalf("definition requires %v", got)
+	}
+	with := parseObstacle("OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-X1\nDECISIONS: D-X1, docs/a.md#R-2\nRESULT: blocked")
+	if with.Problem != "" || with.Field("DECISIONS") != "D-X1, docs/a.md#R-2" || with.Field("EVIDENCE") != "breaks D-X1" {
+		t.Fatalf("with decisions: %+v", with)
+	}
+	if got := formatObstacleReport(with); !strings.Contains(got, "DECISIONS: D-X1, docs/a.md#R-2\n") {
+		t.Fatalf("report drops decisions:\n%s", got)
+	}
+	without := parseObstacle("OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks D-X1\nRESULT: blocked")
+	if without.Problem != "" {
+		t.Fatalf("omitting decisions is a problem: %+v", without)
+	}
+	if got := formatObstacleReport(without); strings.Contains(got, "DECISIONS") {
+		t.Fatalf("report invents decisions:\n%s", got)
+	}
+	if !strings.Contains(ObstacleContract, "DECISIONS") {
+		t.Fatal("ObstacleContract does not name DECISIONS")
+	}
+}
+
+func TestRequestObstacleDesignInstructionRespectsSettledDecisions(t *testing.T) {
+	text := requestObstacleDesignInstruction(Obstacle{Kind: ObstacleDefinition})
+	if strings.Contains(text, "decision ledger under docs/ so the recorded decision matches the request") {
+		t.Fatalf("instruction still overwrites the ledger:\n%s", text)
+	}
+	for _, want := range []string{"owner ruling", "NEXT-ACTOR: build", "NEXT-ACTOR: owner", "has no item block"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("instruction omits %q:\n%s", want, text)
+		}
 	}
 }

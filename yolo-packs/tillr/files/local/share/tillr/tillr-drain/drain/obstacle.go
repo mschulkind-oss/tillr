@@ -58,9 +58,21 @@ var obstacleRequired = map[string][]string{
 	ObstacleDelivery:   {"FORK"},
 }
 
+// obstacleOptional is each kind's optional fields: a report may carry them, and omitting
+// one never makes the obstacle incomplete. A definition obstacle may list the settled
+// decision IDs it breaks on DECISIONS.
+var obstacleOptional = map[string][]string{
+	ObstacleDefinition: {"DECISIONS"},
+}
+
 // obstacleFields is every field name an obstacle report may carry.
 var obstacleFields = func() map[string]bool {
 	fields := map[string]bool{ObstacleField: true}
+	for _, names := range obstacleOptional {
+		for _, name := range names {
+			fields[name] = true
+		}
+	}
 	for _, names := range obstacleRequired {
 		for _, name := range names {
 			fields[name] = true
@@ -422,7 +434,7 @@ func missingOutputDetail(problem string) string {
 
 // ObstacleContract is the one statement of the worker's two endings, the text every
 // return to a worker carries.
-const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
+const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE, and optional DECISIONS: the IDs of the settled decisions it breaks, as `<id>, ...` or `<path>#<id>`) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
 
 // obstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle, by kind, or "" for a report that names none.
@@ -438,6 +450,15 @@ func obstacleDesignInstruction(o Obstacle) string {
 	return ""
 }
 
+// definitionDesignRules is what the design seat is told to do with a definition obstacle on
+// a filed request: answer within settled decisions, revise only a designer decision the
+// request named or the repository shows wrong, and never overturn an owner ruling without
+// the owner's dated words.
+const definitionDesignRules = "Answer a tree-fact mismatch or missing detail in the design documents under docs/ within the settled decisions. " +
+	"Revise a `D-*` designer decision in docs/ only when the request explicitly named that `D-*` ID for revision or repository evidence shows the row is wrong, and mark the row as the designer's. " +
+	"Never alter or supersede an owner ruling (an `R-*` row, an answered `OQ-*` question, or an active decision the owner made) unless the request carries dated verbatim owner words superseding it. " +
+	"Otherwise commit nothing and end with `NEXT-ACTOR: build` (the request can be built within the existing decision) or `NEXT-ACTOR: owner` (only the owner can settle the collision)."
+
 // requestObstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle on a filed request, by kind, or "" for a report that names none. A filed
 // request has no item block, and the design seat must never add one: it answers in the
@@ -448,7 +469,7 @@ func requestObstacleDesignInstruction(o Obstacle) string {
 	object := " Otherwise object with `" + DesignNextActorField + ": build` (the request stands as written) or `" + DesignNextActorField + ": owner` (only the owner can rule)."
 	switch o.Kind {
 	case ObstacleDefinition:
-		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. Update the design document's decision ledger under docs/ so the recorded decision matches the request." + noBlock + provenance + object
+		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. " + definitionDesignRules + noBlock + provenance + object
 	case ObstacleOwner:
 		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it in the design documents under docs/ when they settle it." + noBlock + provenance + " If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
 	case ObstacleSeat:

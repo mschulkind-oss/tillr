@@ -68,7 +68,7 @@ first message without a tool call ends the run, so keep
 working with tools until the goal in **Report shape** is met or one of the obstacles it
 names holds.`, "See **Finishing** for how to end this run.", 1)
 	prefix = strings.ReplaceAll(prefix, "**Report shape**", "**Finishing**")
-	return prefix + "\n" + finishing + "\nThe only other ending is an **obstacle**:" + obstacle + "\nCall `obstacle` with `kind` and that kind's fields in lowercase (`criteria`, `evidence`, `paths`, `checks`, `base`, `command`, `tried`, `missing`, `question`) instead of writing a `RESULT: blocked` footer.\n", nil
+	return prefix + "\n" + finishing + "\nThe only other ending is an **obstacle**:" + obstacle + "\nCall `obstacle` with `kind` and that kind's fields in lowercase (`criteria`, `evidence`, `decisions`, `paths`, `checks`, `base`, `command`, `tried`, `missing`, `question`) instead of writing a `RESULT: blocked` footer.\n", nil
 }
 
 const noChangeMarkerLine = "A reproduced no-change finding may finish with no_change."

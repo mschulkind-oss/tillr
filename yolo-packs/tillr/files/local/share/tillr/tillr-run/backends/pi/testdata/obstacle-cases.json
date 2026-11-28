@@ -99,6 +99,18 @@
   "ending": false
  },
  {
+  "name": "definition with decisions",
+  "report": "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the request overturns D-X1\nDECISIONS: D-X1, docs/design/a.md#R-2\nRESULT: blocked",
+  "ending": true,
+  "kind": "definition"
+ },
+ {
+  "name": "definition without decisions",
+  "report": "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the request overturns D-X1\nRESULT: blocked",
+  "ending": true,
+  "kind": "definition"
+ },
+ {
   "name": "seat complete",
   "report": "OBSTACLE: seat\nTRIED: three designs for the scheduler\nMISSING: a way to keep the lock order\nRESULT: blocked",
   "ending": true,
