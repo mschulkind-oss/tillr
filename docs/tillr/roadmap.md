@@ -198,8 +198,9 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 
 16. [Keeping the trunk proof alive across a loop restart](../design/trunk-proof-survives-restart.md):
     ahead of landing velocity because an in-process trunk proof or culprit search holds pending
-    loop restarts or starts over when the loop restarts. The build waits on the owner's choice of
-    restart handoff.
+    loop restarts or starts over when the loop restarts. The owner ruled on 2026-11-27 for Option A
+    (detached `--tillr-heavy-proof` supervision re-attached across `syscall.Exec`), built on `main`
+    in `745c6cba`; ready to graduate into the restart and gate references once observed in practice.
 
 17. Landing velocity: a landing tier that runs before the trunk moves and a rolling tier that runs
     on the trunk, built in shadow first. It has no design document; the gate it would change is
