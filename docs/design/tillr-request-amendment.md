@@ -2,20 +2,23 @@
 title: "A request that is hard to deliver as written is amended once, by the design seat, and both texts are kept"
 status: in-review
 stage: DESIGN
+updated: 2026-11-28
 tags: [tillr, drain, request, design-seat, verify, design]
-summary: "How a request is worded should not decide how hard the work is. The design seat may write an amendment: an append-only record beside a filed request's saved words, which are never changed. A worker that meets a flaw does the rest of its work and lists what it left, and is stopped only when nothing can be built. One question is open: whether every new request is read for known flaws before its first worker starts. Nothing is built."
-next: "Rule OQ-RA1 (is every new request read for known flaws before its first worker starts). Slices 1 to 8 of Section 11 do not wait on it."
+summary: "How a request is worded should not decide how hard the work is. The design seat may write an amendment: an append-only record beside a filed request's saved words, which are never changed. A worker that meets a flaw does the rest of its work and lists what it left, and is stopped only when nothing can be built. Nothing of request amendment is built (`request_words` stores `filed_by` and `dedup_key` provenance only); the companion plan stages Slices 1 to 8 now while Slice 9 waits on OQ-RA1 (whether every new request is read for known flaws before its first worker starts)."
+next: "Build Slices 1 to 8 from tillr-request-amendment-plan.md (tasks s1, s2a, s2b, s3, s4, s5, s6, s7, and s8 wait on no open question); rule OQ-RA1 (is every new request read for known flaws before its first worker starts) to release or cancel Slice 9 (s9)."
 depends-on:
   - tillr-item-split.md
   - criterion-repair.md
   - tillr-judge-and-lifecycle.md
+  - tillr-settled-decision-conflicts.md
+  - tillr-per-step-question-holds.md
 vantage:
   status-chip: true
 ---
 
 # A request that is hard to deliver as written is amended once
 
-**Status:** Nothing is built. `rg -n 'request_words' tools/tillr-item --glob '!*_test.go'` finds one insert, in the filing, and no update, and `rg -n 'request_words|RequestWords' tools/tillr-view` finds nothing. `R-RA1` is the only owner ruling; every other decision is the designer's and is marked so in the [Decision Ledger](#decision-ledger).
+**Status:** Nothing of request amendment is built: `rg -n 'request_amendments|request_rewrite_calls|AmendmentStatement|left_undone|LeftUndone' tools/tillr-item tools/tillr-drain tools/tillr-view` returns nothing, and `rg -n 'RequestWords' tools/tillr-item/item/show.go tools/tillr-view/serve.go` returns nothing (`request_words` holds `filed_by` and `dedup_key` provenance from `b427f414` in [`request.go`](../../tools/tillr-item/item/request.go), read for `ShowWithQuestions` in [`show.go`](../../tools/tillr-item/item/show.go), and `readSplitRequestWords` in [`split.go`](../../tools/tillr-view/split.go) reads `request_words` only for split-parent summaries). Build tasks and per-step question holds live in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md): Slices 1 to 8 (`s1`, `s2a`, `s2b`, `s3`, `s4`, `s5`, `s6`, `s7`, `s8`) wait on no open question, while Slice 9 (`s9`) waits on [`OQ-RA1`](#OQ-RA1) ([per-step question holds](./tillr-per-step-question-holds.md)). `R-RA1` (quoted verbatim in [§1](#1-the-ruling)) is the only owner ruling here; `D-RA1` through `D-RA12` are the designer's decisions (prompted by an operator-filed request) and await the owner's review in the [Decision Ledger](#decision-ledger), and the owner may overturn any of them; [`OQ-RA1`](#OQ-RA1) awaits the owner's ruling.
 
 > **In short.** A filed request keeps its saved words byte for byte, and the design seat may write an **amendment** beside them that says how the request is read, which named cases follow as their own requests, and which of the request's own criteria are replaced. A worker that meets a flaw in the request finishes what it can and lists what it left, so one design turn settles every flaw the request has.
 
@@ -29,7 +32,7 @@ vantage:
 
 **Needs your ruling:** [OQ-RA1](#OQ-RA1).
 
-**Reads with:** [an oversized item lands in parts](./tillr-item-split.md) (the split, which is one of the answers a call may get), [criterion repair](./criterion-repair.md) (the rule for a criterion a verdict has frozen), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#419-a-worker-returned-by-a-design-answer-starts-from-a-trunk-that-holds-the-answer-d-jl32) (how a definition obstacle on a filed request is answered), and [the landing principles](./landing-principles.md) (the rulings this must not break).
+**Reads with:** [Implementation plan](./tillr-request-amendment-plan.md), [an oversized item lands in parts](./tillr-item-split.md) (the split, which is one of the answers a call may get), [criterion repair](./criterion-repair.md) (the rule for a criterion a verdict has frozen), [settled-decision conflicts](./tillr-settled-decision-conflicts.md) (when a `definition` obstacle cites a settled decision blindly or against an owner ruling), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#419-a-worker-returned-by-a-design-answer-starts-from-a-trunk-that-holds-the-answer-d-jl32) (how a definition obstacle on a filed request is answered), and [the landing principles](./landing-principles.md) (the rulings this must not break).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, criterion, candidate, lane and verdict. A **filed request** is an item filed from the command line whose statement is its saved words and not a block in a document. These are coined in this document:
 
@@ -44,21 +47,25 @@ vantage:
 
 ## 1. The ruling
 
-The owner ruled on 2026-11-21 (`R-RA1`):
+The owner ruled on 2026-11-21 (`R-RA1`), verbatim:
+
+> "I feel like there's a deeper thing to dig into here because the way a ticket was written should not have such a huge impact on the work of implementing it. I want to have some enforcement of split of responsibilities, but trigger happy back and forth is just going to waste a lot of time and probably not produce a better result. Cool.We probably need like a... we already have like compliance officer, you could think of like a janitor, maybe just give the designer this freedom, but we should... If somehow the criteria of the ticket or whatever implies that it's going to be hard to deliver, then we should give the permission to the right part of this design to rewrite it to be better."
+
+What those words rule:
 
 1. How a request is worded should not decide how hard the work is.
 2. The split of responsibilities between seats stays enforced.
 3. A back and forth for each flaw is waste, and is not the way that split is kept.
 4. Some part of the design gets permission to rewrite a request whose criteria or words make it hard to deliver.
 
-The ruling leaves open which seat that is. This design chooses the design seat (`D-RA1`), and the owner may overturn that.
+The ruling leaves open which seat that is ("probably", "you could think of", "maybe"). This design chooses the design seat (`D-RA1`, a designer's decision), and the owner may overturn that.
 
-Four standing rulings bound the design:
+Four standing owner rulings bound the design:
 
-- **No count of attempts or elapsed time fails work** ([the judge design](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
-- **Part of a change may land while a named case is unmet** ([the split design](./tillr-item-split.md#1-the-ruling)).
-- **Only an item's designer changes a design document**, and a failed check on a design document goes to the design seat ([the design document check](./tillr-design-document-check.md#decision-ledger)).
-- **The design seat replaces a criterion's text after a verdict has frozen it**, because it is neither the worker nor the judge, and visibility is preferred to a narrower permission ([criterion repair](./criterion-repair.md#decision-ledger)).
+- **No count of attempts or elapsed time fails work** (2026-11-17, [the judge design](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10)).
+- **Part of a change may land while a named case is unmet** (2026-11-21: *"part of desgins can absoutely land. this is generally MORE healthy."* — [`OQ-SP1`](./tillr-item-split.md#1-the-ruling) in [the split design](./tillr-item-split.md#1-the-ruling)).
+- **Only an item's designer changes a design document**, and a failed check on a design document goes to the design seat (2026-11-18 and 2026-11-19, [the design document check](./tillr-design-document-check.md#decision-ledger)).
+- **The design seat replaces a criterion's text after a verdict has frozen it** (2026-11-20: *"A — the design seat: it already rewrites a criterion before a verdict, it is neither the worker nor the judge, and your ruling of 2026-11-17 chose visibility over a narrower permission."* — [`OQ-CR7`](./criterion-repair.md#decision-ledger) in [criterion repair](./criterion-repair.md#decision-ledger)).
 
 ## 2. The measured basis
 
@@ -97,11 +104,11 @@ What follows from the measurements:
 | Request criteria | The four standard criteria, then up to four of the filer's, eight in all (`MaxRequestCriteria`) | Follow the words: no criterion is derived from the prose |
 | `tillr item apply` | Rewrites a criterion that has no verdict; refuses one that has (`criterion-frozen`) | Say who changed it or why, or keep the text it replaced. No seat is routed to it for a filed request |
 | Definition obstacle on a filed request | Sends the item to the design seat, which answers in a design document (`requestObstacleDesignInstruction` in [`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)); the answer lands and the worker returns | Change what the worker and verifier are held to |
-| `plan-wrong` | A verifier's reason, or a builder's report during a verification repair, sends work to the plan seat (`builderPlanWrong` in [`verify_return.go`](../../tools/tillr-drain/drain/verify_return.go)) | Reach the plan seat from an ordinary build worker's obstacle |
+| `plan-wrong` | A verifier's reason, a builder's report during a verification, gate, or piece-scope return (`builderPlanWrong` in [`verify_return.go`](../../tools/tillr-drain/drain/verify_return.go)), or a repeated piece `write_scope` escape sends work to the plan seat | Reach the plan seat from an ordinary first-pass build worker's obstacle (`workflow.go` gates `builderPlanWrong` on `verifyBuildReturn`, `gateBuildReturn`, or `pieceScopeReturnTo`) |
 | The design-document rule (`DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go)) | Tells build, edit, docs and test-write seats not to edit a design document and to end with an obstacle | Let the worker finish the rest first |
 | The repeated-obstacle hold (`repeatedAnsweredObstacle`) | Holds an item when a worker repeats an answered obstacle with the same evidence text | See the same obstacle reworded |
-| The split ([an oversized item lands in parts](./tillr-item-split.md)) | Replaces one item by part items under a parent | Narrow an item that is one behavior with a few cases too many |
-| The item page | Shows current criteria and their state | Show a filed request's saved words: it shows saved words only for an idea |
+| The split ([an oversized item lands in parts](./tillr-item-split.md); `FileSplit`, `RecordSplitGaps`, `verifierSplitCall`, and `settleSplitCallRun` in [`split.go`](../../tools/tillr-drain/drain/split.go)) | Replaces one item by part items under a parent and routes `S1` verifier split calls to the design seat | Narrow an item that is one behavior with a few cases too many without replacing the item |
+| The item page | Shows current criteria and their state, and reads `request_words` only for split-parent summaries (`readSplitRequestWords` in [`split.go`](../../tools/tillr-view/split.go)) and `filed_by`/`dedup_key` provenance (`show.go`) | Show an ordinary filed request's saved words on `tillr item show` or `/api/v1/items/{id}` (`serve.go`): Observatory shows full saved words only for an idea |
 
 ## 4. The rules an amendment keeps
 
@@ -305,23 +312,23 @@ Per round, an amendment removes the landing of the answer and can shorten the re
 
 ## 11. The build, in slices that each land alone
 
-Each slice is filed as its own request and lands as its own commit. Each is useful on the trunk if no later slice lands, and none makes the trunk worse while the later ones are queued (`D-RA11`). The order puts what only shows facts first, then the record with a person calling for it, then each caller.
+Each slice is staged as a companion-plan task in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md) and lands as its own commit. Each is useful on the trunk if no later slice lands, and none makes the trunk worse while the later ones are queued (`D-RA11`, a designer's decision). Slices 1 to 8 (`s1`, `s2a`, `s2b`, `s3`, `s4`, `s5`, `s6`, `s7`, `s8`) wait on no open question; Slice 9 (`s9`) waits on [`OQ-RA1`](#OQ-RA1). The order puts what only shows facts first, then the record with a person calling for it, then each caller.
 
 | Slice | What lands | Why it is useful alone | Follows |
 | ---: | :--- | :--- | :--- |
-| 1 | The item page and `tillr item show` show a filed request's saved words | A reader sees what was asked without opening a brief | — |
-| 2 | The amendment record, without deferral: a statement written by a design run at the operator's call is checked and recorded in one transaction; the saved words are untouched; worker and verifier briefs carry the current amendment; the item page shows every amendment and each replaced criterion's two texts | An operator's correction of a request keeps the item, its candidate and its history | 1 |
-| 3 | A definition obstacle on a filed request is answered by an amendment. The design seat is told to read the whole request against the flaws, and to change a design document only where a design decision is missing or changes. A worker returned by an amendment alone waits for no landing | The answer is in the next brief, so the same obstacle is not raised again, and a round costs no gate run and no trunk commit | 2 |
-| 4 | The left-undone list: a worker's brief tells it to finish the rest and list what it left; a candidate with a list goes to the design seat before the verifier; an accepted entry is amended and a rejected one returns to the worker | A worker is not stopped for F1, F2, F3 or F7 when there is other work to do | 2 |
-| 5 | Deferral: an amendment may defer named cases; the drain files each follow-up in the amendment's transaction; the verifier of an amended item is shown the deferred cases and files a gap against the follow-up that owns it; the original's page shows each deferred case's state | Narrowing a request does not mean closing it and filing by hand | 2 |
-| 6 | A worker's report that only its node's task or write list is wrong goes to the plan seat | A flaw in a plan costs a plan turn and no design record | — |
-| 7 | The verifier's call is answered by an amendment: when the split design's call reaches the design seat, it may answer with an amendment that defers | An item leaves the repair loop with its candidate in its lane | 5, and [split slice 8](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone) |
-| 8 | The planner reports flaws with its plan | A flaw is settled before anything is built on it | 2 |
-| 9 | The reader at filing, as [OQ-RA1](#OQ-RA1) is ruled | A flaw readable in the words is settled before any worker starts | 2 |
+| 1 | The item page (`ItemDetailPane.tsx`, `/api/v1/items/{id}`) and `tillr item show` (`ReadStored` / `ShowWithQuestions`) show a filed request's saved words (`s1`, building cleanly alongside `s1` of [`tillr-settled-decision-conflicts-plan.md`](./tillr-settled-decision-conflicts-plan.md)) | A reader sees what was asked without opening a brief | — |
+| 2 | The amendment record, without deferral (`s2a`, `s2b`): tracked flaw catalog `config/tillr/request-flaws.json`, append-only store tables and `tillr item amend-call`, `design`-seat dispatch and settlement in `tools/tillr-drain/internal/amendment/`, worker and verifier brief rendering, verdict `amendment_id` binding, and item-page display of every amendment and each replaced criterion's two texts | An operator's correction of a request keeps the item, its candidate and its history | 1 |
+| 3 | A definition obstacle on a filed request that routes to `design` is answered by an amendment (`s3`). The design seat is told to read the whole request against the flaws, and to change a design document only where a design decision is missing or changes. A worker returned by an amendment alone waits for no landing | The answer is in the next brief, so the same obstacle is not raised again, and a round costs no gate run and no trunk commit | 2 |
+| 4 | The left-undone list (`s4`): a worker's brief tells it to finish the rest and list what it left; a candidate with a list goes to the design seat before the verifier; an accepted entry is amended and a rejected one returns to the worker | A worker is not stopped for F1, F2, F3 or F7 when there is other work to do | 2 |
+| 5 | Deferral (`s5`): an amendment may defer named cases; the drain files each follow-up in the amendment's transaction; the verifier of an amended item is shown the deferred cases and files a gap against the follow-up that owns it; the original's page shows each deferred case's state | Narrowing a request does not mean closing it and filing by hand | 2 |
+| 6 | A worker's report that only its node's task or write list is wrong goes to the plan seat (`s6`) | A flaw in a plan costs a plan turn and no design record | — |
+| 7 | The verifier's call is answered by an amendment (`s7`): when `verifierSplitCall` ([`split.go`](../../tools/tillr-drain/drain/split.go), built in [split slice 8](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone)) reaches the design seat, `settleSplitCallRun` also accepts an amendment that defers | An item leaves the repair loop with its candidate in its lane | 5 ([split slice 8](./tillr-item-split.md#14-the-build-in-slices-that-each-land-alone) is in the tree) |
+| 8 | The planner reports flaws with its plan (`s8`) | A flaw is settled before anything is built on it | 2 |
+| 9 | The reader at filing (`s9`), as [OQ-RA1](#OQ-RA1) is ruled | A flaw readable in the words is settled before any worker starts | 2, [`OQ-RA1`](#OQ-RA1) |
 
 Slices 1 and 6 follow nothing. Slices 3, 4, 5 and 8 each follow only slice 2 and may be built at once in separate lanes.
 
-Each slice's request is written for a build seat alone: it does not ask the worker to mark this table. The design seat marks a slice here when its request reaches it.
+Each slice's task is written for a build seat alone: it does not ask the worker to mark this table. The design seat marks a slice here when its work lands.
 
 ## 12. What this does not do
 
@@ -331,7 +338,7 @@ Each slice's request is written for a build seat alone: it does not ask the work
 - **It does not replace criterion supersession.** A frozen criterion is still that design's.
 - **It does not stop the operator closing and refiling by hand.**
 - **It does not add a path fence** on design documents or anything else.
-- **It does not name commands, fields, events or store tables.** Those belong to the implementation plan.
+- **Commands, fields, events, store tables and package boundaries live in the companion plan** ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)), so parallel build slices share one specification while this document states the behavioral contract.
 - **It does not change the filing guidance.** The guidance tells an operator how to write a request that needs no amendment, and stays the first defense.
 
 ## 13. Alternatives considered
@@ -384,20 +391,20 @@ Each slice's request is written for a build seat alone: it does not ask the work
 
 ## Decision Ledger
 
-`R-RA1` is the owner's ruling. Every other row is the designer's decision, and the owner may overturn it. Nothing is built.
+`R-RA1` quotes the owner's dated words verbatim ([§1](#1-the-ruling)) and is the only owner ruling here. Every `D-RA*` row below is the designer's decision (prompted by an operator-filed request), never an owner ruling, and the owner may overturn any of them. Nothing is built.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| R-RA1 | **Owner ruling.** How a request is worded should not decide how hard the work is; the split of responsibilities stays enforced; a back and forth per flaw is waste; the right part of the design gets permission to rewrite a request that is going to be hard to deliver | 2026-11-21, owner | [§1](#1-the-ruling) | — |
-| D-RA1 | The design seat writes the rewrite: it already rewrites a criterion before a verdict, and it is neither the worker nor the judge. **Rejected:** a janitor seat, the design document check, the planner and the operator as the writer | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P2), [§13](#13-alternatives-considered) | — |
-| D-RA2 | The rewrite is an amendment: an append-only record beside the saved words, which never change. The latest amendment is the whole current reading | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P1), [§6.1](#61-what-it-holds) | — |
-| D-RA3 | An amendment may state how a sentence is read, name the seat whose share a sentence is, defer a named case, and replace or move one of the request's own criteria that has no verdict. It may not change the saved words, drop a case, add work, change a standard or frozen criterion, or contradict a ruling | 2026-11-21, designer | [§6.3](#63-what-an-amendment-may-not-do) | — |
-| D-RA4 | Nothing is dropped: a narrowed case is deferred to a follow-up filed in the same transaction, and only the owner releases one | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P3), [§6.2](#62-deferring-a-case) | — |
-| D-RA5 | An item with deferred cases keeps its lane, candidate and session and lands when its stated scope is met. On it a gap in a deferred or unnamed case is filed against the follow-up and a regression is refused. **Rejected:** every narrowing is a split with a parent | 2026-11-21, designer | [§6.2](#62-deferring-a-case) | — |
-| D-RA6 | The seven flaws of [§5](#5-the-flaws), kept as a tracked list, and the three things that are not flaws in a request | 2026-11-21, designer | [§5](#5-the-flaws) | — |
-| D-RA7 | A worker that meets a flaw finishes the rest, commits and lists what it left; it ends with an obstacle only when nothing can be built. An entry takes effect only if the design seat accepts it | 2026-11-21, designer | [§7.2](#72-the-left-undone-list) | — |
-| D-RA8 | The design seat reads the whole request against the flaws on any call and answers with an amendment, a split statement, "no change" or the owner. A design document changes only where a design decision is missing or changes | 2026-11-21, designer | [§7.3](#73-the-design-seats-turn), [§6.4](#64-when-a-design-document-also-changes) | — |
-| D-RA9 | A flaw in a plan node's task or write list goes to the plan seat and not to the design seat | 2026-11-21, designer | [§7.4](#74-a-flaw-in-the-plan-goes-to-the-planner) | — |
-| D-RA10 | The saved words, every amendment, every replaced criterion's two texts and every left-undone list are shown on the item page and to the verifier. The owner is not asked to approve an amendment; he sees it | 2026-11-21, designer | [§9](#9-what-the-queue-and-the-status-surfaces-show) | — |
-| D-RA11 | The build is nine slices that each land alone, in the order of [§11](#11-the-build-in-slices-that-each-land-alone) | 2026-11-21, designer | [§11](#11-the-build-in-slices-that-each-land-alone) | — |
-| D-RA12 | No call is made by a count of attempts, refusals or obstacles, or by elapsed time | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P8) | — |
+| R-RA1 | **Owner ruling.** How a request is worded should not decide how hard the work is; the split of responsibilities stays enforced; a back and forth per flaw is waste; the right part of the design gets permission to rewrite a request that is going to be hard to deliver ([§1](#1-the-ruling)) | 2026-11-21, owner | [§1](#1-the-ruling) | — |
+| D-RA1 | **Designer's decision; the owner may overturn it.** The design seat writes the rewrite: it already rewrites a criterion before a verdict, and it is neither the worker nor the judge. **Rejected:** a janitor seat, the design document check, the planner and the operator as the writer | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P2), [§13](#13-alternatives-considered) | — |
+| D-RA2 | **Designer's decision; the owner may overturn it.** The rewrite is an amendment: an append-only record beside the saved words, which never change. The latest amendment is the whole current reading | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P1), [§6.1](#61-what-it-holds) | — |
+| D-RA3 | **Designer's decision; the owner may overturn it.** An amendment may state how a sentence is read, name the seat whose share a sentence is, defer a named case, and replace or move one of the request's own criteria that has no verdict. It may not change the saved words, drop a case, add work, change a standard or frozen criterion, or contradict a ruling | 2026-11-21, designer | [§6.3](#63-what-an-amendment-may-not-do) | — |
+| D-RA4 | **Designer's decision; the owner may overturn it.** Nothing is dropped: a narrowed case is deferred to a follow-up filed in the same transaction, and only the owner releases one | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P3), [§6.2](#62-deferring-a-case) | — |
+| D-RA5 | **Designer's decision; the owner may overturn it.** An item with deferred cases keeps its lane, candidate and session and lands when its stated scope is met. On it a gap in a deferred or unnamed case is filed against the follow-up and a regression is refused. **Rejected:** every narrowing is a split with a parent | 2026-11-21, designer | [§6.2](#62-deferring-a-case) | — |
+| D-RA6 | **Designer's decision; the owner may overturn it.** The seven flaws of [§5](#5-the-flaws), kept as a tracked list, and the three things that are not flaws in a request | 2026-11-21, designer | [§5](#5-the-flaws) | — |
+| D-RA7 | **Designer's decision; the owner may overturn it.** A worker that meets a flaw finishes the rest, commits and lists what it left; it ends with an obstacle only when nothing can be built. An entry takes effect only if the design seat accepts it | 2026-11-21, designer | [§7.2](#72-the-left-undone-list) | — |
+| D-RA8 | **Designer's decision; the owner may overturn it.** The design seat reads the whole request against the flaws on any call and answers with an amendment, a split statement, "no change" or the owner. A design document changes only where a design decision is missing or changes | 2026-11-21, designer | [§7.3](#73-the-design-seats-turn), [§6.4](#64-when-a-design-document-also-changes) | — |
+| D-RA9 | **Designer's decision; the owner may overturn it.** A flaw in a plan node's task or write list goes to the plan seat and not to the design seat | 2026-11-21, designer | [§7.4](#74-a-flaw-in-the-plan-goes-to-the-planner) | — |
+| D-RA10 | **Designer's decision; the owner may overturn it.** The saved words, every amendment, every replaced criterion's two texts and every left-undone list are shown on the item page and to the verifier. The owner is not asked to approve an amendment; he sees it | 2026-11-21, designer | [§9](#9-what-the-queue-and-the-status-surfaces-show) | — |
+| D-RA11 | **Designer's decision; the owner may overturn it.** The build is nine slices that each land alone, in the order of [§11](#11-the-build-in-slices-that-each-land-alone) ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)) | 2026-11-21, designer | [§11](#11-the-build-in-slices-that-each-land-alone) | — |
+| D-RA12 | **Designer's decision; the owner may overturn it.** No call is made by a count of attempts, refusals or obstacles, or by elapsed time | 2026-11-21, designer | [§4](#4-the-rules-an-amendment-keeps) (P8) | — |
