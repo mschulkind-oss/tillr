@@ -631,6 +631,16 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		}
 	}
 	spec.SessionID = s.SessionID
+	if d.Returned.Cause == RefusalReverted && d.Workflow == nil && s.HeadSHA != "" && s.HeadSHA != spec.BaseSHA {
+		// The revert answers the worker's open call, so the worker keeps its own
+		// branch: the item's worktree is cut at the reverted candidate (from its
+		// pins when idle collection removed the directory) and the offer boundary
+		// is the post-revert trunk tip, which the repaired commit must sit on. A workflow
+		// node is cut on the trunk instead: its checkout is the node's own.
+		if _, err := l.revParse(context.Background(), l.cfg.Root, s.HeadSHA+"^{commit}"); err == nil {
+			spec.KeptHeadSHA, spec.KeptItemBaseSHA = s.HeadSHA, spec.BaseSHA
+		}
+	}
 	if d.Returned.Cause == RefusalPlanOutput && d.Returned.RunID != "" && d.RunRequest != nil {
 		if err := copyPreservedPlanOutputs(nodeOutputsDir(l.cfg.Root, d.Returned.RunID), nodeOutputsDir(l.cfg.Root, d.RunRequest.RunID)); err != nil {
 			return err

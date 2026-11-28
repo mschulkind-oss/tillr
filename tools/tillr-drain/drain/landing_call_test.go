@@ -871,7 +871,7 @@ func TestLandingCallAnswersJudgeAndRevertFromTheirDurableRecords(t *testing.T) {
 				}
 			case "reverted":
 				p := revertPayload{Landing: "landed", RunID: "writer", Result: "reverted", Revert: "revert", Tip: "tip"}
-				if err := l.appendRevert(ctx, p, &refusalPayload{Step: RefusalReverted, Detail: "check failed"}); err != nil {
+				if err := l.appendRevert(ctx, p, &refusalPayload{Step: RefusalReverted, RedSHA: "landed", Detail: "check failed", WorkerSession: &WorkerSession{HeadSHA: "branch-head"}}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -896,7 +896,9 @@ func TestLandingCallAnswersJudgeAndRevertFromTheirDurableRecords(t *testing.T) {
 					if err := r.QueryRow(`SELECT json_extract(payload,'$.commit') FROM events WHERE kind=? AND object_id='call'`, callLanded).Scan(&landed); err != nil {
 						return err
 					}
-					if answer.Kind != "reverted" || landed != "landed" || !strings.Contains(answer.Text, "Branch head: revert") {
+					if answer.Kind != "reverted" || landed != "landed" || !strings.Contains(answer.Text, "Branch head: branch-head") ||
+						!strings.Contains(answer.Text, "Offer commit: offered") || !strings.Contains(answer.Text, "Landed commit: landed") ||
+						!strings.Contains(answer.Text, "Revert commit (trunk tip): revert") || !strings.Contains(answer.Text, "check failed") {
 						t.Fatalf("revert answer: %+v; landed=%s", answer, landed)
 					}
 				}

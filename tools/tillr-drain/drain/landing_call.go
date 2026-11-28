@@ -747,6 +747,17 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 	if base == "" {
 		base = call.Base
 	}
+	if refusal.Step == RefusalReverted {
+		// The worker's own branch is kept where it was, so its head is named apart from
+		// the revert commit, which is the trunk tip the repaired commit must sit on.
+		if s := refusal.WorkerSession; s != nil && s.HeadSHA != "" {
+			head = s.HeadSHA
+		}
+		if revert := candidate.HeadSHA; revert != "" {
+			fmt.Fprintf(&text, "Landed commit: %s\nRevert commit (trunk tip): %s\nRebase or merge your branch onto %s, repair the failing checks above, commit, and call `land` again.\n", refusal.RedSHA, revert, revert)
+			base = revert
+		}
+	}
 	if call.Tool == "no_change" {
 		fmt.Fprintf(&text, "Offer tool: no_change\nBranch head: %s\nLast base: %s\nOffer run: %s\nOffer scratch: %s\n", head, base, call.RunID, call.Scratch)
 	} else {

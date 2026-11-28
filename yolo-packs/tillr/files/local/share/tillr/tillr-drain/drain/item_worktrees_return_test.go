@@ -49,7 +49,10 @@ func TestItemWorktreesVerifierRefusalReturnsToItemDirectory(t *testing.T) {
 	})
 }
 
-func TestItemWorktreesRevertedLandingReturnsToItemDirectory(t *testing.T) {
+// revertedItemFixture lands item-a's candidate on the trunk and reverts it, leaving the item
+// worktree reset to the trunk and the worker session retained. It answers the candidate's
+// head, the landing and the revert tip.
+func revertedItemFixture(t *testing.T) (*Loop, refusalLoopFixture, string, string, string, string) {
 	ctx := context.Background()
 	f, l := designSeatFixture(t)
 	declareWorkerResumeFixture(t, l)
@@ -138,7 +141,11 @@ func TestItemWorktreesRevertedLandingReturnsToItemDirectory(t *testing.T) {
 	if err != nil || out.Reverted == "" {
 		t.Fatalf("revertLanding: %+v %v", out, err)
 	}
+	return l, f, lane, head, landing, runGit(t, f.root, "rev-parse", TrunkRef)
+}
 
+func TestItemWorktreesRevertedLandingReturnsToItemDirectory(t *testing.T) {
+	l, _, _, _, _, _ := revertedItemFixture(t)
 	next := mustPlan(t, l)
 	if len(next) != 1 {
 		t.Fatalf("next plan len = %d, want 1", len(next))
@@ -457,4 +464,73 @@ func TestItemWorktreesPoolLaneWorkMovesToItemDirectoryAndReleasesPoolLane(t *tes
 	if gotDir := filepath.Base(filepath.Dir(l.lanePath("item-a"))); gotDir != "item-a" {
 		t.Fatalf("item-a directory = %q, want item-a", gotDir)
 	}
+}
+
+// stageRevertedItem plans the reverted item's resumed turn and stages it, optionally after
+// idle worktree collection removed the item directory.
+func stageRevertedItem(t *testing.T, evict, dropSession bool) (*Loop, Decision, string, string, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	l, f, lane, head, landing, tip := revertedItemFixture(t)
+	l.cfg.Stage = &LaneStager{
+		Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	if evict {
+		target := l.laneTarget(lane)
+		runGit(t, f.root, "worktree", "remove", "--force", target)
+		if _, err := os.Stat(target); !os.IsNotExist(err) {
+			t.Fatalf("worktree %s was not collected: %v", target, err)
+		}
+	}
+	if dropSession {
+		if err := os.Remove(filepath.Join(l.laneDirPath(lane), SessionIDFile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next := mustPlan(t, l)
+	if len(next) != 1 {
+		t.Fatalf("plan len = %d, want 1", len(next))
+	}
+	d := next[0].decision
+	if dropSession {
+		if d.WorkerSessionReason == "resumed-worker" || d.RunRequest.SessionTurn {
+			t.Fatalf("missing transcript resumed the worker: reason %q", d.WorkerSessionReason)
+		}
+		return l, d, head, landing, tip, lane
+	}
+	if d.WorkerSessionReason != "resumed-worker" || !d.RunRequest.SessionTurn {
+		t.Fatalf("reason %q session turn %v, want a resumed worker", d.WorkerSessionReason, d.RunRequest.SessionTurn)
+	}
+	if _, err := l.stageDispatches(ctx, []Decision{d}, tip, &LoopResult{}); err != nil {
+		t.Fatalf("stageDispatches: %v", err)
+	}
+	return l, d, head, landing, tip, lane
+}
+
+func TestRevertedWorkerKeepsItsBranchCheckedOut(t *testing.T) {
+	for _, evict := range []bool{false, true} {
+		name := "intact"
+		if evict {
+			name = "evicted"
+		}
+		t.Run(name, func(t *testing.T) {
+			l, d, head, _, tip, lane := stageRevertedItem(t, evict, false)
+			target := l.laneTarget(lane)
+			if got := runGit(t, target, "rev-parse", "HEAD"); got != head {
+				t.Fatalf("worktree at %s, want the reverted candidate %s", got, head)
+			}
+			if got := l.laneBase(lane); got != tip {
+				t.Fatalf("run base_sha = %s, want the post-revert trunk tip %s", got, tip)
+			}
+			if got, err := ReadSessionID(l.laneDirPath(lane)); err != nil || got != d.Returned.WorkerSession.SessionID {
+				t.Fatalf("session = %q %v, want the retained worker session", got, err)
+			}
+		})
+	}
+}
+
+func TestRevertedWorkerWithoutTranscriptStartsFresh(t *testing.T) {
+	stageRevertedItem(t, false, true)
 }
