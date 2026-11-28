@@ -1669,7 +1669,7 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 		default:
 			return readFailure(scanErr)
 		}
-		if _, err := item.Apply(ctx, tx, env); err != nil {
+		if _, err := item.ApplyFiledBy(ctx, tx, env, Utility); err != nil {
 			return err
 		}
 		if len(checkLogs) > 0 {

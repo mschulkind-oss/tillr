@@ -178,7 +178,7 @@ func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir strin
 	if err != nil {
 		return fail(err)
 	}
-	if _, err = Apply(ctx, tx, env); err != nil {
+	if _, err = ApplyFiledBy(ctx, tx, env, by); err != nil {
 		return fail(err)
 	}
 	if _, err = tx.Exec(`INSERT INTO idea_intake(item_id,words_hash,words_size,words_path,intake_path) VALUES(?,?,?,?,?)`, id, hash, len(words), tracked, file); err != nil {

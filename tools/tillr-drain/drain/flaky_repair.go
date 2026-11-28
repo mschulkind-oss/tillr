@@ -340,7 +340,7 @@ func (l *Loop) reconcileDisabledMarker(ctx context.Context, storeDir string, mar
 			IdempotencyKey: "drain:flaky-repair:" + nextID + ":" + epHash[:16],
 			Payload:        payload,
 		}
-		if _, err := item.Apply(ctx, tx, env); err != nil {
+		if _, err := item.ApplyFiledBy(ctx, tx, env, Utility); err != nil {
 			return err
 		}
 		if _, err := item.Place(ctx, tx, nextID, item.Destination{To: "last"}, now, Utility, "disabled-marker"); err != nil {

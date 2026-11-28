@@ -306,7 +306,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			if err != nil {
 				return SyncReport{}, err
 			}
-			if _, err := Apply(ctx, tx, env); err != nil {
+			if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
 				if ExitCode(err) == record.ExitInternal {
 					return SyncReport{}, err
 				}
@@ -359,7 +359,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := Apply(ctx, tx, env); err != nil {
+		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
 			return SyncReport{}, err
 		}
 		if tr.waitingOn != nil {
@@ -386,7 +386,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := Apply(ctx, tx, env); err != nil {
+		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
 			return SyncReport{}, err
 		}
 		if tr.waitingOn != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
 
@@ -54,6 +55,13 @@ func RecordFinding(ctx context.Context, tx *store.Tx, id string, f Finding) erro
 // Close records why an item is no longer wanted and retains its prior disposition.
 // The store write transaction serializes this decision with Land's final state check.
 func Close(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Time) (record.Envelope, error) {
+	return CloseAs(ctx, tx, id, reason, by, at, 0)
+}
+
+// CloseAs is Close with the operator hand-action kind the caller states. Zero means the
+// command stated none: an operator's close then records kind 2, and any other actor
+// records no kind.
+func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Time, kind handaction.Kind) (record.Envelope, error) {
 	if strings.TrimSpace(reason) == "" {
 		return record.Envelope{}, Rejectionf("close-reason-missing", id, "tillr item close needs a non-empty --reason")
 	}
@@ -85,6 +93,7 @@ func Close(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Tim
 	if _, err := tx.Exec(`UPDATE items SET state = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`, d.Closed, reason, p.ClosedAt, by, p.ClosedFrom, at.UnixMilli(), id); err != nil {
 		return record.Envelope{}, Internalf("closing item: %v", err)
 	}
+	p.HandAction = int(handaction.For(by, kind, FinishHandAction(d.Closed, MoveReceipt{})))
 	return recordLifecycle(tx, p, at, "close", reason, by)
 }
 

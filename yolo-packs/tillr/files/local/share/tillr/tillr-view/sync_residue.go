@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
 
@@ -86,6 +87,15 @@ func statusText(p statusPayload) string {
 		if len(parts) > 0 {
 			fmt.Fprintf(&b, "profile: %s\n", strings.Join(parts, " "))
 		}
+	}
+	if p.HandActions != nil {
+		counts := handaction.Counts{}
+		for key, n := range p.HandActions {
+			if kind, err := handaction.Parse(key); err == nil && kind != 0 {
+				counts[kind] = n
+			}
+		}
+		fmt.Fprintf(&b, "operator hand actions today: %s\n", counts.Summary())
 	}
 	if p.HeavyFault != "" {
 		fmt.Fprintf(&b, "heavy status unavailable: %s\n", p.HeavyFault)

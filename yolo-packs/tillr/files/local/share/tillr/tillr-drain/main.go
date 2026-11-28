@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
 	"os/exec"
@@ -250,11 +251,15 @@ func clearFaultFace(args []string) int {
 	path := fs.String("store", "", "the store holding the fault")
 	itemID := fs.String("item", "", "the item whose fault was diagnosed")
 	seq := fs.Int64("fault", 0, "the fault event sequence shown by waiting")
+	by := fs.String("by", "operator", "who clears the fault, recorded on the clearing event")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
 	if *path == "" || *itemID == "" || *seq <= 0 {
 		return fail(drain.Usagef("clear-fault needs --store <path>, --item <id> and --fault <sequence>"))
+	}
+	if strings.TrimSpace(*by) == "" {
+		return fail(drain.Usagef("clear-fault --by needs who clears the fault"))
 	}
 	ctx := context.Background()
 	if _, err := os.Stat(*path); err != nil {
@@ -268,7 +273,7 @@ func clearFaultFace(args []string) int {
 	var cleared drain.ItemFault
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
-		cleared, err = drain.ClearItemFaultHold(tx, *itemID, *seq, time.Now().UTC())
+		cleared, err = drain.ClearItemFaultHoldBy(tx, *itemID, *seq, time.Now().UTC(), strings.TrimSpace(*by))
 		return err
 	}); err != nil {
 		return fail(err)
@@ -492,6 +497,7 @@ func retryFace(args []string) int {
 	runID := fs.String("run", "", "the run the retry supersedes, or the design run whose objection the owner holds")
 	by := fs.String("by", "", "who asked for the retry")
 	why := fs.String("why", "", "why the retry is authorized")
+	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	acknowledge := fs.String("acknowledge", "", "the outcome the retry acknowledges: gate-failed or unjudged (default: neither)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
 	fs.Usage = func() {
@@ -503,6 +509,10 @@ func retryFace(args []string) int {
 	}
 	if *path == "" || *itemID == "" || *runID == "" || *by == "" || *why == "" {
 		return fail(drain.Usagef("retry needs --store <path>, --item <id>, --run <id>, --by <who> and --why <reason>"))
+	}
+	kind, err := handaction.Parse(*handAction)
+	if err != nil {
+		return fail(drain.Usagef("--hand-action: %v", err))
 	}
 	at := time.Now().UTC()
 	if *now != "" {
@@ -526,7 +536,7 @@ func retryFace(args []string) int {
 		var err error
 		retry, err = drain.AuthorizeRetry(ctx, tx, drain.RetryRequest{
 			StorePath: *path, ItemID: *itemID, RunID: *runID, By: *by, Why: *why, At: at.UTC(),
-			Acknowledge: *acknowledge,
+			Acknowledge: *acknowledge, HandAction: int(kind),
 		})
 		return err
 	}); err != nil {

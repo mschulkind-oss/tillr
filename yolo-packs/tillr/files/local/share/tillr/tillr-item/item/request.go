@@ -350,7 +350,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := Apply(ctx, tx, env); err != nil {
+	if _, err := ApplyFiledBy(ctx, tx, env, f.FiledBy); err != nil {
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key) VALUES(?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey); err != nil {

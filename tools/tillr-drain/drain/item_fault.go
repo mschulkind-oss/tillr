@@ -95,6 +95,12 @@ func ClearItemFault(tx *store.Tx, itemID string, seq int64, at time.Time) error 
 // latest fault's sequence so a stale command cannot clear a newer conviction,
 // and returns the cleared hold.
 func ClearItemFaultHold(tx *store.Tx, itemID string, seq int64, at time.Time) (ItemFault, error) {
+	return ClearItemFaultHoldBy(tx, itemID, seq, at, "operator")
+}
+
+// ClearItemFaultHoldBy is ClearItemFaultHold recording who cleared the fault as `by` on
+// the drain.item-fault-cleared event. An operator's clearing also records hand-action kind 4.
+func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, by string) (ItemFault, error) {
 	faults, err := ReadItemFaults(tx.Reader())
 	if err != nil {
 		return ItemFault{}, err
@@ -115,7 +121,7 @@ func ClearItemFaultHold(tx *store.Tx, itemID string, seq int64, at time.Time) (I
 	if err := releaseRetainedRunProcessesLease(tx, f, at); err != nil {
 		return ItemFault{}, err
 	}
-	if err := clearItemFault(tx, f, at); err != nil {
+	if err := clearItemFaultBy(tx, f, at, by); err != nil {
 		return ItemFault{}, err
 	}
 	return f, nil

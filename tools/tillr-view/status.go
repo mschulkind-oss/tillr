@@ -88,6 +88,10 @@ type statusPayload struct {
 	// Only a board report from a store carries publication state.
 	Push    *pushSummary    `json:"push,omitempty"`
 	Profile *profileSummary `json:"profile,omitempty"`
+	// HandActions counts the operator hand actions recorded in the UTC day of
+	// GeneratedAt, by kind number "1" to "7" (design operator-decisions-inside-tillr §5).
+	// Only a report read from a store carries it; a kind with none is absent.
+	HandActions map[string]int `json:"hand_actions,omitempty"`
 }
 
 // gateSummary is the gate's measurement as a report reads it: the last tick's gate wall

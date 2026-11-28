@@ -19,6 +19,7 @@ func placeFace(args []string) (record.Envelope, int) {
 	after := fs.String("after", "", "place immediately after this item")
 	by := fs.String("by", "owner", "the actor making the move")
 	via := fs.String("via", "cli", "the face making the move")
+	why := fs.String("why", "", "why the item moves: blocker-to-front or reorder (default reorder)")
 	now := fs.String("now", "", "injected RFC 3339 clock (default: now)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
@@ -50,7 +51,7 @@ func placeFace(args []string) (record.Envelope, int) {
 	var result record.Envelope
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
-		result, err = item.Place(ctx, tx, *id, d, at, *by, *via)
+		result, err = item.PlaceWhy(ctx, tx, *id, d, at, *by, *via, *why)
 		return err
 	})
 	if store.IsBusy(err) {

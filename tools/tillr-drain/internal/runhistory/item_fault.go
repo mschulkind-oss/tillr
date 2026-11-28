@@ -3,6 +3,7 @@ package runhistory
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
 
@@ -60,8 +61,27 @@ func ExecSetupRefused(f ItemFault) bool {
 	return ok
 }
 
+// ClearItemFaultTx records a clearing the drain made itself.
 func ClearItemFaultTx(tx *store.Tx, f ItemFault, at time.Time) error {
-	body, err := json.Marshal(f)
+	return ClearItemFaultByTx(tx, f, at, "drain")
+}
+
+// ClearItemFaultByTx records the clearing and who made it as `by`. An operator's
+// clearing also carries hand-action kind 4 as `hand_action`.
+func ClearItemFaultByTx(tx *store.Tx, f ItemFault, at time.Time, by string) error {
+	raw, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	fields := map[string]any{}
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	fields["by"] = by
+	if kind := handaction.For(by, 0, handaction.ClearFault); kind != 0 {
+		fields[handaction.Field] = int(kind)
+	}
+	body, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}

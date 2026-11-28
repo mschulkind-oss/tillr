@@ -3,6 +3,7 @@ package item
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
@@ -177,6 +178,10 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		action := "state"
 		if receipt.FinishExistingLanding {
 			action = FinishExistingLandingAction
+		}
+		payload.HandAction = 0
+		if d.IsFinished(state) {
+			payload.HandAction = int(handaction.For(receipt.By, receipt.HandAction, FinishHandAction(state, receipt)))
 		}
 		return recordLifecycle(tx, payload, at, action, receipt.Reason, receipt.By)
 	}

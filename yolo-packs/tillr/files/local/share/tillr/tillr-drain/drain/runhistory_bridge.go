@@ -283,3 +283,6 @@ func syncClearVersion(r *store.Reader) (int64, error) { return runhistory.SyncCl
 func (l *Loop) clearUnrunNode(ctx context.Context, runID string) error {
 	return runhistory.ClearUnrunNode(ctx, l.cfg.Store, runID)
 }
+func clearItemFaultBy(tx *store.Tx, f ItemFault, at time.Time, by string) error {
+	return runhistory.ClearItemFaultByTx(tx, f, at, by)
+}

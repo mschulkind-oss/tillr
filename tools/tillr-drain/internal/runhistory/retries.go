@@ -81,6 +81,9 @@ type RetryRequest struct {
 	Why         string
 	At          time.Time
 	Acknowledge string
+	// HandAction is the operator hand-action kind (1 to 7) the command states; zero
+	// leaves the drain to infer it. It is recorded only when By is the operator.
+	HandAction int
 }
 
 // RetryRow is one stored authorization as the planner reads it.

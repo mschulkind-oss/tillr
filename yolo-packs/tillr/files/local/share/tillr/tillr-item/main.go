@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
 	"strings"
@@ -144,7 +145,7 @@ func applyFace(args []string) (record.Envelope, int) {
 	// both come from it, so two runs of one input produce the same bytes.
 	env.CreatedAt = at.UTC()
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia})
+		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by})
 	})
 }
 
@@ -435,9 +436,14 @@ func stateFace(args []string) (record.Envelope, int) {
 	resolvesVia := fs.String("resolves-via", "", "finished-state evidence: item:<id>, commit:<sha>, or doc:<path>")
 	requireVerdicts := fs.Bool("require-verdicts", false, "refuse the move unless every stored criterion has a recorded verdict")
 	finishExistingLanding := fs.Bool("finish-existing-landing", false, "finish as landed using an unreverted landing; requires --reason, --by and --resolves-via item:<id> or commit:<sha>; incompatible with --require-verdicts")
+	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
+	}
+	kind, err := handaction.Parse(*handAction)
+	if err != nil {
+		return record.Envelope{}, fail(item.Usagef("--hand-action: %v", err))
 	}
 	if *path == "" || *id == "" || *state == "" || *now == "" {
 		return record.Envelope{}, fail(item.Usagef("state needs --store <path>, --item <id>, --state <state> and --now <RFC3339>"))
@@ -456,7 +462,7 @@ func stateFace(args []string) (record.Envelope, int) {
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		return item.SetStateWithReceipt(ctx, tx, *id, *state, at.UTC(), item.MoveReceipt{
 			Reason: *reason, By: *by, ResolvesVia: *resolvesVia, Flags: flags,
-			RequireVerdicts: *requireVerdicts, FinishExistingLanding: *finishExistingLanding,
+			RequireVerdicts: *requireVerdicts, FinishExistingLanding: *finishExistingLanding, HandAction: kind,
 		}, item.WaitingOn{Waiter: *waiter, Reason: *reason})
 	})
 }
@@ -468,9 +474,14 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 	id := fs.String("item", "", "the item to "+verb)
 	reason := fs.String("reason", "", "why the item is being "+verb+"d")
 	by := fs.String("by", "", "who requests the transition")
+	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
+	}
+	kind, err := handaction.Parse(*handAction)
+	if err != nil {
+		return record.Envelope{}, fail(item.Usagef("--hand-action: %v", err))
 	}
 	if *path == "" || *id == "" {
 		return record.Envelope{}, fail(item.Usagef("%s needs --store <path> and --item <id>", verb))
@@ -485,7 +496,7 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		if verb == "close" {
-			return item.Close(ctx, tx, *id, *reason, *by, at)
+			return item.CloseAs(ctx, tx, *id, *reason, *by, at, kind)
 		}
 		return item.Reopen(ctx, tx, *id, *reason, *by, at)
 	})

@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -112,6 +114,9 @@ type WhySummary struct {
 	DrainNext      int            `json:"drain_next"`
 	DesignNext     int            `json:"design_next"`
 	OperatorNext   int            `json:"operator_next"`
+	// HandActions counts the operator hand actions recorded in the current UTC day, by
+	// kind number "1" to "7"; a kind with none is absent.
+	HandActions map[string]int `json:"hand_actions"`
 }
 
 type WhyAnswer struct {
@@ -1338,6 +1343,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		answer.LoopRestartLine = restartLine
 	}
 	answer.Summary.Alarms = answer.Alarms
+	hand, err := handaction.CountDay(r, at)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	answer.Summary.HandActions = map[string]int{}
+	for kind, n := range hand {
+		answer.Summary.HandActions[strconv.Itoa(int(kind))] = n
+	}
 	return answer, nil
 }
 
@@ -1556,7 +1569,18 @@ func (s WhySummary) String() string {
 	for _, reason := range keys {
 		counts = append(counts, fmt.Sprintf("%s=%d", reason, s.Held[reason]))
 	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d; owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]; held [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, s.OwnerWaiting, s.DrainNext, s.DesignNext, s.OperatorNext, strings.Join(counts, ", "))
+	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d; owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, s.OwnerWaiting, s.DrainNext, s.DesignNext, s.OperatorNext, strings.Join(counts, ", "), s.handActionsLine())
+}
+
+// handActionsLine names each kind with a recorded hand action today, or "none".
+func (s WhySummary) handActionsLine() string {
+	c := handaction.Counts{}
+	for key, n := range s.HandActions {
+		if kind, err := handaction.Parse(key); err == nil && kind != 0 {
+			c[kind] = n
+		}
+	}
+	return c.Summary()
 }
 
 // loopOwnerQuestion is the last question the loop wrote into a conflict for the owner

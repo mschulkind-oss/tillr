@@ -12,8 +12,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -192,6 +194,14 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 				return err
 			}
 			lands = declared.Parsed.Completes == "landing"
+			counts, err := handaction.CountDay(r, now)
+			if err != nil {
+				return err
+			}
+			payload.HandActions = map[string]int{}
+			for kind, n := range counts {
+				payload.HandActions[strconv.Itoa(int(kind))] = n
+			}
 			payload.Alarms, err = readAlarms(r, *root, *policy, now)
 			if err == nil && subject == nil && lands {
 				payload.Push = readPushSummary(context.Background(), r, *root)

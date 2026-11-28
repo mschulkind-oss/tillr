@@ -4,6 +4,7 @@ package item
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 	"time"
 
@@ -35,6 +36,28 @@ type orderedItem struct{ id, rank, state string }
 // this same transaction, preserving the other items' relative order. Empty keys
 // sort last by id until sync supplies them.
 func Place(ctx context.Context, tx *store.Tx, id string, d Destination, at time.Time, by, via string) (record.Envelope, error) {
+	return PlaceWhy(ctx, tx, id, d, at, by, via, "")
+}
+
+// The reasons a placement records. A placement that states none is an ordinary reorder.
+const (
+	PlaceReorder        = "reorder"
+	PlaceBlockerToFront = "blocker-to-front"
+	placeSyncImport     = "sync-import"
+)
+
+// PlaceWhy is Place with the reason for the move, which the item.update event records
+// as `placed_why`: PlaceBlockerToFront for a blocking item moved ahead of its waiters,
+// PlaceReorder for any other change of order. An operator's placement also records
+// hand-action kind 6 and is never refused for lacking a reason.
+func PlaceWhy(ctx context.Context, tx *store.Tx, id string, d Destination, at time.Time, by, via, why string) (record.Envelope, error) {
+	switch why {
+	case "":
+		why = PlaceReorder
+	case PlaceReorder, PlaceBlockerToFront:
+	default:
+		return record.Envelope{}, Usagef("--why %q is not a placement reason: want %q or %q", why, PlaceBlockerToFront, PlaceReorder)
+	}
 	if id == "" || !d.Valid() {
 		return record.Envelope{}, Usagef("place needs an item and exactly one of --to first|last, --before <item>, --after <item>")
 	}
@@ -133,7 +156,7 @@ func Place(ctx context.Context, tx *store.Tx, id string, d Destination, at time.
 	if pos == old && target.rank != "" {
 		return result(old + 1)
 	}
-	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, "")
+	seq, err = insertOrdered(tx, target, rest, pos, at, by, via, why, "")
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -143,7 +166,7 @@ func Place(ctx context.Context, tx *store.Tx, id string, d Destination, at time.
 // insertOrdered shares the sparse key choice and crowded-order respacing between
 // manual moves and first-import placement. The caller decides which rows belong
 // in its order; sync includes keyed terminal sources, unlike the place face.
-func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, from string) (int64, error) {
+func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int, at time.Time, by, via, why, from string) (int64, error) {
 	var seq int64
 	if err := tx.Reader().QueryRow(`SELECT event_seq FROM items WHERE item_id=?`, target.id).Scan(&seq); err != nil {
 		return 0, Internalf("reading the placement receipt: %v", err)
@@ -166,6 +189,14 @@ func insertOrdered(tx *store.Tx, target orderedItem, rest []orderedItem, pos int
 		}
 		fields["placed_by"] = by
 		fields["placed_via"] = via
+		if v.id == target.id {
+			fields["placed_why"] = why
+			if why != placeSyncImport {
+				if kind := handaction.For(by, 0, handaction.MoveBlocker); kind != 0 {
+					fields[handaction.Field] = int(kind)
+				}
+			}
+		}
 		if v.id == target.id && from != "" {
 			// This immutable receipt finds prior siblings even after their blocks
 			// are retired. It is not the idea pipeline's future derived_from edge.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/mschulkind-oss/tillr/handaction"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -233,8 +234,21 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 
 	// Bind the triage window to this authorization, not to fault clearance or a
 	// wall-clock comparison. There need not be a hold yet for a retry to reset it.
+	// A retry that also answers a hold is kind 1, and one that releases a fault is kind 4.
+	inferred := handaction.Answer
+	if triage.Reason != "" {
+		inferred = handaction.ClearFault
+	}
+	resetFields := map[string]any{"by": req.By}
+	if kind := handaction.For(req.By, handaction.Kind(req.HandAction), inferred); kind != 0 {
+		resetFields[handaction.Field] = int(kind)
+	}
+	resetBody, err := json.Marshal(resetFields)
+	if err != nil {
+		return Retry{}, Internalf("encoding the retry authorization for %q: %v", req.ItemID, err)
+	}
 	if _, err := tx.Append(event.Event{
-		Kind: verifyTriageResetKind, ObjectType: "item", ObjectID: &req.ItemID, Payload: []byte(`{}`), At: at,
+		Kind: verifyTriageResetKind, ObjectType: "item", ObjectID: &req.ItemID, Payload: resetBody, At: at,
 	}); err != nil {
 		return Retry{}, Internalf("resetting verifier triage for %q: %v", req.ItemID, err)
 	}

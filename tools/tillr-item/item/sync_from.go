@@ -65,6 +65,6 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time) error {
 			pos = i + 1
 		}
 	}
-	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", from)
+	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from)
 	return err
 }

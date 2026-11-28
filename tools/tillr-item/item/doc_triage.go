@@ -194,7 +194,7 @@ func DocTriage(ctx context.Context, tx *store.Tx, req DocTriageRequest) (record.
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := Apply(ctx, tx, env); err != nil {
+	if _, err := ApplyFiledBy(ctx, tx, env, req.By); err != nil {
 		return record.Envelope{}, err
 	}
 	placed, err := Place(ctx, tx, id, req.Destination, req.At, req.By, req.Via)

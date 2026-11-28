@@ -1,6 +1,7 @@
 package item
 
 import (
+	"github.com/mschulkind-oss/tillr/handaction"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr/definition"
@@ -18,6 +19,12 @@ type MoveReceipt struct {
 	// FinishExistingLanding records an operator's disposition of the remaining work,
 	// not a judgement of criteria or a new landing.
 	FinishExistingLanding bool
+	// FiledBy names who filed an item the move creates. Empty leaves any `filed_by`
+	// field of the record itself.
+	FiledBy string
+	// HandAction is the operator hand-action kind (1 to 7) the caller states. Zero lets
+	// the face choose a default when By is the operator; it is never required.
+	HandAction handaction.Kind
 	// Flags preserves explicit empty CLI arguments for flag-not-stored refusals.
 	Flags []string
 	// conflictRelease permits RecordConflict to return an item to the queue in the same
@@ -77,4 +84,15 @@ func checkClosedTransition(d definition.Definition, id, from, to string, apply b
 		return Rejectionf("closed-use-close", id, "use tillr item close --item %s --reason <text> --by <who>", id)
 	}
 	return nil
+}
+
+// FinishHandAction is the hand-action kind an operator's move into a finished state
+// records when the command states none: a landing finished from an existing landing,
+// or a resolved-elsewhere item, is an item whose fix had already landed (kind 3); any
+// other close is the closing of a refused item (kind 2).
+func FinishHandAction(state string, receipt MoveReceipt) handaction.Kind {
+	if receipt.FinishExistingLanding || state == "resolved-elsewhere" {
+		return handaction.CloseLanded
+	}
+	return handaction.CloseSliced
 }

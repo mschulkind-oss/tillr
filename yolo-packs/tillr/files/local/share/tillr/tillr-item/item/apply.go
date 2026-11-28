@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/handaction"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -25,25 +26,31 @@ var frozenStates = map[string]bool{"abandoned": true, "deleted": true, "in-progr
 // itemPayload is the item.record payload: design §5.3's field list, plus the two
 // fields the store sets and the input never carries.
 type itemPayload struct {
-	ItemID          string      `json:"item_id"`
-	Title           string      `json:"title"`
-	BodyRef         string      `json:"body_ref"`
-	Task            string      `json:"task,omitempty"`
-	State           string      `json:"state"`
-	WaitingOn       *WaitingOn  `json:"waiting_on,omitempty"`
-	UnderlyingState string      `json:"underlying_state,omitempty"`
-	CloseReason     string      `json:"close_reason,omitempty"`
-	ClosedAt        string      `json:"closed_at,omitempty"`
-	ClosedBy        string      `json:"closed_by,omitempty"`
-	ClosedFrom      string      `json:"closed_from,omitempty"`
-	LifecycleReason string      `json:"lifecycle_reason,omitempty"`
-	LifecycleBy     string      `json:"lifecycle_by,omitempty"`
-	ResolvesVia     string      `json:"resolves_via,omitempty"`
-	Finding         *Finding    `json:"finding,omitempty"`
-	Criteria        []criterion `json:"criteria"`
-	BlockedBy       []string    `json:"blocked_by"`
-	After           []string    `json:"after,omitempty"`
-	DesignDoc       string      `json:"design_doc,omitempty"`
+	ItemID          string     `json:"item_id"`
+	Title           string     `json:"title"`
+	BodyRef         string     `json:"body_ref"`
+	Task            string     `json:"task,omitempty"`
+	State           string     `json:"state"`
+	WaitingOn       *WaitingOn `json:"waiting_on,omitempty"`
+	UnderlyingState string     `json:"underlying_state,omitempty"`
+	CloseReason     string     `json:"close_reason,omitempty"`
+	ClosedAt        string     `json:"closed_at,omitempty"`
+	ClosedBy        string     `json:"closed_by,omitempty"`
+	ClosedFrom      string     `json:"closed_from,omitempty"`
+	LifecycleReason string     `json:"lifecycle_reason,omitempty"`
+	LifecycleBy     string     `json:"lifecycle_by,omitempty"`
+	ResolvesVia     string     `json:"resolves_via,omitempty"`
+	// FiledBy names who filed the item. It rides only the item.add event that first writes
+	// the item and is never stored on the row or carried to a later event.
+	FiledBy string `json:"filed_by,omitempty"`
+	// HandAction is the kind (1 to 7) of the operator hand action the event records. Like
+	// FiledBy it describes the one event that carries it.
+	HandAction int         `json:"hand_action,omitempty"`
+	Finding    *Finding    `json:"finding,omitempty"`
+	Criteria   []criterion `json:"criteria"`
+	BlockedBy  []string    `json:"blocked_by"`
+	After      []string    `json:"after,omitempty"`
+	DesignDoc  string      `json:"design_doc,omitempty"`
 	// AllowedPaths is the item's fence: the repo-relative path prefixes a run's change
 	// may include (design §3's Fence section). An item that names none has no fence, which
 	// is legal to store — an item outlives any one run — and refused by staging, where a
@@ -102,6 +109,15 @@ type criterion struct {
 // fixture cannot construct a state the write face would reject (lanes §1, OQ-L2).
 func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envelope, error) {
 	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{})
+}
+
+// SyncFiler names document sync as the filer of an item it first writes.
+const SyncFiler = "sync"
+
+// ApplyFiledBy is Apply for a producer that files items: the item.add event it writes
+// for a new item records `filed_by`, and an operator's filing records hand-action kind 7.
+func ApplyFiledBy(ctx context.Context, tx *store.Tx, env record.Envelope, by string) (record.Envelope, error) {
+	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by})
 }
 
 // ApplyWithReceipt records an authorized finished-state move with its reason and actor.
@@ -166,6 +182,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = "", "", "", ""
 	payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
 	payload.Finding = nil
+	filedBy := strings.TrimSpace(receipt.FiledBy)
+	if filedBy == "" {
+		filedBy = strings.TrimSpace(payload.FiledBy)
+	}
+	payload.FiledBy, payload.HandAction = "", 0
 	if existing {
 		stored, storedAt, err := readStoredItem(tx.Reader(), payload.ItemID)
 		if err != nil {
@@ -282,6 +303,13 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	payload.UpdatedAt = env.CreatedAt.UTC().Format(time.RFC3339)
+	if !existing {
+		payload.FiledBy = filedBy
+		payload.HandAction = int(handaction.For(filedBy, receipt.HandAction, handaction.FileReadyWork))
+	}
+	if existing && from != payload.State && d.IsFinished(payload.State) {
+		payload.HandAction = int(handaction.For(receipt.By, receipt.HandAction, FinishHandAction(payload.State, receipt)))
+	}
 	var eventPayload any = payload
 	if from != payload.State && d.IsFinished(from) {
 		eventPayload = lifecycleEvent(payload, "state", receipt.Reason, receipt.By)
@@ -290,6 +318,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err != nil {
 		return record.Envelope{}, Internalf("encoding the stored record: %v", err)
 	}
+	payload.FiledBy, payload.HandAction = "", 0
 	kind := AddKind
 	if existing {
 		kind = UpdateKind
