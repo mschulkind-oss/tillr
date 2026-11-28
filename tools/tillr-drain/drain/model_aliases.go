@@ -62,6 +62,7 @@ const (
 	ReasonRunLive                 = drainmodel.ReasonRunLive
 	ReasonNoFence                 = drainmodel.ReasonNoFence
 	ReasonForkHeld                = drainmodel.ReasonForkHeld
+	ReasonPathHeld                = drainmodel.ReasonPathHeld
 	ReasonInfraExhausted          = drainmodel.ReasonInfraExhausted
 	ReasonRetry                   = drainmodel.ReasonRetry
 	ReasonReturned                = drainmodel.ReasonReturned

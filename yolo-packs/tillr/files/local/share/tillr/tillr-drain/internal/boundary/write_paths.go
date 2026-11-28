@@ -1,0 +1,132 @@
+package boundary
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr/packmirror"
+)
+
+const workflowsSourceRoot = "config/tillr/workflows/"
+
+// NormalizeWritePaths returns the repository-relative file paths in stable,
+// first-seen, deduplicated order. It refuses an empty string, ".", "..", a leading or
+// trailing slash, parent traversal, a glob metacharacter (*, ?, [), and a path that
+// names an existing directory under root.
+func NormalizeWritePaths(root string, paths []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, raw := range paths {
+		switch {
+		case raw == "":
+			return nil, fmt.Errorf("write path is empty")
+		case raw == "." || raw == "..":
+			return nil, fmt.Errorf("write path %q is not a file", raw)
+		case strings.HasPrefix(raw, "/") || strings.HasSuffix(raw, "/"):
+			return nil, fmt.Errorf("write path %q has a leading or trailing slash", raw)
+		case strings.ContainsAny(raw, "*?["):
+			return nil, fmt.Errorf("write path %q holds a glob metacharacter", raw)
+		}
+		for _, part := range strings.Split(filepath.ToSlash(raw), "/") {
+			if part == ".." {
+				return nil, fmt.Errorf("write path %q traverses to a parent", raw)
+			}
+		}
+		p := filepath.ToSlash(filepath.Clean(raw))
+		if p == "." || p == ".." || strings.HasPrefix(p, "../") || strings.HasPrefix(p, "/") {
+			return nil, fmt.Errorf("write path %q is not a repository file", raw)
+		}
+		if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err == nil && fi.IsDir() {
+			return nil, fmt.Errorf("write path %q is a directory", raw)
+		}
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// ClaimCompanionPaths returns paths plus the 1-to-1 pack-mirror companion of each
+// path, in either direction, deduplicated and in stable order. It never adds a
+// companion for the support revision stamp, the web build output, SKILL.md,
+// tillrdocs/ or a module README.md; such a path is claimed only when the input names it.
+func ClaimCompanionPaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	seen := map[string]bool{}
+	add := func(p string) {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	for _, p := range paths {
+		add(p)
+		if c, ok := companionPath(p); ok {
+			add(c)
+		}
+	}
+	return out
+}
+
+func companionPath(p string) (string, bool) {
+	if p == packmirror.SupportRevisionRelPath {
+		return "", false
+	}
+	if rel, ok := strings.CutPrefix(p, workflowsSourceRoot); ok {
+		if mirroredRel(rel) {
+			return TillrMirrorRoot + packmirror.WorkflowsMount + "/" + rel, true
+		}
+		return "", false
+	}
+	if rest, ok := strings.CutPrefix(p, "tools/"); ok {
+		module, rel, ok := strings.Cut(rest, "/")
+		if ok && mirroredModule(module) && mirroredRel(rel) {
+			return TillrMirrorRoot + module + "/" + rel, true
+		}
+		return "", false
+	}
+	if rest, ok := strings.CutPrefix(p, TillrMirrorRoot); ok {
+		module, rel, ok := strings.Cut(rest, "/")
+		if !ok || !mirroredRel(rel) {
+			return "", false
+		}
+		if module == packmirror.WorkflowsMount {
+			return workflowsSourceRoot + rel, true
+		}
+		if mirroredModule(module) {
+			return "tools/" + module + "/" + rel, true
+		}
+	}
+	return "", false
+}
+
+func mirroredModule(module string) bool {
+	if module == packmirror.LoopModule {
+		return true
+	}
+	for _, shipped := range packmirror.Shipped {
+		if module == shipped {
+			return true
+		}
+	}
+	return false
+}
+
+// mirroredRel reports whether a module-relative path is a plain mirrored file, not
+// derived output or a document the pack owns separately.
+func mirroredRel(rel string) bool {
+	switch {
+	case rel == "" || rel == "README.md" || rel == "SKILL.md" || strings.HasSuffix(rel, "/SKILL.md"):
+		return false
+	case rel == "buildstamp/support-revision" || strings.HasSuffix(rel, "/support-revision"):
+		return false
+	case packmirror.IsGeneratedWebDistPath(rel):
+		return false
+	case strings.HasPrefix(rel, "tillrdocs/"):
+		return false
+	}
+	return true
+}

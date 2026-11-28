@@ -114,6 +114,7 @@ var Rules = map[string]Rule{
 	"awaiting-oq-qm2":           {"needs you", "queue", "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md"},
 	"awaiting-oq-qm3":           {"needs you", "queue", "owner; answer OQ-QM3 in docs/design/tillr-queue-mirrors-designs.md"},
 	"fork-held":                 {"waits on work", "queue", "the fork lane landing the shared patch branch; the next pass"},
+	"shared-path-held":          {"waits on work", "queue", "the active lane or landing holding the shared file; the next pass"},
 	"failover":                  {"ready", "queue", "the next pass"},
 	"seat-degraded":             {"ready", "queue", "the next pass"},
 	"infrastructure-repeat":     {"needs you", "backend", "the operator: repair the repeated fault, then acknowledge the item fault"},

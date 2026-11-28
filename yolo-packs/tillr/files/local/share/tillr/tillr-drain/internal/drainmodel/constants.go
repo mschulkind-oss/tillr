@@ -64,6 +64,7 @@ const (
 	ReasonRunLive                 = "run-live"
 	ReasonNoFence                 = "no-fence"
 	ReasonForkHeld                = "fork-held"
+	ReasonPathHeld                = "shared-path-held"
 	ReasonInfraExhausted          = "run-infra-exhausted"
 	ReasonRetry                   = "operator-retry"
 	ReasonReturned                = "returned-with-evidence"

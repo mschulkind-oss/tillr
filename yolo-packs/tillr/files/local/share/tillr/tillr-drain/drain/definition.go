@@ -35,6 +35,7 @@ var landingHolds = map[string]string{
 	RefusalDeliveryOrder:      "",
 	ReasonNoFence:             definition.PrerequisiteFence,
 	ReasonForkHeld:            "",
+	ReasonPathHeld:            "",
 	ReasonTrunkBroken:         "",
 	ReasonObstacleTrunk:       "",
 	ReasonConflictFix:         "",
