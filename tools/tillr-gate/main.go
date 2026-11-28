@@ -40,6 +40,7 @@ var faces = map[string]func([]string) int{
 	"classify":      classifyFace,
 	"disabled-args": disabledArgsFace,
 	"enable":        enableFace,
+	"forget":        forgetFace,
 	"go-affected":   goAffectedFace,
 	"plan":          planFace,
 	"run":           runFace,
@@ -73,7 +74,7 @@ func run(args []string) int {
 
 // faceNames lists the faces in a fixed order, so the usage line is stable.
 func faceNames() string {
-	return "change, change-gate, checks, classify, disabled-args, enable, go-affected, plan, run, shadow, shards, tree-check"
+	return "change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, plan, run, shadow, shards, tree-check"
 }
 
 // parseFlags parses one face's flags and reports whether it has already answered the

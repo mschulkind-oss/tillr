@@ -119,7 +119,7 @@ func memoryStore(t *testing.T, root string) resultStore {
 }
 func memoryFiles(t *testing.T, store resultStore) []os.DirEntry {
 	t.Helper()
-	files, err := os.ReadDir(store.dir)
+	files, err := os.ReadDir(store.keyDir())
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -198,7 +198,7 @@ func TestMemoryPassReuseColdAndOptOut(t *testing.T) {
 	if files := memoryFiles(t, store); len(files) != 1 || !strings.HasSuffix(files[0].Name(), ".pass.json") {
 		t.Fatalf("store files: %v", files)
 	}
-	if err := os.RemoveAll(store.dir); err != nil {
+	if err := os.RemoveAll(store.evidenceRoot()); err != nil {
 		t.Fatal(err)
 	}
 	cold, err := memoryRun(t, root, tree, check)
@@ -237,7 +237,7 @@ func TestMemoryFailRetriesAndFlakyPass(t *testing.T) {
 	if len(files) != 1 || !strings.HasSuffix(files[0].Name(), ".fail.json") {
 		t.Fatalf("fail files: %v", files)
 	}
-	failBefore, err := os.ReadFile(filepath.Join(store.dir, files[0].Name()))
+	failBefore, err := os.ReadFile(filepath.Join(store.keyDir(), files[0].Name()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestMemoryFailRetriesAndFlakyPass(t *testing.T) {
 	if err != nil || passed.Memory != "flaky" || passed.FailTime == "" || passed.PassTime == "" {
 		t.Fatalf("flaky: %+v %v", passed, err)
 	}
-	failAfter, _ := os.ReadFile(filepath.Join(store.dir, files[0].Name()))
+	failAfter, _ := os.ReadFile(filepath.Join(store.keyDir(), files[0].Name()))
 	if string(failAfter) != string(failBefore) {
 		t.Fatal("pass modified fail file")
 	}
@@ -364,7 +364,7 @@ func TestMemoryUnboundDirtyTrackedColdAndUntracked(t *testing.T) {
 	if err == nil || got.Result != ResultFail || got.Memory == "remembered" {
 		t.Fatalf("restored: %+v %v", got, err)
 	}
-	if err := os.RemoveAll(store.dir); err != nil {
+	if err := os.RemoveAll(store.evidenceRoot()); err != nil {
 		t.Fatal(err)
 	}
 	cold, err := memoryRun(t, root, tree, check)
@@ -584,7 +584,7 @@ func TestMemoryMissingVersionAndCorruptStoreAreErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := memoryStore(t, root)
-	memoryWrite(t, filepath.Join(store.dir, got.Fingerprint+".pass.json"), "invalid")
+	memoryWrite(t, filepath.Join(store.keyDir(), got.Fingerprint+".pass.json"), "invalid")
 	got, err = memoryRun(t, root, tree, check)
 	if err == nil || got.Result != ResultError {
 		t.Fatalf("corrupt store silently ignored: %+v %v", got, err)

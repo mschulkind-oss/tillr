@@ -213,7 +213,7 @@ tillr-gate checks --base <lane-base> --head <candidate-head> --logs <run>/change
 
 The repository’s change declarations cover commit identity, commit citations, rendering
 changed Markdown, elapsed-time waits in tests, the fast-budget total, and refusing newly
-added TypeScript files over 3,000 lines. The [loop’s default judge](change-gate.py)
+added TypeScript files over 3,000 lines. The loop’s default judge (`change-gate.py`)
 runs the change declarations and the fast tree checks, and nothing else; it exits with the
 runner's verdict.
 
@@ -258,11 +258,22 @@ fingerprint contradicts itself.
 ```sh
 tillr-gate classify
 tillr-gate enable
+tillr-gate forget
 ```
 
 `enable` records a repaired disabling episode under `enabled/`, moves that episode's
 contradicting records and copied logs into `resolved/`, and removes the active marker when
 it still holds the named episode.
+
+Remembered tree-check passes and failures live in the evidence registry,
+`<git-common-dir>/tillr-gate/evidence/`: `by-key/<fingerprint>.{pass,fail}.json` (Format 3,
+each written by temporary file and rename, a failure embedding its failing cases,
+`log_sha256` and a bounded excerpt), `by-commit/<commit_sha>.json` (every check known for a
+commit) and `logs/<fingerprint>-<run id>.log`. An entry is written only when the inputs are
+clean before and after the run and the recomputed fingerprint is unchanged, and never when
+`TILLR_RUN_ID` is set. `forget --fingerprint <fingerprint>` writes a tombstone beside the
+entries: records written before it stop counting, so the check runs again, and the old pair
+is not a contradiction and disables nothing.
 
 ## Sharded Go test runs
 

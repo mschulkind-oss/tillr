@@ -298,6 +298,16 @@ type storedResult struct {
 	RecordedAt string `json:"recorded_at,omitempty"`
 	Tree       string `json:"tree"`
 	LogRef     string `json:"log_ref,omitempty"`
+
+	// Format 3 evidence fields.
+	Format      int           `json:"format,omitempty"`
+	Fingerprint string        `json:"fingerprint,omitempty"`
+	Commit      string        `json:"commit,omitempty"`
+	Command     []string      `json:"command,omitempty"`
+	LogCopy     string        `json:"log_copy,omitempty"`
+	LogSHA256   string        `json:"log_sha256,omitempty"`
+	Cases       []failingCase `json:"cases,omitempty"`
+	Excerpt     string        `json:"excerpt,omitempty"`
 }
 
 func canonicalUTCTime(value string) (string, error) {
@@ -311,18 +321,22 @@ func canonicalUTCTime(value string) (string, error) {
 	return parsed.UTC().Format(time.RFC3339Nano), nil
 }
 
-type resultStore struct{ dir string }
+type resultStore struct {
+	dir      string // the results directory: disabled/, enabled/, resolved/ and locks/
+	evidence string // the evidence registry; empty derives it from dir
+}
 
 func openResultStore(root string) (resultStore, error) {
 	common, err := memoryGitOutput(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return resultStore{}, err
 	}
-	return resultStore{dir: filepath.Join(strings.TrimSpace(string(common)), "tillr-gate", "results")}, nil
+	base := filepath.Join(strings.TrimSpace(string(common)), "tillr-gate")
+	return resultStore{dir: filepath.Join(base, "results"), evidence: filepath.Join(base, "evidence")}, nil
 }
 func (store resultStore) read(key string) (*storedResult, *storedResult, error) {
 	read := func(suffix string, want checkresult.Outcome) (*storedResult, error) {
-		path := filepath.Join(store.dir, key+"."+suffix+".json")
+		path := store.keyPath(key, suffix)
 		raw, err := os.ReadFile(path)
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -333,6 +347,9 @@ func (store resultStore) read(key string) (*storedResult, *storedResult, error) 
 		var result storedResult
 		if err := json.Unmarshal(raw, &result); err != nil {
 			return nil, fmt.Errorf("reading %s: %w", path, err)
+		}
+		if result.Format != 0 && result.Format != evidenceFormat {
+			return nil, fmt.Errorf("invalid result file %s: format %d", path, result.Format)
 		}
 		if result.Time == "" {
 			result.Time = result.RecordedAt
@@ -355,6 +372,14 @@ func (store resultStore) read(key string) (*storedResult, *storedResult, error) 
 			return nil, fmt.Errorf("invalid time in %s: %w", path, err)
 		}
 		result.Time = canonical
+		// A tombstone retires every record written at or before it.
+		if forgot, err := store.readTombstone(key); err != nil {
+			return nil, err
+		} else if !forgot.IsZero() {
+			if written, err := time.Parse(time.RFC3339Nano, canonical); err == nil && !written.After(forgot) {
+				return nil, nil
+			}
+		}
 		return &result, nil
 	}
 	pass, err := read(ResultPass, checkresult.Pass)
@@ -380,14 +405,16 @@ func (store resultStore) publish(key string, result storedResult) error {
 	default:
 		return fmt.Errorf("cannot store result %q", result.Result)
 	}
-	if err := os.MkdirAll(store.dir, 0755); err != nil {
+	result.Format = evidenceFormat
+	dir := store.keyDir()
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 	raw, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-	file, err := os.CreateTemp(store.dir, ".result-")
+	file, err := os.CreateTemp(dir, ".result-")
 	if err != nil {
 		return err
 	}
@@ -403,7 +430,7 @@ func (store resultStore) publish(key string, result storedResult) error {
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return os.Rename(file.Name(), filepath.Join(store.dir, key+"."+suffix+".json"))
+	return os.Rename(file.Name(), store.keyPath(key, suffix))
 }
 
 type treeMemory struct {
@@ -603,16 +630,42 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 		outcome.UnboundPath = "needed ref or tool identity"
 		return outcome, nil
 	}
+	if workerRun() {
+		// A worker's own run is never registry evidence (D-ER1, D-ER10).
+		outcome.Memory = "not remembered"
+		outcome.UnboundPath = "worker run"
+		return outcome, nil
+	}
 	result := storedResult{
-		CheckID:    check.CheckID,
-		Result:     outcome.Result,
-		DurationMS: outcome.DurationMS,
-		Time:       time.Now().UTC().Format(time.RFC3339Nano),
-		Tree:       memory.tree,
-		LogRef:     outcome.LogRef,
+		CheckID:     check.CheckID,
+		Result:      outcome.Result,
+		DurationMS:  outcome.DurationMS,
+		Time:        time.Now().UTC().Format(time.RFC3339Nano),
+		Tree:        memory.tree,
+		LogRef:      outcome.LogRef,
+		Fingerprint: key,
+		Command:     check.Command,
+	}
+	if head, err := memoryGitOutput(root, "rev-parse", "HEAD"); err == nil {
+		result.Commit = strings.TrimSpace(string(head))
+	}
+	if outcome.LogRef != "" {
+		runID := fmt.Sprintf("gate-%d-%d", time.Now().UnixNano(), os.Getpid())
+		if copied, sum, err := memory.store.archiveLog(key, runID, outcome.LogRef); err == nil {
+			result.LogCopy, result.LogSHA256 = copied, sum
+		}
+		if fresh.Outcome == checkresult.Fail {
+			result.Cases = parseFailingCases(outcome.LogRef)
+			result.Excerpt = logExcerpt(outcome.LogRef)
+		}
 	}
 	if err := memory.store.publish(key, result); err != nil {
 		return outcome, err
+	}
+	if result.Commit != "" {
+		if err := memory.store.recordCommit(result.Commit, memory.tree, result, key); err != nil {
+			return outcome, err
+		}
 	}
 	// This read is for reporting, not merging. The separate files are what preserve
 	// an opposite publication between the earlier read and this writer's rename.

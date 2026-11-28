@@ -125,14 +125,14 @@ func TestStoredRecordLogRefAndLegacyRecordCompatibility(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("checks --fast-tree exited %d: %s\n%s", code, stderr, stdout)
 	}
-	entries, err := os.ReadDir(storeDir)
+	entries, err := os.ReadDir(keyDirOf(storeDir))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var passFile string
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".pass.json") {
-			passFile = filepath.Join(storeDir, entry.Name())
+			passFile = filepath.Join(keyDirOf(storeDir), entry.Name())
 		}
 	}
 	if passFile == "" {
@@ -251,7 +251,7 @@ func TestClassifyStoreContradictionWritesMarkerAndCopiesLogsBeforeCleanup(t *tes
 	freshPassLog := filepath.Join(t.TempDir(), "fresh-pass.log")
 	storeWriteFile(t, storedFailLog, "stored fail log\n")
 	storeWriteFile(t, freshPassLog, "fresh pass log\n")
-	storeWriteJSON(t, filepath.Join(altStore, res.Fingerprint+".fail.json"), map[string]any{
+	storeWriteJSON(t, filepath.Join(keyDirOf(altStore), res.Fingerprint+".fail.json"), map[string]any{
 		"check_id":    "fast-sample",
 		"result":      "fail",
 		"duration_ms": 12,
@@ -389,7 +389,7 @@ func TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint(t *testin
 	}
 
 	// Per-unit explicit fingerprint on `documents` (P5) disables `documents` whole-check on contradiction.
-	storeWriteJSON(t, filepath.Join(storeDir, "doc-unit-key-1.pass.json"), map[string]any{
+	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), "doc-unit-key-1.pass.json"), map[string]any{
 		"check_id":    "documents",
 		"result":      "pass",
 		"duration_ms": 5,
@@ -495,7 +495,7 @@ func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t 
 	fp := first[0].Fingerprint
 	tree := storeGit(t, root, "rev-parse", "HEAD^{tree}")
 	// Also write the matching fail record as a runner would have published before repair.
-	storeWriteJSON(t, filepath.Join(storeDir, fp+".fail.json"), map[string]any{
+	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), fp+".fail.json"), map[string]any{
 		"check_id":    "fast-sample",
 		"result":      "fail",
 		"duration_ms": 10,
@@ -527,7 +527,7 @@ func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t 
 		t.Fatalf("expected marker %s to be removed, stat err=%v", markerPath, err)
 	}
 	for _, suffix := range []string{".pass.json", ".fail.json"} {
-		if _, err := os.Stat(filepath.Join(storeDir, fp+suffix)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(keyDirOf(storeDir), fp+suffix)); !os.IsNotExist(err) {
 			t.Fatalf("expected %s%s moved out of lookup dir", fp, suffix)
 		}
 	}
@@ -550,7 +550,7 @@ func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t 
 	}
 
 	// Pre-run query now answers unobserved; a post-repair fail + stale pre-repair cached pass does NOT re-disable.
-	storeWriteJSON(t, filepath.Join(storeDir, fp+".fail.json"), map[string]any{
+	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), fp+".fail.json"), map[string]any{
 		"check_id":    "fast-sample",
 		"result":      "fail",
 		"duration_ms": 9,
@@ -602,7 +602,7 @@ func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t 
 	if err := json.Unmarshal(rawMarker, &active); err != nil || active.Episode != ep2Got[0].Episode {
 		t.Fatalf("newer marker altered by late enable: %+v (%v)", active, err)
 	}
-	if _, err := os.Stat(filepath.Join(storeDir, fp+".fail.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(keyDirOf(storeDir), fp+".fail.json")); err != nil {
 		t.Fatalf("newer episode fail record should remain in lookup dir: %v", err)
 	}
 }
@@ -626,4 +626,13 @@ func TestPlainClassifyWithoutRepoOrStoreStaysPure(t *testing.T) {
 	if strings.TrimSpace(stdout) != `[{"outcome":"pass","detail":"passed"}]` {
 		t.Fatalf("plain classify leaked store state: %s", stdout)
 	}
+}
+
+// keyDirOf is where the evidence registry keeps by-key records for a results directory:
+// the sibling `evidence` when the directory is called `results`, a child otherwise.
+func keyDirOf(results string) string {
+	if filepath.Base(results) == "results" {
+		return filepath.Join(filepath.Dir(results), "evidence", "by-key")
+	}
+	return filepath.Join(results, "evidence", "by-key")
 }

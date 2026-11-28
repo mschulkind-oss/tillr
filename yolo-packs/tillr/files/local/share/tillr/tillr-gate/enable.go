@@ -248,7 +248,7 @@ func moveIntoArchiveIfPresent(src, archiveDir string) error {
 }
 
 func (store resultStore) archiveMatchingResultFile(fp, suffix, wantTime, archiveDir string, unconditional bool) error {
-	src := filepath.Join(store.dir, fp+"."+suffix+".json")
+	src := store.keyPath(fp, suffix)
 	raw, err := os.ReadFile(src)
 	if err != nil {
 		if os.IsNotExist(err) {

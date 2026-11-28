@@ -40,6 +40,8 @@ func TestMain(m *testing.M) {
 
 // runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
 func runTests(m *testing.M) int {
+	// A lane worker runs with TILLR_RUN_ID set, which would stop every publish test.
+	os.Unsetenv("TILLR_RUN_ID")
 	root := scratchRoot()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return 1
