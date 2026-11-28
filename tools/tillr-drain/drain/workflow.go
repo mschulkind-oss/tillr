@@ -419,12 +419,13 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 		}
 		nextBase := base
 		finishedStage := d.Workflow.Stages[d.NodeIndex]
-		if blocked && (l.nonLanding || (finishedStage.Access == "read_only" && (classificationNode(finishedStage) || next.NodeBaseSHA == base))) {
-			// Free the lane while waiting for the dependency so the dependency itself
-			// can run on this lane. When no write stage has committed yet, clear the
-			// recorded base so the next step starts from the trunk after the dependency lands.
+		// A read-only stage that left nothing committed holds no lane: the successor
+		// restages on the current trunk tip when it next dispatches, whether or not it
+		// is held on a dependency. The first writing stage's base is cut from that tip.
+		uncommitted := finishedStage.Access == "read_only" && (classificationNode(finishedStage) || next.NodeBaseSHA == base)
+		if (blocked && l.nonLanding) || (uncommitted && !l.nonLanding) {
 			released = true
-			if classificationNode(finishedStage) || (d.NodeIndex == 0 && finishedStage.Access == "read_only") {
+			if classificationNode(finishedStage) || (finishedStage.Access == "read_only" && (!l.nonLanding || d.NodeIndex == 0)) {
 				nextBase = ""
 				next.NodeBaseSHA = ""
 				next.FreshNodeStage = true

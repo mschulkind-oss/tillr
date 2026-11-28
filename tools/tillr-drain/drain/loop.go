@@ -2428,10 +2428,10 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			if !revertedSession {
 				spec.Continue = spec.Continue || (decision.NodeIndex > 0 && !freshRetry && !freshCandidateReturn && decision.RetryCandidate == nil) || decision.WorkflowRestart
 			}
-			if decision.NodeIndex == 1 && spec.KeptHeadSHA == "" &&
-				((classificationNode(decision.Workflow.Stages[0]) &&
+			if decision.NodeIndex >= 1 && spec.KeptHeadSHA == "" &&
+				((decision.NodeIndex == 1 && classificationNode(decision.Workflow.Stages[0]) &&
 					(l.laneForkTarget(decision.LaneID) == "" || (decision.Reason == "workflow-next-node" && decision.NodeStartRunID == ""))) ||
-					(decision.FreshNodeStage && decision.Reason == "workflow-next-node" && decision.NodeStartRunID == "")) {
+					(decision.FreshNodeStage && decision.RetryCandidate == nil && decision.Returned == nil && decision.Reason == "workflow-next-node" && decision.NodeStartRunID == "")) {
 				// A fresh successor may have reclaimed a different lane. The
 				// classifier's or released read-only first stage's repository base
 				// and a prior item's target marker do not establish the next writer's base.
