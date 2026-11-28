@@ -2806,4 +2806,5 @@ kbd {
 .design-rollup__running { background: #3182ce; }
 .design-rollup__waiting { background: #d69e2e; }
 .design-rollup__tasks { margin: 0.3rem 0 0 1rem; padding: 0; list-style: none; }
+.question-controls { display: inline-flex; gap: 0.3rem; align-items: center; flex-wrap: wrap; margin-top: 0.2rem; }
 .roadmap__entries li { margin: 0.4rem 0; }

@@ -24,6 +24,7 @@ import type {
   WhySource,
   DocumentIndexStatus,
   QuestionsData,
+  QuestionWaitBody,
   RoadmapData,
   RunData,
   SnapshotData,
@@ -71,6 +72,17 @@ export async function placeItem(id: string, destination: ItemPlacement): Promise
 }
 
 export const fetchRoadmap = (signal?: AbortSignal) => read<RoadmapData>("/api/v1/roadmap", signal);
+
+/** Add, drop or clear one task's recorded question waits (write mode only). */
+export async function postQuestionWait(itemId: string, body: QuestionWaitBody): Promise<void> {
+  const response = await fetch(`/api/v1/items/${encodeURIComponent(itemId)}/question-wait`, {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body),
+  });
+  if (response.ok) return;
+  let failure: Partial<ApiFailure> = {};
+  try { failure = await response.json() as ApiFailure; } catch { /* the status line is the message */ }
+  throw new ApiError(failure.error?.code ?? "http_error", failure.error?.message ?? `${response.status} ${response.statusText}`, response.status);
+}
 
 export const fetchDesigns = (signal?: AbortSignal) => read<DesignsData>("/api/v1/designs", signal);
 

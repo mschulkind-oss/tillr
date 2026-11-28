@@ -151,6 +151,9 @@ export interface RoadmapEntry {
 }
 export interface RoadmapData { entries: RoadmapEntry[] }
 
+/** POST /api/v1/items/{id}/question-wait: one override; the reason is required, as with `tillr item wait-question --reason`. */
+export type QuestionWaitBody = { op: "add" | "drop"; ref: string; reason: string } | { op: "none"; reason: string };
+
 export interface WaitingRow {
   /** The open questions a question-held task waits on (`question_holds` in the drain's own why). */
   question_refs?: QuestionRef[];

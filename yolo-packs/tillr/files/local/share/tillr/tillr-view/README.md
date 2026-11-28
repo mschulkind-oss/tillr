@@ -16,7 +16,8 @@
 `tillr-view` renders a store's status and event log from a store snapshot or from a stream
 of records, answers what is running right now, and serves the same answers over HTTP. It
 keeps its own store handle read-only, so reads remain safe while writers run.
-With `serve --write`, it also delegates item placement and idea saving to the item command.
+With `serve --write`, it also delegates item placement, idea saving and question-wait
+overrides to the item command.
 
 The design that splits this surface into `--help`, this README and the composition
 skill is [`docs/reference/tillr-distribution.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md).
@@ -907,8 +908,30 @@ the task questions `question_holds`), not `/api/v1/waiting`; the pages draw a ro
 as a segmented landed / running / waiting bar that expands to the design's tasks, and each
 question as an `#OQ-*` chip linking into Vantage. Only `tillr view waiting` and
 `GET /api/v1/waiting` carry `question_refs` and `rollup` from this program's own reading of
-the recorded waits. The Roadmap tab (`/roadmap`) reads `GET /api/v1/roadmap`. These views
-only read; they have no control that changes a task's waits.
+the recorded waits. The Roadmap tab (`/roadmap`) reads `GET /api/v1/roadmap`.
+
+### Question-wait overrides under `--write`
+
+Read-only, these views have no control that changes a task's waits. Under `serve --write`,
+each question-held task (its own row, and its line in an expanded design bar) gains a
+**reason** field and **Release `<OQ-id>`** (one per question), **Release all** (when it
+waits on more than one) and **Hold** (with a `<doc>#<id>` field) buttons. Every button stays
+disabled until a reason is typed, because the server and `tillr-item wait-question` both
+require one. A click posts `POST /api/v1/items/{id}/question-wait` with exactly one of:
+
+```json
+{"op":"drop","ref":"<doc>#<id>","reason":"..."}
+{"op":"none","reason":"..."}
+{"op":"add","ref":"<doc>#OQ-id","reason":"...","quote":"optional: an unmarked heading's question"}
+```
+
+The server checks origin, content type and size as for placement, then refuses a body with
+unknown fields, an unknown `op`, a missing or ref-less `<doc>#<id>`, a `quote` on anything
+but `add`, or an empty or blank `reason` (400 `bad-request`, message `reason is required`).
+It then runs `tillr-item wait-question --item <id> --reason <reason> --by owner` with
+`--drop`, `--none` or `--add` (and `--quote`), which records the row in
+`item_question_overrides`; an unknown item is 404 `unknown-item`. The page refetches its rows
+after a recorded change and shows the server's message after a refusal.
 
 ## What it refuses
 

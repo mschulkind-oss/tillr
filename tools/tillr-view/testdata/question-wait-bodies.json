@@ -1,0 +1,5 @@
+{
+  "drop": {"op": "drop", "ref": "docs/design/gaps.md#OQ-2", "reason": "t4 only reads the index; OQ-2 gates t5"},
+  "none": {"op": "none", "reason": "t5 depends on no open question"},
+  "add": {"op": "add", "ref": "docs/design/gaps.md#OQ-9", "reason": "t4 assumes the OQ-9 answer"}
+}

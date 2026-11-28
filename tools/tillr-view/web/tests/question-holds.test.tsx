@@ -1,7 +1,12 @@
 // Slice 4 of the per-step question holds design: a partly built design's bar and tasks,
-// each task's question links, no override controls, and the Roadmap tab.
+// each task's question links, the Roadmap tab, and the --write override controls (absent
+// in read-only mode; each posts a reason, as tools/tillr-view/testdata/question-wait-bodies.json
+// records and question_wait_http_test.go proves the server accepts).
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App } from "../src/App";
@@ -103,4 +108,71 @@ test("Home and Items show the drain why's question_holds as Vantage chips", () =
   window.history.replaceState(null, "", "/items?state=unlanded");
   render(<ItemsView waiting={[whyRow]} vantageBaseUrl={vantage} />);
   expect(document.querySelector('tr[data-row-id="item-gaps-t5"]')!.textContent).toContain("title of OQ-3");
+});
+
+// The bodies the server's own test feeds through parseQuestionWaitRequest and the live handler.
+const serverBodies = JSON.parse(readFileSync(join(__dirname, "../../testdata/question-wait-bodies.json"), "utf8")) as Record<"drop" | "none" | "add", { op: string; ref?: string; reason: string }>;
+
+function stubQuestionWait() {
+  const posted: unknown[] = [];
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toMatch(/^\/api\/v1\/items\/[^/]+\/question-wait$/);
+    expect(init?.method).toBe("POST");
+    posted.push(JSON.parse(String(init?.body)));
+    return new Response(JSON.stringify(envelope({ item_id: "x", op: "drop", ref: "", reason: "", actor: "owner" })));
+  });
+  vi.stubGlobal("fetch", fetch);
+  return { fetch, posted };
+}
+
+test("in write mode Release, Release all and Hold post the reason the server requires", async () => {
+  const { fetch, posted } = stubQuestionWait();
+  const changed = vi.fn();
+  window.history.replaceState(null, "", "/items?state=unlanded");
+  render(<ItemsView waiting={rows} vantageBaseUrl={vantage} writesEnabled onQuestionsChanged={changed} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show tasks" }));
+  // The design row's expanded tasks (each task also has its own row with the same controls).
+  const task = (id: string) => within(document.querySelector<HTMLElement>(`[data-task="${id}"]`)!);
+  const reasonFor = (id: string) => task(id).getByLabelText(`Reason for changing ${id}'s question waits`);
+  expect(task("item-gaps-t1").queryByRole("button", { name: /^Hold/ })).toBeNull();
+
+  const release = task("item-gaps-t4").getByRole("button", { name: "Release item-gaps-t4 from docs/design/gaps.md#OQ-2" }) as HTMLButtonElement;
+  expect(release.disabled).toBe(true);
+  fireEvent.click(release);
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.change(reasonFor("item-gaps-t4"), { target: { value: `  ${serverBodies.drop.reason} ` } });
+  fireEvent.click(release);
+  await waitFor(() => expect(posted).toEqual([serverBodies.drop]));
+  expect(fetch.mock.calls[0][0]).toBe("/api/v1/items/item-gaps-t4/question-wait");
+
+  const all = task("item-gaps-t5").getByRole("button", { name: "Release item-gaps-t5 from every question" }) as HTMLButtonElement;
+  expect(all.disabled).toBe(true);
+  fireEvent.change(reasonFor("item-gaps-t5"), { target: { value: serverBodies.none.reason } });
+  fireEvent.click(all);
+  await waitFor(() => expect(posted).toEqual([serverBodies.drop, serverBodies.none]));
+
+  const hold = task("item-gaps-t4").getByRole("button", { name: "Hold item-gaps-t4" }) as HTMLButtonElement;
+  fireEvent.change(task("item-gaps-t4").getByLabelText("Question to hold item-gaps-t4 on"), { target: { value: serverBodies.add.ref } });
+  expect(hold.disabled).toBe(true);
+  fireEvent.change(reasonFor("item-gaps-t4"), { target: { value: serverBodies.add.reason } });
+  fireEvent.click(hold);
+  await waitFor(() => expect(posted).toEqual([serverBodies.drop, serverBodies.none, serverBodies.add]));
+  for (const body of posted) expect(String((body as { reason?: string }).reason ?? "").trim()).not.toBe("");
+  expect(changed).toHaveBeenCalledTimes(3);
+});
+
+test("a refused override shows the server's message and the task row carries controls too", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: { code: "bad-request", message: "reason is required" } }), { status: 400 })));
+  render(<Home waiting={[rows[1]]} vantageBaseUrl={vantage} writesEnabled />);
+  fireEvent.change(screen.getByLabelText("Reason for changing item-gaps-t4's question waits"), { target: { value: "x" } });
+  fireEvent.click(screen.getByRole("button", { name: "Release item-gaps-t4 from docs/design/gaps.md#OQ-2" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("reason is required");
+});
+
+test("read-only Home carries no override control either", () => {
+  render(<Home waiting={rows} vantageBaseUrl={vantage} />);
+  fireEvent.click(screen.getByRole("button", { name: "Show tasks" }));
+  expect(screen.queryByRole("button", { name: /^Release/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Hold/ })).toBeNull();
+  expect(screen.queryByLabelText(/^Reason for changing/)).toBeNull();
 });
