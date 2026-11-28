@@ -951,6 +951,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		if footer != "done" && footer != "failed" && !noChangeAllowed {
 			if footer == "blocked" {
+				if obs := parseObstacle(log); obs.Kind == ObstacleDelivery && obs.Problem == "" && effectiveAccess == "write" {
+					c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: l.settleBase(d.LaneID, base), HeadSHA: head, BaseRef: l.lanePatchRef(d.LaneID)}
+					_, retained, err := l.settleDeliveryObstacle(ctx, c, d, obs, result, true)
+					if retained != "" && err == nil {
+						return true, retainedAfter(d.LaneID, retained)
+					}
+					return true, err
+				}
 				if detail, ok := needsCompanionPlanSliceHold(d, stage, log); ok {
 					if !l.nonLanding && (head != base || head != nodeBase || strings.TrimSpace(dirty) != "") {
 						if err := l.nodeOutcome(ctx, d, "refused"); err != nil {

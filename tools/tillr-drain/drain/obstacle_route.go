@@ -3,10 +3,14 @@ package drain
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // workerContract answers whether a run is a worker's under the obstacle contract
@@ -32,6 +36,15 @@ func (l *Loop) laneAttempted(ctx context.Context, lane, mainSHA string) bool {
 // and owner go to the design seat, or to the owner for a generated repair item, and so do a
 // generated item's tooling obstacle and a seat obstacle past the end of the escalation list.
 func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, lane, tick, mainSHA string, o Obstacle, result *LoopResult) (laneOutcome, bool) {
+	if o.Kind == ObstacleDelivery && o.Problem == "" {
+		target := l.laneTarget(lane)
+		c := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: l.settleBase(lane, mainSHA), HeadSHA: l.headOf(ctx, lane)}
+		_, retained, err := l.settleDeliveryObstacle(ctx, c, d, o, result, false)
+		if err != nil {
+			return laneOutcome{err: err}, true
+		}
+		return laneOutcome{stop: retained}, true
+	}
 	if !IsGeneratedItem(req.ItemID) {
 		if words, err := requestWordsFor(ctx, l.cfg.Store, req.ItemID); err == nil && words != nil {
 			return laneOutcome{}, false
@@ -166,4 +179,85 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 		return returnToWorker(fmt.Sprintf("The run on backend %s named a seat obstacle, so this item moves to backend %s for every later run until it lands, and that run starts fresh with this record. Tried: %s Missing: %s The previous run's work is kept as described below; reuse what is sound. %s", req.Backend, next, o.Field("TRIED"), o.Field("MISSING"), ObstacleContract), "seat:"+req.Backend), true
 	}
 	return laneOutcome{}, false
+}
+
+// settleDeliveryObstacle settles a complete `OBSTACLE: delivery` from a writing run, a
+// single worker's or a workflow node's (node). A delivery that does not apply goes back to
+// the same worker as a no-op refusal naming why. A valid one preserves the repository run's
+// work, records the fork delivery decision ("both" when work was preserved, fork first),
+// clears the repository workflow selection and the lane's session so the fork piece starts
+// fresh in its own checkout, and releases the lane. It answers the lane's retained stop, if any.
+func (l *Loop) settleDeliveryObstacle(ctx context.Context, c Candidate, d Decision, o Obstacle, result *LoopResult, node bool) (bool, string, error) {
+	if o.Kind != ObstacleDelivery || o.Problem != "" {
+		return false, "", nil
+	}
+	recorded, err := l.recordedDelivery(ctx, c.ItemID)
+	if err != nil {
+		return true, "", err
+	}
+	known, err := deliveryCatalog(l.cfg.Root)
+	if err != nil {
+		return true, "", err
+	}
+	dc := boundary.DeliveryObstacleCase{Fork: o.Field("FORK"), Known: known, GeneratedRepair: IsGeneratedRepair(c.ItemID), ForkStaged: l.laneForkTarget(c.LaneID) != "", Recorded: recorded}
+	outcome := func(name string) error {
+		if node {
+			return l.nodeOutcome(ctx, d, name)
+		}
+		return nil
+	}
+	if problem := dc.Problem(); problem != "" {
+		if err := outcome("refused"); err != nil {
+			return true, "", err
+		}
+		c.RefusalDetail = missingOutputDetail("the delivery obstacle does not apply: " + problem)
+		if err := l.refuse(ctx, c, result, RefusalNoOp); err != nil {
+			return true, "", err
+		}
+		l.forgetSegment(c.RunID)
+		if stop := l.abandon(ctx, c.LaneID, c.RunID, c.HeadSHA, "returned to its worker: delivery obstacle does not apply"); stop != "" || !node {
+			return true, stop, nil
+		}
+		return true, "", l.markExamined(ctx, d)
+	}
+	paths, err := l.uncommittedPaths(ctx, c.Worktree)
+	if err != nil {
+		return true, "", err
+	}
+	preserved := c.HeadSHA != c.BaseSHA || len(paths) > 0
+	if err := outcome("blocked"); err != nil {
+		return true, "", err
+	}
+	l.forgetSegment(c.RunID)
+	if stop := l.abandonFromBase(ctx, c.LaneID, c.RunID, c.HeadSHA, c.BaseSHA, "delivery obstacle: restaged onto fork "+dc.Fork); stop != "" {
+		return true, stop, nil
+	}
+	if err := l.recordDeliveryRestage(ctx, c.ItemID, dc.Decision(preserved)); err != nil {
+		return true, "", err
+	}
+	if err := os.Remove(filepath.Join(l.laneDirPath(c.LaneID), SessionIDFile)); err != nil && !os.IsNotExist(err) {
+		return true, "", err
+	}
+	l.reportf("loop: %s named a delivery obstacle: restaged onto fork %s\n", c.ItemID, dc.Fork)
+	if node {
+		return true, "", l.markExamined(ctx, d)
+	}
+	return true, "", nil
+}
+
+// recordDeliveryRestage appends the delivery decision and drops the repository run's
+// workflow selection, so the next pass plans the fork delivery from a clean graph.
+func (l *Loop) recordDeliveryRestage(ctx context.Context, itemID string, delivery deliveryDecision) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := appendEffectOn(tx, deliveryDecisionKind, "item", itemID, delivery, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE workflow_selections SET judge_graph='' WHERE item_id=?`, itemID)
+		return err
+	})
 }
