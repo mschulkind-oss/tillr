@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/record"
@@ -70,7 +71,39 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 			return record.Envelope{}, err
 		}
 	}
+	if err := addRequestFields(r, id, fields); err != nil {
+		return record.Envelope{}, err
+	}
 	return envelopeOf(RecordKind, "item-"+id, updatedAt, fields)
+}
+
+// addRequestFields sets request_words and filed_by on an item's fields. A document-backed
+// item has no request words, so both keys stay absent; filed_by resolves through RequestFiler.
+func addRequestFields(r *store.Reader, id string, fields map[string]json.RawMessage) error {
+	words, err := RequestWords(r, id)
+	if err != nil {
+		return err
+	}
+	if len(words) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(strings.ToValidUTF8(string(words), "\uFFFD"))
+	if err != nil {
+		return err
+	}
+	fields["request_words"] = raw
+	filer, err := RequestFiler(r, id)
+	if err != nil {
+		return err
+	}
+	if filer != "" {
+		raw, err = json.Marshal(filer)
+		if err != nil {
+			return err
+		}
+		fields["filed_by"] = raw
+	}
+	return nil
 }
 
 // ShowWithQuestions shares the same question source as the loop and view. The CLI
@@ -124,15 +157,10 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			fields[key] = value
 		}
 	}
-	filedBy, dedupKey, err := readRequestProvenance(r, id)
+	// request_words and filed_by came from ReadStored's fields (filed_by through RequestFiler).
+	_, dedupKey, err := readRequestProvenance(r, id)
 	if err != nil {
 		return record.Envelope{}, err
-	}
-	if filedBy != "" {
-		fields["filed_by"], err = json.Marshal(filedBy)
-		if err != nil {
-			return record.Envelope{}, err
-		}
 	}
 	if dedupKey != "" {
 		fields["dedup_key"], err = json.Marshal(dedupKey)

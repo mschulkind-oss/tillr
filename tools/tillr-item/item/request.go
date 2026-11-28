@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -407,6 +408,18 @@ func RequestWords(r *store.Reader, id string) ([]byte, error) {
 		return nil, Internalf("reading item %s's request words: %v", id, err)
 	}
 	return words, nil
+}
+
+// RequestFiler answers who filed the item, or "" when nothing recorded it: the request's
+// own filed_by, then the item row's, then the earliest non-empty placed_by on its
+// item.update events (requests filed before the column). It lives in requestmeta so
+// readers that must not register schema can share it.
+func RequestFiler(r *store.Reader, itemID string) (string, error) {
+	by, err := requestmeta.Filer(r, itemID)
+	if err != nil {
+		return "", Internalf("%v", err)
+	}
+	return by, nil
 }
 
 // The words are kept apart from the item definition, which sync and placement may rewrite;

@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/stop"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -1616,6 +1617,10 @@ type itemData struct {
 	LinkedAlerts   []watch.LinkedAlert `json:"linked_alerts"`
 	WorkSummary    string              `json:"work_summary"`
 	Split          *itemSplitView      `json:"split,omitempty"`
+	// RequestWords and FiledBy are a filed request's own words and who filed it; a
+	// document-backed item carries neither.
+	RequestWords string `json:"request_words,omitempty"`
+	FiledBy      string `json:"filed_by,omitempty"`
 }
 
 // verdictView preserves each recorded judgment, not just the criterion's current state.
@@ -1708,6 +1713,14 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	out.Idea, err = s.readIdeaWords(r, id)
 	if err != nil {
 		return nil, unreadable(err)
+	}
+	if words, err := requestmeta.Words(r, id); err != nil {
+		return nil, unreadable(err)
+	} else if len(words) > 0 {
+		out.RequestWords = strings.ToValidUTF8(string(words), "\uFFFD")
+		if out.FiledBy, err = requestmeta.Filer(r, id); err != nil {
+			return nil, unreadable(err)
+		}
 	}
 	var graph string
 	out.Item.SelectedWorkflow, out.Item.WorkflowSource, graph, err = workflowmeta.ReadSelection(r, id)
