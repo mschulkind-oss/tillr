@@ -1033,7 +1033,10 @@ func TestRestartInConsumerUsesPathProgramsWithoutTillrBuild(t *testing.T) {
 	}
 	logFile := filepath.Join(work, "drain.log")
 	drainStub := filepath.Join(binDir, "tillr-drain")
-	if err := os.WriteFile(drainStub, []byte(fmt.Sprintf("#!/bin/sh\necho \"$*\" > %q\n", logFile)), 0o755); err != nil {
+	// The shell creates a redirect's target empty before echo writes to it, so the
+	// stand-in writes a temporary name and renames it: the test's poll sees no file
+	// or the whole line, never the empty file between the create and the write.
+	if err := os.WriteFile(drainStub, []byte(fmt.Sprintf("#!/bin/sh\necho \"$*\" > %q.tmp\nmv %q.tmp %q\n", logFile, logFile, logFile)), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gateStub := filepath.Join(binDir, "tillr-gate")
