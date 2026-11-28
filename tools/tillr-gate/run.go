@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -587,6 +588,10 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	cmd := sources.Command(check.Command)
 	cmd.Dir = root
 	cmd.Env = checkEnv(check)
+	if tmp := makeCheckTmp(); tmp != "" {
+		defer os.RemoveAll(tmp)
+		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
+	}
 	var evidencePath string
 	if check.measureLanding && check.CheckID == "go-build" {
 		// The optional sidecar is private to this execution, never a cache input.
@@ -792,6 +797,31 @@ func checkEnv(check PlanCheck) []string {
 				}
 			}
 		}
+	}
+	return env
+}
+
+var checkTmpSeq atomic.Uint64
+
+// makeCheckTmp creates the private /tmp/tc-<pid>-<seq> directory one check
+// gets as TMPDIR and GOTMPDIR; it returns "" when it cannot be made.
+func makeCheckTmp() string {
+	dir := fmt.Sprintf("/tmp/tc-%d-%d", os.Getpid(), checkTmpSeq.Add(1))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return ""
+	}
+	return dir
+}
+
+// withCheckTmp points TMPDIR and GOTMPDIR at tmp and turns off Node's compile
+// cache, leaving any name the check sets explicitly alone.
+func withCheckTmp(env []string, check PlanCheck, tmp string) []string {
+	for _, kv := range [][2]string{{"TMPDIR", tmp}, {"GOTMPDIR", tmp}, {"NODE_DISABLE_COMPILE_CACHE", "1"}} {
+		if _, set := check.Env[kv[0]]; set {
+			continue
+		}
+		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, kv[0]+"=") })
+		env = append(env, kv[0]+"="+kv[1])
 	}
 	return env
 }

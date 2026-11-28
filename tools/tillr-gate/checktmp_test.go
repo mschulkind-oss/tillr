@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func tcDirs(t *testing.T) map[string]bool {
+	t.Helper()
+	m, _ := filepath.Glob("/tmp/tc-" + strconv.Itoa(os.Getpid()) + "-*")
+	out := map[string]bool{}
+	for _, p := range m {
+		out[p] = true
+	}
+	return out
+}
+
+func TestCheckPrivateTmpIsRemovedAndNodeCacheDisabled(t *testing.T) {
+	dir := scratch(t, "checktmp")
+	probe := filepath.Join(dir, "probe")
+	script := `echo "$TMPDIR" > ` + probe + `; [ "$TMPDIR" = "$GOTMPDIR" ] || exit 3; [ "$NODE_DISABLE_COMPILE_CACHE" = 1 ] || exit 4
+mkdir -p "$TMPDIR/a/b"; echo x > "$TMPDIR/a/b/f"; echo y > "$GOTMPDIR/g"; test -s "$TMPDIR/g" || exit 5
+if command -v node >/dev/null; then node -e 'require("node:module").enableCompileCache()'; fi`
+	before := tcDirs(t)
+	cacheBefore, _ := filepath.Glob("/tmp/node-compile-cache*")
+	got := runCheck(PlanCheck{CheckID: "tmp", Scope: "change", Command: []string{"sh", "-c", script}}, dir, dir, 0)
+	if got.Result != ResultPass {
+		t.Fatalf("check: %+v", got)
+	}
+	body, _ := os.ReadFile(probe)
+	tmp := strings.TrimSpace(string(body))
+	if !strings.HasPrefix(tmp, "/tmp/tc-") {
+		t.Fatalf("TMPDIR = %q", tmp)
+	}
+	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
+		t.Fatalf("private tmp left behind: %v", err)
+	}
+	if after := tcDirs(t); len(after) != len(before) {
+		t.Fatalf("tc dirs left: %v", after)
+	}
+	if cacheAfter, _ := filepath.Glob("/tmp/node-compile-cache*"); len(cacheAfter) != len(cacheBefore) {
+		t.Fatalf("node compile cache created: %v", cacheAfter)
+	}
+}
+
+func TestCheckEnvOverrideKeepsExplicitTmp(t *testing.T) {
+	dir := scratch(t, "checktmp-override")
+	out := filepath.Join(dir, "out")
+	got := runCheck(PlanCheck{CheckID: "o", Scope: "change", Env: map[string]string{"TMPDIR": dir},
+		Command: []string{"sh", "-c", `echo "$TMPDIR" > ` + out}}, dir, dir, 0)
+	body, _ := os.ReadFile(out)
+	if got.Result != ResultPass || strings.TrimSpace(string(body)) != dir {
+		t.Fatalf("override lost: %+v %q", got, body)
+	}
+}
+
+func TestCanceledCheckRemovesPrivateTmp(t *testing.T) {
+	dir := scratch(t, "checktmp-cancel")
+	ready := filepath.Join(dir, "ready")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for i := 0; i < 500; i++ {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		// Negative control: the file existed in $TMPDIR while the check ran.
+		if b, _ := os.ReadFile(ready); len(b) > 0 {
+			if _, err := os.Stat(filepath.Join(strings.TrimSpace(string(b)), "work")); err != nil {
+				_ = os.WriteFile(filepath.Join(dir, "control-failed"), nil, 0o600)
+			}
+		}
+		cancel()
+	}()
+	sources := &watchSources{Context: ctx}
+	runCheck(PlanCheck{CheckID: "c", Scope: "change", watchdog: sources,
+		Command: []string{"sh", "-c", `echo w > "$TMPDIR/work"; echo "$TMPDIR" > ` + ready + `; sleep 60 & wait`}}, dir, dir, 0)
+	if _, err := os.Stat(filepath.Join(dir, "control-failed")); err == nil {
+		t.Fatal("file written in $TMPDIR was not present during execution")
+	}
+	if b, _ := os.ReadFile(ready); len(b) == 0 {
+		t.Fatal("check never ran")
+	}
+	if left := tcDirs(t); len(left) != 0 {
+		t.Fatalf("tc dirs left: %v", left)
+	}
+}
