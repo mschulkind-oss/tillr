@@ -12,6 +12,7 @@ type openConfig struct {
 	busyTimeout         time.Duration
 	preserveJournalMode bool
 	readConns           int
+	owner               bool // the checkpoint owner's own connections (ownerConnections)
 }
 
 // OpenOption configures one store handle, including its read-only sidecar.
@@ -57,4 +58,14 @@ func storeOpenConfig(options []OpenOption) (openConfig, error) {
 		}
 	}
 	return c, nil
+}
+
+// ownerConnections marks the handles a checkpoint owner's cycle uses (its writer, the
+// writer's sidecar and its keeper): their connections never wait at the read fence
+// (read_fence.go), or the cycle would wait on itself.
+func ownerConnections() OpenOption {
+	return func(c *openConfig) error {
+		c.owner = true
+		return nil
+	}
 }

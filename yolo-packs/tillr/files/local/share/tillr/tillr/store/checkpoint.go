@@ -65,6 +65,14 @@ import (
 // in that window keeps the log appending; the cycle answers Restarted false, with the log's
 // length, and its caller tries again later.
 //
+// An owner's cycle also pauses this process's new reads of the store for two brief beats
+// (read_fence.go): one around the pre-write and the pin, one around the restart write, so
+// that SQLite's single look for a free reader slot at the restart finds one even when the
+// process reads densely. The pause ends at once when the reads in flight end, or after
+// checkpointFenceBudget for the whole cycle, whichever is first (Checkpointed.FenceTimedOut
+// says the budget ran out). Before the restart write the cycle holds this process's writers
+// back and copies the frames they added during the bulk checkpoint.
+//
 // The owner's presence is a shared flock on a lock file beside the store (lockPath). The
 // kernel drops it when the owning process dies, so a crashed loop leaves no owner behind.
 // Nothing makes the owner unique: two loops on one store are two owners, each of whose pins
@@ -88,15 +96,16 @@ type CheckpointOwner struct {
 // file when it restarts it, so it is the largest the log has been since it was created,
 // unless Truncated says TruncateLog emptied it.
 type Checkpointed struct {
-	Busy         bool
-	LogFrames    int
-	CopiedFrames int
-	Restarted    bool
-	WriterBusy   bool
-	PinBusy      bool
-	Truncated    bool
-	LogBytes     int64
-	ran          bool // whether the checkpoint ran at all
+	Busy          bool
+	LogFrames     int
+	CopiedFrames  int
+	Restarted     bool
+	WriterBusy    bool
+	PinBusy       bool
+	Truncated     bool
+	FenceTimedOut bool // an in-process read outlasted the cycle's read-fence budget (checkpointFenceBudget)
+	LogBytes      int64
+	ran           bool // whether the checkpoint ran at all
 }
 
 // Complete answers whether the checkpoint ran and the database file then held every frame
@@ -291,6 +300,7 @@ func ownCheckpoints(ctx context.Context, path string, create bool, held *os.File
 		}
 		missing = true
 	}
+	ownerOptions := append(append([]OpenOption{}, options...), ownerConnections())
 	o := &CheckpointOwner{}
 	if held != nil {
 		o.lock = held
@@ -303,10 +313,10 @@ func ownCheckpoints(ctx context.Context, path string, create bool, held *os.File
 	var err error
 	if missing {
 		// The writer creates the file and selects WAL; the keeper can then attach to it.
-		o.writer, err = open(ctx, path, true, false, options...)
+		o.writer, err = open(ctx, path, true, false, ownerOptions...)
 	}
 	if err == nil {
-		if o.keeper, err = OpenRead(ctx, path, options...); err == nil {
+		if o.keeper, err = OpenRead(ctx, path, ownerOptions...); err == nil {
 			// The read maps the log's shared index, which attaches the keeper to it.
 			err = o.keeper.ReadTx(ctx, func(r *Reader) error {
 				var n int
@@ -315,7 +325,7 @@ func ownCheckpoints(ctx context.Context, path string, create bool, held *os.File
 		}
 	}
 	if err == nil && o.writer == nil {
-		o.writer, err = Open(ctx, path, false, options...)
+		o.writer, err = Open(ctx, path, false, ownerOptions...)
 	}
 	if err != nil {
 		o.release()
@@ -346,7 +356,7 @@ const lastCycleKey = "checkpoint.last-cycle"
 // ownerCycle is the owner's checkpoint cycle: its writer, its keeper as the pin, and the
 // names its two writes are traced under.
 func (o *CheckpointOwner) ownerCycle() cycle {
-	return cycle{writer: o.writer, pin: o.keeper.db, preWrite: "checkpoint-owner.pre-write", restartWrite: "checkpoint-owner.restart-write"}
+	return cycle{fenced: true, writer: o.writer, pin: o.keeper.db, preWrite: "checkpoint-owner.pre-write", restartWrite: "checkpoint-owner.restart-write"}
 }
 
 // Checkpoint runs one owner cycle. Nothing here holds SQLite's writer except the owner's
@@ -592,6 +602,7 @@ type cycle struct {
 	writer                 *Store
 	pin                    *sql.DB
 	preWrite, restartWrite string
+	fenced                 bool // an owner's cycle: it holds this process's new reads back (read_fence.go)
 }
 
 // run runs the cycle and records its outcome into trace, with the log's frames and bytes.
@@ -610,19 +621,71 @@ func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, e
 func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, error) {
 	checkpointWork.Add(1)
 	var c Checkpointed
+	// An owner's cycle holds this process's new reads back for two brief beats (read_fence.go);
+	// every exit reopens the fence.
+	var fence *readFence
+	budget := checkpointFenceBudget
+	timedOut := false
+	if y.fenced {
+		fence = fenceFor(y.writer.path)
+		defer fence.reopen()
+		// Beat 1: no read in flight across the pre-write and the pin, so the pin's snapshot
+		// is the oldest any reader of this process can have until the restart.
+		timedOut = !fence.holdAndDrain(ctx, &budget)
+	}
+	queue := writeQueueFor(y.writer.path)
+	var writesBeforePassive uint64
 	if busy, err := y.write(ctx, y.preWrite, nil); busy || err != nil {
 		c.WriterBusy = busy
+		c.FenceTimedOut = timedOut
 		return c, err
 	}
-	pin, c, err := y.pinAndCheckpoint(ctx, trace)
-	if pin != nil {
-		defer pin.Rollback()
-	}
+	pin, c, err := y.pinAndCheckpoint(ctx, trace, func() {
+		// The pin holds its snapshot: reads begun now cannot hold the bulk checkpoint back.
+		writesBeforePassive = queue.committedSeq()
+		if fence != nil {
+			fence.reopen()
+		}
+	})
+	defer func() {
+		if pin != nil {
+			pin.Rollback()
+		}
+	}()
+	c.FenceTimedOut = timedOut
 	if err != nil || c.PinBusy {
 		return c, err
 	}
 	if afterCheckpoint != nil {
 		afterCheckpoint()
+	}
+	if fence != nil {
+		// A bulk checkpoint that answers busy with no frames (-1) never started, as when an
+		// in-process writer was mid-commit; the catch-up below, with writers held back, runs it.
+		neverRan := c.Busy && c.LogFrames < 0
+		// Beat 2: reads begun during the bulk checkpoint must end before the restart write
+		// commits, because SQLite looks for a free reader slot once, at that commit.
+		if (!c.Busy || neverRan) && !timedOut && budget > 0 {
+			timedOut = !fence.holdAndDrain(ctx, &budget)
+		}
+		c.FenceTimedOut = timedOut
+		leave, _, err := queue.enter(ctx, y.writer.busyTimeout)
+		if err != nil {
+			return c, fmt.Errorf("store: waiting for this process's turn to write: %w", err)
+		}
+		defer leave()
+		// With no write able to commit now, copy what in-process writes added during the
+		// bulk checkpoint. The first pin's snapshot would hold a second checkpoint back to
+		// its own frame, so it is replaced by one at the log's current end.
+		if !timedOut && (!c.Busy || neverRan) && (!c.Complete() || queue.committedSeq() != writesBeforePassive) {
+			pin.Rollback()
+			var delta Checkpointed
+			if pin, delta, err = y.repin(ctx, trace); err != nil || delta.PinBusy {
+				c.PinBusy = delta.PinBusy
+				return c, err
+			}
+			c.LogFrames, c.CopiedFrames, c.Busy = delta.LogFrames, delta.CopiedFrames, delta.Busy
+		}
 	}
 	salt := logSalt(y.writer.path)
 	// Read here, before the write takes the writer, so the record costs the writer only its
@@ -644,6 +707,12 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed,
 	}
 	c.Restarted = !busy && logSalt(y.writer.path) != salt
 	return c, nil
+}
+
+// repin replaces the cycle's pin with one at the log's current end and checkpoints under it,
+// answering the new pin and what that checkpoint copied.
+func (y cycle) repin(ctx context.Context, trace *sqliteTraceSpan) (*sql.Tx, Checkpointed, error) {
+	return y.pinAndCheckpoint(ctx, trace, nil)
 }
 
 // write commits the cycle's counter row, after running inside (with the writer held) if it
@@ -671,8 +740,9 @@ func (y cycle) write(ctx context.Context, operation string, inside func(*Tx) err
 }
 
 // pinAndCheckpoint begins the pin and runs the checkpoint under it, recording each step into
-// trace. It answers the pin, still open, whenever it began.
-func (y cycle) pinAndCheckpoint(ctx context.Context, trace *sqliteTraceSpan) (*sql.Tx, Checkpointed, error) {
+// trace. It answers the pin, still open, whenever it began. afterPin, when not nil, runs once
+// the pin's read has answered, before the checkpoint.
+func (y cycle) pinAndCheckpoint(ctx context.Context, trace *sqliteTraceSpan, afterPin func()) (*sql.Tx, Checkpointed, error) {
 	checkpointWork.Add(1)
 	trace.record("pin.begin", nil)
 	pin, err := y.pin.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -684,6 +754,9 @@ func (y cycle) pinAndCheckpoint(ctx context.Context, trace *sqliteTraceSpan) (*s
 		err = pin.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&n)
 	}
 	trace.record("pin.end", err)
+	if afterPin != nil {
+		afterPin()
+	}
 	if IsBusy(err) {
 		// Maintenance, like a busy write: the cycle is skipped and its caller tries again.
 		return pin, Checkpointed{PinBusy: true}, nil

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"strings"
 	"sync/atomic"
 
 	"modernc.org/sqlite"
@@ -27,16 +28,19 @@ func SQLRowsRead() int64 { return sqlRowsRead.Load() }
 // EventRowsRead answers how many event rows this process has read from SQLite.
 func EventRowsRead() int64 { return eventRowsRead.Load() }
 
-func openSQLite(dsn string) (*sql.DB, error) {
+// openSQLite opens a pooled handle on dsn. fence is the read fence its connections wait at
+// (read_fence.go); nil for a connection the checkpoint owner itself uses, which never waits.
+func openSQLite(dsn string, fence *readFence) (*sql.DB, error) {
 	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(countingConnector{base}), nil
+	return sql.OpenDB(countingConnector{Connector: base, fence: fence}), nil
 }
 
 type countingConnector struct {
 	driver.Connector
+	fence *readFence
 }
 
 func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -44,80 +48,170 @@ func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return countingConn{conn}, nil
+	return &countingConn{Conn: conn, fence: c.fence}, nil
 }
 
+// countingConn counts queries and, with a fence, holds each top-level read at it. A
+// connection serves one goroutine at a time, so its transaction state needs no lock.
 type countingConn struct {
 	driver.Conn
+	fence *readFence
+	inTx  bool   // a transaction is open: its statements ride its lease (or its write)
+	lease func() // the open read transaction's fence lease, nil when none
 }
 
-func (c countingConn) Prepare(query string) (driver.Stmt, error) {
+func (c *countingConn) endTx() {
+	c.inTx = false
+	if c.lease != nil {
+		c.lease()
+		c.lease = nil
+	}
+}
+
+// admit holds a top-level read at the fence and answers the function that ends its lease; a
+// statement inside a transaction, or on a connection with no fence, passes at once.
+func (c *countingConn) admit(ctx context.Context) (func(), error) {
+	if c.fence == nil || c.inTx {
+		return func() {}, nil
+	}
+	return c.fence.acquire(ctx)
+}
+
+func (c *countingConn) Close() error {
+	c.endTx()
+	return c.Conn.Close()
+}
+
+func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
 	stmt, err := c.Conn.Prepare(query)
 	if err != nil {
 		return nil, err
 	}
-	return countingStmt{stmt}, nil
+	return countingStmt{Stmt: stmt, conn: c}, nil
 }
 
-func (c countingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
+func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if p, ok := c.Conn.(driver.ConnPrepareContext); ok {
 		stmt, err := p.PrepareContext(ctx, query)
 		if err != nil {
 			return nil, err
 		}
-		return countingStmt{stmt}, nil
+		return countingStmt{Stmt: stmt, conn: c}, nil
 	}
 	return c.Prepare(query)
 }
 
-func (c countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
+func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	if e, ok := c.Conn.(driver.ExecerContext); ok {
-		return e.ExecContext(ctx, query, args)
+		res, err := e.ExecContext(ctx, query, args)
+		if err == nil {
+			c.trackRawTx(query)
+		}
+		return res, err
 	}
 	return nil, driver.ErrSkip
 }
 
-func (c countingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
+// trackRawTx follows a transaction a caller runs as plain statements (the migration's BEGIN
+// IMMEDIATE), whose own statements are then inside it.
+func (c *countingConn) trackRawTx(query string) {
+	q := strings.TrimSpace(query)
+	switch {
+	case len(q) >= 5 && strings.EqualFold(q[:5], "BEGIN"):
+		c.inTx = true
+	case len(q) >= 6 && strings.EqualFold(q[:6], "COMMIT"),
+		len(q) >= 3 && strings.EqualFold(q[:3], "END"),
+		len(q) >= 8 && strings.EqualFold(q[:8], "ROLLBACK") && !strings.Contains(strings.ToUpper(q), " TO "):
+		c.inTx = false
+	}
+}
+
+func (c *countingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if q, ok := c.Conn.(driver.QueryerContext); ok {
-		rows, err := q.QueryContext(ctx, query, args)
+		release, err := c.admit(ctx)
 		if err != nil {
 			return nil, err
 		}
+		rows, err := q.QueryContext(ctx, query, args)
+		if err != nil {
+			release()
+			return nil, err
+		}
 		sqlQueriesIssued.Add(1)
-		return countingRows{rows}, nil
+		return countingRows{Rows: rows, release: release}, nil
 	}
 	return nil, driver.ErrSkip
 }
 
-func (c countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
-	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
-		return b.BeginTx(ctx, opts)
+func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	// A write transaction never waits at the fence: a goroutine holding SQLite's write lock
+	// must not wait behind a reader.
+	var lease func()
+	if opts.ReadOnly && c.fence != nil {
+		var err error
+		if lease, err = c.admit(ctx); err != nil {
+			return nil, err
+		}
 	}
-	return c.Conn.Begin()
+	var tx driver.Tx
+	var err error
+	if b, ok := c.Conn.(driver.ConnBeginTx); ok {
+		tx, err = b.BeginTx(ctx, opts)
+	} else {
+		tx, err = c.Conn.Begin()
+	}
+	if err != nil {
+		if lease != nil {
+			lease()
+		}
+		return nil, err
+	}
+	c.inTx, c.lease = true, lease
+	return trackedTx{Tx: tx, conn: c}, nil
 }
 
-func (c countingConn) CheckNamedValue(nv *driver.NamedValue) error {
+// trackedTx ends its connection's transaction state strictly after the driver's commit or
+// rollback returns, so a lease is released only once SQLite has freed the reader slot.
+type trackedTx struct {
+	driver.Tx
+	conn *countingConn
+}
+
+func (t trackedTx) Commit() error {
+	err := t.Tx.Commit()
+	t.conn.endTx()
+	return err
+}
+
+func (t trackedTx) Rollback() error {
+	err := t.Tx.Rollback()
+	t.conn.endTx()
+	return err
+}
+
+func (c *countingConn) CheckNamedValue(nv *driver.NamedValue) error {
 	if nvc, ok := c.Conn.(driver.NamedValueChecker); ok {
 		return nvc.CheckNamedValue(nv)
 	}
 	return driver.ErrSkip
 }
 
-func (c countingConn) Ping(ctx context.Context) error {
+func (c *countingConn) Ping(ctx context.Context) error {
 	if p, ok := c.Conn.(driver.Pinger); ok {
 		return p.Ping(ctx)
 	}
 	return nil
 }
 
-func (c countingConn) ResetSession(ctx context.Context) error {
+func (c *countingConn) ResetSession(ctx context.Context) error {
+	c.endTx()
 	if s, ok := c.Conn.(driver.SessionResetter); ok {
 		return s.ResetSession(ctx)
 	}
 	return nil
 }
 
-func (c countingConn) IsValid() bool {
+func (c *countingConn) IsValid() bool {
 	if v, ok := c.Conn.(driver.Validator); ok {
 		return v.IsValid()
 	}
@@ -126,6 +220,7 @@ func (c countingConn) IsValid() bool {
 
 type countingStmt struct {
 	driver.Stmt
+	conn *countingConn
 }
 
 func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
@@ -137,23 +232,33 @@ func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue)
 
 func (s countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
 	if q, ok := s.Stmt.(driver.StmtQueryContext); ok {
-		rows, err := q.QueryContext(ctx, args)
+		release, err := s.conn.admit(ctx)
 		if err != nil {
 			return nil, err
 		}
+		rows, err := q.QueryContext(ctx, args)
+		if err != nil {
+			release()
+			return nil, err
+		}
 		sqlQueriesIssued.Add(1)
-		return countingRows{rows}, nil
+		return countingRows{Rows: rows, release: release}, nil
 	}
 	return nil, driver.ErrSkip
 }
 
 func (s countingStmt) Query(args []driver.Value) (driver.Rows, error) {
-	rows, err := s.Stmt.Query(args)
+	release, err := s.conn.admit(context.Background())
 	if err != nil {
 		return nil, err
 	}
+	rows, err := s.Stmt.Query(args)
+	if err != nil {
+		release()
+		return nil, err
+	}
 	sqlQueriesIssued.Add(1)
-	return countingRows{rows}, nil
+	return countingRows{Rows: rows, release: release}, nil
 }
 
 func (s countingStmt) CheckNamedValue(nv *driver.NamedValue) error {
@@ -165,6 +270,17 @@ func (s countingStmt) CheckNamedValue(nv *driver.NamedValue) error {
 
 type countingRows struct {
 	driver.Rows
+	release func() // ends the query's fence lease; nil for none
+}
+
+// Close ends the lease strictly after the driver's rows close, which frees the statement's
+// hold on its snapshot.
+func (r countingRows) Close() error {
+	err := r.Rows.Close()
+	if r.release != nil {
+		r.release()
+	}
+	return err
 }
 
 func (r countingRows) Next(dest []driver.Value) error {

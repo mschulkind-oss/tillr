@@ -72,7 +72,8 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 	defer func() { trace.finish(result) }()
 	// This process's writers take turns before asking SQLite (writequeue.go), so the
 	// busy handler only ever arbitrates between processes.
-	leave, waited, err := writeQueueFor(s.path).enter(ctx, s.busyTimeout)
+	queue := writeQueueFor(s.path)
+	leave, waited, err := queue.enter(ctx, s.busyTimeout)
 	if err != nil {
 		return fmt.Errorf("store: waiting for this process's turn to write: %w", err)
 	}
@@ -97,6 +98,7 @@ func (s *Store) writeTx(ctx context.Context, operation string, fn func(*Tx) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: committing the write transaction: %w", err)
 	}
+	queue.committed.Add(1)
 	return nil
 }
 

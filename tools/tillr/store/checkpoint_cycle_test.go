@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // cycleStore answers a migrated store with no handle open.
@@ -318,5 +321,240 @@ func TestIsBusyRecognizesBusyAndLockingProtocol(t *testing.T) {
 		if got := IsBusy(tc.err); got != tc.want {
 			t.Errorf("%s: IsBusy(%v) = %v, want %v", tc.name, tc.err, got, tc.want)
 		}
+	}
+}
+
+// fenceClosed answers whether the store's read fence is closed to new reads now.
+func fenceClosed(path string) bool {
+	f := fenceFor(path)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed
+}
+
+// waitFor polls until cond holds, failing the test at a generous deadline: the deadline
+// bounds a hang, and no assertion is made about how long the wait took.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(hangGuard)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("gave up waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// Dense short reads from many goroutines and a concurrent writer used to leave SQLite no
+// instant with a free reader slot, so a cycle's restart write almost never restarted the
+// log (docs/design/store-checkpoint-restart.md, section 1). The read fence and the cycle's
+// catch-up copy make every cycle restart it.
+func TestDenseShortReadsWithConcurrentWritersRestartEveryCycle(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	writer, err := Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var writes atomic.Int64
+	for i := 0; i < 8; i++ {
+		reader, err := OpenRead(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer reader.Close()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := reader.ReadTx(ctx, func(r *Reader) error {
+					var n int
+					err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+					time.Sleep(2 * time.Millisecond)
+					return err
+				}); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := writer.WriteTx(ctx, func(tx *Tx) error {
+				_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES (?, 'v')`, fmt.Sprintf("dense-%d", i))
+				return err
+			}); err != nil {
+				t.Error(err)
+				return
+			}
+			writes.Add(1)
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	const cycles = 10
+	for i := 0; i < cycles; i++ {
+		before := writes.Load()
+		waitFor(t, "a write to land before the cycle", func() bool { return writes.Load() > before })
+		c, err := owner.Checkpoint(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Restarted || c.FenceTimedOut {
+			t.Errorf("cycle %d under dense reads and writes: %+v, want the log restarted with no fence timeout", i, c)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if fenceClosed(path) {
+		t.Error("the read fence is still closed after the cycles")
+	}
+}
+
+// A read left open ends the fence at its bound, not when the read ends: the cycle reports
+// FenceTimedOut, reopens the fence, and the reads queued behind it proceed while the open
+// read is still open. That is what keeps a defective caller from stalling a loop's heartbeat.
+func TestAReadLeftOpenEndsTheFenceAtItsBound(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	stuck, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stuck.Close()
+	opened, release := make(chan struct{}), make(chan struct{})
+	stuckDone := make(chan error, 1)
+	go func() {
+		stuckDone <- stuck.ReadTx(ctx, func(r *Reader) error {
+			var n int
+			if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+				return err
+			}
+			close(opened)
+			<-release
+			return nil
+		})
+	}()
+	<-opened
+	type result struct {
+		c   Checkpointed
+		err error
+	}
+	cycle := make(chan result, 1)
+	go func() {
+		c, err := owner.Checkpoint(ctx)
+		cycle <- result{c, err}
+	}()
+	waitFor(t, "the cycle to close the fence", func() bool { return fenceClosed(path) })
+	queued, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer queued.Close()
+	queuedDone := make(chan error, 1)
+	go func() {
+		queuedDone <- queued.ReadTx(ctx, func(r *Reader) error {
+			var n int
+			return r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+		})
+	}()
+	res := <-cycle
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if !res.c.FenceTimedOut {
+		t.Errorf("a read left open answered %+v, want FenceTimedOut", res.c)
+	}
+	if err := <-queuedDone; err != nil {
+		t.Errorf("the queued read failed: %v", err)
+	}
+	select {
+	case <-stuckDone:
+		t.Fatal("the open read ended before it was released")
+	default:
+	}
+	if fenceClosed(path) {
+		t.Error("the read fence is still closed after the cycle")
+	}
+	close(release)
+	if err := <-stuckDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A read begun inside another read's callback on the same goroutine passes the closed
+// fence: waiting there would make the outer read wait on itself, and the cycle would wait
+// out its whole budget for it.
+func TestANestedReadOnTheSameGoroutinePassesAClosedFence(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	outer, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outer.Close()
+	inner, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inner.Close()
+	type result struct {
+		c   Checkpointed
+		err error
+	}
+	cycle := make(chan result, 1)
+	err = outer.ReadTx(ctx, func(r *Reader) error {
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+			return err
+		}
+		go func() {
+			c, err := owner.Checkpoint(ctx)
+			cycle <- result{c, err}
+		}()
+		waitFor(t, "the cycle to close the fence", func() bool { return fenceClosed(path) })
+		return inner.ReadTx(ctx, func(r *Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+		})
+	})
+	if err != nil {
+		t.Fatalf("the nested read failed: %v", err)
+	}
+	res := <-cycle
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if res.c.FenceTimedOut {
+		t.Errorf("the nested read made the cycle time out: %+v", res.c)
 	}
 }

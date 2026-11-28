@@ -42,6 +42,9 @@ type Store struct {
 	// stampDB is a pooled read handle's one dedicated connection for PRAGMA data_version,
 	// whose values are comparable only on one connection; nil on a one-connection handle.
 	stampDB *sql.DB
+	// fence is the read fence this handle's connections wait at; nil for a checkpoint
+	// owner's own connections (read_fence.go).
+	fence *readFence
 }
 
 // Open opens the store at path and selects SQLite's write-ahead log (WAL), so
@@ -124,7 +127,7 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 	}
 	trace := startSQLiteTrace(path, "open")
 	defer func() { trace.finish(resultErr) }()
-	s := &Store{path: path, writable: true, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path)}
+	s := &Store{path: path, writable: true, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path), fence: fenceForOpen(path, cfg)}
 	// The sidecar first, so that even this open's own failure paths close no connection
 	// that is the store's last. A store that does not exist yet gets it once WAL is
 	// selected, before anything is migrated.
@@ -132,7 +135,7 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 	if _, err := os.Stat(path); err == nil {
 		attached = s.attachSidecar(ctx, trace)
 	}
-	db, err := openSQLite(dsn(path, false, cfg.busyTimeout))
+	db, err := openSQLite(dsn(path, false, cfg.busyTimeout), s.fence)
 	if err != nil {
 		s.release(nil)
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
@@ -302,7 +305,7 @@ var failSidecar func() error
 func (s *Store) attachSidecar(ctx context.Context, trace *sqliteTraceSpan) bool {
 	trace.record("sidecar.begin", nil)
 	if s.sidecar == nil {
-		db, err := openSQLite(dsn(s.path, true, s.busyTimeout))
+		db, err := openSQLite(dsn(s.path, true, s.busyTimeout), s.fence)
 		if err != nil {
 			trace.record("sidecar.end", err)
 			return false
@@ -346,13 +349,14 @@ func openRead(ctx context.Context, path, params string, options ...OpenOption) (
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
+	fence := fenceForOpen(path, cfg)
 	dbPath := path
 	if params != "" {
 		// Keep the status-only read policy separate from the pathname.
 		uriPath := url.URL{Path: path}
 		dbPath = uriPath.EscapedPath()
 	}
-	db, err := openSQLite(dsn(dbPath, true, cfg.busyTimeout) + params)
+	db, err := openSQLite(dsn(dbPath, true, cfg.busyTimeout)+params, fence)
 	if err != nil {
 		return nil, fmt.Errorf("store: opening %s read-only: %w", path, err)
 	}
@@ -362,9 +366,9 @@ func openRead(ctx context.Context, path, params string, options ...OpenOption) (
 		db.Close()
 		return nil, readOpenError(path, err)
 	}
-	s := &Store{db: db, path: path, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path)}
+	s := &Store{db: db, path: path, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path), fence: fence}
 	if cfg.readConns > 1 {
-		stamp, err := openSQLite(dsn(dbPath, true, cfg.busyTimeout) + params)
+		stamp, err := openSQLite(dsn(dbPath, true, cfg.busyTimeout)+params, fence)
 		if err == nil {
 			stamp.SetMaxOpenConns(1)
 			stamp.SetMaxIdleConns(1)

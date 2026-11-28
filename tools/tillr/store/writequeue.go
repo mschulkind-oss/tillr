@@ -39,6 +39,10 @@ type writeQueue struct {
 	// waiting counts writers waiting for the turn: the test seam that orders a FIFO
 	// test without sleeping (export_test.go).
 	waiting atomic.Int64
+	// committed counts this process's write transactions that committed on the store. A
+	// checkpoint owner reads it before and after its bulk checkpoint to learn whether a write
+	// landed meanwhile (checkpoint.go); it is bumped outside checkpointWork.
+	committed atomic.Uint64
 }
 
 var writeQueues sync.Map // absolute store path -> *writeQueue
@@ -98,3 +102,6 @@ func goroutineID() int64 {
 	}
 	return 0
 }
+
+// committedSeq answers how many write transactions have committed through this queue.
+func (q *writeQueue) committedSeq() uint64 { return q.committed.Load() }

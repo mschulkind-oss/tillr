@@ -53,9 +53,10 @@ func TestTheOwnersPinHoldsAfterAnOutsideFullCheckpoint(t *testing.T) {
 	}
 }
 
-// The owner says whether its write restarted the log. A writer that commits between the
-// checkpoint and the owner's write keeps the log from restarting, so the answer is "not
-// restarted", with the log's length, rather than a complete checkpoint read as success.
+// The owner says whether its write restarted the log. A writer in another program that
+// commits between the checkpoint and the owner's write keeps the log from restarting (this
+// process's own writers are held back and copied, below), so the answer is "not restarted",
+// with the log's length, rather than a complete checkpoint read as success.
 func TestTheOwnerReportsWhetherTheLogRestarted(t *testing.T) {
 	path := checkpointStore(t)
 	owner := ownCheckpoints(t, path)
@@ -65,7 +66,18 @@ func TestTheOwnerReportsWhetherTheLogRestarted(t *testing.T) {
 	ctx := context.Background()
 
 	writeOne(t, face, "missed-1")
-	restore := store.SetAfterCheckpoint(func() { writeOne(t, face, "inside-window") })
+	// A plain connection stands for another program: it does not take this process's write
+	// queue, which the owner holds across the restart write.
+	other, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=wal_autocheckpoint(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	restore := store.SetAfterCheckpoint(func() {
+		if _, err := other.Exec(`INSERT INTO meta (key, value) VALUES ('inside-window', '1')`); err != nil {
+			t.Error(err)
+		}
+	})
 	missed, err := owner.Checkpoint(ctx)
 	restore()
 	if err != nil {
@@ -179,5 +191,26 @@ func TestAnUnopenableLockFileMeansNoOwner(t *testing.T) {
 	}
 	if n := rowsInDatabaseFile(t, path, "unowned"); n == 0 {
 		t.Error("with the lock file unopenable, the handle's close did not checkpoint the grown log")
+	}
+}
+
+// A write of this process's own that commits after the bulk checkpoint, before the restart
+// write, does not keep the log from restarting: the cycle holds this process's writers back
+// and copies what they added (the catch-up checkpoint), then restarts the log.
+func TestAnInProcessWriteInTheOwnersWindowDoesNotPreventTheRestart(t *testing.T) {
+	path := checkpointStore(t)
+	owner := ownCheckpoints(t, path)
+	defer owner.Close(context.Background())
+	face := openWritable(t, path)
+	defer face.Close()
+	writeOne(t, face, "before")
+	restore := store.SetAfterCheckpoint(func() { writeOne(t, face, "inside-window") })
+	c, err := owner.Checkpoint(context.Background())
+	restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Restarted {
+		t.Errorf("an in-process commit inside the window kept the log from restarting: %+v", c)
 	}
 }
