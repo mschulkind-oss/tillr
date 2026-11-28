@@ -9,11 +9,12 @@ tags:
   - planning
   - comments
   - workflows
-summary: "The owner ruled that a design with no open questions moves to the planning stage without anyone deciding to release it, and that owner review comments go to the designer, who ends in one of two outcomes: questions remain open, or the design goes straight to planning. This design makes the unanswered question directive the one mechanical test for an owner hold, dispatches a design's plan run as soon as that test passes, and files the plan's tasks into the store on landing. Two questions are open for the owner; the transition is not built."
-next: "Rule OQ-DT1 and OQ-DT2. Slices 1 to 5 of Section 8 wait on neither."
+summary: "The owner ruled that a design with no open questions moves to the planning stage without anyone deciding to release it, and that owner review comments go to the designer, who ends in one of two outcomes: questions remain open, or the design goes straight to planning. Shared question and stage-role reads, mirrored-roadmap item-design-<slug> sync, companion-plan ## Tasks sync, planned-build@v1 dispatch, and open-question waits-on-pieces / awaiting-replan are built; Tasks s1 through s6 in tillr-design-to-planning-transition-plan.md cover zero-OQ stage enforcement, --check-plan + reopening + standalone design-landing sync, zero-OQ waits-on-pieces + BUILT completion, binary comment settlement, and the OQ-DT1 / OQ-DT2 slices."
+next: "Build Tasks s1 through s4 in tillr-design-to-planning-transition-plan.md (no question wait); rule OQ-DT1 for Task s5 and OQ-DT2 for Task s6."
 depends-on:
   - operator-decisions-inside-tillr.md
   - tillr-queue-mirrors-designs.md
+  - tillr-per-step-question-holds.md
   - tillr-review-comments.md
   - tillr-conflict-answer-check.md
   - tillr-shared-path-serialization.md
@@ -27,11 +28,7 @@ vantage:
 
 # A design with no open questions moves straight to planning, and owner review comments end in open questions or planning
 
-**Status:** The transition is not built: `rg 'syncDesignDocument|syncCompanionPlan|design-zero-oq-stage-mismatch|check-plan|waits-on-pieces|needs_help' tools`
-returns nothing. The comment track it builds on is: `ReasonDesignUnderComment` in
-[`definition.go`](../../tools/tillr-drain/drain/definition.go) and
-[`comment_intake.go`](../../tools/tillr-drain/drain/comment_intake.go). `R-DT1` is the owner's
-ruling; `D-DT1` to `D-DT8` are the designer's decisions, which the owner may overturn.
+**Status:** Partly built on `HEAD` (2026-11-28): Slice 1 (`StageRole`, `Status`, `DependsOn` and `DesignUnansweredQuestions` in [`vantage.go`](../../tools/tillr/vantage/vantage.go)) landed in `f9f5129a`; mirrored-roadmap `item-design-<slug>` registration (`planDesignMirror` in [`sync_design.go`](../../tools/tillr-item/item/sync_design.go)), companion-plan `## Tasks` and `Waits on questions:` sync (`parseCompanionPlan` in [`companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) and `planCompanionPlans` in [`companion_sync.go`](../../tools/tillr-item/item/companion_sync.go)), `planned-build@v1` dispatch and `stampMirroredDesignBuiltOnNoChange` ([`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go), [`node_brief.go`](../../tools/tillr-drain/drain/node_brief.go), [`workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go)), and open-question companion planning with `ReasonWaitsOnPieces` and `ReasonAwaitingReplan` ([`plan.go`](../../tools/tillr-drain/drain/plan.go)) landed in `f9f5129a`, `7aa1b377`, `bc481231`, `c3aa9b2a`, `d1d56756` and `99bdb8cb`; and comment routing and holds (`ReasonDesignUnderComment` in [`definition.go`](../../tools/tillr-drain/drain/definition.go), [`comment_intake.go`](../../tools/tillr-drain/drain/comment_intake.go) and [`comments.go`](../../tools/tillr-drain/drain/comments.go)) are live. Still unbuilt (`rg -n 'design-zero-oq-stage-mismatch|needs_help|check-plan|syncDesignDocument' tools` and `rg -n 'Needs your ruling|for the owner to rule on' tools/gate` both return nothing): `design-zero-oq-stage-mismatch` and the `documents` prose-hold check (`D-DT2`), `--check-plan` pre-landing validation, finished `item-design-*` reopening and standalone design-landing registration (`D-DT3`, `D-DT5`), synchronous post-landing sync with zero-question `waits-on-pieces` and completion `BUILT` stamping (`D-DT4`, `D-DT5`), binary comment-batch settlement (`D-DT6` to `D-DT8`), and the [`OQ-DT1`](#OQ-DT1) / [`OQ-DT2`](#OQ-DT2) slices — decomposed as Tasks `s1` through `s6` in [`tillr-design-to-planning-transition-plan.md`](./tillr-design-to-planning-transition-plan.md). `R-DT1` (and the quoted rulings in [Section 1.2](#12-inherited-owner-rulings)) are the owner's rulings; `D-DT1` to `D-DT8` are the designer's decisions, which the owner may overturn.
 
 > **In short.** One mechanical test decides whether a design waits on the owner: whether it
 > carries an unanswered `question` directive. With none, the designer stamps
@@ -57,17 +54,21 @@ a planning run per task.
 
 **Start at [Section 4](#4-automatic-transition-from-zero-open-questions-to-queued-slices).**
 
-**Needs your ruling:** [OQ-DT1](#OQ-DT1) and [OQ-DT2](#OQ-DT2).
+**Needs your ruling:** [OQ-DT1](#OQ-DT1) (for Task `s5`) and [OQ-DT2](#OQ-DT2) (for Task `s6`). Tasks `s1` through `s4` in [`tillr-design-to-planning-transition-plan.md`](./tillr-design-to-planning-transition-plan.md) wait on neither.
 
-**Reads with:** [operator decisions inside tillr](./operator-decisions-inside-tillr.md),
+**Reads with:** [Implementation plan](./tillr-design-to-planning-transition-plan.md),
+[operator decisions inside tillr](./operator-decisions-inside-tillr.md),
 [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (the design item
-`item-design-<slug>` and the companion plan), [owner review comments](./tillr-review-comments.md)
+`item-design-<slug>` and the companion plan),
+[per-step question holds](./tillr-per-step-question-holds.md) (independent slices planned in `<topic>-plan.md` while open questions hold only dependent tasks),
+[owner review comments](./tillr-review-comments.md)
 (the comment track), [the conflict-answer check](./tillr-conflict-answer-check.md),
 [shared-path serialization](./tillr-shared-path-serialization.md),
 [judge and lifecycle](./tillr-judge-and-lifecycle.md),
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md), and
 [the decision provenance review](../tillr/decision-provenance-review.md)
-([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12),
+([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8),
+[OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12),
 [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21),
 [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)).
 
@@ -100,24 +101,43 @@ Everything the words leave open is either a designer's decision below or one of
 
 ### 1.2 Inherited owner rulings
 
-- **What the operating agent could settle belongs inside tillr**
-  ([operator decisions inside tillr](./operator-decisions-inside-tillr.md)). A decided design
+- **What the operating agent could settle belongs inside tillr** (`R-OD1`, 2026-11-21, in
+  [operator decisions inside tillr](./operator-decisions-inside-tillr.md#1-the-ruling): *"if
+  you ever feel that you as [the operator] could solve some problem, and it wouldn't need to
+  be escalated to me, then that problem should escalate to... a similarly responsible agent,
+  process, ticket, whatever, within Tiller, rather than popping up to you"*). A decided design
   whose build work nobody filed is one of the cases that document names.
-- **Owner questions hold building; engineering detail does not**
-  ([OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21) and
-  [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)). A choice touching the owner's
-  documents, repository, money, models or what the owner sees is filed as an open question;
-  engineering detail is marked as the agent's decision and may be built on.
-- **One queue item per outstanding design; build steps live in the companion plan**
-  ([the queue mirrors the designs](./tillr-queue-mirrors-designs.md)).
+- **Owner questions hold dependent work; engineering detail does not**
+  ([OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21), 2026-11-19: *"A: it matches what
+  you said on 2026-11-18, that you decide product direction and trade-offs and the agent
+  decides engineering detail"*; [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22),
+  2026-11-19: *"A: it keeps what you wanted, not being asked the same thing twice, and stops
+  an agent's own leaning from counting as a principle"*; and
+  [OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8), 2026-11-27: *"B: today a step waits
+  on a question that is not about it"*). Under [per-step question holds](./tillr-per-step-question-holds.md),
+  an open-question design may already plan and build its independent tasks through
+  `<topic>-plan.md` while `<topic>.md` stays at `stage: DESIGN`; zero unanswered questions
+  remains the exact threshold where `<topic>.md` itself stamps `status: accepted` and
+  `stage: DECIDED` and zero tasks wait on a question (`R-DT1`, `D-DT1`).
+- **One queue item per outstanding design; `## Icebox` is the only whole-design hold on a
+  routed design; build steps live in `<topic>-plan.md`**
+  ([the queue mirrors the designs](./tillr-queue-mirrors-designs.md): `D-QM1` to `D-QM3`,
+  2026-11-18; `D-QM23`, 2026-11-25; [OQ-QM2](./tillr-queue-mirrors-designs.md#OQ-QM2),
+  2026-11-27: *"if I don't want to build it, it shoudl be in the icebox, otherwise, if it has
+  no OQs, it's ready to build"*; and [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2),
+  2026-11-28: *"sketch nad draft will be removed from matt-craft, so just ignore them for
+  now"*).
 - **Review comments go to the document's designer while unstarted steps wait**
-  ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12),
+  ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), 2026-11-20: *"A: comment work
+  closes quickly, and building on a design you have just objected to wastes runs"*;
   [owner review comments](./tillr-review-comments.md)).
-- **A design run that commits nothing names the next actor**
-  (`D-JL9` in [judge and lifecycle](./tillr-judge-and-lifecycle.md)).
+- **A design run that commits nothing names the next actor** (2026-11-17 owner ruling in
+  [`design_unanswered.go`](../../tools/tillr-drain/drain/design_unanswered.go), specified as
+  designer decision `D-JL9` in [judge and lifecycle](./tillr-judge-and-lifecycle.md)).
 - **No planning node before every single-commit build**
   ([plan step and seat selection](./tillr-plan-step-and-seat-selection.md)): decomposing a
-  design into commits belongs at the boundary between a design and its companion plan.
+  multi-commit design into commits belongs at the boundary between `<topic>.md` and
+  `<topic>-plan.md`.
 
 ---
 
@@ -125,18 +145,31 @@ Everything the words leave open is either a designer's decision below or one of
 
 ### 2.1 What is in the tree
 
-- **Build work is filed by hand.** `tillr item request` files one item at a time. `Sync` in
-  [`sync.go`](../../tools/tillr-item/item/sync.go) imports authored item blocks, and
-  `tillr item reconcile` ([`reconcile.go`](../../tools/tillr-item/item/reconcile.go)) only
-  reports a proposed `item-design-<slug>` block; neither creates a design item when a design
-  lands.
+- **Mirrored roadmaps and companion plans sync, while standalone design landings, reopening and
+  pre-landing plan checks do not.** `planDesignMirror` in
+  [`sync_design.go`](../../tools/tillr-item/item/sync_design.go) mirrors roadmap-linked
+  outstanding designs into `item-design-<slug>`, and `parseCompanionPlan` /
+  `planCompanionPlans` in [`companion_plan.go`](../../tools/tillr-item/item/companion_plan.go)
+  and [`companion_sync.go`](../../tools/tillr-item/item/companion_sync.go) materialize tasks
+  from `DECIDED` `<topic>-plan.md` files. However, `planDesignMirror` skips finished
+  `item-design-*` rows after an intermediate `design` or `plan` commit lands
+  (`if exists && finished(st.state) { continue }`), standalone `design`-seat requests that
+  land an unrouted design register no `item-design-<slug>` row, candidate verification does
+  not run `tillr item sync --check-plan` before landing, and `planner.questionState` in
+  [`plan.go`](../../tools/tillr-drain/drain/plan.go) holds `item-design-*` on
+  `ReasonWaitsOnPieces` only while `firstUnanswered` is non-empty (leaving zero-question
+  `DECIDED` designs without a `waits-on-pieces` hold or post-piece `BUILT` completion pass).
 - **The comment track ends at reply delivery.** Comment batches run on the `design` seat at
-  the document's desk, and `ReasonDesignUnderComment` holds the document's unstarted work.
-  `deliverCommentReplies` in [`comments.go`](../../tools/tillr-drain/drain/comments.go)
-  finishes the batch item once replies are written; nothing then checks whether the document
-  has zero open questions or moves it to planning.
-- **The stage vocabulary already says what a hold is.** [`.vantage.toml`](../../.vantage.toml)
-  maps `DESIGN` to `open` ("owes a ruling from the owner") and `DECIDED` to `ready`.
+  `desk-<doc>`, and `ReasonDesignUnderComment` holds the document's unstarted work.
+  `deliverCommentReplies` and `answerCommentWithoutCommit` in
+  [`comments.go`](../../tools/tillr-drain/drain/comments.go) finish the batch item once
+  replies are written; nothing verifies Outcome 1 vs Outcome 2, files `needs_help`
+  prerequisites, or triggers comment re-planning when requirements change.
+- **The stage vocabulary and index reader exist, while the zero-OQ mismatch checks do not.**
+  [`.vantage.toml`](../../.vantage.toml) maps `SKETCH` and `DESIGN` to `open` and `DECIDED` to
+  `ready`, and [`vantage.go`](../../tools/tillr/vantage/vantage.go) exposes `StageRole`,
+  `Status`, `DependsOn` and `DesignUnansweredQuestions`, while neither
+  `design-zero-oq-stage-mismatch` nor the `documents` prose-hold check is built.
 
 ### 2.2 The two mismatches the rule removes
 
@@ -153,12 +186,12 @@ makes a reader inspect the file by eye:
 
 ### 2.3 Step by step
 
-| Step | Today | Under this design |
+| Step | Today on `HEAD` | Under this design |
 | :--- | :--- | :--- |
-| **Recording a choice** | Either mismatch above can be committed. | An owner-reserved choice is a `question` directive; an engineering choice is a labeled `D-*` row that holds nothing. Settlement and the gate refuse both mismatches (`D-DT1`, `D-DT2`). |
-| **A zero-question design lands** | No item is registered; the file waits to be noticed. | The designer stamps `accepted` and `DECIDED`; `landCandidate` registers or refreshes `item-design-<slug>` and wakes the planner (`D-DT3`, `D-DT4`). |
-| **Cutting and filing build work** | A person or supervising agent files requests one at a time. | The design item's `plan` run writes `<topic>-plan.md`; its landing creates the task items and their `blocked_by` edges (`D-DT4`, `D-DT5`). |
-| **After a comment turn** | The batch item finishes; the document does not move. | Outcome 1 or Outcome 2, verified at settlement (`D-DT6` to `D-DT8`). |
+| **Recording a choice** | Either mismatch above can be committed (`planning/stage-disagrees` catches only an unanswered directive on `DECIDED`). | An owner-reserved choice is a `question` directive; an engineering choice is a labeled `D-*` row that holds nothing. Settlement and the gate refuse both mismatches (`D-DT1`, `D-DT2`). |
+| **A zero-question design lands** | Roadmap-routed designs mirror on background sync, while finished `item-design-*` rows do not reopen and standalone `design`-seat landings register no design item. | The designer stamps `accepted` and `DECIDED`; landing synchronously registers or reopens `item-design-<slug>` (`seat = "plan"`, `WithdrawVerdicts` on `c1`) and wakes the planner (`D-DT3`, `D-DT4`). |
+| **Cutting and filing build work** | `companion_sync.go` imports `DECIDED` `*-plan.md` tasks on sync, without pre-landing `--check-plan` admission or zero-question `waits-on-pieces` / completion `BUILT` passes. | Pre-landing `--check-plan` validates `<topic>-plan.md`; landing files its tasks with `blocked_by` edges, holds `item-design-<slug>` on `waits-on-pieces`, and runs the completion `plan` pass when all pieces finish (`D-DT4`, `D-DT5`). |
+| **After a comment turn** | The batch item delivers replies and finishes; neither Outcome 1 movers nor Outcome 2 re-planning are verified. | Outcome 1 or Outcome 2, verified at settlement (`D-DT6` to `D-DT8`). |
 | **A planner or builder hits a gap** | A document-backed item goes to `conflictDecision` in [`blocked.go`](../../tools/tillr-drain/drain/blocked.go). | The design item's `plan` run uses the same obstacle path ([Section 3](#3-how-existing-workflow-definitions-and-seats-compose)). |
 
 ---
@@ -212,29 +245,48 @@ flowchart TD
    `question` directives, in itself and in every `#OQ-*` fragment its `depends-on` names,
    carries `status: accepted` and `stage: DECIDED`.
 2. **Front matter, prose and directives must agree (`D-DT2`).** Two checks:
-   - **At candidate verification of a `design` or comment commit:** for each non-plan design
-     the commit creates or changes, if no question is unanswered while the front matter says
-     `SKETCH` or `DESIGN`, or `draft` or `in-review`, settlement refuses the candidate
+   - **At candidate verification of a `design` or comment commit:** implemented in a
+     `tools/tillr-drain/internal/designsettle/` package (bridged via `<= 10`-line wrappers in
+     `drain/` with zero new domain `.go` files in `drain/`, keeping `TestArchitecture` in
+     [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go) green). For each
+     tracked non-plan design (`!strings.HasSuffix(path, "-plan.md")`) the commit creates or
+     changes, if `DesignUnansweredQuestions` ([`vantage.go`](../../tools/tillr/vantage/vantage.go))
+     is empty while the front matter's `StageRole` is `open` (`SKETCH` or `DESIGN`) or `status`
+     is `draft` or `in-review`, settlement refuses the candidate
      (`design-zero-oq-stage-mismatch`) and returns it, uncounted, to the warm design session.
-     The designer adds the missing directive or advances the front matter. The opposite case,
-     `DECIDED` over an unanswered question, is already `planning/stage-disagrees` in
-     `vantage-check`.
-   - **In the fast `documents` check:** an added line in a `DECIDED` document whose header
-     names something under "Needs your ruling" other than none, or whose ledger row says "for
-     the owner to rule on", fails unless the file holds a matching unanswered directive. The
-     finding names the remedy: convert the proposal to a question and set `stage: DESIGN`.
+     The designer adds the missing directive or advances the front matter (`status: accepted`,
+     `stage: DECIDED`). The opposite case, `DECIDED` over an unanswered question, is already
+     `planning/stage-disagrees` in `vantage-check`. (While planners ignore `SKETCH` and
+     `draft` on untouched backlog files per [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2),
+     a newly committed zero-question design revision must still stamp `accepted` and `DECIDED`
+     so the file's own header matches its zero-question state.)
+   - **In the fast `documents` check ([`change_common.go`](../../tools/gate/change_common.go)):**
+     an added unfenced line in a `DECIDED` document whose `**Needs your ruling:**` line names
+     something other than none, or whose Decision Ledger row says `"for the owner to rule on"`,
+     fails unless the file holds an unanswered `question` directive. The finding names the
+     remedy: convert the proposal to a question directive and set `stage: DESIGN`.
 
 ### 4.2 Registering designs from both mirrored roadmaps and standalone design runs (`D-DT3`)
 
 A design reaches the queue two ways, so that none is left outside it:
 
-- **From a mirrored roadmap:** `tillr item sync` creates and updates `item-design-<slug>` for
-  every outstanding design a configured roadmap links, in roadmap order; an Icebox entry is
-  parked.
-- **From a landing:** when a `design`-seat run lands a commit that creates or updates a
-  non-plan design whose stage role is `open` or `ready`, `landCandidate` registers the design
-  item inside the landing transaction. A new item takes the originating request's queue rank
-  and records that item as its origin; the originating item finishes as landed.
+- **From a mirrored roadmap (built in `f9f5129a`; reopening in Task `s2`):**
+  `planDesignMirror` in [`sync_design.go`](../../tools/tillr-item/item/sync_design.go) creates
+  and updates `item-design-<slug>` for every outstanding design a configured roadmap links, in
+  roadmap order (`blocked: icebox` when parked-only). Task `s2` extends `planDesignMirror` and
+  [`state.go`](../../tools/tillr-item/item/state.go) to reopen a finished (`landed`, `closed`,
+  `resolved-elsewhere`) `item-design-<slug>` row and call `item.WithdrawVerdicts`
+  ([`withdraw.go`](../../tools/tillr-item/item/withdraw.go)) on `c1` whenever `<topic>.md`
+  remains outstanding (`""`, `open`, `ready`), updating `seat` (`"plan"` when `DECIDED` with
+  zero unanswered questions, else `"design"`).
+- **From a landing (Task `s2` and Task `s3`):** when a `design`-seat run lands a commit that
+  creates or updates an unrouted non-plan design under `docs/design/` whose stage role is
+  `open` or `ready`, synchronous post-landing sync registers or refreshes `item-design-<slug>`
+  (`syncDesignDocument` in [`sync_design.go`](../../tools/tillr-item/item/sync_design.go)),
+  taking the originating request's queue rank and recording that item as its `from` origin (and
+  including stored `item-design-*` targets in `companionCandidates` in
+  [`companion_sync.go`](../../tools/tillr-item/item/companion_sync.go) so standalone
+  `<topic>-plan.md` files sync identically to roadmap-routed ones).
 
 A zero-question design has no question to list on the roadmap, so roadmap-only discovery
 would leave a design written by a standalone request unqueued until someone edited the
@@ -245,31 +297,47 @@ roadmap.
 Once the design item is `DECIDED` with no unanswered question, not parked, and has no
 unfinished pieces:
 
-1. **Dispatch on the landing's pass (`D-DT4`).** The landing wakes `waitForTrigger`, and the
-   next planner pass dispatches the design item's `plan` run with write access to
-   `<topic>.md` and `<topic>-plan.md`. The brief carries the design, any existing plan, the
-   finished pieces of that design, and read access to the tree.
+1. **Dispatch on the landing's pass (`D-DT4`).** Synchronous post-landing sync updates the
+   store before the next planner pass (`signalPassWake`), which dispatches `item-design-<slug>`'s
+   `plan` run ([`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go),
+   [`node_brief.go`](../../tools/tillr-drain/drain/node_brief.go)) with write access to
+   `<topic>.md` and `<topic>-plan.md` ([`static.go`](../../tools/tillr-drain/internal/pathclaims/static.go)).
+   The brief carries the design, any existing plan, the finished pieces of that design, and
+   read access to the tree.
    - Work remains: the run writes `<topic>-plan.md` (`status: accepted`, `stage: DECIDED`,
-     `depends-on` naming the design) with orientation notes and ordered tasks under
-     `## Tasks`, each with its predecessors, seat, verification command, any questions it
-     waits on, and criteria. One commit.
-   - Nothing remains: the run fills the design's `Built` column, stamps the design and any
-     plan `BUILT`, and the design item finishes with no tasks filed.
+     `planning-actions: none`, `depends-on` naming `<topic>.md`, and
+     `**Design stamped at:** <git-blob-sha>` matching `<topic>.md`) with orientation notes and
+     ordered tasks under `## Tasks`, each with its `After:` predecessors, `Seat:`, `Verify:`
+     command, `Waits on questions:` (`none` on a zero-question design), and `Criteria:`. One
+     commit (or direct single-commit implementation under [OQ-QM3](./tillr-queue-mirrors-designs.md#OQ-QM3)).
+   - Nothing remains: the run ends `no_change` (or updates the design's `Built` column and
+     stamps `<topic>.md` and any `<topic>-plan.md` `stage: BUILT` via
+     `stampMirroredDesignBuiltOnNoChange` in
+     [`workflow_exit_record.go`](../../tools/tillr-drain/drain/workflow_exit_record.go)), and
+     sync resolves `item-design-<slug>` with no tasks filed.
 2. **Validation before landing (`D-DT5`).** Candidate verification runs
-   `tillr item sync --check-plan <topic>-plan.md` and `uvx vantage-check`. A malformed task
-   heading, unknown seat, dependency cycle, missing criteria or a `question` directive in the
-   plan (`plan-has-question`) refuses the candidate and returns the findings to the warm
-   `plan` session before the trunk moves.
-3. **Filing in the landing transaction (`D-DT5`).** When a `DECIDED` plan lands, the same
-   store transaction creates one `in-queue` item per unlanded task: its `design_doc` is the
-   design, its body is the task's heading in the plan, its origin is the design item, its
-   workflow is one build worker by default, and its `blocked_by` edges come from the task's
-   predecessors. The new items take contiguous ranks at the design item's place in dependency
-   order, without rewriting other items' order. The design item moves to `waits-on-pieces`,
-   and tasks with no predecessor take free lanes on the next pass.
-4. **Completion.** When the last piece lands or is resolved elsewhere, the design item
-   dispatches a `plan` run that verifies the trunk and either stamps `BUILT` or appends
-   follow-up tasks.
+   `tillr item sync --check-plan <topic>-plan.md` (exposing `planHasQuestionDirective` and
+   `parseCompanionPlan` in [`companion_plan.go`](../../tools/tillr-item/item/companion_plan.go)
+   without opening `.tillr/state.db`) alongside `uvx vantage-check`. A malformed task heading,
+   unknown seat, dependency cycle, missing `planning-actions: none` or `depends-on`, missing
+   criteria (`plan-task-invalid`), or a `question`/`oq` directive in the plan
+   (`plan-has-question`) refuses the candidate before the gate/trunk moves and returns the
+   findings to the warm `plan` session.
+3. **Filing on landing and holding on `waits-on-pieces` (`D-DT5`).** When a `DECIDED` plan
+   lands, synchronous post-landing sync runs `planCompanionPlans`
+   ([`companion_sync.go`](../../tools/tillr-item/item/companion_sync.go)) in one store
+   transaction, creating one `in-queue` item (`item-<slug>-<local_id>`) per unlanded task with
+   `design_doc = <topic>.md`, `body_ref = <topic>-plan.md#<heading-slug>`, `from = item-design-<slug>`,
+   `Seat = build` by default, `blocked_by` edges from `After:`, and contiguous ranks at the
+   design item's place without rewriting unrelated items' order. Reopened `item-design-<slug>`
+   holds on `ReasonWaitsOnPieces` (`waits-on-pieces` in
+   [`plan.go`](../../tools/tillr-drain/drain/plan.go), extended from open-question designs to
+   zero-question `DECIDED` designs while any `item-<slug>-*` task is unfinished), and tasks
+   with no predecessor take free lanes on the next pass.
+4. **Completion.** When the last piece lands or is resolved elsewhere, `waits-on-pieces` clears
+   and `item-design-<slug>` dispatches its completion `plan` pass, which verifies `HEAD`
+   against `<topic>.md` and either stamps `stage: BUILT` on `<topic>.md` and `<topic>-plan.md`
+   or appends follow-up tasks.
 
 ---
 
@@ -308,7 +376,7 @@ document carries at least one unanswered `question` directive and says `status: 
 | :--- | :--- | :--- | :--- |
 | An owner decision or a follow-up to the owner | A 💬 question with a directive and a leaning | `owner` | The design item holds on `question-open`; the reply names the open ids and says nothing is built. The next comment batch resumes the desk. |
 | Another design's open owner question | A 🔒 question with a directive, and `depends-on` naming the other document's question | `owner`, on the other document | The design item holds; when the other question is answered and compacted, it wakes on `design` to close the dependent question. |
-| A benchmark outside the write scope, or a tool defect | A 🔒 question with a directive, plus a `needs_help` artifact naming the kind (`investigation` or `defect`), the question, a title and a prompt | `drain`, through a filed prerequisite item | The landing files one deduplicated prerequisite item that blocks the design item; when it finishes, the design item dispatches on `design` with the finding in its brief. |
+| A benchmark outside the write scope, or a tool defect | A 🔒 question with a directive, plus a `<lane-dir>/scratch/<run-id>/needs_help.json` artifact naming the kind (`investigation` or `defect`), `question_id`, `title`, `prompt` and optional `allowed_paths` | `drain`, through a filed prerequisite item | The landing files one deduplicated prerequisite item that blocks the design item; when it finishes, the design item dispatches on `design` with the finding in its brief. |
 
 The operating session is never a permitted target. Ordinary reading of the tree is done in
 the comment turn by the designer's own scouts ([designer scouts](./tillr-designer-scouts.md)).
@@ -320,26 +388,36 @@ quoting the owner's dated words ([OQ-PR22](../tillr/decision-provenance-review.m
 and no directive is unanswered (`D-DT6`, `D-DT8`):
 
 1. **In the designer's commit.** The document is `accepted` and `DECIDED`. A comment that was
-   a question answered from the tree, on an already decided design, may land no diff at all.
-   If the design had a `DECIDED` plan and the comment changed a requirement or overturned a
-   `D-*` decision, the designer sets the plan back to `SKETCH` in the same commit and notes
-   which sections changed, so stale tasks cannot dispatch. A comment that only clarified
-   prose leaves the plan `DECIDED`.
+   a question answered from the tree, on an already decided design with zero unanswered
+   questions, may land no diff at all (`answerCommentWithoutCommit` in
+   [`comments.go`](../../tools/tillr-drain/drain/comments.go)). If the design had a `DECIDED`
+   plan and the comment changed a requirement or overturned a `D-*` decision, the designer sets
+   `<topic>-plan.md` back to `stage: SKETCH` in the same commit (or leaves its earlier
+   `**Design stamped at:**` blob SHA unstamped so [`plan.go`](../../tools/tillr-drain/drain/plan.go)
+   treats the plan as stale) and notes which sections changed, so stale tasks cannot dispatch.
+   A comment that only clarified prose in `<topic>.md` without changing any task updates
+   `**Design stamped at:** <new-blob-sha>` in `<topic>-plan.md` in the same commit, keeping the
+   plan `DECIDED` and current.
 2. **On landing.** The hold clears and the reply says what changed, that the document has no
    open questions, that it moved to planning, and that the code is not built.
-   - Plan absent or `SKETCH`: unstarted pieces of the earlier plan are closed with the reason
-     "superseded by comment re-plan", landed pieces are kept, and the design item's `plan`
-     run dispatches on the same pass ([Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5)).
-   - Plan still `DECIDED`: waiting pieces are released and no `plan` run is spent.
+   - Plan absent, `SKETCH`, or stale: unstarted pieces of a demoted `SKETCH` plan are closed
+     with the reason `"superseded by comment re-plan"` (while a stale `DECIDED` plan's
+     newly-answered tasks hold on `awaiting-replan` and reconcile via
+     `- **Cancelled by ruling:**` or updated criteria per
+     [per-step question holds](./tillr-per-step-question-holds.md#6-when-the-owners-answer-contradicts-already-built-work)),
+     landed pieces are kept immutable, and `item-design-<slug>`'s `plan` run dispatches on the
+     same pass ([Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5)).
+   - Plan still `DECIDED` and stamped at the landed `<topic>.md` blob: waiting pieces are
+     released and no `plan` run is spent.
 
 ### 5.3 Fact-checking designer commits that prescribe concrete code symbols
 
 When an Outcome 2 commit writes symbol names, types, flags or configuration claims into the
-document, the review seat's fact-and-ledger audit
-([review rules](./tillr-review-rules.md)) or the check stage of
-[the conflict-answer check](./tillr-conflict-answer-check.md) runs before the trunk advances
-and returns a contradiction to the warm desk session before the `plan` seat wakes. A prose
-edit or a compaction that asserts no new symbol pays for no review run.
+document, the review seat's fact-and-ledger audit ([review rules](./tillr-review-rules.md)),
+the `check` stage of [the conflict-answer check](./tillr-conflict-answer-check.md), or
+[the compliance officer](./tillr-design-document-check.md) runs before the trunk advances and
+returns a contradiction to the warm desk session before the `plan` seat wakes. A prose edit or
+a compaction that asserts no new symbol pays for no code-fact review run.
 
 ---
 
@@ -371,17 +449,21 @@ edit or a compaction that asserts no new symbol pays for no review run.
 
 ## 8. High-level build sequence
 
-File maps and tests belong in a companion plan, written once the two open questions are
-ruled. Slices 1 to 5 wait on neither.
+Slice 1 landed in `f9f5129a`, and the roadmap-mirror and companion-plan task-sync halves of
+Slices 3 and 4 landed in `f9f5129a`, `7aa1b377`, `bc481231`, `c3aa9b2a`, `d1d56756` and
+`99bdb8cb`. The remaining unbuilt work is decomposed into single-commit Tasks `s1` through `s6`
+in [`tillr-design-to-planning-transition-plan.md`](./tillr-design-to-planning-transition-plan.md):
+Tasks `s1` through `s4` wait on neither open question, Task `s5` waits on [OQ-DT1](#OQ-DT1),
+and Task `s6` waits on [OQ-DT2](#OQ-DT2).
 
-| Slice | What lands | Depends on |
-| ---: | :--- | :--- |
-| 1 | The shared question reader in `tools/tillr/vantage` exposes each document's stage, stage role, status and the question targets of `depends-on` | — |
-| 2 | The candidate check `design-zero-oq-stage-mismatch` and the `documents` check for owner holds without a directive (`D-DT1`, `D-DT2`) | 1 |
-| 3 | Design-item registration from mirrored roadmaps and from design landings; companion-plan task sync and the `--check-plan` validator (`D-DT3`, `D-DT5`) | 1 |
-| 4 | `DECIDED` to `plan` dispatch, task filing in the landing transaction, the `waits-on-pieces` hold, and the final `BUILT` pass (`D-DT4`, `D-DT5`) | 2, 3 |
-| 5 | The binary settlement of comment batches: Outcome 1 with its three movers, Outcome 2 with re-plan (`D-DT6` to `D-DT8`) | 2, 4 |
-| 6 | Handling of running pieces under a late comment, and the cutover of existing documents | 5, [OQ-DT1](#OQ-DT1), [OQ-DT2](#OQ-DT2) |
+| Slice | Companion task | What lands | Depends on |
+| ---: | :--- | :--- | :--- |
+| 1 | *(built in `f9f5129a`)* | The shared question reader in [`tools/tillr/vantage`](../../tools/tillr/vantage/vantage.go) exposes each document's stage role (`StageRole`), `Status`, `DependsOn` and `DesignUnansweredQuestions` | — |
+| 2 | `s1` | The candidate check `design-zero-oq-stage-mismatch` (`tools/tillr-drain/internal/designsettle/`) and the `documents` check in [`change_common.go`](../../tools/gate/change_common.go) for owner holds without a directive (`D-DT1`, `D-DT2`) | 1 |
+| 3 | `s2` | `--check-plan` validator and pre-landing candidate check, finished `item-design-*` reopening (`WithdrawVerdicts`), and standalone design-landing registration (`D-DT3`, `D-DT5`; roadmap mirroring and `companion_sync.go` built in `f9f5129a` / `c3aa9b2a`) | 1 |
+| 4 | `s3` | Synchronous post-landing design/plan sync, zero-question `DECIDED` `waits-on-pieces` hold, and final `BUILT` completion pass (`D-DT4`, `D-DT5`; `planned-build@v1` dispatch and open-question `waits-on-pieces` built in `7aa1b377` / `c3aa9b2a`) | 2, 3 |
+| 5 | `s4` | The binary settlement of comment batches in `tools/tillr-drain/internal/designsettle/` and [`comments.go`](../../tools/tillr-drain/drain/comments.go): Outcome 1 with its three movers (`needs_help.json`), Outcome 2 with re-plan (`D-DT6` to `D-DT8`) | 2, 4 |
+| 6 | `s5`, `s6` | Handling of running pieces under a late comment (`s5`), and the cutover of existing documents (`s6`) | 5, [OQ-DT1](#OQ-DT1) (`s5`), [OQ-DT2](#OQ-DT2) (`s6`) |
 
 ---
 
@@ -413,22 +495,30 @@ ruled. Slices 1 to 5 wait on neither.
 
    When the transition is switched on, `docs/design/` already holds documents in both
    mismatches of [Section 2.2](#22-the-two-mismatches-the-rule-removes): designs at `DESIGN`
-   with no unanswered question, some linked from the roadmap and many not, and decided
-   designs with an owner hold written only in prose (the gate's `D-GR45`, listed under
-   [the gate reference's known gaps](../reference/gate.md#known-gaps), is one).
+   with no unanswered question, some linked from [`docs/tillr/roadmap.md`](../tillr/roadmap.md)
+   and others unrouted (alongside [`tools/gate/unrouted-questions-backlog.json`](../../tools/gate/unrouted-questions-backlog.json)),
+   and `DECIDED` documents carrying prose-only owner holds (`D-GR45` in
+   [the gate reference](../reference/gate.md#OQ-GR4) was converted to
+   [`OQ-GR4`](../reference/gate.md#OQ-GR4) and ruled on 2026-11-25, while legacy unrouted
+   designs remain under `docs/design/`). While
+   [OQ-QM2](./tillr-queue-mirrors-designs.md#OQ-QM2) and
+   [OQ-PSH2](./tillr-per-step-question-holds.md#OQ-PSH2) settled that unparked roadmap-routed
+   designs dispatch automatically, rollout still must choose how to treat the existing unrouted
+   `docs/design/` backlog and any remaining prose holds when `D-DT2` and `D-DT3` switch on.
 
-   - **A — Fix the metadata first, then promote what the roadmap routes.** Convert each prose
-     hold to a question, add missing `depends-on` links, link the active designs from the
-     roadmap, then let every unparked zero-question design on the roadmap promote in roadmap
-     order. Documents no roadmap routes stay out of the queue.
-   - **B — Forward only.** Convert the prose holds; apply the transition only to designs
-     written or commented on after rollout.
+   - **A — Fix the metadata first, then promote what the roadmap routes.** Convert any
+     remaining prose hold to a question directive, add missing `depends-on` links and terminal
+     stages, link the active designs from [`docs/tillr/roadmap.md`](../tillr/roadmap.md), then
+     let every unparked zero-question design on the roadmap promote in roadmap order while
+     leaving unrouted drafts out of the queue.
+   - **B — Forward only.** Convert any remaining prose holds; apply automatic transition only
+     to designs written or commented on after rollout.
    - **C — Promote every zero-question file under `docs/design/`.** Risks planning stale
      drafts and unlinked sketches.
 
-   <!-- vantage: question id=OQ-DT2 leaning="A — convert D-GR45 into an OQ-GR* question directive and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on docs/tillr/roadmap.md in roadmap order while leaving unrouted drafts out of the queue." -->
+   <!-- vantage: question id=OQ-DT2 leaning="A — convert any remaining prose owner holds into OQ-* question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on docs/tillr/roadmap.md in roadmap order while leaving unrouted drafts out of the queue." -->
 
-   _Leaning:_ A — convert `D-GR45` into an `OQ-GR*` question directive and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on [`docs/tillr/roadmap.md`](../tillr/roadmap.md) in roadmap order while leaving unrouted drafts out of the queue.
+   _Leaning:_ A — convert any remaining prose owner holds into `OQ-*` question directives and fix unlinked child/deprecated metadata first, then auto-promote all unparked zero-OQ designs on [`docs/tillr/roadmap.md`](../tillr/roadmap.md) in roadmap order while leaving unrouted drafts out of the queue.
 
    **Answer:**
 
@@ -438,17 +528,18 @@ ruled. Slices 1 to 5 wait on neither.
 
 ## Decision Ledger
 
-`R-DT1` is the owner's ruling. `D-DT1` to `D-DT8` are the designer's decisions of 2026-11-22;
-the owner may overturn any of them. None is built.
+`R-DT1` records the owner's dated ruling verbatim. `D-DT1` to `D-DT8` are the designer's
+decisions of 2026-11-22 (grounded against `HEAD` on 2026-11-28); the owner may overturn any of
+them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| R-DT1 | **Owner ruling.** A design with no open questions moves to the planning stage on its own. Owner review comments go to the designer, who ends either with questions still open or with the design going straight to planning. | 2026-11-22, owner | [Section 1.1](#11-the-2026-11-22-ruling) | — |
-| D-DT1 | Designer `D-*` decisions are labeled overturnable and never hold a design out of planning; a live design with zero unanswered `question` directives, its `depends-on` fragments included, is `accepted` and `DECIDED`. **Rejected:** holding zero-question designs in review. | 2026-11-22, designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | No |
-| D-DT2 | Directives, front matter and prose must agree: settlement refuses a changed design with no unanswered question left at `SKETCH`, `DESIGN`, `draft` or `in-review`, and the `documents` check refuses a `DECIDED` design that reserves a choice to the owner without a directive. | 2026-11-22, designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | No |
-| D-DT3 | The design item is registered both by roadmap sync and inside the landing of any `design`-seat run that creates or updates a design, taking the originating request's rank. **Rejected:** roadmap-only discovery. | 2026-11-22, designer | [Section 4.2](#42-registering-designs-from-both-mirrored-roadmaps-and-standalone-design-runs-d-dt3) | No |
-| D-DT4 | Design and task cutting are consecutive stages on the design item: a `DECIDED` design with no unanswered question and no unfinished piece dispatches a `plan` run on the landing's pass, which writes the companion plan or stamps `BUILT`. **Rejected:** design or comment turns cutting tasks. | 2026-11-22, designer | [Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5) | No |
-| D-DT5 | The plan is validated before landing by `tillr item sync --check-plan`, and its tasks are filed in the landing transaction as single-worker build items with `blocked_by` edges and contiguous ranks; the design item then waits on its pieces. | 2026-11-22, designer | [Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5) | No |
-| D-DT6 | Every owner review comment on a document runs on the `design` seat at the document's desk while its unstarted work holds, and the turn ends in Outcome 1 or Outcome 2 only. | 2026-11-22, designer | [Section 5.1](#51-routing-every-review-comment-to-docs-designer-d-dt6), [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | Routing and hold: yes. Binary exit: no |
-| D-DT7 | Outcome 1 records who is asked, and the operating session is never the mover: the owner, the owner on another document, or the drain through a prerequisite item filed from a `needs_help` artifact. | 2026-11-22, designer | [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | No |
-| D-DT8 | Outcome 2 on a design with a `DECIDED` plan: a comment that changed a requirement sets the plan back to `SKETCH`, closes unstarted obsolete pieces on landing and dispatches `plan`; a clarification leaves the plan and releases waiting pieces. | 2026-11-22, designer | [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | No |
+| R-DT1 | **Owner ruling.** *"Design should absolutely transition on their own. Like once a design has no more open questions, it should immediately move to the planning stage ... So like I dump in review comments, they go to the designer, the designer handles them, and then the designer can either say this needs more help because there's still open questions or it should go right to planning and it shouldn't be a you decision."* | 2026-11-22, owner | [Section 1.1](#11-the-2026-11-22-ruling) | Partly (`f9f5129a`, `7aa1b377`, `c3aa9b2a`; Tasks `s1`–`s6` unbuilt) |
+| D-DT1 | **Designer's decision; the owner may overturn it.** Designer `D-*` decisions are labeled overturnable and never hold a design out of planning; a live design with zero unanswered `question` directives, its `depends-on` `#OQ-*` fragments included, is `accepted` and `DECIDED`. **Rejected:** holding zero-question designs in review. | 2026-11-22, designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | Partly (`DesignUnansweredQuestions` built in `f9f5129a`; stage enforcement in Task `s1`) |
+| D-DT2 | **Designer's decision; the owner may overturn it.** Directives, front matter and prose must agree: settlement (`tools/tillr-drain/internal/designsettle/`) refuses a changed design with no unanswered question left at role `open` (`SKETCH`, `DESIGN`) or `status: draft` / `in-review` (`design-zero-oq-stage-mismatch`), and the `documents` check (`tools/gate/change_common.go`) refuses a `DECIDED` design that reserves a choice to the owner without a directive. | 2026-11-22 (updated 2026-11-28), designer | [Section 4.1](#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2) | No (Task `s1`) |
+| D-DT3 | **Designer's decision; the owner may overturn it.** The design item is registered both by roadmap sync (reopening finished `item-design-*` rows with `WithdrawVerdicts` while `<topic>.md` remains outstanding) and on landing of any `design`-seat run that creates or updates an unrouted design, taking the originating request's rank. **Rejected:** roadmap-only discovery. | 2026-11-22 (updated 2026-11-28), designer | [Section 4.2](#42-registering-designs-from-both-mirrored-roadmaps-and-standalone-design-runs-d-dt3) | Partly (roadmap creation built in `f9f5129a`; reopening and standalone landing sync in Task `s2`) |
+| D-DT4 | **Designer's decision; the owner may overturn it.** Design and task cutting are consecutive stages on `item-design-<slug>`: a `DECIDED` design with no unanswered question and no unfinished piece dispatches a `plan` run on the landing's pass (`planned-build@v1`), which writes `<topic>-plan.md` or stamps `BUILT` on `<topic>.md` and `<topic>-plan.md`. **Rejected:** design or comment turns cutting tasks. | 2026-11-22 (updated 2026-11-28), designer | [Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5) | Partly (`planned-build@v1` dispatch and `no_change` `BUILT` stamp built in `7aa1b377` / `c3aa9b2a`; synchronous post-land sync and post-piece `BUILT` pass in Task `s3`) |
+| D-DT5 | **Designer's decision; the owner may overturn it.** The plan is validated before landing by `tillr item sync --check-plan`, its tasks are filed synchronously on landing as single-worker build items with `blocked_by` edges and contiguous ranks, and `item-design-<slug>` holds on `waits-on-pieces` while any companion task is unfinished (for zero-question `DECIDED` designs as well as open-question designs). | 2026-11-22 (updated 2026-11-28), designer | [Section 4.3](#43-immediate-transition-to-the-plan-stage-and-automatic-slice-filing-d-dt4-d-dt5) | Partly (`companion_plan.go`, `companion_sync.go` and open-question `waits-on-pieces` built in `c3aa9b2a`; `--check-plan` and zero-question `waits-on-pieces` in Tasks `s2`–`s3`) |
+| D-DT6 | **Designer's decision; the owner may overturn it.** Every owner review comment on a document runs on the `design` seat at `desk-<doc>` while its unstarted work holds on `design-under-comment`, and settlement accepts Outcome 1 or Outcome 2 only. | 2026-11-22, designer | [Section 5.1](#51-routing-every-review-comment-to-docs-designer-d-dt6), [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | Routing and hold: yes. Binary exit: no (Task `s4`) |
+| D-DT7 | **Designer's decision; the owner may overturn it.** Outcome 1 records who is asked, and the operating session is never the mover: `owner` on `<doc>`, `owner` on another document via `depends-on`, or `drain` through one deduplicated prerequisite item filed from `<lane-dir>/scratch/<run-id>/needs_help.json`. | 2026-11-22 (updated 2026-11-28), designer | [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | No (Task `s4`) |
+| D-DT8 | **Designer's decision; the owner may overturn it.** Outcome 2 on a design with a `DECIDED` plan: a comment that changed a requirement sets `<topic>-plan.md` back to `SKETCH` (or leaves its `Design stamped at` stale), closes unstarted superseded pieces on landing and dispatches `plan`; a prose clarification restamps `Design stamped at` in `<topic>-plan.md` and releases waiting pieces without a `plan` run. | 2026-11-22 (updated 2026-11-28), designer | [Section 5.2](#52-the-binary-exit-outcome-1-more-help-needed-vs-outcome-2-straight-to-planning) | No (Task `s4`) |
