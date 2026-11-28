@@ -40,6 +40,41 @@ func DefectItemID(command string) string {
 	return fmt.Sprintf("%s%x", DefectItemPrefix, sum[:6])
 }
 
+// DefectItemIDFor answers the defect item for a normalized (PATHS, COMMAND) pair: the
+// command with its whitespace collapsed, and the named paths trimmed, sorted and
+// deduplicated. With no paths it is DefectItemID(command).
+func DefectItemIDFor(command string, paths []string) string {
+	seen := map[string]bool{}
+	var clean []string
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); p != "" && !seen[p] {
+			seen[p] = true
+			clean = append(clean, p)
+		}
+	}
+	if len(clean) == 0 {
+		return DefectItemID(command)
+	}
+	sort.Strings(clean)
+	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(command), " ") + "\x00" + strings.Join(clean, "\n")))
+	return fmt.Sprintf("%s%x", DefectItemPrefix, sum[:6])
+}
+
+// holdToolingDefect settles a complete tooling obstacle reported by a filed request or a
+// workflow node: it files (or joins) the deduplicated defect item and holds the item behind it.
+func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) error {
+	defect, err := l.fileDefectItem(ctx, d.ItemID, o)
+	if err != nil {
+		return err
+	}
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID}
+	if err := l.holdBehindDefect(ctx, c, defect, o.Field("COMMAND")); err != nil {
+		return err
+	}
+	l.reportf("loop: %s named a tooling obstacle: held behind %s\n", d.ItemID, defect)
+	return nil
+}
+
 // IsGeneratedRepair answers whether the loop filed the item itself: a trunk fixer, a
 // tooling-defect item, a flaky-check repair item, or a remote-sync item. None has a
 // design document, so none has a block the design seat can amend.
@@ -78,9 +113,9 @@ func defectCriterion(command, evidence, sourceItem string) string {
 // which the release rule then releases.
 func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) (string, error) {
 	command := strings.Join(strings.Fields(o.Field("COMMAND")), " ")
-	id := DefectItemID(command)
 	paths := o.List("PATHS")
 	sort.Strings(paths)
+	id := DefectItemIDFor(command, paths)
 	payload, err := json.Marshal(map[string]any{
 		"item_id":       id,
 		"title":         "make `" + clip(command, 80) + "` work",
@@ -167,7 +202,45 @@ func (l *Loop) holdBehindDefect(ctx context.Context, c Candidate, defectID, comm
 	if err := appendJudgment(ctx, l.cfg.Store, RefusalKind, "run", c.RunID, payload, l.cfg.Now().UTC()); err != nil {
 		return err
 	}
+	if err := l.writeBlockedByEdge(ctx, c.ItemID, defectID); err != nil {
+		return err
+	}
 	return l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateBlocked, item.WaitingOn{Waiter: "item:" + defectID, Reason: RefusalToolingDefect + ": " + clip(command, 200)})
+}
+
+// writeBlockedByEdge records that the item is blocked by the defect item in item_edges, so the
+// wait is a scheduling edge as well as a waiter. It is idempotent, and it records nothing when
+// the defect item would reach the waiter (a cycle).
+func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) error {
+	if itemID == defectID {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return Incompatiblef("%v", err)
+	}
+	defer s.Close()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var n int
+		if err := tx.QueryRow(`SELECT count(*) FROM items WHERE item_id IN (?, ?)`, itemID, defectID).Scan(&n); err != nil {
+			return err
+		}
+		if n != 2 {
+			return nil
+		}
+		if err := tx.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id = ? AND blocked_by = ?`, defectID, itemID).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return nil
+		}
+		_, err := tx.Exec(`INSERT OR IGNORE INTO item_edges (item_id, blocked_by, kind) VALUES (?, ?, ?)`, itemID, defectID, item.EdgeKindBlockedBy)
+		return err
+	})
+	if err != nil {
+		return classifyWrite(err)
+	}
+	return nil
 }
 
 // IsGeneratedItem answers whether the loop or sync generated the item rather than anyone

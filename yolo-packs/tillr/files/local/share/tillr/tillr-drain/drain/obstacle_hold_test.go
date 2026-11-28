@@ -110,7 +110,7 @@ func putTrunkObstacleChecks(t *testing.T, root string) {
 // TestRequestObstacleHoldsRecordKindAndFields covers every obstacle kind on a filed
 // request whose extracted report begins with `# run report`: only `owner` sets waiter
 // `owner` (with the QUESTION text), `fence` names PATHS with mover `operator`, `trunk`
-// names CHECKS with mover `drain`, and `tooling`, `seat`, and `definition` name
+// names CHECKS with mover `drain`, and `seat` and `definition` name
 // `operator` with the evidence line. None ever shows `# run report` or missing-document
 // triage wording.
 func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
@@ -159,19 +159,6 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 			wantWherePref: "trunk",
 			wantState:     StateInQueue,
 			wantDrainNext: 1,
-		},
-		{
-			kind:          ObstacleTooling,
-			workflow:      item.SingleWorkerWorkflow,
-			body:          "OBSTACLE: tooling\nCOMMAND: go test ./drain/...\nEVIDENCE:\npanic: test timed out after 10m0s\ngoroutine 1 [running]:\nPATHS: tools/tillr-drain/drain/slow_test.go\nRESULT: blocked\n",
-			wantReason:    ReasonObstacleTooling,
-			wantWhySub:    []string{"go test ./drain/...", "panic: test timed out after 10m0s"},
-			wantMoverPref: "operator; ",
-			wantMoverSub:  "panic: test timed out after 10m0s",
-			wantClass:     "needs you",
-			wantWherePref: "queue",
-			wantState:     StateInQueue,
-			wantOpNext:    1,
 		},
 		{
 			kind:          ObstacleSeat,
@@ -298,6 +285,70 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 				return nil
 			})
 		})
+	}
+}
+
+// TestRequestToolingDefect: a filed request ending with a valid tooling obstacle files one
+// defect item keyed by (PATHS, COMMAND), holds behind it with a blocked_by edge and no
+// operator hold; a second item reporting the same pair attaches without a duplicate.
+func TestRequestToolingDefect(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	id := fileFixtureRequestWith(t, f, "Request for tooling\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	steps := &obstacleRequestSteps{t: t, f: f, report: func(req run.Request) (string, *landingOffer) {
+		return wrapExtractedReport(req.RunID, "OBSTACLE: tooling\nCOMMAND: go test ./drain/...\nEVIDENCE:\npanic: timed out\nPATHS: tools/tillr-drain/drain/slow_test.go\nRESULT: blocked\n"), nil
+	}}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 5 && len(steps.runs) == 0; i++ {
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	defect := DefectItemIDFor("go test ./drain/...", []string{"tools/tillr-drain/drain/slow_test.go"})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+			return err
+		}
+		waiting, _, err := item.ReadWaitingOn(r, id)
+		if err != nil {
+			return err
+		}
+		if state != StateBlocked || waiting == nil || waiting.Waiter != "item:"+defect {
+			t.Fatalf("state %q waiting %+v, want blocked on %s", state, waiting, defect)
+		}
+		var edges, defects, holds int
+		if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, id, defect).Scan(&edges); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind=?`, obstacles.HeldKind).Scan(&holds); err != nil {
+			return err
+		}
+		if edges != 1 || defects != 1 || holds != 0 {
+			t.Fatalf("edges %d defects %d operator holds %d", edges, defects, holds)
+		}
+		return nil
+	})
+	// Same command, different paths: a different defect; same pair: the same one.
+	same := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "go test  ./drain/...", "EVIDENCE": "again", "PATHS": "tools/tillr-drain/drain/slow_test.go"}}
+	if got, err := l.fileDefectItem(ctx, "item-other", same); err != nil || got != defect {
+		t.Fatalf("same pair: %q %v", got, err)
+	}
+	if DefectItemIDFor("go test ./drain/...", []string{"x.go"}) == defect {
+		t.Fatal("different paths shared a defect item")
 	}
 }
 

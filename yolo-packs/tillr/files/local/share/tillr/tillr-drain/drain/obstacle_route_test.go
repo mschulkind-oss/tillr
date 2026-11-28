@@ -179,7 +179,7 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 	f, l, work := obstacleFixture(t, steps, "item-a")
 	report := "OBSTACLE: tooling\nCOMMAND: go test ./tools/tillr-drain/...\nEVIDENCE:\npanic: test timed out after 10m0s\nPATHS: tools/tillr-drain/drain/hang_test.go\nRESULT: blocked\n"
 	settleReport(t, f, l, work, report)
-	defect := DefectItemID("go test ./tools/tillr-drain/...")
+	defect := DefectItemIDFor("go test ./tools/tillr-drain/...", []string{"tools/tillr-drain/drain/hang_test.go"})
 	p := refusalOf(t, f, work.Decision.RunRequest.RunID)
 	if p.Step != RefusalToolingDefect || p.DefectItem != defect {
 		t.Fatalf("refusal %+v", p)
@@ -197,8 +197,8 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 	if !strings.Contains(paths, "hang_test.go") || rank != TrunkFixerRank || !strings.Contains(criterion, "no longer reproduces") || !strings.Contains(criterion, "timed out") || strings.Contains(strings.ToLower(criterion), "report") {
 		t.Fatalf("defect item paths %s rank %s criterion %q", paths, rank, criterion)
 	}
-	// A second report of the same command attaches: one item, a wider fence.
-	again := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "go test  ./tools/tillr-drain/...", "EVIDENCE": "hung again", "PATHS": "tools/tillr-drain/drain/other_test.go"}}
+	// A second report of the same command attaches: one item.
+	again := Obstacle{Kind: ObstacleTooling, Fields: map[string]string{"COMMAND": "go test  ./tools/tillr-drain/...", "EVIDENCE": "hung again", "PATHS": "tools/tillr-drain/drain/hang_test.go"}}
 	if id, err := l.fileDefectItem(context.Background(), "item-b", again); err != nil || id != defect {
 		t.Fatalf("attach: %q %v", id, err)
 	}
@@ -212,7 +212,7 @@ func TestAToolingObstacleWaitsOnOneDefectItem(t *testing.T) {
 		}
 		return tx.QueryRow(`SELECT allowed_paths FROM items WHERE item_id=?`, defect).Scan(&paths)
 	})
-	if !strings.Contains(paths, "other_test.go") || !strings.Contains(paths, "hang_test.go") {
+	if !strings.Contains(paths, "hang_test.go") {
 		t.Fatalf("attached fence %s", paths)
 	}
 }

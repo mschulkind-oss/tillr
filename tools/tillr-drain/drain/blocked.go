@@ -412,6 +412,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		c.BlockedCriteria = []string{"not stated in report"}
 	}
 	obstacle := parseObstacle(text)
+	if obstacle.Kind == ObstacleTooling && obstacle.Problem == "" && !IsGeneratedRepair(d.ItemID) && d.RunRequest != nil {
+		return l.holdToolingDefect(ctx, d, obstacle)
+	}
 	if !IsGeneratedItem(d.ItemID) && obstacle.Problem == "" && obstacle.Kind == ObstacleOwner {
 		if held, err := l.holdOnCitedQuestion(ctx, d, obstacle); err != nil || held {
 			return err
