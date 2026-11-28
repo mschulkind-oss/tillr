@@ -3,6 +3,7 @@ package drain
 
 import (
 	"context"
+	"crypto/sha1" //nolint:gosec // git blob identity
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1006,6 +1008,7 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 // decisions and, for each lane a dispatch or retry took, the item that took it.
 func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][]itemEdge, faults map[string]ItemFault, works map[string]*pendingWork, inputs map[string]*RunInputs, retries map[string]retryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time) ([]record.Envelope, map[string]string, error) {
 	claimed := map[string]string{}
+	p.items = items
 	known, err := deliveryCatalog(root)
 	if err != nil {
 		return nil, nil, err
@@ -1549,6 +1552,8 @@ func plannerDocumentKey(root, doc string) string {
 }
 
 type planner struct {
+	// items is every item row of this tick, for reading one design's companion tasks.
+	items []itemRow
 	// Shadow evaluation shares routing without consuming lanes, desks or forks.
 	captureStart  func(itemRow, Decision) error
 	workerLanes   map[string]string
@@ -2206,7 +2211,7 @@ func (p *planner) questionState(item itemRow) questionState {
 				return questionState{reason: ReasonQuestionsUnknown}
 			}
 			if question, ok := firstUnanswered(withoutQuestions(designUnanswered, p.publishedForOthers(item))); ok {
-				return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
+				return p.openDesignState(item, question)
 			}
 			return questionState{}
 		}
@@ -2217,20 +2222,100 @@ func (p *planner) questionState(item itemRow) questionState {
 	return questionState{}
 }
 
+// openDesignState decides a routed design that still has an open question from its companion
+// plan, so one open question no longer keeps the whole design from planning:
+//
+//   - the companion plan is absent, not `stage: DECIDED`, or stamped for a different blob of
+//     the design than the one in the tree: no hold, so the item's `plan` run dispatches;
+//   - the plan is current and a declared task is unfinished and not itself held on a
+//     question: hold `waits-on-pieces`;
+//   - the plan is current and every unfinished task is held on a question, or there are none:
+//     rest on `question-open`, naming the first open question. `plan` runs again only when the
+//     design's blob changes, because that is what makes the stamp stale.
+func (p *planner) openDesignState(item itemRow, open Question) questionState {
+	if !p.companionPlanCurrent(item.DesignDoc) {
+		return questionState{}
+	}
+	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
+	finished := p.rules().Finished
+	for _, row := range p.items {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
+			continue
+		}
+		if slices.Contains(finished, row.State) {
+			continue
+		}
+		if held := p.questionState(row).reason; held == ReasonQuestionOpen || held == ReasonQuestionRemoved {
+			continue
+		}
+		return questionState{reason: ReasonWaitsOnPieces}
+	}
+	return questionState{reason: ReasonQuestionOpen, questionID: open.ID}
+}
+
+var (
+	planStampPattern = regexp.MustCompile("\\*\\*Design stamped at:\\*\\*\\s*`?([0-9a-f]{40})`?")
+	planStagePattern = regexp.MustCompile(`(?m)^stage:\s*["']?([A-Za-z]+)["']?\s*$`)
+	slugRunPattern   = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// companionSlug is the id stem of a design's companion tasks: the design's path without docs/,
+// design/ or .md. It mirrors tillr-item's companionSlug, which that module does not export.
+func companionSlug(design string) string {
+	slug := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(design)), "docs/")
+	slug = strings.TrimPrefix(slug, "design/")
+	slug = strings.TrimSuffix(slug, ".md")
+	return strings.Trim(slugRunPattern.ReplaceAllString(strings.ToLower(slug), "-"), "-")
+}
+
+// companionPlanCurrent answers whether the design's companion plan `<stem>-plan.md` exists, is
+// `stage: DECIDED` and carries the stamp of the design file's current git blob sha. Anything
+// unreadable is not current.
+func (p *planner) companionPlanCurrent(design string) bool {
+	plan, err := os.ReadFile(plannerDocumentPath(p.documentRoot, strings.TrimSuffix(design, ".md")+"-plan.md"))
+	if err != nil {
+		return false
+	}
+	doc, err := os.ReadFile(plannerDocumentPath(p.documentRoot, design))
+	if err != nil {
+		return false
+	}
+	front := string(plan)
+	if end := strings.Index(strings.TrimPrefix(front, "---\n"), "\n---"); strings.HasPrefix(front, "---\n") && end >= 0 {
+		front = front[:end+4]
+	} else {
+		return false
+	}
+	if m := planStagePattern.FindStringSubmatch(front); m == nil || m[1] != "DECIDED" {
+		return false
+	}
+	m := planStampPattern.FindStringSubmatch(string(plan))
+	if m == nil {
+		return false
+	}
+	h := sha1.New() //nolint:gosec // git's blob identity is SHA-1; this is not a security use
+	fmt.Fprintf(h, "blob %d\x00", len(doc))
+	h.Write(doc)
+	return m[1] == fmt.Sprintf("%x", h.Sum(nil))
+}
+
 // recordedQuestionState holds an item on the questions it recorded it waits on, and on no
 // other question in its design document. An empty list holds nothing. A marked reference
 // is open while the index reports it unanswered, satisfied once it is answered or ruled in
 // the ledger, and `question-removed` when the document no longer has it. An unmarked prose
-// reference is open while its heading's section is there; a changed section stays open too,
-// because releasing it after a re-plan is not built yet, so nothing dispatches on an
-// unreviewed edit. The caller has already read the design document's presence.
+// reference is open while its heading's section is there and unchanged. A changed section,
+// and an answered marked reference that a companion plan of the design declares while the
+// plan's `Design stamped at` names an older blob than the design's, hold
+// `awaiting-replan`: the answer or edit is not yet reconciled into the plan, so nothing
+// dispatches on it. An open reference outranks the replan wait. The caller has already read
+// the design document's presence.
 func (p *planner) recordedQuestionState(it itemRow) questionState {
 	refs := it.QuestionWaits.Refs
 	if len(refs) == 0 {
 		return questionState{}
 	}
 	docs := map[string]DocumentQuestions{}
-	var open []item.QuestionRef
+	var open, replan []item.QuestionRef
 	for _, ref := range refs {
 		if ref.QuestionID == "" {
 			text, err := os.ReadFile(plannerDocumentPath(p.documentRoot, ref.DocPath))
@@ -2240,7 +2325,11 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 			if _, found := item.SectionSHA256(string(text), ref.HeadingSlug); !found {
 				return removedQuestion(ref)
 			}
-			open = append(open, ref)
+			if hash, _ := item.SectionSHA256(string(text), ref.HeadingSlug); ref.SectionSHA256 != "" && hash != ref.SectionSHA256 {
+				replan = append(replan, ref)
+			} else {
+				open = append(open, ref)
+			}
 			continue
 		}
 		answer, seen := docs[ref.DocPath]
@@ -2265,14 +2354,21 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 		case found && state != QuestionAnswered:
 			open = append(open, ref)
 		case found || slices.Contains(answer.LedgerIDs, ref.QuestionID):
+			if p.awaitingReplan(it, ref.DocPath) {
+				replan = append(replan, ref)
+			}
 		default:
 			return removedQuestion(ref)
 		}
 	}
+	reason := ReasonQuestionOpen
 	if len(open) == 0 {
-		return questionState{}
+		if len(replan) == 0 {
+			return questionState{}
+		}
+		open, reason = replan, ReasonAwaitingReplan
 	}
-	out := questionState{reason: ReasonQuestionOpen}
+	out := questionState{reason: reason}
 	for _, ref := range open {
 		out.questionRefs = append(out.questionRefs, ref.Canonical())
 	}
@@ -2281,6 +2377,32 @@ func (p *planner) recordedQuestionState(it itemRow) questionState {
 		out.questionID = open[0].HeadingSlug
 	}
 	return out
+}
+
+// awaitingReplan answers whether a companion plan of the design declares the item and is
+// stamped for an older blob of the design than the one in the tree. The plan declares the
+// item when the item names the design and carries the plan's id stem. A missing plan, a
+// plan with no stamp, or an item the plan does not declare is not awaiting anything.
+func (p *planner) awaitingReplan(it itemRow, design string) bool {
+	if it.DesignDoc != design || !strings.HasPrefix(it.ItemID, "item-"+companionSlug(design)+"-") {
+		return false
+	}
+	plan, err := os.ReadFile(plannerDocumentPath(p.documentRoot, strings.TrimSuffix(design, ".md")+"-plan.md"))
+	if err != nil {
+		return false
+	}
+	doc, err := os.ReadFile(plannerDocumentPath(p.documentRoot, design))
+	if err != nil {
+		return false
+	}
+	m := planStampPattern.FindStringSubmatch(string(plan))
+	if m == nil {
+		return false
+	}
+	h := sha1.New() //nolint:gosec // git's blob identity is SHA-1; this is not a security use
+	fmt.Fprintf(h, "blob %d\x00", len(doc))
+	h.Write(doc)
+	return m[1] != fmt.Sprintf("%x", h.Sum(nil))
 }
 
 // removedQuestion holds on `question-removed`, naming the reference that is gone.

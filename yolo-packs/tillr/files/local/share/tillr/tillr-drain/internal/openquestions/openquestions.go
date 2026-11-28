@@ -1,0 +1,116 @@
+package openquestions
+
+import (
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/vantage"
+)
+
+// Instruction is the guard text of Section 4.2 Layer 1, quoted from the design.
+const Instruction = "This task was planned as independent of the open questions above. If completing any criterion requires assuming an answer to one of them, do not guess: stop with `OBSTACLE: owner` and `QUESTION: <doc>#<question-id> — <why this task needs it>`."
+
+// Open returns the questions the index reports that are not answered.
+func Open(questions []vantage.Question) []vantage.Question {
+	var out []vantage.Question
+	for _, q := range questions {
+		if q.State != vantage.QuestionAnswered {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// Section is the brief section listing every live open question of a design document:
+// each open marked question with its title and leaning, and each unmarked prose question
+// the item recorded, by heading anchor and quoted question. It is empty when nothing is open.
+func Section(doc string, questions []vantage.Question, prose []item.QuestionRef) string {
+	open := Open(questions)
+	if len(open) == 0 && len(prose) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "## Open questions in `%s` — do not guess\n\n", doc)
+	for _, q := range open {
+		fmt.Fprintf(&b, "- `%s` — %s", q.ID, strings.TrimSpace(q.Title))
+		if q.Leaning != "" {
+			fmt.Fprintf(&b, " (leaning: %s)", strings.TrimSpace(q.Leaning))
+		}
+		b.WriteString("\n")
+	}
+	for _, ref := range prose {
+		fmt.Fprintf(&b, "- `%s` — %q (unmarked question under that heading of `%s`)\n", ref.HeadingSlug, ref.QuotedQuestion, ref.DocPath)
+	}
+	b.WriteString("\n" + Instruction)
+	return b.String()
+}
+
+// Unreadable is the brief's statement that the questions index could not be read, so a
+// worker never takes an empty list for a design with nothing open.
+func Unreadable(doc string) string {
+	return fmt.Sprintf("## Open questions in `%s` — index unreadable\n\nThe questions index could not be read, so this brief does not list the questions `%s` still asks; that is not a statement that none are open. %s", doc, doc, Instruction)
+}
+
+var citation = regexp.MustCompile("([A-Za-z0-9_./-]+\\.md)#([A-Za-z0-9][A-Za-z0-9_.-]*[A-Za-z0-9_])")
+
+// Citation reads the first `<doc>#<question-id>` in an owner obstacle's QUESTION text.
+func Citation(question string) (doc, id string, ok bool) {
+	m := citation.FindStringSubmatch(question)
+	if m == nil {
+		return "", "", false
+	}
+	return m[1], m[2], true
+}
+
+// Source is the part of the questions index the guard reads.
+type Source interface {
+	Document(path string) (vantage.DocumentQuestions, error)
+}
+
+// Brief is the guard section for one item: the live open questions of its design document
+// and its own recorded unmarked prose references. It is empty when the document is absent
+// or nothing is open, and it says so when the index cannot be read, since an empty list
+// there would read as a design with nothing open.
+func Brief(src Source, doc string, waits item.QuestionWaits) string {
+	if src == nil || doc == "" {
+		return ""
+	}
+	answer, err := src.Document(doc)
+	if err != nil {
+		return Unreadable(doc)
+	}
+	if !answer.Present {
+		return ""
+	}
+	var prose []item.QuestionRef
+	for _, ref := range waits.Refs {
+		if ref.QuestionID == "" {
+			prose = append(prose, ref)
+		}
+	}
+	return Section(doc, answer.Questions, prose)
+}
+
+// OpenCited answers the open question a worker's QUESTION text cites as
+// `<doc>#<question-id>`, when the document is the item's design document and the index
+// reports that question unanswered right now. ok is false for anything else, including an
+// unreadable index, so the ordinary owner-obstacle path stays the default.
+func OpenCited(src Source, designDoc, question string) (ref item.QuestionRef, ok bool) {
+	doc, id, cited := Citation(question)
+	if !cited || src == nil || designDoc == "" || path.Clean(doc) != path.Clean(designDoc) {
+		return item.QuestionRef{}, false
+	}
+	answer, err := src.Document(designDoc)
+	if err != nil || !answer.Present {
+		return item.QuestionRef{}, false
+	}
+	for _, q := range Open(answer.Questions) {
+		if q.ID == id {
+			return item.QuestionRef{Key: designDoc + "#" + id, DocPath: designDoc, QuestionID: id}, true
+		}
+	}
+	return item.QuestionRef{}, false
+}

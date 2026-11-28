@@ -69,7 +69,9 @@ const (
 	ReasonRetryUnjudged           = drainmodel.ReasonRetryUnjudged
 	ReasonQuestionOpen            = drainmodel.ReasonQuestionOpen
 	ReasonQuestionsUnknown        = drainmodel.ReasonQuestionsUnknown
+	ReasonAwaitingReplan          = drainmodel.ReasonAwaitingReplan
 	ReasonNeedsCompanionPlanSlice = drainmodel.ReasonNeedsCompanionPlanSlice
+	ReasonWaitsOnPieces           = drainmodel.ReasonWaitsOnPieces
 	ReasonDesignDocMissing        = drainmodel.ReasonDesignDocMissing
 	ReasonTrunkBroken             = drainmodel.ReasonTrunkBroken
 	ReasonConflictFix             = drainmodel.ReasonConflictFix

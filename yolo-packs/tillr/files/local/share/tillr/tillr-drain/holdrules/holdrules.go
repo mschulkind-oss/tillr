@@ -108,6 +108,7 @@ var Rules = map[string]Rule{
 	"awaits-rewrite":               {"waits on work", "queue", "the prose rewrite to land"},
 	"icebox":                       {"needs you", "queue", "move the design out of the roadmap Icebox, or close the item"},
 	"needs-companion-plan-slice":   {"waits on work", "queue", "Slice 2 companion-plan piece reader; clear hold once multi-commit companion plans are supported"},
+	"waits-on-pieces":              {"waits on work", "queue", "the design's companion-plan tasks to land or be answered"},
 	// History only: OQ-QM2 and OQ-QM3 were ruled by the owner on 2026-11-27.
 	"awaiting-oq-qm2":           {"needs you", "queue", "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md"},
 	"awaiting-oq-qm3":           {"needs you", "queue", "owner; answer OQ-QM3 in docs/design/tillr-queue-mirrors-designs.md"},
@@ -139,6 +140,7 @@ var Rules = map[string]Rule{
 	"retry-unjudged":     {"needs you", "lane", "the owner"},
 	"question-removed":   {"needs you", "queue", "restore the removed question under the item's block and land it"},
 	"question-open":      {"needs you", "queue", "question not recorded"},
+	"awaiting-replan":    {"waits on work", "drain", "drain; reconcile <topic>-plan.md with newly answered question in <topic>.md"},
 	"questions-unknown":  {"needs a cause", "queue", "restore the Vantage index command (--questions-cmd)"},
 	"design-doc-missing": {"needs you", "queue", "the owner"},
 	"trunk-path-dirty":   {"waits on work", "land", "commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts"},

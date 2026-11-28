@@ -305,3 +305,38 @@ func WriteQuestionWait(ctx context.Context, tx *store.Tx, itemID string, c Quest
 	}
 	return envelopeOf(QuestionWaitRecordKind, fmt.Sprintf("question-wait-%s", itemID), at, payload)
 }
+
+// WorkerObstacleSource is the source of a wait a worker's `OBSTACLE: owner` recorded. Sync
+// replaces only source = 'plan' rows, so this row survives it.
+const WorkerObstacleSource = "worker-obstacle"
+
+// WriteWorkerObstacleWait records, inside the caller's transaction, that a worker stopped
+// because the item turns on an open question of its design. The item then waits on exactly
+// that question: the row makes the item present in ReadQuestionWaits with one reference.
+func WriteWorkerObstacleWait(ctx context.Context, tx *store.Tx, itemID string, q QuestionRef, reason string, at time.Time) error {
+	exists, err := itemExists(ctx, tx.Reader(), itemID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return Rejectionf("item-missing", itemID, "item %q does not exist", itemID)
+	}
+	if q.Key == "" {
+		q.Key = q.Canonical()
+	}
+	if _, err := tx.Exec(`INSERT INTO item_question_waits(item_id, ref_key, doc_path, question_id, heading_slug, quoted_question, section_sha256, reason, source)
+ VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(item_id, ref_key) DO UPDATE SET doc_path=excluded.doc_path, question_id=excluded.question_id,
+ heading_slug=excluded.heading_slug, quoted_question=excluded.quoted_question, section_sha256=excluded.section_sha256,
+ reason=excluded.reason, source=excluded.source`,
+		itemID, q.Key, q.DocPath, q.QuestionID, q.HeadingSlug, q.QuotedQuestion, q.SectionSHA256, reason, WorkerObstacleSource); err != nil {
+		return Internalf("writing the worker-obstacle wait: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{"item_id": itemID, "op": "worker-obstacle", "ref": q.Key, "reason": reason})
+	if err != nil {
+		return Internalf("encoding the worker-obstacle wait event: %v", err)
+	}
+	if _, err := tx.Append(event.Event{Kind: QuestionWaitKind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at}); err != nil {
+		return Internalf("appending the worker-obstacle wait event: %v", err)
+	}
+	return nil
+}

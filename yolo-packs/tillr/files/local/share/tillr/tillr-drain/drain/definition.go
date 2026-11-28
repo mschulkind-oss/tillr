@@ -73,6 +73,7 @@ var generalHolds = map[string]string{
 	ReasonDecisionCollision: "", ReasonSettleFailed: "", ReasonAdapterRefused: "", ReasonStageFailed: "", ReasonRepeatingCall: "",
 	ReasonQuestionOpen:       definition.PrerequisiteDesignQuestions,
 	ReasonQuestionsUnknown:   definition.PrerequisiteDesignQuestions,
+	ReasonAwaitingReplan:     definition.PrerequisiteDesignQuestions,
 	ReasonDesignDocMissing:   definition.PrerequisiteDesignDocument,
 	ReasonDesignUnderComment: definition.PrerequisiteDesignQuestions,
 	ReasonVantageUnavailable: definition.PrerequisiteDesignQuestions,
@@ -88,7 +89,7 @@ var generalHolds = map[string]string{
 	ReasonPiExtensionsBuildFailed: "",
 	ReasonObstacleOwner:           "", ReasonObstacleTooling: "",
 	ReasonObstacleSeat: "", ReasonObstacleDefinition: "",
-	ReasonIcebox: "", ReasonNeedsCompanionPlanSlice: "",
+	ReasonIcebox: "", ReasonNeedsCompanionPlanSlice: "", ReasonWaitsOnPieces: "",
 	ReasonSplitCallDesign: "",
 }
 

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
@@ -446,4 +447,48 @@ func (l *Loop) releaseTrunkObstacleHolds(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// holdOnCitedQuestion settles an `OBSTACLE: owner` whose QUESTION cites `<doc>#<question-id>`
+// naming a question open right now in the item's own design document: it records a
+// source = 'worker-obstacle' wait on that question and leaves the item ready, so the planner
+// holds it on `question-open` for that one question. It reports false, writing nothing, for
+// any other owner obstacle, which keeps the ordinary owner-obstacle path (design Section 4.2
+// Layer 1).
+func (l *Loop) holdOnCitedQuestion(ctx context.Context, d Decision, obs Obstacle) (bool, error) {
+	if strings.HasPrefix(d.ItemID, "item-design-") {
+		return false, nil
+	}
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	var designDoc string
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		return tx.QueryRow(`SELECT COALESCE(design_doc, '') FROM items WHERE item_id = ?`, d.ItemID).Scan(&designDoc)
+	})
+	r.Close()
+	if err != nil {
+		return false, nil //nolint:nilerr // an unreadable item leaves the ordinary path
+	}
+	question := obs.Field("QUESTION")
+	ref, ok := openquestions.OpenCited(l.designerQuestions(ctx), designDoc, question)
+	if !ok {
+		return false, nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "blocked-report"); err != nil {
+			return err
+		}
+		return item.WriteWorkerObstacleWait(ctx, tx, d.ItemID, ref, question, l.cfg.Now().UTC())
+	})
+	if err == nil {
+		l.reportf("loop: %s holds on %s: its worker needs the ruling (%s)\n", d.ItemID, ref.Canonical(), question)
+	}
+	return err == nil, err
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -300,6 +301,33 @@ type LaneStager struct {
 	Now func() time.Time
 	// TrunkRef names the landing branch; empty reads .tillr.toml or defaults to main.
 	TrunkRef string
+	// Questions answers a fresh questions index per staging, so a worker brief can list the
+	// open questions of the item's design document. Nil leaves the section out.
+	Questions func(context.Context) QuestionSource
+}
+
+// openQuestionsSection is the worker brief's open-question guard (design
+// tillr-per-step-question-holds Section 4.2 Layer 1). It is empty for a design plan run,
+// a block-conflict or split-call run, a comment, an item with no design document, and a
+// document with nothing open.
+func (s *LaneStager) openQuestionsSection(ctx context.Context, recorded stagedItem, spec StageSpec) (string, error) {
+	if s.Questions == nil || recorded.DesignDoc == "" || strings.HasPrefix(recorded.ItemID, "item-design-") || spec.BlockConflict != nil || spec.SplitCall != nil || item.IsCommentItem(recorded.ItemID) {
+		return "", nil
+	}
+	r, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+	var waits item.QuestionWaits
+	if err := r.ReadTx(ctx, func(tx *store.Reader) error {
+		all, err := item.ReadQuestionWaits(tx)
+		waits = all[recorded.ItemID]
+		return err
+	}); err != nil {
+		return "", err
+	}
+	return openquestions.Brief(s.Questions(ctx), recorded.DesignDoc, waits), nil
 }
 
 func (s *LaneStager) trunkRef() string {
@@ -613,6 +641,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			earlier += "\n\n"
 		}
 		earlier += syncFacts
+	}
+	guard, err := s.openQuestionsSection(ctx, recorded, spec)
+	if err != nil {
+		return err
+	}
+	if guard != "" {
+		if earlier != "" {
+			earlier += "\n\n"
+		}
+		earlier += guard
 	}
 	trunkNotice := spec.TrunkRedNotice
 	if IsRemoteSyncItem(spec.ItemID) {

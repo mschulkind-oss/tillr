@@ -42,13 +42,25 @@ type companionTask struct {
 	waits   []QuestionRef
 }
 
+// cancelledTask is a task the owner's ruling cancels: its plan entry carries a
+// `- **Cancelled by ruling:** <doc>#<id> — <reason>` line. Sync closes the item it names
+// when the store holds one that has not finished, and never creates one.
+type cancelledTask struct {
+	itemID  string
+	heading string
+	line    int
+	ref     string
+	reason  string
+}
+
 // companionPlan is one companion plan read once: the tasks it declares and what is wrong
 // with it. A plan with a finding declares no tasks.
 type companionPlan struct {
-	path     string
-	parent   string
-	tasks    []companionTask
-	findings []SyncNote
+	path      string
+	parent    string
+	tasks     []companionTask
+	cancelled []cancelledTask
+	findings  []SyncNote
 }
 
 // companionPlanPath is the plan a design pairs with by filename.
@@ -201,6 +213,7 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 	slug := companionSlug(parent)
 	seen := map[string]bool{}
 	local := map[string]string{} // local id -> item id
+	cancelledLocal := map[string]bool{}
 	type pending struct {
 		task  companionTask
 		after []string
@@ -322,6 +335,24 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 			}
 		}
 
+		// A task the ruling cancels carries a reference and needs no criteria.
+		if v, ok := metas["Cancelled by ruling"]; ok {
+			text := strings.TrimSpace(v.inline)
+			for _, n := range v.nested {
+				text += " " + strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(n), "- "))
+			}
+			loc := waitRefToken.FindStringSubmatchIndex(text)
+			if loc == nil {
+				fail("Cancelled by ruling %q names no `<doc>#<id>` reference", strings.TrimSpace(text))
+			} else {
+				reason := strings.Trim(strings.TrimSpace(text[loc[1]:]), " ,;—–-:")
+				cancelledLocal[id] = true
+				out.cancelled = append(out.cancelled, cancelledTask{itemID: itemID, heading: title, line: i + 1, ref: text[loc[2]:loc[3]], reason: reason})
+			}
+			i = bodyEnd - 1
+			continue
+		}
+
 		// Criteria: nested `- **c<N>:**` lines, continued by following plain lines.
 		var criteria []criterion
 		if v, ok := metas["Criteria"]; ok {
@@ -409,6 +440,9 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 	for k := range tasks {
 		t := &tasks[k]
 		for _, ref := range t.after {
+			if cancelledLocal[ref] {
+				continue // cancelled work blocks nothing
+			}
 			if full, ok := local[ref]; ok {
 				t.task.payload.BlockedBy = append(t.task.payload.BlockedBy, full)
 				edges[t.task.local] = append(edges[t.task.local], ref)
@@ -446,14 +480,14 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 			break
 		}
 	}
-	if len(tasks) == 0 && len(out.findings) == 0 {
+	if len(tasks) == 0 && len(out.cancelled) == 0 && len(out.findings) == 0 {
 		bad(start, "Tasks", "", "the `## Tasks` section holds no `### Task <local_id>: <Title>` entry")
 	}
 	for _, t := range tasks {
 		out.tasks = append(out.tasks, t.task)
 	}
 	if len(out.findings) > 0 {
-		out.tasks = nil
+		out.tasks, out.cancelled = nil, nil
 	}
 	return out
 }

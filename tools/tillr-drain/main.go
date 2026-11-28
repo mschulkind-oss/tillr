@@ -1430,6 +1430,9 @@ func loopFace(args []string) int {
 	stager := &drain.LaneStager{
 		Root: *root, LaneRoot: *laneRoot, Store: *path, Template: *briefTemplate, Now: at,
 		TrunkRef: repositorySettings.TrunkBranch(),
+		Questions: func(ctx context.Context) drain.QuestionSource {
+			return &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+		},
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		Root: *root, Store: *path, LaneRoot: *laneRoot, MigrateOwnerQuestions: *migrateOwner,

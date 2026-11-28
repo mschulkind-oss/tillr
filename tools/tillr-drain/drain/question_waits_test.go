@@ -2,6 +2,8 @@ package drain_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -18,12 +20,24 @@ type waitRow struct{ item, ref, doc, qid, slug, hash, quote string }
 // overrides given, plans one tick and answers each item's decision.
 func questionWaitsPlan(t *testing.T, doc string, states map[string]string, ids []string, waits []waitRow, overrides [][]string) (map[string]decision, string) {
 	t.Helper()
+	return questionWaitsPlanWith(t, doc, "", states, ids, waits, overrides)
+}
+
+// questionWaitsPlanWith is questionWaitsPlan with a companion plan written beside docs/d.md
+// when plan is not empty.
+func questionWaitsPlanWith(t *testing.T, doc, plan string, states map[string]string, ids []string, waits []waitRow, overrides [][]string) (map[string]decision, string) {
+	t.Helper()
 	root := fixtureRepo(t)
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(root, "docs/d.md"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if plan != "" {
+		if err := os.WriteFile(filepath.Join(root, "docs/d-plan.md"), []byte(plan), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var records []string
 	for _, id := range ids {
@@ -124,16 +138,17 @@ func TestRecordedWaitsNarrowAndRelease(t *testing.T) {
 }
 
 func TestRecordedProseWaitHoldsUntilReplanned(t *testing.T) {
-	wait := waitRow{item: "p", ref: "docs/d.md#open-questions", doc: "docs/d.md", slug: "open-questions", hash: "0000", quote: "Should it refresh?"}
+	sum := sha256.Sum256([]byte("## Open questions\n\nShould it refresh?"))
+	hash := hex.EncodeToString(sum[:])
+	wait := waitRow{item: "p", ref: "docs/d.md#open-questions", doc: "docs/d.md", slug: "open-questions", hash: hash, quote: "Should it refresh?"}
 	got, _ := questionWaitsPlan(t, twoOpen, nil, []string{"p"}, []waitRow{wait}, nil)
 	if d := got["p"]; d.Reason != "question-open" || d.QuestionID != "open-questions" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#open-questions"}) {
 		t.Fatalf("an unedited prose question holds: %+v", d)
 	}
-	// The stored hash no longer matches the section (it was edited): still held, since
-	// release after a re-plan belongs to a later slice.
+	// The stored hash no longer matches the section (it was edited): held on the re-plan.
 	got, _ = questionWaitsPlan(t, "# D\n\n## Open questions\n\nEdited text.\n", nil, []string{"p"}, []waitRow{wait}, nil)
-	if d := got["p"]; d.Reason != "question-open" {
-		t.Fatalf("an edited prose section must keep holding: %+v", d)
+	if d := got["p"]; d.Reason != "awaiting-replan" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#open-questions"}) {
+		t.Fatalf("an edited prose section must hold awaiting-replan: %+v", d)
 	}
 	got, _ = questionWaitsPlan(t, "# D\n\n## Other\n", nil, []string{"p"}, []waitRow{wait}, nil)
 	if d := got["p"]; d.Reason != "question-removed" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#open-questions"}) {
@@ -150,5 +165,33 @@ func TestRecordedWaitsHoldARequestWithNoDesignDoc(t *testing.T) {
 	}
 	if d := got["request-free"]; d.Action != "dispatch" {
 		t.Fatalf("a request with no record must dispatch: %+v", d)
+	}
+}
+
+func TestAnsweredWaitHoldsAwaitingReplanUntilPlanStamped(t *testing.T) {
+	wait := []waitRow{{item: "item-d-a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}
+	answered := map[string]string{"OQ-1": "answered"}
+	ids := []string{"item-d-a"}
+	stale := companionPlan("DECIDED", blobSHA("an older design\n"))
+	got, _ := questionWaitsPlanWith(t, twoOpen, stale, answered, ids, wait, nil)
+	if d := got["item-d-a"]; d.Action != "hold" || d.Reason != "awaiting-replan" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#OQ-1"}) {
+		t.Fatalf("an answer the plan has not absorbed must hold awaiting-replan: %+v", d)
+	}
+	got, _ = questionWaitsPlanWith(t, twoOpen, companionPlan("DECIDED", blobSHA(twoOpen)), answered, ids, wait, nil)
+	if d := got["item-d-a"]; d.Action != "dispatch" {
+		t.Fatalf("an answer the plan has absorbed releases the item: %+v", d)
+	}
+	got, _ = questionWaitsPlanWith(t, twoOpen, stale, map[string]string{"OQ-1": "open"}, ids, wait, nil)
+	if d := got["item-d-a"]; d.Reason != "question-open" {
+		t.Fatalf("an open question stays question-open: %+v", d)
+	}
+}
+
+func TestAnsweredWaitOnARequestReleasesDespiteStalePlan(t *testing.T) {
+	wait := []waitRow{{item: "request-a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}
+	stale := companionPlan("DECIDED", blobSHA("an older design\n"))
+	got, _ := questionWaitsPlanWith(t, twoOpen, stale, map[string]string{"OQ-1": "answered"}, []string{"request-a"}, wait, nil)
+	if d := got["request-a"]; d.Action != "dispatch" {
+		t.Fatalf("a request no plan declares releases on the answer: %+v", d)
 	}
 }

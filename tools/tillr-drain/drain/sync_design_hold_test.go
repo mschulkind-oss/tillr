@@ -141,8 +141,10 @@ func TestMirroredDesignZeroQuestionsDispatchesRegardlessOfStageAndHoldsInIcebox(
 		}
 	}
 
-	if d := decisionFor(t, l, "item-design-design-dep-oq").decision; d.Action != ActionHold || d.Reason != ReasonQuestionOpen || d.QuestionID != "OQ-UP1" {
-		t.Fatalf("dep-oq decision = %+v, want hold / %s (OQ-UP1)", d, ReasonQuestionOpen)
+	// An open question no longer holds the whole design: with no current companion plan its
+	// plan run dispatches, and the plan holds only the tasks that wait on OQ-UP1.
+	if d := decisionFor(t, l, "item-design-design-dep-oq").decision; d.Action != ActionDispatch {
+		t.Fatalf("dep-oq decision = %+v, want dispatch of its plan run", d)
 	}
 	if d := decisionFor(t, l, "item-design-design-parked").decision; d.Action != ActionHold || d.Reason != ReasonBlocked {
 		t.Fatalf("parked decision = %+v, want hold / %s", d, ReasonBlocked)
@@ -398,8 +400,10 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNoth
 	if steps.plans != 1 || steps.works != 0 || steps.gates != 0 || steps.lands != 0 {
 		t.Fatalf("counts = plans:%d works:%d gates:%d lands:%d, want 1/0/0/0", steps.plans, steps.works, steps.gates, steps.lands)
 	}
-	if !strings.Contains(steps.planBrief, ReasonNeedsCompanionPlanSlice) {
-		t.Fatalf("plan brief missing %s instructions:\n%s", ReasonNeedsCompanionPlanSlice, steps.planBrief)
+	for _, want := range []string{"write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "**Design stamped at:**", "## Tasks", "**Waits on questions:**", "reconciliation pass", "rework task"} {
+		if !strings.Contains(steps.planBrief, want) {
+			t.Fatalf("plan brief missing %q:\n%s", want, steps.planBrief)
+		}
 	}
 
 	held := decisionFor(t, l, id).decision

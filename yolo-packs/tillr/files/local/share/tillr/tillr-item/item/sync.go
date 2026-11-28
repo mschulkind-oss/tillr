@@ -705,6 +705,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 			designMirror.companion = companion
 			designMirror.creates = append(designMirror.creates, companion.creates...)
 			designMirror.updates = append(designMirror.updates, companion.updates...)
+			designMirror.closes = append(designMirror.closes, companion.closes...)
 			designMirror.unchanged = append(designMirror.unchanged, companion.unchanged...)
 			designMirror.parkedIDs = append(designMirror.parkedIDs, companion.parked...)
 			designMirror.unparkedIDs = append(designMirror.unparkedIDs, companion.unparked...)

@@ -17,6 +17,7 @@ import (
 type companionResult struct {
 	creates    []designMirrorTransition
 	updates    []designMirrorTransition
+	closes     []designMirrorTransition
 	unchanged  []string
 	frozen     []SyncNote
 	findings   []SyncNote
@@ -124,6 +125,22 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			continue
 		}
 		live = append(live, plan)
+	}
+
+	// A task the ruling cancels is closed, never landed; a finished item is left alone.
+	for _, plan := range live {
+		for _, c := range plan.cancelled {
+			out.ids = append(out.ids, c.itemID)
+			st, exists := held[c.itemID]
+			if !exists || finished(st.state) {
+				continue
+			}
+			reason := "cancelled by ruling " + c.ref
+			if c.reason != "" {
+				reason += ": " + c.reason
+			}
+			out.closes = append(out.closes, designMirrorTransition{id: c.itemID, toState: d.Closed, receipt: MoveReceipt{By: "tillr-item/sync", Reason: reason}})
+		}
 	}
 
 	// Blockers first, so a blocker is written before the item it blocks.
@@ -268,6 +285,9 @@ func companionPlanIDs(docs []SyncDocument) map[string]bool {
 		plan := parseCompanionPlan(doc, parent, byPath)
 		for _, t := range plan.tasks {
 			ids[t.payload.ItemID] = true
+		}
+		for _, c := range plan.cancelled {
+			ids[c.itemID] = true
 		}
 	}
 	return ids
