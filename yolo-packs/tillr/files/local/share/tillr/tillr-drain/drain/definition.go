@@ -18,6 +18,7 @@ const (
 	ReasonNodeAnswerUnread   = "node-answer-unread"
 	ReasonVantageUnavailable = "Vantage not answering"
 	ReasonNodeOutputMissing  = "node-output-missing"
+	ReasonReportMissing      = "report-missing"
 	ReasonAwaitsRewrite      = "awaits-rewrite"
 	ReasonProseCriteriaCount = "prose-criteria-count"
 	ReasonIcebox             = "icebox"
@@ -82,7 +83,7 @@ var generalHolds = map[string]string{
 	ReasonLaneUnlandedChange:    "", ReasonLaneBranchHeld: "", ReasonLaneUncommittedWork: "", ReasonLaneChildren: "",
 	ReasonPreserveFailed: "", ReasonRunProcessesLive: "",
 	StopHostBoundaryViolation: "",
-	ReasonWorkflowInvalid:     "", ReasonNodeFailed: "", ReasonNodeAnswerUnread: "", ReasonNodeOutputMissing: "",
+	ReasonWorkflowInvalid:     "", ReasonNodeFailed: "", ReasonNodeAnswerUnread: "", ReasonNodeOutputMissing: "", ReasonReportMissing: "",
 	ReasonJudgeUnreadable: "", ReasonEvalFailed: "",
 	ReasonJudgeBlocked: "", ReasonJudgeDefective: "",
 	ReasonJudgeDefectiveMismatch: "", ReasonJudgeCloseRefused: "",

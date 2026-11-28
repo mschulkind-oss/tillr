@@ -2,9 +2,13 @@ package drain
 
 import (
 	"context"
+	"os"
 	"slices"
+	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 // refuse records one candidate's refusal: the step that made it, and the loop's own
@@ -68,4 +72,84 @@ func repeatedRefusal(result *LoopResult) *RepeatedRefusal {
 // not a repeated refusal.
 func RepeatedRefusalLine(result LoopResult) string {
 	return runhistory.FormatRepeatedRefusalLine(result.RepeatedRefusal)
+}
+
+// agentReportMissing reports whether an agent run exited 0 and left no usable report: its
+// artifacts name no extracted report, or the report is whitespace only. The raw log is
+// never read in its place, since a log echoes briefs and tool output that can contain a
+// RESULT line (D-JL38).
+func agentReportMissing(rec run.Record) bool {
+	if rec.Backend == "command" || rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 || len(rec.ArtifactRefs) == 0 {
+		return false
+	}
+	// A run whose backend had no extractor to read a report with cannot be told to have
+	// written none: its log is all there is.
+	if n := rec.SpendNote; strings.HasPrefix(n, "no backend extractor was configured") || strings.HasPrefix(n, "the adapter ") || strings.HasPrefix(n, "no extractor at ") {
+		return false
+	}
+	for _, ref := range rec.ArtifactRefs {
+		if ref.Kind == "report" {
+			raw, err := os.ReadFile(ref.Ref)
+			return err == nil && strings.TrimSpace(string(raw)) == ""
+		}
+	}
+	return true
+}
+
+// refuseReportMissing settles an exit-zero agent node with no report as a report-missing
+// refusal that goes back to its builder. Kept work stays pinned: a head equal to the node's
+// own start is not pinned again, so an earlier piece's item pin is never moved back.
+func (l *Loop) refuseReportMissing(ctx context.Context, d Decision, rec run.Record, target, base, nodeBase, head string, result *LoopResult) error {
+	if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+		return err
+	}
+	detail := missingOutputDetail("run " + rec.RunID + " exited 0 and wrote no report")
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: detail}
+	if err := l.refuse(ctx, c, result, RefusalReportMissing); err != nil {
+		return err
+	}
+	pin := head
+	if head == nodeBase || head == base {
+		pin = ""
+	}
+	if stop := l.abandon(ctx, d.LaneID, rec.RunID, pin, detail); stop != "" {
+		return retainedAfter(d.LaneID, stop)
+	}
+	return l.markExamined(ctx, d)
+}
+
+// bareRetryOverKeptWork reports whether an operator retry's write node ran on a checkout that
+// lacks the item's kept work and made no commit: the lane is at the trunk, and the item's pin
+// is ahead of it. A bare "RESULT: done" is a worker's contracted ending, so it cannot tell
+// this run from a success; the checkout can (D-JL38).
+func (l *Loop) bareRetryOverKeptWork(ctx context.Context, d Decision, head, nodeBase, base string) bool {
+	if l.nonLanding || d.SupersedesRunID == "" || head == "" || (head != nodeBase && head != base) {
+		return false
+	}
+	repo := l.lanePinRepository(d.LaneID)
+	pin, err := l.git(ctx, repo, "rev-parse", "--verify", "-q", drainmodel.ItemPinRef(d.ItemID)+"^{commit}")
+	pin = strings.TrimSpace(pin)
+	if err != nil || pin == "" || pin == head {
+		return false
+	}
+	// The kept work is missing from the checkout when the pin carries commits head lacks.
+	_, err = l.git(ctx, repo, "merge-base", "--is-ancestor", pin, head)
+	return err != nil
+}
+
+// bareRetryNow answers bareRetryOverKeptWork from the node's checkout as it stands now.
+func (l *Loop) bareRetryNow(ctx context.Context, d Decision) bool {
+	if l.nonLanding || d.Workflow == nil || d.NodeIndex < 0 || d.NodeIndex >= len(d.Workflow.Stages) || d.Workflow.Stages[d.NodeIndex].Access != "write" {
+		return false
+	}
+	head, err := l.revParse(ctx, l.nodeTarget(d), "HEAD")
+	if err != nil {
+		return false
+	}
+	base := l.laneBase(d.LaneID)
+	nodeBase := d.NodeBaseSHA
+	if nodeBase == "" {
+		nodeBase = base
+	}
+	return l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base)
 }

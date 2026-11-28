@@ -1341,7 +1341,7 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			retainedGraph := false
 			e := p.returnedEnding(item.ItemID)
 			if retry := p.retryFor(item.ItemID); retry != nil && retry.refusal == "" {
-				c := p.retryCandidate(item.ItemID, retry.supersedesRunID)
+				c := p.operatorRetryCandidate(item.ItemID, retry.supersedesRunID)
 				if c != nil && !c.Available {
 					e = nil
 				}
@@ -1967,7 +1967,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			decision.RetryID = retry.retryID
 			decision.SupersedesRunID = retry.supersedesRunID
 			decision.RunRequest = p.requestForItem(item, lane, attempt.backend)
-			decision.RetryCandidate = p.retryCandidate(item.ItemID, retry.supersedesRunID)
+			decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, retry.supersedesRunID)
 			if retriedVerify != nil {
 				// The build step runs with the findings, and the nodes before it are
 				// carried rather than planned again.
@@ -1996,6 +1996,13 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if returned != nil {
 			if ownJudgeLane != "" || (p.tick.ItemWorktrees && returned.Cause == ReasonEvalFailed && !returned.Restart) {
 				decision.RetryCandidate = p.retryCandidate(item.ItemID, returned.RunID)
+			}
+			if returned.Cause == RefusalReportMissing && decision.RetryCandidate == nil {
+				// A retry dispatched onto a bare checkout that wrote no report goes back to
+				// the kept work the retry superseded, with no further operator command (D-JL38).
+				if prior := p.inputDecision(returned.RunID); prior.SupersedesRunID != "" {
+					decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, prior.SupersedesRunID)
+				}
 			}
 			decision.Returned = returned
 			decision.Reason = ReasonReturned
@@ -2540,7 +2547,7 @@ func (p *planner) retryHoldReason(itemID string) string {
 	case RefusalNodeOutput:
 		return ReasonNodeOutputMissing
 	case RefusalReportMissing:
-		return RefusalReportMissing
+		return ReasonReportMissing
 	case RefusalFence:
 		return ReasonBoundaryScopeEscape
 	case RefusalNoOp:

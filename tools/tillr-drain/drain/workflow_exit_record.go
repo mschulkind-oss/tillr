@@ -525,3 +525,68 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 	}
 	return false, Candidate{}, nil
 }
+
+const examinationReleasedDetailPrefix = "examination released run "
+
+// releaseUnsettledExaminationFaults clears settle-failed holds an examination wrote for a run
+// it released without settling, where that run is still pending: an exit-zero run with no
+// report, or a concurrent writer, now settles (D-JL38), so the item continues without an
+// operator clearing the fault.
+func (l *Loop) releaseUnsettledExaminationFaults(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	st, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	at := l.cfg.Now().UTC()
+	var cleared []ItemFault
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var candidates []ItemFault
+		for _, f := range faults {
+			if f.Reason == ReasonSettleFailed && strings.HasPrefix(f.Detail, examinationReleasedDetailPrefix) {
+				candidates = append(candidates, f)
+			}
+		}
+		if len(candidates) == 0 {
+			return nil
+		}
+		works, err := readPending(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, f := range candidates {
+			w := works[f.ItemID]
+			runID := strings.Fields(strings.TrimPrefix(f.Detail, examinationReleasedDetailPrefix))
+			if w == nil || w.Decision.RunRequest == nil || len(runID) == 0 || w.Decision.RunRequest.RunID != runID[0] {
+				continue
+			}
+			rec, err := terminalRecord(tx.Reader(), runID[0])
+			if err != nil {
+				return err
+			}
+			// A run settles now when it wrote no report, or when it is the pre-fix retry
+			// shape that settlement refuses: a checkout lacking the item's kept work.
+			if rec == nil || !(agentReportMissing(*rec) || (rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 && l.bareRetryNow(ctx, w.Decision))) {
+				continue
+			}
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			cleared = append(cleared, f)
+		}
+		return nil
+	})
+	if err == nil {
+		for _, f := range cleared {
+			l.reportf("loop: cleared %s hold on %s: the unsettled run now settles\n", f.Reason, f.ItemID)
+		}
+	}
+	return err
+}

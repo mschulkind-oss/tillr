@@ -799,6 +799,13 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	noChangeAllowed := footer == "no_change" && l.allowsNoChangeDecision(d)
+	if stage.Kind == "agent" && !offered && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
+		// An exit-zero agent run with no report is a refusal to its builder, never a read
+		// of the raw log and never a settle-failed fault (D-JL38).
+		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
+			return true, l.refuseReportMissing(ctx, d, rec, target, base, nodeBase, head, result)
+		}
+	}
 	if stage.Kind == "agent" {
 		if ClassifyAttempt(rec, log) == AttemptUnjudged {
 			return true, Externalf("unjudged workflow node requires continuation or inspection")
@@ -1209,7 +1216,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return false, nil
 		}
 	}
-	if isParallelWriterDecision(d) {
+	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
 		return true, nil
 	}
 	next, err := l.nextWorkflowNode(ctx, d)
@@ -1220,6 +1227,10 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		if l.nonLanding {
 			outcome := l.settleHook(ctx, d, result)
 			return true, outcome.err
+		}
+		if isParallelWriterDecision(d) {
+			// A concurrent writer is never the last node: sibling writers remain.
+			return true, l.markExamined(ctx, d)
 		}
 		return l.finishWorkflow(ctx, d, rec, base, head, result)
 	}

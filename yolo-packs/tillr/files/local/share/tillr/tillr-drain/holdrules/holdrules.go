@@ -31,6 +31,7 @@ var Rules = map[string]Rule{
 	"idea-no-outcome":       {"needs a cause", "fence", "add item blocks carrying from the idea and authorize a retry"},
 	"Vantage not answering": {"needs a cause", "queue", "check Vantage availability"},
 	"node-output-missing":   {"needs a cause", "lane", "inspect the named node's output declarations and saved artifacts"},
+	"report-missing":        {"needs a cause", "lane", "the run returns to its builder with a refusal naming the missing report"},
 	"owner-only-owed":       {"needs you", "queue", "the owner"},
 	"workflow-invalid":      {"needs you", "queue", "correct the named workflow file and run `tillr drain workflow check`"},
 	"node-failed":           {"needs you", "lane", "inspect the named node and authorize a retry"},

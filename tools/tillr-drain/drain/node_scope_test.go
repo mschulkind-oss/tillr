@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,7 +172,7 @@ func TestNodeScopeOutsideFenceHoldsBeforeDispatch(t *testing.T) {
 type scopedWorkflowSteps struct {
 	*workflowSteps
 	targets, bases, heads, changes []string
-	escape                         bool
+	escape, escapeLast, retried    bool
 	lands                          int
 }
 
@@ -190,11 +191,14 @@ func (s *scopedWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 	}
 	lane := filepath.Join(s.f.laneRoot, req.LaneID)
 	raw, err := os.ReadFile(filepath.Join(lane, BaseSHAFile))
-	if err != nil || strings.TrimSpace(string(raw)) != base {
-		s.t.Fatalf("node %d staged base %s != %s: %v", n, raw, base, err)
+	// A retried piece starts on its kept head; its staged base is the piece's own start.
+	if err != nil || (!s.retried && strings.TrimSpace(string(raw)) != base) {
+		s.t.Errorf("node %d staged base %s != %s: %v", n, raw, base, err)
+		return run.Record{}, "", fmt.Errorf("node %d staged base", n)
 	}
+	// The node is named by the run id, so a retried run of the second node writes there too.
 	dir := "one"
-	if n == 2 {
+	if !strings.HasSuffix(req.RunID, "-n1") {
 		dir = "two"
 	}
 	prefix := ""
@@ -204,7 +208,8 @@ func (s *scopedWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 	wantFence := prefix + "tools/item-a/" + dir + "/"
 	raw, err = os.ReadFile(filepath.Join(lane, FenceFile))
 	if err != nil || string(raw) != wantFence+"\n" {
-		s.t.Fatalf("node %d fence %s: %v", n, raw, err)
+		s.t.Errorf("node %d fence %s: %v", n, raw, err)
+		return run.Record{}, "", fmt.Errorf("node %d fence", n)
 	}
 	brief, err := os.ReadFile(filepath.Join(lane, BriefFile))
 	if err != nil {
@@ -212,16 +217,28 @@ func (s *scopedWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 	}
 	_, fenceBlock, ok := strings.Cut(string(brief), "This node may write only these paths:\n")
 	if !ok || !strings.Contains(fenceBlock, wantFence) || strings.Contains(fenceBlock, prefix+"tools/item-a/\n") {
-		s.t.Fatalf("node fence not in brief: %s", brief)
+		s.t.Errorf("node fence not in brief: %s", brief)
+		return run.Record{}, "", fmt.Errorf("node %d brief", n)
 	}
 	if s.escape && n == 1 {
 		dir = "two"
 	}
-	file := "tools/item-a/" + dir + "/result.txt"
+	name := "result.txt"
+	if s.escapeLast && dir == "two" {
+		// The last writing piece escapes into the first piece's scope.
+		dir, name = "one", "escape.txt"
+	}
+	file := "tools/item-a/" + dir + "/" + name
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(target, file)), 0755); err != nil {
 		return run.Record{}, "", err
 	}
 	writeForkFile(s.t, filepath.Join(target, file), dir+"\n")
+	if s.retried {
+		// The retried piece repairs its kept escape.
+		if _, err := os.Stat(filepath.Join(target, "tools/item-a/one/escape.txt")); err == nil {
+			runGit(s.t, target, "rm", "-q", "tools/item-a/one/escape.txt")
+		}
+	}
 	runGit(s.t, target, "add", ".")
 	runGit(s.t, target, "commit", "-qm", "write "+dir)
 	head := runGit(s.t, target, "rev-parse", "HEAD")

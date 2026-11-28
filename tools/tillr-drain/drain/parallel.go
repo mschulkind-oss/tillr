@@ -914,7 +914,7 @@ func (l *Loop) settleParallelWriters(ctx context.Context, work *pendingWork, res
 		return laneOutcome{err: err}
 	}
 	if !allPassed {
-		return laneOutcome{}
+		return laneOutcome{err: l.markExamined(ctx, d)}
 	}
 
 	next, err := l.nextWorkflowNode(ctx, d)
