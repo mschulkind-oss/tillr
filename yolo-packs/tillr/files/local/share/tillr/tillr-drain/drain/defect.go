@@ -7,9 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -252,4 +255,44 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 func IsGeneratedItem(itemID string) bool {
 	return IsGeneratedRepair(itemID) || IsGateBudgetItem(itemID) || IsRevertItem(itemID) ||
 		item.ProseRewriteOriginal(itemID) != ""
+}
+
+// checkInvariants checks the state the drain owns when it starts and when a run settles,
+// and files one deduplicated defect item per violation, with each stalled item waiting on
+// it. It repairs nothing: the state is left as found. A failure to check or to file is
+// reported and never stops the loop, because the check observes the loop rather than
+// serving it.
+func (l *Loop) checkInvariants(ctx context.Context, when string) {
+	if ctx.Err() != nil {
+		return
+	}
+	l.mu.Lock()
+	held := make(map[string]bool, len(l.held))
+	for id := range l.held {
+		held[id] = true
+	}
+	l.mu.Unlock()
+	now := l.cfg.Now()
+	violations, err := invariants.Check(ctx, invariants.Env{
+		Root: l.cfg.Root, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
+		Store: l.cfg.Store, Now: now, Held: held,
+		Git: boundaryGit, Holders: boundary.HoldersOfWorktree,
+	})
+	if err != nil {
+		l.reportf("loop: invariant check at %s could not run: %v\n", when, err)
+		return
+	}
+	filed, err := invariants.File(ctx, invariants.Filing{
+		Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
+		Utility: Utility, Version: Version, Now: now,
+	}, violations)
+	if err != nil {
+		l.reportf("loop: invariant defects at %s could not be filed: %v\n", when, err)
+		return
+	}
+	for _, f := range filed {
+		if f.Created || len(f.Waiting) > 0 {
+			l.reportf("loop: invariant %s violated (%s): %s; defect %s, waited on by %s\n", f.Violation.Kind, f.Violation.Subject, f.Violation.Observed, f.ItemID, strings.Join(f.Waiting, ", "))
+		}
+	}
 }

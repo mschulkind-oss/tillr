@@ -569,6 +569,12 @@ func ObserveLoop(stop <-chan struct{}, child *LoopChild, out io.Writer) bool {
 }
 
 func observeLoopWithPoll(stop <-chan struct{}, child *LoopChild, out io.Writer, poll time.Duration) bool {
+	return observeLoopWatching(stop, child, out, poll, nil)
+}
+
+// observeLoopWatching is observeLoopWithPoll that also gives a closed-store watch each
+// poll. With no watch an owned child is waited on without polling.
+func observeLoopWatching(stop <-chan struct{}, child *LoopChild, out io.Writer, poll time.Duration, watch *ClosedStoreWatch) bool {
 	owned := child.Cmd != nil
 	pid := child.PID
 	original, ok := Process(pid)
@@ -576,7 +582,7 @@ func observeLoopWithPoll(stop <-chan struct{}, child *LoopChild, out io.Writer, 
 	if !owned && !ok {
 		return true
 	}
-	if owned {
+	if owned && watch == nil {
 		select {
 		case <-child.done:
 			return true
@@ -587,13 +593,18 @@ func observeLoopWithPoll(stop <-chan struct{}, child *LoopChild, out io.Writer, 
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
-		current, ok := Process(pid)
-		if !ok || current.State == "Z" || current.Comm != original.Comm || current.Start != original.Start {
-			return true
+		if !owned {
+			current, ok := Process(pid)
+			if !ok || current.State == "Z" || current.Comm != original.Comm || current.Start != original.Start {
+				return true
+			}
 		}
+		watch.Observe(context.Background(), pid)
 		select {
 		case <-stop:
 			return false
+		case <-child.done:
+			return true
 		case <-ticker.C:
 		}
 	}
@@ -929,7 +940,9 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		stopCh,
 		findAndRecord,
 		launch,
-		func(child *LoopChild) bool { return ObserveLoop(stopCh, child, stdout) },
+		func(child *LoopChild) bool {
+			return observeLoopWatching(stopCh, child, stdout, time.Second, &ClosedStoreWatch{Store: storePathForLaunch(root, extra), Out: stdout})
+		},
 		waitFn,
 		nil,
 		stdout,

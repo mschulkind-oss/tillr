@@ -1295,6 +1295,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		return faultResult(result, err)
 	}
+	l.checkInvariants(ctx, "startup")
 	if l.cfg.MigrateOwnerQuestions {
 		if err := l.migrateOwnerQuestions(ctx, &result); err != nil {
 			return faultResult(result, err)
@@ -2987,6 +2988,7 @@ func (l *Loop) countSpend(result *LoopResult, rec run.Record) {
 // lane's candidate is judged and landed as soon as its own run ends.
 func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record, log, mainSHA, tick string, at time.Time, result *LoopResult, timing *PassTiming, watched []string, deferJudge bool) (outcome laneOutcome) {
 	prepared := false
+	defer l.checkInvariants(ctx, "settlement")
 	defer func() {
 		if deferJudge && !prepared && outcome.err == nil && outcome.stop == "" {
 			outcome.err = l.markExamined(ctx, decision)

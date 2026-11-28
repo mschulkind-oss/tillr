@@ -1,0 +1,123 @@
+package drain
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// invariantDefects answers the defect items the invariant check filed, with the items
+// that wait on each.
+func invariantDefects(t *testing.T, storePath string) map[string][]string {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	out := map[string][]string{}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id LIKE ? ORDER BY item_id`, DefectItemPrefix+"%")
+		if err != nil {
+			return err
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		for _, id := range ids {
+			out[id] = nil
+			edges, err := r.Query(`SELECT item_id FROM item_edges WHERE blocked_by = ? ORDER BY item_id`, id)
+			if err != nil {
+				return err
+			}
+			for edges.Next() {
+				var w string
+				if err := edges.Scan(&w); err != nil {
+					edges.Close()
+					return err
+				}
+				out[id] = append(out[id], w)
+			}
+			edges.Close()
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestInvariantDefectFiledForMissingRegisteredWorktreeWithoutRepair(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	work := filepath.Join(l.cfg.LaneRoot, "item-a", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", work)
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	l.checkInvariants(ctx, "startup")
+	got := invariantDefects(t, f.storePath)
+	if len(got) != 1 {
+		t.Fatalf("defect items = %v, want exactly one", got)
+	}
+	for id, waiting := range got {
+		if len(waiting) != 1 || waiting[0] != "item-a" {
+			t.Fatalf("%s is waited on by %v, want item-a", id, waiting)
+		}
+	}
+	// A second look at the same state files nothing new, and the registration is left as found.
+	l.checkInvariants(ctx, "settlement")
+	if again := invariantDefects(t, f.storePath); len(again) != 1 {
+		t.Fatalf("a second check filed %v, want the one item", again)
+	}
+	if list := runGit(t, f.root, "worktree", "list", "--porcelain"); !strings.Contains(list, work) {
+		t.Fatalf("the registration was repaired: %s", list)
+	}
+}
+
+func TestInvariantDefectFiledForBlockedByCycle(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-a','item-b','blocked_by'), ('item-b','item-a','blocked_by')`)
+		return err
+	})
+	l.checkInvariants(ctx, "settlement")
+	l.checkInvariants(ctx, "settlement")
+	got := invariantDefects(t, f.storePath)
+	if len(got) != 1 {
+		t.Fatalf("defect items = %v, want one for the one cycle", got)
+	}
+	for _, waiting := range got {
+		if strings.Join(waiting, ",") != "item-a,item-b" {
+			t.Fatalf("waiting = %v, want both cycle members", waiting)
+		}
+	}
+}
+
+func TestInvariantDefectIgnoresWorktreeTheDrainDoesNotOwn(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	// A registration outside the lane root and the store directory is not the drain's.
+	outside := filepath.Join(t.TempDir(), "elsewhere")
+	runGit(t, f.root, "worktree", "add", "--detach", outside)
+	if err := os.RemoveAll(outside); err != nil {
+		t.Fatal(err)
+	}
+	l.checkInvariants(ctx, "startup")
+	if got := invariantDefects(t, f.storePath); len(got) != 0 {
+		t.Fatalf("a worktree the drain does not own filed %v", got)
+	}
+}
