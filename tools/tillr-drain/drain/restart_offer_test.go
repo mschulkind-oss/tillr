@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -68,7 +69,17 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 					base = tip
 				}
 			}
+			// A filed request's tooling obstacle files the deduplicated defect item for its
+			// (PATHS, COMMAND) pair and holds the request behind it; the defect item is ordinary
+			// queued work, so the next pass dispatches it on the lane the held request left clean.
+			defect := DefectItemIDFor("validate", []string{"validator"})
 			steps := &obstacleRequestSteps{t: t, f: f, report: func(req run.Request) (string, *landingOffer) {
+				if ending == "hold" && req.ItemID == defect {
+					if req.LaneID != lane || runGit(t, target, "rev-parse", "HEAD") != base {
+						t.Errorf("expected the defect item on %s at its clean base, got %+v", lane, req)
+					}
+					return "OBSTACLE: owner\nQUESTION: which validator should start?\nRESULT: blocked\n", nil
+				}
 				if req.LaneID != lane || req.RunID != p.decision.RunRequest.RunID+"-restart" {
 					t.Errorf("expected a restart on %s, got %+v", lane, req)
 				}
@@ -86,8 +97,12 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				graphPass(t, next, result)
 			}
-			if len(steps.runs) != 1 {
-				t.Fatalf("expected one restarted run, got %v", steps.runs)
+			want := []string{p.decision.RunRequest.RunID + "-restart"}
+			if ending == "hold" {
+				want = append(want, "run-"+defect+"-a1")
+			}
+			if strings.Join(steps.runs, " ") != strings.Join(want, " ") {
+				t.Fatalf("expected runs %v, got %v", want, steps.runs)
 			}
 			if ending != "hold" && result.Landed != 1 {
 				t.Errorf("the resumed offer did not land: %+v", result)
@@ -102,7 +117,7 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 					return "OBSTACLE: tooling\nCOMMAND: validate\nEVIDENCE: validator failed to start\nPATHS: validator\nRESULT: blocked\n", nil
 				}
 				graphPass(t, next, result)
-				if len(steps.runs) != 2 || runGit(t, target, "rev-parse", "HEAD") != base {
+				if len(steps.runs) != 3 || runGit(t, target, "rev-parse", "HEAD") != base {
 					t.Fatalf("lane was not reused on its clean base: %v", steps.runs)
 				}
 			}
