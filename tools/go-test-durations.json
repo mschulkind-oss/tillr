@@ -1344,7 +1344,7 @@
     "TestResolveElsewhereUsesCurrentEvidence": 0.15,
     "TestRestageForkAtKeptHeadPinsCandidateBeforeReset": 1.11,
     "TestRestagingACleanLaneIsIdempotent": 0.28,
-    "TestRestagingADirtyLaneClearsJunkAndRefusesACommit": 0.41,
+    "TestRestagingADirtyLaneRefusesUncoveredFilesAndACommit": 0.41,
     "TestRestartAnswersDuringAgentJudgeAndReplacementJudgesCandidateOnce": 5.84,
     "TestRestartAnswersWhileUnboundedWorkIsStillInflight": 0.23,
     "TestRestartChecksAndExecutesOneResolvedPathDespiteASymlinkSwap": 0.05,

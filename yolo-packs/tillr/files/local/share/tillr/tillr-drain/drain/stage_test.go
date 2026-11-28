@@ -2,6 +2,7 @@ package drain_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -256,15 +257,16 @@ func TestRestagingACleanLaneIsIdempotent(t *testing.T) {
 	}
 }
 
-// A lane whose worktree holds files no commit carries is cleared and staged again: a file is
-// not a candidate, and a leftover one would otherwise fail every later tick in the lane (the
-// directory exists, so `worktree add` refuses it) or leak into the next run's tree.
+// A lane whose worktree holds a file no commit carries and no preserved ref covers is refused,
+// not cleared: leftover work in a lane is an alert, never swept automatically (D-JL33 in
+// docs/design/tillr-judge-and-lifecycle.md, section 4.20). The refusal leaves the file, the
+// head and the worktree registration alone, and once the file is removed by hand the same
+// lane stages again.
 //
-// The negative control is the second half of the case, and it is the rule this clearing must
-// never break: the same lane with the same file committed is refused by name and left alone,
-// because a candidate is a commit and resetting a lane deletes the only copy of work nobody
-// has judged.
-func TestRestagingADirtyLaneClearsJunkAndRefusesACommit(t *testing.T) {
+// The second half is the same rule for a commit: the same lane with the same file committed
+// is refused by name and left alone, because a candidate is a commit and resetting a lane
+// deletes the only copy of work nobody has judged.
+func TestRestagingADirtyLaneRefusesUncoveredFilesAndACommit(t *testing.T) {
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	stager := f.stager()
 	ctx := context.Background()
@@ -275,11 +277,27 @@ func TestRestagingADirtyLaneClearsJunkAndRefusesACommit(t *testing.T) {
 	stray := filepath.Join(worktree, "stray.txt")
 	writeFile(t, stray, "somebody's undecided edit\n")
 
-	if err := stager.Stage(ctx, f.spec("lane-1")); err != nil {
-		t.Fatalf("staging over an uncommitted file failed: %v", err)
+	err := stager.Stage(ctx, f.spec("lane-1"))
+	var refusal *drain.LaneRefusalError
+	if !errors.As(err, &refusal) || refusal.Reason != drain.ReasonLaneUncommittedWork {
+		t.Fatalf("staging over an uncovered untracked file: want a %s refusal, got %v", drain.ReasonLaneUncommittedWork, err)
 	}
-	if _, err := os.Stat(stray); !os.IsNotExist(err) {
-		t.Fatalf("the re-staged lane still holds the file no commit carried (%v)", err)
+	if !strings.Contains(err.Error(), "stray.txt") {
+		t.Fatalf("the refusal does not name the file it would have deleted: %v", err)
+	}
+	if body := readAll(t, stray); body != "somebody's undecided edit\n" {
+		t.Fatalf("the refused stage touched the uncovered file: %q", body)
+	}
+	if head := git(t, worktree, "rev-parse", "HEAD"); head != f.base {
+		t.Fatalf("the refused stage moved HEAD to %s, want the base %s", head, f.base)
+	}
+
+	// Cleared by hand, the lane returns to rotation: the same stage now succeeds.
+	if err := os.Remove(stray); err != nil {
+		t.Fatal(err)
+	}
+	if err := stager.Stage(ctx, f.spec("lane-1")); err != nil {
+		t.Fatalf("staging the lane after its file was removed failed: %v", err)
 	}
 	if head := git(t, worktree, "rev-parse", "HEAD"); head != f.base {
 		t.Fatalf("the re-staged worktree is at %s, want the base %s", head, f.base)
@@ -293,7 +311,7 @@ func TestRestagingADirtyLaneClearsJunkAndRefusesACommit(t *testing.T) {
 	git(t, worktree, "add", "stray.txt")
 	git(t, worktree, "commit", "-m", "candidate")
 	candidate := git(t, worktree, "rev-parse", "HEAD")
-	err := stager.Stage(ctx, f.spec("lane-1"))
+	err = stager.Stage(ctx, f.spec("lane-1"))
 	if err == nil {
 		t.Fatalf("staging over an unlanded commit succeeded")
 	}

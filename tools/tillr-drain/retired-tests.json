@@ -93,6 +93,10 @@
       "reason": "retired fresh-start shadow planner (start_view_notes_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
     {
+      "test": "TestRestagingADirtyLaneClearsJunkAndRefusesACommit",
+      "reason": "renamed to TestRestagingADirtyLaneRefusesUncoveredFilesAndACommit: an uncovered untracked file in an idle lane is refused, not cleared (D-JL33)"
+    },
+    {
       "test": "TestRetractClaimRefreshesLaneAvailability",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
     },
