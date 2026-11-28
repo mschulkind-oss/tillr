@@ -337,6 +337,24 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			c.DesignRunID = d.RunRequest.RunID
 		}
 		c.Status, c.WaitingOn = "owner", "owner"
+		if c.TriageVersion == "" && !IsGeneratedItem(c.ItemID) && evidenceClaimsAlreadyFixed(text) {
+			// A design answer that says the trunk already satisfies the item is a claim,
+			// not a closing: the read-only check decides it.
+			claim := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"EVIDENCE": text}}
+			res, err := l.closingCheckAlreadyOnTrunk(ctx, d, claim)
+			if err != nil {
+				return err
+			}
+			if res.Resolved {
+				return nil
+			}
+			if res.Unmet != "" {
+				c.DesignRunID = d.RunRequest.RunID
+				c.Status, c.WaitingOn = "answered", "build"
+				c.Text += "\n\n" + res.Unmet
+				return l.saveBlockConflict(ctx, c)
+			}
+		}
 		if c.TriageVersion == "" {
 			switch designReadingOf(false, true, designNextActor(text)) {
 			case designObjectionBuild:

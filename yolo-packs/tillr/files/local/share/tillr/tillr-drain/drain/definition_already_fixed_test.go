@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -100,6 +101,8 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 		wantResolvesVia func(fixSHA, baseSHA string) string
 		wantReasonSub   func(fixSHA, baseSHA string) string
 		wantDesignWait  bool
+		verify          string // "" = pass; "unmet" = a criterion not met; "noseat" = no verify seat
+		wantUnmet       bool
 	}
 
 	cases := []testCase{
@@ -111,6 +114,24 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 			wantState:       StateResolvedElsewhere,
 			wantResolvesVia: func(fixSHA, _ string) string { return "commit:" + fixSHA },
 			wantReasonSub:   func(fixSHA, _ string) string { return shortSHA(fixSHA) },
+		},
+		{
+			name: "unmet-criterion-keeps-item-in-queue",
+			evidence: func(fixSHA, _, _ string) string {
+				return "Commit " + shortSHA(fixSHA) + " already fixes it."
+			},
+			verify:    "unmet",
+			wantState: StateInQueue,
+			wantUnmet: true,
+		},
+		{
+			name: "no-verify-seat-never-closes",
+			evidence: func(fixSHA, _, _ string) string {
+				return "Commit " + shortSHA(fixSHA) + " already fixes it."
+			},
+			verify:         "noseat",
+			wantState:      StateBlocked,
+			wantDesignWait: true,
 		},
 		{
 			name: "base-commit-only",
@@ -151,6 +172,9 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, _ := workflowLoopFixture(t, "")
 			l.cfg.Policy.Seats["design"] = "fixture"
+			if tc.verify != "noseat" {
+				l.cfg.Policy.Seats["verify"] = "fixture"
+			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				_, err := tx.Exec(`UPDATE items SET state='closed'`)
 				return err
@@ -187,6 +211,10 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 			steps := &obstacleRequestSteps{
 				t: t, f: f,
 				report: func(req run.Request) (string, *landingOffer) {
+					if strings.HasPrefix(req.RunID, "claim-") {
+						writeClaimVerdict(t, f, req, baseSHA, tc.verify)
+						return "RESULT: done\n", nil
+					}
 					return wrapExtractedReport(req.RunID, reportBody), nil
 				},
 			}
@@ -199,8 +227,19 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 				}
 				drainOwned(t, l, result)
 			}
-			if len(steps.runs) != 1 {
+			workers, claims := 0, 0
+			for _, id := range steps.runs {
+				if strings.HasPrefix(id, "claim-") {
+					claims++
+				} else {
+					workers++
+				}
+			}
+			if workers != 1 {
 				t.Fatalf("dispatched runs = %v, want 1 worker run", steps.runs)
+			}
+			if wantClaims := map[bool]int{true: 1, false: 0}[tc.verify != "noseat" && !tc.wantDesignWait || tc.verify == "unmet"]; claims != wantClaims {
+				t.Fatalf("closing-check runs = %d in %v, want %d", claims, steps.runs, wantClaims)
 			}
 
 			var state, resolvesVia, reason, by string
@@ -219,6 +258,16 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 			if state != tc.wantState {
 				t.Fatalf("item state = %q, want %q (resolves_via=%q reason=%q)", state, tc.wantState, resolvesVia, reason)
 			}
+			if tc.wantUnmet {
+				c, _ := conflictOf(t, f, id)
+				if c.Status != "answered" || c.WaitingOn != "build" || !strings.Contains(c.Text, "c1:") || !strings.Contains(c.Text, "not upheld") {
+					t.Fatalf("conflict = %+v, want answered to build carrying the unmet findings", c)
+				}
+				if resolvesVia != "" {
+					t.Fatalf("resolves_via = %q, want none", resolvesVia)
+				}
+				return
+			}
 			if tc.wantDesignWait {
 				if got := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='item.conflict' AND object_id=? AND json_extract(payload,'$.waiting_on')='design'`, id); got != 1 {
 					t.Fatalf("design-waiting item.conflict count = %d, want 1", got)
@@ -236,9 +285,54 @@ func TestDefinitionObstacleAlreadyFixedResolvesElsewhere(t *testing.T) {
 			if !strings.Contains(reason, wantSub) || !strings.Contains(reason, "already fixed") {
 				t.Fatalf("lifecycle_reason = %q, want it to mention %q and 'already fixed'", reason, wantSub)
 			}
-			if by != Utility {
-				t.Fatalf("lifecycle_by = %q, want %q", by, Utility)
+			if !strings.HasPrefix(by, "run:claim-") {
+				t.Fatalf("lifecycle_by = %q, want the verifier run", by)
 			}
 		})
+	}
+}
+
+// writeClaimVerdict plays the read-only verifier: it writes its verdict file where the
+// brief said to, every criterion done unless mode is "unmet".
+func writeClaimVerdict(t *testing.T, f refusalLoopFixture, req run.Request, head, mode string) {
+	t.Helper()
+	var ids []string
+	r, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ReadTx(context.Background(), func(rd *store.Reader) error {
+		rows, err := rd.Query(`SELECT criterion_id FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, req.ItemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			ids = append(ids, id)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	var verdicts []map[string]string
+	for i, id := range ids {
+		v := map[string]string{"criterion_id": id, "verdict": "done", "evidence": "ran the check on the trunk tip"}
+		if mode == "unmet" && i == 0 {
+			v = map[string]string{"criterion_id": id, "verdict": "not-done", "reason": "the flag is still missing"}
+		}
+		verdicts = append(verdicts, v)
+	}
+	raw, err := json.Marshal(map[string]any{"evaluated_head": head, "verdicts": verdicts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	durable := run.DurableDir(filepath.Join(f.laneRoot, req.LaneID), req.RunID)
+	if err := os.WriteFile(filepath.Join(durable, "eval.output"), raw, 0o644); err != nil {
+		t.Fatal(err)
 	}
 }
