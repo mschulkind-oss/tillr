@@ -281,6 +281,8 @@ type itemRow struct {
 	// absolute. It is empty for an item that names none, and such an item has no question
 	// state to read: an item with no document is not an item whose document is missing.
 	DesignDoc string
+	// BodyRef is the item's block reference (file#anchor), empty for an item with none.
+	BodyRef string
 	// Seat is the role the item asks for (the item model's seat.go vocabulary), empty when it
 	// asks for none. The policy maps it to the backend its dispatch runs on, so the item never
 	// names a model.
@@ -1132,9 +1134,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			// run without owning its fork. Check before it can take a free lane,
 			// just as for a fresh dispatch. Running work and settlement still proceed.
 			var fork, forkHolder string
-			pathHolder, contended := "", []string(nil)
+			pathHolder, contended, claim := "", []string(nil), []string(nil)
 			if err == nil && !depHold && !waiting && !ownerNextNode && isDispatch(decision) && p.writesRepo(decision) {
-				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, p.ownPaths[item.ItemID])
+				claim = pathclaims.Union(p.ownPaths[item.ItemID], p.staticClaims(item, decision))
+				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, claim)
 			}
 			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) &&
 				!(decision.Workflow != nil && classificationNode(decision.Workflow.Stages[decision.NodeIndex])) {
@@ -1289,9 +1292,9 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			if pathHolder != "" && isDispatch(decision) {
 				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: pathHolder, ContendedPaths: contended}
 				identifyDecision(&decision)
-			} else if isDispatch(decision) && p.writesRepo(decision) && len(p.ownPaths[item.ItemID]) > 0 {
+			} else if isDispatch(decision) && p.writesRepo(decision) && len(claim) > 0 {
 				// A dispatch that kept its lane and backend claims every path at once.
-				p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, p.ownPaths[item.ItemID])
+				p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, claim)
 			}
 			if detachedNode && decision.Action == ActionHold {
 				// The recorded lane is historical, not a reservation for the waiting node.
@@ -1646,6 +1649,8 @@ type planner struct {
 	// diff, conflict repair or a dispatch this plan made); ownPaths is each item's own set.
 	livePaths pathclaims.Live
 	ownPaths  map[string][]string
+	// root is the repository the claims were read from.
+	root string
 	// fixerOpen is the open fixer item's id, or "" when the trunk is green. While it is
 	// set, every ordinary item holds with ReasonTrunkBroken: staging ordinary work from a
 	// base whose checks never passed is the defect the fixer exists to repair.
@@ -2493,6 +2498,7 @@ func fenceAdmitsNothing(fence []string) bool {
 func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, faults map[string]ItemFault, root string) {
 	p.livePaths = pathclaims.Live{}
 	p.ownPaths = map[string][]string{}
+	p.root = root
 	if root == "" {
 		return
 	}
@@ -2516,7 +2522,11 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 				}
 			}
 		}
-		if base == "" && len(reports) == 0 {
+		var static []string
+		if live && work != nil {
+			static = p.staticClaims(it, work.Decision)
+		}
+		if base == "" && len(reports) == 0 && len(static) == 0 {
 			continue
 		}
 		_, faulted := faults[it.ItemID]
@@ -2526,13 +2536,32 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		if parked && !live {
 			continue
 		}
-		paths := pathclaims.CandidatePaths(root, base, head, reports)
+		paths := pathclaims.Union(pathclaims.CandidatePaths(root, base, head, reports), static)
 		if len(paths) == 0 {
 			continue
 		}
 		p.ownPaths[it.ItemID] = paths
 		p.livePaths.Add(pathclaims.Holder{Item: it.ItemID, Live: live, Order: idx}, paths)
 	}
+}
+
+// staticClaims is Sources 2 and 3 for one dispatch: the Markdown files a conflict-design
+// run answers, or the document a comment, mirrored design or design/docs dispatch edits,
+// known from the item before any lane is allocated. A build dispatch claims none.
+func (p *planner) staticClaims(it itemRow, d Decision) []string {
+	if d.BlockConflict != nil {
+		c := d.BlockConflict
+		return pathclaims.ConflictDocPaths(p.root, c.BodyRef, it.DesignDoc, docsDocumentPattern.FindAllString(c.Text, -1))
+	}
+	seat := it.Seat
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		seat = d.Workflow.Stages[d.NodeIndex].Seat
+	}
+	mirrored := strings.HasPrefix(it.ItemID, "item-design-")
+	return pathclaims.StaticDocPaths(pathclaims.StaticDoc{
+		Seat: seat, DocumentIntake: mirrored || item.IsCommentItem(it.ItemID), MirroredDesign: mirrored,
+		DesignDoc: it.DesignDoc, BodyRef: it.BodyRef, Allowed: it.Allowed,
+	})
 }
 
 // writesRepo answers whether the dispatch is a writing run: a workflow stage with write
@@ -3643,13 +3672,13 @@ func itemSelect(r *store.Reader) (string, error) {
 		judgeColumn = "COALESCE(judge_mode, '')"
 	}
 	return `SELECT item_id, state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + argsColumn + ` FROM items `, nil
+	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + argsColumn + `, COALESCE(body_ref, '') FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
-	if err := scanner.Scan(&row.ItemID, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &args); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &args, &row.BodyRef); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}

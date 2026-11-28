@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-item/item"
 )
 
 // commitFiles writes files in a fresh repository and answers the base and head shas.
@@ -103,5 +104,38 @@ func TestPathHeldDecisionNamesHolderAndPaths(t *testing.T) {
 	}
 	if class, _, mover := whyPresentation(d); class != "waits on work" || mover != "item-a" {
 		t.Fatalf("class, mover = %q, %q", class, mover)
+	}
+}
+
+func TestConflictDesignClaimHoldsSecondItemBeforeLane(t *testing.T) {
+	root := t.TempDir()
+	ready := defaultDefinition().Ready
+	items := []itemRow{{ItemID: "item-a", State: ready, DesignDoc: "docs/x.md"}, {ItemID: "item-b", State: ready, DesignDoc: "docs/x.md"}}
+	p := pathHeldPlanner(map[string]*pendingWork{}, map[string]string{})
+	p.items = items
+	p.seedLivePaths(items, map[string]*pendingWork{}, nil, root)
+	p.livePaths.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, []string{"docs/x.md"})
+	holder, contended := p.conflictPathHolder(items[1], item.Conflict{BodyRef: "docs/y.md#b", Text: "see docs/x.md"})
+	if holder != "item-a" || !slices.Equal(contended, []string{"docs/x.md"}) {
+		t.Fatalf("holder, contended = %q, %v", holder, contended)
+	}
+	if holder, _ := p.conflictPathHolder(items[0], item.Conflict{BodyRef: "docs/y.md#b"}); holder != "" {
+		t.Fatalf("an item never waits on itself: %q", holder)
+	}
+}
+
+func TestDesignDeskWithoutCommentsStaticClaims(t *testing.T) {
+	p := &planner{}
+	design := itemRow{ItemID: "item-design-x", DesignDoc: "docs/x.md", Seat: "plan"}
+	if got := p.staticClaims(design, Decision{}); !slices.Equal(got, []string{"docs/x.md", "docs/x-plan.md"}) {
+		t.Fatalf("mirrored design claims %v", got)
+	}
+	build := itemRow{ItemID: "item-t", DesignDoc: "docs/x.md", BodyRef: "docs/x-plan.md#t", Seat: "build"}
+	if got := p.staticClaims(build, Decision{}); len(got) != 0 {
+		t.Fatalf("a build task claims %v", got)
+	}
+	docs := itemRow{ItemID: "item-d", BodyRef: "docs/x-plan.md#t", Seat: "docs"}
+	if got := p.staticClaims(docs, Decision{}); !slices.Equal(got, []string{"docs/x-plan.md"}) {
+		t.Fatalf("a docs item claims %v", got)
 	}
 }
