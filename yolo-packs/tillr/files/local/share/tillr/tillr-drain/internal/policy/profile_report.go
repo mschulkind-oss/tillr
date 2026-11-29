@@ -1,0 +1,281 @@
+package policy
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr/settings"
+)
+
+// Profile states a listing assigns.
+const (
+	ProfileActive  = "active"
+	ProfileReady   = "ready"
+	ProfileHeld    = "held"
+	ProfileInvalid = "invalid"
+)
+
+const profileFilePrefix, profileFileSuffix = "backend-policy.", ".json"
+
+// ConfigDirSource names the environment variable that chose the per-user configuration
+// directory, in the order ResolveConfigDir tries them.
+func ConfigDirSource(getenv func(string) string) string {
+	if getenv("TILLR_CONFIG_DIR") != "" {
+		return "$TILLR_CONFIG_DIR"
+	}
+	if xdg := getenv("XDG_CONFIG_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+		return "$XDG_CONFIG_HOME"
+	}
+	return "$HOME"
+}
+
+// ProfileEntry is one backend-policy.<name>.json file as a listing reports it.
+type ProfileEntry struct {
+	Name    string       `json:"name"`
+	Path    string       `json:"path"`
+	State   string       `json:"state"`
+	Summary string       `json:"summary,omitempty"`
+	Hold    *ProfileHold `json:"hold,omitempty"`
+	Error   string       `json:"error,omitempty"`
+}
+
+// ProfileList is the whole `profile list` answer.
+type ProfileList struct {
+	ConfigDir       string         `json:"config_dir"`
+	ConfigDirSource string         `json:"config_dir_source"`
+	Active          string         `json:"active,omitempty"`
+	Profiles        []ProfileEntry `json:"profiles"`
+	Ignored         []string       `json:"ignored,omitempty"`
+}
+
+// activeProfileName is the profile the loop's accepted snapshot names, or "".
+func activeProfileName(root string) string {
+	state, err := ReadPolicyState(root)
+	if err != nil {
+		return ""
+	}
+	return state.Profile
+}
+
+// validateProfileFile reads and fully validates one profile file without writing anything.
+func validateProfileFile(root, path string) (*Policy, error) {
+	p, err := LoadPolicy(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.CheckAdapters(root); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func classify(p *Policy, name, active string) string {
+	switch {
+	case p.Hold != nil:
+		return ProfileHeld
+	case name == active:
+		return ProfileActive
+	}
+	return ProfileReady
+}
+
+// ListProfiles reads configDir (and writes nothing in it) and validates every named profile.
+func ListProfiles(root, configDir, source string) (ProfileList, error) {
+	out := ProfileList{ConfigDir: configDir, ConfigDirSource: source, Profiles: []ProfileEntry{}}
+	out.Active = activeProfileName(root)
+	entries, err := os.ReadDir(configDir)
+	if err != nil && !os.IsNotExist(err) {
+		return out, drainmodel.Usagef("reading %s: %v", configDir, err)
+	}
+	for _, e := range entries {
+		file := e.Name()
+		if !strings.HasPrefix(file, profileFilePrefix) || !strings.HasSuffix(file, profileFileSuffix) || len(file) <= len(profileFilePrefix)+len(profileFileSuffix) {
+			continue
+		}
+		name := strings.TrimSuffix(strings.TrimPrefix(file, profileFilePrefix), profileFileSuffix)
+		path := filepath.Join(configDir, file)
+		if info, err := os.Stat(path); !settings.ValidProfileName(name) || err != nil || info.IsDir() {
+			out.Ignored = append(out.Ignored, file)
+			continue
+		}
+		entry := ProfileEntry{Name: name, Path: path}
+		p, err := validateProfileFile(root, path)
+		if err != nil {
+			entry.State, entry.Error = ProfileInvalid, err.Error()
+		} else {
+			entry.State, entry.Summary, entry.Hold = classify(p, name, out.Active), p.EffectiveSummary(), p.Hold
+		}
+		out.Profiles = append(out.Profiles, entry)
+	}
+	sort.Slice(out.Profiles, func(i, j int) bool { return out.Profiles[i].Name < out.Profiles[j].Name })
+	sort.Strings(out.Ignored)
+	return out, nil
+}
+
+// WriteText prints the listing the way the operator reads it.
+func (l ProfileList) WriteText(w io.Writer) {
+	fmt.Fprintf(w, "profiles in %s (from %s)\n", l.ConfigDir, l.ConfigDirSource)
+	if len(l.Profiles) == 0 {
+		fmt.Fprintln(w, "  no profiles")
+	} else {
+		fmt.Fprintf(w, "  %-18s %-8s %s\n", "NAME", "STATE", "SUMMARY")
+	}
+	for _, e := range l.Profiles {
+		mark, detail := " ", e.Summary
+		if e.State == ProfileActive {
+			mark = "*"
+		}
+		if e.State == ProfileInvalid {
+			detail = e.Error
+		}
+		fmt.Fprintf(w, "%s %-18s %-8s %s\n", mark, e.Name, e.State, oneLine(detail))
+	}
+	if len(l.Ignored) > 0 {
+		fmt.Fprintf(w, "ignored (not a valid profile file name): %s\n", strings.Join(l.Ignored, ", "))
+	}
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// BackendRoute is one backend a profile names: what it runs and how its quota is read.
+type BackendRoute struct {
+	Name       string   `json:"name"`
+	Adapter    string   `json:"adapter"`
+	Model      string   `json:"model,omitempty"`
+	Models     []string `json:"models,omitempty"`
+	Effort     string   `json:"effort,omitempty"`
+	Quota      []string `json:"quota,omitempty"`
+	QuotaGroup string   `json:"quota_group,omitempty"`
+	Reserve    float64  `json:"reserve,omitempty"`
+}
+
+// ProfileShow is the whole `profile show` answer.
+type ProfileShow struct {
+	Name           string              `json:"name"`
+	Path           string              `json:"path"`
+	State          string              `json:"state"`
+	Source         string              `json:"source,omitempty"`
+	Hash           string              `json:"hash,omitempty"`
+	Summary        string              `json:"summary,omitempty"`
+	Hold           *ProfileHold        `json:"hold,omitempty"`
+	DefaultBackend string              `json:"default_backend"`
+	Seats          map[string][]string `json:"seats"`
+	Escalate       map[string][]string `json:"escalate,omitempty"`
+	Backends       []BackendRoute      `json:"backends"`
+}
+
+func buildShow(p *Policy, name, path, state string) ProfileShow {
+	s := ProfileShow{Name: name, Path: path, State: state, Summary: p.EffectiveSummary(), Hold: p.Hold,
+		DefaultBackend: p.DefaultBackend, Seats: map[string][]string{}, Escalate: p.Escalate}
+	for _, seat := range p.SeatNames() {
+		s.Seats[seat] = p.SeatList(seat)
+	}
+	for _, b := range BackendNames(p.Backends) {
+		be := p.Backends[b]
+		s.Backends = append(s.Backends, BackendRoute{Name: b, Adapter: be.Adapter, Model: be.Model, Models: be.Models,
+			Effort: be.Effort, Quota: be.Quota, QuotaGroup: be.QuotaGroup, Reserve: be.Reserve})
+	}
+	return s
+}
+
+// ShowActiveProfile reports the profile the loop's accepted snapshot names.
+func ShowActiveProfile(root string) (ProfileShow, error) {
+	state, err := ReadPolicyState(root)
+	if err != nil {
+		return ProfileShow{}, drainmodel.Usagef("no profile is active: %v", err)
+	}
+	if state.Profile == "" {
+		return ProfileShow{}, drainmodel.Usagef("no profile is active: the policy in force (%s) was not chosen as a profile", state.Ref)
+	}
+	p, err := DecodePolicy(state.Ref, []byte(state.Content))
+	if err != nil {
+		return ProfileShow{}, err
+	}
+	s := buildShow(p, state.Profile, state.Ref, classify(p, state.Profile, state.Profile))
+	if p.Hold == nil {
+		s.Source, s.Hash = state.Source, state.Hash
+	}
+	return s, nil
+}
+
+// ShowNamedProfile loads <configDir>/backend-policy.<name>.json, held or not.
+func ShowNamedProfile(root, configDir, name string) (ProfileShow, error) {
+	if !settings.ValidProfileName(name) {
+		return ProfileShow{}, drainmodel.Usagef("profile %q: invalid profile name (must match [a-z0-9][a-z0-9_-]*)", name)
+	}
+	path := filepath.Join(configDir, profileFilePrefix+name+profileFileSuffix)
+	if info, err := os.Stat(path); err != nil || info.IsDir() {
+		return ProfileShow{}, drainmodel.Usagef("profile %q not found in %s", name, configDir)
+	}
+	p, err := validateProfileFile(root, path)
+	if err != nil {
+		return ProfileShow{}, drainmodel.Usagef("profile %q is invalid: %v", name, err)
+	}
+	active := activeProfileName(root)
+	s := buildShow(p, name, path, classify(p, name, active))
+	if s.State == ProfileActive {
+		if state, err := ReadPolicyState(root); err == nil {
+			s.Source, s.Hash = state.Source, state.Hash
+		}
+	}
+	return s, nil
+}
+
+// WriteText prints the profile in full.
+func (s ProfileShow) WriteText(w io.Writer) {
+	fmt.Fprintf(w, "profile: %s\npath: %s\nstate: %s\n", s.Name, s.Path, s.State)
+	if s.Source != "" {
+		fmt.Fprintf(w, "source: %s\n", s.Source)
+	}
+	if s.Hash != "" {
+		fmt.Fprintf(w, "hash: %s\n", s.Hash)
+	}
+	if s.Summary != "" {
+		fmt.Fprintf(w, "summary: %s\n", oneLine(s.Summary))
+	}
+	if s.Hold != nil {
+		fmt.Fprintf(w, "hold: %s\n", oneLine(s.Hold.Reason))
+		if len(s.Hold.DependsOn) > 0 {
+			fmt.Fprintf(w, "hold depends on: %s\n", strings.Join(s.Hold.DependsOn, ", "))
+		}
+	}
+	fmt.Fprintf(w, "default backend: %s\nseats:\n", s.DefaultBackend)
+	for _, seat := range sortedKeys(s.Seats) {
+		fmt.Fprintf(w, "  %-12s %s\n", seat, strings.Join(s.Seats[seat], ", "))
+	}
+	if len(s.Escalate) > 0 {
+		fmt.Fprintln(w, "escalation:")
+		for _, seat := range sortedKeys(s.Escalate) {
+			fmt.Fprintf(w, "  %-12s %s\n", seat, strings.Join(s.Escalate[seat], " -> "))
+		}
+	}
+	fmt.Fprintln(w, "backends:")
+	for _, b := range s.Backends {
+		models := b.Model
+		if len(b.Models) > 0 {
+			models = strings.Join(b.Models, ", ")
+		}
+		fmt.Fprintf(w, "  %s: adapter %s model %s", b.Name, b.Adapter, models)
+		if b.Effort != "" {
+			fmt.Fprintf(w, " effort %s", b.Effort)
+		}
+		fmt.Fprintln(w)
+		if len(b.Quota) > 0 || b.QuotaGroup != "" || b.Reserve != 0 {
+			fmt.Fprintf(w, "    quota: command %q group %q reserve %.2f\n", strings.Join(b.Quota, " "), b.QuotaGroup, b.Reserve)
+		}
+	}
+}
+
+func sortedKeys(m map[string][]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

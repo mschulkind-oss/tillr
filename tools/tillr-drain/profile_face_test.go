@@ -1,0 +1,153 @@
+package main_test
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/drain"
+)
+
+func profileDoc(extra string) string {
+	return `{` + extra + `"default_backend":"b","seats":{"build":"b"},"escalate":{"build":["b","c"]},` +
+		`"backends":{"b":{"adapter":"run-pi","model":"m1","effort":"low","reserve":0.1,"quota":["q","--x"],"quota_group":"g"},` +
+		`"c":{"adapter":"run-pi","model":"m2","effort":"high"}}}`
+}
+
+func profileFixture(t *testing.T) (root, cfg string) {
+	t.Helper()
+	root, cfg = scratch(t, "profile-root"), t.TempDir()
+	t.Setenv("TILLR_CONFIG_DIR", cfg)
+	writeRefusalCfg(t, cfg, "backend-policy.alpha.json", profileDoc(`"summary":"alpha summary",`))
+	writeRefusalCfg(t, cfg, "backend-policy.beta.json", profileDoc(`"about":"beta about",`))
+	writeRefusalCfg(t, cfg, "backend-policy.held.json", profileDoc(`"hold":{"reason":"not yet","depends_on":["OQ-1"]},`))
+	writeRefusalCfg(t, cfg, "backend-policy.broken.json", `{"default_backend":"zzz","backends":{}}`)
+	writeRefusalCfg(t, cfg, "backend-policy.Bad_Name.json", profileDoc(""))
+	return root, cfg
+}
+
+func setActiveProfile(t *testing.T, root, cfg, name string) {
+	t.Helper()
+	path := filepath.Join(cfg, "backend-policy."+name+".json")
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := drain.PolicyState{Ref: path, Source: "user-default", Profile: name, Hash: fmt.Sprintf("%x", sha256.Sum256(content)), Content: string(content)}
+	raw, _ := json.Marshal(state)
+	if err := os.MkdirAll(drain.LoopDir(root), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, drain.PolicyStateFile(root), string(raw))
+}
+
+func TestProfileListClassifiesEveryFile(t *testing.T) {
+	root, cfg := profileFixture(t)
+	setActiveProfile(t, root, cfg, "alpha")
+	before, _ := os.ReadDir(cfg)
+	for _, args := range [][]string{{"profile", "--root", root}, {"profile", "list", "--root", root}} {
+		code, out := invoke(t, args...)
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		for _, want := range []string{"profiles in " + cfg + " (from $TILLR_CONFIG_DIR)", "* alpha", "active", "alpha summary", "beta about", "held", "broken", "invalid", "ignored", "backend-policy.Bad_Name.json"} {
+			if !strings.Contains(string(out), want) {
+				t.Fatalf("%v lacks %q:\n%s", args, want, out)
+			}
+		}
+	}
+	code, out := invoke(t, "profile", "list", "--root", root, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	var got struct {
+		ConfigDirSource string `json:"config_dir_source"`
+		Profiles        []struct{ Name, State, Error string }
+		Ignored         []string
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%v:\n%s", err, out)
+	}
+	states := map[string]string{}
+	for _, p := range got.Profiles {
+		states[p.Name] = p.State
+		if p.Name == "broken" && p.Error == "" {
+			t.Error("invalid profile carries no error")
+		}
+	}
+	want := map[string]string{"alpha": "active", "beta": "ready", "held": "held", "broken": "invalid"}
+	if fmt.Sprint(states) != fmt.Sprint(want) || got.ConfigDirSource != "$TILLR_CONFIG_DIR" || len(got.Ignored) != 1 {
+		t.Fatalf("states %v source %q ignored %v", states, got.ConfigDirSource, got.Ignored)
+	}
+	if after, _ := os.ReadDir(cfg); len(after) != len(before) {
+		t.Fatalf("list wrote into the config dir: %d -> %d entries", len(before), len(after))
+	}
+}
+
+func TestProfileShow(t *testing.T) {
+	root, cfg := profileFixture(t)
+	t.Run("no active profile", func(t *testing.T) {
+		if code, out := invoke(t, "profile", "show", "--root", root); code != 2 || !strings.Contains(string(out), "no profile is active") {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+	})
+	setActiveProfile(t, root, cfg, "alpha")
+	t.Run("active", func(t *testing.T) {
+		code, out := invoke(t, "profile", "show", "--root", root)
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		for _, want := range []string{"profile: alpha", "state: active", "source: user-default", "hash: ", "alpha summary", "default backend: b", "build", "b -> c", "reserve 0.10", "m1"} {
+			if !strings.Contains(string(out), want) {
+				t.Fatalf("lacks %q:\n%s", want, out)
+			}
+		}
+	})
+	t.Run("held by name as json", func(t *testing.T) {
+		code, out := invoke(t, "profile", "show", "held", "--root", root, "--json")
+		if code != 0 {
+			t.Fatalf("exit %d:\n%s", code, out)
+		}
+		var got struct {
+			State, Source, Hash string
+			Hold                struct{ Reason string }
+			Seats               map[string][]string
+			Escalate            map[string][]string
+			Backends            []struct {
+				Name       string
+				QuotaGroup string `json:"quota_group"`
+			}
+		}
+		if err := json.Unmarshal(out, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.State != "held" || got.Hold.Reason != "not yet" || got.Source != "" || got.Hash != "" || len(got.Seats["build"]) != 1 || len(got.Escalate["build"]) != 2 || len(got.Backends) != 2 || got.Backends[0].QuotaGroup != "g" {
+			t.Fatalf("%+v", got)
+		}
+	})
+	t.Run("named active carries source and hash", func(t *testing.T) {
+		_, out := invoke(t, "profile", "show", "--root", root, "alpha")
+		if !strings.Contains(string(out), "source: user-default") {
+			t.Fatalf("\n%s", out)
+		}
+	})
+	for _, name := range []string{"missing", "broken"} {
+		t.Run(name, func(t *testing.T) {
+			if code, out := invoke(t, "profile", "show", name, "--root", root); code != 2 {
+				t.Fatalf("exit %d:\n%s", code, out)
+			}
+		})
+	}
+}
+
+func TestProfileHelpExitsZero(t *testing.T) {
+	for _, args := range [][]string{{"profile", "--help"}, {"profile", "list", "--help"}, {"profile", "show", "--help"}} {
+		if code, out := invoke(t, args...); code != 0 || !strings.Contains(string(out), "-json") {
+			t.Fatalf("%v: exit %d:\n%s", args, code, out)
+		}
+	}
+}
