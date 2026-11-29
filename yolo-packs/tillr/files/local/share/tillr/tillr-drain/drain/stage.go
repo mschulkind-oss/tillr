@@ -1145,7 +1145,7 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 			return err
 		}
 		_, err := s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, pinnedSHA)
-		return err
+		return s.clearFailedAdd(ctx, worktree, err)
 	}); err != nil {
 		return false, err
 	}
@@ -1252,8 +1252,28 @@ func (s *LaneStager) ensureWorktree(ctx context.Context, spec StageSpec, laneDir
 		endAdd := timeHandoffPhase(ctx, "worktree_add")
 		_, err := s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, spec.BaseSHA)
 		endAdd()
-		return err
+		return s.clearFailedAdd(ctx, worktree, err)
 	})
+}
+
+// clearFailedAdd runs under the worktree registry lock after a `git worktree add` answered
+// addErr. A killed or cancelled add leaves its registration locked "initializing", which
+// git neither removes nor prunes, so the lane would sit with a lock no live process holds
+// until some later staging happened to clear it. The lock is released and the half-made
+// worktree removed now, on a context the failure did not cancel; a registration a live
+// process holds, or one locked on purpose, is left alone. It answers addErr.
+func (s *LaneStager) clearFailedAdd(ctx context.Context, worktree string, addErr error) error {
+	if addErr == nil {
+		return nil
+	}
+	cleanup := context.WithoutCancel(ctx)
+	if err := releaseAbandonedRegistration(cleanup, s.Root, worktree); err != nil {
+		return addErr
+	}
+	_, _ = s.git(cleanup, s.Root, "worktree", "remove", "--force", worktree)
+	_ = os.RemoveAll(worktree)
+	_, _ = s.git(cleanup, s.Root, "worktree", "prune")
+	return addErr
 }
 
 func worktreeInProgress(gitDir string) bool {
@@ -1279,6 +1299,12 @@ func (s *LaneStager) tryReuseWorktree(ctx context.Context, worktree, branch, bas
 		return false
 	}
 	gitDir := strings.TrimSpace(gitDirOut)
+	// A locked registration is never reused in place: the recreate below releases an
+	// abandoned "initializing" lock (or refuses a live or deliberate one), where a reuse
+	// would carry the lock into the run.
+	if _, err := os.Stat(filepath.Join(gitDir, "locked")); err == nil {
+		return false
+	}
 	inProgress := worktreeInProgress(gitDir)
 	if !inProgress && existing.Branch == "refs/heads/"+branch && existing.Head == baseSHA {
 		status, err := s.git(ctx, worktree, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
