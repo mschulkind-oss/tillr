@@ -101,7 +101,10 @@ func (e Evaluator) ReadStatus(ctx context.Context, attached func(string) (bool, 
 // every episode whose settlement_state is not settled (including resolved ones).
 func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(string) (bool, error), opts StatusOptions) (Status, error) {
 	now := e.now()
-	if e.Store == nil {
+	if e.Store == nil && e.State != nil {
+		return e.readStateStatus(ctx, attached, opts, now)
+	}
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return Status{}, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -128,7 +131,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 	}
 	var rules []Rule
 	var charterName string
-	if err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	if err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		var err error
 		rules, _, err = e.effective(rd)
 		if err == nil {
@@ -141,30 +144,65 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 	s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}}
 	err := e.readEvaluation(ctx, rules, charterName, func(rd *store.Reader, results []RuleResult) error {
 		s.Rules = results
-		hasAlerts, err := tableExists(rd, "alert_episodes")
-		if err != nil {
-			return err
-		}
-		if hasAlerts {
-			if err := s.readSummary(rd); err != nil {
-				return err
-			}
-			if err := s.readAlerts(rd, now, opts); err != nil {
-				return err
-			}
-		}
-		if err := s.readSilences(rd, hasAlerts); err != nil {
-			return err
-		}
-		hasOwners, err := tableExists(rd, "foreground_delivery")
-		if err != nil || !hasOwners {
-			return err
-		}
-		return s.readOwners(rd, rules, hasAlerts)
+		return s.readRows(rd, rules, now, opts)
 	})
 	if err != nil {
 		return Status{}, err
 	}
+	return s.markAttached(attached)
+}
+
+// readStateStatus reads a standalone state's status: rule results derived
+// from the source over one snapshot, then the state's rows. It never writes.
+func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (bool, error), opts StatusOptions, now time.Time) (Status, error) {
+	var rules []Rule
+	if err := e.State.ReadState(ctx, func(rd StateReader) error {
+		var err error
+		rules, _, err = e.effective(rd)
+		return err
+	}); err != nil {
+		return Status{}, err
+	}
+	results, err := e.stateRuleResults(ctx, rules)
+	if err != nil {
+		return Status{}, err
+	}
+	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}}
+	if err := e.State.ReadState(ctx, func(rd StateReader) error {
+		return s.readRows(rd, rules, now, opts)
+	}); err != nil {
+		return Status{}, err
+	}
+	return s.markAttached(attached)
+}
+
+// readRows reads the alert, silence and owner rows of one snapshot.
+func (s *Status) readRows(rd StateQuerier, rules []Rule, now time.Time, opts StatusOptions) error {
+	hasAlerts, err := tableExists(rd, "alert_episodes")
+	if err != nil {
+		return err
+	}
+	if hasAlerts {
+		if err := s.readSummary(rd); err != nil {
+			return err
+		}
+		if err := s.readAlerts(rd, now, opts); err != nil {
+			return err
+		}
+	}
+	if err := s.readSilences(rd, hasAlerts); err != nil {
+		return err
+	}
+	hasOwners, err := tableExists(rd, noticeTables(rd).Delivery)
+	if err != nil || !hasOwners {
+		return err
+	}
+	return s.readOwners(rd, rules, hasAlerts)
+}
+
+// markAttached asks attached about every stored owner.
+func (s Status) markAttached(attached func(string) (bool, error)) (Status, error) {
+	var err error
 	for i := range s.Owners {
 		owner := &s.Owners[i]
 		owner.Attached, err = attached(owner.Owner)
@@ -178,11 +216,12 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 	return s, nil
 }
 
-func charterNameForReader(rd *store.Reader) string {
-	if rd == nil {
+func charterNameForReader(rd StateQuerier) string {
+	srd := storeReaderOf(rd)
+	if srd == nil {
 		return ""
 	}
-	rec, err := definition.ForReader(rd)
+	rec, err := definition.ForReader(srd)
 	if err != nil {
 		return ""
 	}
@@ -218,8 +257,8 @@ func statusTime(ms int64) string { return time.UnixMilli(ms).UTC().Format(time.R
 
 type alertEpisodeColKey string
 
-func alertEpisodesHasColumn(rd *store.Reader, name string) (bool, error) {
-	v, err := rd.ReadOnce(alertEpisodeColKey(name), func() (any, error) {
+func alertEpisodesHasColumn(rd StateQuerier, name string) (bool, error) {
+	v, err := readOnce(rd, alertEpisodeColKey(name), func() (any, error) {
 		var ok bool
 		err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('alert_episodes') WHERE name = ?)`, name).Scan(&ok)
 		return ok, err
@@ -255,7 +294,7 @@ func formatDurationCompact(d time.Duration) string {
 	}
 }
 
-func (s *Status) readSummary(rd *store.Reader) error {
+func (s *Status) readSummary(rd StateQuerier) error {
 	hasSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
 	if err != nil {
 		return err
@@ -345,7 +384,7 @@ func (s *Status) readSummary(rd *store.Reader) error {
 	return tRows.Err()
 }
 
-func (s *Status) readSilences(rd *store.Reader, hasAlerts bool) error {
+func (s *Status) readSilences(rd StateQuerier, hasAlerts bool) error {
 	hasSilences, err := tableExists(rd, "watch_silences")
 	if err != nil || !hasSilences {
 		return err
@@ -391,7 +430,7 @@ func (s *Status) readSilences(rd *store.Reader, hasAlerts bool) error {
 	return nil
 }
 
-func (s *Status) readAlerts(rd *store.Reader, now time.Time, opts StatusOptions) error {
+func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) error {
 	hasTracking, err := alertEpisodesHasColumn(rd, "tracking_item_id")
 	if err != nil {
 		return err
@@ -529,8 +568,9 @@ func (s *Status) readAlerts(rd *store.Reader, now time.Time, opts StatusOptions)
 	return rows.Err()
 }
 
-func (s *Status) readOwners(rd *store.Reader, rules []Rule, hasAlerts bool) error {
-	rows, err := rd.Query(`SELECT owner_handle, waiting_since, last_wait_at FROM foreground_delivery ORDER BY owner_handle`)
+func (s *Status) readOwners(rd StateQuerier, rules []Rule, hasAlerts bool) error {
+	t := noticeTables(rd)
+	rows, err := rd.Query(`SELECT owner_handle, waiting_since, last_wait_at FROM ` + t.Delivery + ` ORDER BY owner_handle`)
 	if err != nil {
 		return err
 	}
@@ -564,7 +604,8 @@ func (s *Status) readOwners(rd *store.Reader, rules []Rule, hasAlerts bool) erro
 	return nil
 }
 
-func (owner *OwnerStatus) readPending(rd *store.Reader, rules []Rule) error {
+func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule) error {
+	t := noticeTables(rd)
 	matched := rulesForOwner(owner.Owner, rules)
 	triageOwner := isTriageOwner(owner.Owner)
 	acceptsEscalations := ownerAcceptsEscalations(owner.Owner)
@@ -602,16 +643,16 @@ func (owner *OwnerStatus) readPending(rd *store.Reader, rules []Rule) error {
 	}
 	rows, err := rd.Query(`WITH latest_notice AS (
       SELECT n.object_id AS alert_id, MAX(n.seq) AS seq
-      FROM events n
+      FROM `+t.Events+` n
       WHERE n.kind IN (?,?,?)
-        AND n.seq > COALESCE((SELECT seen_seq FROM foreground_delivery WHERE owner_handle=?),0)
+        AND n.seq > COALESCE((SELECT seen_seq FROM `+t.Delivery+` WHERE owner_handle=?),0)
         AND n.object_id IS NOT NULL
       GROUP BY n.object_id
    )
    SELECT v.kind,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`
    FROM latest_notice m
    JOIN alert_episodes a ON a.alert_id=m.alert_id
-   JOIN events v ON v.seq=m.seq`, openedKind, reopenedKind, escalatedKind, owner.Owner)
+   JOIN `+t.Events+` v ON v.seq=m.seq`, openedKind, reopenedKind, escalatedKind, owner.Owner)
 	if err != nil {
 		return err
 	}

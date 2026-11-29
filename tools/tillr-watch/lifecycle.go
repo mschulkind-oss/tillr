@@ -17,7 +17,7 @@ var errNeedSchemaMigration = errors.New("schema migration needed")
 func runEpisode(ctx context.Context, face string, args []string, out io.Writer) error {
 	f := flag.NewFlagSet(face, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	path := f.String("store", "", "path to the tillr state database")
+	tgt := bindTarget(f)
 	var by, note, item, cause, evidence, outcome, linkKind string
 	switch face {
 	case "ack":
@@ -41,13 +41,16 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		_, err = io.WriteString(out, help)
 		return err
 	}
-	if err == nil && (len(operands) != 1 || operands[0] == "" || *path == "") {
-		err = fmt.Errorf("%s requires --store and one alert ID; see --help", face)
+	if err == nil {
+		err = tgt.conflict()
+	}
+	if err == nil && (len(operands) != 1 || operands[0] == "" || tgt.path() == "") {
+		err = fmt.Errorf("%s requires --store or --state and one alert ID; see --help", face)
 	}
 	if err != nil {
 		// Include the episode state in argument refusals when it can be looked up.
-		if *path != "" && len(operands) > 0 {
-			return refuseEpisodeOptions(ctx, *path, operands, err)
+		if tgt.conflict() == nil && tgt.path() != "" && len(operands) > 0 {
+			return refuseEpisodeOptions(ctx, tgt, operands, err)
 		}
 		return err
 	}
@@ -55,10 +58,10 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	set := map[string]bool{}
 	f.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if face == "ack" && set["item"] {
-		return refuseEpisodeOptions(ctx, *path, operands, errors.New("--item is not accepted on ack: ack covers one observed instance only; use 'tillr watch settle' or 'tillr watch silence' for item-linked settlement or suppression"))
+		return refuseEpisodeOptions(ctx, tgt, operands, errors.New("--item is not accepted on ack: ack covers one observed instance only; use 'tillr watch settle' or 'tillr watch silence' for item-linked settlement or suppression"))
 	}
 	if face == "settle" && set["cause"] != set["evidence"] {
-		return refuseEpisodeOptions(ctx, *path, operands, errors.New("--cause and --evidence must be provided together"))
+		return refuseEpisodeOptions(ctx, tgt, operands, errors.New("--cause and --evidence must be provided together"))
 	}
 	optional := func(name string, value *string) *string {
 		if set[name] {
@@ -85,7 +88,19 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		}
 	}
 	var state string
-	err = store.EditExisting(ctx, *path, func(s *store.Store) error {
+	if tgt.isState() {
+		st, openErr := openExistingState(ctx, tgt.state)
+		if openErr != nil {
+			return openErr
+		}
+		defer st.Close()
+		if state, err = apply(watch.Evaluator{State: st}); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "alert %s %s\n", id, state)
+		return err
+	}
+	err = store.EditExisting(ctx, tgt.store, func(s *store.Store) error {
 		e := watch.Evaluator{Store: s}
 		switch face {
 		case "ack":
@@ -118,7 +133,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		return applyErr
 	})
 	if errors.Is(err, errNeedSchemaMigration) {
-		ms, openErr := store.OpenMigrated(ctx, *path)
+		ms, openErr := store.OpenMigrated(ctx, tgt.store)
 		if openErr != nil {
 			err = openErr
 		} else {
@@ -178,13 +193,23 @@ func parseEpisodeArgs(f *flag.FlagSet, args []string) ([]string, error) {
 	return operands, firstErr
 }
 
-func refuseEpisodeOptions(ctx context.Context, path string, operands []string, reason error) error {
-	s, err := store.OpenRead(ctx, path)
-	if err != nil {
-		return err
+func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, reason error) error {
+	var e watch.Evaluator
+	if tgt.isState() {
+		st, err := watch.OpenSQLiteStateReadOnly(ctx, tgt.state)
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		e = watch.Evaluator{State: st}
+	} else {
+		s, err := store.OpenRead(ctx, tgt.store)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		e = watch.Evaluator{Store: s}
 	}
-	defer s.Close()
-	e := watch.Evaluator{Store: s}
 	for _, candidate := range operands {
 		if candidate == "" {
 			continue

@@ -74,14 +74,16 @@ func init() {
 	if err := store.RegisterTableBackfill("watch", "alert_item_links", backfillAlertItemLinks); err != nil {
 		panic(err)
 	}
-	for _, kind := range []string{openedKind, resolvedKind, acknowledgedKind, trackedKind, silencedKind, reopenedKind, investigatedKind, settledKind, itemLinkedKind, silenceLiftedKind, ruleSetKind, ruleResetKind, triageStartedKind, triagedKind, escalatedKind} {
+	for _, kind := range watchEventKinds {
 		if err := event.Register(kind, "watch"); err != nil {
 			panic(err)
 		}
 	}
 }
 
-const schema = `
+// alertEpisodesDDL is the episode table both state backends create: the tillr
+// store through RegisterDDL and the standalone --state file (state_sqlite.go).
+const alertEpisodesDDL = `
 CREATE TABLE IF NOT EXISTS alert_episodes (
  alert_id TEXT PRIMARY KEY,
  rule_id TEXT NOT NULL,
@@ -140,21 +142,32 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
 CREATE UNIQUE INDEX IF NOT EXISTS alert_episodes_one_active
     ON alert_episodes(rule_id, subject_key) WHERE state != 'resolved';
 CREATE INDEX IF NOT EXISTS alert_episodes_history ON alert_episodes(rule_id,subject_key,episode_num);
-CREATE TABLE IF NOT EXISTS foreground_delivery (
+`
+
+const foregroundDeliveryDDL = `CREATE TABLE IF NOT EXISTS foreground_delivery (
  owner_handle TEXT PRIMARY KEY,
  seen_seq INTEGER NOT NULL DEFAULT 0,
  shown_seq INTEGER NOT NULL DEFAULT 0,
  waiting_since INTEGER,
  last_wait_at INTEGER
 );
-` + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL
+`
+
+const schema = alertEpisodesDDL + foregroundDeliveryDDL + watchSilencesDDL + ruleOverridesDDL + ruleBaselinesDDL + alertItemLinksDDL
 
 // Evaluator derives rule conditions from a single store snapshot per pass.
 // Only the watch episode transitions and their corresponding events are written.
 type Evaluator struct {
-	Store  *store.Store
+	Store *store.Store
+	// State is a standalone watch state (a --state file). With Store nil,
+	// episodes, cursors and notices persist there and observations come from
+	// Source.
+	State  WatchState
 	Source ObservationSource
-	Rules  []Rule // validated file rules
+	// SourceID keys Source's cursor in a standalone State; empty means
+	// DefaultSourceID.
+	SourceID string
+	Rules    []Rule // validated file rules
 	// Root is the repository whose Git refs projections read. It must be explicit.
 	Root  string
 	Clock func() time.Time
@@ -167,6 +180,22 @@ type Evaluator struct {
 
 	cache *evalCache
 	mem   *memoryState
+	// view is the standalone state snapshot a source derivation reads
+	// baselines and active composite subjects from.
+	view *sourceStateView
+}
+
+// watchState answers where this evaluator keeps episodes, cursors and
+// notices: the standalone State when set, else the tillr store, else nil for
+// the in-memory state of a source-only evaluator.
+func (e Evaluator) watchState() WatchState {
+	if e.Store != nil {
+		return StoreState{Store: e.Store}
+	}
+	if e.State != nil {
+		return e.State
+	}
+	return nil
 }
 
 func (e Evaluator) storeSource() *TillrStoreSource {
@@ -249,6 +278,9 @@ func commandRules(rules []Rule) []Rule {
 
 // RuleResults derives conditions without changing episodes.
 func (e Evaluator) RuleResults(ctx context.Context) ([]RuleResult, error) {
+	if e.Store == nil && e.State != nil {
+		return e.stateRuleResults(ctx, e.Rules)
+	}
 	if e.Store == nil {
 		if e.Source == nil {
 			return nil, fmt.Errorf("watch: Evaluator requires Store or Source")
@@ -333,6 +365,12 @@ func (e Evaluator) readEvaluation(ctx context.Context, rules []Rule, charterName
 // CheckRules validates effective rules before wait records any delivery state.
 // The actual evaluation checks again against the rules of that pass.
 func (e Evaluator) CheckRules(ctx context.Context) error {
+	if e.Store == nil && e.State != nil {
+		return e.State.ReadState(ctx, func(rd StateReader) error {
+			_, _, err := e.effective(rd)
+			return err
+		})
+	}
 	if e.Store == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
@@ -345,7 +383,7 @@ func (e Evaluator) CheckRules(ctx context.Context) error {
 	})
 }
 
-func (e Evaluator) effective(rd *store.Reader) ([]Rule, map[string]bool, error) {
+func (e Evaluator) effective(rd StateQuerier) ([]Rule, map[string]bool, error) {
 	rules, disabledOverrides, err := readEffectiveRules(rd, e.Rules)
 	if err == nil {
 		err = requireRoot(e.Root, rulesInCharterScope(rules, charterNameForReader(rd)))
@@ -438,6 +476,9 @@ func (e *Evaluator) EvaluateRules(ctx context.Context) ([]RuleResult, error) {
 }
 
 func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult, error) {
+	if e.Store == nil && e.State != nil {
+		return e.evaluateStateRules(ctx, live)
+	}
 	if e.Store == nil {
 		if e.Source == nil {
 			return nil, fmt.Errorf("watch: Evaluator requires Store or Source")
@@ -512,7 +553,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 	if !live {
 		eligible := commandRules(e.Rules)
 		// The legacy event-only API evaluates the caller's fixed rules.
-		readRules = func(*store.Reader) ([]Rule, map[string]bool, error) { return eligible, nil, nil }
+		readRules = func(StateQuerier) ([]Rule, map[string]bool, error) { return eligible, nil, nil }
 	}
 	for {
 		now := e.now()
@@ -597,23 +638,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			}
 			reconciled := make(map[string]bool, len(rules))
 			var changes episodeChanges
-			for _, sil := range silences.liftedNow {
-				silCopy := sil
-				changes = append(changes, func(tx *store.Tx) error {
-					if _, err := tx.Exec(`UPDATE watch_silences SET lifted_at=?, lifted_by='evaluator', lifted_reason=? WHERE silence_id=? AND lifted_at IS NULL`,
-						now.UnixMilli(), silCopy.LiftedReason, silCopy.SilenceID); err != nil {
-						return err
-					}
-					return appendSilenceLifted(tx, silCopy.SilenceID, now, map[string]any{
-						"silence_id": silCopy.SilenceID,
-						"rule_id":    silCopy.RuleID,
-						"vars":       silCopy.Vars,
-						"item_id":    silCopy.TrackingItemID,
-						"by":         "evaluator",
-						"reason":     silCopy.LiftedReason,
-					})
-				})
-			}
+			changes.liftSilences(silences.liftedNow, now)
 			for i, subjects := range derived {
 				rule := rules[i]
 				if subjects == nil {
@@ -643,7 +668,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			if e.afterPlan != nil {
 				e.afterPlan()
 			}
-			return changes.apply, nil
+			return func(tx *store.Tx) error { return changes.apply(storeWriter(tx)) }, nil
 		})
 		if errors.Is(err, errNewGitFact) || errors.Is(err, store.ErrStalePlan) {
 			// No mutation was made. Re-derive from current facts, not from the
@@ -771,9 +796,17 @@ func (e Evaluator) deriveRules(rd *store.Reader, rules []Rule, git gitSnapshot, 
 }
 
 func (e Evaluator) deriveSourceRules(ctx context.Context, src ObservationSource, rules []Rule, git gitSnapshot, ancestors fixerAncestorFacts, now time.Time) ([]RuleResult, []map[string]*condition, int64, int64, bool, error) {
+	firstLoaded := e.mem.resolveFirstLoadedSeq
+	var resolveBaseline func(string, SourceCursor) int64
 	var activeSubjects activeCompositeFunc
 	if e.mem != nil {
+		resolveBaseline = e.mem.resolveFirstLoadedSeq
 		activeSubjects = e.mem.activeCompositeSubjects
+	}
+	if e.view != nil {
+		firstLoaded = e.view.firstLoadedSeq
+		resolveBaseline = e.view.firstLoadedSeq
+		activeSubjects = e.view.activeSubjects
 	}
 	results := make([]RuleResult, len(rules))
 	derived := make([]map[string]*condition, len(rules))
@@ -820,10 +853,6 @@ func (e Evaluator) deriveSourceRules(ctx context.Context, src ObservationSource,
 				continue
 			}
 			if r.When.ReopenWhen != nil {
-				var resolveBaseline func(string, SourceCursor) int64
-				if e.mem != nil {
-					resolveBaseline = e.mem.resolveFirstLoadedSeq
-				}
 				reopenEv, cursor, err := deriveSourceLagReopenEvent(ctx, src, r, now, rf, resolveBaseline)
 				if errors.Is(err, errNewGitFact) {
 					return nil, nil, 0, 0, false, err
@@ -867,7 +896,7 @@ func (e Evaluator) deriveSourceRules(ctx context.Context, src ObservationSource,
 			derived[i] = subjects
 			continue
 		}
-		subjects, n, cursor, err := deriveFromSource(ctx, src, r, now, rf, e.mem.resolveFirstLoadedSeq, activeSubjects)
+		subjects, n, cursor, err := deriveFromSource(ctx, src, r, now, rf, firstLoaded, activeSubjects)
 		if errors.Is(err, errNewGitFact) {
 			return nil, nil, 0, 0, false, err
 		}
@@ -1053,7 +1082,7 @@ func (s activeSnapshot) sortedCompositeKeys(ruleID string, n int) []string {
 	return keys
 }
 
-func loadActiveEpisodes(rd *store.Reader, cache *evalCache) (activeSnapshot, error) {
+func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, error) {
 	var hasTracking, hasLagPair, hasAckCols, hasSettlementCols bool
 	if cache != nil && cache.hasAlertTrackingCols {
 		hasTracking, hasLagPair = true, true
@@ -1111,9 +1140,9 @@ func loadActiveEpisodes(rd *store.Reader, cache *evalCache) (activeSnapshot, err
 		cols += ",tracked_lag_pair"
 	}
 	if hasAckCols {
-		cols += ",acked_seq,acked_fingerprint,acked_lag_pair,COALESCE(acked_seq,(SELECT MAX(seq) FROM events WHERE object_type='alert' AND object_id=alert_episodes.alert_id AND kind IN ('watch.alert.acknowledged','watch.alert.tracked')),last_observed_seq)"
+		cols += ",acked_seq,acked_fingerprint,acked_lag_pair,COALESCE(acked_seq,(SELECT MAX(seq) FROM " + noticeTables(rd).Events + " WHERE object_type='alert' AND object_id=alert_episodes.alert_id AND kind IN ('watch.alert.acknowledged','watch.alert.tracked')),last_observed_seq)"
 	} else {
-		cols += ",COALESCE((SELECT MAX(seq) FROM events WHERE object_type='alert' AND object_id=alert_episodes.alert_id AND kind IN ('watch.alert.acknowledged','watch.alert.tracked')),last_observed_seq)"
+		cols += ",COALESCE((SELECT MAX(seq) FROM " + noticeTables(rd).Events + " WHERE object_type='alert' AND object_id=alert_episodes.alert_id AND kind IN ('watch.alert.acknowledged','watch.alert.tracked')),last_observed_seq)"
 	}
 	if hasSettlementCols {
 		cols += ",settlement_state,settled_seq,settled_fingerprint,settled_lag_pair,reopen_count_for_item"
@@ -1358,11 +1387,32 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 	}, nil
 }
 
+// liftSilences plans the evaluator's automatic lifts.
+func (changes *episodeChanges) liftSilences(lifted []SilenceRecord, now time.Time) {
+	for _, sil := range lifted {
+		silCopy := sil
+		*changes = append(*changes, func(tx StateWriter) error {
+			if _, err := tx.Exec(`UPDATE watch_silences SET lifted_at=?, lifted_by='evaluator', lifted_reason=? WHERE silence_id=? AND lifted_at IS NULL`,
+				now.UnixMilli(), silCopy.LiftedReason, silCopy.SilenceID); err != nil {
+				return err
+			}
+			return appendSilenceLifted(tx, silCopy.SilenceID, now, map[string]any{
+				"silence_id": silCopy.SilenceID,
+				"rule_id":    silCopy.RuleID,
+				"vars":       silCopy.Vars,
+				"item_id":    silCopy.TrackingItemID,
+				"by":         "evaluator",
+				"reason":     silCopy.LiftedReason,
+			})
+		})
+	}
+}
+
 // episodeChanges holds only the mutations a read-only evaluation found necessary.
 // Bundles and transition payloads are prepared before the writer is acquired.
-type episodeChanges []func(*store.Tx) error
+type episodeChanges []func(StateWriter) error
 
-func (changes episodeChanges) apply(tx *store.Tx) error {
+func (changes episodeChanges) apply(tx StateWriter) error {
 	for _, change := range changes {
 		if err := change(tx); err != nil {
 			return err
@@ -1371,7 +1421,7 @@ func (changes episodeChanges) apply(tx *store.Tx) error {
 	return nil
 }
 
-func (changes *episodeChanges) reconcile(rd *store.Reader, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
+func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
 	keys := make([]string, 0, len(subjects)+len(episodes))
 	for key := range subjects {
 		keys = append(keys, key)
@@ -1463,13 +1513,13 @@ func (changes *episodeChanges) reconcile(rd *store.Reader, r Rule, subjects map[
 				continue
 			}
 			if !ep.trackedLagPair.Valid {
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`UPDATE alert_episodes SET tracked_lag_pair=? WHERE alert_id=?`, currentLagPair, ep.id)
 					return err
 				})
 			} else if ep.trackedLagPair.String != currentLagPair {
 				nextSeq := max(ep.last, startHead)
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`UPDATE alert_episodes SET tracked_lag_pair=?,last_observed_seq=?,last_observed_at=?,observation_count=observation_count+1 WHERE alert_id=?`, currentLagPair, nextSeq, now.UnixMilli(), ep.id)
 					return err
 				})
@@ -1483,8 +1533,8 @@ func (changes *episodeChanges) reconcile(rd *store.Reader, r Rule, subjects map[
 					return err
 				}
 				varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
-				*changes = append(*changes, func(tx *store.Tx) error {
-					hasVarsCol, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+				*changes = append(*changes, func(tx StateWriter) error {
+					hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
 					if err != nil {
 						return err
 					}
@@ -1528,7 +1578,7 @@ func (changes *episodeChanges) reconcile(rd *store.Reader, r Rule, subjects map[
 				backfillLag = currentLagPair
 			}
 			ackedSeq := ep.ackedWatermark
-			*changes = append(*changes, func(tx *store.Tx) error {
+			*changes = append(*changes, func(tx StateWriter) error {
 				_, err := tx.Exec(`UPDATE alert_episodes SET acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=? WHERE alert_id=? AND state='acknowledged' AND acked_seq IS NULL`, ackedSeq, backfillLag, ep.id)
 				return err
 			})
@@ -1537,7 +1587,7 @@ func (changes *episodeChanges) reconcile(rd *store.Reader, r Rule, subjects map[
 	return nil
 }
 
-func (changes *episodeChanges) resolveTerminalRemaining(rd *store.Reader, activeSnap activeSnapshot, ruleByID map[string]*Rule, reconciled map[string]bool, startHead int64, now time.Time, lookup itemTerminalChecker) error {
+func (changes *episodeChanges) resolveTerminalRemaining(rd StateQuerier, activeSnap activeSnapshot, ruleByID map[string]*Rule, reconciled map[string]bool, startHead int64, now time.Time, lookup itemTerminalChecker) error {
 	if !lookup.ready || len(activeSnap.ordered) == 0 {
 		return nil
 	}
@@ -1559,7 +1609,7 @@ func (changes *episodeChanges) resolveTerminalRemaining(rd *store.Reader, active
 		}
 		if receiver == "" {
 			_ = rd.QueryRow(
-				`SELECT COALESCE(json_extract(payload, '$.receiver'), '') FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`,
+				`SELECT COALESCE(json_extract(payload, '$.receiver'), '') FROM `+noticeTables(rd).Events+` WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`,
 				openedKind, m.ep.id,
 			).Scan(&receiver)
 			if receiver == "" {
@@ -1578,7 +1628,7 @@ func (changes *episodeChanges) resolveTerminalRemaining(rd *store.Reader, active
 	return nil
 }
 
-func (changes *episodeChanges) open(rd *store.Reader, r Rule, key string, c *condition, newest observation, now time.Time, silences silenceEvalState) error {
+func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *condition, newest observation, now time.Time, silences silenceEvalState) error {
 	var previous, prevOpenedAt, prevResolvedAt int64
 	var reason sql.NullString
 	var resolvedSeq sql.NullInt64
@@ -1609,20 +1659,20 @@ func (changes *episodeChanges) open(rd *store.Reader, r Rule, key string, c *con
 	} else if liftCause := silences.recentItemLiftCause(r.ID, varsJSON, max(prevOpenedAt, prevResolvedAt)); liftCause != "" {
 		openedPayload["cause"] = liftCause
 	}
-	return changes.transitionAfter(r, key, id, openedKind, now, openedPayload, func(tx *store.Tx) error {
-		hasLagCol, err := alertEpisodesHasColumn(tx.Reader(), "tracked_lag_pair")
+	return changes.transitionAfter(r, key, id, openedKind, now, openedPayload, func(tx StateWriter) error {
+		hasLagCol, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
 		if err != nil {
 			return err
 		}
-		hasVarsCol, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSilenceIDCol, err := alertEpisodesHasColumn(tx.Reader(), "silence_id")
+		hasSilenceIDCol, err := alertEpisodesHasColumn(tx, "silence_id")
 		if err != nil {
 			return err
 		}
-		hasSettleCols, err := hasSettlementColumns(tx.Reader())
+		hasSettleCols, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -1676,7 +1726,7 @@ func (changes *episodeChanges) open(rd *store.Reader, r Rule, key string, c *con
 		}
 		_, err = tx.Exec(fmt.Sprintf(`INSERT INTO alert_episodes (%s) VALUES (%s)`, strings.Join(cols, ","), strings.Join(placeholders, ",")), vals...)
 		return err
-	}, func(tx *store.Tx, seq int64) error {
+	}, func(tx StateWriter, seq int64) error {
 		if sil == nil {
 			return nil
 		}
@@ -1690,20 +1740,20 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 		return err
 	}
 	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
-	return changes.transition(r, key, id, reopenedKind, now, map[string]any{"cause": cause}, func(tx *store.Tx) error {
-		hasAck, err := alertEpisodesHasColumn(tx.Reader(), "acked_seq")
+	return changes.transition(r, key, id, reopenedKind, now, map[string]any{"cause": cause}, func(tx StateWriter) error {
+		hasAck, err := alertEpisodesHasColumn(tx, "acked_seq")
 		if err != nil {
 			return err
 		}
-		hasVars, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVars, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSilenceID, err := alertEpisodesHasColumn(tx.Reader(), "silence_id")
+		hasSilenceID, err := alertEpisodesHasColumn(tx, "silence_id")
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -1736,7 +1786,7 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 				"settled_lag_pair=NULL",
 			)
 		}
-		sets, err = appendTriageResetSets(tx.Reader(), sets)
+		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
 		}
@@ -1759,16 +1809,16 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 	}
 	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
 	body := map[string]any{"cause": cause, "item_id": itemID}
-	return changes.transition(r, key, id, reopenedKind, now, body, func(tx *store.Tx) error {
-		hasAck, err := alertEpisodesHasColumn(tx.Reader(), "acked_seq")
+	return changes.transition(r, key, id, reopenedKind, now, body, func(tx StateWriter) error {
+		hasAck, err := alertEpisodesHasColumn(tx, "acked_seq")
 		if err != nil {
 			return err
 		}
-		hasVars, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVars, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -1796,7 +1846,7 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 				"reopen_count_for_item=reopen_count_for_item+1",
 			)
 		}
-		sets, err = appendTriageResetSets(tx.Reader(), sets)
+		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
 		}
@@ -1823,16 +1873,16 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		"item_id":    itemID,
 		"item_state": itemState,
 	}
-	return changes.transition(r, key, id, reopenedKind, now, body, func(tx *store.Tx) error {
-		hasAck, err := alertEpisodesHasColumn(tx.Reader(), "acked_seq")
+	return changes.transition(r, key, id, reopenedKind, now, body, func(tx StateWriter) error {
+		hasAck, err := alertEpisodesHasColumn(tx, "acked_seq")
 		if err != nil {
 			return err
 		}
-		hasVars, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVars, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -1866,7 +1916,7 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 				"settled_lag_pair=NULL",
 			)
 		}
-		sets, err = appendTriageResetSets(tx.Reader(), sets)
+		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
 		}
@@ -1889,20 +1939,20 @@ func (changes *episodeChanges) reopenLagWhenSettledOpenItem(r Rule, key, id stri
 	}
 	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
 	body := map[string]any{"cause": "reopen-when", "item_id": trackedID}
-	return changes.transition(r, key, id, reopenedKind, now, body, func(tx *store.Tx) error {
-		hasLagPair, err := alertEpisodesHasColumn(tx.Reader(), "tracked_lag_pair")
+	return changes.transition(r, key, id, reopenedKind, now, body, func(tx StateWriter) error {
+		hasLagPair, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
 		if err != nil {
 			return err
 		}
-		hasAck, err := alertEpisodesHasColumn(tx.Reader(), "acked_seq")
+		hasAck, err := alertEpisodesHasColumn(tx, "acked_seq")
 		if err != nil {
 			return err
 		}
-		hasVars, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVars, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -1939,7 +1989,7 @@ func (changes *episodeChanges) reopenLagWhenSettledOpenItem(r Rule, key, id stri
 				"reopen_count_for_item=reopen_count_for_item+1",
 			)
 		}
-		sets, err = appendTriageResetSets(tx.Reader(), sets)
+		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
 		}
@@ -1963,24 +2013,24 @@ func (changes *episodeChanges) reopenLagWhen(r Rule, key, id string, c *conditio
 	if trackedID != "" {
 		body["item_id"] = trackedID
 	}
-	return changes.transition(r, key, id, reopenedKind, now, body, func(tx *store.Tx) error {
-		hasTracking, err := alertEpisodesHasColumn(tx.Reader(), "tracking_item_id")
+	return changes.transition(r, key, id, reopenedKind, now, body, func(tx StateWriter) error {
+		hasTracking, err := alertEpisodesHasColumn(tx, "tracking_item_id")
 		if err != nil {
 			return err
 		}
-		hasLagPair, err := alertEpisodesHasColumn(tx.Reader(), "tracked_lag_pair")
+		hasLagPair, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
 		if err != nil {
 			return err
 		}
-		hasAck, err := alertEpisodesHasColumn(tx.Reader(), "acked_seq")
+		hasAck, err := alertEpisodesHasColumn(tx, "acked_seq")
 		if err != nil {
 			return err
 		}
-		hasVars, err := alertEpisodesHasColumn(tx.Reader(), "variables_json")
+		hasVars, err := alertEpisodesHasColumn(tx, "variables_json")
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
@@ -2019,7 +2069,7 @@ func (changes *episodeChanges) reopenLagWhen(r Rule, key, id string, c *conditio
 				"settled_lag_pair=NULL",
 			)
 		}
-		sets, err = appendTriageResetSets(tx.Reader(), sets)
+		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
 		}
@@ -2138,28 +2188,28 @@ func (changes *episodeChanges) resolveWithReason(r Rule, key, id string, trackin
 	if trackingItem.Valid && trackingItem.String != "" {
 		body["item_id"] = trackingItem.String
 	}
-	return changes.transition(r, key, id, resolvedKind, now, body, func(tx *store.Tx) error {
+	return changes.transition(r, key, id, resolvedKind, now, body, func(tx StateWriter) error {
 		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved',resolved_seq=?,resolved_at=?,resolved_reason=? WHERE alert_id=?`, seq, now.UnixMilli(), reason, id)
 		return err
 	})
 }
 
-func (changes *episodeChanges) transition(r Rule, key, id, kind string, now time.Time, body map[string]any, update func(*store.Tx) error) error {
+func (changes *episodeChanges) transition(r Rule, key, id, kind string, now time.Time, body map[string]any, update func(StateWriter) error) error {
 	return changes.transitionAfter(r, key, id, kind, now, body, update, nil)
 }
 
-func (changes *episodeChanges) transitionAfter(r Rule, key, id, kind string, now time.Time, body map[string]any, update func(*store.Tx) error, after func(*store.Tx, int64) error) error {
+func (changes *episodeChanges) transitionAfter(r Rule, key, id, kind string, now time.Time, body map[string]any, update func(StateWriter) error, after func(StateWriter, int64) error) error {
 	body["alert_id"], body["rule_id"], body["subject_key"] = id, r.ID, key
 	body["severity"], body["receiver"] = r.Severity, r.Delivery.Receiver
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	*changes = append(*changes, func(tx *store.Tx) error {
+	*changes = append(*changes, func(tx StateWriter) error {
 		if err := update(tx); err != nil {
 			return err
 		}
-		seq, err := tx.Append(event.Event{Kind: kind, At: now, ObjectType: "alert", ObjectID: &id, Payload: payload})
+		seq, err := tx.AppendNotice(StateEvent{Kind: kind, At: now, ObjectType: "alert", ObjectID: id, Payload: payload})
 		if err != nil {
 			return err
 		}

@@ -9,11 +9,31 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-func daemon(ctx context.Context, e watch.Evaluator, stderr io.Writer, ticks <-chan time.Time) error {
+// daemonWake is what the daemon sleeps on between passes.
+type daemonWake interface {
+	beginPass(ctx context.Context) error
+	next(ctx context.Context, deadline <-chan time.Time) (wakeReason, error)
+	close()
+}
+
+func newDaemonWake(e watch.Evaluator, statePath string, ticks <-chan time.Time) (daemonWake, error) {
+	if e.Store != nil {
+		return watchStore(e.Store, ticks)
+	}
+	w, err := newStateWake(statePath, 60*time.Second, ticks)
+	if err != nil {
+		return nil, err
+	}
+	return stateDaemonWake{w}, nil
+}
+
+// daemon evaluates until ctx ends. statePath names the --state file to watch
+// and is unused when e keeps its state in a store.
+func daemon(ctx context.Context, e watch.Evaluator, statePath string, stderr io.Writer, ticks <-chan time.Time) error {
 	if ctx.Err() != nil {
 		return nil
 	}
-	wake, err := watchStore(e.Store, ticks)
+	wake, err := newDaemonWake(e, statePath, ticks)
 	if err != nil {
 		return err
 	}

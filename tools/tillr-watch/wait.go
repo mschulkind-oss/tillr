@@ -39,15 +39,27 @@ type waitTestHooks struct {
 
 type waitOptions struct {
 	owner, storePath, rulesPath, root string
-	noShippedRules                    bool
-	timeout                           time.Duration
-	deadline                          <-chan time.Time
-	fallbackPoll                      time.Duration
-	unsettledRemindAfter              time.Duration
-	follow                            bool
-	noNotify                          bool
-	ticks                             <-chan time.Time
-	hooks                             *waitTestHooks
+	// stateMode names a standalone --state file in storePath instead of a
+	// tillr store; watchPath is the resolved file the waiter watches.
+	stateMode            bool
+	watchPath            string
+	noShippedRules       bool
+	timeout              time.Duration
+	deadline             <-chan time.Time
+	fallbackPoll         time.Duration
+	unsettledRemindAfter time.Duration
+	follow               bool
+	noNotify             bool
+	ticks                <-chan time.Time
+	hooks                *waitTestHooks
+}
+
+// waitWake is what a waiter sleeps on between passes.
+type waitWake interface {
+	beginPass()
+	coalesceArmed() bool
+	next(ctx context.Context, deadline <-chan time.Time) (wakeReason, error)
+	close()
 }
 
 func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr io.Writer) (code int, resultErr error) {
@@ -63,16 +75,26 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	if opts.unsettledRemindAfter > 0 && (pollInterval <= 0 || opts.unsettledRemindAfter < pollInterval) {
 		pollInterval = opts.unsettledRemindAfter
 	}
-	wake, err := watchNotify(ctx, e.Store.Path(), notifyWakeOptions{
-		fallbackPoll:      pollInterval,
-		noNotify:          opts.noNotify,
-		ticks:             opts.ticks,
-		minNotifyInterval: defaultMinNotifyInterval,
-		onCoalesce:        onCoalesce,
-		onRelayProgress:   onRelayProgress,
-	})
-	if err != nil {
-		return 1, err
+	var wake waitWake
+	if e.Store == nil {
+		w, err := newStateWake(opts.watchPath, pollInterval, opts.ticks)
+		if err != nil {
+			return 1, err
+		}
+		wake = w
+	} else {
+		w, err := watchNotify(ctx, e.Store.Path(), notifyWakeOptions{
+			fallbackPoll:      pollInterval,
+			noNotify:          opts.noNotify,
+			ticks:             opts.ticks,
+			minNotifyInterval: defaultMinNotifyInterval,
+			onCoalesce:        onCoalesce,
+			onRelayProgress:   onRelayProgress,
+		})
+		if err != nil {
+			return 1, err
+		}
+		wake = w
 	}
 	defer wake.close()
 	deadline := opts.deadline
@@ -245,7 +267,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 					return 0, nil
 				}
 			} else if tick && len(notices) > 0 {
-				if _, err := fmt.Fprintf(out, "TILLR_WATCH_NOTICE %d pending, through_seq %d\n", len(notices), through); err != nil {
+				if _, err := fmt.Fprintf(out, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through); err != nil {
 					return 1, err
 				}
 			}
@@ -330,9 +352,9 @@ func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
 }
 
 func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {
-	fmt.Fprintf(buf, "  ack: tillr watch ack %s --by %s --store %s\n", alertID, shellWord(opts.owner), shellWord(opts.storePath))
-	fmt.Fprintf(buf, "  investigate: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> --store %s\n", alertID, shellWord(opts.owner), shellWord(opts.storePath))
-	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> --store %s\n", alertID, shellWord(opts.owner), shellWord(opts.storePath))
+	fmt.Fprintf(buf, "  ack: tillr watch ack %s --by %s %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
+	fmt.Fprintf(buf, "  investigate: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
+	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	rulesClause := ""
 	if opts.rulesPath != "" {
 		rulesClause = " --rules " + shellWord(opts.rulesPath)
@@ -340,7 +362,7 @@ func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {
 	if opts.noShippedRules {
 		rulesClause += " --no-shipped-rules"
 	}
-	fmt.Fprintf(buf, "  silence: tillr watch silence %s --by %s --item <item-id> --reason <reason> --until <dur|time> --store %s%s\n", alertID, shellWord(opts.owner), shellWord(opts.storePath), rulesClause)
+	fmt.Fprintf(buf, "  silence: tillr watch silence %s --by %s --item <item-id> --reason <reason> --until <dur|time> %s%s\n", alertID, shellWord(opts.owner), opts.backendFlag(), rulesClause)
 }
 
 func printBundleGuidance(buf *bytes.Buffer, b watch.Bundle) {
@@ -386,7 +408,7 @@ func printTriageHeader(buf *bytes.Buffer, t *watch.TriageHeader) {
 func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.Notice, reminders []watch.UnsettledReminder, through int64) error {
 	var buf bytes.Buffer
 	if len(notices) > 0 {
-		fmt.Fprintf(&buf, "TILLR_WATCH_NOTICE %d pending, through_seq %d\n", len(notices), through)
+		fmt.Fprintf(&buf, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through)
 		for _, n := range notices {
 			b := n.Bundle
 			fmt.Fprintf(&buf, "[alert %s %s %s, %s] %s\n", n.AlertID, b.RuleID, b.Subject, b.Severity, b.Guidance.Summary)
@@ -396,7 +418,7 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 		}
 	}
 	if len(reminders) > 0 {
-		fmt.Fprintf(&buf, "TILLR_WATCH_UNSETTLED %d unsettled reminder(s)\n", len(reminders))
+		fmt.Fprintf(&buf, "%s %d unsettled reminder(s)\n", opts.unsettledHeader(), len(reminders))
 		for _, r := range reminders {
 			b := r.Bundle
 			fmt.Fprintf(&buf, "UNSETTLED [alert %s %s %s, %s state=%s settlement=%s unsettled_for=%s] %s\n",
@@ -427,7 +449,7 @@ func printNoticesAndReminders(out io.Writer, opts waitOptions, notices []watch.N
 func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 
 func (o waitOptions) rearm(through int64) string {
-	cmd := "tillr watch wait --store " + shellWord(o.storePath)
+	cmd := "tillr watch wait " + o.backendFlag()
 	if o.rulesPath != "" {
 		cmd += " --rules " + shellWord(o.rulesPath)
 	}
@@ -437,7 +459,7 @@ func (o waitOptions) rearm(through int64) string {
 	if o.root != "" {
 		cmd += " --root " + shellWord(o.root)
 	}
-	if o.owner != "foreground" {
+	if o.owner != o.defaultOwner() {
 		cmd += " --owner " + shellWord(o.owner)
 	}
 	if o.timeout > 0 {
@@ -459,4 +481,35 @@ func (o waitOptions) rearm(through int64) string {
 		cmd += " --seen-through " + strconv.FormatInt(through, 10)
 	}
 	return cmd
+}
+
+// backendFlag spells the flag that names the backend, with its path quoted.
+func (o waitOptions) backendFlag() string {
+	if o.stateMode {
+		return "--state " + shellWord(o.storePath)
+	}
+	return "--store " + shellWord(o.storePath)
+}
+
+func (o waitOptions) defaultOwner() string {
+	if o.stateMode {
+		return defaultStateOwner
+	}
+	return defaultStoreOwner
+}
+
+// noticeHeader is the first word of a notice batch: TILLR_WATCH_NOTICE is
+// kept for --store, and --state prints the general WATCH_NOTICE.
+func (o waitOptions) noticeHeader() string {
+	if o.stateMode {
+		return "WATCH_NOTICE"
+	}
+	return "TILLR_WATCH_NOTICE"
+}
+
+func (o waitOptions) unsettledHeader() string {
+	if o.stateMode {
+		return "WATCH_UNSETTLED"
+	}
+	return "TILLR_WATCH_UNSETTLED"
 }

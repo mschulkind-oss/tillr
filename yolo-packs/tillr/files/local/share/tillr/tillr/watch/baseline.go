@@ -6,8 +6,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 const ruleBaselinesDDL = `
@@ -22,7 +20,7 @@ CREATE TABLE IF NOT EXISTS watch_rule_baselines (
 );
 `
 
-func readRuleBaselines(rd *store.Reader) (map[string]ruleBaseline, error) {
+func readRuleBaselines(rd StateQuerier) (map[string]ruleBaseline, error) {
 	rows, err := rd.Query(`SELECT rule_id, definition_hash, enabled, first_loaded_seq, first_loaded_at, loaded_seq, loaded_at FROM watch_rule_baselines`)
 	if err != nil {
 		if isMissingTableError(err, "watch_rule_baselines") {
@@ -72,14 +70,14 @@ func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult,
 			row, exists := baselines[r.ID]
 			if !exists {
 				ruleID := r.ID
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`INSERT INTO watch_rule_baselines(rule_id, definition_hash, enabled, first_loaded_seq, first_loaded_at, loaded_seq, loaded_at) VALUES (?,?,1,?,?,?,?)`,
 						ruleID, hash, startHead, nowMS, startHead, nowMS)
 					return err
 				})
 			} else if !row.enabled || row.definitionHash != hash {
 				ruleID := r.ID
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`UPDATE watch_rule_baselines SET definition_hash=?, enabled=1, loaded_seq=?, loaded_at=? WHERE rule_id=?`,
 						hash, startHead, nowMS, ruleID)
 					return err
@@ -88,7 +86,7 @@ func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult,
 		} else if !r.Enabled {
 			if row, exists := baselines[r.ID]; exists && row.enabled {
 				ruleID := r.ID
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`UPDATE watch_rule_baselines SET enabled=0 WHERE rule_id=?`, ruleID)
 					return err
 				})
@@ -102,7 +100,7 @@ func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult,
 			}
 			if row, exists := baselines[r.ID]; exists && row.enabled {
 				ruleID := r.ID
-				*changes = append(*changes, func(tx *store.Tx) error {
+				*changes = append(*changes, func(tx StateWriter) error {
 					_, err := tx.Exec(`UPDATE watch_rule_baselines SET enabled=0 WHERE rule_id=?`, ruleID)
 					return err
 				})
@@ -115,14 +113,14 @@ func (changes *episodeChanges) planBaselines(rules []Rule, results []RuleResult,
 			continue
 		}
 		ruleID := id
-		*changes = append(*changes, func(tx *store.Tx) error {
+		*changes = append(*changes, func(tx StateWriter) error {
 			_, err := tx.Exec(`UPDATE watch_rule_baselines SET enabled=0 WHERE rule_id=?`, ruleID)
 			return err
 		})
 	}
 }
 
-func updateBaselineForRule(tx *store.Tx, r Rule, changeSeq, nowMS int64) error {
+func updateBaselineForRule(tx StateWriter, r Rule, changeSeq, nowMS int64) error {
 	row, exists, err := readRuleBaselineRow(tx, r.ID)
 	if err != nil {
 		return err
@@ -148,7 +146,7 @@ func updateBaselineForRule(tx *store.Tx, r Rule, changeSeq, nowMS int64) error {
 	return nil
 }
 
-func updateBaselineOnReset(tx *store.Tx, id string, fileRules []Rule, changeSeq, nowMS int64) error {
+func updateBaselineOnReset(tx StateWriter, id string, fileRules []Rule, changeSeq, nowMS int64) error {
 	if i := slices.IndexFunc(fileRules, func(r Rule) bool { return r.ID == id }); i >= 0 {
 		fr := fileRules[i]
 		if fr.Enabled && fr.evaluatorReason() == "" {

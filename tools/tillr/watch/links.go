@@ -145,8 +145,34 @@ func nullStringArg(s string) any {
 	return s
 }
 
-func upsertAlertItemLink(tx *store.Tx, alertID, itemID, relation, by, note string, linkedAt, eventSeq int64) error {
-	return watchlinks.UpsertAlertItemLink(tx, alertID, itemID, relation, by, note, linkedAt, eventSeq)
+func upsertAlertItemLink(tx StateWriter, alertID, itemID, relation, by, note string, linkedAt, eventSeq int64) error {
+	if stx := storeTxOf(tx); stx != nil {
+		return watchlinks.UpsertAlertItemLink(stx, alertID, itemID, relation, by, note, linkedAt, eventSeq)
+	}
+	return upsertStateAlertItemLink(tx, alertID, itemID, relation, by, note, linkedAt, eventSeq)
+}
+
+// upsertStateAlertItemLink is watchlinks.UpsertAlertItemLink for a standalone
+// state file: a fix relation replaces any link, and any other relation never
+// replaces a fix.
+func upsertStateAlertItemLink(tx StateWriter, alertID, itemID, relation, by, note string, linkedAt, eventSeq int64) error {
+	if alertID == "" || itemID == "" || relation == "" {
+		return nil
+	}
+	query := `INSERT INTO alert_item_links (alert_id, item_id, relation, linked_at, linked_by, note, event_seq)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(alert_id, item_id) DO UPDATE SET
+			relation  = excluded.relation,
+			linked_at = excluded.linked_at,
+			linked_by = excluded.linked_by,
+			note      = excluded.note,
+			event_seq = excluded.event_seq`
+	if !watchlinks.IsFixRelation(relation) {
+		query += `
+		WHERE alert_item_links.relation NOT IN ('fix-fault', 'fix-rule')`
+	}
+	_, err := tx.Exec(query, alertID, itemID, relation, linkedAt, nullIfEmpty(by), nullIfEmpty(note), eventSeq)
+	return err
 }
 
 // LinkAlertItemInTx records a durable link between alertID and itemID in the caller's
@@ -182,7 +208,7 @@ func backfillAlertItemLinks(ctx context.Context, tx store.MigrationExec) error {
 	return nil
 }
 
-func activeSilenceIndex(rd *store.Reader) (map[string][]SilenceRecord, error) {
+func activeSilenceIndex(rd StateQuerier) (map[string][]SilenceRecord, error) {
 	silences, err := ReadActiveSilences(rd)
 	if err != nil {
 		return nil, err
@@ -218,7 +244,7 @@ func LinkedAlertsForItem(rd *store.Reader, itemID string) ([]LinkedAlert, error)
 }
 
 // LinkedItemsForAlert returns all items linked to alertID, ordered by linked_at, item_id.
-func LinkedItemsForAlert(rd *store.Reader, alertID string) ([]AlertItemLink, error) {
+func LinkedItemsForAlert(rd StateQuerier, alertID string) ([]AlertItemLink, error) {
 	if alertID == "" {
 		return nil, nil
 	}
@@ -230,7 +256,7 @@ func LinkedItemsForAlert(rd *store.Reader, alertID string) ([]AlertItemLink, err
 }
 
 // LinkedItemsByAlert returns linked items keyed by alert_id, ordered by linked_at, item_id.
-func LinkedItemsByAlert(rd *store.Reader, alertIDs []string) (map[string][]AlertItemLink, error) {
+func LinkedItemsByAlert(rd StateQuerier, alertIDs []string) (map[string][]AlertItemLink, error) {
 	result := map[string][]AlertItemLink{}
 	if len(alertIDs) == 0 {
 		return result, nil
@@ -305,7 +331,12 @@ func LinkedItemsByAlert(rd *store.Reader, alertIDs []string) (map[string][]Alert
 		return result, rows.Err()
 	}
 
-	projected, err := watchlinks.ProjectAlertItemLinks(context.Background(), watchlinks.ReaderQuerySurface{Reader: rd})
+	srd := storeReaderOf(rd)
+	if srd == nil {
+		// A standalone state file always holds alert_item_links.
+		return result, nil
+	}
+	projected, err := watchlinks.ProjectAlertItemLinks(context.Background(), watchlinks.ReaderQuerySurface{Reader: srd})
 	if err != nil {
 		return nil, err
 	}
@@ -350,7 +381,7 @@ func LinkedItemsByAlert(rd *store.Reader, alertIDs []string) (map[string][]Alert
 }
 
 // ReadActiveSilences returns all un-lifted silences from watch_silences, ordered by created_at DESC.
-func ReadActiveSilences(rd *store.Reader) ([]SilenceRecord, error) {
+func ReadActiveSilences(rd StateQuerier) ([]SilenceRecord, error) {
 	hasTable, err := tableExists(rd, "watch_silences")
 	if err != nil || !hasTable {
 		return nil, err
@@ -388,7 +419,7 @@ func ReadActiveSilences(rd *store.Reader) ([]SilenceRecord, error) {
 	return out, rows.Err()
 }
 
-func scanEpisodeRecords(rd *store.Reader, whereClause string, args ...any) ([]AlertEpisodeRecord, error) {
+func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]AlertEpisodeRecord, error) {
 	colRows, err := rd.Query(`SELECT name FROM pragma_table_info('alert_episodes')`)
 	if err != nil {
 		return nil, err
@@ -529,7 +560,7 @@ func scanEpisodeRecords(rd *store.Reader, whereClause string, args ...any) ([]Al
 }
 
 // ReadAlertEpisodes returns the read-only alert ledger and active silences.
-func ReadAlertEpisodes(rd *store.Reader, filter AlertFilter) (AlertLedger, error) {
+func ReadAlertEpisodes(rd StateQuerier, filter AlertFilter) (AlertLedger, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
 		return AlertLedger{}, err
@@ -634,7 +665,7 @@ func ReadAlertEpisodes(rd *store.Reader, filter AlertFilter) (AlertLedger, error
 
 // ReadAlertEpisode returns one episode's metadata, transition history, linked items,
 // and related episodes of the same rule and subject.
-func ReadAlertEpisode(rd *store.Reader, alertID string) (AlertDetail, error) {
+func ReadAlertEpisode(rd StateQuerier, alertID string) (AlertDetail, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
 		return AlertDetail{}, err
@@ -678,13 +709,14 @@ func ReadAlertEpisode(rd *store.Reader, alertID string) (AlertDetail, error) {
 	}, nil
 }
 
-func readAlertTransitions(rd *store.Reader, alertID string, episodeNum int64, silenceID string) ([]AlertTransition, error) {
-	hasEvents, err := tableExists(rd, "events")
+func readAlertTransitions(rd StateQuerier, alertID string, episodeNum int64, silenceID string) ([]AlertTransition, error) {
+	t := noticeTables(rd)
+	hasEvents, err := tableExists(rd, t.Events)
 	if err != nil || !hasEvents {
 		return nil, err
 	}
 	rows, err := rd.Query(
-		`SELECT seq, ts, kind, COALESCE(object_id, ''), payload FROM events
+		`SELECT seq, ts, kind, COALESCE(object_id, ''), payload FROM `+t.Events+`
 		 WHERE (object_id = ? AND kind LIKE 'watch.alert.%')
 		    OR (kind = ? AND (? != '' AND object_id = ?))
 		 ORDER BY seq ASC`,

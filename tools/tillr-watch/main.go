@@ -22,27 +22,33 @@ import (
 )
 
 const help = `Usage:
-  tillr watch eval --once --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch status --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled] [--recent DUR] [--json]
-  tillr watch daemon --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch wait --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-notify] [--seen-through SEQ]
-  tillr watch seen --store PATH --through SEQ [--owner ID]
-  tillr watch ack ID --store PATH --by ACTOR [--note TEXT]
-  tillr watch investigate ID --store PATH --by ACTOR --cause TEXT --evidence TEXT
-  tillr watch settle ID --store PATH --by ACTOR --outcome (fix-rule|fix-fault) --item ITEM_ID [--link-kind filed|linked] [--cause TEXT --evidence TEXT]
+  tillr watch eval --once (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch status (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--unsettled] [--recent DUR] [--json]
+  tillr watch daemon (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch wait (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] [--owner ID] [--timeout DUR | --follow] [--fallback-poll DUR] [--unsettled-remind-after DUR] [--no-notify] [--seen-through SEQ]
+  tillr watch seen (--store PATH | --state PATH) --through SEQ [--owner ID]
+  tillr watch ack ID (--store PATH | --state PATH) --by ACTOR [--note TEXT]
+  tillr watch investigate ID (--store PATH | --state PATH) --by ACTOR --cause TEXT --evidence TEXT
+  tillr watch settle ID (--store PATH | --state PATH) --by ACTOR --outcome (fix-rule|fix-fault) --item ITEM_ID [--link-kind filed|linked] [--cause TEXT --evidence TEXT]
   tillr watch claim-triage ID --run RUN_ID --store PATH
   tillr watch record-triage ID --run RUN_ID --outcome (filed|linked|escalated) --finding TEXT [--outcome-kind (fix-fault|fix-rule)] [--item ITEM_ID] [--escalate-to (operator-session|owner)] [--action-needed TEXT] [--question TEXT] [--option TEXT]... --store PATH
-  tillr watch silence ID --store PATH --by ACTOR --item ITEM_ID --reason TEXT (--until DUR_OR_TIME | --until-change) [--cause TEXT --evidence TEXT] [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch silence --rule ID [--var KEY=VAL ...] --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR --item ITEM_ID --reason TEXT (--until DUR_OR_TIME | --until-change) --cause TEXT --evidence TEXT
-  tillr watch silence list --store PATH [--all] [--json]
-  tillr watch silence lift SILENCE_ID --store PATH --by ACTOR --reason TEXT
-  tillr watch rule list --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch rule show ID --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules]
-  tillr watch rule add FILE --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR
-  tillr watch rule tune ID --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR --set KEY=TOML [--set KEY=TOML ...]
-  tillr watch rule reset ID --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR
-  tillr watch rule export --store PATH [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch silence ID (--store PATH | --state PATH) --by ACTOR --item ITEM_ID --reason TEXT (--until DUR_OR_TIME | --until-change) [--cause TEXT --evidence TEXT] [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch silence --rule ID [--var KEY=VAL ...] (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR --item ITEM_ID --reason TEXT (--until DUR_OR_TIME | --until-change) --cause TEXT --evidence TEXT
+  tillr watch silence list (--store PATH | --state PATH) [--all] [--json]
+  tillr watch silence lift SILENCE_ID (--store PATH | --state PATH) --by ACTOR --reason TEXT
+  tillr watch rule list (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch rule show ID (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch rule add FILE (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR
+  tillr watch rule tune ID (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR --set KEY=TOML [--set KEY=TOML ...]
+  tillr watch rule reset ID (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR
+  tillr watch rule export (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
   tillr watch lint [<repo-or-dir>] [--charter <path>] [--workflows <path>] [--policy <path>]... [--rules <path>] [--no-shipped-rules]
+
+--store reads the tillr store; --state PATH keeps episodes, cursors and notices in a standalone
+SQLite file and takes rules that each name a [rule.source] (shipped tillr rules are skipped).
+--owner defaults to foreground with --store and to default with --state. wait prints
+TILLR_WATCH_NOTICE with --store and WATCH_NOTICE with --state. --store and --state are
+mutually exclusive.
 
 Watch reports conditions from store events. It never executes guidance or dispatches a run.
 `
@@ -121,7 +127,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	}
 	f := flag.NewFlagSet(face, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	path := f.String("store", "", "path to the tillr state database")
+	tgt := bindTarget(f)
 	var dir, owner, root, recentStr string
 	var timeout, fallbackPoll, unsettledRemindAfter, recent time.Duration
 	var cursor int64
@@ -143,7 +149,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.BoolVar(&onlyUnsettled, "unsettled", false, "list every unsettled episode, including resolved ones")
 		f.StringVar(&recentStr, "recent", "", "list episodes opened, triaged, and resolved within this window")
 	case "wait":
-		f.StringVar(&owner, "owner", "foreground", "delivery owner")
+		f.StringVar(&owner, "owner", "", "delivery owner (foreground with --store, default with --state)")
 		f.DurationVar(&timeout, "timeout", 0, "time to wait for a notice")
 		f.BoolVar(&follow, "follow", false, "remain attached after notices")
 		f.DurationVar(&fallbackPoll, "fallback-poll", defaultFallbackPoll, "fallback poll interval")
@@ -151,7 +157,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.BoolVar(&noNotify, "no-notify", false, "disable notification socket subscription")
 		f.Int64Var(&cursor, "seen-through", -1, "confirm a previously shown cursor before evaluation")
 	case "seen":
-		f.StringVar(&owner, "owner", "foreground", "delivery owner")
+		f.StringVar(&owner, "owner", "", "delivery owner (foreground with --store, default with --state)")
 		f.Int64Var(&cursor, "through", -1, "confirm a previously shown cursor")
 	}
 	if err := f.Parse(args[1:]); err != nil {
@@ -163,7 +169,18 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	}
 	set := map[string]bool{}
 	f.Visit(func(f *flag.Flag) { set[f.Name] = true })
-	if f.NArg() != 0 || *path == "" || (face == "eval" && !once) || (face == "seen" && !set["through"]) {
+	if err := tgt.conflict(); err != nil {
+		return fail(err)
+	}
+	stateMode := tgt.isState()
+	dbPath := tgt.path()
+	if !set["owner"] {
+		owner = defaultStoreOwner
+		if stateMode {
+			owner = defaultStateOwner
+		}
+	}
+	if f.NArg() != 0 || dbPath == "" || (face == "eval" && !once) || (face == "seen" && !set["through"]) {
 		return fail(fmt.Errorf("invalid arguments; see --help"))
 	}
 	if set["rules"] && dir == "" {
@@ -200,7 +217,11 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	var rules []watch.Rule
 	if face != "seen" {
 		var err error
-		rules, err = loadRuntimeCLIRules(dir, root, *path, noShipped)
+		if stateMode {
+			rules, err = loadStateRules(dir, root)
+		} else {
+			rules, err = loadRuntimeCLIRules(dir, root, dbPath, noShipped)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -208,8 +229,16 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	if face == "daemon" && ctx.Err() != nil {
 		return 0
 	}
+	if stateMode {
+		return runStateFace(ctx, stateFace{
+			face: face, path: dbPath, rules: rules, rulesDir: dir, root: root, noShipped: noShipped,
+			owner: owner, timeout: timeout, fallbackPoll: fallbackPoll, unsettledRemindAfter: unsettledRemindAfter,
+			follow: follow, noNotify: noNotify, cursor: cursor, seenThrough: set["seen-through"] || set["through"],
+			asJSON: asJSON, onlyUnsettled: onlyUnsettled, recent: recent,
+		}, out, stderr, ticks, hooks)
+	}
 	var err error
-	storePath := *path
+	storePath := dbPath
 	if face == "wait" || face == "status" || face == "daemon" {
 		// Use the underlying store for WAL wakeups and attachment evidence,
 		// even if one command uses a symlink. Keep the argument for re-arm.
@@ -227,7 +256,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	if face == "wait" {
 		waitOpts := waitOptions{
 			owner:                owner,
-			storePath:            *path,
+			storePath:            dbPath,
 			rulesPath:            dir,
 			root:                 root,
 			noShippedRules:       noShipped,
@@ -352,7 +381,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		diagnostics.report(stderr, results)
 		reportSkipped(stderr, results, nil)
 	case "daemon":
-		if err := daemon(ctx, e, stderr, ticks); err != nil {
+		if err := daemon(ctx, e, "", stderr, ticks); err != nil {
 			return fail(err)
 		}
 	}

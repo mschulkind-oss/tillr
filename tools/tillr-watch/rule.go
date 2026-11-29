@@ -24,7 +24,7 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 	}
 	f := flag.NewFlagSet("rule "+command, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
-	path := f.String("store", "", "path to the tillr state database")
+	tgt := bindTarget(f)
 	dir := f.String("rules", "", "directory of TOML rules")
 	root := f.String("root", "", "repository root for config/tillr/watch")
 	noShipped := f.Bool("no-shipped-rules", false, "omit tillr's embedded shipped rules")
@@ -59,7 +59,10 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 	if needsArg {
 		wantArgs = 1
 	}
-	if len(operands) != wantArgs || (needsArg && operands[0] == "") || *path == "" {
+	if err := tgt.conflict(); err != nil {
+		return err
+	}
+	if len(operands) != wantArgs || (needsArg && operands[0] == "") || tgt.path() == "" {
 		return fmt.Errorf("invalid arguments for rule %s; see --help", command)
 	}
 	set := map[string]bool{}
@@ -77,13 +80,20 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 	if command == "tune" && len(sets) == 0 {
 		return fmt.Errorf("tune requires at least one --set")
 	}
-	files, err := loadCLIRules(*dir, *root, *path, *noShipped)
+	if tgt.isState() {
+		files, err := loadStateRules(*dir, *root)
+		if err != nil {
+			return err
+		}
+		return runStateRule(ctx, tgt.state, command, arg, files, sets, by, writes, out)
+	}
+	files, err := loadCLIRules(*dir, *root, tgt.store, *noShipped)
 	if err != nil {
 		return err
 	}
-	storePath, err := filepath.EvalSymlinks(*path)
+	storePath, err := filepath.EvalSymlinks(tgt.store)
 	if err != nil {
-		return fmt.Errorf("store %s: %w", *path, err)
+		return fmt.Errorf("store %s: %w", tgt.store, err)
 	}
 	if writes {
 		var data []byte

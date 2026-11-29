@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
-	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 const silenceLiftedKind = "watch.silence.lifted"
@@ -80,7 +78,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS watch_silences_active_scope
     ON watch_silences(rule_id, vars_json) WHERE lifted_at IS NULL;
 `
 
-func hasSilenceSchema(rd *store.Reader) (bool, error) {
+func hasSilenceSchema(rd StateQuerier) (bool, error) {
 	hasTable, err := tableExists(rd, "watch_silences")
 	if err != nil || !hasTable {
 		return false, err
@@ -108,12 +106,12 @@ func silenceMatches(silenceVarsJSON, episodeVarsJSON string) bool {
 	return true
 }
 
-func appendSilenceLifted(tx *store.Tx, silenceID string, now time.Time, body map[string]any) error {
+func appendSilenceLifted(tx StateWriter, silenceID string, now time.Time, body map[string]any) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Append(event.Event{Kind: silenceLiftedKind, At: now, ObjectType: "silence", ObjectID: &silenceID, Payload: payload})
+	_, err = tx.AppendNotice(StateEvent{Kind: silenceLiftedKind, At: now, ObjectType: "silence", ObjectID: silenceID, Payload: payload})
 	return err
 }
 
@@ -140,7 +138,13 @@ func validateSilenceActorAndReason(opts SilenceOptions) error {
 	return nil
 }
 
-func validateStoreSilenceItem(rd *store.Reader, itemID string) error {
+func validateStoreSilenceItem(rd StateQuerier, itemID string) error {
+	srd := storeReaderOf(rd)
+	if srd == nil {
+		// A standalone state file has no items table: any non-empty external
+		// reference is accepted (D-AW10).
+		return nil
+	}
 	hasItems, err := tableExists(rd, "items")
 	if err != nil {
 		return err
@@ -149,7 +153,7 @@ func validateStoreSilenceItem(rd *store.Reader, itemID string) error {
 		// Standalone watch store without an items table accepts any non-empty reference (D-AW10).
 		return nil
 	}
-	rec, err := definition.ForReader(rd)
+	rec, err := definition.ForReader(srd)
 	if err != nil {
 		return err
 	}
@@ -209,7 +213,7 @@ func validateSilenceRuleVars(r Rule, vars map[string]string) (string, error) {
 	return encodeVariablesJSON(vars), nil
 }
 
-func (e Evaluator) findRuleRead(rd *store.Reader, ruleID string) (Rule, bool, error) {
+func (e Evaluator) findRuleRead(rd StateQuerier, ruleID string) (Rule, bool, error) {
 	if rd != nil {
 		rules, _, err := e.effective(rd)
 		if err != nil {
@@ -249,7 +253,7 @@ type silencePlan struct {
 	resolvedOnly bool     // true if AlertID is resolved and we only settle it
 }
 
-func (e Evaluator) planStoreSilence(rd *store.Reader, opts SilenceOptions, now time.Time) (silencePlan, bool, error) {
+func (e Evaluator) planStoreSilence(rd StateQuerier, opts SilenceOptions, now time.Time) (silencePlan, bool, error) {
 	var plan silencePlan
 	if err := validateSilenceActorAndReason(opts); err != nil {
 		return plan, false, err
@@ -464,7 +468,7 @@ func (e Evaluator) NeedsSilenceMigration(ctx context.Context, opts SilenceOption
 	}
 	var need bool
 	now := e.now()
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		_, n, err := e.planStoreSilence(rd, opts, now)
 		need = n
 		return err
@@ -475,7 +479,7 @@ func (e Evaluator) NeedsSilenceMigration(ctx context.Context, opts SilenceOption
 // Silence creates a durable, item-linked, bounded silence in watch_silences and
 // transitions any matching active episodes (or settles a resolved AlertID episode).
 func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRecord, error) {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return SilenceRecord{}, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -483,8 +487,8 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 	}
 	var rec SilenceRecord
 	now := e.now()
-	err := e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		plan, needMigrate, err := e.planStoreSilence(tx.Reader(), opts, now)
+	err := e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		plan, needMigrate, err := e.planStoreSilence(tx, opts, now)
 		if err != nil {
 			return err
 		}
@@ -511,13 +515,13 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 		}
 
 		updateEpisode := func(aid string, keepResolved bool) error {
-			a, err := readEpisodeAction(tx.Reader(), aid)
+			a, err := readEpisodeAction(tx, aid)
 			if err != nil {
 				return err
 			}
 			settledSeq := a.lastObservedSeq
 			if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-				headSeq, err := tx.Reader().EventHeadSeq()
+				headSeq, err := stateHeadSeq(tx)
 				if err != nil {
 					return err
 				}
@@ -621,14 +625,14 @@ func (e Evaluator) Silence(ctx context.Context, opts SilenceOptions) (SilenceRec
 
 // ListSilences returns silences from watch_silences, optionally including lifted ones.
 func (e Evaluator) ListSilences(ctx context.Context, includeLifted bool) ([]SilenceRecord, error) {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return nil, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.listSilences(includeLifted), nil
 	}
 	var out []SilenceRecord
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		hasTable, err := tableExists(rd, "watch_silences")
 		if err != nil || !hasTable {
 			return err
@@ -689,7 +693,7 @@ func (e Evaluator) NeedsLiftSilenceMigration(ctx context.Context, silenceID, by,
 		return false, nil
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		if strings.TrimSpace(silenceID) == "" {
 			return fmt.Errorf("silence ID is required")
 		}
@@ -739,14 +743,14 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 	if strings.TrimSpace(reason) == "" {
 		return fmt.Errorf("--reason is required and must not be empty")
 	}
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.liftSilence(silenceID, by, reason, e.now())
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		hasTable, err := tableExists(tx.Reader(), "watch_silences")
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		hasTable, err := tableExists(tx, "watch_silences")
 		if err != nil {
 			return err
 		}
@@ -755,7 +759,7 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 		}
 		var ruleID, varsJSON, itemID string
 		var liftedAt sql.NullInt64
-		err = tx.Reader().QueryRow(`SELECT rule_id, vars_json, tracking_item_id, lifted_at FROM watch_silences WHERE silence_id = ?`, silenceID).
+		err = tx.QueryRow(`SELECT rule_id, vars_json, tracking_item_id, lifted_at FROM watch_silences WHERE silence_id = ?`, silenceID).
 			Scan(&ruleID, &varsJSON, &itemID, &liftedAt)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("silence %s not found", silenceID)
@@ -782,11 +786,11 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 			return err
 		}
 
-		hasSilenceIDCol, err := alertEpisodesHasColumn(tx.Reader(), "silence_id")
+		hasSilenceIDCol, err := alertEpisodesHasColumn(tx, "silence_id")
 		if err != nil || !hasSilenceIDCol {
 			return err
 		}
-		rows, err := tx.Reader().Query(`SELECT alert_id, subject_key, severity FROM alert_episodes WHERE silence_id = ? AND state = 'silenced' ORDER BY alert_id ASC`, silenceID)
+		rows, err := tx.Query(`SELECT alert_id, subject_key, severity FROM alert_episodes WHERE silence_id = ? AND state = 'silenced' ORDER BY alert_id ASC`, silenceID)
 		if err != nil {
 			return err
 		}
@@ -843,7 +847,7 @@ type silenceEvalState struct {
 	recentItemLifted []SilenceRecord
 }
 
-func loadSilenceEvalState(rd *store.Reader) (silenceEvalState, error) {
+func loadSilenceEvalState(rd StateQuerier) (silenceEvalState, error) {
 	var state silenceEvalState
 	hasTable, err := tableExists(rd, "watch_silences")
 	if err != nil || !hasTable {

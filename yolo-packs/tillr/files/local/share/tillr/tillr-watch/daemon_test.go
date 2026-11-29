@@ -86,7 +86,7 @@ func TestWatchDaemonTick(t *testing.T) {
 	passes := make(chan string, 10)
 	e := watch.Evaluator{Store: s, Clock: func() time.Time { passes <- "evaluation"; return time.Now() }}
 	done := make(chan error, 1)
-	go func() { done <- daemon(ctx, e, io.Discard, ticks) }()
+	go func() { done <- daemon(ctx, e, "", io.Discard, ticks) }()
 	awaitChunk(t, passes)
 	ticks <- time.Now()
 	awaitChunk(t, passes)

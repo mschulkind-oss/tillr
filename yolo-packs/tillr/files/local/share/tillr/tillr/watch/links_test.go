@@ -180,10 +180,10 @@ func TestLinkAlertItemInTxAndReadHelpers(t *testing.T) {
 			t0.UnixMilli(), t0.UnixMilli(), t0.Add(time.Minute).UnixMilli(), t0.Add(time.Minute).UnixMilli()); err != nil {
 			return err
 		}
-		if err := appendAlert(tx, "alrt-res", openedKind, t0.Add(time.Minute), map[string]any{"alert_id": "alrt-res", "rule_id": "rule-a", "subject_key": "subj-1"}); err != nil {
+		if err := appendAlert(storeWriter(tx), "alrt-res", openedKind, t0.Add(time.Minute), map[string]any{"alert_id": "alrt-res", "rule_id": "rule-a", "subject_key": "subj-1"}); err != nil {
 			return err
 		}
-		if err := appendAlert(tx, "alrt-res", resolvedKind, t0.Add(2*time.Minute), map[string]any{"alert_id": "alrt-res", "reason": "condition-cleared"}); err != nil {
+		if err := appendAlert(storeWriter(tx), "alrt-res", resolvedKind, t0.Add(2*time.Minute), map[string]any{"alert_id": "alrt-res", "reason": "condition-cleared"}); err != nil {
 			return err
 		}
 		if err := LinkAlertItemInTx(tx, "alrt-res", "item-filed-1", LinkRelationFiled, "owner", "first fix", t0.Add(3*time.Minute)); err != nil {

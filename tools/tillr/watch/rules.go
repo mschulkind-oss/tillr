@@ -37,6 +37,9 @@ type Rule struct {
 	When                When
 	Guidance            Guidance
 	Delivery            Delivery
+	// Source is the source the rule reads: its [rule.source], or the tillr
+	// store source when the load had a store and the rule named none.
+	Source RuleSource
 
 	// Keep the validated table, including omitted vs. explicit optional keys,
 	// for whole-rule encoding and tuning without reconstituting TOML from defaults.
@@ -159,6 +162,13 @@ func LoadRulesFS(fsys fs.FS) ([]Rule, error) {
 // RuleLoadOptions configures how LoadRuleLayersWithOptions validates rule layers.
 type RuleLoadOptions struct {
 	AllowUnregisteredKinds bool
+	// NoTillrStore reports that no tillr store is open (--state mode). A rule
+	// that omits [rule.source] is then refused instead of defaulting to the
+	// tillr store source, and shipped rules load only when IncludeShipped is set.
+	NoTillrStore bool
+	// IncludeShipped loads the shipped rules even when NoTillrStore is set.
+	// Shipped rules always read the tillr store source.
+	IncludeShipped bool
 }
 
 // LoadRuleLayers loads shipped rules from shippedFS (if non-nil) and layers
@@ -176,7 +186,7 @@ func LoadRuleLayersWithOptions(shippedFS fs.FS, repoDir string, opts RuleLoadOpt
 	shippedByID := make(map[string]Rule)
 	indexByID := make(map[string]int)
 
-	if shippedFS != nil {
+	if shippedFS != nil && (!opts.NoTillrStore || opts.IncludeShipped) {
 		shipped, err := loadRulesFS(shippedFS, kinds)
 		if err != nil {
 			return nil, err
@@ -211,7 +221,7 @@ func LoadRuleLayersWithOptions(shippedFS fs.FS, repoDir string, opts RuleLoadOpt
 		if err != nil {
 			return err
 		}
-		loaded, err := loadRepoRuleDocument(path, data, kinds, repoSeen, shippedByID, opts.AllowUnregisteredKinds)
+		loaded, err := loadRepoRuleDocument(path, data, kinds, repoSeen, shippedByID, opts.AllowUnregisteredKinds, opts.NoTillrStore)
 		if err != nil {
 			return err
 		}
@@ -296,15 +306,30 @@ func registeredRuleKinds() map[string]bool {
 	return kinds
 }
 
+// LoadStandaloneRuleDocument validates a complete document for a standalone
+// state (--state mode): no tillr store is open, so every rule must name its
+// [rule.source], and event kinds no producer registered are allowed.
+func LoadStandaloneRuleDocument(source string, data []byte) ([]Rule, error) {
+	return loadRuleDocumentFor(source, data, registeredRuleKinds(), make(map[string]string), true)
+}
+
 func loadRuleDocument(source string, data []byte, kinds map[string]bool, seen map[string]string) ([]Rule, error) {
+	return loadRuleDocumentFor(source, data, kinds, seen, false)
+}
+
+func loadRuleDocumentFor(source string, data []byte, kinds map[string]bool, seen map[string]string, standalone bool) ([]Rule, error) {
 	var doc map[string]any
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(doc)) {
-		if key != "rule" {
+		if key != "rule" && key != "source" {
 			return nil, fmt.Errorf("%s: %s: unknown top-level key", source, key)
 		}
+	}
+	aliases, err := parseSourceAliases(doc["source"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	raw, present := doc["rule"]
 	if !present {
@@ -321,7 +346,7 @@ func loadRuleDocument(source string, data []byte, kinds map[string]bool, seen ma
 			return nil, fmt.Errorf("%s: rule[%d]: expected a rule table", source, i)
 		}
 		id, _ := table["id"].(string)
-		c := &ruleCheck{path: source, id: id, index: i}
+		c := &ruleCheck{path: source, id: id, index: i, aliases: aliases, standalone: standalone, allowUnregisteredKinds: standalone}
 		rule, err := c.load(table, kinds)
 		if err != nil {
 			return nil, err
@@ -336,15 +361,19 @@ func loadRuleDocument(source string, data []byte, kinds map[string]bool, seen ma
 	return rules, nil
 }
 
-func loadRepoRuleDocument(source string, data []byte, kinds map[string]bool, seen map[string]string, shippedByID map[string]Rule, allowUnregisteredKinds bool) ([]Rule, error) {
+func loadRepoRuleDocument(source string, data []byte, kinds map[string]bool, seen map[string]string, shippedByID map[string]Rule, allowUnregisteredKinds, standalone bool) ([]Rule, error) {
 	var doc map[string]any
 	if err := toml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	for _, key := range slices.Sorted(maps.Keys(doc)) {
-		if key != "rule" && key != "override" {
+		if key != "rule" && key != "override" && key != "source" {
 			return nil, fmt.Errorf("%s: %s: unknown top-level key", source, key)
 		}
+	}
+	aliases, err := parseSourceAliases(doc["source"])
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
 	}
 	var rules []Rule
 	if raw, present := doc["rule"]; present {
@@ -358,7 +387,7 @@ func loadRepoRuleDocument(source string, data []byte, kinds map[string]bool, see
 				return nil, fmt.Errorf("%s: rule[%d]: expected a rule table", source, i)
 			}
 			id, _ := table["id"].(string)
-			c := &ruleCheck{path: source, id: id, index: i, allowUnregisteredKinds: allowUnregisteredKinds}
+			c := &ruleCheck{path: source, id: id, index: i, allowUnregisteredKinds: allowUnregisteredKinds, standalone: standalone, aliases: aliases}
 			rule, err := c.load(table, kinds)
 			if err != nil {
 				return nil, err
@@ -381,7 +410,7 @@ func loadRepoRuleDocument(source string, data []byte, kinds map[string]bool, see
 			if !ok {
 				return nil, fmt.Errorf("%s: override[%d]: expected an override table", source, i)
 			}
-			rule, err := loadOverrideTable(source, i, table, kinds, seen, shippedByID, allowUnregisteredKinds)
+			rule, err := loadOverrideTable(source, i, table, kinds, seen, shippedByID, allowUnregisteredKinds, standalone, aliases)
 			if err != nil {
 				return nil, err
 			}
@@ -392,9 +421,9 @@ func loadRepoRuleDocument(source string, data []byte, kinds map[string]bool, see
 	return rules, nil
 }
 
-func loadOverrideTable(source string, index int, table map[string]any, kinds map[string]bool, seen map[string]string, shippedByID map[string]Rule, allowUnregisteredKinds bool) (Rule, error) {
+func loadOverrideTable(source string, index int, table map[string]any, kinds map[string]bool, seen map[string]string, shippedByID map[string]Rule, allowUnregisteredKinds, standalone bool, aliases map[string]map[string]any) (Rule, error) {
 	id, _ := table["id"].(string)
-	c := &ruleCheck{path: source, id: id, index: index, allowUnregisteredKinds: allowUnregisteredKinds}
+	c := &ruleCheck{path: source, id: id, index: index, allowUnregisteredKinds: allowUnregisteredKinds, standalone: standalone, aliases: aliases}
 	c.noRemedy(table, "")
 	if c.err != nil {
 		return Rule{}, c.err
@@ -461,7 +490,11 @@ type ruleCheck struct {
 	path, id               string
 	index                  int
 	allowUnregisteredKinds bool
-	err                    error
+	// standalone: no tillr store is open, so a rule must name its [rule.source].
+	standalone bool
+	// aliases are the document's [source.<alias>] tables.
+	aliases map[string]map[string]any
+	err     error
 }
 
 func (c *ruleCheck) refusal(key, format string, args ...any) error {
@@ -594,8 +627,11 @@ func (k keys) expression(key string, required bool) *Expression {
 func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, error) {
 	c.noRemedy(table, "")
 	root := keys{c, "", table}
-	root.only("id", "enabled", "scope", "severity", "variables", "reads", "when", "guidance", "delivery")
-	r := Rule{ID: root.text("id"), Enabled: true, Scope: root.text("scope"), Severity: root.text("severity"), table: cloneTable(table)}
+	root.only("id", "enabled", "scope", "severity", "variables", "source", "reads", "when", "guidance", "delivery")
+	r := Rule{ID: root.text("id"), Enabled: true, Scope: "*", Severity: root.text("severity"), table: cloneTable(table)}
+	if _, present := table["scope"]; present {
+		r.Scope = root.text("scope")
+	}
 	if len(r.ID) > 128 {
 		root.reject("id", "must be at most 128 bytes")
 	}
@@ -603,8 +639,8 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 		r.Enabled = requiredValue[bool](root, "enabled", "a boolean")
 	}
 	prefix, name, _ := strings.Cut(r.Scope, ":")
-	if r.Scope != "core" && !((prefix == "charter" || prefix == "workflow") && name != "") {
-		root.reject("scope", "expected core, charter:<name> or workflow:<name>")
+	if r.Scope != "*" && r.Scope != "core" && !((prefix == "charter" || prefix == "workflow") && name != "") {
+		root.reject("scope", "expected *, core, charter:<name> or workflow:<name>")
 	}
 	if !slices.Contains([]string{"info", "warning", "high"}, r.Severity) {
 		root.reject("severity", "expected info, warning or high")
@@ -616,6 +652,11 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 	r.Reads = Reads{Events: reads.strings("events", pattern != LagBehind && pattern != PredicateMatch), Projections: reads.strings("projections", false)}
 	for _, kind := range r.Reads.Events {
 		if !kinds[kind] {
+			if c.standalone {
+				// The tillr producer registry says nothing about another
+				// source's event kinds.
+				continue
+			}
 			if c.allowUnregisteredKinds {
 				if r.unregisteredKind == "" {
 					r.unregisteredKind = kind
@@ -724,25 +765,41 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 	}
 	d := root.table("delivery")
 	d.only("receiver", "also_notify")
-	r.Delivery = Delivery{Receiver: d.text("receiver"), AlsoNotify: d.strings("also_notify", false)}
+	receiver := "*"
+	if _, present := d.values["receiver"]; present {
+		receiver = d.text("receiver")
+	}
+	r.Delivery = Delivery{Receiver: receiver, AlsoNotify: d.strings("also_notify", false)}
 	checkReceiver := func(key, value string) {
 		if !isValidReceiver(value) {
-			d.reject(key, "receiver %q is not foreground, subscribers, triage or operator-session", value)
+			d.reject(key, "receiver %q is not *, foreground, subscribers, triage, operator-session or a <role> handle", value)
 		}
 	}
 	checkReceiver("receiver", r.Delivery.Receiver)
 	for _, value := range r.Delivery.AlsoNotify {
 		checkReceiver("also_notify", value)
 	}
+	if rawSource, present := table["source"]; present {
+		src, err := resolveRuleSource(rawSource, c.aliases, true)
+		if err != nil {
+			root.reject("source", "%v", err)
+		}
+		r.Source = src
+	} else if c.standalone {
+		root.reject("source", "missing [rule.source] table: no tillr store is open (--state mode), so the rule must name its source with [rule.source] or [rule.source] name = \"<alias>\"")
+	} else {
+		r.Source = RuleSource{Type: RuleSourceTypeTillr, Implicit: true}
+	}
 	return r, c.err
 }
 
+// isValidReceiver accepts "*", the four built-in receivers or any <role> handle.
 func isValidReceiver(value string) bool {
 	switch value {
-	case "foreground", "subscribers", "triage", "operator-session":
+	case "*", "foreground", "subscribers", "triage", "operator-session":
 		return true
 	default:
-		return false
+		return validRoleHandle(value)
 	}
 }
 

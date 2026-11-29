@@ -28,6 +28,10 @@ func printStatus(ctx context.Context, e watch.Evaluator, path string, onlyUnsett
 	}); err != nil {
 		return err
 	}
+	return renderStatus(s, onlyUnsettled, recent, asJSON, out, stderr)
+}
+
+func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJSON bool, out, stderr io.Writer) error {
 	rules := make([]statusRule, 0, len(s.Rules))
 	for _, r := range s.Rules {
 		if r.Unsupported != "" {

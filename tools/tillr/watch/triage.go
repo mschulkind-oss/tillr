@@ -39,7 +39,7 @@ var triageColumnNames = []string{
 	"triaged_at",
 }
 
-func hasTriageColumns(rd *store.Reader) (bool, error) {
+func hasTriageColumns(rd StateQuerier) (bool, error) {
 	for _, col := range triageColumnNames {
 		ok, err := alertEpisodesHasColumn(rd, col)
 		if err != nil {
@@ -52,7 +52,7 @@ func hasTriageColumns(rd *store.Reader) (bool, error) {
 	return true, nil
 }
 
-func appendTriageResetSets(rd *store.Reader, sets []string) ([]string, error) {
+func appendTriageResetSets(rd StateQuerier, sets []string) ([]string, error) {
 	hasActive, err := alertEpisodesHasColumn(rd, "active_triage_run_id")
 	if err != nil {
 		return nil, err
@@ -223,23 +223,24 @@ func (e Evaluator) ClaimTriage(ctx context.Context, alertID, runID string) error
 	if strings.TrimSpace(runID) == "" {
 		return fmt.Errorf("run_id is required and must not be empty")
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		hasAlerts, err := tableExists(tx.Reader(), "alert_episodes")
+	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
+		tx := storeWriter(stx)
+		hasAlerts, err := tableExists(tx, "alert_episodes")
 		if err != nil {
 			return err
 		}
 		if !hasAlerts {
 			return fmt.Errorf("alert %s %w", alertID, ErrAlertNotFound)
 		}
-		hasTriage, err := hasTriageColumns(tx.Reader())
+		hasTriage, err := hasTriageColumns(tx)
 		if err != nil {
 			return err
 		}
-		hasSettle, err := hasSettlementColumns(tx.Reader())
+		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
 		}
-		hasActive, err := alertEpisodesHasColumn(tx.Reader(), "active_triage_run_id")
+		hasActive, err := alertEpisodesHasColumn(tx, "active_triage_run_id")
 		if err != nil {
 			return err
 		}
@@ -346,20 +347,21 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 	if e.Store == nil {
 		return fmt.Errorf("watch: Evaluator requires Store")
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		a, err := readEpisodeAction(tx.Reader(), alertID)
+	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
+		tx := storeWriter(stx)
+		a, err := readEpisodeAction(tx, alertID)
 		if err != nil {
 			return err
 		}
-		hasTriage, err := hasTriageColumns(tx.Reader())
+		hasTriage, err := hasTriageColumns(tx)
 		if err != nil {
 			return err
 		}
-		hasEscalated, err := alertEpisodesHasColumn(tx.Reader(), "escalated_to")
+		hasEscalated, err := alertEpisodesHasColumn(tx, "escalated_to")
 		if err != nil {
 			return err
 		}
-		hasActive, err := alertEpisodesHasColumn(tx.Reader(), "active_triage_run_id")
+		hasActive, err := alertEpisodesHasColumn(tx, "active_triage_run_id")
 		if err != nil {
 			return err
 		}
@@ -376,7 +378,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 			return fmt.Errorf("%w: alert %s is claimed by run %s, not %s", ErrTriageAlreadyClaimed, alertID, activeRun.String, opts.RunID)
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx.Reader(), a, alertID, opts.ItemID); err != nil {
+			if err := validateStoreSettleItem(tx, a, alertID, opts.ItemID); err != nil {
 				return err
 			}
 		}
@@ -385,7 +387,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 		nowMs := now.UnixMilli()
 		settledSeq := a.lastObservedSeq
 		if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-			headSeq, err := tx.Reader().EventHeadSeq()
+			headSeq, err := stateHeadSeq(tx)
 			if err != nil {
 				return err
 			}
@@ -606,20 +608,21 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 	if e.Store == nil {
 		return fmt.Errorf("watch: Evaluator requires Store")
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		a, err := readEpisodeAction(tx.Reader(), alertID)
+	return e.Store.WriteTx(ctx, func(stx *store.Tx) error {
+		tx := storeWriter(stx)
+		a, err := readEpisodeAction(tx, alertID)
 		if err != nil {
 			return err
 		}
-		hasTriage, err := hasTriageColumns(tx.Reader())
+		hasTriage, err := hasTriageColumns(tx)
 		if err != nil {
 			return err
 		}
-		hasEscalated, err := alertEpisodesHasColumn(tx.Reader(), "escalated_to")
+		hasEscalated, err := alertEpisodesHasColumn(tx, "escalated_to")
 		if err != nil {
 			return err
 		}
-		hasActive, err := alertEpisodesHasColumn(tx.Reader(), "active_triage_run_id")
+		hasActive, err := alertEpisodesHasColumn(tx, "active_triage_run_id")
 		if err != nil {
 			return err
 		}
@@ -631,7 +634,7 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			return err
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx.Reader(), a, alertID, opts.ItemID); err != nil {
+			if err := validateStoreSettleItem(tx, a, alertID, opts.ItemID); err != nil {
 				return err
 			}
 		}
@@ -640,7 +643,7 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 		nowMs := now.UnixMilli()
 		settledSeq := a.lastObservedSeq
 		if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-			headSeq, err := tx.Reader().EventHeadSeq()
+			headSeq, err := stateHeadSeq(tx)
 			if err != nil {
 				return err
 			}
@@ -781,7 +784,7 @@ type EligibleTriageEpisode struct {
 // ReadEligibleTriageEpisodes returns untriaged open or auto-resolved-uninvestigated
 // episodes with active_triage_run_id IS NULL whose rule_id is in triageRuleIDs,
 // ordered by opened_seq ASC, alert_id ASC.
-func ReadEligibleTriageEpisodes(rd *store.Reader, triageRuleIDs map[string]bool) ([]EligibleTriageEpisode, error) {
+func ReadEligibleTriageEpisodes(rd StateQuerier, triageRuleIDs map[string]bool) ([]EligibleTriageEpisode, error) {
 	if len(triageRuleIDs) == 0 {
 		return nil, nil
 	}
@@ -866,7 +869,7 @@ type ActiveTriageClaim struct {
 }
 
 // ReadActiveTriageClaims returns episodes with a non-empty active_triage_run_id.
-func ReadActiveTriageClaims(rd *store.Reader) ([]ActiveTriageClaim, error) {
+func ReadActiveTriageClaims(rd StateQuerier) ([]ActiveTriageClaim, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil || !hasAlerts {
 		return nil, err
@@ -921,7 +924,7 @@ type TriageEpisodeState struct {
 }
 
 // ReadTriageEpisodeState returns the current triage state for alertID.
-func ReadTriageEpisodeState(rd *store.Reader, alertID string) (TriageEpisodeState, bool, error) {
+func ReadTriageEpisodeState(rd StateQuerier, alertID string) (TriageEpisodeState, bool, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil || !hasAlerts {
 		return TriageEpisodeState{}, false, err
@@ -990,7 +993,7 @@ func ReadTriageEpisodeState(rd *store.Reader, alertID string) (TriageEpisodeStat
 
 // HasActiveSilenceForItem reports whether an active (unexpired, unlifted) silence
 // in watch_silences covers the episode's rule/variables or tracking item.
-func HasActiveSilenceForItem(rd *store.Reader, ruleID, varsJSON, trackingItemID string, now time.Time) (bool, error) {
+func HasActiveSilenceForItem(rd StateQuerier, ruleID, varsJSON, trackingItemID string, now time.Time) (bool, error) {
 	silences, err := ReadActiveSilences(rd)
 	if err != nil {
 		return false, err
@@ -1012,7 +1015,7 @@ func HasActiveSilenceForItem(rd *store.Reader, ruleID, varsJSON, trackingItemID 
 
 // ReadTriageCorrelationContext formats recent active episodes and active silences
 // for inclusion in the triage brief's {{CORRELATION_CONTEXT}} placeholder.
-func ReadTriageCorrelationContext(rd *store.Reader, excludeAlertID string, now time.Time) (string, error) {
+func ReadTriageCorrelationContext(rd StateQuerier, excludeAlertID string, now time.Time) (string, error) {
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
 		return "", err

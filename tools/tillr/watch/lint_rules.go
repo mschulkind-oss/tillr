@@ -177,7 +177,7 @@ func lintRepoRuleFile(path string, kinds map[string]bool, seenIDs map[string]str
 		return nil
 	}
 	for _, k := range slices.Sorted(maps.Keys(doc)) {
-		if k != "rule" && k != "override" {
+		if k != "rule" && k != "override" && k != "source" {
 			fc.add(path, CodeWatchLintRuleSchema, fmt.Sprintf("unknown top-level key %q", k))
 		}
 	}
@@ -316,7 +316,7 @@ func lintRuleFile(path string, kinds map[string]bool, seenIDs map[string]string,
 		return nil
 	}
 	for _, k := range slices.Sorted(maps.Keys(doc)) {
-		if k != "rule" {
+		if k != "rule" && k != "source" {
 			fc.add(path, CodeWatchLintRuleSchema, fmt.Sprintf("unknown top-level key %q", k))
 		}
 	}
@@ -359,7 +359,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 
 	for _, k := range slices.Sorted(maps.Keys(table)) {
 		switch k {
-		case "id", "enabled", "scope", "severity", "variables", "reads", "when", "guidance", "delivery", "remedy":
+		case "id", "enabled", "scope", "severity", "variables", "source", "reads", "when", "guidance", "delivery", "remedy":
 		default:
 			emit(CodeWatchLintRuleSchema, fmt.Sprintf("%s: unknown key", k))
 		}
@@ -392,13 +392,15 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 		}
 	}
 
-	if scope, ok := table["scope"].(string); !ok || scope == "" {
-		emit(CodeWatchLintUnknownStage, "scope: expected core, charter:<name> or workflow:<name>")
+	r.Scope = "*"
+	if rawScope, present := table["scope"]; !present {
+	} else if scope, ok := rawScope.(string); !ok || scope == "" {
+		emit(CodeWatchLintUnknownStage, "scope: expected *, core, charter:<name> or workflow:<name>")
 	} else {
 		r.Scope = scope
 		prefix, name, _ := strings.Cut(scope, ":")
-		if scope != "core" && !((prefix == "charter" || prefix == "workflow") && name != "") {
-			emit(CodeWatchLintUnknownStage, fmt.Sprintf("scope: invalid scope %q (expected core, charter:<name> or workflow:<name>)", scope))
+		if scope != "*" && scope != "core" && !((prefix == "charter" || prefix == "workflow") && name != "") {
+			emit(CodeWatchLintUnknownStage, fmt.Sprintf("scope: invalid scope %q (expected *, core, charter:<name> or workflow:<name>)", scope))
 		}
 	}
 
@@ -517,10 +519,17 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 
 	// [rule.delivery]
 	deliveryMap, dOK := table["delivery"].(map[string]any)
-	if !dOK {
+	if _, present := table["delivery"]; !present {
+		r.Delivery = Delivery{Receiver: "*"}
+	} else if !dOK {
 		emit(CodeWatchLintForbiddenRemedy, "delivery: expected a table")
 	} else {
 		r.Delivery = lintRuleDelivery(deliveryMap, emit)
+	}
+	if rawSource, present := table["source"]; present {
+		if _, err := resolveRuleSource(rawSource, nil, false); err != nil {
+			emit(CodeWatchLintRuleSchema, fmt.Sprintf("source: %v", err))
+		}
 	}
 	if r.Delivery.Receiver == "triage" && isLivenessRule(r) {
 		emit(CodeWatchLintLivenessReceiver, "delivery.receiver: loop-liveness rule must not route to triage; use operator-session")
@@ -1212,9 +1221,10 @@ func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 			emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.%s: unknown key", k))
 		}
 	}
-	var d Delivery
-	if rec, ok := dMap["receiver"].(string); !ok || !isValidReceiver(rec) {
-		emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.receiver: expected foreground, subscribers, triage or operator-session, got %v", dMap["receiver"]))
+	d := Delivery{Receiver: "*"}
+	if _, present := dMap["receiver"]; !present {
+	} else if rec, ok := dMap["receiver"].(string); !ok || !isValidReceiver(rec) {
+		emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.receiver: expected *, foreground, subscribers, triage, operator-session or a <role> handle, got %v", dMap["receiver"]))
 	} else {
 		d.Receiver = rec
 	}
@@ -1226,7 +1236,7 @@ func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {
 			d.AlsoNotify = list
 			for _, v := range list {
 				if !isValidReceiver(v) {
-					emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.also_notify: receiver %q is not foreground, subscribers, triage or operator-session", v))
+					emit(CodeWatchLintForbiddenRemedy, fmt.Sprintf("delivery.also_notify: receiver %q is not *, foreground, subscribers, triage, operator-session or a <role> handle", v))
 				}
 			}
 		}

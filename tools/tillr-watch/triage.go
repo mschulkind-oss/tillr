@@ -35,7 +35,7 @@ func runClaimTriage(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
-			return refuseEpisodeOptions(ctx, *path, operands, err)
+			return refuseEpisodeOptions(ctx, &target{store: *path}, operands, err)
 		}
 		return err
 	}
@@ -95,7 +95,7 @@ func runRecordTriage(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
-			return refuseEpisodeOptions(ctx, *path, operands, err)
+			return refuseEpisodeOptions(ctx, &target{store: *path}, operands, err)
 		}
 		return err
 	}

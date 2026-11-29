@@ -44,31 +44,43 @@ func loadCLIRulesWithOptions(rulesPath, root, storePath string, noShipped bool, 
 	if !noShipped {
 		shipped = shippedRulesFS
 	}
-	repoDir := rulesPath
-	if repoDir != "" {
-		info, err := os.Stat(repoDir)
-		if err != nil {
-			return nil, err
-		}
-		if !info.IsDir() {
-			return nil, fmt.Errorf("%s: rules path must be a directory", repoDir)
-		}
-	} else {
-		if inferred := inferRepoRoot(root, storePath); inferred != "" {
-			candidate := filepath.Join(inferred, "config", "tillr", "watch")
-			info, err := os.Stat(candidate)
-			if err == nil {
-				if !info.IsDir() {
-					return nil, fmt.Errorf("%s: rules path must be a directory", candidate)
-				}
-				repoDir = candidate
-			} else if !os.IsNotExist(err) {
-				return nil, err
-			}
-		}
-		if noShipped && repoDir == "" {
-			return nil, fmt.Errorf("--no-shipped-rules requires --rules or an existing <root>/config/tillr/watch directory")
-		}
+	repoDir, err := repoRulesDir(rulesPath, root, storePath)
+	if err != nil {
+		return nil, err
+	}
+	if noShipped && repoDir == "" {
+		return nil, fmt.Errorf("--no-shipped-rules requires --rules or an existing <root>/config/tillr/watch directory")
 	}
 	return watch.LoadRuleLayersWithOptions(shipped, repoDir, opts)
+}
+
+// repoRulesDir answers the repository rules directory: --rules, else the
+// <root>/config/tillr/watch directory when it exists, else empty.
+func repoRulesDir(rulesPath, root, storePath string) (string, error) {
+	if rulesPath != "" {
+		info, err := os.Stat(rulesPath)
+		if err != nil {
+			return "", err
+		}
+		if !info.IsDir() {
+			return "", fmt.Errorf("%s: rules path must be a directory", rulesPath)
+		}
+		return rulesPath, nil
+	}
+	inferred := inferRepoRoot(root, storePath)
+	if inferred == "" {
+		return "", nil
+	}
+	candidate := filepath.Join(inferred, "config", "tillr", "watch")
+	info, err := os.Stat(candidate)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s: rules path must be a directory", candidate)
+	}
+	return candidate, nil
 }

@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
-	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watchlinks"
 )
 
@@ -58,7 +56,7 @@ var settlementColumnNames = []string{
 	"reopen_count_for_item",
 }
 
-func hasSettlementColumns(rd *store.Reader) (bool, error) {
+func hasSettlementColumns(rd StateQuerier) (bool, error) {
 	for _, col := range settlementColumnNames {
 		ok, err := alertEpisodesHasColumn(rd, col)
 		if err != nil {
@@ -106,7 +104,13 @@ func (a episodeAction) refuse(id string) error {
 	return fmt.Errorf("alert %s is %s", id, a.state)
 }
 
-func validateStoreSettleItem(rd *store.Reader, a episodeAction, id, itemID string) error {
+func validateStoreSettleItem(rd StateQuerier, a episodeAction, id, itemID string) error {
+	srd := storeReaderOf(rd)
+	if srd == nil {
+		// A standalone state file has no items table: any non-empty external
+		// reference settles (D-AW10).
+		return nil
+	}
 	hasItems, err := tableExists(rd, "items")
 	if err != nil {
 		return err
@@ -115,14 +119,14 @@ func validateStoreSettleItem(rd *store.Reader, a episodeAction, id, itemID strin
 		// Standalone watch store without an items table accepts any non-empty reference (D-AW10).
 		return nil
 	}
-	rec, err := definition.ForReader(rd)
+	rec, err := definition.ForReader(srd)
 	if err != nil {
 		return fmt.Errorf("%w: %w", a.refuse(id), err)
 	}
 	return validateStoreSettleItemWithItems(rd, a, id, itemID, rec.Parsed)
 }
 
-func validateStoreSettleItemWithItems(rd *store.Reader, a episodeAction, id, itemID string, d definition.Definition) error {
+func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, itemID string, d definition.Definition) error {
 	var hasEventSeq bool
 	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
 		return err
@@ -163,7 +167,7 @@ func validateStoreSettleItemWithItems(rd *store.Reader, a episodeAction, id, ite
 	return nil
 }
 
-func ensureAckColumns(tx *store.Tx, a episodeAction) error {
+func ensureAckColumns(tx StateWriter, a episodeAction) error {
 	if !a.hasLagPairCol {
 		if _, err := tx.Exec(`ALTER TABLE alert_episodes ADD COLUMN tracked_lag_pair TEXT`); err != nil {
 			return err
@@ -175,7 +179,7 @@ func ensureAckColumns(tx *store.Tx, a episodeAction) error {
 			{"acked_fingerprint", "TEXT"},
 			{"acked_lag_pair", "TEXT"},
 		} {
-			exists, err := alertEpisodesHasColumn(tx.Reader(), col.name)
+			exists, err := alertEpisodesHasColumn(tx, col.name)
 			if err != nil {
 				return err
 			}
@@ -197,7 +201,7 @@ func (e Evaluator) NeedsAckMigration(ctx context.Context, id, by string) (bool, 
 		return false, nil
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		a, err := readEpisodeAction(rd, id)
 		if err != nil {
 			return err
@@ -238,7 +242,7 @@ func (e Evaluator) NeedsInvestigateMigration(ctx context.Context, id, by, cause,
 		return false, nil
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		a, err := readEpisodeAction(rd, id)
 		if err != nil {
 			return err
@@ -262,7 +266,7 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 		return false, nil
 	}
 	var need bool
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
 		a, err := readEpisodeAction(rd, id)
 		if err != nil {
 			return err
@@ -320,7 +324,7 @@ func checkSettleConflict(a episodeAction, id string, opts SettleOptions) error {
 // acked_seq, acked_fingerprint, and acked_lag_pair) and moves settlement_state
 // from uninvestigated to investigating. It does not evaluate rules.
 func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -354,7 +358,7 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 			return nil
 		})
 	}
-	return e.act(ctx, id, acknowledgedKind, func(tx *store.Tx, a episodeAction, now time.Time) error {
+	return e.act(ctx, id, acknowledgedKind, func(tx StateWriter, a episodeAction, now time.Time) error {
 		if by == "" {
 			return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
 		}
@@ -366,7 +370,7 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 		}
 		ackedSeq := a.lastObservedSeq
 		if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-			headSeq, err := tx.Reader().EventHeadSeq()
+			headSeq, err := stateHeadSeq(tx)
 			if err != nil {
 				return err
 			}
@@ -387,7 +391,7 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 // Investigate records the established cause and evidence on an episode in any
 // state (including resolved), moving settlement_state to investigated.
 func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence string) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -410,7 +414,7 @@ func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence stri
 			return nil
 		})
 	}
-	return e.act(ctx, id, investigatedKind, func(tx *store.Tx, a episodeAction, now time.Time) error {
+	return e.act(ctx, id, investigatedKind, func(tx StateWriter, a episodeAction, now time.Time) error {
 		if err := validateInvestigationFields(a, id, by, cause, evidence); err != nil {
 			return err
 		}
@@ -432,7 +436,7 @@ func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence stri
 // Settle records an episode's settlement outcome (fix-rule or fix-fault) and
 // verified queue item, plus single-instance settled watermarks.
 func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -481,8 +485,8 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			return inline, nil
 		}, opts)
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		a, err := readEpisodeAction(tx.Reader(), id)
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		a, err := readEpisodeAction(tx, id)
 		if err != nil {
 			return err
 		}
@@ -500,7 +504,7 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		} else if a.settlementState != "investigated" {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
-		if err := validateStoreSettleItem(tx.Reader(), a, id, opts.ItemID); err != nil {
+		if err := validateStoreSettleItem(tx, a, id, opts.ItemID); err != nil {
 			return err
 		}
 		if !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol {
@@ -509,7 +513,7 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		now := e.now()
 		settledSeq := a.lastObservedSeq
 		if a.trackedLagPair.Valid && a.trackedLagPair.String != "" {
-			headSeq, err := tx.Reader().EventHeadSeq()
+			headSeq, err := stateHeadSeq(tx)
 			if err != nil {
 				return err
 			}
@@ -583,13 +587,13 @@ func silenceTime(input string, now time.Time) (time.Time, error) {
 // RefuseEpisode reports an invalid command option alongside the episode state
 // without editing the store.
 func (e Evaluator) RefuseEpisode(ctx context.Context, id string, reason error) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.refuseEpisode(id, reason)
 	}
-	return e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	return e.watchState().ReadState(ctx, func(rd StateReader) error {
 		a, err := readEpisodeAction(rd, id)
 		if err != nil {
 			return err
@@ -598,7 +602,7 @@ func (e Evaluator) RefuseEpisode(ctx context.Context, id string, reason error) e
 	})
 }
 
-func readEpisodeAction(rd *store.Reader, id string) (episodeAction, error) {
+func readEpisodeAction(rd StateQuerier, id string) (episodeAction, error) {
 	var a episodeAction
 	hasAlerts, err := tableExists(rd, "alert_episodes")
 	if err != nil {
@@ -663,9 +667,9 @@ func readEpisodeAction(rd *store.Reader, id string) (episodeAction, error) {
 	return a, nil
 }
 
-func (e Evaluator) act(ctx context.Context, id, kind string, change func(*store.Tx, episodeAction, time.Time) error) error {
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		a, err := readEpisodeAction(tx.Reader(), id)
+func (e Evaluator) act(ctx context.Context, id, kind string, change func(StateWriter, episodeAction, time.Time) error) error {
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		a, err := readEpisodeAction(tx, id)
 		if err != nil {
 			return err
 		}
@@ -677,15 +681,15 @@ func (e Evaluator) act(ctx context.Context, id, kind string, change func(*store.
 	})
 }
 
-func appendAlert(tx *store.Tx, id, kind string, now time.Time, body map[string]any) error {
+func appendAlert(tx StateWriter, id, kind string, now time.Time, body map[string]any) error {
 	_, err := appendAlertSeq(tx, id, kind, now, body)
 	return err
 }
 
-func appendAlertSeq(tx *store.Tx, id, kind string, now time.Time, body map[string]any) (int64, error) {
+func appendAlertSeq(tx StateWriter, id, kind string, now time.Time, body map[string]any) (int64, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return 0, err
 	}
-	return tx.Append(event.Event{Kind: kind, At: now, ObjectType: "alert", ObjectID: &id, Payload: payload})
+	return tx.AppendNotice(StateEvent{Kind: kind, At: now, ObjectType: "alert", ObjectID: id, Payload: payload})
 }

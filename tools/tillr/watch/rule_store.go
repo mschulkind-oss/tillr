@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -36,7 +35,7 @@ type EffectiveRule struct {
 
 // EffectiveRules returns the validated effective rules in ID order with their source.
 // A stored rule replaces the whole file or shipped rule of the same ID, even when disabled.
-func EffectiveRules(rd *store.Reader, fileRules []Rule) ([]EffectiveRule, error) {
+func EffectiveRules(rd StateQuerier, fileRules []Rule) ([]EffectiveRule, error) {
 	stored, err := ReadStoredRules(rd)
 	if err != nil {
 		return nil, err
@@ -62,12 +61,12 @@ func EffectiveRules(rd *store.Reader, fileRules []Rule) ([]EffectiveRule, error)
 
 // ReadEffectiveRules returns the validated rules in ID order. A stored rule
 // replaces the whole file rule, even when disabled. It never migrates the store.
-func ReadEffectiveRules(rd *store.Reader, fileRules []Rule) ([]Rule, error) {
+func ReadEffectiveRules(rd StateQuerier, fileRules []Rule) ([]Rule, error) {
 	rules, _, err := readEffectiveRules(rd, fileRules)
 	return rules, err
 }
 
-func readEffectiveRules(rd *store.Reader, fileRules []Rule) ([]Rule, map[string]bool, error) {
+func readEffectiveRules(rd StateQuerier, fileRules []Rule) ([]Rule, map[string]bool, error) {
 	effective, err := EffectiveRules(rd, fileRules)
 	if err != nil {
 		return nil, nil, err
@@ -84,14 +83,15 @@ func readEffectiveRules(rd *store.Reader, fileRules []Rule) ([]Rule, map[string]
 }
 
 type storedRuleKey struct {
-	id, text string
+	id, text   string
+	standalone bool
 }
 
 var storedRuleCache sync.Map
 
 // ReadStoredRules returns validated stored rules in ID order. A store without
 // watch_rule_overrides has no stored rules, so readers need not migrate the store.
-func ReadStoredRules(rd *store.Reader) ([]Rule, error) {
+func ReadStoredRules(rd StateQuerier) ([]Rule, error) {
 	rows, err := rd.Query(`SELECT rule_id, rule_toml FROM watch_rule_overrides ORDER BY rule_id`)
 	if err != nil {
 		if isMissingTableError(err, "watch_rule_overrides") {
@@ -106,13 +106,18 @@ func ReadStoredRules(rd *store.Reader) ([]Rule, error) {
 		if err := rows.Scan(&id, &text); err != nil {
 			return nil, err
 		}
-		key := storedRuleKey{id: id, text: text}
+		_, standalone := rd.(stateTabler)
+		key := storedRuleKey{id: id, text: text, standalone: standalone}
 		if cached, ok := storedRuleCache.Load(key); ok {
 			stored = append(stored, cached.(Rule))
 			continue
 		}
 		source := fmt.Sprintf("store (stored rule %q)", id)
-		rules, err := LoadRuleDocument(source, []byte(text))
+		load := LoadRuleDocument
+		if standalone {
+			load = LoadStandaloneRuleDocument
+		}
+		rules, err := load(source, []byte(text))
 		if err != nil {
 			return nil, err
 		}
@@ -129,7 +134,7 @@ func isMissingTableError(err error, table string) bool {
 	return err != nil && strings.Contains(err.Error(), "no such table: "+table)
 }
 
-func tableExists(rd *store.Reader, table string) (bool, error) {
+func tableExists(rd StateQuerier, table string) (bool, error) {
 	var exists bool
 	err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)`, table).Scan(&exists)
 	return exists, err
@@ -138,7 +143,9 @@ func tableExists(rd *store.Reader, table string) (bool, error) {
 // RuleStore writes rule overrides and their events in one store transaction.
 // FileRules are the validated baseline rules loaded from --rules.
 type RuleStore struct {
-	Store     *store.Store
+	Store *store.Store
+	// State is a standalone watch state, used when Store is nil.
+	State     WatchState
 	FileRules []Rule
 	Clock     func() time.Time
 }
@@ -154,11 +161,15 @@ func (s RuleStore) Add(ctx context.Context, source string, doc []byte, by string
 	if by == "" {
 		return fmt.Errorf("--by is required and must not be empty")
 	}
-	rules, err := LoadRuleDocument(source, doc)
+	load := LoadRuleDocument
+	if s.Store == nil && s.State != nil {
+		load = LoadStandaloneRuleDocument
+	}
+	rules, err := load(source, doc)
 	if err != nil {
 		return err
 	}
-	return s.change(ctx, by, func(tx *store.Tx, _ []EffectiveRule, now time.Time) error {
+	return s.change(ctx, by, func(tx StateWriter, _ []EffectiveRule, now time.Time) error {
 		return setRules(tx, rules, by, now)
 	})
 }
@@ -167,7 +178,7 @@ func (s RuleStore) Tune(ctx context.Context, id string, sets []string, by string
 	if len(sets) == 0 {
 		return fmt.Errorf("tune requires at least one --set")
 	}
-	return s.change(ctx, by, func(tx *store.Tx, effective []EffectiveRule, now time.Time) error {
+	return s.change(ctx, by, func(tx StateWriter, effective []EffectiveRule, now time.Time) error {
 		i := slices.IndexFunc(effective, func(r EffectiveRule) bool { return r.ID == id })
 		if i < 0 {
 			return fmt.Errorf("no effective rule %q", id)
@@ -185,7 +196,11 @@ func (s RuleStore) Tune(ctx context.Context, id string, sets []string, by string
 		if err != nil {
 			return err
 		}
-		rules, err := LoadRuleDocument("store", text)
+		load := LoadRuleDocument
+		if s.Store == nil && s.State != nil {
+			load = LoadStandaloneRuleDocument
+		}
+		rules, err := load("store", text)
 		if err != nil {
 			return err
 		}
@@ -194,7 +209,7 @@ func (s RuleStore) Tune(ctx context.Context, id string, sets []string, by string
 }
 
 func (s RuleStore) Reset(ctx context.Context, id, by string) error {
-	return s.change(ctx, by, func(tx *store.Tx, effective []EffectiveRule, now time.Time) error {
+	return s.change(ctx, by, func(tx StateWriter, effective []EffectiveRule, now time.Time) error {
 		if !slices.ContainsFunc(effective, func(r EffectiveRule) bool { return r.ID == id && r.Source == "store" }) {
 			return fmt.Errorf("no stored rule %q", id)
 		}
@@ -205,6 +220,9 @@ func (s RuleStore) Reset(ctx context.Context, id, by string) error {
 		if err != nil {
 			return err
 		}
+		if changeSeq, err = ruleChangeBaselineSeq(tx, changeSeq); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ruleBaselinesDDL); err != nil {
 			return err
 		}
@@ -212,12 +230,19 @@ func (s RuleStore) Reset(ctx context.Context, id, by string) error {
 	})
 }
 
-func (s RuleStore) change(ctx context.Context, by string, apply func(*store.Tx, []EffectiveRule, time.Time) error) error {
+func (s RuleStore) change(ctx context.Context, by string, apply func(StateWriter, []EffectiveRule, time.Time) error) error {
 	if by == "" {
 		return fmt.Errorf("--by is required and must not be empty")
 	}
-	return s.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		effective, err := EffectiveRules(tx.Reader(), s.FileRules)
+	var state WatchState = s.State
+	if s.Store != nil {
+		state = StoreState{Store: s.Store}
+	}
+	if state == nil {
+		return fmt.Errorf("watch: RuleStore requires Store or State")
+	}
+	return state.WriteState(ctx, func(tx StateWriter) error {
+		effective, err := EffectiveRules(tx, s.FileRules)
 		if err != nil {
 			return err
 		}
@@ -225,7 +250,7 @@ func (s RuleStore) change(ctx context.Context, by string, apply func(*store.Tx, 
 	})
 }
 
-func setRules(tx *store.Tx, rules []Rule, by string, now time.Time) error {
+func setRules(tx StateWriter, rules []Rule, by string, now time.Time) error {
 	if len(rules) == 0 {
 		return nil
 	}
@@ -251,6 +276,9 @@ rule_toml=excluded.rule_toml, set_by=excluded.set_by, set_at=excluded.set_at`, r
 		if err != nil {
 			return err
 		}
+		if changeSeq, err = ruleChangeBaselineSeq(tx, changeSeq); err != nil {
+			return err
+		}
 		if err := updateBaselineForRule(tx, r, changeSeq, now.UnixMilli()); err != nil {
 			return err
 		}
@@ -258,12 +286,23 @@ rule_toml=excluded.rule_toml, set_by=excluded.set_by, set_at=excluded.set_at`, r
 	return nil
 }
 
-func appendRuleChange(tx *store.Tx, kind, id, by string, now time.Time) (int64, error) {
+func appendRuleChange(tx StateWriter, kind, id, by string, now time.Time) (int64, error) {
 	payload, err := json.Marshal(map[string]string{"rule_id": id, "by": by})
 	if err != nil {
 		return 0, err
 	}
-	return tx.Append(event.Event{Kind: kind, ObjectType: "rule", ObjectID: &id, Payload: payload, At: now})
+	return tx.AppendNotice(StateEvent{Kind: kind, ObjectType: "rule", ObjectID: id, Payload: payload, At: now})
+}
+
+// ruleChangeBaselineSeq answers the observation sequence a rule change
+// baselines at. The tillr store numbers its notices and observations in one
+// sequence, so the change's own notice is that point; a standalone state file
+// numbers notices apart from its source, so the point is the source head.
+func ruleChangeBaselineSeq(tx StateWriter, changeSeq int64) (int64, error) {
+	if storeTxOf(tx) != nil {
+		return changeSeq, nil
+	}
+	return stateHeadSeq(tx)
 }
 
 func setRuleKey(table map[string]any, set string) error {

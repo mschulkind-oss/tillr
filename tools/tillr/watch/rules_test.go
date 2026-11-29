@@ -2,12 +2,14 @@ package watch
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -172,7 +174,6 @@ func TestWatchRuleRefusals(t *testing.T) {
 		{"top-level", "[[rule]]", "other = 1\n[[rule]]", "other"},
 		{"missing-id", `id = "case"`, "", "id"},
 		{"missing-events", `events = ["test.watch"]`, "", "reads.events"},
-		{"missing-receiver", `receiver = "foreground"`, "", "delivery.receiver"},
 		{"wrong-projections-type", "[rule.when]", "projections = 'items'\n[rule.when]", "reads.projections"},
 		{"unknown-when", "threshold = 1", "threshold = 1\nunknown = true", "when.unknown"},
 		{"rule", "severity", "severty", "severty"},
@@ -184,11 +185,10 @@ func TestWatchRuleRefusals(t *testing.T) {
 		{"nested-remedy", `pattern = "count_in_window"`, "pattern = 'lag_behind'\nopaque = [{nested={remedy=false}}]", "when.opaque[0].nested.remedy"},
 		{"drain-receiver", `receiver = "foreground"`, `receiver = "drain:design"`, "delivery.receiver"},
 		{"drain-notify", `receiver = "foreground"`, "receiver = 'foreground'\nalso_notify = ['subscribers', 'drain:build']", "delivery.also_notify"},
-		{"other-receiver", `receiver = "foreground"`, `receiver = "build"`, "delivery.receiver"},
+		{"other-receiver", `receiver = "foreground"`, `receiver = "build role"`, "delivery.receiver"},
 		{"wrong-notify-type", `receiver = "foreground"`, "receiver = 'foreground'\nalso_notify = [1]", "delivery.also_notify"},
 		{"record-not-event", `"test.watch"`, `"drain.decision"`, "reads.events"},
 		{"no-events", `["test.watch"]`, `[]`, "reads.events"},
-		{"missing-scope", `scope = "workflow:*"`, "", "scope"},
 		{"empty-scope-name", `scope = "workflow:*"`, `scope = "workflow:"`, "scope"},
 		{"bad-severity", `severity = "warning"`, `severity = "critical"`, "severity"},
 		{"bad-enabled", "[[rule]]", "[[rule]]\nenabled = 'true'", "enabled"},
@@ -478,5 +478,142 @@ func TestLoadRuleLayersAllowUnregisteredKinds(t *testing.T) {
 	}
 	if gotValid.evaluatorReason() != "" {
 		t.Fatalf("valid evaluatorReason = %q", gotValid.evaluatorReason())
+	}
+}
+
+const standaloneRuleBody = `
+[[rule]]
+id = "case"
+severity = "warning"
+%s
+[rule.reads]
+events = ["test.watch"]
+[rule.when]
+pattern = "count_in_window"
+group_by = "detail.item-id"
+threshold = 1
+window = "90s"
+[rule.guidance]
+summary = "Found {{count}}"
+check = ["look"]
+do = ["consider"]
+`
+
+func TestRuleOptionalScopeDeliveryAndImplicitSource(t *testing.T) {
+	register(t, "test.watch")
+	dir := t.TempDir()
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, ""))
+	rules, err := LoadRules(dir)
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("rules=%+v err=%v", rules, err)
+	}
+	r := rules[0]
+	if r.Scope != "*" || r.Delivery.Receiver != "*" {
+		t.Fatalf("defaults: scope=%q receiver=%q", r.Scope, r.Delivery.Receiver)
+	}
+	if r.Source.Type != RuleSourceTypeTillr || !r.Source.Implicit {
+		t.Fatalf("store-mode source: %+v", r.Source)
+	}
+}
+
+func TestRuleDeliveryAcceptsRoleHandles(t *testing.T) {
+	register(t, "test.watch")
+	for _, recv := range []string{"*", "builder", "reviewer-2", "foreground", "operator-session"} {
+		dir := t.TempDir()
+		put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.delivery]\nreceiver = \""+recv+"\"\nalso_notify = [\"builder\"]\n"))
+		rules, err := LoadRules(dir)
+		if err != nil || len(rules) != 1 || rules[0].Delivery.Receiver != recv {
+			t.Fatalf("receiver %q: rules=%+v err=%v", recv, rules, err)
+		}
+	}
+}
+
+func TestReceiverMatchesOwnerRoles(t *testing.T) {
+	for _, tc := range []struct {
+		receiver, owner string
+		want            bool
+	}{
+		{"*", "builder", true}, {"*", "triage", true}, {"*", "operator-session", true},
+		{"builder", "builder", true}, {"builder", "reviewer", false}, {"builder", "foreground", false},
+		{"foreground", "foreground", true}, {"foreground", "builder", true},
+		{"triage", "tillr-triage", true}, {"operator-session", "operator-session", true},
+		{"foreground", "operator-session", true}, {"subscribers", "subscribers", false},
+	} {
+		if got := receiverMatchesOwner(tc.receiver, tc.owner); got != tc.want {
+			t.Errorf("receiverMatchesOwner(%q, %q) = %v, want %v", tc.receiver, tc.owner, got, tc.want)
+		}
+	}
+}
+
+func TestRuleSourceAliasAndInline(t *testing.T) {
+	register(t, "test.watch")
+	dir := t.TempDir()
+	put(t, dir, "rule.toml", `[source.api]
+type = "jsonl"
+path = ".logs/events.jsonl"
+kind_field = "event"
+`+fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"api\"\n"))
+	rules, err := LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("alias: rules=%+v err=%v", rules, err)
+	}
+	src := rules[0].Source
+	if src.Type != RuleSourceTypeJSONL || src.Alias != "api" || src.Implicit || src.Config["path"] != ".logs/events.jsonl" || src.Config["kind_field"] != "event" {
+		t.Fatalf("alias source: %+v", src)
+	}
+
+	dir = t.TempDir()
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"log\"\npath = \"a.log\"\nmatch = \"x\"\n"))
+	rules, err = LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
+	if err != nil || rules[0].Source.Type != RuleSourceTypeLog || rules[0].Source.Alias != "" {
+		t.Fatalf("inline: rules=%+v err=%v", rules, err)
+	}
+}
+
+func TestRuleSourceRefusals(t *testing.T) {
+	register(t, "test.watch")
+	for _, tc := range []struct{ name, doc, want string }{
+		{"unknown-alias", fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"nope\"\n"), "no [source.nope]"},
+		{"unknown-type", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"ftp\"\n"), "unknown source type"},
+		{"missing-path", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"jsonl\"\n"), "path: required"},
+		{"unknown-key", fmt.Sprintf(standaloneRuleBody, "[rule.source]\ntype = \"git\"\nrepo = \".\"\nbogus = 1\n"), "bogus: unknown key"},
+		{"name-plus-key", "[source.a]\ntype = \"git\"\nrepo = \".\"\n" + fmt.Sprintf(standaloneRuleBody, "[rule.source]\nname = \"a\"\ntype = \"git\"\n"), "holds no other key"},
+		{"bad-alias-table", "[source.a]\ntype = \"nope\"\n" + fmt.Sprintf(standaloneRuleBody, ""), "source.a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, "rule.toml", tc.doc)
+			rules, err := LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
+			if rules != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q: rules=%+v err=%v", tc.want, rules, err)
+			}
+		})
+	}
+}
+
+func TestRuleWithoutSourceRefusedWithoutStore(t *testing.T) {
+	register(t, "test.watch")
+	dir := t.TempDir()
+	put(t, dir, "rule.toml", fmt.Sprintf(standaloneRuleBody, ""))
+	rules, err := LoadRuleLayersWithOptions(nil, dir, RuleLoadOptions{NoTillrStore: true})
+	if rules != nil || err == nil || !strings.Contains(err.Error(), "[rule.source]") || !strings.Contains(err.Error(), `rule "case"`) {
+		t.Fatalf("rules=%+v err=%v", rules, err)
+	}
+}
+
+func TestShippedRulesNeedExplicitRequestWithoutStore(t *testing.T) {
+	register(t, "test.watch")
+	shipped := fstest.MapFS{"a.toml": {Data: []byte(fmt.Sprintf(standaloneRuleBody, ""))}}
+	rules, err := LoadRuleLayersWithOptions(shipped, "", RuleLoadOptions{NoTillrStore: true})
+	if err != nil || len(rules) != 0 {
+		t.Fatalf("default: rules=%+v err=%v", rules, err)
+	}
+	rules, err = LoadRuleLayersWithOptions(shipped, "", RuleLoadOptions{NoTillrStore: true, IncludeShipped: true})
+	if err != nil || len(rules) != 1 || rules[0].Source.Type != RuleSourceTypeTillr {
+		t.Fatalf("explicit: rules=%+v err=%v", rules, err)
+	}
+	rules, err = LoadRuleLayersWithOptions(shipped, "", RuleLoadOptions{})
+	if err != nil || len(rules) != 1 {
+		t.Fatalf("store mode: rules=%+v err=%v", rules, err)
 	}
 }

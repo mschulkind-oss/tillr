@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
-
-	"github.com/mschulkind-oss/tillr/store"
 )
 
 // DefaultUnsettledRemindAfter is the default interval after which an unsettled
@@ -36,7 +34,7 @@ type UnsettledReminder struct {
 
 // Pending returns pending alerts for owner in notice sequence order.
 func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return nil, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -48,7 +46,8 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 	triageOwner := isTriageOwner(owner)
 	acceptsEscalations := ownerAcceptsEscalations(owner)
 	var notices []Notice
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+		t := noticeTables(rd)
 		hasSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
 		if err != nil {
 			return err
@@ -83,16 +82,16 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 		}
 		rows, err := rd.Query(`WITH latest_notice AS (
       SELECT n.object_id AS alert_id, MAX(n.seq) AS seq
-      FROM events n
+      FROM `+t.Events+` n
       WHERE n.kind IN (?,?,?)
-        AND n.seq > COALESCE((SELECT seen_seq FROM foreground_delivery WHERE owner_handle=?),0)
+        AND n.seq > COALESCE((SELECT seen_seq FROM `+t.Delivery+` WHERE owner_handle=?),0)
         AND n.object_id IS NOT NULL
       GROUP BY n.object_id
    )
    SELECT v.seq,v.kind,a.alert_id,a.rule_id,a.state,`+settlementExpr+`,`+activeTriageExpr+`,`+escalatedExpr+`,`+triageStateExpr+`,a.bundle_json
    FROM latest_notice m
    JOIN alert_episodes a ON a.alert_id=m.alert_id
-   JOIN events v ON v.seq=m.seq
+   JOIN `+t.Events+` v ON v.seq=m.seq
    ORDER BY v.seq`, openedKind, reopenedKind, escalatedKind, owner)
 		if err != nil {
 			return err
@@ -158,6 +157,10 @@ func ownerAcceptsEscalations(owner string) bool {
 
 func receiverMatchesOwner(receiver, owner string) bool {
 	switch {
+	case receiver == "*":
+		return true
+	case receiver != "" && receiver == owner && !isBuiltinReceiver(receiver):
+		return true
 	case isTriageOwner(owner):
 		return receiver == "triage"
 	case owner == "operator-session":
@@ -165,6 +168,14 @@ func receiverMatchesOwner(receiver, owner string) bool {
 	default:
 		return receiver == "foreground"
 	}
+}
+
+func isBuiltinReceiver(receiver string) bool {
+	switch receiver {
+	case "foreground", "subscribers", "triage", "operator-session":
+		return true
+	}
+	return false
 }
 
 func rulesForOwner(owner string, rules []Rule) map[string]bool {
@@ -179,15 +190,16 @@ func rulesForOwner(owner string, rules []Rule) map[string]bool {
 
 // Seen confirms a printed cursor without changing alert state.
 func (e Evaluator) Seen(ctx context.Context, owner string, seq int64) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.seen(owner, seq)
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
 		var shown, seen int64
-		err := tx.QueryRow(`SELECT shown_seq,seen_seq FROM foreground_delivery WHERE owner_handle=?`, owner).Scan(&shown, &seen)
+		err := tx.QueryRow(`SELECT shown_seq,seen_seq FROM `+t.Delivery+` WHERE owner_handle=?`, owner).Scan(&shown, &seen)
 		if err != nil && err != sql.ErrNoRows {
 			return err
 		}
@@ -200,36 +212,38 @@ func (e Evaluator) Seen(ctx context.Context, owner string, seq int64) error {
 		if seq <= seen {
 			return nil
 		}
-		_, err = tx.Exec(`UPDATE foreground_delivery SET seen_seq=? WHERE owner_handle=?`, seq, owner)
+		_, err = tx.Exec(`UPDATE `+t.Delivery+` SET seen_seq=? WHERE owner_handle=?`, seq, owner)
 		return err
 	})
 }
 
 // Shown records successful printing, never confirmation.
 func (e Evaluator) Shown(ctx context.Context, owner string, seq int64) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.shown(owner, seq)
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO foreground_delivery(owner_handle,shown_seq) VALUES (?,?)
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
+		_, err := tx.Exec(`INSERT INTO `+t.Delivery+`(owner_handle,shown_seq) VALUES (?,?)
    ON CONFLICT(owner_handle) DO UPDATE SET shown_seq=MAX(shown_seq,excluded.shown_seq) WHERE shown_seq<excluded.shown_seq`, owner, seq)
 		return err
 	})
 }
 
 func (e Evaluator) BeginWait(ctx context.Context, owner string) (time.Time, error) {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return time.Time{}, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		return e.mem.beginWait(owner, e.now()), nil
 	}
 	now := e.now()
-	err := e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO foreground_delivery(owner_handle,waiting_since,last_wait_at) VALUES (?,?,?)
+	err := e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
+		_, err := tx.Exec(`INSERT INTO `+t.Delivery+`(owner_handle,waiting_since,last_wait_at) VALUES (?,?,?)
    ON CONFLICT(owner_handle) DO UPDATE SET waiting_since=excluded.waiting_since,last_wait_at=excluded.last_wait_at`, owner, now.UnixMilli(), now.UnixMilli())
 		return err
 	})
@@ -237,15 +251,16 @@ func (e Evaluator) BeginWait(ctx context.Context, owner string) (time.Time, erro
 }
 
 func (e Evaluator) EndWait(ctx context.Context, owner string, start time.Time) error {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
 		e.mem.endWait(owner, start, e.now())
 		return nil
 	}
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE foreground_delivery SET waiting_since=NULL,last_wait_at=? WHERE owner_handle=? AND waiting_since=?`, e.now().UnixMilli(), owner, start.UnixMilli())
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		t := noticeTables(tx)
+		_, err := tx.Exec(`UPDATE `+t.Delivery+` SET waiting_since=NULL,last_wait_at=? WHERE owner_handle=? AND waiting_since=?`, e.now().UnixMilli(), owner, start.UnixMilli())
 		return err
 	})
 }
@@ -254,7 +269,7 @@ func (e Evaluator) EndWait(ctx context.Context, owner string, start time.Time) e
 // or escalated to the operating session whose reminder interval has elapsed.
 // Episodes escalated to the owner or already pending for owner are excluded.
 func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindAfter time.Duration) ([]UnsettledReminder, error) {
-	if e.Store == nil {
+	if e.watchState() == nil {
 		if e.Source == nil {
 			return nil, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
@@ -268,7 +283,8 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 	}
 	now := e.now()
 	var reminders []UnsettledReminder
-	err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+	err := e.watchState().ReadState(ctx, func(rd StateReader) error {
+		t := noticeTables(rd)
 		hasAlerts, err := tableExists(rd, "alert_episodes")
 		if err != nil || !hasAlerts {
 			return err
@@ -289,7 +305,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
-		hasDelivery, err := tableExists(rd, "foreground_delivery")
+		hasDelivery, err := tableExists(rd, t.Delivery)
 		if err != nil {
 			return err
 		}
@@ -321,14 +337,14 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if hasDelivery {
 			query += ` AND NOT (
 				(a.state = 'open' AND EXISTS (
-					SELECT 1 FROM events v
+					SELECT 1 FROM ` + t.Events + ` v
 					WHERE v.object_id = a.alert_id AND v.kind IN (?, ?)
-					  AND v.seq > COALESCE((SELECT seen_seq FROM foreground_delivery WHERE owner_handle = ?), 0)
+					  AND v.seq > COALESCE((SELECT seen_seq FROM ` + t.Delivery + ` WHERE owner_handle = ?), 0)
 				))
 				OR EXISTS (
-					SELECT 1 FROM events v
+					SELECT 1 FROM ` + t.Events + ` v
 					WHERE v.object_id = a.alert_id AND v.kind = ?
-					  AND v.seq > COALESCE((SELECT seen_seq FROM foreground_delivery WHERE owner_handle = ?), 0)
+					  AND v.seq > COALESCE((SELECT seen_seq FROM ` + t.Delivery + ` WHERE owner_handle = ?), 0)
 				)
 			)`
 			args = append(args, openedKind, reopenedKind, owner, escalatedKind, owner)
@@ -384,12 +400,12 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 // MarkReminded stamps last_reminded_at on the given episodes to prevent
 // repeated reminders until unsettled_remind_after elapses again.
 func (e Evaluator) MarkReminded(ctx context.Context, alertIDs []string) error {
-	if len(alertIDs) == 0 || e.Store == nil {
+	if len(alertIDs) == 0 || e.watchState() == nil {
 		return nil
 	}
 	nowMs := e.now().UnixMilli()
-	return e.Store.WriteTx(ctx, func(tx *store.Tx) error {
-		hasReminded, err := alertEpisodesHasColumn(tx.Reader(), "last_reminded_at")
+	return e.watchState().WriteState(ctx, func(tx StateWriter) error {
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
 		if err != nil || !hasReminded {
 			return err
 		}
