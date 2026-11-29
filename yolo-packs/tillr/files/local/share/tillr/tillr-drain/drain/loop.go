@@ -3423,7 +3423,16 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		previous := decision.Returned.WorkerSession.HeadSHA
 		// An evaluator can ask for evidence without asking for a code change.
 		// Keep the real base guard above, but let that retained commit be judged again.
-		noNewCommit = noNewCommit || (headSHA == previous && judgedCandidateReturn(decision) == nil)
+		// An equal hash is "nothing changed" only for a head a gate or judge verdict already
+		// answered: a commit an earlier attempt left (a conflict repair, say) and nobody judged
+		// is this attempt's candidate, not a no-commit refusal.
+		if !noNewCommit && headSHA == previous && judgedCandidateReturn(decision) == nil {
+			judged, err := l.headJudged(ctx, request.ItemID, target, headSHA)
+			if err != nil {
+				return laneOutcome{err: err}
+			}
+			noNewCommit = judged
+		}
 	}
 	if noNewCommit {
 		paths, err := l.uncommittedPaths(ctx, target)

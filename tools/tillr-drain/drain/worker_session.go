@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -585,6 +586,29 @@ func returnedNodeSource(r *store.Reader, itemID string, from, before int, node s
 		return 0, false, err
 	}
 	return source, true, nil
+}
+
+// headJudged reports whether the lane's head was already answered by a gate verdict
+// (bound to its tree) or an item verdict (evaluated at it).
+func (l *Loop) headJudged(ctx context.Context, itemID, target, headSHA string) (bool, error) {
+	if l.cfg.Store == "" {
+		return false, nil
+	}
+	tree, err := l.revParse(ctx, target, headSHA+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	var judged bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		judged, err = runhistory.HeadJudged(r, itemID, headSHA, tree)
+		return err
+	})
+	return judged, err
 }
 
 // judgedCandidateReturn identifies a retained candidate, not merely a resumed conversation.

@@ -1,0 +1,28 @@
+package runhistory
+
+import (
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// HeadJudged reports whether an item's lane head was already judged: an item verdict
+// evaluated that head, or a gate verdict for the item bound its tree or answered a run whose
+// offered candidate was that head. A returned attempt that ends on the head an earlier session
+// left is a new candidate when none exists — that commit was never offered — and an unchanged
+// repeat only when one does.
+func HeadJudged(r *store.Reader, itemID, headSHA, treeSHA string) (bool, error) {
+	if itemID == "" || headSHA == "" {
+		return false, nil
+	}
+	var judged bool
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? AND json_extract(payload, '$.evaluated_head') = ?)
+		OR EXISTS(SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND ? <> '' AND json_extract(payload, '$.tree_sha') = ?)
+		OR EXISTS(SELECT 1 FROM events g JOIN events c ON c.object_type = 'run' AND c.object_id = g.object_id
+			WHERE g.kind = ? AND g.object_type = 'run' AND c.kind = ? AND json_extract(c.payload, '$.item_id') = ? AND json_extract(c.payload, '$.head_sha') = ?)`,
+		item.VerdictRecordKind, itemID, headSHA,
+		storelog.GateVerdictKind, itemID, treeSHA, treeSHA,
+		storelog.GateVerdictKind, CandidateReadyKind, itemID, headSHA,
+	).Scan(&judged)
+	return judged, err
+}

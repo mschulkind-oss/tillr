@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,6 +154,88 @@ func TestRestartOffersAlreadyCommittedWork(t *testing.T) {
 				}
 				return nil
 			})
+		})
+	}
+}
+
+// TestReturnedAttemptEndingOnAnUnjudgedRepairCommitIsGated reproduces a returned attempt
+// that ends on a commit an earlier attempt made and nobody judged. A conflict repair commits
+// on the trunk tip and ends before its candidate is gated; the next attempt finds the commit
+// already made and reports done, so its head is the head the earlier session ended on. That
+// commit is ahead of the lane's base and has no gate or judge verdict, so it is this
+// attempt's candidate: settle offers it to the gate and records no candidate-no-op refusal.
+// The control: once a gate verdict binds that head's tree, the unchanged head is refused as
+// a no-op, as before.
+func TestReturnedAttemptEndingOnAnUnjudgedRepairCommitIsGated(t *testing.T) {
+	for _, judged := range []bool{false, true} {
+		name := "unjudged"
+		if judged {
+			name = "judged"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			l.cfg.Lanes = []string{"lane-1"}
+			if err := l.stageLanes(ctx); err != nil {
+				t.Fatal(err)
+			}
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			p := mustPlan(t, l)[0]
+			if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+				t.Fatalf("applyPlan: %v/%v", ok, err)
+			}
+			work := pendingForTest(t, f, "item-a")
+			if _, err := l.stageDispatches(ctx, []Decision{work.Decision}, base, &LoopResult{}); err != nil {
+				t.Fatal(err)
+			}
+			// The repair attempt's commit, already in the lane when this attempt starts.
+			wt := l.lanePath("lane-1")
+			if err := os.MkdirAll(filepath.Join(wt, "tools/item-a"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(wt, "tools/item-a/out.txt"), "repaired\n")
+			runGit(t, wt, "add", ".")
+			runGit(t, wt, "commit", "-qm", "conflict repair")
+			head := runGit(t, wt, "rev-parse", "HEAD")
+			repair := "run-item-a-a1" + ConflictFixSuffix
+			if judged {
+				tree := runGit(t, wt, "rev-parse", head+"^{tree}")
+				if err := appendJudgment(ctx, f.storePath, GateVerdictKind, "run", repair,
+					map[string]any{"item_id": "item-a", "run_id": repair, "tree_sha": tree, "result": "fail"}, l.cfg.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d := work.Decision
+			d.Reason = ReasonReturned
+			d.Returned = &ReturnedEnding{RunID: repair, Cause: RefusalConflict, WorkerSession: &WorkerSession{
+				RunID: repair, LaneID: "lane-1", LaneDir: l.laneDirPath("lane-1"), BaseSHA: base, HeadSHA: head, NodeBaseSHA: head,
+			}}
+			rec := run.Record{
+				RunID: d.RunRequest.RunID, ItemID: "item-a", LaneID: "lane-1", Backend: d.RunRequest.Backend,
+				State: run.StateExited, ExitCode: countPtr(0), EndCause: run.EndNormalExit,
+				StartedAt: "2026-11-20T00:00:00Z", FinishedAt: "2026-11-20T00:00:01Z",
+			}
+			result := &LoopResult{}
+			outcome := l.settle(ctx, d, rec, "The repair commit is already made.\nRESULT: done\n", base, "tick-1", l.cfg.Now(), result, nil, nil, true)
+			if outcome.err != nil {
+				t.Fatalf("settle: %+v", outcome)
+			}
+			var offered int
+			fixtureRead(t, f, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='item-a' AND json_extract(payload,'$.head_sha')=?`, candidateReadyKind, head).Scan(&offered)
+			})
+			if judged {
+				if result.RefusedSteps[RefusalNoOp] != 1 || offered != 0 {
+					t.Fatalf("an unchanged head the gate already judged: refusals %+v, offered %d; want one %s refusal and no candidate", result.RefusedSteps, offered, RefusalNoOp)
+				}
+				return
+			}
+			if n := result.RefusedSteps[RefusalNoOp]; n != 0 {
+				t.Fatalf("refused %d time(s) as %s on a head nobody judged: %+v", n, RefusalNoOp, outcome)
+			}
+			if offered != 1 {
+				t.Fatalf("the unjudged repair head %s was offered %d time(s), want once as the candidate: refusals %+v, outcome %+v", head, offered, result.RefusedSteps, outcome)
+			}
 		})
 	}
 }
