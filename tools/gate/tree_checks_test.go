@@ -533,14 +533,14 @@ func TestTreeGoTestShardsDeclarationsUseAcceptedFlags(t *testing.T) {
 	accepted := loadShardRunnerFlags(t, root)
 
 	if err := checkShardRunnerCommandFlags([]string{
-		"sh", "-c", "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/gate -k 6 --cache --timeout 0",
+		"sh", "-c", "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/gate -k 6 --cache --slot-class proof --timeout 0",
 	}, accepted); err != nil {
 		t.Fatalf("expected valid shard command to pass, got: %v", err)
 	}
 	if err := checkShardRunnerCommandFlags([]string{
-		"sh", "-c", "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/gate -k 6 --cache --slot-class proof --timeout 0",
+		"sh", "-c", "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/gate -k 6 --cache --no-such-flag x --timeout 0",
 	}, accepted); err == nil {
-		t.Fatal("expected --slot-class to fail validation, got nil")
+		t.Fatal("expected --no-such-flag to fail validation, got nil")
 	}
 
 	checksDir := filepath.Join(root, "tools", "gate", "checks")
