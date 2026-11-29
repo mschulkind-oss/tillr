@@ -147,3 +147,59 @@ func TestConflictRecordsOnlyChangedTransitions(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictProvenanceRoundTripsAlongsideHistoricalPayload(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(scratch(t), "state.db")
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.UnixMilli(1000)
+	want := item.Conflict{
+		ConflictID: "conflict-new", ItemID: "item-new", RunID: "run-new", Text: "breaks R-OD1", WaitingOn: "owner", Status: "owner",
+		ObstacleKind: "definition", Mover: "operator", FiledBy: "operator",
+		CitedDecisionIDs:    []string{"R-OD1"},
+		CitedDecisions:      []item.CitedDecision{{ID: "R-OD1", Authority: "owner", Source: "docs/x.md#decision-ledger", Summary: "s", NamedInRequest: true}},
+		UnverifiedDecisions: []string{"OQ-9"},
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"item-new", "item-old"} {
+			if _, err := tx.Exec("INSERT INTO items(item_id,title,state,updated_at) VALUES(?,'Work','in-queue',1)", id); err != nil {
+				return err
+			}
+		}
+		if err := item.RecordConflict(tx, want, at); err != nil {
+			return err
+		}
+		// A historical payload carries none of the new keys.
+		old := `{"conflict_id":"conflict-old","item_id":"item-old","run_id":"r","body_ref":"","text":"t","blocked_criteria":[],"waiting_on":"design","status":"raised"}`
+		_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(1,'item.conflict','item','item-old',?)`, old)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var got map[string]item.Conflict
+	if err := r.ReadTx(ctx, func(rd *store.Reader) (err error) {
+		got, err = item.ReadConflicts(rd)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := json.Marshal(got["item-new"])
+	b, _ := json.Marshal(want)
+	if string(a) != string(b) {
+		t.Fatalf("round trip:\n got %s\nwant %s", a, b)
+	}
+	old := got["item-old"]
+	if old.ObstacleKind != "" || old.Mover != "" || old.FiledBy != "" || old.CitedDecisions != nil || old.UnverifiedDecisions != nil || old.WaitingOn != "design" {
+		t.Fatalf("historical payload gained fields: %+v", old)
+	}
+}

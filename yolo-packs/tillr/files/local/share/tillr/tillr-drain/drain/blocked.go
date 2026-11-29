@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -445,6 +446,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		c.BlockedCriteria = []string{"not stated in report"}
 	}
 	obstacle := parseObstacle(text)
+	if err := l.snapshotConflictProvenance(ctx, &c, obstacle, text, isRequest); err != nil {
+		return err
+	}
 	if obstacle.Kind == ObstacleTooling && obstacle.Problem == "" && !IsGeneratedRepair(d.ItemID) && d.RunRequest != nil {
 		return l.holdToolingDefect(ctx, d, obstacle)
 	}
@@ -533,6 +537,98 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		l.escalateRemoteSyncPushState(ctx, c.ItemID, who, reason)
 	}
 	return nil
+}
+
+// snapshotConflictProvenance records, on a conflict about to be saved, the obstacle kind,
+// the request's filer and the settled decisions the report broke, as they stand now. It
+// changes no routing: it only fills the optional provenance fields. Only a complete
+// definition obstacle is checked against the closed settled-decision index.
+func (l *Loop) snapshotConflictProvenance(ctx context.Context, c *item.Conflict, o Obstacle, text string, isRequest bool) error {
+	if o.Problem != "" {
+		return nil
+	}
+	c.ObstacleKind = o.Kind
+	var rows []settleddecisions.StoreRow
+	var words string
+	r, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	err = r.ReadTx(ctx, func(tx *store.Reader) error {
+		if isRequest {
+			by, err := item.RequestFiler(tx, c.ItemID)
+			if err != nil {
+				return err
+			}
+			c.FiledBy = by
+			raw, err := item.RequestWords(tx, c.ItemID)
+			if err != nil {
+				return err
+			}
+			words = string(raw)
+		}
+		if o.Kind != ObstacleDefinition {
+			return nil
+		}
+		found, err := tx.Query(`SELECT decision_id, text, decided_by FROM decisions WHERE status = 'active' ORDER BY decision_id`)
+		if err != nil {
+			return err
+		}
+		defer found.Close()
+		for found.Next() {
+			var row settleddecisions.StoreRow
+			if err := found.Scan(&row.ID, &row.Text, &row.DecidedBy); err != nil {
+				return err
+			}
+			rows = append(rows, row)
+		}
+		return found.Err()
+	})
+	r.Close()
+	if err != nil || o.Kind != ObstacleDefinition {
+		return err
+	}
+	declared := o.List("DECISIONS")
+	evidence := o.Field("EVIDENCE")
+	if evidence == "" {
+		evidence = text
+	}
+	match := settleddecisions.Build(rows, l.trunkDocs(ctx)).Verify(declared, evidence, words)
+	for _, d := range match.Decisions {
+		c.CitedDecisionIDs = append(c.CitedDecisionIDs, d.ID)
+		c.CitedDecisions = append(c.CitedDecisions, item.CitedDecision{ID: d.ID, Authority: d.Authority, Source: d.Source, Summary: d.Summary, NamedInRequest: isRequest && match.Named[d.ID]})
+	}
+	c.UnverifiedDecisions = match.Unverified
+	return nil
+}
+
+// trunkDocs reads the tracked Markdown under docs/ at the trunk ref. A read that fails
+// yields no documents, so the index then rests on the store's decisions alone: the
+// snapshot is provenance and never gates the conflict being recorded.
+func (l *Loop) trunkDocs(ctx context.Context) []settleddecisions.Doc {
+	sha, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+	if err != nil {
+		l.reportf("loop: settled-decision index reads no documents: %v\n", err)
+		return nil
+	}
+	names, err := l.git(ctx, l.cfg.Root, "ls-tree", "-r", "--name-only", "-z", sha, "--", "docs/")
+	if err != nil {
+		l.reportf("loop: settled-decision index reads no documents: %v\n", err)
+		return nil
+	}
+	var docs []settleddecisions.Doc
+	for _, name := range strings.Split(names, "\x00") {
+		if !strings.HasSuffix(name, ".md") {
+			continue
+		}
+		body, err := l.git(ctx, l.cfg.Root, "show", sha+":"+name)
+		if err != nil {
+			l.reportf("loop: settled-decision index skips %s: %v\n", name, err)
+			continue
+		}
+		docs = append(docs, settleddecisions.Doc{Path: name, Body: []byte(body)})
+	}
+	return docs
 }
 
 func (l *Loop) blockReference(ctx context.Context, id string) (string, error) {

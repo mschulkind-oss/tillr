@@ -15,6 +15,16 @@ import (
 // ConflictKind records an item-linked specification conflict and each routing change.
 const ConflictKind = "item.conflict"
 
+// CitedDecision snapshots one settled decision a conflict broke, as it stood when the
+// conflict was recorded, so a reader needs no document to show it.
+type CitedDecision struct {
+	ID             string `json:"id"`
+	Authority      string `json:"authority"` // "owner" | "designer"
+	Source         string `json:"source"`    // "store:decisions" | "docs/...#decision-ledger" | "docs/...#OQ-..."
+	Summary        string `json:"summary"`
+	NamedInRequest bool   `json:"named_in_request,omitempty"`
+}
+
 // Conflict retains the report, its origin and the document the design seat may amend.
 // Status is raised, awaiting, owner, question, answered, or closed. Question means
 // a decision was published in a document but has not yet been answered there.
@@ -42,6 +52,19 @@ type Conflict struct {
 	// TriageVersion hashes the stored title, body reference, and criteria of a request
 	// that has no document block. Empty for an ordinary specification conflict.
 	TriageVersion string `json:"triage_version,omitempty"`
+
+	// ObstacleKind is the obstacle the worker named ("definition", "owner", "seat",
+	// "tooling"). Mover is who moves a conflict that skips design ("operator", "owner",
+	// "design"); WaitingOn stays one of the store's waiters. FiledBy is the request's
+	// filer. CitedDecisionIDs and CitedDecisions snapshot the settled decisions the
+	// report broke; UnverifiedDecisions are DECISIONS entries the closed index lacks.
+	// All are empty on an event recorded before they existed.
+	ObstacleKind        string          `json:"obstacle_kind,omitempty"`
+	Mover               string          `json:"mover,omitempty"`
+	FiledBy             string          `json:"filed_by,omitempty"`
+	CitedDecisionIDs    []string        `json:"cited_decision_ids,omitempty"`
+	CitedDecisions      []CitedDecision `json:"cited_decisions,omitempty"`
+	UnverifiedDecisions []string        `json:"unverified_decisions,omitempty"`
 }
 
 func init() {
