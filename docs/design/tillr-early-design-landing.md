@@ -2,20 +2,22 @@
 title: "A question and its design reach the trunk ahead of their item, and nothing is rebased"
 status: in-review
 stage: DESIGN
+updated: 2026-11-29
 tags:
   - tillr
   - graphs
   - landing
   - design
 summary: "How a question for the owner, and the design documents it is about, land on the trunk before the item that raised them: a cut of those documents onto the trunk tip, the ordinary gate and lander, and the item's next take-in. The item branch is never rewritten. Every design change lands early."
-next: "The owner reviews the D-EL1 to D-EL7 designer decisions; then the build is filed. Nothing is built."
+next: "Drain tasks el1 through el6 from tillr-early-design-landing-plan.md; review the D-EL1 to D-EL7 designer decisions; unblock OQ-EL3 once giving an item up is designed."
 depends-on:
   - tillr-graph-is-the-path.md
+  - tillr-per-step-question-holds.md
 ---
 
 # A question and its design reach the trunk ahead of their item, and nothing is rebased
 
-**Status:** Nothing is built: `rg -i 'early.?land' tools -g '*.go'` finds no cut node. The operation rests on the step of [the graph design](./tillr-graph-is-the-path.md) that commits design answers on the item's branch. The `D-EL` rows of the ledger are the designer's decisions and await the owner's review.
+**Status:** Companion implementation plan cut in [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md); nothing in `tools/` is built yet (`rg -i 'early.?land|document_paths|DocumentPaths' tools -g '*.go'` returns nothing on `c02604349855`). Ahead of the policy-function migration steps of [the graph design](./tillr-graph-is-the-path.md), tasks `el1` through `el6` in [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md) deliver `document_paths` and `landings.kind`, the three-way document cut and merge take-in helpers, item-branch conflict staging with preserved objector sessions, owner-question cut and merge return, and non-blocking design-answer cuts on the live drain without waiting on blocked [`OQ-EL3`](#OQ-EL3) ([per-step question holds](./tillr-per-step-question-holds.md)). [`OQ-EL1`](#OQ-EL1) (together with [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6) and `D-DR2` in [the landing review design](./tillr-diff-review.md#decision-ledger)) is the owner's ruling; the `D-EL1` to `D-EL7` rows of the ledger are the designer's decisions, which the owner may overturn, and await review.
 
 > **In short.** Landing design early is safe once the worker stays on its own branch, because what makes a worker stale is being started anew from the trunk, not the design being there. So an item's documents can be copied onto the trunk tip, gated and landed like any candidate, and the item branch picks them up at its next take-in with no history rewritten.
 
@@ -29,7 +31,7 @@ depends-on:
 
 **Needs your ruling:** None. **Blocked:** [OQ-EL3](#OQ-EL3), until giving an item up is designed.
 
-**Reads with:** [the graph design](./tillr-graph-is-the-path.md) (the parent: every node kind and rule used here is its own, and [Section 8](#8-amendments-to-the-parent) lists what it carries for this design), [the landing principles](./landing-principles.md) (a landing change is checked against them).
+**Reads with:** [Implementation plan](./tillr-early-design-landing-plan.md), [the graph design](./tillr-graph-is-the-path.md) (the parent: every node kind and rule used here is its own, and [Section 8](#8-amendments-to-the-parent) lists what it carries for this design), [per-step question holds](./tillr-per-step-question-holds.md) (planning buildable tasks ahead of blocked [`OQ-EL3`](#OQ-EL3)), [the landing principles](./landing-principles.md) (a landing change is checked against them).
 
 ---
 
@@ -55,7 +57,7 @@ The parent's words keep its meanings: node, in fog, fixed, done, claim, ending, 
 | **Cut** *(coined here)* | A command node that builds a candidate commit on the trunk tip holding only documents, and the candidate it builds | Not a rebase and not a take-in. It writes nothing to the item branch |
 | **Document paths** *(coined here)* | The path patterns a landing definition declares as prose a person reads and no program builds or runs. Only files matching them may be in a cut | Not the item's fence. A document may be inside or outside it |
 
-This repository would declare the Markdown files under `docs/`. Whether every item block lives there is for the planner to confirm against where blocks are.
+This repository declares the Markdown files under `docs/` (`"document_paths": ["docs/**/*.md"]` in [`landing.json`](../../tools/tillr/definition/landing.json)): outside specimen code blocks, every unfenced `<!-- tillr: item` block (`rg -l '<!--\s*tillr:\s*item\b' --glob '*.md'`) and every companion plan (`docs/design/*-plan.md`) already lives under `docs/`.
 
 ## 3. The operation
 
@@ -124,7 +126,7 @@ The design takes the first. The second buys a tidier commit list on a branch nob
 - **No take-in before it.** The cut is already on the tip. If the trunk moves before the landing, the lander's three-way merge places it, as it does for every candidate.
 - **tillr's own check.** Every changed path of the candidate is a path the cut named, and every such path matches the document paths. A failure is a tooling defect, since the cut builds nothing else.
 
-**What a cut costs at the gate.** Each gate check declares the paths it reads, and a result is remembered by its inputs. The document checks read the whole tree, so a documents-only cut runs them again: [the gate's guide](../../tools/tillr-gate/README.md#declaration-directories) measures the `documents` check at 0.42 to 0.52 seconds with its passes remembered and 1.9 to 2.0 seconds with none. Whether the full suite's code checks are skipped on a documents-only tip is unmeasured.
+**What a cut costs at the gate and proof.** Each gate check declares the paths it reads, and a result is remembered by its inputs. At the pre-merge gate, a `docs/`-only cut skips `go-affected`, `go-build`, `go-vet`, `format` and `workflows` (`TestChangeMarkdownRunsAllDeclaredChecksAgainstCallerBase` in [`change_checks_test.go`](../../tools/gate/change_checks_test.go)), running only the fast checks whose `reads` is `"."`; `documents` remembers passes per changed document blob and linked inputs in [`change_common.go`](../../tools/gate/change_common.go) ([the gate's guide](../../tools/tillr-gate/README.md#declaration-directories)). At the after-merge proof, none of the whole-module `go-test-*.json` checks lists `docs/` in `reads` (`rg -n 'docs/' tools/gate/go-test-edges.json tools/gate/checks/go-test-*.json` returns nothing), so their remembered passes stand across a `docs/`-only tip (`LoadHeavyProgress` in [`heavy_progress.go`](../../tools/tillr-drain/heavyrun/heavy_progress.go)) and only the heavy tree checks declaring `docs/` ([`tillr-docs.json`](../../tools/gate/checks/tillr-docs.json) and [`pack-sync-test.json`](../../tools/gate/checks/pack-sync-test.json)) re-run.
 
 ## 4. What lands early
 
@@ -188,7 +190,7 @@ The alternative, landing early only a change that carries a question, was not ta
 
 **What "always" costs.**
 
-- **One more landing for each design answer that changes a document.** Each is a gate run, a landing and a proof of the new tip. What the full suite costs on a documents-only tip is unmeasured ([Section 3.4](#34-what-the-gate-checks)).
+- **One more landing for each design answer that changes a document.** Each is a gate run, a landing and a proof of the new tip; both tiers skip the Go build and test suites on a `docs/`-only cut ([Section 3.4](#34-what-the-gate-checks)).
 - **A design can outlive its work.** When an item is dropped after its design landed, the design stays on the trunk until someone takes it out ([OQ-EL3](#OQ-EL3)).
 - **A document can say more than is built.** A worker who edited the same file has its words on the trunk before its code ([Section 4](#4-what-lands-early)). Nothing checks that. This is the ordinary state of a repository where a design and its item blocks are on the trunk before the work is; the ledger's built column says what exists.
 
@@ -214,7 +216,7 @@ The two items below are the parent's migration steps for this design. The parent
 
 **State that already exists.** Design answers landed by the drain's separate design landing are on the trunk and need nothing. An item waiting on the owner under the drain's holds is imported by the parent's rule; its question is already on the trunk, so its cut ends `empty`.
 
-These are drafted items: proposals in prose, not filed, which nothing reads and from which nothing can be dispatched.
+These are drafted items from the parent's migration order: proposals in prose, not filed, which nothing reads and from which nothing is dispatched; the synced, per-file build tasks for the current tree live in [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md).
 
 #### Land a question for the owner, and its documents, ahead of the item
 
@@ -249,28 +251,28 @@ Once design answers are committed on the item's branch, a design answer reaches 
 | :--- | :--- |
 | **A document lands saying something is built that is not,** because a worker edited the same file | The triggering node's brief says its documents are read ahead of the work. The gate refuses a citation of a branch-only commit. Nothing else checks it; the item page lists the documents that went ahead |
 | **A reverted early landing silently strips the branch** | The resume after the revert restores the documents from its recorded head ([Section 3.2](#32-when-a-step-fails)) |
-| **Every early landing makes the tip unproven** and schedules a proof | Cheap only if the full suite skips the checks a documents-only change cannot affect, which is unmeasured ([Section 3.4](#34-what-the-gate-checks)) |
+| **Every early landing makes the tip unproven** and schedules a proof | Whole-module `go-test-*` checks omit `docs/` from `reads`, so only `tillr-docs` and `pack-sync-test` re-run at proof ([Section 3.4](#34-what-the-gate-checks)) |
 | **A worker writes the question itself and then runs for hours after the answer** | The trunk holds the answer, because an answer counts only once it is committed there. The fold waits for that node's end |
 | **Other items build on a design that is then withdrawn** | The withdrawal is a document change they take in; a conflict goes to the session that wrote the lines. The queue planner orders what it can see |
 
-**What this does not cover.** How an item is given up. Which session records an answer the owner gave in a Vantage review. Spend ceilings on early landings. The gate's checks and the lander's internals, which are unchanged. Per-file build detail: no implementation plan is seeded.
+**What this does not cover.** How an item is given up. Which session records an answer the owner gave in a Vantage review. Spend ceilings on early landings. The gate's checks and the lander's internals, which are unchanged. Per-file build detail lives in [`tillr-early-design-landing-plan.md`](./tillr-early-design-landing-plan.md).
 
 ---
 
 ## Decision Ledger
 
-[OQ-EL1](#OQ-EL1) is the owner's ruling, which also accepts the operation as a whole. The `D-EL` rows are the designer's decisions that work the operation out in detail; the owner may overturn any of them, and all await review. [OQ-EL2](#OQ-EL2) is closed without a ruling, for the reason its row gives.
+[OQ-EL1](#OQ-EL1) is the owner's ruling, which also accepts the operation as a whole. The `D-EL1` to `D-EL7` rows are the designer's decisions that work the operation out in detail; the owner may overturn any of them, and all await review. [OQ-EL2](#OQ-EL2) is closed without a ruling, for the reason its row gives.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-EL1 | **Owner ruling: always.** Every design change made while an item is being built is landed on the trunk right away, by the operation this document designs: "let's go with always and this design." Merge or rebase is left to the design. The reason: "I think not landing them immediately creates too many issues." Landing early only a change that carries a question is not taken. | 2026-11-18 | [Section 6](#6-always-or-only-with-a-question) | — |
-| `D-EL1` | An early landing is a cut on the trunk tip, the ordinary gate run and land attempt, and the item's next take-in. The item branch is never rewritten. **Rejected:** a literal rebase, which may run only when the item is idle and leaves done nodes naming commits the branch does not hold. | 2026-11-17 | [Section 3](#3-the-operation) | — |
-| `D-EL2` | The take-in merges. **Rejected:** leaving merge or rebase to the implementer, which early landings make visible in the record. | 2026-11-17 | [Section 3.3](#33-why-nothing-is-rebased) | — |
-| `D-EL3` | A cut holds whole documents by path: those the triggering node changed, and those its ending names. Only document paths qualify. **Rejected:** replaying commits, and landing only the designer's lines. | 2026-11-17 | [Section 4](#4-what-lands-early) | — |
-| `D-EL4` | The item's block may land early inside a cut document. The definition in force stays the graph's latest revision. **Rejected:** stripping the block from the cut, which lands a file no node wrote. | 2026-11-17 | [Section 4](#4-what-lands-early) | — |
-| `D-EL5` | The gate for a cut is the same gate with no judge and no take-in. **Rejected:** a documents tier, which is a second gate to keep true. | 2026-11-17 | [Section 3.4](#34-what-the-gate-checks) | — |
-| `D-EL6` | The answer returns as a fact naming the question, written once the answer is committed on the trunk. tillr writes no answer onto the trunk itself. **Rejected:** resuming on a changed trunk hash; taking an uncommitted edit as the answer, which the drain refuses; and a fact written by the view, which cannot exist because Vantage never writes the repository. | 2026-11-18 | [Section 5](#5-the-owners-answer) | — |
-| `D-EL7` | The worker's resume does not wait for the design's early landing, and a repair of that landing waits for the item's writer. **Rejected:** holding the worker until the design lands, which stops work behind a red trunk. | 2026-11-17 | [Section 6](#6-always-or-only-with-a-question) | — |
+| <a id="D-EL1"></a>`D-EL1` | **Designer's decision (the owner may overturn this).** An early landing is a cut on the trunk tip, the ordinary gate run and land attempt, and the item's next take-in. The item branch is never rewritten. **Rejected:** a literal rebase, which may run only when the item is idle and leaves done nodes naming commits the branch does not hold. | 2026-11-17 | [Section 3](#3-the-operation) | — |
+| <a id="D-EL2"></a>`D-EL2` | **Designer's decision (the owner may overturn this).** The take-in merges. **Rejected:** leaving merge or rebase to the implementer, which early landings make visible in the record. | 2026-11-17 | [Section 3.3](#33-why-nothing-is-rebased) | — |
+| <a id="D-EL3"></a>`D-EL3` | **Designer's decision (the owner may overturn this).** A cut holds whole documents by path: those the triggering node changed, and those its ending names. Only document paths qualify. **Rejected:** replaying commits, and landing only the designer's lines. | 2026-11-17 | [Section 4](#4-what-lands-early) | — |
+| <a id="D-EL4"></a>`D-EL4` | **Designer's decision (the owner may overturn this).** The item's block may land early inside a cut document. The definition in force stays the graph's latest revision. **Rejected:** stripping the block from the cut, which lands a file no node wrote. | 2026-11-17 | [Section 4](#4-what-lands-early) | — |
+| <a id="D-EL5"></a>`D-EL5` | **Designer's decision (the owner may overturn this).** The gate for a cut is the same gate with no judge and no take-in. **Rejected:** a documents tier, which is a second gate to keep true. | 2026-11-17 | [Section 3.4](#34-what-the-gate-checks) | — |
+| <a id="D-EL6"></a>`D-EL6` | **Designer's decision (the owner may overturn this).** The answer returns as a fact naming the question, written once the answer is committed on the trunk. tillr writes no answer onto the trunk itself. **Rejected:** resuming on a changed trunk hash; taking an uncommitted edit as the answer, which the drain refuses; and a fact written by the view, which cannot exist because Vantage never writes the repository. | 2026-11-18 | [Section 5](#5-the-owners-answer) | — |
+| <a id="D-EL7"></a>`D-EL7` | **Designer's decision (the owner may overturn this).** The worker's resume does not wait for the design's early landing, and a repair of that landing waits for the item's writer. **Rejected:** holding the worker until the design lands, which stops work behind a red trunk. | 2026-11-17 | [Section 6](#6-always-or-only-with-a-question) | — |
 | `OQ-EL2` | **Closed without a ruling: the drain as built already settles it. The owner may overturn this.** The question asked whether an answer typed into a document and not committed counts. It does not: an answer counts when it is committed on the trunk, and tillr never commits in the owner's checkout. | 2026-11-18 | [Section 5](#5-the-owners-answer) | Yes: answer sync reads the trunk commit, and `TestUncommittedOwnerAnswerDoesNotChangeTheConflict` pins it |
 
 ---
