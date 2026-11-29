@@ -99,8 +99,8 @@ type wireMsg struct {
 }
 
 // SocketPath returns the deterministic AF_UNIX socket path for storePath:
-// $XDG_RUNTIME_DIR/tillr/<sha256[:16]>.sock, or /tmp/tillr-<uid>/<sha256[:16]>.sock
-// when XDG_RUNTIME_DIR is unset.
+// <dir>/<sha256[:16]>.sock, where dir is the first of $TILLR_NOTIFY_DIR,
+// $XDG_RUNTIME_DIR/tillr, or /tmp/tillr-<uid> that is set.
 func SocketPath(storePath string) (string, error) {
 	canonical, err := canonicalStorePath(storePath)
 	if err != nil {
@@ -109,7 +109,9 @@ func SocketPath(storePath string) (string, error) {
 	sum := sha256.Sum256([]byte(canonical))
 	short := hex.EncodeToString(sum[:])[:16]
 	var dir string
-	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+	if nd := os.Getenv("TILLR_NOTIFY_DIR"); nd != "" {
+		dir = nd
+	} else if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
 		dir = filepath.Join(xdg, "tillr")
 	} else {
 		dir = filepath.Join("/tmp", fmt.Sprintf("tillr-%d", os.Getuid()))
@@ -491,20 +493,21 @@ func Serve(ctx context.Context, cfg ServeConfig) error {
 		return fmt.Errorf("notify: setting mode 0700 on %s: %w", dir, err)
 	}
 
-	lockFile, err := os.OpenFile(LockPath(sockPath), os.O_CREATE|os.O_RDWR, 0o600)
+	lockPath := LockPath(sockPath)
+	lockFile, err := acquireLock(lockPath)
 	if err != nil {
-		return fmt.Errorf("notify: opening lock %s: %w", LockPath(sockPath), err)
+		return err
 	}
+	// Deferred calls run last-in first-out: unlink both files, then release
+	// the flock, then close. Unlinking under the lock keeps a concurrent
+	// Serve from locking an inode that is about to disappear.
 	defer lockFile.Close()
-
-	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
-			return ErrAlreadyRunning
-		}
-		return fmt.Errorf("notify: locking %s: %w", LockPath(sockPath), err)
-	}
 	defer func() {
 		_ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
+	}()
+	defer func() {
+		_ = os.Remove(sockPath)
+		_ = os.Remove(lockPath)
 	}()
 
 	// Safe under <sock>.lock: no live relay owns sockPath.
@@ -578,6 +581,32 @@ func Serve(ctx context.Context, cfg ServeConfig) error {
 	// Ensure <sock> is unlinked while <sock>.lock is still held.
 	_ = os.Remove(sockPath)
 	return nil
+}
+
+// acquireLock opens and flocks lockPath, then verifies by fstat/stat that the
+// locked inode is still the file at lockPath. A holder unlinks the lock file
+// on exit, so a waiter that locked an unlinked inode retries on a fresh file.
+func acquireLock(lockPath string) (*os.File, error) {
+	for attempt := 0; attempt < 100; attempt++ {
+		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			return nil, fmt.Errorf("notify: opening lock %s: %w", lockPath, err)
+		}
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			_ = f.Close()
+			if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+				return nil, ErrAlreadyRunning
+			}
+			return nil, fmt.Errorf("notify: locking %s: %w", lockPath, err)
+		}
+		fi, ferr := f.Stat()
+		pi, perr := os.Stat(lockPath)
+		if ferr == nil && perr == nil && os.SameFile(fi, pi) {
+			return f, nil
+		}
+		_ = f.Close()
+	}
+	return nil, fmt.Errorf("notify: lock %s kept being replaced", lockPath)
 }
 
 func (r *relay) onIdleTimer() {

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -40,6 +41,7 @@ func TestSocketPathCanonicalizesStoreAndRespectsRuntimeDir(t *testing.T) {
 	// Before state.db exists on disk, both a symlinked parent directory and a
 	// dangling file symlink resolve to the same canonical path as realStore.
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/4242")
+	t.Setenv("TILLR_NOTIFY_DIR", "")
 	beforeReal, err := SocketPath(realStore)
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +93,7 @@ func TestSocketPathCanonicalizesStoreAndRespectsRuntimeDir(t *testing.T) {
 
 	// Fallback when XDG_RUNTIME_DIR is unset.
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", "")
 	fallback, err := SocketPath(linkStore)
 	if err != nil {
 		t.Fatal(err)
@@ -103,6 +106,7 @@ func TestSocketPathCanonicalizesStoreAndRespectsRuntimeDir(t *testing.T) {
 
 func TestPublishWithoutRelayAndStalledListenerNeverBlockOrSpawn(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", "")
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	sockPath, err := SocketPath(storePath)
 	if err != nil {
@@ -256,6 +260,7 @@ func TestSubscriberQueueExact256BoundaryAndResync(t *testing.T) {
 
 func TestServeWireProtocolSingleInstancePermissionsAndIdleExit(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", "")
 	storePath := filepath.Join(t.TempDir(), "state.db")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -394,6 +399,7 @@ func TestServeWireProtocolSingleInstancePermissionsAndIdleExit(t *testing.T) {
 
 func TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TILLR_NOTIFY_DIR", "")
 	storePath := filepath.Join(t.TempDir(), "state.db")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -504,4 +510,143 @@ func TestSlowSubscriberOverSocketReceivesResyncWithoutBlockingFastSubscriber(t *
 
 	cancel()
 	<-serveDone
+}
+
+func shortNotifyDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "tn-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestSocketPathPrefersTillrNotifyDir(t *testing.T) {
+	store := filepath.Join(t.TempDir(), "state.db")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/4242")
+	t.Setenv("TILLR_NOTIFY_DIR", "/x/notify")
+	got, err := SocketPath(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(got) != "/x/notify" {
+		t.Fatalf("SocketPath = %q, want dir /x/notify", got)
+	}
+	t.Setenv("TILLR_NOTIFY_DIR", "")
+	got, _ = SocketPath(store)
+	if filepath.Dir(got) != "/run/user/4242/tillr" {
+		t.Fatalf("SocketPath = %q, want XDG dir", got)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	got, _ = SocketPath(store)
+	if want := fmt.Sprintf("/tmp/tillr-%d", os.Getuid()); filepath.Dir(got) != want {
+		t.Fatalf("SocketPath = %q, want dir %s", got, want)
+	}
+}
+
+func startServe(t *testing.T, ctx context.Context, store string, idle time.Duration) (string, <-chan error) {
+	t.Helper()
+	ready := make(chan string, 1)
+	done := make(chan error, 1)
+	go func() { done <- Serve(ctx, ServeConfig{StorePath: store, IdleExit: idle, Ready: ready}) }()
+	select {
+	case p := <-ready:
+		return p, done
+	case err := <-done:
+		t.Fatalf("Serve returned early: %v", err)
+	case <-time.After(notifyHangGuard):
+		t.Fatal("timed out waiting for relay")
+	}
+	return "", nil
+}
+
+func assertNoResidue(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		t.Errorf("residual file after Serve exit: %s", e.Name())
+	}
+}
+
+func TestServeLeavesNoSockOrLockAfterExit(t *testing.T) {
+	dir := shortNotifyDir(t)
+	t.Setenv("TILLR_NOTIFY_DIR", dir)
+	store := filepath.Join(t.TempDir(), "state.db")
+
+	// Context cancellation.
+	ctx, cancel := context.WithCancel(context.Background())
+	_, done := startServe(t, ctx, store, time.Minute)
+	if err := Serve(context.Background(), ServeConfig{StorePath: store}); !errors.Is(err, ErrAlreadyRunning) {
+		t.Fatalf("second Serve = %v, want ErrAlreadyRunning", err)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	assertNoResidue(t, dir)
+
+	// Idle exit.
+	_, done = startServe(t, context.Background(), store, 50*time.Millisecond)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(notifyHangGuard):
+		t.Fatal("idle exit never happened")
+	}
+	assertNoResidue(t, dir)
+}
+
+func TestServeConcurrentRestartsKeepSingleInstance(t *testing.T) {
+	dir := shortNotifyDir(t)
+	t.Setenv("TILLR_NOTIFY_DIR", dir)
+	store := filepath.Join(t.TempDir(), "state.db")
+
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	running, maxRunning, started := 0, 0, 0
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				ctx, cancel := context.WithCancel(context.Background())
+				ready := make(chan string, 1)
+				done := make(chan error, 1)
+				go func() { done <- Serve(ctx, ServeConfig{StorePath: store, IdleExit: time.Minute, Ready: ready}) }()
+				select {
+				case <-ready:
+					mu.Lock()
+					running++
+					started++
+					if running > maxRunning {
+						maxRunning = running
+					}
+					mu.Unlock()
+					mu.Lock()
+					running--
+					mu.Unlock()
+					cancel()
+					if err := <-done; err != nil {
+						t.Errorf("Serve: %v", err)
+					}
+				case err := <-done:
+					if !errors.Is(err, ErrAlreadyRunning) {
+						t.Errorf("Serve: %v", err)
+					}
+				}
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	if started == 0 {
+		t.Fatal("no Serve ever started")
+	}
+	assertNoResidue(t, dir)
 }

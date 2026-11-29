@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,5 +90,18 @@ func TestCanceledCheckRemovesPrivateTmp(t *testing.T) {
 	}
 	if left := tcDirs(t); len(left) != 0 {
 		t.Fatalf("tc dirs left: %v", left)
+	}
+}
+
+func TestWithCheckTmpExportsNotifyDirUnlessOverridden(t *testing.T) {
+	got := withCheckTmp(nil, PlanCheck{}, "/tmp/tc-1-1")
+	if !slices.Contains(got, "TILLR_NOTIFY_DIR=/tmp/tc-1-1/n") {
+		t.Fatalf("env = %v, want TILLR_NOTIFY_DIR=/tmp/tc-1-1/n", got)
+	}
+	over := PlanCheck{Env: map[string]string{"TILLR_NOTIFY_DIR": "/elsewhere"}}
+	for _, e := range withCheckTmp(nil, over, "/tmp/tc-1-1") {
+		if strings.HasPrefix(e, "TILLR_NOTIFY_DIR=") {
+			t.Fatalf("overridden TILLR_NOTIFY_DIR was set: %s", e)
+		}
 	}
 }

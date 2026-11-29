@@ -15,17 +15,28 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// socketRuntimeDir returns a short directory for a case's notify socket. A Unix socket
-// path holds at most 108 bytes on Linux, and t.TempDir() sits under the test's temporary
-// root, which may itself be a long path; a directory under /tmp is short wherever the
-// suite runs.
+// socketRuntimeDir returns a short directory for a case's notify socket and
+// sets TILLR_NOTIFY_DIR to it. A Unix socket path holds at most 108 bytes on
+// Linux, so it nests under the inherited TILLR_NOTIFY_DIR when that is short,
+// else under os.TempDir() when that is short, else under /tmp.
 func socketRuntimeDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "tillr-notify-*")
+	base := os.Getenv("TILLR_NOTIFY_DIR")
+	if base == "" || len(base) > 40 {
+		base = os.TempDir()
+	}
+	if len(base) > 40 {
+		base = "/tmp"
+	}
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "tn-*")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv("TILLR_NOTIFY_DIR", dir)
 	return dir
 }
 

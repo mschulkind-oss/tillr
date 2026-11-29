@@ -813,10 +813,11 @@ func makeCheckTmp() string {
 	return dir
 }
 
-// withCheckTmp points TMPDIR and GOTMPDIR at tmp and turns off Node's compile
-// cache, leaving any name the check sets explicitly alone.
+// withCheckTmp points TMPDIR and GOTMPDIR at tmp, TILLR_NOTIFY_DIR at tmp/n
+// (the notify relay's socket and lock directory, removed with tmp) and turns
+// off Node's compile cache, leaving any name the check sets explicitly alone.
 func withCheckTmp(env []string, check PlanCheck, tmp string) []string {
-	for _, kv := range [][2]string{{"TMPDIR", tmp}, {"GOTMPDIR", tmp}, {"NODE_DISABLE_COMPILE_CACHE", "1"}} {
+	for _, kv := range [][2]string{{"TMPDIR", tmp}, {"GOTMPDIR", tmp}, {"TILLR_NOTIFY_DIR", filepath.Join(tmp, "n")}, {"NODE_DISABLE_COMPILE_CACHE", "1"}} {
 		if _, set := check.Env[kv[0]]; set {
 			continue
 		}
