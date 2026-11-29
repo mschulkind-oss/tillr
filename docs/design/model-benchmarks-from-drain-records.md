@@ -2,17 +2,31 @@
 title: "Replaying the drain's recorded tasks against several models"
 status: in-review
 stage: DESIGN
-next: "Nothing is owed until the owner is ready to run a round. The first work then is freezing a shortlist of task records, which is copying only and runs no model."
+next: "Build the no-model shortlist freeze and replay-root gate dry-run tools from model-benchmarks-from-drain-records-plan.md (Tasks s1–s2); replay-round execution, overspend stopping, and packet rendering wait on OQ-MB1, OQ-MB10, and OQ-MB5 (blocked-on owner-ready-to-run-a-round)."
 tags: [tillr, models, benchmarks, design]
 summary: "A finished drain run keeps its starting commit, brief, allowed paths, report, change, spend and session log. It does not keep the environment it ran in, so a replay is compared with other replays made together, never with history. The design proposes an isolated place to replay, a rule for shortlisting tasks, and what the owner reads. It computes no score."
 ---
 
 # Can a finished drain run be started again for another model?
 
-**Status:** A proposal. Nothing is built: no record is frozen, no task has been replayed and no
-model has been run for comparison (`rg -n -i 'replay root|task record|reading packet' tools -g '!*.md'`
-prints nothing). Every open question is blocked until the owner is ready to run a round. The
-[Decision Ledger](#decision-ledger) holds designer's decisions, each labeled as one.
+**Status:** A proposal with a [companion build plan](./model-benchmarks-from-drain-records-plan.md).
+Nothing is built yet: no record is frozen, no task has been replayed and no model has been run for
+comparison (`rg -n -i 'replay root|task record|reading packet' tools -g '!*.md'` prints nothing).
+Every open question is blocked until the owner is ready to run a round; the shortlist freeze and
+replay-root gate dry run ([Section 8](#8-what-would-happen-in-order) Steps 1–2) run no model and
+wait on none of those questions.
+
+**Origin (owner request, 2026-11-17, commit `0dbc35b6`):** *"we now have lots of very bounded tasks
+where there's completely known inputs: Git tree, machine state, task, whatever, parameterized
+completely. And we run them and we have historical records of them. So this seems like the perfect
+opportunity to capture some of this stuff and rerun it. We have both design type things as well as
+more mechanical coding tasks, and I would love to run the exact same tasks isolated, so they appear
+to be starting from the exact same point, repository state, everything, and then run the same thing
+against multiple models and see how it differs. ... I don't know the rubric to evaluate these
+things yet. I would like to see the different implementations and judge them subjectively before we
+make some sort of objective rubric here. ... Not ready to run these just yet, but I want to start
+mining ideas here."* Every concrete mechanism below beyond those stated premises is a **designer's
+decision** recorded in the [Decision Ledger](#decision-ledger) that the owner may overturn.
 
 > **In short.** Yes for the task, no for the surroundings. The drain keeps a run's starting
 > commit, brief and allowed paths well enough to start it again. It does not keep the briefing,
@@ -36,19 +50,23 @@ not recorded ([Section 1.2](#12-what-is-not-kept-or-does-not-survive)).
 **Start at** [Section 3](#3-how-a-replay-is-kept-apart), the isolation. The shortlist and the
 packet follow from what it can and cannot hold fixed.
 
-**Needs your ruling:** None today. Three questions are blocked until the owner is ready to run a
-round: [OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether he reads the
-results blind) and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends).
+**Needs your ruling:** Three open questions are blocked until you are ready to run a round —
+[OQ-MB1](#OQ-MB1) (what the first round is), [OQ-MB5](#OQ-MB5) (whether you read the results blind)
+and [OQ-MB10](#OQ-MB10) (what happens to a replay that overspends) — and six designer's decisions in
+the [Decision Ledger](#decision-ledger) ([OQ-MB3](#OQ-MB3), [OQ-MB6](#OQ-MB6), [OQ-MB7](#OQ-MB7),
+[OQ-MB8](#OQ-MB8), [OQ-MB9](#OQ-MB9) and [D-MB1](#D-MB1)) await owner review and may be overturned.
 
 **Reads with:**
 
+- [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md):
+  companion build plan splitting the unblocked no-model preparation (`freeze` and `dry-run`,
+  `Waits on questions: none`) from round execution, overspend stopping, and packet rendering held on
+  [OQ-MB1](#OQ-MB1), [OQ-MB10](#OQ-MB10) and [OQ-MB5](#OQ-MB5).
 - [`tillr-planning-node-model-tiering.md`](./tillr-planning-node-model-tiering.md): which model
   does which kind of work, and the other way to compare them
   ([Section 6](#6-how-this-relates-to-planning-and-model-tiering)).
 - [`tillr-muse-backend.md`](../reference/tillr-muse-backend.md): the lane layout and the brief every adapter
   reads.
-
-No implementation plan exists, and none is owed until the owner asks for a round.
 
 ---
 
@@ -70,7 +88,8 @@ Each of these is coined here.
 
 ### 1.1 What is kept, and where
 
-`<run>` is the run id and `<lane>` the lane the run used. The events are read with
+`<run>` is the run id and `<lane>` the lane directory the run used (`<item-id>` for item-owned
+directories under `.tillr/lanes/`, or a desk/pool lane name). The events are read with
 `tillr store events` and the run record with `tillr run status`.
 
 | What | Where it is kept |
@@ -78,13 +97,13 @@ Each of these is coined here.
 | **Starting commit** | The `drain.started` event's `base_sha`; the file `.tillr/loop/<run>/base_sha`; the brief's header |
 | **Brief** | `.tillr/loop/<run>/brief.md`, written when the run is staged |
 | **Allowed paths** | `.tillr/loop/<run>/fence.txt`. The `drain.inputs` event holds only a hash of them, and `tillr item show` gives the item's paths as they are now |
-| **Report** | `.tillr/lanes/<lane>/durable/<run>/report.md`, which the run record's `artifact_refs` names |
-| **Change** | The worker's commit, listed in `.tillr/loop/<run>/commits.txt`, and the `land.landing` event, which names the landed commit on the trunk. Refs under `refs/tillr/runs/` and `refs/tillr/landed/` name a run's commits while they exist |
+| **Report** | `.tillr/lanes/<lane>/scratch/<run>/report.md` (legacy `durable/<run>/report.md`), named in `artifact_refs` under `scratch`, and `.tillr/loop/<run>/node-report.md` on workflow nodes. Ended-item collection deletes `<lane>/worktree` and `<lane>/scratch` once the item's landing reaches `refs/tillr/green`, leaving `<lane>/<run>.log` (from which `extract-report` can recover a non-workflow report) and `node-report.md` |
+| **Change** | `<git-common-dir>/tillr/runs/<run>/commits.txt` (written by `Trunk.PreserveRange` in [`tools/tillr-land/land/trunk.go`](../../tools/tillr-land/land/trunk.go)), and the `land.landing` event / `landings` row (`base_sha`, `head_sha`, `trunk_before`, `trunk_after`, `gated_tree`, `landed_tree`). Refs under `refs/tillr/runs/` and `refs/tillr/landed/` pin a run's commits while kept |
 | **Spend** | The `run.finish` event's `usage`; `.tillr/loop/<run>/run.record.json` |
 | **Session log** | `.tillr/lanes/<lane>/<run>.log`, the raw stream. Its first message is the system prompt, so the briefing, the tool list and the skill list the run received are in it |
 | **Model and effort** | The run request, in the `drain.inputs` event and in `.tillr/lanes/.requests/<run>.request.json` |
-| **Gate result** | `.tillr/loop/<run>/gate.verdict.json`, with the logs beside it: the verdict, the tree it judged and the digest of the check registry it used |
-| **What the run executed** | `.tillr/loop/<run>/proc-exec.jsonl` and `git-trace2.jsonl`: every shell command and Git call the run made |
+| **Gate result** | `.tillr/loop/<run>/gate.verdict.json`, with `gate.plan.json` and the check logs beside it: the verdict, `gated_tree` (`tree_sha`) and `registry_digest` |
+| **What the run executed** | `.tillr/loop/<run>/proc-exec.jsonl` (every shell command via `tools/tillr-trace/bash-shim.sh` on `BASH_ENV`), tool calls in `.tillr/lanes/<lane>/<run>.log`, and refused Git mutations in `.tillr/loop/shim-refusals.jsonl`. Adapters unset `GIT_TRACE2_*`, so no `git-trace2.jsonl` is written ([`tools/tillr-trace/README.md`](../../tools/tillr-trace/README.md)) |
 | **Conflict record** (design runs that answer a conflict) | `.tillr/loop/<run>/conflict.json` |
 
 **The lane's own copies are not the record.** A lane's `brief.md`, `fence.txt`, `base_sha` and
@@ -96,7 +115,7 @@ one that stays.
 | Input | What happens to it | What it means for a replay |
 | :--- | :--- | :--- |
 | **Briefing, skills and tool list** | Generated when a jail starts. The log holds the text a run received, and nothing can restore it | A replay gets today's |
-| **Harness build** | The adapter's harness is built at launch. The event records a hash of the tillr build, `tillr_build`, and no binary | A replay runs today's build |
+| **Harness build and extension set** | `runs.harness` (`run.finish`) names the resolved binary and series or installed version, `runs.extension_set` names the Pi extension set key, and `drain.inputs` records `tillr_build`; older builds and agent directories are not archived permanently | A replay runs today's build and records its own `harness` and `extension_set` |
 | **Model version** | The id is recorded and the model behind it is the provider's | The original's model may stop being served |
 | **Memory and past sessions** | A harness's memory notes and its session search are outside the repository | Left as they are, they hold the original run itself ([Section 3.5](#35-kept-from-seeing-the-original)) |
 | **Store contents** | The events are append-only, so the queue at any moment could be rebuilt in principle; no tool does it | A brief that takes its item from the tree does not need the store |
@@ -135,8 +154,10 @@ never share a directory.
 - **The inputs:** the brief, the allowed paths, the conflict record if the brief names one, the
   original's run request, and the starting commit as a Git bundle that holds that commit's whole
   history and nothing after it.
-- **The sealed outcome:** the original's change as a patch, its report, its gate verdict, its
-  spend and its session log.
+- **The sealed outcome:** the original's change over `base_sha` as a patch (exported directly from
+  `base_sha..head_sha` when `head_sha` still resolves in Git, or reconstructed from `landings` only
+  when replaying `trunk_after` onto `base_sha` reproduces `landings.gated_tree` byte-for-byte), its
+  report, its gate verdict (`gate.verdict.json`), its spend (`run.record.json`) and its session log.
 
 A bundle is used so that the record depends on no ref in the working repository. A task record is
 written once and never edited. If the copy finds a file missing or a commit gone, that task is
@@ -154,8 +175,9 @@ Each replay gets its own replay root, made from the task record's inputs and fro
 A brief names absolute paths under the workspace's `.tillr/lanes/`: the lane's worktree, the run's
 scratch directory and, where it has one, the lane's conflict file. When the replay root is what a
 jail mounts as its workspace, every one of those paths exists inside it, and the brief needs no
-edit (P2). That is untested; the dry run of [Section 8](#8-what-would-happen-in-order) finds out
-before a model is paid for.
+edit (P2). In the no-model gate dry run of [Section 8](#8-what-would-happen-in-order) Step 2,
+nothing reads `brief.md`, so the replay root can be staged in ordinary scratch without starting a
+separate jail; a separate jail is needed only when a round runs models ([OQ-MB6](#OQ-MB6)).
 
 Replay roots are large and disposable. They live in the jail's scratch area, outside the
 repository's tracked tree, and each is deleted once its results have been copied into the packet.
@@ -163,10 +185,14 @@ Where the packets are kept is [Section 5.5](#55-where-packets-and-notes-are-kept
 
 ### 3.3 Varying the model, and nothing else
 
-The adapters under `tools/tillr-run/backends/` take the model and the effort as flags and the
-brief as a file. An arm is the original's run request with a different adapter, model or effort.
-The replay starts the adapter the way the loop does, through the run step, against the replay
-root's own store, so spend is recorded in the same shape as the original's.
+The standalone benchmark tool (`tools/tillr/bench` and `tools/tillr/cmd/tillr-bench`,
+[D-MB1](#D-MB1); designer's decision, which the owner may overturn) lives inside the existing
+`tools/tillr` module so it adds no Go module and touches neither `tillr-drain` nor `tillr-land`.
+The adapters under `tools/tillr-run/backends/` (`pi`, `claude`, `agy`, `muse`, `native`) take the
+model and the effort as flags and the brief as a file. An arm is the original's run request with a
+different adapter, model or effort. The replay starts the adapter the way the loop does, via
+`tillr-run exec`, against the replay root's own store (initialized with non-landing completion so
+`TILLR_NON_LANDING=1` is exported), recording spend in the same shape as the original's.
 
 - **What stays fixed across the arms of a task:** the starting commit, the brief, the allowed
   paths, the jail and so the briefing, the skills, the harness build and the tools.
@@ -208,9 +234,10 @@ Each row is a way a replay could find the answer, and what closes it.
 | Another arm's work | Each arm has its own replay root and never sees another |
 | The public web | Not closed. It matters only if the repository's history is public |
 
-Prevention is checked afterwards as well. Each replay leaves the same trace of commands and Git
-calls as a drain run. The packet scans it for the original's commit ids and for paths outside the
-replay root, and prints the result as **leak check: clean** or the hits.
+Prevention is checked afterwards as well. Each replay leaves `proc-exec.jsonl` (every shell
+command), `shim-refusals.jsonl` and `<run>.log` (tool calls and results). The packet scans all
+three for the original's commit ids (`head_sha` and `trunk_after`) and for paths outside the replay
+root, and prints the result as **leak check: clean** or the hits.
 
 **A round runs in a jail of its own.** Only a separate jail closes the rows above. In the jail the
 loop uses, the working checkout holds the landed answer to every shortlisted task one command
@@ -447,19 +474,24 @@ control arms are most of the cost, because each costs about what its original di
 
 ## Decision Ledger
 
-The owner has ruled on nothing in this document. A **designer's decision** was made by a design
-seat from the evidence named, and the owner may overturn it. A **merged** row says where its
-question went.
+The owner commissioned this exploration on 2026-11-17 (commit `0dbc35b6`, quoted verbatim under
+**Origin** above) — asking to isolate recorded coding and design tasks at their starting repository
+state, replay them against several models, judge implementations and side-by-side designs
+subjectively before defining a rubric ([P5](#2-principles)), and hold off on running rounds until
+ready — and has ruled on none of the open questions below. Every **designer's decision** row was
+made by a design seat from the evidence named, and the owner may overturn any of them. A **merged**
+row says where its question went.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-MB2 | **Merged into [OQ-MB1](#OQ-MB1).** How many tasks the first round replays is one of that question's choices, since the number of tasks, the models and the limit cannot be chosen apart | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | — |
 | OQ-MB3 | **Designer's decision; the owner may overturn this.** Every task has one control arm: the original's own model run again in the round. **Evidence:** the surroundings are not recorded, so a replay read against the recorded original cannot put a difference down to the model. **Rejected:** no control, which saves the control's cost and makes the comparison unreadable; two controls everywhere, kept as a paid extra on cheap coding tasks | 2026-11-18 | [Section 3.3](#33-varying-the-model-and-nothing-else) | — |
 | OQ-MB4 | **Merged.** The round's spending limit is part of [OQ-MB1](#OQ-MB1). Its second half, stopping one run at three times its original's cost, is asked on its own as [OQ-MB10](#OQ-MB10) | 2026-11-18 | [Section 8.1](#81-what-a-first-round-can-be-made-of) | — |
-| OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | — |
-| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied before any round is approved. **Evidence:** nothing guarantees that a landed run's own commits or its loop record are kept; copying runs no model, changes nothing in the queue, and is undone by deleting the copy. **Rejected:** waiting, which can lose the originals | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | — |
+| OQ-MB6 | **Designer's decision; the owner may overturn this.** A round runs in a separate jail, which the owner starts with one command; the no-model gate dry run needs no separate jail because no model runs or reads `brief.md`. **Evidence:** in the loop's jail the landed answer to every task is one command away, and principles P3 and P4 require that a replay cannot reach it. **Rejected:** the same jail with a separate clone, which can only report after the fact that a replay read the answer | 2026-11-18 | [Section 3.5](#35-kept-from-seeing-the-original) | — |
+| OQ-MB7 | **Designer's decision; the owner may overturn this.** The shortlisted records are copied and dry-run through the gate before any round is approved (`Waits on questions: none` on Tasks `s1`–`s2` of [`model-benchmarks-from-drain-records-plan.md`](./model-benchmarks-from-drain-records-plan.md)). **Evidence:** nothing guarantees that a landed run's own commits, scratch `report.md` or loop record are kept; copying and gate dry-running invoke no model, change nothing in the queue, and are undone by deleting the copy. **Rejected:** waiting until a round is approved, which lets ended-item collection and ref sweeping remove inputs first | 2026-11-18 | [Section 8](#8-what-would-happen-in-order) | — |
 | OQ-MB8 | **Designer's decision; the owner may overturn this.** This stays a separate document from planning and model tiering, each linking the other. **Evidence:** that design changes how the loop runs and this one only reads what it has done; side-by-side reading of design documents has nothing to do with routing. **Rejected:** folding this in as that design's measuring stage | 2026-11-18 | [Section 6](#6-how-this-relates-to-planning-and-model-tiering) | ✅ |
 | OQ-MB9 | **Designer's decision; the owner may overturn this.** Packets stay in scratch storage; the owner's notes and each packet's opening page are committed under `docs/`. **Evidence:** committed packets hold work definitions a sync would file as work, and the notes are the one part that cannot be made again. **Rejected:** committing whole packets behind an exclusion that must hold; committing nothing, which leaves the notes in storage that is cleaned up | 2026-11-18 | [Section 5.5](#55-where-packets-and-notes-are-kept) | — |
+| <a id="D-MB1"></a>D-MB1 | **Designer's decision; the owner may overturn this.** Implement the shortlist freeze, gate dry run, round runner and packet builder as `tools/tillr/bench` and `tools/tillr/cmd/tillr-bench` inside the existing `tools/tillr` module, invoking `tillr-run exec` and `tillr-gate` as subprocesses against each replay root's isolated store. **Evidence:** `tools/tillr` already holds `store`, `record` and `event` without adding a new `go.mod` to the module inventory or coupling offline benchmarking to `tillr-drain` or `tillr-land`. **Rejected:** running `tillr-drain` against a scratch store (couples benchmarking to live queue scheduling and landing); adding a standalone ninth Go module under `tools/` | 2026-11-29 | [Section 3.3](#33-varying-the-model-and-nothing-else) | — |
 
 ## Open Questions
 
