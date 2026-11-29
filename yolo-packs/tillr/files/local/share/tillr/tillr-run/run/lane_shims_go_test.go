@@ -118,3 +118,26 @@ func TestGoShimOffForARunThatDoesNotLand(t *testing.T) {
 		t.Errorf("exit %d out %q", code, out)
 	}
 }
+
+func TestGoShimRefusalNamesEvidenceReproduce(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	ev := filepath.Join(filepath.Dir(r.realBin), "evidence.json")
+	// Compact JSON with an escaped quote and an escaped ampersand, as encoding/json writes it.
+	mustWrite(t, ev, `{"checks":[{"id":"c","cases":[{"name":"TestA","reproduce":"go -C tools/mod test ./x -run '^TestA$' -count=1 && true"},{"name":"TestB","reproduce":"echo \"hi\""}]}]}`, 0o644)
+	// A worker that points the variable elsewhere only changes the remedy text, never the log.
+	_, errOut, code := r.run(t, []string{"TILLR_EVIDENCE_FILE=" + ev, "TILLR_SHIM_LOG=/dev/null", "TILLR_TRACE_DIR=/nonexistent"}, "/bin/sh", "-c", "cd "+mod+" && go test ./...")
+	if code != 1 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	for _, want := range []string{"go -C tools/mod test ./x -run '^TestA$' -count=1 && true", `echo "hi"`, "$TILLR_EVIDENCE_FILE"} {
+		if !strings.Contains(errOut, want) {
+			t.Errorf("remedy lacks %q: %s", want, errOut)
+		}
+	}
+	if log := r.refusals(t); !strings.Contains(log, `"rule":"whole-suite"`) {
+		t.Errorf("refusal not logged to the pinned path: %q", log)
+	}
+}

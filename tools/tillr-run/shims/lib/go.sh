@@ -114,6 +114,17 @@ shim__go_edited() {
     done
 }
 
+# shim__go_reproduce: one line per "reproduce" command recorded in the staged evidence snapshot
+# ($TILLR_EVIDENCE_FILE, JSON), or nothing when none is staged.
+shim__go_reproduce() {
+    [ -n "${TILLR_EVIDENCE_FILE:-}" ] && [ -r "$TILLR_EVIDENCE_FILE" ] || return 0
+    sed 's/"reproduce"[[:space:]]*:[[:space:]]*"/\
+&/g' "$TILLR_EVIDENCE_FILE" |
+        sed -n 's/^"reproduce"[[:space:]]*:[[:space:]]*"\(\([^"\\]\|\\.\)*\)".*/\1/p' |
+        sed -e 's/\\u0026/\&/g' -e 's/\\u003c/</g' -e 's/\\u003e/>/g' -e 's/\\"/"/g' -e 's/\\\\/\\/g' |
+        sort -u | sed 's/^/         /'
+}
+
 # shim__go_judge args...: 0 passes the command through; 1 refuses with SHIM_WHY and SHIM_HIT.
 shim__go_judge() {
     __gj_all=$*
@@ -201,6 +212,15 @@ shim_main_go() {
 $SHIM_EDITED"
     else
         __gw_remedy="$__gw_remedy, and \`cd $SHIM_HIT && go test ./<pkg> -run '^TestName\$'\` for a named test."
+    fi
+    __gw_repro=$(shim__go_reproduce)
+    if [ -n "$__gw_repro" ]; then
+        __gw_remedy="$__gw_remedy
+  Or reproduce the failure already recorded in \$TILLR_EVIDENCE_FILE:
+$__gw_repro"
+    else
+        __gw_remedy="$__gw_remedy
+  No reproduce command is staged in \$TILLR_EVIDENCE_FILE."
     fi
     __gw_remedy="$__gw_remedy
   For an explicitly granted whole-suite run, the loop stages the grant and you then run \`go run -C tools/tillr-gate . shards $SHIM_HIT -k 6\` from the worktree root."
