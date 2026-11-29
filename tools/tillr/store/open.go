@@ -45,6 +45,13 @@ type Store struct {
 	// fence is the read fence this handle's connections wait at; nil for a checkpoint
 	// owner's own connections (read_fence.go).
 	fence *readFence
+	// shared is the process's shared entry this handle leases (share.go); nil for a handle
+	// that owns its connections alone.
+	shared *sharedEntry
+	token  *leaseToken
+	// writerKey is the canonical path this handle's own writable connection was counted
+	// under (share.go); empty when it was not counted.
+	writerKey string
 }
 
 // Open opens the store at path and selects SQLite's write-ahead log (WAL), so
@@ -125,6 +132,14 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 	} else if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
+	if !cfg.owner && !cfg.private && !cfg.preserveJournalMode {
+		return openSharedWritable(ctx, path, create, migrate, cfg)
+	}
+	return openWritable(ctx, path, migrate, cfg)
+}
+
+// openWritable opens a writable handle that owns its connections alone.
+func openWritable(ctx context.Context, path string, migrate bool, cfg openConfig) (result *Store, resultErr error) {
 	trace := startSQLiteTrace(path, "open")
 	defer func() { trace.finish(resultErr) }()
 	s := &Store{path: path, writable: true, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path), fence: fenceForOpen(path, cfg)}
@@ -141,6 +156,9 @@ func open(ctx context.Context, path string, create, migrate bool, options ...Ope
 		return nil, fmt.Errorf("store: opening %s: %w", path, err)
 	}
 	s.db = db
+	if !cfg.owner && !cfg.private {
+		s.writerKey = countWriterOpen(path)
+	}
 	// One connection: the append-only triggers and the migration transaction are
 	// serialized by the store, not by the caller.
 	db.SetMaxOpenConns(1)
@@ -349,6 +367,13 @@ func openRead(ctx context.Context, path, params string, options ...OpenOption) (
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
+	if params == "" && !cfg.owner && !cfg.private {
+		return openSharedRead(ctx, path, cfg)
+	}
+	return openReadFresh(ctx, path, params, cfg)
+}
+
+func openReadFresh(ctx context.Context, path, params string, cfg openConfig) (*Store, error) {
 	fence := fenceForOpen(path, cfg)
 	dbPath := path
 	if params != "" {
@@ -518,6 +543,14 @@ func sameFileVersion(a, b os.FileInfo) bool {
 // log-checkpoint decision, writer.close.begin, writer.close.end, sidecar.close.begin,
 // sidecar.close.end), so a close a writer waited behind is attributable.
 func (s *Store) Close() error {
+	if s.shared != nil {
+		return s.shared.releaseLease(s)
+	}
+	return s.closeFinal()
+}
+
+// closeFinal closes the connections this handle holds.
+func (s *Store) closeFinal() error {
 	if !s.writable {
 		err := s.db.Close()
 		if s.stampDB != nil {
@@ -536,6 +569,10 @@ func (s *Store) Close() error {
 // into trace (which may be nil).
 func (s *Store) release(trace *sqliteTraceSpan) error {
 	var err error
+	if s.writerKey != "" {
+		countWriterClose(s.writerKey)
+		s.writerKey = ""
+	}
 	if s.db != nil {
 		trace.record("writer.close.begin", nil)
 		err = s.db.Close()
@@ -709,6 +746,11 @@ func dsn(path string, readOnly bool, wait time.Duration) string {
 // It forgets the applied-schema records too (appliedSchemaKey): without them the next
 // open migrates, as it would a store no program of this schema had opened.
 func (s *Store) ForgetMigrations() error {
+	if s.shared != nil {
+		s.shared.mu.Lock()
+		s.shared.migrated = ""
+		s.shared.mu.Unlock()
+	}
 	if _, err := s.db.Exec(`DELETE FROM schema_migrations`); err != nil {
 		return fmt.Errorf("store: forgetting the migration rows: %w", err)
 	}

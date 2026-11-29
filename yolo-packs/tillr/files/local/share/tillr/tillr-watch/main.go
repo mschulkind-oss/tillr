@@ -263,7 +263,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		var s *store.Store
 		if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 			var err error
-			s, err = store.OpenMigrated(ctx, storePath, openOpts...)
+			s, err = store.OpenMigrated(ctx, storePath, append(openOpts[:len(openOpts):len(openOpts)], store.WithPrivateConnections())...)
 			return err
 		}); timedOut {
 			code, err := timeoutWait(out, waitOpts)
@@ -325,7 +325,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		}
 		return code
 	}
-	s, err := store.OpenMigrated(ctx, storePath)
+	s, err := store.OpenMigrated(ctx, storePath, store.WithPrivateConnections())
 	if err != nil {
 		if face == "daemon" && ctx.Err() != nil {
 			return 0

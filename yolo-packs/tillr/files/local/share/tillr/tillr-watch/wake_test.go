@@ -613,7 +613,7 @@ func TestWatchDaemonWakesWhenWALPrecedesIndexPublish(t *testing.T) {
 
 func TestWakeDetectsCommitPublishedAfterBeginPass(t *testing.T) {
 	s, _ := fixture(t, false)
-	other, err := store.Open(t.Context(), s.Path(), false)
+	other, err := store.Open(t.Context(), s.Path(), false, store.WithPrivateConnections())
 	if err != nil {
 		t.Fatal(err)
 	}

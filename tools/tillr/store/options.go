@@ -13,10 +13,22 @@ type openConfig struct {
 	preserveJournalMode bool
 	readConns           int
 	owner               bool // the checkpoint owner's own connections (ownerConnections)
+	private             bool // connections of this handle alone (WithPrivateConnections)
 }
 
 // OpenOption configures one store handle, including its read-only sidecar.
 type OpenOption func(*openConfig) error
+
+// WithPrivateConnections opens a handle whose connections no other handle in the process
+// shares (share.go). SQLite's PRAGMA data_version changes only when another connection
+// commits, so a program that watches for commits through its own handle needs connections
+// that no other handle in the process commits through.
+func WithPrivateConnections() OpenOption {
+	return func(c *openConfig) error {
+		c.private = true
+		return nil
+	}
+}
 
 // WithBusyTimeout sets SQLite's lock wait for this open. Zero disables waiting;
 // positive values must be whole milliseconds, SQLite's unit for this setting.

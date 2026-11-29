@@ -1116,6 +1116,11 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if err := AuthorizeCheckoutRoot(l.cfg.Root); err != nil {
 		return faultResult(result, err)
 	}
+	// One shared store handle for the run's lifetime: every open of the store inside it
+	// leases the same writable pool instead of opening another.
+	if release, leaseErr := store.Lease(ctx, l.cfg.Store); leaseErr == nil {
+		defer release()
+	}
 	l.mu.Lock()
 	l.loopCtx = ctx
 	l.mu.Unlock()
