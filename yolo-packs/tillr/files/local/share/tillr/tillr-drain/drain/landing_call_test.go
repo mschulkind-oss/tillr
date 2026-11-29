@@ -1009,3 +1009,22 @@ func TestLandingCallLoopRecordsClaudeCallSuspendsOnlyWhenTheBinaryProbesSo(t *te
 		})
 	}
 }
+
+// A restart run whose worker session is missing opens a fresh session, so the old call
+// cannot be answered as a call: the outcome goes in the brief and staging succeeds.
+func TestLandingAnswerForMissingSessionGoesInBrief(t *testing.T) {
+	_, l, d, dir := returnedLandingFixture(t, "")
+	if err := os.Remove(filepath.Join(dir, landingAnswerFile)); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	spec := StageSpec{Returned: &ReturnedEnding{RunID: d.Returned.RunID}}
+	if err := l.stageLandingAnswer(context.Background(), d, &spec); err != nil {
+		t.Fatalf("stage landing answer with no session to reopen: %v", err)
+	}
+	if spec.Returned == nil || !strings.HasPrefix(spec.Returned.Detail, "ANSWER:") {
+		t.Fatalf("brief does not carry the landing outcome: %+v", spec.Returned)
+	}
+	if _, err := os.Stat(filepath.Join(dir, landingAnswerFile)); !os.IsNotExist(err) {
+		t.Fatalf("answer staged as a call answer for a session that is not reopened: %v", err)
+	}
+}

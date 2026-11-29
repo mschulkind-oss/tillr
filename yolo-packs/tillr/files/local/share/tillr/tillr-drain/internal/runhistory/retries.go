@@ -70,6 +70,9 @@ type Retry struct {
 	// ClearsStageFault is the active stage-failed fault sequence a stage retry cleared,
 	// and 0 for a build or design retry. A stage retry writes no `retries` row (StageRetryKind).
 	ClearsStageFault int64 `json:"clears_stage_fault,omitempty"`
+	// ClearedDetail is the detail of the stage fault a stage retry cleared, kept so a later
+	// retry can tell that the same fault came back unchanged.
+	ClearedDetail string `json:"cleared_detail,omitempty"`
 }
 
 // RetryRequest is one operator's authorization to re-dispatch a run, before it is written.
@@ -108,6 +111,11 @@ var TerminalRunStates = map[string]bool{
 func RetryID(itemID, runID string) string { return "retry-" + itemID + "-" + runID }
 
 func AuthorizeStageRetry(tx *store.Tx, req RetryRequest, f ItemFault, at time.Time) (Retry, error) {
+	if repeated, err := stageRetryRepeats(tx.Reader(), req.RunID, f.Detail); err != nil {
+		return Retry{}, drainmodel.Internalf("reading earlier stage retries for %q: %v", req.ItemID, err)
+	} else if repeated {
+		return Retry{}, drainmodel.Usagef("run %q was already retried after this same stage failure, and staging failed the same way again: %s. A retry would fail identically and is not accepted. The cause is in the staged inputs, not the hold: change what the staging step names (or file the defect), then the loop stages it again", req.RunID, f.Detail)
+	}
 	if err := ClearItemFaultTx(tx, f, at); err != nil {
 		return Retry{}, drainmodel.Internalf("releasing %s hold for %q: %v", f.Reason, req.ItemID, err)
 	}
@@ -119,6 +127,7 @@ func AuthorizeStageRetry(tx *store.Tx, req RetryRequest, f ItemFault, at time.Ti
 		Reason:           req.Why,
 		RequestedAt:      at,
 		ClearsStageFault: f.Seq,
+		ClearedDetail:    f.Detail,
 	}
 	body, err := json.Marshal(retry)
 	if err != nil {
@@ -129,6 +138,29 @@ func AuthorizeStageRetry(tx *store.Tx, req RetryRequest, f ItemFault, at time.Ti
 		return Retry{}, drainmodel.Internalf("recording the stage retry for %q: %v", req.ItemID, err)
 	}
 	return retry, nil
+}
+
+// stageRetryRepeats reports whether an earlier stage retry of runID cleared a fault with this detail.
+func stageRetryRepeats(r *store.Reader, runID, detail string) (bool, error) {
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_id=?`, StageRetryKind, runID)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var prior Retry
+		if err := json.Unmarshal(raw, &prior); err != nil {
+			return false, err
+		}
+		if prior.ClearedDetail != "" && prior.ClearedDetail == detail {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // RetryEnvelope wraps one authorization in design §5.1's envelope.

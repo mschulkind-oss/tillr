@@ -990,8 +990,13 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 	if call.Capability != run.EndingCallSuspends {
 		return nil
 	}
-	if !d.RunRequest.SessionTurn {
-		returned := *spec.Returned
+	if !d.RunRequest.SessionTurn || spec.SessionID != call.SessionID {
+		// The call's session is not reopened (a fresh run, or a restart whose session is
+		// missing), so there is no call to answer: the brief carries the outcome instead.
+		returned := ReturnedEnding{}
+		if spec.Returned != nil {
+			returned = *spec.Returned
+		}
 		returned.Detail = answer.Text
 		spec.Returned = &returned
 		return nil

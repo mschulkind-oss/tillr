@@ -9,6 +9,7 @@ import (
 	"time"
 
 	drainfaults "github.com/mschulkind-oss/tillr-drain/faults"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -201,6 +202,28 @@ func TestUncommittedForkCheckoutRefusalRecordsFaultShowsHeldAndAcceptsRetry(t *t
 			t.Fatalf("drain.retry.stage events = %+v, want 1 event for %s", stageEvents, wantHeldRun)
 		}
 		return nil
+	})
+
+	// The same failure held again is refused a second retry: it would fail identically.
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a", RunID: wantHeldRun, LaneID: "lane-1"}, ReasonStageFailed, fault.Detail); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := AuthorizeRetry(context.Background(), tx, RetryRequest{
+			StorePath: f.storePath, ItemID: "item-a", RunID: wantHeldRun, By: "operator", Why: "again",
+			At: l.cfg.Now().Add(3 * time.Minute),
+		})
+		if err == nil || !strings.Contains(err.Error(), "would fail identically") {
+			t.Fatalf("second retry of an unchanged stage failure = %v, want a refusal saying it would fail identically", err)
+		}
+		return nil
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		held, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		return runhistory.ClearItemFaultTx(tx, held["item-a"], l.cfg.Now().Add(4*time.Minute))
 	})
 
 	// Clean the fork checkout; the next pass offers -a1-n2 again (keeping completed -a1-n1)
