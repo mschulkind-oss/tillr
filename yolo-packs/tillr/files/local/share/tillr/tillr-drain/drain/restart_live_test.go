@@ -469,7 +469,7 @@ func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
 	t.Setenv("TILLR_SQLITE_TRACE", "1")
 	s := startRoll(t, 1, "")
 	s.inFlight(t, 1)
-	const id = "run-item_041-a1"
+	const id = "run-item_041-a1-n1"
 	s.assertLiveWorkerWhy(t, id, false, false)
 	before := buildLines(s.output(t))
 	if len(before) != 1 {

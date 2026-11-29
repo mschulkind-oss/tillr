@@ -50,7 +50,7 @@ fi
 	// Only the loop needs tracing; the test's own store handles need not log.
 	t.Setenv("TILLR_SQLITE_TRACE", "")
 	s.inFlight(t, 1)
-	const id = "run-item_041-a1"
+	const id = "run-item_041-a1-n1"
 	ctx := context.Background()
 	st, err := store.Open(ctx, s.f.store, true)
 	if err != nil {
