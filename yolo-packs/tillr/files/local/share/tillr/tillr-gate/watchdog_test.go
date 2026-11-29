@@ -204,8 +204,19 @@ func TestProgressingCheckOutlivesEveryTarget(t *testing.T) {
 			check := PlanCheck{CheckID: "progress", Tier: tier, Scope: "change", BudgetMS: 1, TimeoutMS: 2, watchdog: sources,
 				Command: []string{"python3", "-c", "import os,sys\nfor line in sys.stdin:\n print(line.strip(),flush=True)\n os.write(3,b'x')"}}
 			result := runCheck(check, dir, dir, 0)
-			if result.Result != ResultPass || result.OverBudgetMS == 0 {
+			wantResult := ResultPass
+			if tier == "unavailable" {
+				// An unwatched check that exits 0 is an error, never a pass.
+				wantResult = ResultError
+			}
+			if result.Result != wantResult || result.OverBudgetMS == 0 {
 				t.Fatalf("own verdict lost: %+v", result)
+			}
+			if tier == "unavailable" {
+				logBody, err := os.ReadFile(result.LogRef)
+				if err != nil || !strings.Contains(string(logBody), "could not be watched: watchdog unavailable: CPU accounting absent") {
+					t.Fatalf("unavailable reason not in words: %v %s", err, logBody)
+				}
 			}
 			// An explicit budget is the target for every tier, even when an older
 			// timeout spelling is also present. Neither one stops progress.

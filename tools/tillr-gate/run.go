@@ -667,6 +667,13 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		SilentSamples: state.SilentSamples,
 	})
 	outcome.Result = verdictWord(classified)
+	if state.Unavailable != "" && classified.Outcome == checkresult.Pass {
+		// A check nobody could watch is not a pass: it ran unwatched, so a stall would have
+		// gone unseen. Say why in the log, and finish as an error.
+		fmt.Fprintf(logFile, "check %q finished as error: it exited 0 but could not be watched: %s\n",
+			check.CheckID, state.Unavailable)
+		outcome.Result = ResultError
+	}
 	if check.measureLanding {
 		var waitSignaled bool
 		var exitErr *exec.ExitError
