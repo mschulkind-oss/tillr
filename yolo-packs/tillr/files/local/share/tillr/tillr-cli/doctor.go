@@ -17,6 +17,7 @@ import (
 	// shipped drain/item/run/land/gate event kinds.
 	_ "github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/setupcheck"
 	"github.com/mschulkind-oss/tillr/store"
@@ -86,6 +87,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 		checkDoctorPolicy(root, policyPath),
 		checkDoctorBriefTemplate(briefPath),
 		checkDoctorDefaultWorkflow(root, cfg, settingsRes.ok),
+		checkDoctorReview(root, cfg, settingsRes.ok),
 		checkDoctorWatchRules(rulesDir),
 		checkDoctorGateChecks(checksDir),
 	}
@@ -531,6 +533,38 @@ func checkDoctorDefaultWorkflow(root string, cfg settings.Settings, settingsOK b
 		name:   "default-workflow",
 		ok:     true,
 		detail: fmt.Sprintf("%d configured seat default(s) valid", len(seats)),
+	}
+}
+
+// checkDoctorReview validates the [review] table (already parsed by settings) and loads
+// the built-in rulebooks layered with <root>/<compliance_dir>/*.toml.
+func checkDoctorReview(root string, cfg settings.Settings, settingsOK bool) doctorCheckResult {
+	if !settingsOK {
+		return doctorCheckResult{
+			name:   "review-rules",
+			detail: "cannot inspect [review] because .tillr.toml failed to parse",
+			fix:    filepath.Join(root, ".tillr.toml"),
+		}
+	}
+	dir := cfg.ComplianceRulebookDir()
+	books, err := reviewrules.LoadLayered(root, dir)
+	if err != nil {
+		return doctorCheckResult{
+			name:   "review-rules",
+			detail: err.Error(),
+			fix:    filepath.Join(root, filepath.FromSlash(dir)),
+		}
+	}
+	repo := 0
+	for _, b := range books {
+		if b.Origin == reviewrules.OriginRepository {
+			repo++
+		}
+	}
+	return doctorCheckResult{
+		name:   "review-rules",
+		ok:     true,
+		detail: fmt.Sprintf("%d rulebook(s), %d from %s", len(books), repo, dir),
 	}
 }
 

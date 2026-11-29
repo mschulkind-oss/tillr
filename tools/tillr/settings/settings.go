@@ -163,6 +163,7 @@ type Settings struct {
 	// WorkflowDefaults maps seats to workflow references; the drain validates files.
 	WorkflowDefaults map[string]string
 	CandidateSize    CandidateSizeLimits
+	Review           Review
 }
 
 // ChecksDir returns the configured check-declarations directory, or DefaultChecksDir when unset.
@@ -309,8 +310,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	var legacyPush *bool
 	whatSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync or candidate_size)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size or review)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -353,6 +354,26 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				} else {
 					s.CandidateSize.AddedLineLimit = n
 				}
+			case "review.in_scope", "review.out_of_scope":
+				patterns, ok := scopePatterns(value)
+				if !ok {
+					return Settings{}, refuseValue(full, value, "an array of clean repository-relative path globs or prefixes (no absolute paths, \"..\", .git or malformed globs)")
+				}
+				if key == "in_scope" {
+					s.Review.InScope = patterns
+				} else {
+					s.Review.OutOfScope = patterns
+				}
+			case "review.compliance_dir":
+				str, ok := value.(string)
+				if !ok {
+					return Settings{}, refuseValue(full, value, "a clean repository-relative subdirectory path outside .git")
+				}
+				clean, ok := cleanChecksDir(str)
+				if !ok {
+					return Settings{}, refuseValue(full, value, "a clean repository-relative subdirectory path outside .git")
+				}
+				s.Review.ComplianceDir = clean
 			case "workflows.default":
 				defaults, ok := value.(map[string]any)
 				if !ok {
@@ -707,6 +728,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				if table == "candidate_size" {
 					expected = "a known candidate_size key (file_limit or added_line_limit)"
+				}
+				if table == "review" {
+					expected = "a known review key (in_scope, out_of_scope or compliance_dir)"
 				}
 				if table == "sync" {
 					expected = "a known sync key (roadmaps)"

@@ -133,10 +133,10 @@ func TestDoctorPassesCompleteFixture(t *testing.T) {
 		t.Errorf("stderr = %q, want empty", stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 7 {
-		t.Fatalf("got %d lines, want 7:\n%s", len(lines), stdout)
+	if len(lines) != 8 {
+		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
 	}
-	wantOrder := []string{"store", "settings", "policy", "brief-template", "default-workflow", "watch-rules", "gate-checks"}
+	wantOrder := []string{"store", "settings", "policy", "brief-template", "default-workflow", "review-rules", "watch-rules", "gate-checks"}
 	for i, name := range wantOrder {
 		if !strings.HasPrefix(lines[i], "ok   "+name+":") {
 			t.Errorf("line %d = %q, want prefix %q", i, lines[i], "ok   "+name+":")
@@ -177,8 +177,8 @@ func TestDoctorReadOnlyOnEmptyDir(t *testing.T) {
 		t.Fatalf("exit code = %d, want 1 (stdout=%q stderr=%q)", code, stdout, stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 7 {
-		t.Fatalf("got %d lines, want 7:\n%s", len(lines), stdout)
+	if len(lines) != 8 {
+		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
 	}
 	entries, err := os.ReadDir(emptyDir)
 	if err != nil {
@@ -348,8 +348,8 @@ func TestDoctorFailingChecks(t *testing.T) {
 				t.Fatalf("exit code = %d, want 1\nstdout:\n%s", code, stdout)
 			}
 			lines := doctorLines(t, stdout)
-			if len(lines) != 7 {
-				t.Fatalf("got %d lines, want 7:\n%s", len(lines), stdout)
+			if len(lines) != 8 {
+				t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
 			}
 			var found string
 			for _, line := range lines {
@@ -401,8 +401,8 @@ receiver = "foreground"
 		t.Fatalf("exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
 	}
 	lines := doctorLines(t, stdout)
-	if len(lines) != 7 {
-		t.Fatalf("got %d lines, want 7:\n%s", len(lines), stdout)
+	if len(lines) != 8 {
+		t.Fatalf("got %d lines, want 8:\n%s", len(lines), stdout)
 	}
 	for _, line := range lines {
 		if !strings.HasPrefix(line, "ok   ") {
@@ -421,5 +421,48 @@ receiver = "foreground"
 		"--rules", filepath.Join(repoRoot, "tools", "tillr-watch", "rules"))
 	if code != 0 {
 		t.Fatalf("shipped watch rules exit code = %d, want 0\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+	}
+}
+
+func TestDoctorReviewValidatesRulebooksAndScope(t *testing.T) {
+	root := buildDoctorFixture(t)
+	briefPath := filepath.Join(root, "brief-template.md")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[review]\nin_scope = [\"tools/\"]\ncompliance_dir = \"policy\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "policy"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "AGENTS.md"), []byte("rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	good := "id = \"repo-pack\"\nsummary = \"Pack rules.\"\ninclude = [\"yolo-packs/**\"]\nsources = [\"AGENTS.md\"]\n"
+	if err := os.WriteFile(filepath.Join(root, "policy", "pack.toml"), []byte(good), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
+	if code != 0 || !strings.Contains(stdout, "ok   review-rules: 1 rulebook(s), 1 from policy") {
+		t.Fatalf("good rulebook: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+
+	bad := strings.Replace(good, "AGENTS.md", "MISSING.md", 1)
+	if err := os.WriteFile(filepath.Join(root, "policy", "pack.toml"), []byte(bad), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ = runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
+	if code == 0 || !strings.Contains(stdout, "FAIL review-rules:") || !strings.Contains(stdout, "MISSING.md") {
+		t.Fatalf("missing source: code=%d stdout=%q", code, stdout)
+	}
+}
+
+func TestDoctorReviewRefusesInvalidScope(t *testing.T) {
+	root := buildDoctorFixture(t)
+	briefPath := filepath.Join(root, "brief-template.md")
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[review]\nin_scope = [\"../outside\"]\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, _ := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
+	if code == 0 || !strings.Contains(stdout, "FAIL settings:") || !strings.Contains(stdout, "review.in_scope") || !strings.Contains(stdout, "FAIL review-rules:") {
+		t.Fatalf("code=%d stdout=%q", code, stdout)
 	}
 }

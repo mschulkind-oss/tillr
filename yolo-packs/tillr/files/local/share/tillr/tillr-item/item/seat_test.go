@@ -83,7 +83,7 @@ func TestAnItemStoresTheSeatItAsksFor(t *testing.T) {
 	}
 	defer s.Close()
 
-	for _, seat := range []string{"", item.SeatDesign, item.SeatBuild, item.SeatTriage} {
+	for _, seat := range []string{"", item.SeatDesign, item.SeatBuild, item.SeatTriage, item.SeatCompliance} {
 		id := "item_" + seat
 		if seat == "" {
 			id = "item_unseated"
@@ -166,5 +166,11 @@ func dropColumn(t *testing.T, path, column string) {
 	defer db.Close()
 	if _, err := db.Exec(`ALTER TABLE items DROP COLUMN ` + column); err != nil {
 		t.Fatalf("dropping items.%s failed: %v", column, err)
+	}
+}
+
+func TestValidSeatNameAcceptsCompliance(t *testing.T) {
+	if item.SeatCompliance != "compliance" || !item.ValidSeatName(item.SeatCompliance) {
+		t.Fatalf("SeatCompliance = %q, want a valid seat named compliance", item.SeatCompliance)
 	}
 }

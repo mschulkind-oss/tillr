@@ -25,6 +25,9 @@ const (
 	SeatBuild = "build"
 	// SeatReview is judgment of a candidate: reading a diff against the work it claims.
 	SeatReview = "review"
+	// SeatCompliance is a read-only check of changed files against written compliance
+	// rulebooks: it quotes one rule and one line and searches nothing else.
+	SeatCompliance = "compliance"
 	// SeatScout is read-only reconnaissance: finding the files, symbols and call sites a
 	// brief should carry, without editing anything.
 	SeatScout = "scout"
