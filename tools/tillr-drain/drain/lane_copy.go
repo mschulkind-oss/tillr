@@ -40,6 +40,9 @@ type laneCopyCleared struct {
 	ItemID     string   `json:"item_id,omitempty"`
 	RunID      string   `json:"run_id,omitempty"`
 	Reauthored bool     `json:"reauthored,omitempty"`
+	// PreservedRef is the refs/tillr/preserved ref kept for a cleared tip that no recorded
+	// candidate contains, so the reset names where the only copy of the work went.
+	PreservedRef string `json:"preserved_ref,omitempty"`
 }
 
 // retainingRunPins answers the run pins that contain sha. A held candidate's lane is
@@ -91,6 +94,10 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 	}
 	var activeForeignOwner bool
 	var ownRunID string
+	// recorded says a candidate, landing, refusal, verdict or run pin (not a workflow node base) already names sha. A
+	// commit nothing records is the only account of the worker's work, so it is kept under
+	// refs/tillr/preserved before the lane is reset.
+	recorded := len(refs) > 0
 	err = r.ReadTx(ctx, func(reader *store.Reader) error {
 		works, err := readPending(reader)
 		if err != nil {
@@ -118,6 +125,7 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 		err = reader.QueryRow(`SELECT json_extract(payload, '$.run_id') FROM events WHERE kind = 'land.landing' AND json_extract(payload, '$.result') = 'landed' AND json_extract(payload, '$.head_sha') = ? ORDER BY seq DESC LIMIT 1`, sha).Scan(&runID)
 		if err == nil {
 			payload.Landed, payload.RunID = true, runID
+			recorded = true
 			return nil
 		}
 		if err != sql.ErrNoRows {
@@ -187,6 +195,9 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 				return err
 			}
 		}
+		// A node-advanced event records the lane head as a node base; that is a position
+		// in a workflow, not a candidate, so it does not make the commit recorded.
+		recorded = recorded || err == nil
 		if err == sql.ErrNoRows {
 			err = reader.QueryRow(`SELECT COALESCE(json_extract(payload, '$.parent_run_id'), ''), COALESCE(json_extract(payload, '$.decision.item_id'), '') FROM events WHERE kind = 'drain.node-advanced' AND json_extract(payload, '$.decision.node_base_sha') = ? ORDER BY seq DESC LIMIT 1`, sha).Scan(&runID, &itemID)
 			if err != nil && err != sql.ErrNoRows {
@@ -261,6 +272,13 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 		if payload.RunID == "" {
 			payload.RunID = ownRunID
 		}
+	}
+	if !recorded && !payload.Landed && !payload.Closed && !payload.Superseded {
+		ref := preservedPrefix + "lane-tip-" + sha
+		if _, err := s.git(ctx, repo, "update-ref", ref, sha); err != nil {
+			return false, err
+		}
+		payload.PreservedRef = ref
 	}
 	if len(refs) == 0 && !payload.Landed && !payload.Closed && !payload.Superseded {
 		t, err := land.OpenTrunk(s.Root)

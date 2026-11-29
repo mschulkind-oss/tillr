@@ -528,7 +528,8 @@ func effectiveNodeRuns(r *store.Reader, itemID string, attempt int) ([]workflowN
 }
 
 // Reuse references to accepted predecessor records, never synthetic runs or
-// copied terminal records. The writer and its successors are judged again.
+// copied terminal records. The one exception is a predecessor no earlier attempt ran: it is
+// recorded as passed in this attempt, with no run of its own, so it is not dispatched. The writer and its successors are judged again.
 func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 	var old *WorkerSession
 	if c := d.RetryCandidate; c != nil && c.Available {
@@ -546,6 +547,13 @@ func carryReturnedNodeInputs(tx *store.Tx, d Decision) error {
 			return err
 		}
 		if !ok {
+			// No earlier attempt ran this predecessor (the graph gained it after the
+			// returned attempt). The resumed node is past it, so it is accounted for in
+			// this attempt rather than dispatched after the resumed writer, where its
+			// staging would reset the lane to the base and drop the writer's commit.
+			if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?, 'passed') ON CONFLICT(item_id,attempt,node_id) DO NOTHING`, d.ItemID, d.Attempt, id, workflowNodeRunID(d, i)); err != nil {
+				return err
+			}
 			continue
 		}
 		if _, err := tx.Exec(`INSERT INTO node_reused(item_id,attempt,node_id,source_attempt) VALUES(?,?,?,?) ON CONFLICT(item_id,attempt,node_id) DO NOTHING`, d.ItemID, d.Attempt, id, source); err != nil {

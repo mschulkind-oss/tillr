@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,21 +31,29 @@ func (s *returnedGraphSteps) Run(ctx context.Context, req run.Request) (run.Reco
 
 func TestReturnedWorkflowResumesProducingNode(t *testing.T) {
 	for _, gone := range []bool{false, true} {
-		t.Run(map[bool]string{false: "continued", true: "gone-session"}[gone], func(t *testing.T) { testReturnedWorkflow(t, gone, false, false) })
+		t.Run(map[bool]string{false: "continued", true: "gone-session"}[gone], func(t *testing.T) { testReturnedWorkflow(t, gone, false, false, false) })
 	}
 }
 
 func TestReturnedWorkflowKeepsRepairForSuccessor(t *testing.T) {
-	testReturnedWorkflow(t, false, true, false)
+	testReturnedWorkflow(t, false, true, false, false)
 }
 func TestReturnedWorkflowWaitsWhenItsBackendIsShut(t *testing.T) {
-	testReturnedWorkflow(t, false, false, true)
+	testReturnedWorkflow(t, false, false, true, false)
 }
 
-func testReturnedWorkflow(t *testing.T, gone, successor, quota bool) {
+// A worker resumed after a gate refusal in single-worker@v1 (a classify node, then the
+// writer) is not followed by classify, so the commit it makes is the candidate that is gated.
+// The returned attempt never ran classify: the graph gained it afterwards.
+func TestReturnedSingleWorkerIsNotFollowedByClassify(t *testing.T) {
+	testReturnedWorkflow(t, false, false, false, true)
+}
+
+func testReturnedWorkflow(t *testing.T, gone, successor, quota, classify bool) {
 	f, l := designSeatFixture(t)
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Policy.Seats["read"] = "fixture"
+	l.cfg.Policy.Seats["classify"] = "fixture"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]' WHERE item_id='item-a'`)
 		return err
@@ -58,6 +67,12 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota bool) {
 	if successor {
 		w.Stages = append(w.Stages, WorkflowStage{ID: "observe", Kind: "agent", Seat: "read", Access: "read_only"})
 		w.Edges = append(w.Edges, WorkflowEdge{From: "builder", To: "observe", WhenOutcome: "pass"})
+	}
+	if classify {
+		w = &Workflow{Name: "single-worker", Version: 1, Stages: []WorkflowStage{
+			{ID: "classify", Kind: "agent", Seat: "classify", Access: "read_only", Outputs: map[string]string{deliveryOutput: "json"}},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"candidate.txt"}}},
+		}, Edges: []WorkflowEdge{{From: "classify", To: "work"}}}
 	}
 	first.decision.Workflow = w
 	first.decision.NodeIndex = 1
@@ -75,6 +90,9 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota bool) {
 	writeForkFile(t, notes, "accepted scout output\n")
 	finishRefused(t, f, l, first, RefusalGate, "fixture refusal", "documents", "dead anchor")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if classify {
+			return nil
+		}
 		if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,'scout','old-scout','passed')`, "item-a", first.decision.Attempt); err != nil {
 			return err
 		}
@@ -126,7 +144,7 @@ echo 'RESULT: done'
 `}
 	d := applyReturnedTurn(t, l, p, base)
 	brief, err := os.ReadFile(filepath.Join(dir, BriefFile))
-	if err != nil || !strings.Contains(string(brief), notes) || !strings.Contains(string(brief), "node builder") {
+	if err != nil || (!classify && (!strings.Contains(string(brief), notes) || !strings.Contains(string(brief), "node builder"))) {
 		t.Fatalf("node input or scope missing: %v %s", err, brief)
 	}
 	steps := &returnedGraphSteps{returnedLandingSteps: &returnedLandingSteps{continuationSteps: &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}, root: f.root}}
@@ -164,6 +182,28 @@ echo 'RESULT: done'
 	}
 	if steps.gates != 1 || steps.lands != 1 {
 		t.Fatalf("returned writer not landed: gates=%d lands=%d", steps.gates, steps.lands)
+	}
+	if classify {
+		worker := runGit(t, target, "rev-parse", "HEAD")
+		if worker == base || runGit(t, target, "log", "-1", "--format=%s") != "second" {
+			t.Fatalf("the resumed worker's commit was reset away: head %s, base %s", worker, base)
+		}
+		// The offered candidate may be re-authored, so it is the worker's change by tree and subject.
+		offered := runGit(t, f.root, "rev-parse", steps.landedHead+"^{tree}")
+		if offered != runGit(t, target, "rev-parse", "HEAD^{tree}") || runGit(t, f.root, "log", "-1", "--format=%s", steps.landedHead) != "second" {
+			t.Fatalf("offered %q, not the resumed worker's commit %s", steps.landedHead, worker)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var n int
+			if err := r.QueryRow(`SELECT (SELECT count(*) FROM runs WHERE item_id='item-a' AND run_id LIKE ?) + (SELECT count(*) FROM dispatches WHERE item_id='item-a' AND run_id LIKE ?)`, "%-a"+strconv.Itoa(d.Attempt)+"-n1%", "%-a"+strconv.Itoa(d.Attempt)+"-n1%").Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("classify was dispatched in attempt %d", d.Attempt)
+			}
+			return nil
+		})
+		return
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
 		var count int

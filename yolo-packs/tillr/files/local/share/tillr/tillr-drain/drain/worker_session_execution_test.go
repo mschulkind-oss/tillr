@@ -63,10 +63,13 @@ func applyReturnedTurn(t *testing.T, l *Loop, p plannedApplication, base string)
 type returnedLandingSteps struct {
 	*continuationSteps
 	root string
+	// landedHead is the candidate head the last Land call was offered.
+	landedHead string
 }
 
 func (s *returnedLandingSteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 	s.lands++
+	s.landedHead = c.HeadSHA
 	runGit(s.t, s.root, "cherry-pick", c.BaseSHA+".."+c.HeadSHA)
 	return LandOutcome{Result: LandLanded}, nil
 }
