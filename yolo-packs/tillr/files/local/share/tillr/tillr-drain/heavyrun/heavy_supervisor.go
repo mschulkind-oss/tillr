@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
+
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/store"
 	"golang.org/x/sys/unix"
@@ -287,7 +289,7 @@ func runHeavySupervisorGroup(cmd *exec.Cmd) error {
 		if cmd.Process == nil {
 			return nil
 		}
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
 		if err == syscall.ESRCH {
 			return nil
 		}

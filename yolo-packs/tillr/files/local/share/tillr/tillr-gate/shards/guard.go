@@ -2,6 +2,7 @@ package shards
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -9,6 +10,8 @@ import (
 	"strconv"
 	"sync"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 // GuardFlag is the internal flag used when re-execing tillr-gate shards to
@@ -20,11 +23,22 @@ var (
 	liveGroups = make(map[int]struct{})
 )
 
+// GuardRefusedExit is the exit status GuardMain returns, before it reads the
+// lifeline or starts anything, when it does not lead its own session.
+const GuardRefusedExit = 3
+
 // GuardMain runs command in the current process group and kills the entire
-// process group with SIGKILL if the lifeline file descriptor closes.
+// process group with SIGKILL if the lifeline file descriptor closes. That kill
+// is safe only when the guard leads its own session and group, so GuardMain
+// refuses to run otherwise: reached from a shell, the group is the shell's, and
+// in a container it can be everything in it.
 func GuardMain(descriptor int, command []string) int {
 	if len(command) == 0 {
 		return 2
+	}
+	if !procgroup.LeadsOwnSession() {
+		fmt.Fprintln(os.Stderr, "shard guard refused: it must lead its own session and process group (started by the shard runner with setsid)")
+		return GuardRefusedExit
 	}
 	lifeline := os.NewFile(uintptr(descriptor), "lifeline")
 	go func() {
@@ -38,7 +52,7 @@ func GuardMain(descriptor int, command []string) int {
 				break
 			}
 		}
-		_ = syscall.Kill(0, syscall.SIGKILL)
+		_ = procgroup.KillOwnGroup()
 	}()
 
 	cmd := exec.Command(command[0], command[1:]...)
@@ -60,10 +74,7 @@ func GuardMain(descriptor int, command []string) int {
 
 // KillGroup sends SIGKILL to the process group pgid, ignoring missing/permission errors.
 func KillGroup(pgid int) {
-	if pgid <= 0 {
-		return
-	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = procgroup.Kill(pgid)
 }
 
 // KillLiveGroups kills every shard process group started by this runner and not yet reaped.

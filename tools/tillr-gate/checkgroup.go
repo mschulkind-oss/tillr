@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 )
 
@@ -46,7 +48,7 @@ func inheritHeavyOwnership(cmd *exec.Cmd) error {
 	return nil
 }
 func endCheckGroup(pgid int) error {
-	if err := syscall.Kill(-pgid, syscall.SIGKILL); err == syscall.ESRCH {
+	if err := procgroup.Signal(pgid, syscall.SIGKILL); err == syscall.ESRCH {
 		return nil
 	} else if err != nil {
 		return err

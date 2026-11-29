@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 )
 
@@ -118,7 +120,7 @@ func gitCommandContext(ctx context.Context, root string, args ...string) *exec.C
 		if cmd.Process == nil {
 			return os.ErrProcessDone
 		}
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
 		if errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
 		}

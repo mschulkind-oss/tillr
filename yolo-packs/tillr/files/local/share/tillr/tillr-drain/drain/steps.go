@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
@@ -1146,7 +1148,7 @@ waitLoop:
 		}
 		if done.Interrupted {
 			if pgid := child.Process.Pid; pgid > 0 {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				_ = procgroup.Signal(pgid, syscall.SIGKILL)
 			}
 			<-waitDone
 			break waitLoop
@@ -1944,7 +1946,7 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 			if cmd.Process == nil {
 				return os.ErrProcessDone
 			}
-			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			err := procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM)
 			if errors.Is(err, syscall.ESRCH) {
 				return os.ErrProcessDone
 			}

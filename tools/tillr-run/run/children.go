@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -213,7 +215,7 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 		return nil
 	}
 	if pgid > 1 && pgid != selfPgid {
-		if kerr := syscall.Kill(-pgid, sig); kerr != nil && !errors.Is(kerr, syscall.ESRCH) {
+		if kerr := procgroup.Signal(pgid, sig); kerr != nil && !errors.Is(kerr, syscall.ESRCH) {
 			return kerr
 		}
 	}
@@ -233,7 +235,7 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 // processes carrying execID, including those in detached sessions or process groups.
 func signalRunProcesses(pid int, mark execMark, sig syscall.Signal) error {
 	if pid > 0 {
-		if err := syscall.Kill(-pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := procgroup.Signal(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return Externalf("signaling worker process group %d: %v", pid, err)
 		}
 	}
@@ -255,7 +257,7 @@ func signalRunProcesses(pid int, mark execMark, sig syscall.Signal) error {
 // a dying parent racing a fork cannot leak a child.
 func endRunProcesses(pid int, mark execMark) error {
 	if pid > 0 {
-		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := procgroup.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return Externalf("ending worker process group %d: %v", pid, err)
 		}
 	}

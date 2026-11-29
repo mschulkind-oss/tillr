@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
@@ -124,7 +126,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				default:
 				}
 				if ctx.Err() == nil {
-					killErr := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					killErr := procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
 					if killErr != nil && killErr != syscall.ESRCH {
 						// A failed signal is not evidence of termination.
 						monitor.idle = 0

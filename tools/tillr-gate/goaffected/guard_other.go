@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 )
 
 // InvocationGuardFlag is the internal flag used to launch the invocation guard.
@@ -44,7 +46,7 @@ func InvocationGuardMain(lifelineFD int, command []string) int {
 	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
 		sig := <-sigCh
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		_ = procgroup.Signal(pgid, syscall.SIGKILL)
 		if s, ok := sig.(syscall.Signal); ok {
 			os.Exit(128 + int(s))
 		}
@@ -60,13 +62,13 @@ func InvocationGuardMain(lifelineFD int, command []string) int {
 					break
 				}
 			}
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
+			_ = procgroup.Signal(pgid, syscall.SIGKILL)
 			os.Exit(1)
 		}()
 	}
 
 	err := cmd.Wait()
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = procgroup.Signal(pgid, syscall.SIGKILL)
 	if err == nil {
 		return 0
 	}

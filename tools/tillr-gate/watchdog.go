@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -133,7 +135,7 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 		case err := <-done:
 			return err, state
 		case <-canceled:
-			syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
 			<-done
 			return sources.Context.Err(), state
 		case <-ticks:
@@ -144,7 +146,7 @@ func watchCommand(cmd *exec.Cmd, log *os.File, sources *watchSources) (error, wa
 			}
 			sample, err := sources.Sample(cmd.Process.Pid, log)
 			if observe(sample, err) {
-				syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				procgroup.Signal(cmd.Process.Pid, syscall.SIGKILL)
 				return <-done, state
 			}
 		}

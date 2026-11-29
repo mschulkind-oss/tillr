@@ -2,10 +2,14 @@
 
 package main
 
-import "syscall"
+import (
+	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
+)
 
 func checkGroupAlive(pgid int) (bool, error) {
-	err := syscall.Kill(-pgid, 0)
+	err := procgroup.Signal(pgid, 0)
 	if err == syscall.ESRCH {
 		return false, nil
 	}

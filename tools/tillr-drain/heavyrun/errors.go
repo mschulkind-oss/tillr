@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
@@ -248,7 +250,7 @@ func RunCheckGroupStarted(cmd *exec.Cmd, started func(pid int)) error {
 // and tells started the command's pid once started.
 func RunHeavyDeclarationGroupStarted(cmd *exec.Cmd, started func(pid int)) error {
 	preserveSetpgid(cmd)
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.Cancel = func() error { return procgroup.Signal(cmd.Process.Pid, syscall.SIGTERM) }
 	cmd.WaitDelay = CheckGroupGrace
 	err := StartAndWait(cmd, started)
 	if cmd.Process != nil {
@@ -274,10 +276,10 @@ func EndProcessGroup(pgid int) {
 	if pgid <= 0 {
 		return
 	}
-	_ = syscall.Kill(-pgid, syscall.SIGKILL)
+	_ = procgroup.Signal(pgid, syscall.SIGKILL)
 	deadline := time.Now().Add(CheckGroupGrace)
 	for time.Now().Before(deadline) {
-		if err := syscall.Kill(-pgid, 0); err == syscall.ESRCH {
+		if err := procgroup.Signal(pgid, 0); err == syscall.ESRCH {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
