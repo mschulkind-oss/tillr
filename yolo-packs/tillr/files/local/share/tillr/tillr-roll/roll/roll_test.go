@@ -526,7 +526,7 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(rollDst, "roll"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"go.mod", "go.sum", "main.go", "roll/failure.go", "roll/roll.go", "roll/types.go"} {
+	for _, rel := range []string{"go.mod", "go.sum", "main.go", "roll/failure.go", "roll/roll.go", "roll/types.go", "roll/web.go"} {
 		data, err := os.ReadFile(filepath.Join(rollSrc, rel))
 		if err != nil {
 			t.Fatal(err)

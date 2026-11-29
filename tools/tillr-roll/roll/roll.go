@@ -192,6 +192,12 @@ func CleanCheckout(root, tip, dest, shared string, deps *Deps) error {
 		if err := copyDir(dist, destDist); err != nil {
 			return err
 		}
+		stamp := filepath.Join(shared, WebDir, webDigestStamp)
+		if data, err := os.ReadFile(stamp); err == nil {
+			if err := os.WriteFile(filepath.Join(dest, WebDir, webDigestStamp), data, 0o644); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -545,6 +551,14 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 	}
 
 	var programs []string
+	webBuilt := false
+	if isDir(filepath.Join(source, "tools/tillr-view")) {
+		var err error
+		webBuilt, err = ensureWebDist(root, source, tip, old, buildEnv, deps)
+		if err != nil {
+			return 1, err
+		}
+	}
 	hasWatch := isDir(filepath.Join(source, "tools/tillr-watch"))
 	for _, module := range Modules {
 		if module == "watch" && !hasWatch {
@@ -557,7 +571,7 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 		target := filepath.Join(stage, name)
 		moduleDir := filepath.Join(source, "tools", "tillr-"+module)
 		buildArgs := []string{"go", "build", "-buildvcs=true"}
-		if module == "view" && isFile(filepath.Join(moduleDir, "web/dist/index.html")) {
+		if module == "view" && (webBuilt || isFile(filepath.Join(moduleDir, "web/dist/index.html"))) {
 			buildArgs = append(buildArgs, "-tags", "observatory")
 		}
 		buildArgs = append(buildArgs, "-o", target, ".")
