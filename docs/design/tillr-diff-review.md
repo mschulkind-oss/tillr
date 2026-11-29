@@ -9,12 +9,12 @@ tags:
   - judge
   - design
 summary: "Every landing of an item's code gets one review first, by an agent that did not write the change: it reads the diff as it will land, then checks it against the item, its criteria and the tree. This is the existing judge step, run for every such landing and moved after the gate, on the named review seat. An objection goes back to the session that wrote the change, uncounted; a repeated objection stops and waits for the owner. Documents-only landings are not reviewed, by the owner's ruling. Not built: judgment is still opt-in and runs before the gate."
-next: "The owner reviews D-DR3 through D-DR13 so steps 1 to 4 can build; OQ-DR3 waits until a live review hits a repeated objection."
+next: "Companion implementation plan cut in tillr-diff-review-plan.md (dr1 through dr6); D-DR3 through D-DR13 await the owner's review while OQ-DR3 stays blocked on live steps 1 and 2 hitting a repeated objection."
 ---
 
 # Before an item's commits land, an agent with no memory of writing them reads the diff and checks it against what was claimed
 
-**Status:** A proposal. The review of every code landing after its gate is not built; the judge step and workflow evaluator it reuses are built, opt-in and before the gate ([the drain's guide](../../tools/tillr-drain/README.md#opted-in-judgment-before-the-gate)). `D-DR1`, `D-DR2`, [`OQ-DR1`](#OQ-DR1) and [`OQ-DR2`](#OQ-DR2) are the owner's rulings. The rows from `D-DR3` on are the designer's decisions and await the owner's review.
+**Status:** Companion implementation plan cut in [`tillr-diff-review-plan.md`](./tillr-diff-review-plan.md) (`dr1` through `dr6`). Post-gate review of every code landing is not built yet (`rg -n 'IsCodeLanding|diffreview|document_paths' tools -g '*.go'` returns nothing on `6b61333819e5`); the judge step and workflow evaluator it reuses run opt-in and before the gate ([the drain's guide](../../tools/tillr-drain/README.md#opted-in-judgment-before-the-gate)), while standing `item_grants` have been dropped ([`migrateJudgeSteps`](../../tools/tillr/store/judge_migration.go)), the worker's report is excluded from judgment (`d48f778501a7`), and workflow `verify` refusals already resume the retained `WorkerSession` ([`verifyBuildReturn`](../../tools/tillr-drain/drain/worker_session.go)). [`D-DR1`](#D-DR1), [`D-DR2`](#D-DR2), [`OQ-DR1`](#OQ-DR1) and [`OQ-DR2`](#OQ-DR2) are the owner's rulings. [`D-DR3`](#D-DR3) through [`D-DR13`](#D-DR13) are the designer's decisions, which the owner may overturn, and await the owner's review; [`OQ-DR3`](#OQ-DR3) remains blocked on live operation.
 
 > **In short.** One fresh agent on the named `review` seat, after a green gate and before the landing, reads the diff and checks it against the item's claim and the tree. It runs for every landing of an item's code, not only when an item asks.
 
@@ -26,9 +26,9 @@ next: "The owner reviews D-DR3 through D-DR13 so steps 1 to 4 can build; OQ-DR3 
 
 **Start at [Section 4](#4-one-reader-and-what-stands-in-its-way).** [Section 5](#5-the-three-outcomes) has the outcomes and [Section 8](#8-cost) the cost.
 
-**Needs your ruling:** None. Eleven designer's decisions await review in the [Decision Ledger](#decision-ledger); one question in [Open Questions](#open-questions) is blocked until live reviews run.
+**Needs your ruling:** None. Eleven designer's decisions (`D-DR3` through `D-DR13`, with `D-DR6` superseded) await review in the [Decision Ledger](#decision-ledger); one question in [Open Questions](#open-questions) ([`OQ-DR3`](#OQ-DR3)) is blocked until live reviews run.
 
-**Reads with:** [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](./tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](./tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
+**Reads with:** [implementation plan](./tillr-diff-review-plan.md), [which reviewer reads which change](./tillr-review-rules.md), [the compliance officer](./tillr-design-document-check.md), [who made the decisions](../tillr/decision-provenance-review.md), [judge and lifecycle](./tillr-judge-and-lifecycle.md), [the graph design](./tillr-graph-is-the-path.md), [the landing call](./tillr-landing-call.md) and [planning](./tillr-planning-node-model-tiering.md).
 
 ---
 
@@ -90,13 +90,13 @@ The reviewer runs in the item's worktree, read-only, at the head the gate just p
 
 #### The worker's report
 
-The worker's report is not part of judgment (owner ruling, 2026-11-21). The reviewer reads the candidate against the item's words and criteria, and every criterion it marks met must point at a place in the diff or the tree. `D-DR6`, which showed the report last and barred it as evidence, is superseded by that ruling.
+The owner excluded the worker's report from judgment on 2026-11-21 (`d48f778501a7`, enforced by `checkJudgeScope` in [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go)). The reviewer reads the candidate against the item's words and criteria, and every criterion it marks met must point at a place in the diff or the tree. [`D-DR6`](#D-DR6), an earlier designer decision that showed the report last and barred it as evidence, is superseded by that change.
 
 ### 3.2 Which landings
 
 The trigger is exact: a gate run on a candidate ended pass, the candidate is a code landing, it is not an automatic revert, and no review of that candidate has ended.
 
-**What a document path is.** The landing definition declares the patterns, as [early design landing](./tillr-early-design-landing.md#2-the-words) requires for a cut: prose a person reads and no program builds or runs. This repository declares the Markdown files under `docs/`. A `README.md` beside code, a skill file and a briefing are not document paths: agents load them, so changing one changes behavior.
+**What a document path is.** The landing definition ([`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json)) declares `document_paths`, as [early design landing](./tillr-early-design-landing.md#2-the-words) also uses for a cut: prose a person reads and no program builds or runs. This repository declares `docs/**/*.md` (`D-DR7`). A `README.md` beside code, a skill file and a briefing are not document paths: agents load them, so changing one changes behavior.
 
 | Landing | Reviewed | Why |
 | :--- | :--- | :--- |
@@ -118,7 +118,7 @@ How paths outside `docs/`, companion implementation plans and design documents d
 By the owner's ruling ([`OQ-DR1`](#OQ-DR1)), code review is its own named seat, `review`, whose backend is configured in the backend policy like any other seat's. The judge step reads `review` from the active policy.
 
 - **The writer's model has no bearing.** A review runs on whatever backend the `review` seat is set to when the review starts. A fresh session already withholds the writer's memory, and routing by the writer's model would make seat selection depend on past policy state.
-- **Set to the build seat's backend to begin with.** Until live reviews give evidence to separate them, `review` uses the same backend as `build`. The shipped policies under `config/tillr/` map `review` to `pi`; moving it is part of step 1, and changing it later is a one-line policy edit.
+- **Set to the build seat's backend to begin with.** Until live reviews give evidence to separate them, `review` uses the same backend as `build`. The tracked example policy [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json) maps `review` to `pi` while `build` maps to `pi-build`; aligning `review` with `build` is part of step 1 (`dr2`), and changing it later is a one-line policy edit.
 
 ## 4. One reader, and what stands in its way
 
@@ -132,10 +132,10 @@ So the design is to **make that review run for every code landing**, with one br
 
 | Obstacle | What changes |
 | :--- | :--- |
-| **Judgment is opt-in.** It runs only when an item asks or a workflow names an evaluator | The review runs for every code landing. The reviewer judges only the classes listed on its workflow step; `owner-only` remains human-only |
-| **One verdict per criterion, and nothing else.** A review of a diff has things to say that are no criterion | The verdict file keeps one entry per criterion and gains a list of findings ([Section 5.2](#52-an-objection)). An item with no criteria is reviewed against its text and the diff |
-| **A not-done verdict does not return to the worker's session.** From an ordinary judge it holds the item; from a workflow's evaluator it starts a fresh workflow at its first node | Both take the route a gate refusal takes: a turn in the session that wrote the change |
-| **The judge is a step of the loop, not a node.** It swaps the worker's brief and session in the lane for the length of the review | It stays a step until the graph is built, recorded as a run with its own id |
+| **Judgment is opt-in.** It runs only when an item asks (`judge_mode == "agent"`) or a workflow names an evaluator | The review runs for every code landing (`D-DR1`, `D-DR3`). Standing `item_grants` are already gone ([`migrateJudgeSteps`](../../tools/tillr/store/judge_migration.go)); the default code-landing review retires `verification-only` criteria without an opt-in, while workflows that declare `judge_classes` keep those classes and `owner-only` remains human-only (`D-DR5`) |
+| **Criterion-only verdicts.** [`CheckJudge`](../../tools/tillr-item/item/judge.go) requires at least one criterion entry and attaches findings only under criteria | The verdict file allows zero criterion entries when the item has zero criteria, keeps one entry per criterion otherwise, and gains top-level diff findings from the closed category list ([Section 5.2](#52-an-objection)) alongside required `examined` path coverage (`D-DR10`, `D-DR11`) |
+| **Ordinary judge refusals still hold, and multi-writer routing is whole-candidate.** Workflow `verify` refusals (`RefusalVerifyNotDone`) already return to `WorkerSession` unless `plan-wrong:` triggers replanning ([`verifyBuildReturn`](../../tools/tillr-drain/drain/worker_session.go)), whereas compatibility judge `not-done` still holds under `eval-failed` ([`settleJudgeFailure`](../../tools/tillr-drain/drain/judge.go)) and `collectVerifyFeedback` ([`verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go)) compares exact reason wording | Every landing-review objection returns uncounted to the session that wrote the change (or the writer of the named path in a multi-writer workflow), and repeat detection uses the wording-independent evidence key (`D-DR9`, `D-DR10`) |
+| **The judge is a step of the loop, not a node.** It swaps the worker's brief and session in the lane for the length of the review | It stays a step until the graph executor is built, moved after a green gate (`D-DR4`) and recorded as a run with its own id |
 
 ### 4.3 The position: after the gate
 
@@ -158,9 +158,9 @@ flowchart LR
 
 ### 4.4 The verify node and the opted-in judge
 
-**A workflow's evaluator is this review.** `planned-build@v1` ends with a read-only `verify` node that the loop runs through the judge step. Under this design the workflow keeps naming it, and what it names is extra instruction for the one review: for each criterion, say which piece satisfies it. The review runs once, after the gate.
+**A workflow's evaluator is this review (`D-DR12`).** `planned-build@v1` ends with a read-only `verify` node that the loop runs through the judge step. For a commit-producing candidate (`head != base`), the loop defers that evaluator out of pre-gate node execution into the single post-gate landing review on the `review` seat, carrying `planned-build@v1`'s extra instruction (attributing each met criterion to `node:<id>`, and preserving `uncovered:` and `plan-wrong:` routing). When a workflow exits with `no_change` (`head == base`), no gate or landing runs, so in-graph `verify` stays on that path to check the `no_change` claim at `base_sha`.
 
-**An item that asks for a judge** gets the same one review. The selected workflow's `judge_classes` decide which criteria the reviewer may retire, not whether a code landing is reviewed.
+**An item that asks for a judge** gets the same one review. The selected workflow's `judge_classes` (or `["verification-only"]` when the workflow names no evaluator) decide which criteria the reviewer may retire, not whether a code landing is reviewed.
 
 ## 5. The three outcomes
 
@@ -184,7 +184,7 @@ An objection holds one or both of:
 - The next review is a fresh session. It is given the earlier objection and the worker's answer, so a reason the worker gave is weighed and not rediscovered.
 
 > [!WARNING]
-> This is not the route a workflow evaluator's finding takes in the tree, which starts a fresh workflow at its first node. This design replaces that route, and the ordinary judge's hold, with the one above.
+> In `tools/tillr-drain/drain/judge.go` (`settleJudgeFailure`), a non-workflow judge's `not-done` still holds under `eval-failed`, and `collectVerifyFeedback` in [`verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go) matches exact reason text and file-blob snapshots. This design replaces that hold with the retained-session return above (`D-DR9`) and replaces text/blob repeat matching with the wording-independent evidence key in [Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) (`D-DR10`), while preserving `plan-wrong:` routing back to `plan` on `planned-build@v1`.
 
 ### 5.3 Cannot judge
 
@@ -202,7 +202,7 @@ A reviewer's `defective` verdict does not close an item under this design: it is
 
 ### 5.4 When the reviewer and the worker disagree
 
-No count stops them, by the owner's rule. Two things do.
+No retry count stops them, per [the graph design's rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules). Two things do.
 
 **A new objection is not a disagreement.** If the second review objects to something else, the worker fixes that too.
 
@@ -308,7 +308,7 @@ There is no spend target ([`OQ-GP3`](./tillr-graph-is-the-path.md#decision-ledge
 | Sample landings after the fact and review those | Rejected. The owner asked for the review before the landing, and for every one |
 | Review after the landing and revert on an objection | Rejected. The same cost, with the trunk carrying the change in between |
 | Resume one reviewer session across an item's reviews | Rejected. A fresh session with the earlier objection as a file gives the same knowledge and does not depend on a session surviving |
-| Stop after a number of objections | Refused by the owner's standing rule against counts |
+| Stop after a number of objections | Refused by [the graph design's rule R1](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules) |
 
 ## 10. What this does not cover
 
@@ -320,21 +320,23 @@ There is no spend target ([`OQ-GP3`](./tillr-graph-is-the-path.md#decision-ledge
 
 ## 11. Build order
 
-Steps 1 to 4 wait on the owner's review of `D-DR3` through `D-DR13`. Step 5 waits on the graph. [`OQ-DR3`](#OQ-DR3) holds nothing here.
+Steps 1 to 4 map to concrete build tasks `dr1` through `dr6` in [`tillr-diff-review-plan.md`](./tillr-diff-review-plan.md). Step 5 waits on the graph executor in [the graph design](./tillr-graph-is-the-path.md). [`OQ-DR3`](#OQ-DR3) holds nothing here.
 
-1. **Review every code landing after its gate run passes.**
-   - *Changes:* the judge step runs for every code landing, after the gate; the documents-only and automatic-revert exemptions; the reviewer limited to its declared `judge_classes`; the brief of [Section 6](#6-the-brief); findings and read paths in the verdict file and its check; the document paths declared for this repository; the `review` seat pointed at the build backend.
-   - *Files:* [the judge step](../../tools/tillr-drain/drain/judge.go), [the loop](../../tools/tillr-drain/drain/loop.go), [planning](../../tools/tillr-drain/drain/plan.go), [the verdict rules](../../tools/tillr-item/item/verdict.go), the policies under `config/tillr/`, and [the drain's guide](../../tools/tillr-drain/README.md).
-   - *Done when:* a test candidate with a planted debug line is held from landing with a finding that names the line; one that misses a criterion is held with that criterion's id; a clean one lands with the reviewer's verdict on each `verification-only` criterion; a documents-only candidate and an automatic revert land with no review; a second land attempt starts no second review; and one real review has run, with its spend recorded in [Section 8](#8-cost).
-2. **Return an objection to the session that wrote the change, and stop for the owner on an identical repeat.**
-   - *Files:* [the return rules](../../tools/tillr-drain/drain/returned.go), [the retained session](../../tools/tillr-drain/drain/worker_session.go) and [the evaluator](../../tools/tillr-drain/drain/workflow_evaluator.go).
-   - *Done when:* an objection arrives as a turn in the worker's own session under a new run id; a second objection with the same criterion ids, categories and paths but different words stops the item waiting on the owner; one that differs goes back to the worker; no count is read on the route.
-3. **Give every cannot-judge a mover.**
+1. **Review every code landing after its gate run passes (`dr1`, `dr2`, `dr6`).**
+   - *Changes:* `document_paths` (`["docs/**/*.md"]`) on [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json); top-level diff findings, zero-criteria support, and `examined` coverage checks in [`tools/tillr-item/item/verdict.go`](../../tools/tillr-item/item/verdict.go) and [`judge.go`](../../tools/tillr-item/item/judge.go); pure path-classification, two-part diff, brief, and evidence-key helpers in `tools/tillr-drain/internal/diffreview/`; post-gate execution of `judgeCandidate` on the `review` seat with documents-only and automatic-revert exemptions and deferred workflow evaluator execution; `seats.review` aligned to `pi-build` in [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json) and validated at loop startup.
+   - *Files:* [`tools/tillr/definition/`](../../tools/tillr/definition/), [`tools/tillr-item/item/`](../../tools/tillr-item/item/), `tools/tillr-drain/internal/diffreview/`, [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`loop.go`](../../tools/tillr-drain/drain/loop.go), [`plan.go`](../../tools/tillr-drain/drain/plan.go), [`config/tillr/backend-policy.json`](../../config/tillr/backend-policy.json), [`config/tillr/workflows/planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), and [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md).
+   - *Done when:* a test candidate with a planted debug line is held from landing with a finding that names the place; one that misses a criterion is held with that criterion's id; a clean one lands with the reviewer's verdict on each `verification-only` criterion; a documents-only candidate and an automatic revert land with no review; a second land attempt starts no second review; and one real review has run (`dr6`), with its spend recorded in [Section 8](#8-cost).
+2. **Return an objection to the session that wrote the change, and stop for the owner on an identical repeat (`dr3`).**
+   - *Files:* [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`returned.go`](../../tools/tillr-drain/drain/returned.go), [`worker_session.go`](../../tools/tillr-drain/drain/worker_session.go), [`verify_triage.go`](../../tools/tillr-drain/drain/verify_triage.go), [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go), [`tools/tillr-drain/faults/`](../../tools/tillr-drain/faults/), and [`tools/tillr-drain/holdrules/`](../../tools/tillr-drain/holdrules/).
+   - *Done when:* an objection arrives as a turn in the worker's own session under a new run id (or the writer of the named path in a multi-writer workflow); a second objection with the same criterion ids, categories and paths but different words stops the item waiting on the owner; one that differs goes back to the worker; no count is read on the route.
+3. **Give every cannot-judge a mover (`dr4`).**
+   - *Files:* [`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go), [`settle_judge.go`](../../tools/tillr-drain/drain/settle_judge.go), and [`tools/tillr-drain/holdrules/holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go).
    - *Done when:* each row of the table in [Section 5.3](#53-cannot-judge) has a test, and no test ends in a hold without a named mover.
-4. **Show the review, and require it to mark a code item landed.**
-   - *Done when:* an item page shows an objection's text and, on a repeat, the worker's reason beside it; the store refuses a landed state for a code landing with no passing review.
+4. **Show the review, and require it to mark a code item landed (`dr5`).**
+   - *Files:* [`tools/tillr/store/`](../../tools/tillr/store/), [`tools/tillr-land/land/`](../../tools/tillr-land/land/), [`tools/tillr-item/item/terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go), [`tools/tillr-drain/drain/why.go`](../../tools/tillr-drain/drain/why.go), and [`tools/tillr-view/`](../../tools/tillr-view/).
+   - *Done when:* an item page shows an objection's text and, on a repeat, the worker's reason beside it; `tillr drain why` surfaces running reviews, repeated-objection owner waits, closed-backend waits, and daily review counts; and the store refuses a `landed` state for a code landing with no passing review.
 5. **Make the review a node the policy function adds.**
-   - *Waits on:* the graph design's executor and policy function.
+   - *Waits on:* [the graph design](./tillr-graph-is-the-path.md)'s executor and policy function.
 
 ## 12. Amendments owed
 
@@ -358,25 +360,25 @@ These land with the build once the owner reviews the `D-DR` rows.
 
 ## Decision Ledger
 
-`D-DR1`, `D-DR2`, [`OQ-DR1`](#OQ-DR1) and [`OQ-DR2`](#OQ-DR2) are the owner's rulings. Every other row is the designer's decision, which the owner may overturn. None is built.
+[`D-DR1`](#D-DR1), [`D-DR2`](#D-DR2), [`OQ-DR1`](#OQ-DR1) and [`OQ-DR2`](#OQ-DR2) are the owner's rulings (plus the 2026-11-21 exclusion of the worker's report in `d48f778501a7`). [`D-DR3`](#D-DR3) through [`D-DR13`](#D-DR13) are the designer's decisions, which the owner may overturn (`D-DR6` is superseded). Post-gate landing review is planned in [`tillr-diff-review-plan.md`](./tillr-diff-review-plan.md) (`dr1` through `dr6`).
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| `D-DR1` | **Owner ruling.** Before an item lands, a fresh agent reviews it: "it shouldn't rely on its memory of having made the change … it needs to, at the end, consider everything while looking at the diff. Not just the diff, but the diff has to be one of the things." It checks that the change "matches whatever was claimed" | 2026-11-18, owner | [Section 1](#1-the-requirement) | — |
-| `D-DR2` | **Owner ruling.** "doc only landings have no review, no. this is for items that land as commits from a design doc." | 2026-11-18, owner | [Section 3.2](#32-which-landings) | — |
-| OQ-DR1 | **Owner ruling.** Code review is its own named `review` seat, independent of which model wrote the change, and set to the build seat's backend to begin with: "it has to be a named seat that we can pick a model for, because we don't know, and it shouldn't be the original one, that has no bearing, it's the currently active one ... For review, let's just stick with the implementer seat right now, although we may change this later with more evidence." | 2026-11-19, owner | [Section 3.3](#33-the-review-seat) | — |
-| OQ-DR2 | **Owner ruling.** No dismissal mechanism is built; on a repeated objection the item stops and waits for the owner with the objection and the worker's reason shown: "if we hit a situation like this, let's step back and evaluate and figure out a better change." The lasting rule is [`OQ-DR3`](#OQ-DR3) | 2026-11-19, owner | [Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) | — |
-| `D-DR3` | One reader: the judge step, run for every code landing, checks the criteria and reads the diff for what is wrong. **Rejected:** a second reader beside it | 2026-11-18, designer | [Section 4.1](#41-one-reader-not-two) | — |
-| `D-DR4` | The review runs after the gate passes, and the loop adds it, never a workflow file. **Rejected:** before the gate; a workflow's last node; a check in the gate | 2026-11-18, designer | [Section 4.3](#43-the-position-after-the-gate) | — |
-| `D-DR5` | A reviewer retires a `verification-only` criterion under its workflow step's declared classes, with no hold before the worker starts. **Rejected:** a standing grant, which must expire | 2026-11-18, designer | [Section 4.2](#42-what-stands-in-the-way-and-what-changes) | — |
-| `D-DR6` | The worker's report is shown last and may not be cited as evidence. **Superseded** by the owner's ruling of 2026-11-21 that the report is not part of judgment | 2026-11-18, designer | [The worker's report](#the-workers-report) | — |
-| `D-DR7` | A documents-only landing is one whose every changed path is a document path; here, Markdown under `docs/`. One other path makes the whole landing reviewed. **Rejected:** any Markdown file | 2026-11-18, designer | [Section 3.2](#32-which-landings) | — |
-| `D-DR8` | An agent-written fix for a red trunk or a defective tool, a conflict fix and an agent-edited revert are reviewed. The automatic revert is exempt. **Rejected:** exempting fixes to shorten a red trunk | 2026-11-18, designer | [Section 3.2](#32-which-landings) | — |
-| `D-DR9` | An objection returns to the session that wrote the change, as a gate refusal does. Each review is a fresh session given the earlier objection and answer. **Rejected:** the judge's hold and the evaluator's restart | 2026-11-18, designer | [Section 5.2](#52-an-objection) | — |
-| `D-DR10` | The evidence key is the criterion ids not met with each finding's category and path. **Rejected:** the objection's text as the key | 2026-11-18, designer | [Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) | — |
-| `D-DR11` | Pass requires every changed path read; unread paths get a further review; an undecidable criterion goes to the design seat; a reviewer's `defective` does not close an item. **Rejected:** passing what was not read; holds with no mover | 2026-11-18, designer | [Section 5.3](#53-cannot-judge) | — |
-| `D-DR12` | A workflow's evaluator is the one landing review with that workflow's extra instruction, after the gate. **Rejected:** an evaluator before the gate and a review after it | 2026-11-18, designer | [Section 4.4](#44-the-verify-node-and-the-opted-in-judge) | — |
-| `D-DR13` | A code item is marked landed only with a review that passed. **Rejected:** recording the review beside an unchanged mechanical stamp | 2026-11-18, designer | [Section 7](#7-the-record-and-what-finished-means) | — |
+| <a id="D-DR1"></a>`D-DR1` | **Owner ruling.** Before an item lands, a fresh agent reviews it: "it shouldn't rely on its memory of having made the change … it needs to, at the end, consider everything while looking at the diff. Not just the diff, but the diff has to be one of the things." It checks that the change "matches whatever was claimed" | 2026-11-18, owner | [Section 1](#1-the-requirement) | Planned (`dr2`) |
+| <a id="D-DR2"></a>`D-DR2` | **Owner ruling.** "doc only landings have no review, no. this is for items that land as commits from a design doc." | 2026-11-18, owner | [Section 3.2](#32-which-landings) | Planned (`dr1`, `dr2`) |
+| OQ-DR1 | **Owner ruling.** Code review is its own named `review` seat, independent of which model wrote the change, and set to the build seat's backend to begin with: "it has to be a named seat that we can pick a model for, because we don't know, and it shouldn't be the original one, that has no bearing, it's the currently active one ... For review, let's just stick with the implementer seat right now, although we may change this later with more evidence." | 2026-11-19, owner | [Section 3.3](#33-the-review-seat) | Partly (`seats.review` exists in policy; aligning to `pi-build` and startup enforcement in `dr2`) |
+| OQ-DR2 | **Owner ruling.** No dismissal mechanism is built; on a repeated objection the item stops and waits for the owner with the objection and the worker's reason shown: "if we hit a situation like this, let's step back and evaluate and figure out a better change." The lasting rule is [`OQ-DR3`](#OQ-DR3) | 2026-11-19, owner | [Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) | Planned (`dr3`, `dr5`) |
+| <a id="D-DR3"></a>`D-DR3` | **Designer's decision; the owner may overturn this.** One reader: the judge step, run for every code landing, checks the criteria and reads the diff for what is wrong. **Rejected:** a second reader beside it | 2026-11-18, designer | [Section 4.1](#41-one-reader-not-two) | Planned (`dr1`, `dr2`) |
+| <a id="D-DR4"></a>`D-DR4` | **Designer's decision; the owner may overturn this.** The review runs after the gate passes, and the loop adds it, never a workflow file. **Rejected:** before the gate; a workflow's last node; a check in the gate | 2026-11-18, designer | [Section 4.3](#43-the-position-after-the-gate) | Planned (`dr2`) |
+| <a id="D-DR5"></a>`D-DR5` | **Designer's decision; the owner may overturn this.** A reviewer retires a `verification-only` criterion under its workflow step's declared classes (defaulting to `verification-only` when no workflow evaluator is declared), with no hold before the worker starts. **Rejected:** a standing grant, which must expire | 2026-11-18, designer | [Section 4.2](#42-what-stands-in-the-way-and-what-changes) | Partly (`item_grants` dropped in `store/judge_migration.go`; default class binding in `dr1`, `dr2`) |
+| <a id="D-DR6"></a>`D-DR6` | **Designer's decision (superseded).** The worker's report is shown last and may not be cited as evidence. **Superseded** on 2026-11-21 when the owner excluded the worker's report from judgment (`d48f778501a7`) | 2026-11-18, designer | [The worker's report](#the-workers-report) | Superseded (`d48f778501a7`) |
+| <a id="D-DR7"></a>`D-DR7` | **Designer's decision; the owner may overturn this.** A documents-only landing is one whose every changed path is a document path (`document_paths` on `landing.json`; here, `docs/**/*.md`). One other path makes the whole landing reviewed. **Rejected:** any Markdown file | 2026-11-18, designer | [Section 3.2](#32-which-landings) | Planned (`dr1`, `dr2`) |
+| <a id="D-DR8"></a>`D-DR8` | **Designer's decision; the owner may overturn this.** An agent-written fix for a red trunk or a defective tool, a conflict fix and an agent-edited revert are reviewed. The automatic revert is exempt. **Rejected:** exempting fixes to shorten a red trunk | 2026-11-18, designer | [Section 3.2](#32-which-landings) | Planned (`dr2`) |
+| <a id="D-DR9"></a>`D-DR9` | **Designer's decision; the owner may overturn this.** An objection returns to the session that wrote the change (or the writer of the named path in a multi-writer workflow), as a gate refusal does. Each review is a fresh session given the earlier objection and answer. **Rejected:** the judge's `eval-failed` hold and restarting the workflow | 2026-11-18, designer | [Section 5.2](#52-an-objection) | Partly (`RefusalVerifyNotDone` resumes `WorkerSession`; unified return and path-writer routing in `dr3`) |
+| <a id="D-DR10"></a>`D-DR10` | **Designer's decision; the owner may overturn this.** The evidence key is the sorted criterion ids not met with each finding's category and path. **Rejected:** the objection's text as the key | 2026-11-18, designer | [Section 5.4](#54-when-the-reviewer-and-the-worker-disagree) | Planned (`dr1`, `dr3`) |
+| <a id="D-DR11"></a>`D-DR11` | **Designer's decision; the owner may overturn this.** Pass requires every changed path read; unread paths get a further review; an undecidable criterion goes to the design seat; a reviewer's `defective` does not close an item. **Rejected:** passing what was not read; holds with no mover | 2026-11-18, designer | [Section 5.3](#53-cannot-judge) | Planned (`dr1`, `dr4`) |
+| <a id="D-DR12"></a>`D-DR12` | **Designer's decision; the owner may overturn this.** A workflow's evaluator is the one landing review with that workflow's extra instruction, after the gate (while `no_change` exits without a commit keep in-graph verification). **Rejected:** an evaluator before the gate and a review after it | 2026-11-18, designer | [Section 4.4](#44-the-verify-node-and-the-opted-in-judge) | Planned (`dr2`) |
+| <a id="D-DR13"></a>`D-DR13` | **Designer's decision; the owner may overturn this.** A code item is marked landed only with a review that passed. **Rejected:** recording the review beside an unchanged mechanical stamp | 2026-11-18, designer | [Section 7](#7-the-record-and-what-finished-means) | Planned (`dr5`) |
 
 ## Open Questions
 
