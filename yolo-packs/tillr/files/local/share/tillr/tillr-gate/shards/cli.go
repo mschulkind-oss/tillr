@@ -33,6 +33,7 @@ type cliConfig struct {
 	progressInterval float64
 	hasProgInterval  bool
 	proveDisabled    []string
+	slotClass        string
 	help             bool
 }
 
@@ -51,7 +52,7 @@ func printUsage() {
                          [--scratch SCRATCH] [--timeout TIMEOUT]
                          [--shard-timeout SECONDS] [--progress-file PROGRESS_FILE]
                          [--progress-interval SECONDS] [--prove-disabled SELECTOR]
-                         [module]
+                         [--slot-class ordinary|proof] [module]
 
 Build each Go package once; balance independent test processes on recorded durations.
 
@@ -75,6 +76,8 @@ options:
                         write throttled completion progress snapshots as JSON (or $TILLR_GO_SHARDS_PROGRESS_OUT)
   --progress-interval SECONDS
                         minimum seconds between completion progress snapshots (default 60)
+  --slot-class CLASS    ordinary (default) or proof, the slot class reserved for the trunk proof;
+                        a lane worker (TILLR_RUN_ID set) is refused proof on repository modules
   --prove-disabled SELECTOR
                         run this disabled test anyway (repeatable); the list is the
                         [gate] disabled_tests file in .tillr.toml
@@ -133,6 +136,15 @@ func parseArgs(args []string) (cliConfig, error) {
 				return cfg, fmt.Errorf("argument -k/--shards: invalid int value: %q", val)
 			}
 			cfg.shards = n
+		case "--slot-class":
+			val, err := nextVal(name)
+			if err != nil {
+				return cfg, err
+			}
+			if val != "ordinary" && val != "proof" {
+				return cfg, fmt.Errorf("argument --slot-class: invalid value: %q (want ordinary or proof)", val)
+			}
+			cfg.slotClass = val
 		case "--edge-digest":
 			val, err := nextVal(name)
 			if err != nil {
@@ -318,6 +330,13 @@ func RunCLI(args []string) int {
 	}
 	if math.IsNaN(cfg.progressInterval) || math.IsInf(cfg.progressInterval, 0) || cfg.progressInterval <= 0 {
 		return usageError("progress interval must be a positive finite number of seconds")
+	}
+
+	if cfg.slotClass == "proof" {
+		if err := CheckProofSlotWorkerRefusal(cfg.module); err != nil {
+			fmt.Fprintf(os.Stderr, "go-test-shards: %v\n", err)
+			return 1
+		}
 	}
 
 	parent := ""

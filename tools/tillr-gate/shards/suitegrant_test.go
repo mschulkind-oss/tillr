@@ -37,7 +37,7 @@ func TestWholeSuiteRefusedWithoutGrantAndLogged(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a refusal for a repository module with no grant")
 	}
-	for _, want := range []string{"tillr-gate/whole-suite", "go test -exec true ./...", "shards tools/mod -k 6", "Remedy:"} {
+	for _, want := range []string{"tillr-gate/whole-suite", "go test -exec true ./...", "tillr-gate shards tools/mod", "Remedy:"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal lacks %q: %v", want, err)
 		}
@@ -114,5 +114,58 @@ func TestWholeSuiteRefusesForksAndAllowsFixtures(t *testing.T) {
 	t.Setenv("TILLR_RUN_ID", "")
 	if err := CheckWholeSuiteWorkerRefusal(module); err != nil {
 		t.Fatalf("a run with no TILLR_RUN_ID was refused: %v", err)
+	}
+}
+
+func TestProofSlotRefusedEvenWithGrantAndFixtureExempt(t *testing.T) {
+	module, store, log := wholeSuiteRig(t)
+	grant := suiteGrantPath(store, "run-7", "tools/mod")
+	if err := os.MkdirAll(filepath.Dir(grant), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(grant, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := CheckProofSlotWorkerRefusal(module)
+	if err == nil || !strings.Contains(err.Error(), "--slot-class proof") {
+		t.Fatalf("proof class not refused: %v", err)
+	}
+	if _, serr := os.Stat(grant); serr != nil {
+		t.Fatalf("a refused proof run spent the grant: %v", serr)
+	}
+	if data, _ := os.ReadFile(log); !strings.Contains(string(data), `"rule":"whole-suite"`) {
+		t.Errorf("proof refusal not logged: %s", data)
+	}
+	if code := RunCLI([]string{"--slot-class", "proof", module}); code != 1 {
+		t.Fatalf("RunCLI exit = %d, want 1", code)
+	}
+	fixture := filepath.Join(os.Getenv("TMPDIR"), "fixture")
+	if err := os.MkdirAll(fixture, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckProofSlotWorkerRefusal(fixture); err != nil {
+		t.Fatalf("fixture refused: %v", err)
+	}
+	t.Setenv("TILLR_RUN_ID", "")
+	if err := CheckProofSlotWorkerRefusal(module); err != nil {
+		t.Fatalf("operator run refused: %v", err)
+	}
+}
+
+func TestRefusalPrintsEvidenceReproduceRemedy(t *testing.T) {
+	module, _, _ := wholeSuiteRig(t)
+	ev := filepath.Join(t.TempDir(), "evidence.json")
+	if err := os.WriteFile(ev, []byte(`{"failures":[{"reproduce":"cd tools/mod && go test ./p -run '^TestC$'"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_EVIDENCE_FILE", ev)
+	err := CheckWholeSuiteWorkerRefusal(module)
+	if err == nil {
+		t.Fatal("expected refusal")
+	}
+	for _, want := range []string{"1. Check", "2. Run every test", "3. Reproduce", "-run '^TestC$'"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q: %v", want, err)
+		}
 	}
 }

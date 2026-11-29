@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
@@ -64,12 +67,131 @@ func CheckWholeSuiteWorkerRefusal(module string) error {
 			return nil
 		}
 	}
+	return wholeSuiteRefusal(module, rel, fmt.Sprintf("`tillr-gate shards %s` runs a whole suite outside the gate", rel))
+}
+
+// CheckProofSlotWorkerRefusal refuses the reserved proof slot class for a lane worker (TILLR_RUN_ID
+// set) on a repository or .forks module. A grant never covers it: a grant is for the ordinary class.
+func CheckProofSlotWorkerRefusal(module string) error {
+	if strings.TrimSpace(os.Getenv("TILLR_RUN_ID")) == "" {
+		return nil
+	}
+	repo, forks := workerRepositoryModule(module)
+	if !repo && !forks {
+		return nil
+	}
+	rel := workerModuleRel(module)
+	return wholeSuiteRefusal(module, rel, fmt.Sprintf("`tillr-gate shards %s --slot-class proof` takes the slot class reserved for the trunk proof", rel))
+}
+
+// wholeSuiteRefusal logs the refusal and builds the message with the three remedies (D-ER6).
+func wholeSuiteRefusal(module, rel, what string) error {
 	recordWholeSuiteRefusal(rel)
+	dir := resolvePath(module)
+	edited := editedTestCommands(dir, rel)
+	if edited == "" {
+		edited = fmt.Sprintf("         cd %s && go test ./<pkg> -run '^TestName$'", rel)
+	}
+	repro := "         (no reproduce command is staged in $TILLR_EVIDENCE_FILE)"
+	if cmds := evidenceReproduceCommands(os.Getenv("TILLR_EVIDENCE_FILE")); len(cmds) > 0 {
+		repro = "         " + strings.Join(cmds, "\n         ")
+	}
 	return &ShardError{Message: fmt.Sprintf(
-		"tillr-shim (tillr-gate/whole-suite): refused in lane worker (%s, %s): `tillr-gate shards %s` runs a whole suite outside the gate, which runs the affected suites once and returns any failing case to this session.\n"+
-			"  Remedy: run `cd %s && go test -exec true ./...` to compile-check the module and `cd %s && go test ./<pkg> -run '^TestName$'` for the tests you edited. "+
-			"For an explicitly granted whole-suite run, the loop stages the grant and you then run `go run -C tools/tillr-gate . shards %s -k 6` from the worktree root.",
-		envOr("TILLR_LANE_ID", "?"), runID, rel, rel, rel, rel)}
+		"tillr-shim (tillr-gate/whole-suite): refused in lane worker (%s, %s): %s; the gate runs the affected suites once and returns any failing case to this session.\n"+
+			"  Remedy: run one of these instead:\n"+
+			"    1. Check that every package and test file compiles:\n         cd %s && go test -exec true ./...\n"+
+			"    2. Run every test in the *_test.go files you edited:\n%s\n"+
+			"    3. Reproduce the failure already recorded in $TILLR_EVIDENCE_FILE:\n%s",
+		envOr("TILLR_LANE_ID", "?"), os.Getenv("TILLR_RUN_ID"), what, rel, edited, repro)}
+}
+
+// editedTestCommands prints one `go test -run` line per package directory whose *_test.go files the
+// lane edited (committed since main, staged, modified or untracked), or "" when it edited none.
+func editedTestCommands(dir, rel string) string {
+	run := func(args ...string) []string {
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+		if err != nil {
+			return nil
+		}
+		return strings.Fields(string(out))
+	}
+	base := "HEAD"
+	if mb := run("merge-base", "HEAD", "main"); len(mb) == 1 {
+		base = mb[0]
+	}
+	files := append(run("diff", "--name-only", "--relative", base), run("ls-files", "-o", "--exclude-standard")...)
+	byDir := map[string]map[string]bool{}
+	var dirs []string
+	for _, f := range files {
+		if !strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		d := filepath.ToSlash(filepath.Dir(f))
+		data, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			continue
+		}
+		for _, m := range testFuncRe.FindAllStringSubmatch(string(data), -1) {
+			if byDir[d] == nil {
+				byDir[d] = map[string]bool{}
+				dirs = append(dirs, d)
+			}
+			byDir[d][m[1]] = true
+		}
+	}
+	sort.Strings(dirs)
+	var lines []string
+	for _, d := range dirs {
+		var names []string
+		for n := range byDir[d] {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		pkg := "./" + d
+		if d == "." {
+			pkg = "."
+		}
+		lines = append(lines, fmt.Sprintf("         cd %s && go test %s -run '^(%s)$'", rel, pkg, strings.Join(names, "|")))
+	}
+	return strings.Join(lines, "\n")
+}
+
+var testFuncRe = regexp.MustCompile(`(?m)^func (Test[A-Za-z0-9_]*)\(`)
+
+// evidenceReproduceCommands reads the "reproduce" strings from the staged evidence snapshot, if any.
+func evidenceReproduceCommands(path string) []string {
+	if strings.TrimSpace(path) == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var doc any
+	if json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	var out []string
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, e := range x {
+				if s, ok := e.(string); ok && k == "reproduce" && s != "" {
+					out = append(out, s)
+				} else {
+					walk(e)
+				}
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(doc)
+	sort.Strings(out)
+	return out
 }
 
 func envOr(key, def string) string {
