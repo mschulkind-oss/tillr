@@ -1247,10 +1247,52 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 	return outcome, nil
 }
 
+// storeTurns orders the loop's own store-writing children: the document sync
+// (`tillr-item sync`), the verdict program, and `tillr-item state ... landed`. Each is a
+// separate process that takes the store's write lock, and SQLite's busy wait is not a
+// queue, so whichever child meets the other's lock gives up with SQLITE_BUSY once its own
+// busy timeout passes.
+//
+// On 2026-11-28 three landed design items were held settle-failed that way: a landing moves
+// the trunk, the trunk move wakes the sync actor, and its `tillr-item sync` files the landed
+// design's companion-plan tasks in one write transaction while the landing's verdict program
+// is recording the result. The loop started both children, so it orders them: a child takes
+// the store's turn before it starts and gives it back when it exits. The wait is in this
+// process, on the other child's exit, and never on the store's lock, so no writer the loop
+// starts can lose the lock to another the loop started.
+var storeTurns sync.Map // absolute store path -> chan struct{} (a one-slot semaphore)
+
+// storeTurn waits for the store's turn and answers the function that gives it back. A step
+// set with no store has no turn to take.
+func (s *ProcessSteps) storeTurn(ctx context.Context) (func(), error) {
+	if s.Store == "" {
+		return func() {}, nil
+	}
+	path := s.Store
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	v, _ := storeTurns.LoadOrStore(filepath.Clean(path), make(chan struct{}, 1))
+	turn := v.(chan struct{})
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	var once sync.Once
+	return func() { once.Do(func() { <-turn }) }, nil
+}
+
 // Verdict runs the verdict program, which records the item's verdict. A program that fails
 // fails the step: a landed candidate whose item was not retired would be landed work the
-// board cannot see.
+// board cannot see. The program runs in the store's turn (storeTurns), so a document sync
+// the same landing woke cannot hold the write lock while the verdict is recorded.
 func (s *ProcessSteps) Verdict(ctx context.Context, candidate Candidate, verdict string) error {
+	release, err := s.storeTurn(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	// The store is passed explicitly because the verdict program records against the item's
 	// frozen criteria, and it must read the same store the loop planned from: a verdict
 	// recorded into a default path the loop never touched is a verdict nobody will find.
@@ -1291,9 +1333,15 @@ func (s *ProcessSteps) itemState(ctx context.Context, itemID, runID, state strin
 	var out []byte
 	var err error
 	if state == StateLanded && s.Store != "" {
-		// Hold the loop's repeating writers off the store's write lock while
+		// Take the store's turn from the loop's other store-writing children (storeTurns),
+		// and hold the loop's repeating writers off the store's write lock while
 		// `tillr-item state ... landed` settles this landed item (claim_gate.go).
+		release, turnErr := s.storeTurn(ctx)
+		if turnErr != nil {
+			return turnErr
+		}
 		func() {
+			defer release()
 			defer claimGateFor(s.Store).begin()()
 			out, err = cmd.Output()
 		}()

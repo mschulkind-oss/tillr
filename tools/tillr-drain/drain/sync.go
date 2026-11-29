@@ -150,7 +150,14 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 		cmd.Stderr = io.MultiWriter(&stderr, traces)
 		defer traces.Flush()
 	}
+	// The sync files a landed design's companion-plan tasks in one write transaction, so it
+	// takes the store's turn from the verdict and landed-state children (storeTurns).
+	release, err := s.storeTurn(ctx)
+	if err != nil {
+		return SyncOutcome{}, err
+	}
 	out, err := cmd.Output()
+	release()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
