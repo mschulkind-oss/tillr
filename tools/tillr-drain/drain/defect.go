@@ -273,10 +273,16 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	}
 	l.mu.Unlock()
 	now := l.cfg.Now()
+	// A definition that skips Git has no worktree registrations to check: leave Git
+	// unset so the worktree check answers without running it.
+	invariantGit := boundaryGit
+	if l.nonLanding {
+		invariantGit = nil
+	}
 	violations, err := invariants.Check(ctx, invariants.Env{
 		Root: l.cfg.Root, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
 		Store: l.cfg.Store, Now: now, Held: held,
-		Git: boundaryGit, Holders: boundary.HoldersOfWorktree,
+		Git: invariantGit, Holders: boundary.HoldersOfWorktree,
 	})
 	if err != nil {
 		l.reportf("loop: invariant check at %s could not run: %v\n", when, err)

@@ -87,6 +87,23 @@ func TestInvariantDefectFiledForMissingRegisteredWorktreeWithoutRepair(t *testin
 	}
 }
 
+// A loop whose definition skips Git never lists worktrees, so a registration the listing
+// would flag files nothing there.
+func TestInvariantCheckSkipsWorktreeListingWhenNonLanding(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	work := filepath.Join(l.cfg.LaneRoot, "item-a", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", work)
+	if err := os.RemoveAll(work); err != nil {
+		t.Fatal(err)
+	}
+	l.nonLanding = true
+	l.checkInvariants(ctx, "startup")
+	if got := invariantDefects(t, f.storePath); len(got) != 0 {
+		t.Fatalf("a non-landing loop filed %v from a worktree listing", got)
+	}
+}
+
 func TestInvariantDefectFiledForBlockedByCycle(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a", "item-b")
