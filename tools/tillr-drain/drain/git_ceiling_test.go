@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/definition"
@@ -219,5 +221,18 @@ func TestLoopAndStagerGitRefuseLaneWorktreeWithoutDotGit(t *testing.T) {
 	s := &LaneStager{Root: outer, LaneRoot: laneRoot}
 	if _, err := s.git(ctx, worktree, "rev-parse", "HEAD"); err == nil {
 		t.Fatal("LaneStager.git succeeded in a lane worktree without .git; expected refusal")
+	}
+}
+
+func TestCheckProcessEnvStripsWorkerRunMarkers(t *testing.T) {
+	steps := &ProcessSteps{}
+	got := steps.checkProcessEnv([]string{"TILLR_RUN_ID=run-1", "TILLR_RUN_EXEC_ID=exec-1", "KEEP=1"})
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "TILLR_RUN_ID=") || strings.HasPrefix(entry, "TILLR_RUN_EXEC_ID=") {
+			t.Fatalf("worker run marker %q reached a loop-owned check process", entry)
+		}
+	}
+	if !slices.Contains(got, "KEEP=1") {
+		t.Fatalf("unrelated variable dropped: %v", got)
 	}
 }

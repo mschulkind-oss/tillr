@@ -221,7 +221,7 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 	}
 
 	baseEnv := withGitCeilingEnv(
-		append(withoutProcessEnv(os.Environ(), "TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"), "PYTHONDONTWRITEBYTECODE=1"),
+		append(withoutProcessEnv(os.Environ(), append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...), "PYTHONDONTWRITEBYTECODE=1"),
 		laneRoot,
 	)
 

@@ -1350,7 +1350,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 		cmd = exec.CommandContext(ctx, argv[0], argv[1:]...)
 		baseEnv := os.Environ()
 		if gateCheck {
-			baseEnv = withoutProcessEnv(baseEnv, "TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE")
+			baseEnv = withoutProcessEnv(baseEnv, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...)
 		}
 		cmd.Env = withGitCeilingEnv(append(baseEnv, env...), s.LaneRoot)
 	} else {
@@ -1361,7 +1361,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 			// see the same environment as the trunk proof and write no
 			// __pycache__ files into the checked-out worktree.
 			cmd = s.stepCommand(ctx, argv, nil)
-			cmd.Env = append(withoutProcessEnv(cmd.Env, "TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"), env...)
+			cmd.Env = append(withoutProcessEnv(cmd.Env, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE"}, workerRunEnv...)...), env...)
 		} else {
 			cmd = s.stepCommand(ctx, argv, baseEnv)
 		}
@@ -1507,12 +1507,18 @@ func requireLaneWorktreeGit(dir, laneRoot string, args []string) error {
 	return nil
 }
 
+// workerRunEnv names the variables that mark a process as a worker run. The loop's own
+// gate, replay and fixer-gate processes are not worker runs, so they never inherit these:
+// tillr-gate publishes evidence registry entries only outside a worker run, and an
+// inherited marker would silently stop the loop's clean-checkout passes from being reused.
+var workerRunEnv = []string{"TILLR_RUN_ID", "TILLR_RUN_EXEC_ID"}
+
 // checkProcessEnv builds the environment for a replay, rolling or heavy check subprocess:
 // it strips the loop's own SQLite trace toggle and sets PYTHONDONTWRITEBYTECODE=1 so Python
 // imports inside a checked-out proof or scratch worktree never write __pycache__/*.pyc.<id>
 // or .pyc files that flip `git status --porcelain` during concurrent `go build` VCS stamping.
 func (s *ProcessSteps) checkProcessEnv(base []string, extra ...string) []string {
-	out := withoutProcessEnv(base, "TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE", "GIT_CEILING_DIRECTORIES")
+	out := withoutProcessEnv(base, append([]string{"TILLR_SQLITE_TRACE", "PYTHONDONTWRITEBYTECODE", "GIT_CEILING_DIRECTORIES"}, workerRunEnv...)...)
 	out = append(out, "PYTHONDONTWRITEBYTECODE=1")
 	out = append(out, s.forkRootEnv()...)
 	out = append(out, s.gitCeilingEnv()...)
