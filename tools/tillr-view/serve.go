@@ -1597,15 +1597,19 @@ type itemData struct {
 	Usage          usageSum            `json:"usage"`
 	Comments       *commentItemView    `json:"comments,omitempty"`
 	Item           itemDetail          `json:"item"`
-	Criteria       []criterionView     `json:"criteria"`
-	BlockedBy      []string            `json:"blocked_by"`
-	Unblocks       []string            `json:"unblocks"`
-	Decisions      []dispatchView      `json:"decisions"`
-	Attempts       []attemptView       `json:"attempts"`
-	Verdicts       []verdictView       `json:"verdicts"`
-	ClosedBlockers []string            `json:"closed_blockers"`
-	Runs           []itemRunView       `json:"runs"`
-	OwnerDecisions []ownerDecisionView `json:"owner_decisions"`
+	// PreservedWork and EndedWork are the item's saved edits: refs/tillr/preserved/<run> and
+	// the unpruned refs/tillr/ended/<run>.
+	PreservedWork  []preserved.PreservedWork `json:"preserved_work,omitempty"`
+	EndedWork      []endedWorkView           `json:"ended_work,omitempty"`
+	Criteria       []criterionView           `json:"criteria"`
+	BlockedBy      []string                  `json:"blocked_by"`
+	Unblocks       []string                  `json:"unblocks"`
+	Decisions      []dispatchView            `json:"decisions"`
+	Attempts       []attemptView             `json:"attempts"`
+	Verdicts       []verdictView             `json:"verdicts"`
+	ClosedBlockers []string                  `json:"closed_blockers"`
+	Runs           []itemRunView             `json:"runs"`
+	OwnerDecisions []ownerDecisionView       `json:"owner_decisions"`
 	// LandingCalls are the item's landing calls, each with its derived state; ParkedOnCall is
 	// true while its session is suspended on an unanswered one.
 	LandingCalls []landingCallView `json:"landing_calls"`
@@ -1872,6 +1876,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	if err != nil {
 		return nil, unreadable(err)
 	}
+	if out.EndedWork, err = readEndedWorkFor(r, func(e preserved.EndedWorkSaved) bool { return e.ItemID == id }); err != nil {
+		return nil, unreadable(err)
+	}
+	if out.PreservedWork, err = readPreservedWorkFor(r, id); err != nil {
+		return nil, unreadable(err)
+	}
 	out.GraphAttempts, err = readItemGraphIn(r, id, graph, itemRuns, children, s.loopDir())
 	if err != nil {
 		return nil, unreadable(err)
@@ -1918,6 +1928,7 @@ type runData struct {
 	Usage         runUsage                  `json:"usage"`
 	Completeness  completenessView          `json:"completeness"`
 	PreservedWork []preserved.PreservedWork `json:"preserved_work,omitempty"`
+	EndedWork     []endedWorkView           `json:"ended_work,omitempty"`
 	// Timing is where the run's wall time went, and Schedule is the drain's own decisions
 	// about the run, oldest first.
 	Timing   runTiming       `json:"timing"`
@@ -2017,6 +2028,9 @@ func (s *server) runPayload(r *store.Reader, req *http.Request) (any, *apiFailur
 		if p.RunID == id {
 			out.PreservedWork = append(out.PreservedWork, p)
 		}
+	}
+	if out.EndedWork, err = readEndedWorkFor(r, func(e preserved.EndedWorkSaved) bool { return e.RunID == id }); err != nil {
+		return nil, unreadable(err)
 	}
 	out.Usage, err = readUsage(r, run)
 	if err != nil {

@@ -421,3 +421,21 @@ func TestInventoryTotalsItemDirectoriesUnderEitherRoot(t *testing.T) {
 		}
 	})
 }
+
+func TestInventoryDescribesEndedAndHeldRefs(t *testing.T) {
+	root, _ := inventoryFixture(t)
+	tree := strings.TrimSpace(inventoryGit(t, root, "mktree"))
+	inventoryGit(t, root, "update-ref", "refs/tillr/ended/run-a", tree)
+	inventoryGit(t, root, "update-ref", "refs/tillr/held/work-a", tree)
+
+	p, _ := readInventory(t, root)
+	for _, name := range []string{"ended", "held"} {
+		row := findInventoryRow(t, p, "refs/tillr", name)
+		if row.Count != 1 {
+			t.Fatalf("%s row = %+v, want count=1", name, row)
+		}
+		if row.Description == "" || row.Description == "undescribed" {
+			t.Fatalf("%s description = %q, want described", name, row.Description)
+		}
+	}
+}

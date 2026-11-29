@@ -447,4 +447,6 @@ var refDescriptions = map[string]string{
 	"items":      "Item branch-head references; shows how many items have a pinned newest branch head.",
 	"items-long": "Hashed item branch-head references; shows how many long or ref-unsafe item ids have a pinned newest branch head.",
 	"preserved":  "Preserved worker references; shows how many worker tips Git keeps across recovery.",
+	"ended":      "Ended-item work saves; shows how many unpruned refs/tillr/ended/<run> saves hold work from lanes of closed or landed items.",
+	"held":       "Operator custody references; shows how many refs/tillr/held/<name> refs hold work an operator moved out of ended saves.",
 }

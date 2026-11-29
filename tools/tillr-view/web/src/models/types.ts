@@ -982,6 +982,8 @@ export interface ItemData {
   state_moves: StateMoveView[];
   verify_refusals?: VerifyRefusalView[];
   work_summary?: string;
+  preserved_work?: SavedWork[];
+  ended_work?: EndedWork[];
   linked_alerts?: LinkedAlertView[];
   split?: ItemSplitView;
 }
@@ -1036,6 +1038,23 @@ export interface RunDetail {
   cost_usd: number | null;
 }
 
+/** An unpruned refs/tillr/ended/<run> save from the lane of an ended item. */
+export interface EndedWork {
+  run_id: string;
+  item_id: string;
+  item_state: string;
+  ref: string;
+  index_ref?: string;
+  reason: string;
+  summary: string;
+  files: number;
+  bytes: number;
+  disposition: string;
+  hold_ref?: string;
+  target_item?: string;
+  inspect: string;
+}
+
 export interface SavedWork {
   index_ref?: string;
   ref: string;
@@ -1061,6 +1080,7 @@ export interface RunData {
   shim_bypasses?: ShimRecord[];
   usage?: RunUsage;
   preserved_work?: SavedWork[];
+  ended_work?: EndedWork[];
   run: RunDetail;
   stages: StageView[];
   claim_checks: ClaimView[];
