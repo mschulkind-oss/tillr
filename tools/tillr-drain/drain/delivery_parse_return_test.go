@@ -15,9 +15,9 @@ import (
 
 func TestPlanPromptShowsExactDeliveryObjectShape(t *testing.T) {
 	for _, want := range []string{
-		`{"kind": "repo"}`,
+		`{"kind": "repo", "write_paths": ["<file>"]}`,
 		`{"kind": "fork", "fork": "<name>"}`,
-		`{"kind": "both", "fork": "<name>"}`,
+		`{"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}`,
 		"JSON object",
 	} {
 		if !strings.Contains(deliveryPrompt, want) {
@@ -33,8 +33,8 @@ func TestPlanPromptShowsExactDeliveryObjectShape(t *testing.T) {
 	if err := json.Unmarshal(raw, &w); err != nil {
 		t.Fatal(err)
 	}
-	planned := planDelivery(&w, "planned-build@v1", itemRow{ItemID: "item-a"}, map[string]bool{"pi": true})
-	if len(planned.Stages) == 0 || !strings.Contains(planned.Stages[0].Prompt, `{"kind": "repo"}`) {
+	planned := planDelivery(&w, "planned-build@v1", itemRow{ItemID: "item-a"}, map[string]bool{"pi": true}, false)
+	if len(planned.Stages) == 0 || !strings.Contains(planned.Stages[0].Prompt, `{"kind": "repo", "write_paths": ["<file>"]}`) {
 		t.Fatalf("planned-build plan stage prompt missing exact delivery object shape:\n%s", planned.Stages[0].Prompt)
 	}
 }
@@ -108,7 +108,7 @@ func (s *malformedDeliveryPlanSteps) Run(ctx context.Context, req run.Request) (
 		if _, err := os.Stat(filepath.Join(outDir, quickWayFile)); err == nil {
 			s.sawPreserved = true
 		}
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo"}`)
+		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
 	}
 
 	report := "RESULT: done\n"
@@ -218,9 +218,9 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 	}
 	for _, want := range []string{
 		wantParseErr,
-		`{"kind": "repo"}`,
+		`{"kind": "repo", "write_paths": ["<file>"]}`,
 		`{"kind": "fork", "fork": "<name>"}`,
-		`{"kind": "both", "fork": "<name>"}`,
+		`{"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}`,
 		filepath.Join(nodeOutputsDir(f.root, next.RunRequest.RunID), deliveryOutput),
 	} {
 		if !strings.Contains(next.RunRequest.ResumePrompt, want) {

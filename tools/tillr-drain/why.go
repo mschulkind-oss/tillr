@@ -68,7 +68,7 @@ func whyFace(args []string) int {
 	if err != nil {
 		return fail(drain.Usagef("%v", err))
 	}
-	tick := drain.Pass{Now: *now, Root: *root, StorePath: *path, Comments: repositorySettings.Comments, ItemWorktrees: true}
+	tick := drain.Pass{Now: *now, Root: *root, StorePath: *path, Comments: repositorySettings.Comments, ItemWorktrees: true, ClassifyUnanchored: true}
 	if tick.Now == "" {
 		tick.Now = time.Now().UTC().Format(time.RFC3339)
 	}

@@ -44,7 +44,7 @@ func (s *depBlockedWorkflowSteps) Run(ctx context.Context, req run.Request) (run
 			s.onPlanStart()
 		}
 		outDir := nodeOutputsDir(s.f.root, req.RunID)
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind":"repo"}`+"\n")
+		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind":"repo","write_paths":["a.txt"]}`+"\n")
 		writeForkFile(s.t, filepath.Join(outDir, "plan"), "finished plan output\n")
 	} else {
 		target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)

@@ -231,7 +231,7 @@ func TestNextNodeStartRecordsSubPhasesAndReusesWorktreeWithoutLandLock(t *testin
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					return run.Record{}, "", err
 				}
-				if err := os.WriteFile(filepath.Join(dir, deliveryOutput), []byte(`{"kind":"repo"}`), 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, deliveryOutput), []byte(`{"kind":"repo","write_paths":["a.txt"]}`), 0o644); err != nil {
 					return run.Record{}, "", err
 				}
 			} else {

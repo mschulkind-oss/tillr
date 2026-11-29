@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -84,7 +85,7 @@ func TestDeliveryObstacleRestagesOntoTheFork(t *testing.T) {
 				if dirty {
 					want.Kind = "both"
 				}
-				if got != want {
+				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("delivery %+v, want %+v", got, want)
 				}
 				if _, err := os.Stat(filepath.Join(l.laneDirPath(d.LaneID), SessionIDFile)); !os.IsNotExist(err) {
@@ -171,7 +172,7 @@ func (s *deliveryNodeSteps) Run(ctx context.Context, req run.Request) (run.Recor
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return run.Record{}, "", err
 		}
-		writeForkFile(s.t, filepath.Join(dir, deliveryOutput), `{"kind":"repo"}`)
+		writeForkFile(s.t, filepath.Join(dir, deliveryOutput), `{"kind":"repo","write_paths":["a.txt"]}`)
 	}
 	var rec run.Record
 	var report string

@@ -156,7 +156,7 @@ func (s *formatWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 	switch {
 	case s.mode == "plan-do-it-now" && !req.Resume:
 		writeForkFile(s.t, filepath.Join(outDir, quickWayFile), "do-it-now\n")
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo"}`)
+		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
 			return run.Record{}, "", err
 		}
@@ -180,7 +180,7 @@ func (s *formatWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 		runGit(s.t, target, "commit", "-q", "--amend", "--no-edit")
 
 	case (s.mode == "work-before-verify" || s.mode == "work-still-unformatted") && strings.HasSuffix(req.RunID, "-n1"):
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo"}`)
+		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
 
 	case (s.mode == "work-before-verify" || s.mode == "work-still-unformatted") && strings.HasSuffix(req.RunID, "-n2") && !req.Resume:
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {

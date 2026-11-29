@@ -32,9 +32,12 @@ func init() {
 	}
 }
 
-const DeliveryShape = `{"kind": "repo"}, {"kind": "fork", "fork": "<name>"}, or {"kind": "both", "fork": "<name>"}`
+// ConflictAnswerWorkflow is the workflow a conflict-design dispatch answers in.
+const ConflictAnswerWorkflow = "conflict-answer@v1"
 
-const DeliveryPrompt = `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from bin/pi-forks.list in the "fork" field (omit "fork" for "repo"). A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+const DeliveryShape = `{"kind": "repo", "write_paths": ["<file>"]}, {"kind": "fork", "fork": "<name>"}, or {"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}`
+
+const DeliveryPrompt = `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from bin/pi-forks.list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
 
 type DeliveryParseError struct{ Err error }
 
@@ -53,7 +56,15 @@ func ClassificationNode(stage workflow.WorkflowStage) bool {
 	return (stage.Seat == deliverySeat || stage.Seat == "plan") && stage.Access == "read_only" && stage.Outputs[DeliveryOutput] == "json"
 }
 
+// ClassifyDelivery reads the delivery output and requires write_paths for repo and both.
 func ClassifyDelivery(root string, artifacts []DeliveryArtifact, quickWay bool) (*DeliveryDecision, error) {
+	return ClassifyDeliveryAnswer(root, artifacts, quickWay, false)
+}
+
+// ClassifyDeliveryAnswer is ClassifyDelivery for a classification that may answer
+// without editing the repository's docs (a blockless conflict-design answer): with
+// noWritesOK an empty write_paths is accepted, and the answer is then fenced off docs/.
+func ClassifyDeliveryAnswer(root string, artifacts []DeliveryArtifact, quickWay, noWritesOK bool) (*DeliveryDecision, error) {
 	for _, a := range artifacts {
 		if a.Name != DeliveryOutput {
 			continue
@@ -78,6 +89,18 @@ func ClassifyDelivery(root string, artifacts []DeliveryArtifact, quickWay bool) 
 		if _, err := d.Pieces(known); err != nil {
 			return nil, DeliveryParseError{err}
 		}
+		if d.Kind == "repo" || d.Kind == "both" {
+			if len(d.WritePaths) == 0 && !noWritesOK {
+				return nil, DeliveryParseError{fmt.Errorf("%s delivery needs write_paths: list the exact repository files to create or modify", d.Kind)}
+			}
+			normalized, err := NormalizeWritePaths(root, d.WritePaths)
+			if err != nil {
+				return nil, DeliveryParseError{err}
+			}
+			d.WritePaths = normalized
+		} else {
+			d.WritePaths = nil
+		}
 		if d.ActiveFork() != "" {
 			if quickWay {
 				return nil, fmt.Errorf("fork delivery must run on its staged checkout")
@@ -101,8 +124,11 @@ func PlanDelivery(
 	isGeneratedRepair func(string) bool,
 	singleWorkerWorkflow string,
 	evaluatorSlot func(*workflow.Workflow) string,
+	unanchored bool,
 ) *workflow.Workflow {
-	if known == nil || (isGeneratedRepair != nil && isGeneratedRepair(itemID)) {
+	// Without a fork catalog only an unanchored request classifies, and only as "repo":
+	// the classifier's write_paths are the item's claim, since no static path names one.
+	if (known == nil && !unanchored) || (isGeneratedRepair != nil && isGeneratedRepair(itemID)) {
 		return w
 	}
 	if w == nil && selected == singleWorkerWorkflow && delivery.Kind == "" {
@@ -110,6 +136,15 @@ func PlanDelivery(
 			{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPrompt, Outputs: map[string]string{DeliveryOutput: "json"}},
 			{ID: "work", Kind: "agent", Access: "write", Seat: seat},
 		}, Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}}}
+	}
+	if w != nil && selected == ConflictAnswerWorkflow && delivery.Kind == "" && unanchored &&
+		len(w.Stages) > 0 && w.Stages[0].ID == "answer" && !ClassificationNode(w.Stages[0]) {
+		// A blockless conflict-design dispatch names no static Markdown file: classify
+		// first, so its answer is claimed (or, with no write_paths, fenced off docs/).
+		copy := *w
+		copy.Stages = append([]workflow.WorkflowStage{{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPrompt + ` An answer that edits no repository file lists an empty "write_paths".`, Outputs: map[string]string{DeliveryOutput: "json"}}}, w.Stages...)
+		copy.Edges = append([]workflow.WorkflowEdge{{From: "classify", To: "answer"}}, w.Edges...)
+		return &copy
 	}
 	if w != nil && len(w.Stages) > 0 && delivery.Kind != "" && ClassificationNode(w.Stages[0]) {
 		if selected == "planned-build@v1" && delivery.Kind == "repo" {
@@ -304,6 +339,9 @@ type DeliveryDecision struct {
 	// ForkLanded is the durable receipt of the first piece, not planner input.
 	ForkLanded string `json:"fork_landed,omitempty"`
 	ForkRun    string `json:"fork_run,omitempty"`
+	// WritePaths are the exact repository files a repo or both delivery creates or
+	// modifies, claimed before a lane is allocated until a commit replaces the claim.
+	WritePaths []string `json:"write_paths,omitempty"`
 }
 
 type repositoryBeforeFork struct{ fork string }

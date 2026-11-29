@@ -139,3 +139,50 @@ func TestDesignDeskWithoutCommentsStaticClaims(t *testing.T) {
 		t.Fatalf("a docs item claims %v", got)
 	}
 }
+
+func TestPieceWriteScopeClaimHoldsSecondItem(t *testing.T) {
+	root := t.TempDir()
+	ready := defaultDefinition().Ready
+	items := []itemRow{
+		{ItemID: "item-a", State: ready, Delivery: deliveryDecision{Kind: "repo", WritePaths: []string{"x.go"}}},
+		{ItemID: "item-b", State: ready, Delivery: deliveryDecision{Kind: "repo", WritePaths: []string{"x.go"}}},
+	}
+	p := pathHeldPlanner(map[string]*pendingWork{}, map[string]string{})
+	p.items = items
+	p.seedLivePaths(items, map[string]*pendingWork{}, nil, root)
+	d := Decision{}
+	claim := p.declaredClaims(items[1], d)
+	p.livePaths.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, p.declaredClaims(items[0], d))
+	if holder, contended := p.livePaths.Contended("item-b", 1, claim); holder != "item-a" || !slices.Equal(contended, []string{"x.go"}) {
+		t.Fatalf("holder, contended = %q, %v", holder, contended)
+	}
+	piece := Decision{Workflow: &Workflow{Stages: []WorkflowStage{{ID: "p", Access: "write", WriteScope: WorkflowScope{Paths: []string{"y.go"}}}}}}
+	if got := p.declaredClaims(items[1], piece); !slices.Equal(got, []string{"y.go"}) {
+		t.Fatalf("a piece claims its exact write_scope: %v", got)
+	}
+	p.tick.ClassifyUnanchored = true
+	if !p.unanchored(items[0]) {
+		t.Fatal("an item with no static or committed path is unanchored")
+	}
+}
+
+func TestHeldPieceLaneReleaseOnlyAfterACommittedStage(t *testing.T) {
+	multi := &Workflow{Stages: []WorkflowStage{{ID: "a", Access: "write"}, {ID: "b", Access: "write"}}}
+	row := itemRow{ItemID: "item-a"}
+	ready := func(index int, nodeBase, base string) *pendingWork {
+		return &pendingWork{Ready: true, BaseSHA: base, Decision: Decision{Workflow: multi, NodeIndex: index, NodeBaseSHA: nodeBase}}
+	}
+	if !heldAfterCommit(row, ready(1, "head", "base")) {
+		t.Fatal("a held second piece after a committed first piece releases its lane")
+	}
+	if heldAfterCommit(row, ready(1, "base", "base")) || heldAfterCommit(row, ready(0, "head", "base")) {
+		t.Fatal("nothing committed: the lane holds nothing worth pinning")
+	}
+	single := &pendingWork{Ready: true, BaseSHA: "base", Decision: Decision{Workflow: &Workflow{Stages: []WorkflowStage{{ID: "p", Access: "read_only"}, {ID: "w", Access: "write"}}}, NodeIndex: 1, NodeBaseSHA: "head"}}
+	if heldAfterCommit(row, single) {
+		t.Fatal("a single write node is not a multi-write workflow")
+	}
+	if !heldAfterCommit(itemRow{ItemID: "item-b", Delivery: deliveryDecision{Kind: "both", Fork: "pi"}}, single) {
+		t.Fatal("a both delivery is multi-write")
+	}
+}

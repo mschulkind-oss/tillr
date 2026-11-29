@@ -137,8 +137,8 @@ func classifyDelivery(root string, artifacts []nodeArtifact, quickWay bool) (*de
 	return boundary.ClassifyDelivery(root, out, quickWay)
 }
 
-func planDelivery(w *Workflow, selected string, row itemRow, known map[string]bool) *Workflow {
-	return boundary.PlanDelivery(w, selected, row.ItemID, row.Seat, row.Delivery, known, IsGeneratedRepair, singleWorkerWorkflow, evaluatorSlot)
+func planDelivery(w *Workflow, selected string, row itemRow, known map[string]bool, unanchored bool) *Workflow {
+	return boundary.PlanDelivery(w, selected, row.ItemID, row.Seat, row.Delivery, known, IsGeneratedRepair, singleWorkerWorkflow, evaluatorSlot, unanchored)
 }
 
 func workflowForDelivery(w *Workflow, d deliveryDecision) *Workflow {

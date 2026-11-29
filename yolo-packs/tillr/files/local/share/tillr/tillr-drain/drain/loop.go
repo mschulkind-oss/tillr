@@ -431,6 +431,8 @@ type LoopConfig struct {
 	// instead of pool lanes. Off by default; pool lanes in Lanes still supply the
 	// running-agent limit count.
 	ItemWorktrees bool
+	// ClassifyUnanchored classifies write_paths for unanchored repository requests (Pass.ClassifyUnanchored).
+	ClassifyUnanchored bool
 	// WorktreeCountOverride optionally overrides [worktrees] max_count (--worktree-count).
 	WorktreeCountOverride int
 	// WorktreeDiskBudgetOverride optionally overrides [worktrees] disk_budget_bytes (--worktree-disk-budget).

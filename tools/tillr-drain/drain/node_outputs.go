@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -360,7 +361,7 @@ func (l *Loop) acceptNodeSettlementWithDelivery(ctx context.Context, decision *D
 				return err
 			}
 			if old.Kind != "" {
-				if old != *delivery {
+				if !reflect.DeepEqual(old, *delivery) {
 					return fmt.Errorf("delivery for %s is already recorded", d.ItemID)
 				}
 			} else if err := appendEffectOn(tx, deliveryDecisionKind, "item", d.ItemID, *delivery, l.cfg.Now().UTC()); err != nil {

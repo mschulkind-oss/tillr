@@ -461,6 +461,7 @@ printf 'RESULT: done\n'
 		"--rolling", "",
 		"--fixer-gate", "",
 		"--lanes", "2",
+		"--classify-unanchored=false", // this adapter commits in every run, a read-only classify included
 		"--no-notify",
 		"--fallback-poll", "100ms",
 		"--exit-when-drained",

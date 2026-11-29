@@ -125,7 +125,7 @@ func (s *mixedDeliverySteps) Run(ctx context.Context, req run.Request) (run.Reco
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			return run.Record{}, "", err
 		}
-		writeForkFile(s.t, filepath.Join(dir, deliveryOutput), `{"kind":"both","fork":"pi"}`)
+		writeForkFile(s.t, filepath.Join(dir, deliveryOutput), `{"kind":"both","fork":"pi","write_paths":["a.txt"]}`)
 	} else {
 		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
 			return run.Record{}, "", err

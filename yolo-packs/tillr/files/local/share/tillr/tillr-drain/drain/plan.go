@@ -97,6 +97,9 @@ type Pass struct {
 	// instead of pool lanes. Off by default; AvailableLanes still supplies the
 	// running-agent limit count.
 	ItemWorktrees bool `json:"item_worktrees,omitempty"`
+	// ClassifyUnanchored makes an unanchored repository request classify its write_paths
+	// before a lane is allocated, even with no fork catalog. Off by default.
+	ClassifyUnanchored bool `json:"classify_unanchored,omitempty"`
 	// OutLanes are the lanes a staging refusal took out of rotation. A node waiting to
 	// start on one is planned onto a free lane.
 	OutLanes      map[string]bool `json:"-"`
@@ -1137,6 +1140,9 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			pathHolder, contended, claim := "", []string(nil), []string(nil)
 			if err == nil && !depHold && !waiting && !ownerNextNode && isDispatch(decision) && p.writesRepo(decision) {
 				claim = pathclaims.Union(p.ownPaths[item.ItemID], p.staticClaims(item, decision))
+				if base := p.committedBase[item.ItemID]; !base {
+					claim = pathclaims.Union(claim, p.declaredClaims(item, decision))
+				}
 				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, claim)
 			}
 			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) &&
@@ -1208,7 +1214,8 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				// Settle a completed node before holding the next one: its result is
 				// already work done, not a new dispatch. An unmet dependency holds the
 				// next step below instead of discarding the settled workflow.
-				invalid := ownerNextNode || item.State != def.Ready || p.questionState(item).reason != ""
+				invalid := ownerNextNode || item.State != def.Ready || p.questionState(item).reason != "" ||
+					(pathHolder != "" && work.Ready && heldAfterCommit(item, work))
 				// The persisted graph, including source digests, owns this attempt.
 				// Editing its source does not invalidate or replace an in-flight node, and
 				// neither does an edit to the item's block or fence: the owner ruled on
@@ -1239,6 +1246,11 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 							decision = work.Decision
 							decision.From = "running"
 							decision.Action, decision.Reason, decision.To = ActionSettle, "workflow-invalidated", "held"
+							if pathHolder != "" && work.Ready && heldAfterCommit(item, work) {
+								// The earlier stage's commit is pinned and its lane released, so
+								// the held item occupies no idle lane while it waits on the path.
+								decision.Reason = "workflow-path-held"
+							}
 							decision.WorkflowRelease = true
 							identifyDecision(&decision)
 						}
@@ -1357,7 +1369,7 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
 			}
 			if loadErr == nil && def.Completes == "landing" {
-				w = planDelivery(w, selected, item, known)
+				w = planDelivery(w, selected, item, known, p.unanchored(item))
 			}
 			if loadErr == nil && def.Completes != "landing" && evaluatorSlot(w) != "" {
 				loadErr = fmt.Errorf("workflow-evaluator-requires-landing: evaluator_slot judges a Git candidate; use an ordinary agent node and the definition's completion hook instead")
@@ -1648,7 +1660,10 @@ type planner struct {
 	// livePaths maps each repository file to the item holding it (committed candidate
 	// diff, conflict repair or a dispatch this plan made); ownPaths is each item's own set.
 	livePaths pathclaims.Live
-	ownPaths  map[string][]string
+	// committedBase marks the items whose Source 1 claim is a committed diff, which
+	// replaces their declared write_paths claim.
+	committedBase map[string]bool
+	ownPaths      map[string][]string
 	// root is the repository the claims were read from.
 	root string
 	// fixerOpen is the open fixer item's id, or "" when the trunk is green. While it is
@@ -2498,6 +2513,7 @@ func fenceAdmitsNothing(fence []string) bool {
 func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, faults map[string]ItemFault, root string) {
 	p.livePaths = pathclaims.Live{}
 	p.ownPaths = map[string][]string{}
+	p.committedBase = map[string]bool{}
 	p.root = root
 	if root == "" {
 		return
@@ -2525,6 +2541,9 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		var static []string
 		if live && work != nil {
 			static = p.staticClaims(it, work.Decision)
+			if base == "" && !work.Ready {
+				static = pathclaims.Union(static, p.declaredClaims(it, work.Decision))
+			}
 		}
 		if base == "" && len(reports) == 0 && len(static) == 0 {
 			continue
@@ -2541,6 +2560,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 			continue
 		}
 		p.ownPaths[it.ItemID] = paths
+		p.committedBase[it.ItemID] = base != ""
 		p.livePaths.Add(pathclaims.Holder{Item: it.ItemID, Live: live, Order: idx}, paths)
 	}
 }
@@ -2562,6 +2582,40 @@ func (p *planner) staticClaims(it itemRow, d Decision) []string {
 		Seat: seat, DocumentIntake: mirrored || item.IsCommentItem(it.ItemID), MirroredDesign: mirrored,
 		DesignDoc: it.DesignDoc, BodyRef: it.BodyRef, Allowed: it.Allowed,
 	})
+}
+
+// declaredClaims is Source 4 for one dispatch: the exact files the delivery classifier
+// listed, or the dispatched node's own write_scope files. Once an item's run has
+// committed, its committed diff replaces this claim (see committedBase).
+func (p *planner) declaredClaims(it itemRow, d Decision) []string {
+	decl := pathclaims.Declared{Kind: it.Delivery.Kind, ForkActive: it.Delivery.ActiveFork() != "", WritePaths: it.Delivery.WritePaths}
+	if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "write" {
+		decl.NodeScope = d.Workflow.Stages[d.NodeIndex].WriteScope.Paths
+	}
+	return pathclaims.DeclaredPaths(p.root, decl)
+}
+
+// unanchored answers whether no static source (committed diff, document intake or
+// conflict-design target) names a file the item's work edits, so only its classifier can.
+func (p *planner) unanchored(it itemRow) bool {
+	return p.tick.ClassifyUnanchored && len(p.ownPaths[it.ItemID]) == 0 && len(p.staticClaims(it, Decision{})) == 0
+}
+
+// heldAfterCommit answers whether a path hold on this ready node of a multi-write
+// workflow (several write nodes, or a both delivery) follows a stage that already
+// committed: its lane then holds work and must be pinned and released, not occupied.
+func heldAfterCommit(it itemRow, work *pendingWork) bool {
+	d := work.Decision
+	if d.Workflow == nil || d.NodeIndex <= 0 || d.NodeBaseSHA == "" || d.NodeBaseSHA == work.BaseSHA {
+		return false
+	}
+	writes := 0
+	for _, s := range d.Workflow.Stages {
+		if s.Access == "write" {
+			writes++
+		}
+	}
+	return writes > 1 || it.Delivery.Kind == "both"
 }
 
 // writesRepo answers whether the dispatch is a writing run: a workflow stage with write
