@@ -369,6 +369,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if judgeSession == "" {
 				judgeSession = judgeSessionFromActor(receipt.Options.Actor)
 			}
+			if detail := l.laneTipMismatch(ctx, c); detail != "" {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+			}
 			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
 			}
@@ -516,6 +519,12 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			tree, err := l.revParse(ctx, c.Worktree, head+"^{tree}")
 			if err != nil {
 				return c, false, err
+			}
+			// The verifier reads the recorded head's diff. A lane tip beyond it holds
+			// finished work the verifier would never see (an empty diff when the
+			// recorded head is the base), so refuse and name both commits.
+			if detail := l.laneTipMismatch(ctx, c); detail != "" {
+				return c, false, l.holdJudge(ctx, c, req.RunID, ReasonJudgeUnreadable, detail, result)
 			}
 			if c.Evaluator == nil && !fromReplacement {
 				selected, open, err := l.selectReviewDispatch(ctx, *req)
@@ -764,6 +773,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, err.Error(), result)
 		}
 		l.reportf("loop: %s judge verdict refused (%s); resuming judge session %s\n", c.ItemID, err.Error(), receipt.Request.RunID)
+		if detail := l.laneTipMismatch(ctx, c); detail != "" {
+			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+		}
 		receipt.Raw = nil
 		if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 			return c, false, err
@@ -1022,6 +1034,17 @@ in this verdict, including multiple findings under the same criterion.
 
 Findings by run (JSON-quoted text):
 ` + history.String(), nil
+}
+
+// laneTipMismatch names the lane tip and the recorded candidate head when they differ, or
+// returns "" when they match or either is unknown. A verifier restaged on the recorded head
+// would never see the commits above it, and an empty diff when that head is the base.
+func (l *Loop) laneTipMismatch(ctx context.Context, c Candidate) string {
+	tip, err := l.revParse(ctx, c.Worktree, "HEAD")
+	if err != nil || c.HeadSHA == "" || tip == c.HeadSHA {
+		return ""
+	}
+	return fmt.Sprintf("the lane tip %s differs from the recorded candidate head %s (base %s); the verifier would not receive the lane's commits", tip, c.HeadSHA, c.BaseSHA)
 }
 
 func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceipt, session string) error {

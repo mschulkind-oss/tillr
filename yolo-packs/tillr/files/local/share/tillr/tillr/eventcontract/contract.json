@@ -80,6 +80,7 @@
         "drain.fixer-fence-widened",
         "drain.fixer-logs",
         "drain.fixer-proved",
+        "drain.fork-commits-held",
         "drain.fork-drift-inherited",
         "drain.fork-leftover",
         "drain.fork-rebase-request",

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -290,6 +291,9 @@ func (l *Loop) resetForkWork(ctx context.Context, target, runID, revision string
 			return err
 		}
 	}
+	if err := l.guardForkCommits(ctx, target, runID, revision); err != nil {
+		return err
+	}
 	// Clean with the worker's ignore rules before restoring tracked files.
 	if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
 		return err
@@ -299,4 +303,61 @@ func (l *Loop) resetForkWork(ctx context.Context, target, runID, revision string
 	}
 	_, err = l.git(ctx, target, "checkout", "--no-overwrite-ignore", "-B", "main", revision)
 	return err
+}
+
+// forkCommitsKind records finished commits a fork checkout held that no ref other than
+// its own main branch contained when staging was about to move main off them.
+const forkCommitsKind = "drain.fork-commits-held"
+
+func init() {
+	if err := event.Register(forkCommitsKind, Utility); err != nil {
+		panic(err)
+	}
+}
+
+// guardForkCommits runs before resetForkWork moves main. Commits on HEAD that the target
+// revision does not contain, and that no other ref (a run pin, a preserved ref, a delivery
+// branch) contains, would survive only in the reflog. Pin them under the owning run, or
+// refuse when there is no run to own the pin. Either way an event names the commits.
+func (l *Loop) guardForkCommits(ctx context.Context, target, runID, revision string) error {
+	head, err := l.revParse(ctx, target, "HEAD")
+	if err != nil {
+		return nil // an unborn checkout holds no commits
+	}
+	refs, err := l.git(ctx, target, "for-each-ref", "--format=%(refname) %(objectname)")
+	if err != nil {
+		return err
+	}
+	stdin := "^" + revision + "\n"
+	for _, line := range strings.Split(refs, "\n") {
+		name, sha, ok := strings.Cut(strings.TrimSpace(line), " ")
+		if ok && name != "refs/heads/main" {
+			stdin += "^" + sha + "\n"
+		}
+	}
+	listed, err := rawGit(ctx, target, []byte(stdin), "rev-list", "--stdin", head)
+	if err != nil {
+		return err
+	}
+	commits := strings.Fields(listed)
+	if len(commits) == 0 {
+		return nil
+	}
+	payload := map[string]any{"run_id": runID, "repository": target, "head": head, "revision": revision, "commits": commits}
+	if runID == "" {
+		payload["outcome"] = "refused"
+		_ = appendJudgment(ctx, l.cfg.Store, forkCommitsKind, "run", "fork-"+head, payload, l.cfg.Now().UTC())
+		return Externalf("refusing to reset %s: commits %s are on no ref and no run owns them", target, strings.Join(commits, ", "))
+	}
+	pin := runID + "-held-" + head[:12]
+	if err := writeRunPin(ctx, l.git, target, pin, head, false); err != nil {
+		return err
+	}
+	payload["outcome"] = "preserved"
+	payload["ref"] = pinRef(pin)
+	if err := appendJudgment(ctx, l.cfg.Store, forkCommitsKind, "run", runID, payload, l.cfg.Now().UTC()); err != nil {
+		return err
+	}
+	l.reportf("loop: fork checkout %s held commits no ref contains (%s); kept at %s\n", target, strings.Join(commits, ", "), pinRef(pin))
+	return nil
 }
