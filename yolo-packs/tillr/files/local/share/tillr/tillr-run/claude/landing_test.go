@@ -787,3 +787,168 @@ func TestAnswerSplitsCallIDAndText(t *testing.T) {
 		t.Fatalf("empty call_id exit = %d, want 1", code)
 	}
 }
+
+// lastRunDurable names the scratch directory of a later run of the same attempt, the way the
+// runner names a restart's scratch.
+func (f *landingFixture) laterRun() {
+	f.t.Helper()
+	later := filepath.Join(f.root, "scratch", "run-item-a1-n2-restart")
+	if err := os.MkdirAll(later, 0755); err != nil {
+		f.t.Fatal(err)
+	}
+	f.durable = later
+}
+
+func writeTranscript(t *testing.T, path string, rows ...string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(strings.Join(rows, "\n")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func toolUseRow(msgID string, ids ...string) string {
+	var blocks []string
+	for _, id := range ids {
+		blocks = append(blocks, `{"type":"tool_use","id":"`+id+`","name":"mcp__tillr__land","input":{}}`)
+	}
+	return `{"type":"assistant","message":{"id":"` + msgID + `","content":[` + strings.Join(blocks, ",") + `]}}`
+}
+
+func (f *landingFixture) fault() map[string]any {
+	f.t.Helper()
+	rec, err := readRecord(filepath.Join(f.durable, "adapter-fault.json"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return rec
+}
+
+func TestALoneUnparkedEndingCallIsAnAdapterFaultWithOneRecord(t *testing.T) {
+	f := newLandingFixture(t)
+	t.Setenv("BOARD_DRAIN_RUN", "run-item-a1-n2-restart")
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1"))
+	// The hook saw the call and did not defer it (it failed), so the server ran it.
+	if err := writeOffer(filepath.Join(f.durable, "landing-seen.json"), map[string]any{
+		"call_id": "toolu_1", "transcript": f.transcript, "session_id": "sess-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		res := f.serve(mcpCallMsg("toolu_1"))[0]["result"].(map[string]any)
+		text := res["content"].([]any)[0].(map[string]any)["text"].(string)
+		if strings.Contains(text, "by itself") || !strings.Contains(text, "adapter fault") {
+			t.Fatalf("text = %q", text)
+		}
+	}
+	fault := f.fault()
+	for key, want := range map[string]string{"kind": "not-parked", "call_id": "toolu_1", "session_id": "sess-1", "run_id": "run-item-a1-n2-restart"} {
+		if strField(fault, key) != want {
+			t.Fatalf("fault %s = %q, want %q (%v)", key, strField(fault, key), want, fault)
+		}
+	}
+}
+
+func TestAnEndingCallSentWithAnotherToolCallKeepsTheNotParkedAnswerAndNoFault(t *testing.T) {
+	f := newLandingFixture(t)
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1", "toolu_2"))
+	if err := writeOffer(filepath.Join(f.durable, "landing-seen.json"), map[string]any{
+		"call_id": "toolu_1", "transcript": f.transcript, "session_id": "sess-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := f.serve(mcpCallMsg("toolu_1"))[0]["result"].(map[string]any)
+	if text := res["content"].([]any)[0].(map[string]any)["text"].(string); !strings.Contains(text, "by itself") {
+		t.Fatalf("text = %q", text)
+	}
+	if _, err := os.Stat(filepath.Join(f.durable, "adapter-fault.json")); !os.IsNotExist(err) {
+		t.Fatalf("a fault record was written: %v", err)
+	}
+}
+
+// A hook that fails inside must not let the harness run the call: exit 1 is a non-blocking
+// error, and the MCP handler would answer "not parked" to every repeat.
+func TestAHookThatFailsOnALoneEndingCallBlocksItAndRecordsTheFault(t *testing.T) {
+	f := newLandingFixture(t)
+	t.Setenv("BOARD_DRAIN_RUN", "run-item-a1-n2-restart")
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1"))
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-state.json"), []byte("{broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	event := map[string]any{
+		"tool_name": landTool, "tool_use_id": "toolu_1", "tool_input": map[string]any{},
+		"cwd": f.repo, "transcript_path": f.transcript, "session_id": "sess-1",
+	}
+	code, stdout, _ := f.call("pre-tool-use", event)
+	if code != 2 {
+		t.Fatalf("exit = %d, want 2 (blocking); stdout %q", code, stdout)
+	}
+	fault := f.fault()
+	for key, want := range map[string]string{"kind": "hook-error", "call_id": "toolu_1", "session_id": "sess-1", "run_id": "run-item-a1-n2-restart"} {
+		if strField(fault, key) != want {
+			t.Fatalf("fault %s = %q, want %q (%v)", key, strField(fault, key), want, fault)
+		}
+	}
+}
+
+func TestAHookThatFailsOnACallSentWithOthersBlocksItAndRecordsNoFault(t *testing.T) {
+	f := newLandingFixture(t)
+	writeTranscript(t, f.transcript, toolUseRow("msg_1", "toolu_1", "toolu_2"))
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-state.json"), []byte("{broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	event := map[string]any{
+		"tool_name": landTool, "tool_use_id": "toolu_1", "tool_input": map[string]any{},
+		"cwd": f.repo, "transcript_path": f.transcript, "session_id": "sess-1",
+	}
+	if code, _, _ := f.call("pre-tool-use", event); code != 2 {
+		t.Fatalf("exit = %d, want 2", code)
+	}
+	if _, err := os.Stat(filepath.Join(f.durable, "adapter-fault.json")); !os.IsNotExist(err) {
+		t.Fatalf("a fault record was written: %v", err)
+	}
+}
+
+// The drain stages a resumed turn with the earlier call still open and its answer in
+// landing-answer.json. When the answer reached the session as a message, the transcript
+// holds no tool_result for that call, and the worker's next ending call must still park.
+func TestAResumedTurnStagedWithTheEarlierCallOpenParksTheNextEndingCall(t *testing.T) {
+	f := newLandingFixture(t)
+	f.laterRun()
+	writeTranscript(t, f.transcript,
+		toolUseRow("msg_1", "toolu_old"),
+		`{"type":"user","message":{"content":"ANSWER: refused. Fix it and call land again."}}`,
+		toolUseRow("msg_2", "toolu_new"),
+	)
+	f.commit("fix")
+	state, _ := json.Marshal(map[string]any{
+		"open":    []map[string]any{{"call_id": "toolu_old", "commit": "abc", "base": f.base}},
+		"refused": []map[string]any{{"commit": "abc", "answer": "ANSWER: refused"}},
+	})
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-state.json"), state, 0644); err != nil {
+		t.Fatal(err)
+	}
+	ans, _ := json.Marshal(map[string]any{"call_id": "toolu_old", "text": "ANSWER: refused. Fix it and call land again."})
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-answer.json"), ans, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-delivery"), []byte("message\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if decision, reason := f.pre(landTool, "toolu_new", nil); decision != "defer" {
+		t.Fatalf("decision = %q (%s), want defer", decision, reason)
+	}
+	if got := strField(f.offer(), "call_id"); got != "toolu_new" {
+		t.Fatalf("offer call_id = %q", got)
+	}
+}
+
+func TestAHookThatFailsOnAnotherToolStillExitsNonBlocking(t *testing.T) {
+	f := newLandingFixture(t)
+	if err := os.WriteFile(filepath.Join(f.durable, "landing-answer.json"), []byte("{broken"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	event := map[string]any{"tool_name": "Bash", "tool_use_id": "toolu_9", "tool_input": map[string]any{}, "cwd": f.repo, "transcript_path": f.transcript}
+	if code, _, _ := f.call("pre-tool-use", event); code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+}

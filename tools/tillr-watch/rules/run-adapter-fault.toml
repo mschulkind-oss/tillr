@@ -1,0 +1,31 @@
+# On 2026-11-28 a resumed Claude Code worker made about 680 well-formed ending calls, each
+# alone in its message and each answered "This call was not parked", for 95 minutes and
+# $84.32 before it gave up; no alert fired. The adapter now writes a fault record on the
+# first such call and the runner ends the run, appending one run.adapter-fault event.
+# Open a warning on that first event; clear when the run's terminal finish is recorded.
+[[rule]]
+id = "run-adapter-fault"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["run.adapter-fault", "run.finish"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "predicate_match"
+match = 'event.kind == "run.adapter-fault"'
+clear_when = 'event.kind == "run.finish" and event.state != "paused"'
+
+[rule.guidance]
+summary = "Run {{event.run_id}} on {{event.lane_id}} was ended by an adapter fault on call {{event.call_id}} of session {{event.session_id}}."
+check = [
+  "Read the fault record in the run's scratch directory and the run log (.tillr/items/{{event.lane_id}}/{{event.run_id}}.log, or .tillr/lanes/... on legacy checkouts) to see why the PreToolUse hook did not park the call."
+]
+do = [
+  "The item is held as an infrastructure failure. Fix the adapter or the harness cause, then release the item."
+]
+
+[rule.delivery]
+receiver = "triage"
+also_notify = ["subscribers"]

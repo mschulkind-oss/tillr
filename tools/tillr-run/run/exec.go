@@ -587,6 +587,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	workerRecords.timeoutOffset = streamOffset
 
+	// A fault record left by an earlier segment of this scratch directory is not this run's.
+	if err := os.Remove(filepath.Join(durableDir, AdapterFaultFile)); err != nil && !os.IsNotExist(err) {
+		logFile.Close()
+		return record.Envelope{}, Internalf("clearing a prior adapter fault: %v", err)
+	}
 	errPath := streamErrPath(artifactDir, workDir, req.Command)
 	if err := os.Remove(errPath); err != nil && !os.IsNotExist(err) {
 		logFile.Close()
@@ -673,6 +678,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	finishedAt := time.Now().UTC()
 	logFile.Close()
 	// The adapter's last line can arrive after the final sample; read it now.
+	monitor.observeFault()
 	if monitor.observe() == nil && monitor.harnessEnded != "" && !paused && runCtx.Err() == nil {
 		payload.EndingException = monitor.harnessEnded
 	}
@@ -698,6 +704,25 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		// A timed-out run is a completed run: the utility ran and observed the bound.
 		payload.State = StateTimedOut
 		payload.EndCause = EndTimeLimit
+	case monitor.fault != nil:
+		// The adapter wrote its fault record and the runner ended the session. The worker
+		// is not at fault, so the cause names the adapter and the exit is never 0.
+		code := 1
+		payload.State = StateExited
+		payload.ExitCode = &code
+		payload.EndCause = EndAdapterFault
+		fault := map[string]any{"run_id": req.RunID}
+		for k, v := range monitor.fault {
+			fault[k] = v
+		}
+		for key, v := range map[string]string{"item_id": req.ItemID, "lane_id": laneID, "backend": req.Backend, "node": req.Node} {
+			if v != "" {
+				fault[key] = v
+			}
+		}
+		if err := workerRecords.append(writeCtx, AdapterFaultKind, fault); err != nil {
+			return record.Envelope{}, Internalf("recording the adapter fault: %v", err)
+		}
 	case monitor.repeating != nil:
 		// The harness ended the session itself because the model kept repeating one
 		// identical call. The exit is the harness's own; the cause names why.

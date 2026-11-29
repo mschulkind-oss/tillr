@@ -155,6 +155,16 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 					return <-done, false, false, Internalf("recording worker progress and sessions: %v", err)
 				}
 			}
+			if monitor.observeFault() && ctx.Err() == nil {
+				// The adapter says it failed; the worker has nothing to repeat. End the group.
+				killErr := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				waitErr := <-done
+				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+					return waitErr, false, false, cleanupErr
+				}
+				_ = killErr
+				return waitErr, false, false, nil
+			}
 			if sample == nil && monitor.observe() == nil && monitor.reportReady(ctx) {
 				monitor.sample(ctx, cmd.Process.Pid) // Baseline, not an idle sample.
 				sample = monitor.after(SettledSampleInterval)

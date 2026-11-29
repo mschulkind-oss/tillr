@@ -95,3 +95,14 @@ func TestClassifyAttemptProviderErrorIsInfrastructure(t *testing.T) {
 		}
 	}
 }
+
+// An adapter's own fault is infrastructure whatever the exit code and log say: the worker
+// made a well-formed call and is not at fault.
+func TestClassifyAttemptAdapterFaultIsInfrastructure(t *testing.T) {
+	for _, exit := range []int{1, 137} {
+		rec := run.Record{Backend: "claude-build", State: run.StateExited, EndCause: run.EndAdapterFault, ExitCode: code(exit)}
+		if got := ClassifyAttempt(rec, "RESULT: done"); got != AttemptInfrastructure {
+			t.Errorf("exit %d: ClassifyAttempt = %s, want infrastructure", exit, got)
+		}
+	}
+}

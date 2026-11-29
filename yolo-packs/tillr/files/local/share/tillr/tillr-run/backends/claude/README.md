@@ -127,6 +127,22 @@ merged into the same generated settings, while `--setting-sources` remains up to
   the shape pi writes; and `allow` when `landing-answer.json` names the call, so the server
   delivers the answer. A content refusal requires a new commit unless an operator
   explicitly reopens the retained candidate.
+- **A resumed turn.** The drain stages the earlier call as open with its answer. When the
+  answer reached the session as a message (`landing-delivery` says `message`), the transcript
+  holds no result for that call; the staged answer counts as its result, so the worker's next
+  ending call parks and is not refused as "Another ending call is open".
+- **A call that was not parked.** The server's handler also runs when the harness ran an
+  ending call the hook did not defer. `PreToolUse` first records each ending call's id,
+  transcript and session in `landing-seen.json`. If the call was alone in its assistant
+  message (read from that transcript), the server writes `adapter-fault.json` once, with
+  the call id, session id and run id, and answers that the adapter faulted and no further
+  call is wanted; the runner ends the run on that file (end cause `adapter-fault`, an
+  infrastructure failure the drain holds on its first ending, and a `run.adapter-fault`
+  event the `run-adapter-fault` watch rule alerts on). A call sent with other tool calls
+  keeps the answer `This call was not parked...` and writes no record. A `PreToolUse` hook that fails inside exits 2, not 1 (exit 1 is a non-blocking
+  error, so the harness would run the call unparked), and writes the same record with kind
+  `hook-error` for a lone ending call. The runner reads
+  only the file, so any adapter that parks ending calls can write it.
 - **`Stop`** nudges a plain-text stop once per distinct head, tree and last message.
 - **Delivery.** With `landing-answer.json` staged and `TILLR_SESSION_MODE=resume`, the
   adapter resumes with empty standard input when the session file's last mebibyte holds the

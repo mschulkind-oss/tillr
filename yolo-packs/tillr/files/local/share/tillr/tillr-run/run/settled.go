@@ -47,7 +47,30 @@ type settledMonitor struct {
 	// parked says a landing-call offer was staged, which is an ending of its own.
 	providerError string
 	parked        bool
-	after         func(time.Duration) <-chan time.Time
+	// fault is the adapter's own fault record, read from the run's scratch directory.
+	fault map[string]any
+	after func(time.Duration) <-chan time.Time
+}
+
+// observeFault reads the adapter's fault record, if it wrote one, and says whether the
+// run has one. The record is the whole signal: no harness's stream is read.
+func (m *settledMonitor) observeFault() bool {
+	if m.fault != nil {
+		return true
+	}
+	if m.durable == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(m.durable, AdapterFaultFile))
+	if err != nil {
+		return false
+	}
+	var rec map[string]any
+	if json.Unmarshal(raw, &rec) != nil || rec == nil {
+		return false
+	}
+	m.fault = rec
+	return true
 }
 
 // observe reads only this execution's new stream, never the preceding resumed segment.

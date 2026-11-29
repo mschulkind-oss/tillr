@@ -244,6 +244,13 @@ func (l *Loop) recordInfrastructureFailure(ctx context.Context, d Decision, rec 
 		if err := appendEffectOn(tx, infrastructureFailureKind, "item", d.ItemID, failure, l.cfg.Now()); err != nil {
 			return err
 		}
+		if rec.EndCause == run.EndAdapterFault {
+			// The adapter failed on a well-formed call; trying again would repeat it. The
+			// first such ending holds the item for the operator.
+			held = true
+			return l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID}, ReasonInfrastructureRepeat,
+				"adapter fault: "+failure.Detail)
+		}
 		if prior.RunID == "" || prior.Backend != failure.Backend || prior.Cause != failure.Cause || prior.Words != failure.Words {
 			return nil
 		}

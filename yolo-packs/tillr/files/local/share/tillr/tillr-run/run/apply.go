@@ -42,6 +42,14 @@ const (
 	// run has no answer however the process exited. The record's ProviderError carries the
 	// provider's message, and the run's exit code is never 0.
 	EndProviderError = "provider-error"
+	// EndAdapterFault is a session the runner ended because its adapter wrote an
+	// adapter-fault record into the run's scratch directory (AdapterFaultFile): the adapter
+	// itself failed, and the worker is not at fault. The run ended as an infrastructure
+	// failure, and its exit code is never 0.
+	EndAdapterFault = "adapter-fault"
+	// AdapterFaultFile is the record's name in the run's scratch directory. Any adapter that
+	// parks ending calls may write it; the runner reads only this file.
+	AdapterFaultFile = "adapter-fault.json"
 )
 
 // LoopDetectedEvent is the stream event pi emits, in `--mode json`, when it ends a
@@ -338,7 +346,7 @@ func checkRecord(payload Record) error {
 		return Usagef("a run.record needs a backend: the adapter program that produced the run")
 	}
 	switch payload.EndCause {
-	case "", EndNotRecorded, EndNormalExit, EndTimeLimit, EndLeaseReclaimed, EndSignal, EndFailedToStart, EndRestart, EndSettledIdle, EndRepeatingCall, EndProviderError:
+	case "", EndNotRecorded, EndNormalExit, EndTimeLimit, EndLeaseReclaimed, EndSignal, EndFailedToStart, EndRestart, EndSettledIdle, EndRepeatingCall, EndProviderError, EndAdapterFault:
 	default:
 		return Usagef("%q is not a run end cause", payload.EndCause)
 	}

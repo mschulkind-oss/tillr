@@ -113,7 +113,7 @@ func ClassifyAttempt(rec run.Record, log string) AttemptClass {
 			code = *rec.ExitCode
 		}
 		switch {
-		case rec.EndCause == run.EndProviderError:
+		case rec.EndCause == run.EndProviderError || rec.EndCause == run.EndAdapterFault:
 			// The provider refused or failed the last model request: nothing was
 			// answered, and the failure is the backend's, whatever the exit code.
 			return AttemptInfrastructure

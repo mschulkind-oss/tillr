@@ -93,3 +93,38 @@ func TestProviderRefusedWorkflowNodeIsInfrastructureNotAnUnreadReport(t *testing
 		t.Fatalf("restarted as an unread report: %+v", restarted.Decision)
 	}
 }
+
+// An adapter fault holds the item on its first ending: the worker made a well-formed call,
+// and a retry would meet the same adapter.
+func TestAdapterFaultNodeHoldsTheItemOnTheFirstEnding(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlan(t, l)[0]
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	d := p.decision
+	d.Seat = "build"
+	runGit(t, l.laneTarget(d.LaneID), "reset", "--hard", base)
+	rec := providerErrorRecord(d.RunRequest.RunID, d.ItemID, d.LaneID, "fixture", nil)
+	rec.EndCause, rec.ProviderError = run.EndAdapterFault, ""
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	result := &LoopResult{}
+	if handled, err := l.settleNode(ctx, d, rec, "", base, result, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+	if result.InfraFailures != 1 {
+		t.Fatalf("InfraFailures = %d, want 1", result.InfraFailures)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if got := faults[d.ItemID].Reason; got != ReasonInfrastructureRepeat {
+			t.Errorf("item fault reason = %q, want %q", got, ReasonInfrastructureRepeat)
+		}
+		return nil
+	})
+}

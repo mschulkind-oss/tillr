@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -388,6 +389,13 @@ type EndingOfferRequest struct {
 	Answer        map[string]any
 }
 
+// deliveredAsMessage says the adapter delivered the staged answer as the session's next
+// message, not as the deferred call's result (run-claude writes the marker).
+func deliveredAsMessage(durable string) bool {
+	raw, err := os.ReadFile(filepath.Join(durable, "landing-delivery"))
+	return err == nil && strings.TrimSpace(string(raw)) == "message"
+}
+
 // BuildEndingOffer validates a land, obstacle, or no_change call against the
 // worktree and landing-state.json, returning the offer map to write, (nil, nil)
 // when callID is already open in landing-state.json, or *RefusalError for a
@@ -412,10 +420,14 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		state = map[string]any{}
 	}
 	openList, _ := state["open"].([]any)
+	answerDelivered := req.Answer != nil && (isAnswered(strField(req.Answer, "call_id")) || deliveredAsMessage(req.DurableDir))
 	for _, rawEntry := range openList {
 		entry, _ := rawEntry.(map[string]any)
 		entryID := strField(entry, "call_id")
-		if entryID != "" && entryID != req.CallID && !isAnswered(entryID) {
+		// The call the staged answer names has its answer this turn, as a tool result or, when
+		// the replay was refused, as a message; the transcript holds a result only for the first.
+		delivered := answerDelivered && strField(req.Answer, "call_id") == entryID
+		if entryID != "" && entryID != req.CallID && !delivered && !isAnswered(entryID) {
 			return nil, &RefusalError{fmt.Sprintf("Another ending call is open: %s.", entryID)}
 		}
 	}
@@ -425,7 +437,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 			return nil, nil // already open; defer without rewriting offer
 		}
 	}
-	if req.Answer != nil && !isAnswered(strField(req.Answer, "call_id")) {
+	if req.Answer != nil && !answerDelivered {
 		return nil, &RefusalError{"The staged landing answer belongs to a different call."}
 	}
 
@@ -669,6 +681,14 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 	}
 	transcript := strField(event, "transcript_path")
 	ending := name == landTool || name == obstacleTool || name == noChangeTool
+	if ending {
+		// The server never sees the transcript; this record is how it learns where the call
+		// sits if the harness runs the call without a deferral. A failed write is not a
+		// reason to refuse the call.
+		_ = writeOffer(filepath.Join(durable, seenFile), map[string]any{
+			"call_id": callID, "transcript": transcript, "session_id": strField(event, "session_id"),
+		})
+	}
 
 	answer, err := readRecord(filepath.Join(durable, "landing-answer.json"))
 	if err != nil {
@@ -1152,6 +1172,120 @@ func mcpTools(allowNoChange bool) []map[string]any {
 	return items
 }
 
+const (
+	seenFile  = "landing-seen.json"
+	faultFile = "adapter-fault.json"
+)
+
+// toolUseSiblings returns the ids of every tool_use in the assistant message that holds
+// callID, and whether that message was found in the transcript.
+func toolUseSiblings(transcript, callID string) ([]string, bool) {
+	rows, err := readTranscriptRows(transcript, 0)
+	if err != nil {
+		return nil, false
+	}
+	msgID := ""
+	found := false
+	for _, row := range rows {
+		for _, b := range blocks(row) {
+			if strField(b, "type") == "tool_use" && strField(b, "id") == callID {
+				found = true
+				if msg, ok := row["message"].(map[string]any); ok {
+					msgID = strField(msg, "id")
+				}
+			}
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	var ids []string
+	for _, row := range rows {
+		msg, _ := row["message"].(map[string]any)
+		own := false
+		for _, b := range blocks(row) {
+			if strField(b, "type") == "tool_use" && (strField(b, "id") == callID || (msgID != "" && strField(msg, "id") == msgID)) {
+				own = true
+			}
+		}
+		if !own {
+			continue
+		}
+		for _, b := range blocks(row) {
+			if strField(b, "type") == "tool_use" {
+				ids = append(ids, strField(b, "id"))
+			}
+		}
+	}
+	return ids, true
+}
+
+// seenCall finds the transcript and session of an ending call: the hook's record when it
+// ran, otherwise the session's own transcript under the harness's config directory.
+func seenCall(durable, callID string) (transcript, session string) {
+	if seen, _ := readRecord(filepath.Join(durable, seenFile)); seen != nil && strField(seen, "call_id") == callID {
+		transcript, session = strField(seen, "transcript"), strField(seen, "session_id")
+	}
+	if session == "" && transcript != "" {
+		session = strings.TrimSuffix(filepath.Base(transcript), ".jsonl")
+	}
+	if transcript == "" {
+		session = os.Getenv("BOARD_DRAIN_SESSION")
+		cfg := os.Getenv("CLAUDE_CONFIG_DIR")
+		if cfg == "" {
+			if home, err := os.UserHomeDir(); err == nil {
+				cfg = filepath.Join(home, ".claude")
+			}
+		}
+		if session != "" && cfg != "" {
+			if hits, _ := filepath.Glob(filepath.Join(cfg, "projects", "*", session+".jsonl")); len(hits) > 0 {
+				transcript = hits[0]
+			}
+		}
+	}
+	return transcript, session
+}
+
+// recordNotParkedFault writes the adapter-fault record for a call that was alone in its
+// message and ran without being parked, and says whether it did. The record is written
+// once; a repeated call finds it and gets the same answer. A call sent with others, or one
+// whose message cannot be read, is not a fault.
+func recordNotParkedFault(durable, callID string) bool {
+	if callID == "" {
+		return false
+	}
+	path := filepath.Join(durable, faultFile)
+	if existing, _ := readRecord(path); existing != nil {
+		return true
+	}
+	transcript, session := seenCall(durable, callID)
+	if transcript == "" {
+		return false
+	}
+	return writeFaultIfAlone(durable, "not-parked", "", callID, transcript, session)
+}
+
+// writeFaultIfAlone writes the adapter-fault record when the call was alone in its
+// assistant message, and says whether it did.
+func writeFaultIfAlone(durable, kind, detail, callID, transcript, session string) bool {
+	ids, ok := toolUseSiblings(transcript, callID)
+	if !ok || len(ids) != 1 {
+		return false
+	}
+	runID := os.Getenv("BOARD_DRAIN_RUN")
+	if runID == "" {
+		runID = os.Getenv("TILLR_RUN_ID")
+	}
+	record := map[string]any{
+		"kind": kind, "call_id": callID, "session_id": session, "run_id": runID,
+		"transcript": transcript, "at": time.Now().UTC().Format(time.RFC3339),
+	}
+	if detail != "" {
+		record["detail"] = detail
+	}
+	return writeOffer(filepath.Join(durable, faultFile), record) == nil
+}
+
 func callTool(params map[string]any, durable string) map[string]any {
 	meta, _ := params["_meta"].(map[string]any)
 	callID := strField(meta, "claudecode/toolUseId")
@@ -1169,6 +1303,15 @@ func callTool(params map[string]any, durable string) map[string]any {
 	if offer, err := readRecord(offerPath); err == nil && offer != nil {
 		if callID == "" || strField(offer, "call_id") == callID {
 			_ = os.Remove(offerPath)
+		}
+	}
+	if fault := recordNotParkedFault(durable, callID); fault {
+		return map[string]any{
+			"content": []any{map[string]any{
+				"type": "text",
+				"text": "The adapter faulted: this ending call was not parked, and it was not your mistake. This run is ending and the operator has been told. Make no further tool calls.",
+			}},
+			"isError": true,
 		}
 	}
 	return map[string]any{
@@ -1395,8 +1538,17 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		decision, reason, err := preToolUse(event, opts.durable, opts.base, opts.allowNoChange)
 		if err != nil {
-			fmt.Fprintf(stderr, "landing: %v\n", err)
-			return 1
+			// Exit 1 is a non-blocking hook error: the harness would run the call unparked
+			// and the server would answer "not parked" to every repeat. Exit 2 blocks it.
+			name := strField(event, "tool_name")
+			if name != landTool && name != obstacleTool && name != noChangeTool {
+				fmt.Fprintf(stderr, "landing: %v\n", err)
+				return 1 // another tool's call is not this hook's to block
+			}
+			_ = writeFaultIfAlone(opts.durable, "hook-error", err.Error(), strField(event, "tool_use_id"),
+				strField(event, "transcript_path"), strField(event, "session_id"))
+			fmt.Fprintf(stderr, "landing: the adapter's hook failed, and this call is blocked: %v\n", err)
+			return 2
 		}
 		if decision == "allow" && reason == "" {
 			return 0 // not an ending call: no opinion
