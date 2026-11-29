@@ -22,12 +22,21 @@ func init() {
 	}
 }
 
-// CheckpointNotRestartedFact is the payload of a CheckpointNotRestartedKind event.
+// CheckpointNotRestartedFact is the payload of a CheckpointNotRestartedKind event. The last
+// four fields name this process's reads that were in the missed cycle's way
+// (docs/design/store-checkpoint-restart.md, section 5): whether a read outlasted the cycle's
+// read-fence budget, how many top-level reads began during the cycle, those reads by call
+// site, and the reads still open by call site. A missed cycle with no timeout, no reads begun
+// and no read open was held back by a reader outside this process.
 type CheckpointNotRestartedFact struct {
-	LogFrames         int    `json:"log_frames"`
-	LogBytes          int64  `json:"log_bytes"`
-	ConsecutiveCycles int    `json:"consecutive_cycles"`
-	SessionID         string `json:"session_id,omitempty"`
+	LogFrames         int                   `json:"log_frames"`
+	LogBytes          int64                 `json:"log_bytes"`
+	ConsecutiveCycles int                   `json:"consecutive_cycles"`
+	SessionID         string                `json:"session_id,omitempty"`
+	FenceTimedOut     bool                  `json:"fence_timed_out"`
+	ReadStartsTotal   int                   `json:"read_starts_total"`
+	ReadStarts        []store.ReadStartSite `json:"read_starts"`
+	OpenReads         []store.OpenReadSite  `json:"open_reads"`
 }
 
 // CheckpointInterval is how often a running Loop's heartbeat checkpoints the store.
@@ -156,6 +165,28 @@ func CheckpointIfDue(ctx context.Context, p CheckpointParams) error {
 	return nil
 }
 
+// CheckpointNotRestartedFactOf is the payload recorded for missed cycle c. The read lists
+// are always arrays, empty when the cycle named no read.
+func CheckpointNotRestartedFactOf(c store.Checkpointed, consecutive int, sessionID string) CheckpointNotRestartedFact {
+	fact := CheckpointNotRestartedFact{
+		LogFrames:         c.LogFrames,
+		LogBytes:          c.LogBytes,
+		ConsecutiveCycles: consecutive,
+		SessionID:         sessionID,
+		FenceTimedOut:     c.FenceTimedOut,
+		ReadStartsTotal:   c.ReadStartsTotal,
+		ReadStarts:        c.ReadStarts,
+		OpenReads:         c.OpenReads,
+	}
+	if fact.ReadStarts == nil {
+		fact.ReadStarts = []store.ReadStartSite{}
+	}
+	if fact.OpenReads == nil {
+		fact.OpenReads = []store.OpenReadSite{}
+	}
+	return fact
+}
+
 // RecordCheckpointNotRestarted appends one CheckpointNotRestartedKind event for a
 // checkpoint cycle that ended log.not-restarted. A failed write is logged and never
 // faults the loop.
@@ -164,12 +195,7 @@ func RecordCheckpointNotRestarted(ctx context.Context, storePath string, initial
 	if id == "" {
 		id = "loop"
 	}
-	body, err := json.Marshal(CheckpointNotRestartedFact{
-		LogFrames:         c.LogFrames,
-		LogBytes:          c.LogBytes,
-		ConsecutiveCycles: consecutive,
-		SessionID:         id,
-	})
+	body, err := json.Marshal(CheckpointNotRestartedFactOf(c, consecutive, id))
 	if err != nil {
 		if ctx.Err() == nil && reportf != nil {
 			reportf("loop: the missed checkpoint restart was not recorded: %v\n", err)

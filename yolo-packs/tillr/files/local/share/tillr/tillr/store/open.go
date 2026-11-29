@@ -368,7 +368,7 @@ func openRead(ctx context.Context, path, params string, options ...OpenOption) (
 	}
 	s := &Store{db: db, path: path, busyTimeout: cfg.busyTimeout, events: eventCacheFor(path), fence: fence}
 	if cfg.readConns > 1 {
-		stamp, err := openSQLite(dsn(dbPath, true, cfg.busyTimeout)+params, fence)
+		stamp, err := openStampSQLite(dsn(dbPath, true, cfg.busyTimeout)+params, fence)
 		if err == nil {
 			stamp.SetMaxOpenConns(1)
 			stamp.SetMaxIdleConns(1)

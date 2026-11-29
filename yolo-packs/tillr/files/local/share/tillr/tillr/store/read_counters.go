@@ -31,16 +31,28 @@ func EventRowsRead() int64 { return eventRowsRead.Load() }
 // openSQLite opens a pooled handle on dsn. fence is the read fence its connections wait at
 // (read_fence.go); nil for a connection the checkpoint owner itself uses, which never waits.
 func openSQLite(dsn string, fence *readFence) (*sql.DB, error) {
+	return openSQLiteConn(dsn, fence, false)
+}
+
+// openStampSQLite opens a pooled read handle's data-version stamp connection: its queries
+// wait at the fence like any read, but an observing cycle does not count them as reads
+// started, since the read transaction each one precedes is counted.
+func openStampSQLite(dsn string, fence *readFence) (*sql.DB, error) {
+	return openSQLiteConn(dsn, fence, true)
+}
+
+func openSQLiteConn(dsn string, fence *readFence, stamp bool) (*sql.DB, error) {
 	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(countingConnector{Connector: base, fence: fence}), nil
+	return sql.OpenDB(countingConnector{Connector: base, fence: fence, stamp: stamp}), nil
 }
 
 type countingConnector struct {
 	driver.Connector
 	fence *readFence
+	stamp bool
 }
 
 func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
@@ -48,7 +60,7 @@ func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &countingConn{Conn: conn, fence: c.fence}, nil
+	return &countingConn{Conn: conn, fence: c.fence, stamp: c.stamp}, nil
 }
 
 // countingConn counts queries and, with a fence, holds each top-level read at it. A
@@ -56,6 +68,7 @@ func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
 type countingConn struct {
 	driver.Conn
 	fence *readFence
+	stamp bool   // a data-version stamp connection (openStampSQLite)
 	inTx  bool   // a transaction is open: its statements ride its lease (or its write)
 	lease func() // the open read transaction's fence lease, nil when none
 }
@@ -68,13 +81,14 @@ func (c *countingConn) endTx() {
 	}
 }
 
-// admit holds a top-level read at the fence and answers the function that ends its lease; a
-// statement inside a transaction, or on a connection with no fence, passes at once.
-func (c *countingConn) admit(ctx context.Context) (func(), error) {
+// admit holds a top-level read of kind ("read_tx" or "query") at the fence and answers the
+// function that ends its lease; a statement inside a transaction, or on a connection with no
+// fence, passes at once.
+func (c *countingConn) admit(ctx context.Context, kind string) (func(), error) {
 	if c.fence == nil || c.inTx {
 		return func() {}, nil
 	}
-	return c.fence.acquire(ctx)
+	return c.fence.acquire(ctx, kind, !c.stamp)
 }
 
 func (c *countingConn) Close() error {
@@ -128,7 +142,7 @@ func (c *countingConn) trackRawTx(query string) {
 
 func (c *countingConn) QueryContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	if q, ok := c.Conn.(driver.QueryerContext); ok {
-		release, err := c.admit(ctx)
+		release, err := c.admit(ctx, "query")
 		if err != nil {
 			return nil, err
 		}
@@ -149,7 +163,7 @@ func (c *countingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 	var lease func()
 	if opts.ReadOnly && c.fence != nil {
 		var err error
-		if lease, err = c.admit(ctx); err != nil {
+		if lease, err = c.admit(ctx, "read_tx"); err != nil {
 			return nil, err
 		}
 	}
@@ -232,7 +246,7 @@ func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue)
 
 func (s countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (driver.Rows, error) {
 	if q, ok := s.Stmt.(driver.StmtQueryContext); ok {
-		release, err := s.conn.admit(ctx)
+		release, err := s.conn.admit(ctx, "query")
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +262,7 @@ func (s countingStmt) QueryContext(ctx context.Context, args []driver.NamedValue
 }
 
 func (s countingStmt) Query(args []driver.Value) (driver.Rows, error) {
-	release, err := s.conn.admit(context.Background())
+	release, err := s.conn.admit(context.Background(), "query")
 	if err != nil {
 		return nil, err
 	}

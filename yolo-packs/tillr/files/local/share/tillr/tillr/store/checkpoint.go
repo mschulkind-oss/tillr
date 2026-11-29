@@ -105,7 +105,15 @@ type Checkpointed struct {
 	Truncated     bool
 	FenceTimedOut bool // an in-process read outlasted the cycle's read-fence budget (checkpointFenceBudget)
 	LogBytes      int64
-	ran           bool // whether the checkpoint ran at all
+	// An owner's cycle that missed the restart (not Restarted, WriterBusy or PinBusy) names
+	// this process's reads that were in the way (read_fence.go): the top-level reads begun
+	// during the cycle, in all and by call site, and the reads still open when a beat ran out
+	// of budget (or at the restart write when none did). All three are empty otherwise; the
+	// lists are nil on a cycle that resolved nothing.
+	ReadStartsTotal int
+	ReadStarts      []ReadStartSite
+	OpenReads       []OpenReadSite
+	ran             bool // whether the checkpoint ran at all
 }
 
 // Complete answers whether the checkpoint ran and the database file then held every frame
@@ -618,9 +626,8 @@ func (y cycle) run(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, e
 	return c, err
 }
 
-func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed, error) {
+func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (c Checkpointed, err error) {
 	checkpointWork.Add(1)
-	var c Checkpointed
 	// An owner's cycle holds this process's new reads back for two brief beats (read_fence.go);
 	// every exit reopens the fence.
 	var fence *readFence
@@ -629,6 +636,9 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed,
 	if y.fenced {
 		fence = fenceFor(y.writer.path)
 		defer fence.reopen()
+		// A missed cycle names the reads it saw; endCycle runs after the result is final.
+		obs := fence.beginCycle()
+		defer func() { fence.endCycle(obs, &c, err) }()
 		// Beat 1: no read in flight across the pre-write and the pin, so the pin's snapshot
 		// is the oldest any reader of this process can have until the restart.
 		timedOut = !fence.holdAndDrain(ctx, &budget)
@@ -686,6 +696,10 @@ func (y cycle) steps(ctx context.Context, trace *sqliteTraceSpan) (Checkpointed,
 			}
 			c.LogFrames, c.CopiedFrames, c.Busy = delta.LogFrames, delta.CopiedFrames, delta.Busy
 		}
+	}
+	if fence != nil {
+		// The reads open as the restart write begins, unless a beat already sampled them.
+		fence.sampleOpenReads()
 	}
 	salt := logSalt(y.writer.path)
 	// Read here, before the write takes the writer, so the record costs the writer only its

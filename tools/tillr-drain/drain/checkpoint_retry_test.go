@@ -683,3 +683,140 @@ func TestGrowthWarningJudgesFramesNotHistoricalFileSize(t *testing.T) {
 		t.Fatalf("expected 3 growth warnings after post-restart growth to %d frames, got %d:\n%s", LogReportFrames, got, report.String())
 	}
 }
+
+// checkpointNotRestartedPayloads answers the raw payloads of every recorded
+// CheckpointNotRestartedKind event, in order.
+func checkpointNotRestartedPayloads(t *testing.T, storePath string) []string {
+	t.Helper()
+	ctx := context.Background()
+	r, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var payloads []string
+	if err := r.ReadTx(ctx, func(rd *store.Reader) error {
+		rows, err := rd.Query(`SELECT payload FROM events WHERE kind = ? ORDER BY seq`, CheckpointNotRestartedKind)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			payloads = append(payloads, raw)
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return payloads
+}
+
+// A missed cycle's event carries the cycle's read attribution
+// (docs/design/store-checkpoint-restart.md, section 5) under its exact keys, and a cycle that
+// named no read records both lists as empty arrays rather than leaving them out.
+func TestCheckpointNotRestartedPayloadCarriesReadAttribution(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.sessionID = "session-attribution"
+	ctx := context.Background()
+	at := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	l.recordCheckpointNotRestarted(ctx, store.Checkpointed{
+		LogFrames:       1200,
+		LogBytes:        4096,
+		FenceTimedOut:   true,
+		ReadStartsTotal: 7,
+		ReadStarts:      []store.ReadStartSite{{Site: "pkg.Reads (a.go:3)", Starts: 7}},
+		OpenReads:       []store.OpenReadSite{{Site: "pkg.Stuck (b.go:9)", Kind: "read_tx", Count: 1, MaxAgeMs: 300}},
+	}, 2, at)
+	l.recordCheckpointNotRestarted(ctx, store.Checkpointed{LogFrames: 1300, LogBytes: 8192}, 3, at)
+
+	got := checkpointNotRestartedPayloads(t, f.storePath)
+	want := []string{
+		`{"log_frames":1200,"log_bytes":4096,"consecutive_cycles":2,"session_id":"session-attribution",` +
+			`"fence_timed_out":true,"read_starts_total":7,` +
+			`"read_starts":[{"site":"pkg.Reads (a.go:3)","starts":7}],` +
+			`"open_reads":[{"site":"pkg.Stuck (b.go:9)","kind":"read_tx","count":1,"max_age_ms":300}]}`,
+		`{"log_frames":1300,"log_bytes":8192,"consecutive_cycles":3,"session_id":"session-attribution",` +
+			`"fence_timed_out":false,"read_starts_total":0,"read_starts":[],"open_reads":[]}`,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("recorded %d payloads, want %d: %q", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("payload %d =\n%s\nwant\n%s", i+1, got[i], want[i])
+		}
+	}
+}
+
+// A loop whose checkpoint cycle misses the restart behind a read it holds open itself records
+// that read's call site: the event names holdReadSnapshot's read transaction, open for at
+// least the fence's budget, and says the fence timed out.
+func TestAMissedRestartRecordsTheOpenReadInItsWay(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	l.beforeCheckpoint = func() {
+		if release == nil {
+			release = holdReadSnapshot(t, f.storePath)
+		}
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	if len(cycles) != 1 || cycles[0].Restarted || !cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want one missed cycle whose fence timed out", cycles)
+	}
+
+	payloads := checkpointNotRestartedPayloads(t, f.storePath)
+	if len(payloads) != 1 {
+		t.Fatalf("recorded %d %s events, want 1: %q", len(payloads), CheckpointNotRestartedKind, payloads)
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(payloads[0]), &keys); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"fence_timed_out", "read_starts_total", "read_starts", "open_reads"} {
+		if _, ok := keys[k]; !ok {
+			t.Errorf("payload %s has no %q", payloads[0], k)
+		}
+	}
+	var fact CheckpointNotRestartedFact
+	if err := json.Unmarshal([]byte(payloads[0]), &fact); err != nil {
+		t.Fatal(err)
+	}
+	if !fact.FenceTimedOut {
+		t.Errorf("fence_timed_out = false, want true: %s", payloads[0])
+	}
+	if fact.ReadStartsTotal != cycles[0].ReadStartsTotal || len(fact.ReadStarts) != len(cycles[0].ReadStarts) {
+		t.Errorf("read starts = %d %+v, want the cycle's %d %+v", fact.ReadStartsTotal, fact.ReadStarts, cycles[0].ReadStartsTotal, cycles[0].ReadStarts)
+	}
+	if len(fact.OpenReads) != 1 {
+		t.Fatalf("open_reads = %+v, want the one read held open", fact.OpenReads)
+	}
+	o := fact.OpenReads[0]
+	if !strings.Contains(o.Site, "drain.holdReadSnapshot.func1 (checkpoint_retry_test.go:") || o.Kind != "read_tx" || o.Count != 1 || o.MaxAgeMs < 250 {
+		t.Errorf("open_reads[0] = %+v, want one read_tx at holdReadSnapshot open at least 250 ms", o)
+	}
+}

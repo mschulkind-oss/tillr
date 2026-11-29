@@ -558,3 +558,170 @@ func TestANestedReadOnTheSameGoroutinePassesAClosedFence(t *testing.T) {
 		t.Errorf("the nested read made the cycle time out: %+v", res.c)
 	}
 }
+
+// holdStuckRead begins a read transaction on its own handle, holds it open with a snapshot,
+// and answers the function that ends it. The read's call site is this helper's goroutine.
+func holdStuckRead(t *testing.T, path string) (release func()) {
+	t.Helper()
+	ctx := context.Background()
+	r, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, stop, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- r.ReadTx(ctx, func(rd *Reader) error {
+			var n int
+			if err := rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+				return err
+			}
+			close(opened)
+			<-stop
+			return nil
+		})
+	}()
+	<-opened
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stop)
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+			r.Close()
+		})
+	}
+}
+
+// fiveShortReads begins and ends five top-level read transactions on r.
+func fiveShortReads(t *testing.T, r *Store) {
+	for i := 0; i < 5; i++ {
+		if err := r.ReadTx(context.Background(), func(rd *Reader) error {
+			var n int
+			return rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+}
+
+// A cycle that misses the restart names the reads in its way: the read left open past the
+// fence's budget, by its call site, kind and age, and the reads begun during the cycle, by
+// call site and in all (docs/design/store-checkpoint-restart.md, section 5).
+func TestAMissedCycleNamesTheReadsInItsWay(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	short, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer short.Close()
+	release := holdStuckRead(t, path)
+	defer release()
+	afterCheckpoint = func() { fiveShortReads(t, short) }
+	defer func() { afterCheckpoint = nil }()
+	before := symbolications.Load()
+	c, err := owner.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Restarted || c.WriterBusy || c.PinBusy || !c.FenceTimedOut {
+		t.Fatalf("a read left open answered %+v, want a missed cycle whose fence timed out", c)
+	}
+	if got := symbolications.Load() - before; got != 1 {
+		t.Errorf("the missed cycle resolved call sites %d times, want 1", got)
+	}
+	if c.ReadStartsTotal != 5 {
+		t.Errorf("ReadStartsTotal = %d, want 5", c.ReadStartsTotal)
+	}
+	startSite := storeFramePrefix + "fiveShortReads (checkpoint_cycle_test.go:"
+	if len(c.ReadStarts) != 1 || !strings.HasPrefix(c.ReadStarts[0].Site, startSite) || c.ReadStarts[0].Starts != 5 {
+		t.Errorf("ReadStarts = %+v, want five starts at %s...)", c.ReadStarts, startSite)
+	}
+	openSite := storeFramePrefix + "holdStuckRead.func1 (checkpoint_cycle_test.go:"
+	if len(c.OpenReads) != 1 {
+		t.Fatalf("OpenReads = %+v, want the one read left open", c.OpenReads)
+	}
+	o := c.OpenReads[0]
+	if !strings.HasPrefix(o.Site, openSite) || o.Kind != "read_tx" || o.Count != 1 || o.MaxAgeMs < checkpointFenceBudget.Milliseconds() {
+		t.Errorf("OpenReads[0] = %+v, want one read_tx at %s...) open at least the fence's budget", o, openSite)
+	}
+}
+
+// A cycle that restarts the log resolves no call sites, however many reads it saw.
+func TestARestartedCycleResolvesNoCallSites(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	short, err := OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer short.Close()
+	afterCheckpoint = func() { fiveShortReads(t, short) }
+	defer func() { afterCheckpoint = nil }()
+	before := symbolications.Load()
+	c, err := owner.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Restarted {
+		t.Fatalf("the cycle answered %+v, want Restarted", c)
+	}
+	if got := symbolications.Load() - before; got != 0 {
+		t.Errorf("the restarted cycle resolved call sites %d times, want 0", got)
+	}
+	if c.ReadStartsTotal != 0 || c.ReadStarts != nil || c.OpenReads != nil {
+		t.Errorf("the restarted cycle recorded reads: total %d, starts %+v, open %+v", c.ReadStartsTotal, c.ReadStarts, c.OpenReads)
+	}
+}
+
+// A reader slot held by a connection outside this process's store handles (as another
+// process holds one) misses the restart with no in-process read to name: the fence did not
+// time out and both lists are empty.
+func TestAMissedCycleBehindAnExternalReaderNamesNoReads(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	external, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer external.Close()
+	conn, err := external.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(ctx, `ROLLBACK`)
+	var n int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM meta`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	c, err := owner.Checkpoint(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Restarted || c.WriterBusy || c.PinBusy || c.FenceTimedOut {
+		t.Fatalf("an external reader answered %+v, want a missed cycle whose fence did not time out", c)
+	}
+	if c.ReadStartsTotal != 0 || c.ReadStarts == nil || len(c.ReadStarts) != 0 || c.OpenReads == nil || len(c.OpenReads) != 0 {
+		t.Errorf("the cycle named in-process reads: total %d, starts %+v, open %+v", c.ReadStartsTotal, c.ReadStarts, c.OpenReads)
+	}
+}
