@@ -91,6 +91,16 @@ Line kinds, all on the process's stderr:
   - `store.truncate` is `tillr-store checkpoint --truncate`: `owner.absent` or
     `owner.running`, then `in-use` (with `pids=`) and the refusal, or `not-in-use`,
     `truncate.begin`, `truncate.end` and the write span `store.truncate.write`.
+- A cycle that misses the restart is also an event, `drain.checkpoint-not-restarted`, whose
+  payload carries `log_frames`, `log_bytes`, `consecutive_cycles`, `session_id` and the
+  read attribution: `fence_timed_out` (the cycle's 250 ms read-fence budget ran out with a
+  read open), `read_starts_total`, `read_starts` (`site`, `starts`) and `open_reads`
+  (`site`, `kind`, `count`, `max_age_ms`), each list capped at 16 call sites and both
+  present as empty arrays when empty. `fence_timed_out` true with an `open_reads` entry names
+  the Go call site of the read that outlived the fence. `fence_timed_out` false with
+  `read_starts_total` 0 and `open_reads` empty means no read in the loop's process
+  interfered, so the holder is another program. The fence itself is described in
+  [Durability and checkpoints](../../tools/tillr-store/README.md#durability-and-checkpoints).
 - `tillr-sqlite-stack ...`: one all-goroutine stack sample, taken once a span has run for
   2 s, framed per line. It shows what every goroutine in that process was doing; it does
   not name the process holding a lock. A sample over 1 MiB is cut and marked

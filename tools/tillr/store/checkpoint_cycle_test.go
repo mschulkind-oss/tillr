@@ -725,3 +725,108 @@ func TestAMissedCycleBehindAnExternalReaderNamesNoReads(t *testing.T) {
 		t.Errorf("the cycle named in-process reads: total %d, starts %+v, open %+v", c.ReadStartsTotal, c.ReadStarts, c.OpenReads)
 	}
 }
+
+// A fresh handle's setup (connecting, pinging, preparing) loads the schema inside a read
+// transaction of its own, so it waits at a closed fence like any read: opening a handle is
+// not a way past it.
+func TestAFreshHandleOpenWaitsAtAClosedFence(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	f := fenceFor(path)
+	budget := checkpointFenceBudget
+	if !f.holdAndDrain(ctx, &budget) {
+		t.Fatal("the fence did not close on an idle store")
+	}
+	opened := make(chan error, 1)
+	go func() {
+		r, err := OpenRead(ctx, path)
+		if err == nil {
+			err = r.Close()
+		}
+		opened <- err
+	}()
+	waitFor(t, "the open to queue at the fence", func() bool {
+		return f.waiters() > 0
+	})
+	select {
+	case err := <-opened:
+		t.Fatalf("a fresh handle opened through a closed fence (err %v)", err)
+	default:
+	}
+	f.reopen()
+	select {
+	case err := <-opened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(hangGuard):
+		t.Fatal("the open did not finish after the fence reopened")
+	}
+}
+
+// Dense loops that open a fresh handle, read, and close it hold reader slots through each
+// open's schema load; the fence drains those too, so every cycle still restarts the log.
+func TestDenseFreshHandleOpensRestartEveryCycle(t *testing.T) {
+	path := cycleStore(t)
+	ctx := context.Background()
+	owner, err := OwnCheckpoints(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close(ctx)
+	writer, err := Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	var opens atomic.Int64
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				r, err := OpenRead(ctx, path)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				err = r.ReadTx(ctx, func(rd *Reader) error {
+					var n int
+					return rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&n)
+				})
+				if cerr := r.Close(); err == nil {
+					err = cerr
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				opens.Add(1)
+			}
+		}()
+	}
+	for i := 0; i < 5; i++ {
+		growLog(t, writer, fmt.Sprintf("fresh-%d", i), CheckpointFrames)
+		before := opens.Load()
+		waitFor(t, "an open to finish before the cycle", func() bool { return opens.Load() > before })
+		c, err := owner.Checkpoint(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !c.Restarted || c.FenceTimedOut {
+			t.Errorf("cycle %d under dense fresh opens: %+v, want the log restarted with no fence timeout", i, c)
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if fenceClosed(path) {
+		t.Error("the read fence is still closed after the cycles")
+	}
+}

@@ -24,7 +24,10 @@ import (
 // (checkpointFenceBudget) runs out, so a read that never ends costs the cycle at most that
 // budget and never stalls the loop's heartbeat.
 //
-// What waits at the fence: a top-level read transaction or query on an ordinary connection.
+// What waits at the fence: a top-level read transaction or query on an ordinary connection,
+// and the setup of a fresh handle (connecting, pinging, preparing a statement), which loads
+// the schema inside a read transaction of its own, and a statement run on a read-only
+// connection.
 // What never does: write transactions, a goroutine that holds a write (HoldsWrite), a nested
 // read on a goroutine that already holds a lease on the fence (it would wait on itself), and
 // the owner's own connections (they carry no fence).
@@ -34,14 +37,15 @@ import (
 const checkpointFenceBudget = 250 * time.Millisecond
 
 type readFence struct {
-	mu     sync.Mutex
-	closed bool
-	gate   chan struct{} // closed when the fence reopens; non-nil while closed
-	idle   chan struct{} // closed when the last lease ends while a drain waits
-	active int           // leases held
-	held   map[int64]int // leases held, by goroutine id
-	leases map[*lease]struct{}
-	obs    *cycleObservation // the owner cycle observing reads now, nil when none
+	mu      sync.Mutex
+	closed  bool
+	gate    chan struct{} // closed when the fence reopens; non-nil while closed
+	idle    chan struct{} // closed when the last lease ends while a drain waits
+	active  int           // leases held
+	waiting int           // reads waiting at the closed fence
+	held    map[int64]int // leases held, by goroutine id
+	leases  map[*lease]struct{}
+	obs     *cycleObservation // the owner cycle observing reads now, nil when none
 }
 
 // lease is one admitted read: what it is, when it began, and the raw program counters of
@@ -104,11 +108,19 @@ func (f *readFence) acquire(ctx context.Context, kind string, countStart bool) (
 			return func() { once.Do(func() { f.release(me, l) }) }, nil
 		}
 		gate := f.gate
+		f.waiting++
 		f.mu.Unlock()
+		var err error
 		select {
 		case <-gate:
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			err = ctx.Err()
+		}
+		f.mu.Lock()
+		f.waiting--
+		f.mu.Unlock()
+		if err != nil {
+			return nil, err
 		}
 	}
 }
@@ -362,4 +374,12 @@ func callSite(pcs callers) string {
 			return "unknown"
 		}
 	}
+}
+
+// waiters answers how many reads wait at the closed fence; it is for tests that need a read
+// to have reached the fence before they reopen it.
+func (f *readFence) waiters() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.waiting
 }

@@ -1,7 +1,7 @@
 ---
 title: "Restarting the store's write-ahead log under dense in-process loop reads"
 status: accepted
-stage: DECIDED
+stage: BUILT
 created: 2026-11-28
 updated: 2026-11-29
 depends-on:

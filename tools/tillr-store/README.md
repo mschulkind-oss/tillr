@@ -249,6 +249,34 @@ maintenance, and the loop tries again at its next heartbeat. Just before its cyc
 the loop's heartbeat announces its next pass 30 seconds ahead, so a slow checkpoint does not make the loop look dead to `tillr-drain stop`
 or the observatory.
 
+The loop's own reads are the commonest thing that defeats the restart: goroutines that hold
+a reader slot most of the time, each for a few milliseconds, leave SQLite no instant in which
+all four slots are free, and it looks once. So the cycle runs in two beats behind a *read
+fence*, a term this package coins: a per-store gate, in the loop's process only, at which a
+new top-level read waits while the fence is closed. Beat 1 closes the fence, waits for the
+reads in flight to end, commits the cycle's first write, begins the pin and reopens the
+fence; the bulk `PASSIVE` checkpoint then runs with readers and writers free. Beat 2 closes
+the fence again, takes the in-process write queue so no write can commit, copies any frames
+a write added during the bulk copy (the delta `PASSIVE`, with a fresh pin), and runs the
+restart write. What waits at the fence is a read transaction, a statement outside a
+transaction, and the setup of a fresh handle (connecting, pinging, preparing a statement),
+which loads the schema inside a read transaction of its own; a statement on a read-only
+connection waits too. What never waits: a write transaction, a goroutine that holds the
+write lock, a read nested inside a read its own goroutine already holds, and the owner's
+own connections. The fence waits at most 250 ms per cycle across both beats, on its own
+timer, and reopens at once when that runs out, so a read that never ends costs a cycle at
+most that and never stalls the heartbeat; the loop's heartbeat also runs the checkpoint
+before it records process CPU, so that record's write does not land in the log the cycle is
+about to restart.
+
+A cycle that still misses the restart appends a `drain.checkpoint-not-restarted` event
+whose payload names why: `fence_timed_out` (the 250 ms ran out with a read open),
+`read_starts_total` and `read_starts` (top-level reads started in the cycle, by call site,
+top 16), and `open_reads` (reads still open when the fence timed out, by call site, kind,
+count and oldest age in milliseconds, top 16). With `fence_timed_out` false, no read starts
+and no open reads, no read in the loop's process interfered: the holder is another program
+(`tillr-view`, `tillr-watch` or an ad hoc `tillr` handle).
+
 ### Who waits behind each flush
 
 These are the flushes left inside a lock, and who can be queued behind each one:

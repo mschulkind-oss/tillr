@@ -46,31 +46,44 @@ func openSQLiteConn(dsn string, fence *readFence, stamp bool) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(countingConnector{Connector: base, fence: fence, stamp: stamp}), nil
+	readOnly := strings.Contains(dsn, "mode=ro")
+	return sql.OpenDB(countingConnector{Connector: base, fence: fence, stamp: stamp, readOnly: readOnly}), nil
 }
 
 type countingConnector struct {
 	driver.Connector
-	fence *readFence
-	stamp bool
+	fence    *readFence
+	stamp    bool
+	readOnly bool // the connection string carries mode=ro
 }
 
+// Connect holds the connection's setup at the fence: the driver runs the DSN's pragmas there,
+// and the first statement on a fresh connection loads the schema inside a read transaction.
 func (c countingConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	release := func() {}
+	if c.fence != nil {
+		var err error
+		if release, err = c.fence.acquire(ctx, "connect", false); err != nil {
+			return nil, err
+		}
+	}
+	defer release()
 	conn, err := c.Connector.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &countingConn{Conn: conn, fence: c.fence, stamp: c.stamp}, nil
+	return &countingConn{Conn: conn, fence: c.fence, stamp: c.stamp, readOnly: c.readOnly}, nil
 }
 
 // countingConn counts queries and, with a fence, holds each top-level read at it. A
 // connection serves one goroutine at a time, so its transaction state needs no lock.
 type countingConn struct {
 	driver.Conn
-	fence *readFence
-	stamp bool   // a data-version stamp connection (openStampSQLite)
-	inTx  bool   // a transaction is open: its statements ride its lease (or its write)
-	lease func() // the open read transaction's fence lease, nil when none
+	fence    *readFence
+	stamp    bool   // a data-version stamp connection (openStampSQLite)
+	readOnly bool   // opened with mode=ro: every top-level statement is a read
+	inTx     bool   // a transaction is open: its statements ride its lease (or its write)
+	lease    func() // the open read transaction's fence lease, nil when none
 }
 
 func (c *countingConn) endTx() {
@@ -91,12 +104,34 @@ func (c *countingConn) admit(ctx context.Context, kind string) (func(), error) {
 	return c.fence.acquire(ctx, kind, !c.stamp)
 }
 
+// admitSetup holds a statement's setup (a ping, a prepare) at the fence without counting a
+// read started: the schema load it may run is a read, but the query it precedes is counted.
+func (c *countingConn) admitSetup(ctx context.Context, kind string) (func(), error) {
+	if c.fence == nil || c.inTx {
+		return func() {}, nil
+	}
+	return c.fence.acquire(ctx, kind, false)
+}
+
+// isBegin says whether query opens a transaction by hand, which holds no read of its own.
+func isBegin(query string) bool {
+	q := strings.TrimSpace(query)
+	return len(q) >= 5 && strings.EqualFold(q[:5], "BEGIN")
+}
+
 func (c *countingConn) Close() error {
 	c.endTx()
 	return c.Conn.Close()
 }
 
 func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
+	if !isBegin(query) {
+		release, err := c.admitSetup(context.Background(), "prepare")
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	stmt, err := c.Conn.Prepare(query)
 	if err != nil {
 		return nil, err
@@ -106,6 +141,13 @@ func (c *countingConn) Prepare(query string) (driver.Stmt, error) {
 
 func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver.Stmt, error) {
 	if p, ok := c.Conn.(driver.ConnPrepareContext); ok {
+		if !isBegin(query) {
+			release, err := c.admitSetup(ctx, "prepare")
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
 		stmt, err := p.PrepareContext(ctx, query)
 		if err != nil {
 			return nil, err
@@ -117,6 +159,13 @@ func (c *countingConn) PrepareContext(ctx context.Context, query string) (driver
 
 func (c *countingConn) ExecContext(ctx context.Context, query string, args []driver.NamedValue) (driver.Result, error) {
 	if e, ok := c.Conn.(driver.ExecerContext); ok {
+		if c.readOnly && !isBegin(query) {
+			release, err := c.admit(ctx, "query")
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
 		res, err := e.ExecContext(ctx, query, args)
 		if err == nil {
 			c.trackRawTx(query)
@@ -212,6 +261,11 @@ func (c *countingConn) CheckNamedValue(nv *driver.NamedValue) error {
 
 func (c *countingConn) Ping(ctx context.Context) error {
 	if p, ok := c.Conn.(driver.Pinger); ok {
+		release, err := c.admitSetup(ctx, "ping")
+		if err != nil {
+			return err
+		}
+		defer release()
 		return p.Ping(ctx)
 	}
 	return nil
@@ -239,6 +293,13 @@ type countingStmt struct {
 
 func (s countingStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	if e, ok := s.Stmt.(driver.StmtExecContext); ok {
+		if s.conn.readOnly {
+			release, err := s.conn.admit(ctx, "query")
+			if err != nil {
+				return nil, err
+			}
+			defer release()
+		}
 		return e.ExecContext(ctx, args)
 	}
 	return nil, driver.ErrSkip

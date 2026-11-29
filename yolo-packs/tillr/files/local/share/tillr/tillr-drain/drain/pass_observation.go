@@ -279,8 +279,12 @@ func (l *Loop) keepSessionAlive(ctx context.Context, cancel context.CancelFunc) 
 			case <-ticker.C:
 				err := l.beat(ctx, l.cfg.Now().Add(PassInterval))
 				if err == nil {
-					l.recordProcessCPUIfDue(ctx)
+					// The checkpoint restarts the log before the process-CPU record commits, so
+					// that write never lands in the log the cycle is about to restart.
 					err = l.checkpointIfDue(ctx)
+					if err == nil {
+						l.recordProcessCPUIfDue(ctx)
+					}
 				}
 				if err != nil {
 					if ctx.Err() != nil {

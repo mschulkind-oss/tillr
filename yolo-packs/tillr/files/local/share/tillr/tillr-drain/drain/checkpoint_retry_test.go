@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -818,5 +820,317 @@ func TestAMissedRestartRecordsTheOpenReadInItsWay(t *testing.T) {
 	o := fact.OpenReads[0]
 	if !strings.Contains(o.Site, "drain.holdReadSnapshot.func1 (checkpoint_retry_test.go:") || o.Kind != "read_tx" || o.Count != 1 || o.MaxAgeMs < 250 {
 		t.Errorf("open_reads[0] = %+v, want one read_tx at holdReadSnapshot open at least 250 ms", o)
+	}
+}
+
+// denseLoopWorkers starts n goroutines that read the loop's store as the loop itself does,
+// through its poll readers and through fresh read handles that hold a snapshot for a few
+// milliseconds, each looping at once until stop closes. It answers once every worker has
+// finished a read, and the function that stops them and waits.
+func denseLoopWorkers(t *testing.T, l *Loop, n int) func() {
+	t.Helper()
+	ctx := context.Background()
+	stop := make(chan struct{})
+	ready := make(chan struct{}, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			first := true
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, err := l.stopRequested(ctx); err != nil {
+					t.Error(err)
+					return
+				}
+				if _, err := l.restarterPendingWith(ctx, nil); err != nil {
+					t.Error(err)
+					return
+				}
+				r, err := store.OpenRead(ctx, l.cfg.Store)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				err = r.ReadTx(ctx, func(rd *store.Reader) error {
+					var c int
+					err := rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&c)
+					time.Sleep(4 * time.Millisecond)
+					return err
+				})
+				if cerr := r.Close(); err == nil {
+					err = cerr
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if first {
+					first = false
+					ready <- struct{}{}
+				}
+			}
+		}()
+	}
+	for i := 0; i < n; i++ {
+		<-ready
+	}
+	return func() { close(stop); wg.Wait() }
+}
+
+// A loop whose own goroutines read its store densely, with no other program's handle open,
+// still restarts the log at every checkpoint cycle: the read fence drains the reads in
+// flight, the cycle catches up the loop's concurrent writes, and no missed-restart event is
+// recorded (docs/design/store-checkpoint-restart.md, section 6.1).
+func TestDenseInProcessLoopReadsDoNotPreventCheckpointRestart(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+
+	writer, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	write := func(key string) {
+		t.Helper()
+		if err := writer.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, 'v')`, key)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stopReaders := denseLoopWorkers(t, l, 8)
+	stopWriter := make(chan struct{})
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for i := 0; ; i++ {
+			select {
+			case <-stopWriter:
+				return
+			default:
+			}
+			write(fmt.Sprintf("dense-loop-%d", i%50))
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	const rounds = 3
+	for i := 0; i < rounds; i++ {
+		now = now.Add(CheckpointInterval)
+		if err := l.checkpointIfDue(ctx); err != nil {
+			t.Fatalf("checkpointIfDue, cycle %d: %v", i+1, err)
+		}
+	}
+	close(stopWriter)
+	<-writerDone
+	stopReaders()
+
+	if len(cycles) != rounds {
+		t.Fatalf("recorded %d cycles, want %d: %+v", len(cycles), rounds, cycles)
+	}
+	for i, c := range cycles {
+		if !c.Restarted || c.FenceTimedOut {
+			t.Errorf("cycle %d under dense in-process reads: %+v, want the log restarted with no fence timeout", i+1, c)
+		}
+	}
+	if got := checkpointNotRestartedPayloads(t, f.storePath); len(got) != 0 {
+		t.Errorf("recorded %d %s events, want none: %q", len(got), CheckpointNotRestartedKind, got)
+	}
+}
+
+// holdStuckReadForTest opens a read transaction on the loop's store and keeps it open until
+// release closes, standing for a defective caller that never ends a read. Once the cycle
+// begins (cycleBegan closed) it runs short poll reads on its own goroutine until the cycle
+// ends (cycleDone closed): a goroutine that already holds a read passes a closed fence, so
+// those reads reach the fence's record deterministically. started closes once the read holds
+// its snapshot; the returned channel closes when the goroutine has finished.
+func holdStuckReadForTest(t *testing.T, l *Loop, started chan<- struct{}, cycleBegan, cycleDone, release <-chan struct{}) <-chan struct{} {
+	t.Helper()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		ctx := context.Background()
+		r, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			t.Error(err)
+			close(started)
+			return
+		}
+		defer r.Close()
+		err = r.ReadTx(ctx, func(rd *store.Reader) error {
+			var n int
+			if err := rd.QueryRow(`SELECT count(*) FROM meta`).Scan(&n); err != nil {
+				return err
+			}
+			close(started)
+			<-cycleBegan
+			for reads := 0; ; reads++ {
+				select {
+				case <-cycleDone:
+					if reads >= 5 {
+						<-release
+						return nil
+					}
+				default:
+				}
+				if _, err := l.stopRequested(ctx); err != nil {
+					return err
+				}
+			}
+		})
+		if err != nil {
+			t.Error(err)
+		}
+	}()
+	return finished
+}
+
+// A read a caller never ends costs a checkpoint cycle its fence's bound and nothing more: the
+// cycle returns while the read is open, the heartbeat keeps refreshing the session, the one
+// missed-restart event names the read and the loop's reads that started in the cycle, and
+// the next cycle after the read ends restarts the log. Nothing here asserts how long
+// anything took (docs/design/store-checkpoint-restart.md, section 6.2).
+func TestOpenInProcessReadDoesNotStallHeartbeatOrCheckpoint(t *testing.T) {
+	f := newRefusalLoopFixture(t)
+	now := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+
+	cycleBegan, cycleDone, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var beganOnce, doneOnce, releaseOnce sync.Once
+	l.beforeCheckpoint = func() { beganOnce.Do(func() { close(cycleBegan) }) }
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) {
+		cycles = append(cycles, c)
+		doneOnce.Do(func() { close(cycleDone) })
+	}
+	started := make(chan struct{})
+	finished := holdStuckReadForTest(t, l, started, cycleBegan, cycleDone, release)
+	defer func() {
+		releaseOnce.Do(func() { close(release) })
+		<-finished
+	}()
+	<-started
+
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		t.Fatalf("checkpointIfDue with a read open: %v", err)
+	}
+	if len(cycles) != 1 || cycles[0].Restarted || !cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want one missed cycle whose fence timed out", cycles)
+	}
+	for i := 0; i < 2; i++ {
+		before := refreshedAt(t, f.storePath, l.sessionID)
+		now = now.Add(PassInterval)
+		if err := l.beat(ctx, now.Add(PassInterval)); err != nil {
+			t.Fatalf("beat %d with a read open: %v", i+1, err)
+		}
+		if after := refreshedAt(t, f.storePath, l.sessionID); after <= before {
+			t.Errorf("beat %d left refreshed_at at %d, want it past %d", i+1, after, before)
+		}
+	}
+
+	payloads := checkpointNotRestartedPayloads(t, f.storePath)
+	if len(payloads) != 1 {
+		t.Fatalf("recorded %d %s events, want 1: %q", len(payloads), CheckpointNotRestartedKind, payloads)
+	}
+	var fact CheckpointNotRestartedFact
+	if err := json.Unmarshal([]byte(payloads[0]), &fact); err != nil {
+		t.Fatal(err)
+	}
+	if !fact.FenceTimedOut {
+		t.Errorf("fence_timed_out = false, want true: %s", payloads[0])
+	}
+	var stuck *store.OpenReadSite
+	for i := range fact.OpenReads {
+		if strings.Contains(fact.OpenReads[i].Site, "holdStuckReadForTest") {
+			stuck = &fact.OpenReads[i]
+		}
+	}
+	if stuck == nil || stuck.Kind != "read_tx" || stuck.Count != 1 {
+		t.Fatalf("open_reads = %+v, want one read_tx at holdStuckReadForTest", fact.OpenReads)
+	}
+	var poll *store.ReadStartSite
+	for i := range fact.ReadStarts {
+		if strings.Contains(fact.ReadStarts[i].Site, "withPollReader") {
+			poll = &fact.ReadStarts[i]
+		}
+	}
+	if poll == nil || poll.Starts < 5 || fact.ReadStartsTotal < 5 {
+		t.Errorf("read_starts = %+v (total %d), want withPollReader with at least 5 starts", fact.ReadStarts, fact.ReadStartsTotal)
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	<-finished
+	now = now.Add(2 * PassInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(cycles) != 2 || !cycles[1].Restarted {
+		t.Errorf("cycles = %+v, want the cycle after the read ended to restart the log", cycles)
+	}
+}
+
+// On a heartbeat tick where the checkpoint and the process-CPU record are both due, the
+// checkpoint runs first: no process-CPU event exists when the cycle begins or ends, and the
+// event is appended afterwards.
+func TestHeartbeatCheckpointsBeforeRecordingProcessCPU(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	var offset atomic.Int64
+	base := time.Date(2026, 11, 29, 6, 0, 0, 0, time.UTC)
+	l.cfg.Now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
+	fakeProc := filepath.Join(t.TempDir(), "proc")
+	l.procRoot = fakeProc
+	l.selfPID = 500
+	writeFakeProcEntry(t, fakeProc, 500, "tillr-drain", "S", 10, 10, 1000, "tillr-drain", "loop")
+	writeFakeProcEntry(t, fakeProc, 600, "tillr-watch", "R", 0, 0, 2000, "tillr-watch", "wait")
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := l.refreshSession(ctx, l.cfg.Now().Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cpuAtBegin, cpuAtEnd atomic.Int64
+	cpuAtBegin.Store(-1)
+	cpuAtEnd.Store(-1)
+	l.beforeCheckpoint = func() { cpuAtBegin.Store(int64(len(readProcessCPUEvents(t, f.storePath)))) }
+	l.checkpointed = func(store.Checkpointed) { cpuAtEnd.Store(int64(len(readProcessCPUEvents(t, f.storePath)))) }
+	ticks := make(chan time.Time)
+	l.heartbeatClock = func() heartbeatTicker { return heartbeatTicker{C: ticks, Stop: func() {}} }
+	stop := l.keepSessionAlive(ctx, cancel)
+
+	writeFakeProcEntry(t, fakeProc, 600, "tillr-watch", "R", 6000, 0, 2000, "tillr-watch", "wait")
+	offset.Store(int64(CheckpointInterval))
+	ticks <- l.cfg.Now()
+	waitUntil(t, func() bool { return len(readProcessCPUEvents(t, f.storePath)) == 1 })
+	if err := stop(); err != nil {
+		t.Fatalf("keepSessionAlive returned %v", err)
+	}
+	if cpuAtBegin.Load() != 0 || cpuAtEnd.Load() != 0 {
+		t.Errorf("process-CPU events seen at the cycle's begin and end = %d and %d, want 0 and 0: the record came before the checkpoint", cpuAtBegin.Load(), cpuAtEnd.Load())
 	}
 }
