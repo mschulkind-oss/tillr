@@ -216,3 +216,20 @@ func TrunkContains(ctx context.Context, root, endedSHA, trunk string) (bool, err
 	}
 	return true, nil
 }
+
+// ReadPrunedRuns answers the runs whose refs/tillr/ended ref a sweep deleted.
+func ReadPrunedRuns(r *store.Reader) (map[string]bool, error) {
+	events, err := r.EventsOfKind(0, PrunedKind)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, e := range events {
+		var p Pruned
+		if err := json.Unmarshal(e.Payload, &p); err != nil {
+			return nil, err
+		}
+		out[p.RunID] = true
+	}
+	return out, nil
+}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -661,6 +662,31 @@ func preservedFacts(ctx context.Context, storePath string, spec StageSpec) (stri
 			fmt.Fprintf(&b, "\nEarlier work exists at %s in %s from run %s: %s. That run stopped: %s. Inspect it before starting over; this is recovery evidence, not a candidate to gate or land.\n", p.Ref, p.Repository, p.RunID, p.Summary, p.Reason)
 			if p.IndexRef != "" {
 				fmt.Fprintf(&b, "The staged index's different contents are preserved at %s.\n", p.IndexRef)
+			}
+		}
+		ended, err := preserved.ReadEndedWork(r)
+		if err != nil {
+			return err
+		}
+		disposed, err := endeddispose.ReadDisposed(r)
+		if err != nil {
+			return err
+		}
+		pruned, err := endeddispose.ReadPrunedRuns(r)
+		if err != nil {
+			return err
+		}
+		cited := map[string]bool{}
+		for _, e := range ended {
+			d, hasDisp := disposed[e.RunID]
+			promoted := hasDisp && d.Disposition == endeddispose.Promote && d.TargetItem == itemID
+			if (e.ItemID != itemID && !promoted) || pruned[e.RunID] || cited[e.Ref] {
+				continue
+			}
+			cited[e.Ref] = true
+			fmt.Fprintf(&b, "\nEarlier ended-item work is saved at %s in %s from run %s: %s. Inspect it with `git -C %s show --stat %s`; recover files with `git -C %s checkout %s -- <path>`. This is recovery evidence, not a candidate to gate or land.\n", e.Ref, e.Repository, e.RunID, e.Summary, e.Repository, e.Ref, e.Repository, e.Ref)
+			if e.IndexRef != "" {
+				fmt.Fprintf(&b, "The staged index's different contents are preserved at %s.\n", e.IndexRef)
 			}
 		}
 		return nil
