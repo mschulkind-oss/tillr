@@ -962,6 +962,8 @@ export interface ItemSplitView {
 export interface ItemData {
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
+  request_words?: string;
+  filed_by?: string;
   idea?: { words: string; words_path: string; in_tree: boolean; outcomes?: { item_id: string; title: string; state: string }[] };
   graph_revisions?: GraphRevisionView[];
   usage?: UsageSum;

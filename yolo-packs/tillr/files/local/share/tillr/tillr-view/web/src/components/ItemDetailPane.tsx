@@ -421,6 +421,15 @@ export function ItemDetailPane({
               <><code>{detail.selected_workflow}</code><p>Source: {detail.workflow_source || "not recorded"}</p></>
             ) : <p className="empty">Workflow selection not recorded</p>}
           </Section>
+          {item.request_words ? (
+            <section className="section" aria-label="Saved request words">
+              <div className="section__head">
+                <h2 className="section__title">Saved request words</h2>
+                {item.filed_by ? <span className="section__note chip">filed by {item.filed_by}</span> : null}
+              </div>
+              <pre className="request-words">{item.request_words}</pre>
+            </section>
+          ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}
           <Section title="Design document" note={detail.design_doc || "none named"}>
             <DocumentPane {...doc} />
