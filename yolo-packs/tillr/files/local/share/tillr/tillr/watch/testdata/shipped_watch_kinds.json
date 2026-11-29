@@ -7,6 +7,8 @@
   "drain.candidate-superseded",
   "drain.checkpoint-not-restarted",
   "drain.dispatch-declined",
+  "drain.ended-work-disposed",
+  "drain.ended-work-pruned",
   "drain.ended-work-saved",
   "drain.fast-gate-timing",
   "drain.fixer-attached",

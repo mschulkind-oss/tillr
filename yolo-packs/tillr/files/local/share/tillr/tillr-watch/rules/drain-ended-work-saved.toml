@@ -1,0 +1,32 @@
+# D-EW3: every drain.ended-work-saved record is a mandatory-investigation episode,
+# whatever the saved bytes or the owning item's state (closed and landed items
+# included). The episode is grouped by run_id so a terminal item does not close it.
+# A disposition or a prune of the saved ref marks the condition cleared; settlement
+# stays open for root-cause investigation (OQ-AW2).
+[[rule]]
+id = "drain-ended-work-saved"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.ended-work-saved", "drain.ended-work-disposed", "drain.ended-work-pruned"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "predicate_match"
+match = 'event.kind == "drain.ended-work-saved"'
+clear_when = 'event.kind == "drain.ended-work-disposed" or event.kind == "drain.ended-work-pruned"'
+
+[rule.guidance]
+summary = "Ended item {{event.item_id}} on {{event.lane_id}} left work saved at {{event.ref}} ({{event.kept_files}} files, {{event.kept_bytes}} bytes, item {{event.item_state}})."
+check = [
+  "Inspect {{event.ref}} in {{event.repository}} with git show --stat {{event.ref}} to see what files were saved.",
+  "Find why {{event.lane_id}} held uncommitted work after {{event.item_id}} ended."
+]
+do = [
+  "Dispose of the save with tillr drain dispose-ended, then fix the root cause that left work in the lane."
+]
+
+[rule.delivery]
+receiver = "triage"
+also_notify = ["subscribers"]

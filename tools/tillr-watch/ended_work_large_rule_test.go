@@ -33,7 +33,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
-		!slices.Equal(rule.Reads.Events, []string{"drain.ended-work-saved"}) ||
+		!slices.Equal(rule.Reads.Events, []string{"drain.ended-work-saved", "drain.ended-work-disposed", "drain.ended-work-pruned"}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.Pattern != watch.PredicateMatch ||
 		rule.When.GroupBy != "ref" ||

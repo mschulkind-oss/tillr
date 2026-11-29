@@ -8,12 +8,13 @@ scope = "core"
 severity = "warning"
 
 [rule.reads]
-events = ["drain.ended-work-saved"]
+events = ["drain.ended-work-saved", "drain.ended-work-disposed", "drain.ended-work-pruned"]
 
 [rule.when]
 group_by = "ref"
 pattern = "predicate_match"
 match = 'event.kept_bytes > 1048576'
+clear_when = 'event.kind == "drain.ended-work-disposed" or event.kind == "drain.ended-work-pruned"'
 window = "24h"
 
 [rule.guidance]
