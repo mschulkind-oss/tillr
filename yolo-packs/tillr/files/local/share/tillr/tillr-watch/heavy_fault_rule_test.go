@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -68,13 +68,13 @@ func TestDrainHeavyFaultRule(t *testing.T) {
 	}
 	fault := func(tip, detail string, at time.Time) {
 		t.Helper()
-		appendEvent(drain.HeavyFaultKind, "commit", tip, at, map[string]string{"tip_sha": tip, "detail": detail})
+		appendEvent(wire.HeavyFaultKind, "commit", tip, at, map[string]string{"tip_sha": tip, "detail": detail})
 	}
 
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("empty store opened notices: %+v", notices)
 	}
-	appendEvent(drain.RevertKind, "landing", "0000000000000000000000000000000000000001", now, map[string]any{
+	appendEvent(wire.RevertKind, "landing", "0000000000000000000000000000000000000001", now, map[string]any{
 		"landing": "0000000000000000000000000000000000000001",
 		"tip":     "0000000000000000000000000000000000000002",
 		"checks":  []string{"test"},

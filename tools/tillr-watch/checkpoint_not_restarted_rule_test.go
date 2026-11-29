@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -57,7 +57,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 	}
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
-		!slices.Equal(rule.Reads.Events, []string{drain.CheckpointNotRestartedKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.CheckpointNotRestartedKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.GroupBy != "global" ||
 		rule.When.Pattern != watch.PredicateMatch ||
@@ -92,7 +92,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		}
 		appendMissed := func(sessionID string, consecutive, frames int, logBytes int64) {
 			t.Helper()
-			body, err := json.Marshal(drain.CheckpointNotRestartedFact{
+			body, err := json.Marshal(wire.CheckpointNotRestartedFact{
 				LogFrames:         frames,
 				LogBytes:          logBytes,
 				ConsecutiveCycles: consecutive,
@@ -103,7 +103,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{
-					Kind:       drain.CheckpointNotRestartedKind,
+					Kind:       wire.CheckpointNotRestartedKind,
 					ObjectType: "session",
 					ObjectID:   &sessionID,
 					At:         now,
@@ -237,7 +237,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 				return
 			}
 			*consecutive++
-			body, err := json.Marshal(drain.CheckpointNotRestartedFact{
+			body, err := json.Marshal(wire.CheckpointNotRestartedFact{
 				LogFrames:         c.LogFrames,
 				LogBytes:          c.LogBytes,
 				ConsecutiveCycles: *consecutive,
@@ -248,7 +248,7 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{
-					Kind:       drain.CheckpointNotRestartedKind,
+					Kind:       wire.CheckpointNotRestartedKind,
 					ObjectType: "session",
 					ObjectID:   &sessionID,
 					At:         now,

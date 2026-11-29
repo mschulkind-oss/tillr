@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -31,7 +31,7 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
 		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) ||
-		!slices.Equal(rule.Reads.Events, []string{drain.ProcessCPUKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.ProcessCPUKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.ForEach != "processes" ||
 		rule.When.GroupBy != "process_key" ||
@@ -60,7 +60,7 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		ctx     context.Context
 		store   *store.Store
 		now     *time.Time
-		append  func(entries ...drain.ProcessCPUEntry) int64
+		append  func(entries ...wire.ProcessCPUEntry) int64
 		pending func() []watch.Notice
 	}
 	newHarness := func(t *testing.T, rules []watch.Rule) harness {
@@ -76,25 +76,25 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		appendSample := func(entries ...drain.ProcessCPUEntry) int64 {
+		appendSample := func(entries ...wire.ProcessCPUEntry) int64 {
 			t.Helper()
 			now = now.Add(time.Minute)
-			fact := drain.ProcessCPUFact{
+			fact := wire.ProcessCPUFact{
 				SessionID: "session-cpu-incident",
 				WindowMS:  60_000,
 				Processes: entries,
 			}
 			for i, entry := range entries {
 				switch entry.Role {
-				case drain.ProcessRoleDrainLoop:
+				case wire.ProcessRoleDrainLoop:
 					fact.SelfPID = entry.PID
 					fact.SelfCPUPercent = entry.CPUPercent
-				case drain.ProcessRoleWatchWait:
+				case wire.ProcessRoleWatchWait:
 					if fact.WatchWaitPID == 0 || entry.CPUPercent > fact.WatchWaitCPUPercent {
 						fact.WatchWaitPID = entry.PID
 						fact.WatchWaitCPUPercent = entry.CPUPercent
 					}
-				case drain.ProcessRoleViewServe:
+				case wire.ProcessRoleViewServe:
 					if fact.ViewServePID == 0 || entry.CPUPercent > fact.ViewServeCPUPercent {
 						fact.ViewServePID = entry.PID
 						fact.ViewServeCPUPercent = entry.CPUPercent
@@ -115,7 +115,7 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				var err error
 				seq, err = tx.Append(event.Event{
-					Kind:       drain.ProcessCPUKind,
+					Kind:       wire.ProcessCPUKind,
 					ObjectType: "session",
 					ObjectID:   &sessID,
 					At:         now,
@@ -151,11 +151,11 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 	// drain-loop at 150% across 12 samples never fires.
 	t.Run("under_threshold_boundary_reset_and_drain_loop_excluded", func(t *testing.T) {
 		h := newHarness(t, allRules)
-		loopEntry := drain.ProcessCPUEntry{PID: 1001, Role: drain.ProcessRoleDrainLoop, CPUPercent: 150, ProcessKey: "drain-loop:1001:5000"}
+		loopEntry := wire.ProcessCPUEntry{PID: 1001, Role: wire.ProcessRoleDrainLoop, CPUPercent: 150, ProcessKey: "drain-loop:1001:5000"}
 		for range 9 {
 			h.append(
 				loopEntry,
-				drain.ProcessCPUEntry{PID: 2001, Role: drain.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:2001:6000"},
+				wire.ProcessCPUEntry{PID: 2001, Role: wire.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:2001:6000"},
 			)
 		}
 		if notices := h.pending(); len(notices) != 0 {
@@ -164,7 +164,7 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		// 10th sample at exact 50% boundary resets the streak.
 		h.append(
 			loopEntry,
-			drain.ProcessCPUEntry{PID: 2001, Role: drain.ProcessRoleWatchWait, CPUPercent: 50, ProcessKey: "tillr-watch-wait:2001:6000"},
+			wire.ProcessCPUEntry{PID: 2001, Role: wire.ProcessRoleWatchWait, CPUPercent: 50, ProcessKey: "tillr-watch-wait:2001:6000"},
 		)
 		if notices := h.pending(); len(notices) != 0 {
 			t.Fatalf("50%% boundary sample must reset streak: %+v", notices)
@@ -173,7 +173,7 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		for range 9 {
 			h.append(
 				loopEntry,
-				drain.ProcessCPUEntry{PID: 2001, Role: drain.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:2001:6000"},
+				wire.ProcessCPUEntry{PID: 2001, Role: wire.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:2001:6000"},
 			)
 		}
 		if notices := h.pending(); len(notices) != 0 {
@@ -190,8 +190,8 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 				p1, p2 = 0, 80
 			}
 			h.append(
-				drain.ProcessCPUEntry{PID: 2001, Role: drain.ProcessRoleWatchWait, CPUPercent: p1, ProcessKey: "tillr-watch-wait:2001:6000"},
-				drain.ProcessCPUEntry{PID: 2002, Role: drain.ProcessRoleWatchWait, CPUPercent: p2, ProcessKey: "tillr-watch-wait:2002:6100"},
+				wire.ProcessCPUEntry{PID: 2001, Role: wire.ProcessRoleWatchWait, CPUPercent: p1, ProcessKey: "tillr-watch-wait:2001:6000"},
+				wire.ProcessCPUEntry{PID: 2002, Role: wire.ProcessRoleWatchWait, CPUPercent: p2, ProcessKey: "tillr-watch-wait:2002:6100"},
 			)
 		}
 		if notices := h.pending(); len(notices) != 0 {
@@ -210,9 +210,9 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		)
 		for range 10 {
 			h.append(
-				drain.ProcessCPUEntry{PID: 1001, Role: drain.ProcessRoleDrainLoop, CPUPercent: 150, ProcessKey: "drain-loop:1001:5000"},
-				drain.ProcessCPUEntry{PID: 41820, Role: drain.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: watchKey},
-				drain.ProcessCPUEntry{PID: 41835, Role: drain.ProcessRoleViewServe, CPUPercent: 120, ProcessKey: viewKey},
+				wire.ProcessCPUEntry{PID: 1001, Role: wire.ProcessRoleDrainLoop, CPUPercent: 150, ProcessKey: "drain-loop:1001:5000"},
+				wire.ProcessCPUEntry{PID: 41820, Role: wire.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: watchKey},
+				wire.ProcessCPUEntry{PID: 41835, Role: wire.ProcessRoleViewServe, CPUPercent: 120, ProcessKey: viewKey},
 			)
 		}
 		notices := h.pending()
@@ -247,9 +247,9 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 
 		// Drop tillr-view-serve to 50% while tillr-watch-wait stays at 133%: view resolves, watch stays open.
 		dropSeq := h.append(
-			drain.ProcessCPUEntry{PID: 1001, Role: drain.ProcessRoleDrainLoop, CPUPercent: 10, ProcessKey: "drain-loop:1001:5000"},
-			drain.ProcessCPUEntry{PID: 41820, Role: drain.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: watchKey},
-			drain.ProcessCPUEntry{PID: 41835, Role: drain.ProcessRoleViewServe, CPUPercent: 50, ProcessKey: viewKey},
+			wire.ProcessCPUEntry{PID: 1001, Role: wire.ProcessRoleDrainLoop, CPUPercent: 10, ProcessKey: "drain-loop:1001:5000"},
+			wire.ProcessCPUEntry{PID: 41820, Role: wire.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: watchKey},
+			wire.ProcessCPUEntry{PID: 41835, Role: wire.ProcessRoleViewServe, CPUPercent: 50, ProcessKey: viewKey},
 		)
 		afterDrop := h.pending()
 		if len(afterDrop) != 1 || afterDrop[0].Bundle.Subject != watchKey {
@@ -270,8 +270,8 @@ func TestDrainProcessCPUHighRule(t *testing.T) {
 		// tillr-watch-wait exits and a new watcher reuses PID 41820 with a newer startTime:
 		// the old episode resolves immediately and the new process starts its own streak at 1.
 		exitSeq := h.append(
-			drain.ProcessCPUEntry{PID: 1001, Role: drain.ProcessRoleDrainLoop, CPUPercent: 10, ProcessKey: "drain-loop:1001:5000"},
-			drain.ProcessCPUEntry{PID: 41820, Role: drain.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:41820:99999999"},
+			wire.ProcessCPUEntry{PID: 1001, Role: wire.ProcessRoleDrainLoop, CPUPercent: 10, ProcessKey: "drain-loop:1001:5000"},
+			wire.ProcessCPUEntry{PID: 41820, Role: wire.ProcessRoleWatchWait, CPUPercent: 133, ProcessKey: "tillr-watch-wait:41820:99999999"},
 		)
 		afterExit := h.pending()
 		if len(afterExit) != 0 {

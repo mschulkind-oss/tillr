@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -60,7 +60,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		if trunkBefore == "" {
 			trunkBefore = fmt.Sprintf("33333333333333333333333333333333%08x", seqNum)
 		}
-		body, err := json.Marshal(land.Landing{
+		body, err := json.Marshal(wire.Landing{
 			LandingID:     fmt.Sprintf("landing_%s_%d", itemID, seqNum),
 			ItemID:        itemID,
 			RunID:         fmt.Sprintf("run-%s-%d", itemID, seqNum),
@@ -78,7 +78,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		}
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       land.LandingKind,
+				Kind:       wire.LandingKind,
 				ObjectType: "item",
 				ObjectID:   &itemID,
 				At:         at,
@@ -118,30 +118,30 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	}
 
 	// 1. One and two squash conflicts stay quiet (no alert).
-	appendLanding("item-a", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in docs/design/tillr-watch.md"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in docs/design/tillr-watch.md"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("1 squash conflict opened notice: %+v", notices)
 	}
 	now = now.Add(12 * time.Minute)
-	appendLanding("item-a", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in docs/design/tillr-watch.md"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in docs/design/tillr-watch.md"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("2 squash conflicts opened notice: %+v", notices)
 	}
 
 	// 2. A landing in between resets the consecutive count, so four squash conflicts split
 	// 2-before-landed and 2-after-landed open no alert.
-	appendLanding("item-between", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-10*time.Minute))
-	appendLanding("item-between", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-5*time.Minute))
-	appendLanding("item-between", land.ResultLanded, "", nil, now.Add(-3*time.Minute))
-	appendLanding("item-between", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-2*time.Minute))
-	appendLanding("item-between", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now)
+	appendLanding("item-between", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-10*time.Minute))
+	appendLanding("item-between", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-5*time.Minute))
+	appendLanding("item-between", wire.ResultLanded, "", nil, now.Add(-3*time.Minute))
+	appendLanding("item-between", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now.Add(-2*time.Minute))
+	appendLanding("item-between", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in shared.go"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("squash conflicts separated by a landed event opened notice: %+v", notices)
 	}
 
 	// 3. A transient non-landing refusal (result == "refused") does not reset item-a's 2-conflict streak.
 	now = now.Add(5 * time.Minute)
-	appendLanding("item-a", land.ResultRefused, "trunk-worktree-uncommitted", []string{"dirty.go"}, now)
+	appendLanding("item-a", wire.ResultRefused, "trunk-worktree-uncommitted", []string{"dirty.go"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("refused landing after 2 conflicts opened notice: %+v", notices)
 	}
@@ -153,7 +153,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		"CONFLICT (content): Merge conflict in tools/tillr/watch/bundle.go",
 	}
 	wantPaths := strings.Join(thirdPaths, ", ")
-	appendLanding("item-a", land.ResultSquashConflict, "", thirdPaths, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", thirdPaths, now)
 	opened := pending()
 	if len(opened) != 1 || opened[0].Bundle.RuleID != ruleID || opened[0].Bundle.Subject != "item-a" || opened[0].Bundle.Severity != "warning" {
 		t.Fatalf("want 1 warning notice for item-a at 3rd squash conflict, got %+v", opened)
@@ -174,10 +174,10 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	// 5. A fourth consecutive squash conflict on item-a updates the same episode in place,
 	// while three consecutive conflicts on item-b open an independent episode.
 	now = now.Add(21 * time.Minute)
-	appendLanding("item-a", land.ResultSquashConflict, "", thirdPaths, now)
-	appendLanding("item-b", land.ResultSquashConflict, "", []string{"other.go"}, now.Add(-4*time.Minute))
-	appendLanding("item-b", land.ResultSquashConflict, "", []string{"other.go"}, now.Add(-2*time.Minute))
-	appendLanding("item-b", land.ResultSquashConflict, "", []string{"other.go"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", thirdPaths, now)
+	appendLanding("item-b", wire.ResultSquashConflict, "", []string{"other.go"}, now.Add(-4*time.Minute))
+	appendLanding("item-b", wire.ResultSquashConflict, "", []string{"other.go"}, now.Add(-2*time.Minute))
+	appendLanding("item-b", wire.ResultSquashConflict, "", []string{"other.go"}, now)
 	both := pending()
 	bySubject := map[string]watch.Notice{}
 	for _, n := range both {
@@ -207,7 +207,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	)
 	for i := 0; i < 5; i++ {
 		now = now.Add(time.Second)
-		appendLandingPairTo(s, "item-repeat", land.ResultSquashConflict, "", sameHead, sameTrunk, []string{"shared.go"}, now)
+		appendLandingPairTo(s, "item-repeat", wire.ResultSquashConflict, "", sameHead, sameTrunk, []string{"shared.go"}, now)
 	}
 	for _, n := range pending() {
 		if n.Bundle.Subject == "item-repeat" {
@@ -216,7 +216,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	}
 	// A conflict after a trunk move (2nd distinct pair) stays below threshold 3.
 	now = now.Add(time.Second)
-	appendLandingPairTo(s, "item-repeat", land.ResultSquashConflict, "", sameHead, movedTrunk, []string{"shared.go"}, now)
+	appendLandingPairTo(s, "item-repeat", wire.ResultSquashConflict, "", sameHead, movedTrunk, []string{"shared.go"}, now)
 	for _, n := range pending() {
 		if n.Bundle.Subject == "item-repeat" {
 			t.Fatalf("2 distinct (head_sha, trunk_before) pairs fired alert: %+v", n)
@@ -224,7 +224,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	}
 	// A conflict after a repair (3rd distinct pair) reaches threshold 3 and fires.
 	now = now.Add(time.Second)
-	appendLandingPairTo(s, "item-repeat", land.ResultSquashConflict, "", repairedHead, movedTrunk, []string{"shared.go"}, now)
+	appendLandingPairTo(s, "item-repeat", wire.ResultSquashConflict, "", repairedHead, movedTrunk, []string{"shared.go"}, now)
 	repeatFound := false
 	for _, n := range pending() {
 		if n.Bundle.Subject == "item-repeat" {
@@ -235,11 +235,11 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 		t.Fatalf("expected item-repeat to fire after 3 distinct (head_sha, trunk_before) pairs")
 	}
 	now = now.Add(time.Second)
-	appendLanding("item-repeat", land.ResultLanded, "", nil, now)
+	appendLanding("item-repeat", wire.ResultLanded, "", nil, now)
 
 	// 7. A clean landing on item-a resolves item-a's episode while item-b remains open.
 	now = now.Add(10 * time.Minute)
-	appendLanding("item-a", land.ResultLanded, "", nil, now)
+	appendLanding("item-a", wire.ResultLanded, "", nil, now)
 	afterLanded := pending()
 	if len(afterLanded) != 1 || afterLanded[0].Bundle.Subject != "item-b" {
 		t.Fatalf("want item-a resolved on landed and item-b still open, got %+v", afterLanded)
@@ -293,7 +293,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	}
 
 	// 11:37 AM ET (conflict #1): opens land-squash-conflict only (routed to triage); foreground stays quiet.
-	appendLandingTo(allStore, incidentItem, land.ResultSquashConflict, "", incidentPaths, replayNow)
+	appendLandingTo(allStore, incidentItem, wire.ResultSquashConflict, "", incidentPaths, replayNow)
 	n1 := evalAndConfirm("tillr-triage")
 	if len(n1) != 1 || n1[0].Bundle.RuleID != "land-squash-conflict" {
 		t.Fatalf("conflict #1: want only land-squash-conflict for tillr-triage, got %+v", n1)
@@ -304,14 +304,14 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 
 	// 11:49 AM ET (conflict #2): no new foreground wake.
 	replayNow = replayNow.Add(12 * time.Minute)
-	appendLandingTo(allStore, incidentItem, land.ResultSquashConflict, "", incidentPaths, replayNow)
+	appendLandingTo(allStore, incidentItem, wire.ResultSquashConflict, "", incidentPaths, replayNow)
 	if n2 := evalAndConfirm("foreground"); len(n2) != 0 {
 		t.Fatalf("conflict #2: want 0 new notices, got %+v", n2)
 	}
 
 	// 12:02 PM ET (conflict #3): wakes foreground with land-repeated-squash-conflicts.
 	replayNow = replayNow.Add(13 * time.Minute)
-	appendLandingTo(allStore, incidentItem, land.ResultSquashConflict, "", incidentPaths, replayNow)
+	appendLandingTo(allStore, incidentItem, wire.ResultSquashConflict, "", incidentPaths, replayNow)
 	n3 := evalAndConfirm("foreground")
 	if len(n3) != 1 || n3[0].Bundle.RuleID != ruleID || n3[0].Bundle.Subject != incidentItem ||
 		!strings.Contains(n3[0].Bundle.Guidance.Summary, incidentItem) ||
@@ -322,14 +322,14 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 
 	// 12:23 PM ET (conflict #4): counts in place without opening a duplicate notice.
 	replayNow = replayNow.Add(21 * time.Minute)
-	appendLandingTo(allStore, incidentItem, land.ResultSquashConflict, "", incidentPaths, replayNow)
+	appendLandingTo(allStore, incidentItem, wire.ResultSquashConflict, "", incidentPaths, replayNow)
 	if n4 := evalAndConfirm("foreground"); len(n4) != 0 {
 		t.Fatalf("conflict #4: want 0 duplicate notices, got %+v", n4)
 	}
 
 	// Subsequent clean landing resolves both open alerts.
 	replayNow = replayNow.Add(10 * time.Minute)
-	appendLandingTo(allStore, incidentItem, land.ResultLanded, "", nil, replayNow)
+	appendLandingTo(allStore, incidentItem, wire.ResultLanded, "", nil, replayNow)
 	if _, err := allEval.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}

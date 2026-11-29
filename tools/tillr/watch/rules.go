@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/eventcontract"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -281,10 +281,17 @@ func EncodeRules(rules []Rule) ([]byte, error) {
 	return toml.Marshal(map[string]any{"rule": tables})
 }
 
+// extraRuleKinds adds kinds beyond the embedded contract manifest. Production
+// leaves it nil; tests set it to accept fixture kinds.
+var extraRuleKinds = func() map[string]bool { return nil }
+
 func registeredRuleKinds() map[string]bool {
 	kinds := make(map[string]bool)
-	for _, kind := range event.Kinds() {
-		kinds[kind.Name] = true
+	for _, kind := range eventcontract.Kinds() {
+		kinds[kind] = true
+	}
+	for kind := range extraRuleKinds() {
+		kinds[kind] = true
 	}
 	return kinds
 }

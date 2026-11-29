@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -68,7 +67,7 @@ func TestDrainItemFaultRule(t *testing.T) {
 
 	fault := func(item, detail string) {
 		t.Helper()
-		appendEvent(faults.HeldKind, item, faults.Hold{ItemID: item, Reason: "decision-collision", Detail: detail})
+		appendEvent(wire.ItemFaultHeldKind, item, wire.ItemFaultHold{ItemID: item, Reason: "decision-collision", Detail: detail})
 	}
 
 	appendEvent("drain.refusal", "item-a", map[string]string{"item_id": "item-a", "reason": "test refusal"})
@@ -132,7 +131,7 @@ func TestDrainRepeatedVerifierRefusalsRule(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Append(event.Event{Kind: drain.RefusalKind, ObjectType: "run", ObjectID: &run, At: at, Payload: body})
+			_, err := tx.Append(event.Event{Kind: wire.RefusalKind, ObjectType: "run", ObjectID: &run, At: at, Payload: body})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -150,17 +149,17 @@ func TestDrainRepeatedVerifierRefusalsRule(t *testing.T) {
 		return notices
 	}
 
-	refuse("item-a", drain.RefusalVerifyNotDone, now.Add(-25*time.Hour))
+	refuse("item-a", wire.RefusalVerifyNotDone, now.Add(-25*time.Hour))
 	for i := 4; i > 0; i-- {
-		refuse("item-a", drain.RefusalVerifyNotDone, now.Add(-time.Duration(i)*time.Hour))
+		refuse("item-a", wire.RefusalVerifyNotDone, now.Add(-time.Duration(i)*time.Hour))
 	}
-	refuse("item-b", drain.RefusalVerifyNotDone, now)
-	refuse("item-a", drain.RefusalGate, now)
+	refuse("item-b", wire.RefusalVerifyNotDone, now)
+	refuse("item-a", wire.RefusalGate, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("four verifier refusals in the window for one item should stay quiet, got %+v", notices)
 	}
 
-	refuse("item-a", drain.RefusalVerifyNotDone, now)
+	refuse("item-a", wire.RefusalVerifyNotDone, now)
 	notices := pending()
 	if len(notices) != 1 || notices[0].Bundle.Subject != "item-a" {
 		t.Fatalf("want one notice for item-a at five verifier refusals, got %+v", notices)
@@ -172,7 +171,7 @@ func TestDrainRepeatedVerifierRefusalsRule(t *testing.T) {
 		t.Fatalf("notice lacks count or guidance on new findings and splitting: %+v", guidance)
 	}
 
-	refuse("item-a", drain.RefusalVerifyNotDone, now)
+	refuse("item-a", wire.RefusalVerifyNotDone, now)
 	if again := pending(); len(again) != 1 || again[0].AlertID != notices[0].AlertID {
 		t.Fatalf("sixth refusal should keep the same alert open, got %+v", again)
 	}
@@ -326,7 +325,7 @@ func TestDrainRevertRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Append(event.Event{Kind: drain.RevertKind, ObjectType: "landing", ObjectID: &landing, At: now, Payload: body})
+				_, err := tx.Append(event.Event{Kind: wire.RevertKind, ObjectType: "landing", ObjectID: &landing, At: now, Payload: body})
 				return err
 			}); err != nil {
 				t.Fatal(err)

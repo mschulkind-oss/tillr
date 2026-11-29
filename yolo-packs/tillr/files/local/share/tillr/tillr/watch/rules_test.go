@@ -44,6 +44,18 @@ func put(t *testing.T, dir, name, text string) string {
 	return path
 }
 
+// Tests register fixture kinds in the process event registry; accept them as
+// rule kinds the way production accepts only the embedded manifest.
+func init() {
+	extraRuleKinds = func() map[string]bool {
+		kinds := map[string]bool{}
+		for _, k := range event.Kinds() {
+			kinds[k.Name] = true
+		}
+		return kinds
+	}
+}
+
 func register(t *testing.T, kinds ...string) {
 	t.Helper()
 	for _, kind := range kinds {

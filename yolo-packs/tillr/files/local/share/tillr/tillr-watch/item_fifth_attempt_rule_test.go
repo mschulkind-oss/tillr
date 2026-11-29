@@ -7,14 +7,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	_ "github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -103,7 +102,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 			"item_id":      itemID,
 			"run_id":       runID,
 			"verdict_id":   "verdict_" + runID,
-			"result":       land.ResultLanded,
+			"result":       wire.ResultLanded,
 			"base_sha":     "1111111111111111111111111111111111111111",
 			"head_sha":     "2222222222222222222222222222222222222222",
 			"trunk_before": "1111111111111111111111111111111111111111",

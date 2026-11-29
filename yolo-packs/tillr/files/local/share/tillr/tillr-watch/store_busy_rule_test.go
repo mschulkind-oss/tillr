@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -43,10 +43,10 @@ func TestDrainStoreBusyRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(notices) != 0 {
-		t.Fatalf("expected no notice before any %s event, got %+v", drain.StoreBusyKind, notices)
+		t.Fatalf("expected no notice before any %s event, got %+v", wire.StoreBusyKind, notices)
 	}
 
-	body, err := json.Marshal(drain.StoreBusyFact{
+	body, err := json.Marshal(wire.StoreBusyFact{
 		Operation: "session-heartbeat",
 		WaitedMS:  5000,
 		SessionID: "sess-1",
@@ -58,7 +58,7 @@ func TestDrainStoreBusyRule(t *testing.T) {
 	sessionID := "sess-1"
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Append(event.Event{
-			Kind:       drain.StoreBusyKind,
+			Kind:       wire.StoreBusyKind,
 			ObjectType: "session",
 			ObjectID:   &sessionID,
 			At:         now,
@@ -77,7 +77,7 @@ func TestDrainStoreBusyRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(notices) != 1 {
-		t.Fatalf("expected 1 notice after %s event, got %+v", drain.StoreBusyKind, notices)
+		t.Fatalf("expected 1 notice after %s event, got %+v", wire.StoreBusyKind, notices)
 	}
 	checkText := strings.Join(notices[0].Bundle.Guidance.Check, " ")
 	if !strings.Contains(checkText, "/proc/locks") || !strings.Contains(checkText, "-shm") {

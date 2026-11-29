@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -52,7 +52,7 @@ func TestDrainPlanOutputUnparseableRule(t *testing.T) {
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.RefusalKind,
+				Kind:       wire.RefusalKind,
 				ObjectType: "run",
 				ObjectID:   &runID,
 				At:         now,
@@ -81,15 +81,15 @@ func TestDrainPlanOutputUnparseableRule(t *testing.T) {
 	}
 
 	// Unrelated refusals do not open an alert.
-	appendRefusal("run-1", "item-other", drain.RefusalNodeOutput, "node-output-missing: first.findings: file missing")
-	appendRefusal("run-2", "item-other", drain.RefusalGate, "gate failed")
+	appendRefusal("run-1", "item-other", wire.RefusalNodeOutput, "node-output-missing: first.findings: file missing")
+	appendRefusal("run-2", "item-other", wire.RefusalGate, "gate failed")
 	if notices := evaluatePending(); len(notices) != 0 {
 		t.Fatalf("unrelated refusals opened notices: %+v", notices)
 	}
 
 	// An unparseable plan output refusal opens an alert naming the item and parse error.
 	const parseErr = "json: cannot unmarshal string into Go value of type drain.deliveryDecision"
-	appendRefusal("run-3", "item-a", drain.RefusalPlanOutput, parseErr)
+	appendRefusal("run-3", "item-a", wire.RefusalPlanOutput, parseErr)
 	notices := evaluatePending()
 	if len(notices) != 1 {
 		t.Fatalf("want 1 notice, got %d: %+v", len(notices), notices)

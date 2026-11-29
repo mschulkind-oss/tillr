@@ -7,7 +7,8 @@
     "reads": [
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
-      "tools/tillr-drain/"
+      "tools/tillr-drain/",
+      "tools/tillr-watch/rules/"
     ],
     "read_tests": {
       "config/tillr/brief-template.md": [
@@ -15,6 +16,11 @@
       ],
       "tools/tillr-drain/": [
         "TestArchitecture"
+      ],
+      "tools/tillr-watch/rules/": [
+        "TestDrainRepeatedItemConflictsRuleCountsDistinctConflictIDsAcrossRetryReraise",
+        "TestShippedBackendClosedRuleWithRealProducers",
+        "TestShippedRestartUnansweredRuleWithRealProducer"
       ]
     }
   },

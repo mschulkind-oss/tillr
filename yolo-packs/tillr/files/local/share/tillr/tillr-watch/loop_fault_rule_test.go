@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -92,14 +92,14 @@ func TestDrainLoopFaultRule(t *testing.T) {
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("empty store opened notices: %+v", notices)
 	}
-	appendEvent(drain.LoopPassKind, "session", "sess-pass", now, drain.LoopPassFact{SessionID: "sess-pass"})
-	loopEnded("sess-clean", drain.StopOperatorStop, "asked to stop", 0, now)
-	loopEnded("sess-old", drain.StopFault, "expired fault exit", 5, now.Add(-2*time.Hour))
+	appendEvent(wire.LoopPassKind, "session", "sess-pass", now, wire.LoopPassFact{SessionID: "sess-pass"})
+	loopEnded("sess-clean", wire.StopOperatorStop, "asked to stop", 0, now)
+	loopEnded("sess-old", wire.StopFault, "expired fault exit", 5, now.Add(-2*time.Hour))
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("unrelated, clean-stop, or expired events opened notices: %+v", notices)
 	}
 
-	loopEnded("sess-1405", drain.StopFault, "tillr-run exec could not run run-x: exit status 5", 5, now)
+	loopEnded("sess-1405", wire.StopFault, "tillr-run exec could not run run-x: exit status 5", 5, now)
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != "global" {
 		t.Fatalf("want one global notice after loop fault exit, got %+v", first)
@@ -115,7 +115,7 @@ func TestDrainLoopFaultRule(t *testing.T) {
 	}
 
 	now = now.Add(22 * time.Minute)
-	loopEnded("", drain.StopFault, "repeat loop fault without session_id", 1, now)
+	loopEnded("", wire.StopFault, "repeat loop fault without session_id", 1, now)
 	repeated := pending()
 	if len(repeated) != 1 || repeated[0].AlertID != first[0].AlertID {
 		t.Fatalf("repeat loop fault inside window should keep one episode: first %+v, repeated %+v", first, repeated)
@@ -127,7 +127,7 @@ func TestDrainLoopFaultRule(t *testing.T) {
 	}
 
 	now = now.Add(2*time.Hour + 23*time.Minute)
-	loopEnded("sess-1751", drain.StopFault, "later loop fault at 5:51 PM ET", 1, now)
+	loopEnded("sess-1751", wire.StopFault, "later loop fault at 5:51 PM ET", 1, now)
 	reopened := pending()
 	if len(reopened) != 1 || reopened[0].AlertID == first[0].AlertID {
 		t.Fatalf("later fault after resolution should open a new episode: first %+v, reopened %+v", first[0], reopened)

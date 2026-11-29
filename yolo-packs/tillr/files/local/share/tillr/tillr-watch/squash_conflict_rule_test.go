@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -50,7 +49,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 	appendLanding := func(itemID, result, reason string, conflicts []string, at time.Time) {
 		t.Helper()
 		seqNum++
-		body, err := json.Marshal(land.Landing{
+		body, err := json.Marshal(wire.Landing{
 			LandingID:     fmt.Sprintf("landing_%s_%d", itemID, seqNum),
 			ItemID:        itemID,
 			RunID:         fmt.Sprintf("run-%s-%d", itemID, seqNum),
@@ -68,7 +67,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       land.LandingKind,
+				Kind:       wire.LandingKind,
 				ObjectType: "item",
 				ObjectID:   &itemID,
 				At:         at,
@@ -105,7 +104,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 	runID := "run-unrelated"
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		_, err := tx.Append(event.Event{
-			Kind:       drain.RefusalKind,
+			Kind:       wire.RefusalKind,
 			ObjectType: "run",
 			ObjectID:   &runID,
 			At:         now,
@@ -115,15 +114,15 @@ func TestLandSquashConflictRule(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	appendLanding("item-clean", land.ResultLanded, "", nil, now)
-	appendLanding("item-refused", land.ResultRefused, "trunk-worktree-uncommitted", []string{"dirty.go"}, now)
-	appendLanding("item-expired", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in old.go"}, now.Add(-2*time.Hour))
+	appendLanding("item-clean", wire.ResultLanded, "", nil, now)
+	appendLanding("item-refused", wire.ResultRefused, "trunk-worktree-uncommitted", []string{"dirty.go"}, now)
+	appendLanding("item-expired", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in old.go"}, now.Add(-2*time.Hour))
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("non-conflict, unrelated, or expired events opened notices: %+v", notices)
 	}
 
 	// A squash-conflict landing opens one foreground notice for that item.
-	appendLanding("item-a", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in base.txt"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in base.txt"}, now)
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != "item-a" || first[0].Bundle.Severity != "warning" {
 		t.Fatalf("want one warning notice for item-a after squash conflict, got %+v", first)
@@ -133,7 +132,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 	doText := strings.Join(guidance.Do, " ")
 	if !strings.Contains(guidance.Summary, "item-a") ||
 		!strings.Contains(strings.ToLower(guidance.Summary), "squash conflict") ||
-		!strings.Contains(checkText, land.LandingKind) ||
+		!strings.Contains(checkText, wire.LandingKind) ||
 		!strings.Contains(checkText, "conflict_paths") ||
 		!strings.Contains(checkText, "tillr drain why item-a") ||
 		!strings.Contains(doText, "item-a") {
@@ -143,9 +142,9 @@ func TestLandSquashConflictRule(t *testing.T) {
 	// A repeat squash conflict (or a refused retry) on item-a keeps the same episode,
 	// while a squash conflict on item-b opens a separate episode.
 	now = now.Add(4 * time.Minute)
-	appendLanding("item-a", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in base.txt"}, now)
-	appendLanding("item-a", land.ResultRefused, "trunk-worktree-uncommitted", []string{"base.txt"}, now.Add(30*time.Second))
-	appendLanding("item-b", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in other.txt"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in base.txt"}, now)
+	appendLanding("item-a", wire.ResultRefused, "trunk-worktree-uncommitted", []string{"base.txt"}, now.Add(30*time.Second))
+	appendLanding("item-b", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in other.txt"}, now)
 	now = now.Add(time.Minute)
 	both := pending()
 	bySubject := map[string]watch.Notice{}
@@ -158,7 +157,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 
 	// Once item-a's conflict repair lands cleanly, item-a's episode resolves while item-b remains open.
 	now = now.Add(5 * time.Minute)
-	appendLanding("item-a", land.ResultLanded, "", nil, now)
+	appendLanding("item-a", wire.ResultLanded, "", nil, now)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +168,7 @@ func TestLandSquashConflictRule(t *testing.T) {
 
 	// A later squash conflict on item-a opens a fresh episode with a new AlertID.
 	now = now.Add(2 * time.Minute)
-	appendLanding("item-a", land.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in second.txt"}, now)
+	appendLanding("item-a", wire.ResultSquashConflict, "", []string{"CONFLICT (content): Merge conflict in second.txt"}, now)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -206,19 +205,19 @@ func TestLandSquashConflictRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	itemC := "item-c"
-	body, err := json.Marshal(land.Landing{
+	body, err := json.Marshal(wire.Landing{
 		LandingID:     "landing_item-c_1",
 		ItemID:        itemC,
 		RunID:         "run-item-c-1",
 		VerdictID:     "verdict-c-1",
-		Result:        land.ResultSquashConflict,
+		Result:        wire.ResultSquashConflict,
 		ConflictPaths: []string{"CONFLICT (content): Merge conflict in c.go"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := allStore.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: land.LandingKind, ObjectType: "item", ObjectID: &itemC, At: now, Payload: body})
+		_, err := tx.Append(event.Event{Kind: wire.LandingKind, ObjectType: "item", ObjectID: &itemC, At: now, Payload: body})
 		return err
 	}); err != nil {
 		t.Fatal(err)

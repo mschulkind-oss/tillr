@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	_ "github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"

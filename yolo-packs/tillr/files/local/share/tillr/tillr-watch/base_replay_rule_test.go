@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -65,7 +65,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 	overlapRule := allRules[overlapIdx]
 	slowRule := allRules[slowIdx]
 
-	wantEvents := []string{drain.BaseReplayStartedKind, drain.BaseReplayEndedKind}
+	wantEvents := []string{wire.BaseReplayStartedKind, wire.BaseReplayEndedKind}
 	if overlapRule.Scope != "core" || overlapRule.Severity != "warning" || !overlapRule.Enabled ||
 		overlapRule.Delivery.Receiver != "foreground" ||
 		!slices.Equal(overlapRule.Delivery.AlsoNotify, []string{"subscribers"}) ||
@@ -96,7 +96,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 
 	appendStarted := func(ctx context.Context, t *testing.T, st *store.Store, runID, itemID, baseSHA string, checks []string, activeReplays int, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(drain.BaseReplayStartedPayload{
+		body, err := json.Marshal(wire.BaseReplayStartedPayload{
 			BaseSHA:       baseSHA,
 			ItemID:        itemID,
 			RunID:         runID,
@@ -112,7 +112,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		}
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.BaseReplayStartedKind,
+				Kind:       wire.BaseReplayStartedKind,
 				ObjectType: objectType,
 				ObjectID:   &objectID,
 				At:         at,
@@ -126,7 +126,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 
 	appendEnded := func(ctx context.Context, t *testing.T, st *store.Store, runID, itemID, baseSHA string, checks []string, outcome string, elapsedMS int64, activeReplays int, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(drain.BaseReplayEndedPayload{
+		body, err := json.Marshal(wire.BaseReplayEndedPayload{
 			BaseSHA:       baseSHA,
 			ItemID:        itemID,
 			RunID:         runID,
@@ -144,7 +144,7 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		}
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.BaseReplayEndedKind,
+				Kind:       wire.BaseReplayEndedKind,
 				ObjectType: objectType,
 				ObjectID:   &objectID,
 				At:         at,

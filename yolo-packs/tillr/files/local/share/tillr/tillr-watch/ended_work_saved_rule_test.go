@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -72,7 +72,7 @@ func TestDrainEndedWorkSavedRule(t *testing.T) {
 		}
 	}
 	save := func(runID, itemID, state string) {
-		appendKind("drain.ended-work-saved", runID, drain.EndedWorkSaved{
+		appendKind("drain.ended-work-saved", runID, wire.EndedWorkSaved{
 			RunID: runID, ItemID: itemID, ItemState: state, LaneID: "lane-1",
 			Ref: "refs/tillr/ended/" + runID, Repository: "/repo", Reason: "ended-item-lane",
 			KeptFiles: 1, KeptBytes: 2,

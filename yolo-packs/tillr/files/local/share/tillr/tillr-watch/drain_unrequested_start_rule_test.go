@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -100,7 +100,7 @@ func TestDrainUnrequestedStartRule(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Append(event.Event{Kind: restart.BuildKind, ObjectType: "build", At: now, Payload: []byte(tc.payload)})
+				_, err := tx.Append(event.Event{Kind: wire.BuildStartedKind, ObjectType: "build", At: now, Payload: []byte(tc.payload)})
 				return err
 			}); err != nil {
 				t.Fatal(err)

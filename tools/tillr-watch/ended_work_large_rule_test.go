@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -47,7 +47,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		t.Fatalf("tillr watch lint failed (%d): stdout=%q stderr=%q", code, lintOut.String(), lintErr.String())
 	}
 
-	newHarness := func(t *testing.T, rules []watch.Rule, now time.Time) (context.Context, *store.Store, func(time.Time, drain.EndedWorkSaved), func() []watch.Notice) {
+	newHarness := func(t *testing.T, rules []watch.Rule, now time.Time) (context.Context, *store.Store, func(time.Time, wire.EndedWorkSaved), func() []watch.Notice) {
 		t.Helper()
 		ctx := context.Background()
 		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
@@ -59,7 +59,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		appendSaved := func(at time.Time, payload drain.EndedWorkSaved) {
+		appendSaved := func(at time.Time, payload wire.EndedWorkSaved) {
 			t.Helper()
 			body, err := json.Marshal(payload)
 			if err != nil {
@@ -115,7 +115,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 	}
 
 	// Small scratch save, exact boundary save, and out-of-window large save must not alert.
-	appendSaved(now, drain.EndedWorkSaved{
+	appendSaved(now, wire.EndedWorkSaved{
 		RunID:      "run-small-a1-n1",
 		ItemID:     "item-small",
 		ItemState:  "closed",
@@ -126,7 +126,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		KeptFiles:  1,
 		KeptBytes:  2,
 	})
-	appendSaved(now, drain.EndedWorkSaved{
+	appendSaved(now, wire.EndedWorkSaved{
 		RunID:      "run-boundary-a1-n1",
 		ItemID:     "item-boundary",
 		ItemState:  "closed",
@@ -137,7 +137,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		KeptFiles:  10,
 		KeptBytes:  limitByte,
 	})
-	appendSaved(now.Add(-25*time.Hour), drain.EndedWorkSaved{
+	appendSaved(now.Add(-25*time.Hour), wire.EndedWorkSaved{
 		RunID:      "run-old-large-a1-n1",
 		ItemID:     "item-old",
 		ItemState:  "closed",
@@ -154,7 +154,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 
 	// Oversized save over the 1 MiB limit must alert across config/tillr/watch.
 	const largeRef = "refs/tillr/ended/run-large-a1-n1"
-	appendSaved(now, drain.EndedWorkSaved{
+	appendSaved(now, wire.EndedWorkSaved{
 		RunID:      "run-large-a1-n1",
 		ItemID:     "item-closed-large",
 		ItemState:  "closed",

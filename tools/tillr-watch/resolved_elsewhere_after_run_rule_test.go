@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-item/item"
-	tillrrun "github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -32,7 +31,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
 		len(rule.Delivery.AlsoNotify) != 0 ||
-		!slices.Equal(rule.Reads.Events, []string{tillrrun.AllocateKind, item.UpdateKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.AllocateKind, wire.UpdateKind}) ||
 		!slices.Equal(rule.Reads.Projections, []string{"items"}) ||
 		rule.When.GroupBy != "item_id" ||
 		rule.When.Pattern != watch.PredicateMatch ||
@@ -77,7 +76,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		id := laneID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       tillrrun.AllocateKind,
+				Kind:       wire.AllocateKind,
 				ObjectType: "lane",
 				ObjectID:   &id,
 				At:         at,
@@ -113,7 +112,7 @@ func TestResolvedElsewhereAfterRunRule(t *testing.T) {
 		id := itemID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       item.UpdateKind,
+				Kind:       wire.UpdateKind,
 				ObjectType: "item",
 				ObjectID:   &id,
 				At:         at,

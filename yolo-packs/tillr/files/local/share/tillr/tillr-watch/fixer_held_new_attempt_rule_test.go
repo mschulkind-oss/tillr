@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	tillrrun "github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -115,7 +114,7 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 1. Ordinary run.allocate without a prior drain.fixer-attached stays quiet.
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-plain-a2", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-plain-a2", map[string]any{
 		"item_id": "item-plain", "run_id": "run-item-plain-a2", "lane_id": "lane-1", "seat": "build",
 	}, now)
 	if got := pendingSubjects(); len(got) != 0 {
@@ -123,10 +122,10 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 2. Fixer/defect attachment with kept_candidate: false never arms.
-	appendEvent(drain.FixerAttachedKind, "run", "fixer-main-111111111111", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "fixer-main-111111111111", map[string]any{
 		"item_id": "fixer-main-111111111111", "fixer_item": "fixer-main-111111111111", "kept_candidate": false,
 	}, now)
-	appendEvent(tillrrun.AllocateKind, "run", "run-fixer-main-111111111111-a2", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-fixer-main-111111111111-a2", map[string]any{
 		"item_id": "fixer-main-111111111111", "run_id": "run-fixer-main-111111111111-a2", "lane_id": "lane-1", "seat": "build",
 	}, now)
 	if got := pendingSubjects(); len(got) != 0 {
@@ -134,16 +133,16 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 3. Re-gated after hold via gate.started -> legitimate retry stays quiet.
-	appendEvent(drain.FixerAttachedKind, "run", "run-item-gated-start-a1", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "run-item-gated-start-a1", map[string]any{
 		"item_id": "item-gated-start", "run_id": "run-item-gated-start-a1", "lane_id": "lane-1",
 		"fixer_item": "fixer-main-111111111111", "kept_candidate": true,
 	}, now)
 	now = now.Add(2 * time.Hour)
-	appendEvent(drain.GateStartedKind, "run", "run-item-gated-start-a1", map[string]any{
+	appendEvent(wire.GateStartedKind, "run", "run-item-gated-start-a1", map[string]any{
 		"item_id": "item-gated-start", "run_id": "run-item-gated-start-a1", "lane_id": "lane-1",
 	}, now)
 	now = now.Add(5 * time.Minute)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-gated-start-a2", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-gated-start-a2", map[string]any{
 		"item_id": "item-gated-start", "run_id": "run-item-gated-start-a2", "lane_id": "lane-1", "seat": "build",
 	}, now)
 	if got := pendingSubjects(); len(got) != 0 {
@@ -151,16 +150,16 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 4. Re-gated after hold via gate.verdict -> legitimate retry stays quiet.
-	appendEvent(drain.FixerAttachedKind, "run", "run-item-gated-verdict-a1", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "run-item-gated-verdict-a1", map[string]any{
 		"item_id": "item-gated-verdict", "run_id": "run-item-gated-verdict-a1", "lane_id": "lane-1",
 		"fixer_item": "fixer-main-111111111111", "kept_candidate": true,
 	}, now)
 	now = now.Add(time.Hour)
-	appendEvent(drain.GateVerdictKind, "run", "run-item-gated-verdict-a1", map[string]any{
+	appendEvent(wire.GateVerdictKind, "run", "run-item-gated-verdict-a1", map[string]any{
 		"item_id": "item-gated-verdict", "run_id": "run-item-gated-verdict-a1", "lane_id": "lane-1", "result": "failed",
 	}, now)
 	now = now.Add(5 * time.Minute)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-gated-verdict-a2-n1", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-gated-verdict-a2-n1", map[string]any{
 		"item_id": "item-gated-verdict", "run_id": "run-item-gated-verdict-a2-n1", "lane_id": "lane-1", "seat": "plan",
 	}, now)
 	if got := pendingSubjects(); len(got) != 0 {
@@ -168,21 +167,21 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 5. Pre-gate rebase -cfix, review/verify -fresh, and design runs stay quiet while armed.
-	appendEvent(drain.FixerAttachedKind, "run", "run-item-rebased-a1", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "run-item-rebased-a1", map[string]any{
 		"item_id": "item-rebased", "run_id": "run-item-rebased-a1", "lane_id": "lane-1",
 		"fixer_item": "fixer-main-111111111111", "kept_candidate": true,
 	}, now)
 	now = now.Add(30 * time.Minute)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-rebased-a1-cfix", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-rebased-a1-cfix", map[string]any{
 		"item_id": "item-rebased", "run_id": "run-item-rebased-a1-cfix", "lane_id": "lane-1", "seat": "build",
 	}, now)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-rebased-a1-fresh", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-rebased-a1-fresh", map[string]any{
 		"item_id": "item-rebased", "run_id": "run-item-rebased-a1-fresh", "lane_id": "lane-1", "seat": "review",
 	}, now)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-rebased-a1-verify-fresh", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-rebased-a1-verify-fresh", map[string]any{
 		"item_id": "item-rebased", "run_id": "run-item-rebased-a1-verify-fresh", "lane_id": "lane-1", "seat": "verify",
 	}, now)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-rebased-a2", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-rebased-a2", map[string]any{
 		"item_id": "item-rebased", "run_id": "run-item-rebased-a2", "lane_id": "lane-1", "seat": "design",
 	}, now)
 	if got := pendingSubjects(); len(got) != 0 {
@@ -191,12 +190,12 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 
 	// 6. 2026-11-23 incident shape: 3h 58m hold -> new attempt run-item-request-b70a54f954-a2-n1 fires,
 	// and stays open even after the new attempt reaches its own gate.started and gate.verdict.
-	appendEvent(drain.FixerAttachedKind, "run", "run-item-request-b70a54f954-a1-n1", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "run-item-request-b70a54f954-a1-n1", map[string]any{
 		"item_id": "item-request-b70a54f954", "run_id": "run-item-request-b70a54f954-a1-n1", "lane_id": "lane-1",
 		"fixer_item": "fixer-main-111111111111", "kept_candidate": true,
 	}, now)
 	now = now.Add(3*time.Hour + 58*time.Minute)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
 		"item_id": "item-request-b70a54f954", "run_id": "run-item-request-b70a54f954-a2-n1", "lane_id": "lane-2", "seat": "plan",
 	}, now)
 	opened := pending()
@@ -210,11 +209,11 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 
 	// Subsequent gate.started and gate.verdict of the wasted attempt must NOT clear the alert.
 	now = now.Add(10 * time.Minute)
-	appendEvent(drain.GateStartedKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
+	appendEvent(wire.GateStartedKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
 		"item_id": "item-request-b70a54f954", "run_id": "run-item-request-b70a54f954-a2-n1", "lane_id": "lane-2",
 	}, now)
 	now = now.Add(2 * time.Minute)
-	appendEvent(drain.GateVerdictKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
+	appendEvent(wire.GateVerdictKind, "run", "run-item-request-b70a54f954-a2-n1", map[string]any{
 		"item_id": "item-request-b70a54f954", "run_id": "run-item-request-b70a54f954-a2-n1", "lane_id": "lane-2", "result": "passed",
 	}, now)
 	if got := pendingSubjects(); !slices.Equal(got, []string{"item-request-b70a54f954"}) {
@@ -222,12 +221,12 @@ func TestDrainFixerHeldNewAttemptRule(t *testing.T) {
 	}
 
 	// 7. Non-workflow attempt run_id (run-...-a2) also fires when bypassing re-gate.
-	appendEvent(drain.FixerAttachedKind, "run", "run-item-simple-a1", map[string]any{
+	appendEvent(wire.FixerAttachedKind, "run", "run-item-simple-a1", map[string]any{
 		"item_id": "item-simple", "run_id": "run-item-simple-a1", "lane_id": "lane-1",
 		"fixer_item": "fixer-main-111111111111", "kept_candidate": true,
 	}, now)
 	now = now.Add(15 * time.Minute)
-	appendEvent(tillrrun.AllocateKind, "run", "run-item-simple-a2", map[string]any{
+	appendEvent(wire.AllocateKind, "run", "run-item-simple-a2", map[string]any{
 		"item_id": "item-simple", "run_id": "run-item-simple-a2", "lane_id": "lane-3", "seat": "build",
 	}, now)
 	if got := pendingSubjects(); !slices.Equal(got, []string{"item-request-b70a54f954", "item-simple"}) {

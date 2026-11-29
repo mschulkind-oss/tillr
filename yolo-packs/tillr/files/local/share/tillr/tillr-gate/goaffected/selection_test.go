@@ -345,6 +345,7 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// 5. Unplaceable go.mod change triggers floor for module and replacing modules.
+	// tillr-watch no longer replaces tillr-drain, so it is not floored.
 	sel, err = goaffected.SelectAffectedPackages(root, []string{"tools/tillr-drain/go.mod"}, nil, rootGraph, nil)
 	if err != nil {
 		t.Fatalf("SelectAffectedPackages(tillr-drain/go.mod): %v", err)
@@ -358,7 +359,6 @@ func TestSelectionRules(t *testing.T) {
 		"tools/tillr-land",
 		"tools/tillr-store",
 		"tools/tillr-view",
-		"tools/tillr-watch",
 	} {
 		if !floorMods[wantMod] {
 			t.Fatalf("floor_modules %v missing %s", sel.FloorModules, wantMod)
@@ -767,7 +767,7 @@ func TestSelectionRules(t *testing.T) {
 	}
 
 	// 12. Alert rule changes under tools/tillr-watch/rules/ (alone or with tools/tillr-watch/)
-	// select tillr-watch and tillr/watch and no tillr-drain package, while every config/tillr/
+	// select tillr-watch and tillr/watch and at most the tillr-drain root package narrowed to its declared rule tests, while every config/tillr/
 	// path read by tillr-drain tests still selects that package.
 	for _, watchChanged := range [][]string{
 		{"tools/tillr-watch/rules/fast-gate-slow.toml", "tools/tillr-watch/main_test.go"},
@@ -785,8 +785,17 @@ func TestSelectionRules(t *testing.T) {
 		if _, ok := byPkg["github.com/mschulkind-oss/tillr/watch"]; !ok {
 			t.Fatalf("%v: missing tillr/watch in %+v", watchChanged, byPkg)
 		}
-		for ip := range byPkg {
-			if ip == "github.com/mschulkind-oss/tillr-drain" || strings.HasPrefix(ip, "github.com/mschulkind-oss/tillr-drain/") {
+		// The only drain package a rule change may select is the root package,
+		// narrowed to the declared tests that run shipped rules against the real
+		// producers (read_tests of tools/tillr-watch/rules/ in go-test-edges.json).
+		for ip, item := range byPkg {
+			if ip == "github.com/mschulkind-oss/tillr-drain" {
+				if len(item.SelectedTests) == 0 {
+					t.Fatalf("%v selected the whole tillr-drain package, want only its declared rule tests: %+v", watchChanged, item)
+				}
+				continue
+			}
+			if strings.HasPrefix(ip, "github.com/mschulkind-oss/tillr-drain/") {
 				t.Fatalf("%v selected tillr-drain package %s", watchChanged, ip)
 			}
 		}

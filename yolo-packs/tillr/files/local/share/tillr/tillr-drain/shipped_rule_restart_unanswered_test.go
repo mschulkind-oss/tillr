@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"path/filepath"
 	"slices"
@@ -14,9 +13,12 @@ import (
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
-func TestDrainRestartUnansweredRule(t *testing.T) {
+// This test drives the shipped drain-restart-unanswered rule (read from
+// tools/tillr-watch/rules) with the real restart producer. It lives here, not in
+// tillr-watch, because the watcher must not link the drain packages.
+func TestShippedRestartUnansweredRuleWithRealProducer(t *testing.T) {
 	const ruleID = "drain-restart-unanswered"
-	allRules, err := watch.LoadRules("rules")
+	allRules, err := watch.LoadRules(filepath.Join("..", "tillr-watch", "rules"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,11 +31,6 @@ func TestDrainRestartUnansweredRule(t *testing.T) {
 		if strings.Contains(strings.ToLower(text), "expected") {
 			t.Fatalf("%s guidance calls a firing alarm expected: %q", ruleID, text)
 		}
-	}
-
-	var lintOut, lintErr bytes.Buffer
-	if code := run(t.Context(), []string{"lint", "../.."}, &lintOut, &lintErr); code != 0 {
-		t.Fatalf("tillr watch lint failed (%d): stdout=%q stderr=%q", code, lintOut.String(), lintErr.String())
 	}
 
 	newHarness := func(t *testing.T, rules []watch.Rule, start time.Time) (context.Context, string, *time.Time, func() []watch.Notice) {

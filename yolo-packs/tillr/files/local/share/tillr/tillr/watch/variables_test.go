@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -15,15 +14,6 @@ import (
 
 func registerShippedWatchKinds(t *testing.T) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/shipped_watch_kinds.json")
-	if err != nil {
-		t.Fatalf("read testdata/shipped_watch_kinds.json: %v", err)
-	}
-	var kinds []string
-	if err := json.Unmarshal(raw, &kinds); err != nil {
-		t.Fatalf("unmarshal testdata/shipped_watch_kinds.json: %v", err)
-	}
-	register(t, kinds...)
 }
 
 func TestShippedWatchRulesVariableDerivation(t *testing.T) {

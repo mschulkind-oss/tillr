@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -29,7 +29,7 @@ func TestFastGateSlowRules(t *testing.T) {
 		}
 		r := rules[idx]
 		if r.Scope != "core" || r.Severity != "warning" || !r.Enabled ||
-			!slices.Equal(r.Reads.Events, []string{drain.FastGateTimingKind}) || len(r.Reads.Projections) != 0 ||
+			!slices.Equal(r.Reads.Events, []string{wire.FastGateTimingKind}) || len(r.Reads.Projections) != 0 ||
 			r.When.Pattern != watch.PredicateMatch || r.When.GroupBy != group || r.When.Window != window ||
 			r.When.Match == nil || (r.When.ClearWhen != nil) != clear || r.Delivery.Receiver != "triage" {
 			t.Fatalf("unexpected configuration for %s: %+v", id, r)
@@ -59,7 +59,7 @@ func TestFastGateSlowRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-				_, err := tx.Append(event.Event{Kind: drain.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: at, Payload: body})
+				_, err := tx.Append(event.Event{Kind: wire.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: at, Payload: body})
 				return err
 			}); err != nil {
 				t.Fatal(err)
@@ -151,7 +151,7 @@ func TestFastGateSlowRules(t *testing.T) {
 		}
 		firstID := notices[0].AlertID
 		check := strings.Join(notices[0].Bundle.Guidance.Check, " ")
-		if !strings.Contains(check, drain.FastGateTimingKind) || !strings.Contains(check, "per-run") {
+		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "per-run") {
 			t.Fatalf("median guidance does not point to timing events and per-run alerts: %s", check)
 		}
 		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x"})

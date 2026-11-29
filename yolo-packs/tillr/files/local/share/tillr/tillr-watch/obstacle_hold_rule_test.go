@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -60,10 +60,10 @@ func TestDrainObstacleHoldRule(t *testing.T) {
 	}
 	hold := func(itemID, runID, kind string, fields map[string]string) {
 		t.Helper()
-		appendEvent(obstacles.HeldKind, itemID, obstacles.NewHold(itemID, runID, kind, fields, nil, "", nil))
+		appendEvent(wire.ObstacleHeldKind, itemID, wire.ObstacleHold{ItemID: itemID, RunID: runID, Kind: kind, Fields: fields, Reason: kind, Mover: "owner", Action: "retry"})
 	}
 
-	appendEvent(obstacles.ClearedKind, "item-c", obstacles.ClearPayload{ItemID: "item-c", RunID: "run-c", Reason: "retry"})
+	appendEvent(wire.ObstacleClearedKind, "item-c", wire.ObstacleClear{ItemID: "item-c", RunID: "run-c", Reason: "retry"})
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("a clear without a hold opened notices: %+v", notices)
 	}

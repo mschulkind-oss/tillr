@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -30,7 +30,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
-		!slices.Equal(rule.Reads.Events, []string{drain.ForkLeftoverKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.ForkLeftoverKind}) ||
 		len(rule.Reads.Projections) != 0 ||
 		rule.When.Pattern != watch.PredicateMatch ||
 		rule.When.GroupBy != "checkout" ||
@@ -55,7 +55,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	appendLeftover := func(at time.Time, payload drain.ForkLeftover) {
+	appendLeftover := func(at time.Time, payload wire.ForkLeftover) {
 		t.Helper()
 		body, err := json.Marshal(payload)
 		if err != nil {
@@ -64,7 +64,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 		runID := payload.RunID
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.ForkLeftoverKind,
+				Kind:       wire.ForkLeftoverKind,
 				ObjectType: "run",
 				ObjectID:   &runID,
 				At:         at,
@@ -76,7 +76,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 		}
 	}
 
-	appendLeftover(now.Add(-2*time.Minute), drain.ForkLeftover{
+	appendLeftover(now.Add(-2*time.Minute), wire.ForkLeftover{
 		Checkout:         "/workspace/.forks/lanes/lane-8/pi",
 		LaneID:           "lane-8",
 		RunID:            "run-item-1-a1",
@@ -86,7 +86,7 @@ func TestDrainForkLeftoverRule(t *testing.T) {
 		UncommittedFiles: []string{"a.txt", "b.txt"},
 		UncommittedCount: 2,
 	})
-	appendLeftover(now.Add(-1*time.Minute), drain.ForkLeftover{
+	appendLeftover(now.Add(-1*time.Minute), wire.ForkLeftover{
 		Checkout:       "/workspace/.forks/lanes/lane-9/pi",
 		LaneID:         "lane-9",
 		RunID:          "run-item-2-a1",

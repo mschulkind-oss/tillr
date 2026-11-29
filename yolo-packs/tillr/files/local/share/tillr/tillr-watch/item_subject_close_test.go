@@ -5,13 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -75,7 +75,7 @@ func TestWatchItemSubjectAlertClosesWhenItemLandsOrCloses(t *testing.T) {
 			}
 			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 				_, err := tx.Append(event.Event{
-					Kind:       drain.RefusalKind,
+					Kind:       wire.RefusalKind,
 					ObjectType: "run",
 					ObjectID:   &runID,
 					At:         now.Add(-time.Duration(n-i) * time.Second),

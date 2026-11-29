@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-land/land"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -58,11 +57,11 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	if rule.When.Pattern != watch.ConsecutiveCount ||
 		rule.When.ForEach != "refusal_causes" ||
 		rule.When.GroupBy != "cause" ||
-		!slices.Equal(rule.When.BroadcastEvents, []string{land.LandingKind}) ||
+		!slices.Equal(rule.When.BroadcastEvents, []string{wire.LandingKind}) ||
 		rule.When.DistinctBy != "item_id" ||
-		rule.When.Threshold != int64(drain.RepeatedRefusalThreshold) ||
+		rule.When.Threshold != int64(wire.RepeatedRefusalThreshold) ||
 		rule.When.Window != 24*time.Hour {
-		t.Fatalf("unexpected %s when config: %+v (RepeatedRefusalThreshold=%d)", ruleID, rule.When, drain.RepeatedRefusalThreshold)
+		t.Fatalf("unexpected %s when config: %+v (RepeatedRefusalThreshold=%d)", ruleID, rule.When, wire.RepeatedRefusalThreshold)
 	}
 
 	ctx := context.Background()
@@ -76,9 +75,9 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 
 	appendRefusalTo := func(st *store.Store, runID, itemID, step, detail string, causes []string, at time.Time) int64 {
 		t.Helper()
-		causeObjs := make([]drain.RefusalCause, 0, len(causes))
+		causeObjs := make([]wire.RefusalCause, 0, len(causes))
 		for _, c := range causes {
-			causeObjs = append(causeObjs, drain.RefusalCause{Cause: c})
+			causeObjs = append(causeObjs, wire.RefusalCause{Cause: c})
 		}
 		body, err := json.Marshal(map[string]any{
 			"step":           step,
@@ -94,7 +93,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 		var seq int64
 		if err := st.WriteTx(ctx, func(tx *store.Tx) (err error) {
 			seq, err = tx.Append(event.Event{
-				Kind:       drain.RefusalKind,
+				Kind:       wire.RefusalKind,
 				ObjectType: "run",
 				ObjectID:   &runID,
 				At:         at,
@@ -111,7 +110,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	appendLandingTo := func(st *store.Store, itemID, result string, at time.Time) int64 {
 		t.Helper()
 		landingSeq++
-		body, err := json.Marshal(land.Landing{
+		body, err := json.Marshal(wire.Landing{
 			LandingID:   fmt.Sprintf("landing_%s_%d", itemID, landingSeq),
 			ItemID:      itemID,
 			RunID:       fmt.Sprintf("run-%s-%d", itemID, landingSeq),
@@ -128,7 +127,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 		var seq int64
 		if err := st.WriteTx(ctx, func(tx *store.Tx) (err error) {
 			seq, err = tx.Append(event.Event{
-				Kind:       land.LandingKind,
+				Kind:       wire.LandingKind,
 				ObjectType: "item",
 				ObjectID:   &itemID,
 				At:         at,
@@ -142,8 +141,8 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	}
 
 	// Pre-load history before first evaluation does not fire (D-TW66).
-	appendRefusalTo(s, "run-old-1", "item-old-1", drain.RefusalGate, "failing checks: citations", []string{"gate:citations"}, now.Add(-10*time.Minute))
-	appendRefusalTo(s, "run-old-2", "item-old-2", drain.RefusalGate, "failing checks: citations", []string{"gate:citations"}, now.Add(-5*time.Minute))
+	appendRefusalTo(s, "run-old-1", "item-old-1", wire.RefusalGate, "failing checks: citations", []string{"gate:citations"}, now.Add(-10*time.Minute))
+	appendRefusalTo(s, "run-old-2", "item-old-2", wire.RefusalGate, "failing checks: citations", []string{"gate:citations"}, now.Add(-5*time.Minute))
 
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
 	pending := func() []watch.Notice {
@@ -168,65 +167,53 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 
 	// 1. Multiple refusals on the same item alone stay closed.
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-same-1", "item-same", drain.RefusalGate, "failing checks: go-affected-suite", []string{"gate:go-affected-suite"}, now)
+	appendRefusalTo(s, "run-same-1", "item-same", wire.RefusalGate, "failing checks: go-affected-suite", []string{"gate:go-affected-suite"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-same-2", "item-same", drain.RefusalGate, "failing checks: go-affected-suite", []string{"gate:go-affected-suite"}, now)
+	appendRefusalTo(s, "run-same-2", "item-same", wire.RefusalGate, "failing checks: go-affected-suite", []string{"gate:go-affected-suite"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("repeated refusals on a single item opened notice: %+v", notices)
 	}
 
 	// 2. Excluded refusals (2026-11-24 trunk-already-red + conflict, and 2026-11-25 two merge conflicts on different files) do not fire.
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-reset-0", land.ResultLanded, now)
+	appendLandingTo(s, "item-reset-0", wire.ResultLanded, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-trunk-red", "item-inc-a", drain.RefusalTrunkAlreadyRed, "trunk already red", []string{}, now)
+	appendRefusalTo(s, "run-trunk-red", "item-inc-a", wire.RefusalTrunkAlreadyRed, "trunk already red", []string{}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-conflict-1", "item-inc-b", drain.RefusalConflict, "CONFLICT (content): Merge conflict in docs/a.md", []string{}, now)
+	appendRefusalTo(s, "run-conflict-1", "item-inc-b", wire.RefusalConflict, "CONFLICT (content): Merge conflict in docs/a.md", []string{}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-conflict-2", "item-inc-c", drain.RefusalConflict, "CONFLICT (content): Merge conflict in docs/b.md", []string{}, now)
+	appendRefusalTo(s, "run-conflict-2", "item-inc-c", wire.RefusalConflict, "CONFLICT (content): Merge conflict in docs/b.md", []string{}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("excluded refusals (trunk-already-red / conflicts) opened notice: %+v", notices)
 	}
 
 	// 3. Two refusals with different causes (gate:documents vs gate:go-build) do not fire.
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-diff-1", "item-diff-a", drain.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
+	appendRefusalTo(s, "run-diff-1", "item-diff-a", wire.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-diff-2", "item-diff-b", drain.RefusalGate, "failing checks: go-build", []string{"gate:go-build"}, now)
+	appendRefusalTo(s, "run-diff-2", "item-diff-b", wire.RefusalGate, "failing checks: go-build", []string{"gate:go-build"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("refusals with different causes opened notice: %+v", notices)
 	}
 
-	causeNames := func(causes []drain.RefusalCause) []string {
-		out := make([]string, 0, len(causes))
-		for _, c := range causes {
-			out = append(out, c.Cause)
-		}
-		return out
-	}
-
-	// 3b. Two gate refusals of the same test with different assertion text do not fire
-	// (the 2026-11-28 TestArchitecture false alert, D-TW-RRS5); a second distinct item
-	// failing the same test with the same assertion text does fire.
+	// Causes below are the values wire.GateRefusalCauses answers for a failing
+	// check and case; that function is pinned in tillr-drain, not here.
 	archCauses := func(assertion string) []string {
-		return causeNames(drain.GateRefusalCauses([]drain.EndingCheck{{
-			CheckID: "go-affected",
-			Failing: []drain.FailingCheck{{ID: "go-affected", Cases: []drain.FailingCase{{Name: "TestArchitecture", Assertion: assertion}}}},
-		}}))
+		return []string{"gate:go-affected:TestArchitecture:" + assertion}
 	}
 	const (
 		archDomainFile = `new domain file "drain/new_thing.go" added to drain/`
 		archBridgeLong = "function lookupThing is 14 lines (max 10 for bridge wrappers)"
 	)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ga-1", "item-ga-a", drain.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archDomainFile), now)
+	appendRefusalTo(s, "run-ga-1", "item-ga-a", wire.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archDomainFile), now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ga-2", "item-ga-b", drain.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archBridgeLong), now)
+	appendRefusalTo(s, "run-ga-2", "item-ga-b", wire.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archBridgeLong), now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("gate refusals of one test with different assertion text opened notice: %+v", notices)
 	}
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ga-3", "item-ga-c", drain.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archDomainFile), now)
+	appendRefusalTo(s, "run-ga-3", "item-ga-c", wire.RefusalGate, "failing checks: go-affected (TestArchitecture)", archCauses(archDomainFile), now)
 	gaNotices := pending()
 	if len(gaNotices) != 1 || gaNotices[0].Bundle.Subject != "gate:go-affected:TestArchitecture:"+archDomainFile {
 		t.Fatalf("expected 1 alert for shared case and assertion of TestArchitecture, got %+v", gaNotices)
@@ -234,9 +221,9 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 
 	// 4. A landed commit between refusals sharing a cause keeps the alert closed.
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-between-landed", land.ResultLanded, now)
+	appendLandingTo(s, "item-between-landed", wire.ResultLanded, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-between-1", "item-between-a", drain.RefusalGate, "failing checks: citations, documents", []string{"gate:citations", "gate:documents"}, now)
+	appendRefusalTo(s, "run-between-1", "item-between-a", wire.RefusalGate, "failing checks: citations, documents", []string{"gate:citations", "gate:documents"}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("single refused item after landing opened notice: %+v", notices)
 	}
@@ -244,15 +231,15 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	// 5. Non-landing land.landing outcomes (squash-conflict, refused) do not reset causes and keep Skipped == 0;
 	// refusing a second distinct item on a shared cause ("gate:documents") opens the alert for "gate:documents".
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-conflict", land.ResultSquashConflict, now)
+	appendLandingTo(s, "item-conflict", wire.ResultSquashConflict, now)
 	now = now.Add(1 * time.Minute)
-	appendLandingTo(s, "item-refused", land.ResultRefused, now)
+	appendLandingTo(s, "item-refused", wire.ResultRefused, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("non-landing land.landing events alone opened notice: %+v", notices)
 	}
 
 	now = now.Add(3 * time.Minute)
-	appendRefusalTo(s, "run-second-distinct", "item-between-b", drain.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
+	appendRefusalTo(s, "run-second-distinct", "item-between-b", wire.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
 	opened := pending()
 	if len(opened) != 1 {
 		t.Fatalf("want 1 alert for shared cause gate:documents, got %+v", opened)
@@ -266,7 +253,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	if !strings.Contains(guidance.Summary, "gate:documents") ||
 		!strings.Contains(guidance.Summary, "2") ||
 		!strings.Contains(guidance.Summary, "item-between-a, item-between-b") ||
-		!strings.Contains(guidance.Summary, drain.RefusalGate) ||
+		!strings.Contains(guidance.Summary, wire.RefusalGate) ||
 		!strings.Contains(guidance.Summary, "item-between-b") ||
 		!strings.Contains(guidance.Summary, "run-second-distinct") ||
 		!strings.Contains(strings.Join(guidance.Check, " "), "failing checks: documents") ||
@@ -278,9 +265,9 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 
 	// 6. Further refusals on the same cause with no landing update the open episode in place.
 	now = now.Add(4 * time.Minute)
-	appendRefusalTo(s, "run-third-distinct", "item-between-c", drain.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
+	appendRefusalTo(s, "run-third-distinct", "item-between-c", wire.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
 	now = now.Add(2 * time.Minute)
-	latestSeq := appendRefusalTo(s, "run-repeat-b", "item-between-b", drain.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
+	latestSeq := appendRefusalTo(s, "run-repeat-b", "item-between-b", wire.RefusalGate, "failing checks: documents", []string{"gate:documents"}, now)
 	stillOpen := pending()
 	if len(stillOpen) != 1 || stillOpen[0].AlertID != firstAlert.AlertID {
 		t.Fatalf("expected single in-place episode %s, got %+v", firstAlert.AlertID, stillOpen)
@@ -297,7 +284,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 
 	// 7. A subsequent landed commit resolves the open alert at landedSeq (condition-cleared) with Skipped == 0.
 	now = now.Add(3 * time.Minute)
-	landedSeq := appendLandingTo(s, "item-recovered", land.ResultLanded, now)
+	landedSeq := appendLandingTo(s, "item-recovered", wire.ResultLanded, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("landed commit did not resolve open alert: %+v", notices)
 	}
@@ -315,9 +302,9 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	// 8. A fresh pair of distinct refused items sharing a cause after that landing opens
 	// episode 2: two verifier returns whose findings name the same file (D-TW-RRS5).
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ep2-a", "item-ep2-a", drain.RefusalVerifyNotDone, "c1: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
+	appendRefusalTo(s, "run-ep2-a", "item-ep2-a", wire.RefusalVerifyNotDone, "c1: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-ep2-b", "item-ep2-b", drain.RefusalVerifyNotDone, "c2: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
+	appendRefusalTo(s, "run-ep2-b", "item-ep2-b", wire.RefusalVerifyNotDone, "c2: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
 	reopened := pending()
 	if len(reopened) != 1 || reopened[0].AlertID == firstAlert.AlertID || reopened[0].Bundle.Subject != "verify-not-done:tools/shared/broken.go" {
 		t.Fatalf("expected new episode for verify-not-done:tools/shared/broken.go after prior landing resolution, got %+v", reopened)
@@ -326,24 +313,16 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	// 8a. Two gate refusals whose only common failing check is the gate adapter's own entry
 	// (gate:python3) and that fail different checks/cases do not open an alert.
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-reset-ep2", land.ResultLanded, now)
+	appendLandingTo(s, "item-reset-ep2", wire.ResultLanded, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("landing did not clear episode 2: %+v", notices)
 	}
 	now = now.Add(2 * time.Minute)
-	causesWrapperA := drain.GateRefusalCauses([]drain.EndingCheck{
-		{CheckID: "gate:python3"},
-		{CheckID: "elapsed-time"},
-		{CheckID: "go-affected", Failing: []drain.FailingCheck{{ID: "go-affected", Cases: []drain.FailingCase{{Name: "TestCheckDeclarationsCoverSelectionInputs", Assertion: "input a undeclared"}}}}},
-	})
-	appendRefusalTo(s, "run-wrap-a", "item-wrap-a", drain.RefusalGate, "failing checks: gate:python3, elapsed-time, go-affected", causeNames(causesWrapperA), now)
+	causesWrapperA := []string{"gate:elapsed-time", "gate:go-affected:TestCheckDeclarationsCoverSelectionInputs:input a undeclared"}
+	appendRefusalTo(s, "run-wrap-a", "item-wrap-a", wire.RefusalGate, "failing checks: gate:python3, elapsed-time, go-affected", causesWrapperA, now)
 	now = now.Add(2 * time.Minute)
-	causesWrapperB := drain.GateRefusalCauses([]drain.EndingCheck{
-		{CheckID: "gate:python3"},
-		{CheckID: "gate-budget"},
-		{CheckID: "change-checks-test", Failing: []drain.FailingCheck{{ID: "change-checks-test", Cases: []drain.FailingCase{{Name: "TestFastBudget", Assertion: "budget exceeded"}, {Name: "TestOther", Assertion: "other failed"}}}}},
-	})
-	appendRefusalTo(s, "run-wrap-b", "item-wrap-b", drain.RefusalGate, "failing checks: gate:python3, gate-budget, change-checks-test", causeNames(causesWrapperB), now)
+	causesWrapperB := []string{"gate:change-checks-test:TestFastBudget:budget exceeded", "gate:change-checks-test:TestOther:other failed", "gate:gate-budget"}
+	appendRefusalTo(s, "run-wrap-b", "item-wrap-b", wire.RefusalGate, "failing checks: gate:python3, gate-budget, change-checks-test", causesWrapperB, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("refusals sharing only gate:python3 wrapper opened alert: %+v", notices)
 	}
@@ -351,19 +330,13 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	// 8b. Two gate refusals that name the same failing test case and assertion under the
 	// same check (alongside gate:python3) are still counted as one shared cause.
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-reset-wrap", land.ResultLanded, now)
+	appendLandingTo(s, "item-reset-wrap", wire.ResultLanded, now)
 	now = now.Add(2 * time.Minute)
-	causesSameCaseA := drain.GateRefusalCauses([]drain.EndingCheck{
-		{CheckID: "gate:python3"},
-		{CheckID: "go-affected", Failing: []drain.FailingCheck{{ID: "go-affected", Cases: []drain.FailingCase{{Name: "TestCheckDeclarationsCoverSelectionInputs", Assertion: "input a undeclared"}}}}},
-	})
-	appendRefusalTo(s, "run-same-case-a", "item-same-case-a", drain.RefusalGate, "failing checks: go-affected", causeNames(causesSameCaseA), now)
+	causesSameCaseA := []string{"gate:go-affected:TestCheckDeclarationsCoverSelectionInputs:input a undeclared"}
+	appendRefusalTo(s, "run-same-case-a", "item-same-case-a", wire.RefusalGate, "failing checks: go-affected", causesSameCaseA, now)
 	now = now.Add(2 * time.Minute)
-	causesSameCaseB := drain.GateRefusalCauses([]drain.EndingCheck{
-		{CheckID: "gate:python3"},
-		{CheckID: "go-affected", Failing: []drain.FailingCheck{{ID: "go-affected", Cases: []drain.FailingCase{{Name: "TestCheckDeclarationsCoverSelectionInputs", Assertion: "input a undeclared"}}}}},
-	})
-	appendRefusalTo(s, "run-same-case-b", "item-same-case-b", drain.RefusalGate, "failing checks: go-affected", causeNames(causesSameCaseB), now)
+	causesSameCaseB := []string{"gate:go-affected:TestCheckDeclarationsCoverSelectionInputs:input a undeclared"}
+	appendRefusalTo(s, "run-same-case-b", "item-same-case-b", wire.RefusalGate, "failing checks: go-affected", causesSameCaseB, now)
 	sameCaseNotices := pending()
 	if len(sameCaseNotices) != 1 || sameCaseNotices[0].Bundle.Subject != "gate:go-affected:TestCheckDeclarationsCoverSelectionInputs:input a undeclared" {
 		t.Fatalf("expected 1 alert on the shared failing test case and assertion, got %+v", sameCaseNotices)
@@ -373,27 +346,27 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	// (the 2026-11-28 verify-not-done false alerts, D-TW-RRS5): findings naming different
 	// files key different causes, and findings naming no file key none.
 	now = now.Add(2 * time.Minute)
-	appendLandingTo(s, "item-reset-same-case", land.ResultLanded, now)
+	appendLandingTo(s, "item-reset-same-case", wire.ResultLanded, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("landing did not clear the shared-case episode: %+v", notices)
 	}
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-vnd-a", "item-vnd-a", drain.RefusalVerifyNotDone, "c1: gap in tools/a/one.go", []string{"verify-not-done:tools/a/one.go"}, now)
+	appendRefusalTo(s, "run-vnd-a", "item-vnd-a", wire.RefusalVerifyNotDone, "c1: gap in tools/a/one.go", []string{"verify-not-done:tools/a/one.go"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-vnd-b", "item-vnd-b", drain.RefusalVerifyNotDone, "c3: gap in docs/b/two.md", []string{"verify-not-done:docs/b/two.md"}, now)
+	appendRefusalTo(s, "run-vnd-b", "item-vnd-b", wire.RefusalVerifyNotDone, "c3: gap in docs/b/two.md", []string{"verify-not-done:docs/b/two.md"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-vnd-c", "item-vnd-c", drain.RefusalVerifyNotDone, "c2: missing test", []string{}, now)
+	appendRefusalTo(s, "run-vnd-c", "item-vnd-c", wire.RefusalVerifyNotDone, "c2: missing test", []string{}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-eval-d", "item-vnd-d", drain.ReasonEvalFailed, "c2: missing test", []string{}, now)
+	appendRefusalTo(s, "run-eval-d", "item-vnd-d", wire.ReasonEvalFailed, "c2: missing test", []string{}, now)
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("verifier returns with different findings opened notice: %+v", notices)
 	}
 
 	// 8d. The same verifier fault on two distinct items (verify-no-verdict) still opens an alert.
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-vnv-a", "item-vnv-a", drain.RefusalVerifyNoVerdict, "verifier wrote no verdict", []string{"verify-no-verdict"}, now)
+	appendRefusalTo(s, "run-vnv-a", "item-vnv-a", wire.RefusalVerifyNoVerdict, "verifier wrote no verdict", []string{"verify-no-verdict"}, now)
 	now = now.Add(2 * time.Minute)
-	appendRefusalTo(s, "run-vnv-b", "item-vnv-b", drain.RefusalVerifyNoVerdict, "verifier wrote no verdict", []string{"verify-no-verdict"}, now)
+	appendRefusalTo(s, "run-vnv-b", "item-vnv-b", wire.RefusalVerifyNoVerdict, "verifier wrote no verdict", []string{"verify-no-verdict"}, now)
 	vnvNotices := pending()
 	if len(vnvNotices) != 1 || vnvNotices[0].Bundle.Subject != "verify-no-verdict" {
 		t.Fatalf("expected 1 alert on verify-no-verdict, got %+v", vnvNotices)
@@ -411,10 +384,10 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	for _, run := range []struct{ id, item string }{{"run-leg-1", "item-leg-1"}, {"run-leg-2", "item-leg-2"}} {
-		body, _ := json.Marshal(map[string]any{"step": drain.RefusalGate, "item_id": run.item, "detail": "failing checks: documents"})
+		body, _ := json.Marshal(map[string]any{"step": wire.RefusalGate, "item_id": run.item, "detail": "failing checks: documents"})
 		runID := run.id
 		if err := legacyStore.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := tx.Append(event.Event{Kind: drain.RefusalKind, ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
+			_, err := tx.Append(event.Event{Kind: wire.RefusalKind, ObjectType: "run", ObjectID: &runID, At: now, Payload: body})
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -443,9 +416,9 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Minute)
-	appendRefusalTo(allStore, "run-all-1", "item-all-1", drain.RefusalGate, "failing checks: check-1", []string{"gate:check-1"}, now)
+	appendRefusalTo(allStore, "run-all-1", "item-all-1", wire.RefusalGate, "failing checks: check-1", []string{"gate:check-1"}, now)
 	now = now.Add(time.Minute)
-	appendRefusalTo(allStore, "run-all-2", "item-all-2", drain.RefusalGate, "failing checks: check-1", []string{"gate:check-1"}, now)
+	appendRefusalTo(allStore, "run-all-2", "item-all-2", wire.RefusalGate, "failing checks: check-1", []string{"gate:check-1"}, now)
 	if _, err := allEval.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}

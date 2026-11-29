@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -91,12 +91,12 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 	appendItemAdd("item-request-7b2ea39afd", "filed request", "100", "plan", now.Add(-8*time.Minute))
 	appendItemAdd("defect-go-test", "repair defect", "000", "build", now.Add(-6*time.Minute))
 	appendItemAdd("item-fixer-main-note", "non-prefix mention", "100", "docs", now.Add(-4*time.Minute))
-	appendItemAdd(drain.TrunkFixerID("000000000000deadbeef"), "fix the broken trunk at 000000000000", "000", "build", now.Add(-2*time.Hour))
+	appendItemAdd(wire.TrunkFixerID("000000000000deadbeef"), "fix the broken trunk at 000000000000", "000", "build", now.Add(-2*time.Hour))
 	if notices := pending(); len(notices) != 0 {
 		t.Fatalf("non-fixer and expired item.add events should stay quiet, got %+v", notices)
 	}
 
-	fixerOne := drain.TrunkFixerID("9083abc6f62ef057bb4eb15f9b94ab3c052a77ec")
+	fixerOne := wire.TrunkFixerID("9083abc6f62ef057bb4eb15f9b94ab3c052a77ec")
 	appendItemAdd(fixerOne, "fix the broken trunk at 9083abc6f62e", "000", "build", now.Add(-5*time.Minute))
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != fixerOne || first[0].Bundle.Severity != "warning" {
@@ -116,7 +116,7 @@ func TestDrainTrunkFixerFiledRule(t *testing.T) {
 	if again := pending(); len(again) != 1 || again[0].AlertID != first[0].AlertID {
 		t.Fatalf("repeat evaluation inside window must keep the same alert open: first=%+v again=%+v", first, again)
 	}
-	fixerTwo := drain.TrunkFixerID("1111222233334444555566667777888899990000")
+	fixerTwo := wire.TrunkFixerID("1111222233334444555566667777888899990000")
 	appendItemAdd(fixerTwo, "fix the broken trunk at 111122223333", "000", "build", now.Add(-1*time.Minute))
 	both := pending()
 	if len(both) != 2 {

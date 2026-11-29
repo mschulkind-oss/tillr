@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -63,7 +63,7 @@ func TestDrainJudgeUnreadableRule(t *testing.T) {
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.RefusalKind,
+				Kind:       wire.RefusalKind,
 				ObjectType: "run",
 				ObjectID:   &runID,
 				At:         now,
@@ -92,8 +92,8 @@ func TestDrainJudgeUnreadableRule(t *testing.T) {
 	}
 
 	// Unrelated drain.refusal steps do not open an alert.
-	appendRefusal("run-1", "item-other", drain.RefusalVerifyNotDone, "c1: missing test")
-	appendRefusal("run-2", "item-other", drain.RefusalGate, "gate failed")
+	appendRefusal("run-1", "item-other", wire.RefusalVerifyNotDone, "c1: missing test")
+	appendRefusal("run-2", "item-other", wire.RefusalGate, "gate failed")
 	if notices := evaluatePending(); len(notices) != 0 {
 		t.Fatalf("unrelated refusals opened notices: %+v", notices)
 	}
@@ -106,7 +106,7 @@ func TestDrainJudgeUnreadableRule(t *testing.T) {
 		detailA  = "evaluator-candidate: item-request-f47a9d41f7: saved judgment belongs to a different candidate"
 	)
 	now = now.Add(10 * time.Second)
-	appendRefusal(judgeRun, itemA, drain.ReasonJudgeUnreadable, detailA)
+	appendRefusal(judgeRun, itemA, wire.ReasonJudgeUnreadable, detailA)
 	notices := evaluatePending()
 	if len(notices) != 1 {
 		t.Fatalf("want 1 notice, got %d: %+v", len(notices), notices)
@@ -129,8 +129,8 @@ func TestDrainJudgeUnreadableRule(t *testing.T) {
 	// queuing a duplicate notice; another item opens its own episode.
 	const itemB = "item-request-second"
 	now = now.Add(2 * time.Minute)
-	appendRefusal("judge-item-request-f47a9d41f7-2", itemA, drain.ReasonJudgeUnreadable, detailA)
-	appendRefusal("judge-item-request-second-1", itemB, drain.ReasonJudgeUnreadable, "judge verdict unreadable: unexpected EOF")
+	appendRefusal("judge-item-request-f47a9d41f7-2", itemA, wire.ReasonJudgeUnreadable, detailA)
+	appendRefusal("judge-item-request-second-1", itemB, wire.ReasonJudgeUnreadable, "judge verdict unreadable: unexpected EOF")
 	notices = evaluatePending()
 	counts := map[string]int{}
 	for _, notice := range notices {

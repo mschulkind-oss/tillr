@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -136,9 +136,9 @@ func (f *trunkProofFixture) appendEvent(kind, objectType, objectID string, at ti
 	}
 }
 
-func (f *trunkProofFixture) appendProgress(at time.Time, fact drain.HeavyProgressFact) {
+func (f *trunkProofFixture) appendProgress(at time.Time, fact wire.HeavyProgressFact) {
 	f.t.Helper()
-	f.appendEvent(drain.HeavyProgressKind, "trunk", "main", at, fact)
+	f.appendEvent(wire.HeavyProgressKind, "trunk", "main", at, fact)
 }
 
 func (f *trunkProofFixture) pendingAt(at time.Time) []watch.Notice {
@@ -185,16 +185,16 @@ func TestTrunkProofRulesStayQuietDuringActiveFifteenMinuteProofWithNormalLanding
 
 	// Six lanes land ~3m apart while a 15m heavy proof runs on tip1 and reports progress < 10m apart.
 	tip1 := f.landAt(t0)
-	f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
+	f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
 	f.landAt(t0.Add(3 * time.Minute))
-	f.appendProgress(t0.Add(5*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
+	f.appendProgress(t0.Add(5*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
 	f.landAt(t0.Add(6 * time.Minute))
 	f.landAt(t0.Add(9 * time.Minute))
 	if notices := f.pendingAt(t0.Add(9 * time.Minute)); len(notices) != 0 {
 		t.Fatalf("expected silence at 9m with 4 commits ahead during active proof, got %+v", notices)
 	}
 
-	f.appendProgress(t0.Add(11*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "fork-build", Outcome: "pass"})
+	f.appendProgress(t0.Add(11*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "fork-build", Outcome: "pass"})
 	f.landAt(t0.Add(12 * time.Minute))
 	tip6 := f.landAt(t0.Add(14 * time.Minute))
 	if notices := f.pendingAt(t0.Add(14 * time.Minute)); len(notices) != 0 {
@@ -203,7 +203,7 @@ func TestTrunkProofRulesStayQuietDuringActiveFifteenMinuteProofWithNormalLanding
 
 	// Proof on tip1 finishes green at 15m; oldest remaining unproved commit landed at t0+3m (12m old).
 	f.markGreen(tip1)
-	f.appendProgress(t0.Add(15*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "green"})
+	f.appendProgress(t0.Add(15*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "green"})
 	if notices := f.pendingAt(t0.Add(15 * time.Minute)); len(notices) != 0 {
 		t.Fatalf("expected silence when proof ends at 15m, got %+v", notices)
 	}
@@ -223,30 +223,30 @@ func TestTrunkProofLagStaysQuietAcrossTwoWorkingProofs(t *testing.T) {
 	// Proof 1 starts on tip1, then tip2 lands 1m later and must wait for both
 	// proof 1 (40m) and proof 2 (45m) before refs/tillr/green covers it (85m total).
 	tip1 := f.landAt(t0)
-	f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
+	f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
 	tip2 := f.landAt(t0.Add(1 * time.Minute))
 
 	for _, elapsed := range []time.Duration{8, 16, 24, 32} {
-		f.appendProgress(t0.Add(elapsed*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
+		f.appendProgress(t0.Add(elapsed*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
 		if notices := f.pendingAt(t0.Add(elapsed * time.Minute)); len(notices) != 0 {
 			t.Fatalf("expected silence during proof 1 at %dm, got %+v", elapsed, notices)
 		}
 	}
 	f.markGreen(tip1)
-	f.appendProgress(t0.Add(40*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "green"})
+	f.appendProgress(t0.Add(40*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "green"})
 	if notices := f.pendingAt(t0.Add(40 * time.Minute)); len(notices) != 0 {
 		t.Fatalf("expected silence when proof 1 ends at 40m (tip2 age 39m), got %+v", notices)
 	}
 
-	f.appendProgress(t0.Add(41*time.Minute), drain.HeavyProgressFact{TipSHA: tip2, Phase: "started"})
+	f.appendProgress(t0.Add(41*time.Minute), wire.HeavyProgressFact{TipSHA: tip2, Phase: "started"})
 	for _, elapsed := range []time.Duration{49, 57, 65, 73, 81, 89} {
-		f.appendProgress(t0.Add(elapsed*time.Minute), drain.HeavyProgressFact{TipSHA: tip2, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
+		f.appendProgress(t0.Add(elapsed*time.Minute), wire.HeavyProgressFact{TipSHA: tip2, Phase: "progress", CheckID: "go-shards", Outcome: "pass"})
 		if notices := f.pendingAt(t0.Add(elapsed * time.Minute)); len(notices) != 0 {
 			t.Fatalf("expected silence during proof 2 at %dm (tip2 age %dm), got %+v", elapsed, elapsed-1, notices)
 		}
 	}
 	f.markGreen(tip2)
-	f.appendProgress(t0.Add(91*time.Minute), drain.HeavyProgressFact{TipSHA: tip2, Phase: "ended", Outcome: "green"})
+	f.appendProgress(t0.Add(91*time.Minute), wire.HeavyProgressFact{TipSHA: tip2, Phase: "ended", Outcome: "green"})
 	if notices := f.pendingAt(t0.Add(91 * time.Minute)); len(notices) != 0 {
 		t.Fatalf("expected silence when proof 2 covers tip2 at 90m wait, got %+v", notices)
 	}
@@ -285,19 +285,19 @@ func TestTrunkProofStalledFiresAtTenMinutesWithoutProgressAndResolves(t *testing
 		{
 			name: "fresh_progress",
 			resolve: func(f *trunkProofFixture, tip string, at time.Time) {
-				f.appendProgress(at, drain.HeavyProgressFact{TipSHA: tip, Phase: "progress", CheckID: "unit", Outcome: "pass"})
+				f.appendProgress(at, wire.HeavyProgressFact{TipSHA: tip, Phase: "progress", CheckID: "unit", Outcome: "pass"})
 			},
 		},
 		{
 			name: "ended",
 			resolve: func(f *trunkProofFixture, tip string, at time.Time) {
-				f.appendProgress(at, drain.HeavyProgressFact{TipSHA: tip, Phase: "ended", Outcome: "green"})
+				f.appendProgress(at, wire.HeavyProgressFact{TipSHA: tip, Phase: "ended", Outcome: "green"})
 			},
 		},
 		{
 			name: "heavy_fault",
 			resolve: func(f *trunkProofFixture, tip string, at time.Time) {
-				f.appendEvent(drain.HeavyFaultKind, "trunk", "main", at, map[string]any{"tip_sha": tip, "detail": "boom"})
+				f.appendEvent(wire.HeavyFaultKind, "trunk", "main", at, map[string]any{"tip_sha": tip, "detail": "boom"})
 			},
 		},
 		{
@@ -320,8 +320,8 @@ func TestTrunkProofStalledFiresAtTenMinutesWithoutProgressAndResolves(t *testing
 			t0 := f.now
 			tip := f.landAt(t0)
 
-			f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip, Phase: "started"})
-			f.appendProgress(t0.Add(4*time.Minute), drain.HeavyProgressFact{TipSHA: tip, Phase: "progress", CheckID: "lint", Outcome: "pass"})
+			f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip, Phase: "started"})
+			f.appendProgress(t0.Add(4*time.Minute), wire.HeavyProgressFact{TipSHA: tip, Phase: "progress", CheckID: "lint", Outcome: "pass"})
 
 			// 9m after last progress (13m total): neither stalled nor 30m lag fires.
 			if notices := f.pendingAt(t0.Add(13 * time.Minute)); len(notices) != 0 {
@@ -359,10 +359,10 @@ func TestTrunkProofStalledStaysQuietDuring28e0b8a725TenMinuteShardedCheck(t *tes
 	const shardedCheck = "go-tool/tools-tillr-drain-s-whole-suite-passes"
 
 	tip := f.landAt(t0)
-	f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip, Phase: "started"})
+	f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip, Phase: "started"})
 
 	// 04:03:47 AM ET: self-suite finishes.
-	f.appendProgress(t0.Add(3*time.Minute+47*time.Second), drain.HeavyProgressFact{
+	f.appendProgress(t0.Add(3*time.Minute+47*time.Second), wire.HeavyProgressFact{
 		TipSHA:  tip,
 		Phase:   "progress",
 		CheckID: "self-suite",
@@ -371,7 +371,7 @@ func TestTrunkProofStalledStaysQuietDuring28e0b8a725TenMinuteShardedCheck(t *tes
 
 	// 04:04:47 through 04:12:47 AM ET (9 snapshots, 1m apart): throttled in-check completion progress.
 	for m := 4; m <= 12; m++ {
-		f.appendProgress(t0.Add(time.Duration(m)*time.Minute+47*time.Second), drain.HeavyProgressFact{
+		f.appendProgress(t0.Add(time.Duration(m)*time.Minute+47*time.Second), wire.HeavyProgressFact{
 			TipSHA:  tip,
 			Phase:   "progress",
 			CheckID: shardedCheck,
@@ -385,7 +385,7 @@ func TestTrunkProofStalledStaysQuietDuring28e0b8a725TenMinuteShardedCheck(t *tes
 	}
 
 	// 04:13:48 AM ET (10m 01s check duration): terminal check completion.
-	f.appendProgress(t0.Add(13*time.Minute+48*time.Second), drain.HeavyProgressFact{
+	f.appendProgress(t0.Add(13*time.Minute+48*time.Second), wire.HeavyProgressFact{
 		TipSHA:  tip,
 		Phase:   "progress",
 		CheckID: shardedCheck,
@@ -396,7 +396,7 @@ func TestTrunkProofStalledStaysQuietDuring28e0b8a725TenMinuteShardedCheck(t *tes
 	endAt := t0.Add(13*time.Minute + 53*time.Second)
 	f.now = endAt
 	f.markGreen(tip)
-	f.appendProgress(endAt, drain.HeavyProgressFact{
+	f.appendProgress(endAt, wire.HeavyProgressFact{
 		TipSHA:  tip,
 		Phase:   "ended",
 		Outcome: "green",
@@ -419,8 +419,8 @@ func TestTrunkProofStalledFiresWhenCheckReportsNothingForTenMinuteWindow(t *test
 		t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 
 		tip := f.landAt(t0)
-		f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip, Phase: "started"})
-		f.appendProgress(t0.Add(3*time.Minute+47*time.Second), drain.HeavyProgressFact{
+		f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip, Phase: "started"})
+		f.appendProgress(t0.Add(3*time.Minute+47*time.Second), wire.HeavyProgressFact{
 			TipSHA:  tip,
 			Phase:   "progress",
 			CheckID: "self-suite",
@@ -443,7 +443,7 @@ func TestTrunkProofStalledFiresWhenCheckReportsNothingForTenMinuteWindow(t *test
 
 		// Fresh progress resolves the stall.
 		resolveAt := t0.Add(14*time.Minute + 47*time.Second)
-		f.appendProgress(resolveAt, drain.HeavyProgressFact{
+		f.appendProgress(resolveAt, wire.HeavyProgressFact{
 			TipSHA:  tip,
 			Phase:   "progress",
 			CheckID: shardedCheck,
@@ -459,8 +459,8 @@ func TestTrunkProofStalledFiresWhenCheckReportsNothingForTenMinuteWindow(t *test
 		t0 := time.Date(2026, 11, 22, 9, 0, 0, 0, time.UTC)
 
 		tip := f.landAt(t0)
-		f.appendProgress(t0, drain.HeavyProgressFact{TipSHA: tip, Phase: "started"})
-		f.appendProgress(t0.Add(3*time.Minute+47*time.Second), drain.HeavyProgressFact{
+		f.appendProgress(t0, wire.HeavyProgressFact{TipSHA: tip, Phase: "started"})
+		f.appendProgress(t0.Add(3*time.Minute+47*time.Second), wire.HeavyProgressFact{
 			TipSHA:  tip,
 			Phase:   "progress",
 			CheckID: "self-suite",
@@ -469,7 +469,7 @@ func TestTrunkProofStalledFiresWhenCheckReportsNothingForTenMinuteWindow(t *test
 
 		// 04:04:47, 04:05:47, 04:06:47 AM ET: 1m running progress events, then hang.
 		for m := 4; m <= 6; m++ {
-			f.appendProgress(t0.Add(time.Duration(m)*time.Minute+47*time.Second), drain.HeavyProgressFact{
+			f.appendProgress(t0.Add(time.Duration(m)*time.Minute+47*time.Second), wire.HeavyProgressFact{
 				TipSHA:  tip,
 				Phase:   "progress",
 				CheckID: shardedCheck,
@@ -626,10 +626,10 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 
 			// Criterion c6: with trunk-proof-lag acknowledged and no red proof since
 			// (started, running, ended fault, ended canceled, and a new landing), wait delivers nothing.
-			f.appendProgress(now.Add(-2*time.Minute), drain.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
-			f.appendProgress(now.Add(-90*time.Second), drain.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "unit", Outcome: "running"})
-			f.appendProgress(now.Add(-60*time.Second), drain.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "fault"})
-			f.appendProgress(now.Add(-45*time.Second), drain.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "canceled"})
+			f.appendProgress(now.Add(-2*time.Minute), wire.HeavyProgressFact{TipSHA: tip1, Phase: "started"})
+			f.appendProgress(now.Add(-90*time.Second), wire.HeavyProgressFact{TipSHA: tip1, Phase: "progress", CheckID: "unit", Outcome: "running"})
+			f.appendProgress(now.Add(-60*time.Second), wire.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "fault"})
+			f.appendProgress(now.Add(-45*time.Second), wire.HeavyProgressFact{TipSHA: tip1, Phase: "ended", Outcome: "canceled"})
 			tip2 := f.landAt(now.Add(-30 * time.Second))
 
 			if code, out, errOut := invokeStore("eval", "--once", "--rules", rulesDir, "--root", root); code != 0 || errOut != "" {
@@ -643,7 +643,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 			}
 
 			// Criterion c5: a red proof reopens trunk-proof-lag and delivers again naming failing_checks and tip_sha.
-			f.appendProgress(now.Add(-20*time.Second), drain.HeavyProgressFact{
+			f.appendProgress(now.Add(-20*time.Second), wire.HeavyProgressFact{
 				TipSHA:        tip2,
 				Phase:         "ended",
 				Outcome:       "red",
@@ -692,7 +692,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 				t.Fatalf("re-ack status: want state=%s pending=0, got state=%q pending=%d", wantState, state, pending)
 			}
 
-			f.appendProgress(now.Add(-10*time.Second), drain.HeavyProgressFact{
+			f.appendProgress(now.Add(-10*time.Second), wire.HeavyProgressFact{
 				TipSHA:        tip2,
 				Phase:         "ended",
 				Outcome:       "red",

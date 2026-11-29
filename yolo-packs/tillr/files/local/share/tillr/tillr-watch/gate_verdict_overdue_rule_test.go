@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -60,7 +60,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 	rule := allRules[idx]
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
-		!slices.Equal(rule.Reads.Events, []string{drain.GateStartedKind, drain.GateVerdictKind, drain.GateStoppedKind, drain.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.GateStartedKind, wire.GateVerdictKind, wire.GateStoppedKind, wire.RefusalKind, "drain.set-aside", "drain.candidate-superseded"}) ||
 		rule.When.GroupBy != "object_id" ||
 		rule.When.Pattern != watch.DurationWithoutEvent ||
 		rule.When.ThresholdDuration != 3650*time.Second ||
@@ -87,7 +87,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		id := runID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.GateStartedKind,
+				Kind:       wire.GateStartedKind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,
@@ -116,7 +116,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		id := runID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.GateVerdictKind,
+				Kind:       wire.GateVerdictKind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,
@@ -412,7 +412,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		)
 		appendGateStarted(ctx, t, st, refusedRun, refusedItem, "lane-1", "1111aaaa", t0)
 		*now = t0.Add(7*time.Minute + 22*time.Second)
-		appendRunEvent(drain.RefusalKind, refusedRun, map[string]any{
+		appendRunEvent(wire.RefusalKind, refusedRun, map[string]any{
 			"step":    "gate",
 			"item_id": refusedItem,
 			"lane_id": "lane-1",
@@ -426,7 +426,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		)
 		appendGateStarted(ctx, t, st, conflictStoppedRun, conflictStoppedItem, "lane-2", "2222aaaa", t0)
 		*now = t0.Add(12 * time.Minute)
-		appendRunEvent(drain.GateStoppedKind, conflictStoppedRun, map[string]any{
+		appendRunEvent(wire.GateStoppedKind, conflictStoppedRun, map[string]any{
 			"item_id": conflictStoppedItem,
 			"run_id":  conflictStoppedRun,
 			"lane_id": "lane-2",
@@ -440,7 +440,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		)
 		appendGateStarted(ctx, t, st, loopStoppedRun, loopStoppedItem, "lane-3", "3333aaaa", t0)
 		*now = t0.Add(15 * time.Minute)
-		appendRunEvent(drain.GateStoppedKind, loopStoppedRun, map[string]any{
+		appendRunEvent(wire.GateStoppedKind, loopStoppedRun, map[string]any{
 			"item_id": loopStoppedItem,
 			"run_id":  loopStoppedRun,
 			"lane_id": "lane-3",
@@ -462,7 +462,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 
 		// Recording drain.refusal for an already-open episode resolves it.
 		*now = t0.Add(65 * time.Minute)
-		appendRunEvent(drain.RefusalKind, overdueRun, map[string]any{
+		appendRunEvent(wire.RefusalKind, overdueRun, map[string]any{
 			"step":    "gate",
 			"item_id": overdueItem,
 			"lane_id": "lane-4",
@@ -483,7 +483,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 			t.Fatalf("want %s to open at 3650s, got %+v", lateStoppedRun, openedLate)
 		}
 		*now = (*now).Add(time.Minute)
-		appendRunEvent(drain.GateStoppedKind, lateStoppedRun, map[string]any{
+		appendRunEvent(wire.GateStoppedKind, lateStoppedRun, map[string]any{
 			"item_id": lateStoppedItem,
 			"run_id":  lateStoppedRun,
 			"lane_id": "lane-5",
@@ -526,7 +526,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 		)
 		appendGateStarted(ctx, t, st, stoppedRevertRun, stoppedRevertItem, "revert", "fda8815751b4", t0)
 		*now = t0.Add(2 * time.Minute)
-		appendRunEvent(drain.GateStoppedKind, stoppedRevertRun, map[string]any{
+		appendRunEvent(wire.GateStoppedKind, stoppedRevertRun, map[string]any{
 			"item_id":  stoppedRevertItem,
 			"run_id":   stoppedRevertRun,
 			"lane_id":  "revert",
@@ -559,7 +559,7 @@ func TestGateVerdictOverdueRule(t *testing.T) {
 
 		// Stopped revert stays quiet past 88m as well; hung revert resolves once gate.stopped lands.
 		*now = t0.Add(88 * time.Minute)
-		appendRunEvent(drain.GateStoppedKind, hungRevertRun, map[string]any{
+		appendRunEvent(wire.GateStoppedKind, hungRevertRun, map[string]any{
 			"item_id":  hungRevertItem,
 			"run_id":   hungRevertRun,
 			"lane_id":  "revert",

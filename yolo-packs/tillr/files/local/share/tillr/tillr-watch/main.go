@@ -16,7 +16,6 @@ import (
 
 	// Match tillr-store's producer registry. Linking the drain package registers
 	// its event kinds; no drain command or loop runs in this process.
-	_ "github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"

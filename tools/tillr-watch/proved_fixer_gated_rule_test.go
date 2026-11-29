@@ -4,14 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -32,7 +31,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 	if rule.Scope != "core" || rule.Severity != "warning" || !rule.Enabled ||
 		rule.Delivery.Receiver != "foreground" ||
 		!slices.Equal(rule.Delivery.AlsoNotify, []string{"subscribers"}) ||
-		!slices.Equal(rule.Reads.Events, []string{fixer.FixerProvedKind, drain.FixerAttachedKind, drain.GateStartedKind}) ||
+		!slices.Equal(rule.Reads.Events, []string{wire.FixerProvedKind, wire.FixerAttachedKind, wire.GateStartedKind}) ||
 		!slices.Equal(rule.When.GroupByAny, []string{"item_id", "fixer_item", "object_id"}) ||
 		rule.When.Pattern != watch.PredicateMatch ||
 		rule.When.Window != 24*time.Hour ||
@@ -47,7 +46,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 
 	appendFixerProved := func(ctx context.Context, t *testing.T, st *store.Store, fixerID, greenSHA string, checks []string, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(fixer.FixerProof{
+		body, err := json.Marshal(wire.FixerProof{
 			FixerItem: fixerID,
 			Green:     greenSHA,
 			ProvedAt:  at.UTC().Format("2006-01-02T15:04:05.000Z"),
@@ -59,7 +58,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 		id := fixerID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       fixer.FixerProvedKind,
+				Kind:       wire.FixerProvedKind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,
@@ -83,7 +82,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 		id := fixerID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.FixerAttachedKind,
+				Kind:       wire.FixerAttachedKind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,
@@ -109,7 +108,7 @@ func TestProvedFixerGatedRule(t *testing.T) {
 		id := runID
 		if err := st.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.GateStartedKind,
+				Kind:       wire.GateStartedKind,
 				ObjectType: "run",
 				ObjectID:   &id,
 				At:         at,

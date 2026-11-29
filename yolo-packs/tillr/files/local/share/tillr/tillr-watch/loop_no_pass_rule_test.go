@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/drain"
-	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -44,13 +43,13 @@ func TestDrainLoopNoPassRule(t *testing.T) {
 
 	appendPass := func(sessionID string, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(drain.LoopPassFact{SessionID: sessionID})
+		body, err := json.Marshal(wire.LoopPassFact{SessionID: sessionID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.LoopPassKind,
+				Kind:       wire.LoopPassKind,
 				ObjectType: "session",
 				ObjectID:   &sessionID,
 				At:         at,
@@ -77,13 +76,13 @@ func TestDrainLoopNoPassRule(t *testing.T) {
 
 	// a) Before any drain.loop-pass event, 0 pending notices.
 	if notices := pendingAt(t0); len(notices) != 0 {
-		t.Fatalf("expected 0 notices before any %s event, got %+v", drain.LoopPassKind, notices)
+		t.Fatalf("expected 0 notices before any %s event, got %+v", wire.LoopPassKind, notices)
 	}
 
 	// b) Append a drain.loop-pass event at t0; at t0 + 4m, 0 pending notices.
 	appendPass("sess-1", t0)
 	if notices := pendingAt(t0.Add(4 * time.Minute)); len(notices) != 0 {
-		t.Fatalf("expected 0 notices at 4m after %s, got %+v", drain.LoopPassKind, notices)
+		t.Fatalf("expected 0 notices at 4m after %s, got %+v", wire.LoopPassKind, notices)
 	}
 
 	// c) At t0 + 5m, 1 pending notice for drain-loop-no-pass.
@@ -124,7 +123,7 @@ func TestDrainLoopNoPassRule(t *testing.T) {
 	// e) Newer drain.loop-pass at t0 + 6m1s resolves the episode at t0 + 6m2s.
 	appendPass("sess-2", t0.Add(6*time.Minute+time.Second))
 	if notices := pendingAt(t0.Add(6*time.Minute + 2*time.Second)); len(notices) != 0 {
-		t.Fatalf("expected 0 pending notices after newer %s, got %+v", drain.LoopPassKind, notices)
+		t.Fatalf("expected 0 pending notices after newer %s, got %+v", wire.LoopPassKind, notices)
 	}
 	var state string
 	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
@@ -157,13 +156,13 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 
 	appendPass := func(t *testing.T, s *store.Store, sessionID string, at time.Time) {
 		t.Helper()
-		body, err := json.Marshal(drain.LoopPassFact{SessionID: sessionID})
+		body, err := json.Marshal(wire.LoopPassFact{SessionID: sessionID})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       drain.LoopPassKind,
+				Kind:       wire.LoopPassKind,
 				ObjectType: "session",
 				ObjectID:   &sessionID,
 				At:         at,
@@ -179,7 +178,7 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 		t.Helper()
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Append(event.Event{
-				Kind:       restart.BuildKind,
+				Kind:       wire.BuildStartedKind,
 				ObjectType: "build",
 				At:         at,
 				Payload:    []byte(payload),
