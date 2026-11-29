@@ -331,6 +331,11 @@ place in the queue. `tillr item idea` saves an owner idea,
 provides `apply`, `list`, `show`, `order`, `state`, `close`, `reopen`, `decision`, `mail`,
 `verdict` and `judge`.
 
+A filed request whose words are hard to deliver as written is not edited. `tillr item amend-call <id> --flaw <F1..F7> --evidence <text> --store <path>`
+records an operator's call for an amendment (flaws are listed in `config/tillr/request-flaws.json`);
+the design seat answers it, the saved words stay byte for byte, and `tillr item show` lists each
+`amendment` (newest first, with replaced criteria's old and new text) and every `rewrite_call`.
+
 ### Take a review batch by hand
 
 `tillr item comments take`

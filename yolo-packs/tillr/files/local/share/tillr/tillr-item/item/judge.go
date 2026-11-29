@@ -25,6 +25,9 @@ type JudgeOptions struct {
 	// LandingReview marks the post-gate landing review: a pass then also needs an
 	// examined record that leaves no changed path unread.
 	LandingReview bool
+	// AmendmentID is the item's latest request amendment the verifier judged under, or ""
+	// when it has none. A verdict under an earlier amendment is refused as amendment-stale.
+	AmendmentID string
 }
 
 // JudgeOutput is the written verdict file defined by tillr-judge-and-lifecycle.md
@@ -213,7 +216,7 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 				result.Outcome = VerdictNotDone
 			}
 		}
-		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatorBinding: o.EvaluatorBinding}
+		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatorBinding: o.EvaluatorBinding, AmendmentID: o.AmendmentID}
 		if entry.Verdict == VerdictDone && o.Landed != "" {
 			v.Landed = []string{o.Landed}
 			v.Evidence = append(v.Evidence, "commit:"+o.Landed)
@@ -232,6 +235,9 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 			return JudgeResult{}, err
 		}
 		if err := checkEvaluator(ctx, r, v); err != nil {
+			return JudgeResult{}, err
+		}
+		if err := checkAmendmentBinding(r, v); err != nil {
 			return JudgeResult{}, err
 		}
 		result.Records = append(result.Records, env)

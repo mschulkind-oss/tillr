@@ -226,6 +226,9 @@ type verdictPayload struct {
 	// GrantID is retained solely to decode historical payloads, never for intake authority.
 	GrantID    string `json:"grant_id,omitempty"`
 	RecordedAt string `json:"recorded_at,omitempty"`
+	// AmendmentID is the item's latest request amendment when the verdict was judged; a
+	// verdict judged under an earlier one is refused as amendment-stale.
+	AmendmentID string `json:"amendment_id,omitempty"`
 }
 
 // CriterionHash is the binding a verdict names: the SHA-256 of the criterion text the
@@ -272,6 +275,9 @@ func RecordVerdict(ctx context.Context, tx *store.Tx, env record.Envelope) (reco
 		return record.Envelope{}, err
 	}
 	if err := checkEvaluator(ctx, tx.Reader(), payload); err != nil {
+		return record.Envelope{}, err
+	}
+	if err := checkAmendmentBinding(tx.Reader(), payload); err != nil {
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(

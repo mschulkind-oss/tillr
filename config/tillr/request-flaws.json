@@ -1,0 +1,11 @@
+{
+  "flaws": [
+    {"id": "F1", "title": "Another seat's work: the words tell a worker to do what its seat may not", "amendable": true},
+    {"id": "F2", "title": "A fact the worker cannot establish: a criterion requires a cause or measurement the tree may not hold", "amendable": true},
+    {"id": "F3", "title": "A statement the tree contradicts: the words name a file, symbol, count or behavior that is not so", "amendable": true},
+    {"id": "F4", "title": "Unbounded reach: the words bind the work to every case of something without naming the cases", "amendable": true},
+    {"id": "F5", "title": "Several behaviors: the words name behaviors that could each land if the others never shipped", "amendable": false},
+    {"id": "F6", "title": "A criterion that joins clauses: one criterion holds several testable clauses", "amendable": true},
+    {"id": "F7", "title": "Against a recorded ruling or decision: the words ask for what a ruling or design decision forbids", "amendable": true}
+  ]
+}

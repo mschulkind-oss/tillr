@@ -24,6 +24,7 @@ func judgeFace(args []string) int {
 	workflow := fs.String("workflow", "", "the persisted workflow reference")
 	node := fs.String("evaluator-node", "", "the persisted evaluator node")
 	digest := fs.String("graph-sha256", "", "SHA-256 of the exact persisted expanded graph")
+	amendment := fs.String("amendment", "", "the item's latest request amendment id the verifier judged under (omit when the item has none)")
 	landed := fs.String("landed", "", "the landed commit SHA to add to each done verdict's evidence")
 	dry := fs.Bool("dry-run", false, "validate read-only and print outcome; exits: 0 pass, 10 defective, 11 blocked, 12 not-done; refusals 1, usage 2, incompatible store 3, external failure 4, internal error 5")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current UTC time)")
@@ -65,7 +66,7 @@ func judgeFace(args []string) int {
 			return fail(item.Usagef("--landed must be a full commit SHA"))
 		}
 	}
-	options := item.JudgeOptions{ItemID: *id, Head: resolved, Tree: tree, Actor: *actor, JudgedActor: *judged, EvaluatorBinding: item.EvaluatorBinding{Workflow: *workflow, EvaluatorNode: *node, GraphSHA256: *digest}, Landed: *landed, At: at}
+	options := item.JudgeOptions{ItemID: *id, Head: resolved, Tree: tree, Actor: *actor, JudgedActor: *judged, EvaluatorBinding: item.EvaluatorBinding{Workflow: *workflow, EvaluatorNode: *node, GraphSHA256: *digest}, Landed: *landed, AmendmentID: *amendment, At: at}
 	ctx := context.Background()
 	var result item.JudgeResult
 	if *dry {

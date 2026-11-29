@@ -243,6 +243,37 @@ first write. The answer is an `item.request` record carrying `item_id`, `place`,
 answers `item_id`, `place`, `count`, `event_seq` and `event_head_seq`. The
 [drain README](https://github.com/mschulkind-oss/tillr/blob/main/tillr-drain/README.md#filed-requests) says how the drain runs one.
 
+## Calling for a request amendment
+
+A [filed request's](#filing-a-request) saved words never change. `amend-call` records an
+operator's call for an amendment: the flaw and the evidence. It decides nothing; the design
+seat answers the call ([the design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-request-amendment.md)).
+
+```sh
+tillr-item amend-call <id> --store .tillr/state.db --flaw F1 --evidence "The slice table is the design seat's to mark"
+```
+
+`--flaw` (repeatable) names a flaw from [`config/tillr/request-flaws.json`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/request-flaws.json),
+`F1` to `F7`; `--evidence` and `--store` are required, and `--now` injects the clock. The call
+is stored in `request_rewrite_calls` with caller `operator` and status `pending`, and appends
+an `item.rewrite-call` event. A call that arrives while another is pending on the item joins
+it: the flaws are merged and the evidence appended, so one design turn answers both. The
+refusals are `flaw-unknown`, `flaw-required`, `evidence-required`, `not-found`,
+`not-a-request` (an item declared by a document block) and `split-parent` (call on the part
+instead). The answer is an `item.rewrite-call` record.
+
+The design seat's amendment is written by `RecordAmendment` in one transaction into
+`request_amendments` and `request_criterion_replacements`, keyed on the item and the
+statement's content hash, and appends `item.request-amended`; the answer to a call appends
+`item.rewrite-answer`. It refuses a statement with no amendable reason (`F5` is a split),
+a quote not found byte for byte in the saved words, a change to a standard criterion, a
+filer criterion left out, a criterion with a recorded verdict (`criterion-frozen`) and any
+deferral (`deferred_cases`, `remaining_followup`, a `move` action), which is not built yet.
+`show` then carries `amendments` (newest first, each replaced criterion with its `old_text`,
+`new_text` and `reason`) and `rewrite_calls` (including `no-change` answers). The `judge`
+face's `--amendment <id>` names the amendment the verifier judged under; a verdict under any
+earlier one is refused as `amendment-stale`.
+
 ## State invariants
 
 Item states, finished states, the ready/blocked/closed roles, and allowed moves come
