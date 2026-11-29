@@ -1,0 +1,25 @@
+id = "repo-pack-and-scope-rules"
+summary = "This repository's agent guide, loop settings, tillr config, skills and pack follow the file-level rules of AGENTS.md."
+include = ["AGENTS.md", ".tillr.toml", "config/tillr/**", ".agents/skills/**", "yolo-packs/**"]
+stages = ["final_merge"]
+sources = ["AGENTS.md"]
+
+[[rules]]
+id = "agents-no-scratch-citation"
+text = "A document must not cite a path in the durable scratch directory as evidence of what happened."
+
+[[rules]]
+id = "agents-sha-evidence"
+text = "A commit sha is evidence only when HEAD contains it."
+
+[[rules]]
+id = "agents-identity"
+text = "READ that identity (`git config user.name`, `git config user.email`); never type one, for any reason."
+
+[[rules]]
+id = "agents-letter-suffixed-section"
+text = "A letter-suffixed section is referenced by a labelled link, never a section sign."
+
+[[rules]]
+id = "agents-backend-policy-example"
+text = "the tracked config/tillr/backend-policy.json is only an example with placeholder model names."

@@ -5,6 +5,7 @@
     "design": "pi-designer",
     "build": "pi-build",
     "review": "pi",
+    "compliance": "pi",
     "scout": "pi-scout",
     "classify": "pi-scout",
     "plan": "pi",
@@ -19,6 +20,7 @@
   "read_only_seats": [
     "scout",
     "classify",
+    "compliance",
     "test-run",
     "triage"
   ],
@@ -26,6 +28,7 @@
     "design": "Settle design decisions and specify the intended change.",
     "build": "Implement the change described by the item or plan.",
     "review": "Review the candidate against the criteria.",
+    "compliance": "Check changed files against written compliance rulebooks, quoting one rule and one line per finding and searching nothing else.",
     "scout": "Search the tree and report findings without writing.",
     "classify": "Decide whether delivery is to the repository, a fork, or both without editing either.",
     "plan": "Read the item and tree and write the piece list.",

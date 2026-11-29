@@ -1,0 +1,9 @@
+---
+title: "Retry budget for the loop"
+status: proposed
+stage: DESIGN
+---
+
+# Retry budget
+
+We obviously decided the loop should just retry, and the quorum gate handles it, as shown at tools/loop.go line 42. See §4a for the rest. Whether the second retry changes backend is answered here: it does.

@@ -55,7 +55,10 @@ type Rulebook struct {
 	RepairActor      string   `toml:"repair_actor"`
 	DocStages        []string `toml:"doc_stages"`
 	ExcludeDocStages []string `toml:"exclude_doc_stages"`
-	Rules            []Rule   `toml:"rules"`
+	// StageExempt lists globs of included paths that match whatever their frontmatter
+	// stage is: the doc_stages and exclude_doc_stages gates do not apply to them.
+	StageExempt []string `toml:"doc_stage_exempt"`
+	Rules       []Rule   `toml:"rules"`
 
 	// Origin and File are set by the loader, never read from TOML.
 	Origin string `toml:"-"`
@@ -199,7 +202,7 @@ func (rb Rulebook) validate() error {
 	if len(rb.Include) == 0 {
 		return fmt.Errorf("rulebook %s: include: expected at least one path glob", rb.ID)
 	}
-	for _, list := range [][]string{rb.Include, rb.Exclude} {
+	for _, list := range [][]string{rb.Include, rb.Exclude, rb.StageExempt} {
 		for _, g := range list {
 			if !settings.ValidPathGlob(g) {
 				return fmt.Errorf("rulebook %s: %q: expected a clean repository-relative path glob", rb.ID, g)
@@ -244,6 +247,9 @@ func (rb Rulebook) appliesAt(stage string) bool {
 func (rb Rulebook) matchesFile(p, docStage string) bool {
 	if !settings.MatchPath(rb.Include, p) || settings.MatchPath(rb.Exclude, p) {
 		return false
+	}
+	if settings.MatchPath(rb.StageExempt, p) {
+		return true
 	}
 	if len(rb.DocStages) > 0 && !containsFold(rb.DocStages, docStage) {
 		return false

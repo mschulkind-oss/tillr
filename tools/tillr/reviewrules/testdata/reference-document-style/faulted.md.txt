@@ -1,0 +1,10 @@
+---
+title: "Retry budget reference"
+status: accepted
+stage: CURRENT
+verified: 2026-11-29
+---
+
+# Retry budget reference
+
+The loop will retry a failed run twice once the plan lands. The limit is set at tools/tillr-drain/loop.go line 42. Nothing else in the tree reads the limit.

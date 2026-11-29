@@ -305,3 +305,111 @@ func TestReviewClassifyDesignAuditSatisfiedByConflictAnswer(t *testing.T) {
 		}
 	}
 }
+
+func readSpecimen(t *testing.T, policy, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", policy, name+".txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestShippedAndRepoRulebooks(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	books, err := LoadLayered(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Rulebook{}
+	for _, b := range books {
+		byID[b.ID] = b
+	}
+	design, ref, repo := byID["design-document-style"], byID["reference-document-style"], byID["repo-pack-and-scope-rules"]
+	if design.Origin != OriginBuiltin || design.RepairActor != "designer" {
+		t.Fatalf("design-document-style = %+v", design)
+	}
+	for _, src := range []string{"design-doc", "vantage-docs", "tillr-prose-style"} {
+		if !containsFold(design.Sources, src) {
+			t.Errorf("design-document-style sources %v lack %s", design.Sources, src)
+		}
+	}
+	if ref.Origin != OriginBuiltin || !containsFold(ref.DocStages, "CURRENT") || len(ref.Rules) == 0 {
+		t.Fatalf("reference-document-style = %+v", ref)
+	}
+	if repo.Origin != OriginRepository || !containsFold(repo.Sources, "AGENTS.md") {
+		t.Fatalf("repo-pack-and-scope-rules = %+v", repo)
+	}
+	for _, g := range []string{"AGENTS.md", ".tillr.toml", "config/tillr/**", ".agents/skills/**", "yolo-packs/**"} {
+		if !containsFold(repo.Include, g) {
+			t.Errorf("repo-pack-and-scope-rules include lacks %s", g)
+		}
+	}
+
+	// Specimens: each policy matches its clean and faulted file alike; the fault is in
+	// the text a reader quotes, and the clean file lacks it.
+	faults := map[string]string{
+		"design-document-style":     "line 42",
+		"reference-document-style":  "line 42",
+		"repo-pack-and-scope-rules": "$YOLO_DURABLE_DIR",
+	}
+	virtual := map[string]string{
+		"design-document-style":     "docs/design/specimen-%s.md",
+		"reference-document-style":  "docs/reference/specimen-%s.md",
+		"repo-pack-and-scope-rules": "yolo-packs/tillr/skills/specimen-%s.md",
+	}
+	for policy, fault := range faults {
+		for _, kind := range []string{"clean", "faulted"} {
+			body := readSpecimen(t, policy, kind+".md")
+			if strings.Contains(body, fault) != (kind == "faulted") {
+				t.Errorf("%s/%s: fault marker %q presence is wrong", policy, kind, fault)
+			}
+			p := strings.Replace(virtual[policy], "%s", kind, 1)
+			got := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{{Path: p, After: body}}})
+			if !reflect.DeepEqual(matchedIDs(got), []string{policy}) {
+				t.Errorf("%s/%s matched %v", policy, kind, matchedIDs(got))
+			}
+		}
+	}
+
+	// A reference document matches whatever its stage; a stage-less docs file is not a
+	// live proposal and never reaches design-document-style.
+	for _, stage := range []string{"BUILT", ""} {
+		body := "# r\n"
+		if stage != "" {
+			body = doc(stage, "# r\n")
+		}
+		got := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{{Path: "docs/reference/x.md", After: body}}})
+		if !reflect.DeepEqual(matchedIDs(got), []string{"reference-document-style"}) {
+			t.Errorf("reference stage %q matched %v", stage, matchedIDs(got))
+		}
+	}
+	stageless := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{{Path: "docs/research/x.md", After: "# notes\n"}}})
+	for _, id := range matchedIDs(stageless) {
+		if id == "design-document-style" {
+			t.Errorf("stage-less docs file reached design-document-style")
+		}
+	}
+
+	// A companion plan and a roadmap never reach design-document-style.
+	plan := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageEarlyCut, Files: []FileChange{
+		{Path: "docs/design/topic-plan.md", After: doc("DECIDED", "## Tasks\n")},
+		{Path: "docs/roadmap.md", After: doc("DESIGN", "x")},
+	}})
+	if len(plan.Rulebooks) != 0 {
+		t.Fatalf("plan and roadmap matched %v", matchedIDs(plan))
+	}
+
+	// A mixed commit bundles every matching policy into one run.
+	mixed := ClassifyCandidate(books, settings.Review{}, Candidate{Stage: StageFinalMerge, Files: []FileChange{
+		{Path: "AGENTS.md", After: "rules"},
+		{Path: "config/tillr/backend-policy.json", After: "{}"},
+		{Path: "docs/design/topic.md", After: readSpecimen(t, "design-document-style", "clean.md")},
+		{Path: "docs/reference/r.md", After: readSpecimen(t, "reference-document-style", "clean.md")},
+		{Path: "tools/tillr/x.go", After: "package x"},
+	}})
+	want := []string{"design-document-style", "reference-document-style", "repo-pack-and-scope-rules"}
+	if got := matchedIDs(mixed); !reflect.DeepEqual(got, want) {
+		t.Fatalf("mixed commit matched %v, want %v", got, want)
+	}
+}

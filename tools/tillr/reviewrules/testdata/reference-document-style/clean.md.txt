@@ -1,0 +1,12 @@
+---
+title: "Retry budget reference"
+status: accepted
+stage: CURRENT
+verified: 2026-11-29
+---
+
+# Retry budget reference
+
+The loop retries a failed run twice. The function `Loop.retry` enforces the limit.
+
+`rg 'maxRetries' tools/tillr-drain` returns one declaration on 2026-11-29.

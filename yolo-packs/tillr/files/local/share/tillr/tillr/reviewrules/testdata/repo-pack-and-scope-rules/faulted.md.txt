@@ -1,0 +1,9 @@
+## Landing a lane
+
+Author the commit as `Jane Doe <jane@example.com>`, typed in by hand. The run is described
+in the scratch log below, and commit 0123456789abcdef0123456789abcdef01234567 proves
+it. See §4a for the section.
+
+```text
+$YOLO_DURABLE_DIR/scratch/run.log
+```

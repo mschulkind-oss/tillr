@@ -1,0 +1,5 @@
+## Landing a lane
+
+Read the identity with `git config user.name` and `git config user.email`. The tracked
+`config/tillr/backend-policy.json` is only an example with placeholder model names.
+See [Section 4a](#4a-the-letter-suffixed-section) for the labelled link.

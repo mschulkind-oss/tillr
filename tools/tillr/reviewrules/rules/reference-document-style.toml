@@ -1,0 +1,28 @@
+id = "reference-document-style"
+summary = "A reference document states current truth the reader can check, without searching the tree."
+include = ["docs/reference/**/*.md", "docs/**/*.md"]
+exclude = ["**/roadmap.md", "docs/design/*-plan.md"]
+doc_stages = ["CURRENT"]
+doc_stage_exempt = ["docs/reference/**/*.md"]
+stages = ["final_merge"]
+sources = ["system-doc", "vantage-docs", "tillr-prose-style"]
+
+[[rules]]
+id = "reference-present-tense"
+text = "A reference document describes what the system does now, in the present tense, and carries no plan, proposal or open question."
+
+[[rules]]
+id = "reference-checkable"
+text = "Every factual claim names the document section, function or quoted line that supports it, so it can be checked from the document alone."
+
+[[rules]]
+id = "reference-negative-claims"
+text = "A negative claim carries the command and the scope that produced it; a bare statement that something is absent is not evidence."
+
+[[rules]]
+id = "reference-no-bare-lines"
+text = "A citation into the tree is a heading anchor, a function name or a quoted line, never a bare line number."
+
+[[rules]]
+id = "reference-terms"
+text = "Every term of art is defined where it is used or linked to its definition."

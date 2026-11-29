@@ -1,0 +1,32 @@
+id = "design-document-style"
+summary = "A live design proposal follows the design-doc, vantage-docs and tillr-prose-style rules."
+include = ["docs/**/*.md"]
+exclude = ["docs/design/*-plan.md", "**/roadmap.md", "docs/reference/**"]
+doc_stages = ["SKETCH", "DESIGN", "DECIDED", "BUILT"]
+stages = ["early_cut", "final_merge"]
+sources = ["design-doc", "vantage-docs", "tillr-prose-style"]
+repair_actor = "designer"
+
+[[rules]]
+id = "design-doc-settled-decisions"
+text = "A design document records each settled decision with its date and who made it, and leaves each unsettled question open under its own identifier instead of answering it in prose."
+
+[[rules]]
+id = "design-doc-tradeoffs"
+text = "A design document names what it rejected beside what it chose, so a reader can tell a decision from a default."
+
+[[rules]]
+id = "vantage-docs-links"
+text = "Every reference to another document or section is a working Markdown link to a heading anchor, and a section sign is never placed before a letter-suffixed section."
+
+[[rules]]
+id = "vantage-docs-terms"
+text = "Every term of art is defined where it is used or linked to its definition, and a coined term is said to be coined."
+
+[[rules]]
+id = "prose-plain"
+text = "Prose is plain and direct: short sentences, the subject named, no filler, and each claim stated once."
+
+[[rules]]
+id = "prose-evidence"
+text = "A claim about the tree states the command, the result and the date, or cites a heading anchor, a function name or a quoted line, and never a bare line number or a scratch path."

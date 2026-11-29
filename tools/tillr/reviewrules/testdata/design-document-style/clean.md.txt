@@ -1,0 +1,21 @@
+---
+title: "Retry budget for the loop"
+status: proposed
+stage: DESIGN
+---
+
+# Retry budget for the loop
+
+The loop retries a failed run twice before it escalates.
+
+## Decisions
+
+| ID | Decision | Settled |
+| --- | --- | --- |
+| <a id="D-1"></a>`D-1` | Retry twice, then escalate. **Rejected:** retry without a limit. | 2026-11-01, designer |
+
+## Open questions
+
+- <a id="OQ-1"></a>`OQ-1` Does the second retry use a different backend? Open.
+
+See [the decisions](#decisions) for the ledger.

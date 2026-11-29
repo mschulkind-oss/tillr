@@ -441,7 +441,7 @@ func TestDoctorReviewValidatesRulebooksAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, stdout, stderr := runWrapper(t, t.TempDir(), "", "doctor", "--root", root, "--brief-template", briefPath)
-	if code != 0 || !strings.Contains(stdout, "ok   review-rules: 1 rulebook(s), 1 from policy") {
+	if code != 0 || !strings.Contains(stdout, "ok   review-rules: 3 rulebook(s), 1 from policy") {
 		t.Fatalf("good rulebook: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
