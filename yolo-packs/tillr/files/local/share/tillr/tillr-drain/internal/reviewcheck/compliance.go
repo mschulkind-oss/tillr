@@ -1,0 +1,198 @@
+package reviewcheck
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr/reviewrules"
+)
+
+// Compliance verdict outcomes.
+const (
+	OutcomePass      = "pass"
+	OutcomeObjection = "objection"
+)
+
+// ComplianceFile is one changed file the compliance officer reads: its whole content
+// at the head and its base..head diff.
+type ComplianceFile struct{ Path, Content, Diff string }
+
+// ComplianceInput is what the loop fills into the one compliance brief.
+type ComplianceInput struct {
+	BaseSHA, HeadSHA string
+	// Policies are every matched rulebook with the files it covers (one run, many policies).
+	Policies    []reviewrules.RulebookMatch
+	Files       []ComplianceFile
+	VerdictPath string
+}
+
+const complianceInstructions = `You are the compliance officer for a change before it lands. You did not write
+it. Nothing you do may change this worktree.
+
+Check each file only against the policies listed for it below. Object only when
+you can quote both of these, word for word:
+- the rule: the text of one rule of that policy, and the heading (rule id) it sits under;
+- the offending line: one line of the file's content that breaks that rule.
+
+Do not object to anything you cannot quote a rule for. Do not object from taste,
+propose a rewrite or write replacement text. Pass is the answer when nothing can be quoted.
+
+Write your verdict to the file named below as one JSON object:
+{"outcome": "pass"|"objection", "findings": [{"policy", "heading", "rule_quote",
+"file", "place", "line_quote", "why"}], "notes": ["..."]}
+"place" is the question id or nearest heading of the offending line. "why" is one
+sentence. Every finding names a policy and file listed below. An objection carries at
+least one finding; a pass carries none.`
+
+// ComplianceBrief builds the single multi-policy compliance-seat prompt.
+func ComplianceBrief(in ComplianceInput) string {
+	var b strings.Builder
+	b.WriteString(complianceInstructions)
+	fmt.Fprintf(&b, "\n\n## Files\n\n- Change: %s..%s\n- Verdict file: %s\n", in.BaseSHA, in.HeadSHA, in.VerdictPath)
+	b.WriteString("\n## Policies\n")
+	for _, m := range in.Policies {
+		rb := m.Rulebook
+		fmt.Fprintf(&b, "\n### Policy %s\n\n", rb.ID)
+		if s := strings.TrimSpace(rb.Summary); s != "" {
+			b.WriteString(s + "\n\n")
+		}
+		actor := rb.RepairActor
+		if actor == "" {
+			actor = reviewrules.DefaultRepairActor
+		}
+		fmt.Fprintf(&b, "Repaired by: %s\n\nApplies to:\n", actor)
+		for _, f := range m.Files {
+			fmt.Fprintf(&b, "- %s\n", f)
+		}
+		for _, r := range rb.Rules {
+			fmt.Fprintf(&b, "\n#### %s\n\n%s\n", r.ID, strings.TrimSpace(r.Text))
+		}
+	}
+	b.WriteString("\n## Changed files\n")
+	for _, f := range in.Files {
+		fmt.Fprintf(&b, "\n### %s\n\nContent at %s:\n\n```text\n%s\n```\n\nDiff %s..%s:\n\n```diff\n%s\n```\n",
+			f.Path, in.HeadSHA, strings.TrimRight(f.Content, "\n"), in.BaseSHA, in.HeadSHA, strings.TrimRight(f.Diff, "\n"))
+	}
+	return b.String()
+}
+
+// ComplianceFinding is one quoted objection of a compliance verdict.
+type ComplianceFinding struct {
+	Policy    string `json:"policy"`
+	Heading   string `json:"heading"`
+	RuleQuote string `json:"rule_quote"`
+	File      string `json:"file"`
+	Place     string `json:"place"`
+	LineQuote string `json:"line_quote"`
+	Why       string `json:"why"`
+}
+
+// ComplianceVerdict is the decoded compliance verdict file.
+type ComplianceVerdict struct {
+	Outcome  string              `json:"outcome"`
+	Findings []ComplianceFinding `json:"findings"`
+	Notes    []string            `json:"notes"`
+}
+
+// ValidateCompliance decodes a verdict strictly and checks every finding's quotations:
+// the rule quote must appear in the named policy's rule text under the named heading,
+// and the line quote in the named file's content. Quotes compare with whitespace runs
+// collapsed, so a re-wrapped line still matches.
+func ValidateCompliance(raw []byte, in ComplianceInput) (ComplianceVerdict, error) {
+	var v ComplianceVerdict
+	if err := strictDecode(raw, &v); err != nil {
+		return v, err
+	}
+	switch v.Outcome {
+	case OutcomePass:
+		if len(v.Findings) > 0 {
+			return v, fmt.Errorf("outcome pass carries %d findings", len(v.Findings))
+		}
+		return v, nil
+	case OutcomeObjection:
+		if len(v.Findings) == 0 {
+			return v, fmt.Errorf("outcome objection carries no finding")
+		}
+	default:
+		return v, fmt.Errorf("outcome %q is not pass or objection", v.Outcome)
+	}
+	rules := map[string]map[string]string{}
+	covers := map[string]map[string]bool{}
+	for _, m := range in.Policies {
+		rules[m.Rulebook.ID] = map[string]string{}
+		for _, r := range m.Rulebook.Rules {
+			rules[m.Rulebook.ID][r.ID] = r.Text
+		}
+		covers[m.Rulebook.ID] = map[string]bool{}
+		for _, f := range m.Files {
+			covers[m.Rulebook.ID][f] = true
+		}
+	}
+	content := map[string]string{}
+	for _, f := range in.Files {
+		content[f.Path] = f.Content
+	}
+	for i, f := range v.Findings {
+		at := fmt.Sprintf("finding %d", i+1)
+		byHeading, ok := rules[f.Policy]
+		if !ok {
+			return v, fmt.Errorf("%s: policy %q is not matched by this change", at, f.Policy)
+		}
+		text, ok := byHeading[f.Heading]
+		if !ok {
+			return v, fmt.Errorf("%s: heading %q is not a rule of policy %s", at, f.Heading, f.Policy)
+		}
+		if !covers[f.Policy][f.File] {
+			return v, fmt.Errorf("%s: file %q is not covered by policy %s", at, f.File, f.Policy)
+		}
+		if strings.TrimSpace(f.RuleQuote) == "" || !strings.Contains(squash(text), squash(f.RuleQuote)) {
+			return v, fmt.Errorf("%s: rule_quote is not word for word in policy %s under %s", at, f.Policy, f.Heading)
+		}
+		if strings.TrimSpace(f.LineQuote) == "" || !strings.Contains(squash(content[f.File]), squash(f.LineQuote)) {
+			return v, fmt.Errorf("%s: line_quote is not word for word in %s", at, f.File)
+		}
+		if strings.TrimSpace(f.Place) == "" || strings.TrimSpace(f.Why) == "" {
+			return v, fmt.Errorf("%s: place and why are required", at)
+		}
+	}
+	return v, nil
+}
+
+// ComplianceKey is the wording-independent repeat key of a compliance objection: the
+// sorted, de-duplicated (policy, heading, file, place) tuples (D-DP8, D-RJ4).
+func ComplianceKey(findings []ComplianceFinding) string {
+	tuples := make([]string, 0, len(findings))
+	for _, f := range findings {
+		tuples = append(tuples, strings.Join([]string{f.Policy, f.Heading, f.File, f.Place}, "\x1f"))
+	}
+	return "compliance:" + joinSorted(tuples)
+}
+
+func strictDecode(raw []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return fmt.Errorf("verdict is not the expected JSON: %w", err)
+	}
+	if dec.More() {
+		return fmt.Errorf("verdict holds more than one JSON value")
+	}
+	return nil
+}
+
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func joinSorted(items []string) string {
+	sorted := append([]string(nil), items...)
+	sort.Strings(sorted)
+	out := sorted[:0]
+	for i, s := range sorted {
+		if i == 0 || s != sorted[i-1] {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, "\x1e")
+}

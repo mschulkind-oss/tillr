@@ -1,0 +1,211 @@
+package reviewcheck
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
+	"github.com/mschulkind-oss/tillr/reviewrules"
+)
+
+func complianceIn() ComplianceInput {
+	return ComplianceInput{
+		BaseSHA: "aaa", HeadSHA: "bbb", VerdictPath: "v.json",
+		Policies: []reviewrules.RulebookMatch{
+			{Rulebook: reviewrules.Rulebook{ID: "design-document-style", RepairActor: "designer",
+				Rules: []reviewrules.Rule{{ID: "options", Text: "Options say what the person would see."}}}, Files: []string{"docs/a.md"}},
+			{Rulebook: reviewrules.Rulebook{ID: "repo-pack", Rules: []reviewrules.Rule{{ID: "scope", Text: "Pack files stay in scope."}}}, Files: []string{"AGENTS.md"}},
+		},
+		Files: []ComplianceFile{{Path: "docs/a.md", Content: "# Q\n- Option A: bare label\n", Diff: "+- Option A: bare label"}, {Path: "AGENTS.md", Content: "x\n"}},
+	}
+}
+
+func TestReviewCheckComplianceBriefBundlesPolicies(t *testing.T) {
+	b := ComplianceBrief(complianceIn())
+	for _, want := range []string{"Policy design-document-style", "Policy repo-pack", "Repaired by: designer", "Repaired by: worker",
+		"Options say what", "aaa..bbb", "Option A: bare label", "docs/a.md", "AGENTS.md"} {
+		if !strings.Contains(b, want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}
+
+func TestReviewCheckComplianceVerdict(t *testing.T) {
+	in := complianceIn()
+	good := `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"options","rule_quote":"Options say what  the person","file":"docs/a.md","place":"Q","line_quote":"- Option A: bare label","why":"bare label"}]}`
+	if _, err := ValidateCompliance([]byte(good), in); err != nil {
+		t.Fatalf("good verdict refused: %v", err)
+	}
+	bad := map[string]string{
+		"rule not in text": strings.Replace(good, "Options say what  the person", "Options are fine", 1),
+		"line not in file": strings.Replace(good, "- Option A: bare label", "- invented", 1),
+		"unknown policy":   strings.Replace(good, `"policy":"design-document-style"`, `"policy":"nope"`, 1),
+		"wrong file":       strings.Replace(good, `"file":"docs/a.md"`, `"file":"AGENTS.md"`, 1),
+		"unknown field":    strings.Replace(good, `"outcome"`, `"score":1,"outcome"`, 1),
+		"pass w/ finding":  strings.Replace(good, "objection", "pass", 1),
+		"empty objection":  `{"outcome":"objection","findings":[]}`,
+		"empty place":      strings.Replace(good, `"place":"Q"`, `"place":""`, 1),
+	}
+	for name, raw := range bad {
+		if _, err := ValidateCompliance([]byte(raw), in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := ValidateCompliance([]byte(`{"outcome":"pass","findings":[]}`), in); err != nil {
+		t.Errorf("pass refused: %v", err)
+	}
+}
+
+func TestReviewCheckComplianceKey(t *testing.T) {
+	a := ComplianceFinding{Policy: "p", Heading: "h", File: "f", Place: "OQ-1", Why: "one wording", LineQuote: "x"}
+	b := ComplianceFinding{Policy: "p", Heading: "h", File: "g", Place: "OQ-2"}
+	a2 := a
+	a2.Why, a2.LineQuote, a2.RuleQuote = "other words", "y", "z"
+	if ComplianceKey([]ComplianceFinding{a, b}) != ComplianceKey([]ComplianceFinding{b, a2, a}) {
+		t.Error("key depends on order, wording or duplicates")
+	}
+	c := a
+	c.Place = "OQ-3"
+	if ComplianceKey([]ComplianceFinding{a}) == ComplianceKey([]ComplianceFinding{c}) {
+		t.Error("place not in key")
+	}
+}
+
+func landingIn(program bool, criteria ...diffreview.Criterion) LandingInput {
+	return LandingInput{
+		BriefInput:     diffreview.BriefInput{ItemTitle: "t", Criteria: criteria, CommitMessage: "m", DiffPath: "d", VerdictPath: "v"},
+		ProgramChanged: program, ChangedPaths: []string{"config/x.toml", "main.go"},
+	}
+}
+
+const landingRaw = `{"outcome":"objection","criteria":[{"id":"c1","status":"met"}],
+"findings":[{"category":"missing-test","path":"config/x.toml","line":1,"what":"w","why":"y"}],
+"paths":[{"path":"config/x.toml","read":true},{"path":"main.go","read":true}]}`
+
+func TestReviewCheckLandingExemption(t *testing.T) {
+	crit := diffreview.Criterion{ID: "c1", Text: "Adds the option."}
+	if b := LandingBrief(landingIn(false, crit)); !strings.Contains(b, "D-RJ3") || !strings.Contains(b, "missing-test") {
+		t.Error("brief lacks the D-RJ3 rule")
+	}
+	v, dropped, err := ValidateLanding([]byte(landingRaw), landingIn(false, crit))
+	if err != nil || len(dropped) != 1 || len(v.Findings) != 0 || v.Outcome != OutcomePass {
+		t.Fatalf("exempt finding not dropped: %+v %v %v", v, dropped, err)
+	}
+	// Program behavior changed: kept.
+	if v, d, err := ValidateLanding([]byte(landingRaw), landingIn(true, crit)); err != nil || len(d) != 0 || len(v.Findings) != 1 {
+		t.Errorf("program change must keep it: %+v %v %v", v, d, err)
+	}
+	// A criterion asks for a test: kept.
+	tc := diffreview.Criterion{ID: "c1", Text: "Has a test for it."}
+	if v, d, _ := ValidateLanding([]byte(landingRaw), landingIn(false, tc)); len(d) != 0 || len(v.Findings) != 1 {
+		t.Errorf("criterion test must keep it: %+v %v", v, d)
+	}
+	// A Go file is never exempt.
+	goRaw := strings.Replace(landingRaw, "config/x.toml\",\"line", "main.go\",\"line", 1)
+	if v, _, _ := ValidateLanding([]byte(goRaw), landingIn(false, crit)); len(v.Findings) != 1 {
+		t.Error("go path exempted")
+	}
+}
+
+func TestReviewCheckLandingValidation(t *testing.T) {
+	crit := diffreview.Criterion{ID: "c1", Text: "x"}
+	in := landingIn(true, crit)
+	cases := map[string]string{
+		"missing criterion": strings.Replace(landingRaw, `{"id":"c1","status":"met"}`, "", 1),
+		"bad category":      strings.Replace(landingRaw, "missing-test", "taste", 1),
+		"unread path":       strings.Replace(landingRaw, `{"path":"main.go","read":true}`, "", 1),
+		"pass with finding": strings.Replace(landingRaw, "objection", "pass", 1),
+		"bad outcome":       strings.Replace(landingRaw, "objection", "maybe", 1),
+	}
+	for name, raw := range cases {
+		if _, _, err := ValidateLanding([]byte(raw), in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	v, _, _ := ValidateLanding([]byte(landingRaw), in)
+	same := strings.Replace(landingRaw, `"what":"w","why":"y"`, `"what":"other","why":"words"`, 1)
+	v2, _, _ := ValidateLanding([]byte(same), in)
+	if LandingKey(v) != LandingKey(v2) {
+		t.Error("landing key depends on wording")
+	}
+}
+
+func TestReviewCheckPlanReadiness(t *testing.T) {
+	in := PlanInput{PlanPath: "p-plan.md", TopicPath: "p.md", OpenQuestions: []string{"OQ-X1"}, VerdictPath: "v"}
+	if b := PlanBrief(in); !strings.Contains(b, "OQ-X1") || !strings.Contains(b, "Waits on questions") {
+		t.Error("brief incomplete")
+	}
+	ok := `{"outcome":"objection","findings":[{"task":"t1","check":"question-hold","question":"OQ-X1","why":"w"},{"task":"t2","check":"coverage","section":"## 4","why":"w"}]}`
+	v, err := ValidatePlan([]byte(ok), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, raw := range map[string]string{
+		"closed question": strings.Replace(ok, "OQ-X1", "OQ-Z", 1),
+		"no section":      strings.Replace(ok, `"section":"## 4",`, "", 1),
+		"taste check":     strings.Replace(ok, "coverage", "elegance", 1),
+	} {
+		if _, err := ValidatePlan([]byte(raw), in); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	v2, _ := ValidatePlan([]byte(strings.ReplaceAll(ok, `"why":"w"`, `"why":"different"`)), in)
+	if PlanKey(v.Findings) != PlanKey(v2.Findings) {
+		t.Error("plan key depends on wording")
+	}
+}
+
+func TestReviewCheckDesignAudit(t *testing.T) {
+	b := AuditBrief(AuditInput{DocPath: "d.md", Ledgers: []string{"l.md"}})
+	for _, c := range AuditCategories {
+		if !strings.Contains(b, c) {
+			t.Errorf("brief lacks %s", c)
+		}
+	}
+	if !strings.Contains(b, "Subjective critique is forbidden") {
+		t.Error("brief does not forbid critique")
+	}
+	ok := `{"outcome":"objection","findings":[{"category":"stale-built-status","path":"d.md","claim":"c","checked":"rg  x","actual":"a"}]}`
+	v, err := ValidateAudit([]byte(ok))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateAudit([]byte(strings.Replace(ok, "stale-built-status", "unclear-design", 1))); err == nil {
+		t.Error("subjective category accepted")
+	}
+	if _, err := ValidateAudit([]byte(strings.Replace(ok, `"actual":"a"`, `"actual":""`, 1))); err == nil {
+		t.Error("empty actual accepted")
+	}
+	v2, _ := ValidateAudit([]byte(strings.Replace(strings.Replace(ok, `"claim":"c"`, `"claim":"z"`, 1), "rg  x", "rg x", 1)))
+	if AuditKey(v.Findings) != AuditKey(v2.Findings) {
+		t.Error("audit key depends on wording")
+	}
+}
+
+func TestReviewCheckCombineAndRepeat(t *testing.T) {
+	objs := []Objection{
+		{Reader: ReaderReview, Actor: ActorWorker, File: "z.go", Text: "bug"},
+		{Reader: ReaderCompliance, Actor: ActorDesigner, File: "docs/a.md", Text: "style"},
+		{Reader: ReaderReview, Actor: ActorWorker, File: "docs/a.md", Text: "mismatch"},
+	}
+	one := CombineReturn(objs, true)
+	if len(one) != 1 || one[0].Objections[0].File != "docs/a.md" || one[0].Objections[2].File != "z.go" || one[0].Objections[0].Reader != ReaderCompliance {
+		t.Fatalf("same-writer batch wrong: %+v", one)
+	}
+	two := CombineReturn(objs, false)
+	if len(two) != 2 || two[0].Actor != ActorDesigner || len(two[0].Objections) != 1 || two[1].Actor != ActorWorker || len(two[1].Objections) != 2 {
+		t.Fatalf("split batches wrong: %+v", two)
+	}
+	if got := FormatBatch(two[0]); !strings.Contains(got, "designer") || !strings.Contains(got, "[compliance] docs/a.md") {
+		t.Errorf("format: %s", got)
+	}
+	if CombineReturn(nil, true) != nil {
+		t.Error("empty input made a batch")
+	}
+	if r := IdenticalRepeats([]string{"a", "b"}, []string{"c", "b"}); len(r) != 1 || r[0] != "b" {
+		t.Errorf("repeat: %v", r)
+	}
+	if r := IdenticalRepeats(nil, []string{"c"}); len(r) != 0 {
+		t.Errorf("false repeat: %v", r)
+	}
+}
