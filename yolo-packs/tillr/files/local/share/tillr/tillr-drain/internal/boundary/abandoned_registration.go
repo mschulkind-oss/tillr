@@ -216,3 +216,58 @@ func findLockedRegistration(ctx context.Context, repo, common, work string) (loc
 	}
 	return lockedRegistration{}, false, nil
 }
+
+// ReleaseAbandonedUnder runs under the worktree registry lock. It unlocks every registration
+// whose worktree lies directly under parent, is locked `initializing`, and has no live
+// process holding it, and answers those worktree paths so the caller can remove their
+// directories and prune. A registration that is not locked that way, or that a live add
+// still holds, is left alone: a sibling replay may be running in it.
+func ReleaseAbandonedUnder(ctx context.Context, repo, parent string) ([]string, error) {
+	resolved, err := BoundaryGit(ctx, repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	registry := filepath.Join(strings.TrimSpace(resolved), "worktrees")
+	entries, err := os.ReadDir(registry)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	roots := []string{filepath.Clean(parent)}
+	if r, err := filepath.EvalSymlinks(parent); err == nil {
+		roots = append(roots, r)
+	}
+	var released []string
+	for _, entry := range entries {
+		admin := filepath.Join(registry, entry.Name())
+		reason, err := os.ReadFile(filepath.Join(admin, "locked"))
+		if err != nil || strings.TrimSpace(string(reason)) != InitializingLockReason {
+			continue
+		}
+		pointer, err := os.ReadFile(filepath.Join(admin, "gitdir"))
+		if err != nil {
+			continue
+		}
+		wt := filepath.Dir(filepath.Clean(strings.TrimSuffix(string(pointer), "\n")))
+		inside := false
+		for _, root := range roots {
+			if filepath.Dir(wt) == root {
+				inside = true
+			}
+		}
+		if !inside {
+			continue
+		}
+		holders, err := HoldersOfWorktree(wt)
+		if err != nil || len(holders) > 0 {
+			continue
+		}
+		if _, err := heavy.GitOutput(ctx, repo, "worktree", "unlock", wt); err != nil {
+			return released, err
+		}
+		released = append(released, wt)
+	}
+	return released, nil
+}

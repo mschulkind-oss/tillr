@@ -101,3 +101,25 @@ func TestHoldersOfWorktreeComparesPathComponents(t *testing.T) {
 		t.Fatalf("holders = %v, want %v", got, want)
 	}
 }
+
+func TestAbandonedInitializingLocksUnderADirectoryAreReleased(t *testing.T) {
+	root, wt := lockedWorktree(t, InitializingLockReason)
+	parent := filepath.Dir(wt)
+	other := filepath.Join(scratchUnderDurable(t), "elsewhere", "worktree")
+	runGit(t, root, "worktree", "add", "--detach", other, "HEAD")
+	runGit(t, root, "worktree", "lock", "--reason", InitializingLockReason, other)
+
+	got, err := ReleaseAbandonedUnder(context.Background(), root, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("released %v, want exactly the one under %s", got, parent)
+	}
+	if line := lockLine(t, root, wt); line != "unlocked" {
+		t.Fatalf("the registration under the directory is %q, want unlocked", line)
+	}
+	if line := lockLine(t, root, other); line != "locked initializing" {
+		t.Fatalf("the registration outside the directory is %q, want it untouched", line)
+	}
+}

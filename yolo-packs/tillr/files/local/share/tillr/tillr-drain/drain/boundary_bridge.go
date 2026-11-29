@@ -236,3 +236,7 @@ func runRefExcused(ref string, b *Boundary) bool   { return boundary.RunRefExcus
 func compareRunWorktrees(b, a *Boundary) ([]Violation, []Violation) {
 	return boundary.CompareRunWorktrees(b, a)
 }
+
+func releaseAbandonedUnder(ctx context.Context, repo, parent string) ([]string, error) {
+	return boundary.ReleaseAbandonedUnder(ctx, repo, parent)
+}

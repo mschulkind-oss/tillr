@@ -1955,6 +1955,13 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 		}
 		cmd.WaitDelay = 30 * time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
+			// A killed add leaves its registration locked "initializing"; clear it now
+			// rather than leave it for a later run.
+			if _, _, _, uerr := unlockRegisteredWorktree(context.WithoutCancel(ctx), s.Root, "", dir); uerr == nil {
+				_ = exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", dir).Run()
+			}
+			_ = os.RemoveAll(dir)
+			_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
 			return Externalf("checking out %s: %v: %s", shortSHA(rev), err, strings.TrimSpace(string(out)))
 		}
 		return nil
@@ -1973,6 +1980,23 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 	return dir, cleanup, nil
 }
 
+// clearAbandonedReplays removes the replay worktrees an interrupted `git worktree add`
+// left locked "initializing" with no live process holding them. It runs under the
+// worktree registry lock; a replay a live process holds is left alone.
+func (s *ProcessSteps) clearAbandonedReplays(ctx context.Context, parent string) {
+	dirs, err := releaseAbandonedUnder(ctx, s.Root, parent)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-drain: releasing abandoned replay worktrees: %v\n", err)
+	}
+	for _, d := range dirs {
+		_ = exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", d).Run()
+		_ = os.RemoveAll(d)
+	}
+	if len(dirs) > 0 {
+		_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
+	}
+}
+
 // replayWorktree checks one revision out into a unique detached scratch worktree under
 // the lane root's .replay directory, and answers its path and the cleanup that removes it.
 // Each replay gets its own directory so concurrent replays of the same commit never share
@@ -1986,6 +2010,7 @@ func (s *ProcessSteps) replayWorktree(ctx context.Context, rev string) (string, 
 		if err := os.MkdirAll(parent, 0o755); err != nil {
 			return "", Externalf("creating the worktree directory %s: %v", parent, err)
 		}
+		s.clearAbandonedReplays(ctx, parent)
 		dir, err := os.MkdirTemp(parent, shortSHA(rev)+"-")
 		if err != nil {
 			return "", Externalf("creating a replay worktree directory under %s: %v", parent, err)
