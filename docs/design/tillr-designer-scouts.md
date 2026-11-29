@@ -10,14 +10,15 @@ tags:
   - subagents
   - planning
   - seats
-summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat."
-next: "The owner rules on OQ-RD1, OQ-RD2, and OQ-RD3 and reviews D-RD1 through D-RD5. Of the five, only D-RD4 is built."
+summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs3 in tillr-designer-scouts-plan.md build child-spend rollup (D-RD3), policy-scoped subagent tiers and authoring skills (D-RD1, D-RD2), and the conflict-design scout triage brief (D-RD5) immediately, while Tasks rs4 through rs6 hold on OQ-RD1, OQ-RD2, and OQ-RD3."
+next: "Build Tasks rs1 through rs3 in tillr-designer-scouts-plan.md (no question wait); rule OQ-RD1 for Task rs4, OQ-RD2 for Task rs5, and OQ-RD3 for Task rs6."
 depends-on:
   - tillr-planning-node-model-tiering.md
   - tillr-seat-profiles.md
   - ../reference/tillr-designer-sessions.md
   - tillr-design-document-check.md
   - tillr-graph-is-the-path.md
+  - tillr-per-step-question-holds.md
   - ../tillr/decision-provenance-review.md
 vantage:
   status-chip: true
@@ -25,10 +26,7 @@ vantage:
 
 # Designers draft, read named files, and check their own page; broad search, test runs, and store measurements go to cheap scouts
 
-**Status:** Proposal. `D-RD4` is built (`workflowProposalOnlyPredecessors` in
-[`loop.go`](../../tools/tillr-drain/drain/loop.go) forwards a predecessor's report). The rest
-is not: `rg 'allowedAgents|modelScope|child_cost' tools/tillr-run tools/tillr-drain` returns
-nothing, and [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) still passes `--no-skills`.
+**Status:** Partly built on `HEAD` (`6b61333819e5`, 2026-11-29). [`D-RD4`](#D-RD4) is built (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go), called from [`loop.go`](../../tools/tillr-drain/drain/loop.go)), and [`D-RD3`](#D-RD3) is partly built (`TILLR_CHILD_SESSIONS_ROOT` in [`exec.go`](../../tools/tillr-run/run/exec.go) and `workerRecords` in [`progress.go`](../../tools/tillr-run/run/progress.go) emit `run.children-recorded` and `run.child-session` with Pi child clocks, roles and turn counts, while per-child model, token breakdown, tool-call count and USD rollup into `run.record` / `runs`, Claude child discovery, and parent-plus-child cost views in `tillr drain why` and `tillr-view` are not built). [`D-RD1`](#D-RD1), [`D-RD2`](#D-RD2) and [`D-RD5`](#D-RD5) are not built: `rg 'allowedAgents|modelScope|child_cost' tools/tillr-run tools/tillr-drain` returns nothing, and [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) still passes `--no-skills` on lane-worktree write runs. Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) build those question-independent slices immediately under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), while Tasks `rs4` through `rs6` hold on [`OQ-RD1`](#OQ-RD1), [`OQ-RD2`](#OQ-RD2) and [`OQ-RD3`](#OQ-RD3). [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are the designer's decisions, which the owner may overturn.
 
 > **In short.** A drain designer starts with unrestricted shell and search tools and no
 > scout defaults, so it almost never delegates and does its searching at the price of the
@@ -54,12 +52,14 @@ cost to the run record.
 
 **Start at [Section 3](#3-division-of-labor-what-the-designer-does-itself-and-what-goes-to-scouts).**
 
-**Needs your ruling:** [OQ-RD1](#OQ-RD1), [OQ-RD2](#OQ-RD2), [OQ-RD3](#OQ-RD3).
+**Needs your ruling:** [OQ-RD1](#OQ-RD1) (for Task `rs4`), [OQ-RD2](#OQ-RD2) (for Tasks `rs5` and `rs6`), and [OQ-RD3](#OQ-RD3) (for Task `rs6`). Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) wait on none of them; [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are designer's decisions that the owner may overturn.
 
-**Reads with:** [planning and model tiering](./tillr-planning-node-model-tiering.md),
+**Reads with:** [Implementation plan](./tillr-designer-scouts-plan.md),
+[planning and model tiering](./tillr-planning-node-model-tiering.md),
 [named drain seat profiles](./tillr-seat-profiles.md),
 [designer sessions](../reference/tillr-designer-sessions.md#the-desk) (warm document desks),
-[the design document check](./tillr-design-document-check.md), and
+[the design document check](./tillr-design-document-check.md),
+[per-step question holds](./tillr-per-step-question-holds.md), and
 [plan step and seat selection](./tillr-plan-step-and-seat-selection.md).
 
 **Terms.** A **scout** is a read-only subagent on the cheapest model tier that answers a
@@ -109,8 +109,10 @@ the shell calls were:
 ### 1.4 What could not be measured
 
 1. **Child-session spend.** [`extract-report`](../../tools/tillr-run/backends/pi/extract-report)
-   sums only the parent session's turns, so subagent spend is absent from the store's totals
-   (`D-RD3`).
+   ([`report.go`](../../tools/tillr-run/extract/report.go)) sums only the parent session's
+   turns and [`progress.go`](../../tools/tillr-run/run/progress.go) records only Pi child
+   clocks, roles and turn counts (`run.child-session`), so subagent token and USD spend is
+   absent from the store's totals ([`D-RD3`](#D-RD3)).
 2. **Tool counts on runs that left no event stream.**
    [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) traces only shell subprocesses.
 3. **Billing.** Run costs are a client-side estimate at list prices.
@@ -122,17 +124,22 @@ the shell calls were:
 
 ## 2. Today's drain workflow compared with interactive design
 
-On 2026-10-22 the owner ruled that the designer writes and edits its own Markdown directly
-and that delegation is for read-only scouts only; delegating prose to a writer and checks to
-a verifier spends turns on coordination and flattens the author's judgment. An interactive
-design session follows that ruling. The drain differs in five ways:
+On 2026-11-20 ([`OQ-PR14`](../tillr/decision-provenance-review.md#decision-ledger)), the owner
+ruled that no cheap model rewrites wording inside human-read design documents (*"B, already
+settled by [OQ-QM1](./tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design
+documents hold no build steps, so no cheap model rewrites wording inside them"*), and an earlier 2026-10-22 interactive-design note (recorded
+only as an unquoted designer paraphrase before this repository's history) kept Markdown
+drafting and single-file checks in the designer's own session while restricting delegation to
+read-only scouts, because delegating prose to a separate writer and checks to a verifier spent
+turns on coordination and flattened the author's judgment. An interactive design session
+follows that split. The drain differs in five ways:
 
 | Dimension | Interactive design | The drain |
 | :--- | :--- | :--- |
 | **Session continuity** | One warm session holds framing, trade-offs, scout questions and drafting. | Two cold sessions, `open` then `write`, separated by a drain pass. |
 | **When scouts are dispatched** | On demand: the designer reads a few named documents, finds specific unknowns, and dispatches parallel scouts. | Up front: `open` must commit to a scout graph before drafting begins. |
 | **Parent tools** | Direct `read`, `write`, `edit` and subagents; no open-ended shell search. | `run-pi` passes no tool restriction, so shell, search and scripting tools are all present. |
-| **Authoring skills** | The design and Markdown style skills are loaded. | `run-pi` passes `--no-skills`. |
+| **Authoring skills** | The design and Markdown style skills are loaded when installed. | `run-pi` passes `--no-skills` on lane-worktree write runs. |
 | **Scout model** | The cheap read-only tier. | The interactive default, unpinned. |
 
 The drain's two-node workflow also covers only a minority of design spend
@@ -163,13 +170,17 @@ Four principles:
 | **Reading the tree** | Named files, typically one to ten: the target, files the brief names, direct `depends-on` designs, and passages a scout flagged. | Broad surveys of six or more unknown files: behavior tables across packages, sweeps of other ledgers, call chains across modules. | A direct read of a known file keeps exact wording; a twenty-file survey fills the expensive context with facts a scout summarizes. |
 | **Searching** | A handful of quick status or single-symbol checks, if [OQ-RD2](#OQ-RD2) allows them. | All broad discovery and negative-claim proofs: repo-wide searches, id collision checks, history archaeology, directory walks. | Search is three quarters of the designer's shell use; one parallel scout batch replaces many serial turns. |
 | **Measuring** | Specifying the metric (population, window, denominator, caveats) and reading the table; a one-command spot check. | Writing and iterating on measurement scripts over the store and logs. | Working out schemas and log shapes takes many turns, which cost far less on a scout. |
-| **Running checks** | Checks on its own diff: `uvx vantage-check` on the target, the fast document gate checks, status, add, commit, land. | Heavy or repo-wide suites, and reproducing a code or test failure during `conflict-design`. | Delegating a single-file check recreates the verifier loop the owner rejected; running suites in the session is the measured waste. |
+| **Running checks** | Checks on its own diff: `uvx vantage-check` on the target, the fast document gate checks, status, add, commit, land. | Heavy or repo-wide suites, and reproducing a code or test failure during `conflict-design`. | Delegating a single-file check adds a separate verifier round-trip; running suites in the session is the measured waste. |
 
 ### 3.2 Applying the split to `conflict-design` (60% of `design` spend)
 
 `conflict-design` runs carried 60% of the seat's measured spend, made no scout calls, and ran
-484 of the seat's 501 test and gate commands. Under `D-RD5` they get the same scouts and a
-two-step triage:
+484 of the seat's 501 test and gate commands. Under [`D-RD5`](#D-RD5), both single-turn
+`conflict-design` dispatches ([`blocked.go`](../../tools/tillr-drain/drain/blocked.go),
+[`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)) and the `answer` stage of
+[`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)
+([the conflict-answer check](./tillr-conflict-answer-check.md)) get the same Tier-1 scouts and
+a two-step triage:
 
 1. Read the conflict brief, the item's design document and up to four named files in the
    session. If those settle the conflict, resolve it with no subagent.
@@ -264,10 +275,10 @@ subagent call. What a planner reads itself depends on its model tier:
 
 | Alternative | Verdict |
 | :--- | :--- |
-| Lock the designer out of reading and writing; delegate prose to a writer and checks to a verifier | Rejected: overturns the owner's 2026-10-22 ruling. |
+| Lock the designer out of reading and writing; delegate prose to a writer and checks to a verifier | Rejected: conflicts with [`OQ-PR14`](../tillr/decision-provenance-review.md#decision-ledger) (*"human-read design documents hold no build steps, so no cheap model rewrites wording inside them"*, 2026-11-20) and spends turns coordinating a writer and verifier instead of holding one coherent argument. |
 | Keep the `open` node and force it to spawn scouts every time | Rejected: adds a pass of latency per stage, forces decomposition before the designer knows the questions, and leaves the writer cold when follow-up questions arise. |
 | Let `design` spawn writing subagents or nested scouts | Rejected: breaks single-writer ownership of the lane worktree and blurs design with implementation. |
-| Cap total `design` turns | Rejected: the owner's standing rule is against arbitrary retry and turn limits ([the graph design](./tillr-graph-is-the-path.md)), and a cap would stop a long document mid-write. |
+| Cap total `design` turns | Rejected: conflicts with `R1` of [the graph design](./tillr-graph-is-the-path.md) (no attempt counts, retry budgets, or arbitrary turn limits), and a cap would stop a long document mid-write. |
 
 ---
 
@@ -280,21 +291,50 @@ subagent call. What a planner reads itself depends on its model tier:
   [diff review before landing](./tillr-diff-review.md)).
 - Whether `planned-build@v1` is kept
   ([plan step and seat selection](./tillr-plan-step-and-seat-selection.md)).
-- Interactive design sessions outside the drain; `D-RD2` keeps the two tool surfaces
-  consistent.
+- [`run-native`](../../tools/tillr-run/backends/native/run-native), which intentionally spawns
+  no nested subagents inside a worker process
+  ([the native agent backend](./tillr-native-agent-backend.md#13-what-the-native-agent-backend-is-not));
+  [`D-RD1`](#D-RD1) through [`D-RD3`](#D-RD3) govern subagent-capable CLI harnesses
+  ([`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and
+  [`run-claude`](../../tools/tillr-run/backends/claude/run-claude)).
+- Requiring human-authored designs to be written with a skill
+  ([per-step question holds](./tillr-per-step-question-holds.md)) or failing on standalone
+  installs that lack personal skill packs
+  ([installing tillr outside yolo](./installing-tillr-outside-yolo.md)); [`D-RD2`](#D-RD2)
+  loads installed authoring skills when present on disk and skips absent ones cleanly.
+- Interactive design sessions outside the drain; [`D-RD2`](#D-RD2) keeps the two tool surfaces
+  consistent where those skills are installed.
 
 ---
 
 ## 8. Sequencing and amendments owed
 
-1. **Child-session totals in the run record (`D-RD3`)**, first, so every later change is
-   measured with child spend included.
-2. **Run-scoped subagent tiers and authoring skills (`D-RD1`, `D-RD2`)** in both adapters.
-3. **Workflow topology ([OQ-RD1](#OQ-RD1)) and the `conflict-design` scout brief (`D-RD5`).**
-4. **The chosen tool limits on `design` and a Tier-3 `plan`
-   ([OQ-RD2](#OQ-RD2), [OQ-RD3](#OQ-RD3))**, with the fallback unlock.
+[`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) stages six single-commit
+tasks (`rs1` through `rs6`). Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)
+([per-step question holds](./tillr-per-step-question-holds.md)), `rs1` through `rs3` build
+immediately with no question wait, while `rs4` through `rs6` hold on their specific open
+questions:
 
-When built, [planning and model tiering](./tillr-planning-node-model-tiering.md) links
+1. **Child-session totals in the run record (`rs1`, [`D-RD3`](#D-RD3); no question wait)**,
+   first, so every later change is measured with child spend included across
+   [`progress.go`](../../tools/tillr-run/run/progress.go),
+   [`report.go`](../../tools/tillr-run/extract/report.go), `runs`, `tillr drain why` and
+   `tillr-view`.
+2. **Run-scoped subagent tiers and authoring skills (`rs2`, [`D-RD1`](#D-RD1),
+   [`D-RD2`](#D-RD2); no question wait)** compiled from the active seat policy in
+   `tools/tillr-drain/internal/policy/` and enforced in
+   [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and
+   [`run-claude`](../../tools/tillr-run/backends/claude/run-claude).
+3. **`conflict-design` Tier-1 scout triage (`rs3`, [`D-RD5`](#D-RD5); no question wait)** across
+   single-turn `conflict-design` runs and the `answer` stage of
+   [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json).
+4. **Design-workflow session topology (`rs4`, waits on [OQ-RD1](#OQ-RD1)).**
+5. **Parent tool limits and scout-failure unlock on `design` (`rs5`, waits on
+   [OQ-RD2](#OQ-RD2)).**
+6. **`plan`-seat reading and scout rules plus cross-document links (`rs6`, waits on
+   [OQ-RD2](#OQ-RD2) and [OQ-RD3](#OQ-RD3)).**
+
+When `rs6` lands, [planning and model tiering](./tillr-planning-node-model-tiering.md) links
 [Section 5.2](#52-answering-the-same-question-for-the-plan-seat-oq-rd3).
 
 ---
@@ -307,25 +347,31 @@ When built, [planning and model tiering](./tillr-planning-node-model-tiering.md)
 | A scout misses an invariant or misreads a control path | Scouts return locators (`P4`), and the designer reads every passage that carries weight. |
 | Designers over-delegate small edits | The no-scout path of [Section 3.1](#31-the-five-activities-split-cleanly) and option B. |
 | A provider rate-limits parallel scout bursts | Batches are capped at four and use the seat's fallback chain. |
-| Child spend grows unseen | `D-RD3` ships before the tool limits. |
+| Child spend grows unseen | [`D-RD3`](#D-RD3) (`rs1`) ships before the tool limits. |
 
 ---
 
 ## Decision Ledger
 
-The design inherits the owner's 2026-10-22 rulings: the designer reads, writes and edits its
-own Markdown, and delegation is for read-only scouts. `D-RD1` to `D-RD5` are engineering
-decisions marked as the designer's under the rule recorded in
-[the decision provenance review](../tillr/decision-provenance-review.md#decision-ledger); the
-owner may overturn any of them.
+The design inherits the owner's dated rulings in
+[the decision provenance review](../tillr/decision-provenance-review.md#decision-ledger):
+[`OQ-PR14`](../tillr/decision-provenance-review.md#decision-ledger) (2026-11-20: *"B, already
+settled by [OQ-QM1](./tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design
+documents hold no build steps, so no cheap model rewrites wording inside them"*),
+[`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger)
+(2026-11-19: *"A: it matches what you said on 2026-11-18, that you decide product direction
+and trade-offs and the agent decides engineering detail"*), and
+[`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27: *"B: today a step waits
+on a question that is not about it"*). [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are
+engineering decisions marked as the designer's; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| `D-RD1` | The drain compiles run-scoped subagent settings from the active seat policy and both adapters enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | No |
-| `D-RD2` | `design`-seat runs load the design and Markdown authoring skills explicitly instead of running with no skills. | 2026-11-20, designer | [Section 2](#2-todays-drain-workflow-compared-with-interactive-design), [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | No |
-| `D-RD3` | Child-session token counts, models, tool-call counts and estimated cost are rolled into the run record and the store, so subagent spend is visible. | 2026-11-20, designer | [Section 1.4](#14-what-could-not-be-measured), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | No |
-| `D-RD4` | A stage with no wired inputs receives its predecessor's report when that predecessor proposed no graph replacement. | 2026-11-20, designer | [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes |
-| `D-RD5` | `conflict-design` runs get the same Tier-1 scouts and the two-step triage. | 2026-11-20, designer | [Section 3.2](#32-applying-the-split-to-conflict-design-60-of-design-spend) | No |
+| <a id="D-RD1"></a>`D-RD1` | **Designer's decision; the owner may overturn this.** The drain compiles run-scoped subagent settings from the active seat policy and both [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 `scout` model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | No |
+| <a id="D-RD2"></a>`D-RD2` | **Designer's decision; the owner may overturn this.** `design`-seat runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) load installed design, Markdown authoring, and [`tillr-designs`](../../yolo-packs/tillr/skills/tillr-designs/SKILL.md) skills explicitly instead of running with no skills, skipping any skill absent on a standalone host. | 2026-11-20, designer | [Section 2](#2-todays-drain-workflow-compared-with-interactive-design), [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | No |
+| <a id="D-RD3"></a>`D-RD3` | **Designer's decision; the owner may overturn this.** Child-session token counts, models, tool-call counts and estimated cost are rolled into the run record, the store, `tillr drain why` and `tillr-view`, so subagent spend is visible alongside parent spend. | 2026-11-20, designer | [Section 1.4](#14-what-could-not-be-measured), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | Partly: `run.children-recorded` and `run.child-session` record Pi child clocks, roles and turn counts in [`progress.go`](../../tools/tillr-run/run/progress.go); child models, tokens, tool counts and USD rollup are not built |
+| <a id="D-RD4"></a>`D-RD4` | **Designer's decision; the owner may overturn this.** A stage with no wired inputs receives its predecessor's report when that predecessor proposed no graph replacement. | 2026-11-20, designer | [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) |
+| <a id="D-RD5"></a>`D-RD5` | **Designer's decision; the owner may overturn this.** `conflict-design` runs (both single-turn dispatches and the `answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) get the same Tier-1 scouts and the two-step triage. | 2026-11-20, designer | [Section 3.2](#32-applying-the-split-to-conflict-design-60-of-design-spend) | No |
 
 ---
 
