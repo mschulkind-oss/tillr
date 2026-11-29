@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 
 	"github.com/mschulkind-oss/tillr/bench"
 )
@@ -15,6 +16,7 @@ import (
 const usage = `usage:
   tillr-bench shortlist --root <repo> [--json]
   tillr-bench freeze --root <repo> --out <dir> <run-id>...
+  tillr-bench dry-run --records <dir> [--scratch <dir>] [--gate-bin <path>] [--store-bin <path>] [<task-id>...]
 `
 
 func main() { os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr)) }
@@ -31,6 +33,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return shortlist(ctx, args[1:], stdout, stderr)
 	case "freeze":
 		return freeze(ctx, args[1:], stdout, stderr)
+	case "dry-run":
+		return dryRun(ctx, args[1:], stdout, stderr)
 	case "-h", "--help":
 		fmt.Fprint(stdout, usage)
 		return 0
@@ -106,6 +110,48 @@ func freeze(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "tillr-bench freeze: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func dryRun(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("dry-run", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	records := fs.String("records", "", "the directory of frozen task records")
+	scratch := fs.String("scratch", "", "where disposable replay roots are staged (default: a new temporary directory)")
+	storeBin := fs.String("store-bin", "", "the tillr-store binary (default: tillr-store on PATH)")
+	gateBin := fs.String("gate-bin", "", "the tillr-gate binary (default: tillr-gate on PATH)")
+	if err := fs.Parse(args); err != nil || *records == "" {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
+	dir := *scratch
+	if dir == "" {
+		tmp, err := os.MkdirTemp("", "tillr-bench-")
+		if err != nil {
+			fmt.Fprintf(stderr, "tillr-bench dry-run: %v\n", err)
+			return 1
+		}
+		defer os.RemoveAll(tmp)
+		dir = tmp
+	}
+	recs, err := bench.DryRun(ctx, *records, dir, fs.Args(), bench.DryRunOptions{GateBin: *gateBin, StoreBin: *storeBin})
+	for _, r := range recs {
+		fmt.Fprintf(stdout, "%s\t%s\n", r.TaskID, r.Outcome)
+		for _, why := range r.Reasons {
+			fmt.Fprintf(stdout, "  %s\n", why)
+		}
+		for _, c := range r.Checks {
+			if c.Result != bench.CheckPass {
+				fmt.Fprintf(stdout, "  check %s: %s %s\n", c.ID, c.Result, c.Reason)
+			}
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "tillr-bench dry-run: %v\n", err)
 		return 1
 	}
 	return 0
