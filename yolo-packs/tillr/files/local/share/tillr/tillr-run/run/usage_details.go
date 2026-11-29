@@ -7,6 +7,11 @@ type UsageDetails struct {
 	Turns         []TurnUsage  `json:"turns"`
 	FirstOutputMS *float64     `json:"first_output_ms,omitempty"`
 	OutputTPS     *float64     `json:"output_tokens_per_second,omitempty"`
+	// ParentReadCalls and ParentSearchBashCalls count the parent session's own `read`
+	// calls and shell calls that are not document checks or git bookkeeping; the
+	// extractor measures them from the stream and exec lifts them onto Usage.
+	ParentReadCalls       *int64 `json:"parent_read_calls,omitempty"`
+	ParentSearchBashCalls *int64 `json:"parent_search_bash_calls,omitempty"`
 }
 
 type ModelUsage struct {

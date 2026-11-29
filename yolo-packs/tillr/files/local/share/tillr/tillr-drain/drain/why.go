@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -94,7 +95,11 @@ type WhyRow struct {
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
 	QuestionHolds []rollup.Question `json:"question_holds,omitempty"`
 	Rollup        *rollup.Design    `json:"rollup,omitempty"`
-	tableReason   string
+	// Spend is what the item's runs have spent: totals plus the parent and child shares and
+	// the parent sessions' read and non-check shell call counts. Absent when the item has
+	// no run.
+	Spend       *runhistory.ItemSpend `json:"spend,omitempty"`
+	tableReason string
 }
 
 // TableReason is the short reason for the human-readable queue table. The
@@ -187,6 +192,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	openRunIDs, err := readOpenRunIDs(r, openItemIDs)
 	if err != nil {
 		return answer, readFailure(err)
+	}
+	spends, err := runhistory.ReadItemSpends(r, openItemIDs)
+	if err != nil {
+		return answer, err
 	}
 	refusals, err := readWhyRefusalsForItems(r, openItemIDs, openRunIDs)
 	if err != nil {
@@ -1316,6 +1325,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.Why = note
 			}
 		}
+		row.Spend = spends[it.ItemID]
 		linkedAlerts, err := watchlinks.LinkedAlertsForItem(r, it.ItemID)
 		if err != nil {
 			return answer, readFailure(err)

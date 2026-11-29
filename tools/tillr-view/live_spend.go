@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
+	"strings"
 )
 
 // liveSpend is what a run's own stream says it has spent so far: its finished turns and
@@ -21,6 +23,77 @@ type liveSpend struct {
 	Tokens  *int64   `json:"tokens"`
 	CostUSD *float64 `json:"cost_usd"`
 	Note    string   `json:"note,omitempty"`
+	// ParentReadCalls and ParentSearchBashCalls count the parent session's own `read`
+	// calls and shell calls that are neither document checks nor git bookkeeping, over
+	// its finished turns. ChildRuns, ChildTokens and ChildCostUSD are the recorded child
+	// sessions' share, filled by withChildren: a live run's children are known only from
+	// their own run.child-session records, so each is nil until some child is recorded.
+	ParentReadCalls       *int     `json:"parent_read_calls"`
+	ParentSearchBashCalls *int     `json:"parent_search_bash_calls"`
+	ChildRuns             *int     `json:"child_runs,omitempty"`
+	ChildTokens           *int64   `json:"child_tokens,omitempty"`
+	ChildCostUSD          *float64 `json:"child_cost_usd,omitempty"`
+}
+
+// withChildren adds the recorded child sessions' known tokens and cost to a live reading.
+func (s liveSpend) withChildren(sessions []childSessionView) liveSpend {
+	if len(sessions) == 0 {
+		return s
+	}
+	runs := len(sessions)
+	s.ChildRuns = &runs
+	for _, c := range sessions {
+		if c.Tokens != nil {
+			var n int64
+			if s.ChildTokens != nil {
+				n = *s.ChildTokens
+			}
+			n += *c.Tokens
+			s.ChildTokens = &n
+		}
+		if c.CostUSD != nil {
+			var n float64
+			if s.ChildCostUSD != nil {
+				n = *s.ChildCostUSD
+			}
+			n += *c.CostUSD
+			s.ChildCostUSD = &n
+		}
+	}
+	return s
+}
+
+var shellSegmentSplit = regexp.MustCompile(`&&|\|\||;|\||\n`)
+
+// checkCommandPrefixes are the shell commands that check or record the parent's own work.
+// It repeats the extractor's list (tools/tillr-run/extract, checkCommandPrefixes) because
+// this module cannot import it; both modules test the same command table so the two keep the
+// same answers.
+var checkCommandPrefixes = []string{
+	"uvx vantage-check", "vantage-check", "tillr-gate", "go run -C tools/tillr-gate",
+	"git status", "git diff", "git add", "git commit",
+}
+
+// isSearchShellCommand reports whether a shell command counts as a non-check call: some
+// part of it is neither a check nor a `cd`.
+func isSearchShellCommand(command string) bool {
+	for _, part := range shellSegmentSplit.Split(command, -1) {
+		part = strings.TrimSpace(part)
+		if part == "" || part == "cd" || strings.HasPrefix(part, "cd ") {
+			continue
+		}
+		check := false
+		for _, prefix := range checkCommandPrefixes {
+			if part == prefix || strings.HasPrefix(part, prefix+" ") {
+				check = true
+				break
+			}
+		}
+		if !check {
+			return true
+		}
+	}
+	return false
 }
 
 // loopRecoveryView summarizes in-run loop recoveries pi performed during a session
@@ -68,6 +141,8 @@ func sumLiveSpend(r io.Reader) liveSpend {
 func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 	var (
 		turns    int
+		reads    int
+		search   int
 		tokens   int64
 		cost     float64
 		sawTok   bool
@@ -84,6 +159,13 @@ func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 				var e struct {
 					Type    string `json:"type"`
 					Message struct {
+						Content []struct {
+							Type      string `json:"type"`
+							Name      string `json:"name"`
+							Arguments struct {
+								Command string `json:"command"`
+							} `json:"arguments"`
+						} `json:"content"`
 						Usage *struct {
 							TotalTokens *int64 `json:"totalTokens"`
 							Cost        *struct {
@@ -94,6 +176,19 @@ func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 				}
 				if json.Unmarshal(line, &e) == nil && e.Type == "turn_end" {
 					turns++
+					for _, block := range e.Message.Content {
+						if block.Type != "toolCall" {
+							continue
+						}
+						switch strings.ToLower(block.Name) {
+						case "read":
+							reads++
+						case "bash", "shell":
+							if isSearchShellCommand(block.Arguments.Command) {
+								search++
+							}
+						}
+					}
 					if u := e.Message.Usage; u != nil {
 						if u.TotalTokens != nil {
 							tokens, sawTok = tokens+*u.TotalTokens, true
@@ -129,7 +224,7 @@ func sumLiveRunStream(r io.Reader) (liveSpend, *loopRecoveryView) {
 			break
 		}
 	}
-	out := liveSpend{Turns: &turns}
+	out := liveSpend{Turns: &turns, ParentReadCalls: &reads, ParentSearchBashCalls: &search}
 	if sawTok {
 		out.Tokens = &tokens
 	}

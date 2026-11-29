@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"os"
@@ -28,11 +29,130 @@ type childSessionView struct {
 	Turns      *int   `json:"turn_count"`
 	EndClock   string `json:"end_clock"`
 	Transcript string `json:"transcript"`
+	// Model, token breakdown, tool-call count and cost are the child's own measurements,
+	// null when its transcript reported none.
+	Model      string   `json:"model,omitempty"`
+	Models     []string `json:"models,omitempty"`
+	Input      *int64   `json:"input"`
+	Output     *int64   `json:"output"`
+	CacheRead  *int64   `json:"cache_read"`
+	CacheWrite *int64   `json:"cache_write"`
+	Tokens     *int64   `json:"tokens"`
+	ToolCalls  *int     `json:"tool_call_count"`
+	CostUSD    *float64 `json:"cost_usd"`
 }
 type childrenView struct {
 	Note     string             `json:"note,omitempty"`
 	Recorded bool               `json:"recorded"`
 	Sessions []childSessionView `json:"sessions"`
+	// Rollup is the run's parent and child spend and call counts, read from the runs
+	// table. Absent when the run has no row or its row reports none of them.
+	Rollup *runSpendRollup `json:"rollup,omitempty"`
+}
+
+// runSpendRollup is one run's total spend split into the parent session's share and its
+// child sessions' share, with the parent's own read and non-check shell call counts. Each
+// is null when the run did not report it.
+type runSpendRollup struct {
+	Tokens                *int64   `json:"tokens"`
+	CostUSD               *float64 `json:"cost_usd"`
+	ParentTokens          *int64   `json:"parent_tokens"`
+	ParentCostUSD         *float64 `json:"parent_cost_usd"`
+	ChildRuns             *int64   `json:"child_runs"`
+	ChildTokens           *int64   `json:"child_tokens"`
+	ChildCostUSD          *float64 `json:"child_cost_usd"`
+	ParentReadCalls       *int64   `json:"parent_read_calls"`
+	ParentSearchBashCalls *int64   `json:"parent_search_bash_calls"`
+}
+
+// readRunSpendRollups reads the rollup of each run from the runs table. A store written
+// before a column existed reads it as NULL (pragma_table_info), so a minimal fixture
+// answers with what it has; a store with no runs table answers none.
+func readRunSpendRollups(r *store.Reader, runs map[string]bool) (map[string]*runSpendRollup, error) {
+	out := map[string]*runSpendRollup{}
+	if len(runs) == 0 {
+		return out, nil
+	}
+	have := map[string]bool{}
+	cols, err := r.Query(`SELECT name FROM pragma_table_info('runs')`)
+	if err != nil {
+		return nil, err
+	}
+	for cols.Next() {
+		var name string
+		if err := cols.Scan(&name); err != nil {
+			cols.Close()
+			return nil, err
+		}
+		have[name] = true
+	}
+	if err := cols.Err(); err != nil {
+		cols.Close()
+		return nil, err
+	}
+	cols.Close()
+	if !have["run_id"] {
+		return out, nil
+	}
+	col := func(name string) string {
+		if have[name] {
+			return name
+		}
+		return "NULL"
+	}
+	ids := make([]string, 0, len(runs))
+	for id := range runs {
+		ids = append(ids, id)
+	}
+	body, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT run_id, `+col("usage_tokens")+`, `+col("usage_cost_usd")+`, `+col("child_runs")+`, `+col("child_tokens")+`, `+col("child_cost_usd")+`, `+col("parent_read_calls")+`, `+col("parent_search_bash_calls")+`
+ FROM runs WHERE run_id IN (SELECT value FROM json_each(?))`, string(body))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id                                            string
+			tokens, childRuns, childTokens, reads, search sql.NullInt64
+			cost, childCost                               sql.NullFloat64
+		)
+		if err := rows.Scan(&id, &tokens, &cost, &childRuns, &childTokens, &childCost, &reads, &search); err != nil {
+			return nil, err
+		}
+		i64 := func(n sql.NullInt64) *int64 {
+			if !n.Valid {
+				return nil
+			}
+			v := n.Int64
+			return &v
+		}
+		f64 := func(n sql.NullFloat64) *float64 {
+			if !n.Valid {
+				return nil
+			}
+			v := n.Float64
+			return &v
+		}
+		v := &runSpendRollup{Tokens: i64(tokens), CostUSD: f64(cost), ChildRuns: i64(childRuns), ChildTokens: i64(childTokens), ChildCostUSD: f64(childCost), ParentReadCalls: i64(reads), ParentSearchBashCalls: i64(search)}
+		// The parent's share is the total less the child's, only where the total is known.
+		if tokens.Valid {
+			p := tokens.Int64 - childTokens.Int64
+			v.ParentTokens = &p
+		}
+		if cost.Valid {
+			p := cost.Float64 - childCost.Float64
+			v.ParentCostUSD = &p
+		}
+		if v.Tokens == nil && v.CostUSD == nil && v.ChildRuns == nil && v.ParentReadCalls == nil && v.ParentSearchBashCalls == nil {
+			continue
+		}
+		out[id] = v
+	}
+	return out, rows.Err()
 }
 
 func readWorkerRecords(r *store.Reader, runID, itemID string) ([]progressClaim, map[string]childrenView, error) {
@@ -219,6 +339,18 @@ func enrichWorkerStoreRecords(r *store.Reader, rows []laneRow) error {
 	if err != nil {
 		return err
 	}
+	rollups, err := readRunSpendRollups(r, wanted)
+	if err != nil {
+		return err
+	}
+	for id, rollup := range rollups {
+		group := children[id]
+		if group.Sessions == nil {
+			group.Sessions = []childSessionView{}
+		}
+		group.Rollup = rollup
+		children[id] = group
+	}
 	for i := range rows {
 		row := &rows[i]
 		row.Progress = []progressClaim{}
@@ -277,7 +409,8 @@ func applyChildTranscriptFiles(rows []laneRow, stats *laneReadStats) {
 				}
 			}
 			if sessions != nil {
-				updated := childrenView{Recorded: group.Recorded, Sessions: sessions}
+				updated := group
+				updated.Sessions = sessions
 				resolved[id] = updated
 				if cloned == nil {
 					cloned = make(map[string]childrenView, len(row.ChildSessions))

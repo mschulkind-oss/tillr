@@ -243,11 +243,16 @@ func StatusRecord(r *store.Reader, runID string) (record.Envelope, bool, error) 
 			if err := json.Unmarshal(body, &finish); err != nil {
 				return record.Envelope{}, false, Internalf("reading spend reason: %v", err)
 			}
-			if finish.Usage != nil && finish.Usage.Details != nil {
+			if finish.Usage != nil && (finish.Usage.Details != nil || !finish.Usage.rollupEmpty()) {
 				if payload.Usage == nil {
 					payload.Usage = &Usage{}
 				}
+				// The finish event keeps what the columns do not: the token kinds and the
+				// parent's own share, beside the child share the run row also holds.
 				payload.Usage.Details = finish.Usage.Details
+				payload.Usage.ParentTokens, payload.Usage.ParentCostUSD = finish.Usage.ParentTokens, finish.Usage.ParentCostUSD
+				payload.Usage.ChildRuns, payload.Usage.ChildTokens, payload.Usage.ChildCostUSD = finish.Usage.ChildRuns, finish.Usage.ChildTokens, finish.Usage.ChildCostUSD
+				payload.Usage.ParentReadCalls, payload.Usage.ParentSearchBashCalls = finish.Usage.ParentReadCalls, finish.Usage.ParentSearchBashCalls
 			}
 			payload.SpendNote = finish.SpendNote
 			if payload.Harness == "" {

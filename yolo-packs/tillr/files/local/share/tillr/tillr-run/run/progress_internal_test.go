@@ -467,7 +467,7 @@ func assistantLine(provider, model string, cost string) string {
 
 func TestChildTelemetrySingleModelAndCost(t *testing.T) {
 	c, _, _, _ := childTelemetry(t, telemetrySession+assistantLine("anthropic", "mini", "0.25")+assistantLine("anthropic", "mini", "0.5"), nil)
-	if c.Model != "anthropic/mini" || len(c.Models) != 0 || c.UsageCostUSD == nil || *c.UsageCostUSD != 0.75 {
+	if c.Model != "anthropic/mini" || len(c.Models) != 0 || c.CostUSD == nil || *c.CostUSD != 0.75 {
 		t.Fatalf("telemetry: %+v", c)
 	}
 }
@@ -482,7 +482,7 @@ func TestChildTelemetryBareModelAndEscalation(t *testing.T) {
 func TestChildTelemetryMissingCostIsOmitted(t *testing.T) {
 	c, _, _, _ := childTelemetry(t, telemetrySession+assistantLine("p", "m", ""), nil)
 	body, _ := json.Marshal(c)
-	if c.UsageCostUSD != nil || strings.Contains(string(body), "usage_cost_usd") {
+	if c.CostUSD != nil || strings.Contains(string(body), "cost_usd") {
 		t.Fatalf("fabricated cost: %s", body)
 	}
 }
@@ -512,7 +512,7 @@ func TestChildTelemetryNotRecordedWhileActive(t *testing.T) {
 	if err = w.discover(context.Background(), map[string]any{"children": []any{map[string]any{"agent": "worker", "sessionFile": path, "status": "running", "startedAt": float64(1)}}}); err != nil {
 		t.Fatal(err)
 	}
-	if body := w.children[path]; strings.Contains(body, "model") || strings.Contains(body, "usage_cost_usd") {
+	if body := w.children[path]; strings.Contains(body, "model") || strings.Contains(body, "cost_usd") {
 		t.Fatalf("active child carried telemetry: %s", body)
 	}
 }
@@ -529,5 +529,142 @@ func TestChildTelemetryMalformedTranscriptIsIsolated(t *testing.T) {
 	}
 	if err := w.sample(ctx, false); err != nil {
 		t.Fatalf("sample must absorb observation errors: %v", err)
+	}
+}
+
+func usageLine(role, id, model string, usage string, content string) string {
+	if role == "assistant-claude" {
+		return `{"type":"assistant","timestamp":"2026-11-18T00:00:02Z","message":{"id":"` + id + `","role":"assistant","model":"` + model + `","usage":` + usage + `,"content":` + content + `}}` + "\n"
+	}
+	return `{"type":"message","timestamp":"2026-11-18T00:00:01Z","message":{"role":"assistant","timestamp":1794960001000,"provider":"p","model":"` + model + `","usage":` + usage + `,"content":` + content + `}}` + "\n"
+}
+
+func TestChildTelemetryPiTokensToolCallsAndCost(t *testing.T) {
+	transcript := telemetrySession +
+		usageLine("pi", "", "m", `{"input":10,"output":5,"cacheRead":100,"cacheWrite":2,"totalTokens":117,"cost":{"total":0.25}}`, `[{"type":"toolCall","id":"a","name":"read"},{"type":"text"}]`) +
+		usageLine("pi", "", "m", `{"input":1,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":3,"cost":{"total":0.5}}`, `[{"type":"toolCall","id":"b","name":"bash"},{"type":"toolCall","id":"a","name":"read"}]`)
+	c, _, _, _ := childTelemetry(t, transcript, nil)
+	if c.Input == nil || *c.Input != 11 || *c.Output != 7 || *c.CacheRead != 100 || *c.CacheWrite != 2 || *c.Tokens != 120 {
+		t.Fatalf("tokens: %+v", c)
+	}
+	if c.ToolCalls == nil || *c.ToolCalls != 2 || c.CostUSD == nil || *c.CostUSD != 0.75 {
+		t.Fatalf("tool calls or cost: %+v", c)
+	}
+}
+
+func TestChildTelemetryClaudeRepeatedMessageIDReplacesUsage(t *testing.T) {
+	transcript := usageLine("assistant-claude", "msg_1", "haiku", `{"input_tokens":4,"output_tokens":1,"cache_read_input_tokens":10,"cache_creation_input_tokens":0}`, `[{"type":"text"}]`) +
+		usageLine("assistant-claude", "msg_1", "haiku", `{"input_tokens":4,"output_tokens":9,"cache_read_input_tokens":10,"cache_creation_input_tokens":0}`, `[{"type":"tool_use","id":"t1","name":"Read"}]`)
+	c, _, _, _ := childTelemetry(t, transcript, nil)
+	if c.Tokens == nil || *c.Tokens != 23 || *c.Output != 9 || c.ToolCalls == nil || *c.ToolCalls != 1 || c.Turns == nil || *c.Turns != 1 {
+		t.Fatalf("claude child: %+v", c)
+	}
+	if c.CostUSD != nil {
+		t.Fatalf("an unpriced model must leave cost null: %+v", c)
+	}
+}
+
+func TestChildTelemetryEstimatesCostFromHook(t *testing.T) {
+	old := ChildCostEstimator
+	t.Cleanup(func() { ChildCostEstimator = old })
+	ChildCostEstimator = func(model string, u ModelUsage) (float64, bool) { return 1.5, model == "priced" }
+	c, _, _, _ := childTelemetry(t, usageLine("assistant-claude", "m1", "priced", `{"input_tokens":1}`, `[]`), nil)
+	if c.CostUSD == nil || *c.CostUSD != 1.5 {
+		t.Fatalf("estimate: %+v", c)
+	}
+	c, _, _, _ = childTelemetry(t, usageLine("assistant-claude", "m1", "priced", `{"input_tokens":1}`, `[]`)+usageLine("assistant-claude", "m2", "other", `{"input_tokens":1}`, `[]`), nil)
+	if c.CostUSD != nil {
+		t.Fatalf("one unpriced message must null the child's cost: %+v", c)
+	}
+}
+
+func TestMergeChildKeepsLargerUsageIdempotently(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	small := childSession{Tokens: n(5), Input: n(5)}
+	big := childSession{Tokens: n(9), Input: n(9), CostUSD: func() *float64 { v := 1.0; return &v }()}
+	a, b := mergeChild(small, big), mergeChild(big, small)
+	if *a.Tokens != 9 || *b.Tokens != 9 || a.CostUSD == nil || b.CostUSD == nil {
+		t.Fatalf("merge not commutative: %+v %+v", a, b)
+	}
+	if again := mergeChild(a, a); *again.Tokens != 9 {
+		t.Fatalf("merge not idempotent: %+v", again)
+	}
+}
+
+func TestRollChildrenKeepsParentAndChildApart(t *testing.T) {
+	tokens, cost := int64(100), 1.0
+	childTokens, childCost := int64(40), 0.25
+	got := RollChildren(&Usage{Tokens: &tokens, CostUSD: &cost}, ChildRollup{Runs: 2, Tokens: &childTokens, Cost: &childCost}, true)
+	if *got.Tokens != 140 || *got.CostUSD != 1.25 || *got.ParentTokens != 100 || *got.ParentCostUSD != 1.0 || *got.ChildRuns != 2 || *got.ChildTokens != 40 || *got.ChildCostUSD != 0.25 {
+		t.Fatalf("rollup: %+v", got)
+	}
+	// An unreported parent total stays nil; a child's figure is never the whole run's.
+	got = RollChildren(&Usage{}, ChildRollup{Runs: 1, Tokens: &childTokens}, true)
+	if got.Tokens != nil || got.CostUSD != nil || *got.ChildTokens != 40 {
+		t.Fatalf("unreported parent: %+v", got)
+	}
+	// No children and no marker leaves the usage alone; a marker with none is a measured zero.
+	if RollChildren(nil, ChildRollup{}, false) != nil {
+		t.Fatal("rolled nothing into nil usage")
+	}
+	if zero := RollChildren(nil, ChildRollup{}, true); zero == nil || *zero.ChildRuns != 0 || zero.ChildTokens != nil {
+		t.Fatalf("recorded zero children: %+v", zero)
+	}
+}
+
+func TestObserveClaudeSubagentTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	projects := filepath.Join(dir, "claude", "projects")
+	session := "sess-1"
+	subdir := filepath.Join(projects, "-proj", session, "subagents")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := usageLine("assistant-claude", "m1", "haiku", `{"input_tokens":3,"output_tokens":4}`, `[{"type":"tool_use","id":"t","name":"Grep"}]`)
+	if err := os.WriteFile(filepath.Join(subdir, "agent-a1.jsonl"), []byte(good), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(subdir, "agent-a1.meta.json"), []byte(`{"agentType":"scout"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, childRootName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, childRootName, ClaudeSessionFile), []byte(projects+"\n"+session+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "child-sessions-recorded"), []byte(ClaudeChildDiscovery+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	w, err := newWorkerRecords(ctx, st, Request{RunID: "parent", ItemID: "item", LaneID: "lane"}, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.sample(ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	roll := w.childRollup()
+	if roll.Runs != 1 || roll.Tokens == nil || *roll.Tokens != 7 || !w.recorded {
+		t.Fatalf("rollup: %+v recorded=%v", roll, w.recorded)
+	}
+	var c childSession
+	for _, body := range w.children {
+		if err = json.Unmarshal([]byte(body), &c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.Role != "scout" || c.Model != "haiku" || c.ToolCalls == nil || *c.ToolCalls != 1 {
+		t.Fatalf("child: %+v", c)
+	}
+	// Sampling again is idempotent: no second event for an unchanged child.
+	before := len(w.children)
+	if err = w.sample(ctx, true); err != nil || len(w.children) != before {
+		t.Fatalf("resample: %v %d", err, len(w.children))
 	}
 }

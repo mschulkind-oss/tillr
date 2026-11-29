@@ -155,8 +155,8 @@ TILLR_RESUME_PROMPT_FILE  Always: the continuation prompt path, empty for a fres
 TILLR_PAUSE_REQUEST       Always: the request-file path in this run's scratch directory.
 TILLR_PROGRESS_FILE       Always: the progress file in this run's scratch directory; workers append one criterion claim per line.
 TILLR_EVIDENCE_FILE       Only when the drain staged a snapshot: the path of evidence.json in this run's scratch directory, the established check results (JSON) the drain writes before the run starts or resumes; read-only for the worker; otherwise unset.
-TILLR_CHILD_SESSIONS_ROOT Always: the pi-subagents directory in this run's scratch directory, where the pi adapter's child sessions are discovered.
-TILLR_CHILD_SESSIONS_MARKER Always: the child-sessions-recorded marker path in this run's scratch directory; its presence reports child-session recording, and its absence means not recorded.
+TILLR_CHILD_SESSIONS_ROOT Always: the pi-subagents directory in this run's scratch directory, where the pi adapter's child sessions are discovered and where the Claude adapter writes the claude-session file naming Claude Code's subagent transcripts.
+TILLR_CHILD_SESSIONS_MARKER Always: the child-sessions-recorded marker path in this run's scratch directory; its content is pi-subagents-v1 or claude-subagents-v1, its presence reports child-session recording, and its absence means not recorded. Each recorded child carries its model, tokens, tool-call count and cost, and the run's spend totals include the known child spend.
 TILLR_HARNESS_RECORD_FILE Always: the harness-record file in this run's scratch directory; an adapter writes one line naming the chosen binary, recorded on runs.harness.
 TILLR_PI_BUILDS_DIR       When set on the caller or when the caller's scratch directory is set: the shared pi-builds directory snapshotted before per-run scratch isolation; otherwise unset, and the Pi adapter refuses in a series checkout rather than defaulting to a scratch or repository path.
 TILLR_READ_ONLY_GROUP     Only when read_only_group is nonempty: the group sharing a lane lease; otherwise unset.

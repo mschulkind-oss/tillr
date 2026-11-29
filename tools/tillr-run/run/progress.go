@@ -42,8 +42,24 @@ type sessionObservation struct {
 	turns       int
 	models      []string
 	lastModel   string
-	cost        float64
-	hasCost     bool
+
+	messages       []childMessage
+	messageIndex   map[string]int
+	turnIDs        map[string]struct{}
+	toolIDs        map[string]struct{}
+	anonymousTools int
+}
+
+// firstSight reports whether id is new to this transcript, and remembers it.
+func (o *sessionObservation) firstSight(id string) bool {
+	if o.turnIDs == nil {
+		o.turnIDs = map[string]struct{}{}
+	}
+	if _, ok := o.turnIDs[id]; ok {
+		return false
+	}
+	o.turnIDs[id] = struct{}{}
+	return true
 }
 
 func (w *workerRecords) sessionFacts(path string) (*sessionObservation, error) {
@@ -77,56 +93,68 @@ func (w *workerRecords) sessionFacts(path string) (*sessionObservation, error) {
 			Type      string `json:"type"`
 			Timestamp string `json:"timestamp"`
 			Message   struct {
-				Role      string `json:"role"`
-				Timestamp int64  `json:"timestamp"`
-				Provider  string `json:"provider"`
-				Model     string `json:"model"`
-				Usage     struct {
-					Cost struct {
-						Total *float64 `json:"total"`
-					} `json:"cost"`
-				} `json:"usage"`
+				ID        string          `json:"id"`
+				Role      string          `json:"role"`
+				Timestamp int64           `json:"timestamp"`
+				Provider  string          `json:"provider"`
+				Model     string          `json:"model"`
+				Usage     json.RawMessage `json:"usage"`
+				Content   json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
 		if err = json.Unmarshal(raw, &entry); err != nil {
 			return nil, fmt.Errorf("reading child transcript %s: %w", path, err)
 		}
 		facts.offset += int64(len(raw))
-		if entry.Type == "session" {
-			if at, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err == nil {
-				n := at.UnixMilli()
+		// Pi writes "session" then "message" entries; Claude writes "user" and "assistant"
+		// entries with no session header, so its first timestamp is the start.
+		isMessage := entry.Type == "message" || entry.Type == "assistant" || entry.Type == "user"
+		at, atErr := time.Parse(time.RFC3339Nano, entry.Timestamp)
+		if entry.Type == "session" && atErr == nil {
+			n := at.UnixMilli()
+			facts.started = &n
+		}
+		if isMessage && atErr == nil {
+			n := at.UnixMilli()
+			if facts.started == nil && entry.Type != "message" {
 				facts.started = &n
 			}
+			facts.lastMessage = &n
 		}
-		if entry.Type == "message" {
-			if at, err := time.Parse(time.RFC3339Nano, entry.Timestamp); err == nil {
-				n := at.UnixMilli()
-				facts.lastMessage = &n
+		assistant := (entry.Type == "message" || entry.Type == "assistant") && entry.Message.Role == "assistant"
+		if !assistant {
+			continue
+		}
+		if entry.Type == "assistant" {
+			// One Claude turn is several lines sharing a message id.
+			if entry.Message.ID == "" || facts.firstSight(entry.Message.ID) {
+				facts.turns++
 			}
-		}
-		if entry.Type == "message" && entry.Message.Role == "assistant" && (facts.started == nil || entry.Message.Timestamp >= *facts.started) {
+		} else if facts.started == nil || entry.Message.Timestamp >= *facts.started {
 			facts.turns++
 		}
-		if entry.Type == "message" && entry.Message.Role == "assistant" {
-			if m := entry.Message.Model; m != "" {
-				if entry.Message.Provider != "" {
-					m = entry.Message.Provider + "/" + m
-				}
-				// Distinct models in order of appearance.
-				seen := false
-				for _, have := range facts.models {
-					seen = seen || have == m
-				}
-				if !seen {
-					facts.models = append(facts.models, m)
-				}
-				facts.lastModel = m
+		if m := entry.Message.Model; m != "" {
+			full := m
+			if entry.Message.Provider != "" {
+				full = entry.Message.Provider + "/" + m
 			}
-			if c := entry.Message.Usage.Cost.Total; c != nil {
-				facts.cost += *c
-				facts.hasCost = true
+			// Distinct models in order of appearance.
+			seen := false
+			for _, have := range facts.models {
+				seen = seen || have == full
 			}
+			if !seen {
+				facts.models = append(facts.models, full)
+			}
+			facts.lastModel = full
 		}
+		var fields childUsageFields
+		hasUsage := false
+		var msg childMessage
+		if len(entry.Message.Usage) > 0 && json.Unmarshal(entry.Message.Usage, &fields) == nil {
+			msg, hasUsage = fields.measured(entry.Message.Model)
+		}
+		facts.observeMessage(entry.Message.ID, msg, hasUsage, entry.Message.Content)
 	}
 	return facts, nil
 }
@@ -143,7 +171,13 @@ type childSession struct {
 	EndClock      string   `json:"end_clock,omitempty"`
 	Model         string   `json:"model,omitempty"`
 	Models        []string `json:"models,omitempty"`
-	UsageCostUSD  *float64 `json:"usage_cost_usd,omitempty"`
+	Input         *int64   `json:"input,omitempty"`
+	Output        *int64   `json:"output,omitempty"`
+	CacheRead     *int64   `json:"cache_read,omitempty"`
+	CacheWrite    *int64   `json:"cache_write,omitempty"`
+	Tokens        *int64   `json:"tokens,omitempty"`
+	ToolCalls     *int     `json:"tool_call_count,omitempty"`
+	CostUSD       *float64 `json:"cost_usd,omitempty"`
 	Transcript    string   `json:"transcript"`
 	closeObserved bool
 }
@@ -168,8 +202,17 @@ func mergeChild(old, c childSession) childSession {
 	if c.Model == "" {
 		c.Model, c.Models = old.Model, old.Models
 	}
-	if c.UsageCostUSD == nil {
-		c.UsageCostUSD = old.UsageCostUSD
+	// Usage is a terminal fact read from the whole transcript, so the observation that saw
+	// more tokens is the later one; the tool-call count only grows too.
+	if c.Tokens == nil || (old.Tokens != nil && *old.Tokens > *c.Tokens) {
+		c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Tokens = old.Input, old.Output, old.CacheRead, old.CacheWrite, old.Tokens
+		c.CostUSD = old.CostUSD
+	}
+	if c.CostUSD == nil {
+		c.CostUSD = old.CostUSD
+	}
+	if c.ToolCalls == nil || (old.ToolCalls != nil && *old.ToolCalls > *c.ToolCalls) {
+		c.ToolCalls = old.ToolCalls
 	}
 	rank := func(s childSession) int {
 		switch s.EndClock {
@@ -318,14 +361,18 @@ func (w *workerRecords) observe(ctx context.Context, final bool) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(string(marker)) != "pi-subagents-v1" {
+	discovery := strings.TrimSpace(string(marker))
+	if discovery != PiChildDiscovery && discovery != ClaudeChildDiscovery {
 		return fmt.Errorf("unsupported child-session discovery marker %q", marker)
 	}
 	if !w.recorded {
-		if err := w.append(ctx, "run.children-recorded", map[string]string{"run_id": w.req.RunID, "item_id": w.req.ItemID, "lane_id": w.req.LaneID, "discovery": "pi-subagents-v1"}); err != nil {
+		if err := w.append(ctx, "run.children-recorded", map[string]string{"run_id": w.req.RunID, "item_id": w.req.ItemID, "lane_id": w.req.LaneID, "discovery": discovery}); err != nil {
 			return err
 		}
 		w.recorded = true
+	}
+	if discovery == ClaudeChildDiscovery {
+		return w.observeClaudeChildren(ctx, final)
 	}
 	// The adapter scopes Pi's runtime root to this run. Async status and foreground
 	// history name sessionFile explicitly, including nested and workflow children.
@@ -496,9 +543,11 @@ func (w *workerRecords) collect(v any, final bool) error {
 				} else if m, ok := value["model"].(string); ok && m != "" {
 					c.Model = m
 				}
-				if facts != nil && facts.hasCost {
-					n := facts.cost
-					c.UsageCostUSD = &n
+				if facts != nil && facts.exists {
+					t := facts.totals()
+					c.Input, c.Output, c.CacheRead, c.CacheWrite, c.Tokens, c.CostUSD = t.input, t.output, t.cacheRead, t.cacheWrite, t.tokens, t.cost
+					n := t.toolCalls
+					c.ToolCalls = &n
 				}
 			}
 			// Skip unstarted pending steps that have neither a start clock nor a transcript file yet.

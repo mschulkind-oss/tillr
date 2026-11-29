@@ -806,6 +806,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// Final accounting must survive every cancellation of the face. readSpend still
 	// applies its own bounded timeout to this detached context.
 	payload.Usage, note = readSpend(context.WithoutCancel(ctx), opts.BackendsDir, req.Command[0], req.Backend, durableDir, logPath, payload.ExitCode, true)
+	// The children's spend rolls into the run's totals once, here, from the same merged
+	// records the run.child-session events carry.
+	payload.Usage = RollChildren(payload.Usage, workerRecords.childRollup(), workerRecords.recorded)
 	payload.SpendNote = note
 	// The extracted report is run evidence, not the reusable lane's latest output.
 	// Keep a pinned copy beside the run's log (outside scratch so it survives scratch
@@ -931,6 +934,8 @@ func readSpend(ctx context.Context, backendsDir, adapter, backend, laneDir, logP
 				usage = &Usage{}
 			}
 			usage.Details = details
+			usage.ParentReadCalls = details.ParentReadCalls
+			usage.ParentSearchBashCalls = details.ParentSearchBashCalls
 		}
 	} else if !os.IsNotExist(err) {
 		return usage, "reading usage details: " + err.Error()

@@ -272,6 +272,22 @@ set -- claude -p --output-format stream-json --verbose \
     ${landing_args:+--settings} ${landing_args:+"$landing_dir/claude-settings.json"} \
     "$@"
 
+# --- child-session recording ----------------------------------------------------
+#
+# Claude Code keeps each subagent's transcript at
+# <config>/projects/<project>/<session>/subagents/agent-<id>.jsonl. The runner cannot know
+# that directory, so this adapter names it: the projects directory and the session id go in
+# a file under TILLR_CHILD_SESSIONS_ROOT, and the marker says the runner may read it
+# (`claude-subagents-v1`). Without a session id there is nothing to name, so nothing is
+# recorded and the marker stays absent. Fail-open, like the recording seam above.
+if [ -n "${TILLR_CHILD_SESSIONS_ROOT:-}" ] && [ -n "${TILLR_CHILD_SESSIONS_MARKER:-}" ] && [ -n "$session" ] &&
+    mkdir -p -- "$TILLR_CHILD_SESSIONS_ROOT" 2>/dev/null; then
+    claude_projects=${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects
+    if printf '%s\n%s\n' "$claude_projects" "$session" > "$TILLR_CHILD_SESSIONS_ROOT/claude-session" 2>/dev/null; then
+        printf '%s\n' claude-subagents-v1 > "$TILLR_CHILD_SESSIONS_MARKER" 2>/dev/null || true
+    fi
+fi
+
 # The wall wraps the whole argv, so the bound is one process group and not the harness's
 # own turn: omitted (or 0) prepends nothing at all.
 if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then

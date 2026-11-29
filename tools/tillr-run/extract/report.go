@@ -373,6 +373,13 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	found := dialectFn(streamText, liveProbe)
+	// The parent's own read and non-check shell calls ride on the usage details beside the
+	// token kinds, so they are measured only where the dialect measured usage at all.
+	if (*dialectName == "pi" || *dialectName == "claude") && found.UsageDetails != nil {
+		records, _ := Records(streamText)
+		reads, search := ParentCalls(records)
+		found.UsageDetails.ParentReadCalls, found.UsageDetails.ParentSearchBashCalls = &reads, &search
+	}
 	text := found.Text
 
 	if *landingOffer != "" {

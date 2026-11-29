@@ -194,10 +194,36 @@ type Record struct {
 // and reasoning all count, because a cache read is billed. CostUSD is dollars, and ONLY
 // the backends that report a cost fill it — pi does, muse and agy do not, so their runs
 // carry nil rather than a zero that would read as a free run.
+//
+// Tokens and CostUSD are the run's total: the parent's own spend plus every child's known
+// spend (see RollChildren). The breakdown is carried beside them, never folded away:
+// ParentTokens and ParentCostUSD are the parent's alone, ChildRuns, ChildTokens and
+// ChildCostUSD the children's, and ParentReadCalls and ParentSearchBashCalls count the
+// parent's own `read` calls and non-check shell calls. Each is nil when unreported.
 type Usage struct {
 	Details *UsageDetails `json:"details,omitempty"`
 	Tokens  *int64        `json:"tokens,omitempty"`
 	CostUSD *float64      `json:"cost_usd,omitempty"`
+
+	ParentTokens          *int64   `json:"parent_tokens,omitempty"`
+	ParentCostUSD         *float64 `json:"parent_cost_usd,omitempty"`
+	ChildRuns             *int     `json:"child_runs,omitempty"`
+	ChildTokens           *int64   `json:"child_tokens,omitempty"`
+	ChildCostUSD          *float64 `json:"child_cost_usd,omitempty"`
+	ParentReadCalls       *int64   `json:"parent_read_calls,omitempty"`
+	ParentSearchBashCalls *int64   `json:"parent_search_bash_calls,omitempty"`
+}
+
+// rollupEmpty reports a usage block that carries no parent/child breakdown.
+func (u *Usage) rollupEmpty() bool {
+	return u.ParentTokens == nil && u.ParentCostUSD == nil && u.ChildRuns == nil && u.ChildTokens == nil &&
+		u.ChildCostUSD == nil && u.ParentReadCalls == nil && u.ParentSearchBashCalls == nil
+}
+
+// empty reports a usage block that measures nothing at all.
+func (u *Usage) empty() bool {
+	return u.Tokens == nil && u.CostUSD == nil && u.Details == nil && u.ChildRuns == nil &&
+		u.ParentReadCalls == nil && u.ParentSearchBashCalls == nil
 }
 
 // Apply is run's one record→row mapping: it validates the record, writes the lane and
@@ -223,7 +249,7 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 	if payload.ArtifactRefs == nil {
 		payload.ArtifactRefs = []ArtifactRef{}
 	}
-	if payload.Usage != nil && payload.Usage.Tokens == nil && payload.Usage.CostUSD == nil && payload.Usage.Details == nil {
+	if payload.Usage != nil && payload.Usage.empty() {
 		// A usage block with neither number is not a measurement: it encodes to `{}`,
 		// which a reader cannot tell from a report that carried nothing. The absence is
 		// spelled by the field being null, so an empty block is refused rather than
@@ -276,8 +302,9 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		return record.Envelope{}, Internalf("writing the lane: %v", err)
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO runs (run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, exit_code, started_at, finished_at, artifact_refs, usage_tokens, usage_cost_usd, end_cause, extension_set)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO runs (run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, exit_code, started_at, finished_at, artifact_refs, usage_tokens, usage_cost_usd, end_cause, extension_set,
+		                  child_runs, child_tokens, child_cost_usd, parent_read_calls, parent_search_bash_calls)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(run_id) DO UPDATE SET
 		   item_id = excluded.item_id, lane_id = excluded.lane_id, backend = excluded.backend,
 		   route = excluded.route, harness = excluded.harness,
@@ -287,11 +314,19 @@ func Apply(ctx context.Context, tx *store.Tx, env record.Envelope) (record.Envel
 		   artifact_refs = excluded.artifact_refs,
 		   usage_tokens = excluded.usage_tokens, usage_cost_usd = excluded.usage_cost_usd,
 		   end_cause = excluded.end_cause,
-		   extension_set = excluded.extension_set`,
+		   extension_set = excluded.extension_set,
+		   child_runs = excluded.child_runs, child_tokens = excluded.child_tokens,
+		   child_cost_usd = excluded.child_cost_usd, parent_read_calls = excluded.parent_read_calls,
+		   parent_search_bash_calls = excluded.parent_search_bash_calls`,
 		payload.RunID, nullableText(payload.ItemID), payload.LaneID, payload.Backend, nullableText(payload.Route), nullableText(payload.Harness),
 		nullableText(payload.Seat), nullableText(payload.Workflow), nullableText(payload.Node), payload.State,
 		exitCodeArg(payload.ExitCode), started.UnixMilli(), finished.UnixMilli(), string(refs),
 		usageTokensArg(payload.Usage), usageCostArg(payload.Usage), nullableText(payload.EndCause), nullableText(payload.ExtensionSet),
+		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildRuns) }),
+		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildTokens) }),
+		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ChildCostUSD) }),
+		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentReadCalls) }),
+		childArg(payload.Usage, func(u *Usage) any { return ptrArg(u.ParentSearchBashCalls) }),
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the run: %v", err)
 	}
@@ -422,6 +457,22 @@ func usageTokensArg(usage *Usage) any {
 		return nil
 	}
 	return *usage.Tokens
+}
+
+// childArg answers one rollup column of a possibly absent usage block as a nullable value.
+func childArg(usage *Usage, get func(*Usage) any) any {
+	if usage == nil {
+		return nil
+	}
+	return get(usage)
+}
+
+// ptrArg dereferences a measurement, keeping nil as NULL.
+func ptrArg[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
 }
 
 func usageCostArg(usage *Usage) any {

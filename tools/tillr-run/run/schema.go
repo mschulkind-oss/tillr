@@ -122,7 +122,12 @@ CREATE TABLE IF NOT EXISTS runs (
   finished_at   INTEGER NOT NULL,
   artifact_refs TEXT NOT NULL DEFAULT '[]',
   event_seq     INTEGER NOT NULL DEFAULT 0,
-  extension_set TEXT
+  extension_set TEXT,
+  child_runs    INTEGER,
+  child_tokens  INTEGER,
+  child_cost_usd REAL,
+  parent_read_calls INTEGER,
+  parent_search_bash_calls INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS runs_started_at ON runs (started_at);
@@ -190,6 +195,18 @@ func init() {
 	}
 	if err := store.RegisterColumn(Utility, "runs", "extension_set", "TEXT"); err != nil {
 		panic(err)
+	}
+	// The child rollup joined the table after it shipped. usage_tokens and usage_cost_usd
+	// are the run's total (parent plus known child); these are the children's share and
+	// the parent's own read and non-check shell call counts. All are nullable: NULL is
+	// "not reported", 0 is a measurement.
+	for _, col := range []struct{ name, decl string }{
+		{"child_runs", "INTEGER"}, {"child_tokens", "INTEGER"}, {"child_cost_usd", "REAL"},
+		{"parent_read_calls", "INTEGER"}, {"parent_search_bash_calls", "INTEGER"},
+	} {
+		if err := store.RegisterColumn(Utility, "runs", col.name, col.decl); err != nil {
+			panic(err)
+		}
 	}
 	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
