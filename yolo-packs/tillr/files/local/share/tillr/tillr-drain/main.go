@@ -104,6 +104,8 @@ func dispatch(args []string) int {
 		return pushFace(rest)
 	case "sweep-refs":
 		return sweepRefsFace(rest)
+	case "dispose-ended":
+		return disposeEndedFace(rest)
 	case "acquit", "examine", "set-aside":
 		return recoveryFace(face, rest)
 	case "retry":
@@ -802,7 +804,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, sweep-refs, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")

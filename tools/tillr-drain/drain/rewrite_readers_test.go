@@ -59,7 +59,7 @@ func TestTrunkRewritesResolveRefsStaleBaseAndLandingCalls(t *testing.T) {
 
 	t.Run("marker", func(t *testing.T) {
 		fixtureRead(t, f, func(r *store.Reader) error {
-			planned, err := planRefSweep(r, []RefDisposition{{Ref: land.LandedRefPrefix + "run-old", SHA: replacement}}, nil, map[string]bool{replacement: true}, f.root)
+			planned, err := planRefSweep(context.Background(), r, []RefDisposition{{Ref: land.LandedRefPrefix + "run-old", SHA: replacement}}, nil, map[string]bool{replacement: true}, f.root)
 			if err != nil || len(planned) != 1 || !planned[0].Remove {
 				t.Fatalf("expected replacement marker to be removable: %+v, %v", planned, err)
 			}

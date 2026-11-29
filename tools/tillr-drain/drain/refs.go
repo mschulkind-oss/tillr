@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
+	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -32,7 +34,10 @@ type RefSweepRequest struct {
 type RefDisposition struct {
 	Ref, SHA, Reason string
 	Symbolic         string
-	Remove           bool
+	// PruneReason names why an ended-work save was removed (trunk-contains or custody-transferred).
+	PruneReason string
+	Remove      bool
+	itemID      string
 }
 
 type refRun struct {
@@ -142,7 +147,7 @@ func sweepRefs(ctx context.Context, req RefSweepRequest, mode refSweepMode) ([]R
 	defer s.Close()
 	plan := func(r *store.Reader) error {
 		var err error
-		refs, err = planRefSweep(r, refs, operators, contained, req.Root)
+		refs, err = planRefSweep(ctx, r, refs, operators, contained, req.Root)
 		return err
 	}
 	if req.DryRun {
@@ -179,15 +184,24 @@ func sweepRefs(ctx context.Context, req RefSweepRequest, mode refSweepMode) ([]R
 			return refs, err
 		}
 		var pruned []PreservedWork
+		var endedPruned []endeddispose.Pruned
 		for _, ref := range refs {
 			if p, ok := pending[ref.Ref]; ok && ref.Remove {
 				pruned = append(pruned, p)
 			}
+			if ref.Remove && ref.PruneReason != "" {
+				endedPruned = append(endedPruned, endeddispose.Pruned{RunID: strings.TrimPrefix(ref.Ref, endedWorkPrefix), ItemID: ref.itemID, Ref: ref.Ref, EndedSHA: ref.SHA, PruneReason: ref.PruneReason})
+			}
 		}
-		if len(pruned) > 0 {
+		if len(pruned) > 0 || len(endedPruned) > 0 {
 			err = s.WriteTx(ctx, func(tx *store.Tx) error {
 				for _, p := range pruned {
 					if err := appendEffect(tx, workPrunedKind, p.RunID, p, req.At); err != nil {
+						return err
+					}
+				}
+				for _, p := range endedPruned {
+					if err := appendEffectOn(tx, endeddispose.PrunedKind, "run", p.RunID, p, req.At); err != nil {
 						return err
 					}
 				}
@@ -267,7 +281,7 @@ func operatorRef(ref string) bool {
 	return strings.HasPrefix(ref, "refs/tillr/held/") || strings.HasPrefix(ref, "refs/tillr/recovery/")
 }
 
-func planRefSweep(r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, root string) ([]RefDisposition, error) {
+func planRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, operators map[string][]string, contained map[string]bool, root string) ([]RefDisposition, error) {
 	declared, err := definition.ForReader(r)
 	if err != nil {
 		return nil, err
@@ -466,6 +480,20 @@ func planRefSweep(r *store.Reader, refs []RefDisposition, operators map[string][
 	for _, p := range saved {
 		preserved[p.Ref] = p
 	}
+	endedSaves := map[string]preservedEnded{}
+	disposed := map[string]endeddispose.Disposed{}
+	if hasEndedRef(refs) {
+		ended, err := preservedReadEnded(r)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range ended {
+			endedSaves[e.Ref] = e
+		}
+		if disposed, err = endeddispose.ReadDisposed(r); err != nil {
+			return nil, err
+		}
+	}
 	for i := range refs {
 		ref := &refs[i]
 		switch {
@@ -559,7 +587,9 @@ func planRefSweep(r *store.Reader, refs []RefDisposition, operators map[string][
 		case strings.HasPrefix(ref.Ref, nodePinPrefix) || strings.HasPrefix(ref.Ref, nodePinLongPrefix):
 			ref.Reason = "item node branch head pin; retained"
 		case strings.HasPrefix(ref.Ref, endedWorkPrefix):
-			ref.Reason = "ended item's saved uncommitted work; retained"
+			planEndedRef(ctx, ref, root, endedSaves, disposed, states, func(id string) bool {
+				return states[id] == "" || finishedState(declared.Parsed, states[id])
+			})
 		case strings.HasPrefix(ref.Ref, remoteSyncRefPrefix):
 			id := strings.TrimPrefix(ref.Ref, remoteSyncRefPrefix)
 			if states[id] == "" || finishedState(declared.Parsed, states[id]) {
@@ -577,7 +607,7 @@ func planRefSweep(r *store.Reader, refs []RefDisposition, operators map[string][
 
 func (l *Loop) pruneRunRefs(ctx context.Context) error {
 	// Proof and operator refs alone need no lifecycle replay on an idle pass.
-	raw, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--count=1", "--format=%(refname)", "refs/tillr/runs", "refs/tillr/landed", preservedPrefix, remoteSyncRefPrefix)
+	raw, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--count=1", "--format=%(refname)", "refs/tillr/runs", "refs/tillr/landed", preservedPrefix, endedWorkPrefix, remoteSyncRefPrefix)
 	if err != nil {
 		return err
 	}
@@ -609,5 +639,54 @@ func (l *Loop) reportPrunedRefs(refs []RefDisposition) {
 func (l *Loop) reportRefSweepFailure(err error) {
 	if err != nil {
 		l.reportf("loop: ref sweep failed; will retry on a later pass: %v\n", err)
+	}
+}
+
+type preservedEnded = preserved.EndedWorkSaved
+
+func preservedReadEnded(r *store.Reader) ([]preservedEnded, error) { return preserved.ReadEndedWork(r) }
+
+func hasEndedRef(refs []RefDisposition) bool {
+	for _, ref := range refs {
+		if strings.HasPrefix(ref.Ref, endedWorkPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// planEndedRef decides one refs/tillr/ended/<run> save. A save is deleted only once its
+// item is finished and either the trunk carries its bytes or custody moved to a promoted
+// item or a hold ref. Everything else stays.
+func planEndedRef(ctx context.Context, ref *RefDisposition, root string, saves map[string]preservedEnded, disposed map[string]endeddispose.Disposed, states map[string]string, finished func(string) bool) {
+	save, known := saves[ref.Ref]
+	if !known || ref.SHA == "" {
+		ref.Reason = "ended-work save; no saved record; retained"
+		return
+	}
+	ref.itemID = save.ItemID
+	if states[save.ItemID] != "" && !finished(save.ItemID) {
+		ref.Reason = "ended-work save; item active"
+		return
+	}
+	if ok, err := endeddispose.TrunkContains(ctx, root, ref.SHA, trunkBranchFor(root)); err == nil && ok {
+		ref.Remove, ref.PruneReason = true, endeddispose.ReasonTrunkContains
+		ref.Reason = "ended-work save; item finished; " + ref.PruneReason
+		return
+	}
+	d, ok := disposed[save.RunID]
+	switch {
+	case !ok || d.EndedSHA != ref.SHA:
+		ref.Reason = "awaiting disposition"
+	case d.Disposition == endeddispose.Promote && finished(d.TargetItem):
+		ref.Remove, ref.PruneReason = true, endeddispose.ReasonCustodyTransferred
+		ref.Reason = "ended-work save; item finished; " + ref.PruneReason
+	case d.Disposition == endeddispose.Promote:
+		ref.Reason = "promoted to " + d.TargetItem
+	case d.Disposition == endeddispose.Hold && endeddispose.RefAt(ctx, root, d.HoldRef, ref.SHA):
+		ref.Remove, ref.PruneReason = true, endeddispose.ReasonCustodyTransferred
+		ref.Reason = "ended-work save; item finished; " + ref.PruneReason
+	default:
+		ref.Reason = "awaiting disposition; hold ref " + d.HoldRef + " does not hold the save"
 	}
 }

@@ -1086,6 +1086,12 @@ lane's status in `drain.lane-discarded`, pins the head, and resets the lane. Sav
 are removed when the item is landed, resolved elsewhere, closed or removed from the store
 (`drain.work-pruned`).
 
+Work left in the lane of an item that has already ended is saved the same way at
+`refs/tillr/ended/<run-id>` (`drain.ended-work-saved`; see
+[ended-item worktree and scratch collection](#ended-item-worktree-and-scratch-collection)).
+Its lifetime is [stated below](#ended-work-saves): the sweep removes it only when the item is
+finished and the bytes are on the trunk or in someone else's custody.
+
 ## Ended-item worktree and scratch collection
 
 Once per pass (`reclaim_ended_item_lanes`), the loop collects worktrees and scratch owned by
@@ -1135,6 +1141,7 @@ lander's crash-recovery pointer
 | `items/<item>`, `items-long/<digest>` | The loop. Moves to each item's most recently pinned commit whenever the loop pins a run for that item; ref cleanup retains it. |
 | `landed/<run>` | The lander. Removed after that run's `landed` row and a matching published commit. |
 | `preserved/<run>` | The loop. Removed when the item finishes or is removed. |
+| `ended/<run>` | The loop, for uncommitted work left in an ended item's lane. Removed only when the item is finished or removed and the trunk contains the saved bytes (`trunk-contains`) or custody moved on (`custody-transferred`); see [ended-work saves](#ended-work-saves). |
 | `held-forks/<digest>` | The loop, for a held fork candidate. |
 | `sync-remote/<item>` | The repair filer; kept until the item is finished or removed. |
 | `held/<name>`, `recovery/<name>` | An operator, by hand. No tillr program writes or deletes them. |
@@ -1152,6 +1159,26 @@ The sweep reports each ref as removed or kept, with its reason. Unknown ownershi
 refs, unrecorded landings and mismatched markers are kept. It takes the common-directory
 `land.lock` before sampling, and deletion is guarded by each ref's observed commit. Run it
 against the repository's own store.
+
+### Ended-work saves
+
+`sweep-refs` keeps `refs/tillr/ended/<run>` while the item is active (`ended-work save; item
+active`) and while a finished item's save has no disposition (`awaiting disposition`). It
+removes the ref and records `drain.ended-work-pruned` (`ended_sha`, `prune_reason`) when the
+item is closed, resolved elsewhere, landed or removed, and either holds:
+
+- **`trunk-contains`:** every file the save changed matches the trunk tip, and every file it
+  deleted is absent there. A save with a staged-index second parent (`^2`) must pass for that
+  parent too.
+- **`custody-transferred`:** the operator recorded where the work went with
+  `tillr-drain dispose-ended <run> --root . --sha <commit at the ref> --disposition promote
+  --target-item <item>` (kept as `promoted to <item>` until that item is finished or removed),
+  or `--disposition hold --hold-ref refs/tillr/held/<name>` (or `refs/heads/recovery/<name>`),
+  which pins the save at that ref if absent and requires an existing ref to hold the same
+  commit. The disposition is bound to the commit: a moved ref is un-disposed again.
+
+`dispose-ended` appends `drain.ended-work-disposed` on the run. Deleting unsaved bytes (a
+`drop` disposition) is not offered.
 
 ### Remote-sync conflict repair
 
