@@ -97,6 +97,12 @@ func findRealGit(pathVal, excludePath string) string {
 		if candClean == excludeClean {
 			continue
 		}
+		if isLaneShimBin(dir) {
+			// Another run's lane shim forwards to the next git behind its own directory,
+			// which here is this guard: taking it as the real git makes the two exec each
+			// other forever.
+			continue
+		}
 		if excludeReal != "" {
 			if candReal, err := filepath.EvalSymlinks(candClean); err == nil && candReal == excludeReal {
 				continue
@@ -105,6 +111,13 @@ func findRealGit(pathVal, excludePath string) string {
 		return candClean
 	}
 	return ""
+}
+
+// isLaneShimBin reports whether dir is the bin directory of a staged lane shim tree, which
+// holds lib/shim-lib.sh beside it.
+func isLaneShimBin(dir string) bool {
+	_, err := os.Stat(filepath.Join(filepath.Dir(filepath.Clean(dir)), "lib", "shim-lib.sh"))
+	return err == nil
 }
 
 func parseCeilingDirs(env []string) map[string]bool {
