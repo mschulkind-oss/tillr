@@ -693,3 +693,40 @@ func TestShimsApply(t *testing.T) {
 		t.Fatal("README.md is gone")
 	}
 }
+
+// A lane started inside a lane puts a second shim directory on PATH. Each shim used to strip only
+// its own directory, so the inner and outer git shims forwarded to each other forever.
+func TestNestedLaneShimsReachTheRealProgram(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "git"), "#!/bin/sh\necho real-git \"$@\"\n", 0o755)
+	inner := filepath.Join(filepath.Dir(r.realBin), "inner-scratch")
+	mustMkdir(t, inner)
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: inner, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-inner",
+		WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.realBin), "loop"),
+	}, r.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", "cd "+r.lane1+" && git --version && git -C "+r.lane1+" status --short")
+	cmd.Env = env
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var out strings.Builder
+	cmd.Stdout = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
+		t.Fatal("git through two lane shim directories did not return")
+	}
+	if !strings.Contains(out.String(), "real-git") {
+		t.Errorf("git did not reach the real program: %q", out.String())
+	}
+}

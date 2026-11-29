@@ -9,7 +9,7 @@
 # (so a worker's `TILLR_TARGET_DIR=/x shim ...` cannot widen its own boundary).
 #
 # Functions:
-#   shim_resolve <tool>                      next executable on PATH, minus $TILLR_SHIM_BIN
+#   shim_resolve <tool>                      next executable on PATH, minus every lane shim dir on PATH
 #   shim_forward <tool> [args...]            exec that executable (never a hardcoded /bin path)
 #   shim_refuse  <tool> <rule> <why> <remedy> <target> [argv...]
 #                                            two-line stderr diagnostic, refusal record, exit 1
@@ -34,6 +34,14 @@ if [ -z "${TILLR_SHIM_LOG:-}" ]; then
     fi
 fi
 
+# shim__lane_dir <dir>: is <dir> the bin directory of a staged lane shim tree (it sits beside a
+# lib/shim-lib.sh and the runner's config.env)? A lane started inside a lane puts a second such
+# directory on PATH, and a shim that removed only its own would forward to the other shim, which
+# would forward back, forever. shim_resolve therefore skips every one.
+shim__lane_dir() {
+    [ -f "$1/../lib/shim-lib.sh" ] && [ -f "$1/../config.env" ]
+}
+
 # shim__mise_inactive <path> <tool>: is <path> a mise shim for a tool mise has no active version
 # of? Such a shim falls back to the next <tool> on PATH, which is the lane shim again, and mise
 # stops with "shim fallback recursion detected"; skipping it reaches the real program instead.
@@ -48,7 +56,7 @@ shim__mise_inactive() {
     return 0
 }
 
-# shim_resolve strips only $TILLR_SHIM_BIN from PATH, so every guard behind it
+# shim_resolve strips every lane shim directory from PATH, so every guard behind them
 # (# tillr-git-guard, the yolo block shims) still runs. It also skips a mise shim whose tool
 # has no active version (shim__mise_inactive).
 shim_resolve() {
@@ -61,6 +69,9 @@ shim_resolve() {
         case $__r_dir in
             "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/) continue ;;
         esac
+        if shim__lane_dir "$__r_dir"; then
+            continue
+        fi
         if [ -f "$__r_dir/$__r_name" ] && [ -x "$__r_dir/$__r_name" ]; then
             if shim__mise_inactive "$__r_dir/$__r_name" "$__r_name"; then
                 continue
