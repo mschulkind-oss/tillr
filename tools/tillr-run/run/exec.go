@@ -426,7 +426,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
 		nonLanding = true
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
 		env = withoutEnv(env, key)
 	}
 	if nonLanding {
@@ -517,6 +517,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		"TILLR_RUN_EXEC_ID="+execID,
 		"TILLR_LANE_EXEC_ID="+execID,
 	)
+	// The snapshot is staged by the drain before the run starts or resumes (D-ER4); name it
+	// only when it exists, so the variable never points at nothing.
+	if evidence := filepath.Join(durableDir, "evidence.json"); statIsFile(evidence) {
+		env = append(env, "TILLR_EVIDENCE_FILE="+evidence)
+	}
 	env = append(withoutEnv(env, "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(root))
 	if req.Seat == triageSeatName {
 		env, err = installTriageGuard(durableDir, env)
@@ -1187,4 +1192,9 @@ func readStderrTail(path string) string {
 		}
 	}
 	return strings.TrimSpace(text)
+}
+
+func statIsFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
 }

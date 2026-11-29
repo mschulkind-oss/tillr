@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"os"
 	"os/exec"
@@ -555,6 +556,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if err != nil {
 		return err
 	}
+	evidenceDigest := s.stageEvidence(ctx, spec, baseSHA, durableDir, values)
 	ideaTask, ideaWords, err := s.ideaTask(ctx, spec.ItemID)
 	if err != nil {
 		return err
@@ -747,6 +749,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	if spec.Returned != nil {
 		previous := returnedBrief(*spec.Returned)
+		if evidenceDigest != "" {
+			previous = "\n## Evidence\n\n" + evidenceDigest + "\n" + previous
+		}
 		if capability == run.EndingCallSuspends {
 			previous = strings.TrimSuffix(previous, "\n"+ObstacleContract+"\n")
 		}
@@ -2082,4 +2087,47 @@ Carving rules:
 		}
 	}
 	return b.String()
+}
+
+// stageEvidence stages the run's evidence snapshot ($TILLR_EVIDENCE_FILE) in durableDir
+// (D-ER4) and rewrites an ungranted whole-suite verification line (D-ER7). On an initial
+// dispatch it also appends the trust contract and digest to the FACTS value; on a resumed
+// turn it returns the digest for the caller to place ahead of the returned work. Staging
+// the evidence never stops a run: a failure leaves the brief without it.
+func (s *LaneStager) stageEvidence(ctx context.Context, spec StageSpec, baseSHA, durableDir string, values briefValues) string {
+	granted := false
+	if s.Store != "" {
+		matches, _ := filepath.Glob(filepath.Join(s.Store, "suite-grants", spec.RunID, "*.json"))
+		granted = len(matches) > 0
+	}
+	for i := range values {
+		if values[i].placeholder == "VERIFICATION" {
+			values[i].text = evidencebrief.RewriteVerification(values[i].text, granted)
+		}
+	}
+	if spec.SplitCall != nil || spec.BlockConflict != nil || s.Root == "" {
+		return ""
+	}
+	root := ""
+	if common, err := s.git(ctx, s.Root, "rev-parse", "--path-format=absolute", "--git-common-dir"); err == nil {
+		root = filepath.Join(strings.TrimSpace(common), "tillr-gate", "evidence")
+	}
+	snap, err := evidencebrief.Stage(root, baseSHA, durableDir)
+	if err != nil {
+		return ""
+	}
+	digest := evidencebrief.Digest(snap)
+	if spec.Continue || spec.Returned != nil {
+		return digest
+	}
+	for i := range values {
+		if values[i].placeholder == "FACTS" {
+			if strings.HasPrefix(values[i].text, "None carried:") {
+				values[i].text = digest
+			} else {
+				values[i].text = strings.TrimRight(values[i].text, "\n") + "\n\n" + digest
+			}
+		}
+	}
+	return ""
 }
