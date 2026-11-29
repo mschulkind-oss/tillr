@@ -2,9 +2,9 @@
 title: "Contract: tillr-watch"
 status: in-review
 stage: DESIGN
-updated: 2026-11-22
+updated: 2026-11-29
 tags: [tillr, contract, watch]
-summary: "What tillr-watch provides and expects: evaluation, status, wait/seen, episode lifecycle faces (ack, track, silence, resolve), live rule overrides (rule), and pre-flight lint, with agent-readable notice and status formats and three exit codes that differ from every other utility's."
+summary: "What tillr-watch provides and expects: evaluation, status, wait/seen, episode lifecycle and triage faces (ack, investigate, settle, claim-triage, record-triage, silence), live rule overrides (rule), and pre-flight lint, with agent-readable notice and status formats and three exit codes that differ from every other utility's."
 depends-on:
   - ../tillr-utility-contracts.md
 ---
@@ -26,12 +26,13 @@ depends-on:
 | `status` | `--store --rules DIR [--root DIR] [--json]` | Prints rule lines (`skipped`, `unreadable`, `out-of-scope`), unresolved `alert` lines (including optional `by=`, `until=`, and `item=`; JSON `by`, `until`, `item_id` from `tracking_item_id`), and `owner` attachment lines; opens the store read-only and writes nothing ([`../tillr-watch.md` Section 6.7](../tillr-watch.md#67-the-second-build-the-remaining-patterns-projections-and-the-alert-commands-d-tw27), [Section 6.9](../tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), [Section 6.10](../tillr-watch.md#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67)) |
 | `wait` | `--store --rules DIR [--root DIR]`, and `--owner`, `--timeout` or `--follow`, `--seen-through SEQ` | Holds the owner's attachment lock, waits until a notice is pending, prints it (with `ack:` and `track:` hints), and prints the command that waits again |
 | `seen` | `--store --through SEQ`, and `--owner` | Records that notices up to a sequence number were seen |
-| `ack` | `<alert-id> --by ACTOR [--note TEXT] [--item ITEM-ID] --store` | Claims an `open` episode (`acknowledged`), optionally attaching an open tracking item (`tracking_item_id`; [`../tillr-watch.md` Section 6.10](../tillr-watch.md#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67)) |
-| `track` | `<alert-id> --item ITEM-ID [--by ACTOR] [--note TEXT] --store` | Attaches or updates an open tracking item (`tracking_item_id`) on an unresolved episode (`open`, `acknowledged`, or `silenced`), suppressing repeat wakeups while the item is open and waking once if the condition persists when the item lands or closes ([`../tillr-watch.md` Section 6.10](../tillr-watch.md#610-tracking-an-alert-cause-with-an-open-queue-item-d-tw67)) |
-| `silence` | `<alert-id> (--until DUR\|TS \| --until-change) [--reason TEXT] --store` | Silences an untracked episode by time or condition fingerprint (refused when item-tracked; count-based silencing does not exist) |
-| `resolve` | `<alert-id> --reason TEXT --store` | Manually resolves an unresolved episode |
+| `ack` | `<alert-id> --store PATH --by ACTOR [--note TEXT]` | Claims an `open` episode (`acknowledged`) |
+| `investigate` | `<alert-id> --store PATH --by ACTOR --cause TEXT --evidence TEXT` | Records root-cause investigation on an unresolved episode ([`../tillr-watch.md` Section 6.8](../tillr-watch.md#68-alert-investigation-mandatory-outcomes-tracking-item-links-and-variable-scoped-silences-d-tw64-d-tw65)) |
+| `settle` | `<alert-id> --store PATH --by ACTOR --outcome (fix-rule\|fix-fault) --item ITEM_ID [--link-kind filed\|linked] [--cause TEXT --evidence TEXT]` | Settles an investigated episode by linking a filed or existing fix item (`D-TW64`, `D-TW67`) |
+| `claim-triage`, `record-triage` | `<alert-id> --run RUN_ID ... --store PATH` | Claims an episode for alert triage and records `filed`, `linked` or `escalated` triage outcomes |
+| `silence` | `<alert-id> \| --rule ID [--var K=V ...] ... --store PATH` (`silence list`, `silence lift`) | Creates, lists, or lifts episode- or variable-scoped silences backed by a tracking item and investigation (`D-TW65`) |
 | `rule` | `list \| show <id> \| add <file> --by ACTOR \| tune <id> --set K=V... --by ACTOR \| reset <id> --by ACTOR \| export` (`--store --rules DIR`) | Lists, inspects, overrides, resets, or exports live rules |
-| `lint` | `[<repo-or-dir>] [--charter PATH] [--workflows PATH] [--policy PATH]... [--rules PATH]` | Static pre-flight validation of charter, workflows, backend policy, and watch rules ([`../tillr-watch.md` Section 7.2](../tillr-watch.md#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10)) |
+| `lint` | `[<repo-or-dir>] [--charter PATH] [--workflows PATH] [--policy PATH]... [--rules PATH] [--no-shipped-rules]` | Static pre-flight validation of charter, workflows, backend policy, and watch rules ([`../tillr-watch.md` Section 7.2](../tillr-watch.md#72-tillr-watch-lint-checking-a-workflows-whole-configuration-before-it-runs-d-tw10)) |
 
 | Exit | Meaning |
 | :--- | :--- |
@@ -55,7 +56,7 @@ It reads the rule files under `--rules`, reads Git refs under `--root` when a ru
 
 ### 1.5 Names others match on
 
-`TILLR_WATCH_NOTICE`, `through_seq` and `re-arm:` are read by the agent that runs `wait`. No program in the repository parses them (`rg -n 'TILLR_WATCH_NOTICE|re-arm:' tools -g '*.go' -g '*.py' -g '!tools/tillr-watch/**' -g '!tools/tillr/watch/**'` returns nothing).
+`TILLR_WATCH_NOTICE`, `through_seq` and `re-arm:` are read by the agent that runs `wait`. No program in the repository parses them (`rg -n 'TILLR_WATCH_NOTICE|re-arm:' tools -g '*.go' -g '!tools/tillr-watch/**' -g '!tools/tillr/watch/**'` returns nothing).
 
 ## 2. What it expects
 
@@ -70,7 +71,7 @@ Two things it cannot have. The gate's kinds are registered in a `main` package t
 
 ## 3. Contract and private
 
-**Contract:** the faces and their flags in [§1.1](#11-faces); the `status` `--json` keys (`rules`, `alerts` including optional `by`, `until` and `item_id`, and `owners`); the three marker words of [§1.5](#15-names-others-match-on); the JSON bundle line's six fields; that `status` and `lint` write nothing; and that refused episode mutations (`ack`, `track`, `silence`, `resolve`) leave the store untouched.
+**Contract:** the faces and their flags in [§1.1](#11-faces); the `status` `--json` keys (`rules`, `alerts` including optional `by`, `until` and `item_id`, and `owners`); the three marker words of [§1.5](#15-names-others-match-on); the JSON bundle line's six fields; that `status` and `lint` write nothing; and that refused episode mutations (`ack`, `investigate`, `settle`, `claim-triage`, `record-triage`, `silence`) leave the store untouched.
 
 **Private:** the notice's wording, the separator line, and everything on standard error.
 

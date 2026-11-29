@@ -25,7 +25,7 @@ depends-on:
 | `land` | one `tillr-land pass` | the candidate flags, the three program flags, and `--observed-trunk --base-ref --message-from` |
 | `verdict` | `tillr-item show`, then one `tillr-item verdict record` per verification-only criterion | the candidate flags, the three program flags and `--verdict` |
 | `fixer-gate` | replaces itself with the judge of one named whole-tree declaration, in a fixer's candidate worktree | the candidate flags, the three program flags and `--only` |
-| `replay`, `rolling` | replace themselves with `tillr-gate checks --heavy-tree` (or the fast tree check — `tree-check.py --only` on `HEAD` today, replaced by `tillr-gate tree-check --only` under `D-UC24` — for a fast declaration) on the checked-out revision | `--only`; `--all` or `--since` |
+| `replay`, `rolling` | replace themselves with `tillr-gate checks --heavy-tree` (or `tillr-gate tree-check --only`, ported under `D-UC24` in `ff91d16e`, for a fast declaration) on the checked-out revision | `--only`; `--all` or `--since` |
 | `describe` | prints `{"hooks": {<face>: [<flags>]}}` | none |
 | `self-check` | prints the commands it would run, and runs nothing | none |
 

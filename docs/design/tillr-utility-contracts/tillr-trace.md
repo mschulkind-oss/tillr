@@ -2,9 +2,9 @@
 title: "Contract: tillr-trace"
 status: in-review
 stage: DESIGN
-updated: 2026-11-24
+updated: 2026-11-29
 tags: [tillr, contract, trace]
-summary: "What tillr-trace provides and expects: a Python script with five subcommands, of which `run` prints the one JSON document the view reads, and a shell shim that writes one line per command an agent runs. It expects two tables of the runner and the drain, the run directory, and the gate's records, and it turns every SQL error into an empty answer."
+summary: "What tillr-trace provides and expects: a Go program at tools/tillr-trace with six subcommands, of which `run` prints the one JSON document the view reads, and a shell shim that writes one line per command an agent runs. It expects two tables of the runner and the drain, the run directory, and the gate's records, and it turns every SQL error into an empty answer."
 depends-on:
   - ../tillr-utility-contracts.md
 ---
@@ -13,7 +13,7 @@ depends-on:
 
 **Status:** What it provides and what it expects describe the code as it is. The split into contract and private, the pins and the reach-in fixes are proposed and not built. This is one of the thirteen files of [every tillr utility has a written contract](../tillr-utility-contracts.md), which defines entry, expectation, contract example, reach-in and part, and holds the rules, the one open question and the build order. Which parts are contract and which are private is the designer's decision, and the owner may overturn it.
 
-**What it is.** A Python script at `tools/tillr-trace` that reads one run's logs and records into a timeline and checks what the run claimed against what was observed, and a shell file, `bash-shim.sh`, that records each command an agent's shell runs. It writes no file of its own and keeps its rows in memory.
+**What it is.** A Go module at `tools/tillr-trace` (ported from `tillr_trace.py` and `tests/tillr-trace.test.py` in `9706ffb1`) that reads one run's logs and records into a timeline and checks what the run claimed against what was observed, and a shell file, `bash-shim.sh`, that records each command an agent's shell runs. It writes no file of its own and keeps its rows in memory.
 
 ## 1. What it provides
 
@@ -23,8 +23,8 @@ Global flags `--store`, `--loop-dir`, `--trace-root`, then a subcommand:
 
 | Subcommand | What it prints |
 | :--- | :--- |
-| `run <run>` | One JSON document. For an unknown run: `{"run": null, "events": [], "claims": []}` |
-| `tick`, `audit <run>`, `cost`, `discrepancies` | Text |
+| `run [--json] <run>` | One JSON document (`run`, `events`, `claims`, `shim_refusals`, `shim_bypasses`). For an unknown run: `{"run": null, "events": [], "claims": [], "shim_refusals": [], "shim_bypasses": []}` |
+| `tick`, `audit <run>`, `refusals [--json]`, `cost`, `discrepancies` | Text (or JSON on `refusals --json`) |
 
 Exit 0, or 2 for arguments it cannot parse.
 
@@ -56,15 +56,15 @@ The file name `proc-exec.jsonl`; the shim's path, which the runner's adapters co
 
 | Expectation | Provider | Through | Where it is read |
 | :--- | :--- | :--- | :--- |
-| `runs`: `run_id item_id lane_id backend state exit_code started_at finished_at artifact_refs`, and that an artifact reference is `kind` and `ref` with the kind `log` for the harness log | [tillr-run](./tillr-run.md) | SQL, with `sqlite3` | `Store.runs` |
-| `dispatches`: `decision_id item_id lane_id run_id action reason dispatched_at` | [tillr-drain](./tillr-drain.md) | SQL, with `sqlite3` | `_tick_decisions` |
-| The run directory `.tillr/loop/<run>/`: `base_sha`, `fence.txt`, `brief.md` | [tillr-drain](./tillr-drain.md) | files | `tillr_trace.py` |
-| The harness log, at the path the run's artifact reference names | [tillr-run](./tillr-run.md) | files | `tillr_trace.py` |
-| The log's line format: `session`, `request_start`, `tool_execution_start`, `tool_execution_end`, `turn_end` and their fields | the agent harness, outside tillr | files | `tillr_trace.py` |
-| `gate.plan.json` and `gate.verdict.json`: `plan_id verdict_id base_sha tree_sha registry_digest result`, and per check `check_id result duration_ms` | [tillr-gate](./tillr-gate.md) | files | `tillr_trace.py` |
+| `runs`: `run_id item_id lane_id backend state exit_code started_at finished_at artifact_refs`, and that an artifact reference is `kind` and `ref` with the kind `log` for the harness log | [tillr-run](./tillr-run.md) | SQL (`database/sql`) | `corpus.go` |
+| `dispatches`: `decision_id item_id lane_id run_id action reason dispatched_at` | [tillr-drain](./tillr-drain.md) | SQL (`database/sql`) | `corpus.go` |
+| The run directory `.tillr/loop/<run>/`: `base_sha`, `fence.txt`, `brief.md`, `shim-refusals.jsonl` | [tillr-drain](./tillr-drain.md), [tillr-run](./tillr-run.md) | files | `corpus.go`, `shim.go` |
+| The harness log, at the path the run's artifact reference names | [tillr-run](./tillr-run.md) | files | `parse.go` |
+| The log's line format: `session`, `request_start`, `tool_execution_start`, `tool_execution_end`, `turn_end` and their fields | the agent harness, outside tillr | files | `parse.go` |
+| `gate.plan.json` and `gate.verdict.json`: `plan_id verdict_id base_sha tree_sha registry_digest result`, and per check `check_id result duration_ms` | [tillr-gate](./tillr-gate.md) | files | `parse.go` (`parseGateRecord`) |
 | `TILLR_RUN_ID` and `TILLR_LANE_ID` in the shell's environment | [tillr-run](./tillr-run.md) | environment | `bash-shim.sh` |
 | `TILLR_TRACE_DIR`, `TILLR_REPO_ROOT` and `BASH_ENV`, set by the adapters | [tillr-run](./tillr-run.md) | environment | `bash-shim.sh` |
-| `manifest.json` in a run directory: `tick_id base_sha head_sha tree_sha` | nobody. `rg -n 'manifest\.json' tools/tillr* bin -g '!tools/tillr-view/web/**' -g '!tools/tillr-trace/test.py'` finds only this reader | files | `tillr_trace.py` |
+| `manifest.json` in a run directory: `tick_id base_sha head_sha tree_sha` | nobody. `rg -n 'manifest\.json' tools/tillr* -g '!tools/tillr-view/web/**' -g '!*_test.go'` finds only `tools/tillr-trace/corpus.go` and `README.md` | files | `corpus.go` |
 
 A SQL error of any kind is caught and read as no rows, so a renamed column shows as "no store row for this run".
 
@@ -78,12 +78,12 @@ Two columns of the run row, `git_path` and `git_state`, are kept only because a 
 
 ## 4. How the contract is pinned
 
-In `tools/tillr-trace/test.py`.
+In `tools/tillr-trace/*_test.go`.
 
-- **Existing tests.** The suite runs the real script and the real shim, and asserts that no file is written.
-- **Examples.** The `run` document for three situations, written as files by the suite: a full run from the checked-in canary log, a run with no log, an unknown run. The view's `trace_test.go` reads these and stops running the script.
+- **Existing tests.** `trace_test.go` and `shim_test.go` run `tillr-trace` and `bash-shim.sh` and assert that no file is written.
+- **Examples.** The `run` document for three situations, written as files by the suite: a full run from the checked-in canary log, a run with no log, an unknown run. The view's `trace_test.go` reads these and stops running the binary.
 - **The shim's line.** One example line made by running the shim, compared for its field names. The view's second parser of `proc-exec.jsonl` goes; it reads the document.
-- **Its expectations.** The hand-typed DDL for six tables in `test.py` is replaced by a seed file the runner and the drain produce from their builders: a small store holding one finished run and one dispatch. The gate inputs are the gate's plan and verdict examples.
+- **Its expectations.** The hand-typed DDL for six tables in `trace_test.go` is replaced by a seed file the runner and the drain produce from their builders: a small store holding one finished run and one dispatch. The gate inputs are the gate's plan and verdict examples.
 - **Errors.** One test renames a column in the seed store and requires a refusal that names the column, and not an empty answer.
 
 ## 5. Reach-ins to fix
