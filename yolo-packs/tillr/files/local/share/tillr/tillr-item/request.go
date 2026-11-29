@@ -21,8 +21,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	path := fs.String("store", "", "the store to write")
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
-	seat := fs.String("seat", "build", "the item's seat: build or design (any declared seat with --workflow)")
-	workflow := fs.String("workflow", "", "the workflow to run (default planned-build@v1 for build, scouted-design@v1 for design; single-worker@v1 is one run)")
+	seat := fs.String("seat", "", "optional override of the item's seat (default build); design runs scouted-design@v1, any other seat runs single-worker@v1")
 	var paths, criteria, blockedBy, afterItems, alerts []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
@@ -88,9 +87,13 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, Workflow: *workflow, Paths: paths, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Destination: dest, At: at, By: actor, Via: *via}
+	if filing.Seat == "" {
+		filing.Seat = "build"
+	}
+	filing.Workflow = item.RequestDefaultWorkflow[filing.Seat]
 	if filing.Workflow == "" {
-		filing.Workflow = item.RequestDefaultWorkflow[filing.Seat]
+		filing.Workflow = item.SingleWorkerWorkflow
 	}
 	// Every file this face reads is read here, before the write transaction opens.
 	if filing.Workflow != "" {

@@ -67,3 +67,25 @@ func Filer(r *store.Reader, itemID string) (string, error) {
 	}
 	return by, nil
 }
+
+// SeatExplicit answers whether the filer named the request's seat. It is false for any
+// other item, for a store with no request_words table or no seat_explicit column, and for
+// requests filed before the column. It registers nothing.
+func SeatExplicit(r *store.Reader, itemID string) (bool, error) {
+	var ok bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('request_words') WHERE name = 'seat_explicit')`).Scan(&ok); err != nil {
+		return false, fmt.Errorf("checking request_words.seat_explicit: %w", err)
+	}
+	if !ok {
+		return false, nil
+	}
+	var v int
+	err := r.QueryRow(`SELECT seat_explicit FROM request_words WHERE item_id = ?`, itemID).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reading seat_explicit of %q: %w", itemID, err)
+	}
+	return v != 0, nil
+}

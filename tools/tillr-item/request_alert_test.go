@@ -29,7 +29,7 @@ func TestRequestCLIAlertFlagAndShow(t *testing.T) {
 	// Unknown alert rolls back and exits non-zero.
 	code, out := requestRun(t, "Should fail.\n",
 		"--store", path, "--root", root, "--title", "Fail on missing alert",
-		"--workflow", "single-worker@v1", "--alert", "alrt-missing",
+		"--alert", "alrt-missing",
 		"--now", now.Format(time.RFC3339),
 	)
 	if code == 0 || !strings.Contains(out, "alert-not-found") {
@@ -39,7 +39,7 @@ func TestRequestCLIAlertFlagAndShow(t *testing.T) {
 	// Valid alert links and appears in request output and `tillr item show`.
 	code, out = requestRun(t, "Fix cli alert.\n",
 		"--store", path, "--root", root, "--title", "Fix cli alert",
-		"--workflow", "single-worker@v1", "--alert", "alrt-cli-1",
+		"--alert", "alrt-cli-1",
 		"--now", now.Format(time.RFC3339),
 	)
 	if code != 0 {
@@ -85,7 +85,6 @@ func TestRequestCLITriageProvenanceAndDedupKey(t *testing.T) {
 
 	code, out := requestRun(t, "Fix shared triage fault (first alert).\n",
 		"--store", path, "--root", root, "--title", "Fix shared triage fault",
-		"--workflow", "single-worker@v1",
 		"--filed-by", "tillr-triage", "--dedup-key", "drain-item-fault:shared-cli",
 		"--alert", "alrt-cli-t1", "--now", now.Format(time.RFC3339),
 	)
@@ -110,7 +109,6 @@ func TestRequestCLITriageProvenanceAndDedupKey(t *testing.T) {
 
 	code, out = requestRun(t, "Fix shared triage fault (second alert).\n",
 		"--store", path, "--root", root, "--title", "Fix shared triage fault (2)",
-		"--workflow", "single-worker@v1",
 		"--filed-by", "tillr-triage", "--dedup-key", "drain-item-fault:shared-cli",
 		"--alert", "alrt-cli-t2", "--now", now.Add(time.Minute).Format(time.RFC3339),
 	)

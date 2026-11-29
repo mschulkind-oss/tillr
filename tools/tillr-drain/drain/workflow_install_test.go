@@ -33,12 +33,13 @@ func TestFiledRequestStoredWorkflowResolvesFromInstallation(t *testing.T) {
 		Words:       []byte("Build a change in a consumer repository with no workflow files.\n"),
 		Title:       "Consumer repo request",
 		Seat:        "build",
+		Workflow:    "planned-build@v1", // programmatic: planned-build stays installed for planning
 		Destination: item.Destination{To: "last"},
 		At:          time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC),
 		By:          "owner",
 		Via:         "cli",
 	}
-	if err := item.RequestWorkflowCheck(f.root, item.RequestDefaultWorkflow[filing.Seat]); err != nil {
+	if err := item.RequestWorkflowCheck(f.root, filing.Workflow); err != nil {
 		t.Fatalf("RequestWorkflowCheck: %v", err)
 	}
 	var itemID, storedWorkflow string

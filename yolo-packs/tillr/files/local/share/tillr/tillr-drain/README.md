@@ -489,9 +489,8 @@ block. The drain runs it like any other item, with these additions:
   `tillr drain retry` on the held run. The retry's text reaches later briefs under
   `## Answered owner questions` or `## Retry reasons`.
 
-`build` requests default to
-[`planned-build@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/planned-build@v1.json) and `design`
-requests to [`scouted-design@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/scouted-design@v1.json).
+`build` requests (and any seat other than `design`) run the built-in `single-worker@v1`, and `design`
+requests run [`scouted-design@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/scouted-design@v1.json).
 
 ### Filing a design-seat split
 

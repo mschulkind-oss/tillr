@@ -31,7 +31,7 @@ const SingleWorkerWorkflow = "single-worker@v1"
 // RequestDefaultWorkflow is the workflow a request runs when the filer names none, by seat.
 var RequestDefaultWorkflow = map[string]string{
 	"design": "scouted-design@v1",
-	"build":  "planned-build@v1",
+	"build":  SingleWorkerWorkflow,
 }
 
 // MaxRequestCriteria bounds the fixed criteria plus the filer's own.
@@ -48,21 +48,24 @@ var requestCriteria = []string{
 
 // RequestFiling is one request to file. Words are the request's own words, byte for byte.
 type RequestFiling struct {
-	Words       []byte
-	Title       string
-	Seat        string
-	Workflow    string
-	Paths       []string
-	Criteria    []string
-	BlockedBy   []string
-	AfterItems  []string
-	Alerts      []string
-	FiledBy     string
-	DedupKey    string
-	Ordinary    bool
-	Destination Destination
-	At          time.Time
-	By, Via     string
+	Words []byte
+	Title string
+	Seat  string
+	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
+	// the build default.
+	SeatExplicit bool
+	Workflow     string
+	Paths        []string
+	Criteria     []string
+	BlockedBy    []string
+	AfterItems   []string
+	Alerts       []string
+	FiledBy      string
+	DedupKey     string
+	Ordinary     bool
+	Destination  Destination
+	At           time.Time
+	By, Via      string
 }
 
 // RequestWorkflowCheck reads the named workflow from the repository (falling back to the
@@ -104,6 +107,9 @@ func requestInputHash(f RequestFiling) string {
 	if len(f.AfterItems) > 0 {
 		fields = append(fields, f.AfterItems)
 	}
+	if f.SeatExplicit {
+		fields = append(fields, "seat_explicit")
+	}
 	raw, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
@@ -129,7 +135,7 @@ func normalizeRequest(f *RequestFiling) error {
 	if f.Workflow == "" {
 		f.Workflow = RequestDefaultWorkflow[f.Seat]
 		if f.Workflow == "" {
-			return Rejectionf("workflow-required", "", "seat %q has no default workflow for a request; name one with --workflow", f.Seat)
+			f.Workflow = SingleWorkerWorkflow
 		}
 	}
 	if !WorkflowRefValid(f.Workflow) {
@@ -354,7 +360,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if _, err := ApplyFiledBy(ctx, tx, env, f.FiledBy); err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key) VALUES(?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey); err != nil {
+	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES(?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit); err != nil {
 		return record.Envelope{}, Internalf("saving the request's words: %v", err)
 	}
 	placed, err := Place(ctx, tx, id, f.Destination, f.At, f.By, f.Via)
@@ -422,6 +428,16 @@ func RequestFiler(r *store.Reader, itemID string) (string, error) {
 	return by, nil
 }
 
+// RequestSeatExplicit answers whether the filer named the item's seat, read-only: false
+// for any other item, a request filed before the column, or a store with no requests.
+func RequestSeatExplicit(r *store.Reader, itemID string) (bool, error) {
+	ok, err := requestmeta.SeatExplicit(r, itemID)
+	if err != nil {
+		return false, Internalf("%v", err)
+	}
+	return ok, nil
+}
+
 // The words are kept apart from the item definition, which sync and placement may rewrite;
 // the unique hash makes a concurrent refile the same item.
 func init() {
@@ -436,6 +452,9 @@ func init() {
 		panic(err)
 	}
 	if err := store.RegisterColumn("request-words", "request_words", "dedup_key", "TEXT NOT NULL DEFAULT ''"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("request-words", "request_words", "seat_explicit", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)
 	}
 }

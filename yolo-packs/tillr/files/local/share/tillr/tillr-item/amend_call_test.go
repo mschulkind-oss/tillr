@@ -27,7 +27,7 @@ func TestAmendCallFaceRecordsAnOperatorCall(t *testing.T) {
 	path, s := placeFixture(t, "a")
 	root := scratch(t, "amend-call-root")
 	const words = "Mark this slice built, for every gate run.\n"
-	if code, out := requestRun(t, words, "--store", path, "--root", root, "--title", "Amend", "--workflow", "single-worker@v1", "--now", "2026-11-18T22:15:00-05:00"); code != 0 {
+	if code, out := requestRun(t, words, "--store", path, "--root", root, "--title", "Amend", "--now", "2026-11-18T22:15:00-05:00"); code != 0 {
 		t.Fatalf("%d: %s", code, out)
 	}
 	var id string

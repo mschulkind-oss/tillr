@@ -48,7 +48,7 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d: %s", code, out)
 	}
-	for _, want := range []string{`"kind":"item.request"`, `"item_id":"item-request-`, `"place":2`, `"workflow":"planned-build@v1"`, `"seat":"build"`} {
+	for _, want := range []string{`"kind":"item.request"`, `"item_id":"item-request-`, `"place":2`, `"workflow":"single-worker@v1"`, `"seat":"build"`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("answer lacks %s: %s", want, out)
 		}
@@ -94,8 +94,8 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 		t.Fatalf("dropping --ordinary on existing ordinary request: %d %s", code, out)
 	}
 	code, out = requestRun(t, "Something else.\n", "--store", path, "--root", root, "--title", "Wrong workflow", "--workflow", "missing@v1")
-	if code == 0 || !strings.Contains(out, "workflow-missing") {
-		t.Fatalf("a request naming no workflow file: %d %s", code, out)
+	if code == 0 || !strings.Contains(out, "flag provided but not defined: -workflow") {
+		t.Fatalf("a request naming --workflow: %d %s", code, out)
 	}
 	if exitOf(exec.Command(bin, "request", "--help").Run()) != 0 {
 		t.Fatal("request --help failed")
@@ -105,7 +105,7 @@ func TestRequestFaceFilesTheWords(t *testing.T) {
 func TestRequestFaceRefusesAnIdenticalClosedRequest(t *testing.T) {
 	path, s := placeFixture(t, "a")
 	const words = "Do the small thing.\n"
-	args := []string{"--store", path, "--title", "Small thing", "--workflow", "single-worker@v1"}
+	args := []string{"--store", path, "--title", "Small thing"}
 	if code, out := requestRun(t, words, args...); code != 0 {
 		t.Fatalf("initial filing exited %d: %s", code, out)
 	}
@@ -171,9 +171,9 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	}
 	t.Setenv("TILLR_INSTALL_ROOT", installRoot)
 
-	// Default build workflow (planned-build@v1) works with no config/tillr/workflows in root.
+	// Default build workflow (single-worker@v1) works with no config/tillr/workflows in root.
 	code, out := requestRun(t, "File without repo workflows.\n", "--store", path, "--root", root, "--title", "Installed default build")
-	if code != 0 || !strings.Contains(out, `"workflow":"planned-build@v1"`) {
+	if code != 0 || !strings.Contains(out, `"workflow":"single-worker@v1"`) {
 		t.Fatalf("build request without repo workflows: %d %s", code, out)
 	}
 	// Default design workflow (scouted-design@v1) works with no config/tillr/workflows in root.
@@ -184,7 +184,7 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	var storedWorkflow string
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
 		return r.QueryRow(`SELECT workflow FROM items WHERE title='Installed default build'`).Scan(&storedWorkflow)
-	}); err != nil || storedWorkflow != "planned-build@v1" {
+	}); err != nil || storedWorkflow != "single-worker@v1" {
 		t.Fatalf("stored workflow=%q err=%v", storedWorkflow, err)
 	}
 
@@ -193,13 +193,13 @@ func TestRequestFaceUsesInstalledWorkflowsWhenRepoHasNone(t *testing.T) {
 	if err := os.MkdirAll(wfDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Put a workflow with top-level args at planned-build@v1 in the repo; if repo wins,
+	// Put a workflow with top-level args at scouted-design@v1 in the repo; if repo wins,
 	// RequestWorkflowCheck must refuse it with workflow-needs-args rather than using the
-	// installed argless planned-build@v1.
-	if err := os.WriteFile(filepath.Join(wfDir, "planned-build@v1.json"), []byte(`{"name":"planned-build","version":1,"args":{"x":{"type":"strings","most":1}},"stages":[]}`), 0o644); err != nil {
+	// installed argless scouted-design@v1.
+	if err := os.WriteFile(filepath.Join(wfDir, "scouted-design@v1.json"), []byte(`{"name":"scouted-design","version":1,"args":{"x":{"type":"strings","most":1}},"stages":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out = requestRun(t, "Repo override wins.\n", "--store", path, "--root", root, "--title", "Repo wins")
+	code, out = requestRun(t, "Repo override wins.\n", "--store", path, "--root", root, "--title", "Repo wins", "--seat", "design")
 	if code == 0 || !strings.Contains(out, "workflow-needs-args") {
 		t.Fatalf("expected repo workflow to win and be refused with workflow-needs-args: %d %s", code, out)
 	}

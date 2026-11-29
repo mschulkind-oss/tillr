@@ -51,6 +51,9 @@ func fileRequest(t *testing.T, s *store.Store, root string, f item.RequestFiling
 		if f.Seat == "" {
 			ref = item.RequestDefaultWorkflow["build"]
 		}
+		if ref == "" {
+			ref = item.SingleWorkerWorkflow
+		}
 	}
 	if err := item.RequestWorkflowCheck(root, ref); err != nil {
 		return record.Envelope{}, err
@@ -95,7 +98,7 @@ var fourRequests = []struct {
 		Words: []byte("Remove the tillr-trace index cache; readers answer from source records.\n"),
 		Title: "Remove the tillr-trace index cache",
 		Paths: []string{"tools/tillr-trace/", "tools/tillr-view/"},
-	}, "build", "planned-build@v1"},
+	}, "build", "single-worker@v1"},
 	{"config-rows", item.RequestFiling{
 		Words: []byte("Add two rows to yolo-packs/copilot-models/pack.toml: {{ model-a }} and model-b.\n"),
 		Title: "List two more Copilot models", Workflow: "single-worker@v1",
@@ -259,7 +262,7 @@ func TestFileRequestRefusesBeforeWriting(t *testing.T) {
 		"needs-args":       {with(func(f *item.RequestFiling) { f.Workflow = "doc-triage@v1" }), "workflow-needs-args"},
 		"no-such":          {with(func(f *item.RequestFiling) { f.Workflow = "no-such@v1" }), "workflow-missing"},
 		"bad-ref":          {with(func(f *item.RequestFiling) { f.Workflow = "Planned" }), "workflow-reference"},
-		"no-default":       {with(func(f *item.RequestFiling) { f.Seat, f.Workflow = "verify", "" }), "workflow-required"},
+		"other-seat":       {with(func(f *item.RequestFiling) { f.Seat, f.Workflow = "verify", "" }), ""},
 		"many-criteria":    {with(func(f *item.RequestFiling) { f.Criteria = []string{"a", "b", "c", "d", "e"} }), "too-many-criteria"},
 		"empty-criteria":   {with(func(f *item.RequestFiling) { f.Criteria = []string{" "} }), "criterion-empty"},
 		"unknown-after":    {with(func(f *item.RequestFiling) { f.Destination = item.Destination{After: "item-nope"} }), "unknown-item"},
@@ -267,15 +270,7 @@ func TestFileRequestRefusesBeforeWriting(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := syncStore(t)
 			var err error
-			if tc.rule == "workflow-required" {
-				// No default exists for the seat, so there is no file to check first.
-				err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
-					_, err := item.FileRequest(context.Background(), tx, tc.filing)
-					return err
-				})
-			} else {
-				_, err = fileRequest(t, s, root, tc.filing)
-			}
+			_, err = fileRequest(t, s, root, tc.filing)
 			if tc.rule == "" {
 				if err != nil {
 					t.Fatalf("want success, got %v", err)
@@ -372,5 +367,51 @@ func TestRequestWorkflowCheckFallsBackToInstallation(t *testing.T) {
 	t.Chdir(consumerRepo)
 	if rej, ok := item.RejectionOf(item.RequestWorkflowCheck(consumerRepo, "scouted-design@v1")); !ok || rej.Rule != "workflow-missing" {
 		t.Fatalf("expected workflow-missing without TILLR_INSTALL_ROOT outside checkout, got %v", rej)
+	}
+}
+
+// A filer-named seat is recorded, distinguished in the input hash, and read back without
+// registering schema; omitting it records false and keeps the old hash.
+func TestFileRequestRecordsSeatExplicit(t *testing.T) {
+	root := requestRoot(t)
+	s := syncStore(t)
+	f := item.RequestFiling{Words: []byte("Seat explicit words.\n"), Title: "Seat explicit"}
+	env, err := fileRequest(t, s, root, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var a map[string]any
+	_ = json.Unmarshal(env.Payload, &a)
+	id := a["item_id"].(string)
+	read := func() bool {
+		var got bool
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			var err error
+			got, err = item.RequestSeatExplicit(r, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if read() {
+		t.Fatal("an unseated request read as seat-explicit")
+	}
+	f.SeatExplicit = true
+	_, err = fileRequest(t, s, root, f)
+	if rej, ok := item.RejectionOf(err); !ok || rej.Rule != "request-differs" {
+		t.Fatalf("refiling with an explicit seat: %v", err)
+	}
+	s2 := syncStore(t)
+	f.Words = []byte("Seat explicit words two.\n")
+	env, err = fileRequest(t, s2, root, f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(env.Payload, &a)
+	id = a["item_id"].(string)
+	s = s2
+	if !read() {
+		t.Fatal("an explicit seat was not recorded")
 	}
 }
