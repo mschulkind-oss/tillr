@@ -143,6 +143,7 @@ node identity. A run with no item exports an empty item identity.
 ```text
 TILLR_RUN_ID              Always: the request's run_id.
 TILLR_RUN_EXEC_ID         Always: a unique per-execution token used to end detached child sessions when the run ends.
+TILLR_LANE_EXEC_ID        Always: the run's execution token, held constant for the whole run (unlike TILLR_RUN_EXEC_ID, which a native bash call rotates), so lane shims can tell this run's processes apart.
 TILLR_ITEM_ID             Always: the request's item_id, empty when omitted.
 TILLR_NODE_ID             Only when node_id is nonempty: the request's node_id; otherwise unset.
 TILLR_LANE_ID             Always: the resolved lane id (allocated if omitted).
