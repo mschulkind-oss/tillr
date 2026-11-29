@@ -76,7 +76,7 @@ func TestBashScrubsProviderSecretsAndKeepsTillrMarkers(t *testing.T) {
 		"SAFE_APP_ENV=preserved-value",
 	)
 
-	ts := NewToolsetWithBash(env.policy(false, false), BashConfig{
+	ts := NewToolsetWithBash(env.policy(false), BashConfig{
 		BaseEnv:    baseEnv,
 		NonLanding: true,
 	})
@@ -133,7 +133,7 @@ func TestBashReapsBackgroundGrandchildrenViaExecID(t *testing.T) {
 	env := newTestFenceEnv(t, []string{"tools/tillr-run/native"})
 	pidFile := filepath.Join(env.durableDir, "bg.pid")
 
-	ts := NewToolsetWithBash(env.policy(false, false), BashConfig{
+	ts := NewToolsetWithBash(env.policy(false), BashConfig{
 		NonLanding: true,
 	})
 
@@ -264,7 +264,7 @@ func TestBashReadOnlyMountNSBlocksWorkDirWithEROFSAndKeepsWritableDirs(t *testin
 	}
 }
 
-func TestBashPlanQuickWayUnlocksWorkDirAfterDoItNow(t *testing.T) {
+func TestBashReadOnlyDoItNowMarkerDoesNotUnlockWorkDir(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("CLONE_NEWNS read-only mount test runs on Linux")
 	}
@@ -277,7 +277,7 @@ func TestBashPlanQuickWayUnlocksWorkDirAfterDoItNow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ts := NewToolsetWithBash(env.policy(true, true), BashConfig{
+	ts := NewToolsetWithBash(env.policy(true), BashConfig{
 		NonLanding: true,
 	})
 
@@ -298,16 +298,15 @@ func TestBashPlanQuickWayUnlocksWorkDirAfterDoItNow(t *testing.T) {
 		t.Fatalf("writing do-it-now failed: %s", out)
 	}
 
-	// Now bash can write into workDir.
+	// The marker does not unlock workDir: bash is still read-only.
 	out, isErr = mustCall(t, ts, "bash", map[string]any{
 		"command": "echo unlocked > allowed/file.txt",
 	})
-	if isErr {
-		t.Fatalf("expected write after do-it-now to succeed, got: %s", out)
+	if !isErr || !strings.Contains(strings.ToLower(out), "read-only file system") {
+		t.Fatalf("expected EROFS after do-it-now, got isErr=%v out=%q", isErr, out)
 	}
-	got, err := os.ReadFile(filepath.Join(env.workDir, "allowed", "file.txt"))
-	if err != nil || strings.TrimSpace(string(got)) != "unlocked" {
-		t.Fatalf("allowed/file.txt = %q (err=%v), want unlocked", string(got), err)
+	if _, err := os.Stat(filepath.Join(env.workDir, "allowed", "file.txt")); !os.IsNotExist(err) {
+		t.Fatalf("read-only run created allowed/file.txt (err=%v)", err)
 	}
 }
 
@@ -320,7 +319,7 @@ func TestBashReadOnlyFallbackUsesTriageGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseEnv := setEnvKey(os.Environ(), "TMPDIR", siblingTmp)
-	ts := NewToolsetWithBash(env.policy(true, false), BashConfig{
+	ts := NewToolsetWithBash(env.policy(true), BashConfig{
 		BaseEnv:        baseEnv,
 		NonLanding:     true,
 		DisableMountNS: true,
@@ -341,7 +340,7 @@ func TestBashWriterWarnsOnOutOfFenceDirtyFiles(t *testing.T) {
 	env := newTestFenceEnv(t, []string{"allowed"})
 	initTestGitRepo(t, env.workDir)
 
-	ts := NewToolsetWithBash(env.policy(false, false), BashConfig{})
+	ts := NewToolsetWithBash(env.policy(false), BashConfig{})
 
 	// 1. Dirtying an in-fence file produces no out-of-fence warning.
 	out, isErr := mustCall(t, ts, "bash", map[string]any{
@@ -387,7 +386,7 @@ func TestBashWiresTraceShimAndGitGuard(t *testing.T) {
 		t.Fatalf("bash-shim.sh missing at %s: %v", shimPath, err)
 	}
 
-	ts := NewToolsetWithBash(env.policy(false, false), BashConfig{
+	ts := NewToolsetWithBash(env.policy(false), BashConfig{
 		TraceDir:     traceDir,
 		BashShimPath: shimPath,
 	})
@@ -421,7 +420,7 @@ func TestBashWiresTraceShimAndGitGuard(t *testing.T) {
 
 func TestBashTimeoutAndBoundedTailCapture(t *testing.T) {
 	env := newTestFenceEnv(t, []string{"allowed"})
-	ts := NewToolsetWithBash(env.policy(false, false), BashConfig{
+	ts := NewToolsetWithBash(env.policy(false), BashConfig{
 		NonLanding:     true,
 		MaxOutputBytes: 64,
 	})

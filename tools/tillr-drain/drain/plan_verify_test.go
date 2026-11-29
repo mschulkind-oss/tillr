@@ -24,8 +24,8 @@ func TestPlanGuidanceBrief(t *testing.T) {
 		t.Fatalf("guidance: %q %v", brief, err)
 	}
 	quickPath := filepath.Join(nodeOutputsDir(root, "run-a"), quickWayFile)
-	if !strings.Contains(brief, quickPath) || !strings.Contains(brief, "do it now") {
-		t.Fatalf("plan quick-way instructions missing: %q", brief)
+	if strings.Contains(brief, quickPath) || strings.Contains(brief, "do it now") || !strings.Contains(brief, "Read only: do not change files in the target or commit.") {
+		t.Fatalf("read-only plan brief must not offer the quick way: %q", brief)
 	}
 	spec.Node.Seat = "scout"
 	brief, err = s.workflowNodeBrief(spec, "brief", true, "")

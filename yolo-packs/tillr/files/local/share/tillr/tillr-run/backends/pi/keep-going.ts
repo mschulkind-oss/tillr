@@ -231,7 +231,7 @@ export function decide(input: GoalInput): GoalDecision {
 	}
 	const noChangeIssue = footer === "no_change" && input.allowNoChange ? noChangeProblem(input.text) : undefined;
 	const noChangeConflictingArtifacts = footer === "no_change" && input.allowNoChange && input.readOnly && input.artifactsDir
-		? ["do-it-now", "proposal"].filter((name) => existsSync(join(input.artifactsDir!, name)))
+		? ["proposal"].filter((name) => existsSync(join(input.artifactsDir!, name)))
 		: [];
 	if (input.allowNoChange && footer === "no_change" && input.tree.head === input.base && clean && noChangeIssue === "" && noChangeConflictingArtifacts.length === 0) {
 		return { action: "settle", reason: "the goal is met: a no_change finding with a clean worktree and required fields" };

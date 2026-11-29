@@ -87,27 +87,18 @@ func (s *malformedDeliveryPlanSteps) Run(ctx context.Context, req run.Request) (
 	}
 
 	if len(s.requests) == 1 {
-		// Turn 1: planner does the work in do-it-now mode, commits it, and writes
-		// the bare JSON string "repo" as its delivery output.
-		writeForkFile(s.t, filepath.Join(outDir, quickWayFile), "do-it-now\n")
-		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
-			return run.Record{}, "", err
-		}
-		writeForkFile(s.t, filepath.Join(target, "tools/item-a/work.txt"), "finished in do-it-now\n")
-		runGit(s.t, target, "add", "tools/item-a/work.txt")
-		runGit(s.t, target, "commit", "-qm", "do-it-now work")
+		// Turn 1: the read-only planner commits nothing and writes the bare JSON
+		// string "repo" as its delivery output.
 		s.commitSHA = strings.TrimSpace(runGit(s.t, target, "rev-parse", "HEAD"))
 		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `"repo"`)
 	} else {
-		// Turn 2: same session resumes; verify preserved commit and do-it-now file,
-		// then write the corrected delivery JSON object without redoing the commit.
+		// Turn 2: same session resumes on the unchanged HEAD, then writes the
+		// corrected delivery JSON object.
 		head := strings.TrimSpace(runGit(s.t, target, "rev-parse", "HEAD"))
 		if head != s.commitSHA {
-			s.t.Errorf("resumed planner HEAD = %s, want preserved commit %s", head, s.commitSHA)
+			s.t.Errorf("resumed planner HEAD = %s, want unchanged %s", head, s.commitSHA)
 		}
-		if _, err := os.Stat(filepath.Join(outDir, quickWayFile)); err == nil {
-			s.sawPreserved = true
-		}
+		s.sawPreserved = true
 		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
 	}
 
@@ -172,7 +163,7 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 	steps := &malformedDeliveryPlanSteps{workflowSteps: baseSteps}
 	l.cfg.Steps = steps
 
-	// Pass 1: planner runs, commits in do-it-now mode, writes bare "repo", gets refused with RefusalPlanOutput.
+	// Pass 1: planner runs, writes bare "repo", gets refused with RefusalPlanOutput.
 	var firstResult LoopResult
 	graphPass(t, l, &firstResult)
 	if firstResult.RefusedSteps[RefusalPlanOutput] != 1 {
@@ -228,7 +219,7 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 		}
 	}
 
-	// Pass 2: resumed planner writes {"kind": "repo"}; original commit settles and lands.
+	// Pass 2: resumed planner writes {"kind": "repo"}; the plan node settles.
 	var secondResult LoopResult
 	graphPass(t, l, &secondResult)
 	if len(steps.requests) != 2 {
@@ -241,9 +232,19 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 		t.Fatalf("planner session changed: first=%q second=%q", steps.sessions[0], steps.sessions[1])
 	}
 	if !steps.sawPreserved {
-		t.Fatal("resumed planner did not receive its preserved do-it-now output")
+		t.Fatal("resumed planner did not receive its session HEAD")
 	}
-	if len(steps.landedHeads) != 1 || steps.landedHeads[0] != steps.commitSHA {
-		t.Fatalf("landed heads = %v, want [%s]; secondResult=%+v", steps.landedHeads, steps.commitSHA, secondResult)
+	if len(steps.landedHeads) != 0 {
+		t.Fatalf("read-only plan must not land a candidate: landed heads = %v", steps.landedHeads)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var outcome string
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='plan' ORDER BY rowid DESC LIMIT 1`).Scan(&outcome); err != nil {
+			return err
+		}
+		if outcome != "passed" {
+			t.Fatalf("plan outcome = %q, want passed; secondResult=%+v", outcome, secondResult)
+		}
+		return nil
+	})
 }

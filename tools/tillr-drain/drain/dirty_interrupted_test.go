@@ -17,7 +17,6 @@ import (
 
 type dirtyContinuationCase struct {
 	endCause string
-	quickWay bool
 }
 
 type dirtyWorkflowContinuationSteps struct {
@@ -54,19 +53,11 @@ func (s *dirtyWorkflowContinuationSteps) Run(ctx context.Context, req run.Reques
 
 	idx := len(s.briefs) - 1
 	if idx >= len(s.cases) {
-		// A fresh plan turn that commits must opt into the quick way again;
-		// the interrupted run's marker belongs to its own run directory.
-		if req.Seat == "plan" && len(s.cases) > 0 && s.cases[len(s.cases)-1].quickWay {
-			writeForkFile(s.t, filepath.Join(nodeOutputsDir(s.f.root, req.RunID), quickWayFile), "do-it-now\n")
-		}
 		return s.restartWorkflowSteps.Run(ctx, req)
 	}
 
 	s.runs = append(s.runs, req)
 	tc := s.cases[idx]
-	if tc.quickWay {
-		writeForkFile(s.t, filepath.Join(nodeOutputsDir(s.f.root, req.RunID), quickWayFile), "do-it-now\n")
-	}
 	target := filepath.Join(s.f.laneRoot, req.LaneID, WorktreeDir)
 	if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0755); err != nil {
 		return run.Record{}, "", err
@@ -215,46 +206,6 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 		}
 		if result.Landed != 1 || result.Rejected != 0 {
 			t.Fatalf("signaled workflow did not finish landing: %+v", result)
-		}
-	})
-
-	t.Run("quick_way_plan_node", func(t *testing.T) {
-		f, l, ws := workflowLoopFixture(t, "")
-		l.pollOnly = true // Inspect preserved work before a successful landing prunes it.
-		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), `{"name":"scout-then-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"}],"edges":[{"from_node":"plan","to_node":"work"}]}`)
-		runGit(t, f.root, "add", ".")
-		runGit(t, f.root, "commit", "-qm", "plan then work")
-		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`); err != nil {
-				return err
-			}
-			_, err := tx.Exec(`UPDATE items SET allowed_paths='["tools/item-a/","base.txt"]' WHERE item_id='item-a'`)
-			return err
-		})
-		l.cfg.Policy.Seats["plan"] = "fixture"
-		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}
-		l.cfg.Policy.SeatLists = map[string][]string{"plan": {"fixture", "alternate"}, "build": {"fixture", "alternate"}}
-		steps := &dirtyWorkflowContinuationSteps{
-			restartWorkflowSteps: &restartWorkflowSteps{workflowSteps: ws},
-			cases: []dirtyContinuationCase{
-				{endCause: run.EndRepeatingCall, quickWay: true},
-			},
-		}
-		l.cfg.Steps = steps
-
-		result := &LoopResult{}
-		for i := 0; i < 3; i++ {
-			graphPass(t, l, result)
-		}
-		if result.Rejected != 0 || result.RefusedSteps[RefusalFence] != 0 {
-			t.Fatalf("dirty quick-way plan node refused as escape: %+v", result)
-		}
-		ref := preservedPrefix + "run-item-a-a1-n1"
-		if got := runGit(t, f.root, "show", ref+":base.txt"); got != steps.preservedSeen["run-item-a-a1-n1"] {
-			t.Fatalf("preserved %s:base.txt = %q", ref, got)
-		}
-		if len(steps.briefs) < 2 || !strings.Contains(steps.briefs[1], ref) {
-			t.Fatalf("restarted plan brief missing %s", ref)
 		}
 	})
 

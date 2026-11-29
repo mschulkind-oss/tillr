@@ -589,7 +589,7 @@ func checkNoChangePlanOutputs(root string, d Decision) ([]nodeArtifact, error) {
 }
 
 func planAllowsQuickWay(stage WorkflowStage) bool {
-	return (stage.Kind == "" || stage.Kind == "agent") && stage.Seat == "plan" && stage.Access == "read_only" && !(stage.ID == "classify" && classificationNode(stage))
+	return (stage.Kind == "" || stage.Kind == "agent") && stage.Seat == "plan" && stage.Access != "read_only" && !(stage.ID == "classify" && classificationNode(stage))
 }
 
 func planTookQuickWay(root string, d Decision) (bool, error) {

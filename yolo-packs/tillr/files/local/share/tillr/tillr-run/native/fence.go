@@ -12,7 +12,6 @@ import (
 const (
 	maxSymlinkHops = 40
 	denyListRel    = "config/tillr/deny-list.json"
-	doItNowFile    = "do-it-now"
 )
 
 // FencePolicy configures pre-write target gating (CheckWriteTarget) and
@@ -26,7 +25,6 @@ type FencePolicy struct {
 	DurableDir    string
 	ProgressFile  string
 	ReadOnly      bool
-	PlanQuickWay  bool
 	DenyListPath  string
 	HomeDir       string
 }
@@ -127,32 +125,9 @@ func (p *FencePolicy) loadDenyList() ([]denyListEntry, error) {
 	return doc.Entries, nil
 }
 
-// planQuickWayUnlocked reports whether a quick-way plan node has already
-// written <ArtifactsDir>/do-it-now to unlock worktree writes.
-func (p *FencePolicy) planQuickWayUnlocked() bool {
-	if !p.PlanQuickWay || p.ArtifactsDir == "" {
-		return false
-	}
-	marker := filepath.Join(p.ArtifactsDir, doItNowFile)
-	info, err := os.Stat(marker)
-	if err != nil || info.IsDir() {
-		return false
-	}
-	physMarker, err := resolvePhysicalPath(marker, "")
-	if err != nil {
-		return false
-	}
-	physArtifacts, err := resolvePhysicalPath(p.ArtifactsDir, "")
-	if err != nil {
-		return false
-	}
-	rel, ok := withinDir(physMarker, physArtifacts)
-	return ok && rel != "."
-}
-
 // CheckWriteTarget validates rawPath before any file is opened or created on disk.
 // It resolves symlinks on the deepest existing ancestor (and dangling leaf symlinks)
-// and enforces read_only access, plan do-it-now unlock, .git protection,
+// and enforces read_only access, .git protection,
 // config/tillr/deny-list.json, and fence.txt prefixes.
 func (p *FencePolicy) CheckWriteTarget(rawPath string) (string, error) {
 	if strings.TrimSpace(rawPath) == "" {
@@ -201,10 +176,7 @@ func (p *FencePolicy) CheckWriteTarget(rawPath string) (string, error) {
 			if rel == "." {
 				return "", fmt.Errorf("write refused: %q is the worktree root directory", rawPath)
 			}
-			if p.ReadOnly && !p.planQuickWayUnlocked() {
-				if p.PlanQuickWay {
-					return "", fmt.Errorf("write refused: run is read_only; write %s first to unlock worktree writes on plan seat", filepath.Join(p.ArtifactsDir, doItNowFile))
-				}
+			if p.ReadOnly {
 				return "", fmt.Errorf("write refused: run is read_only; writes to %s inside worktree are not permitted (only artifacts and scratch are writable)", filepath.ToSlash(rel))
 			}
 

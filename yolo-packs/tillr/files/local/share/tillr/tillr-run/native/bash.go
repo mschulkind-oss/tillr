@@ -257,7 +257,7 @@ func (t *Toolset) execBash(ctx context.Context, args bashArgs) (string, bool) {
 	}
 
 	// 5. Apply read-only or writer confinement.
-	readOnly := t.policy.ReadOnly && !t.policy.planQuickWayUnlocked()
+	readOnly := t.policy.ReadOnly
 	durableDir := strings.TrimSpace(t.policy.DurableDir)
 	artifactsDir := strings.TrimSpace(t.policy.ArtifactsDir)
 	nonLanding := t.bash.NonLanding || getEnvKey(env, "TILLR_NON_LANDING") == "1"

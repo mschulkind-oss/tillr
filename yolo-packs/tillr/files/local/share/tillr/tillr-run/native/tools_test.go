@@ -56,7 +56,7 @@ func newTestFenceEnv(t *testing.T, fenceLines []string) testFenceEnv {
 	return env
 }
 
-func (e testFenceEnv) policy(readOnly, planQuickWay bool) FencePolicy {
+func (e testFenceEnv) policy(readOnly bool) FencePolicy {
 	return FencePolicy{
 		WorkDir:      e.workDir,
 		ArtifactDir:  e.artifactDir,
@@ -64,7 +64,6 @@ func (e testFenceEnv) policy(readOnly, planQuickWay bool) FencePolicy {
 		DurableDir:   e.durableDir,
 		ProgressFile: e.progressFile,
 		ReadOnly:     readOnly,
-		PlanQuickWay: planQuickWay,
 		HomeDir:      e.homeDir,
 	}
 }
@@ -226,7 +225,7 @@ func TestWriteAndEditFileFenceAndReadOnly(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			ts := NewToolset(env.policy(tc.readOnly, false))
+			ts := NewToolset(env.policy(tc.readOnly))
 			out, isErr := mustCall(t, ts, "write_file", writeFileArgs{
 				Path:    tc.path,
 				Content: "hello\n",
@@ -258,7 +257,7 @@ func TestWriteAndEditFileFenceAndReadOnly(t *testing.T) {
 	}
 
 	// Verify edit_file allows fenced edit and refuses out-of-fence & read_only edits before touching disk.
-	tsWrite := NewToolset(env.policy(false, false))
+	tsWrite := NewToolset(env.policy(false))
 	out, isErr := mustCall(t, tsWrite, "edit_file", editFileArgs{
 		Path:  "tools/tillr-run/native/existing.go",
 		Edits: []textEdit{{OldText: "const v = 1", NewText: "const v = 2"}},
@@ -283,7 +282,7 @@ func TestWriteAndEditFileFenceAndReadOnly(t *testing.T) {
 		t.Fatalf("out-of-fence file mutated: %q", string(gotReadme))
 	}
 
-	tsRO := NewToolset(env.policy(true, false))
+	tsRO := NewToolset(env.policy(true))
 	out, isErr = mustCall(t, tsRO, "edit_file", editFileArgs{
 		Path:  "tools/tillr-run/native/existing.go",
 		Edits: []textEdit{{OldText: "const v = 2", NewText: "const v = 3"}},
@@ -296,7 +295,7 @@ func TestWriteAndEditFileFenceAndReadOnly(t *testing.T) {
 func TestDenyListBlocksEvenWhenInsideFence(t *testing.T) {
 	// Even if fence.txt is empty (unrestricted worktree), deny-list.json must still refuse .tillr and .forks.
 	env := newTestFenceEnv(t, nil)
-	ts := NewToolset(env.policy(false, false))
+	ts := NewToolset(env.policy(false))
 	for _, p := range []string{".tillr/state.db", ".forks/repo/file.go"} {
 		out, isErr := mustCall(t, ts, "write_file", writeFileArgs{Path: p, Content: "x"})
 		if !isErr || !strings.Contains(out, "deny-list") {
@@ -305,43 +304,28 @@ func TestDenyListBlocksEvenWhenInsideFence(t *testing.T) {
 	}
 }
 
-func TestPlanQuickWayDoItNowUnlock(t *testing.T) {
+func TestReadOnlyDoItNowMarkerDoesNotUnlockWorktreeWrites(t *testing.T) {
 	env := newTestFenceEnv(t, []string{"pkg/allowed"})
-	ts := NewToolset(env.policy(true, true))
+	ts := NewToolset(env.policy(true))
 
-	// Before do-it-now exists, worktree writes are refused.
 	target := "pkg/allowed/file.go"
-	out, isErr := mustCall(t, ts, "write_file", writeFileArgs{Path: target, Content: "package allowed\n"})
-	if !isErr || !strings.Contains(out, "do-it-now") {
-		t.Fatalf("before unlock: write_file = (%q, %v), want do-it-now refusal", out, isErr)
+	marker := filepath.Join(env.artifactsDir, "do-it-now")
+	out, isErr := mustCall(t, ts, "write_file", writeFileArgs{Path: marker, Content: "quick way\n"})
+	if isErr {
+		t.Fatalf("writing artifact marker failed: %s", out)
+	}
+	out, isErr = mustCall(t, ts, "write_file", writeFileArgs{Path: target, Content: "package allowed\n"})
+	if !isErr || !strings.Contains(out, "read_only") {
+		t.Fatalf("write_file after do-it-now = (%q, %v), want read_only refusal", out, isErr)
 	}
 	if _, err := os.Stat(filepath.Join(env.workDir, target)); !os.IsNotExist(err) {
-		t.Fatalf("refused write created %s before do-it-now", target)
-	}
-
-	// Writing <artifacts>/do-it-now is permitted on read_only plan seat.
-	marker := filepath.Join(env.artifactsDir, "do-it-now")
-	out, isErr = mustCall(t, ts, "write_file", writeFileArgs{Path: marker, Content: "quick way\n"})
-	if isErr {
-		t.Fatalf("writing do-it-now marker failed: %s", out)
-	}
-
-	// Now fenced worktree writes succeed...
-	out, isErr = mustCall(t, ts, "write_file", writeFileArgs{Path: target, Content: "package allowed\n"})
-	if isErr {
-		t.Fatalf("after unlock: fenced write_file failed: %s", out)
-	}
-
-	// ...while out-of-fence writes are still refused!
-	out, isErr = mustCall(t, ts, "write_file", writeFileArgs{Path: "pkg/other/file.go", Content: "package other\n"})
-	if !isErr || !strings.Contains(out, "outside lane fence") {
-		t.Fatalf("after unlock: out-of-fence write_file = (%q, %v), want fence error", out, isErr)
+		t.Fatalf("refused write created %s", target)
 	}
 }
 
 func TestSecretPathReadRefusals(t *testing.T) {
 	env := newTestFenceEnv(t, nil)
-	ts := NewToolset(env.policy(true, false))
+	ts := NewToolset(env.policy(true))
 
 	secretPaths := []string{
 		filepath.Join(env.homeDir, ".config", "yolo-agent-env", "tillr-run.sh"),
@@ -394,7 +378,7 @@ func TestSecretPathReadRefusals(t *testing.T) {
 
 func TestReadListSearchAndEditTools(t *testing.T) {
 	env := newTestFenceEnv(t, nil)
-	ts := NewToolset(env.policy(false, false))
+	ts := NewToolset(env.policy(false))
 
 	// 1. read_file: pagination and binary refusal.
 	var lines []string
@@ -480,7 +464,7 @@ func TestReadListSearchAndEditTools(t *testing.T) {
 
 func TestReportProgressAppendsLines(t *testing.T) {
 	env := newTestFenceEnv(t, nil)
-	ts := NewToolset(env.policy(true, false))
+	ts := NewToolset(env.policy(true))
 
 	out, isErr := mustCall(t, ts, "report_progress", reportProgressArgs{Criterion: "c1"})
 	if isErr {

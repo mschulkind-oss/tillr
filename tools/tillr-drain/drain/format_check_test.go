@@ -154,31 +154,6 @@ func (s *formatWorkflowSteps) Run(ctx context.Context, req run.Request) (run.Rec
 	}
 
 	switch {
-	case s.mode == "plan-do-it-now" && !req.Resume:
-		writeForkFile(s.t, filepath.Join(outDir, quickWayFile), "do-it-now\n")
-		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
-		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
-			return run.Record{}, "", err
-		}
-		writeForkFile(s.t, filepath.Join(target, "tools/item-a/item_terminal_test.go"), "package itema\nfunc bad(){println(1)}\n")
-		runGit(s.t, target, "add", "tools/item-a/item_terminal_test.go")
-		runGit(s.t, target, "commit", "-qm", "do-it-now unformatted")
-
-	case s.mode == "plan-do-it-now" && req.Resume:
-		if !strings.Contains(req.ResumePrompt, "tools/item-a/item_terminal_test.go") {
-			s.t.Fatalf("resume prompt missing file name: %q", req.ResumePrompt)
-		}
-		if s.gateCalls != 0 {
-			s.t.Fatalf("gate ran (%d) before unformatted do-it-now commit was fixed", s.gateCalls)
-		}
-		cmd := exec.CommandContext(ctx, "just", "format")
-		cmd.Dir = target
-		if out, err := cmd.CombinedOutput(); err != nil {
-			s.t.Fatalf("just format: %v: %s", err, out)
-		}
-		runGit(s.t, target, "add", "tools/item-a/item_terminal_test.go")
-		runGit(s.t, target, "commit", "-q", "--amend", "--no-edit")
-
 	case (s.mode == "work-before-verify" || s.mode == "work-still-unformatted") && strings.HasSuffix(req.RunID, "-n1"):
 		writeForkFile(s.t, filepath.Join(outDir, deliveryOutput), `{"kind": "repo", "write_paths": ["a.txt"]}`)
 
@@ -273,7 +248,7 @@ func (s *formatWorkflowSteps) Land(ctx context.Context, c Candidate) (LandOutcom
 }
 
 func TestWorkflowStepsStopUnformattedGoFilesBeforeVerifyAndGate(t *testing.T) {
-	for _, mode := range []string{"plan-do-it-now", "work-before-verify", "work-still-unformatted"} {
+	for _, mode := range []string{"work-before-verify", "work-still-unformatted"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l, baseSteps := workflowLoopFixture(t, "")
 			declareWorkerResumeFixture(t, l)

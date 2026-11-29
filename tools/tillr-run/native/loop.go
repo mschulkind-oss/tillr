@@ -679,7 +679,6 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		DurableDir:   durableDir,
 		ProgressFile: strings.TrimSpace(os.Getenv("TILLR_PROGRESS_FILE")),
 		ReadOnly:     readOnly,
-		PlanQuickWay: readOnly && seat == "plan",
 	}, BashConfig{
 		RepoRoot:   strings.TrimSpace(os.Getenv("TILLR_REPO_ROOT")),
 		TraceDir:   strings.TrimSpace(os.Getenv("TILLR_TRACE_DIR")),
