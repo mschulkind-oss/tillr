@@ -34,8 +34,23 @@ if [ -z "${TILLR_SHIM_LOG:-}" ]; then
     fi
 fi
 
+# shim__mise_inactive <path> <tool>: is <path> a mise shim for a tool mise has no active version
+# of? Such a shim falls back to the next <tool> on PATH, which is the lane shim again, and mise
+# stops with "shim fallback recursion detected"; skipping it reaches the real program instead.
+shim__mise_inactive() {
+    [ -L "$1" ] || return 1
+    case $(readlink "$1" 2>/dev/null) in
+        mise | */mise) ;;
+        *) return 1 ;;
+    esac
+    __m_mise=$(command -v mise 2>/dev/null) || return 1
+    "$__m_mise" which "$2" >/dev/null 2>&1 && return 1
+    return 0
+}
+
 # shim_resolve strips only $TILLR_SHIM_BIN from PATH, so every guard behind it
-# (# tillr-git-guard, the yolo block shims) still runs.
+# (# tillr-git-guard, the yolo block shims) still runs. It also skips a mise shim whose tool
+# has no active version (shim__mise_inactive).
 shim_resolve() {
     __r_name=$1
     __r_ifs=$IFS
@@ -47,6 +62,9 @@ shim_resolve() {
             "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/) continue ;;
         esac
         if [ -f "$__r_dir/$__r_name" ] && [ -x "$__r_dir/$__r_name" ]; then
+            if shim__mise_inactive "$__r_dir/$__r_name" "$__r_name"; then
+                continue
+            fi
             [ "$__r_f" = 1 ] || set +f
             IFS=$__r_ifs
             printf '%s\n' "$__r_dir/$__r_name"

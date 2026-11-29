@@ -256,6 +256,39 @@ func TestShimForwardStripsOnlyShimBin(t *testing.T) {
 	}
 }
 
+// A mise shim for a tool mise has no active version of falls back to the next program on PATH,
+// which is the lane shim again; the forward must skip it, and must keep one mise has activated.
+func TestShimForwardSkipsInactiveMiseShim(t *testing.T) {
+	for _, tc := range []struct {
+		name, whichRC, want string
+	}{
+		{"inactive", "1", "real-probe"},
+		{"active", "0", "mise-probe"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			shims := filepath.Join(root, "miseshims")
+			real := filepath.Join(root, "real")
+			for _, d := range []string{shims, real} {
+				os.MkdirAll(d, 0o755)
+			}
+			mise := "#!/bin/sh\n[ \"$1\" = which ] && exit " + tc.whichRC + "\necho mise-probe\n"
+			os.WriteFile(filepath.Join(shims, "mise"), []byte(mise), 0o755)
+			if err := os.Symlink("mise", filepath.Join(shims, "probe")); err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe\n"), 0o755)
+			shimDir, _, env := stagedShims(t)
+			env = withoutEnv(env, "PATH")
+			env = append(env, "PATH="+filepath.Join(shimDir, "bin")+":"+shims+":"+real+":/usr/bin:/bin")
+			out, _, code := runIn(t, env, nil, "probe")
+			if code != 0 || strings.TrimSpace(out) != tc.want {
+				t.Errorf("exit %d out %q; want %q", code, out, tc.want)
+			}
+		})
+	}
+}
+
 func repoFile(t *testing.T, rel string) string {
 	t.Helper()
 	p, err := filepath.Abs(filepath.Join("..", "..", rel))
