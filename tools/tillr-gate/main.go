@@ -345,6 +345,7 @@ func writeRunSummary(w io.Writer, verdict VerdictPayload) {
 		summary += fmt.Sprintf(", %d disabled", disabled)
 	}
 	fmt.Fprintf(w, "%s, %d failed\n", summary, failed)
+	fmt.Fprintf(w, "evidence: %d reused, %d executed\n", remembered, passed+failed)
 }
 
 func writeDisabledSummaryLine(w io.Writer, check VerdictCheck) {

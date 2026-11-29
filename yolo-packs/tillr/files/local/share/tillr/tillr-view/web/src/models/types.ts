@@ -1189,6 +1189,9 @@ export interface GateData {
   spans: GateSpan[];
   skipped_checks: GateSkip[];
   summary?: Record<string, unknown>;
+  /** Checks the evidence registry already held a pass for, and checks the run executed. */
+  reused?: number;
+  executed?: number;
   sources: SourceStates;
   note?: string;
 }

@@ -64,3 +64,19 @@ func TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled(t *testin
 		t.Fatalf("only-disabled summary output missing bare disabled listing:\n%s", onlyOut)
 	}
 }
+
+func TestRunSummaryReportsReusedAndExecutedCounts(t *testing.T) {
+	verdict := VerdictPayload{
+		Result: ResultPass,
+		Checks: []VerdictCheck{
+			{CheckID: "a", Result: ResultPass},
+			{CheckID: "b", Result: ResultPass, Memory: "remembered", PassTime: "2026-11-21T02:00:00Z"},
+			{CheckID: "c", Result: ResultPass, Memory: "remembered", PassTime: "2026-11-21T02:00:00Z"},
+		},
+	}
+	var buf bytes.Buffer
+	writeRunSummary(&buf, verdict)
+	if want := "evidence: 2 reused, 1 executed\n"; !strings.Contains(buf.String(), want) {
+		t.Fatalf("summary missing %q:\n%s", want, buf.String())
+	}
+}

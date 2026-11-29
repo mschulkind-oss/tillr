@@ -223,6 +223,8 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 	if len(run.ReusedChecks) > 0 {
 		l.reportf("loop: heavy %s reused checks=%s\n", shortSHA(run.TipSHA), strings.Join(run.ReusedChecks, ","))
 	}
+	reused, executed := run.ReuseCounts()
+	l.reportf("loop: heavy %s checks reused=%d executed=%d\n", shortSHA(run.TipSHA), reused, executed)
 	landings, countErr := heavy.Landings(ctx, l.cfg.Root, l.cfg.Store, run.BaseSHA, run.TipSHA)
 	if countErr != nil {
 		l.reportf("loop: landings per heavy run=unavailable: %v\n", countErr)

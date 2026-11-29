@@ -84,6 +84,22 @@ type HeavyRun struct {
 	Detail       string       `json:"detail,omitempty"`
 }
 
+// ReuseCounts reports how many of the run's checks the evidence registry already held a
+// pass for (reused) and how many the run itself executed. A reused check is named in
+// ReusedChecks and is not counted twice.
+func (r HeavyRun) ReuseCounts() (reused, executed int) {
+	reusedSet := make(map[string]bool, len(r.ReusedChecks))
+	for _, id := range r.ReusedChecks {
+		reusedSet[id] = true
+	}
+	for _, check := range r.Checks {
+		if !reusedSet[check.CheckID] {
+			executed++
+		}
+	}
+	return len(reusedSet), executed
+}
+
 // HeavyRunning is <git-common-dir>/tillr-gate/heavy-running.json while a proof
 // attempt holds an exclusive flock on RunningLockFile.
 type HeavyRunning struct {

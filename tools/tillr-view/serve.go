@@ -2284,8 +2284,12 @@ type gateData struct {
 	Spans     []gateSpanView `json:"spans"`
 	Skipped   []gateSkipView `json:"skipped_checks"`
 	Summary   map[string]any `json:"summary,omitempty"`
-	Sources   sourceStates   `json:"sources"`
-	Note      string         `json:"note,omitempty"`
+	// Reused and Executed count the checks the evidence registry already held a pass for
+	// and the checks the run ran, read from the run's gate.spans.json on demand.
+	Reused   int          `json:"reused"`
+	Executed int          `json:"executed"`
+	Sources  sourceStates `json:"sources"`
+	Note     string       `json:"note,omitempty"`
 }
 
 // gatePayload is `GET /api/v1/runs/:id/gate`. The executed spans come from the store's
@@ -2318,6 +2322,7 @@ func (s *server) gatePayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		}
 	}
 	skipped, summary, note := s.readGateSpansFile(id)
+	out.Reused, out.Executed = gateReuseCounts(s.obs.runDir(id), len(out.Spans))
 	out.Skipped = skipped
 	out.Summary = summary
 	out.Note = note
@@ -2325,6 +2330,30 @@ func (s *server) gatePayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		out.Note = "the store holds no gate spans for this run: the gate wrote none, or the spans predate the table"
 	}
 	return out, nil
+}
+
+// gateReuseCounts reads the reused and executed check counts from a run's gate.spans.json.
+// Reused is the file's reused_checks list; executed is the summary's count when the gate
+// wrote one, else the executed spans. A missing or unreadable file counts nothing reused.
+func gateReuseCounts(runDir string, spans int) (reused, executed int) {
+	executed = spans
+	body, err := os.ReadFile(filepath.Join(runDir, "gate.spans.json"))
+	if err != nil {
+		return 0, executed
+	}
+	var file struct {
+		ReusedChecks []string `json:"reused_checks"`
+		Summary      struct {
+			Executed *int `json:"executed"`
+		} `json:"summary"`
+	}
+	if json.Unmarshal(body, &file) != nil {
+		return 0, executed
+	}
+	if file.Summary.Executed != nil {
+		executed = *file.Summary.Executed
+	}
+	return len(file.ReusedChecks), executed
 }
 
 // gateSpanViewOf converts one stored row to the wire shape, in one place so the string and
