@@ -2,223 +2,229 @@
 title: "Who chooses an item's seat, what the plan step is for, and how builders fan out"
 status: in-review
 stage: DESIGN
-tags: [tillr, drain, planning, seats, subagents, review, design]
-summary: "A filed request does not choose its seat or workflow; the first execution step classifies it and a request with no document block can reach the design seat (OQ-PSS1, D-PSS2). The separate upfront plan step is retired in favor of builder-led execution and subagent fan-out (OQ-PSS2), with subagent roles and model tiers controlled by tillr from the active seat policy (D-PSS4, D-PSS7). A failed verification or review returns to the writer's retained session (D-PSS5). OQ-PSS3 is open: whether the build tier is a strict ceiling for a builder's subagents."
-next: "Rule OQ-PSS3 and review D-PSS2 through D-PSS6; then build OQ-PSS1 and OQ-PSS2."
+updated: 2026-11-29
+tags:
+  - tillr
+  - drain
+  - graphs
+  - seats
+  - subagents
+  - design
+summary: "Owner rulings of 2026-11-20 fix five boundaries: design changes run on `design` before `build` implements (`D-PSS1`), `tillr item request` stops choosing a workflow at filing and classifies `docs/design/`-only requests onto `design` while keeping `--seat` only as an override (`OQ-PSS1`), `planned-build@v1` is retired as the default for build requests while keeping lightweight `classify` (`OQ-PSS2`), subagent model tiering belongs in tillr's backend policy rather than harness files (`D-PSS7`), and `classify` plus `OBSTACLE: delivery` own fork-vs-repo routing (`D-PSS8`). Grounded on HEAD (`6b613338`): `D-PSS5`, `D-PSS6`, `D-PSS8`, and filed-request `OBSTACLE: definition` routing are built; `tillr-plan-step-and-seat-selection-plan.md` stages `request-filing-defaults`, `classify-design-seat-routing`, and `child-session-model-telemetry` now while `subagent-policy-and-enforcement` waits on OQ-PSS3."
+next: "Build tasks request-filing-defaults, classify-design-seat-routing, and child-session-model-telemetry from tillr-plan-step-and-seat-selection-plan.md (each waits on no open question); rule OQ-PSS3 (strict parent-model ceiling vs one-shot read-only oracle exception) to release task subagent-policy-and-enforcement."
 depends-on:
-  - landing-principles.md
   - tillr-planning-node-model-tiering.md
-  - tillr-diff-review.md
-  - tillr-graph-is-the-path.md
+  - escalation-ladder.md
+  - ../reference/tillr-item-graphs.md
+  - tillr-judge-and-lifecycle.md
+  - tillr-design-to-planning-transition.md
+  - tillr-shared-path-serialization.md
   - tillr-seat-profiles.md
-  - tillr-intake-paths.md
-  - ../tillr/decision-provenance-review.md
+  - tillr-per-step-question-holds.md
 vantage:
   status-chip: true
 ---
 
-# Stop guessing seats at filing and paying a cold planner before every build: let the first step classify, let the builder fan out under profile-enforced tiers, and return review findings to the writer
+# Who Chooses an Item's Seat, What the Plan Step Is For, and How Builders Fan Out
 
-**Status:** Partly built. The [Decision Ledger](#decision-ledger) says what the tree holds for each row. Not built: unseated request filing ([`OQ-PSS1`](#OQ-PSS1)), retiring `planned-build@v1` ([`OQ-PSS2`](#OQ-PSS2)), and subagent tier enforcement (`D-PSS4`). [`OQ-PSS3`](#OQ-PSS3) is open, and `D-PSS2` through `D-PSS6` are designer's decisions the owner may overturn.
+**Status:** Grounded against `HEAD` (`6b613338`). Four items in this document are built: `D-PSS5` (`verifyBuildSession` in [`verify_return.go`](../../tools/tillr-drain/drain/verify_return.go) returns `verify-not-done` to `WorkerSession`), `D-PSS6` (`proposalPredecessorReport` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) and `PreviousReportText` in [`node_brief.go`](../../tools/tillr-drain/drain/node_brief.go)), `D-PSS8` (`--path` deprecated and ignored in [`request.go`](../../tools/tillr-item/request.go), `PlanDelivery` and `classify` `write_paths` in [`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go), and `ObstacleDelivery` restaging in [`obstacle_route.go`](../../tools/tillr-drain/drain/obstacle_route.go)), and the design-document / `OBSTACLE: definition` half of `D-PSS2` (`DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) and filed-request `ObstacleDefinition` routing in [`blocked.go`](../../tools/tillr-drain/drain/blocked.go) and [`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)). Four items are not built: [`request.go`](../../tools/tillr-item/request.go) still exposes `--workflow`, `RequestDefaultWorkflow["build"]` in [`item/request.go`](../../tools/tillr-item/item/request.go) still defaults build requests to `"planned-build@v1"`, `rg -n 'seat_explicit|SeatExplicit' tools/tillr-item tools/tillr-drain` returns nothing, `rg -n 'DesignDecisionRule' tools/tillr-drain` returns nothing, and `rg -n 'UsageCostUSD|subagents\.json|seat_subagents' tools/tillr-run tools/tillr-drain` returns nothing (`childSession` in [`progress.go`](../../tools/tillr-run/run/progress.go) records no `model` or `usage_cost_usd`, and [`brief-template.md`](../../tools/tillr-run/backends/brief-template.md) still states *"Your harness's configuration chooses those sub-agents' models; tillr's policy does not"*). Companion plan [`tillr-plan-step-and-seat-selection-plan.md`](./tillr-plan-step-and-seat-selection-plan.md) stages `request-filing-defaults`, `classify-design-seat-routing`, and `child-session-model-telemetry` now (waiting on no open question) while holding `subagent-policy-and-enforcement` on [`OQ-PSS3`](#OQ-PSS3) ([per-step question holds](./tillr-per-step-question-holds.md)).
 
-> **In short.** A request filed with `tillr item request` does not choose a seat or a workflow: its first execution step reads the tree and classifies it, and a request that changes a recorded design decision goes to the `design` seat. There is no separate upfront `plan` step: a builder starts directly, and fans out to subagents whose roles and model tiers tillr sets from the active seat policy. A failed verification or review returns to the writer's own session, on top of its commit.
+**Provenance:** [`D-PSS1`](#D-PSS1), [`OQ-PSS1`](#OQ-PSS1), [`OQ-PSS2`](#OQ-PSS2), [`D-PSS7`](#D-PSS7), and [`D-PSS8`](#D-PSS8) quote the owner's dated words of 2026-11-20 verbatim. [`D-PSS2`](#D-PSS2) through [`D-PSS6`](#D-PSS6) and every concrete schema, file contract, brief constant, and task boundary in this document are the designer's decisions; the owner may overturn any of them. [`OQ-PSS3`](#OQ-PSS3) awaits the owner's ruling.
 
-**Why it matters.** Measured over every run record of two consecutive days of drain operation:
+> **In short.** A `scout` or `plan` step never decides whether an item is `build` or `design`. Build requests file without `--workflow`, classify their delivery and `write_paths` in the read-only `classify` step, infer `design` when `write_paths` lies wholly inside `docs/design/` (unless `--seat` overrides), and otherwise run a single warm `build` session (`single-worker@v1`) without an upfront `plan` node. When implementation alters or requires a design decision, `build` stops on turn 1 with `OBSTACLE: definition` so `design` updates `docs/design/` first. Inside a `build` run, tillr's backend policy sets which subagent roles (`scout`, mini `worker` escalating to the builder's model) a seat may spawn, and the harness adapters enforce that table mechanically.
 
-- 55 `plan` runs averaged about 32 minutes and 51 turns each, mostly reading files. 45 of the 55 (82%) proposed no split, and the build step received nothing from them.
-- A failed `verify` restarted the item at `plan`, so 24 of 51 planned items (47%) were planned 2 to 6 times.
-- A fully specified one-row config edit took 3 runs (`plan`, `work`, `verify`) where a single-worker item of the same size takes 1.
-- Three requests that changed recorded design decisions were filed as build work. They took 34 runs and none landed.
-
-**The shape.** Four subjects: [who decides an item's seat and workflow](#1-who-decides-an-items-seat-and-workflow-and-when), [what the plan step is for](#2-what-the-plan-step-is-for-if-anything), [how a builder fans out and who enforces model tiers](#3-if-the-builder-fans-out-nodes-or-subagents-model-tiers-and-enforcement), and [where a failed verify returns to](#4-where-a-failed-verify-returns-to), then [the ruling on same-model review](#5-recorded-ruling-same-model-review-and-verification).
-
-**Needs your ruling:** [`OQ-PSS3`](#OQ-PSS3).
-
-**Reads with:** [Planning and model tiering](./tillr-planning-node-model-tiering.md), [Diff review before landing](./tillr-diff-review.md), [The item graph is the whole path](./tillr-graph-is-the-path.md), [Named drain seat profiles](./tillr-seat-profiles.md), [Intake paths](./tillr-intake-paths.md), [Judge and lifecycle](./tillr-judge-and-lifecycle.md), and [Landing principles](./landing-principles.md).
+**Reads with:** [Implementation plan](./tillr-plan-step-and-seat-selection-plan.md), [Planning Node and Model Tiering](./tillr-planning-node-model-tiering.md), [Escalation Ladder](./escalation-ladder.md), [Design-to-Planning Transition](./tillr-design-to-planning-transition.md), [Shared-Path Serialization](./tillr-shared-path-serialization.md), [Seat Profiles](./tillr-seat-profiles.md), [Diff Review](./tillr-diff-review.md), and [Request Amendment](./tillr-request-amendment.md).
 
 ---
 
-## 1. Who decides an item's seat and workflow, and when
+## 1. Who Chooses an Item's Seat (`D-PSS1`, `D-PSS2`, [`OQ-PSS1`](#OQ-PSS1))
 
-### 1.1 The four intake doors
+### 1.1 The Owner's 2026-11-20 Rulings
 
-tillr has four intake doors, and only one of them asks a caller to choose a seat before the tree is read:
+On 2026-11-20, reviewing a drain run in which a `scout` was asked to classify an item between `build` and `design` and every build request paid for a cold `plan` session, the owner ruled ([`D-PSS1`](#D-PSS1)):
 
-| Intake door | Code entry point | Who picks `seat` and `workflow` | Has a document block (`body_ref`)? |
-| :--- | :--- | :--- | :--- |
-| Document-declared item | `parseItemDirective` in [`sync.go`](../../tools/tillr-item/item/sync.go); `selectWorkflow` in [`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go) | The settled design or plan document that declares it; both are omitted by default and resolve to `build` and `single-worker@v1` at dispatch | Yes |
-| Saved idea (`tillr item idea`) | `Idea` in [`idea.go`](../../tools/tillr-item/item/idea.go) | Fixed to `seat = "design"`; the command offers neither `--seat` nor `--workflow` | No |
-| Document triage (`tillr item doc-triage`) | `DocTriage` in [`doc_triage.go`](../../tools/tillr-item/item/doc_triage.go) | Fixed to `seat = "design"` and `workflow = "doc-triage@v1"` | No |
-| Command-line request (`tillr item request`) | `normalizeRequest` and `RequestDefaultWorkflow` in [`request.go`](../../tools/tillr-item/item/request.go) | **The filer**, or the defaults `seat = "build"` and `workflow = "planned-build@v1"` | No |
+- *"Why was scout asked to decide between build and design?"*
+- *"Anything that changes a design decision should be done by designer first, then implemented after."*
+- *"Most tasks are build tasks which shouldn't require a separate planning step."*
+- *"Should builder have subagents and spawn scouts and workers? The worker could use a mini model and escalate to the full model if needed."*
+- *"Doesn't review also run in the same session now so it's the same model?"*
 
-### 1.2 Why seat and workflow belong to execution, not filing
+On the same day, the owner answered [`OQ-PSS1`](#OQ-PSS1) with `A` (*"Unseated filing; first step classifies. Infer `design` when fenced only to `docs/design/`; else start on `build` (`single-worker@v1`), escalating design changes on turn 1 (`D-PSS2`) or building in 1 run. Drop `--workflow`; keep `--seat` only as an override."*), answered [`OQ-PSS2`](#OQ-PSS2) with `A` (*"Retire `planned-build@v1` for build requests; keep lightweight `classify`."*), and ruled on [`D-PSS7`](#D-PSS7) and [`D-PSS8`](#D-PSS8) (quoted verbatim in [Section 3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3) and [Section 4](#4-delivery-boundary-dropping---path-on-requests-and-routing-fork-vs-repo-d-pss8)).
 
-For a document-declared item, an idea, and a document triage, the door itself states the stage of thought. A command-line request is an unshaped ask: saved words and optional path hints. Four things are unknown until an agent reads the repository:
+### 1.2 Where Seats Come From Today on `HEAD`
 
-1. **Does it need design first?** Does the ask alter or contradict a settled row in `docs/design/`, or leave a product, repository, model, spend, or user-visible choice unset under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger)?
-2. **Is it fork work, repository work, or both?** Nothing a filer writes selects fork handling (`D-PSS8`, with [`D-PT9`](./tillr-planning-node-model-tiering.md#59-deciding-fork-versus-repository-delivery-at-plan-time) and [`D-JL15`](./tillr-judge-and-lifecycle.md#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)). A fence entry naming a lane's fork checkout is refused at filing, and delivery is classified after filing.
-3. **Can one session build it?** Is it a clear, self-contained change?
-4. **Should its work be fanned out?** Does it touch several packages or need broad mechanical search?
+Every queue item enters through one of five intake doors:
 
-Choosing a seat and workflow before reading the tree breaks [Landing Principle §11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out): a wrong guess at filing is stored before any evidence exists.
-
-### 1.3 Unseated request filing ([OQ-PSS1](#OQ-PSS1)) and `design` escalation for blockless requests (`D-PSS2`)
-
-1. **Unseated filing; the first execution step classifies ([OQ-PSS1](#OQ-PSS1), owner ruling).** `tillr item request` drops `--workflow` and the `planned-build@v1` default, and keeps `--seat` only as an explicit override:
-   - When `allowed_paths` lies wholly inside `docs/design/`, dispatch infers `seat = "design"`.
-   - Otherwise the request starts on `build` (`single-worker@v1`). Its first-turn rule is to check the governing `docs/design/` documents and then escalate a design-changing ask (`D-PSS2`), build a clear change directly in one run, or fan out to subagents (`D-PSS3`, `D-PSS4`).
-   - *Rejected:* a dedicated read-only triage session before `build` adds a session to every one-row edit, and requiring `--seat` at filing still relies on a guess made before the designs are read.
-2. **A blockless request reaches `design` on a design obstacle (`D-PSS2`, designer's decision).** A command-line request carries `body_ref = ""`. When its worker reports `OBSTACLE: definition`, `OBSTACLE: owner`, `OBSTACLE: fence` naming `docs/design/`, or `OBSTACLE: seat` after the build seat's escalation list is exhausted:
-   - The planner dispatches the `design` seat with write access to `docs/design/`.
-   - If recorded rulings answer the obstacle, `design` records the answer and returns the request to `build`.
-   - If the request changes a design decision or needs an owner ruling, `design` commits the new or amended design document with its open questions, and the item waits on them.
-
----
-
-## 2. What the plan step is for, if anything
-
-### 2.1 What a no-split plan step costs
-
-In [`config/tillr/workflows/planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json), `plan` runs read-only on the `plan` seat and may replace `work` with [`build-pieces@v1`](../../config/tillr/workflows/build-pieces@v1.json) by writing a graph proposal. When it proposes no split, its whole output is a report. A successor stage that receives neither a wired input file nor that report starts cold, and repeats the reading on a fresh prompt cache. `D-PSS6` is the rule that the report is handed on.
-
-### 2.2 The alternatives compared
-
-| Dimension | `planned-build@v1` as the default on requests | **Chosen ([OQ-PSS2](#OQ-PSS2)): builder-led execution, no separate planner** | **Rejected: builder-led default, `planned-build@v1` opt-in** | **Rejected: keep the upfront `plan` step, with a quick way out and a report handoff** |
-| :--- | :--- | :--- | :--- | :--- |
-| **Upfront planner work** | A full judgement-model reading session on every request, unused on the 82% that propose no split. | None. The builder reads once and edits or fans out on its warm cache. | None on ordinary items; a multi-node workflow path stays to maintain. | The judgement model still runs first on every request, and two cold caches are paid whenever `plan` hands off to `work`. |
-| **One-row edit** | 3 runs. | 1 run on the build model. | 1 run on the build model. | 1 run, on the more expensive judgement model. |
-| **Re-planning after a failed verify** | Re-runs `plan`. | Cannot happen: no `plan` step exists. | Cannot happen on ordinary items. | Fixed only with `D-PSS5`. |
-| **Misfiled design changes** | Loop through `plan`, `work` and `verify`. | Caught on turn 1 by the builder's design check and routed to `design` (`D-PSS2`). | Same as chosen. | Caught in `plan`, at judgement-model prices. |
-
-### 2.3 Retiring the separate `plan` step for builder-led execution ([OQ-PSS2](#OQ-PSS2))
-
-**What it gains:**
-
-1. **No reading session whose result is unused.** Orientation and editing stay in one prompt cache on the build tier.
-2. **One run for a small, clear change.**
-3. **No re-planning.** With no `plan` stage in front of `work`, the repeat is impossible by construction.
-4. **No size rule to tune.** [Planning and model tiering Section 6.2](./tillr-planning-node-model-tiering.md#62-a-size-rule-tested-on-the-history) shows that criterion and module counts only weakly predict cost. A builder that has read the code decides on live facts. This closes [`OQ-PT8`](./tillr-planning-node-model-tiering.md#OQ-PT8).
-
-**What it costs, and what bounds each cost:**
-
-1. **No judgement-tier decomposition before the first build attempt.** An item whose architecture exceeds the build model tries on `build` first. If the attempt shows that, `OBSTACLE: seat` moves the item up the build seat's escalation list ([`seat_escalation.go`](../../tools/tillr-drain/drain/seat_escalation.go)), and from there to `design` (`D-PSS2`). The stronger model is paid for only when the build model fails an attempt.
-2. **No per-piece commit across separate drain runs.** Under in-session fan-out the builder coordinates its children inside one run and commits once.
-3. **Write tools are present from turn 1.** A run that ends `RESULT: blocked` has its uncommitted edits reset, and the fence check refuses out-of-fence writes before the gate.
-
----
-
-## 3. If the builder fans out: nodes or subagents, model tiers, and enforcement
-
-### 3.1 Drain nodes vs harness subagents (`D-PSS3`)
-
-| Property | Drain workflow nodes ([`build-pieces@v1`](../../config/tillr/workflows/build-pieces@v1.json)) | Harness subagents (`pi-subagents` in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi); `--agents` in `run-claude`) |
+| Intake door | How `seat` and `workflow` are set on `HEAD` | Source |
 | :--- | :--- | :--- |
-| **Can a running `work` node use it?** | No. A graph proposal replaces only downstream stages that have not started, after the proposer exits. | Yes, in the session. The parent dispatches parallel tasks and receives their results as tool output. |
-| **Scheduling and cache cost** | One pass-and-settle handoff per node and a cold prompt cache per piece; writers run serially. | No handoff; parallel read-only scouts and worktree-isolated writers; the parent stays warm to integrate, test and commit once. |
-| **Visibility in tillr** | Dispatched nodes (`L3` in [Subagent hoisting](./tillr-graph-is-the-path.md#9-subagent-hoisting)). | Observed child nodes (`L1` and `L2` under [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger)): `tillr-run` records child sessions from `TILLR_CHILD_SESSIONS_ROOT` as `run.children-recorded`. |
-| **Model-tier enforcement** | Enforced by `tillr-drain` from the policy's seats. | Not enforced ([Section 3.2](#32-what-the-adapter-pins)). |
+| Roadmap design sync (`item-design-<slug>`) | `seat = "design"` while `stage` is `SKETCH`/`DESIGN` or unanswered questions hold the design; `seat = "plan"` (dispatching `planned-build@v1` via [`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go)) when `DECIDED` and ready for a companion plan or single-commit build | [`sync_design.go`](../../tools/tillr-item/item/sync_design.go) |
+| Companion plan task (`<topic>-plan.md`) | Explicit `- **Seat:** <seat>` (`build` or `docs`) per task, defaulting `workflow` to `single-worker@v1` | [`companion_plan.go`](../../tools/tillr-item/item/companion_plan.go) |
+| Saved idea / comment batch / alert triage | `idea` and comment batches run on `design`; standing alerts run on `triage` (`tillr-item request --filed-by tillr-triage` files follow-up repairs) | [`idea.go`](../../tools/tillr-drain/drain/idea.go), [`comments.go`](../../tools/tillr-drain/drain/comments.go), [`alert_triage.go`](../../tools/tillr-drain/drain/alert_triage.go) |
+| CLI request (`tillr item request`) | `--seat` defaults to `"build"`, `--workflow` is still accepted on the CLI, and `RequestDefaultWorkflow` maps `"build"` to `"planned-build@v1"` and `"design"` to `"scouted-design@v1"` | [`request.go`](../../tools/tillr-item/request.go), [`item/request.go`](../../tools/tillr-item/item/request.go) |
+| Mid-flight obstacle routing | `OBSTACLE: definition` (including on filed requests when `design` is mapped in policy) routes to `design`; `OBSTACLE: seat` walks `policy.Escalate[seat]` in [`seat_escalation.go`](../../tools/tillr-drain/internal/policy/seat_escalation.go) (bridged by [`policy_bridge.go`](../../tools/tillr-drain/drain/policy_bridge.go)) | [`blocked.go`](../../tools/tillr-drain/drain/blocked.go), [`obstacle_route.go`](../../tools/tillr-drain/drain/obstacle_route.go) |
 
-**Decision (`D-PSS3`, designer's decision):** a builder that fans work out uses in-session harness subagents, not mid-run node replacement. They produce one candidate commit, judged once by the fence check, the gate and diff review. What subagents lack is binding to the active seat policy.
+No workflow stage in `config/tillr/workflows/` asks a `scout` to pick an item's seat; `scouted-design@v1` runs `scout` nodes only *after* an item is already on `design` (`open -> scouts -> design`). The two remaining mismatches with [`OQ-PSS1`](#OQ-PSS1) and [`OQ-PSS2`](#OQ-PSS2) are at CLI request filing (`--workflow` and `RequestDefaultWorkflow["build"] = "planned-build@v1"`) and after `classify` on an unoverridden `docs/design/`-only request.
 
-### 3.2 What the adapter pins
+### 1.3 Unseated Request Filing and `classify`-Driven `design` Inference ([`OQ-PSS1`](#OQ-PSS1), Designer Specification)
 
-1. **`run-pi` pins only the parent model.** It passes `--model` for the top-level session from the backend policy. Child subagent models come from the machine's interactive Pi settings (`rg -n 'modelScope|allowedAgents' tools/tillr-run/backends/pi/run-pi` returns nothing).
-2. **The interactive settings know nothing of the drain's policy.** [Named drain seat profiles Section 2](./tillr-seat-profiles.md#2-boundary-and-vocabulary-what-a-seat-profile-is-and-is-not) describes them as interactive model sets.
-3. **So a child may run any model the interactive settings allow,** including a model above the builder's tier, or a model the policy bars from writing on a writing role.
+When [`OQ-PSS1`](#OQ-PSS1) was ruled on 2026-11-20, items still carried per-item `allowed_paths`. Per-item `allowed_paths` and `OBSTACLE: fence` were retired (`R-VO2` in [vocabulary](./tillr-vocabulary.md#R-VO2); `--path` on `tillr item request` prints a deprecation notice and sets `f.Paths = nil`), and [shared-path serialization](./tillr-shared-path-serialization.md) (`D-SPS3`, built in `06a16b8c`) replaced upfront path lists with `write_paths` emitted by the read-only `classify` stage in `PlanDelivery` ([`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go)).
 
-### 3.3 The three-tier fan-out structure and who enforces it (`D-PSS4`, `D-PSS7`, [OQ-PSS3](#OQ-PSS3))
+Mapping [`OQ-PSS1`](#OQ-PSS1) onto `PlanDelivery` needs no extra model run (**designer's decision; the owner may overturn this**):
 
-tillr controls which subagents and model tiers a builder may use (`D-PSS7`, owner ruling). Fanned-out work falls into three tiers derived from the active seat policy (`D-PSS4`):
+1. **CLI face (`tools/tillr-item/request.go`, `tools/tillr-item/item/request.go`).** Remove `--workflow` from `tillr-item request`. Keep `RequestFiling.Workflow` on the Go struct for internal callers and workflow tests. Keep `--seat` as an optional explicit override:
+   - When `--seat` is omitted on the CLI, `RequestFiling.SeatExplicit` is `false`, `f.Seat` normalizes to `"build"`, and `f.Workflow` normalizes to `"single-worker@v1"`.
+   - When `--seat <seat>` is passed on the CLI, `RequestFiling.SeatExplicit` is `true`; `f.Workflow` defaults to `RequestDefaultWorkflow[f.Seat]` (`"scouted-design@v1"` for `"design"`, `"single-worker@v1"` for `"build"` and any other valid seat name rather than failing with `workflow-required`).
+   - Persist `seat_explicit INTEGER NOT NULL DEFAULT 0` on `request_words` (exposed read-only via `tools/tillr-item/internal/requestmeta.SeatExplicit`) and include `SeatExplicit` in `requestInputHash` when `true` so legacy rows keep their stored `input_hash` while re-filings that toggle `--seat` are distinguished.
+2. **Seat inference after `classify` (`tools/tillr-drain/internal/boundary/delivery.go`).** When an unanchored filed request with `SeatExplicit == false` finishes its read-only `classify` stage with `delivery.Kind == "repo"` and a non-empty `delivery.WritePaths` in which every normalized path starts with `"docs/design/"`, `WorkflowForDelivery` sets the `work` stage's `Seat` to `"design"` (running one warm `design` session with its `docs/design/` paths already claimed). Whenever `SeatExplicit == true`, `delivery.Kind` is `"fork"` or `"both"`, or any entry of `delivery.WritePaths` lies outside `docs/design/`, `work` keeps `recorded.Seat`.
 
-| Tier | Kind of work | Drain seat source | Harness subagent roles | Invariants |
-| :--- | :--- | :--- | :--- | :--- |
-| **1: read-only floor** | File and symbol search, citation checks, log inspection, named read-only test commands | `scout`, `test-run` | `scout` | Read-only tools; never writes repository files. |
-| **2: implementation and review** | Bounded code edits, test authoring, document updates, pre-commit diff checks | `build`, `edit`, `test-write`, `docs`, `review` | `delegate`, `worker`, `reviewer` | At or below the builder's tier; concurrent writers use isolated worktrees or disjoint paths; a same-model `reviewer` is allowed (`D-PSS1`). |
-| **3: judgement and design** | Architectural rulings, obstacle resolution, seat escalation | `design`, the build seat's escalation list | `designer` (never from `build`); `oracle` (open in [`OQ-PSS3`](#OQ-PSS3)) | Set by tillr, never by the interactive settings; design changes route to `design` (`D-PSS2`). |
+### 1.4 Turn-1 Design Escalation from `build` (`D-PSS1`, `D-PSS2`)
 
-**Who enforces it (`D-PSS4`, designer's decision):**
+Under [`D-PSS1`](#D-PSS1), anything that changes a design decision goes to `design` first and is implemented by `build` after. On `HEAD`, three quarters of [`D-PSS2`](#D-PSS2) (*designer's decision; the owner may overturn this*) are already built:
 
-1. **One policy source.** The active backend policy (`config/tillr/backend-policy*.json`, or a seat profile under [Named drain seat profiles](./tillr-seat-profiles.md)) is the only source of model ids. No vendor model id is written in `tools/tillr*`.
-2. **Compiled at staging.** When `tillr-drain` stages a worker run, it resolves the allowed child table from the policy (`scout` from the `scout` seat, `delegate` from `edit`, `worker` from `build`, `reviewer` from `review`) and passes it to the backend adapter in the run directory.
-3. **Enforced at tool dispatch in the adapter.** `run-pi` writes a run-scoped settings file that pins each role's model and restricts the allowed roles and models to the staged table, so a request for any other model is refused before an API call. `run-claude` translates the same table into `--agents` definitions.
-4. **Checked after the run.** The fence check verifies the combined diff, and `tillr-run` records every child session's role, model and usage in `run.children-recorded`.
+- **Direct `docs/design/` edits are blocked on `build`.** `DesignDocumentRule` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) (tested by `TestBriefDesignDocumentRuleBySeat` in [`brief_seats_test.go`](../../tools/tillr-drain/drain/brief_seats_test.go)) tells `build`, `edit`, `docs`, and `test-write` workers not to edit a design document and to end with an obstacle naming the document and needed edit; `validateDesignDocuments` refuses a non-`design` candidate that touches `docs/design/`.
+- **Block-backed and filed-request `OBSTACLE: definition` reports route to `design` and return to `build`.** In `reportedBlock` ([`blocked.go`](../../tools/tillr-drain/drain/blocked.go)) and `requestObstacleDesignInstruction` ([`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)), a `definition` obstacle on a filed request routes to `design` whenever policy maps `design` (falling back to `recordObstacleHold` in [`obstacle_hold.go`](../../tools/tillr-drain/drain/obstacle_hold.go) only when no `design` seat is configured, while `owner`, `trunk`, and `seat` obstacles on filed requests record typed holds via `recordObstacleHold`, covered by `TestRequestObstacleHoldsRecordKindAndFields` in [`obstacle_hold_test.go`](../../tools/tillr-drain/drain/obstacle_hold_test.go) from `df16135c`). When `design` commits a record under `docs/` without adding an item block, `recordBlockAnswer` and `designAnswerSummary` stamp the landed design record's path and heading onto the conflict and dispatch a fresh `build` session carrying that answer (`TestFiledRequestDefinitionObstacleRoutesToDesignAndReturnsBuilder` in [`answered_obstacle_test.go`](../../tools/tillr-drain/drain/answered_obstacle_test.go)). When the `definition` obstacle cites `DECISIONS:`, [settled-decision conflicts](./tillr-settled-decision-conflicts.md) governs person-first vs `design` routing; when a request carries multiple wording flaws, [request amendment](./tillr-request-amendment.md) governs sidecar amendments.
+
+The remaining gap in [`D-PSS2`](#D-PSS2) is a **code-only** change that alters or contradicts a settled design decision without editing `docs/design/` itself: `DesignDocumentRule` speaks only of editing a design document, so `validateDesignDocuments` never fires on a code-only diff. To close that gap without altering `DesignDocumentRule` (**designer's decision; the owner may overturn this**), `stage.go` and `plain_stage.go` append a companion constant `DesignDecisionRule` on `build` seats instructing the builder on turn 1 to check the governing `docs/design/` documents before editing code and, when fulfilling the task requires changing or inventing a design decision not yet settled there, to stop immediately with `OBSTACLE: definition` (`CRITERIA:`, `EVIDENCE:`, and `DECISIONS:` when a decision ID applies) so `design` updates `docs/design/` first.
 
 ---
 
-## 4. Where a failed verify returns to
+## 2. Retiring `planned-build@v1` on Build Requests While Keeping Companion-Plan Planning ([`OQ-PSS2`](#OQ-PSS2))
 
-A failed verification that sends an item back to its first node discards two things: the candidate commit and the writer's warm session. Neither loss is needed to act on a finding such as a missing test.
+[`planned-build@v1.json`](../../config/tillr/workflows/planned-build@v1.json) (`plan -> work -> verify`, with `may_replace: {"work": ["build-pieces@v1"]}`) was introduced in [planning node and model tiering](./tillr-planning-node-model-tiering.md) before companion plans (`<topic>-plan.md`) and builder subagents existed. Running it on every `tillr item request` meant every single-commit build request paid for a cold `plan` session even when `plan` made a trivial single-piece proposal or `do-it-now` escape.
 
-### 4.2 Returning verification and review objections to the writer's retained session (`D-PSS5`)
+Under the owner's 2026-11-20 ruling on [`OQ-PSS2`](#OQ-PSS2) (`A`), the two planning boundaries stay distinct (**designer's scope boundary matching [`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3); the owner may overturn this**):
 
-[Judge and lifecycle (`D-JL10`)](./tillr-judge-and-lifecycle.md#44-how-a-worker-runs-ending-moves-its-item-d-jl10) rules that a candidate refusal returns to the session of the worker that made the change, uncounted. [Diff review before landing](./tillr-diff-review.md) (`D-DR4`, `D-DR9`, `D-DR12`, and [`OQ-DR2`](./tillr-diff-review.md#decision-ledger)) rules that one post-gate review replaces a pre-gate `verify`. Together they settle the return path (`D-PSS5`):
+1. **Filed build requests (`tillr item request`) drop `planned-build@v1`.** `RequestDefaultWorkflow["build"]` in [`item/request.go`](../../tools/tillr-item/item/request.go) changes from `"planned-build@v1"` to `"single-worker@v1"`. Under `PlanDelivery` ([`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go)), an unanchored request runs `classify -> work`: one fast read-only `classify` run records `{kind, write_paths}` for fork routing and pre-lane path claims, followed by one warm `build` (or `design`, per [Section 1.3](#13-unseated-request-filing-and-classify-driven-design-inference-oq-pss1-designer-specification)) session.
+2. **Mirrored accepted designs (`item-design-*` on `seat = "plan"`) keep `planned-build@v1` at the `<topic>.md` -> `<topic>-plan.md` boundary.** `selectWorkflow` in [`workflow_defaults.go`](../../tools/tillr-drain/drain/workflow_defaults.go) still dispatches `planned-build@v1` when an accepted mirrored design (`item-design-*`) runs on `seat = "plan"` ([`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3) in [queue mirrors designs](./tillr-queue-mirrors-designs.md#OQ-QM3), verified by `TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNothingCommitted` in [`sync_design_hold_test.go`](../../tools/tillr-drain/drain/sync_design_hold_test.go)). Multi-commit decomposition happens once there by writing `<topic>-plan.md`, whose tasks then enter the queue as `single-worker@v1` `build` or `docs` items ([design-to-planning transition](./tillr-design-to-planning-transition.md)). Accordingly, `config/tillr/workflows/planned-build@v1.json` and `build-pieces@v1.json` remain installed for `item-design-*` planning and explicit workflow fixtures.
 
 ```mermaid
 flowchart LR
-    B[Builder session commits candidate] --> G[Fence + deterministic gate]
-    G -- gate failure --> B
-    G -- pass --> V[Fresh post-gate review / verify session]
-    V -- uncovered criterion or code finding --> B
-    V -- undecidable criterion or design contradiction --> D[Design seat via D-PSS2]
-    V -- identical repeat on same criterion/path key --> O[Hold for owner per OQ-DR2]
-    V -- pass --> L[tillr-land squash]
+  subgraph RequestPath["CLI Request (tillr item request)"]
+    R["Filed request (no --workflow)"] --> C["classify (read-only: delivery kind + write_paths)"]
+    C -- "repo & write_paths ⊆ docs/design/ (no --seat)" --> D["work on design seat (1 warm session)"]
+    C -- "else" --> B["work on build seat (single-worker@v1)"]
+    B -- "turn 1: alters design decision" --> O["OBSTACLE: definition -> design -> build"]
+  end
+  subgraph DesignPath["Mirrored Design (item-design-*)"]
+    M["<topic>.md"] --> P["plan seat -> <topic>-plan.md"]
+    P --> T["Plan tasks (single-worker@v1 on build / docs)"]
+  end
 ```
-
-1. **Default: the writer's retained session, with its commit kept on the lane.**
-   - A read-only evaluator or reviewer keeps its session handle in its own run directory and never overwrites the lane's `session-id`.
-   - Before the reviewer runs, the loop snapshots the session of the last writing run (`WorkerSession` in [`worker_session.go`](../../tools/tillr-drain/drain/worker_session.go)), and a resumable candidate is not abandoned.
-   - On an objection, the next pass resumes that session on top of its commit, with the uncovered criteria and findings in its brief. The builder edits only what was missed, commits, and the gate runs again.
-2. **Design or specification defect.** A criterion that contradicts the tree or needs a design decision routes to the `design` seat, including for a blockless request (`D-PSS2`).
-3. **Identical repeat ([`OQ-DR2`](./tillr-diff-review.md#decision-ledger)).** When an objection's key (uncovered criterion ids plus finding category and path) repeats an earlier review turn in the same chain, the loop stops and waits on the owner, showing both the objection and the builder's answer.
 
 ---
 
-## 5. Recorded ruling: same-model review and verification
+## 3. Builder Subagents and Three-Tier Worker Escalation (`D-PSS3`, `D-PSS4`, `D-PSS7`, [`OQ-PSS3`](#OQ-PSS3))
 
-The same model may review or verify its own work (`D-PSS1`, owner ruling).
+### 3.1 Why Subagents Replace Single-Item `build-pieces@v1` without Replacing Companion Plans (`D-PSS3`)
 
-1. **Session independence is the hard rule, not model-family separation.** A judge or reviewer that shares a `run_id` or `session_id` with the writer is refused ([`OQ-JL2`](./tillr-judge-and-lifecycle.md#decision-ledger), [`D-DR1`](./tillr-diff-review.md#decision-ledger)). Nothing refuses a `review` seat, a `verify` stage, or a `reviewer` subagent because its model matches `build`.
-2. **Four levers separate reviewer from writer on one model:**
-   - **Fresh context:** the reviewer starts a new session with no memory of the builder's turns ([Diff review Section 3.1](./tillr-diff-review.md#31-what-the-reviewer-is-given)).
-   - **A different brief and goal:** the reviewer audits criteria coverage and diff defects against the repository, and reads the worker's report last and never as evidence (`D-DR6`).
-   - **Its own effort setting:** a policy may run `build` and `review` on one model at different effort levels.
-   - **The deterministic gate first:** tests, linters, document checks and the fence check run before the reviewer (`D-DR4`).
-3. **A `reviewer` subagent inside a builder run.** Under `D-PSS4`, a Tier 2 builder may spawn a fresh-context `reviewer` on the same Tier 2 model before committing.
+Inside one commit-sized `build` item, the builder frequently needs parallel read-only exploration across packages or mechanical edits in disjoint files. Expressing that intra-item fan-out as `planned-build@v1 -> build-pieces@v1` cost one drain scheduling pass, one fresh worktree stage, and cold prompt re-reading per piece.
+
+In-session subagents (`D-PSS3`, *designer's decision; the owner may overturn this*) keep one warm orchestrating `build` session on the item's lane while delegating bounded searches to `scout` children and bounded file edits to `worker` children:
+
+- **One writer per directory/worktree.** Concurrent `worker` children must either run sequentially in the lane worktree or use isolated child worktrees merged back by the parent builder before committing; the lane's single-commit candidate contract is unchanged.
+- **Subagents never replace cross-commit decomposition.** Work that spans multiple trunk commits still decomposes into `<topic>-plan.md` tasks (or `tillr item split` parts under [item split](./tillr-item-split.md)) so each commit gates and lands independently.
+
+### 3.2 Child-Session Model and Cost Telemetry (`D-PSS3`, `D-PSS4`, Designer Specification)
+
+`tillr-run` already sets `TILLR_CHILD_SESSIONS_ROOT=<scratch>/children` ([`exec.go`](../../tools/tillr-run/run/exec.go)) and emits `run.children-recorded` plus one `run.child-session` event per child transcript in [`progress.go`](../../tools/tillr-run/run/progress.go), capturing `session_id`, `role`, `started_at_ms`, `ended_at_ms`, `turn_count`, `end_clock`, and `transcript`. Today `childSession` omits which model the child actually ran and what it cost, so an eval or operator cannot tell whether a `worker` stayed on the mini model or escalated to the parent builder's model.
+
+To make three-tier worker escalation observable (**designer's decision; the owner may overturn this**), `childSession` in [`progress.go`](../../tools/tillr-run/run/progress.go) gains two optional terminal fields populated when `ended` is true (never emitting per-turn store writes while the child is active):
+
+- `model` (`string`, `omitempty`): the child's `<provider>/<model>` (or bare model ID when the harness records no provider), read from the tool-result metadata or the child transcript's assistant messages. When a resumed child switches models mid-transcript, `model` records the last assistant turn's model and `models` (`[]string`, `omitempty`, deduplicated in order of appearance) lists each distinct model when more than one ran.
+- `usage_cost_usd` (`*float64`, `omitempty`): sum of assistant message `usage.cost.total` across the child transcript when reported by the harness.
+
+### 3.3 The Three-Tier Fan-Out Structure and Who Enforces It (`D-PSS4`, `D-PSS7`, [`OQ-PSS3`](#OQ-PSS3))
+
+On 2026-11-20, the owner ruled on where subagent model tiering lives ([`D-PSS7`](#D-PSS7)):
+
+> *"The tiering configuration should probably be tillr policy since the whole goal of tillr's seats is to abstract away what models are running in what roles."*
+
+Under [`D-PSS4`](#D-PSS4) (*designer's decision; the owner may overturn this*) and [`D-PSS7`](#D-PSS7) (*owner ruling*), subagent roles and model bounds are declared in tillr's backend policy (`backend-policy.json` and per-user profiles `backend-policy.<name>.json` under [seat profiles](./tillr-seat-profiles.md)), staged into the lane by `tillr-drain`, and enforced mechanically by the harness adapters:
+
+1. **Three-tier builder hierarchy (`D-PSS4`).**
+   - **Parent (`build` seat):** full builder model from the seat's selected backend (`req.Route()`, `backend.Effort`). Owns diagnosis, cross-file coherence, git commit creation, verification, and `OBSTACLE:` reporting.
+   - **Read-only `scout` child:** fast exploration model from policy; read-only tools only; no escalation.
+   - **Write-capable `worker` child:** starts on the policy's mini worker model (`default_model`, `default_effort`). When a `worker` fails on reasoning or multi-constraint synthesis rather than a mechanical edit, the parent builder may re-invoke or resume `worker` on `escalate_model` — which defaults to the parent run's own selected model (`req.Route()`). Whether any child role may ever exceed the parent builder's model (for a one-shot read-only `oracle`) is held open for the owner in [`OQ-PSS3`](#OQ-PSS3).
+
+2. **Policy schema separating seat permissions from backend model IDs (`D-PSS7`, designer's decision).** Two seats in a personal profile may point to the same backend entry (for example `build` and `verify` sharing one model while `verify` is in `read_only_seats`). Policy therefore separates **which child roles a seat may spawn** from **which model IDs a harness backend binds to those roles**:
+   - On `Policy` ([`policy.go`](../../tools/tillr-drain/internal/policy/policy.go)): optional `"seat_subagents": { "<seat>": ["scout", "worker"] }`. A seat omitted from `seat_subagents` (such as `scout`, `classify`, `triage`, or `verify`) spawns **no** subagents by default; `Policy.Check` refuses any `read_only_seats` entry whose `seat_subagents` lists `"worker"` (or any write-capable child role).
+   - On `run.Backend` ([`request.go`](../../tools/tillr-run/run/request.go)): optional `"subagents"` map keyed by child role (`"scout"`, `"worker"`, and `"oracle"` only if [`OQ-PSS3`](#OQ-PSS3) rules Option B), each carrying `{ "model": "<id>", "effort": "<optional>", "escalate_to_parent": <bool> }` (with `"worker"` allowing `escalate_to_parent: true` so the parent run's drawn `req.Route()` is automatically its escalation ceiling without repeating the model ID). `Policy.Check` verifies that every backend reachable from a seat with non-empty `seat_subagents` (for adapters that support subagents, `run-pi` and `run-claude`) binds every listed child role to a non-empty `model`.
+
+3. **Staged lane file and mechanical adapter enforcement (`D-PSS4`, `D-PSS7`, designer's decision).**
+   - `LaneStager` and `PlainStage` write `<lane-dir>/subagents.json` recording `{ "version": 1, "seat": "<seat>", "parent_model": "<route>", "parent_effort": "<effort>", "roles": { ... } }` (with `"roles": {}` when the seat has no `seat_subagents`). [`brief-template.md`](../../tools/tillr-run/backends/brief-template.md) (`## Seats`) replaces *"Your harness's configuration chooses those sub-agents' models; tillr's policy does not"* with the staged subagent role table for the run.
+   - **`run-pi` ([`tools/tillr-run/backends/pi/run-pi`](../../tools/tillr-run/backends/pi/run-pi)):** translates `<lane-dir>/subagents.json` into `<lane-dir>/subagents-models.json` (`SessionModelSettingsV1` with `roles` and `modelScope: { "enforce": true, "strict": true, "allow": [...], "agents": { ... } }`), passes `--subagents-model-settings <lane-dir>/subagents-models.json` to `pi`, and loads a Tillr extension `subagent-policy.ts` calling `registerSubagentCapabilityCeiling({ allowedAgents: Object.keys(roles) })` so unlisted roles and out-of-scope model overrides are refused before any child process starts.
+   - **`run-claude` ([`tools/tillr-run/backends/claude/run-claude`](../../tools/tillr-run/backends/claude/run-claude) and [`claude/landing.go`](../../tools/tillr-run/claude/landing.go)):** when `roles` is empty, appends `--disallowed-tools "Agent" "Task"`; when `roles` is non-empty, passes `--agents <lane-dir>/claude-agents.json` and validates `Agent` / `Task` tool calls (`subagent_type` and `model`) in `tillr-run claude-landing pre-tool-use` against `<lane-dir>/subagents.json`, returning `permissionDecision: "deny"` for any disallowed role or model.
+
+---
+
+## 4. Delivery Boundary: Dropping `--path` on Requests and Routing Fork vs Repo (`D-PSS8`)
+
+On 2026-11-20, the owner ruled ([`D-PSS8`](#D-PSS8)):
+
+> *"Do we still need path restrictions on `tillr item request`? If we drop those, it makes the fork boundary cleaner. A step in the workflow can figure out if the change is in the fork or the repo (or both) and route appropriately without the person filing needing to know where the code lives."*
+
+**Built on `HEAD`:**
+
+- [`request.go`](../../tools/tillr-item/request.go) deprecates and ignores `--path` (`f.Paths = nil` in [`item/request.go`](../../tools/tillr-item/item/request.go)).
+- `PlanDelivery` in [`delivery.go`](../../tools/tillr-drain/internal/boundary/delivery.go) inserts the read-only `classify` stage ahead of unanchored requests and workflows, recording `{ "kind": "repo" | "fork" | "both", "fork": "<name>", "write_paths": [...] }`, staging fork runs on `patch/<fork>` under `ReasonForkHeld` and repo runs under `ReasonPathHeld`.
+- `settleDeliveryObstacle` in [`obstacle_route.go`](../../tools/tillr-drain/drain/obstacle_route.go) handles `OBSTACLE: delivery` (`FORK: <name>`) when a repo worker discovers mid-run that the change belongs in a fork (or `"both"`, preserving committed repo work and running the fork piece first), while candidate checks refuse direct `patch/<fork>` edits from a repo run.
+
+---
+
+## 5. Recorded Ruling: Same-Model Review and Verification
+
+On 2026-11-20 ([`D-PSS1`](#D-PSS1)), the owner noted: *"Doesn't review also run in the same session now so it's the same model?"*
+
+**Built on `HEAD` (`D-PSS5`, *designer's decision implementing `D-PSS1`; the owner may overturn this*):**
+
+- In [`verify_return.go`](../../tools/tillr-drain/drain/verify_return.go), `verifyBuildSession` routes a `verify` stage's `not-done` refusal back to the writing builder's `WorkerSession` (resuming the warm session with the verifier's findings) unless the report carries `plan-wrong:`, which triggers `Replan`.
+- Post-gate holistic diff review before landing (`review` seat, fresh-context independent session vs warm builder return) is owned by [diff review](./tillr-diff-review.md).
+
+---
+
+## 6. Carrying Predecessor Reports Across Workflow Expansion (`D-PSS6`)
+
+When a workflow stage (`plan` in `planned-build@v1` or `scouts` in `scouted-design@v1`) replaces a downstream node via `may_replace`, dropping the predecessor stage's report forced the expanded nodes to re-read files the predecessor had already summarized.
+
+**Built on `HEAD` (`D-PSS6`, *designer's decision; the owner may overturn this*):**
+
+- `proposalPredecessorReport` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go) captures the replacing node's extracted report, and [`node_brief.go`](../../tools/tillr-drain/drain/node_brief.go) renders it as `### Previous stage report` (`PreviousReport` / `PreviousReportText`) in downstream expanded stages (verified in [`planned_build_test.go`](../../tools/tillr-drain/drain/planned_build_test.go)).
+
+---
+
+## 7. Open Question
+
+[`OQ-PSS1`](#OQ-PSS1) and [`OQ-PSS2`](#OQ-PSS2) were ruled by the owner on 2026-11-20 and are recorded in the [Decision Ledger](#decision-ledger). One question remains open:
+
+1. 💬 **OQ-PSS3: May a `build` run's subagent policy permit a read-only `oracle` above the builder's own model, or is the builder's model the strict ceiling for all children?**
+
+   Under [`D-PSS4`](#D-PSS4) and [`D-PSS7`](#D-PSS7), a `build` run spawns read-only `scout` children on a fast model and write-capable `worker` children on a mini model that can escalate up to the parent builder's own model (`req.Route()`). When `build` itself runs on a mid-tier model profile and hits a subtle cross-cutting invariant, two policies are possible:
+
+   - **A — Strict parent-model ceiling.** No child role on `build` may use a model tier above the parent `build` run's own selected model (`worker` escalates up to `parent_model`, and `oracle` is not in `seat_subagents["build"]`). If the parent builder itself is outclassed, it reports `OBSTACLE: seat` (`TRIED:`, `MISSING:`) so the drain's `policy.Escalate["build"]` ladder ([escalation ladder](./escalation-ladder.md)) moves the whole item to a stronger backend visibly in the store.
+   - **B — Permit a bounded read-only `oracle` exception.** Allow `seat_subagents["build"]` to include a read-only `oracle` role mapped in `Backend.Subagents["oracle"]` to a frontier reasoning model above `parent_model`, capped at one call per run (`max_calls: 1` enforced in `subagent-policy.ts` and `claude-landing pre-tool-use`) before the builder falls back to `OBSTACLE: seat`.
+
+   <!-- vantage: question id=OQ-PSS3 leaning="A — keeps all cross-tier escalation above the builder seat visible to tillr-drain via OBSTACLE: seat and backend-policy.json rather than hidden inside subagent calls." -->
+
+   _Leaning:_ A — keeps all cross-tier escalation above the builder seat visible to `tillr-drain` via `OBSTACLE: seat` and `backend-policy.json` rather than hidden inside subagent calls.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
 
 ---
 
 ## Decision Ledger
 
-`D-PSS1`, [`OQ-PSS1`](#OQ-PSS1), [`OQ-PSS2`](#OQ-PSS2), `D-PSS7` and `D-PSS8` are owner rulings. `D-PSS2` through `D-PSS6` are engineering decisions marked as the designer's under [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger); the owner may overturn any of them.
-
-| ID | Ruling / Decision | Date | Settled in | Built |
+| ID | Provenance & Decision | Date | Settled in | Built on `HEAD` |
 | :--- | :--- | :--- | :--- | :--- |
-| D-PSS1 | **Owner ruling.** The same model may review or verify its own work. Independence comes from a fresh session with different context, a review brief and goal, and optionally a different effort level, never from a ban on matching the writer's model. | 2026-11-19 | [Section 5](#5-recorded-ruling-same-model-review-and-verification) | Partly: the store allows a same-model judge ([`OQ-JL2`](./tillr-judge-and-lifecycle.md#decision-ledger)) |
-| <a id="OQ-PSS1"></a>[`OQ-PSS1`](#OQ-PSS1) | **Owner ruling.** `tillr item request` stops choosing a seat and workflow at filing: `--workflow` and the `planned-build@v1` default are dropped and `--seat` stays only as an override. Dispatch infers `design` when `allowed_paths` lies wholly inside `docs/design/`, and otherwise starts on `build` (`single-worker@v1`), routing a design-changing request to `design` on turn 1 (`D-PSS2`). | 2026-11-20 | [Section 1.3](#13-unseated-request-filing-oq-pss1-and-design-escalation-for-blockless-requests-d-pss2) | No: `RequestDefaultWorkflow` in `tools/tillr-item/item/request.go` maps `build` to `planned-build@v1`, and the command takes `--workflow` |
-| <a id="OQ-PSS2"></a>[`OQ-PSS2`](#OQ-PSS2) | **Owner ruling.** Retire the separate upfront `plan` step (`planned-build@v1`) in favor of builder-led execution: items start directly on `build` (`single-worker@v1`), fan out through tillr-controlled subagents (`D-PSS3`, `D-PSS4`, `D-PSS7`), and escalate oversized tasks with `OBSTACLE: seat`. Closes [`OQ-PT8`](./tillr-planning-node-model-tiering.md#OQ-PT8). | 2026-11-20 | [Section 2.2](#22-the-alternatives-compared), [Section 2.3](#23-retiring-the-separate-plan-step-for-builder-led-execution-oq-pss2) | No: `config/tillr/workflows/planned-build@v1.json` is the default for a build request |
-| D-PSS7 | **Owner ruling.** Which subagents and model tiers a builder may use is controlled by tillr, not left to whatever the interactive settings offer. Whether that control is a strict ceiling at the build tier is [`OQ-PSS3`](#OQ-PSS3). | 2026-11-20 | [Section 3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3) | No |
-| D-PSS2 | **Designer's decision; the owner may overturn this.** A request with no document block routes `definition`, `fence`, exhausted `seat`, and `owner` obstacles to the `design` seat with write access to `docs/design/`. `design` either answers from recorded rulings and returns the request to `build`, or commits a design document with open questions. | 2026-11-20 | [Section 1.3](#13-unseated-request-filing-oq-pss1-and-design-escalation-for-blockless-requests-d-pss2) | Partly: `requestObstacleDesignInstruction` in `tools/tillr-drain/drain/obstacle.go` briefs the design seat for a request's `definition`, `owner` and `seat` obstacles; the `fence` case is not there |
-| D-PSS3 | **Designer's decision; the owner may overturn this.** A builder that fans work out uses in-session harness subagents (observed child nodes under [`D-GP12`](./tillr-graph-is-the-path.md#decision-ledger)), not mid-run node replacement. | 2026-11-20 | [Section 3.1](#31-drain-nodes-vs-harness-subagents-d-pss3) | Partly: child sessions are recorded (`run.children-recorded`); tier enforcement is not built |
-| D-PSS4 | **Designer's decision; the owner may overturn this.** Builder fan-out has three tiers derived only from the active seat policy: Tier 1 read-only, Tier 2 implementation and review at or below the builder's tier, Tier 3 judgement and design under [`OQ-PSS3`](#OQ-PSS3). `tillr-drain` stages the table, the adapters enforce it at tool dispatch, and the run's record is checked afterwards. | 2026-11-20 | [Section 3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3) | No |
-| D-PSS5 | **Designer's decision; the owner may overturn this.** Verification and review run in their own session without overwriting the lane's `session-id` or abandoning the candidate. Uncovered criteria and code findings return to the last writer's retained session (`D-JL10`, `D-DR9`); undecidable or design contradictions route to `design` (`D-PSS2`); an identical repeat waits on the owner ([`OQ-DR2`](./tillr-diff-review.md#decision-ledger)). | 2026-11-20 | [Section 4.2](#42-returning-verification-and-review-objections-to-the-writers-retained-session-d-pss5) | Partly: a `verify-not-done` ending resumes its `WorkerSession` unless the findings say the plan was wrong (`Replan` in `tools/tillr-drain/drain/returned.go`) |
-| D-PSS6 | **Designer's decision; the owner may overturn this.** A stage with no wired input receives its predecessor's report whenever the predecessor produced no wired output file, so a stage that may propose a graph and does not (such as `open` before `write` in `scouted-design@v1`) still hands on what it read. | 2026-11-20 | [Section 2.1](#21-what-a-no-split-plan-step-costs) | Yes: node input staging in `tools/tillr-drain/drain/node_outputs.go` falls back to `PreviousReport` when no input path is wired |
-| D-PSS8 | **Owner ruling.** Whether an item is fork work, repository work, or both is decided after filing; no filing can be wrong in a way that misdirects later work. Filing takes words and optional `--path` hints and refuses an entry naming a lane's fork checkout. Delivery is classified at the first step, a mid-run `OBSTACLE: delivery` restages and continues without waiting for the operator, and a candidate whose run moved a fork's delivery branch is refused before the gate ([`D-PT9`](./tillr-planning-node-model-tiering.md#59-deciding-fork-versus-repository-delivery-at-plan-time), [`D-JL15`](./tillr-judge-and-lifecycle.md#48-planning-time-fork-delivery-the-delivery-obstacle-and-patch-branch-refusal-d-jl15)). | 2026-11-19 | [Section 1.2](#12-why-seat-and-workflow-belong-to-execution-not-filing) | Not verified here; see the two linked sections |
-
----
-
-## Open Questions
-
-1. 💬 **OQ-PSS3: Under tillr's subagent control, should a `build` run have a strict ceiling at the `build` tier or permit a named exception such as one read-only higher-tier call per run?**
-
-   Tillr controls which subagents and model tiers a builder may invoke from the active seat policy (`D-PSS7`, [Section 3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3)). Still undecided is whether that control caps builder subagents strictly at the `build` tier or permits a narrow read-only higher-tier exception before a stuck builder escalates the run.
-
-   - **A — Strict ceiling at the `build` tier.** Builders may spawn only Tier 1 read-only (`scout`) and Tier 2 implementation and review (`delegate`, `worker`, `reviewer`) subagents; higher-tier subagents (`oracle`, `designer`) are disallowed, and work exceeding the `build` model escalates via `OBSTACLE: seat` so the drain schedules and records it.
-   - **B — Named exception: allow at most one read-only higher-tier `oracle` call per `build` run.** Keeps `designer` and all higher-tier writers disallowed, while letting a stuck builder ask one read-only Tier 3 `oracle` question in-session before declaring `OBSTACLE: seat`, adding judgement-model spend inside build runs.
-
-   <!-- vantage: question id=OQ-PSS3 leaning="A — keeps all higher-tier spend scheduled and visible at the drain level via OBSTACLE: seat and D-PSS2 rather than spent inside child subagent calls." -->
-
-   _Leaning:_ A — keeps all higher-tier spend scheduled and visible at the drain level via `OBSTACLE: seat` and `D-PSS2` rather than spent inside child subagent calls.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+| <a id="D-PSS1"></a>`D-PSS1` | **Owner ruling.** Quoted verbatim: *"Why was scout asked to decide between build and design?"*; *"Anything that changes a design decision should be done by designer first, then implemented after."*; *"Most tasks are build tasks which shouldn't require a separate planning step."*; *"Should builder have subagents and spawn scouts and workers? The worker could use a mini model and escalate to the full model if needed."*; *"Doesn't review also run in the same session now so it's the same model?"* | 2026-11-20 | [§1.1](#11-the-owners-2026-11-20-rulings) | Partly (`D-PSS5` built; request defaults, `DesignDecisionRule`, and subagent policy unbuilt) |
+| <a id="D-PSS2"></a>`D-PSS2` | **Designer's decision; the owner may overturn this.** `build` never edits `docs/design/` (`DesignDocumentRule`) and checks governing `docs/design/` decisions on turn 1 (`DesignDecisionRule`), raising `OBSTACLE: definition` (including on filed requests when policy maps `design`) so `design` updates `docs/` first and returns to a fresh `build` session. **Rejected:** letting `build` silently alter a settled design decision in code without a design record. | 2026-11-20 | [§1.4](#14-turn-1-design-escalation-from-build-d-pss1-d-pss2) | Partly (`DesignDocumentRule` and filed-request `ObstacleDefinition` -> `design` built; `DesignDecisionRule` unbuilt) |
+| <a id="D-PSS3"></a>`D-PSS3` | **Designer's decision; the owner may overturn this.** Intra-item exploration and bounded file edits inside one `build` session use harness subagents (`scout`, `worker`) instead of `planned-build@v1 -> build-pieces@v1`, while `run.child-session` records each child's `model` and `usage_cost_usd` at completion. Cross-commit work still uses `<topic>-plan.md` or `tillr item split`. **Rejected:** multi-node drain expansion for single-commit intra-item fan-out. | 2026-11-20 | [§3.1](#31-why-subagents-replace-single-item-build-piecesv1-without-replacing-companion-plans-d-pss3), [§3.2](#32-child-session-model-and-cost-telemetry-d-pss3-d-pss4-designer-specification) | Partly (`run.child-session` lifecycle built; `model` and `usage_cost_usd` fields unbuilt) |
+| <a id="D-PSS4"></a>`D-PSS4` | **Designer's decision; the owner may overturn this.** Builder fan-out uses three model tiers (`build` parent orchestrator, read-only `scout` child, and mini `worker` child escalating to the parent's `req.Route()` model), staged as `<lane-dir>/subagents.json` and enforced mechanically by `run-pi` (`--subagents-model-settings` + `allowedAgents`) and `run-claude` (`--agents` + `--disallowed-tools` + `PreToolUse`). **Rejected:** prompt-only instructions asking workers not to spawn stronger models. | 2026-11-20 | [§3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3) | No (waits on [`OQ-PSS3`](#OQ-PSS3)) |
+| <a id="D-PSS5"></a>`D-PSS5` | **Designer's decision; the owner may overturn this.** Workflow `verify` returns `verify-not-done` to the writer's `WorkerSession` (`verifyBuildSession` in `verify_return.go`) unless `plan-wrong:` triggers `Replan`; post-gate diff review belongs to [diff review](./tillr-diff-review.md). | 2026-11-20 | [§5](#5-recorded-ruling-same-model-review-and-verification) | Yes |
+| <a id="D-PSS6"></a>`D-PSS6` | **Designer's decision; the owner may overturn this.** When a stage replaces a downstream node via `may_replace`, `proposalPredecessorReport` carries the replacing stage's report into downstream node briefs as `PreviousReportText`. **Rejected:** forcing expanded nodes to re-discover predecessor findings from scratch. | 2026-11-20 | [§6](#6-carrying-predecessor-reports-across-workflow-expansion-d-pss6) | Yes |
+| <a id="D-PSS7"></a>`D-PSS7` | **Owner ruling** (with designer schema in [§3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3)). Quoted verbatim: *"The tiering configuration should probably be tillr policy since the whole goal of tillr's seats is to abstract away what models are running in what roles."* Designer schema separates `Policy.seat_subagents` (per-seat allowed child roles) from `Backend.subagents` (per-backend child role models). | 2026-11-20 | [§3.3](#33-the-three-tier-fan-out-structure-and-who-enforces-it-d-pss4-d-pss7-oq-pss3) | No (waits on [`OQ-PSS3`](#OQ-PSS3)) |
+| <a id="D-PSS8"></a>`D-PSS8` | **Owner ruling.** Quoted verbatim: *"Do we still need path restrictions on `tillr item request`? If we drop those, it makes the fork boundary cleaner. A step in the workflow can figure out if the change is in the fork or the repo (or both) and route appropriately without the person filing needing to know where the code lives."* | 2026-11-20 | [§4](#4-delivery-boundary-dropping---path-on-requests-and-routing-fork-vs-repo-d-pss8) | Yes |
+| <a id="OQ-PSS1"></a>[`OQ-PSS1`](#OQ-PSS1) | **Owner ruling.** Question: *"Should `tillr item request` stop choosing a seat and workflow at filing, letting the first step classify?"* Owner's verbatim answer: *"A"* (*"Unseated filing; first step classifies. Infer `design` when fenced only to `docs/design/`; else start on `build` (`single-worker@v1`), escalating design changes on turn 1 (`D-PSS2`) or building in 1 run. Drop `--workflow`; keep `--seat` only as an override."*). With `allowed_paths` retired by `R-VO2`, [§1.3](#13-unseated-request-filing-and-classify-driven-design-inference-oq-pss1-designer-specification) reads `write_paths` from `PlanDelivery`'s `classify` stage. | 2026-11-20 | [§1.3](#13-unseated-request-filing-and-classify-driven-design-inference-oq-pss1-designer-specification) | No (staged in companion plan tasks `request-filing-defaults` and `classify-design-seat-routing`) |
+| <a id="OQ-PSS2"></a>[`OQ-PSS2`](#OQ-PSS2) | **Owner ruling.** Question: *"Should `planned-build@v1` be retired for build requests while keeping a lightweight `classify` step?"* Owner's verbatim answer: *"A"* (*"Retire `planned-build@v1` for build requests; keep lightweight `classify`."*). [§2](#2-retiring-planned-buildv1-on-build-requests-while-keeping-companion-plan-planning-oq-pss2) switches `RequestDefaultWorkflow["build"]` to `"single-worker@v1"` while keeping `planned-build@v1.json` installed for `item-design-*` planning on `seat = "plan"` ([`OQ-QM3`](./tillr-queue-mirrors-designs.md#OQ-QM3)). | 2026-11-20 | [§2](#2-retiring-planned-buildv1-on-build-requests-while-keeping-companion-plan-planning-oq-pss2) | No (staged in companion plan task `request-filing-defaults`) |
+| [`OQ-PSS3`](#OQ-PSS3) | **Open owner question.** Strict parent-model ceiling (`A`) vs one-shot read-only `oracle` exception above the parent builder's model (`B`). | — | [§7](#7-open-question) | Open (holds companion plan task `subagent-policy-and-enforcement`) |
