@@ -88,6 +88,32 @@ func (l *Loop) nodeBaseOnCandidate(ctx context.Context, target, itemBase, head, 
 	return nodeBase
 }
 
+// workStartBase answers the commit the lane's work started at. A recorded base the lane's
+// HEAD descends from is that commit. One it does not descend from (a later trunk tip)
+// is not: a diff from it lists the trunk's own changes in reverse. A lane restored from the
+// item pin started at the pin, so that answers when HEAD descends from it; otherwise no
+// start is known and the answer is HEAD, so nothing is reported that the run did not write.
+func (l *Loop) workStartBase(ctx context.Context, lane, runID, target, base string) string {
+	if base == "" {
+		return base
+	}
+	head, err := l.revParse(ctx, target, "HEAD")
+	if err != nil {
+		return base
+	}
+	if onHead, err := containsCommit(ctx, target, base, head); err != nil || onHead {
+		return base
+	}
+	if itemID, err := l.preservationItem(ctx, runID); err == nil {
+		if pin, err := l.revParse(ctx, target, itemPinRef(itemID)+"^{commit}"); err == nil {
+			if onHead, err := containsCommit(ctx, target, pin, head); err == nil && onHead {
+				return pin
+			}
+		}
+	}
+	return head
+}
+
 func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reason string) error {
 	if runID == "" {
 		return nil
@@ -112,6 +138,7 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 	}
 	target := l.laneTarget(lane)
 	base = l.baseInCheckout(ctx, lane, base)
+	base = l.workStartBase(ctx, lane, runID, target, base)
 	ref := preservedPrefix + runID
 	refs, err := l.git(ctx, target, "for-each-ref", "--format=%(refname)", ref)
 	if err != nil {

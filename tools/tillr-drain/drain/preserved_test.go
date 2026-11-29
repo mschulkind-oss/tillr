@@ -140,3 +140,76 @@ func TestPinStoresAnOverlongRunIDUnderItsDigest(t *testing.T) {
 		t.Fatalf("pin = %s, want %s", got, off)
 	}
 }
+
+// A blocked run that wrote nothing, in a lane whose recorded base is a later trunk tip the
+// lane's commit does not descend from, preserves nothing: a diff from that base would list
+// the trunk's changes in reverse.
+func TestAbandonFromBaseAheadOfLaneHeadPreservesNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('run-a','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	})
+	tip := conflictTestCommit(t, f.root, "trunk-only.txt", "later trunk\n", "advance trunk")
+	if got := runGit(t, l.laneTarget("lane-1"), "rev-parse", "HEAD"); got == tip {
+		t.Fatal("the lane must sit behind the trunk tip")
+	}
+	if stop := l.abandonFromBase(ctx, "lane-1", "run-a", l.headOf(ctx, "lane-1"), tip, "blocked"); stop != "" {
+		t.Fatal(stop)
+	}
+	if out := runGit(t, f.root, "for-each-ref", "refs/tillr/preserved/"); out != "" {
+		t.Fatalf("preserved refs written for a run that wrote nothing: %s", out)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		events, err := r.Events(0)
+		if err != nil {
+			return err
+		}
+		for _, e := range events {
+			if e.Kind == "drain.work-preserved" {
+				t.Fatalf("settlement reported preserved work: %s", e.Payload)
+			}
+		}
+		return nil
+	})
+}
+
+// A run that committed its own work in a lane restored from the item pin, whose recorded
+// base is a later trunk tip, preserves only what it wrote: the summary is measured from the
+// pin, not from the trunk tip.
+func TestAbandonFromBaseAheadOfLaneHeadPreservesOnlyTheRunsOwnCommit(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('run-a','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	})
+	target := l.laneTarget("lane-1")
+	if err := writeItemPin(ctx, l.git, f.root, "item-a", runGit(t, target, "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	tip := conflictTestCommit(t, f.root, "trunk-only.txt", "later trunk\n", "advance trunk")
+	conflictTestCommit(t, target, "run-work.txt", "the run's work\n", "run work")
+	if stop := l.abandonFromBase(ctx, "lane-1", "run-a", l.headOf(ctx, "lane-1"), tip, "blocked"); stop != "" {
+		t.Fatal(stop)
+	}
+	body := runGit(t, f.root, "show", "-s", "--format=%B", "refs/tillr/preserved/run-a")
+	var p struct {
+		Files []struct{ Path string }
+	}
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Files) != 1 || p.Files[0].Path != "run-work.txt" {
+		t.Fatalf("preserved files = %+v, want only run-work.txt", p.Files)
+	}
+}

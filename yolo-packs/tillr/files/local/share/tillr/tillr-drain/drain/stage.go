@@ -452,9 +452,10 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 					endRead()
 					return Externalf("restoring collected worktree for %s: %v", spec.ItemID, rErr)
 				}
-			} else if spec.KeptHeadSHA == "" && (spec.Returned != nil || spec.DesignContinuationHead != "" || (spec.RetryCandidate != nil && len(spec.RetryCandidate.ReplayConflict) == 0)) {
-				// Kept work that would not replay is not restored from the item pin: the
-				// retry starts the workflow again on the trunk.
+			} else if spec.KeptHeadSHA == "" && (spec.Returned != nil || spec.DesignContinuationHead != "") {
+				// A retry candidate with no kept head is never restored from the item pin:
+				// the run records the trunk tip as its base, and a lane at the pin does not
+				// descend from it. The retry starts the workflow again on the trunk.
 				if pinned, pErr := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}"); pErr == nil {
 					if sha := strings.TrimSpace(pinned); sha != "" {
 						worktreeSpec.BaseSHA = sha
