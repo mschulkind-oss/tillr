@@ -1170,11 +1170,11 @@ item is closed, resolved elsewhere, landed or removed, and either holds:
   deleted is absent there. A save with a staged-index second parent (`^2`) must pass for that
   parent too.
 - **`custody-transferred`:** the operator recorded where the work went with
-  `tillr-drain dispose-ended <run> --root . --sha <commit at the ref> --disposition promote
-  --target-item <item>` (kept as `promoted to <item>` until that item is finished or removed),
-  or `--disposition hold --hold-ref refs/tillr/held/<name>` (or `refs/heads/recovery/<name>`),
-  which pins the save at that ref if absent and requires an existing ref to hold the same
-  commit. The disposition is bound to the commit: a moved ref is un-disposed again.
+  `tillr-drain dispose-ended`, naming the run, the commit at the ref, and a disposition: promote
+  to a target item (kept as `promoted to <item>` until that item is finished or removed), or
+  hold at a ref under `refs/tillr/held/` or `refs/heads/recovery/`, which pins the save at that
+  ref if absent and requires an existing ref to hold the same commit. The disposition is bound
+  to the commit: a moved ref is un-disposed again.
 
 `dispose-ended` appends `drain.ended-work-disposed` on the run. Deleting unsaved bytes (a
 `drop` disposition) is not offered.

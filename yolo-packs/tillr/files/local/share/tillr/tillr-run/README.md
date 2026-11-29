@@ -154,6 +154,7 @@ TILLR_SESSION_MODE        Always: new for fresh/non-resumable sessions, resume f
 TILLR_RESUME_PROMPT_FILE  Always: the continuation prompt path, empty for a fresh execution.
 TILLR_PAUSE_REQUEST       Always: the request-file path in this run's scratch directory.
 TILLR_PROGRESS_FILE       Always: the progress file in this run's scratch directory; workers append one criterion claim per line.
+TILLR_EVIDENCE_FILE       Only when the drain staged a snapshot: the path of evidence.json in this run's scratch directory, the established check results (JSON) the drain writes before the run starts or resumes; read-only for the worker; otherwise unset.
 TILLR_CHILD_SESSIONS_ROOT Always: the pi-subagents directory in this run's scratch directory, where the pi adapter's child sessions are discovered.
 TILLR_CHILD_SESSIONS_MARKER Always: the child-sessions-recorded marker path in this run's scratch directory; its presence reports child-session recording, and its absence means not recorded.
 TILLR_HARNESS_RECORD_FILE Always: the harness-record file in this run's scratch directory; an adapter writes one line naming the chosen binary, recorded on runs.harness.
