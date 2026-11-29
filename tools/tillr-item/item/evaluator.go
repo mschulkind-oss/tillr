@@ -64,7 +64,12 @@ func readEvaluator(r *store.Reader, id string) (EvaluatorBinding, []string, erro
 		return reject("persisted graph is invalid JSON")
 	}
 	slot := graph.Exit.EvaluatorSlot
-	if slot == "" || !slices.Contains(graph.Exit.RequiresNodes, slot) {
+	if slot == "" {
+		// No explicit evaluator_slot: the default post-gate landing review (D-DR5)
+		// may retire verification-only criteria and nothing else.
+		return EvaluatorBinding{Workflow: workflow, GraphSHA256: CriterionHash(raw)}, []string{ClaimVerification}, nil
+	}
+	if !slices.Contains(graph.Exit.RequiresNodes, slot) {
 		return reject("evaluator must be named and required")
 	}
 	var classes []string

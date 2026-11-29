@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -18,6 +19,12 @@ type JudgeOptions struct {
 	EvaluatorBinding
 	ItemID, Head, Tree, Actor, JudgedActor, Landed string
 	At                                             time.Time
+	// ChangedPaths are the candidate's changed paths, resolved by the caller from
+	// Git. A top-level diff finding must name one of them.
+	ChangedPaths []string
+	// LandingReview marks the post-gate landing review: a pass then also needs an
+	// examined record that leaves no changed path unread.
+	LandingReview bool
 }
 
 // JudgeOutput is the written verdict file defined by tillr-judge-and-lifecycle.md
@@ -31,7 +38,39 @@ type JudgeOutput struct {
 	EarlierFindingFates EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
 	Examined            *VerdictExamined    `json:"examined,omitempty"`
 	SiblingGaps         SiblingGaps         `json:"sibling_gaps,omitempty"`
+	// Findings are the landing review's diff findings (tillr-diff-review.md Section 5.2).
+	Findings []DiffFinding `json:"findings,omitempty"`
 }
+
+// The closed set of diff finding categories. A category is half of the evidence key,
+// so adding one is a change to tillr-diff-review.md.
+const (
+	DiffAccidental      = "accidental"
+	DiffRemovedCheck    = "removed-check"
+	DiffSecret          = "secret"
+	DiffBug             = "bug"
+	DiffMissingTest     = "missing-test"
+	DiffMessageMismatch = "message-mismatch"
+	DiffUnrelated       = "unrelated"
+)
+
+// DiffFinding is one thing the landing review objects to in the diff.
+type DiffFinding struct {
+	Category string `json:"category"`
+	Path     string `json:"path"`
+	Line     int    `json:"line"`
+	What     string `json:"what"`
+	Why      string `json:"why"`
+}
+
+func validDiffCategory(category string) bool {
+	switch category {
+	case DiffAccidental, DiffRemovedCheck, DiffSecret, DiffBug, DiffMissingTest, DiffMessageMismatch, DiffUnrelated:
+		return true
+	}
+	return false
+}
+
 type JudgeEntry struct {
 	CriterionID   string          `json:"criterion_id"`
 	CriterionHash string          `json:"criterion_hash"`
@@ -85,6 +124,33 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 	}
 	if output.Outcome != "pass" && output.Outcome != "fail" {
 		return reject("judge-outcome", "outcome must be pass or fail")
+	}
+	changed := make(map[string]bool, len(o.ChangedPaths))
+	for _, p := range o.ChangedPaths {
+		changed[p] = true
+	}
+	for i, f := range output.Findings {
+		switch {
+		case !validDiffCategory(f.Category):
+			return reject("finding-category", fmt.Sprintf("finding %d: category %q is not one of the closed set", i+1, f.Category))
+		case strings.TrimSpace(f.Path) == "" || strings.TrimSpace(f.What) == "" || strings.TrimSpace(f.Why) == "":
+			return reject("finding-field", fmt.Sprintf("finding %d: path, what and why must be non-empty", i+1))
+		case f.Line <= 0:
+			return reject("finding-field", fmt.Sprintf("finding %d: line must be a positive number", i+1))
+		case !changed[f.Path]:
+			return reject("finding-path", fmt.Sprintf("finding %d: path %q is not a changed path of the candidate", i+1, f.Path))
+		}
+	}
+	if output.Outcome == "pass" {
+		if len(output.Findings) > 0 {
+			return reject("outcome-pass", "pass requires no diff finding")
+		}
+		if output.Examined != nil && (!output.Examined.Whole || len(output.Examined.UnexaminedPaths) > 0) {
+			return reject("outcome-pass", "pass requires every changed path examined")
+		}
+		if o.LandingReview && output.Examined == nil {
+			return reject("outcome-pass", "a landing review pass needs examined to state that every changed path was read")
+		}
 	}
 	exists, err := itemExists(ctx, r, o.ItemID)
 	if err != nil {
@@ -175,8 +241,8 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 			return reject("criterion-missing", "missing criterion "+c.CriterionID)
 		}
 	}
-	if len(criteria) == 0 {
-		return reject("criterion-missing", "item carries no criteria")
+	if len(output.Findings) > 0 && result.Outcome == "pass" {
+		result.Outcome = VerdictNotDone
 	}
 	if output.Outcome == "fail" && result.Outcome == "pass" {
 		return reject("judge-outcome", "fail requires a non-done verdict")

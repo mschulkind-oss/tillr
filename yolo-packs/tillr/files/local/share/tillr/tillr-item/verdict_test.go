@@ -329,8 +329,9 @@ func TestGrantIssueCommandAndJudgeFlagAreRetired(t *testing.T) {
 }
 
 func TestPersistedEvaluatorDefinitionFaults(t *testing.T) {
+	// A graph with no evaluator_slot is not a fault: it selects the default landing
+	// review (TestDefaultLandingReviewEvaluator in package item).
 	for _, graph := range []string{
-		`{}`,
 		strings.Replace(selectedGraph, `"read_only"`, `"write"`, 1),
 		strings.Replace(selectedGraph, `"requires_nodes":["verify"]`, `"requires_nodes":[]`, 1),
 		strings.Replace(selectedGraph, `["verification-only"]`, `[]`, 1),

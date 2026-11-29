@@ -31,5 +31,6 @@
   "completes": "landing",
   "retention": "keep",
   "brief_template": "",
+  "document_paths": ["docs/**/*.md"],
   "hooks": null
 }

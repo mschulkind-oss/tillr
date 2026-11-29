@@ -44,8 +44,12 @@ type Definition struct {
 	Retention       string             `json:"retention"`
 	BriefTemplate   string             `json:"brief_template"`
 	DefaultCriteria []DefaultCriterion `json:"default_criteria,omitempty"`
-	Hooks           *Hooks             `json:"hooks"`
-	Observability   *Observability     `json:"observability,omitempty"`
+	// DocumentPaths are repository-relative glob patterns for prose a person
+	// reads and no program builds or runs. A landing whose every changed path
+	// matches one is a documents-only landing.
+	DocumentPaths []string       `json:"document_paths,omitempty"`
+	Hooks         *Hooks         `json:"hooks"`
+	Observability *Observability `json:"observability,omitempty"`
 }
 
 // DefaultCriterion is a criterion declared by a charter to apply to items
@@ -296,6 +300,11 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("default_criteria[%d].claim_class: unknown claim class %q", i, c.ClaimClass)
 		}
 	}
+	for i, pattern := range d.DocumentPaths {
+		if !validDocumentPath(pattern) {
+			return fmt.Errorf("document_paths[%d]: must be a non-empty relative pattern with no leading /, .. segment or backslash, got %q", i, pattern)
+		}
+	}
 	if d.Observability != nil {
 		if d.Observability.ProgressEvent != "" {
 			if strings.TrimSpace(d.Observability.ProgressEvent) == "" || strings.TrimSpace(d.Observability.ProgressEvent) != d.Observability.ProgressEvent {
@@ -344,4 +353,13 @@ func validRulePackPath(rp string) bool {
 		}
 	}
 	return true
+}
+
+// validDocumentPath accepts a non-blank repository-relative pattern: no leading
+// slash, no backslash, and no ".." segment.
+func validDocumentPath(pattern string) bool {
+	if strings.TrimSpace(pattern) == "" || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
+		return false
+	}
+	return !slices.Contains(strings.Split(pattern, "/"), "..")
 }

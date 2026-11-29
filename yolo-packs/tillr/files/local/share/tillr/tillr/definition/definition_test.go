@@ -197,6 +197,7 @@ func TestGitLandingLiteralValues(t *testing.T) {
 		},
 		Prerequisites: []string{"design-document", "design-questions", "owner-clean"},
 		Completes:     "landing", Retention: "keep", BriefTemplate: "", Hooks: nil,
+		DocumentPaths: []string{"docs/**/*.md"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("embedded definition:\n got %+v\nwant %+v", got, want)
@@ -307,5 +308,24 @@ func TestNameOnlyInOneConstantAndOnlyLifecycleConsumers(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("name occurrences = %d, want 1", count)
+	}
+}
+
+func TestDocumentPaths(t *testing.T) {
+	withPaths := func(paths string) string {
+		return strings.Replace(sample, `"completes":"hook"`, `"document_paths":`+paths+`,"completes":"hook"`, 1)
+	}
+	d, err := Read(strings.NewReader(withPaths(`["docs/**/*.md","notes/*.txt"]`)))
+	if err != nil || !reflect.DeepEqual(d.DocumentPaths, []string{"docs/**/*.md", "notes/*.txt"}) {
+		t.Fatalf("valid document_paths: %+v, %v", d.DocumentPaths, err)
+	}
+	for _, bad := range []string{`[""]`, `["  "]`, `["/docs/*.md"]`, `["../docs/*.md"]`, `["docs/../x.md"]`, `["docs\\*.md"]`, `[null]`} {
+		if _, err := Read(strings.NewReader(withPaths(bad))); err == nil {
+			t.Fatalf("document_paths %s accepted", bad)
+		}
+	}
+	landing, err := GitLanding()
+	if err != nil || !reflect.DeepEqual(landing.DocumentPaths, []string{"docs/**/*.md"}) {
+		t.Fatalf("landing document_paths: %+v, %v", landing.DocumentPaths, err)
 	}
 }
