@@ -190,9 +190,7 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 			if err != nil {
 				return err
 			}
-			if same, ok := l.sharesRepository(ctx, target); ok && same {
-				p.Repository = l.cfg.Root
-			}
+			p.Repository = l.preservedRepository(ctx, target)
 			args := []string{"commit-tree", snapshot.tree, "-p", snapshot.head}
 			if snapshot.indexTree != snapshot.head && snapshot.indexTree != snapshot.tree {
 				staged, err := l.git(ctx, target, "commit-tree", snapshot.indexTree, "-p", snapshot.head, "-m", "Staged contents of settled run "+runID)
@@ -240,9 +238,7 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 			if err != nil {
 				return err
 			}
-			if same, ok := l.sharesRepository(ctx, target); ok && same {
-				p.Repository = l.cfg.Root
-			}
+			p.Repository = l.preservedRepository(ctx, target)
 			headTree, err := l.revParse(ctx, target, "HEAD^{tree}")
 			if err != nil {
 				return err
@@ -255,6 +251,9 @@ func (l *Loop) preserveWorkFromBase(ctx context.Context, lane, runID, base, reas
 	}
 	if !exists || old != nil {
 		return nil
+	}
+	if err := l.copyPreservedRef(ctx, target, p); err != nil {
+		return err
 	}
 	if err := appendJudgment(ctx, l.cfg.Store, workPreservedKind, "run", runID, p.ForEvent(), l.cfg.Now().UTC()); err != nil {
 		return err
@@ -290,6 +289,35 @@ func (l *Loop) preservationItem(ctx context.Context, runID string) (string, erro
 		return "", fmt.Errorf("identifying dirty run %s: %w", runID, err)
 	}
 	return itemID, nil
+}
+
+// preservedRepository names where a preserved ref is kept: the main repository. A lane
+// worktree shares it, so the ref is already there. A fork lane checkout is a repository of
+// its own under .forks/lanes/, which the worktree collector deletes with the lane, so the
+// ref is copied into the main repository (copyPreservedRef) before the settlement event
+// names it; the collector never deletes the main repository. A target whose repository
+// cannot be read keeps its own name.
+func (l *Loop) preservedRepository(ctx context.Context, target string) string {
+	if _, ok := l.sharesRepository(ctx, target); ok {
+		return l.cfg.Root
+	}
+	return target
+}
+
+// copyPreservedRef fetches p.Ref, with the commits it holds, from a separate lane checkout
+// into p.Repository. The fetch never forces: a different commit already at that ref in the
+// main repository is an error rather than an overwrite.
+func (l *Loop) copyPreservedRef(ctx context.Context, target string, p PreservedWork) error {
+	if p.Repository == "" || filepath.Clean(p.Repository) == filepath.Clean(target) {
+		return nil
+	}
+	if same, ok := l.sharesRepository(ctx, target); !ok || same {
+		return nil
+	}
+	if _, err := l.git(ctx, p.Repository, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", target, p.Ref+":"+p.Ref); err != nil {
+		return Externalf("copying %s from %s into %s: %v", p.Ref, target, p.Repository, err)
+	}
+	return nil
 }
 
 // writePreservedRef keeps the full per-file record in the commit message, never in
