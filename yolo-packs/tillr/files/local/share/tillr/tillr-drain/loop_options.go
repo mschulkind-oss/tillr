@@ -184,62 +184,99 @@ func resolveLaneLimitOptions(explicit map[string]bool, cliMaxAgents, cliLanes in
 	return 2, false, sourceBuiltinDefault, "", nil
 }
 
-func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, err error) {
+// resolvePolicyAndProfileOptions walks every policy rung (D-DSP15) and reports the rungs
+// above the chosen one that named nothing. An active rung that fails, or a lookup that
+// finds no usable policy, refuses with the per-rung report (D-DSP16).
+func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, skipped []string, err error) {
+	ref, names, refs, src, det, handled, err := resolveUpperRungs(root, explicit, cliPolicy, cliProfile, cliProfiles, s)
+	if err != nil {
+		return "", nil, nil, "", "", nil, withRungReport(err, activeUpperRung(explicit, s), nil)
+	}
+	if handled {
+		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, rungIndex(src), nil)
+		}
+		return ref, names, refs, src, det, skippedRungs(src), nil
+	}
+	ref, names, refs, src, handled, found, err := resolveFallbackRungs()
+	if err != nil {
+		return "", nil, nil, "", "", nil, withRungReport(err, 3, found)
+	}
+	if handled {
+		return ref, names, refs, src, "", skippedRungs(src), nil
+	}
+	defaultPolicy := filepath.Join(root, "config", "tillr", "backend-policy.json")
+	if _, statErr := os.Stat(defaultPolicy); statErr == nil {
+		if err := refuseHeldOrExample(defaultPolicy, nil, nil); err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 5, found)
+		}
+		return defaultPolicy, nil, nil, sourceBuiltinDefault, "", skippedRungs(sourceBuiltinDefault), nil
+	}
+	if drain.CommandOnlyWorkflows(root) {
+		return "", nil, nil, sourceBuiltinDefault, "", skippedRungs(sourceBuiltinDefault), nil
+	}
+	found[5] = defaultPolicy + " does not exist"
+	return "", nil, nil, "", "", nil, withRungReport(drain.Usagef("no usable backend policy: no rung names one"), -1, found)
+}
+
+// resolveUpperRungs walks the rungs down to the environment. handled is false when none
+// of them names a policy.
+func resolveUpperRungs(root string, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, handled bool, err error) {
 	// 1. Command-line option (--policy wins over --profile / --profiles; --profile and --profiles together are refused).
 	if explicit["profile"] && explicit["profiles"] {
-		return "", nil, nil, "", "", drain.Usagef("--profile and --profiles cannot both be set; set one")
+		return "", nil, nil, "", "", false, drain.Usagef("--profile and --profiles cannot both be set; set one")
 	}
 	if explicit["policy"] {
 		if strings.TrimSpace(cliPolicy) == "" {
-			return "", nil, nil, "", "", drain.Usagef("loop needs nonempty --policy")
+			return "", nil, nil, "", "", false, drain.Usagef("loop needs nonempty --policy")
 		}
-		return cliPolicy, nil, nil, sourceOption, "--policy", nil
+		return cliPolicy, nil, nil, sourceOption, "--policy", true, nil
 	}
 	if explicit["profiles"] {
 		names, err := drain.ParseProfileList(cliProfiles)
 		if err != nil {
-			return "", nil, nil, "", "", drain.Usagef("--profiles %q: %v", cliProfiles, err)
+			return "", nil, nil, "", "", false, drain.Usagef("--profiles %q: %v", cliProfiles, err)
 		}
 		refs, err := drain.ResolveProfilePaths(names)
 		if err != nil {
-			return "", nil, nil, "", "", drain.Usagef("--profiles %q: %v", cliProfiles, err)
+			return "", nil, nil, "", "", false, drain.Usagef("--profiles %q: %v", cliProfiles, err)
 		}
-		return refs[0], names, refs, sourceOption, "--profiles", nil
+		return refs[0], names, refs, sourceOption, "--profiles", true, nil
 	}
 	if explicit["profile"] {
 		if !settings.ValidProfileName(cliProfile) {
-			return "", nil, nil, "", "", drain.Usagef("--profile %q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", cliProfile)
+			return "", nil, nil, "", "", false, drain.Usagef("--profile %q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", cliProfile)
 		}
 		resolved, err := drain.ResolveProfilePath(cliProfile)
 		if err != nil {
-			return "", nil, nil, "", "", err
+			return "", nil, nil, "", "", false, err
 		}
-		return resolved, []string{cliProfile}, []string{resolved}, sourceOption, "--profile", nil
+		return resolved, []string{cliProfile}, []string{resolved}, sourceOption, "--profile", true, nil
 	}
 	// 2. Workspace .tillr.toml ([drain] policy wins over [drain] profile / [drain] profiles).
 	if s.Drain.PolicySet {
-		return filepath.Join(root, filepath.FromSlash(s.Drain.Policy)), nil, nil, sourceSettings, "drain.policy", nil
+		return filepath.Join(root, filepath.FromSlash(s.Drain.Policy)), nil, nil, sourceSettings, "drain.policy", true, nil
 	}
 	if s.Drain.ProfilesSet {
 		refs, err := drain.ResolveProfilePaths(s.Drain.Profiles)
 		if err != nil {
-			return "", nil, nil, "", "", drain.Usagef(".tillr.toml drain.profiles=%v: %v", s.Drain.Profiles, err)
+			return "", nil, nil, "", "", false, drain.Usagef(".tillr.toml drain.profiles=%v: %v", s.Drain.Profiles, err)
 		}
-		return refs[0], append([]string(nil), s.Drain.Profiles...), refs, sourceSettings, "drain.profiles", nil
+		return refs[0], append([]string(nil), s.Drain.Profiles...), refs, sourceSettings, "drain.profiles", true, nil
 	}
 	if s.Drain.Profile != "" {
 		resolved, err := drain.ResolveProfilePath(s.Drain.Profile)
 		if err != nil {
-			return "", nil, nil, "", "", drain.Usagef(".tillr.toml drain.profile=%q: %v", s.Drain.Profile, err)
+			return "", nil, nil, "", "", false, drain.Usagef(".tillr.toml drain.profile=%q: %v", s.Drain.Profile, err)
 		}
-		return resolved, []string{s.Drain.Profile}, []string{resolved}, sourceSettings, "drain.profile", nil
+		return resolved, []string{s.Drain.Profile}, []string{resolved}, sourceSettings, "drain.profile", true, nil
 	}
 	// 3. Environment variable (TILLR_DRAIN_POLICY wins over TILLR_DRAIN_PROFILE / TILLR_DRAIN_PROFILES).
 	if rawPolicy, ok := os.LookupEnv("TILLR_DRAIN_POLICY"); ok {
 		if strings.TrimSpace(rawPolicy) == "" {
-			return "", nil, nil, "", "", drain.Usagef("environment variable TILLR_DRAIN_POLICY=%q: must not be empty", rawPolicy)
+			return "", nil, nil, "", "", false, drain.Usagef("environment variable TILLR_DRAIN_POLICY=%q: must not be empty", rawPolicy)
 		}
-		return rawPolicy, nil, nil, sourceEnv, "TILLR_DRAIN_POLICY", nil
+		return rawPolicy, nil, nil, sourceEnv, "TILLR_DRAIN_POLICY", true, nil
 	}
 	rawProfile, hasProfile := os.LookupEnv("TILLR_DRAIN_PROFILE")
 	rawProfiles, hasProfiles := os.LookupEnv("TILLR_DRAIN_PROFILES")
@@ -247,7 +284,7 @@ func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPo
 		var singleName string
 		if hasProfile {
 			if !settings.ValidProfileName(rawProfile) {
-				return "", nil, nil, "", "", drain.Usagef("environment variable TILLR_DRAIN_PROFILE=%q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", rawProfile)
+				return "", nil, nil, "", "", false, drain.Usagef("environment variable TILLR_DRAIN_PROFILE=%q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", rawProfile)
 			}
 			singleName = rawProfile
 		}
@@ -255,32 +292,27 @@ func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPo
 		if hasProfiles {
 			parsed, err := drain.ParseProfileList(rawProfiles)
 			if err != nil {
-				return "", nil, nil, "", "", drain.Usagef("environment variable TILLR_DRAIN_PROFILES=%q: %v", rawProfiles, err)
+				return "", nil, nil, "", "", false, drain.Usagef("environment variable TILLR_DRAIN_PROFILES=%q: %v", rawProfiles, err)
 			}
 			listNames = parsed
 		}
 		if hasProfile && hasProfiles {
 			if len(listNames) != 1 || listNames[0] != singleName {
-				return "", nil, nil, "", "", drain.Usagef("environment variables TILLR_DRAIN_PROFILE=%q and TILLR_DRAIN_PROFILES=%q disagree; set one", rawProfile, rawProfiles)
+				return "", nil, nil, "", "", false, drain.Usagef("environment variables TILLR_DRAIN_PROFILE=%q and TILLR_DRAIN_PROFILES=%q disagree; set one", rawProfile, rawProfiles)
 			}
 		}
 		if hasProfiles {
 			refs, err := drain.ResolveProfilePaths(listNames)
 			if err != nil {
-				return "", nil, nil, "", "", drain.Usagef("environment variable TILLR_DRAIN_PROFILES=%q: %v", rawProfiles, err)
+				return "", nil, nil, "", "", false, drain.Usagef("environment variable TILLR_DRAIN_PROFILES=%q: %v", rawProfiles, err)
 			}
-			return refs[0], listNames, refs, sourceEnv, "TILLR_DRAIN_PROFILES", nil
+			return refs[0], listNames, refs, sourceEnv, "TILLR_DRAIN_PROFILES", true, nil
 		}
 		resolved, err := drain.ResolveProfilePath(singleName)
 		if err != nil {
-			return "", nil, nil, "", "", drain.Usagef("environment variable TILLR_DRAIN_PROFILE=%q: %v", rawProfile, err)
+			return "", nil, nil, "", "", false, drain.Usagef("environment variable TILLR_DRAIN_PROFILE=%q: %v", rawProfile, err)
 		}
-		return resolved, []string{singleName}, []string{resolved}, sourceEnv, "TILLR_DRAIN_PROFILE", nil
+		return resolved, []string{singleName}, []string{resolved}, sourceEnv, "TILLR_DRAIN_PROFILE", true, nil
 	}
-	// 4. Built-in default: <root>/config/tillr/backend-policy.json.
-	defaultPolicy := filepath.Join(root, "config", "tillr", "backend-policy.json")
-	if _, statErr := os.Stat(defaultPolicy); !os.IsNotExist(statErr) || !drain.CommandOnlyWorkflows(root) {
-		return defaultPolicy, nil, nil, sourceBuiltinDefault, "", nil
-	}
-	return "", nil, nil, sourceBuiltinDefault, "", nil
+	return "", nil, nil, "", "", false, nil
 }

@@ -1,4 +1,5 @@
 {
+  "example": true,
   "about": "An example tillr backend policy: which adapter program and model fill each seat (the role a run plays). The loop reads this path when no --policy is given. The model names here are placeholders, so no run can start on this file as shipped: copy it, put in the models your credentials reach, and name your copy with --policy. The adapters read none of this file; the drain reads it at staging and puts the values on the adapter's argv. `default_backend` fills an item that names no seat, `seats` maps each seat to a backend, `escalate` lists the backends a failed build moves through, and `backends` declares each adapter with its model and effort. The claude, agy and muse rows are declared and mapped to no seat, to show the row each adapter takes; agy carries its effort inside the model name and takes no effort key.",
   "default_backend": "pi-build",
   "seats": {
@@ -49,36 +50,36 @@
   },
   "backends": {
     "pi": {
-      "adapter": "tools/tillr-run/backends/pi/run-pi",
+      "adapter": "run-pi",
       "model": "example-vendor/model-large",
       "effort": "medium"
     },
     "pi-designer": {
-      "adapter": "tools/tillr-run/backends/pi/run-pi",
+      "adapter": "run-pi",
       "model": "example-vendor/model-frontier",
       "effort": "medium"
     },
     "pi-build": {
-      "adapter": "tools/tillr-run/backends/pi/run-pi",
+      "adapter": "run-pi",
       "model": "example-vendor/model-medium",
       "effort": "medium"
     },
     "pi-scout": {
-      "adapter": "tools/tillr-run/backends/pi/run-pi",
+      "adapter": "run-pi",
       "model": "example-vendor/model-small",
       "effort": "medium"
     },
     "claude": {
-      "adapter": "tools/tillr-run/backends/claude/run-claude",
+      "adapter": "run-claude",
       "model": "example-claude-model",
       "effort": "medium"
     },
     "agy": {
-      "adapter": "tools/tillr-run/backends/agy/run-agy",
+      "adapter": "run-agy",
       "model": "example-agy-model-medium"
     },
     "muse": {
-      "adapter": "tools/tillr-run/backends/muse/run-muse",
+      "adapter": "run-muse",
       "model": "example-muse-model",
       "effort": "high"
     }

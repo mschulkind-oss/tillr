@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr/settings"
+)
+
+// Sources the two per-user fallback rungs report (D-DSP15), between the environment and
+// <root>/config/tillr/backend-policy.json.
+const (
+	sourceUserDefault  = "user-default"
+	sourceSoleProfile  = "sole-profile"
+	userDefaultFile    = "drain.json"
+	rungCountForReport = 6
+)
+
+// rungNames lists the lookup rungs from highest to lowest, indexed by rungIndex.
+var rungNames = [rungCountForReport]string{
+	"command line (--policy, --profiles, --profile)",
+	".tillr.toml ([drain] policy, profiles, profile)",
+	"environment (TILLR_DRAIN_POLICY, TILLR_DRAIN_PROFILES, TILLR_DRAIN_PROFILE)",
+	"<config-dir>/" + userDefaultFile,
+	"sole profile in <config-dir>",
+	"<root>/config/tillr/backend-policy.json",
+}
+
+func rungIndex(source string) int {
+	switch source {
+	case sourceOption:
+		return 0
+	case sourceSettings:
+		return 1
+	case sourceEnv:
+		return 2
+	case sourceUserDefault:
+		return 3
+	case sourceSoleProfile:
+		return 4
+	}
+	return 5
+}
+
+// skippedRungs names the rungs above the one that chose the policy: each named nothing.
+func skippedRungs(source string) []string {
+	return append([]string(nil), rungNames[:rungIndex(source)]...)
+}
+
+// withRungReport appends the per-rung findings to a refusal, so an operator sees every
+// place the resolver looked (D-DSP16). stop is the rung that refused, or -1 when every
+// rung was consulted and none named a usable policy. Rungs above stop report found[i]
+// (or that they name nothing); stop is marked; rungs below it were never consulted.
+func withRungReport(err error, stop int, found map[int]string) error {
+	var b strings.Builder
+	b.WriteString(err.Error())
+	b.WriteString("\nrungs checked, highest first:")
+	for i, name := range rungNames {
+		what := found[i]
+		switch {
+		case stop >= 0 && i > stop:
+			what = "not consulted"
+		case i == stop:
+			what = "refused: the rung names something unusable (see above)"
+		case what == "":
+			what = "names nothing"
+		}
+		fmt.Fprintf(&b, "\n  %d. %s: %s", i+1, name, what)
+	}
+	return drain.Usagef("%s", b.String())
+}
+
+// activeUpperRung is the rung resolveUpperRungs acted on (and so failed on) given the
+// settings it saw: the highest of the command line, .tillr.toml and the environment
+// that sets anything.
+func activeUpperRung(explicit map[string]bool, s settings.Settings) int {
+	if explicit["policy"] || explicit["profile"] || explicit["profiles"] {
+		return 0
+	}
+	if s.Drain.PolicySet || s.Drain.ProfilesSet || s.Drain.Profile != "" {
+		return 1
+	}
+	return 2
+}
+
+// refuseHeldOrExample loads each chosen policy and refuses a held or example one. A policy
+// that does not load is left for the loader's own diagnostic.
+func refuseHeldOrExample(ref string, names, refs []string) error {
+	if len(refs) == 0 {
+		if p, err := drain.LoadPolicy(ref); err == nil && p != nil {
+			return p.RefuseDispatch("policy " + ref)
+		}
+		return nil
+	}
+	for i, r := range refs {
+		if p, err := drain.LoadPolicy(r); err == nil && p != nil {
+			if err := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// policyStartLine is the stderr line naming the policy the loop took, the rung that
+// chose it, and the rungs above it that named nothing.
+func policyStartLine(ref, source, detail string, skipped []string) string {
+	by := source
+	if detail != "" {
+		by += " " + detail
+	}
+	line := fmt.Sprintf("loop: policy %s chosen by %s", ref, by)
+	if len(skipped) == 0 {
+		return line + "; skipped rungs: none"
+	}
+	return line + "; skipped rungs: " + strings.Join(skipped, "; ")
+}
+
+type userDefault struct {
+	Profile  string   `json:"profile,omitempty"`
+	Profiles []string `json:"profiles,omitempty"`
+}
+
+// resolveUserDefaultRung reads <config-dir>/drain.json. ok is false when the file is
+// absent (the rung is skipped); any other problem is a refusal.
+func resolveUserDefaultRung(configDir string) (names, refs []string, ok bool, err error) {
+	path := filepath.Join(configDir, userDefaultFile)
+	raw, readErr := os.ReadFile(path)
+	if os.IsNotExist(readErr) {
+		return nil, nil, false, nil
+	}
+	if readErr != nil {
+		return nil, nil, false, drain.Usagef("reading %s: %v", path, readErr)
+	}
+	var doc userDefault
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, nil, false, drain.Usagef("%s is not valid JSON of the form {\"profile\": \"<name>\"} or {\"profiles\": [\"<name>\", ...]}: %v", path, err)
+	}
+	if dec.More() {
+		return nil, nil, false, drain.Usagef("%s holds more than one JSON document", path)
+	}
+	switch {
+	case doc.Profile != "" && len(doc.Profiles) > 0:
+		return nil, nil, false, drain.Usagef("%s sets both \"profile\" and \"profiles\"; set one", path)
+	case doc.Profile != "":
+		if !settings.ValidProfileName(doc.Profile) {
+			return nil, nil, false, drain.Usagef("%s profile %q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", path, doc.Profile)
+		}
+		names = []string{doc.Profile}
+	case len(doc.Profiles) > 0:
+		names, err = drain.ParseProfileList(strings.Join(doc.Profiles, ","))
+		if err != nil {
+			return nil, nil, false, drain.Usagef("%s profiles: %v", path, err)
+		}
+	default:
+		return nil, nil, false, drain.Usagef("%s names no \"profile\" or \"profiles\"", path)
+	}
+	refs, err = drain.ResolveProfilePaths(names)
+	if err != nil {
+		return nil, nil, false, drain.Usagef("%s: %v", path, err)
+	}
+	for i, ref := range refs {
+		p, err := drain.LoadPolicy(ref)
+		if err != nil {
+			return nil, nil, false, drain.Usagef("%s profile %q: %v", path, names[i], err)
+		}
+		if err := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); err != nil {
+			return nil, nil, false, drain.Usagef("%s: %v", path, err)
+		}
+	}
+	return names, refs, true, nil
+}
+
+// resolveSoleProfileRung selects the one valid, non-held, non-example profile in
+// configDir. It reports what it found; ok is false unless exactly one qualifies.
+func resolveSoleProfileRung(configDir string) (name, ref, found string, ok bool) {
+	all, err := drain.ListProfileNames(configDir)
+	if err != nil {
+		return "", "", fmt.Sprintf("cannot read %s: %v", configDir, err), false
+	}
+	var ready []string
+	for _, n := range all {
+		p, err := drain.LoadPolicy(filepath.Join(configDir, "backend-policy."+n+".json"))
+		if err != nil || p == nil || p.Hold != nil || p.Example {
+			continue
+		}
+		ready = append(ready, n)
+	}
+	switch len(ready) {
+	case 1:
+		return ready[0], filepath.Join(configDir, "backend-policy."+ready[0]+".json"), "", true
+	case 0:
+		return "", "", fmt.Sprintf("%d profile file(s) in %s, none ready", len(all), configDir), false
+	}
+	return "", "", fmt.Sprintf("%d ready profiles in %s (%s); choose one", len(ready), configDir, strings.Join(ready, ", ")), false
+}
+
+// resolveFallbackRungs walks the two per-user rungs below the environment. handled is
+// false when neither names a policy. found carries what each rung saw, for the report.
+func resolveFallbackRungs() (ref string, names, refs []string, source string, handled bool, found map[int]string, err error) {
+	found = map[int]string{}
+	configDir, cdErr := drain.ResolveConfigDir()
+	if cdErr != nil {
+		found[3] = cdErr.Error()
+		found[4] = cdErr.Error()
+		return "", nil, nil, "", false, found, nil
+	}
+	names, refs, ok, err := resolveUserDefaultRung(configDir)
+	if err != nil {
+		found[3] = err.Error()
+		return "", nil, nil, "", false, found, err
+	}
+	if ok {
+		return refs[0], names, refs, sourceUserDefault, true, found, nil
+	}
+	found[3] = filepath.Join(configDir, userDefaultFile) + " is absent"
+	name, soleRef, what, ok := resolveSoleProfileRung(configDir)
+	if ok {
+		return soleRef, []string{name}, []string{soleRef}, sourceSoleProfile, true, found, nil
+	}
+	found[4] = what
+	return "", nil, nil, "", false, found, nil
+}

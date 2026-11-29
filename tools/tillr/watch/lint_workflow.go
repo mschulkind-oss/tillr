@@ -713,9 +713,17 @@ type lintBackend struct {
 	HarnessArgs    []string `json:"harness_args,omitempty"`
 }
 
+type lintHold struct {
+	Reason    string   `json:"reason"`
+	DependsOn []string `json:"depends_on,omitempty"`
+}
+
 type lintPolicy struct {
 	source         string
 	About          string                     `json:"about,omitempty"`
+	Summary        string                     `json:"summary,omitempty"`
+	Hold           *lintHold                  `json:"hold,omitempty"`
+	Example        bool                       `json:"example,omitempty"`
 	DefaultBackend string                     `json:"default_backend"`
 	Seats          map[string]json.RawMessage `json:"seats,omitempty"`
 	ReadOnlySeats  []string                   `json:"read_only_seats,omitempty"`

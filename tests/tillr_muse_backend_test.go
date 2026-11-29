@@ -302,16 +302,19 @@ func TestPolicyAndModelIDScan(t *testing.T) {
 	if _, ok := policy.Backends[policy.DefaultBackend]; !ok {
 		t.Fatalf("default_backend %q not in backends", policy.DefaultBackend)
 	}
-	knownAdapters := make(map[string]bool)
+	// An adapter is the built-in "run-<dialect>" name, which resolves to the
+	// tools/tillr-run/backends/<dialect>/run-<dialect> executable.
+	knownAdapters := make(map[string]string)
 	for name := range dialects {
-		knownAdapters["tools/tillr-run/backends/"+name+"/run-"+name] = true
+		knownAdapters["run-"+name] = "tools/tillr-run/backends/" + name + "/run-" + name
 	}
 	var ids []string
 	for name, entry := range policy.Backends {
-		if !knownAdapters[entry.Adapter] {
+		resolved, ok := knownAdapters[entry.Adapter]
+		if !ok {
 			t.Fatalf("%s: unknown adapter %q", name, entry.Adapter)
 		}
-		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(entry.Adapter)))
+		info, err := os.Stat(filepath.Join(root, filepath.FromSlash(resolved)))
 		if err != nil || info.Mode()&0o111 == 0 {
 			t.Fatalf("%s: adapter not executable", name)
 		}

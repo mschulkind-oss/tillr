@@ -327,6 +327,21 @@ exit 2. When a higher rung sets an option, lower rungs for that option are not c
 `TILLR_DRAIN_<OPTION>` variable or `.tillr.toml` key with a value the option would refuse stops
 the start with exit 2 and names the source and the value; it is never skipped.
 
+For the policy, two per-user rungs sit between the environment and
+`<root>/config/tillr/backend-policy.json`. `<config-dir>/drain.json` (`user-default`) holds
+`{"profile": "<name>"}` or `{"profiles": ["<name>", ...]}`; a malformed file or a missing, held or
+example target stops the start with exit 2, and an absent file skips the rung. When it names
+nothing, the one valid, non-held, non-example `backend-policy.<name>.json` in `<config-dir>`
+(`sole-profile`) is taken; zero or two or more such files skip the rung. Both rungs only read
+`<config-dir>`. A start prints one stderr line naming the policy file, the rung that chose it, and
+the rungs above it that named nothing (`--check` prints it too). With no usable policy, or when an
+active rung fails, the start exits 2 and lists every rung with what it found.
+
+A profile with a `hold` block (`reason`, optional `depends_on`) and any policy with
+`"example": true` are refused with exit 2 by `loop` (including `--check`) and `examine`, whichever
+rung selected them; `why --policy` still loads an example policy read-only. A profile's one-line
+description is its `summary`, falling back to `about`.
+
 `tillr-drain keep` and `tillr-drain keep --restart` pass `TILLR_DRAIN_*` through unchanged
 and supply default `--gate`, `--land`, `--verdict`, and `--brief-template` flags only when not
 already set in `extra`, `.tillr.toml`, or `TILLR_DRAIN_*`.

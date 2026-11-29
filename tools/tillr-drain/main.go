@@ -1119,7 +1119,7 @@ func loopFace(args []string) int {
 	}
 	*noNotify = noNotifyVal
 
-	resolvedPolicyRef, resolvedProfileNames, resolvedProfileRefs, policySrc, policyDetail, err := resolvePolicyAndProfileOptions(*root, explicitSteps, *policyPath, *profileName, *profileList, repositorySettings)
+	resolvedPolicyRef, resolvedProfileNames, resolvedProfileRefs, policySrc, policyDetail, policySkipped, err := resolvePolicyAndProfileOptions(*root, explicitSteps, *policyPath, *profileName, *profileList, repositorySettings)
 	if err != nil {
 		return failStartup(err)
 	}
@@ -1348,6 +1348,9 @@ func loopFace(args []string) int {
 			if fromInstall {
 				adaptersFromInstall = true
 			}
+			if err := p.RefuseDispatch(fmt.Sprintf("profile %q", resolvedProfileNames[i])); err != nil {
+				return failStartup(wrapProfileErr(i, ref, err))
+			}
 			loadedPolicies = append(loadedPolicies, p)
 			if i == 0 {
 				policy = p
@@ -1377,6 +1380,9 @@ func loopFace(args []string) int {
 			}
 			return failStartup(drain.Usagef("loop needs a policy: %s names none", *policyPath))
 		}
+		if err := policy.RefuseDispatch("policy " + *policyPath); err != nil {
+			return failStartup(err)
+		}
 		adaptersFromInstall, err = policy.CheckAdaptersWithOrigin(*root)
 		if err != nil {
 			if policySrc == sourceEnv {
@@ -1389,6 +1395,13 @@ func loopFace(args []string) int {
 		}
 	}
 
+	policyLine := ""
+	if *policyPath != "" {
+		policyLine = policyStartLine(*policyPath, policySrc, policyDetail, policySkipped)
+	}
+	if !*check && policyLine != "" {
+		fmt.Fprintln(os.Stderr, policyLine)
+	}
 	recordOpt("exit-when-drained", strconv.FormatBool(*exitWhenDrained), exitWhenDrainedSrc, exitWhenDrainedDetail)
 	recordOpt("store", *path, storeSrc, storeDetail)
 	recordOpt("lanes", strconv.Itoa(agentLimit), lanesSrc, lanesDetail)
@@ -1475,6 +1488,9 @@ func loopFace(args []string) int {
 			fmt.Fprintln(os.Stdout, drain.SchemaRollCheckLine)
 		}
 		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
+		if policyLine != "" {
+			fmt.Fprintln(os.Stderr, policyLine)
+		}
 		if line := loop.ProfileStartLine(); line != "" {
 			fmt.Fprintln(os.Stderr, line)
 		}

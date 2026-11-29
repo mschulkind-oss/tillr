@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -86,17 +88,44 @@ func recoveryFace(face string, args []string) int {
 		if *gate == "" || *land == "" || *verdict == "" {
 			return fail(drain.Usagef("examine needs --gate, --land and --verdict: use the same programs as the loop"))
 		}
-		if *policyPath == "" {
-			*policyPath = filepath.Join(*root, "config", "tillr", "backend-policy.json")
+		repositorySettings, err := settings.Read(*root)
+		if err != nil {
+			return fail(drain.Usagef("%v", err))
 		}
-		var err error
-		policy, err = readPolicy(*policyPath)
+		explicit := map[string]bool{}
+		fs.Visit(func(set *flag.Flag) { explicit[set.Name] = true })
+		ref, names, refs, src, detail, skipped, err := resolvePolicyAndProfileOptions(*root, explicit, *policyPath, "", "", repositorySettings)
 		if err != nil {
 			return fail(err)
 		}
-		if policy == nil {
+		if ref == "" {
 			return fail(drain.Usagef("examine needs a backend policy"))
 		}
+		for i, r := range refs {
+			p, err := readPolicy(r)
+			if err != nil {
+				return fail(err)
+			}
+			if err := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); err != nil {
+				return fail(err)
+			}
+			if i == 0 {
+				policy = p
+			}
+		}
+		if len(refs) == 0 {
+			policy, err = readPolicy(ref)
+			if err != nil {
+				return fail(err)
+			}
+			if policy == nil {
+				return fail(drain.Usagef("examine needs a backend policy"))
+			}
+			if err := policy.RefuseDispatch("policy " + ref); err != nil {
+				return fail(err)
+			}
+		}
+		fmt.Fprintln(os.Stderr, policyStartLine(ref, src, detail, skipped))
 		steps.GateProgram, steps.LandProgram, steps.VerdictProgram = *gate, *land, *verdict
 		steps.ItemBin, steps.RunBin = *itemBin, *runBin
 		steps.ReplayProgram, steps.FixerGateProgram = *replay, *fixerGate

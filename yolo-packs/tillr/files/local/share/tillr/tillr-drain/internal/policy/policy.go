@@ -41,6 +41,17 @@ type Backend = run.Backend
 // "whatever policy_ref names". So the policy's shape is drain's own, and Check is the
 // refusal that keeps a dispatch from carrying a request no runner would accept.
 type Policy struct {
+	// About is free prose describing the file; Summary is the one-line description a
+	// profile listing shows (EffectiveSummary falls back to About when it is empty).
+	About   string `json:"about,omitempty"`
+	Summary string `json:"summary,omitempty"`
+	// Hold marks the profile defined and held: every check still validates it, but a
+	// dispatching face refuses to select it until its owner removes the block.
+	Hold *ProfileHold `json:"hold,omitempty"`
+	// Example marks a specimen file (config/tillr/backend-policy.json): read-only faces
+	// may load it, and a dispatching face refuses it.
+	Example bool `json:"example,omitempty"`
+
 	ReadOnlySeats []string          `json:"read_only_seats,omitempty"`
 	SeatPurposes  map[string]string `json:"seat_purposes,omitempty"`
 	Ref           string            `json:"-"` // Source path, when loaded from a file.
@@ -72,6 +83,37 @@ type Policy struct {
 	// (seat_escalation.go). Past its end the design seat plans or splits the item.
 	Escalate map[string][]string `json:"escalate,omitempty"`
 	Backends map[string]Backend  `json:"backends"`
+}
+
+// ProfileHold is the `hold` block of a profile: why the profile is held and what it
+// waits on.
+type ProfileHold struct {
+	Reason    string   `json:"reason"`
+	DependsOn []string `json:"depends_on,omitempty"`
+}
+
+// EffectiveSummary is Summary, or About when the profile has no summary.
+func (p Policy) EffectiveSummary() string {
+	if p.Summary != "" {
+		return p.Summary
+	}
+	return p.About
+}
+
+// RefuseDispatch answers the exit-2 refusal a dispatching face gives a held or example
+// policy, or nil when the policy may dispatch. name is how the caller refers to it.
+func (p Policy) RefuseDispatch(name string) error {
+	if p.Hold != nil {
+		msg := fmt.Sprintf("%s is held: %s", name, p.Hold.Reason)
+		if len(p.Hold.DependsOn) > 0 {
+			msg += " (depends_on: " + strings.Join(p.Hold.DependsOn, ", ") + ")"
+		}
+		return drainmodel.Usagef("%s", msg+"; remove \"hold\" from the file to select it")
+	}
+	if p.Example {
+		return drainmodel.Usagef("%s is an example policy (\"example\": true): copy it, put in models your credentials reach, remove \"example\", and name your copy with --policy or --profile", name)
+	}
+	return nil
 }
 
 const InvalidPolicySeatName = workflow.InvalidPolicySeatName
@@ -250,6 +292,9 @@ func (p Policy) SeatNames() []string {
 // the items it did read (design §2: the override map's rot is refused mechanically rather
 // than left to fall through a silent default).
 func (p Policy) Check() error {
+	if p.Hold != nil && strings.TrimSpace(p.Hold.Reason) == "" {
+		return drainmodel.Usagef("hold.reason must not be empty: say why the profile is held")
+	}
 	for _, seat := range p.ReadOnlySeats {
 		if len(p.SeatList(seat)) == 0 {
 			return drainmodel.Usagef("read_only_seats names seat %q, which the policy does not map", seat)
