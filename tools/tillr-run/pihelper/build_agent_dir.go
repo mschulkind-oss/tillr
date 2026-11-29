@@ -93,8 +93,14 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	agentDirsRoot := resolveAgentDirsRoot(repoRoot)
-	deployedDir := resolveDeployedDir()
+	agentDirsRoot, err := resolveAgentDirsRoot()
+	if err != nil {
+		return err
+	}
+	deployedDir, err := resolveDeployedDir()
+	if err != nil {
+		return err
+	}
 
 	mattRaw, ok := gitShowText(repoRoot, trunkRef, "yolo-packs/matt/pack.json")
 	if !ok {
@@ -105,15 +111,33 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	mattExtTree := gitObjHash(repoRoot, trunkRef, "yolo-packs/matt/files/extensions")
-	mattExtNamesList := gitLSTreeNames(repoRoot, trunkRef, "yolo-packs/matt/files/extensions")
+	mattExtTree, err := gitObjHash(repoRoot, trunkRef, "yolo-packs/matt/files/extensions")
+	if err != nil {
+		return err
+	}
+	var mattExtNamesList []string
+	if mattExtTree != "" {
+		mattExtNamesList, err = gitLSTreeNames(repoRoot, trunkRef, "yolo-packs/matt/files/extensions")
+		if err != nil {
+			return err
+		}
+	}
 	mattExtNames := make(map[string]bool, len(mattExtNamesList))
 	for _, n := range mattExtNamesList {
 		mattExtNames[n] = true
 	}
-	nonMattPackNames := nonMattPackExtensionNames(repoRoot, trunkRef)
-	deployedNonMatt := collectDeployedNonMatt(deployedDir, mattExtNames, nonMattPackNames)
-	piForksListHash := gitObjHash(repoRoot, trunkRef, "bin/pi-forks.list")
+	nonMattPackNames, err := nonMattPackExtensionNames(repoRoot, trunkRef)
+	if err != nil {
+		return err
+	}
+	deployedNonMatt, err := collectDeployedNonMatt(deployedDir, mattExtNames, nonMattPackNames)
+	if err != nil {
+		return err
+	}
+	piForksListHash, err := gitObjHash(repoRoot, trunkRef, "bin/pi-forks.list")
+	if err != nil {
+		return err
+	}
 
 	patched, allDecls, err := resolvePatchedPackages(repoRoot, trunkRef, mattPack, deployedDir)
 	if err != nil {
@@ -233,7 +257,9 @@ func runBuildAgentDir(keyOnly bool, stdout, stderr io.Writer) error {
 
 	if buildErr != nil {
 		_ = os.RemoveAll(stage)
-		_ = writeHeldState(agentDirsRoot, key, buildErr.Error())
+		if heldErr := writeHeldState(agentDirsRoot, key, buildErr.Error()); heldErr != nil {
+			return fmt.Errorf("%w (and recording the held state failed: %v)", buildErr, heldErr)
+		}
 		return buildErr
 	}
 	return nil
@@ -382,10 +408,7 @@ func resolveTrunkRef(repoRoot string) (string, error) {
 	if out, _, code, _ := runGit(repoRoot, "rev-parse", "--verify", "--quiet", trunkRef); code == 0 && strings.TrimSpace(out) != "" {
 		return trunkRef, nil
 	}
-	if out, _, code, _ := runGit(repoRoot, "rev-parse", "--verify", "--quiet", "HEAD"); code == 0 && strings.TrimSpace(out) != "" {
-		return "HEAD", nil
-	}
-	return "", fmt.Errorf("cannot resolve %s or HEAD", trunkRef)
+	return "", fmt.Errorf("cannot resolve trunk ref %s in %s", trunkRef, repoRoot)
 }
 
 func gitShowText(repoRoot, ref, relPath string) (string, bool) {
@@ -396,18 +419,32 @@ func gitShowText(repoRoot, ref, relPath string) (string, bool) {
 	return out, true
 }
 
-func gitObjHash(repoRoot, ref, relPath string) string {
-	out, _, code, _ := runGit(repoRoot, "rev-parse", "--verify", "--quiet", fmt.Sprintf("%s:%s", ref, relPath))
-	if code != 0 {
-		return ""
+// gitObjHash returns the object name of ref:relPath. A path that is absent from the ref
+// is "" with no error; any other git failure is returned with git's own words.
+func gitObjHash(repoRoot, ref, relPath string) (string, error) {
+	out, stderr, code, err := runGit(repoRoot, "rev-parse", "--verify", "--quiet", fmt.Sprintf("%s:%s", ref, relPath))
+	if code == 0 {
+		return strings.TrimSpace(out), nil
 	}
-	return strings.TrimSpace(out)
+	if code == 1 && strings.TrimSpace(stderr) == "" {
+		return "", nil
+	}
+	return "", gitFailure(err, stderr, "rev-parse", "--verify", "--quiet", fmt.Sprintf("%s:%s", ref, relPath))
 }
 
-func gitLSTreeNames(repoRoot, ref, relPath string) []string {
-	out, _, code, _ := runGit(repoRoot, "ls-tree", "--name-only", fmt.Sprintf("%s:%s", ref, relPath))
+func gitFailure(err error, stderr string, args ...string) error {
+	detail := strings.TrimSpace(stderr)
+	if detail == "" && err != nil {
+		detail = err.Error()
+	}
+	return fmt.Errorf("git %s failed: %s", strings.Join(args, " "), detail)
+}
+
+func gitLSTreeNames(repoRoot, ref, relPath string) ([]string, error) {
+	spec := fmt.Sprintf("%s:%s", ref, relPath)
+	out, stderr, code, err := runGit(repoRoot, "ls-tree", "--name-only", spec)
 	if code != 0 {
-		return nil
+		return nil, gitFailure(err, stderr, "ls-tree", "--name-only", spec)
 	}
 	var names []string
 	for _, line := range strings.Split(out, "\n") {
@@ -415,13 +452,13 @@ func gitLSTreeNames(repoRoot, ref, relPath string) []string {
 			names = append(names, line)
 		}
 	}
-	return names
+	return names, nil
 }
 
-func gitLSPackJSONs(repoRoot, ref string) []string {
-	out, _, code, _ := runGit(repoRoot, "ls-tree", "-r", "--name-only", ref, "--", "yolo-packs")
+func gitLSPackJSONs(repoRoot, ref string) ([]string, error) {
+	out, stderr, code, err := runGit(repoRoot, "ls-tree", "-r", "--name-only", ref, "--", "yolo-packs")
 	if code != 0 {
-		return nil
+		return nil, gitFailure(err, stderr, "ls-tree", "-r", "--name-only", ref, "--", "yolo-packs")
 	}
 	var res []string
 	for _, line := range strings.Split(out, "\n") {
@@ -434,34 +471,37 @@ func gitLSPackJSONs(repoRoot, ref string) []string {
 		}
 	}
 	sort.Strings(res)
-	return res
+	return res, nil
 }
 
-func resolveAgentDirsRoot(repoRoot string) string {
-	if override := strings.TrimSpace(os.Getenv("TILLR_PI_AGENT_DIRS_DIR")); override != "" {
-		if abs, err := filepath.Abs(override); err == nil {
-			return abs
-		}
-		return override
+// resolveAgentDirsRoot returns the agent-directories root the run face passed in
+// TILLR_PI_AGENT_DIRS_DIR. It never derives one from the durable or repository directory:
+// a missing root is a refusal, because a root this builder chose would not be the root the
+// adapter reads.
+func resolveAgentDirsRoot() (string, error) {
+	override := strings.TrimSpace(os.Getenv("TILLR_PI_AGENT_DIRS_DIR"))
+	if override == "" {
+		return "", errors.New("agent directories root not set: TILLR_PI_AGENT_DIRS_DIR is unset or empty; the run face passes it")
 	}
-	if durable := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR")); durable != "" {
-		if abs, err := filepath.Abs(durable); err == nil {
-			return filepath.Join(abs, "pi-agent-dirs")
-		}
-		return filepath.Join(durable, "pi-agent-dirs")
+	abs, err := filepath.Abs(override)
+	if err != nil {
+		return "", fmt.Errorf("agent directories root %q: %w", override, err)
 	}
-	return filepath.Join(repoRoot, ".yolo", "durable", "pi-agent-dirs")
+	return abs, nil
 }
 
-func resolveDeployedDir() string {
-	if override := strings.TrimSpace(os.Getenv("TILLR_DEPLOYED_PI_AGENT_DIR")); override != "" {
-		if abs, err := filepath.Abs(override); err == nil {
-			return abs
-		}
-		return override
+// resolveDeployedDir returns the deployed agent directory the run face passed in
+// TILLR_DEPLOYED_PI_AGENT_DIR. It never falls back to $HOME/.pi/agent.
+func resolveDeployedDir() (string, error) {
+	override := strings.TrimSpace(os.Getenv("TILLR_DEPLOYED_PI_AGENT_DIR"))
+	if override == "" {
+		return "", errors.New("agent directory not set: TILLR_DEPLOYED_PI_AGENT_DIR is unset or empty; the run face passes it")
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".pi", "agent")
+	abs, err := filepath.Abs(override)
+	if err != nil {
+		return "", fmt.Errorf("agent directory %q: %w", override, err)
+	}
+	return abs, nil
 }
 
 func atomicWriteJSON(path string, data map[string]any) error {
@@ -543,20 +583,24 @@ func copyFileWithMode(src, dst string) error {
 	return out.Close()
 }
 
-func nonMattPackExtensionNames(repoRoot, trunkRef string) map[string]bool {
+func nonMattPackExtensionNames(repoRoot, trunkRef string) (map[string]bool, error) {
 	names := make(map[string]bool)
-	for _, packRel := range gitLSPackJSONs(repoRoot, trunkRef) {
+	packs, err := gitLSPackJSONs(repoRoot, trunkRef)
+	if err != nil {
+		return nil, err
+	}
+	for _, packRel := range packs {
 		parts := strings.Split(packRel, "/")
 		if len(parts) < 2 || parts[1] == "matt" {
 			continue
 		}
 		raw, ok := gitShowText(repoRoot, trunkRef, packRel)
-		if !ok || raw == "" {
-			continue
+		if !ok {
+			return nil, fmt.Errorf("cannot read %s on %s", packRel, trunkRef)
 		}
 		doc, err := parseJSONC(raw)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("parse %s on %s: %w", packRel, trunkRef, err)
 		}
 		contributes, _ := doc["contributes"].([]any)
 		for _, item := range contributes {
@@ -578,18 +622,24 @@ func nonMattPackExtensionNames(repoRoot, trunkRef string) map[string]bool {
 			}
 		}
 	}
-	return names
+	return names, nil
 }
 
-func collectDeployedNonMatt(deployedDir string, mattExtNames, nonMattPackNames map[string]bool) []deployedNonMattEntry {
+func collectDeployedNonMatt(deployedDir string, mattExtNames, nonMattPackNames map[string]bool) ([]deployedNonMattEntry, error) {
 	extDir := filepath.Join(deployedDir, "extensions")
 	st, err := os.Stat(extDir)
-	if err != nil || !st.IsDir() {
-		return nil
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read deployed extensions %s: %w", extDir, err)
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("deployed extensions path %s is not a directory", extDir)
 	}
 	dirEntries, err := os.ReadDir(extDir)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read deployed extensions %s: %w", extDir, err)
 	}
 	var entries []deployedNonMattEntry
 	for _, entry := range dirEntries {
@@ -603,9 +653,11 @@ func collectDeployedNonMatt(deployedDir string, mattExtNames, nonMattPackNames m
 		if isDir || strings.HasPrefix(name, "yolo-") || nonMattPackNames[name] {
 			linkTarget := ""
 			if entry.Type()&os.ModeSymlink != 0 {
-				if target, err := os.Readlink(entryPath); err == nil {
-					linkTarget = target
+				target, err := os.Readlink(entryPath)
+				if err != nil {
+					return nil, fmt.Errorf("read link %s: %w", entryPath, err)
 				}
+				linkTarget = target
 			}
 			kind := "file"
 			if isDir {
@@ -619,18 +671,21 @@ func collectDeployedNonMatt(deployedDir string, mattExtNames, nonMattPackNames m
 			})
 		}
 	}
-	return entries
+	return entries, nil
 }
 
-func readDeployedSettingsPackages(deployedDir string) []string {
+func readDeployedSettingsPackages(deployedDir string) ([]string, error) {
 	settingsPath := filepath.Join(deployedDir, "settings.json")
 	raw, err := os.ReadFile(settingsPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read %s: %w", settingsPath, err)
 	}
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return nil
+		return nil, fmt.Errorf("parse %s: %w", settingsPath, err)
 	}
 	pkgs, _ := data["packages"].([]any)
 	var out []string
@@ -639,7 +694,7 @@ func readDeployedSettingsPackages(deployedDir string) []string {
 			out = append(out, s)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func parseBranchFromLocator(locator, defaultName string) string {
@@ -651,7 +706,10 @@ func parseBranchFromLocator(locator, defaultName string) string {
 }
 
 func resolvePatchedPackages(repoRoot, trunkRef string, mattPack map[string]any, deployedDir string) ([]patchedPkg, []any, error) {
-	settingsPackages := readDeployedSettingsPackages(deployedDir)
+	settingsPackages, err := readDeployedSettingsPackages(deployedDir)
+	if err != nil {
+		return nil, nil, err
+	}
 	var patched []patchedPkg
 	allDecls := []any{}
 
@@ -699,21 +757,17 @@ func resolvePatchedPackages(repoRoot, trunkRef string, mattPack map[string]any, 
 		if patchBranchVal, hasBranch := c["patch_branch"]; hasBranch {
 			locator, _ := patchBranchVal.(string)
 			branch := parseBranchFromLocator(locator, name)
-			var sourceRepo, seriesKey string
-			for _, cand := range []string{repoRoot, filepath.Join(repoRoot, ".forks", name)} {
-				if _, err := os.Stat(cand); err != nil {
-					continue
+			// The repository's own ref is the only source: a second clone's copy of the
+			// branch is not the series the trunk names.
+			out, stderr, code, gitErr := runGit(repoRoot, "rev-parse", "--verify", "--quiet", fmt.Sprintf("refs/heads/%s^{commit}", branch))
+			seriesKey := strings.TrimSpace(out)
+			if code != 0 || seriesKey == "" {
+				if code > 1 || strings.TrimSpace(stderr) != "" {
+					return nil, nil, fmt.Errorf("cannot resolve patch branch refs/heads/%s for %s in %s: %w", branch, name, repoRoot, gitFailure(gitErr, stderr, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch))
 				}
-				out, _, code, _ := runGit(cand, "rev-parse", "--verify", "--quiet", fmt.Sprintf("refs/heads/%s^{commit}", branch))
-				if code == 0 && strings.TrimSpace(out) != "" {
-					sourceRepo = cand
-					seriesKey = strings.TrimSpace(out)
-					break
-				}
+				return nil, nil, fmt.Errorf("cannot resolve patch branch refs/heads/%s for %s: the ref is missing from %s", branch, name, repoRoot)
 			}
-			if sourceRepo == "" {
-				return nil, nil, fmt.Errorf("cannot resolve patch branch refs/heads/%s for %s", branch, name)
-			}
+			sourceRepo := repoRoot
 			patched = append(patched, patchedPkg{
 				Name:              name,
 				Contribution:      c,
@@ -728,7 +782,10 @@ func resolvePatchedPackages(repoRoot, trunkRef string, mattPack map[string]any, 
 			if !strings.HasPrefix(patchesRel, "yolo-packs/") {
 				patchesRel = "yolo-packs/matt/" + patchesRel
 			}
-			seriesKey := gitObjHash(repoRoot, trunkRef, patchesRel)
+			seriesKey, err := gitObjHash(repoRoot, trunkRef, patchesRel)
+			if err != nil {
+				return nil, nil, err
+			}
 			if seriesKey == "" {
 				return nil, nil, fmt.Errorf("cannot resolve patch series %s for %s", patchesRel, name)
 			}
@@ -814,6 +871,29 @@ func gitArchiveExtract(repoRoot, treeSpec, dst string) error {
 	return nil
 }
 
+// checkPackageBuildDeclared refuses a package contribution that names no `build` command
+// or no `produces` outputs, unless it declares `"buildless": true`: a package with nothing
+// to build says so in its contribution, so a pack that merely forgot the fields is not
+// marked built.
+func checkPackageBuildDeclared(name string, contribution map[string]any) error {
+	if buildless, _ := contribution["buildless"].(bool); buildless {
+		return nil
+	}
+	build, _ := contribution["build"].(string)
+	produces, _ := contribution["produces"].([]any)
+	var missing []string
+	if strings.TrimSpace(build) == "" {
+		missing = append(missing, "build")
+	}
+	if len(produces) == 0 {
+		missing = append(missing, "produces")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("pack contribution for %s lacks %s; add them, or declare \"buildless\": true if the package has nothing to build", name, strings.Join(missing, " and "))
+	}
+	return nil
+}
+
 func materializeAndBuildPackage(pkg patchedPkg, repoRoot, trunkRef, agentDirsRoot string) (string, error) {
 	name := pkg.Name
 	pkgKeyBytes, err := canonicalJSON(map[string]any{
@@ -825,6 +905,10 @@ func materializeAndBuildPackage(pkg patchedPkg, repoRoot, trunkRef, agentDirsRoo
 		return "", err
 	}
 	pkgKey := sha256Hex(pkgKeyBytes)[:16]
+
+	if err := checkPackageBuildDeclared(name, pkg.Contribution); err != nil {
+		return "", err
+	}
 
 	pkgCacheRoot := filepath.Join(agentDirsRoot, ".pkg-cache")
 	pkgCacheDir := filepath.Join(pkgCacheRoot, fmt.Sprintf("%s-%s", name, pkgKey))
@@ -871,7 +955,9 @@ func materializeAndBuildPackage(pkg patchedPkg, repoRoot, trunkRef, agentDirsRoo
 		if _, err := mustRunGit(candDir, "fetch", "-q", pkg.SourceRepo, fmt.Sprintf("+refs/heads/%s:refs/heads/%s", pkg.Branch, pkg.Branch)); err != nil {
 			return "", err
 		}
-		_, _, _, _ = runGit(candDir, "checkout", "-q", "-f", "--detach")
+		if _, err := mustRunGit(candDir, "checkout", "-q", "-f", "--detach"); err != nil {
+			return "", err
+		}
 		if _, err := mustRunGit(candDir, "checkout", "-q", "-f", "-B", "main", fmt.Sprintf("refs/heads/%s", pkg.Branch)); err != nil {
 			return "", err
 		}
@@ -922,7 +1008,9 @@ func materializeAndBuildPackage(pkg patchedPkg, repoRoot, trunkRef, agentDirsRoo
 				return "", err
 			}
 		}
-		_, _, _, _ = runGit(candDir, "fetch", "-q", forksCache)
+		if _, err := mustRunGit(candDir, "fetch", "-q", forksCache); err != nil {
+			return "", err
+		}
 		if _, err := mustRunGit(candDir, "checkout", "-q", "-f", "--detach", baseCommit); err != nil {
 			return "", err
 		}
@@ -1044,11 +1132,11 @@ func findPiCodingAgentPkg() string {
 func verifyExtensionsLoad(stageAgent, agentDirsRoot string) error {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
-		return nil
+		return fmt.Errorf("cannot verify the extensions load: node is not on PATH (%v)", err)
 	}
 	pkgIndex := findPiCodingAgentPkg()
 	if pkgIndex == "" {
-		return nil
+		return errors.New("cannot verify the extensions load: pi's package index (@earendil-works/pi-coding-agent dist/index.js) was not found")
 	}
 	const script = `
 import { pathToFileURL } from "node:url";
@@ -1124,17 +1212,21 @@ process.exit(0);
 	return nil
 }
 
-func readActiveKey(agentDirsRoot string) string {
-	raw, err := os.ReadFile(filepath.Join(agentDirsRoot, "current.json"))
+func readActiveKey(agentDirsRoot string) (string, error) {
+	path := filepath.Join(agentDirsRoot, "current.json")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
 	if err != nil {
-		return ""
+		return "", fmt.Errorf("read %s: %w", path, err)
 	}
 	var data map[string]any
 	if err := json.Unmarshal(raw, &data); err != nil {
-		return ""
+		return "", fmt.Errorf("parse %s: %w", path, err)
 	}
 	k, _ := data["key"].(string)
-	return k
+	return k, nil
 }
 
 func writeOKState(agentDirsRoot, key, keyDir string) error {
@@ -1157,7 +1249,10 @@ func writeOKState(agentDirsRoot, key, keyDir string) error {
 }
 
 func writeHeldState(agentDirsRoot, targetKey, detail string) error {
-	activeKey := readActiveKey(agentDirsRoot)
+	activeKey, err := readActiveKey(agentDirsRoot)
+	if err != nil {
+		return err
+	}
 	return atomicWriteJSON(filepath.Join(agentDirsRoot, "status.json"), map[string]any{
 		"state":      "held",
 		"condition":  buildCondition,

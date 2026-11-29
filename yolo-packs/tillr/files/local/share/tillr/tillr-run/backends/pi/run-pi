@@ -148,6 +148,7 @@ BOARD_DRAIN_SESSION=${session:-${TILLR_RUN_ID:-tillr-lane}}
 export BOARD_DRAIN_BRIEF BOARD_DRAIN_RUN BOARD_DRAIN_SESSION
 
 . "$SELF_DIR/pi-agent-dir.sh"
+[ -n "${PI_CODING_AGENT_DIR:-}" ] || refuse "agent directory not set: PI_CODING_AGENT_DIR is empty after the extension-set selection"
 
 # Isolate persisted child metadata by tillr run, not by the interactive parent's
 # runtime root. Exec consumes Pi's status/history plus sessionFile tool results.
@@ -257,7 +258,7 @@ try {
     # differently from every other session. The one left out is steering-timer, whose
     # tools are an interactive owner's. Measured 2026-11-18 on one first turn: 23354
     # prompt tokens before, 9350 after.
-    agent_dir=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+    agent_dir=$PI_CODING_AGENT_DIR
     set -- "$@" --no-extensions --no-skills --no-context-files --no-prompt-templates
     for extension in "$agent_dir"/extensions/*.ts "$agent_dir"/extensions/*.js; do
         case ${extension##*/} in steering-timer.ts) continue ;; esac
@@ -273,7 +274,7 @@ try {
 else
     unset TILLR_GOAL_BASE
     if [ "${PI_AGENT_DIR_BUILT:-0}" -eq 1 ]; then
-        agent_dir=${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}
+        agent_dir=$PI_CODING_AGENT_DIR
         set -- "$@" --no-extensions
         for extension in "$agent_dir"/extensions/*.ts "$agent_dir"/extensions/*.js; do
             [ -f "$extension" ] && set -- "$@" -e "$extension"

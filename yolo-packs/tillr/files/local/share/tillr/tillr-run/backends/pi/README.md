@@ -100,15 +100,17 @@ probe and the stated list. Running without the feature is a
 sessions stay on the installed `pi`):
 
 1. The verified build for the current pi series key (`<builds>/<key>/home/.local/bin/pi` when `<builds>/<key>/.verified` matches `<key>`).
-2. The previous verified build named in `<builds>/current.json`, when its `.verified` marker matches its key and its binary is executable.
+2. The previous verified build named in `<builds>/current.json`, when its `.verified` marker matches its key and its binary is executable. A series ref that the repository does not hold is a refusal naming the ref.
 3. The installed `pi` on `PATH`.
 
 `tillr-run exec` snapshots `TILLR_PI_BUILDS_DIR` from the caller's durable `pi-builds`
-root before isolating the child's durable directory, and passes `TILLR_HARNESS_RECORD_FILE`
+root before isolating the child's durable directory (in a series checkout, unset is the
+refusal `pi builds root not set`), and passes `TILLR_HARNESS_RECORD_FILE`
 for the run. When [`pi-harness.sh`](./pi-harness.sh) runs a rebuilt `pi` directly rather
 than the container's launcher wrapper, it resolves `PI_CODING_AGENT_DIR` from
-`YOLO_SESSION_HOMES`, sources `~/.config/yolo-agent-env` (`pi.sh` and
-`provider-keys/pi.sh`), sets `NODE_COMPILE_CACHE`, and exports `PI_SUBAGENT_PI_BINARY` to
+`YOLO_SESSION_HOMES`, sources `~/.config/yolo-agent-env` (the session's `pi.sh`, required,
+then `provider-keys/pi.sh` when the session has one; a missing session directory or `pi.sh`
+is a refusal before `pi` starts), sets `NODE_COMPILE_CACHE`, and exports `PI_SUBAGENT_PI_BINARY` to
 the chosen binary so yolo-rendered extensions and `yolo-patched` packages (`pi-subagents`, `pi-background-tasks`) load cleanly and child
 subagents spawn the same binary. The adapter records `<path> (series <key>)` or
 `<real-path> (installed <version>)`, which `tillr-run` persists on `runs.harness`
@@ -137,7 +139,7 @@ list of forks). A repository without them runs on the deployed agent directory.
 ### Content-keyed build (`tillr-run pi-build-agent-dir`)
 
 `tillr-run pi-build-agent-dir` constructs a content-keyed agent directory under
-`TILLR_PI_AGENT_DIRS_DIR` (falling back to the repository's durable agent-dirs root)
+`TILLR_PI_AGENT_DIRS_DIR` (the run face passes it; unset is a refusal, never a derived path)
 from the repository trunk (configured `[trunk] branch`, default `refs/heads/main`, or `HEAD`):
 
 - **Key inputs.** A 12-character SHA-256 key is computed from
@@ -148,7 +150,7 @@ from the repository trunk (configured `[trunk] branch`, default `refs/heads/main
 - **Deployed symlinks.** `sessions`, `auth.json`, `settings.json`, `models.json`, and
   other non-extension/non-`yolo-patched` entries — plus non-matt entries under
   `extensions/` — are symlinked to the deployed agent directory
-  (`TILLR_DEPLOYED_PI_AGENT_DIR` or `~/.pi/agent`) so sessions remain resumable and
+  (`TILLR_DEPLOYED_PI_AGENT_DIR`, which the run face passes from the caller's own agent directory; unset is a refusal `agent directory not set`, never `~/.pi/agent`) so sessions remain resumable and
   credentials, settings, and models stay shared.
 - **Trunk extensions and patched packages.** `yolo-packs/matt/files/extensions` is copied
   from the trunk. Each patched extension package declared in `yolo-packs/matt/pack.json`
@@ -160,8 +162,8 @@ from the repository trunk (configured `[trunk] branch`, default `refs/heads/main
 ### Adapter resolution, attribution, and failure handling
 
 `run-pi` sources [`pi-agent-dir.sh`](./pi-agent-dir.sh) after resolving the repository
-root. When `TILLR_PI_AGENT_DIRS_DIR` is non-empty (or defaulted) in a `matt`-pack
-repository, it exports `PI_CODING_AGENT_DIR` pointing at the built directory; setting
+root. When `TILLR_PI_AGENT_DIRS_DIR` is non-empty in a `matt`-pack
+repository (unset is the refusal `agent directories root not set`), it exports `PI_CODING_AGENT_DIR` pointing at the built directory; setting
 `TILLR_PI_AGENT_DIRS_DIR` to an empty string opts out to the deployed directory.
 
 [`pi-agent-dir.sh`](./pi-agent-dir.sh) writes the selected extension set (agent directory path and key, or
@@ -173,10 +175,14 @@ is launched.
 If a build fails (or `status.json` already records `state: "held"` for the target key),
 `tillr-run pi-build-agent-dir` writes `state: "held"` with condition `pi-extensions-build-failed` and
 mover `land a fix to yolo-packs/matt or patch/<fork> on trunk, or rerun tillr-run pi-build-agent-dir`
-to `status.json`. [`pi-agent-dir.sh`](./pi-agent-dir.sh) preserves and selects the previous verified working
-set from `current.json` (falling back to the deployed directory if none exists), records
-the held condition in `TILLR_EXTENSION_SET_RECORD_FILE`, and reports the condition and
-mover on stderr.
+to `status.json`. [`pi-agent-dir.sh`](./pi-agent-dir.sh) then refuses the run with
+`pi-extensions-build-failed` and the builder's own stderr; it never runs the previous
+set from `current.json` or the deployed directory in its place. If `--key` fails it
+refuses `pi-extensions-key-failed` with the same stderr. The builder also fails (and
+writes no `.verified`) when `node` or pi's package index is missing, when a git, manifest,
+settings or checkout step fails, when the trunk ref or a `patch/<name>` ref is absent from
+the repository (no second clone is read), and when a `yolo-patched` contribution lacks
+`build` or `produces` without declaring `"buildless": true`.
 
 ### Post-landing roll
 

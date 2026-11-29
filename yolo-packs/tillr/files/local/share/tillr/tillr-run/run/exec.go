@@ -426,7 +426,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
 		nonLanding = true
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
 		env = withoutEnv(env, key)
 	}
 	if nonLanding {
@@ -455,6 +455,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		env = append(env, "TILLR_PI_AGENT_DIRS_DIR="+agentDirsDir)
 	}
 	env = append(withoutEnv(env, "TILLR_EXTENSION_SET_RECORD_FILE"), "TILLR_EXTENSION_SET_RECORD_FILE="+extSetPath)
+	// The deployed agent directory is the caller's own: stated by TILLR_DEPLOYED_PI_AGENT_DIR,
+	// else the caller's PI_CODING_AGENT_DIR. Nothing here names $HOME/.pi/agent; with neither
+	// set the variable stays unset and the pi adapter refuses naming it.
+	if deployed := callerDeployedPiAgentDir(); deployed != "" {
+		env = append(env, "TILLR_DEPLOYED_PI_AGENT_DIR="+deployed)
+	}
 	if req.NodeID != "" {
 		env = append(env, "TILLR_NODE_ID="+req.NodeID)
 	}
@@ -1197,4 +1203,13 @@ func readStderrTail(path string) string {
 func statIsFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
+}
+
+// callerDeployedPiAgentDir returns the deployed pi agent directory the caller states, or ""
+// when it states none. It is read from the caller's environment only.
+func callerDeployedPiAgentDir() string {
+	if dir := os.Getenv("TILLR_DEPLOYED_PI_AGENT_DIR"); dir != "" {
+		return dir
+	}
+	return os.Getenv("PI_CODING_AGENT_DIR")
 }

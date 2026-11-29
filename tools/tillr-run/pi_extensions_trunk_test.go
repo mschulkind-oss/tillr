@@ -283,6 +283,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 			"STUB_ENV=" + envFile,
 			"TILLR_PI_AGENT_DIRS_DIR=" + agentDirs,
 			"TILLR_DEPLOYED_PI_AGENT_DIR=" + deployed,
+			"TILLR_PI_BUILDS_DIR=" + filepath.Join(filepath.Dir(agentDirs), "pi-builds"),
 			"TILLR_EXTENSION_SET_RECORD_FILE=" + recFile,
 		}, extraEnv...)...)
 		out, err := cmd.CombinedOutput()
@@ -355,7 +356,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 		t.Fatalf("settings.json must remain a symlink (mode=%v err=%v)", settingsInfo.Mode(), err)
 	}
 
-	// 3. Edit trunk to a broken extension -> build fails, keeps key1, records held status, and resumes session.
+	// 3. Edit trunk to a broken extension -> build fails, refuses rather than holding key1.
 	if err := os.WriteFile(filepath.Join(repo, "yolo-packs", "matt", "files", "extensions", "trunk-ext.ts"), []byte("throw new Error('intentional build failure');\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -382,30 +383,21 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 		"STUB_ENV="+envFile,
 		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
 		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
+		"TILLR_PI_BUILDS_DIR="+filepath.Join(filepath.Dir(agentDirs), "pi-builds"),
 		"TILLR_EXTENSION_SET_RECORD_FILE="+recFile,
 		"TILLR_SESSION_MODE=resume",
 	)
+	// A failed build of the new set refuses; it never falls back to the previously built set.
+	_ = os.Remove(recFile)
 	heldOut, err := cmdHeld.CombinedOutput()
-	if err != nil {
-		t.Fatalf("held fallback run-pi failed: %v\n%s", err, heldOut)
+	if err == nil {
+		t.Fatalf("run-pi must refuse when the extension build fails, got success:\n%s", heldOut)
 	}
 	if !strings.Contains(string(heldOut), "pi-extensions-build-failed") || !strings.Contains(string(heldOut), "mover") {
-		t.Fatalf("expected diagnostic naming pi-extensions-build-failed and mover on stderr, got:\n%s", heldOut)
+		t.Fatalf("expected refusal naming pi-extensions-build-failed and mover, got:\n%s", heldOut)
 	}
-	recHeld, err := os.ReadFile(recFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantHeldRec := wantAgentDir + " (set " + key1 + "; held pi-extensions-build-failed for " + key2 + ")"
-	if strings.TrimSpace(string(recHeld)) != wantHeldRec {
-		t.Fatalf("held record = %q, want %q", strings.TrimSpace(string(recHeld)), wantHeldRec)
-	}
-	heldArgv, err := os.ReadFile(argvFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(heldArgv), "--session\n"+session+"\n") {
-		t.Fatalf("resumed run missing --session %s:\n%s", session, heldArgv)
+	if _, statErr := os.Stat(recFile); statErr == nil {
+		t.Fatalf("a refused build must not record an extension set")
 	}
 
 	// 4. Explicit empty TILLR_PI_AGENT_DIRS_DIR falls back to deployed and records (deployed).

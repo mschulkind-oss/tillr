@@ -419,6 +419,7 @@ for line in sys.stdin.buffer:
 		cmd.Env = append(cmd.Env,
 			"PATH="+strings.Join(cleanDirs, string(os.PathListSeparator)),
 			"YOLO_DURABLE_DIR="+filepath.Join(dir, "durable"),
+			"TILLR_PI_BUILDS_DIR="+buildsDir,
 			"TILLR_PI_ADAPTER_DIR="+filepath.Join(backends, "pi"),
 			"COMPACT_MARKER="+marker,
 			"TRANSCRIPT="+transcript,

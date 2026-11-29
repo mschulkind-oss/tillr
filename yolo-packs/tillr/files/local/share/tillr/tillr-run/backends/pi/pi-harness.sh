@@ -6,6 +6,9 @@
 #   2. Else the previous verified current build in current.json, when present;
 #   3. Else the installed pi on PATH.
 #
+# In a series checkout the builds root (TILLR_PI_BUILDS_DIR) is stated by the run face; unset
+# is a refusal, never a path derived from the durable or repository directory.
+#
 # When sourced with PI_HARNESS_SOURCED=1, defines pi_apply_yolo_session_home,
 # pi_resolve_harness, and pi_prepare_harness_env. When executed as
 # `pi-harness.sh --exec -- <pi-args...>`, resolves and execs pi directly.
@@ -20,6 +23,8 @@ pi_apply_yolo_session_home() {
         [ "$_pi_sh_bin" = pi ] || continue
         [ "$_pi_sh_var" = PI_CODING_AGENT_DIR ] || continue
         if [ -n "$_pi_sh_dir" ]; then
+            [ -d "$_pi_sh_dir" ] ||
+                refuse "the session's pi agent directory $_pi_sh_dir (named by YOLO_SESSION_HOMES) does not exist; the pi session home was not provisioned."
             PI_CODING_AGENT_DIR=$_pi_sh_dir
             export PI_CODING_AGENT_DIR
             break
@@ -96,6 +101,10 @@ _pi_series_root() {
     return 1
 }
 
+# _pi_current_series_key prints the series key for the repository at $1. A series ref that
+# the repository itself does not hold is a refusal naming the ref (the run exits 2 here,
+# inside the command substitution, and the caller passes that status on); no second clone
+# is consulted. Any other reason to have no key returns 1.
 _pi_current_series_key() {
     _pi_root=$1
     _pi_loc=$(awk '!/^[[:space:]]*($|#)/ && $1 == "earendil-works/pi" { print $2; exit }' "$_pi_root/bin/pi-forks.list" 2>/dev/null || true)
@@ -103,10 +112,8 @@ _pi_current_series_key() {
     case $_pi_loc in
         patch/*)
             _pi_tip=$(git -C "$_pi_root" rev-parse --verify --quiet "refs/heads/$_pi_loc^{commit}" 2>/dev/null || true)
-            if [ -z "$_pi_tip" ] && [ -d "$_pi_root/.forks/pi" ]; then
-                _pi_tip=$(git -C "$_pi_root/.forks/pi" rev-parse --verify --quiet "refs/heads/$_pi_loc^{commit}" 2>/dev/null || true)
-            fi
-            [ -n "$_pi_tip" ] || return 1
+            [ -n "$_pi_tip" ] ||
+                refuse "the pi series ref refs/heads/$_pi_loc named by $_pi_root/bin/pi-forks.list is missing from $_pi_root; no other clone is consulted."
             printf '%.12s' "$_pi_tip"
             ;;
         *)
@@ -170,17 +177,15 @@ pi_resolve_harness() {
     _pi_root=$(_pi_series_root || true)
     _pi_builds=
     if [ -n "$_pi_root" ]; then
-        if [ "${TILLR_PI_BUILDS_DIR+set}" = set ]; then
-            _pi_builds=$TILLR_PI_BUILDS_DIR
-        elif [ -n "${YOLO_DURABLE_DIR:-}" ]; then
-            _pi_builds=$YOLO_DURABLE_DIR/pi-builds
-        else
-            _pi_builds=$_pi_root/.yolo/durable/pi-builds
-        fi
+        [ -n "${TILLR_PI_BUILDS_DIR:-}" ] ||
+            refuse "pi builds root not set: TILLR_PI_BUILDS_DIR is unset, and the run face passes it; this harness does not derive one from the durable or repository directory."
+        _pi_builds=$TILLR_PI_BUILDS_DIR
     fi
 
     if [ -n "$_pi_builds" ] && [ -n "$_pi_root" ]; then
-        _pi_key=$(_pi_current_series_key "$_pi_root" || true)
+        _pi_key_rc=0
+        _pi_key=$(_pi_current_series_key "$_pi_root") || _pi_key_rc=$?
+        [ "$_pi_key_rc" -ne 2 ] || exit 2
         if [ -n "$_pi_key" ]; then
             _pi_dir=$_pi_builds/$_pi_key
             _pi_bin=$_pi_dir/home/.local/bin/pi
@@ -288,27 +293,33 @@ try {
 pi_prepare_harness_env() {
     if [ "${PI_HARNESS_REBUILT:-0}" = 1 ]; then
         pi_apply_yolo_session_home
-        if [ -n "${HOME:-}" ]; then
-            _yolo_entry_dir="$HOME/.config/yolo-agent-env"
-            case ${YOLO_SESSION_ID:-} in
-                ''|*[!0-9a-f]*) ;;
-                *)
-                    if [ -d "$_yolo_entry_dir/sessions/$YOLO_SESSION_ID" ]; then
-                        _yolo_entry_dir="$_yolo_entry_dir/sessions/$YOLO_SESSION_ID"
-                    fi
-                    ;;
-            esac
-            if [ -r "$_yolo_entry_dir/pi.sh" ]; then
-                . "$_yolo_entry_dir/pi.sh"
-            fi
-            if [ -r "$_yolo_entry_dir/provider-keys/pi.sh" ]; then
-                . "$_yolo_entry_dir/provider-keys/pi.sh"
-            fi
-            unset _yolo_entry_dir
-            if [ -z "${NODE_COMPILE_CACHE:-}" ] && mkdir -p "$HOME/.local/state/yolo/compile-cache/node" 2>/dev/null; then
-                NODE_COMPILE_CACHE="$HOME/.local/state/yolo/compile-cache/node"
-                export NODE_COMPILE_CACHE
-            fi
+        [ -n "${HOME:-}" ] ||
+            refuse "HOME is not set, so the session's credential directory under \$HOME/.config/yolo-agent-env cannot be located."
+        _yolo_entry_dir="$HOME/.config/yolo-agent-env"
+        # A session id selects that session's directory, which must exist: falling back to
+        # the shared directory would run pi on credentials another session provisioned.
+        case ${YOLO_SESSION_ID:-} in
+            '') ;;
+            *[!0-9a-f]*)
+                refuse "YOLO_SESSION_ID '$YOLO_SESSION_ID' is not a lowercase hexadecimal session id, so the session's credential directory cannot be named."
+                ;;
+            *)
+                _yolo_entry_dir="$_yolo_entry_dir/sessions/$YOLO_SESSION_ID"
+                [ -d "$_yolo_entry_dir" ] ||
+                    refuse "the session's credential directory $_yolo_entry_dir does not exist; pi would start without credentials."
+                ;;
+        esac
+        [ -r "$_yolo_entry_dir/pi.sh" ] ||
+            refuse "the session's credential file $_yolo_entry_dir/pi.sh is missing or unreadable; pi would start without credentials."
+        . "$_yolo_entry_dir/pi.sh"
+        # provider-keys/pi.sh holds optional per-provider keys; a session with none has no file.
+        if [ -r "$_yolo_entry_dir/provider-keys/pi.sh" ]; then
+            . "$_yolo_entry_dir/provider-keys/pi.sh"
+        fi
+        unset _yolo_entry_dir
+        if [ -z "${NODE_COMPILE_CACHE:-}" ] && mkdir -p "$HOME/.local/state/yolo/compile-cache/node" 2>/dev/null; then
+            NODE_COMPILE_CACHE="$HOME/.local/state/yolo/compile-cache/node"
+            export NODE_COMPILE_CACHE
         fi
         PI_SUBAGENT_PI_BINARY=$PI_HARNESS_BIN
         export PI_SUBAGENT_PI_BINARY
