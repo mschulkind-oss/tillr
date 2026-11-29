@@ -40,6 +40,10 @@ type sessionObservation struct {
 	started     *int64
 	lastMessage *int64
 	turns       int
+	models      []string
+	lastModel   string
+	cost        float64
+	hasCost     bool
 }
 
 func (w *workerRecords) sessionFacts(path string) (*sessionObservation, error) {
@@ -75,6 +79,13 @@ func (w *workerRecords) sessionFacts(path string) (*sessionObservation, error) {
 			Message   struct {
 				Role      string `json:"role"`
 				Timestamp int64  `json:"timestamp"`
+				Provider  string `json:"provider"`
+				Model     string `json:"model"`
+				Usage     struct {
+					Cost struct {
+						Total *float64 `json:"total"`
+					} `json:"cost"`
+				} `json:"usage"`
 			} `json:"message"`
 		}
 		if err = json.Unmarshal(raw, &entry); err != nil {
@@ -96,21 +107,44 @@ func (w *workerRecords) sessionFacts(path string) (*sessionObservation, error) {
 		if entry.Type == "message" && entry.Message.Role == "assistant" && (facts.started == nil || entry.Message.Timestamp >= *facts.started) {
 			facts.turns++
 		}
+		if entry.Type == "message" && entry.Message.Role == "assistant" {
+			if m := entry.Message.Model; m != "" {
+				if entry.Message.Provider != "" {
+					m = entry.Message.Provider + "/" + m
+				}
+				// Distinct models in order of appearance.
+				seen := false
+				for _, have := range facts.models {
+					seen = seen || have == m
+				}
+				if !seen {
+					facts.models = append(facts.models, m)
+				}
+				facts.lastModel = m
+			}
+			if c := entry.Message.Usage.Cost.Total; c != nil {
+				facts.cost += *c
+				facts.hasCost = true
+			}
+		}
 	}
 	return facts, nil
 }
 
 type childSession struct {
-	RunID         string `json:"run_id"`
-	ItemID        string `json:"item_id,omitempty"`
-	LaneID        string `json:"lane_id,omitempty"`
-	SessionID     string `json:"session_id"`
-	Role          string `json:"role,omitempty"`
-	StartedAt     *int64 `json:"started_at_ms,omitempty"`
-	EndedAt       *int64 `json:"ended_at_ms,omitempty"`
-	Turns         *int   `json:"turn_count,omitempty"`
-	EndClock      string `json:"end_clock,omitempty"`
-	Transcript    string `json:"transcript"`
+	RunID         string   `json:"run_id"`
+	ItemID        string   `json:"item_id,omitempty"`
+	LaneID        string   `json:"lane_id,omitempty"`
+	SessionID     string   `json:"session_id"`
+	Role          string   `json:"role,omitempty"`
+	StartedAt     *int64   `json:"started_at_ms,omitempty"`
+	EndedAt       *int64   `json:"ended_at_ms,omitempty"`
+	Turns         *int     `json:"turn_count,omitempty"`
+	EndClock      string   `json:"end_clock,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Models        []string `json:"models,omitempty"`
+	UsageCostUSD  *float64 `json:"usage_cost_usd,omitempty"`
+	Transcript    string   `json:"transcript"`
 	closeObserved bool
 }
 
@@ -130,6 +164,12 @@ func mergeChild(old, c childSession) childSession {
 	}
 	if c.Turns == nil || (old.Turns != nil && *old.Turns > *c.Turns) {
 		c.Turns = old.Turns
+	}
+	if c.Model == "" {
+		c.Model, c.Models = old.Model, old.Models
+	}
+	if c.UsageCostUSD == nil {
+		c.UsageCostUSD = old.UsageCostUSD
 	}
 	rank := func(s childSession) int {
 		switch s.EndClock {
@@ -443,6 +483,22 @@ func (w *workerRecords) collect(v any, final bool) error {
 					// last recorded message as a derived end, never the batch completion.
 					c.EndedAt = facts.lastMessage
 					c.EndClock = "derived"
+				}
+			}
+			// Model and cost are terminal facts, like turn_count: read from the child's own
+			// assistant messages, falling back to the tool-result metadata's model.
+			if ended {
+				if facts != nil && facts.lastModel != "" {
+					c.Model = facts.lastModel
+					if len(facts.models) > 1 {
+						c.Models = append([]string(nil), facts.models...)
+					}
+				} else if m, ok := value["model"].(string); ok && m != "" {
+					c.Model = m
+				}
+				if facts != nil && facts.hasCost {
+					n := facts.cost
+					c.UsageCostUSD = &n
 				}
 			}
 			// Skip unstarted pending steps that have neither a start clock nor a transcript file yet.

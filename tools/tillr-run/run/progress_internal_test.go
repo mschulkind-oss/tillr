@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -416,5 +417,117 @@ func TestChildSessionWrittenOnlyWhenReaderFieldsChange(t *testing.T) {
 	}
 	if got = events(); len(got) != 3 {
 		t.Fatalf("already-completed child wrote %d events, want 1 (total 3): %+v", len(got)-2, got)
+	}
+}
+
+func childTelemetry(t *testing.T, transcript string, metadata map[string]any) (childSession, *workerRecords, context.Context, string) {
+	t.Helper()
+	dir, err := os.MkdirTemp(os.Getenv("YOLO_DURABLE_DIR"), "worker-telemetry-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	path := filepath.Join(dir, "child.jsonl")
+	if err = os.WriteFile(path, []byte(transcript), 0644); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	w, err := newWorkerRecords(ctx, st, Request{RunID: "parent", ItemID: "item", LaneID: "lane"}, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := map[string]any{"agent": "worker", "sessionFile": path, "status": "completed"}
+	for k, v := range metadata {
+		child[k] = v
+	}
+	if err = w.discover(ctx, map[string]any{"children": []any{child}}); err != nil {
+		t.Fatal(err)
+	}
+	var c childSession
+	if err = json.Unmarshal([]byte(w.children[path]), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c, w, ctx, path
+}
+
+const telemetrySession = `{"type":"session","timestamp":"2026-11-18T00:00:00Z"}` + "\n"
+
+func assistantLine(provider, model string, cost string) string {
+	usage := ""
+	if cost != "" {
+		usage = `,"usage":{"cost":{"total":` + cost + `}}`
+	}
+	return `{"type":"message","timestamp":"2026-11-18T00:00:01Z","message":{"role":"assistant","timestamp":1794960001000,"provider":"` + provider + `","model":"` + model + `"` + usage + `}}` + "\n"
+}
+
+func TestChildTelemetrySingleModelAndCost(t *testing.T) {
+	c, _, _, _ := childTelemetry(t, telemetrySession+assistantLine("anthropic", "mini", "0.25")+assistantLine("anthropic", "mini", "0.5"), nil)
+	if c.Model != "anthropic/mini" || len(c.Models) != 0 || c.UsageCostUSD == nil || *c.UsageCostUSD != 0.75 {
+		t.Fatalf("telemetry: %+v", c)
+	}
+}
+
+func TestChildTelemetryBareModelAndEscalation(t *testing.T) {
+	c, _, _, _ := childTelemetry(t, telemetrySession+assistantLine("", "mini", "0.25")+assistantLine("", "parent", "1"), nil)
+	if c.Model != "parent" || len(c.Models) != 2 || c.Models[0] != "mini" || c.Models[1] != "parent" {
+		t.Fatalf("escalation: %+v", c)
+	}
+}
+
+func TestChildTelemetryMissingCostIsOmitted(t *testing.T) {
+	c, _, _, _ := childTelemetry(t, telemetrySession+assistantLine("p", "m", ""), nil)
+	body, _ := json.Marshal(c)
+	if c.UsageCostUSD != nil || strings.Contains(string(body), "usage_cost_usd") {
+		t.Fatalf("fabricated cost: %s", body)
+	}
+}
+
+func TestChildTelemetryFallsBackToToolResultModel(t *testing.T) {
+	c, _, _, _ := childTelemetry(t, telemetrySession, map[string]any{"model": "meta/model"})
+	if c.Model != "meta/model" {
+		t.Fatalf("fallback: %+v", c)
+	}
+}
+
+func TestChildTelemetryNotRecordedWhileActive(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "c.jsonl")
+	if err := os.WriteFile(path, []byte(telemetrySession+assistantLine("p", "m", "1")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	w, err := newWorkerRecords(context.Background(), st, Request{RunID: "parent"}, dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = w.discover(context.Background(), map[string]any{"children": []any{map[string]any{"agent": "worker", "sessionFile": path, "status": "running", "startedAt": float64(1)}}}); err != nil {
+		t.Fatal(err)
+	}
+	if body := w.children[path]; strings.Contains(body, "model") || strings.Contains(body, "usage_cost_usd") {
+		t.Fatalf("active child carried telemetry: %s", body)
+	}
+}
+
+func TestChildTelemetryMalformedTranscriptIsIsolated(t *testing.T) {
+	_, w, ctx, path := childTelemetry(t, telemetrySession, nil)
+	if err := os.WriteFile(path, []byte("not json\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w.sessions = map[string]*sessionObservation{}
+	w.merged = map[string]childSession{}
+	if err := w.discover(ctx, map[string]any{"children": []any{map[string]any{"agent": "worker", "sessionFile": path, "status": "completed"}}}); err == nil {
+		t.Fatal("malformed transcript read without error")
+	}
+	if err := w.sample(ctx, false); err != nil {
+		t.Fatalf("sample must absorb observation errors: %v", err)
 	}
 }
