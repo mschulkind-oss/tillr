@@ -100,6 +100,9 @@ const (
 	TrunkFixerPrefix  = "fixer-main-"
 	FlakyRepairPrefix = "flaky-"
 	RevertItemPrefix  = "revert-main-"
+	// DisableItemPrefix is the landing id of the commit that lists the tests a trunk proof
+	// disabled; it is the `disable` landing kind (design trunk-proof-per-test-flaky-judgment, D-TPF9).
+	DisableItemPrefix = "disable-main-"
 	DefectItemPrefix  = "defect-"
 )
 
@@ -137,6 +140,11 @@ func IsPoolLaneName(id string) bool {
 // IsRevertItem answers whether a landing's item id is an automatic revert.
 func IsRevertItem(itemID string) bool {
 	return strings.HasPrefix(itemID, RevertItemPrefix)
+}
+
+// IsDisableItem answers whether a landing's item id is the disabling commit of a trunk proof.
+func IsDisableItem(itemID string) bool {
+	return strings.HasPrefix(itemID, DisableItemPrefix)
 }
 
 // IsDefectItem answers whether an item is a generated tooling-defect item.

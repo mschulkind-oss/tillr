@@ -31,6 +31,13 @@ var classifyCheck = checkresult.Classify
 
 // HeavyCheck carries a check's verdict and attribution, not just the program's exit.
 // A budget is a reported target; only a failing verdict or repeated stall is red.
+// DisabledTest is one test the trunk proof disabled because it failed: the go-test
+// selector that goes on the tracked disabled list and the first line of its own output.
+type DisabledTest struct {
+	Selector  string `json:"selector"`
+	FirstLine string `json:"first_line,omitempty"`
+}
+
 type HeavyCheck struct {
 	CheckID         string   `json:"check_id"`
 	Result          string   `json:"result"`
@@ -64,6 +71,9 @@ type HeavyCheck struct {
 	// revert was not attempted.
 	RevertedBy    string `json:"reverted_by,omitempty"`
 	RevertRefused string `json:"revert_refused,omitempty"`
+	// Disabled lists the tests this check's run disabled because they failed. The check
+	// passed on every other test, so it is not failing.
+	Disabled []DisabledTest `json:"disabled,omitempty"`
 }
 type GreenProof struct {
 	Commit   string    `json:"commit"`

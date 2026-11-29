@@ -17,7 +17,9 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -831,4 +833,144 @@ func (s *ProcessSteps) JudgeRequired(ctx context.Context, dir, id, selector stri
 		return HeavyCheck{}, Externalf("required check %s gave no verdict", id)
 	}
 	return checks[0], nil
+}
+
+// DisableTrailer marks the commit that lists the tests a trunk proof disabled. The author
+// is the landing identity, so the commit is told apart by this trailer and by its
+// `disable-main-` landing, never by who wrote it (design D-TPF9).
+const DisableTrailer = "Tillr-Disabled-By"
+
+// DisableItemID is the landing id the disabling commit of the proof of tip is recorded under.
+func DisableItemID(tip string) string {
+	tip = strings.TrimSpace(tip)
+	if len(tip) > TrunkFixerIDLength {
+		tip = tip[:TrunkFixerIDLength]
+	}
+	return DisableItemPrefix + tip
+}
+
+// disabledByRun gathers the tests a proof run disabled, once each, in the order found.
+func disabledByRun(run HeavyRun) []heavy.DisabledTest {
+	var out []heavy.DisabledTest
+	seen := map[string]bool{}
+	for _, check := range run.Checks {
+		for _, d := range check.Disabled {
+			if !seen[d.Selector] {
+				seen[d.Selector] = true
+				out = append(out, d)
+			}
+		}
+	}
+	return out
+}
+
+// landDisabledTests lands one commit on the trunk tip that adds the tests a trunk proof
+// disabled to the tracked disabled list, through the fast gate and the lander like a
+// revert, so it has a landing row binding the verdict to the tree. The proved pointer does
+// not wait for it. A refusal or a failure is reported and loses nothing: the tests stay
+// disabled in the proof that found them, and a later proof disables a still-failing one
+// again. Only a stop is an error.
+func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
+	disabled := disabledByRun(run)
+	if len(disabled) == 0 {
+		return nil
+	}
+	fail := func(format string, args ...any) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		l.reportf("loop: heavy %s disabled %d failed tests but could not list them: %s\n", shortSHA(run.TipSHA), len(disabled), fmt.Sprintf(format, args...))
+		return nil
+	}
+	if l.cfg.LaneRoot == "" {
+		return fail("the disable worktree root is not configured")
+	}
+	l.revertMu.Lock()
+	defer l.revertMu.Unlock()
+	tip, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+	if err != nil {
+		return fail("reading %s: %v", l.trunkRef(), err)
+	}
+	work := filepath.Join(l.cfg.LaneRoot, ".disable", "worktree")
+	defer l.removeRevertTree(work)
+	l.removeRevertTree(work)
+	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
+		return fail("%v", err)
+	}
+	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
+		_, err := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
+		return err
+	}); err != nil {
+		return fail("checking out %s: %v", shortSHA(tip), err)
+	}
+	cfg, err := settings.Read(work)
+	if err != nil {
+		return fail("reading settings at %s: %v", shortSHA(tip), err)
+	}
+	path := filepath.Join(work, filepath.FromSlash(cfg.DisabledTestsPath()))
+	list, err := disabledtests.Load(path)
+	if err != nil {
+		return fail("the disabled list at %s: %v", shortSHA(tip), err)
+	}
+	entries := make([]disabledtests.Entry, 0, len(disabled))
+	for _, d := range disabled {
+		entries = append(entries, disabledtests.Entry{Selector: d.Selector, Source: disabledtests.SourceTrunkProof, FailedOn: run.TipSHA, FirstLine: d.FirstLine})
+	}
+	next, added := list.Add(entries)
+	if len(added) == 0 {
+		return nil
+	}
+	data, err := next.Marshal()
+	if err != nil {
+		return fail("%v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fail("%v", err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		return fail("%v", err)
+	}
+	var body strings.Builder
+	for _, e := range added {
+		body.WriteString("- " + e.Selector)
+		if e.FirstLine != "" {
+			body.WriteString(": " + e.FirstLine)
+		}
+		body.WriteString("\n")
+	}
+	message := fmt.Sprintf("chore(gate): disable tests that failed the trunk proof of %s\n\n%s\n%s: trunk-proof %s\n", shortSHA(run.TipSHA), body.String(), DisableTrailer, run.TipSHA)
+	if _, err := heavyGitOutput(ctx, work, "add", "--", filepath.ToSlash(cfg.DisabledTestsPath())); err != nil {
+		return fail("staging the list: %v", err)
+	}
+	if _, err := heavyGitOutput(ctx, work, "commit", "-q", "-m", message); err != nil {
+		return fail("committing the list: %v", err)
+	}
+	head, err := heavyGitOutput(ctx, work, "rev-parse", "HEAD")
+	if err != nil {
+		return fail("%v", err)
+	}
+	candidate := Candidate{ItemID: DisableItemID(run.TipSHA), LaneID: "disable", RunID: "run-disable-" + shortSHA(run.TipSHA) + "-" + shortSHA(tip), Worktree: work, BaseSHA: tip, HeadSHA: head}
+	gate, err := l.cfg.Steps.Gate(ctx, candidate)
+	if err != nil {
+		return fail("the fast gate could not judge the list change: %v", err)
+	}
+	if gate.Outcome != GatePassed && gate.Outcome != GatePassedInherited {
+		detail := gate.Outcome
+		if len(gate.FailingChecks) > 0 {
+			detail += " (" + strings.Join(gate.FailingChecks, ", ") + ")"
+		}
+		return fail("the fast gate did not pass the list change: %s", detail)
+	}
+	if candidate.ObservedTrunk, err = heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()); err != nil {
+		return fail("%v", err)
+	}
+	landed, err := l.landWithActions(ctx, candidate)
+	if err != nil {
+		return fail("the lander could not land the list change: %v", err)
+	}
+	if landed.Result != LandLanded {
+		return fail("the lander answered %s", strings.TrimSpace(landed.Result+" "+landed.Reason+" "+strings.Join(landed.ConflictPaths, ", ")))
+	}
+	l.reportf("loop: heavy %s disabled %d failed tests and listed them in %s\n", shortSHA(run.TipSHA), len(added), shortSHA(landed.TrunkAfter))
+	return nil
 }

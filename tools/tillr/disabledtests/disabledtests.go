@@ -183,3 +183,41 @@ func (l List) Checks() []string {
 	}
 	return out
 }
+
+// Add returns the list with each entry appended unless its selector is already listed,
+// sorted by selector, together with the entries that were new. A selector listed twice
+// in entries is added once.
+func (l List) Add(entries []Entry) (List, []Entry) {
+	listed := make(map[string]struct{}, len(l.Disabled))
+	for _, e := range l.Disabled {
+		listed[e.Selector] = struct{}{}
+	}
+	out := List{Version: Version, Disabled: append([]Entry(nil), l.Disabled...)}
+	var added []Entry
+	for _, e := range entries {
+		if _, dup := listed[e.Selector]; dup {
+			continue
+		}
+		listed[e.Selector] = struct{}{}
+		out.Disabled = append(out.Disabled, e)
+		added = append(added, e)
+	}
+	sort.SliceStable(out.Disabled, func(i, j int) bool { return out.Disabled[i].Selector < out.Disabled[j].Selector })
+	if out.Disabled == nil {
+		out.Disabled = []Entry{}
+	}
+	return out, added
+}
+
+// Marshal encodes the list the way the tracked file is written: indented, with a
+// trailing newline.
+func (l List) Marshal() ([]byte, error) {
+	if l.Disabled == nil {
+		l.Disabled = []Entry{}
+	}
+	data, err := json.MarshalIndent(l, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}

@@ -253,7 +253,7 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 // the owner except by an explicit objection naming him. This is the one list of those
 // prefixes; a caller that needs "generated" asks here.
 func IsGeneratedItem(itemID string) bool {
-	return IsGeneratedRepair(itemID) || IsGateBudgetItem(itemID) || IsRevertItem(itemID) ||
+	return IsGeneratedRepair(itemID) || IsGateBudgetItem(itemID) || IsRevertItem(itemID) || IsDisableItem(itemID) ||
 		item.ProseRewriteOriginal(itemID) != ""
 }
 

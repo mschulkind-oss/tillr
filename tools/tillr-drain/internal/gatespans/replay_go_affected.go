@@ -397,7 +397,7 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 	cmd.Dir = dir
 	cmd.Env = ReplayChildEnv(cfg, "TILLR_FORK_DRIFT=1")
 	replayClass := procguard.ProcessClassGate
-	if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
+	if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
 		replayClass = procguard.ProcessClassRepair
 	}
 	if err := cfg.Priority.ApplyToCmd(cmd, replayClass, cfg.SelfExe); err != nil {
@@ -532,7 +532,7 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 			cmd.Dir = modDir
 			cmd.Env = ReplayChildEnv(cfg, "CGO_ENABLED=0", "TMPDIR="+scratch, "YOLO_DURABLE_DIR="+scratch, "GIT_CONFIG_GLOBAL="+config)
 			replayClass := procguard.ProcessClassGate
-			if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
+			if drainmodel.IsRevertItem(cfg.ItemID) || drainmodel.IsDisableItem(cfg.ItemID) || drainmodel.IsTrunkFixer(cfg.ItemID) {
 				replayClass = procguard.ProcessClassRepair
 			}
 			if err := cfg.Priority.ApplyToCmd(cmd, replayClass, cfg.SelfExe); err != nil {

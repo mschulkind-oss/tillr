@@ -33,7 +33,7 @@ func (h *Hold) Reason() string { return Reason + ": " + h.Detail }
 // An automatic revert (revert-main-) is a remedy too: holding it would keep the red it
 // removes.
 func Exempt(ref, itemID string) bool {
-	return strings.HasPrefix(itemID, "fixer-main-") || strings.HasPrefix(itemID, "revert-main-") || strings.HasPrefix(ref, "patch/") || strings.HasPrefix(ref, "refs/heads/patch/")
+	return strings.HasPrefix(itemID, "fixer-main-") || strings.HasPrefix(itemID, "revert-main-") || strings.HasPrefix(itemID, "disable-main-") || strings.HasPrefix(ref, "patch/") || strings.HasPrefix(ref, "refs/heads/patch/")
 }
 
 // Check is retained as a no-op stub: OQ-GP7 removed the red cap, so landings

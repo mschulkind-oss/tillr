@@ -36,15 +36,9 @@ type HeavyRunner struct {
 	Root, Work, Trunk, Store string
 	// Lock is the loop lock of Root's repository. A proof moves the shared green pointer,
 	// so Run refuses without it, and refuses from a linked worktree whatever it holds.
-	Lock  *LoopLock
-	Judge func(context.Context, string, string) ([]HeavyCheck, error)
-	Fix   func(context.Context, string, []HeavyCheck) error
-	// Revert is the automatic remedy for a red the bisection attributed to one landing
-	// (graph design Section 8.2, OQ-GP1). It is called before Fix for each such landing,
-	// with a replay that judges one check on any commit, and answers whether the landing
-	// was reverted. A landing it reverted gets no fixer; one it could not revert gets the
-	// fixer, with the reason on its checks. Nil files fixers only.
-	Revert func(ctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (RevertOutcome, error)
+	Lock   *LoopLock
+	Judge  func(context.Context, string, string) ([]HeavyCheck, error)
+	Fix    func(context.Context, string, []HeavyCheck) error
 	Report func(HeavyRun)
 	// Progress receives one line as each step of a run ends: each check's verdict on the
 	// tip, the start of a culprit search, and each replay it makes with its outcome or the
@@ -317,7 +311,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		}
 		activeStop = stopRunning
 		attemptCtx, storeProgress := r.StartStoreProgress(ctx, tip)
-		attemptCtx = WithHeavyFailingTests(attemptCtx, r.Store, r.Trunk, tip, r.Now)
+		attemptCtx = WithHeavyDisabling(attemptCtx)
 		run, e = r.judgeTip(context.WithValue(attemptCtx, HeavyProgressKey{}, progress), run)
 		run.ReusedChecks = progress.reused
 		if ctx.Err() != nil || IsHeavyCancelled(e) {
@@ -696,11 +690,10 @@ func unlockRegisteredWorktreeDefault(ctx context.Context, repo, common, work str
 }
 
 func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, error) {
-	early := r.StartEarly(ctx, run)
 	err := r.inTree(ctx, run.TipSHA, func(dir string) error {
 		storeProgress, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
 		wholeBefore := storeProgress.WholeStepCount()
-		checks, err := r.Judge(context.WithValue(ctx, HeavyCheckEndedKey{}, early.Offer), dir, "")
+		checks, err := r.Judge(ctx, dir, "")
 		if err != nil {
 			return err
 		}
@@ -760,11 +753,6 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			if err := SaveHeavyCheck(ctx, *check); err != nil {
 				return err
 			}
-			if check.Stalls > 0 && classified.Outcome == checkresult.Pass {
-				if err := ClearHeavyFailingTests(ctx, check.CheckID); err != nil {
-					return err
-				}
-			}
 			if check.BudgetMS > 0 && check.DurationMS > check.BudgetMS {
 				check.OverBudgetMS = check.DurationMS - check.BudgetMS
 			}
@@ -773,10 +761,6 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		}
 		return nil
 	})
-	// Recovery owns a second checkout: it ends before the run does, whatever the proof answered.
-	if earlyErr := early.Wait(); err == nil {
-		err = earlyErr
-	}
 	// A pass breaks this check's red episode even when another check is still red.
 	if observeErr := r.ForgetGreenAttributions(ctx, run.Checks); observeErr != nil {
 		return run, observeErr
@@ -784,62 +768,20 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 	if err != nil {
 		return run, err
 	}
+	// A red check is filed against the tip: the proof does not bisect for a culprit or
+	// revert a landing. Whether to do either is the mechanic's call (design
+	// trunk-proof-per-test-flaky-judgment, Section 3.4).
 	byLanding := map[string][]HeavyCheck{}
 	order := []string{}
-	// Only checks with a single attributed, recorded culprit can authorize a
-	// revert. Even checks sharing a landing must keep that decision separate.
-	bisected := map[string]bool{}
 	for i := range run.Checks {
 		check := &run.Checks[i]
 		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
 			continue
 		}
-		against := ""
-		if a, ok := early.Handled[check.CheckID]; ok && check.FirstRedLanding == "" {
-			// Recovery already ran for this check while the proof continued.
-			check.FirstRedLanding, check.GateFault, check.Detail = a.check.FirstRedLanding, a.check.GateFault, a.check.Detail
-			if check.LogPath == "" && a.check.LogPath != "" {
-				check.LogPath = a.check.LogPath
-			}
-			if check.LogRef == "" && a.check.LogRef != "" {
-				check.LogRef = a.check.LogRef
-			}
-			check.RevertedBy, check.RevertRefused = a.check.RevertedBy, a.check.RevertRefused
-			against = a.against
-			switch {
-			case check.RevertedBy != "":
-				continue
-			case a.dropped:
-				continue
-			case !a.offered && a.bisected:
-				bisected[check.CheckID] = true
-			}
-		} else {
-			var found bool
-			var err error
-			against, found, err = r.attribute(ctx, run, check)
-			if err != nil {
-				return run, err
-			}
-			if found {
-				bisected[check.CheckID] = true
-			}
+		if len(byLanding[run.TipSHA]) == 0 {
+			order = append(order, run.TipSHA)
 		}
-		if len(byLanding[against]) == 0 {
-			order = append(order, against)
-		}
-		byLanding[against] = append(byLanding[against], *check)
-	}
-	order, err = r.revert(ctx, &run, order, byLanding, bisected, early.reverted)
-	if err != nil {
-		return run, err
-	}
-	for _, check := range run.Checks {
-		if check.RevertedBy != "" {
-			if recErr := fixer.RecordTrunkRepair(ctx, r.Root, check.RevertedBy, "reverted "+ShortSHA(check.FirstRedLanding)); recErr != nil {
-				r.progressf("loop: heavy %s trunk repair at %s not recorded: %v\n", check.CheckID, ShortSHA(check.RevertedBy), recErr)
-			}
-		}
+		byLanding[run.TipSHA] = append(byLanding[run.TipSHA], *check)
 	}
 	if r.Fix != nil {
 		order, err = r.RetainRedRepairs(ctx, &run, order, byLanding)
@@ -853,276 +795,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			}
 		}
 	}
-	for i := range run.Checks {
-		check := &run.Checks[i]
-		if check.RevertedBy == "" && check.RevertRefused != "" && check.FirstRedLanding != "" {
-			check.Detail = JoinDetail(check.Detail, "automatic revert not possible: "+HeavyBrief(check.RevertRefused))
-		}
-	}
 	return run, nil
-}
-
-func (r HeavyRunner) attribute(ctx context.Context, run HeavyRun, check *HeavyCheck) (against string, found bool, err error) {
-	// The sha a fixer is filed against: the first red landing when attribution
-	// names one, otherwise the tip. A red with no named landing still gets a mover
-	// (graph design, Section 8.2: the mechanic for an unattributed red); it is
-	// never left holding landings while nobody acts.
-	if check.Stalls >= 2 || check.GoTimedOut {
-		check.FirstRedLanding = ""
-		return run.TipSHA, false, nil // Keep the known failure without replaying it to name a culprit.
-	}
-	against = check.FirstRedLanding
-	if check.FirstRedLanding != "" {
-		reason := "first red landing was already set before attribution"
-		r.progressf("loop: heavy %s red from %s: %s; not reverting automatically, filing a fixer\n", check.CheckID, ShortSHA(check.FirstRedLanding), reason)
-		check.Detail = JoinDetail(check.Detail, "not reverted automatically: "+reason)
-	} else {
-		red, fault, reason, err := r.FindFirstRed(ctx, run, *check)
-		switch {
-		case err != nil && ctx.Err() == nil && !CleanupLost(err):
-			r.progressf("loop: heavy %s culprit search gave no verdict, because %v; the fixer is filed against the tip\n", check.CheckID, err)
-		case err == nil && fault:
-			r.progressf("loop: heavy %s culprit search names no commit (%s); the fixer is filed against the tip\n", check.CheckID, reason)
-		case err == nil:
-			r.progressf("loop: heavy %s first red commit %s\n", check.CheckID, ShortSHA(red))
-		}
-		if err != nil {
-			// A stop or a lost cleanup is the run's own fault, not attribution's.
-			if ctx.Err() != nil || CleanupLost(err) {
-				return "", false, err
-			}
-			check.Detail = JoinDetail(check.Detail, "attribution failed, so no landing is named and the fixer is filed against the tip: "+err.Error())
-		}
-		check.FirstRedLanding = red
-		check.GateFault = fault
-		if fault {
-			if run.BaseSHA == "" {
-				check.Detail = "no proved baseline; attribution unavailable"
-			} else {
-				check.Detail = "cannot establish a single red commit: " + reason + "; attribution unavailable"
-			}
-			check.Detail += "; needs=" + strings.Join(check.Needs, ",") + " tools=" + strings.Join(check.Tools, ",")
-			check.Detail += "; fixer filed against the tip"
-		}
-		against = red
-		if against == "" {
-			against = run.TipSHA
-		} else if !fault {
-			if strings.HasPrefix(check.CheckID, GoTestPrefix) {
-				others, err := r.additionalGoCulprits(ctx, run, *check, red)
-				if ctx.Err() != nil {
-					return "", false, ctx.Err()
-				}
-				if CleanupLost(err) {
-					return "", false, err
-				}
-				var reasons []string
-				if len(others) > 0 {
-					culprits := append([]string{red}, others...)
-					reasons = append(reasons, "multiple first-red commits for this test: "+strings.Join(culprits, ", "))
-				}
-				if err != nil {
-					reasons = append(reasons, "additional attribution gave no verdict: "+HeavyBrief(err.Error()))
-				}
-				if len(reasons) > 0 {
-					reason := strings.Join(reasons, "; ")
-					r.progressf("loop: heavy %s red from %s: %s; not reverting a single landing, filing a fixer against the tip\n", check.CheckID, ShortSHA(red), reason)
-					check.Detail = JoinDetail(check.Detail, reason+"; not reverting a single landing; fixer filed against the tip")
-					return run.TipSHA, false, nil
-				}
-			}
-			recorded, err := r.HasLandingRecord(ctx, red)
-			if err != nil {
-				return "", false, err
-			}
-			if recorded {
-				found = true
-			} else if m, rebased, err := RebasedLanding(ctx, r.Root, r.Store, red, run.TipSHA); err != nil && ctx.Err() != nil {
-				return "", false, err
-			} else if rebased {
-				note := RebaseNote(red, m)
-				r.progressf("loop: heavy %s first red commit %s: %s; filing a fixer against it\n", check.CheckID, ShortSHA(red), note)
-				check.Detail = JoinDetail(check.Detail, note)
-			} else {
-				r.progressf("loop: heavy %s first red commit %s has no landing record; not reverting automatically, filing a fixer against it\n", check.CheckID, ShortSHA(red))
-				check.Detail = JoinDetail(check.Detail, "commit "+ShortSHA(red)+" has no landing record; not reverted automatically")
-			}
-		}
-	}
-	if check.FirstRedLanding == "" {
-		check.Detail += "; attribution unavailable; red batch range " + run.BaseSHA + ".." + run.TipSHA
-	}
-	return against, found, nil
-}
-
-// revert offers each bisected landing to Revert before any fixer is filed, and answers
-// the landings that still need one. A reverted landing leaves the list and its checks
-// name the revert. A refused revert keeps its fixer, and the reason rides on its checks
-// into the fixer's brief. A failed inverse triggers fresh attribution before a
-// fixer is filed.
-func (r HeavyRunner) revert(ctx context.Context, run *HeavyRun, order []string, byLanding map[string][]HeavyCheck, bisected map[string]bool, reverted map[string]string) ([]string, error) {
-	if r.Revert == nil {
-		for _, sha := range order {
-			for _, check := range byLanding[sha] {
-				if !bisected[check.CheckID] || check.FirstRedLanding == "" {
-					continue
-				}
-				reason := "automatic revert is disabled"
-				r.progressf("loop: heavy %s red from %s: %s; filing a fixer\n", check.CheckID, ShortSHA(check.FirstRedLanding), reason)
-				for i := range run.Checks {
-					if run.Checks[i].CheckID == check.CheckID {
-						run.Checks[i].Detail = JoinDetail(run.Checks[i].Detail, "not reverted automatically: "+reason)
-					}
-				}
-			}
-		}
-		return order, nil
-	}
-	remaining := []string{}
-	type movedRepair struct {
-		sha   string
-		check HeavyCheck
-	}
-	var moved []movedRepair
-	for _, sha := range order {
-		var eligible, keep []HeavyCheck
-		for _, check := range byLanding[sha] {
-			if bisected[check.CheckID] {
-				eligible = append(eligible, check)
-			} else {
-				keep = append(keep, check)
-			}
-		}
-		if len(eligible) > 0 {
-			out := RevertOutcome{Reverted: reverted[sha]}
-			if out.Reverted == "" {
-				var err error
-				if out, err = r.offerRevert(ctx, run.TipSHA, sha, eligible); err != nil {
-					return nil, err
-				}
-			}
-			for _, check := range eligible {
-				against, err := r.resolveRevert(ctx, *run, &check, sha, out)
-				if err != nil {
-					return nil, err
-				}
-				for i := range run.Checks {
-					if run.Checks[i].CheckID == check.CheckID {
-						run.Checks[i] = check
-					}
-				}
-				switch {
-				case check.RevertedBy != "":
-				case out.Dropped != "":
-				case against != sha:
-					moved = append(moved, movedRepair{against, check})
-				default:
-					keep = append(keep, check)
-				}
-			}
-		}
-		byLanding[sha] = keep
-		if len(keep) > 0 {
-			remaining = append(remaining, sha)
-		}
-	}
-	for _, repair := range moved {
-		if len(byLanding[repair.sha]) == 0 {
-			remaining = append(remaining, repair.sha)
-		}
-		byLanding[repair.sha] = append(byLanding[repair.sha], repair.check)
-	}
-	return remaining, nil
-}
-
-func (r HeavyRunner) noteRevertRefused(check *HeavyCheck) {
-	if check.RevertedBy != "" || check.RevertRefused == "" || check.FirstRedLanding == "" {
-		return
-	}
-	reason := HeavyBrief(check.RevertRefused)
-	r.progressf("loop: heavy %s red from %s: automatic revert not possible: %s; filing a fixer\n", check.CheckID, ShortSHA(check.FirstRedLanding), reason)
-}
-
-// A failed inverse refutes the landing as the sole explanation for this red.
-// Discard the remembered result and search with fresh focused verdicts. Only a
-// different attribution can authorize another revert; otherwise repair the tip.
-func (r HeavyRunner) resolveRevert(ctx context.Context, run HeavyRun, check *HeavyCheck, landing string, out RevertOutcome) (string, error) {
-	check.RevertedBy, check.RevertRefused = out.Reverted, out.Refused
-	if out.Dropped != "" {
-		check.Detail = JoinDetail(check.Detail, "automatic revert dropped: "+HeavyBrief(out.Dropped))
-		return landing, nil
-	}
-	if !out.StillRed || out.StillRedCheck != "" && out.StillRedCheck != check.CheckID {
-		r.noteRevertRefused(check)
-		return landing, nil
-	}
-	discard := func(sha, reason string) error {
-		check.FirstRedLanding, check.RevertRefused = "", ""
-		check.Detail = JoinDetail(check.Detail, "Automatic revert of "+ShortSHA(sha)+" for "+check.CheckID+" was not possible: "+reason)
-		return r.forgetHeavyAttribution(ctx, check.CheckID)
-	}
-	if err := discard(landing, out.Refused); err != nil {
-		return "", err
-	}
-	r.progressf("loop: heavy %s discarded attribution to %s after a red revert; searching again\n", check.CheckID, ShortSHA(landing))
-	// Keep original failure evidence separate from the attribution notes. Do
-	// not memoize the retry's attribution until a later proof sees it again.
-	retry := *check
-	retry.Detail = ""
-	fresh := context.WithValue(ctx, freshHeavyAttributionKey{}, true)
-	against, found, err := r.attribute(fresh, run, &retry)
-	if err != nil {
-		return "", err
-	}
-	check.FirstRedLanding, check.GateFault = retry.FirstRedLanding, retry.GateFault
-	check.Detail = JoinDetail(check.Detail, retry.Detail)
-	if against == landing || check.FirstRedLanding == landing {
-		check.FirstRedLanding = ""
-		return run.TipSHA, nil
-	}
-	if found {
-		revised, err := r.offerRevert(ctx, run.TipSHA, against, []HeavyCheck{*check})
-		if err != nil {
-			return "", err
-		}
-		if revised.StillRed {
-			return run.TipSHA, discard(against, revised.Refused)
-		}
-		check.RevertedBy, check.RevertRefused = revised.Reverted, revised.Refused
-		r.noteRevertRefused(check)
-	}
-	return against, nil
-}
-
-// offerRevert asks Revert about one landing. A revert that failed for its own reasons is
-// a refusal; only a stop or a lost cleanup is an error.
-func (r HeavyRunner) offerRevert(ctx context.Context, tip, sha string, checks []HeavyCheck) (RevertOutcome, error) {
-	if prior, err := RevertedBy(ctx, r.Store, sha); err != nil {
-		return RevertOutcome{}, err
-	} else if prior != "" {
-		return RevertOutcome{Reverted: prior}, nil
-	}
-	if err := r.requireCurrentTip(ctx, tip); err != nil {
-		if errors.Is(err, ErrHeavyTipMoved) {
-			return RevertOutcome{Refused: "trunk advanced beyond the proved commit"}, nil
-		}
-		return RevertOutcome{}, err
-	}
-	out, err := r.Revert(ctx, tip, sha, checks, r.one)
-	if err != nil {
-		if ctx.Err() != nil || CleanupLost(err) {
-			return out, err
-		}
-		out = RevertOutcome{Refused: "the revert could not be attempted: " + err.Error()}
-	}
-	if out.Reverted == "" && out.Dropped == "" && out.Refused == "" {
-		out.Refused = "the revert answered neither a landing nor a reason"
-	}
-	return out, nil
-}
-func (r HeavyRunner) one(ctx context.Context, sha, id string) (bool, error) {
-	red, _, err := r.OneLogged(ctx, sha, id)
-	return red, err
 }
 
 // OneLogged is one that also answers the file holding the replayed check's output when
@@ -1437,39 +1110,4 @@ func ReadHeavyStatus(ctx context.Context, root, storePath string) (HeavyStatus, 
 
 func ReadHeavyStatusForBranch(ctx context.Context, root, storePath, trunkBranch string) (HeavyStatus, error) {
 	return heavy.ReadStatusForBranch(ctx, root, storePath, trunkBranch)
-}
-
-// additionalGoCulprits searches for a later first-red while removing the earlier
-// culprits, newest inverse first. Inverses live only in the detached proof tree;
-// these outcomes must never enter the ordinary, commit-keyed replay cache.
-func (r HeavyRunner) additionalGoCulprits(ctx context.Context, run HeavyRun, check HeavyCheck, first string) ([]string, error) {
-	if first == run.TipSHA {
-		return nil, nil // The ordinary revert replay will check this inverse.
-	}
-	var other []string
-	removed := []string{first}
-	for {
-		replay := func(sha, why string) (bool, error) {
-			r.progressf("loop: heavy %s replaying at %s without %s (%s)\n", check.CheckID, ShortSHA(sha), strings.Join(removed, ", "), why)
-			red, _, err := r.OneLogged(ctx, sha, check.CheckID, removed...)
-			return red, err
-		}
-		red, err := replay(run.TipSHA, "checking whether the known culprits explain the tip")
-		if err != nil || !red {
-			return other, err
-		}
-		base := removed[len(removed)-1]
-		if base == run.TipSHA {
-			return other, fmt.Errorf("test still red after removing %s", strings.Join(removed, ", "))
-		}
-		next, fault, reason, err := r.SearchFirstRed(ctx, base, run.TipSHA, check.Reads, replay)
-		if err != nil {
-			return other, err
-		}
-		if fault {
-			return other, fmt.Errorf("cannot explain residual red after removing %s: %s", strings.Join(removed, ", "), reason)
-		}
-		other = append(other, next)
-		removed = append(removed, next)
-	}
 }

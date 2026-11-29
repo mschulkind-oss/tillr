@@ -33,7 +33,6 @@ type HeavyProofSpec struct {
 	LaneRoot                 string `json:"lane_root"`
 	RequestedTip             string `json:"requested_tip,omitempty"`
 	ReuseRed                 bool   `json:"reuse_red,omitempty"`
-	AutoRevert               bool   `json:"auto_revert,omitempty"`
 	OwnerPID                 int    `json:"owner_pid"`
 	OwnerStartTicks          string `json:"owner_start_ticks"`
 	HeavyGateBin             string `json:"heavy_gate_bin,omitempty"`
@@ -83,7 +82,9 @@ type HeavyProofDone struct {
 	FinishedAtMS int64          `json:"finished_at_ms"`
 }
 
-// HeavyEarlyRequest asks the active Loop to execute l.revertLanding for a culprit.
+// HeavyEarlyRequest asks the active Loop to execute l.revertLanding for a culprit. No
+// proof makes one now (the trunk proof reverts nothing); the Loop still answers one a proof
+// started by an earlier build makes after a restart, so that proof is not left waiting.
 type HeavyEarlyRequest struct {
 	RequestID   string       `json:"request_id"`
 	TipSHA      string       `json:"tip_sha"`
@@ -345,7 +346,6 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		TipSHA:    tipSHA,
 		ByLanding: map[string][]HeavyCheck{},
 	}
-	var earlySeq atomic.Int64
 
 	runner := HeavyRunner{
 		Root:                     spec.Root,
@@ -373,42 +373,6 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 			return nil
 		},
 	}
-	if spec.AutoRevert {
-		runner.Revert = func(rctx context.Context, tip, landing string, checks []HeavyCheck, _ HeavyReplay) (RevertOutcome, error) {
-			reqID := fmt.Sprintf("early-%d-%d", time.Now().UnixNano(), earlySeq.Add(1))
-			req := HeavyEarlyRequest{
-				RequestID:   reqID,
-				TipSHA:      tip,
-				LandingSHA:  landing,
-				Checks:      checks,
-				CreatedAtMS: time.Now().UnixMilli(),
-			}
-			if err := PublishHeavyJSON(spec.Dir, HeavyEarlyRequestFile, req); err != nil {
-				return RevertOutcome{}, err
-			}
-			ticker := time.NewTicker(25 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				if ans, ok := ReadHeavyEarlyAnswer(spec.Dir); ok && ans.RequestID == reqID {
-					_ = os.Remove(filepath.Join(spec.Dir, HeavyEarlyRequestFile))
-					_ = os.Remove(filepath.Join(spec.Dir, HeavyEarlyAnswerFile))
-					if ans.CleanupLost {
-						return ans.Outcome, &heavyCleanupUnconfirmed{detail: ans.Error}
-					}
-					if ans.Error != "" {
-						return ans.Outcome, Externalf("%s", ans.Error)
-					}
-					return ans.Outcome, nil
-				}
-				select {
-				case <-rctx.Done():
-					return RevertOutcome{}, rctx.Err()
-				case <-ticker.C:
-				}
-			}
-		}
-	}
-
 	attempt, runErr := runner.RunAttempt(ctx, spec.RequestedTip)
 	cancel(nil)
 	<-watchDone

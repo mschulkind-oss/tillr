@@ -88,6 +88,7 @@ const (
 	TrunkFixerPrefix              = drainmodel.TrunkFixerPrefix
 	FlakyRepairPrefix             = drainmodel.FlakyRepairPrefix
 	RevertItemPrefix              = drainmodel.RevertItemPrefix
+	DisableItemPrefix             = drainmodel.DisableItemPrefix
 	DefectItemPrefix              = drainmodel.DefectItemPrefix
 	TillrDir                      = drainmodel.TillrDir
 	LoopDirName                   = drainmodel.LoopDirName
@@ -284,6 +285,9 @@ func isExpressLane(id string) bool { return drainmodel.IsExpressLane(id) }
 func isPoolLaneName(id string) bool { return drainmodel.IsPoolLaneName(id) }
 
 func IsRevertItem(itemID string) bool { return drainmodel.IsRevertItem(itemID) }
+
+// IsDisableItem answers whether a landing's item id is a trunk proof's disabling commit.
+func IsDisableItem(itemID string) bool { return drainmodel.IsDisableItem(itemID) }
 
 func IsDefectItem(itemID string) bool { return drainmodel.IsDefectItem(itemID) }
 

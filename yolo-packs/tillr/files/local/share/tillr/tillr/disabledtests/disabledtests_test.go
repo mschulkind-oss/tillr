@@ -71,3 +71,31 @@ func TestLoadMissingFileIsEmptyAndBadFileNamesPath(t *testing.T) {
 		t.Fatalf("Load error = %v, want it to name the file", err)
 	}
 }
+
+func TestAddKeepsListedSelectorsAndSortsTheRest(t *testing.T) {
+	const b = "go-test:tools/m:example.com/m:TestB"
+	const a = "go-test:tools/m:example.com/m:TestA"
+	list := disabledtests.List{Version: disabledtests.Version, Disabled: []disabledtests.Entry{{Selector: b, Source: disabledtests.SourceHand}}}
+	got, added := list.Add([]disabledtests.Entry{
+		{Selector: b, Source: disabledtests.SourceTrunkProof, FailedOn: "x"},
+		{Selector: a, Source: disabledtests.SourceTrunkProof, FailedOn: "x"},
+		{Selector: a, Source: disabledtests.SourceTrunkProof, FailedOn: "y"},
+	})
+	if len(added) != 1 || added[0].Selector != a || added[0].FailedOn != "x" {
+		t.Fatalf("added = %+v, want only TestA once", added)
+	}
+	if len(got.Disabled) != 2 || got.Disabled[0].Selector != a || got.Disabled[1].Selector != b || got.Disabled[1].Source != disabledtests.SourceHand {
+		t.Fatalf("list = %+v, want sorted with the hand entry untouched", got.Disabled)
+	}
+	data, err := got.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := disabledtests.Parse(data); err != nil || data[len(data)-1] != '\n' {
+		t.Fatalf("Marshal must round-trip through disabledtests.Parse with a trailing newline: %v", err)
+	}
+	empty, _ := disabledtests.List{Version: disabledtests.Version}.Add(nil)
+	if data, _ := empty.Marshal(); string(data) != "{\n  \"version\": 1,\n  \"disabled\": []\n}\n" {
+		t.Fatalf("an empty list is written as the tracked file is: %q", data)
+	}
+}

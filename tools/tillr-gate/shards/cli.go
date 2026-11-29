@@ -385,6 +385,8 @@ func RunCLI(args []string) int {
 	} else {
 		_ = os.Unsetenv(EvidenceOutEnv)
 	}
+	disableOut := strings.TrimSpace(os.Getenv(DisableFailedOutEnv))
+	_ = os.Unsetenv(DisableFailedOutEnv)
 	envProgOut := os.Getenv(ProgressOutEnv)
 	_ = os.Unsetenv(ProgressOutEnv)
 	if cfg.hasProgressFile {
@@ -453,6 +455,18 @@ func RunCLI(args []string) int {
 			if cfg.events != "" {
 				if werr := writeEventsJSONL(cfg.events, se.Events); werr != nil {
 					fmt.Fprintf(os.Stderr, "go-test-shards: cannot write events: %v\n", werr)
+				}
+			}
+		}
+		if disableOut != "" && errors.As(runErr, &se) {
+			if failures := DisabledFailures(moduleSelectorPath(modAbs), se.PinnedEvents); len(failures) > 0 {
+				if werr := writeDisabledFailures(disableOut, failures); werr != nil {
+					fmt.Fprintf(os.Stderr, "go-test-shards: cannot write disabled failures: %v\n", werr)
+					return 1
+				}
+				if se.Pinned {
+					fmt.Printf("go-test-shards: %s: %d tests disabled by failure, every other test passed\n", cfg.module, len(failures))
+					return 0
 				}
 			}
 		}

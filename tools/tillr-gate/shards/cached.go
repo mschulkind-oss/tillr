@@ -204,6 +204,7 @@ func RunCachedGroup(
 		return nil, "", &ShardError{
 			Message: buildFailureMessage(label, procStatus, events, stderrStr),
 			Events:  events,
+			Pinned:  failurePinned(names, events, procStatus, stderrStr),
 		}
 	}
 
@@ -500,8 +501,10 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		text  string
 	}
 	var shardErrors []indexedErr
+	var fold failureFold
 
 	for res := range resCh {
+		fold.add(res.ip, res.err)
 		if res.err != nil {
 			var se *ShardError
 			if errors.As(res.err, &se) {
@@ -572,10 +575,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		for i, se := range shardErrors {
 			msgs[i] = se.text
 		}
-		return nil, &ShardError{
-			Message: strings.Join(msgs, "\ngo-test-shards: "),
-			Events:  events,
-		}
+		return nil, fold.result(strings.Join(msgs, "\ngo-test-shards: "), events)
 	}
 	return events, nil
 }

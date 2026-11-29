@@ -378,6 +378,10 @@ func parseHeavyCleanupMarker(raw []byte) (HeavyCleanupMarker, error) {
 	return m, nil
 }
 
+// HeavyReplayGuard names the cleanup guard of the second checkout an earlier build's early
+// recovery used. No run writes it now; recovery still finishes one a killed run left behind.
+const HeavyReplayGuard = "heavy.replay-cleanup-pending"
+
 // RecoverHeavyCleanupGuards inspects any cleanup guard a killed runner left in dir.
 // When a guard names a supervisor incarnation (supervisor_pid and start_ticks) that
 // is no longer running, it finishes the checkout and marker cleanup the guard

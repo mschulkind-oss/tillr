@@ -251,6 +251,62 @@
     {
       "test": "TestWriteHoldsIsOneTransaction",
       "reason": "retired fresh-start shadow planner (start_view_repair_test.go) in scheduling slice 6 (D-SN1, D-SN10)"
+    },
+    {
+      "test": "TestDetachedHeavyEarlyRedRevertsCulpritAndRunsReplay",
+      "reason": "the trunk proof no longer bisects or reverts, so no early revert request is made"
+    },
+    {
+      "test": "TestHeavyAttributesFirstRedAndGateFault",
+      "reason": "the trunk proof no longer attributes a first red landing"
+    },
+    {
+      "test": "TestHeavyDeferredGateFaultFilesFixerOnNextProofFailure",
+      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
+    },
+    {
+      "test": "TestHeavyDeferredGateFaultFollowedByPassingProofFilesNothing",
+      "reason": "attribution gate faults no longer exist; a red check is filed against the tip"
+    },
+    {
+      "test": "TestHeavyDefersOnlyRepairsWhoseDeclaredInputsWereTouched",
+      "reason": "it exercised the proof's automatic revert, which is removed"
+    },
+    {
+      "test": "TestHeavyFirstRedSkipsCommitsNotTouchingReadsAndFilesAgainstTipWhenNoneTouch",
+      "reason": "the trunk proof no longer searches for a first red commit"
+    },
+    {
+      "test": "TestHeavyHistoricalGoFailuresNeedNoFixerAfterFocusedPasses",
+      "reason": "it exercised the proof's automatic revert and focused rerun, both removed"
+    },
+    {
+      "test": "TestHeavyKeepsRecordedFirstRedOnLaterRedTip",
+      "reason": "the trunk proof no longer records a first red landing"
+    },
+    {
+      "test": "TestHeavyLegacyFailureRecoversWhileALaterDeclarationRuns",
+      "reason": "early recovery of a failing check is removed from the proof"
+    },
+    {
+      "test": "TestHeavyNoRevertReasonRecordedForEveryFixerPath",
+      "reason": "the proof no longer attempts or refuses an automatic revert"
+    },
+    {
+      "test": "TestHeavyProcessReplaysAFailedCheckWhileTheNextOneRuns",
+      "reason": "early recovery of a failing check is removed from the proof"
+    },
+    {
+      "test": "TestHeavyProofFailingSetSurvivesLoopRestartAndCancelledProof",
+      "reason": "the focused failing-test memory is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestHeavyProofRunsOnlyFailingTestsUntilTheyPassThenWholeSuite",
+      "reason": "the focused rerun is removed; a failed test is disabled at once"
+    },
+    {
+      "test": "TestHeavyProofUnnamedFailureStillRunsWhole",
+      "reason": "the focused rerun is removed; a failed test is disabled at once"
     }
   ]
 }

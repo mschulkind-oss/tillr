@@ -120,17 +120,11 @@ var slice1dDrainSites = []drainSiteRef{
 	{"heavyrun/heavy_progress.go", "ReadHeavyReplay"},
 	// D27
 	{"heavyrun/heavy.go", "SearchFirstRed"},
-	{"heavyrun/heavy.go", "attribute"},
 	{"heavyrun/heavy_attribution.go", "FindFirstRed"},
-	{"heavyrun/heavy_early.go", "Offer"},
-	{"heavyrun/heavy_early.go", "recover"},
 	// D28
 	{"heavyrun/heavy_attribution.go", "RetainRedRepairs"},
 	{"heavyrun/heavy_attribution.go", "ForgetGreenAttributions"},
 	// D29
-	{"heavyrun/heavy.go", "revert"},
-	{"heavyrun/heavy.go", "offerRevert"},
-	{"heavyrun/heavy.go", "resolveRevert"},
 	{"drain/heavy_revert.go", "revertLanding"},
 	// D30
 	{"drain/heavy_loop.go", "startHeavy"},

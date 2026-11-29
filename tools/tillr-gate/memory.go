@@ -630,6 +630,13 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 		outcome.UnboundPath = "needed ref or tool identity"
 		return outcome, nil
 	}
+	if info, statErr := os.Stat(os.Getenv("TILLR_GO_SHARDS_DISABLE_FAILED_OUT")); os.Getenv("TILLR_GO_SHARDS_DISABLE_FAILED_OUT") != "" && statErr == nil && info.Size() > 0 && fresh.Outcome == checkresult.Pass {
+		// The pass hid failed tests. Remembering it would skip those tests on every
+		// later proof of this read set, so they would never be disabled or listed again.
+		outcome.Memory = "not remembered"
+		outcome.UnboundPath = "disabled failed tests"
+		return outcome, nil
+	}
 	if workerRun() {
 		// A worker's own run is never registry evidence (D-ER1, D-ER10).
 		outcome.Memory = "not remembered"

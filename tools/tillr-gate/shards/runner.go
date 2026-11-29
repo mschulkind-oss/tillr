@@ -23,6 +23,9 @@ const (
 	DefaultProgressInterval = 60.0
 	ProgressOutEnv          = "TILLR_GO_SHARDS_PROGRESS_OUT"
 	EvidenceOutEnv          = "TILLR_GO_SHARDS_EVIDENCE_OUT"
+	// DisableFailedOutEnv names a file; when set, a failed test that can be pinned to one
+	// test is written there and does not fail the run (the trunk proof's rule).
+	DisableFailedOutEnv = "TILLR_GO_SHARDS_DISABLE_FAILED_OUT"
 
 	goTestActionRun  = "run"
 	goTestActionPass = "pass"
@@ -40,6 +43,11 @@ type ShardError struct {
 	Message  string
 	Events   []TestEvent
 	TimedOut bool
+	// Pinned is true when every failure in this error is a failed test: each process ran
+	// to completion and reported every test it was given, so no failure lacks a test to name.
+	Pinned bool
+	// PinnedEvents holds the events of packages whose failures are all pinned.
+	PinnedEvents []TestEvent
 }
 
 func (e *ShardError) Error() string {
@@ -731,6 +739,7 @@ func RunShard(
 		return nil, &ShardError{
 			Message: buildFailureMessage(label, procStatus, events, stderrStr),
 			Events:  events,
+			Pinned:  failurePinned(names, events, procStatus, stderrStr),
 		}
 	}
 
@@ -965,7 +974,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		text  string
 	}
 	var shardErrors []indexedErr
+	var fold failureFold
 	for res := range resCh {
+		fold.add(jobs[res.jobIndex].pkg, res.err)
 		if res.err != nil {
 			var se *ShardError
 			if errors.As(res.err, &se) {
@@ -992,10 +1003,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		for i, se := range shardErrors {
 			msgs[i] = se.text
 		}
-		return nil, &ShardError{
-			Message: strings.Join(msgs, "\ngo-test-shards: "),
-			Events:  events,
-		}
+		return nil, fold.result(strings.Join(msgs, "\ngo-test-shards: "), events)
 	}
 	return events, nil
 }

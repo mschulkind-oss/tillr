@@ -58,7 +58,7 @@ func TestHeavyAttributionDoesNotReuseTipProof(t *testing.T) {
 		calls++
 		return []HeavyCheck{{CheckID: id, Result: "fail"}}, nil
 	})
-	red, err := runner.one(context.WithValue(context.Background(), HeavyProgressKey{}, p), base, "unit")
+	red, _, err := runner.OneLogged(context.WithValue(context.Background(), HeavyProgressKey{}, p), base, "unit")
 	if err != nil || !red || calls != 1 {
 		t.Fatalf("red=%v calls=%d err=%v", red, calls, err)
 	}

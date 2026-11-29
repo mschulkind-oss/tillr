@@ -77,6 +77,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
 			}, Report: func(run HeavyRun) {
 				l.reportHeavyRun(heavyCtx, run)
+				_ = l.landDisabledTests(heavyCtx, run)
 			}, Fix: func(ctx context.Context, sha string, checks []HeavyCheck) error {
 				return l.fixHeavyChecks(ctx, sha, checks)
 			}}
@@ -99,9 +100,6 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			}
 			runner.WithWorktreeRegistryLock = withWorktreeRegistryLock
 			runner.UnlockRegisteredWorktree = unlockRegisteredWorktree
-			if l.gatePolicy.AutoRevert {
-				runner.Revert = l.revertLanding
-			}
 			out := HeavyAttempt{PendingTip: requested}
 			var err error
 			hold, busy, holdErr := acquireLoopLock(heavyCtx, l.cfg.Root)
@@ -616,7 +614,6 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		LaneRoot:                 l.cfg.LaneRoot,
 		RequestedTip:             requested,
 		ReuseRed:                 l.heavyReuseRed,
-		AutoRevert:               l.gatePolicy.AutoRevert,
 		OwnerPID:                 ownerPID,
 		OwnerStartTicks:          ownerStartTicks,
 		HeavyGateBin:             procSteps.HeavyGateBin,
@@ -851,6 +848,9 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 			settleErr = pe
 		}
 		l.reportHeavyRun(sctx, run)
+		if disableErr := l.landDisabledTests(sctx, run); disableErr != nil && settleErr == nil {
+			settleErr = disableErr
+		}
 		for _, sha := range fp.Order {
 			if fixErr := l.withRestartCommit(sctx, func(txCtx context.Context) error {
 				return l.fixHeavyChecks(txCtx, sha, fp.ByLanding[sha])

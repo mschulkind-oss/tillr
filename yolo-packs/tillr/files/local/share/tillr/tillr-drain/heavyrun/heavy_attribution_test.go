@@ -2,7 +2,6 @@ package heavyrun
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
@@ -51,11 +50,10 @@ func TestHeavyColdStartDoesNotClaimARedPointer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	detail := out.Runs[0].Checks[0].Detail
-	if !strings.Contains(detail, "no proved baseline") || strings.Contains(detail, "red at the green pointer") {
-		t.Fatalf("false baseline claim: %s", detail)
+	if out.Runs[0].Checks[0].FirstRedLanding != "" {
+		t.Fatalf("no baseline accuses no landing: %+v", out.Runs[0].Checks[0])
 	}
-	// No baseline accuses no landing, and the red still gets its mover against the tip.
+	// The red still gets its mover against the tip.
 	if len(fixes) != 1 || fixes[0] != tip {
 		t.Fatalf("fixers=%v, want one against tip %s", fixes, tip)
 	}

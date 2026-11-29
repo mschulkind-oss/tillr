@@ -573,16 +573,6 @@ func TestSiteD27AndD28AttributionAndEarlyUseClassifier(t *testing.T) {
 		t.Fatalf("findFirstRed = (%q, %v, %v), want (%q, false, nil)", first, fault, err, tip)
 	}
 
-	// D27: heavyEarly.offer enqueues when HeavyCheckWord returns Fail.
-	early := runner.StartEarly(ctx, HeavyRun{BaseSHA: base, TipSHA: tip})
-	early.Offer(HeavyCheck{CheckID: "attr-chk", Result: "pass", Detail: "boom", Reads: []string{"a.txt"}})
-	if err := early.Wait(); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := early.Handled["attr-chk"]; !ok {
-		t.Fatalf("heavyEarly.offer did not handle attr-chk when HeavyCheckWord returned Fail")
-	}
-
 	// D28: forgetGreenAttributions deletes entry when HeavyCheckWord returns Pass.
 	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "attr-chk" {

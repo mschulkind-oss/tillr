@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
@@ -201,32 +202,12 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 					continue
 				}
 			}
-			savedTests, err := LoadHeavyFailingTests(ctx, id)
-			if err != nil {
-				return nil, err
-			}
-			if len(savedTests) > 0 {
-				focused, handled, err := runFocusedFailingTests(ctx, cfg, dir, id, declared[id], savedTests)
-				if err != nil {
-					return nil, err
-				}
-				if handled {
-					HeavyProgressReport(ctx, "loop: heavy %s %s (focused) in %s\n", id, focused.Result, (time.Duration(focused.DurationMS) * time.Millisecond).Round(time.Second))
-					HeavyStoreWholeStepProgress(ctx, focused.CheckID, focused.Result)
-					HeavyCheckEnded(ctx, focused)
-					result = append(result, focused)
-					continue
-				}
-			}
 			checks, err := JudgeHeavy(ctx, cfg, dir, id)
 			if err != nil {
 				return nil, err
 			}
 			if len(checks) != 1 || checks[0].CheckID != id {
 				return nil, drainmodel.Externalf("heavy check %s gave no verdict", id)
-			}
-			if err := updateHeavyFailingTests(ctx, dir, id, declared[id], checks[0]); err != nil {
-				return nil, err
 			}
 			if err := SaveHeavyCheck(ctx, checks[0]); err != nil {
 				return nil, err
@@ -283,6 +264,20 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd.Stderr = &stderr
 		var stdout strings.Builder
 		cmd.Stdout = &stdout
+		disabledPath := ""
+		if HeavyDisabling(ctx) {
+			// The trunk proof disables a failed test at once: the gate writes each failed
+			// test here and answers pass when nothing else failed.
+			rollingDir, err := filepath.Abs(filepath.Join(cfg.LaneRoot, ".rolling"))
+			if err != nil {
+				return nil, err
+			}
+			if err := os.MkdirAll(rollingDir, 0o755); err != nil {
+				return nil, err
+			}
+			disabledPath = filepath.Join(rollingDir, "heavy-disabled-"+NextHeavyLegacyNonce()+".json")
+			cmd.Env = append(cmd.Env, DisableFailedOutEnv+"="+disabledPath)
+		}
 		stopProgressWatch := StartHeavyReplayProgressWatcher(ctx, checkProgressPath, only)
 		stopLogWatch := StartHeavyCheckLogProgressWatcher(ctx, logs, only, cfg.LogSampleInterval)
 		runErr := RunOwnedHeavy(ctx, cmd, "declaration")
@@ -291,6 +286,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		if checkProgressPath != "" {
 			_ = os.Remove(checkProgressPath)
 		}
+		disabled := readDisabledFailures(disabledPath)
 		if CleanupLost(runErr) {
 			return nil, runErr
 		}
@@ -304,6 +300,9 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		errTail := strings.TrimSpace(stderr.String())
 		for i := range env {
 			meta := declared[env[i].CheckID]
+			if only != "" && len(env) == 1 {
+				env[i].Disabled = disabled
+			}
 			env[i].Reads, env[i].Needs, env[i].Tools, env[i].Remember = meta.Reads, meta.Needs, meta.Tools, meta.Remember
 			if env[i].Detail == "" && env[i].LogRef == "" && env[i].LogPath == "" && errTail != "" {
 				c := drainmodel.ClassifyCheck(checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
@@ -627,87 +626,26 @@ func DecodeHeavyVerdict(raw []byte) ([]HeavyCheck, error) {
 	return env.Payload.Checks, nil
 }
 
-// runFocusedFailingTests runs only the previously recorded failing Go tests for a
-// suite check before starting the whole suite. If any of them still fails, it updates
-// the store to the tests that failed now and returns (failingCheck, true, nil) so the
-// whole suite is not started. Only when every one of them passes does it return
-// (zero, false, nil) so the caller runs the whole suite. On cancellation or cleanup
-// loss it returns the error without modifying the store.
-func runFocusedFailingTests(ctx context.Context, cfg HeavyJudgeConfig, dir, checkID string, meta HeavyDeclaration, savedTests []string) (HeavyCheck, bool, error) {
-	started := time.Now()
-	var stillFailing []string
-	var failedChecks []HeavyCheck
-	for _, testID := range savedTests {
-		if err := ctx.Err(); err != nil {
-			return HeavyCheck{}, false, err
-		}
-		checks, err := JudgeHeavyGo(ctx, cfg, dir, testID)
-		if err != nil {
-			if ctx.Err() != nil || CleanupLost(err) {
-				return HeavyCheck{}, false, err
-			}
-			// A focused test gave no verdict (for example, a build failure); fall back
-			// to the whole suite so the suite's own verdict governs the check.
-			HeavyProgressReport(ctx, "loop: heavy %s focused test %s gave no verdict (%v); running whole suite\n", checkID, testID, err)
-			return HeavyCheck{}, false, nil
-		}
-		if len(checks) != 1 {
-			return HeavyCheck{}, false, nil
-		}
-		classified := drainmodel.ClassifyCheck(checkresult.Observation{
-			Check:  checks[0].CheckID,
-			Source: checkresult.HeavyCheckWord,
-			Word:   checks[0].Result,
-		})
-		switch classified.Outcome {
-		case checkresult.Pass:
-			continue
-		case checkresult.Fail:
-			stillFailing = append(stillFailing, testID)
-			failedChecks = append(failedChecks, checks[0])
-		default:
-			return HeavyCheck{}, false, nil
-		}
-	}
-	if len(stillFailing) == 0 {
-		HeavyProgressReport(ctx, "loop: heavy %s focused rerun passed (%d tests); running whole suite\n", checkID, len(savedTests))
-		return HeavyCheck{}, false, nil
-	}
-	if err := SaveHeavyFailingTests(ctx, checkID, stillFailing); err != nil {
-		return HeavyCheck{}, false, err
-	}
-	logPath, detail := formatFocusedGoFailureLog(ctx, cfg.LaneRoot, dir, checkID, failedChecks)
-	return HeavyCheck{
-		CheckID:    checkID,
-		Result:     "fail",
-		DurationMS: time.Since(started).Milliseconds(),
-		Reads:      meta.Reads,
-		Needs:      meta.Needs,
-		Tools:      meta.Tools,
-		Remember:   meta.Remember,
-		LogPath:    logPath,
-		LogRef:     logPath,
-		Detail:     detail,
-	}, true, nil
-}
+// DisableFailedOutEnv names the file tillr-gate's shards runner writes each failed test to
+// instead of failing the check.
+const DisableFailedOutEnv = "TILLR_GO_SHARDS_DISABLE_FAILED_OUT"
 
-func updateHeavyFailingTests(ctx context.Context, dir, checkID string, meta HeavyDeclaration, check HeavyCheck) error {
-	classified := drainmodel.ClassifyCheck(checkresult.Observation{
-		Check:  check.CheckID,
-		Source: checkresult.HeavyCheckWord,
-		Word:   check.Result,
-	})
-	switch classified.Outcome {
-	case checkresult.Pass:
-		return ClearHeavyFailingTests(ctx, checkID)
-	case checkresult.Fail:
-		named := ExtractNamedGoFailingTests(dir, meta, check)
-		if len(named) > 0 {
-			return SaveHeavyFailingTests(ctx, checkID, named)
-		}
-		return ClearHeavyFailingTests(ctx, checkID)
-	default:
-		// Unknown, stalled, unavailable, or disabled leaves any recorded failing set intact.
+// readDisabledFailures reads the tests the gate disabled in one check's run. A missing or
+// unreadable file means none: the check's own verdict already stands.
+func readDisabledFailures(path string) []heavy.DisabledTest {
+	if path == "" {
 		return nil
 	}
+	defer func() { _ = os.Remove(path) }()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	// The file also carries each test's whole output slice; the check keeps only the
+	// selector and first line, so a mass failure cannot bloat the published run.
+	var out []heavy.DisabledTest
+	if json.Unmarshal(raw, &out) != nil {
+		return nil
+	}
+	return out
 }

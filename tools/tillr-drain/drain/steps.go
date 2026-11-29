@@ -575,13 +575,13 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if program == "" {
 		return detachedGateHandle{}, Usagef("the loop was given no program for this step: it cannot judge a candidate without one")
 	}
-	measureTiming := s.Root != "" && fork == candidate.BaseRef && !IsRevertItem(candidate.ItemID) && !candidate.skipFastGateTiming
+	measureTiming := s.Root != "" && fork == candidate.BaseRef && !IsRevertItem(candidate.ItemID) && !IsDisableItem(candidate.ItemID) && !candidate.skipFastGateTiming
 	timing := ""
 	if measureTiming {
 		timing = "1"
 	}
 	env = append(env, "TILLR_FORK_DRIFT=1", "TILLR_ORDINARY_GATE_TIMING="+timing)
-	trunkRepair := IsRevertItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID)
+	trunkRepair := IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID)
 	gateClass := ProcessClassGate
 	if trunkRepair {
 		gateClass = ProcessClassRepair
@@ -1807,7 +1807,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		}
 		cmd.Env = env
 		replayClass := ProcessClassGate
-		if IsRevertItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) {
+		if IsRevertItem(candidate.ItemID) || IsDisableItem(candidate.ItemID) || IsTrunkFixer(candidate.ItemID) {
 			replayClass = ProcessClassRepair
 		}
 		if err := s.priority.ApplyToCmd(cmd, replayClass, s.selfExe); err != nil {

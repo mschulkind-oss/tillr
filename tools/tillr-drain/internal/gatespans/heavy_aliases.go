@@ -56,9 +56,7 @@ var (
 	HeavyCheckEnded                   = heavyrun.HeavyCheckEnded
 	ReuseHeavyCheck                   = heavyrun.ReuseHeavyCheck
 	SaveHeavyCheck                    = heavyrun.SaveHeavyCheck
-	LoadHeavyFailingTests             = heavyrun.LoadHeavyFailingTests
-	SaveHeavyFailingTests             = heavyrun.SaveHeavyFailingTests
-	ClearHeavyFailingTests            = heavyrun.ClearHeavyFailingTests
+	HeavyDisabling                    = heavyrun.HeavyDisabling
 	StartHeavyReplayProgressWatcher   = heavyrun.StartHeavyReplayProgressWatcher
 	StartHeavyCheckLogProgressWatcher = heavyrun.StartHeavyCheckLogProgressWatcher
 	StartHeavyLogFileProgressWatcher  = heavyrun.StartHeavyLogFileProgressWatcher

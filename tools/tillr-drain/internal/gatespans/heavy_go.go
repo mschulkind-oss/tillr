@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
@@ -248,50 +247,6 @@ func PrivateGoReplayGitConfig(ctx context.Context, dir, dest string) error {
 	return nil
 }
 
-// ExtractNamedGoFailingTests parses a failing suite check's log and resolves every
-// failing Go test into a canonical `go-test:<module>:<pkg>:<TestName>` selector.
-// It returns nil whenever any failure in the log cannot be named (build/setup failure,
-// panic outside a test, unnamed shard failure, non-Go runner, or unresolvable module)
-// so the next proof runs the whole check.
-func ExtractNamedGoFailingTests(dir string, decl HeavyDeclaration, check HeavyCheck) []string {
-	logRef := check.LogPath
-	if logRef == "" {
-		logRef = check.LogRef
-	}
-	if logRef == "" {
-		return nil
-	}
-	if logHasUnnamedGoFailure(logRef) {
-		return nil
-	}
-	goRes := runhistory.ReadGoTestFailures(logRef)
-	if len(goRes.Failures) == 0 {
-		return nil
-	}
-	modules := candidateGoModules(dir, decl)
-	if len(modules) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(goRes.Failures))
-	out := make([]string, 0, len(goRes.Failures))
-	for _, gf := range goRes.Failures {
-		if gf.Package == "" || gf.Test == "" || !goImport.MatchString(gf.Package) || !goTestName.MatchString(gf.Test) {
-			return nil
-		}
-		mod := resolveGoModuleForPackage(dir, modules, gf.Package)
-		if mod == "" {
-			return nil
-		}
-		selector := GoTestPrefix + mod + ":" + gf.Package + ":" + gf.Test
-		if _, ok := seen[selector]; !ok {
-			seen[selector] = struct{}{}
-			out = append(out, selector)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 func openCheckLogFile(logRef string) (*os.File, error) {
 	whole := strings.TrimSuffix(logRef, ".triage.log")
 	if whole != logRef {
@@ -400,58 +355,4 @@ func resolveGoModuleForPackage(dir string, candidates []goModuleCandidate, pkg s
 		}
 	}
 	return ""
-}
-
-func formatFocusedGoFailureLog(ctx context.Context, laneRoot, dir, checkID string, failed []HeavyCheck) (string, string) {
-	var body strings.Builder
-	var names []string
-	for _, fc := range failed {
-		parts := strings.SplitN(strings.TrimPrefix(fc.CheckID, GoTestPrefix), ":", 3)
-		pkg, name := "", fc.CheckID
-		if len(parts) == 3 {
-			pkg, name = parts[1], parts[2]
-		}
-		names = append(names, name)
-		fmt.Fprintf(&body, "--- FAIL: %s\n", name)
-		for _, line := range strings.Split(fc.Detail, "\n") {
-			if strings.TrimSpace(line) == "" {
-				continue
-			}
-			var ev struct {
-				Action string `json:"Action"`
-				Output string `json:"Output"`
-			}
-			if json.Unmarshal([]byte(line), &ev) == nil && ev.Action != "" {
-				if ev.Action == "output" && ev.Output != "" {
-					body.WriteString(ev.Output)
-				}
-				continue
-			}
-			body.WriteString(line)
-			body.WriteByte('\n')
-		}
-		if pkg != "" {
-			fmt.Fprintf(&body, "FAIL\t%s\t(focused rerun)\n", pkg)
-		}
-	}
-	detail := "focused rerun failed: " + strings.Join(names, ", ")
-	logPath := ""
-	if laneRoot != "" {
-		if rev, err := HeavyGitOutput(ctx, dir, "rev-parse", "HEAD"); err == nil && rev != "" {
-			logs := filepath.Join(laneRoot, ".rolling", "logs", rev)
-			if os.MkdirAll(logs, 0o755) == nil {
-				safe := strings.Map(func(r rune) rune {
-					if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' {
-						return r
-					}
-					return '_'
-				}, checkID)
-				candidate := filepath.Join(logs, "focused-"+safe+".log")
-				if os.WriteFile(candidate, []byte(body.String()), 0o644) == nil {
-					logPath = candidate
-				}
-			}
-		}
-	}
-	return logPath, detail
 }
