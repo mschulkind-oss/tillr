@@ -642,6 +642,32 @@ For mixed findings `defective` outranks `blocked`, which outranks `not-done`. A 
 permits the gate and landing; only a successful landing records the checked verdicts, bound
 to the landed commit, in the same transaction that marks the item landed.
 
+## Post-gate review readers
+
+After a passed gate, and before the candidate is recorded for landing, the loop sorts the
+gated range into the compliance and review readers it needs
+([the review rules](../../docs/design/tillr-review-rules.md#7-ordering-concurrency-and-failure-behavior)).
+A design item's landing counts as the designer's early cut; every other landing is a final
+merge. An empty diff, an automatic revert and a change to a companion plan's
+`**Design stamped at:**` lines alone need no reader. A passing `conflict-answer@v1` `check`
+verdict for the head stands in for the design fact audit. The rulebooks are the built-in
+ones layered with `<root>/config/tillr/compliance/*.toml` (or `[review] compliance_dir`),
+and they and the `[review]` scope reload when a trunk landing changes either.
+
+The review runs only when the backend policy names a `compliance` seat. Its readers start
+together as fresh read-only sessions on the gated head, in one read-only group of the
+item's lane. A reader that moves `HEAD` or dirties the worktree has the worktree restored
+to the head and its verdict discarded, and every reader of that round runs once more in a
+fresh session; a second bad attempt holds the item on `judge-unreadable`. The loop alone
+records `review.reader.*` events and one `review.post_gate.route` decision per head:
+
+| Decision | Effect |
+| :--- | :--- |
+| `advance` | The candidate goes on to landing. |
+| `return` | The objections return as one `verify-not-done` turn to the writer's session; a designer's objections come first. |
+| `owner-stop` | An objection key repeats an earlier one: the item is blocked on the owner with the objection and the writer's last commit message. |
+| `unreadable` | `judge-unreadable`, naming the readers. |
+
 ## Settled harnesses
 
 A worker can answer and commit without its harness exiting. The

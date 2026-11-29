@@ -32,6 +32,12 @@ func init() {
 			panic(err)
 		}
 	}
+	// Post-gate review events are the loop's alone (docs/design/tillr-review-rules.md, Section 7).
+	for _, kind := range postGateEventKinds {
+		if err := event.Register(kind, Utility); err != nil {
+			panic(err)
+		}
+	}
 }
 
 // gateStepJudgment is what the loop observed of one gate step: which program it started, how

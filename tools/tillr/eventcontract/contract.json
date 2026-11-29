@@ -172,7 +172,13 @@
         "gate.plan",
         "gate.started",
         "gate.stopped",
-        "gate.verdict"
+        "gate.verdict",
+        "review.post_gate.route",
+        "review.reader.malformed",
+        "review.reader.retry",
+        "review.reader.tainted",
+        "review.reader.unreadable",
+        "review.reader.verdict"
       ]
     },
     "tillr-gate": {

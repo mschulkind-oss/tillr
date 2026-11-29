@@ -2,17 +2,30 @@ package drain
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-drain/internal/reviewcheck"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/reviewrules"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -560,4 +573,655 @@ func (l *Loop) runCandidateLandOnly(ctx context.Context, work *pendingWork, loca
 	}
 	stop, landed, err := l.landCandidate(ctx, c, local, timing)
 	return l.finishCandidateOutcome(ctx, work, &c, stop, landed, err)
+}
+
+// Post-gate review (docs/design/tillr-review-rules.md, Section 7): after a passed gate the
+// loop classifies the gated candidate, runs the triggered compliance and review readers
+// concurrently as read-only sessions against its head, and routes their verdicts. The
+// readers write nothing to the store; every review event below is the loop's.
+const (
+	postGateRouteKind = "review.post_gate.route"
+	// postGateVerdictToken stands for the verdict path in a reader's brief until its
+	// session, whose run id names the output directory, is staged.
+	postGateVerdictToken = "@POST_GATE_VERDICT_PATH@"
+	postGateVerdictFile  = "verdict.json"
+	postGateOwnerWaiter  = "owner"
+	postGateRepairOrder  = "repair the designer's objections below first, then the worker's"
+)
+
+var postGateEventKinds = []string{
+	postGateRouteKind,
+	postgatereview.EventVerdict, postgatereview.EventTainted, postgatereview.EventMalformed,
+	postgatereview.EventRetry, postgatereview.EventUnreadable,
+}
+
+// postGateRoute is the payload of postGateRouteKind: one routing decision for one head.
+type postGateRoute struct {
+	ItemID         string   `json:"item_id"`
+	RunID          string   `json:"run_id"`
+	HeadSHA        string   `json:"head_sha"`
+	Stage          string   `json:"stage"`
+	Action         string   `json:"action"`
+	Skipped        string   `json:"skipped,omitempty"`
+	Readers        []string `json:"readers,omitempty"`
+	Keys           []string `json:"keys,omitempty"`
+	Repeats        []string `json:"repeats,omitempty"`
+	Turns          []string `json:"turns,omitempty"`
+	Objection      string   `json:"objection,omitempty"`
+	WriterResponse string   `json:"writer_response,omitempty"`
+	Unreadable     []string `json:"unreadable,omitempty"`
+}
+
+// postGateStage names the commit point a gated candidate stands at. Early design landing
+// (docs/design/tillr-early-design-landing.md) has no cut node in the drain yet, so a design
+// item's own landing is the designer's cut; every other landing is an item's final merge.
+func postGateStage(c Candidate) string {
+	if strings.HasPrefix(c.ItemID, "item-design-") {
+		return reviewrules.StageEarlyCut
+	}
+	return reviewrules.StageFinalMerge
+}
+
+// postGateReviewEnabled: a reader needs a seat to run on. Without an injected launcher the
+// review runs only when the backend policy names the compliance seat.
+func (l *Loop) postGateReviewEnabled() bool {
+	if l.nonLanding {
+		return false
+	}
+	if l.cfg.PostGateReaders != nil {
+		return true
+	}
+	pol := l.currentPolicy()
+	return pol != nil && len(pol.SeatList(reviewcheck.ReaderCompliance)) > 0
+}
+
+// reviewRules answers the layered rulebooks and the [review] scope, loading the rulebooks
+// from the trunk checkout on first use.
+func (l *Loop) reviewRules() ([]reviewrules.Rulebook, settings.Review, error) {
+	l.settingsMu.RLock()
+	books, loaded, running := l.cfg.reviewBooks, l.cfg.reviewBooksLoaded, l.cfg.PostLanding
+	l.settingsMu.RUnlock()
+	if loaded {
+		return books, running.Review, nil
+	}
+	books, err := reviewrules.LoadLayered(l.cfg.Root, running.ComplianceRulebookDir())
+	if err != nil {
+		return nil, running.Review, err
+	}
+	l.settingsMu.Lock()
+	l.cfg.reviewBooks, l.cfg.reviewBooksLoaded = books, true
+	l.settingsMu.Unlock()
+	return books, running.Review, nil
+}
+
+// postGateReview runs the post-gate readers on a gated candidate and answers whether it
+// advances to landing. Every other outcome has already been recorded when it returns false:
+// a returned repair turn, an owner stop, or an unreadable hold.
+func (l *Loop) postGateReview(ctx context.Context, c Candidate, result *LoopResult) (bool, error) {
+	if !l.postGateReviewEnabled() || c.Worktree == "" || c.HeadSHA == "" || c.BaseSHA == "" {
+		return true, nil
+	}
+	// A lane released to waiting work during trunk replay no longer holds the candidate's
+	// checkout to read.
+	if c.laneReleasedForReplay() {
+		l.reportf("loop: post-gate review of %s skipped: its lane was released during trunk replay\n", c.ItemID)
+		return true, nil
+	}
+	group := judgeRunID(c.RunID + "-pgr-" + shortSHA(c.HeadSHA))
+	prior, advanced, err := l.postGateHistory(ctx, c)
+	if err != nil {
+		return false, err
+	}
+	if advanced {
+		return true, nil
+	}
+	stage := postGateStage(c)
+	books, scope, err := l.reviewRules()
+	if err != nil {
+		return false, l.holdJudge(ctx, c, group, ReasonJudgeUnreadable, "compliance rulebooks unreadable: "+err.Error(), result)
+	}
+	cand, err := l.postGateCandidate(ctx, c, stage)
+	if err != nil {
+		return false, err
+	}
+	cls := postgatereview.Classify(books, scope, cand)
+	route := postGateRoute{ItemID: c.ItemID, RunID: c.RunID, HeadSHA: c.HeadSHA, Stage: stage, Skipped: cls.Skipped}
+	if !postgatereview.NeedsReaders(cls) {
+		route.Action = postgatereview.ActionAdvance
+		return true, l.recordPostGate(ctx, c, route, nil)
+	}
+	readers, err := l.postGateReaders(ctx, c, cls, cand)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range readers {
+		route.Readers = append(route.Readers, r.Name)
+	}
+	var restartMu sync.Mutex
+	var restart error
+	hooks := postgatereview.Hooks{
+		Run: func(ctx context.Context, s postgatereview.Session) ([]byte, error) {
+			raw, err := l.runPostGateReader(ctx, c, group, s)
+			if err != nil && (errors.Is(err, errRestartPending) || ctx.Err() != nil) {
+				restartMu.Lock()
+				restart = err
+				restartMu.Unlock()
+			}
+			return raw, err
+		},
+		Probe: func(ctx context.Context, _ string) (postgatereview.WorktreeState, error) {
+			return l.probeLaneWorktree(ctx, c.Worktree)
+		},
+		Restore: func(ctx context.Context, _, head string) error {
+			return l.restoreLaneWorktree(ctx, c, group, head)
+		},
+	}
+	res, err := postgatereview.RunReaders(ctx, c.HeadSHA, readers, hooks)
+	if restart != nil {
+		return false, restart
+	}
+	if err != nil {
+		return false, err
+	}
+	var writerResponse string
+	if len(prior) > 0 {
+		writerResponse, _ = l.git(ctx, c.Worktree, "log", "-1", "--format=%B", c.HeadSHA)
+		writerResponse = strings.TrimSpace(writerResponse)
+	}
+	decided := postgatereview.Decide(res, prior, writerResponse)
+	route.Action, route.Keys, route.Repeats, route.Turns = decided.Action, decided.Keys, decided.Repeats, decided.Turns
+	if decided.Action == postgatereview.ActionReturn && postGateDesignerStaged(c, decided) {
+		route.Keys = decided.DesignerKeys
+	}
+	route.Objection, route.WriterResponse, route.Unreadable = decided.Objection, decided.WriterResponse, decided.Unreadable
+	if err := l.recordPostGate(ctx, c, route, res.Events); err != nil {
+		return false, err
+	}
+	switch decided.Action {
+	case postgatereview.ActionAdvance:
+		return true, nil
+	case postgatereview.ActionUnreadable:
+		detail := "post-gate reader unreadable after a retry in a fresh session: " + strings.Join(decided.Unreadable, ", ")
+		return false, l.holdJudge(ctx, c, group, ReasonJudgeUnreadable, detail, result)
+	case postgatereview.ActionOwnerStop:
+		return false, l.stopPostGateForOwner(ctx, c, group, decided, result)
+	default:
+		return false, l.returnPostGateObjections(ctx, c, decided, result)
+	}
+}
+
+// postGateHistory answers the objection keys recorded for the item's chain on earlier heads
+// and whether this head already advanced, so a pass replayed after a restart does not read
+// twice.
+func (l *Loop) postGateHistory(ctx context.Context, c Candidate) ([]string, bool, error) {
+	var prior []string
+	advanced := false
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id=? ORDER BY seq`, postGateRouteKind, c.ItemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var p postGateRoute
+			if json.Unmarshal(raw, &p) != nil {
+				continue
+			}
+			if p.HeadSHA == c.HeadSHA {
+				// A pass replayed on the same head compares with the writer's earlier
+				// answers, never with its own recorded objection.
+				advanced = advanced || p.Action == postgatereview.ActionAdvance
+				continue
+			}
+			prior = append(prior, p.Keys...)
+		}
+		return rows.Err()
+	})
+	return prior, advanced, err
+}
+
+// recordPostGate writes the readers' events and the routing decision in one transaction.
+func (l *Loop) recordPostGate(ctx context.Context, c Candidate, route postGateRoute, events []postgatereview.Event) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	itemID := c.ItemID
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, e := range events {
+			body, err := json.Marshal(map[string]any{"item_id": c.ItemID, "run_id": c.RunID, "head_sha": c.HeadSHA, "reader": e.Reader, "attempt": e.Attempt, "detail": e.Detail})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{Kind: e.Kind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at}); err != nil {
+				return err
+			}
+		}
+		body, err := json.Marshal(route)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{Kind: postGateRouteKind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at})
+		return err
+	})
+}
+
+// postGateCandidate reads the gated range base..head into a classification input.
+func (l *Loop) postGateCandidate(ctx context.Context, c Candidate, stage string) (reviewrules.Candidate, error) {
+	out := reviewrules.Candidate{Stage: stage, HeadSHA: c.HeadSHA, Revert: IsRevertItem(c.ItemID)}
+	raw, err := l.git(ctx, c.Worktree, "diff", "--no-renames", "--name-status", "-z", c.BaseSHA, c.HeadSHA, "--")
+	if err != nil {
+		return out, err
+	}
+	fields := strings.Split(strings.TrimRight(raw, "\x00"), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		status, p := fields[i], fields[i+1]
+		f := reviewrules.FileChange{Path: p, Deleted: strings.HasPrefix(status, "D")}
+		if strings.HasSuffix(p, ".md") {
+			if !strings.HasPrefix(status, "A") {
+				f.Before, _ = l.git(ctx, c.Worktree, "show", c.BaseSHA+":"+p)
+			}
+			if !f.Deleted {
+				f.After, _ = l.git(ctx, c.Worktree, "show", c.HeadSHA+":"+p)
+			}
+		}
+		out.Files = append(out.Files, f)
+	}
+	arts, err := l.conflictAnswerArtifacts(ctx, c)
+	if err != nil {
+		return out, err
+	}
+	out.Artifacts = arts
+	return out, nil
+}
+
+// conflictAnswerArtifacts answers the conflict-answer@v1 check verdict that audited this
+// head: the item's latest check run, dispatched after its latest answer run, whose
+// declared verdict output is on disk (D-RJ6).
+func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]reviewrules.CheckArtifact, error) {
+	if l.cfg.Store == "" {
+		return nil, nil
+	}
+	var answerSeq, checkSeq int64
+	var checkRun, checkHead string
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT seq, COALESCE(json_extract(payload,'$.decision.run_request.node_id'),''), COALESCE(json_extract(payload,'$.decision.run_request.run_id'),''), COALESCE(json_extract(payload,'$.decision.node_base_sha'),'')
+ FROM events WHERE kind IN (?,?) AND json_valid(payload) AND json_extract(payload,'$.decision.item_id')=? AND json_extract(payload,'$.decision.run_request.workflow')=? ORDER BY seq`,
+			dispatchStartedKind, nodeAdvancedKind, c.ItemID, reviewrules.ConflictAnswerWorkflow)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var seq int64
+			var node, runID, nodeBase string
+			if err := rows.Scan(&seq, &node, &runID, &nodeBase); err != nil {
+				return err
+			}
+			switch node {
+			case "answer":
+				answerSeq = seq
+			case "check":
+				checkSeq, checkRun, checkHead = seq, runID, nodeBase
+			}
+		}
+		return rows.Err()
+	})
+	if err != nil || checkRun == "" || checkHead == "" || checkSeq < answerSeq {
+		return nil, err
+	}
+	raw, err := os.ReadFile(filepath.Join(nodeOutputsDir(l.cfg.Root, checkRun), "verdict"))
+	if err != nil {
+		return nil, nil
+	}
+	var v struct {
+		Verdict string `json:"verdict"`
+	}
+	if json.Unmarshal(raw, &v) != nil {
+		return nil, nil
+	}
+	return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: v.Verdict == "pass"}}, nil
+}
+
+// postGateReaders builds each triggered reader with its brief and strict validator.
+func (l *Loop) postGateReaders(ctx context.Context, c Candidate, cls reviewrules.Classification, cand reviewrules.Candidate) ([]postgatereview.Reader, error) {
+	show := func(rev, p string) string {
+		out, _ := l.git(ctx, c.Worktree, "show", rev+":"+p)
+		return out
+	}
+	after := map[string]string{}
+	var changed []string
+	for _, f := range cand.Files {
+		changed = append(changed, f.Path)
+		after[f.Path] = f.After
+	}
+	var readers []postgatereview.Reader
+	if len(cls.Rulebooks) > 0 {
+		in := reviewcheck.ComplianceInput{BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Policies: cls.Rulebooks, VerdictPath: postGateVerdictToken}
+		seen := map[string]bool{}
+		for _, m := range cls.Rulebooks {
+			for _, p := range m.Files {
+				if seen[p] {
+					continue
+				}
+				seen[p] = true
+				content, ok := after[p]
+				if !ok || content == "" {
+					content = show(c.HeadSHA, p)
+				}
+				diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA, "--", p)
+				if err != nil {
+					return nil, err
+				}
+				in.Files = append(in.Files, reviewcheck.ComplianceFile{Path: p, Content: content, Diff: diff})
+			}
+		}
+		sort.Slice(in.Files, func(i, j int) bool { return in.Files[i].Path < in.Files[j].Path })
+		readers = append(readers, postgatereview.ComplianceReader(in))
+	}
+	if cls.Landing.Triggered {
+		brief, err := l.postGateLandingBrief(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		readers = append(readers, postgatereview.LandingReader(reviewcheck.LandingInput{BriefInput: brief, ProgramChanged: cls.Landing.ProgramChanged, ChangedPaths: changed}))
+	}
+	if cls.PlanReadiness.Triggered {
+		for _, p := range cls.PlanReadiness.Files {
+			topic := strings.TrimSuffix(p, "-plan.md") + ".md"
+			topicText := show(c.HeadSHA, topic)
+			readers = append(readers, postgatereview.PlanReader(reviewcheck.PlanInput{
+				PlanPath: p, PlanText: after[p], TopicPath: topic, TopicText: topicText,
+				OpenQuestions: openQuestionIDs(topicText), VerdictPath: postGateVerdictToken,
+			}))
+		}
+	}
+	if cls.DesignAudit.Triggered {
+		for _, p := range cls.DesignAudit.Files {
+			readers = append(readers, postgatereview.AuditReader(reviewcheck.AuditInput{DocPath: p, DocText: after[p], VerdictPath: postGateVerdictToken}))
+		}
+	}
+	return readers, nil
+}
+
+// openQuestionIDs answers the OQ-* anchors of a topic document whose row records no
+// ruling or answer yet.
+func openQuestionIDs(doc string) []string {
+	var out []string
+	for _, line := range strings.Split(doc, "\n") {
+		_, rest, ok := strings.Cut(line, `id="OQ-`)
+		if !ok {
+			continue
+		}
+		id, _, ok := strings.Cut(rest, `"`)
+		lower := strings.ToLower(line)
+		if !ok || strings.Contains(lower, "ruling") || strings.Contains(lower, "answered") {
+			continue
+		}
+		if q := "OQ-" + id; !slices.Contains(out, q) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// postGateLandingBrief fills the landing review's brief from the item and the range.
+func (l *Loop) postGateLandingBrief(ctx context.Context, c Candidate) (diffreview.BriefInput, error) {
+	var in diffreview.BriefInput
+	if l.cfg.Store != "" {
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT COALESCE(title,'') FROM items WHERE item_id=?`, c.ItemID).Scan(&in.ItemTitle); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			rows, err := r.Query(`SELECT criterion_id,text FROM item_criteria WHERE item_id=? ORDER BY criterion_id`, c.ItemID)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var cr diffreview.Criterion
+				if err := rows.Scan(&cr.ID, &cr.Text); err != nil {
+					return err
+				}
+				in.Criteria = append(in.Criteria, cr)
+			}
+			return rows.Err()
+		}); err != nil {
+			return in, err
+		}
+	}
+	msg, err := l.git(ctx, c.Worktree, "log", "--format=%B", c.BaseSHA+".."+c.HeadSHA)
+	if err != nil {
+		return in, err
+	}
+	in.CommitMessage = strings.TrimSpace(msg)
+	diff, err := l.git(ctx, c.Worktree, "diff", c.BaseSHA, c.HeadSHA)
+	if err != nil {
+		return in, err
+	}
+	dir := run.DurableDir(l.laneDirPath(c.LaneID), judgeRunID(c.RunID+"-pgr-"+shortSHA(c.HeadSHA)))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return in, err
+	}
+	in.DiffPath = filepath.Join(dir, "candidate.diff")
+	if err := os.WriteFile(in.DiffPath, []byte(diff), 0o644); err != nil {
+		return in, err
+	}
+	in.VerdictPath = postGateVerdictToken
+	return in, nil
+}
+
+// runPostGateReader launches one fresh read-only reader session through the backend
+// policy, in the item's read-only group so concurrent readers share the lane's lease, and
+// answers the verdict it wrote to its declared output directory.
+func (l *Loop) runPostGateReader(ctx context.Context, c Candidate, group string, s postgatereview.Session) ([]byte, error) {
+	if l.cfg.PostGateReaders != nil {
+		return l.cfg.PostGateReaders(ctx, c, s)
+	}
+	pol := l.currentPolicy()
+	if pol == nil {
+		return nil, Usagef("post-gate review requires a backend policy")
+	}
+	backends := pol.SeatList(s.Seat)
+	if len(backends) == 0 {
+		return nil, Usagef("post-gate review requires the %s seat", s.Seat)
+	}
+	slug := postGateSlug(s.Reader)
+	runID, err := l.nextUnusedJudgeRunID(ctx, judgeRunID(c.RunID+"-pgr-"+slug), "fresh")
+	if err != nil {
+		return nil, err
+	}
+	req := pol.Request(c.ItemID, c.LaneID, runID, backends[0])
+	if req == nil {
+		return nil, Usagef("cannot build a %s request", s.Seat)
+	}
+	req.Seat, req.Access, req.ReadOnlyGroup = s.Seat, run.AccessReadOnly, group
+	req.NodeID, req.Node = "post-gate-"+slug, "review"
+	lane := l.laneDirPath(c.LaneID)
+	dir := run.NodeDir(lane, runID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	outputs := nodeOutputsDir(l.cfg.Root, runID)
+	if err := os.MkdirAll(outputs, 0o755); err != nil {
+		return nil, err
+	}
+	verdict := filepath.Join(outputs, postGateVerdictFile)
+	brief := strings.ReplaceAll(s.Brief, postGateVerdictToken, verdict)
+	session, err := NewSessionID()
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{
+		BriefFile:            brief,
+		braceLiteralsFile:    strconv.Itoa(braceLiteralCount(brief)) + "\n",
+		endingCapabilityFile: run.EndingFooter + "\n",
+		SessionIDFile:        session + "\n",
+	}
+	for _, name := range []string{FenceFile, BaseSHAFile} {
+		if body, err := os.ReadFile(filepath.Join(lane, name)); err == nil {
+			files[name] = string(body)
+		}
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			return nil, err
+		}
+	}
+	argv := []string{}
+	for i := 0; i < len(req.Command); i++ {
+		if req.Command[i] == "--brief" && i+1 < len(req.Command) {
+			i++
+			continue
+		}
+		argv = append(argv, req.Command[i])
+	}
+	req.Command = append(argv, "--brief", filepath.Join(dir, BriefFile))
+	if err := appendJudgment(ctx, l.cfg.Store, judgeRequestKind, "run", runID, map[string]any{"item_id": c.ItemID, "writer_run_id": c.RunID, "seat": s.Seat, "request": req, "post_gate_reader": s.Reader, "attempt": s.Attempt}, l.cfg.Now()); err != nil {
+		return nil, err
+	}
+	if _, _, err := l.runRestartable(ctx, *req); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(verdict)
+}
+
+func postGateSlug(name string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 24 {
+		slug = slug[:24]
+	}
+	sum := sha256.Sum256([]byte(name))
+	return slug + "-" + hex.EncodeToString(sum[:4])
+}
+
+// probeLaneWorktree reads the lane worktree after a reader round.
+func (l *Loop) probeLaneWorktree(ctx context.Context, worktree string) (postgatereview.WorktreeState, error) {
+	head, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return postgatereview.WorktreeState{}, err
+	}
+	dirty, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
+	if err != nil {
+		return postgatereview.WorktreeState{}, err
+	}
+	return postgatereview.WorktreeState{Head: head, Dirty: strings.TrimSpace(dirty) != ""}, nil
+}
+
+// restoreLaneWorktree keeps what a reader changed as evidence and puts the lane worktree
+// back on the gated head with nothing else in it.
+func (l *Loop) restoreLaneWorktree(ctx context.Context, c Candidate, group, head string) error {
+	evidence, _ := l.git(ctx, c.Worktree, "diff", head)
+	dir := run.DurableDir(l.laneDirPath(c.LaneID), group)
+	if err := os.MkdirAll(dir, 0o755); err == nil {
+		_ = os.WriteFile(filepath.Join(dir, "reader-worktree-change.patch"), []byte(evidence), 0o644)
+	}
+	if _, err := l.git(ctx, c.Worktree, "reset", "--hard", head); err != nil {
+		return err
+	}
+	_, err := l.git(ctx, c.Worktree, "clean", "-fd")
+	return err
+}
+
+// postGateDesignerStaged reports whether the designer's objections need a design session
+// before the worker's turn: the item's writer is a worker and the first batch is the
+// designer's (D-RJ4). A design item's own session repairs both in one turn.
+func postGateDesignerStaged(c Candidate, route postgatereview.Route) bool {
+	return route.DesignerFirst && !strings.HasPrefix(c.ItemID, "item-design-")
+}
+
+// stagePostGateDesignerRepair raises the designer's batch to the design seat as a
+// conflict on the item, so a design session repairs it before the worker is returned.
+// The worker's batch is not sent: once the answer lands the worker resumes on a trunk
+// holding it and the next post-gate read returns whatever the worker still owes.
+func (l *Loop) stagePostGateDesignerRepair(ctx context.Context, c Candidate, route postgatereview.Route, result *LoopResult) error {
+	text := "Post-gate review objections the designer repairs before the worker is returned:\n\n" + route.Turns[0]
+	if len(route.Turns) > 1 {
+		text += "\n\nThe worker's objections follow once this repair lands, and stay unsent until then."
+	}
+	conf := item.Conflict{ConflictID: "post-gate-" + c.RunID + "-" + shortSHA(c.HeadSHA), ItemID: c.ItemID, RunID: c.RunID, Text: text, BlockedCriteria: []string{}, WaitingOn: "design", Status: "raised"}
+	if l.cfg.Store != "" {
+		err := l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COALESCE(body_ref,'') FROM items WHERE item_id=?`, c.ItemID).Scan(&conf.BodyRef)
+		})
+		if err != nil {
+			return err
+		}
+		if err := l.saveBlockConflict(ctx, conf); err != nil {
+			return err
+		}
+	}
+	l.mu.Lock()
+	result.Rejected++
+	l.mu.Unlock()
+	l.reportf("loop: %s post-gate designer objections go to the design seat before the worker's return\n", c.ItemID)
+	return nil
+}
+
+// returnPostGateObjections sends first or changed objections back to the writer as one
+// verify return, which resumes the writer's retained session (D-RJ4). When repair actors
+// differ, the designer's batch comes first in the turn.
+func (l *Loop) returnPostGateObjections(ctx context.Context, c Candidate, route postgatereview.Route, result *LoopResult) error {
+	if postGateDesignerStaged(c, route) {
+		return l.stagePostGateDesignerRepair(ctx, c, route, result)
+	}
+	feedback := &verifyFeedback{}
+	if len(route.Batches) > 1 {
+		// The returned detail is rendered from the findings, so the order travels as one.
+		feedback.Findings = append(feedback.Findings, verifyFindingRecord{Criterion: "post-gate review", Reason: postGateRepairOrder})
+	}
+	for _, b := range route.Batches {
+		for _, o := range b.Objections {
+			reason := o.Text
+			if o.File != "" {
+				reason = o.File + ": " + reason
+			}
+			feedback.Findings = append(feedback.Findings, verifyFindingRecord{Criterion: "post-gate " + o.Reader + " (" + b.Actor + ")", Reason: reason})
+		}
+	}
+	detail := strings.Join(route.Turns, "\n\n")
+	if len(route.Batches) > 1 {
+		detail = postGateRepairOrder + "\n\n" + detail
+	}
+	c.verifyFeedback = feedback
+	c.RefusalDetail = detail
+	return l.refuse(ctx, c, result, RefusalVerifyNotDone)
+}
+
+// stopPostGateForOwner stops the item under owner attention on an identical repeat,
+// keeping the repeated objection and the writer's response together (OQ-DR2).
+func (l *Loop) stopPostGateForOwner(ctx context.Context, c Candidate, group string, route postgatereview.Route, result *LoopResult) error {
+	reason := "Post-gate review repeated an objection (" + strings.Join(route.Repeats, "; ") + ").\n\nObjection:\n" + route.Objection + "\n\nWriter's response:\n" + route.WriterResponse
+	if l.cfg.Store != "" {
+		db, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		err = db.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.SetState(ctx, tx, c.ItemID, StateBlocked, l.cfg.Now(), item.WaitingOn{Waiter: postGateOwnerWaiter, Reason: reason})
+			return err
+		})
+		db.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return l.holdJudge(ctx, c, group, ReasonJudgeBlocked, reason, result)
 }

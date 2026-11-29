@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -109,6 +110,38 @@ func landingChangedSettingsFile(ctx context.Context, root, tip string) (bool, er
 	return false, nil
 }
 
+// landingChangedComplianceDir reports whether a trunk landing changed any file under the
+// repository's compliance rulebook directory.
+func landingChangedComplianceDir(ctx context.Context, root, tip, dir string) (bool, error) {
+	if dir == "" {
+		dir = settings.DefaultComplianceDir
+	}
+	out, err := actionCommand(ctx, root, "git", "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", "--root", tip, "--", dir)
+	if err != nil {
+		return false, err
+	}
+	return strings.Trim(out, "\x00\n") != "", nil
+}
+
+// reloadReviewRules re-reads the layered compliance rulebooks from the trunk checkout. A
+// rulebook set that does not load keeps the running one and raises a settings-drift alarm.
+func (l *Loop) reloadReviewRules(ctx context.Context, tip string) {
+	dir := l.postLandingSettings().ComplianceRulebookDir()
+	books, err := reviewrules.LoadLayered(l.cfg.Root, dir)
+	if err != nil {
+		l.reportf("loop: compliance rulebooks at %.12s could not be read; keeping running rulebooks: %v\n", tip, err)
+		l.recordSettingsEvent(ctx, alarms.SettingsDriftKind, tip, map[string]any{
+			"detail":   err.Error(),
+			"settings": []string{dir},
+		})
+		return
+	}
+	l.settingsMu.Lock()
+	l.cfg.reviewBooks, l.cfg.reviewBooksLoaded = books, true
+	l.settingsMu.Unlock()
+	l.reportf("loop: reloaded %d compliance rulebooks at %.12s from %s\n", len(books), tip, dir)
+}
+
 // reloadSettingsOnLanding re-reads .tillr.toml when a trunk landing changed it.
 // Settings consulted per pass, run or landing (roll, push, comments, workflows.default,
 // sync.roadmaps, candidate_size, prose, intake) take effect immediately. Startup-only
@@ -119,7 +152,13 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 		return
 	}
 	changed, err := landingChangedSettingsFile(ctx, l.cfg.Root, tip)
-	if err != nil || !changed {
+	if err != nil {
+		return
+	}
+	if !changed {
+		if rules, err := landingChangedComplianceDir(ctx, l.cfg.Root, tip, l.postLandingSettings().ComplianceRulebookDir()); err == nil && rules {
+			l.reloadReviewRules(ctx, tip)
+		}
 		return
 	}
 	next, err := settings.Read(l.cfg.Root)
@@ -166,6 +205,7 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Prose = next.Prose
 	l.cfg.PostLanding.Intake = next.Intake
 	l.cfg.PostLanding.Worktrees = next.Worktrees
+	l.cfg.PostLanding.Review = next.Review
 	l.cfg.Comments = next.Comments
 	l.cfg.VantageURL = vantageURL
 	l.cfg.VantageRepo = vantageRepo
@@ -176,6 +216,8 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 		ps.SetSyncRoadmaps(next.Sync.Roadmaps)
 	}
+	// [review] may name another compliance directory, so the rulebooks follow the file.
+	l.reloadReviewRules(ctx, tip)
 	if policy := l.currentPolicy(); policy != nil {
 		for _, diagnostic := range WorkflowDefaultDiagnostics(l.cfg.Root, next.WorkflowDefaults, policy) {
 			l.reportf("workflow-invalid: %s\n", diagnostic)

@@ -1,0 +1,513 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/reviewrules"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// The routing fixture's two policies: one a designer repairs, one the worker repairs.
+func postGateBooks() []reviewrules.Rulebook {
+	return []reviewrules.Rulebook{
+		{ID: "doc-style", Include: []string{"docs/**/*.md"}, RepairActor: "designer",
+			Rules: []reviewrules.Rule{{ID: "title", Text: "Every document opens with a title line."}}},
+		{ID: "notes-style", Include: []string{"notes/**"},
+			Rules: []reviewrules.Rule{{ID: "no-todo", Text: "Do not leave TODO lines."}}},
+	}
+}
+
+const (
+	pgCompliancePass = `{"outcome":"pass","findings":[]}`
+	pgNotesObjection = `{"outcome":"objection","findings":[{"policy":"notes-style","heading":"no-todo","rule_quote":"Do not leave TODO lines.","file":"notes/a.txt","place":"line 1","line_quote":"TODO fix","why":"a TODO line is left"}]}`
+	pgDocObjection   = `{"outcome":"objection","findings":[{"policy":"doc-style","heading":"title","rule_quote":"opens with a title line","file":"docs/guide.md","place":"line 1","line_quote":"no title here","why":"the document has no title"}]}`
+	pgAuditPass      = `{"outcome":"pass","findings":[]}`
+	liveDesignDoc    = "---\nstage: DESIGN\n---\n# A design\n"
+)
+
+func pgLandingPass(paths ...string) string {
+	return pgLanding("pass", "", paths...)
+}
+
+func pgLanding(outcome, finding string, paths ...string) string {
+	var read []string
+	for _, p := range paths {
+		read = append(read, `{"path":"`+p+`","read":true}`)
+	}
+	findings := "[]"
+	if finding != "" {
+		findings = "[" + finding + "]"
+	}
+	return `{"outcome":"` + outcome + `","criteria":[{"id":"c1","status":"met"}],"findings":` + findings + `,"paths":[` + strings.Join(read, ",") + `]}`
+}
+
+func pgWrite(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, path, body)
+}
+
+type pgFixture struct {
+	f        refusalLoopFixture
+	l        *Loop
+	worktree string
+	base     string
+}
+
+func newPGFixture(t *testing.T, ids ...string) *pgFixture {
+	t.Helper()
+	f := newRefusalLoopFixture(t, ids...)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.reviewBooks, l.cfg.reviewBooksLoaded = postGateBooks(), true
+	wt := filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
+	return &pgFixture{f: f, l: l, worktree: wt, base: runGit(t, wt, "rev-parse", "HEAD")}
+}
+
+// commit writes files in the lane worktree and commits them, answering the new head.
+func (p *pgFixture) commit(t *testing.T, msg string, files map[string]string) string {
+	t.Helper()
+	for name, body := range files {
+		pgWrite(t, filepath.Join(p.worktree, filepath.FromSlash(name)), body)
+		runGit(t, p.worktree, "add", "--", name)
+	}
+	runGit(t, p.worktree, "commit", "-qm", msg)
+	return runGit(t, p.worktree, "rev-parse", "HEAD")
+}
+
+func (p *pgFixture) candidate(itemID, runID, base, head string) Candidate {
+	return Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: p.worktree, BaseSHA: base, HeadSHA: head}
+}
+
+// routes reads the loop's recorded routing decisions for one item, oldest first.
+func (p *pgFixture) routes(t *testing.T, itemID string) []postGateRoute {
+	t.Helper()
+	var out []postGateRoute
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq`, postGateRouteKind, itemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var route postGateRoute
+			if err := json.Unmarshal(raw, &route); err != nil {
+				return err
+			}
+			out = append(out, route)
+		}
+		return rows.Err()
+	})
+	return out
+}
+
+func (p *pgFixture) eventKinds(t *testing.T, itemID string) []string {
+	t.Helper()
+	var out []string
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT kind FROM events WHERE object_type='item' AND object_id=? AND kind LIKE 'review.%' ORDER BY seq`, itemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			if err := rows.Scan(&k); err != nil {
+				return err
+			}
+			out = append(out, k)
+		}
+		return rows.Err()
+	})
+	return out
+}
+
+func (p *pgFixture) refusal(t *testing.T, itemID, step string) string {
+	t.Helper()
+	var detail string
+	fixtureRead(t, p.f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.detail'),'') FROM events WHERE kind=? AND json_extract(payload,'$.item_id')=? AND json_extract(payload,'$.step')=? ORDER BY seq DESC LIMIT 1`, RefusalKind, itemID, step).Scan(&detail)
+	})
+	return detail
+}
+
+func (p *pgFixture) requireClean(t *testing.T, head string) {
+	t.Helper()
+	if got := runGit(t, p.worktree, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("worktree HEAD = %s, want the gated head %s", got, head)
+	}
+	if st := runGit(t, p.worktree, "status", "--porcelain", "--untracked-files=all"); st != "" {
+		t.Fatalf("worktree left dirty:\n%s", st)
+	}
+}
+
+// launcher answers each session from a table keyed by reader name and attempt
+// ("name" or "name#2"); a missing entry is a test failure.
+type launcher struct {
+	t        *testing.T
+	mu       sync.Mutex
+	verdicts map[string]string
+	before   func(s postgatereview.Session)
+	sessions []postgatereview.Session
+}
+
+func (ln *launcher) run(_ context.Context, _ Candidate, s postgatereview.Session) ([]byte, error) {
+	ln.mu.Lock()
+	ln.sessions = append(ln.sessions, s)
+	ln.mu.Unlock()
+	if ln.before != nil {
+		ln.before(s)
+	}
+	key := s.Reader
+	if s.Attempt > 1 {
+		key += "#2"
+	}
+	if v, ok := ln.verdicts[key]; ok {
+		return []byte(v), nil
+	}
+	if v, ok := ln.verdicts[s.Reader]; ok {
+		return []byte(v), nil
+	}
+	ln.t.Errorf("unexpected reader session %s attempt %d", s.Reader, s.Attempt)
+	return nil, os.ErrNotExist
+}
+
+func (ln *launcher) readers() []string {
+	ln.mu.Lock()
+	defer ln.mu.Unlock()
+	var out []string
+	for _, s := range ln.sessions {
+		if !slices.Contains(out, s.Reader) {
+			out = append(out, s.Reader)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestPostGateReviewRouting(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range postGateEventKinds {
+		if _, err := event.Lookup(kind); err != nil {
+			t.Fatalf("post-gate review event kind is not registered: %v", err)
+		}
+	}
+
+	t.Run("final_merge triggers compliance and landing concurrently and a clean verdict advances", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		var started sync.WaitGroup
+		started.Add(2)
+		release := make(chan struct{})
+		go func() { started.Wait(); close(release) }()
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "landing": pgLandingPass("notes/a.txt")}}
+		ln.before = func(s postgatereview.Session) {
+			if !s.ReadOnly || s.HeadSHA != head {
+				t.Errorf("reader %s must be a read-only session on the gated head: %+v", s.Reader, s)
+			}
+			started.Done()
+			select {
+			case <-release:
+			case <-time.After(hangGuard):
+				t.Errorf("reader %s waited alone: the readers did not run concurrently", s.Reader)
+			}
+		}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{})
+		if err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v; want a clean advance", advance, err)
+		}
+		if got := ln.readers(); !slices.Equal(got, []string{"compliance", "landing"}) {
+			t.Fatalf("readers = %v, want compliance and landing", got)
+		}
+		routes := p.routes(t, "item-a")
+		if len(routes) != 1 || routes[0].Action != postgatereview.ActionAdvance || routes[0].Stage != reviewrules.StageFinalMerge {
+			t.Fatalf("routes = %+v, want one final_merge advance", routes)
+		}
+		// A replayed pass on the same head does not read twice.
+		ln.verdicts = nil
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("replayed postGateReview = %v, %v", advance, err)
+		}
+	})
+
+	t.Run("early_cut runs compliance and the design fact audit without landing review", func(t *testing.T) {
+		p := newPGFixture(t, "item-design-x")
+		head := p.commit(t, "design", map[string]string{"docs/design/x.md": liveDesignDoc})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "audit:docs/design/x.md": pgAuditPass}}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, p.candidate("item-design-x", "run-item-design-x-1", p.base, head), &LoopResult{})
+		if err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v", advance, err)
+		}
+		if got := ln.readers(); !slices.Equal(got, []string{"audit:docs/design/x.md", "compliance"}) {
+			t.Fatalf("readers = %v, want compliance and the fact audit only", got)
+		}
+		if routes := p.routes(t, "item-design-x"); len(routes) != 1 || routes[0].Stage != reviewrules.StageEarlyCut {
+			t.Fatalf("routes = %+v, want one early_cut route", routes)
+		}
+	})
+
+	t.Run("skips run no reader", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		stamp := func(s string) string {
+			return "---\nstage: DECIDED\n---\n# Plan\n\n**Design stamped at:** `" + s + "`\n\n## Tasks\n\n### Task a1: do it\n"
+		}
+		planBase := p.commit(t, "plan", map[string]string{"docs/design/x-plan.md": stamp(strings.Repeat("a", 40))})
+		planHead := p.commit(t, "restamp", map[string]string{"docs/design/x-plan.md": stamp(strings.Repeat("b", 40))})
+		notesHead := p.commit(t, "notes", map[string]string{"notes/b.txt": "x\n"})
+		ln := &launcher{t: t}
+		p.l.cfg.PostGateReaders = ln.run
+		cases := []struct {
+			name, itemID, base, head, want string
+		}{
+			{"empty diff", "item-a", notesHead, notesHead, postgatereview.SkipEmptyDiff},
+			{"automatic revert", RevertItemPrefix + "abc", planHead, notesHead, postgatereview.SkipRevert},
+			{"stamp refresh", "item-a", planBase, planHead, postgatereview.SkipStampRefresh},
+		}
+		for _, tc := range cases {
+			advance, err := p.l.postGateReview(ctx, p.candidate(tc.itemID, "run-skip-"+strings.ReplaceAll(tc.name, " ", "-"), tc.base, tc.head), &LoopResult{})
+			if err != nil || !advance {
+				t.Fatalf("%s: postGateReview = %v, %v", tc.name, advance, err)
+			}
+			routes := p.routes(t, tc.itemID)
+			if len(routes) == 0 || routes[len(routes)-1].Skipped != tc.want || routes[len(routes)-1].Action != postgatereview.ActionAdvance {
+				t.Fatalf("%s: routes = %+v, want an advance skipped as %q", tc.name, routes, tc.want)
+			}
+		}
+		if len(ln.sessions) != 0 {
+			t.Fatalf("a skipped candidate ran readers: %+v", ln.sessions)
+		}
+	})
+
+	t.Run("a passing conflict-answer check artifact on head keeps review from running twice", func(t *testing.T) {
+		p := newPGFixture(t, "item-design-y")
+		p.l.cfg.reviewBooks = nil
+		head := p.commit(t, "answer", map[string]string{"docs/design/y.md": liveDesignDoc})
+		ln := &launcher{t: t, verdicts: map[string]string{"audit:docs/design/y.md": pgAuditPass}}
+		p.l.cfg.PostGateReaders = ln.run
+		c := p.candidate("item-design-y", "run-item-design-y-1", p.base, head)
+		if advance, err := p.l.postGateReview(ctx, c, &LoopResult{}); err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v", advance, err)
+		}
+		if got := ln.readers(); !slices.Equal(got, []string{"audit:docs/design/y.md"}) {
+			t.Fatalf("without an artifact the fact audit runs: readers = %v", got)
+		}
+		// The conflict-answer@v1 check ran after the answer and passed.
+		fixtureWrite(t, p.f, func(tx *store.Tx) error {
+			at := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
+			for _, n := range []struct{ node, run string }{{"answer", "run-ans"}, {"check", "run-chk"}} {
+				body, _ := json.Marshal(map[string]any{"decision": map[string]any{"item_id": "item-design-y", "node_base_sha": head, "run_request": map[string]any{"run_id": n.run, "workflow": reviewrules.ConflictAnswerWorkflow, "node_id": n.node}}})
+				id := n.run
+				if _, err := tx.Append(event.Event{Kind: dispatchStartedKind, ObjectType: "run", ObjectID: &id, Payload: body, At: at}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		pgWrite(t, filepath.Join(nodeOutputsDir(p.f.root, "run-chk"), "verdict"), `{"verdict":"pass","read_paths":[],"contradictions":[]}`)
+		head2 := p.commit(t, "answer again", map[string]string{"docs/design/y.md": liveDesignDoc + "\nMore.\n"})
+		ln.sessions = nil
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-design-y", "run-item-design-y-2", p.base, head), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("postGateReview on the checked head = %v, %v", advance, err)
+		}
+		if len(ln.sessions) != 0 {
+			t.Fatalf("review ran twice after a passing conflict-answer@v1 check: %+v", ln.sessions)
+		}
+		// A later head was never audited by that check, so its fact audit runs.
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-design-y", "run-item-design-y-3", p.base, head2), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("postGateReview on a later head = %v, %v", advance, err)
+		}
+		if got := ln.readers(); !slices.Contains(got, "audit:docs/design/y.md") {
+			t.Fatalf("a head the check never read skipped its fact audit: readers = %v", got)
+		}
+	})
+
+	t.Run("a reader that dirties the worktree is restored and retried in a fresh session", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "landing": pgLandingPass("notes/a.txt")}}
+		ln.before = func(s postgatereview.Session) {
+			if s.Reader == "compliance" && s.Attempt == 1 {
+				if err := os.WriteFile(filepath.Join(p.worktree, "stray.txt"), []byte("x"), 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{})
+		if err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v", advance, err)
+		}
+		p.requireClean(t, head)
+		kinds := p.eventKinds(t, "item-a")
+		if !slices.Contains(kinds, postgatereview.EventTainted) || !slices.Contains(kinds, postgatereview.EventRetry) {
+			t.Fatalf("events = %v, want the taint and the retry recorded by the loop", kinds)
+		}
+		second := 0
+		for _, s := range ln.sessions {
+			if s.Attempt == 2 {
+				second++
+			}
+		}
+		if second != 2 {
+			t.Fatalf("readers sharing the worktree retry together: %d second attempts, want 2", second)
+		}
+	})
+
+	t.Run("a second malformed or dirty attempt holds the item judge-unreadable", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgCompliancePass, "landing": "not json"}}
+		ln.before = func(s postgatereview.Session) {
+			if s.Reader == "compliance" {
+				runGit(t, p.worktree, "commit", "-q", "--allow-empty", "-m", "a reader moved HEAD")
+			}
+		}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{})
+		if err != nil || advance {
+			t.Fatalf("postGateReview = %v, %v; want a hold", advance, err)
+		}
+		p.requireClean(t, head)
+		if detail := p.refusal(t, "item-a", ReasonJudgeUnreadable); !strings.Contains(detail, "compliance") || !strings.Contains(detail, "landing") {
+			t.Fatalf("judge-unreadable hold detail = %q, want both unreadable readers", detail)
+		}
+		if routes := p.routes(t, "item-a"); len(routes) != 1 || routes[0].Action != postgatereview.ActionUnreadable {
+			t.Fatalf("routes = %+v", routes)
+		}
+	})
+
+	t.Run("objections from one writer return in one joined turn", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		bug := `{"category":"bug","path":"notes/a.txt","line":1,"what":"wrong note","why":"it says the opposite"}`
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgNotesObjection, "landing": pgLanding("objection", bug, "notes/a.txt")}}
+		p.l.cfg.PostGateReaders = ln.run
+		advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{})
+		if err != nil || advance {
+			t.Fatalf("postGateReview = %v, %v; want a return", advance, err)
+		}
+		routes := p.routes(t, "item-a")
+		if len(routes) != 1 || routes[0].Action != postgatereview.ActionReturn || len(routes[0].Turns) != 1 || len(routes[0].Keys) != 2 {
+			t.Fatalf("routes = %+v, want one joined return turn with both keys", routes)
+		}
+		detail := p.refusal(t, "item-a", RefusalVerifyNotDone)
+		if !strings.Contains(detail, "no-todo") || !strings.Contains(detail, "wrong note") {
+			t.Fatalf("returned turn = %q, want both objections", detail)
+		}
+	})
+
+	t.Run("a designer objection is staged before the worker's return", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "guide and notes", map[string]string{"docs/guide.md": "no title here\n", "notes/a.txt": "TODO fix\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": strings.Replace(pgDocObjection, `]}`, `,`+strings.TrimSuffix(strings.TrimPrefix(pgNotesObjection, `{"outcome":"objection","findings":[`), `]}`)+`]}`, 1), "landing": pgLandingPass("docs/guide.md", "notes/a.txt")}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{}); err != nil || advance {
+			t.Fatalf("postGateReview = %v, %v; want a hold for the designer", advance, err)
+		}
+		routes := p.routes(t, "item-a")
+		if len(routes) != 1 || len(routes[0].Turns) != 2 {
+			t.Fatalf("routes = %+v, want a designer turn staged ahead of a worker turn", routes)
+		}
+		var conflict item.Conflict
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			all, err := item.ReadConflicts(r)
+			conflict = all["item-a"]
+			return err
+		})
+		if conflict.WaitingOn != "design" || conflict.Status != "raised" || !strings.Contains(conflict.Text, "title") {
+			t.Fatalf("conflict = %+v, want the designer's objection raised to the design seat", conflict)
+		}
+		if strings.Contains(conflict.Text, "TODO fix") && strings.Contains(conflict.Text, "no-todo\n") {
+			t.Fatalf("conflict text carries the worker's batch: %q", conflict.Text)
+		}
+		if routes[0].Keys == nil || len(routes[0].Keys) != 1 {
+			t.Fatalf("recorded keys = %v, want only the designer reader's key", routes[0].Keys)
+		}
+	})
+
+	t.Run("an identical repeat stops for the owner with the objection and the writer's response", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		ln := &launcher{t: t, verdicts: map[string]string{"compliance": pgNotesObjection, "landing": pgLandingPass("notes/a.txt")}}
+		p.l.cfg.PostGateReaders = ln.run
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{}); err != nil || advance {
+			t.Fatalf("first postGateReview = %v, %v", advance, err)
+		}
+		head2 := p.commit(t, "keep the TODO: it tracks the open question", map[string]string{"notes/c.txt": "y\n"})
+		ln.verdicts["landing"] = pgLandingPass("notes/a.txt", "notes/c.txt")
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-2", p.base, head2), &LoopResult{}); err != nil || advance {
+			t.Fatalf("repeat postGateReview = %v, %v", advance, err)
+		}
+		routes := p.routes(t, "item-a")
+		last := routes[len(routes)-1]
+		if last.Action != postgatereview.ActionOwnerStop || len(last.Repeats) != 1 || !strings.Contains(last.WriterResponse, "keep the TODO") || !strings.Contains(last.Objection, "no-todo") {
+			t.Fatalf("last route = %+v, want an owner stop keeping objection and response", last)
+		}
+		var state, waiting string
+		fixtureRead(t, p.f, func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+				return err
+			}
+			w, _, err := item.ReadWaitingOn(r, "item-a")
+			if w != nil {
+				waiting = w.Waiter + ": " + w.Reason
+			}
+			return err
+		})
+		if state != StateBlocked || !strings.Contains(waiting, postGateOwnerWaiter) || !strings.Contains(waiting, "keep the TODO") || !strings.Contains(waiting, "no-todo") {
+			t.Fatalf("item state = %q waiting_on %q, want blocked on the owner with both texts", state, waiting)
+		}
+		if p.refusal(t, "item-a", ReasonJudgeBlocked) == "" {
+			t.Fatal("the owner stop records no judge-blocked hold")
+		}
+	})
+
+	t.Run("[review] and the compliance directory reload on trunk landings", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		root := p.f.root
+		pgWrite(t, filepath.Join(root, "config/tillr/compliance/notes.toml"), "id = \"repo-notes\"\nsummary = \"notes\"\ninclude = [\"notes/**\"]\nsources = [\"base.txt\"]\n\n[[rules]]\nid = \"short\"\ntext = \"Keep notes short.\"\n")
+		runGit(t, root, "add", "config/tillr/compliance")
+		runGit(t, root, "commit", "-qm", "add a compliance rulebook")
+		p.l.reloadSettingsOnLanding(ctx, runGit(t, root, "rev-parse", "HEAD"))
+		books, _, err := p.l.reviewRules()
+		if err != nil || !slices.ContainsFunc(books, func(b reviewrules.Rulebook) bool { return b.ID == "repo-notes" }) {
+			t.Fatalf("rulebooks after a compliance landing = %v, %v; want repo-notes", books, err)
+		}
+		pgWrite(t, filepath.Join(root, ".tillr.toml"), "[review]\nin_scope = [\"notes/\"]\n")
+		runGit(t, root, "add", ".tillr.toml")
+		runGit(t, root, "commit", "-qm", "scope review")
+		p.l.reloadSettingsOnLanding(ctx, runGit(t, root, "rev-parse", "HEAD"))
+		if _, scope, _ := p.l.reviewRules(); !slices.Equal(scope.InScope, []string{"notes/"}) {
+			t.Fatalf("review scope after a .tillr.toml landing = %+v", scope)
+		}
+	})
+
+	t.Run("without a compliance seat or launcher no reader runs", func(t *testing.T) {
+		p := newPGFixture(t, "item-a")
+		head := p.commit(t, "add notes", map[string]string{"notes/a.txt": "TODO fix\n"})
+		if advance, err := p.l.postGateReview(ctx, p.candidate("item-a", "run-item-a-1", p.base, head), &LoopResult{}); err != nil || !advance {
+			t.Fatalf("postGateReview = %v, %v", advance, err)
+		}
+		if routes := p.routes(t, "item-a"); len(routes) != 0 {
+			t.Fatalf("routes = %+v, want none", routes)
+		}
+	})
+}

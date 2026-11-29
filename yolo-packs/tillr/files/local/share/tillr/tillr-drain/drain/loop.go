@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -32,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -519,6 +521,15 @@ type LoopConfig struct {
 	// /proc/self/cgroup for tests of process priority initialization.
 	CgroupMountRoot    string
 	ProcSelfCgroupPath string
+	// PostGateReaders replaces the launcher of post-gate reader sessions
+	// (docs/design/tillr-review-rules.md, Section 7) and returns a session's raw verdict.
+	// Nil launches read-only runs through the backend policy, and post-gate review then
+	// runs only when the policy names a compliance seat.
+	PostGateReaders func(ctx context.Context, c Candidate, s postgatereview.Session) ([]byte, error)
+	// reviewBooks are the layered compliance rulebooks, loaded on first use and reloaded
+	// when a trunk landing changes .tillr.toml or the compliance directory.
+	reviewBooks       []reviewrules.Rulebook
+	reviewBooksLoaded bool
 }
 
 // LoopResult is what the loop did and why it stopped.
@@ -4508,6 +4519,11 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		if err != nil || !accepted {
 			return "", false, err
 		}
+	}
+	// The post-gate readers judge the gated head before it is recorded for landing
+	// (docs/design/tillr-review-rules.md, Section 7).
+	if advance, err := l.postGateReview(ctx, candidate, result); err != nil || !advance {
+		return "", false, err
 	}
 	// The lane is released after landing, possibly long before a rolling check
 	// reverts it. Capture its worker now, never from the later lane occupant.
