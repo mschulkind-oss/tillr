@@ -6,5 +6,10 @@ cause, design and risky core changes.
 Keep one effort level across all nodes of one fan-out stage: siblings share a
 prompt cache only when model, effort and tools match.
 
-Send `pack-sync` to an `edit` piece and suite runs to a `test-run` piece, never to
-`verify`, `review`, or `plan`.
+Coupled cross-module work may stay unsplit: when the criteria share one repair and
+one verification run, leave the work with one writer. Every writing piece owns real
+edits, and a piece that changes `tools/tillr*` includes `yolo-packs/tillr/` in its
+`write_scope` and runs `just pack-sync` in its own commit. Never cut a standalone
+`pack-sync` piece or a writing piece that only runs a suite or verifies; send suite and
+verification-only checks to `read_only` `test-run` pieces, never to a standalone writing
+piece, `verify`, `review`, or `plan`.
