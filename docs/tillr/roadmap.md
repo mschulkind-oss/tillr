@@ -570,6 +570,16 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to
   [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3).
 
+- **Counting process slots, stopping shim loops, and reaping or holding run survivors**
+  ([design](../design/process-slot-bounds-and-run-reaping.md)). Listed here unplaced until the
+  owner sets its roadmap order above. Tasks `s1` through `s4` (skipping all lane shim directories
+  in `shim_resolve` and enforcing `go/whole-suite` on scratch clones, recording 1-minute cgroup v2
+  task counts in `drain.cgroup-pids` with `drain-cgroup-pids-high`, enabling `PR_SET_CHILD_SUBREAPER`
+  and immutable `TILLR_ROOT_*` lineage in `tillr-run exec`, and widening `run-processes-live` and
+  `lane-run-children-live` to catch and name `PPID = 1` and `/tmp` survivors) wait on no question
+  once placed; delegating writable per-run cgroup v2 subtrees with hard `pids.max` caps waits on
+  [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
