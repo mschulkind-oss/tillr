@@ -39,7 +39,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-landing-reverted":           "triage",
 		"run-model-timeout":                "triage",
 		"run-adapter-fault":                "triage",
-		// Group B (9 rules): diagnose and file inside tillr, then escalate live action.
+		// Group B (11 rules): diagnose and file inside tillr, then escalate live action.
 		"drain-lane-refused":        "triage",
 		"drain-trunk-core-worktree": "triage",
 		"drain-revert-not-possible": "triage",
@@ -47,6 +47,8 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"trunk-proof-lag":           "triage",
 		"trunk-proof-stalled":       "triage",
 		"drain-obstacle-hold":       "triage",
+		"drain-operator-hold":       "triage",
+		"drain-running-without-run": "triage",
 		"drain-backend-closed":      "triage",
 		"drain-unrequested-start":   "triage",
 		"drain-ended-work-saved":    "triage",

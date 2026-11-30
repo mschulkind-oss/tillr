@@ -3225,6 +3225,10 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
 		return "", err
 	}
+	// An alert observer never stops the pass: its failure is reported and the pass goes on.
+	if err := l.timePassPhase("observe_running_without_run", func() error { return l.observeRunningWithoutRun(ctx) }); err != nil {
+		l.reportf("loop: running-without-run check failed: %v\n", err)
+	}
 	purePass := l.actorsActive()
 	if l.idleState != nil {
 		if err := l.timePassPhase("refresh_lane_count", func() error { return l.refreshLaneCount(ctx, false) }); err != nil {

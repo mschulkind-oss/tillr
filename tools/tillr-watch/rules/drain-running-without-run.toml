@@ -1,0 +1,43 @@
+# On 2026-11-28 in a consumer repository an item stayed counted as running for 100 minutes
+# after its judge run was reclaimed, with no live run and no notice.
+#
+# Each pass the drain looks for items whose latest decision is the run-live hold (the drain
+# still counts the item as running) and appends drain.running-without-run when the item's
+# latest run has no live process and either has a terminal runs row or has no runs row at
+# all. It appends drain.running-without-run-cleared when that stops holding. An unchanged
+# condition writes one event, not one per pass.
+#
+# Grace: 5 minutes (holdalert.RunningGrace). It counts from the run's terminal record, or
+# from its claim when no runs row exists. A run being claimed and launched, or reclaimed and
+# replanned, settles within a pass or two (seconds), so five minutes is well past any
+# transient and far short of the 100 minutes that went unnoticed.
+#
+# Not opened where an existing shipped rule already alerts, so none alerts twice
+# (tools/tillr-drain/internal/holdalert, Plan):
+#   - a run row still open: the orphan reaper owns it
+#   - an active drain.item-fault: drain-item-fault
+#   - an active drain.obstacle-hold: drain-obstacle-hold
+#   - a lane still kept for the item (drain.lane-kept with no release): drain-lane-kept
+#   - an item already held with another reason, run-lost included: the latest decision is not
+#     run-live, and drain-operator-hold covers the operator-moved ones
+[[rule]]
+id = "drain-running-without-run"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.running-without-run", "drain.running-without-run-cleared"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.kind == "drain.running-without-run"'
+clear_when = 'event.kind == "drain.running-without-run-cleared"'
+
+[rule.guidance]
+summary = "{{subject}} is counted as running but its run {{event.run_id}} is gone ({{event.run_state}} since {{event.since}})."
+check = ["Run tillr drain why {{subject}} --store <path> and read run {{event.run_id}}'s record to see whether a process or a terminal record is missing."]
+do = ["Find why {{event.run_id}} left {{subject}} counted as running (a reclaimed run whose result was never settled, or a claim that never launched) and settle or retry it."]
+
+[rule.delivery]
+receiver = "triage"

@@ -32,6 +32,10 @@ const (
 	BuildStartedKind           = "drain.build-started"
 	ObstacleHeldKind           = "drain.obstacle-hold"
 	ObstacleClearedKind        = "drain.obstacle-hold-cleared"
+	OperatorHeldKind           = "drain.operator-hold"
+	OperatorClearedKind        = "drain.operator-hold-cleared"
+	RunningWithoutRunKind      = "drain.running-without-run"
+	RunningWithoutRunClearKind = "drain.running-without-run-cleared"
 	UpdateKind                 = "item.update"
 	ConflictKind               = "item.conflict"
 )

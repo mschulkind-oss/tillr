@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -114,6 +116,47 @@ func (l *Loop) clearLandedItemFaults(ctx context.Context) error {
 		_, err := itemfaultclear.Sweep(tx, l.cfg.Now().UTC())
 		return err
 	})
+}
+
+// observeRunningWithoutRun records the drain.running-without-run events behind the shipped
+// drain-running-without-run rule. It reads first and opens a write only when an event is due.
+func (l *Loop) observeRunningWithoutRun(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	live := func() (map[string]bool, error) {
+		here, err := currentLoopOwner()
+		if err != nil {
+			return nil, err
+		}
+		procs, err := liveRunWorkers(l.cfg.Store, "", here)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]bool{}
+		for _, proc := range procs {
+			out[proc.RunID] = true
+		}
+		return out, nil
+	}
+	at := l.cfg.Now().UTC()
+	var changes []holdalert.Change
+	if err := l.readStore(ctx, func(r *store.Reader) (err error) {
+		var declared *definition.Record
+		cache := map[string]bool{}
+		changes, err = holdalert.Plan(r, live, func(r *store.Reader, id string) (bool, error) {
+			return itemEndedInStore(r, id, &declared, cache)
+		}, at, holdalert.RunningGrace)
+		return err
+	}); err != nil || len(changes) == 0 {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error { return holdalert.Apply(tx, changes, at) })
 }
 
 // ClearItemFault acknowledges a diagnosed fault, binding the act to the latest

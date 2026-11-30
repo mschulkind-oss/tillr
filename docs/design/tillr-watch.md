@@ -393,7 +393,8 @@ shipped rule that covers a condition, where one exists, is named beside it.
 | `run-failover-suffix` | Runs repeatedly falling over to another backend | not shipped |
 | `outside-allowed-paths-refusal` | Work refused for touching paths outside its allowance | not shipped |
 | `gate-refusal` | Gate refuses the same tree repeatedly | `gate-repeated-stall` |
-| `operator-hold` | Item held for an operator | `drain-obstacle-hold` |
+| `running-without-run` | Item counted as running with no live run | `drain-running-without-run` |
+| `operator-hold` | Item held for an operator | `drain-obstacle-hold` (a reported obstacle), `drain-operator-hold` (any other hold whose mover is the operator) |
 | `unproved-trunk-lag` | Trunk ahead of its last proof | `trunk-proof-lag` |
 | `post-landing-roll-failing` | Roll failing after a landing | not shipped |
 | `step-oscillation` | Item bouncing between two steps | test fixture only |
@@ -489,13 +490,36 @@ cited from the rule files.
 | 1 | The loop exited on a fault | `drain-loop-fault` |
 | 2 | One item refused by the verifier repeatedly | `drain-repeated-verifier-refusals` |
 | 3 | One item bouncing between a build obstacle and a design answer | `drain-repeated-item-conflicts` |
-| 4 | An item held for an operator | `drain-obstacle-hold` |
+| 4 | An item held for an operator | `drain-obstacle-hold`, `drain-operator-hold` |
 | 5 | A landing reverted, or a revert that could not be made | `drain-landing-reverted`, `drain-revert-not-possible` |
 | 6 | A trunk fixer filed | `drain-trunk-fixer-filed` |
 | 7 | A squash conflict stopped a landing | `land-squash-conflict` |
 | 8 | An item fault | `drain-item-fault` |
 | 9 | Trunk unproved for 30 minutes, or its proof stalled for 10 | `trunk-proof-lag`, `trunk-proof-stalled` |
 | 10 | An ordinary lane idle while items wait for one | not shipped |
+
+Condition 4 is two rules, one per kind of hold, so no hold alerts twice. `drain-obstacle-hold` reads
+`drain.obstacle-hold`, a worker's reported obstacle. `drain-operator-hold` reads
+`drain.operator-hold`, which the drain appends when an item's hold decision first takes a reason
+whose mover is the operator (class `needs you` or `needs a cause`, or a mover naming the operator
+or owner, from the same table `tillr drain why` reads), and clears on `drain.operator-hold-cleared`
+when the item leaves that hold. An unchanged hold records one event. It records none for a hold
+that has an active item fault or obstacle hold, for `obstacle-*` reasons, or for the reasons other
+shipped rules already cover (`judge-unreadable`, `gate-stalled`, `adapter-refused`,
+`backend-closed`, `backend-window`); the rule file names them. The case that motivated it: on
+2026-11-28 an item held as `boundary-scope-escape` raised no notice while the queue sat 40 minutes
+with no lane busy.
+
+An item counted as running with no live run is `drain-running-without-run`, which belongs to no
+numbered condition above. Each pass the drain looks for items whose latest decision is the
+`run-live` hold and whose latest run has no live process and either a terminal `runs` row or no
+`runs` row. Past a 5-minute grace, counted from the run's terminal record or its claim, it appends
+`drain.running-without-run`, and `drain.running-without-run-cleared` when that stops holding. An
+unchanged condition records one event. It records none for a run row still open (the orphan
+reaper's), an item with an active item fault or obstacle hold, or a lane still kept for the item
+(`drain-lane-kept`); an item already held under another reason, `run-lost` included, is not
+counted as running. The case that motivated it: on 2026-11-28 an item stayed counted as running
+for 100 minutes after its judge run was reclaimed.
 
 Condition 5 is two rules over one event kind, and a heavy-proof failure has no rule of its own
 because the revert it causes already alerts ([D-TW40](#D-TW40)). A heavy-proof *fault*, where the
@@ -710,7 +734,7 @@ with `restart_request`, `stop_request` and `initial` all absent — matching
    `drain.build-started` with `role == "drain"` (using its `payload.loop_owner` directly when
    present, and falling back to the latest `drain_sessions` row only when upgrading from a
    pre-`loop_owner` build event or a pre-event store) together with any `drain.loop-ended` event
-   (`loopEndedKind` in [`tools/tillr-drain/drain/loop_ended.go`](../../tools/tillr-drain/drain/loop_ended.go))
+   (`loopEndedKind` in [`tools/tillr-drain/internal/storelog/loop_ended.go`](../../tools/tillr-drain/internal/storelog/loop_ended.go))
    and `drain_sessions` row for that prior loop. It sets `SessionRelaunch = true` and
    `PriorDomain = prevOwner.Domain` if and only if all three conditions hold:
    - **Process-domain change:** `prevOwner != nil`, `prevOwner.Domain != ""`, `here.Domain != ""`,
@@ -793,13 +817,13 @@ build split below is the designer's decision answering that operator request —
 #### Why no existing recorded fact covers this state
 
 - **`drain.process-cpu` monitors only three daemon roles.** `ProcessCPUKind` in
-  [`tools/tillr-drain/drain/process_cpu.go`](../../tools/tillr-drain/drain/process_cpu.go) samples
+  [`tools/tillr-drain/internal/procguard/process_cpu.go`](../../tools/tillr-drain/internal/procguard/process_cpu.go) samples
   1-minute CPU tick deltas for `drain-loop`, `tillr-watch-wait` and `tillr-view-serve`. Mixing
   arbitrary leaked worker subprocesses into `drain.process-cpu` would conflate daemon CPU profiling
   with ended-run scratch-path liveness and rewrite unrelated monitoring.
 - **`survivingRunProcesses` checks environment markers at settlement only.**
   `survivingRunProcesses` in
-  [`tools/tillr-drain/drain/surviving_processes.go`](../../tools/tillr-drain/drain/surviving_processes.go)
+  [`tools/tillr-drain/internal/procguard/surviving_processes.go`](../../tools/tillr-drain/internal/procguard/surviving_processes.go)
   scans `/proc/<pid>/environ` for `TILLR_RUN_ID=<run_id>` and `TILLR_LOOP_STORE=<resolved_store>`
   during run settlement (`checkSurvivingRunProcesses` and landing-offer intake), holding the item
   via `drain.item-fault` (`reason = "run-processes-live"`). It misses detached or

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -32,6 +33,9 @@ func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 		Backend:    columns.backend,
 	}, at)
 	if err != nil || !inserted {
+		return err
+	}
+	if err := holdalert.Observe(tx, decision.ItemID, decision.Action, decision.Reason, at); err != nil {
 		return err
 	}
 	if decision.Action == ActionDispatch || decision.Action == ActionRetry {

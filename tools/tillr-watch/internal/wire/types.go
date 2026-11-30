@@ -189,3 +189,34 @@ type ObstacleClear struct {
 	RunID  string `json:"run_id,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }
+
+// OperatorHold is a drain.operator-hold payload: an item's hold first took a reason the
+// operator moves. Reason and Mover come from the same table `tillr drain why` reads.
+type OperatorHold struct {
+	ItemID string `json:"item_id"`
+	Reason string `json:"reason"`
+	Mover  string `json:"mover"`
+	Class  string `json:"class,omitempty"`
+}
+
+// OperatorClear is a drain.operator-hold-cleared payload: the item left the hold Reason.
+type OperatorClear struct {
+	ItemID string `json:"item_id"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// RunningWithoutRun is a drain.running-without-run payload: the drain still counts the item
+// as running, but its last run (RunID) has no live process and has been gone past Grace.
+// RunState is "ended" (a terminal runs row) or "no-run-record".
+type RunningWithoutRun struct {
+	ItemID   string `json:"item_id"`
+	RunID    string `json:"run_id,omitempty"`
+	RunState string `json:"run_state,omitempty"`
+	Since    string `json:"since,omitempty"`
+	Grace    string `json:"grace,omitempty"`
+}
+
+// RunningWithoutRunClear is a drain.running-without-run-cleared payload.
+type RunningWithoutRunClear struct {
+	ItemID string `json:"item_id"`
+}
