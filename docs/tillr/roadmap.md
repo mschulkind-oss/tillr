@@ -671,6 +671,16 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   brief rendering in `tools/tillr-drain/drain`, and the two-run loop test wait on no open question
   once placed.
 
+- **A working method one run finds reaches later runs before they hold on the same tool**
+  ([design](../design/tillr-working-methods.md)). Listed here unplaced until the owner sets its
+  roadmap order above. Slices 1 through 3 (`config/tillr/working-methods.md` sync projection and
+  epoch staging in `tools/tillr-item`, `working_methods` ending transport in `tools/tillr-run`, and
+  bounded brief injection plus pre-hold `OBSTACLE: tooling` interception in `tools/tillr-drain`)
+  wait on no question under explicit `[working_methods]` configuration once placed; worker
+  activation and tracked promotion, default cold-brief inclusion scope, and informed-failure
+  demotion wait on [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1) through
+  [`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
