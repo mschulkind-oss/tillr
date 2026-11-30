@@ -1487,11 +1487,20 @@ func inputVersionFrom(r *store.Reader, d Decision, folds versionFolds) (string, 
 				return "", err
 			}
 		}
+		var exclusive, hasExclusive bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive')`).Scan(&hasExclusive); err != nil {
+			return "", err
+		}
+		if hasExclusive {
+			if err := r.QueryRow(`SELECT exclusive FROM items WHERE item_id=?`, d.ItemID).Scan(&exclusive); err != nil {
+				return "", err
+			}
+		}
 		if err := r.QueryRow(`SELECT state, rank, allowed_paths, design_doc, seat, updated_at, event_seq FROM items WHERE item_id = ?`, d.ItemID).
 			Scan(&itemState, &rank, &allowed, &design, &seat, &updated, &itemSeq); err != nil {
 			return "", err
 		}
-		itemInputs = []any{itemState, rank, allowed, design, seat, express, updated, itemSeq}
+		itemInputs = []any{itemState, rank, allowed, design, seat, express, exclusive, updated, itemSeq}
 	}
 	var latest, laneState, laneRun sql.NullString
 	var seq, until sql.NullInt64
@@ -1798,7 +1807,8 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 	}
 	syncRoadmaps := l.syncRoadmapsSettings()
 	proseRewrite := l.proseRewriteSettings()
-	tick := Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+	replaysInFlight, proofInFlight := l.exclusiveInFlightState()
+	tick := Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 	if refs != nil && refs.purePass {
 		tick.docPrereqs = l.cachedDocPrereqs()
 	}
@@ -2449,6 +2459,23 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			if work != nil && !work.Done && !work.Ready && !d.WorkflowRestart {
 				return decline("the item still has unfinished work", "the previous work for "+d.ItemID+" to settle")
+			}
+			exclByID := exclusiveByIDFromRows(items)
+			if len(exclByID) > 0 {
+				replaysInFlight, proofInFlight := l.exclusiveInFlightState()
+				exclTick := Pass{GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight}
+				activeExcl, busyExcl, err := collectExclusiveState(tx.Reader(), at, works, designHistory, exclByID, exclTick)
+				if err != nil {
+					return err
+				}
+				if otherExcl := filterExclusiveBlockers(activeExcl, d.ItemID); len(otherExcl) > 0 {
+					return decline(ReasonExclusiveActive, strings.Join(otherExcl, ", "))
+				}
+				if hasTargetRow && targetRow.Exclusive {
+					if busy := filterExclusiveBlockers(busyExcl, d.ItemID); len(busy) > 0 {
+						return decline(ReasonExclusiveBusy, strings.Join(busy, ", "))
+					}
+				}
 			}
 			if (!hasTargetRow || !targetRow.Express) && !isCommandDecision(d) && d.DeskDocument == "" && !isExpressLane(d.LaneID) && !strings.HasPrefix(d.LaneID, "desk-") {
 				retainedContinuation := work != nil && (work.Ready || d.WorkflowRestart) && !work.LaneReleased && !l.outLanes()[d.LaneID]

@@ -197,7 +197,7 @@ func (l *Loop) claimSettledCandidateDirect(ctx context.Context, d Decision, timi
 	var claimed *pendingWork
 	err = ws.WriteTx(ctx, func(tx *store.Tx) error {
 		r := tx.Reader()
-		works, err := readPending(r)
+		works, byRun, err := readPendingHistory(r)
 		if err != nil {
 			return err
 		}
@@ -233,6 +233,19 @@ func (l *Loop) claimSettledCandidateDirect(ctx context.Context, d Decision, timi
 		}
 		if !pendingWorkStateEligible(declared.Parsed, w, itemState) {
 			return nil
+		}
+		exclByID, err := readExclusiveByID(r)
+		if err != nil {
+			return readFailure(err)
+		}
+		if len(exclByID) > 0 {
+			otherExcl, err := collectActiveExclusiveItems(r, claimAt, works, byRun, exclByID, d.ItemID)
+			if err != nil {
+				return readFailure(err)
+			}
+			if len(otherExcl) > 0 {
+				return nil
+			}
 		}
 
 		passID := timing.TickID
@@ -502,6 +515,17 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 		if err != nil {
 			return err
 		}
+		exclByID, err := readExclusiveByID(r)
+		if err != nil {
+			return readFailure(err)
+		}
+		var activeExcl []exclusiveBlocker
+		if len(exclByID) > 0 {
+			activeExcl, _, err = collectExclusiveState(r, l.cfg.Now().UTC(), works, nil, exclByID, Pass{})
+			if err != nil {
+				return readFailure(err)
+			}
+		}
 
 		l.mu.Lock()
 		busy := l.busyRunIDsLocked()
@@ -510,6 +534,9 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 		gates := l.gateCount()
 		for itemID, work := range works {
 			if !isCandidateGateEligible(work, "") {
+				continue
+			}
+			if len(activeExcl) > 0 && len(filterExclusiveBlockers(activeExcl, itemID)) > 0 {
 				continue
 			}
 			runID := work.Decision.RunRequest.RunID
@@ -572,7 +599,7 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 	out.claimStart = time.Now()
 	err = s.WriteTx(claimCtx, func(tx *store.Tx) error {
 		r := tx.Reader()
-		works, _, err := readPendingHistory(r)
+		works, byRun, err := readPendingHistory(r)
 		if err != nil {
 			return err
 		}
@@ -612,6 +639,19 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		}
 		if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
 			return nil
+		}
+		exclByID, err := readExclusiveByID(r)
+		if err != nil {
+			return readFailure(err)
+		}
+		if len(exclByID) > 0 {
+			otherExcl, err := collectActiveExclusiveItems(r, at, works, byRun, exclByID, itemID)
+			if err != nil {
+				return readFailure(err)
+			}
+			if len(otherExcl) > 0 {
+				return nil
+			}
 		}
 
 		d.From = "candidate"

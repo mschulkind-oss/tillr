@@ -646,6 +646,10 @@ func (p *planner) splitCallDecision(row itemRow, sc item.SplitCall) Decision {
 		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
 			break
 		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
 		// Under item-owned worktrees the split design run takes the item's own
 		// directory and an ordinary agent slot, like every other dispatch; a bare
 		// freeLane here placed it on a pool lane.
@@ -664,6 +668,7 @@ func (p *planner) splitCallDecision(row itemRow, sc item.SplitCall) Decision {
 		if p.tick.ItemWorktrees {
 			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 		}
+		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 	}
 	identifyDecision(&d)
 	return d

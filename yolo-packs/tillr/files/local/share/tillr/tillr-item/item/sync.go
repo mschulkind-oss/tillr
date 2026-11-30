@@ -1207,6 +1207,8 @@ func definitionDiff(block, stored itemPayload) string {
 		return "seat"
 	case block.Express != stored.Express:
 		return "express"
+	case block.Exclusive != stored.Exclusive:
+		return "exclusive"
 	case block.JudgeMode != stored.JudgeMode:
 		return "judge"
 	case block.Workflow != stored.Workflow:

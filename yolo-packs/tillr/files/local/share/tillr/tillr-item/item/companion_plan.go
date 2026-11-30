@@ -319,6 +319,15 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 				fail("Express must be true or false")
 			}
 		}
+		if v, ok := metas["Exclusive"]; ok {
+			switch strings.TrimSpace(v.inline) {
+			case "true":
+				payload.Exclusive = true
+			case "false":
+			default:
+				fail("Exclusive must be true or false")
+			}
+		}
 		if v, ok := metas["Judge"]; ok {
 			switch strings.TrimSpace(v.inline) {
 			case "agent":

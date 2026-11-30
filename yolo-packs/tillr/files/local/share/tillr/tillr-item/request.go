@@ -47,6 +47,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	before := fs.String("before", "", "place before this item")
 	after := fs.String("after", "", "place after this item")
 	ordinary := fs.Bool("ordinary", false, "file for the ordinary lanes only, not the express lanes")
+	exclusive := fs.Bool("exclusive", false, "run solo when no other ordinary agent, candidate gate, base replay or trunk proof is running")
 	by := fs.String("by", "owner", "actor filing the request")
 	filedBy := fs.String("filed-by", "", "provenance actor filing the request (e.g. tillr-triage); defaults to --by")
 	dedupKey := fs.String("dedup-key", "", "idempotence key (<rule_id>:<cause_key>) to deduplicate open requests for one cause")
@@ -94,7 +95,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if len(paths) > 0 {
 		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

@@ -45,6 +45,10 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 		d.Reason = ReasonConflictOwner
 		d.Seat = repeatedObstacleActor(c)
 	case c.WaitingOn == "owner" && p.tick.ownerMigration:
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
 		// This is a real command run, not a fabricated terminal record or an
 		// ungated store repair. Its report travels through the same settlement.
 		if lane, ok := p.freeLaneForItem(row.ItemID, row.Express); ok {
@@ -58,6 +62,7 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			}
 			report := "Original report from run `" + origin + "`:\n\n" + ownerReport(c) + "\nNEXT-ACTOR: owner\nRESULT: blocked\n"
 			d.RunRequest = commandRequest(WorkflowStage{Command: []string{"sh", "-c", "printf '%s' \"$1\"", "owner-question", report}}, row.ItemID, lane, attemptRunID(row.ItemID, d.Attempt))
+			p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
 			d.Reason = ReasonNoLane
 		}
@@ -120,6 +125,10 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 				}
 			}
 		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
 		slotOpen := true
 		if p.tick.ItemWorktrees {
 			slotOpen = p.ordinaryAgentSlotOpen(row.Express, false, "")
@@ -162,6 +171,7 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			if p.tick.ItemWorktrees {
 				p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
 			}
+			p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
 		} else {
 			hold()
 		}

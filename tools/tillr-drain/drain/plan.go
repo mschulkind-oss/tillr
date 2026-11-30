@@ -72,7 +72,9 @@ type Pass struct {
 	ownExaminationLane  string
 	ownExaminationRunID string
 	// GatesInFlight is the planning pass's observation, not a concurrency cap.
-	GatesInFlight int `json:"gates_in_flight,omitempty"`
+	GatesInFlight       int `json:"gates_in_flight,omitempty"`
+	baseReplaysInFlight []exclusiveBlocker
+	trunkProofInFlight  string
 	// Build is supplied by a loop so the snapshot identifies that running binary.
 	Build *BuildStamp `json:"-"`
 	// WorkflowDefaults comes from settings.Read, never from a caller-supplied pass.
@@ -265,6 +267,7 @@ type itemRow struct {
 	OwnerOwed *ownercriteria.OwnerCriterion
 	// Express is read from the stored definition before workflow seat routing.
 	Express   bool
+	Exclusive bool
 	JudgeMode string
 	Designer  *lastDesigner
 	// Designers holds every saved designer for the item's document, one per
@@ -748,6 +751,11 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if err != nil {
 		return nil, err
 	}
+	exclByID := exclusiveByIDFromRows(items)
+	initialActiveExcl, initialExclBusy, err := collectExclusiveState(r, at, works, designHistory, exclByID, tick)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	runningAgentLimit := ordinaryLaneCount(*tick.AvailableLanes)
 	released := map[string]bool{}
 	for {
@@ -772,6 +780,7 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
 			waits: waits, escalated: escalated, maskedWorkers: maskedWorkers,
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
+			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			fixerOpen: trunkFixerOpen(items, def), unproved: unproved,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: r, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
 		}
@@ -1166,9 +1175,13 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				if decision.RunRequest != nil {
 					runKey = decision.RunRequest.RunID
 				}
+				exclReason, exclDeferred := "", ""
+				if isDispatch(decision) || decision.Action == ActionJudge {
+					exclReason, exclDeferred = p.exclusiveStartHold(item.ItemID, item.Exclusive)
+				}
 				var lane string
-				slotOpen := p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey)
-				limitFull := !slotOpen && p.runningAgentLimit > 0
+				slotOpen := exclReason == "" && p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey)
+				limitFull := exclReason == "" && !slotOpen && p.runningAgentLimit > 0
 				wtBound, wtMover := false, ""
 				if slotOpen && !isCommand {
 					wtBound, wtMover = p.worktreeBoundReached(item.ItemID)
@@ -1187,7 +1200,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 					}
 				}
 				if !ok {
-					if wtBound {
+					if exclReason != "" {
+						decision.Action, decision.Reason, decision.To = ActionHold, exclReason, ""
+						decision.DeferredBy = exclDeferred
+					} else if wtBound {
 						decision.Action, decision.Reason, decision.To = ActionHold, ReasonWorktreeBound, ""
 						decision.DeferredBy = wtMover
 					} else if limitFull {
@@ -1207,6 +1223,7 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 						}
 						p.assigned[lane] = true
 						p.claimOrdinaryAgentSlot(item.Express, isCommand, lane, runKey)
+						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 					}
 				}
 				identifyDecision(&decision)
@@ -1312,6 +1329,25 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			if pathHolder != "" && isDispatch(decision) {
 				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: pathHolder, ContendedPaths: contended}
 				identifyDecision(&decision)
+			} else if !(work.LaneReleased || laneOut || migratePoolLane) && (isDispatch(decision) || decision.Action == ActionJudge) && !decision.WorkflowRelease {
+				if exclReason, exclDeferred := p.exclusiveStartHold(item.ItemID, item.Exclusive); exclReason != "" {
+					from := "running"
+					if decision.Action == ActionJudge {
+						from = "candidate"
+					}
+					decision.From, decision.To = from, ""
+					decision.Action, decision.Reason, decision.DeferredBy = ActionHold, exclReason, exclDeferred
+					identifyDecision(&decision)
+				} else {
+					runKey := ""
+					if decision.RunRequest != nil {
+						runKey = decision.RunRequest.RunID
+					}
+					p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
+					if isDispatch(decision) && p.writesRepo(decision) && len(claim) > 0 {
+						p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, claim)
+					}
+				}
 			} else if isDispatch(decision) && p.writesRepo(decision) && len(claim) > 0 {
 				// A dispatch that kept its lane and backend claims every path at once.
 				p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, claim)
@@ -1657,6 +1693,10 @@ type planner struct {
 	dispatched           int
 	assigned             map[string]bool
 	runningAgentLimit    int
+	exclusiveByID        map[string]bool
+	activeExclusiveList  []exclusiveBlocker
+	exclusiveBusyList    []exclusiveBlocker
+	exclusiveBarrier     string
 	activeOrdinaryAgents map[string]string
 	plannedNewWorktrees  int
 	pausedBlocked        map[string]bool
@@ -1933,6 +1973,14 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	case p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches:
 		decision.Action, decision.Reason = ActionHold, ReasonNoLane
 	default:
+		if exclReason, exclDeferred := p.exclusiveStartHold(item.ItemID, item.Exclusive); exclReason != "" {
+			decision.Action, decision.Reason = ActionHold, exclReason
+			decision.DeferredBy = exclDeferred
+			if retry != nil && p.retryLaneWait != nil {
+				p.retryLaneWait[item.ItemID] = true
+			}
+			break
+		}
 		isCommand := item.Command != nil
 		runKey := attemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
 		slotOpen := p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey)
@@ -2012,6 +2060,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			p.plannedNewWorktrees++
 		}
 		p.claimOrdinaryAgentSlot(item.Express, isCommand, lane, runKey)
+		p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 		if p.captureStart == nil {
 			p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: item.Delivery.ActiveFork()})
 		}
@@ -2156,7 +2205,7 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 func identifyDecision(decision *Decision) {
 	// A resource deferral does not move an otherwise queued item into held.
 	// Pending runs and candidates retain their independently derived positions.
-	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonPathHeld || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
+	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonExclusiveBusy || decision.Reason == ReasonExclusiveActive || decision.Reason == ReasonExclusiveWaiting || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonPathHeld || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
 		decision.From = "queued"
 	}
 	decision.Position, decision.Transition = decision.From, decision.Action
@@ -3012,6 +3061,39 @@ func (p *planner) claimOrdinaryAgentSlot(express, isCommand bool, lane, runKey s
 	p.activeOrdinaryAgents[runKey] = lane
 }
 
+func (p *planner) exclusiveStartHold(itemID string, exclusive bool) (string, string) {
+	if p.captureStart != nil || len(p.exclusiveByID) == 0 {
+		return "", ""
+	}
+	if otherExcl := filterExclusiveBlockers(p.activeExclusiveList, itemID); len(otherExcl) > 0 {
+		return ReasonExclusiveActive, strings.Join(otherExcl, ", ")
+	}
+	if p.exclusiveBarrier != "" && p.exclusiveBarrier != itemID {
+		return ReasonExclusiveWaiting, p.exclusiveBarrier
+	}
+	if exclusive {
+		if busy := filterExclusiveBlockers(p.exclusiveBusyList, itemID); len(busy) > 0 {
+			if p.exclusiveBarrier == "" {
+				p.exclusiveBarrier = itemID
+			}
+			return ReasonExclusiveBusy, strings.Join(busy, ", ")
+		}
+	}
+	return "", ""
+}
+
+func (p *planner) recordPlannedStart(itemID string, exclusive bool, runKey string) {
+	if p.captureStart != nil || len(p.exclusiveByID) == 0 {
+		return
+	}
+	label := exclusiveRunLabel(runKey, itemID, "", itemID)
+	entry := exclusiveBlocker{label: label, itemID: itemID}
+	p.exclusiveBusyList = append(p.exclusiveBusyList, entry)
+	if exclusive {
+		p.activeExclusiveList = append(p.activeExclusiveList, entry)
+	}
+}
+
 func (p *planner) needsNewWorktree(itemID string) bool {
 	if !p.tick.ItemWorktrees || p.tick.WorktreeSnapshot == nil || itemID == "" {
 		return false
@@ -3745,6 +3827,14 @@ func itemSelect(r *store.Reader) (string, error) {
 	if hasExpress {
 		expressColumn = "COALESCE(express, 0)"
 	}
+	var hasExclusive bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive')`).Scan(&hasExclusive); err != nil {
+		return "", readFailure(err)
+	}
+	exclusiveColumn := "0"
+	if hasExclusive {
+		exclusiveColumn = "COALESCE(exclusive, 0)"
+	}
 	workflowColumn := "''"
 	if hasWorkflow {
 		workflowColumn = "COALESCE(workflow, '')"
@@ -3766,13 +3856,13 @@ func itemSelect(r *store.Reader) (string, error) {
 		judgeColumn = "COALESCE(judge_mode, '')"
 	}
 	return `SELECT item_id, state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + argsColumn + `, COALESCE(body_ref, '') FROM items `, nil
+	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + exclusiveColumn + `, ` + argsColumn + `, COALESCE(body_ref, '') FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
-	if err := scanner.Scan(&row.ItemID, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &args, &row.BodyRef); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}

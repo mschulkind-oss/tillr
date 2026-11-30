@@ -186,6 +186,24 @@
     "mover": "amend the candidate against the judge's reason"
   },
   {
+    "reason": "exclusive-active",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the running exclusive item to finish"
+  },
+  {
+    "reason": "exclusive-busy",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "running work to finish so the exclusive item can run solo"
+  },
+  {
+    "reason": "exclusive-waiting",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "an earlier exclusive item waiting for idle capacity"
+  },
+  {
     "reason": "failover",
     "class": "ready",
     "where": "queue",

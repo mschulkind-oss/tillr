@@ -313,6 +313,37 @@ func TestWaitingRunLiveNamesTheSurvivingRun(t *testing.T) {
 	}
 }
 
+func TestWaitingExclusiveRulesNameRunningWork(t *testing.T) {
+	for _, reason := range []string{"exclusive-busy", "exclusive-active", "exclusive-waiting"} {
+		rule := waitingRuleFor(reason)
+		if rule.class != "waits on work" || rule.where != "queue" || rule.mover == "" {
+			t.Fatalf("%s rule = %+v, want non-empty queue rule", reason, rule)
+		}
+	}
+	h := newServeHarness(t)
+	h.exec(`DELETE FROM dispatches`)
+	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
+	h.exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES ('item-excl','solo item','in-queue',1000)`)
+	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('d-excl','item-excl','hold','exclusive-busy','run-active-a1',2000)`)
+
+	rows, err := readWaiting(context.Background(), h.store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, row := range rows {
+		if row.ItemID == "item-excl" {
+			found = true
+			if row.Class != "waits on work" || row.Why != "exclusive-busy" || !strings.Contains(row.Mover, "run-active-a1") {
+				t.Fatalf("item-excl waiting row = %+v, want exclusive-busy naming run-active-a1", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("item-excl missing from waiting rows: %+v", rows)
+	}
+}
+
 func TestWaitingClosedBlockerNamesItemAndMover(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)

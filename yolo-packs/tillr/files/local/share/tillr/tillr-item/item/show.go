@@ -266,6 +266,9 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if payload.Express, err = readExpress(r, id); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
+	if payload.Exclusive, err = readExclusive(r, id); err != nil {
+		return itemPayload{}, time.Time{}, err
+	}
 	var hasTask bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'task')`).Scan(&hasTask); err != nil {
 		return itemPayload{}, time.Time{}, Internalf("checking task metadata: %v", err)
@@ -392,6 +395,20 @@ func readExpress(r *store.Reader, id string) (bool, error) {
 		}
 	}
 	return express, nil
+}
+
+// readExclusive preserves the default for a read-only, pre-exclusive store.
+func readExclusive(r *store.Reader, id string) (bool, error) {
+	var present, exclusive bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'exclusive')`).Scan(&present); err != nil {
+		return false, Internalf("checking exclusive metadata: %v", err)
+	}
+	if present {
+		if err := r.QueryRow(`SELECT exclusive FROM items WHERE item_id=?`, id).Scan(&exclusive); err != nil {
+			return false, Internalf("reading exclusive metadata: %v", err)
+		}
+	}
+	return exclusive, nil
 }
 
 // readJudgeMode is shared by the show and definition readers. A legacy store

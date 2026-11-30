@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS items (
   workflow_args TEXT NOT NULL DEFAULT '',
   judge_mode TEXT NOT NULL DEFAULT '',
   express INTEGER NOT NULL DEFAULT 0,
+  exclusive INTEGER NOT NULL DEFAULT 0,
   waiting_on TEXT NOT NULL DEFAULT '',
   underlying_state TEXT NOT NULL DEFAULT '',
   close_reason TEXT NOT NULL DEFAULT '',
@@ -224,6 +225,9 @@ func init() {
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "items", "express", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item", "items", "exclusive", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		panic(err)
 	}
 	// Blocked metadata is additive; older rows retain their unrecorded waiter.

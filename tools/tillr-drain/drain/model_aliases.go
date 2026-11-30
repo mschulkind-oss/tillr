@@ -58,6 +58,9 @@ const (
 	ReasonNoPolicy                = drainmodel.ReasonNoPolicy
 	ReasonNoLane                  = drainmodel.ReasonNoLane
 	ReasonAgentLimit              = drainmodel.ReasonAgentLimit
+	ReasonExclusiveBusy           = drainmodel.ReasonExclusiveBusy
+	ReasonExclusiveActive         = drainmodel.ReasonExclusiveActive
+	ReasonExclusiveWaiting        = drainmodel.ReasonExclusiveWaiting
 	ReasonWorktreeBound           = drainmodel.ReasonWorktreeBound
 	ReasonRunLive                 = drainmodel.ReasonRunLive
 	ReasonRunLost                 = drainmodel.ReasonRunLost

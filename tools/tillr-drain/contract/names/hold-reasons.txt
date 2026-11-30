@@ -29,6 +29,9 @@ delivery-order
 design-doc-missing
 design-under-comment
 eval-failed
+exclusive-active
+exclusive-busy
+exclusive-waiting
 failover
 failover: the earlier sessions repeated one identical call
 fence-overlap

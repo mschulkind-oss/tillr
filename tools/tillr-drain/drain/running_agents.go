@@ -2,9 +2,12 @@ package drain
 
 import (
 	"database/sql"
+	"encoding/json"
+	"sort"
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -451,4 +454,577 @@ func workRunID(w *pendingWork) string {
 		return ""
 	}
 	return w.Decision.RunRequest.RunID
+}
+
+type exclusiveBlocker struct {
+	label  string
+	itemID string
+}
+
+func exclusiveByIDFromRows(items []itemRow) map[string]bool {
+	out := make(map[string]bool)
+	for _, row := range items {
+		if row.Exclusive {
+			out[row.ItemID] = true
+		}
+	}
+	return out
+}
+
+func readExclusiveByID(r *store.Reader) (map[string]bool, error) {
+	var hasExclusive bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive')`).Scan(&hasExclusive); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	if !hasExclusive {
+		return out, nil
+	}
+	rows, err := r.Query(`SELECT item_id FROM items WHERE COALESCE(exclusive, 0) != 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+func filterExclusiveBlockers(list []exclusiveBlocker, excludeItemID string) []string {
+	if len(list) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, b := range list {
+		if b.label == "" {
+			continue
+		}
+		if excludeItemID != "" && b.itemID != "" && b.itemID == excludeItemID {
+			continue
+		}
+		if !seen[b.label] {
+			seen[b.label] = true
+			out = append(out, b.label)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func exclusiveRunLabel(runID, itemID, fallbackPrefix, fallbackID string) string {
+	if runID != "" {
+		if itemID != "" && !strings.Contains(runID, itemID) {
+			return runID + " (" + itemID + ")"
+		}
+		return runID
+	}
+	return fallbackPrefix + fallbackID
+}
+
+func liveSessionEventCutoffMS(r *store.Reader) (int64, error) {
+	var count int
+	var minOpenStart, maxEnded int64
+	err := r.QueryRow(`SELECT COUNT(*), COALESCE(MIN(CASE WHEN ended_at IS NULL THEN started_at END), -1), COALESCE(MAX(ended_at), 0) FROM drain_sessions`).Scan(&count, &minOpenStart, &maxEnded)
+	if err != nil {
+		msg := err.Error()
+		if strings.Contains(msg, "no such table") || strings.Contains(msg, "no such column") {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if count == 0 {
+		return 0, nil
+	}
+	if minOpenStart >= 0 {
+		return minOpenStart, nil
+	}
+	return maxEnded + 1, nil
+}
+
+func candidateHasFailedVerdict(r *store.Reader, runID string) (bool, error) {
+	if runID == "" {
+		return false, nil
+	}
+	var payload []byte
+	err := r.QueryRow(
+		`SELECT payload FROM events INDEXED BY events_by_object WHERE object_id = ? AND object_type = 'run' AND kind = ? ORDER BY seq DESC LIMIT 1`,
+		runID, GateVerdictKind,
+	).Scan(&payload)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var verdict struct {
+		Result string `json:"result"`
+	}
+	if err := json.Unmarshal(payload, &verdict); err != nil {
+		return false, nil
+	}
+	return verdict.Result != "" && verdict.Result != "passed" && verdict.Result != "green", nil
+}
+
+// collectExclusiveState derives active exclusive items and all running work
+// blockers from the drain's own store and pass records (never machine load).
+// When exclusiveByID is empty, it returns immediately without querying the store.
+func collectExclusiveState(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, exclusiveByID map[string]bool, tick Pass) ([]exclusiveBlocker, []exclusiveBlocker, error) {
+	if len(exclusiveByID) == 0 {
+		return nil, nil, nil
+	}
+	rawLanes, err := readRawLanes(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	roByLease, err := runhistory.ReadUnsettledReadOnlyRuns(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	faultItemIDs := make([]string, 0, len(works)+len(rawLanes))
+	faultRunIDs := make([]string, 0, len(works)+len(rawLanes))
+	seenFaultItem := map[string]bool{}
+	seenFaultRun := map[string]bool{}
+	addFaultScope := func(itemID, runID string) {
+		if itemID != "" && !seenFaultItem[itemID] {
+			seenFaultItem[itemID] = true
+			faultItemIDs = append(faultItemIDs, itemID)
+		}
+		if runID != "" && !seenFaultRun[runID] {
+			seenFaultRun[runID] = true
+			faultRunIDs = append(faultRunIDs, runID)
+		}
+	}
+	for itemID, w := range works {
+		addFaultScope(itemID, workRunID(w))
+	}
+	for _, members := range roByLease {
+		for _, m := range members {
+			addFaultScope(m.ItemID, m.RunID)
+		}
+	}
+	for _, row := range rawLanes {
+		if row.state != LaneStateLeased {
+			continue
+		}
+		runID := row.runID.String
+		if !isPoolLaneName(row.laneID) {
+			addFaultScope(row.laneID, runID)
+		} else {
+			addFaultScope("", runID)
+		}
+		if runID != "" {
+			if w := lookupPendingWork(works, byRun, "", runID, row.laneID); w != nil {
+				addFaultScope(w.Decision.ItemID, runID)
+			} else if itemID, qErr := runItemID(r, runID); qErr == nil && itemID != "" {
+				addFaultScope(itemID, runID)
+			}
+		}
+	}
+	faults, err := ReadItemFaultsForItems(r, faultItemIDs, faultRunIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var activeExclusive, busyBlockers []exclusiveBlocker
+	nowMS := at.UnixMilli()
+	leasedLanes := map[string]bool{}
+	for _, row := range rawLanes {
+		if row.state != LaneStateLeased {
+			continue
+		}
+		if row.leasedUntil.Valid && row.leasedUntil.Int64 <= nowMS {
+			continue
+		}
+		leasedLanes[row.laneID] = true
+		runID := row.runID.String
+		if members := roByLease[runhistory.LeaseRunKey{LaneID: row.laneID, GroupID: runID}]; len(members) > 0 {
+			for _, m := range members {
+				work := lookupPendingWork(works, byRun, m.ItemID, m.RunID, row.laneID)
+				if held, err := endedRunHeldOnFault(r, faults, m.ItemID, m.RunID, work); err != nil {
+					return nil, nil, err
+				} else if held {
+					continue
+				}
+				label := exclusiveRunLabel(m.RunID, m.ItemID, "lane:", row.laneID)
+				busyBlockers = append(busyBlockers, exclusiveBlocker{label: label, itemID: m.ItemID})
+				if exclusiveByID[m.ItemID] {
+					activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: m.ItemID})
+				}
+			}
+			continue
+		}
+		work := lookupPendingWork(works, byRun, "", runID, row.laneID)
+		itemID := ""
+		if work != nil {
+			itemID = work.Decision.ItemID
+		} else if runID != "" {
+			if resolved, qErr := runItemID(r, runID); qErr == nil && resolved != "" {
+				itemID = resolved
+			}
+		}
+		if itemID == "" && !isPoolLaneName(row.laneID) {
+			itemID = row.laneID
+		}
+		if held, err := endedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
+			return nil, nil, err
+		} else if held {
+			continue
+		}
+		label := exclusiveRunLabel(runID, itemID, "lane:", row.laneID)
+		busyBlockers = append(busyBlockers, exclusiveBlocker{label: label, itemID: itemID})
+		if itemID != "" && exclusiveByID[itemID] {
+			activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+		}
+	}
+
+	gateRunsSeen := map[string]bool{}
+	for itemID, work := range works {
+		if work == nil || work.Done {
+			continue
+		}
+		if work.Candidate != nil && (work.Examining || work.Examiner != nil) {
+			runID := work.Candidate.RunID
+			if runID == "" {
+				runID = workRunID(work)
+			}
+			if runID != "" {
+				gateRunsSeen[runID] = true
+			}
+			gateLabel := "gate:" + exclusiveRunLabel(runID, itemID, "", itemID)
+			busyBlockers = append(busyBlockers, exclusiveBlocker{label: gateLabel, itemID: itemID})
+			if exclusiveByID[itemID] {
+				activeExclusive = append(activeExclusive, exclusiveBlocker{label: gateLabel, itemID: itemID})
+			}
+		}
+		if !exclusiveByID[itemID] {
+			continue
+		}
+		if work.JudgeLanded || work.BoundaryFailed || work.DirtyHold != nil || work.RedCapHold != nil || work.RepairHold != nil || work.GateStall != nil || work.RunLost != "" || work.DesignQuotaBackend != "" {
+			continue
+		}
+		var st string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st); err == nil {
+			if st == "closed" || st == StateLanded || st == "resolved-elsewhere" {
+				continue
+			}
+		}
+		if _, held := faults[itemID]; held {
+			if work.Candidate != nil {
+				continue
+			}
+			if finished, err := workCurrentNodeTerminal(r, work); err != nil {
+				return nil, nil, err
+			} else if finished {
+				continue
+			}
+		}
+		if work.Candidate != nil {
+			if !work.Gated && !work.Examining && work.Examiner == nil {
+				failed, err := candidateHasFailedVerdict(r, work.Candidate.RunID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if !failed {
+					label := exclusiveRunLabel(work.Candidate.RunID, itemID, "", itemID)
+					activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+				}
+			}
+			continue
+		}
+		if work.Ready {
+			paused, err := pausedPendingWork(r, work)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !paused {
+				label := exclusiveRunLabel(workRunID(work), itemID, "", itemID)
+				activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+			}
+			continue
+		}
+		if leasedLanes[work.Decision.LaneID] || work.LaneReleased || work.LaneBusyByOther || work.Orphaned {
+			continue
+		}
+		paused, err := pausedPendingWork(r, work)
+		if err != nil {
+			return nil, nil, err
+		}
+		if paused {
+			continue
+		}
+		finished, err := workCurrentNodeTerminal(r, work)
+		if err != nil {
+			return nil, nil, err
+		}
+		if finished {
+			label := exclusiveRunLabel(workRunID(work), itemID, "", itemID)
+			activeExclusive = append(activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+		}
+	}
+
+	cutoffMS, err := liveSessionEventCutoffMS(r)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := appendStoreGateBlockers(r, cutoffMS, byRun, exclusiveByID, gateRunsSeen, &activeExclusive, &busyBlockers); err != nil {
+		return nil, nil, err
+	}
+	if tick.GatesInFlight > len(gateRunsSeen) {
+		busyBlockers = append(busyBlockers, exclusiveBlocker{label: "gate", itemID: ""})
+	}
+
+	if err := appendStoreBaseReplayBlockers(r, cutoffMS, tick.baseReplaysInFlight, &busyBlockers); err != nil {
+		return nil, nil, err
+	}
+	if err := appendStoreTrunkProofBlockers(r, cutoffMS, tick.trunkProofInFlight, &busyBlockers); err != nil {
+		return nil, nil, err
+	}
+
+	return activeExclusive, busyBlockers, nil
+}
+
+func appendStoreGateBlockers(r *store.Reader, cutoffMS int64, byRun map[string]*pendingWork, exclusiveByID, gateRunsSeen map[string]bool, activeExclusive, busyBlockers *[]exclusiveBlocker) error {
+	rows, err := r.Query(
+		`SELECT seq, ts, COALESCE(object_id, ''), payload FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 32`,
+		GateStartedKind,
+	)
+	if err != nil {
+		return err
+	}
+	type startedGate struct {
+		seq     int64
+		runID   string
+		payload []byte
+	}
+	var candidates []startedGate
+	for rows.Next() {
+		var seq, createdAt int64
+		var objID string
+		var payload []byte
+		if err := rows.Scan(&seq, &createdAt, &objID, &payload); err != nil {
+			rows.Close()
+			return err
+		}
+		if createdAt < cutoffMS {
+			break
+		}
+		if objID != "" && !gateRunsSeen[objID] {
+			candidates = append(candidates, startedGate{seq: seq, runID: objID, payload: append([]byte(nil), payload...)})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	for _, c := range candidates {
+		if gateRunsSeen[c.runID] {
+			continue
+		}
+		var ended bool
+		err := r.QueryRow(
+			`SELECT EXISTS(SELECT 1 FROM events INDEXED BY events_by_object WHERE object_id = ? AND seq > ? AND kind IN (?, ?, ?))`,
+			c.runID, c.seq, GateVerdictKind, examinationDoneKind, examinationReleasedKind,
+		).Scan(&ended)
+		if err != nil {
+			return err
+		}
+		if ended {
+			continue
+		}
+		var gp gateStartedPayload
+		_ = json.Unmarshal(c.payload, &gp)
+		itemID := gp.ItemID
+		if itemID == "" && byRun != nil && byRun[c.runID] != nil {
+			itemID = byRun[c.runID].Decision.ItemID
+		}
+		if itemID == "" {
+			itemID, _ = runItemID(r, c.runID)
+		}
+		gateRunsSeen[c.runID] = true
+		label := "gate:" + exclusiveRunLabel(c.runID, itemID, "", c.runID)
+		*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: itemID})
+		if itemID != "" && exclusiveByID[itemID] {
+			*activeExclusive = append(*activeExclusive, exclusiveBlocker{label: label, itemID: itemID})
+		}
+	}
+	return nil
+}
+
+func appendStoreBaseReplayBlockers(r *store.Reader, cutoffMS int64, inFlight []exclusiveBlocker, busyBlockers *[]exclusiveBlocker) error {
+	seen := map[string]bool{}
+	for _, b := range inFlight {
+		if b.label != "" && !seen[b.label] {
+			seen[b.label] = true
+			*busyBlockers = append(*busyBlockers, b)
+		}
+	}
+	var minIdleSeq int64
+	var idleCreatedAt int64
+	err := r.QueryRow(
+		`SELECT seq, ts FROM events INDEXED BY events_by_kind WHERE kind = ? AND json_valid(payload) AND COALESCE(json_extract(payload, '$.active_replays'), 0) = 0 ORDER BY seq DESC LIMIT 1`,
+		BaseReplayEndedKind,
+	).Scan(&minIdleSeq, &idleCreatedAt)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	rows, err := r.Query(
+		`SELECT seq, ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
+		BaseReplayStartedKind, minIdleSeq,
+	)
+	if err != nil {
+		return err
+	}
+	type replayKey struct {
+		runID   string
+		baseSHA string
+	}
+	type replayEntry struct {
+		count  int
+		itemID string
+	}
+	open := map[replayKey]*replayEntry{}
+	var order []replayKey
+	for rows.Next() {
+		var seq, createdAt int64
+		var raw []byte
+		if err := rows.Scan(&seq, &createdAt, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if createdAt < cutoffMS {
+			continue
+		}
+		var p BaseReplayStartedPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			continue
+		}
+		k := replayKey{runID: p.RunID, baseSHA: p.BaseSHA}
+		e := open[k]
+		if e == nil {
+			e = &replayEntry{itemID: p.ItemID}
+			open[k] = e
+			order = append(order, k)
+		}
+		e.count++
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	if len(open) == 0 {
+		return nil
+	}
+	endRows, err := r.Query(
+		`SELECT ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? AND seq > ? ORDER BY seq ASC`,
+		BaseReplayEndedKind, minIdleSeq,
+	)
+	if err != nil {
+		return err
+	}
+	defer endRows.Close()
+	for endRows.Next() {
+		var createdAt int64
+		var raw []byte
+		if err := endRows.Scan(&createdAt, &raw); err != nil {
+			return err
+		}
+		if createdAt < cutoffMS {
+			continue
+		}
+		var p BaseReplayEndedPayload
+		if err := json.Unmarshal(raw, &p); err != nil {
+			continue
+		}
+		if e := open[replayKey{runID: p.RunID, baseSHA: p.BaseSHA}]; e != nil && e.count > 0 {
+			e.count--
+		}
+	}
+	if err := endRows.Err(); err != nil {
+		return err
+	}
+	for _, k := range order {
+		e := open[k]
+		if e == nil || e.count <= 0 {
+			continue
+		}
+		target := k.runID
+		if target == "" {
+			target = shortSHA(k.baseSHA)
+		}
+		if target == "" {
+			target = "active"
+		}
+		label := "base-replay:" + target
+		if !seen[label] {
+			seen[label] = true
+			*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: e.itemID})
+		}
+	}
+	return nil
+}
+
+func appendStoreTrunkProofBlockers(r *store.Reader, cutoffMS int64, inFlightTip string, busyBlockers *[]exclusiveBlocker) error {
+	seen := map[string]bool{}
+	add := func(tip string) {
+		label := "trunk-proof"
+		if tip != "" && tip != "running" {
+			label = "trunk-proof:" + shortSHA(tip)
+		}
+		if !seen[label] {
+			seen[label] = true
+			*busyBlockers = append(*busyBlockers, exclusiveBlocker{label: label, itemID: ""})
+		}
+	}
+	if inFlightTip != "" {
+		add(inFlightTip)
+	}
+	var createdAt int64
+	var raw []byte
+	err := r.QueryRow(
+		`SELECT ts, payload FROM events INDEXED BY events_by_kind WHERE kind = ? ORDER BY seq DESC LIMIT 1`,
+		heavyrun.HeavyProgressKind,
+	).Scan(&createdAt, &raw)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if createdAt < cutoffMS {
+		return nil
+	}
+	var fact heavyrun.HeavyProgressFact
+	if err := json.Unmarshal(raw, &fact); err != nil {
+		return nil
+	}
+	if fact.Phase != "" && fact.Phase != "ended" {
+		add(fact.TipSHA)
+	}
+	return nil
+}
+
+func collectActiveExclusiveItems(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, exclusiveByID map[string]bool, excludeItemID string) ([]string, error) {
+	activeExcl, _, err := collectExclusiveState(r, at, works, byRun, exclusiveByID, Pass{})
+	if err != nil {
+		return nil, err
+	}
+	return filterExclusiveBlockers(activeExcl, excludeItemID), nil
+}
+
+func collectExclusiveBusyBlockers(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, exclusiveByID map[string]bool, tick Pass, excludeItemID string) ([]string, error) {
+	_, busy, err := collectExclusiveState(r, at, works, byRun, exclusiveByID, tick)
+	if err != nil {
+		return nil, err
+	}
+	return filterExclusiveBlockers(busy, excludeItemID), nil
 }

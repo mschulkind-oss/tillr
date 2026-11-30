@@ -41,10 +41,23 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 		return Usagef("after-merge needs a heavy judge; the configured steps have none")
 	}
 	procSteps, isProc := l.cfg.Steps.(*ProcessSteps)
+	alreadyRunningDetached := false
+	if isProc {
+		if dir, dirErr := heavy.Directory(ctx, l.cfg.Root); dirErr == nil {
+			if _, done := heavyrun.ReadHeavyProofDone(dir); done {
+				alreadyRunningDetached = true
+			} else if face, ok := heavyrun.ReadHeavyProofFace(dir); ok && heavyrun.HeavyProofRunning(face) {
+				alreadyRunningDetached = true
+			}
+		}
+	}
+	exclusiveActive := !alreadyRunningDetached && l.anyExclusiveItemActive(ctx)
 	l.heavyMu.Lock()
 	defer l.heavyMu.Unlock()
-	l.heavyWanted = tip
-	if l.heavyRunning || l.heavyAttempted == tip {
+	if tip != "" {
+		l.heavyWanted = tip
+	}
+	if l.heavyRunning || (tip != "" && l.heavyAttempted == tip) || exclusiveActive {
 		return nil
 	}
 	l.heavyRunning = true
@@ -193,6 +206,9 @@ func (l *Loop) beginHeavyProof(ctx context.Context) bool {
 	if stop, err := l.restartStopsNextHeavyProof(ctx); err != nil || stop {
 		return false
 	}
+	if l.anyExclusiveItemActive(ctx) {
+		return false
+	}
 	l.restartMechanical.RLock()
 	defer l.restartMechanical.RUnlock()
 	if l.restartReplaced.Load() {
@@ -211,6 +227,56 @@ func (l *Loop) beginHeavyProof(ctx context.Context) bool {
 	l.heavyMu.Lock()
 	defer l.heavyMu.Unlock()
 	return true
+}
+
+func (l *Loop) exclusiveInFlightState() ([]exclusiveBlocker, string) {
+	var replays []exclusiveBlocker
+	l.baseReplayMu.Lock()
+	if l.activeBaseReplays > 0 {
+		replays = append(replays, exclusiveBlocker{label: "base-replay", itemID: ""})
+	}
+	l.baseReplayMu.Unlock()
+
+	var proof string
+	l.heavyMu.Lock()
+	if l.heavyRunning {
+		if l.heavyWanted != "" {
+			proof = l.heavyWanted
+		} else {
+			proof = "running"
+		}
+	}
+	l.heavyMu.Unlock()
+	return replays, proof
+}
+
+func (l *Loop) anyExclusiveItemActive(ctx context.Context) bool {
+	if l.cfg.Store == "" {
+		return false
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false
+	}
+	defer s.Close()
+	var active bool
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		exclByID, err := readExclusiveByID(r)
+		if err != nil || len(exclByID) == 0 {
+			return nil
+		}
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return nil
+		}
+		items, err := collectActiveExclusiveItems(r, l.cfg.Now().UTC(), works, byRun, exclByID, "")
+		if err != nil {
+			return nil
+		}
+		active = len(items) > 0
+		return nil
+	})
+	return active
 }
 
 func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {

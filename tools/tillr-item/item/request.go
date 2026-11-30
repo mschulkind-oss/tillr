@@ -64,6 +64,7 @@ type RequestFiling struct {
 	FiledBy      string
 	DedupKey     string
 	Ordinary     bool
+	Exclusive    bool
 	Destination  Destination
 	At           time.Time
 	By, Via      string
@@ -110,6 +111,9 @@ func requestInputHash(f RequestFiling) string {
 	}
 	if f.SeatExplicit {
 		fields = append(fields, "seat_explicit")
+	}
+	if f.Exclusive {
+		fields = append(fields, "exclusive")
 	}
 	raw, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
@@ -314,7 +318,7 @@ func FileRequest(ctx context.Context, tx *store.Tx, f RequestFiling) (record.Env
 	err := r.QueryRow(`SELECT item_id, input_hash, state FROM request_words JOIN items USING(item_id) WHERE words_hash=?`, hash).Scan(&id, &held, &state)
 	if err == nil {
 		if held != input {
-			return record.Envelope{}, Rejectionf("request-differs", id, "these words already filed %s with a different title, seat, workflow, criteria, express choice or dependencies; change that item, or file different words", id)
+			return record.Envelope{}, Rejectionf("request-differs", id, "these words already filed %s with a different title, seat, workflow, criteria, express or exclusive choice or dependencies; change that item, or file different words", id)
 		}
 		d, err := itemDefinition(r)
 		if err != nil {
@@ -355,7 +359,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Workflow: f.Workflow,
-		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, After: f.AfterItems, Express: !f.Ordinary, Criteria: criteria,
+		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, After: f.AfterItems, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, Criteria: criteria,
 	}
 	env, err := envelopeOf(RecordKind, id, f.At, payload)
 	if err != nil {

@@ -726,6 +726,12 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.Why += ": waiting for an ordinary agent slot to judge"
 				ownLaneReason = "candidate awaits judge slot"
 			}
+		case d.Reason == ReasonExclusiveBusy || d.Reason == ReasonExclusiveActive || d.Reason == ReasonExclusiveWaiting:
+			runs := splitDeferredRuns(d.DeferredBy)
+			row.WaitingOn = append(row.WaitingOn, runs...)
+			if len(row.WaitingOn) > 0 {
+				row.Why = d.Reason + ": " + strings.Join(row.WaitingOn, "; ")
+			}
 		case d.Reason == ReasonWorktreeBound:
 			runs := splitDeferredRuns(d.DeferredBy)
 			row.WaitingOn = append(row.WaitingOn, runs...)
@@ -1465,6 +1471,12 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", where, "the next pass"
 	case ReasonAgentLimit:
 		return "waits on work", where, "a running ordinary agent to finish"
+	case ReasonExclusiveBusy:
+		return "waits on work", where, "running work to finish so the exclusive item can run solo"
+	case ReasonExclusiveActive:
+		return "waits on work", where, "the running exclusive item to finish"
+	case ReasonExclusiveWaiting:
+		return "waits on work", where, "an earlier exclusive item waiting for idle capacity"
 	case ReasonWorktreeBound:
 		mover := "a running node holding a worktree to finish"
 		if d.DeferredBy != "" {

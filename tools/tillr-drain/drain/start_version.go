@@ -87,9 +87,9 @@ func readItemContentVersion(r *store.Reader, schema versionSchema, itemID string
 // none is evidence that an already planned start's content changed.
 func readItemContentVersions(r *store.Reader, schema versionSchema, only *string) (map[string]string, error) {
 	fields := []string{"i.state", "i.title", "COALESCE(i.body_ref,'')", "COALESCE(i.design_doc,'')"}
-	for _, col := range []string{"allowed_paths", "seat", "express", "workflow", "workflow_args", "judge_mode", "prose", "waiting_on"} {
+	for _, col := range []string{"allowed_paths", "seat", "express", "exclusive", "workflow", "workflow_args", "judge_mode", "prose", "waiting_on"} {
 		fallback := "''"
-		if col == "express" {
+		if col == "express" || col == "exclusive" {
 			fallback = "0"
 		}
 		if schema.itemColumns[col] {
