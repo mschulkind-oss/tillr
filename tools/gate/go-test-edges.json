@@ -1327,5 +1327,22 @@
     "reads": [
       "tools/tillr-watch/rules/"
     ]
+  },
+  "github.com/mschulkind-oss/tillr/fakes/contracts": {
+    "builds": [],
+    "reads": [
+      "tools/tillr-run/backends/",
+      "tools/tillr-run/contract/"
+    ],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestDialectContractsAcceptRecordedCorpus",
+        "TestDialectContractsRejectMutatedFixtures"
+      ],
+      "tools/tillr-run/contract/": [
+        "TestDialectContractsAcceptRecordedCorpus",
+        "TestDialectContractsRejectMutatedFixtures"
+      ]
+    }
   }
 }
