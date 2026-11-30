@@ -1,0 +1,31 @@
+# tillr-drain contract: provides (docs/design/tillr-utility-contracts.md, P1)
+# One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
+# pinned by a test in tools/tillr-drain/contract_test.go. Sentences are never contract (P5).
+name-set hold-reasons names/hold-reasons.txt
+name-set hold-classes names/hold-classes.txt
+name-set mover-owners names/mover-owners.txt
+name-set obstacle-kinds names/obstacle-kinds.txt
+record why-answer why/empty-queue/why.json
+record why-answer why/full-queue/why.json
+record why-answer why/no-policy/why.json
+record why-answer why/obstacle-definition/why.json
+record why-answer why/obstacle-delivery/why.json
+record why-answer why/obstacle-owner/why.json
+record why-answer why/obstacle-seat/why.json
+record why-answer why/obstacle-tooling/why.json
+record why-answer why/obstacle-trunk/why.json
+record hold-rules holds/hold-rules.json
+package alarms readers/alarms.txt
+package faults readers/faults.txt
+package heavy readers/heavy.txt
+package holdrules readers/holdrules.txt
+package lanestate readers/lanestate.txt
+package obstacles readers/obstacles.txt
+package ownercriteria readers/ownercriteria.txt
+package patchmoves readers/patchmoves.txt
+package presence readers/presence.txt
+package preserved readers/preserved.txt
+package quota readers/quota.txt
+package restart readers/restart.txt
+package spend readers/spend.txt
+package stop readers/stop.txt

@@ -1,0 +1,734 @@
+[
+  {
+    "reason": "Vantage not answering",
+    "class": "needs a cause",
+    "where": "queue",
+    "mover": "check Vantage availability"
+  },
+  {
+    "reason": "adapter-refused",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "correct what the adapter's words name, then tillr drain clear-fault"
+  },
+  {
+    "reason": "agent-limit",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "a running ordinary agent to finish"
+  },
+  {
+    "reason": "awaiting-oq-qm2",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md"
+  },
+  {
+    "reason": "awaiting-oq-qm3",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner; answer OQ-QM3 in docs/design/tillr-queue-mirrors-designs.md"
+  },
+  {
+    "reason": "awaiting-replan",
+    "class": "waits on work",
+    "where": "drain",
+    "mover": "drain; reconcile \u003ctopic\u003e-plan.md with newly answered question in \u003ctopic\u003e.md"
+  },
+  {
+    "reason": "awaits-rewrite",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the prose rewrite to land"
+  },
+  {
+    "reason": "backend-closed",
+    "class": "alarm",
+    "where": "backend",
+    "mover": "operator; record a successful tillr-drain probe-backend or a non-infrastructure run"
+  },
+  {
+    "reason": "backend-missing",
+    "class": "needs you",
+    "where": "backend",
+    "mover": "operator; restore the missing backend to the policy or authorize a retry with `tillr drain retry`"
+  },
+  {
+    "reason": "backend-window",
+    "class": "alarm",
+    "where": "backend",
+    "mover": "operator; check the quota reading or wait for the recorded reset"
+  },
+  {
+    "reason": "blocked",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the owner; clear the item's blocked state"
+  },
+  {
+    "reason": "blocker-landing-not-on-trunk",
+    "class": "needs you",
+    "where": "trunk",
+    "mover": "the owner; restore the named landing to the trunk, or map its replacement with tillr drain accept-rewrite"
+  },
+  {
+    "reason": "boundary-scope-escape",
+    "class": "needs you",
+    "where": "fence",
+    "mover": "inspect the named node and escaped path, then authorize a retry"
+  },
+  {
+    "reason": "candidate-no-op",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "inspect the run's report for why it committed nothing, then authorize a retry"
+  },
+  {
+    "reason": "candidate-record-mismatch",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "restore the recorded candidate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+  },
+  {
+    "reason": "capacity",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "command-fault",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "repair the command process and authorize a retry"
+  },
+  {
+    "reason": "complete-item-fault",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "repair the fault the detail names, then authorize a retry"
+  },
+  {
+    "reason": "conflict-answered",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "conflict-design",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
+  },
+  {
+    "reason": "conflict-exhausted",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "conflict-fix",
+    "class": "ready",
+    "where": "land",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "conflict-owner",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "owner"
+  },
+  {
+    "reason": "conflict-repair-staging-failed",
+    "class": "needs you",
+    "where": "land",
+    "mover": "correct the reported staging cause; the next pass retries the retained candidate"
+  },
+  {
+    "reason": "criteria-unjudged",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "the judge seat; inspect the judge run and authorize a retry"
+  },
+  {
+    "reason": "decision-collision",
+    "class": "needs a cause",
+    "where": "loop",
+    "mover": "fix the drain defect the fault names, then tillr drain clear-fault"
+  },
+  {
+    "reason": "definition-sync-failed",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "correct the item's block on the trunk as the detail says; the next document sync applies it and ends the hold"
+  },
+  {
+    "reason": "delivery-order",
+    "class": "waits on work",
+    "where": "land",
+    "mover": "the worker lands the fork before offering the repository candidate"
+  },
+  {
+    "reason": "design-doc-missing",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner"
+  },
+  {
+    "reason": "design-under-comment",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the comment item"
+  },
+  {
+    "reason": "eval-failed",
+    "class": "waits on work",
+    "where": "judge",
+    "mover": "amend the candidate against the judge's reason"
+  },
+  {
+    "reason": "failover",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "failover: the earlier sessions repeated one identical call",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "fence-overlap",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the item holding the overlapping fence to land"
+  },
+  {
+    "reason": "fork-held",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the fork lane landing the shared patch branch; the next pass"
+  },
+  {
+    "reason": "gate-failed",
+    "class": "needs a cause",
+    "where": "gate",
+    "mover": "inspect the gate verdict; the item's worker repairs the failing check"
+  },
+  {
+    "reason": "gate-harness-error",
+    "class": "needs you",
+    "where": "gate",
+    "mover": "diagnose the gate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+  },
+  {
+    "reason": "gate-no-verdict",
+    "class": "waits on the loop",
+    "where": "gate",
+    "mover": "the loop gates the same candidate again when a lane is available"
+  },
+  {
+    "reason": "gate-replay",
+    "class": "waits on the loop",
+    "where": "gate",
+    "mover": "the loop's post-verdict trunk replay for the candidate to finish and record its refusal or inherited pass"
+  },
+  {
+    "reason": "gate-stall-rerun",
+    "class": "waits on work",
+    "where": "gate",
+    "mover": "same candidate reruns when fewer gates are in flight or none other are"
+  },
+  {
+    "reason": "gate-stalled",
+    "class": "needs you",
+    "where": "gate",
+    "mover": "diagnose the stalled check and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+  },
+  {
+    "reason": "harness-refused",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "host-boundary-violation",
+    "class": "needs you",
+    "where": "fence",
+    "mover": "inspect the recorded violation and clear the fault"
+  },
+  {
+    "reason": "icebox",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "move the design out of the roadmap Icebox, or close the item"
+  },
+  {
+    "reason": "idea-no-outcome",
+    "class": "needs a cause",
+    "where": "fence",
+    "mover": "add item blocks carrying from the idea and authorize a retry"
+  },
+  {
+    "reason": "infrastructure-repeat",
+    "class": "needs you",
+    "where": "backend",
+    "mover": "the operator: repair the repeated fault, then acknowledge the item fault"
+  },
+  {
+    "reason": "inputs-changed",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "item-already-terminal",
+    "class": "moving",
+    "where": "lane",
+    "mover": "the next pass settles the run without judging it"
+  },
+  {
+    "reason": "item-unstagleable",
+    "class": "needs a cause",
+    "where": "queue",
+    "mover": "correct the item's staging fault the detail names; the next pass stages it"
+  },
+  {
+    "reason": "judge-backend-unavailable",
+    "class": "alarm",
+    "where": "judge",
+    "mover": "operator; clear the review backend alarm"
+  },
+  {
+    "reason": "judge-blocked",
+    "class": "waits on work",
+    "where": "judge",
+    "mover": "the recorded waiter; answer the judge's blocker"
+  },
+  {
+    "reason": "judge-defective",
+    "class": "needs you",
+    "where": "judge",
+    "mover": "owner; reopen the closed item only if its premise is corrected"
+  },
+  {
+    "reason": "judge-defective-close-refused",
+    "class": "needs you",
+    "where": "judge",
+    "mover": "resolve the recorded close refusal before authorizing a retry"
+  },
+  {
+    "reason": "judge-defective-evidence-mismatch",
+    "class": "needs you",
+    "where": "judge",
+    "mover": "inspect the verifier run and authorize a retry with the corrected verdict meaning"
+  },
+  {
+    "reason": "judge-unreadable",
+    "class": "needs a cause",
+    "where": "judge",
+    "mover": "inspect the judge run"
+  },
+  {
+    "reason": "land-harness-error",
+    "class": "needs you",
+    "where": "land",
+    "mover": "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+  },
+  {
+    "reason": "land-refused",
+    "class": "needs you",
+    "where": "land",
+    "mover": "inspect the refused landing and authorize a retry"
+  },
+  {
+    "reason": "landing-reverted",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass returns it to its worker with the failing check"
+  },
+  {
+    "reason": "lane-branch-held",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "remove the worktree holding the lane's branch, or stage a different lane id"
+  },
+  {
+    "reason": "lane-holds-uncommitted-work",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "commit or remove the files, or reset the lane deliberately"
+  },
+  {
+    "reason": "lane-holds-unlanded-change",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "land the change, or reset the lane deliberately"
+  },
+  {
+    "reason": "lane-run-children-live",
+    "class": "waits on work",
+    "where": "lane",
+    "mover": "wait for the named processes to exit, or end them with the recorded kill command"
+  },
+  {
+    "reason": "needs-companion-plan-slice",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "Slice 2 companion-plan piece reader; clear hold once multi-commit companion plans are supported"
+  },
+  {
+    "reason": "no-fence",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner"
+  },
+  {
+    "reason": "no-lane",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "a free lane"
+  },
+  {
+    "reason": "no-policy",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner"
+  },
+  {
+    "reason": "node-answer-unread",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "authorize a retry: `tillr drain retry --item \u003citem\u003e --run \u003cits latest finished run\u003e`; read-only nodes that passed are kept"
+  },
+  {
+    "reason": "node-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "inspect the named node and authorize a retry"
+  },
+  {
+    "reason": "node-output-missing",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "inspect the named node's output declarations and saved artifacts"
+  },
+  {
+    "reason": "node-scope-outside-fence",
+    "class": "needs you",
+    "where": "fence",
+    "mover": "correct the named node's write_scope"
+  },
+  {
+    "reason": "not-ready",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner"
+  },
+  {
+    "reason": "obstacle-definition",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "refile or close the item, or retry the run"
+  },
+  {
+    "reason": "obstacle-owner",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner; answer the question with tillr drain retry, or close the item"
+  },
+  {
+    "reason": "obstacle-seat",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "change seat or split the request, then retry the run"
+  },
+  {
+    "reason": "obstacle-tooling",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "repair the tool or harness and retry the run"
+  },
+  {
+    "reason": "obstacle-trunk",
+    "class": "waits on work",
+    "where": "trunk",
+    "mover": "returns when the named checks are green"
+  },
+  {
+    "reason": "operator-retry",
+    "class": "ready",
+    "where": "queue",
+    "mover": "dispatch the authorized retry"
+  },
+  {
+    "reason": "owner-only-owed",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner"
+  },
+  {
+    "reason": "pack-sync-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "supersede the candidate with tillr drain retry naming the held run, or fix the mirror regeneration error, then tillr drain clear-fault"
+  },
+  {
+    "reason": "pi-extensions-build-failed",
+    "class": "waits on work",
+    "where": "roll",
+    "mover": "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"
+  },
+  {
+    "reason": "preserve-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "correct the preservation failure named in the detail"
+  },
+  {
+    "reason": "prose-criteria-count",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner; reconcile the original criteria"
+  },
+  {
+    "reason": "question-open",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "question not recorded"
+  },
+  {
+    "reason": "question-removed",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "restore the removed question under the item's block and land it"
+  },
+  {
+    "reason": "questions-unknown",
+    "class": "needs a cause",
+    "where": "queue",
+    "mover": "restore the Vantage index command (--questions-cmd)"
+  },
+  {
+    "reason": "readmission-exhausted",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "automatic re-admission failed; run `tillr drain retry` after diagnosis"
+  },
+  {
+    "reason": "ready",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "red-cap",
+    "class": "waits on work",
+    "where": "land",
+    "mover": "the heavy runner; prove trunk or file its fixer"
+  },
+  {
+    "reason": "repeating-call",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "the operator: read the repeated call in the run record, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+  },
+  {
+    "reason": "report-missing",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "the run returns to its builder with a refusal naming the missing report"
+  },
+  {
+    "reason": "restaged: the earlier run's base lacked what made the item ready",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "restarted in a fresh session: the earlier session repeated one identical call",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "retry-judged",
+    "class": "needs you",
+    "where": "gate",
+    "mover": "the owner"
+  },
+  {
+    "reason": "retry-stale",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "the owner"
+  },
+  {
+    "reason": "retry-unjudged",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "the owner"
+  },
+  {
+    "reason": "returned-with-evidence",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "run-infra-exhausted",
+    "class": "waits on work",
+    "where": "backend",
+    "mover": "a successful tillr-drain probe-backend or a non-infrastructure run"
+  },
+  {
+    "reason": "run-link-missing",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "inspect the run the reason names, then `tillr drain retry --item \u003citem\u003e --run \u003cthat run\u003e`"
+  },
+  {
+    "reason": "run-live",
+    "class": "waits on work",
+    "where": "lane",
+    "mover": "the run from the earlier loop to finish; `tillr drain stop --end-runs` ends it"
+  },
+  {
+    "reason": "run-processes-live",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "end the surviving processes the detail lists, then tillr drain clear-fault"
+  },
+  {
+    "reason": "run-unjudged",
+    "class": "needs a cause",
+    "where": "lane",
+    "mover": "authorize a retry acknowledging the unjudged run: `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+  },
+  {
+    "reason": "seat-degraded",
+    "class": "ready",
+    "where": "queue",
+    "mover": "the next pass"
+  },
+  {
+    "reason": "seat-unmapped",
+    "class": "needs you",
+    "where": "backend",
+    "mover": "operator; put a policy that maps the named seat in force"
+  },
+  {
+    "reason": "settle-failed",
+    "class": "needs a cause",
+    "where": "loop",
+    "mover": "fix the drain defect the fault names, then tillr drain clear-fault"
+  },
+  {
+    "reason": "shared-path-held",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the active lane or landing holding the shared file; the next pass"
+  },
+  {
+    "reason": "split-call-design",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
+  },
+  {
+    "reason": "stage-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "fix the staging fault the detail names, then tillr drain retry naming the held run or tillr drain clear-fault"
+  },
+  {
+    "reason": "staging-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition"
+  },
+  {
+    "reason": "tooling-defect",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the tooling defect item to land or close"
+  },
+  {
+    "reason": "triage-no-block",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "triage on the design seat"
+  },
+  {
+    "reason": "trunk-broken",
+    "class": "waits on work",
+    "where": "trunk",
+    "mover": "the trunk fixer to land, or a heavy proof green past its red commit"
+  },
+  {
+    "reason": "trunk-path-dirty",
+    "class": "waits on work",
+    "where": "land",
+    "mover": "commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts"
+  },
+  {
+    "reason": "trunk-rewritten",
+    "class": "needs you",
+    "where": "trunk",
+    "mover": "restore the trunk's history"
+  },
+  {
+    "reason": "trunk-unproved",
+    "class": "waits on work",
+    "where": "trunk",
+    "mover": "the heavy runner; prove the trunk"
+  },
+  {
+    "reason": "verify-triage",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "the operator addresses the repeated finding and runs the retry command in the hold detail"
+  },
+  {
+    "reason": "waits on a desk",
+    "class": "waits on work",
+    "where": "desk",
+    "mover": "a design desk to free up"
+  },
+  {
+    "reason": "waits on the document's desk",
+    "class": "waits on work",
+    "where": "desk",
+    "mover": "the document's desk to finish its current item"
+  },
+  {
+    "reason": "waits-on-pieces",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the design's companion-plan tasks to land or be answered"
+  },
+  {
+    "reason": "words-altered",
+    "class": "needs a cause",
+    "where": "fence",
+    "mover": "restore the saved words unchanged and authorize a retry"
+  },
+  {
+    "reason": "words-missing",
+    "class": "needs a cause",
+    "where": "fence",
+    "mover": "inspect the missing words file and authorize a retry"
+  },
+  {
+    "reason": "workflow-invalid",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "correct the named workflow file and run `tillr drain workflow check`"
+  },
+  {
+    "reason": "worktree-bound",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "a running node holding a worktree to finish"
+  }
+]

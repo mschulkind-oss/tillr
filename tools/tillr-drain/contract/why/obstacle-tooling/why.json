@@ -1,0 +1,51 @@
+{
+  "definition": "git-landing",
+  "event_head_seq": 3,
+  "lanes": [
+    "lane-1"
+  ],
+  "rows": [
+    {
+      "place": 1,
+      "item_id": "held",
+      "state": "in-queue",
+      "position": "held",
+      "reason": "obstacle-tooling",
+      "why": "obstacle-tooling: fixture-tool --run: exit 2: missing binary",
+      "class": "needs you",
+      "where": "queue",
+      "mover": "operator; exit 2: missing binary; repair tooling and retry run run-held-a1",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [],
+      "decision": {
+        "position": "held",
+        "transition": "none",
+        "transition_id": "transition-held-a1-held",
+        "attempt": 1,
+        "from": "held",
+        "decision_id": "decision-held-a1-held-1709967a84d62f14a49a06fba6e0280ab1d6b8e494b7f221ca9aa2e5b8639214",
+        "item_id": "held",
+        "action": "hold",
+        "reason": "obstacle-tooling"
+      }
+    }
+  ],
+  "summary": {
+    "lanes_busy": 0,
+    "lanes_reserved": 0,
+    "lanes_workers": 0,
+    "lanes_examining": 0,
+    "lanes_offered": 1,
+    "running": 0,
+    "could_run": 0,
+    "held": {
+      "obstacle-tooling": 1
+    },
+    "owner_waiting": 0,
+    "drain_next": 0,
+    "design_next": 0,
+    "operator_next": 1,
+    "hand_actions": {}
+  }
+}

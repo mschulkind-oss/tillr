@@ -1,0 +1,51 @@
+{
+  "definition": "git-landing",
+  "event_head_seq": 3,
+  "lanes": [
+    "lane-1"
+  ],
+  "rows": [
+    {
+      "place": 1,
+      "item_id": "held",
+      "state": "in-queue",
+      "position": "held",
+      "reason": "obstacle-owner",
+      "why": "obstacle-owner: which of the two designs?",
+      "class": "needs you",
+      "where": "queue",
+      "mover": "owner; answer the question with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [],
+      "decision": {
+        "position": "held",
+        "transition": "none",
+        "transition_id": "transition-held-a1-held",
+        "attempt": 1,
+        "from": "held",
+        "decision_id": "decision-held-a1-held-36ce5805aa424d8fbbd220afd4fbf042b165320e2b05de9cc9f8988896ad867f",
+        "item_id": "held",
+        "action": "hold",
+        "reason": "obstacle-owner"
+      }
+    }
+  ],
+  "summary": {
+    "lanes_busy": 0,
+    "lanes_reserved": 0,
+    "lanes_workers": 0,
+    "lanes_examining": 0,
+    "lanes_offered": 1,
+    "running": 0,
+    "could_run": 0,
+    "held": {
+      "obstacle-owner": 1
+    },
+    "owner_waiting": 1,
+    "drain_next": 0,
+    "design_next": 0,
+    "operator_next": 0,
+    "hand_actions": {}
+  }
+}

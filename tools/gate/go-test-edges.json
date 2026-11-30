@@ -8,11 +8,20 @@
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",
       "tools/tillr-drain/",
+      "tools/tillr-drain/contract/",
       "tools/tillr-watch/rules/"
     ],
     "read_tests": {
       "config/tillr/brief-template.md": [
         "TestRepoBriefTellsDrainWorkersToRunArchitectureTest"
+      ],
+      "tools/tillr-drain/contract/": [
+        "TestContractEveryHoldReasonHasARule",
+        "TestContractEveryObstacleKindHasAnExample",
+        "TestContractHoldRulesRecord",
+        "TestContractNameSets",
+        "TestContractReaderSymbols",
+        "TestContractWhyExamples"
       ],
       "tools/tillr-drain/": [
         "TestArchitecture"

@@ -1,0 +1,145 @@
+{
+  "definition": "git-landing",
+  "event_head_seq": 6,
+  "lanes": [
+    "lane-1"
+  ],
+  "rows": [
+    {
+      "place": 1,
+      "item_id": "ready",
+      "state": "in-queue",
+      "position": "queued",
+      "reason": "ready",
+      "why": "ready",
+      "class": "ready",
+      "where": "queue",
+      "mover": "the next pass",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [],
+      "decision": {
+        "selected_workflow": "single-worker@v1",
+        "workflow_source": "implicit",
+        "inputs": {
+          "item_block": "4bde1d47a81257f5154b404bbcbe27a876a7ac3362996674b9243026a1e2b359",
+          "workflow_definition": "439083f38956ba51ece90631552c6ea23c5c29570d3d5710e408e77e01ba7375",
+          "allowed_paths": "0cf4daedf9562d45076a6bd7641eb37a04b2366eca09eb972594fd8ca41b85c8",
+          "backend_policy": "1b1a879af4cd068f828e257cece8c3b7aa64208b0be534bdcdccdc2587c611d5",
+          "tillr_build": "fixed-build"
+        },
+        "position": "queued",
+        "transition": "dispatch",
+        "transition_id": "transition-ready-a1-queued-running",
+        "attempt": 1,
+        "from": "queued",
+        "to": "running",
+        "decision_id": "decision-ready-a1-queued-running",
+        "item_id": "ready",
+        "action": "dispatch",
+        "reason": "ready",
+        "lane_id": "ready",
+        "run_request": {
+          "run_id": "run-ready-a1",
+          "item_id": "ready",
+          "workflow": "single-worker@v1",
+          "node": "worker",
+          "lane_id": "ready",
+          "backend": "fixture",
+          "command": [
+            "true",
+            "--backend",
+            "fixture",
+            "--model",
+            "fixture-model",
+            "--effort",
+            "low",
+            "--timeout",
+            "60"
+          ],
+          "working_dir": "worktree",
+          "timeout_ms": 60000,
+          "env_refs": []
+        },
+        "select_seat": true
+      }
+    },
+    {
+      "place": 2,
+      "item_id": "blocked",
+      "state": "in-queue",
+      "position": "held",
+      "reason": "blocked",
+      "why": "blocked: waiting on ready (blocked_by)",
+      "class": "waits on work",
+      "where": "queue",
+      "mover": "drain; ready",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [
+        "ready"
+      ],
+      "decision": {
+        "selected_workflow": "single-worker@v1",
+        "workflow_source": "implicit",
+        "position": "held",
+        "transition": "none",
+        "transition_id": "transition-blocked-a1-held",
+        "attempt": 1,
+        "from": "held",
+        "decision_id": "decision-blocked-a1-held-a650d3c8c4ade977bd3c173cec7b94f9cef559cfba32e1096034dc7ba4d69f3f",
+        "item_id": "blocked",
+        "action": "hold",
+        "reason": "blocked"
+      }
+    },
+    {
+      "place": 3,
+      "item_id": "second-ready",
+      "state": "in-queue",
+      "position": "queued",
+      "reason": "agent-limit",
+      "why": "agent-limit",
+      "class": "waits on work",
+      "where": "queue",
+      "mover": "drain; run-ready-a1",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [
+        "run-ready-a1"
+      ],
+      "decision": {
+        "selected_workflow": "single-worker@v1",
+        "workflow_source": "implicit",
+        "position": "queued",
+        "transition": "none",
+        "transition_id": "transition-second-ready-a1-queued",
+        "attempt": 1,
+        "from": "queued",
+        "decision_id": "decision-second-ready-a1-queued-f613b4e38f9f4d8d10551b00a2195b7fd09fa506628aad2950bf1992780f281e",
+        "item_id": "second-ready",
+        "action": "hold",
+        "reason": "agent-limit",
+        "deferred_by": "run-ready-a1"
+      }
+    }
+  ],
+  "summary": {
+    "lanes_busy": 0,
+    "lanes_reserved": 0,
+    "lanes_workers": 0,
+    "lanes_examining": 0,
+    "lanes_offered": 1,
+    "running": 0,
+    "could_run": 1,
+    "held": {
+      "agent-limit": 1,
+      "blocked": 1
+    },
+    "owner_waiting": 0,
+    "drain_next": 2,
+    "design_next": 0,
+    "operator_next": 0,
+    "hand_actions": {}
+  }
+}

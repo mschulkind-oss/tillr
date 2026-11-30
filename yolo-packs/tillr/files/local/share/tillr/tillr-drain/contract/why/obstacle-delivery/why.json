@@ -1,0 +1,51 @@
+{
+  "definition": "git-landing",
+  "event_head_seq": 3,
+  "lanes": [
+    "lane-1"
+  ],
+  "rows": [
+    {
+      "place": 1,
+      "item_id": "held",
+      "state": "in-queue",
+      "position": "held",
+      "reason": "obstacle-definition",
+      "why": "obstacle-definition",
+      "class": "needs you",
+      "where": "queue",
+      "mover": "operator; ; refile or close the item, or retry run run-held-a1",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [],
+      "decision": {
+        "position": "held",
+        "transition": "none",
+        "transition_id": "transition-held-a1-held",
+        "attempt": 1,
+        "from": "held",
+        "decision_id": "decision-held-a1-held-2defad1479ed7c639885ae979ab3b2cb65280e0a7b44acaa1cb9472eb9aaedb6",
+        "item_id": "held",
+        "action": "hold",
+        "reason": "obstacle-definition"
+      }
+    }
+  ],
+  "summary": {
+    "lanes_busy": 0,
+    "lanes_reserved": 0,
+    "lanes_workers": 0,
+    "lanes_examining": 0,
+    "lanes_offered": 1,
+    "running": 0,
+    "could_run": 0,
+    "held": {
+      "obstacle-definition": 1
+    },
+    "owner_waiting": 0,
+    "drain_next": 0,
+    "design_next": 0,
+    "operator_next": 1,
+    "hand_actions": {}
+  }
+}

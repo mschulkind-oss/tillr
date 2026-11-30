@@ -1,0 +1,4 @@
+# tillr-drain contract: expects (P1)
+# tillr-drain reads no other utility through this contract yet. Its reads of tillr-item,
+# tillr-run, tillr-land, tillr-gate and tillr-loop are listed by slices 6, 7, 8, 9 and 11
+# of docs/design/tillr-utility-contracts.md, section 11.

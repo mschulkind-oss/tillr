@@ -1,0 +1,7 @@
+alarm
+moving
+needs a cause
+needs you
+ready
+waits on the loop
+waits on work
