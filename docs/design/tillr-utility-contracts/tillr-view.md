@@ -2,7 +2,7 @@
 title: "Contract: tillr-view"
 status: in-review
 stage: DESIGN
-updated: 2026-11-21
+updated: 2026-11-30
 tags: [tillr, contract, view]
 summary: "What tillr-view provides and expects, read from the code: twelve faces, three record kinds, and the HTTP API its own web client reads. It owns no table and is the largest consumer: it names thirty-three tables in its own SQL, links fourteen drain packages, runs four other programs, and its tests write other utilities' rows by hand in 96 files. All three heavy failures were its suite."
 depends-on:
@@ -11,7 +11,7 @@ depends-on:
 
 # Contract: tillr-view
 
-**Status:** The surface in sections 1 and 2 describes the code as it is. The contract examples, name-set files and builders of section 4 are not built: `fd -t d '^contract$' tools` finds nothing. This is one of the thirteen files of [every tillr utility has a written contract](../tillr-utility-contracts.md), which defines entry, expectation, contract example, reach-in and part, and holds the rules, the one open question and the build order. Which parts are contract and which are private is the designer's decision, and the owner may overturn it.
+**Status:** The surface in sections 1 and 2 describes the code as it is. `tools/tillr-drain/contract/` (`03cbaa7e`) and `tools/tillr-run/contract/` (`fac2d8cc`) have landed on `HEAD`, while `tools/tillr-view/contract/` and the consumer example rewrites of section 4 are not yet built (`fd -t d '^contract$' tools/tillr-view` returns nothing on `a029b35785a3`). This is one of the thirteen files of [every tillr utility has a written contract](../tillr-utility-contracts.md), which defines entry, expectation, contract example, reach-in and part, and holds the rules, the two open questions and the build order. Which parts are contract and which are private is the designer's decision, and the owner may overturn it.
 
 **What it is.** One Go program at `tools/tillr-view` and a web client under `web/`. It shows the store: status, what is waiting and why, lanes, runs, and the observatory server. It is a `main` package, so nothing can import it.
 
@@ -118,7 +118,7 @@ The view keeps one check against the real planner: the build-stamp match at run 
 
 Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
 
-- Into the drain: RI-01 (builds and runs the drain, compares its sentences), RI-02 (writes drain tables by hand), RI-03 (SQL on seventeen drain tables and JSON paths), RI-04 (a second copy of the planner's rule), RI-05 (copies of drain shapes and numbers), RI-06 (writes the store through `restart`), RI-07 (fourteen packages with no list of names), RI-08 (builds over every module).
+- Into the drain: RI-01 (builds and runs the drain, compares its sentences), RI-02 (writes drain tables by hand), RI-03 (SQL on seventeen drain tables and JSON paths), RI-04 (a second copy of the planner's rule across `dispatchable.go` and `waiting.go` in store/history mode, held on [`OQ-UC1`](../tillr-utility-contracts.md#OQ-UC1) and [`OQ-UC2`](../tillr-utility-contracts.md#OQ-UC2)), RI-05 (`SessionGrace` and `drain.*` event-kind literals; `stopExplanation` is already `stop.Explanation`, and `waitingRow`, `buildStamp`, and `launcherDigest` are view-owned), RI-06 (writes the store through `restart`), RI-07 (fourteen packages with no list of names in the view's expectations), RI-08 (builds over every module).
 - Into the item utility: RI-09 to RI-12.
 - Into the runner, land and the gate: RI-20 (queries a run state nothing writes), RI-30 to RI-32, RI-34, RI-39.
 - Into the library and `tillr-trace`: RI-45 (the recovery wording), RI-57 (an unnamed decode of the trace document, and a second parser of the shim's lines).
