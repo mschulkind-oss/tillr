@@ -79,9 +79,17 @@ func ReadStoredBlockFields(r *store.Reader, id string) (StoredBlockFields, error
 func ComputeRunInputs(ctx context.Context, itemID, designDoc, seat, workflow string, allowed []string, fields StoredBlockFields, policyVal, policySeatLists any, root, buildHash string) (*RunInputs, error) {
 	// Both reads are files, so inside a gathered write they are answered from what was
 	// read before it (WriteGathered).
-	body, err := Gather(ctx, "definition body "+fields.BodyRef+" of "+itemID+" in "+root, func(context.Context) (string, error) {
-		return item.DefinitionBody(root, fields.BodyRef, itemID)
-	})
+	// An item with no body reference (or no root) names no file, so DefinitionBody does no
+	// I/O and there is nothing to gather or to refuse under a write.
+	var body string
+	var err error
+	if fields.BodyRef == "" || root == "" {
+		body, err = item.DefinitionBody(root, fields.BodyRef, itemID)
+	} else {
+		body, err = Gather(ctx, "definition body "+fields.BodyRef+" of "+itemID+" in "+root, func(context.Context) (string, error) {
+			return item.DefinitionBody(root, fields.BodyRef, itemID)
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
