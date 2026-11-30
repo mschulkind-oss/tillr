@@ -257,7 +257,13 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	if len(remaining) == 0 {
 		return nil
 	}
-	checks = remaining
+	checks, err = l.checksStillRedAtTip(ctx, sha, remaining)
+	if err != nil {
+		return err
+	}
+	if len(checks) == 0 {
+		return nil
+	}
 	ids := []string{}
 	watches := map[string][]string{}
 	notes := []string{}

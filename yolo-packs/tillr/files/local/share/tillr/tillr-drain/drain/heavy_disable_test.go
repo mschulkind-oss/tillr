@@ -171,3 +171,71 @@ func TestSettlingADetachedProofListsItsDisabledTests(t *testing.T) {
 		t.Fatalf("the settled proof should have landed its list commit; trunk %s", tip)
 	}
 }
+
+// A failure the proof found on an older commit, repaired by a later landing, is neither
+// disabled nor given a trunk fixer: the loop asks whether the check still fails on the tip
+// before it lists anything.
+func TestAProofFailureRepairedAtTheTipIsNotDisabledAndGetsNoFixer(t *testing.T) {
+	const sel = "go-test:tools/m:example.com/m:TestRepaired"
+	var h *revertHarness
+	landed := false
+	judge := func(_ context.Context, dir, _ string) ([]HeavyCheck, error) {
+		if _, err := os.Stat(filepath.Join(dir, "repaired")); err == nil {
+			return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+		}
+		if !landed {
+			landed = true
+			h.land("item-repair", "repaired", "fixed")
+		}
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Disabled: []heavy.DisabledTest{{Selector: sel, FirstLine: "x_test.go:1: broke"}}}}, nil
+	}
+	h = newRevertHarness(t, judge)
+	h.land("item-a", "a", "a")
+
+	h.proof()
+
+	if !landed {
+		t.Fatal("the fixture never advanced the trunk during the proof")
+	}
+	if got := h.query(`SELECT item_id FROM landings WHERE item_id LIKE 'disable-main-%'`); len(got) != 0 {
+		t.Fatalf("a failure repaired at the tip produced a disable landing: %v", got)
+	}
+	if list, err := disabledtests.Load(filepath.Join(h.root, settings.DefaultDisabledTests)); err != nil || len(list.Disabled) != 0 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if len(h.fixers()) != 0 {
+		t.Fatalf("a failure repaired at the tip filed a trunk fixer: %v", h.fixers())
+	}
+	if !strings.Contains(h.report.String(), "passes on the trunk tip") {
+		t.Fatalf("the skip is reported:\n%s", h.report.String())
+	}
+}
+
+// A red check the proof found on an older commit and a later landing repaired files no trunk
+// fixer either.
+func TestARedProofCheckRepairedAtTheTipFilesNoFixer(t *testing.T) {
+	var h *revertHarness
+	landed := false
+	judge := func(_ context.Context, dir, _ string) ([]HeavyCheck, error) {
+		if _, err := os.Stat(filepath.Join(dir, "repaired")); err == nil {
+			return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+		}
+		if !landed {
+			landed = true
+			h.land("item-repair", "repaired", "fixed")
+		}
+		return []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "broke"}}, nil
+	}
+	h = newRevertHarness(t, judge)
+	h.loop.gatePolicy.AutoRevert = false
+	h.land("item-a", "a", "a")
+
+	h.proof()
+
+	if !landed {
+		t.Fatal("the fixture never advanced the trunk during the proof")
+	}
+	if len(h.fixers()) != 0 {
+		t.Fatalf("a failure repaired at the tip filed a trunk fixer: %v", h.fixers())
+	}
+}

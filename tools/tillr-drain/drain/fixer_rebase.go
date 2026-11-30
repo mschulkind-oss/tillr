@@ -151,13 +151,18 @@ func (l *Loop) isIntermittentFixer(ctx context.Context, fixer string) (bool, err
 // resolveStaleFixer moves a fixer whose named checks pass on tip to resolved-elsewhere and
 // records the proof event the trunk acquittals are released by (repairedTrunkWaiter).
 func (l *Loop) resolveStaleFixer(ctx context.Context, fixer, tip string, checks []string) error {
+	return l.resolveFixerPassingOnTip(ctx, fixer, tip, checks, "every check the fixer names ("+strings.Join(checks, ", ")+") passes on the trunk tip "+tip+": another commit repaired the trunk, and the fixer's own change no longer rebases onto it")
+}
+
+// resolveFixerPassingOnTip is resolveStaleFixer with the reason the fixer ended stated by
+// the caller.
+func (l *Loop) resolveFixerPassingOnTip(ctx context.Context, fixer, tip string, checks []string, reason string) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
 	at := l.cfg.Now().UTC()
-	reason := "every check the fixer names (" + strings.Join(checks, ", ") + ") passes on the trunk tip " + tip + ": another commit repaired the trunk, and the fixer's own change no longer rebases onto it"
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		lifecycle, err := definition.ForReader(tx.Reader())
 		if err != nil {

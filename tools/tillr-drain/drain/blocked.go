@@ -464,6 +464,11 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			return nil
 		}
 	}
+	if IsTrunkFixer(d.ItemID) && obstacle.Problem == "" {
+		if closed, err := l.closeFixerThatNoLongerReproduces(ctx, d, text); err != nil || closed {
+			return err
+		}
+	}
 	if IsGeneratedItem(d.ItemID) {
 		// A generated item has no design block of its own to amend, so an obstacle that needs a
 		// ruling or a wider fence reaches the owner with the question the loop writes from
@@ -1043,3 +1048,43 @@ func isObstacleCallRun(r *store.Reader, runID string) bool {
 }
 
 func mustJSON(value any) string { raw, _ := json.Marshal(value); return string(raw) }
+
+// noLongerReproducesPhrase matches a report that says the failure the fixer was filed for
+// does not occur on its base.
+var noLongerReproducesPhrase = regexp.MustCompile(`(?i)\b(?:no\s+longer|(?:does|do|did|could|can)(?:\s+not|n'?t)|cannot|can't|not)\s+(?:be\s+)?reproduc(?:e|es|ed|ible)\b`)
+
+// closeFixerThatNoLongerReproduces ends a trunk fixer whose worker reports that the named
+// failure does not reproduce, instead of holding it for the owner. The report is a claim,
+// so the fixer's checks are replayed on the trunk tip, and the fixer closes as resolved
+// elsewhere only when every one passes there. An unjudged replay or a check still red on
+// the tip leaves the report to the ordinary route.
+func (l *Loop) closeFixerThatNoLongerReproduces(ctx context.Context, d Decision, text string) (bool, error) {
+	if !noLongerReproducesPhrase.MatchString(text) && !evidenceClaimsAlreadyFixed(text) {
+		return false, nil
+	}
+	replay, ok := l.cfg.Steps.(ReplayStep)
+	if !ok {
+		return false, nil
+	}
+	checks, err := l.fixerNamedChecks(ctx, d.ItemID)
+	if err != nil || len(checks) == 0 {
+		return false, err
+	}
+	tip, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+	if err != nil {
+		return false, err
+	}
+	candidate := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, BaseSHA: tip, HeadSHA: tip, wholeCheckReplay: true}
+	if d.RunRequest != nil {
+		candidate.RunID = d.RunRequest.RunID
+	}
+	red, _, known, err := l.redOnTip(ctx, replay, candidate, tip, checks)
+	if err != nil || !known || len(red) > 0 {
+		return false, err
+	}
+	reason := "its worker reported that the named failure does not reproduce, and every check the fixer names (" + strings.Join(checks, ", ") + ") passes on the trunk tip " + tip
+	if err := l.resolveFixerPassingOnTip(ctx, d.ItemID, tip, checks, reason); err != nil {
+		return false, err
+	}
+	return true, nil
+}

@@ -849,6 +849,54 @@ func DisableItemID(tip string) string {
 	return DisableItemPrefix + tip
 }
 
+// checksStillRedAtTip keeps the checks that still fail on the trunk tip and drops the ones a
+// later landing already repaired. A trunk proof judges the commit it started on; by the time
+// it reports, the trunk may have moved, so a failure it found can be gone. A check that
+// passes on the tip is neither disabled nor given a trunk fixer. When the proof was of the
+// tip, or the tip cannot be judged, every check is kept: nothing is dropped on a guess.
+func (l *Loop) checksStillRedAtTip(ctx context.Context, proved string, checks []HeavyCheck) ([]HeavyCheck, error) {
+	step, ok := l.cfg.Steps.(HeavyStep)
+	if !ok || len(checks) == 0 || l.cfg.Root == "" {
+		return checks, nil
+	}
+	tip, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
+	if err != nil || tip == strings.TrimSpace(proved) {
+		return checks, nil
+	}
+	runner := HeavyRunner{
+		Root:  l.cfg.Root,
+		Work:  filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree-tip-replay"),
+		Trunk: l.trunkRef(),
+		Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
+			return step.JudgeHeavy(context.WithValue(jctx, heavyUnownedKey{}, true), dir, only)
+		},
+		Progress:                 func(line string) { l.reportf("%s", line) },
+		Now:                      l.cfg.Now,
+		WithWorktreeRegistryLock: withWorktreeRegistryLock,
+		UnlockRegisteredWorktree: unlockRegisteredWorktree,
+	}
+	if runner.Now == nil {
+		runner.Now = time.Now
+	}
+	var kept []HeavyCheck
+	for _, check := range checks {
+		red, err := runner.Replay(ctx, tip, check.CheckID, "does the proof failure still fail on the tip")
+		if err != nil {
+			if ctx.Err() != nil || cleanupLost(err) {
+				return nil, err
+			}
+			kept = append(kept, check)
+			continue
+		}
+		if red {
+			kept = append(kept, check)
+			continue
+		}
+		l.reportf("loop: heavy %s failed the proof of %s but passes on the trunk tip %s: a later landing repaired it, so it is neither disabled nor given a trunk fixer\n", check.CheckID, shortSHA(proved), shortSHA(tip))
+	}
+	return kept, nil
+}
+
 // disabledByRun gathers the tests a proof run disabled, once each, in the order found.
 func disabledByRun(run HeavyRun) []heavy.DisabledTest {
 	var out []heavy.DisabledTest
@@ -871,6 +919,20 @@ func disabledByRun(run HeavyRun) []heavy.DisabledTest {
 // disabled in the proof that found them, and a later proof disables a still-failing one
 // again. Only a stop is an error.
 func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
+	if len(disabledByRun(run)) == 0 {
+		return nil
+	}
+	var withDisabled []HeavyCheck
+	for _, check := range run.Checks {
+		if len(check.Disabled) > 0 {
+			withDisabled = append(withDisabled, check)
+		}
+	}
+	live, err := l.checksStillRedAtTip(ctx, run.TipSHA, withDisabled)
+	if err != nil {
+		return err
+	}
+	run.Checks = live
 	disabled := disabledByRun(run)
 	if len(disabled) == 0 {
 		return nil
