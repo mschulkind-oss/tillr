@@ -196,6 +196,7 @@ func (l *Loop) scanAndStage(ctx context.Context, result *LoopResult) {
 			continue
 		}
 		l.stageLaunch.Stage.MarkStart(c.itemID, c.runID)
+		l.stageLaunch.MarkOffered(c.itemID)
 		l.stageLaunch.StageWG.Add(1)
 		l.mu.Unlock()
 

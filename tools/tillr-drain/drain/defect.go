@@ -185,6 +185,7 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 		return
 	}
 	l.mu.Lock()
+	offered := l.stageLaunch.OfferedItems()
 	held := make(map[string]bool, len(l.held))
 	for id := range l.held {
 		held[id] = true
@@ -199,7 +200,7 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	}
 	violations, err := invariants.Check(ctx, invariants.Env{
 		Root: l.cfg.Root, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
-		Store: l.cfg.Store, Now: now, Held: held,
+		Store: l.cfg.Store, Now: now, Held: held, Offered: offered,
 		Git: invariantGit, Holders: boundary.HoldersOfWorktree,
 	})
 	if err != nil {
@@ -209,6 +210,10 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	filed, err := invariants.File(ctx, invariants.Filing{
 		Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
 		Utility: Utility, Version: Version, Now: now,
+		SeatMapped: func(seat string) bool {
+			p := l.currentPolicy()
+			return p == nil || len(p.SeatList(seat)) != 0
+		},
 	}, violations)
 	if err != nil {
 		l.reportf("loop: invariant defects at %s could not be filed: %v\n", when, err)

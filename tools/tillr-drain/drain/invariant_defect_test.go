@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -62,6 +63,7 @@ func invariantDefects(t *testing.T, storePath string) map[string][]string {
 func TestInvariantDefectFiledForMissingRegisteredWorktreeWithoutRepair(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	work := filepath.Join(l.cfg.LaneRoot, "item-a", "worktree")
 	runGit(t, f.root, "worktree", "add", "--detach", work)
 	if err := os.RemoveAll(work); err != nil {
@@ -107,6 +109,7 @@ func TestInvariantCheckSkipsWorktreeListingWhenNonLanding(t *testing.T) {
 func TestInvariantDefectFiledForBlockedByCycle(t *testing.T) {
 	ctx := context.Background()
 	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-a','item-b','blocked_by'), ('item-b','item-a','blocked_by')`)
 		return err
@@ -136,5 +139,53 @@ func TestInvariantDefectIgnoresWorktreeTheDrainDoesNotOwn(t *testing.T) {
 	l.checkInvariants(ctx, "startup")
 	if got := invariantDefects(t, f.storePath); len(got) != 0 {
 		t.Fatalf("a worktree the drain does not own filed %v", got)
+	}
+}
+
+// A defect whose build seat no policy maps cannot be built, so the item it was filed
+// about does not wait on it: the report is filed and the stall is not.
+func TestInvariantDefectWithUnmappedSeatDoesNotBlockItem(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-a','item-b','blocked_by'), ('item-b','item-a','blocked_by')`)
+		return err
+	})
+	l.checkInvariants(ctx, "settlement")
+	got := invariantDefects(t, f.storePath)
+	if len(got) != 1 {
+		t.Fatalf("defect items = %v, want one filed", got)
+	}
+	for id, waiting := range got {
+		if len(waiting) != 0 {
+			t.Fatalf("%s is waited on by %v, want no item blocked by an unbuildable defect", id, waiting)
+		}
+	}
+}
+
+// An item not yet offered a lane in this loop session is not an idle-lane violation,
+// even when its updated_at is older than the idle grace window. Once offered a lane,
+// sitting idle past the grace window does file a defect.
+func TestInvariantIdleLaneSkipsItemNotYetOfferedLane(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	old := l.cfg.Now().Add(-time.Hour).UnixMilli()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET updated_at = ? WHERE item_id = 'item-a'`, old); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR IGNORE INTO lanes (lane_id, state) VALUES ('lane-1', 'idle')`)
+		return err
+	})
+	l.checkInvariants(ctx, "startup")
+	if got := invariantDefects(t, f.storePath); len(got) != 0 {
+		t.Fatalf("item not yet offered a lane filed %v", got)
+	}
+	l.mu.Lock()
+	l.stageLaunch.MarkOffered("item-a")
+	l.mu.Unlock()
+	l.checkInvariants(ctx, "settlement")
+	if got := invariantDefects(t, f.storePath); len(got) != 1 {
+		t.Fatalf("offered item sitting idle filed %v, want 1 defect", got)
 	}
 }

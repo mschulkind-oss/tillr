@@ -108,6 +108,7 @@ func (l *Loop) scanAndLaunch(ctx context.Context, result *LoopResult) {
 			continue
 		}
 		l.stageLaunch.Launch.MarkStart(c.itemID, c.runID)
+		l.stageLaunch.MarkOffered(c.itemID)
 		l.stageLaunch.LaunchWG.Add(1)
 		l.mu.Unlock()
 

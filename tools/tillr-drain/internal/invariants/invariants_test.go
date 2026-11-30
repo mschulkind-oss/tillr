@@ -112,9 +112,12 @@ func TestInvariantDefectIdleLane(t *testing.T) {
 		`INSERT INTO lanes (lane_id, state) VALUES ('lane-1','idle')`,
 	}
 	path := newStore(t, seed...)
-	got := check(t, Env{Store: path, Held: map[string]bool{"item-held": true}})
+	got := check(t, Env{Store: path, Held: map[string]bool{"item-held": true}, Offered: map[string]bool{"item-ready": true, "item-held": true}})
 	if kinds(got) != "idle-lane:item-ready" {
 		t.Fatalf("violations = %s, want only the unheld ready item", kinds(got))
+	}
+	if got := check(t, Env{Store: path}); len(got) != 0 {
+		t.Fatalf("an item never offered a lane is not idle: %s", kinds(got))
 	}
 	leased := newStore(t, append(seed, `UPDATE lanes SET state='leased', run_id='r'`)...)
 	if got := check(t, Env{Store: leased}); len(got) != 0 {
@@ -176,6 +179,19 @@ func TestInvariantDefectFileDeduplicatesAndWires(t *testing.T) {
 	}
 	if !strings.HasPrefix(first[0].ItemID, "defect-") || len(first[0].ItemID) != len("defect-")+12 {
 		t.Fatalf("id = %s", first[0].ItemID)
+	}
+}
+
+func TestInvariantDefectForUnmappedSeatDoesNotBlockItem(t *testing.T) {
+	ctx := context.Background()
+	old := epoch.Add(-time.Hour)
+	path := newStore(t, seedItem("item-a", "in-queue", old))
+	f := Filing{Store: path, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch,
+		SeatMapped: func(string) bool { return false }}
+	v := Violation{Kind: KindIdleLane, Subject: "item-a", Observed: "seen", Stalled: []string{"item-a"}}
+	got, err := File(ctx, f, []Violation{v})
+	if err != nil || len(got) != 1 || !got[0].Created || len(got[0].Waiting) != 0 {
+		t.Fatalf("filed = %+v, %v: want the defect filed and no item waiting", got, err)
 	}
 }
 

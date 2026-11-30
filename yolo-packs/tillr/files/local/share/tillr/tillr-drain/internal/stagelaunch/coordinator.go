@@ -33,6 +33,8 @@ type State struct {
 	LaunchedRuns map[string]bool
 	Faults       map[string]struct{} // faulting run IDs, including claims still retracting
 	Backoff      bool
+	// Offered is the items handed a lane since this process started.
+	Offered map[string]bool
 }
 
 // NewState returns an initialized State with ready wake channels and maps.
@@ -49,6 +51,26 @@ func (s *State) Ensure() {
 	if s.LaunchedRuns == nil {
 		s.LaunchedRuns = map[string]bool{}
 	}
+	if s.Offered == nil {
+		s.Offered = map[string]bool{}
+	}
+}
+
+// MarkOffered records that itemID has been offered a lane in this process.
+func (s *State) MarkOffered(itemID string) {
+	if s.Offered == nil {
+		s.Offered = map[string]bool{}
+	}
+	s.Offered[itemID] = true
+}
+
+// OfferedItems answers a copy of the items offered a lane in this process.
+func (s *State) OfferedItems() map[string]bool {
+	out := make(map[string]bool, len(s.Offered))
+	for id := range s.Offered {
+		out[id] = true
+	}
+	return out
 }
 
 // HasRun reports whether runID is currently tracked by either coordinator.

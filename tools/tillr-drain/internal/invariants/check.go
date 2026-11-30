@@ -66,6 +66,9 @@ type Env struct {
 	// Held names the items the loop holds in memory, which an idle lane does not count
 	// as ready.
 	Held map[string]bool
+	// Offered names the items the loop has offered a lane since it started. An item
+	// never offered one has not been passed over yet, so it is not an idle-lane violation.
+	Offered map[string]bool
 	// Git answers the output of git run in dir.
 	Git func(ctx context.Context, dir string, args ...string) (string, error)
 	// Holders answers the live processes holding a worktree path.
@@ -464,7 +467,7 @@ func idleLanes(r *store.Reader, env Env) ([]Violation, error) {
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		if env.Held[id] {
+		if env.Held[id] || !env.Offered[id] {
 			continue
 		}
 		out = append(out, Violation{Kind: KindIdleLane, Subject: id, Observed: fmt.Sprintf("%d lane(s) idle, none leased, and item %s is in-queue with no open blocker and no hold, unchanged for over %s", lanes, id, IdleGrace), Stalled: []string{id}})

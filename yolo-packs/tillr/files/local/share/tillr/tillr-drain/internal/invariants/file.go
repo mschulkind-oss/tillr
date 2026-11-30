@@ -28,6 +28,10 @@ type Filing struct {
 	Utility string
 	Version string
 	Now     time.Time
+	// SeatMapped answers whether a backend policy maps the seat. A defect whose seat is
+	// unmapped cannot be built, so no item waits on it: the report stands, the stall does
+	// not. Nil means every seat is mapped.
+	SeatMapped func(seat string) bool
 }
 
 // Filed is one violation's outcome: the defect item, whether this call created it, and
@@ -112,6 +116,9 @@ func fileOne(ctx context.Context, tx *store.Tx, f Filing, v Violation) (Filed, e
 		filed.Created = true
 	default:
 		return filed, err
+	}
+	if f.SeatMapped != nil && !f.SeatMapped(f.Seat) {
+		return filed, nil
 	}
 	for _, waiter := range v.Stalled {
 		wired, err := wire(tx, waiter, id)

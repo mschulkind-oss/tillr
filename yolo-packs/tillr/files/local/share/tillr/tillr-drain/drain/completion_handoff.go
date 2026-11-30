@@ -20,6 +20,7 @@ func (l *Loop) markStepActive(itemID, runID string) {
 		l.activeItems = map[string]string{}
 	}
 	l.activeItems[itemID] = runID
+	l.stageLaunch.MarkOffered(itemID)
 }
 
 func (l *Loop) planStillActive(p plannedApplication) bool {
