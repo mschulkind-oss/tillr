@@ -47,16 +47,17 @@ func TestTriageMountOpsBindsActiveLaneRootReadOnly(t *testing.T) {
 		root := t.TempDir()
 		lanesRoot := filepath.Join(root, ".tillr", "lanes")
 		itemsRoot := filepath.Join(root, ".tillr", "items")
+		loopRoot := filepath.Join(root, ".tillr", "loop")
 		customRoot := filepath.Join(t.TempDir(), "custom-lanes")
 		laneDir := filepath.Join(customRoot, "triage-2")
-		for _, d := range []string{lanesRoot, itemsRoot, laneDir} {
+		for _, d := range []string{lanesRoot, itemsRoot, loopRoot, laneDir} {
 			if err := os.MkdirAll(d, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}
 
 		mounts := triageMountOps(root, customRoot, laneDir, filepath.Join(laneDir, "worktree"), "", "", "")
-		wantRO := map[string]bool{customRoot: false, lanesRoot: false, itemsRoot: false}
+		wantRO := map[string]bool{customRoot: false, lanesRoot: false, itemsRoot: false, loopRoot: false}
 		var laneDirIdx, customIdx int
 		for i, m := range mounts {
 			if _, ok := wantRO[m.Dst]; ok && m.ReadOnly {

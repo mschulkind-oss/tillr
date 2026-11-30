@@ -31,6 +31,44 @@ const DefaultWorktreeDiskBudgetPerAgentBytes int64 = 4 * 1024 * 1024 * 1024
 // the running-agent limit (2x, D-VO10).
 const DefaultWorktreeCountMultiplier = 2
 
+// Default CI watcher target settings (D-CI2).
+const (
+	DefaultCIPollIntervalSeconds      int64 = 30
+	DefaultCIProbeTimeoutSeconds      int64 = 30
+	DefaultCIRegistrationGraceSeconds int64 = 120
+	DefaultCIRunTimeoutSeconds        int64 = 3600
+	DefaultCIMaxInFlight              int64 = 8
+	DefaultCIMaxLogBytes              int64 = 2 * 1024 * 1024
+)
+
+// CI configures optional hosted CI observation targets (D-CI2).
+type CI struct {
+	Targets []CITarget
+}
+
+// Enabled reports whether at least one [[ci.target]] is configured.
+func (c CI) Enabled() bool {
+	return len(c.Targets) > 0
+}
+
+// CITarget configures one hosted CI target (for example trunk or an owned fork).
+type CITarget struct {
+	Name                     string
+	PublishedRef             string
+	GitDir                   string
+	DeliveryRef              string
+	Command                  []string
+	LogCommand               []string
+	PollIntervalSeconds      int64
+	ProbeTimeoutSeconds      int64
+	RegistrationGraceSeconds int64
+	RunTimeoutSeconds        int64
+	MaxInFlight              int64
+	MaxLogBytes              int64
+	AlertOnNoRun             bool
+	AlertOnTipCancelled      bool
+}
+
 // Worktrees configures worktree count and disk bounds (D-VO10).
 type Worktrees struct {
 	DiskBudgetBytes int64
@@ -165,6 +203,7 @@ type Settings struct {
 	CandidateSize    CandidateSizeLimits
 	Review           Review
 	Mechanic         MechanicSettings
+	CI               CI
 }
 
 // MechanicSettings are the fixed escalation thresholds read from the trusted root
@@ -334,12 +373,20 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	var legacyPush *bool
 	whatSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review or mechanic)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" && table != "ci" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review, mechanic or ci)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
 			return Settings{}, refuse(table, "a table")
+		}
+		if table == "ci" {
+			ciCfg, err := parseCI(path, values)
+			if err != nil {
+				return Settings{}, err
+			}
+			s.CI = ciCfg
+			continue
 		}
 		if table == "comments" {
 			s.Comments = &Comments{QuietSeconds: 60, PollSeconds: 15, MaxRunning: 3, CompactOverTokens: 40000}
@@ -1097,6 +1144,14 @@ func (s Settings) StartupLine() string {
 		m = DefaultMechanicSettings()
 	}
 	line += fmt.Sprintf(" mechanic={refusals:%d,causes:%d,unproved_landings:%d,mechanic_limit:%d,max_concurrent:%d}", m.NonConvergingRefusals, m.DistinctFailingCauses, m.UnprovedTrunkLandings, m.MechanicRefusalLimit, m.MaxConcurrent)
+	if len(s.CI.Targets) > 0 {
+		names := make([]string, len(s.CI.Targets))
+		for i, target := range s.CI.Targets {
+			names[i] = target.Name
+		}
+		encodedNames, _ := json.Marshal(names)
+		line += " ci.targets=" + string(encodedNames)
+	}
 	return line
 }
 
@@ -1203,4 +1258,173 @@ func parseLaneProtectedPaths(path string, value any) ([]string, error) {
 		paths = append(paths, str)
 	}
 	return paths, nil
+}
+
+func parseCI(path string, values map[string]any) (CI, error) {
+	var cfg CI
+	for _, key := range keys(values) {
+		if key != "target" {
+			return CI{}, fmt.Errorf("%s: ci.%s: expected a known ci key (target)", path, key)
+		}
+		rawTargets, ok := values["target"].([]any)
+		if !ok {
+			return CI{}, fmt.Errorf("%s: ci.target: expected an array of tables ([[ci.target]])", path)
+		}
+		seen := make(map[string]bool, len(rawTargets))
+		cfg.Targets = make([]CITarget, 0, len(rawTargets))
+		for i, raw := range rawTargets {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				return CI{}, fmt.Errorf("%s: ci.target[%d]: expected a table", path, i)
+			}
+			target, err := parseCITarget(path, i, entry)
+			if err != nil {
+				return CI{}, err
+			}
+			if seen[target.Name] {
+				return CI{}, fmt.Errorf("%s: ci.target[%d].name: duplicate target name %q", path, i, target.Name)
+			}
+			seen[target.Name] = true
+			cfg.Targets = append(cfg.Targets, target)
+		}
+	}
+	return cfg, nil
+}
+
+func parseCITarget(path string, idx int, values map[string]any) (CITarget, error) {
+	prefix := fmt.Sprintf("ci.target[%d]", idx)
+	refuse := func(key, expected string) error {
+		return fmt.Errorf("%s: %s.%s: expected %s", path, prefix, key, expected)
+	}
+	target := CITarget{
+		PollIntervalSeconds:      DefaultCIPollIntervalSeconds,
+		ProbeTimeoutSeconds:      DefaultCIProbeTimeoutSeconds,
+		RegistrationGraceSeconds: DefaultCIRegistrationGraceSeconds,
+		RunTimeoutSeconds:        DefaultCIRunTimeoutSeconds,
+		MaxInFlight:              DefaultCIMaxInFlight,
+		MaxLogBytes:              DefaultCIMaxLogBytes,
+	}
+	for _, key := range keys(values) {
+		val := values[key]
+		switch key {
+		case "name":
+			str, ok := val.(string)
+			if !ok || strings.TrimSpace(str) == "" || str == "." || str == ".." || strings.ContainsAny(str, "/\\\x00") {
+				return CITarget{}, refuse(key, "a nonempty target name without path separators")
+			}
+			target.Name = str
+		case "published_ref":
+			str, ok := val.(string)
+			if !ok || strings.TrimSpace(str) == "" {
+				return CITarget{}, refuse(key, "a nonempty git ref name")
+			}
+			target.PublishedRef = str
+		case "git_dir":
+			str, ok := val.(string)
+			if !ok {
+				return CITarget{}, refuse(key, "a string path")
+			}
+			target.GitDir = str
+		case "delivery_ref":
+			str, ok := val.(string)
+			if !ok {
+				return CITarget{}, refuse(key, "a string ref name")
+			}
+			target.DeliveryRef = str
+		case "command":
+			argv, err := parseCIArgv(path, prefix+"."+key, val, false)
+			if err != nil {
+				return CITarget{}, err
+			}
+			target.Command = argv
+		case "log_command":
+			argv, err := parseCIArgv(path, prefix+"."+key, val, true)
+			if err != nil {
+				return CITarget{}, err
+			}
+			target.LogCommand = argv
+		case "poll_interval_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return CITarget{}, refuse(key, "a positive integer")
+			}
+			target.PollIntervalSeconds = n
+		case "probe_timeout_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return CITarget{}, refuse(key, "a positive integer")
+			}
+			target.ProbeTimeoutSeconds = n
+		case "registration_grace_seconds":
+			n, ok := val.(int64)
+			if !ok || n < 0 {
+				return CITarget{}, refuse(key, "a nonnegative integer")
+			}
+			target.RegistrationGraceSeconds = n
+		case "run_timeout_seconds":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return CITarget{}, refuse(key, "a positive integer")
+			}
+			target.RunTimeoutSeconds = n
+		case "max_in_flight":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return CITarget{}, refuse(key, "a positive integer")
+			}
+			target.MaxInFlight = n
+		case "max_log_bytes":
+			n, ok := val.(int64)
+			if !ok || n <= 0 {
+				return CITarget{}, refuse(key, "a positive integer")
+			}
+			target.MaxLogBytes = n
+		case "alert_on_no_run":
+			b, ok := val.(bool)
+			if !ok {
+				return CITarget{}, refuse(key, "a boolean")
+			}
+			target.AlertOnNoRun = b
+		case "alert_on_tip_cancelled":
+			b, ok := val.(bool)
+			if !ok {
+				return CITarget{}, refuse(key, "a boolean")
+			}
+			target.AlertOnTipCancelled = b
+		default:
+			return CITarget{}, refuse(key, "a known ci.target key (name, published_ref, git_dir, delivery_ref, command, log_command, poll_interval_seconds, probe_timeout_seconds, registration_grace_seconds, run_timeout_seconds, max_in_flight, max_log_bytes, alert_on_no_run or alert_on_tip_cancelled)")
+		}
+	}
+	if target.Name == "" {
+		return CITarget{}, refuse("name", "a nonempty target name")
+	}
+	if target.PublishedRef == "" {
+		return CITarget{}, refuse("published_ref", "a nonempty git ref name")
+	}
+	if len(target.Command) == 0 {
+		return CITarget{}, refuse("command", "a nonempty argv array")
+	}
+	return target, nil
+}
+
+func parseCIArgv(path, full string, val any, allowEmpty bool) ([]string, error) {
+	items, ok := val.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: %s: expected an array of strings", path, full)
+	}
+	if !allowEmpty && len(items) == 0 {
+		return nil, fmt.Errorf("%s: %s: expected a nonempty argv array", path, full)
+	}
+	argv := make([]string, len(items))
+	for i, item := range items {
+		str, ok := item.(string)
+		if !ok {
+			return nil, fmt.Errorf("%s: %s: expected an array of strings", path, full)
+		}
+		if i == 0 && strings.TrimSpace(str) == "" {
+			return nil, fmt.Errorf("%s: %s: expected a nonempty program name at index 0", path, full)
+		}
+		argv[i] = str
+	}
+	return argv, nil
 }

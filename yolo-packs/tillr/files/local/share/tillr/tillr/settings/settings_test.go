@@ -463,3 +463,148 @@ func TestPushHoldWhileDisabled(t *testing.T) {
 		t.Fatalf("a string value: %v", err)
 	}
 }
+
+func TestCITargetSettings(t *testing.T) {
+	dir := root(t)
+	got, err := settings.Read(dir)
+	if err != nil {
+		t.Fatalf("empty dir: %v", err)
+	}
+	if got.CI.Enabled() || len(got.CI.Targets) != 0 {
+		t.Fatalf("expected CI off by default, got %+v", got.CI)
+	}
+
+	validTOML := `
+[[ci.target]]
+name = "trunk"
+published_ref = "refs/tillr/published/origin/main"
+command = ["bin/ci-watch-github", "--mode", "status"]
+log_command = ["bin/ci-watch-github", "--mode", "log"]
+
+[[ci.target]]
+name = "pi-fork"
+published_ref = "refs/published/patch/pi"
+git_dir = ".forks/pi"
+delivery_ref = "refs/heads/patch/pi"
+command = ["bin/ci-watch-github", "--repo", "fork/pi"]
+poll_interval_seconds = 15
+probe_timeout_seconds = 10
+registration_grace_seconds = 0
+run_timeout_seconds = 1800
+max_in_flight = 4
+max_log_bytes = 65536
+alert_on_no_run = true
+alert_on_tip_cancelled = true
+`
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(validTOML), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err = settings.Read(dir)
+	if err != nil {
+		t.Fatalf("valid ci.target TOML: %v", err)
+	}
+	want := settings.CI{
+		Targets: []settings.CITarget{
+			{
+				Name:                     "trunk",
+				PublishedRef:             "refs/tillr/published/origin/main",
+				Command:                  []string{"bin/ci-watch-github", "--mode", "status"},
+				LogCommand:               []string{"bin/ci-watch-github", "--mode", "log"},
+				PollIntervalSeconds:      settings.DefaultCIPollIntervalSeconds,
+				ProbeTimeoutSeconds:      settings.DefaultCIProbeTimeoutSeconds,
+				RegistrationGraceSeconds: settings.DefaultCIRegistrationGraceSeconds,
+				RunTimeoutSeconds:        settings.DefaultCIRunTimeoutSeconds,
+				MaxInFlight:              settings.DefaultCIMaxInFlight,
+				MaxLogBytes:              settings.DefaultCIMaxLogBytes,
+			},
+			{
+				Name:                     "pi-fork",
+				PublishedRef:             "refs/published/patch/pi",
+				GitDir:                   ".forks/pi",
+				DeliveryRef:              "refs/heads/patch/pi",
+				Command:                  []string{"bin/ci-watch-github", "--repo", "fork/pi"},
+				PollIntervalSeconds:      15,
+				ProbeTimeoutSeconds:      10,
+				RegistrationGraceSeconds: 0,
+				RunTimeoutSeconds:        1800,
+				MaxInFlight:              4,
+				MaxLogBytes:              65536,
+				AlertOnNoRun:             true,
+				AlertOnTipCancelled:      true,
+			},
+		},
+	}
+	if !reflect.DeepEqual(got.CI, want) {
+		t.Fatalf("CI = %+v, want %+v", got.CI, want)
+	}
+	if !got.CI.Enabled() {
+		t.Fatal("expected CI.Enabled() == true")
+	}
+	if !strings.Contains(got.StartupLine(), `ci.targets=["trunk","pi-fork"]`) {
+		t.Fatalf("StartupLine missing ci.targets: %s", got.StartupLine())
+	}
+
+	invalidCases := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{
+			name: "duplicate target name",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\n[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/b\"\ncommand=[\"y\"]\n",
+			want: "duplicate target name",
+		},
+		{
+			name: "empty name",
+			toml: "[[ci.target]]\nname=\"\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\n",
+			want: "name",
+		},
+		{
+			name: "missing name",
+			toml: "[[ci.target]]\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\n",
+			want: "name",
+		},
+		{
+			name: "empty published_ref",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"  \"\ncommand=[\"x\"]\n",
+			want: "published_ref",
+		},
+		{
+			name: "empty command",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[]\n",
+			want: "command",
+		},
+		{
+			name: "missing command",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/a\"\n",
+			want: "command",
+		},
+		{
+			name: "unknown key in ci",
+			toml: "[ci]\nunknown_key = true\n",
+			want: "ci.unknown_key",
+		},
+		{
+			name: "unknown key in ci.target",
+			toml: "[[ci.target]]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\nbogus=1\n",
+			want: "bogus",
+		},
+		{
+			name: "single table ci.target instead of array",
+			toml: "[ci.target]\nname=\"trunk\"\npublished_ref=\"refs/a\"\ncommand=[\"x\"]\n",
+			want: "[[ci.target]]",
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := root(t)
+			if err := os.WriteFile(filepath.Join(d, ".tillr.toml"), []byte(tc.toml), 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := settings.Read(d)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("settings.Read = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}

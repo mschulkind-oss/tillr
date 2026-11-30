@@ -117,6 +117,7 @@ func triageMountOps(root, laneRoot, laneDir, workDir, durableDir, traceDir, stor
 		for _, candidate := range []string{
 			filepath.Join(root, ".tillr", "lanes"),
 			filepath.Join(root, ".tillr", "items"),
+			filepath.Join(root, ".tillr", "loop"),
 		} {
 			if info, err := os.Stat(candidate); err == nil && info.IsDir() {
 				addRO(candidate)

@@ -54,8 +54,8 @@ The faces, each of which prints its own flags with `--help`:
   held item. `split` files a design seat's division of a request into parts.
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
   session.
-- `push`, `accept-rewrite`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
-  publication, its history and tillr's refs. `probe-backend` records a smoke check of a
+- `push`, `ci-status`, `accept-rewrite`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
+  publication, its hosted CI status, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
 - `boundary snapshot` and `boundary check` record the write boundary before and after a run
   and compare the pair.
@@ -128,7 +128,7 @@ Read:
   `deny-list.json`, `commands.json` and `workflows/` in the same directory, and
   `plan-guidance.md` when present.
 - `<root>/.tillr.toml`: the tables `lanes`, `push`, `roll`, `comments`, `workflows`,
-  `prose`, `sync` and `candidate_size`.
+  `prose`, `sync`, `candidate_size` and `ci` (`[[ci.target]]`).
 - The installed `tillr-run` brief template (`$TILLR_INSTALL_ROOT/tillr-run/backends/brief-template.md`, or `tools/tillr-run/backends/brief-template.md` when run from tillr's source checkout; or the `--brief-template` file), from which staging renders each brief.
 - `bin/pi-forks.list` under the root, for [fork handling](#fork-handling).
 
@@ -772,7 +772,6 @@ answer under `## Answered owner questions`), on unblocking the item to `in-queue
 `tillr item close` when unlanded. A filed request records `drain.obstacle-hold` instead of a
 conflict: `owner` and `access` hold on the owner, `trunk` holds until a green proof covers
 the checks, and `tooling` and `seat` hold for the operator. Code:
-[`drain/obstacle.go`](./drain/obstacle.go),
 [`drain/obstacle_route.go`](./drain/obstacle_route.go) and
 [`drain/obstacle_hold.go`](./drain/obstacle_hold.go).
 

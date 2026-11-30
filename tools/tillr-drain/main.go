@@ -30,6 +30,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/forkgate"
+	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/keep"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -104,6 +105,8 @@ func dispatch(args []string) int {
 		return acknowledgePatchMoveFace(rest)
 	case "push":
 		return pushFace(rest)
+	case "ci-status":
+		return ciStatusFace(rest)
 	case "sweep-refs":
 		return sweepRefsFace(rest)
 	case "dispose-ended":
@@ -213,6 +216,62 @@ func printPushOutcome(out drain.PushOutcome, err error, asJSON bool) int {
 		return record.ExitOK
 	}
 	return drain.ExitCode(err)
+}
+
+func ciStatusFace(args []string) int {
+	fs := newFlagSet("ci-status")
+	root := fs.String("root", ".", "the repository root")
+	path := fs.String("store", "", "the store (default <root>/.tillr/state.db)")
+	target := fs.String("target", "", "check only the named [[ci.target]]")
+	asJSON := fs.Bool("json", false, "emit the probe report as JSON")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	if *path == "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
+	}
+	cfg, err := settings.Read(*root)
+	if err != nil {
+		return fail(drain.Usagef("%v", err))
+	}
+	report, err := ciwatch.CheckStatus(context.Background(), *root, *path, cfg.CI, *target, time.Now().UTC())
+	if err != nil {
+		if *target != "" && strings.Contains(err.Error(), "unknown ci target") {
+			return fail(drain.Usagef("%v", err))
+		}
+		return fail(err)
+	}
+	if *asJSON {
+		if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+			return fail(err)
+		}
+	} else if len(report.Targets) == 0 {
+		fmt.Println("no ci targets configured")
+	} else {
+		for _, ts := range report.Targets {
+			if ts.ProbeError != "" {
+				fmt.Fprintf(os.Stderr, "%s (%s %s): probe-error: %s\n", ts.Target, ts.PublishedRef, ts.CommitSHA, ts.ProbeError)
+				continue
+			}
+			if len(ts.Runs) == 0 {
+				fmt.Printf("%s (%s %s): %s\n", ts.Target, ts.PublishedRef, ts.CommitSHA, ts.State)
+				continue
+			}
+			for _, r := range ts.Runs {
+				outcome := r.Status
+				if r.Conclusion != "" {
+					outcome = r.Conclusion
+				}
+				fmt.Printf("%s (%s %s): run=%s workflow=%s status=%s\n", ts.Target, ts.PublishedRef, ts.CommitSHA, r.RunID, r.Workflow, outcome)
+			}
+		}
+	}
+	for _, ts := range report.Targets {
+		if ts.State == "probe-error" {
+			return record.ExitExternal
+		}
+	}
+	return record.ExitOK
 }
 
 func sweepRefsFace(args []string) int {
@@ -806,7 +865,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")
