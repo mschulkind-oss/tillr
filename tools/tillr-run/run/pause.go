@@ -157,7 +157,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			if monitor.observeFault() && ctx.Err() == nil {
 				// The adapter says it failed; the worker has nothing to repeat. End the group.
-				killErr := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				killErr := procgroup.Kill(cmd.Process.Pid)
 				waitErr := <-done
 				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
 					return waitErr, false, false, cleanupErr
