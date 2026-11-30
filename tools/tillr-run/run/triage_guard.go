@@ -65,6 +65,8 @@ type ReadOnlyMountConfig struct {
 	TargetArgs []string  `json:"target_args,omitempty"`
 	WorkDir    string    `json:"work_dir,omitempty"`
 	Mounts     []MountOp `json:"mounts,omitempty"`
+	// NewPID runs the target under a supervising PID 1 in a private PID namespace with its own /proc.
+	NewPID bool `json:"new_pid,omitempty"`
 }
 
 // InstallTriageGuard installs the preventative read-only PATH and BASH_ENV
