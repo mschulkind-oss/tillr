@@ -67,6 +67,14 @@ type PassTiming struct {
 	RunnerGates  int
 	RunnerGateMS int64
 	RunnerLandMS int64
+	// IndexRead is whether the pass had a questions index to plan with. IndexSHA is the
+	// trunk commit that index was read at ("" when unknown) and IndexAgeMS how long before
+	// the pass was recorded the read finished. IndexRefreshing is whether a refresh was
+	// still running, so a refresh that never finishes shows as a growing age beside it.
+	IndexRead       bool
+	IndexSHA        string
+	IndexAgeMS      int64
+	IndexRefreshing bool
 }
 
 // IsOverBudget is whether one of the tick's gate runs exceeded the per-run budget. It is a
@@ -155,6 +163,22 @@ func claimMSValue(timing *PassTiming) any {
 	return timing.ClaimMS
 }
 
+// indexSHAValue and indexAgeValue are NULL when the pass had no index, never an empty name
+// or a zero age, so a pass that planned with nothing is distinguishable from a fresh index.
+func indexSHAValue(timing *PassTiming) any {
+	if !timing.IndexRead || timing.IndexSHA == "" {
+		return nil
+	}
+	return timing.IndexSHA
+}
+
+func indexAgeValue(timing *PassTiming) any {
+	if !timing.IndexRead {
+		return nil
+	}
+	return timing.IndexAgeMS
+}
+
 func RecordAccumulatedPassTiming(ctx context.Context, storePath string, timing *PassTiming) error {
 	s, err := store.Open(ctx, storePath, true)
 	if err != nil {
@@ -183,8 +207,8 @@ func RecordAccumulatedPassTiming(ctx context.Context, storePath string, timing *
 			return err
 		}
 		_, err := tx.Exec(
-			`INSERT INTO drain_passes (tick_id, started_at, claim_ms, stage_ms, dispatch_ms, gate_ms, gate_max_ms, land_ms, gate_budget_ms, gate_over_budget, ended_at, decision_counts, applied_count, gate_count, runner_gate_count, runner_gate_ms, runner_land_ms)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			`INSERT INTO drain_passes (tick_id, started_at, claim_ms, stage_ms, dispatch_ms, gate_ms, gate_max_ms, land_ms, gate_budget_ms, gate_over_budget, ended_at, decision_counts, applied_count, gate_count, runner_gate_count, runner_gate_ms, runner_land_ms, index_sha, index_age_ms, index_refreshing)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			 ON CONFLICT(tick_id) DO UPDATE SET
 			   started_at = excluded.started_at, claim_ms = excluded.claim_ms, stage_ms = excluded.stage_ms,
 			   dispatch_ms = excluded.dispatch_ms, gate_ms = excluded.gate_ms, gate_max_ms = excluded.gate_max_ms,
@@ -193,10 +217,13 @@ func RecordAccumulatedPassTiming(ctx context.Context, storePath string, timing *
 			   ended_at = excluded.ended_at, decision_counts = excluded.decision_counts,
 			   applied_count = excluded.applied_count, gate_count = excluded.gate_count,
 			   runner_gate_count = excluded.runner_gate_count, runner_gate_ms = excluded.runner_gate_ms,
-			   runner_land_ms = excluded.runner_land_ms`,
+			   runner_land_ms = excluded.runner_land_ms,
+			   index_sha = excluded.index_sha, index_age_ms = excluded.index_age_ms,
+			   index_refreshing = excluded.index_refreshing`,
 			timing.TickID, timing.AtMS, claimVal, timing.StageMS, timing.DispatchMS, timing.GateMS, timing.GateMaxMS,
 			timing.LandMS, timing.GateBudgetMS, BoolInt(timing.OverBudget), timing.EndMS,
 			string(counts), timing.Applied, timing.Gates, timing.RunnerGates, timing.RunnerGateMS, timing.RunnerLandMS,
+			indexSHAValue(timing), indexAgeValue(timing), BoolInt(timing.IndexRefreshing),
 		)
 		if err != nil {
 			return Internalf("recording the timing of tick %s: %v", timing.TickID, err)

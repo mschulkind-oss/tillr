@@ -344,9 +344,24 @@ func (l *Loop) observePass(timing *PassTiming, answers string) error {
 	// not make an applied transition (such as another lease reap) a no-op.
 	timing.EndMS = l.cfg.Now().UnixMilli()
 	timing.OverBudget = timing.IsOverBudget()
+	l.stampPassIndex(timing)
 	if err := recordPassTiming(context.Background(), l.cfg.Store, *timing); err != nil {
 		return fmt.Errorf("recording pass %s: %w", timing.TickID, err)
 	}
 	l.previousAnswers, l.hasAnswers = answers, true
 	return nil
+}
+
+// stampPassIndex names the questions index the loop planned with and how old it is, sampled
+// when the pass is recorded. An alert rule reads a refresh that never finishes as a growing
+// age beside IndexRefreshing.
+func (l *Loop) stampPassIndex(timing *PassTiming) {
+	if snap, ok := l.actors.LastGoodIndex(); ok {
+		timing.IndexRead = true
+		timing.IndexSHA = snap.TrunkSHA
+		if !snap.ReadAt.IsZero() {
+			timing.IndexAgeMS = l.cfg.Now().Sub(snap.ReadAt).Milliseconds()
+		}
+	}
+	_, timing.IndexRefreshing = l.actors.IndexRefreshSince()
 }

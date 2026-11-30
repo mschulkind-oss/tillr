@@ -1806,7 +1806,7 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 	}
 	if questions == nil {
 		// Standalone planner callers do not own a document refresh lifecycle.
-		questions = &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: ctx}
+		questions = l.lastGoodSource()
 	}
 	declared, err := definition.ForReader(r)
 	if err != nil {

@@ -63,12 +63,14 @@ type State struct {
 	TrunkMu sync.Mutex
 	GCMu    sync.Mutex
 
-	cacheMu          sync.RWMutex
-	trunkCache       TrunkCache
-	wtSnap           *worktreebudget.Snapshot
-	commentReady     map[string]bool
-	docPrereqs       DocPrereqsCache
-	vantageQuestions *vantage.VantageQuestions
+	cacheMu      sync.RWMutex
+	trunkCache   TrunkCache
+	wtSnap       *worktreebudget.Snapshot
+	commentReady map[string]bool
+	docPrereqs   DocPrereqsCache
+	lastIndex    IndexSnapshot
+	refreshing   bool
+	refreshSince time.Time
 
 	DocsGen  atomic.Int64
 	TrunkGen atomic.Int64
@@ -279,17 +281,8 @@ func (s *State) SetCachedDocPrereqs(next DocPrereqsCache) bool {
 	return true
 }
 
-// CachedVantageQuestions returns the cached Vantage question index, or nil.
+// CachedVantageQuestions returns the last good Vantage question index, or nil.
 func (s *State) CachedVantageQuestions() *vantage.VantageQuestions {
-	s.cacheMu.RLock()
-	q := s.vantageQuestions
-	s.cacheMu.RUnlock()
-	return q
-}
-
-// SetCachedVantageQuestions stores the cached Vantage question index.
-func (s *State) SetCachedVantageQuestions(q *vantage.VantageQuestions) {
-	s.cacheMu.Lock()
-	s.vantageQuestions = q
-	s.cacheMu.Unlock()
+	snap, _ := s.LastGoodIndex()
+	return snap.Questions
 }

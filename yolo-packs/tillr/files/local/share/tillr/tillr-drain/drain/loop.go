@@ -36,6 +36,7 @@ import (
 	"github.com/mschulkind-oss/tillr/reviewrules"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -1624,7 +1625,7 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 
 // The pass's question source is loop-owned and pinned to its synced SHA.
 func (l *Loop) resetPassQuestions(ctx context.Context) {
-	q := newSavedQuestions(l.cfg.Root, l.syncedTrunkSHA(), l.cfg.QuestionsCmd, ctx)
+	q := newSavedQuestions(l.cfg.Root, l.syncedTrunkSHA(), l.cfg.QuestionsCmd, l.lastGoodQuestions)
 	l.mu.Lock()
 	l.questions = q
 	l.mu.Unlock()
@@ -1652,7 +1653,60 @@ func (l *Loop) concurrentQuestions(ctx context.Context) QuestionSource {
 	if saved, ok := q.(*savedVantageQuestions); ok {
 		return saved
 	}
-	return &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: ctx}
+	return l.lastGoodSource()
+}
+
+// lastGoodQuestions answers the index the loop last read successfully, whatever trunk
+// commit it was read at, or nil. It reads the saved file once when memory holds none, and
+// it never starts the index command.
+func (l *Loop) lastGoodQuestions() *VantageQuestions {
+	if snap, ok := l.actors.LastGoodIndex(); ok {
+		return snap.Questions
+	}
+	q, sha, readAt, ok := loadSavedQuestionsIndexAny(l.cfg.Root, l.cfg.QuestionsCmd, true)
+	if !ok {
+		return nil
+	}
+	l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: q, TrunkSHA: sha, ReadAt: readAt})
+	return q
+}
+
+// lastGoodSource is lastGoodQuestions as a QuestionSource that refuses when no index has
+// been read, so a caller outside the refresh never starts the index command.
+func (l *Loop) lastGoodSource() QuestionSource {
+	if q := l.lastGoodQuestions(); q != nil {
+		return q
+	}
+	return vantage.Preloaded(l.cfg.Root, vantage.IndexError(errNoIndexYet))
+}
+
+// startIndexRefresh reads the questions index on its own goroutine, outside any store
+// transaction, and publishes it as the last good index when it parses. Only one refresh
+// runs at a time; a refresh that hangs delays no pass, which plans with the last good index.
+func (l *Loop) startIndexRefresh(ctx context.Context, tip string) {
+	if !l.actors.BeginIndexRefresh(l.cfg.Now()) {
+		return
+	}
+	go func() {
+		defer l.actors.EndIndexRefresh()
+		raw, err := vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd)
+		if err != nil {
+			l.reportf("loop: question index refresh failed: %v\n", err)
+			return
+		}
+		idx := vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
+		if _, err := idx.Questions(""); err != nil {
+			l.reportf("loop: question index refresh unreadable: %v\n", err)
+			return
+		}
+		if tip != "" {
+			_ = SaveQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, raw)
+		}
+		l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: vantage.Preloaded(l.cfg.Root, idx), TrunkSHA: tip, ReadAt: l.cfg.Now()})
+		l.actors.DocsGen.Add(1)
+		l.actors.SignalSync()
+		l.signalPassWake()
+	}()
 }
 
 // syncDocuments reports one summary line and each finding and frozen definition

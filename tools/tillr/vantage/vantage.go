@@ -440,6 +440,9 @@ var DefaultIndexCommand = []string{"uvx", "vantage-check", "index", "--format", 
 // planning document in the tree, which on a repository this size takes seconds.
 const IndexTimeout = 2 * time.Minute
 
+// IndexWaitDelay is how long the command's pipes may stay open after the timeout killed it.
+const IndexWaitDelay = 5 * time.Second
+
 // ReadVantageIndex runs the index command over root and answers the questions it reports.
 //
 // The failure is carried in the value rather than returned beside it because every caller
@@ -479,6 +482,9 @@ func RunIndexCommand(ctx context.Context, root string, command []string) ([]byte
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = root
+	// A launcher such as uvx leaves its child holding the stdout pipe after the launcher is
+	// killed at the timeout; without a delay Output waits on that pipe indefinitely.
+	cmd.WaitDelay = IndexWaitDelay
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -20,7 +20,6 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
-	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 // SyncOutcome is what the loop's startup sync did, read from the item.sync record the item
@@ -544,30 +543,20 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 		return false, err
 	}
 
-	var preloaded *VantageQuestions
 	tip := l.cachedTrunkTip()
 	if tip == "" {
 		tip = l.syncedTrunkSHA()
 	}
 	if tip != "" {
 		if saved, ok := LoadSavedQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, true); ok {
-			preloaded = saved
+			l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: saved, TrunkSHA: tip, ReadAt: l.cfg.Now()})
+		} else if needsQuestions {
+			l.startIndexRefresh(ctx, tip)
 		}
 	}
-	if preloaded == nil && needsQuestions {
-		if raw, err := vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd); err == nil {
-			idx := vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
-			if tip != "" {
-				if _, perr := idx.Questions(""); perr == nil {
-					_ = SaveQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, raw)
-				}
-			}
-			preloaded = vantage.Preloaded(l.cfg.Root, idx)
-		} else {
-			preloaded = vantage.Preloaded(l.cfg.Root, vantage.IndexError(err))
-		}
-	}
-	l.actors.SetCachedVantageQuestions(preloaded)
+	// The pass plans with the last good index, which may predate tip; the refresh above
+	// replaces it when it finishes.
+	preloaded := l.lastGoodQuestions()
 
 	next := bgactors.DocPrereqsCache{Valid: true}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {

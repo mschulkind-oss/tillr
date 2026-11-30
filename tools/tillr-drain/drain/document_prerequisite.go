@@ -13,6 +13,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 // ReasonTriageNoBlock is a prerequisite of the document-fed Git landing workflow,
@@ -47,6 +48,12 @@ func documentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 				in.Index = &idx
 			}
 		}
+	}
+	if in.Index == nil {
+		// Sync must never start the index command: this runs inside a store transaction.
+		// With no index to hand it refuses (index-unreadable), as it does for a failed read.
+		refused := vantage.IndexError(errNoIndexYet)
+		in.Index = &refused
 	}
 	report, err := item.Sync(context.Background(), r, nil, in)
 	if err != nil {

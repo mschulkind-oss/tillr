@@ -174,6 +174,9 @@ func init() {
 		"runner_gate_count": "INTEGER NOT NULL DEFAULT 0",
 		"runner_gate_ms":    "INTEGER NOT NULL DEFAULT 0",
 		"runner_land_ms":    "INTEGER NOT NULL DEFAULT 0",
+		"index_sha":         "TEXT",
+		"index_age_ms":      "INTEGER",
+		"index_refreshing":  "INTEGER NOT NULL DEFAULT 0",
 	} {
 		for _, table := range []string{"drain_ticks", "drain_passes"} {
 			if err := store.RegisterColumn("drain", table, name, definition); err != nil {
