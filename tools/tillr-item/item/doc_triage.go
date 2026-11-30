@@ -30,6 +30,7 @@ type DocTriageRequest struct {
 	Docs        []string
 	Roadmap     string
 	Report      string
+	DenyList    DenyList
 	Destination Destination
 	At          time.Time
 	By, Via     string
@@ -194,7 +195,7 @@ func DocTriage(ctx context.Context, tx *store.Tx, req DocTriageRequest) (record.
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := ApplyFiledBy(ctx, tx, env, req.By); err != nil {
+	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: req.By, DenyList: req.DenyList}); err != nil {
 		return record.Envelope{}, err
 	}
 	placed, err := Place(ctx, tx, id, req.Destination, req.At, req.By, req.Via)

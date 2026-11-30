@@ -212,9 +212,9 @@ printf '%s\n' 'Add two rows to yolo-packs/copilot-models/pack.toml: ...' |
   tillr-item request --store .tillr/state.db --root . --title "List two more Copilot models"
 ```
 
-The flags are `--title`, `--path`, `--seat`, `--criterion`, `--blocked-by`, `--after-item`, `--ordinary`, `--to`, `--before` and `--after`; run `tillr-item request --help` for their details. `--title` is required; `--path` is ignored with a notice, because an item carries no list of allowed paths. `--seat` is an optional override: omitting it files a `build` request and records `seat_explicit` as false, and naming a seat records it as true. There is no `--workflow` flag: `build` and any other seat run the built-in `single-worker@v1` (one run on the item's seat), and `design` runs `scouted-design@v1`. `--criterion` (repeatable, at most four) adds criteria after the fixed four. `--blocked-by` (repeatable) names an existing item this request waits on and stores the dependency when the item is filed so it never looks ready. `--after-item` (repeatable) names an existing item this request runs after (an ordering-only dependency that releases when that item finishes, however it finishes); naming the same target in both `--blocked-by` and `--after-item` is refused as `edge-overlap`. `--ordinary` files the request for the ordinary lanes only; by default a filed request is marked `express` when the item is written so it is eligible for the express lanes. `--to`, `--before` and `--after` place the item in the queue order (last by default).
+The flags are `--title`, `--path`, `--seat`, `--criterion`, `--blocked-by`, `--after-item`, `--ordinary`, `--to`, `--before` and `--after`; run `tillr-item request --help` for their details. `--title` is required; `--path` is checked against `config/tillr/deny-list.json` (`denied-path`) and then ignored with a notice, because an item carries no list of allowed paths. `--seat` is an optional override: omitting it files a `build` request and records `seat_explicit` as false, and naming a seat records it as true. There is no `--workflow` flag: `build` and any other seat run the built-in `single-worker@v1` (one run on the item's seat), and `design` runs `scouted-design@v1`. `--criterion` (repeatable, at most four) adds criteria after the fixed four. `--blocked-by` (repeatable) names an existing item this request waits on and stores the dependency when the item is filed so it never looks ready. `--after-item` (repeatable) names an existing item this request runs after (an ordering-only dependency that releases when that item finishes, however it finishes); naming the same target in both `--blocked-by` and `--after-item` is refused as `edge-overlap`. `--ordinary` files the request for the ordinary lanes only; by default a filed request is marked `express` when the item is written so it is eligible for the express lanes. `--to`, `--before` and `--after` place the item in the queue order (last by default).
 
-The face reads the workflow file before the store's write transaction opens, so the
+The face reads `config/tillr/deny-list.json` and the workflow file before the store's write transaction opens, so the
 transaction does no I/O but the store's own. It writes the item (with `express` set unless
 `--ordinary` is given) and a `request_words` row in that one transaction: the words byte
 for byte, their SHA-256, and a hash of the title, seat, workflow, criteria,
@@ -233,7 +233,7 @@ choice) are refused as `request-differs`, naming the existing item. The four fix
    with a question and its options.
 
 The refusals are `words-empty`, `words-not-text`, `words-too-large`, `title-required`,
-`title-braces`, `workflow-reference`,
+`title-braces`, `denied-path`, `workflow-reference`,
 `workflow-missing`, `workflow-needs-args`, `workflow-required`, `criterion-empty`,
 `criterion-braces`, `too-many-criteria`, `edge-target-missing`, `edge-overlap`, `request-differs`, `unknown-item` and
 `not-in-order`. A `{{` in the title or a criterion is refused because the brief template
@@ -745,6 +745,11 @@ Vantage automatically after each document's quiet window; this command is the ha
   discarded. The refusal changes no item, criterion, dependency, request or event,
   even when the record repeats an already applied request's idempotency key (the key
   that makes a repeated request return its original result without another write).
+- **A declared path under the repository's deny list** — `apply` (optional `--root`),
+  `request` (`--path`), `idea` and `doc-triage` check structured declared paths against
+  `<root>/config/tillr/deny-list.json` before opening a write transaction and refuse any
+  match with exit 1 and `denied-path`, naming the matched entry and its `reason`
+  ([the design](../../docs/design/tillr-request-amendment.md#76-the-filing-time-deny-list-check)).
 - **A state move the item's own state machine does not allow** — refused, with the item
   unchanged and no event.
 - **A verdict with no criteria to move** — refused: an item with no criterion retires

@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -124,6 +125,7 @@ func run(args []string) int {
 func applyFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("apply")
 	path := fs.String("store", "", "the store to write")
+	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json (default: parent of .tillr store, else .)")
 	input := fs.String("input", "", "the item.record to apply")
 	reason := fs.String("reason", "", "why a finished item leaves its state")
 	by := fs.String("by", "", "the actor authorizing a finished-state move")
@@ -143,12 +145,29 @@ func applyFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
+	denyList, err := item.ReadDenyList(resolveApplyRoot(*root, *path))
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
 	// The injected clock is the record's clock: updated_at and the event's timestamp
 	// both come from it, so two runs of one input produce the same bytes.
 	env.CreatedAt = at.UTC()
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by})
+		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, DenyList: denyList})
 	})
+}
+
+func resolveApplyRoot(explicitRoot, storePath string) string {
+	if explicitRoot != "" {
+		return explicitRoot
+	}
+	if abs, err := filepath.Abs(storePath); err == nil {
+		dir := filepath.Dir(abs)
+		if filepath.Base(dir) == ".tillr" {
+			return filepath.Dir(dir)
+		}
+	}
+	return "."
 }
 
 // rankFace changes one existing item's priority without re-presenting its definition.

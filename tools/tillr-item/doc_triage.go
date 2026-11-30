@@ -49,6 +49,10 @@ func docTriageFace(args []string) (record.Envelope, int) {
 			return record.Envelope{}, fail(item.Usagef("invalid --now: %v", err))
 		}
 	}
+	denyList, err := item.ReadDenyList(*root)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
 	abs, err := filepath.Abs(*path)
 	if err != nil {
 		return record.Envelope{}, fail(err)
@@ -65,7 +69,7 @@ func docTriageFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, fail(openFailure(err))
 	}
 	defer s.Close()
-	req := item.DocTriageRequest{Root: *root, Title: *title, Docs: fs.Args(), Roadmap: *roadmap, Report: *report, Destination: dest, At: at, By: *by, Via: *via}
+	req := item.DocTriageRequest{Root: *root, Title: *title, Docs: fs.Args(), Roadmap: *roadmap, Report: *report, DenyList: denyList, Destination: dest, At: at, By: *by, Via: *via}
 	var result record.Envelope
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error

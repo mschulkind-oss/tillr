@@ -27,6 +27,8 @@ type MoveReceipt struct {
 	HandAction handaction.Kind
 	// Flags preserves explicit empty CLI arguments for flag-not-stored refusals.
 	Flags []string
+	// DenyList checks declared allowed_paths read before the store transaction opened.
+	DenyList DenyList
 	// conflictRelease permits RecordConflict to return an item to the queue in the same
 	// transaction that answers, publishes, or closes its conflict.
 	conflictRelease bool

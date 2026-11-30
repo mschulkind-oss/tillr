@@ -113,3 +113,44 @@ func TestCommonDenyListDeclarations(t *testing.T) {
 		})
 	}
 }
+
+func TestCandidateDenyListRefusesCommittedChangeToDeniedPath(t *testing.T) {
+	ctx := context.Background()
+	dir := scratchUnderDurable(t)
+	root := filepath.Join(dir, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, root, "init", "-q", "-b", "main")
+	runGit(t, root, "config", "user.name", "Fixture")
+	runGit(t, root, "config", "user.email", "fixture@example.invalid")
+
+	const reason = "generated upstream snapshot; edit the generator instead"
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(DenyListPath)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(root, DenyListPath), `{"entries":[{"path":"vendor/legacy","reason":"`+reason+`"}]}`)
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-qm", "base")
+	base := runGit(t, root, "rev-parse", "HEAD")
+
+	runGit(t, root, "checkout", "-qb", "lane")
+	writeForkFile(t, filepath.Join(root, "vendor/legacy/api.go"), "package legacy\n")
+	runGit(t, root, "add", "vendor/legacy/api.go")
+	runGit(t, root, "commit", "-qm", "touch denied path")
+	head := runGit(t, root, "rev-parse", "HEAD")
+
+	detail, err := DenyListViolation(ctx, DenyListRequest{
+		Env:      drainmodel.Env{Root: root},
+		ItemID:   "item-a",
+		Worktree: root,
+		BaseSHA:  base,
+		HeadSHA:  head,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(detail, "boundary-scope-escape: vendor/legacy/api.go matches denied entry \"vendor/legacy\"") || !strings.Contains(detail, reason) {
+		t.Fatalf("detail = %q, want boundary-scope-escape with entry and reason %q", detail, reason)
+	}
+}

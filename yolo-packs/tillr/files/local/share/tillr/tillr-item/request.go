@@ -65,10 +65,6 @@ func requestFace(args []string) (record.Envelope, int) {
 	if *filedBy != "" && !byExplicit {
 		actor = *filedBy
 	}
-	if len(paths) > 0 {
-		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
-		paths = nil
-	}
 	dest := item.Destination{To: *to, Before: *before, After: *after}
 	if dest == (item.Destination{}) {
 		dest.To = "last"
@@ -87,7 +83,18 @@ func requestFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(err)
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Destination: dest, At: at, By: actor, Via: *via}
+	// Every file this face reads is read here, before the write transaction opens.
+	denyList, err := item.ReadDenyList(*root)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if err := denyList.CheckPaths("", paths); err != nil {
+		return rejectionOrFailure(err, at)
+	}
+	if len(paths) > 0 {
+		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
+	}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}
@@ -95,7 +102,6 @@ func requestFace(args []string) (record.Envelope, int) {
 	if filing.Workflow == "" {
 		filing.Workflow = item.SingleWorkerWorkflow
 	}
-	// Every file this face reads is read here, before the write transaction opens.
 	if filing.Workflow != "" {
 		if err := item.RequestWorkflowCheck(*root, filing.Workflow); err != nil {
 			return rejectionOrFailure(err, at)

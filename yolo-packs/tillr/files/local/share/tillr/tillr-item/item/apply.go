@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	pathpkg "path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -187,11 +189,13 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		filedBy = strings.TrimSpace(payload.FiledBy)
 	}
 	payload.FiledBy, payload.HandAction = "", 0
+	var storedAllowedPaths []string
 	if existing {
 		stored, storedAt, err := readStoredItem(tx.Reader(), payload.ItemID)
 		if err != nil {
 			return record.Envelope{}, err
 		}
+		storedAllowedPaths = stored.AllowedPaths
 		if !hasPayloadField(env.Payload, "rank") {
 			payload.Rank = stored.Rank
 		}
@@ -215,6 +219,13 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		}
 	}
 	if err := checkAllowedPaths(payload.ItemID, payload.AllowedPaths); err != nil {
+		return record.Envelope{}, err
+	}
+	pathsToCheck := payload.AllowedPaths
+	if existing {
+		pathsToCheck = addedAllowedPaths(storedAllowedPaths, payload.AllowedPaths)
+	}
+	if err := receipt.DenyList.CheckPaths(payload.ItemID, pathsToCheck); err != nil {
 		return record.Envelope{}, err
 	}
 	if err := checkRank(payload.ItemID, payload.Rank); err != nil {
@@ -624,6 +635,10 @@ func checkAllowedPaths(itemID string, paths []string) error {
 		case strings.HasPrefix(path, "/"):
 			return Rejectionf("fence-wildcard", itemID, "allowed_paths carries the absolute path %q: a fence is repo-relative, so it means the same thing in every worktree", path)
 		case strings.HasPrefix(path, "../") || strings.HasPrefix(path, "./"):
+			return Rejectionf("fence-wildcard", itemID, "allowed_paths carries %q: a fence path is a plain repo-relative prefix, not a traversal", path)
+		}
+		cleaned := pathpkg.Clean(filepath.ToSlash(path))
+		if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 			return Rejectionf("fence-wildcard", itemID, "allowed_paths carries %q: a fence path is a plain repo-relative prefix, not a traversal", path)
 		}
 	}

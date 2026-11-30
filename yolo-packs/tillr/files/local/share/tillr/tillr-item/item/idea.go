@@ -118,6 +118,12 @@ func PreserveUnassignedIdea(dir, hash string, words []byte) (string, error) {
 // Idea creates the item and its intake record in the caller's single transaction.
 // A hash replay is read-only: it does not move the first item to the retry's place.
 func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir string, config settings.Intake, destination Destination, at time.Time, by, via string) (record.Envelope, error) {
+	return IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config, DenyList{}, destination, at, by, via)
+}
+
+// IdeaWithDenyList is Idea with a pre-read repository deny list checked against the
+// idea's declared paths before anything is written.
+func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir string, config settings.Intake, denyList DenyList, destination Destination, at time.Time, by, via string) (record.Envelope, error) {
 	var id string
 	err := tx.Reader().QueryRow(`SELECT item_id FROM idea_intake WHERE words_hash=?`, hash).Scan(&id)
 	if err == nil {
@@ -158,6 +164,18 @@ func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir strin
 	if !unique {
 		return record.Envelope{}, fmt.Errorf("no unique idea id for hash %s", hash)
 	}
+	if config.Dir == "" || len(config.Paths) == 0 {
+		file, err := PreserveIdea(intakeDir, id, words)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		return record.Envelope{}, Rejectionf("intake-not-configured", id, "set intake.dir and intake.paths; words saved at %s", file)
+	}
+	tracked := filepath.ToSlash(filepath.Join(config.Dir, id+".txt"))
+	allowedPaths := append([]string{tracked}, config.Paths...)
+	if err := denyList.CheckPaths(id, allowedPaths); err != nil {
+		return record.Envelope{}, err
+	}
 	file, err := PreserveIdea(intakeDir, id, words)
 	if err != nil {
 		return record.Envelope{}, err
@@ -165,11 +183,7 @@ func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir strin
 	fail := func(err error) (record.Envelope, error) {
 		return record.Envelope{}, Rejectionf("intake-store-failed", id, "words saved at %s; item was not saved: %v", file, err)
 	}
-	if config.Dir == "" || len(config.Paths) == 0 {
-		return record.Envelope{}, Rejectionf("intake-not-configured", id, "set intake.dir and intake.paths; words saved at %s", file)
-	}
-	tracked := filepath.ToSlash(filepath.Join(config.Dir, id+".txt"))
-	payload := itemPayload{ItemID: id, Title: ideaTitle(string(words)), State: "in-queue", Seat: "design", AllowedPaths: append([]string{tracked}, config.Paths...), Criteria: []criterion{
+	payload := itemPayload{ItemID: id, Title: ideaTitle(string(words)), State: "in-queue", Seat: "design", AllowedPaths: allowedPaths, Criteria: []criterion{
 		{CriterionID: "c1", Text: "The words are in the tree at the idea's words path, byte for byte as saved."},
 		{CriterionID: "c2", Text: "Every piece of work the words ask for is an item block that carries from this idea, written to the prose guide, with paths and criteria; or the design document says it is deliberately not done, and why."},
 		{CriterionID: "c3", Text: "Anything only the owner can decide is an open question in a design document, with options and a leaning. Nothing the owner must decide is guessed."},
@@ -178,7 +192,7 @@ func Idea(ctx context.Context, tx *store.Tx, words []byte, hash, intakeDir strin
 	if err != nil {
 		return fail(err)
 	}
-	if _, err = ApplyFiledBy(ctx, tx, env, by); err != nil {
+	if _, err = ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, DenyList: denyList}); err != nil {
 		return fail(err)
 	}
 	if _, err = tx.Exec(`INSERT INTO idea_intake(item_id,words_hash,words_size,words_path,intake_path) VALUES(?,?,?,?,?)`, id, hash, len(words), tracked, file); err != nil {

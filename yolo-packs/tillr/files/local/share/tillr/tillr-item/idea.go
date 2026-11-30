@@ -50,6 +50,10 @@ func ideaFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		return record.Envelope{}, fail(item.Usagef("%v", err))
 	}
+	denyList, err := item.ReadDenyList(*root)
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
 	abs, err := filepath.Abs(*path)
 	if err != nil {
 		return record.Envelope{}, fail(err)
@@ -79,7 +83,7 @@ func ideaFace(args []string) (record.Envelope, int) {
 	var result record.Envelope
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error
-		result, err = item.Idea(ctx, tx, words, hash, intakeDir, config.Intake, dest, at, *by, *via)
+		result, err = item.IdeaWithDenyList(ctx, tx, words, hash, intakeDir, config.Intake, denyList, dest, at, *by, *via)
 		return err
 	})
 	if err != nil {

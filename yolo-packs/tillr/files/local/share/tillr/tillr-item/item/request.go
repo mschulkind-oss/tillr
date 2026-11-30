@@ -56,6 +56,7 @@ type RequestFiling struct {
 	SeatExplicit bool
 	Workflow     string
 	Paths        []string
+	DenyList     DenyList
 	Criteria     []string
 	BlockedBy    []string
 	AfterItems   []string
@@ -140,6 +141,9 @@ func normalizeRequest(f *RequestFiling) error {
 	}
 	if !WorkflowRefValid(f.Workflow) {
 		return Rejectionf("workflow-reference", "", "%q is not a workflow reference of the form <name>@v<N>", f.Workflow)
+	}
+	if err := f.DenyList.CheckPaths("", f.Paths); err != nil {
+		return err
 	}
 	f.Paths = nil
 	criteria := []string{}
