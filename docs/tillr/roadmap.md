@@ -681,6 +681,21 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   demotion wait on [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1) through
   [`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3).
 
+- **Bringing the fast gate back under its forty-second median**
+  ([design](../design/fast-gate-runtime.md),
+  [build plan](../design/fast-gate-runtime-plan.md)). Listed here unplaced until the owner sets its
+  roadmap order above, and settled under designer's decisions
+  [`D-FGS1`](../design/fast-gate-runtime.md#D-FGS1) through
+  [`D-FGS6`](../design/fast-gate-runtime.md#D-FGS6) from an operator request (which the owner may
+  overturn). Tasks `fgs1` through `fgs5` (sharing prebuilt `repo-gate` and `tillr-gate` binaries,
+  applying `BypassGitShimEnv` in `tillr-gate` `checkEnv`, and parallelizing `change-checks-test`;
+  unthrottling `go-affected` toolchain builds, deduplicating multi-shard links with
+  `-ldflags="-s -w" -vet=off`, and building suite CLI binaries lazily once; replacing full-module
+  `tillr-drain` compiles in `TestDrainNameParity` and `TestHookDispatchMatchesDrainFlagCases`;
+  extracting leaf `schema` packages for `tillr-store` and narrowing `go-test-edges.json` and
+  `change-checks-test.json`; and refreshing `tools/go-test-durations.json` across all `14` Go
+  modules with duration-based shard sizing) wait on no open question once placed.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
