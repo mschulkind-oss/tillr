@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -234,6 +235,14 @@ func deleteSettledRefs(ctx context.Context, root string, refs []RefDisposition) 
 		} else {
 			ref.Remove = false
 			ref.Reason = "not sampled; retain for the next sweep"
+		}
+	}
+	for _, i := range pending {
+		if strings.HasPrefix(refs[i].Ref, "refs/tillr/") {
+			if err := boundaryPkg.CheckRefsTillrWriteIn(root); err != nil {
+				return err
+			}
+			break
 		}
 	}
 	for len(pending) > 0 {

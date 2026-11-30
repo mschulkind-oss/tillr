@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"io"
 	"os"
 	"os/exec"
@@ -1129,6 +1130,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if err := AuthorizeCheckoutRoot(l.cfg.Root); err != nil {
 		return faultResult(result, err)
 	}
+	// The running loop is the legitimate internal writer of refs/tillr/* (its settle pins);
+	// the writer-lock check accepts it for as long as Run is active (D-LS8).
+	defer boundaryPkg.EnterLoop()()
 	// One shared store handle for the run's lifetime: every open of the store inside it
 	// leases the same writable pool instead of opening another.
 	if release, leaseErr := store.Lease(ctx, l.cfg.Store); leaseErr == nil {
@@ -1261,6 +1265,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	// on a store it could not open is a stop an operator needs the record of, and a file
 	// written only on the clean path would answer "why did it stop" for everything except
 	// the stops that matter most.
+	if err := l.ensureAuthorityDirs(ctx); err != nil {
+		return faultResult(result, err)
+	}
 	if err := l.resolveStartupLaneCount(ctx, inPlaceRestart); err != nil {
 		if stoppedByOperator(ctx, err) {
 			result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
@@ -5703,6 +5710,9 @@ func (l *Loop) git(ctx context.Context, dir string, args ...string) (string, err
 		if err := requireLaneWorktreeGit(dir, l.cfg.LaneRoot, args); err != nil {
 			return "", err
 		}
+		if err := boundaryPkg.CheckRefsTillrWrite(dir, args); err != nil {
+			return "", err
+		}
 		var cmd *exec.Cmd
 		if isGitUpdateRef(args) {
 			// A ref write holds a .lock file that SIGKILL from exec.CommandContext
@@ -5985,4 +5995,14 @@ func (l *Loop) reportActorError(ctx context.Context, step string, err error) {
 		return
 	}
 	l.reportf("loop: background actor %s: %v\n", step, err)
+}
+
+// ensureAuthorityDirs pre-creates the shared ref and gate directories a per-run mount
+// namespace bind-mounts read-only (D-LS8). A root that is not a git repository has none.
+func (l *Loop) ensureAuthorityDirs(ctx context.Context) error {
+	out, err := l.git(ctx, l.cfg.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil
+	}
+	return boundaryPkg.EnsureAuthorityDirs(strings.TrimSpace(out))
 }

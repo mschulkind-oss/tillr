@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,7 @@ type ResumeResult struct {
 
 // Resume continues one run that died without a verdict, from its own session.
 func Resume(ctx context.Context, cfg ResumeConfig, spec ResumeSpec) (ResumeResult, error) {
+	defer boundaryPkg.EnterLoop()() // an operator face writes refs/tillr as the loop (D-LS8)
 	if spec.RunID == "" {
 		return ResumeResult{}, Usagef("a resume needs a run: the run whose session is continued")
 	}

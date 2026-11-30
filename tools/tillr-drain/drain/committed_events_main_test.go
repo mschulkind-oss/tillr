@@ -1,6 +1,7 @@
 package drain
 
 import (
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,10 +19,20 @@ func TestMain(m *testing.M) {
 		_ = os.Unsetenv("TILLR_DRAIN_EXEC_LOOP_ADAPTER")
 		os.Exit(loop.Main(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	if os.Getenv("TILLR_DRAIN_OUTSIDE_WRITER_PROBE") != "" {
+		os.Exit(outsideWriterProbe(os.Getenv("TILLR_DRAIN_OUTSIDE_WRITER_PROBE")))
+	}
 	os.Exit(runDrainTests(m))
 }
 
 func runDrainTests(m *testing.M) int {
+	// Many cases drive passes and their background actors on a Loop without calling Run. The
+	// suite stands for the running loop so those writes are accepted beside the unheld lock
+	// files a fixture repository grows; production authorizes only Run, Examine and SetAside,
+	// and the refusal of an outside writer is asserted in internal/boundary.
+	if os.Getenv("TILLR_DRAIN_NO_LOOP_STANDIN") == "" {
+		defer boundaryPkg.EnterLoop()()
+	}
 	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
 	// features they stand for are stated to the adapter instead of probed.
 	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")

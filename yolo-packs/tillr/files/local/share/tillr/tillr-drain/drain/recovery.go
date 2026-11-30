@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"strings"
 	"time"
 
@@ -88,6 +89,7 @@ func recoveryWork(r *store.Reader, runID string) (*pendingWork, error) {
 // Gate, landing, item verdict, reset and examination records therefore have one
 // implementation rather than a second operator-only sequence.
 func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
+	defer boundaryPkg.EnterLoop()() // an operator recovery command writes refs/tillr as the loop (D-LS8)
 	result := LoopResult{}
 	if strings.TrimSpace(runID) == "" {
 		return result, Usagef("examine needs --run")
@@ -249,6 +251,7 @@ func recordSetAside(tx *store.Tx, c Candidate, ref, why string, at time.Time) er
 // in SQLite: the retention ref is written first, and a failed database commit
 // restores the lane head. An interrupted invocation can be retried using that ref.
 func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error) {
+	defer boundaryPkg.EnterLoop()() // an operator recovery command writes refs/tillr as the loop (D-LS8)
 	if strings.TrimSpace(itemID) == "" || strings.TrimSpace(why) == "" {
 		return "", Usagef("set-aside needs --item and --why")
 	}

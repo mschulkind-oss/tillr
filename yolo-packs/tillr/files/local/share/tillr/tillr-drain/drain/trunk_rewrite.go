@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -36,6 +37,9 @@ func rewriteReason(q heavy.Querier, h trunkHistory) string {
 type rewriteAbsorption = fixer.RewriteAbsorption
 
 func rawGit(ctx context.Context, dir string, stdin []byte, args ...string) (string, error) {
+	if err := boundaryPkg.CheckRefsTillrWrite(dir, args); err != nil {
+		return "", err
+	}
 	out, err := fixer.RawGit(ctx, dir, stdin, args...)
 	return out, wrapFixerError(err)
 }

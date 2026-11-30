@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"io"
 	"os"
 	"path/filepath"
@@ -46,6 +47,7 @@ func remoteSyncObstacleMover(kind string) (who, reason string) {
 
 // PushOnce uses the loop's publication and locked replay paths. The loop owns deployment.
 func PushOnce(ctx context.Context, root, storePath string) (PushOutcome, error) {
+	defer boundaryPkg.EnterLoop()() // an operator face writes refs/tillr as the loop (D-LS8)
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return PushOutcome{}, err
