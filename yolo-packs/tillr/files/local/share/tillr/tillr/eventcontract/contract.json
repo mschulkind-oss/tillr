@@ -2,11 +2,14 @@
   "providers": {
     "tillr": {
       "owners": [
+        "statemachine",
         "store",
         "watch"
       ],
       "kinds": [
         "fixture.seed",
+        "statemachine.transition",
+        "statemachine.transition.refused",
         "store.definition.set",
         "store.judge-grants-archived",
         "watch.alert.acknowledged",

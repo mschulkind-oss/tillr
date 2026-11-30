@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/eventcontract"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 	"github.com/mschulkind-oss/tillr/watchlinks"
@@ -14,6 +15,7 @@ var (
 	_ = store.FlushSQLiteTraceAtExit
 	_ = watch.LoadRules
 	_ = watchlinks.ItemLinkedKind
+	_ = statemachine.RefusedKind
 )
 
 // TestEventContractTillrKinds pins the store and watch kinds this module registers.
