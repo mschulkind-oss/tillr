@@ -3,6 +3,8 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -368,5 +370,123 @@ func TestExclusiveActiveDefersCandidateGateAndTrunkProofAndPreventsSameTickCoDis
 	claim, err = lc.claimCandidateGate(ctx, cand.ItemID, cand.RunID, now)
 	if err != nil || !claim.claimed {
 		t.Fatalf("claimCandidateGate after exclusive ends: claimed=%v err=%v, want true/nil", claim.claimed, err)
+	}
+}
+
+func TestExclusiveItemReleasesStaleUnboundedLeaseWithNoRunRow(t *testing.T) {
+	f, l := passFixture(t, "item-excl")
+	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now}
+	at := l.cfg.Now().UTC()
+	setItemExclusive(t, f, "item-excl", true)
+
+	const staleLane = "lane_closing-item-request-2518dd0331-3"
+	const staleRun = "closing-item-request-2518dd0331-3"
+	runDir := RunDir(f.root, staleRun)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, RunRecordFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, RunStderrFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, NULL)`, staleLane, staleRun)
+		return err
+	})
+
+	plans, _, err := l.passPlans(context.Background(), at)
+	if err != nil {
+		t.Fatalf("passPlans: %v", err)
+	}
+	var exclDec *Decision
+	for i := range plans {
+		if plans[i].decision.ItemID == "item-excl" {
+			exclDec = &plans[i].decision
+			break
+		}
+	}
+	if exclDec == nil || exclDec.Action != ActionDispatch {
+		t.Fatalf("item-excl decision = %+v, want %s", exclDec, ActionDispatch)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var state string
+		var runID *string
+		if err := r.QueryRow(`SELECT state, run_id FROM lanes WHERE lane_id = ?`, staleLane).Scan(&state, &runID); err != nil {
+			return err
+		}
+		if state != run.LaneStateIdle || runID != nil {
+			t.Fatalf("lane %s = (state=%q, run_id=%v), want idle/nil", staleLane, state, runID)
+		}
+		events, err := r.EventsOfKind(0, laneReleasedKind)
+		if err != nil {
+			return err
+		}
+		var matched bool
+		for _, ev := range events {
+			if ev.ObjectID == nil || *ev.ObjectID != staleRun {
+				continue
+			}
+			var payload struct {
+				LaneID   string `json:"lane_id"`
+				RunID    string `json:"run_id"`
+				Cause    string `json:"cause"`
+				Evidence string `json:"evidence"`
+			}
+			if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+				return err
+			}
+			if payload.LaneID != staleLane || payload.RunID != staleRun || payload.Evidence == "" {
+				t.Fatalf("drain.lane-released payload = %+v, want lane_id=%q run_id=%q and non-empty evidence", payload, staleLane, staleRun)
+			}
+			matched = true
+		}
+		if !matched {
+			t.Fatalf("missing %s event for run %s", laneReleasedKind, staleRun)
+		}
+		return nil
+	})
+}
+
+func TestExclusiveItemHeldWhenUnboundedLeaseHasLiveRun(t *testing.T) {
+	f, l := passFixture(t, "item-excl")
+	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now}
+	at := l.cfg.Now().UTC()
+	setItemExclusive(t, f, "item-excl", true)
+
+	const liveLane = "lane-1"
+	const liveRun = "live-unbounded-run"
+	runDir := RunDir(f.root, liveRun)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recFile, err := os.OpenFile(filepath.Join(runDir, RunRecordFile), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { recFile.Close() })
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES (?, 'leased', ?, NULL)
+			ON CONFLICT(lane_id) DO UPDATE SET state='leased', run_id=excluded.run_id, leased_until=NULL`, liveLane, liveRun)
+		return err
+	})
+
+	plans, _, err := l.passPlans(context.Background(), at)
+	if err != nil {
+		t.Fatalf("passPlans: %v", err)
+	}
+	var exclDec *Decision
+	for i := range plans {
+		if plans[i].decision.ItemID == "item-excl" {
+			exclDec = &plans[i].decision
+			break
+		}
+	}
+	if exclDec == nil || exclDec.Action != ActionHold || exclDec.Reason != ReasonExclusiveBusy || exclDec.DeferredBy != liveRun {
+		t.Fatalf("item-excl decision = %+v, want hold/%s deferred by %s", exclDec, ReasonExclusiveBusy, liveRun)
 	}
 }
