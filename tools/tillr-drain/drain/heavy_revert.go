@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -931,6 +932,12 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	if len(disabled) == 0 {
 		return nil
 	}
+	// The job comes first (design D-TPF9): by the time the list commit is visible to a
+	// sync, the job already covers its selectors, and a list commit that fails to land
+	// still leaves them covered.
+	if err := l.fileMechanicJob(ctx, run, disabled); err != nil {
+		return err
+	}
 	fail := func(format string, args ...any) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1029,4 +1036,173 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 	}
 	l.reportf("loop: heavy %s disabled %d failed tests and listed them in %s\n", shortSHA(run.TipSHA), len(added), shortSHA(landed.TrunkAfter))
 	return nil
+}
+
+// fileMechanicJob files the one repair job for the tests a trunk proof disabled, or extends
+// the open job that already names them (design D-TPF6). The job is a trunk fixer, which
+// dispatches ahead of ordinary items at repair priority, until the mechanic seat is
+// built. Its id is the proof's tip, so a red check the same proof filed against that tip
+// is the same job. A test an open job already names gains the new proof's evidence on
+// that job; the rest go into one job for the proof. A failure to write the job is
+// reported and loses nothing: the list commit still lands, and a later proof that finds
+// an uncovered entry fails again.
+func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []heavy.DisabledTest) error {
+	if len(disabled) == 0 || l.cfg.Store == "" {
+		return nil
+	}
+	fail := func(err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		l.reportf("loop: heavy %s disabled %d failed tests but could not file their repair job: %v\n", shortSHA(run.TipSHA), len(disabled), err)
+		return nil
+	}
+	proof := mechanicjob.Proof{Proved: run.TipSHA, Since: strings.TrimSpace(run.BaseSHA)}
+	proof.Landings = l.landingsSince(ctx, proof.Since, run.TipSHA)
+	failures := make([]mechanicjob.Failure, 0, len(disabled))
+	for _, d := range disabled {
+		failures = append(failures, mechanicjob.Failure{Selector: d.Selector, FirstLine: d.FirstLine, Output: d.Output})
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return fail(Incompatiblef("%v", err))
+	}
+	defer s.Close()
+	var uncovered []mechanicjob.Failure
+	var extended []string
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		uncovered, extended = nil, nil
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		jobs, err := l.openFixerTexts(tx, declared.Parsed)
+		if err != nil {
+			return err
+		}
+		byJob := map[string][]mechanicjob.Failure{}
+		var order []string
+		for _, f := range failures {
+			covered := ""
+			for _, job := range jobs {
+				if mechanicjob.Covers(job.text, f.Selector) {
+					covered = job.id
+					break
+				}
+			}
+			if covered == "" {
+				uncovered = append(uncovered, f)
+				continue
+			}
+			if len(byJob[covered]) == 0 {
+				order = append(order, covered)
+			}
+			byJob[covered] = append(byJob[covered], f)
+		}
+		for _, id := range order {
+			repeat := proof
+			repeat.Failures = byJob[id]
+			var text string
+			if err := tx.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, id).Scan(&text); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Extension(repeat), id); err != nil {
+				return err
+			}
+			extended = append(extended, id)
+		}
+		return nil
+	})
+	if err != nil {
+		return fail(classifyWrite(err))
+	}
+	for _, id := range extended {
+		l.reportf("loop: heavy %s disabled tests an open repair job already covers: extended %s\n", shortSHA(run.TipSHA), id)
+	}
+	if len(uncovered) == 0 {
+		return nil
+	}
+	proof.Failures = uncovered
+	section := mechanicjob.Section(proof)
+	id, err := l.fileTrunkFixerNoted(ctx, run.TipSHA, nil, GateOutcome{}, section)
+	if err != nil {
+		return fail(err)
+	}
+	// An unresolved job for this tip, filed first for a red check of the same proof,
+	// keeps its brief: its text gains the section here. A finished one is left alone.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		declared, err := definition.ForReader(tx.Reader())
+		if err != nil {
+			return err
+		}
+		var state, text string
+		if err := tx.QueryRow(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, id).Scan(&state, &text); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if finishedState(declared.Parsed, state) {
+			return nil
+		}
+		var missing []mechanicjob.Failure
+		for _, f := range uncovered {
+			if !mechanicjob.Covers(text, f.Selector) {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) == 0 {
+			return nil
+		}
+		proof.Failures = missing
+		_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(proof), id)
+		return err
+	})
+	if err != nil {
+		return fail(classifyWrite(err))
+	}
+	l.reportf("loop: heavy %s disabled %d failed tests: their repair job is %s\n", shortSHA(run.TipSHA), len(uncovered), id)
+	return nil
+}
+
+type openFixerText struct{ id, text string }
+
+// openFixerTexts reads the unresolved trunk fixers' brief text in queue order.
+func (l *Loop) openFixerTexts(tx *store.Tx, d definition.Definition) ([]openFixerText, error) {
+	rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []openFixerText
+	for rows.Next() {
+		var id, state, text string
+		if err := rows.Scan(&id, &state, &text); err != nil {
+			return nil, err
+		}
+		if !finishedState(d, state) {
+			out = append(out, openFixerText{id, text})
+		}
+	}
+	return out, rows.Err()
+}
+
+// landingsSince lists the first-parent landings in since..tip, one line each, newest first.
+// It answers none when there is no earlier proved commit or the log cannot be read.
+func (l *Loop) landingsSince(ctx context.Context, since, tip string) []string {
+	since = strings.TrimSpace(since)
+	if since == "" {
+		return nil
+	}
+	out, err := l.git(ctx, l.cfg.Root, "log", "--first-parent", "--format=%h %s", since+".."+tip)
+	if err != nil {
+		return nil
+	}
+	var landings []string
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			landings = append(landings, line)
+		}
+	}
+	return landings
 }

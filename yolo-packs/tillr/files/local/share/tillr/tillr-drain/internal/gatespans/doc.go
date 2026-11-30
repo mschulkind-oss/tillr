@@ -1,4 +1,4 @@
-// tillr-arch: layer=2 imports=drainmodel,procguard,boundary,storelog,runhistory
+// tillr-arch: layer=2 imports=drainmodel,procguard,boundary,storelog,runhistory,mechanicjob
 
 // Package gatespans parses gate and heavy-proof span/timing records,
 // extracts stalled-gate watchdog observations, adapts heavyrun proof steps,

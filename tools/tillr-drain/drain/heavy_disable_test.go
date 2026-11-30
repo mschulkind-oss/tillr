@@ -56,8 +56,9 @@ func TestTheTrunkProofListsAFailedTestInOneLandedCommit(t *testing.T) {
 	if got := h.query(`SELECT item_id FROM landings WHERE item_id LIKE 'disable-main-%'`); len(got) != 1 || got[0] != DisableItemID(proved) {
 		t.Fatalf("disable landing rows = %v, want %s", got, DisableItemID(proved))
 	}
-	if len(h.fixers()) != 0 {
-		t.Fatalf("a disabled test files no trunk fixer: %v", h.fixers())
+	// The proof files one repair job for it (Slice 5): the trunk fixer of the proved commit.
+	if got := h.fixers(); len(got) != 1 || got[0] != TrunkFixerID(proved) {
+		t.Fatalf("a disabled test files one repair job for the proved commit: %v", got)
 	}
 
 	// The next proof disables the same test again: it is already listed, so nothing lands.
@@ -143,7 +144,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 			found = append(found, c.Disabled...)
 		}
 	}
-	if len(found) != 1 || found[0].Selector != "go-test:tools/m:example.com/m:TestFlaky" || found[0].FirstLine != "boom" {
+	if len(found) != 1 || found[0].Selector != "go-test:tools/m:example.com/m:TestFlaky" || found[0].FirstLine != "boom" || found[0].Output != "long" {
 		t.Fatalf("the proof should carry the gate's disabled test onto its check: %+v", out.Runs)
 	}
 }
@@ -237,5 +238,164 @@ func TestARedProofCheckRepairedAtTheTipFilesNoFixer(t *testing.T) {
 	}
 	if len(h.fixers()) != 0 {
 		t.Fatalf("a failure repaired at the tip filed a trunk fixer: %v", h.fixers())
+	}
+}
+
+// The proof files one repair job for the tests it disabled, before the list commit lands.
+// The job names each selector with its first line, its output slice and the landings since
+// the last proof that passed, sits at the head of the queue on the fixer seat, and is
+// one job for many tests.
+func TestTheProofFilesOneRepairJobForEveryTestItDisabled(t *testing.T) {
+	const a, b = "go-test:tools/m:example.com/m:TestA", "go-test:tools/m:example.com/m:TestB/sub"
+	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Disabled: []heavy.DisabledTest{
+			{Selector: a, FirstLine: "a_test.go:1: broke", Output: "a_test.go:1: broke\nmore of a"},
+			{Selector: b, FirstLine: "b_test.go:2: broke", Output: "b_test.go:2: broke"},
+		}}}, nil
+	}
+	h := newRevertHarness(t, judge)
+	h.land("item-a", "a", "a")
+	// The first proof moves the pointer; the landings after it are the suspects.
+	green := heavyGit(t, h.root, "rev-parse", TrunkRef)
+	heavyGit(t, h.root, "update-ref", GreenRef, green)
+	h.land("item-b", "b", "b")
+	proved := h.land("item-c", "c", "c")
+
+	h.proof()
+
+	jobs := h.fixers()
+	if len(jobs) != 1 || jobs[0] != TrunkFixerID(proved) {
+		t.Fatalf("one job per proof run, not one per test: %v", jobs)
+	}
+	text := h.fixerText(jobs[0])
+	for _, want := range []string{
+		"disabled these failed tests", "passed in the proof of " + green[:7],
+		"Landing: " + proved[:7] + " feat: item-c", "Landing: ", " feat: item-b",
+		"Disabled test: " + a, "First line: a_test.go:1: broke", "more of a",
+		"Disabled test: " + b,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("job text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "feat: item-a") {
+		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", text)
+	}
+	if got := h.query(`SELECT rank||'/'||seat FROM items WHERE item_id=?`, jobs[0]); len(got) != 1 || got[0] != TrunkFixerRank+"/"+TrunkFixerSeat {
+		t.Fatalf("the job dispatches ahead of other work on the fixer seat: %v", got)
+	}
+}
+
+// The job is filed before the list commit is landed, so a list commit the fast gate
+// refuses still leaves every disabled selector covered.
+func TestARefusedListCommitStillLeavesTheRepairJob(t *testing.T) {
+	const sel = "go-test:tools/m:example.com/m:TestFlaky"
+	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Disabled: []heavy.DisabledTest{{Selector: sel, FirstLine: "boom"}}}}, nil
+	}
+	h := newRevertHarness(t, judge)
+	h.steps.gate = GateFailed
+	proved := h.land("item-a", "a", "a")
+
+	h.proof()
+
+	if got := heavyGit(t, h.root, "rev-parse", TrunkRef); got != proved {
+		t.Fatalf("the refused list commit landed: %s", got)
+	}
+	jobs := h.fixers()
+	if len(jobs) != 1 || !strings.Contains(h.fixerText(jobs[0]), "Disabled test: "+sel) {
+		t.Fatalf("the job should cover %s: %v", sel, jobs)
+	}
+}
+
+// A test that fails again in a later proof before its entry landed is added to the job
+// that already names it. No second job opens; a new failure alongside it gets its own.
+func TestAFailureThatRepeatsExtendsTheOpenJob(t *testing.T) {
+	const old, fresh = "go-test:tools/m:example.com/m:TestOld", "go-test:tools/m:example.com/m:TestFresh"
+	failing := []heavy.DisabledTest{{Selector: old, FirstLine: "boom"}}
+	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", Disabled: failing}}, nil
+	}
+	h := newRevertHarness(t, judge)
+	h.steps.gate = GateFailed
+	first := h.land("item-a", "a", "a")
+	h.proof()
+	second := h.land("item-b", "b", "b")
+	h.proof()
+
+	jobs := h.fixers()
+	if len(jobs) != 1 || jobs[0] != TrunkFixerID(first) {
+		t.Fatalf("a repeat opens no second job: %v", jobs)
+	}
+	if text := h.fixerText(jobs[0]); !strings.Contains(text, "disabled these again") || !strings.Contains(text, "proof of "+second[:7]) {
+		t.Fatalf("the job should carry the repeat's evidence:\n%s", text)
+	}
+
+	failing = []heavy.DisabledTest{{Selector: old}, {Selector: fresh, FirstLine: "new"}}
+	third := h.land("item-c", "c", "c")
+	h.proof()
+	jobs = h.fixers()
+	if len(jobs) != 2 || (jobs[0] != TrunkFixerID(third) && jobs[1] != TrunkFixerID(third)) {
+		t.Fatalf("the new failure gets one job of its own: %v", jobs)
+	}
+	if text := h.fixerText(TrunkFixerID(third)); !strings.Contains(text, "Disabled test: "+fresh) || strings.Contains(text, "Disabled test: "+old) {
+		t.Fatalf("the new job holds only the uncovered test:\n%s", text)
+	}
+}
+
+// A red check the same proof could not pin to a test is part of the same job, whichever
+// of the two filings comes first: the proof finds one job, not a repair job and a fixer.
+func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
+	const sel = "go-test:tools/m:example.com/m:TestFlaky"
+	judge := func(_ context.Context, _, only string) ([]HeavyCheck, error) {
+		return []HeavyCheck{
+			{CheckID: "unit", Result: "pass", Disabled: []heavy.DisabledTest{{Selector: sel, FirstLine: "boom"}}},
+			{CheckID: "build", Result: "fail", Detail: "build error"},
+		}, nil
+	}
+	h := newRevertHarness(t, judge)
+	h.loop.gatePolicy.AutoRevert = false
+	proved := h.land("item-a", "a", "a")
+
+	h.proof()
+
+	jobs := h.fixers()
+	if len(jobs) != 1 || jobs[0] != TrunkFixerID(proved) {
+		t.Fatalf("one job covers the disabled test and the red check: %v", jobs)
+	}
+	text := h.fixerText(jobs[0])
+	if !strings.Contains(text, "Disabled test: "+sel) || !strings.Contains(text, "(red: build)") {
+		t.Fatalf("the job should name both:\n%s", text)
+	}
+}
+
+// A proof whose only failure names no test (a red build) files its job with the landings
+// since the last proof that passed, as a disabled test's job does.
+func TestAnUnpinnableOnlyFailureListsTheLandingsSinceTheLastPass(t *testing.T) {
+	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "build", Result: "fail", Detail: "build error"}}, nil
+	}
+	h := newRevertHarness(t, judge)
+	h.loop.gatePolicy.AutoRevert = false
+	h.land("item-a", "a", "a")
+	green := heavyGit(t, h.root, "rev-parse", TrunkRef)
+	heavyGit(t, h.root, "update-ref", GreenRef, green)
+	h.land("item-b", "b", "b")
+	proved := h.land("item-c", "c", "c")
+
+	h.proof()
+
+	jobs := h.fixers()
+	if len(jobs) != 1 || jobs[0] != TrunkFixerID(proved) {
+		t.Fatalf("one job for the red check: %v", jobs)
+	}
+	text := h.fixerText(jobs[0])
+	for _, want := range []string{"last proof that passed was of " + green[:7], "Landing: " + proved[:7] + " feat: item-c", " feat: item-b"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("job text lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "feat: item-a") {
+		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", text)
 	}
 }

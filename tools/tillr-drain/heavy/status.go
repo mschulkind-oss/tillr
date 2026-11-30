@@ -36,6 +36,9 @@ var classifyCheck = checkresult.Classify
 type DisabledTest struct {
 	Selector  string `json:"selector"`
 	FirstLine string `json:"first_line,omitempty"`
+	// Output is the head of the test's own output slice, cut to the mechanic job's bounds
+	// so a mass failure cannot bloat the published run.
+	Output string `json:"output,omitempty"`
 }
 
 type HeavyCheck struct {

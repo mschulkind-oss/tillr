@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
@@ -357,6 +358,9 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 		return err
 	}
 	paths := l.rangePaths(ctx, green, tip)
+	// The job names the landings since the last pass, as the disabled-test job does
+	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
+	notes = append(notes, mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha)))
 	detail := []string{}
 	for _, check := range checks {
 		if check.FirstRedLanding == "" {

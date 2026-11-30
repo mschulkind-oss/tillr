@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -641,11 +642,20 @@ func readDisabledFailures(path string) []heavy.DisabledTest {
 	if err != nil {
 		return nil
 	}
-	// The file also carries each test's whole output slice; the check keeps only the
-	// selector and first line, so a mass failure cannot bloat the published run.
+	// The file carries each test's whole output slice; the check keeps its head, within the
+	// mechanic job's bounds, so a mass failure cannot bloat the published run.
 	var out []heavy.DisabledTest
 	if json.Unmarshal(raw, &out) != nil {
 		return nil
+	}
+	kept := 0
+	for i := range out {
+		slice := mechanicjob.Slice(out[i].Output)
+		if kept+len(slice) > mechanicjob.MaxTextBytes {
+			slice = ""
+		}
+		kept += len(slice)
+		out[i].Output = slice
 	}
 	return out
 }

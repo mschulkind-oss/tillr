@@ -1,0 +1,89 @@
+package gatespans
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
+)
+
+func TestReadDisabledFailuresBoundsPerTestAndPerCheckOutput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "disabled.json")
+
+	// First test exceeds both MaxOutputLines (40) and MaxOutputBytes (3000).
+	var longLines []string
+	for i := 0; i < mechanicjob.MaxOutputLines+15; i++ {
+		longLines = append(longLines, fmt.Sprintf("line %02d: %s", i, strings.Repeat("x", 90)))
+	}
+	input := []heavy.DisabledTest{
+		{
+			Selector:  "pkg/a:TestLong",
+			FirstLine: "--- FAIL: TestLong",
+			Output:    strings.Join(longLines, "\n"),
+		},
+	}
+
+	// Add enough tests with ~2500 bytes each to exceed MaxTextBytes (30000) in total.
+	mediumOutput := strings.Repeat("m", 2500)
+	for i := 0; i < 15; i++ {
+		input = append(input, heavy.DisabledTest{
+			Selector:  fmt.Sprintf("pkg/b:TestCap%02d", i),
+			FirstLine: fmt.Sprintf("--- FAIL: TestCap%02d", i),
+			Output:    mediumOutput,
+		})
+	}
+
+	raw, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	got := readDisabledFailures(path)
+	if len(got) != len(input) {
+		t.Fatalf("len(got) = %d, want %d", len(got), len(input))
+	}
+
+	if !strings.Contains(got[0].Output, "output cut") {
+		t.Fatalf("expected long test output to be cut, got len=%d", len(got[0].Output))
+	}
+	if len(got[0].Output) > mechanicjob.MaxOutputBytes+len("\n... output cut") {
+		t.Fatalf("long test output exceeded per-test byte bound: %d", len(got[0].Output))
+	}
+
+	totalOutputBytes := 0
+	blanked := 0
+	for i, item := range got {
+		if item.Selector != input[i].Selector {
+			t.Fatalf("item %d selector = %q, want %q", i, item.Selector, input[i].Selector)
+		}
+		if item.FirstLine != input[i].FirstLine {
+			t.Fatalf("item %d first_line = %q, want %q", i, item.FirstLine, input[i].FirstLine)
+		}
+		totalOutputBytes += len(item.Output)
+		if item.Output == "" {
+			blanked++
+		}
+	}
+	if totalOutputBytes > mechanicjob.MaxTextBytes {
+		t.Fatalf("total output bytes = %d, want <= %d", totalOutputBytes, mechanicjob.MaxTextBytes)
+	}
+	if blanked == 0 {
+		t.Fatalf("expected later tests past %d bytes to have empty Output, got 0 blanked", mechanicjob.MaxTextBytes)
+	}
+	if got[len(got)-1].Output != "" {
+		t.Fatalf("expected last test to have empty Output once cap reached, got len=%d", len(got[len(got)-1].Output))
+	}
+
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed after reading, stat err = %v", path, err)
+	}
+}
