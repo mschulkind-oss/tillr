@@ -587,6 +587,16 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   `"offer": true` opt-in field, or `tier: "fast"` by default with `"offer": true | false`
   overrides.
 
+- **A running worker names work outside its item, and the drain files it once within an owner-set limit**
+  ([design](../design/tillr-worker-outside-work.md)). Listed here unplaced until the owner sets its
+  roadmap order above. Slices 1 through 3 (the shared `item_followups` provenance table and
+  open-item deduplication in `tools/tillr-item`, `outside_work` on `land` and `no_change` plus
+  `OUTSIDE-WORK:` on footer runs, and single-writer `tillr-drain` settlement with `held-at-limit`
+  surfacing) wait on no question under explicit `[outside_work]` configuration once placed; default
+  limit bounds and unattended queue placement wait on
+  [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) and
+  [`OQ-OW2`](../design/tillr-worker-outside-work.md#OQ-OW2).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
