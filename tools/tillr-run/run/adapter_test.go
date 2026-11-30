@@ -122,6 +122,12 @@ func TestResolveBackendsDirAndBriefTemplate(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sourceRunMod, "go.mod"), []byte("module github.com/mschulkind-oss/tillr-run\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(sourceCheckout, "tools", "tillr"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sourceCheckout, "tools", "tillr", "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(sourceTemplate, []byte("# source\n"), 0644); err != nil {
 		t.Fatal(err)
 	}

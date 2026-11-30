@@ -197,6 +197,7 @@ func (sv *serving) watch(ctx context.Context) {
 		return
 	}
 	exe = strings.TrimSuffix(exe, " (deleted)")
+	exe = restart.InvokedExecutable(os.Args[0], exe, exec.LookPath)
 	build := srv.build
 	rs := &restart.Restarter{
 		Store: srv.storePath, Role: restart.RoleView,

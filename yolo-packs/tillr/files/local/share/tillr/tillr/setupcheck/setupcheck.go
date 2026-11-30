@@ -14,16 +14,20 @@ const relBackendsPrefix = "tools/tillr-run/backends/"
 
 var workflowRefShape = regexp.MustCompile(`^[a-z][a-z0-9-]*@v[1-9][0-9]*$`)
 
-func resolveCheckoutDir(moduleRel, moduleLine string) (string, bool) {
-	cwd, err := os.Getwd()
-	if err != nil {
-		return "", false
+const tillrModuleLine = "module github.com/mschulkind-oss/tillr\n"
+
+// resolveCheckoutDirFrom looks for a tillr source checkout from the directory of exe
+// and from cwd: a binary in the checkout, or a start at its root, module root or
+// package subdirectory. The checkout is verified by moduleRel declaring moduleLine.
+func resolveCheckoutDirFrom(exe, cwd, moduleRel, moduleLine string) (string, bool) {
+	var dirs []string
+	if exe != "" {
+		dirs = append(dirs, filepath.Dir(exe))
 	}
-	exe, _ := os.Executable()
-	for _, dir := range []string{filepath.Dir(exe), cwd} {
-		if dir == "" {
-			continue
-		}
+	if cwd != "" {
+		dirs = append(dirs, cwd)
+	}
+	for _, dir := range dirs {
 		checkout := dir
 		parent := filepath.Dir(dir)
 		grandparent := filepath.Dir(parent)
@@ -41,19 +45,87 @@ func resolveCheckoutDir(moduleRel, moduleLine string) (string, bool) {
 	return "", false
 }
 
-// ResolveInstallRoot returns TILLR_INSTALL_ROOT when set (requiring an absolute
-// path), or the <checkout>/tools directory when invoked from a tillr source checkout.
-func ResolveInstallRoot() (string, error) {
-	if root := os.Getenv("TILLR_INSTALL_ROOT"); root != "" {
-		if !filepath.IsAbs(root) {
-			return "", fmt.Errorf("TILLR_INSTALL_ROOT must be absolute: %s", root)
-		}
-		return root, nil
+// resolveExecutable returns the running executable with symlinks followed, so a
+// <prefix>/bin/tillr symlink into Cellar/tillr/<ver>/bin resolves beside its files.
+// Linux appends " (deleted)" to a replaced binary's path; that suffix is stripped first.
+func resolveExecutable() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
 	}
-	if checkout, ok := resolveCheckoutDir(
-		filepath.Join("tools", "tillr-run", "go.mod"),
-		"module github.com/mschulkind-oss/tillr-run\n",
-	); ok {
+	return evalExecutable(exe)
+}
+
+func evalExecutable(exe string) string {
+	exe = strings.TrimSuffix(exe, " (deleted)")
+	if exe == "" {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		return resolved
+	}
+	return exe
+}
+
+// CheckoutWorkflowsDir returns <checkout>/config/tillr/workflows when root is the tools
+// directory of a verified tillr source checkout (tools/tillr or tools/tillr-item declaring
+// its module) and that directory exists.
+func CheckoutWorkflowsDir(root string) (string, bool) {
+	if filepath.Base(root) != "tools" {
+		return "", false
+	}
+	checkout := filepath.Dir(root)
+	verified := false
+	for _, m := range [][2]string{
+		{"tillr", tillrModuleLine},
+		{"tillr-item", "module github.com/mschulkind-oss/tillr-item\n"},
+	} {
+		mod, err := os.ReadFile(filepath.Join(root, m[0], "go.mod"))
+		if err == nil && strings.HasPrefix(string(mod), m[1]) {
+			verified = true
+		}
+	}
+	if !verified {
+		return "", false
+	}
+	wfDir := filepath.Join(checkout, "config", "tillr", "workflows")
+	if info, err := os.Stat(wfDir); err == nil && info.IsDir() {
+		return wfDir, true
+	}
+	return "", false
+}
+
+// ResolveInstallRoot resolves the install root for this process: see ResolveInstallRootFrom.
+func ResolveInstallRoot() (string, error) {
+	cwd, _ := os.Getwd()
+	return ResolveInstallRootFrom(os.Getenv("TILLR_INSTALL_ROOT"), resolveExecutable(), cwd)
+}
+
+// ResolveInstallRootFrom resolves the install root in three rungs. First, an explicit
+// envRoot (TILLR_INSTALL_ROOT) must be absolute and is returned without fallback.
+// Second, <exe>/../../share/tillr when it holds tillr/buildstamp/support-revision or
+// tillr-run/backends. Third, <checkout>/tools when exePath or cwd is in a tillr source checkout.
+func ResolveInstallRootFrom(envRoot, exePath, cwd string) (string, error) {
+	if envRoot != "" {
+		if !filepath.IsAbs(envRoot) {
+			return "", fmt.Errorf("TILLR_INSTALL_ROOT must be absolute: %s", envRoot)
+		}
+		return envRoot, nil
+	}
+	exePath = evalExecutable(exePath)
+	if exePath != "" {
+		share := filepath.Join(filepath.Dir(filepath.Dir(exePath)), "share", "tillr")
+		for _, marker := range []string{
+			filepath.Join(share, "tillr", "buildstamp", "support-revision"),
+			filepath.Join(share, "tillr-run", "backends"),
+		} {
+			if _, err := os.Stat(marker); err == nil {
+				return share, nil
+			}
+		}
+	}
+	if checkout, ok := resolveCheckoutDirFrom(exePath, cwd,
+		filepath.Join("tools", "tillr", "go.mod"), tillrModuleLine); ok {
 		return filepath.Join(checkout, "tools"), nil
 	}
 	return "", fmt.Errorf("cannot locate tillr installation root; set TILLR_INSTALL_ROOT")
@@ -95,20 +167,11 @@ func CheckGateRunner(name string) (string, string, error) {
 }
 
 func resolveRunModuleDir(target string) (string, error) {
-	root := os.Getenv("TILLR_INSTALL_ROOT")
-	if root != "" {
-		if !filepath.IsAbs(root) {
-			return "", fmt.Errorf("TILLR_INSTALL_ROOT must be absolute: %s", root)
-		}
-		return filepath.Join(root, "tillr-run"), nil
+	root, err := ResolveInstallRoot()
+	if err != nil {
+		return "", fmt.Errorf("cannot locate tillr installation for %s: %w", target, err)
 	}
-	if checkout, ok := resolveCheckoutDir(
-		filepath.Join("tools", "tillr-run", "go.mod"),
-		"module github.com/mschulkind-oss/tillr-run\n",
-	); ok {
-		return filepath.Join(checkout, "tools", "tillr-run"), nil
-	}
-	return "", fmt.Errorf("cannot locate tillr source checkout for %s; set TILLR_INSTALL_ROOT", target)
+	return filepath.Join(root, "tillr-run"), nil
 }
 
 func resolveBackendsDir() (string, error) {
@@ -155,6 +218,16 @@ func CheckAdapter(root, adapter string) (string, error) {
 	return path, err
 }
 
+// BuiltinAdapters maps tillr's built-in policy adapter names to their path under
+// <tillr-run>/backends.
+var BuiltinAdapters = map[string]string{
+	"run-pi":     "pi/run-pi",
+	"run-claude": "claude/run-claude",
+	"run-agy":    "agy/run-agy",
+	"run-muse":   "muse/run-muse",
+	"run-native": "native/run-native",
+}
+
 // CheckAdapterWithOrigin behaves like CheckAdapter and also reports whether the
 // adapter resolved from tillr's installation rather than root, an absolute path,
 // or PATH.
@@ -162,15 +235,12 @@ func CheckAdapterWithOrigin(root, adapter string) (string, bool, error) {
 	if adapter == "" {
 		return "", false, fmt.Errorf("adapter must not be empty")
 	}
-	switch adapter {
-	case "run-pi", "run-claude", "run-agy", "run-muse":
-		kind := strings.TrimPrefix(adapter, "run-")
+	if rel, ok := BuiltinAdapters[adapter]; ok {
 		modDir, err := resolveRunModuleDir("adapter " + adapter)
 		if err != nil {
 			return "", true, err
 		}
-		path := filepath.Join(modDir, "backends", kind, adapter)
-		checked, err := checkExecutableFile(adapter, path)
+		checked, err := checkExecutableFile(adapter, filepath.Join(modDir, "backends", filepath.FromSlash(rel)))
 		return checked, true, err
 	}
 	if filepath.IsAbs(adapter) {
@@ -239,40 +309,24 @@ func ResolveBriefTemplate() (string, error) {
 }
 
 func resolveWorkflowsDir() (string, error) {
-	if root := os.Getenv("TILLR_INSTALL_ROOT"); root != "" {
-		if !filepath.IsAbs(root) {
-			return "", fmt.Errorf("TILLR_INSTALL_ROOT must be absolute: %s", root)
-		}
-		dir := filepath.Join(root, "workflows")
-		info, err := os.Stat(dir)
-		if err == nil {
-			if !info.IsDir() {
-				return "", fmt.Errorf("installed workflows directory %s is not a directory", dir)
-			}
-			return dir, nil
-		}
-		if errors.Is(err, os.ErrNotExist) && filepath.Base(root) == "tools" {
-			checkout := filepath.Dir(root)
-			mod, modErr := os.ReadFile(filepath.Join(checkout, "tools", "tillr-item", "go.mod"))
-			if modErr == nil && strings.HasPrefix(string(mod), "module github.com/mschulkind-oss/tillr-item\n") {
-				wfDir := filepath.Join(checkout, "config", "tillr", "workflows")
-				if wfInfo, wfErr := os.Stat(wfDir); wfErr == nil && wfInfo.IsDir() {
-					return wfDir, nil
-				}
-			}
-		}
-		return "", fmt.Errorf("installed workflows directory %s: %w", dir, err)
+	root, err := ResolveInstallRoot()
+	if err != nil {
+		return "", fmt.Errorf("cannot locate tillr installation for workflows: %w", err)
 	}
-	if checkout, ok := resolveCheckoutDir(
-		filepath.Join("tools", "tillr-item", "go.mod"),
-		"module github.com/mschulkind-oss/tillr-item\n",
-	); ok {
-		wfDir := filepath.Join(checkout, "config", "tillr", "workflows")
-		if info, err := os.Stat(wfDir); err == nil && info.IsDir() {
+	dir := filepath.Join(root, "workflows")
+	info, err := os.Stat(dir)
+	if err == nil {
+		if !info.IsDir() {
+			return "", fmt.Errorf("installed workflows directory %s is not a directory", dir)
+		}
+		return dir, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		if wfDir, ok := CheckoutWorkflowsDir(root); ok {
 			return wfDir, nil
 		}
 	}
-	return "", fmt.Errorf("cannot locate tillr installation for workflows; set TILLR_INSTALL_ROOT")
+	return "", fmt.Errorf("installed workflows directory %s: %w", dir, err)
 }
 
 // ResolveWorkflowFile resolves ref (<name>@v<N>) against root/config/tillr/workflows first,

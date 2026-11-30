@@ -68,6 +68,13 @@ func TestPolicyAdapterSourceBinaryFromConsumer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(module, "go.mod"), []byte("module github.com/mschulkind-oss/tillr-run\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	tillrMod := filepath.Join(dir, "source", "tools", "tillr")
+	if err := os.MkdirAll(tillrMod, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tillrMod, "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(adapter, []byte("#!/bin/sh\n"), 0755); err != nil {
 		t.Fatal(err)
 	}

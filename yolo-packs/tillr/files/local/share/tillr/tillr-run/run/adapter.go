@@ -4,42 +4,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/mschulkind-oss/tillr/setupcheck"
 )
 
 func resolveRunModuleDir(target string) (string, error) {
-	root := os.Getenv("TILLR_INSTALL_ROOT")
-	if root != "" {
-		if !filepath.IsAbs(root) {
-			return "", fmt.Errorf("TILLR_INSTALL_ROOT must be absolute: %s", root)
-		}
-		return filepath.Join(root, "tillr-run"), nil
-	}
-	// A direct source invocation runs a binary in the checkout or starts
-	// from its root, module root, or package subdirectory (as with go run
-	// or go test). Never walk arbitrary consumer ancestors or search PATH
-	// to infer an installation.
-	cwd, err := os.Getwd()
+	root, err := setupcheck.ResolveInstallRoot()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("cannot locate tillr installation for %s: %w", target, err)
 	}
-	exe, _ := os.Executable()
-	for _, dir := range []string{filepath.Dir(exe), cwd} {
-		checkout := dir
-		parent := filepath.Dir(dir)
-		grandparent := filepath.Dir(parent)
-		switch {
-		case filepath.Base(parent) == "tools":
-			checkout = grandparent
-		case filepath.Base(grandparent) == "tools":
-			checkout = filepath.Dir(grandparent)
-		}
-		module, err := os.ReadFile(filepath.Join(checkout, "tools", "tillr-run", "go.mod"))
-		if err == nil && strings.HasPrefix(string(module), "module github.com/mschulkind-oss/tillr-run\n") {
-			return filepath.Join(checkout, "tools", "tillr-run"), nil
-		}
-	}
-	return "", fmt.Errorf("cannot locate tillr source checkout for %s; set TILLR_INSTALL_ROOT", target)
+	return filepath.Join(root, "tillr-run"), nil
 }
 
 // ResolveBackendsDir resolves the installed tillr-run backends directory, or the
@@ -84,18 +58,15 @@ func ResolveBriefTemplate() (string, error) {
 // ResolvePolicyAdapter resolves only tillr's built-in policy names. Other command
 // names and explicit paths keep their existing semantics.
 func ResolvePolicyAdapter(adapter string) (string, error) {
-	var kind string
-	switch adapter {
-	case "run-pi", "run-claude", "run-agy", "run-muse":
-		kind = strings.TrimPrefix(adapter, "run-")
-	default:
+	rel, ok := setupcheck.BuiltinAdapters[adapter]
+	if !ok {
 		return adapter, nil
 	}
 	modDir, err := resolveRunModuleDir("adapter " + adapter)
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(modDir, "backends", kind, adapter)
+	path := filepath.Join(modDir, "backends", filepath.FromSlash(rel))
 	info, err := os.Stat(path)
 	if err != nil {
 		return "", fmt.Errorf("installed adapter %s: %w", path, err)

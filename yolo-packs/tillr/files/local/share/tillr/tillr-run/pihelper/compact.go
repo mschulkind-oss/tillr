@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/setupcheck"
 )
 
 // RunCompact implements the pi-compact face: it compacts an existing Pi session
@@ -80,12 +82,14 @@ func resolvePiDir(explicit string) string {
 					return candidate
 				}
 				if root := strings.TrimSpace(os.Getenv("TILLR_INSTALL_ROOT")); root == "" {
-					return candidate
+					if _, err := setupcheck.ResolveInstallRoot(); err != nil {
+						return candidate
+					}
 				}
 			}
 		}
 	}
-	if root := strings.TrimSpace(os.Getenv("TILLR_INSTALL_ROOT")); root != "" {
+	if root, err := setupcheck.ResolveInstallRoot(); err == nil {
 		return filepath.Join(root, "tillr-run", "backends", "pi")
 	}
 	return ""

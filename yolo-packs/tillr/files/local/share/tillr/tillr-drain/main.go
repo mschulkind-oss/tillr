@@ -1733,6 +1733,7 @@ func restartConfig() *drain.RestartConfig {
 		return nil
 	}
 	exe = strings.TrimSuffix(exe, " (deleted)")
+	exe = restart.InvokedExecutable(os.Args[0], exe, exec.LookPath)
 	return &drain.RestartConfig{
 		Executable: exe,
 		Argv:       append([]string(nil), os.Args...),

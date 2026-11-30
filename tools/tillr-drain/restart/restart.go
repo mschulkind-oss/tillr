@@ -624,6 +624,42 @@ func FileDigest(path string) string {
 	return hex.EncodeToString(hash.Sum(nil))
 }
 
+// InvokedExecutable returns the path this process was invoked by, un-dereferenced, when it
+// names the same file as selfExe (the symlink-resolved path the kernel reports); otherwise
+// selfExe. A <prefix>/bin/tillr-drain symlink into Cellar/tillr/<ver>/bin is repointed by an
+// upgrade, so restarting from the invoked path finds the new build where selfExe would pin
+// the old one. args0 is made absolute with filepath.Abs, or found with lookPath when it has
+// no separator; call it once at startup, before the working directory can change.
+func InvokedExecutable(args0, selfExe string, lookPath func(string) (string, error)) string {
+	if args0 == "" || selfExe == "" {
+		return selfExe
+	}
+	invoked := args0
+	if !strings.ContainsRune(args0, filepath.Separator) {
+		if lookPath == nil {
+			return selfExe
+		}
+		found, err := lookPath(args0)
+		if err != nil {
+			return selfExe
+		}
+		invoked = found
+	}
+	invoked, err := filepath.Abs(invoked)
+	if err != nil {
+		return selfExe
+	}
+	got, err := filepath.EvalSymlinks(invoked)
+	if err != nil {
+		return selfExe
+	}
+	want, err := filepath.EvalSymlinks(selfExe)
+	if err != nil || got != want {
+		return selfExe
+	}
+	return invoked
+}
+
 // LauncherCandidate resolves the binary a restart would run now. When the process was
 // started by a pack launcher (TILLR_LAUNCHER) the launcher is asked, with
 // TILLR_LAUNCHER_RESOLVE=1, which cached binary is current; otherwise the fallback path
