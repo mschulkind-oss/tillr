@@ -328,6 +328,23 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	if err != nil {
 		return false, err
 	}
+	runID := d.RunRequest.RunID
+	if d.BlockConflict != nil {
+		runID = d.BlockConflict.RunID
+	}
+	// runBaseLacks runs git, which the store's I/O guard refuses inside a write lock:
+	// read the finding first, then write it.
+	var finding staleBase
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var readErr error
+		finding, readErr = runBaseLacks(ctx, r, l.cfg.Root, runID, trunk)
+		return readErr
+	}); err != nil {
+		return false, err
+	}
+	if finding.Lacks == "" {
+		return false, nil
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return false, err
@@ -335,14 +352,6 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 	defer s.Close()
 	stale := false
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		runID := d.RunRequest.RunID
-		if d.BlockConflict != nil {
-			runID = d.BlockConflict.RunID
-		}
-		finding, err := runBaseLacks(ctx, tx.Reader(), l.cfg.Root, runID, trunk)
-		if err != nil || finding.Lacks == "" {
-			return err
-		}
 		if err := refuseTerminalItem(tx.Reader(), d.ItemID, "stale-base"); err != nil {
 			return nil
 		}
