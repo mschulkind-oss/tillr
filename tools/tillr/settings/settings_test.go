@@ -432,3 +432,32 @@ func TestDrainProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestPushHoldWhileDisabled(t *testing.T) {
+	for body, want := range map[string]bool{
+		"":                                    false,
+		"[push]\nwhat = 'green'":              false,
+		"[push]\nhold_while_disabled = false": false,
+		"[push]\nhold_while_disabled = true":  true,
+		"[push]\nwhat = 'green'\nhold_while_disabled = true": true,
+	} {
+		dir := root(t)
+		if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := settings.Read(dir)
+		if err != nil || got.Push.HoldWhileDisabled != want {
+			t.Fatalf("%q: hold = %v, %v; want %v", body, got.Push.HoldWhileDisabled, err, want)
+		}
+		if has := strings.Contains(got.StartupLine(), "push.hold_while_disabled=true"); has != want {
+			t.Fatalf("%q: startup line %s names the hold = %v, want %v", body, got.StartupLine(), has, want)
+		}
+	}
+	dir := root(t)
+	if err := os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte("[push]\nhold_while_disabled = 'yes'"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.Read(dir); err == nil || !strings.Contains(err.Error(), "push.hold_while_disabled") || !strings.Contains(err.Error(), "boolean") {
+		t.Fatalf("a string value: %v", err)
+	}
+}

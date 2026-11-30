@@ -564,6 +564,8 @@ func (l *Loop) recordPush(ctx context.Context, what, tip string, failure error) 
 		l.reportf("loop: push of %s %s waits for proof: %s\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))
 	} else if kind == pushKindConflict && state != nil && state.escalated == "" {
 		l.reportf("loop: push of %s %s waits for conflict repair: %s\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))
+	} else if kind == pushKindHeldDisabled {
+		l.reportf("loop: push of %s %s %s (released when the list is empty at the proved commit)\n", what, shortSHA(tip), strings.Join(strings.Fields(failure.Error()), " "))
 	} else if failure != nil {
 		l.reportf("loop: push of %s %s failed as %s (%s; the loop goes on): %s\n", what, shortSHA(tip), kind, retry, strings.Join(strings.Fields(failure.Error()), " "))
 	} else {

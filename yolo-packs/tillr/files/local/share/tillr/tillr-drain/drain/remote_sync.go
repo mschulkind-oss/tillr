@@ -105,6 +105,11 @@ func (l *Loop) pushTipOnce(ctx context.Context, p settings.Push) (string, error)
 }
 
 func (l *Loop) pushGreenOnce(ctx context.Context, p settings.Push) (string, error) {
+	if p.HoldWhileDisabled {
+		if green, held := l.disabledHold(ctx); held != nil || green == "" {
+			return green, held
+		}
+	}
 	green, err := pushGreenChecked(ctx, l.cfg.Root, p, l.greenProofHold)
 	var refused *refusedPushError
 	if errors.As(err, &refused) {
@@ -175,4 +180,26 @@ func HasUnpublishedCommits(ctx context.Context, root string, p settings.Push) bo
 	}
 	green, main := pushCounts(ctx, root, priorPublished(ctx, root, remote, ref))
 	return p.What == settings.PushGreen && green > 0 || p.What == settings.PushTip && main > 0
+}
+
+// disabledHold applies [push] hold_while_disabled: the proved commit is held, with the
+// count of listed tests, while its disabled-test list names any. A list that cannot be
+// read also holds, since the push cannot say it is empty. The proved pointer is untouched.
+func (l *Loop) disabledHold(ctx context.Context) (string, error) {
+	green, err := heavyGreen(ctx, l.cfg.Root)
+	if err != nil || green == "" {
+		return green, err
+	}
+	list, err := disabledListAt(ctx, l.cfg.Root, green, filepath.ToSlash(l.postLandingSettings().DisabledTestsPath()))
+	if err != nil {
+		return green, &pushStateError{kind: pushKindHeldDisabled, detail: "push held: the disabled-test list at the proved commit cannot be read: " + err.Error()}
+	}
+	if n := len(list.Disabled); n > 0 {
+		noun := "tests"
+		if n == 1 {
+			noun = "test"
+		}
+		return green, &pushStateError{kind: pushKindHeldDisabled, detail: fmt.Sprintf("held by [push] hold_while_disabled: %d disabled %s", n, noun)}
+	}
+	return green, nil
 }

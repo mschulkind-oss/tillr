@@ -26,6 +26,7 @@ const (
 	pushKindFailed         = "push-failed"
 	pushKindRewritten      = "remote-rewritten"
 	pushKindProving        = "remote-sync-proving"
+	pushKindHeldDisabled   = "push-held-disabled"
 	pushKindWorktreeDirty  = "remote-sync-worktree-dirty"
 )
 

@@ -254,6 +254,9 @@ type Push struct {
 	What   string
 	Remote string
 	Ref    string
+	// HoldWhileDisabled holds the push of the proved commit while its disabled-test
+	// list names any test. Off by default.
+	HoldWhileDisabled bool
 }
 
 // Read loads only <root>/.tillr.toml. Missing files use the documented defaults;
@@ -705,6 +708,12 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, refuse(full, "a boolean")
 				}
 				legacyPush = &flag
+			case "push.hold_while_disabled":
+				flag, ok := value.(bool)
+				if !ok {
+					return Settings{}, refuse(full, "a boolean")
+				}
+				s.Push.HoldWhileDisabled = flag
 			case "push.what":
 				str, ok := value.(string)
 				if !ok || (str != PushNone && str != PushTip && str != PushGreen) {
@@ -713,7 +722,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				s.Push.What = str
 				whatSet = true
 			default:
-				expected := "a known push key (what, remote or ref; after_landing is the legacy spelling of what = \"tip\")"
+				expected := "a known push key (what, remote, ref or hold_while_disabled; after_landing is the legacy spelling of what = \"tip\")"
 				if table == "trunk" {
 					expected = "a known trunk key (branch)"
 				}
@@ -922,6 +931,9 @@ func (s Settings) StartupLine() string {
 		ref = strconv.Quote(s.Push.Ref)
 	}
 	line := fmt.Sprintf("settings: trunk.branch=%s gate.checks_dir=%s roll.command=%s roll.paths=%s roll.pause_timeout_seconds=%d push.what=%s push.remote=%s push.ref=%s", strconv.Quote(s.TrunkBranch()), strconv.Quote(s.ChecksDir()), command, encoded, s.Roll.PauseTimeoutSeconds, s.Push.What, remote, ref)
+	if s.Push.HoldWhileDisabled {
+		line += " push.hold_while_disabled=true"
+	}
 	roadmaps := s.Sync.Roadmaps
 	if roadmaps == nil {
 		roadmaps = []string{}
