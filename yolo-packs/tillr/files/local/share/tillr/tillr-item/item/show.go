@@ -171,6 +171,13 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 			return record.Envelope{}, err
 		}
 	}
+	readings, err := currentMechanicReadings(r, id)
+	if err != nil {
+		return record.Envelope{}, Internalf("reading mechanic readings for %q: %v", id, err)
+	}
+	if readings != nil {
+		fields["mechanic_readings"] = readings
+	}
 	linkedAlerts, err := watchlinks.LinkedAlertsForItem(r, id)
 	if err != nil {
 		return record.Envelope{}, Internalf("reading linked alerts for %q: %v", id, err)

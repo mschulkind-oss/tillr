@@ -164,6 +164,22 @@ type Settings struct {
 	WorkflowDefaults map[string]string
 	CandidateSize    CandidateSizeLimits
 	Review           Review
+	Mechanic         MechanicSettings
+}
+
+// MechanicSettings are the fixed escalation thresholds read from the trusted root
+// .tillr.toml [mechanic] table (owner ruling R-MC1). They are never read from a candidate.
+type MechanicSettings struct {
+	NonConvergingRefusals int64
+	DistinctFailingCauses int64
+	UnprovedTrunkLandings int64
+	MechanicRefusalLimit  int64
+	MaxConcurrent         int64
+}
+
+// DefaultMechanicSettings returns the thresholds used when [mechanic] is absent.
+func DefaultMechanicSettings() MechanicSettings {
+	return MechanicSettings{NonConvergingRefusals: 5, DistinctFailingCauses: 4, UnprovedTrunkLandings: 10, MechanicRefusalLimit: 3, MaxConcurrent: 1}
 }
 
 // ChecksDir returns the configured check-declarations directory, or DefaultChecksDir when unset.
@@ -281,6 +297,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		Roll:          Roll{PauseTimeoutSeconds: 120},
 		Push:          Push{What: PushNone},
 		CandidateSize: DefaultCandidateSizeLimits(),
+		Mechanic:      DefaultMechanicSettings(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -317,8 +334,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	var legacyPush *bool
 	whatSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size or review)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review or mechanic)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -366,6 +383,27 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					s.CandidateSize.FileLimit = n
 				} else {
 					s.CandidateSize.AddedLineLimit = n
+				}
+			case "mechanic.non_converging_refusals", "mechanic.distinct_failing_causes", "mechanic.unproved_trunk_landings", "mechanic.mechanic_refusal_limit", "mechanic.max_concurrent":
+				n, ok := value.(int64)
+				min, expected := int64(1), "an integer >= 1"
+				if key == "distinct_failing_causes" {
+					min, expected = 2, "an integer >= 2"
+				}
+				if !ok || n < min {
+					return Settings{}, refuseValue(full, value, expected)
+				}
+				switch key {
+				case "non_converging_refusals":
+					s.Mechanic.NonConvergingRefusals = n
+				case "distinct_failing_causes":
+					s.Mechanic.DistinctFailingCauses = n
+				case "unproved_trunk_landings":
+					s.Mechanic.UnprovedTrunkLandings = n
+				case "mechanic_refusal_limit":
+					s.Mechanic.MechanicRefusalLimit = n
+				default:
+					s.Mechanic.MaxConcurrent = n
 				}
 			case "review.in_scope", "review.out_of_scope":
 				patterns, ok := scopePatterns(value)
@@ -751,6 +789,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				if table == "review" {
 					expected = "a known review key (in_scope, out_of_scope or compliance_dir)"
 				}
+				if table == "mechanic" {
+					expected = "a known mechanic key (non_converging_refusals, distinct_failing_causes, unproved_trunk_landings, mechanic_refusal_limit or max_concurrent)"
+				}
 				if table == "sync" {
 					expected = "a known sync key (roadmaps)"
 				}
@@ -1051,6 +1092,11 @@ func (s Settings) StartupLine() string {
 		defaults, _ := json.Marshal(s.WorkflowDefaults)
 		line += " workflows.default=" + string(defaults)
 	}
+	m := s.Mechanic
+	if m == (MechanicSettings{}) {
+		m = DefaultMechanicSettings()
+	}
+	line += fmt.Sprintf(" mechanic={refusals:%d,causes:%d,unproved_landings:%d,mechanic_limit:%d,max_concurrent:%d}", m.NonConvergingRefusals, m.DistinctFailingCauses, m.UnprovedTrunkLandings, m.MechanicRefusalLimit, m.MaxConcurrent)
 	return line
 }
 

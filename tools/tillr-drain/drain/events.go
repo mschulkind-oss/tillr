@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/patchmoves"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -175,6 +177,52 @@ type refusalPayload struct {
 	// Selectors are a reverted landing's legacy replay selectors (kind:label) by check
 	// id, kept so the item's next gate can run a check a loop restart forgot.
 	Selectors map[string]string `json:"selectors,omitempty"`
+	// MechanicReadings records, beside the fixed [mechanic] thresholds, how far the item is
+	// from each in its current convergence epoch (D-MC5). Observation only: no routing
+	// reads it. Candidate-verdict refusals carry it; other refusals leave it out.
+	MechanicReadings *mechanic.Readings `json:"mechanic_readings,omitempty"`
+}
+
+// attachMechanicReadings embeds the item's readings, counting this refusal itself, on a
+// candidate-verdict refusal payload. A failure to read is reported and leaves the field
+// out: the readings only observe, so they never block recording the refusal.
+func (l *Loop) attachMechanicReadings(ctx context.Context, p *refusalPayload) {
+	if p.ItemID == "" || l.cfg.Store == "" {
+		return
+	}
+	if !mechanic.ChargesStep(p.Step, p.Detail) {
+		return
+	}
+	m := l.postLandingSettings().Mechanic
+	if m == (settings.MechanicSettings{}) {
+		m = settings.DefaultMechanicSettings()
+	}
+	pending, err := json.Marshal(p)
+	if err != nil {
+		return
+	}
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		l.reportf("loop: mechanic readings for %s unavailable: %v\n", p.ItemID, err)
+		return
+	}
+	defer db.Close()
+	var readings mechanic.Readings
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		red, err := mechanic.OpenFixer(r, func(state string) bool {
+			return state != StateInQueue && state != StateBlocked && state != StateInProgress
+		})
+		if err != nil {
+			return err
+		}
+		readings, err = mechanic.ComputeWith(r, p.ItemID, m, mechanic.ReadTrunk(ctx, l.cfg.Root, l.trunkRef(), red), pending)
+		return err
+	})
+	if err != nil {
+		l.reportf("loop: mechanic readings for %s unavailable: %v\n", p.ItemID, err)
+		return
+	}
+	p.MechanicReadings = &readings
 }
 
 // computeRefusalCauses derives the countable cross-item cause keys for a `drain.refusal`
@@ -391,6 +439,7 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		}
 	}
 	payload.RefusalCauses = computeRefusalCauses(payload)
+	l.attachMechanicReadings(ctx, &payload)
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
 		if repeatedFinding != "" {

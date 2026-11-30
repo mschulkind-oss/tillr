@@ -594,6 +594,15 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	if err != nil {
 		return Internalf("encoding the %s payload: %v", RevertKind, err)
 	}
+	var evidence refusalEvidence
+	var endingCopy *refusalPayload
+	if ending != nil && p.RunID != "" {
+		evidence = l.readRefusalEvidence(p.RunID, *ending)
+		cp := *ending
+		cp.RefusalCauses = computeRefusalCauses(cp)
+		l.attachMechanicReadings(ctx, &cp)
+		endingCopy = &cp
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return Incompatiblef("%v", err)
@@ -601,10 +610,6 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 	defer s.Close()
 	at := l.cfg.Now().UTC()
 	landing := p.Landing
-	var evidence refusalEvidence
-	if ending != nil && p.RunID != "" {
-		evidence = l.readRefusalEvidence(p.RunID, *ending)
-	}
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
 		var done int
 		if err := tx.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type='landing' AND object_id=? AND json_extract(payload,'$.result')='reverted'`, RevertKind, landing).Scan(&done); err != nil {
@@ -616,11 +621,9 @@ func (l *Loop) appendRevert(ctx context.Context, p revertPayload, ending *refusa
 		if _, err := tx.Append(event.Event{Kind: RevertKind, ObjectType: "landing", ObjectID: &landing, Payload: body, At: at}); err != nil {
 			return Internalf("appending the %s event: %v", RevertKind, err)
 		}
-		if ending == nil || p.RunID == "" {
+		if endingCopy == nil {
 			return nil
 		}
-		endingCopy := *ending
-		endingCopy.RefusalCauses = computeRefusalCauses(endingCopy)
 		raw, err := json.Marshal(endingCopy)
 		if err != nil {
 			return Internalf("encoding the %s payload: %v", RefusalKind, err)

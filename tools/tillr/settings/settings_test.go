@@ -37,6 +37,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		Trunk: settings.Trunk{Branch: settings.DefaultTrunkBranch},
 		Roll:  settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
+		Mechanic:      settings.DefaultMechanicSettings(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -65,6 +66,7 @@ added_line_limit = 900
 		Roll:          settings.Roll{Paths: []string{"tools/tillr*/", "config/tillr/"}, Command: "just tillr-roll --no-request", PauseTimeoutSeconds: 45},
 		Push:          settings.Push{What: "green", Remote: "origin", Ref: "refs/heads/main"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
+		Mechanic:      settings.DefaultMechanicSettings(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)
