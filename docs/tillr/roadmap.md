@@ -621,6 +621,15 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   ([`tillr-lane-shims-plan.md` Task `t4`](../design/tillr-lane-shims-plan.md#task-t4-add-per-run-linux-pid-and-mount-namespace-confinement-and-authority-side-ref-directory-setup))
   can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
 
+- **Several items hold on one named outside condition and leave it on one answer or probe**
+  ([design](../design/tillr-outside-condition-holds.md)). Listed here unplaced until the owner sets
+  its roadmap order above. Slice 1 (store schema, canonical condition-key normalization, filing and
+  hand wait commands, and atomic single-answer multi-item release) waits on no question once
+  placed; `why` / `waiting` unprobed mover routing, worker `condition` obstacles, and
+  repository-declared shell-less probes wait on
+  [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1) through
+  [`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
