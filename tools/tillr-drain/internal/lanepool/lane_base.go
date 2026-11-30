@@ -1,4 +1,4 @@
-package drain
+package lanepool
 
 import (
 	"bytes"
@@ -11,12 +11,36 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func checkAncestry(ctx context.Context, root, a, t string) (bool, error) {
+// ItemEdge represents a blocking or ordering dependency between items.
+type ItemEdge struct {
+	Target string
+	Kind   string
+}
+
+// TrunkBranchFor returns the configured trunk branch for root, defaulting to
+// settings.DefaultTrunkBranch.
+func TrunkBranchFor(root string) string {
+	if root == "" {
+		return settings.DefaultTrunkBranch
+	}
+	s, err := settings.Read(root)
+	if err != nil {
+		return settings.DefaultTrunkBranch
+	}
+	return s.TrunkBranch()
+}
+
+func CheckAncestry(ctx context.Context, root, a, t string) (bool, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", a, t)
 	raw, err := cmd.CombinedOutput()
 	if err == nil {
@@ -25,10 +49,10 @@ func checkAncestry(ctx context.Context, root, a, t string) (bool, error) {
 	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 1 {
 		return false, nil
 	}
-	return false, Externalf("checking lane base ancestry: %v: %s", err, raw)
+	return false, drainmodel.Externalf("checking lane base ancestry: %v: %s", err, raw)
 }
 
-func isFullHexSHA(s string) bool {
+func IsFullHexSHA(s string) bool {
 	if len(s) != 40 {
 		return false
 	}
@@ -56,7 +80,7 @@ func notContainedCommits(ctx context.Context, root string, ancestors []string, t
 	cmd.Stderr = &stderr
 	raw, err := cmd.Output()
 	if err != nil {
-		return nil, Externalf("checking lane base ancestry: %v: %s", err, stderr.Bytes())
+		return nil, drainmodel.Externalf("checking lane base ancestry: %v: %s", err, stderr.Bytes())
 	}
 	missing := make(map[string]bool)
 	for _, sha := range strings.Fields(string(raw)) {
@@ -65,9 +89,9 @@ func notContainedCommits(ctx context.Context, root string, ancestors []string, t
 	return missing, nil
 }
 
-func containsCommit(ctx context.Context, root, ancestor, tip string) (bool, error) {
-	out, err := gather(ctx, gitKey("ancestry", root, []string{"merge-base", "--is-ancestor", ancestor, tip}), func(ctx context.Context) (string, error) {
-		yes, err := checkAncestry(ctx, root, ancestor, tip)
+func ContainsCommit(ctx context.Context, root, ancestor, tip string) (bool, error) {
+	out, err := runhistory.Gather(ctx, GitKey("ancestry", root, []string{"merge-base", "--is-ancestor", ancestor, tip}), func(ctx context.Context) (string, error) {
+		yes, err := CheckAncestry(ctx, root, ancestor, tip)
 		if err != nil {
 			return "", err
 		}
@@ -75,8 +99,8 @@ func containsCommit(ctx context.Context, root, ancestor, tip string) (bool, erro
 			// A commit the trunk's rewrite replaced is contained as the commit that
 			// replaced it (trunk_rewrites); git itself no longer knows the old sha as
 			// ancestry.
-			if a, t := rewriteTranslate(ctx, root, ancestor, tip); a != ancestor || t != tip {
-				if yes, err = checkAncestry(ctx, root, a, t); err != nil {
+			if a, t := fixer.RewriteTranslate(ctx, root, ancestor, tip); a != ancestor || t != tip {
+				if yes, err = CheckAncestry(ctx, root, a, t); err != nil {
 					return "", err
 				}
 			}
@@ -89,10 +113,10 @@ func containsCommit(ctx context.Context, root, ancestor, tip string) (bool, erro
 	return out == "yes", err
 }
 
-// containsCommits answers, for each commit in ancestors, whether tip contains it
+// ContainsCommits answers, for each commit in ancestors, whether tip contains it
 // (directly or via a recorded trunk rewrite). Multiple full-SHA commits for the same
 // tip are checked with one git process rather than one per commit.
-func containsCommits(ctx context.Context, root string, ancestors []string, tip string) (map[string]bool, error) {
+func ContainsCommits(ctx context.Context, root string, ancestors []string, tip string) (map[string]bool, error) {
 	result := make(map[string]bool, len(ancestors))
 	if len(ancestors) == 0 {
 		return result, nil
@@ -104,7 +128,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 			continue
 		}
 		seen[a] = true
-		if isFullHexSHA(a) {
+		if IsFullHexSHA(a) {
 			fullSHAs = append(fullSHAs, a)
 		} else {
 			other = append(other, a)
@@ -112,7 +136,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 	}
 	slices.Sort(other)
 	for _, a := range other {
-		ok, err := containsCommit(ctx, root, a, tip)
+		ok, err := ContainsCommit(ctx, root, a, tip)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +146,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 		return result, nil
 	}
 	if len(fullSHAs) == 1 {
-		ok, err := containsCommit(ctx, root, fullSHAs[0], tip)
+		ok, err := ContainsCommit(ctx, root, fullSHAs[0], tip)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +161,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 	keyArgs := make([]string, 0, len(fullSHAs)+2)
 	keyArgs = append(keyArgs, "rev-list", "^"+tip)
 	keyArgs = append(keyArgs, fullSHAs...)
-	out, err := gather(ctx, gitKey("ancestry-batch", root, keyArgs), func(ctx context.Context) (string, error) {
+	out, err := runhistory.Gather(ctx, GitKey("ancestry-batch", root, keyArgs), func(ctx context.Context) (string, error) {
 		origMissing, err := notContainedCommits(ctx, root, fullSHAs, tip)
 		if err != nil {
 			return "", err
@@ -156,7 +180,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 			// A commit the trunk's rewrite replaced is contained as the commit that
 			// replaced it (trunk_rewrites); git itself no longer knows the old sha as
 			// ancestry.
-			if ta, tt := rewriteTranslate(ctx, root, a, tip); ta != a || tt != tip {
+			if ta, tt := fixer.RewriteTranslate(ctx, root, a, tip); ta != a || tt != tip {
 				if tt == tip && fullSet[ta] {
 					if !origMissing[ta] {
 						delete(stillMissing, a)
@@ -175,7 +199,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 					continue
 				}
 				tSeen[c.a] = true
-				if isFullHexSHA(c.a) {
+				if IsFullHexSHA(c.a) {
 					tFull = append(tFull, c.a)
 				} else {
 					tOther = append(tOther, c.a)
@@ -190,7 +214,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 			}
 			otherContained := map[string]bool{}
 			for _, a := range tOther {
-				ok, err := checkAncestry(ctx, root, a, tt)
+				ok, err := CheckAncestry(ctx, root, a, tt)
 				if err != nil {
 					return "", err
 				}
@@ -198,7 +222,7 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 			}
 			for _, c := range checks {
 				var ok bool
-				if isFullHexSHA(c.a) {
+				if IsFullHexSHA(c.a) {
 					ok = !tMissing[c.a]
 				} else {
 					ok = otherContained[c.a]
@@ -229,52 +253,52 @@ func containsCommits(ctx context.Context, root string, ancestors []string, tip s
 	return result, nil
 }
 
-// gitKey names one git command in one checkout, the key gathered I/O is answered by. The
+// GitKey names one git command in one checkout, the key gathered I/O is answered by. The
 // form names what the wrapper answers (stdout as written, output trimmed, an ancestry
 // verdict, a blob), because two wrappers can run the same command and answer it
 // differently: a key without its form let a trimmed rev-parse be answered with the
 // newline-terminated stdout another wrapper had gathered.
-func gitKey(form, root string, args []string) string {
+func GitKey(form, root string, args []string) string {
 	return form + ": git -C " + root + " " + strings.Join(args, " ")
 }
 
-// provedLaneBase returns empty only for the documented bootstrap case or tip
+// ProvedLaneBase returns empty only for the documented bootstrap case or tip
 // policy. A malformed or rewritten pointer is an error, never a silent fallback.
-func provedLaneBase(ctx context.Context, root, mode string) (string, error) {
-	return provedLaneBaseAt(ctx, root, mode, "")
+func ProvedLaneBase(ctx context.Context, root, mode string) (string, error) {
+	return ProvedLaneBaseAt(ctx, root, mode, "")
 }
 
-func provedLaneBaseAt(ctx context.Context, root, mode, tip string) (string, error) {
+func ProvedLaneBaseAt(ctx context.Context, root, mode, tip string) (string, error) {
 	if mode == "tip" || root == "" {
 		return "", nil
 	}
-	green, err := heavyGreen(ctx, root)
+	green, err := gatespans.HeavyGreen(ctx, root)
 	if err != nil || green == "" {
 		return green, err
 	}
 	if tip == "" {
-		tip, err = heavyGitOutput(ctx, root, "rev-parse", trunkBranchFor(root))
+		tip, err = gatespans.HeavyGitOutput(ctx, root, "rev-parse", TrunkBranchFor(root))
 		if err != nil {
 			return "", err
 		}
 	}
-	ok, err := containsCommit(ctx, root, green, tip)
+	ok, err := ContainsCommit(ctx, root, green, tip)
 	if err != nil {
 		return "", err
 	}
 	if !ok {
-		return "", Externalf("%s is not an ancestor of trunk; trunk rewritten", GreenRef)
+		return "", drainmodel.Externalf("%s is not an ancestor of trunk; trunk rewritten", gatespans.GreenRef)
 	}
 	return green, nil
 }
 
-func hasLandedBlocker(states map[string]string, edges map[string][]itemEdge) bool {
+func HasLandedBlocker(states map[string]string, edges map[string][]ItemEdge) bool {
 	for id, blockers := range edges {
-		if IsTrunkFixer(id) {
+		if drainmodel.IsTrunkFixer(id) {
 			continue
 		}
 		for _, edge := range blockers {
-			if states[edge.Target] == StateLanded {
+			if states[edge.Target] == drainmodel.StateLanded {
 				return true
 			}
 		}
@@ -282,24 +306,24 @@ func hasLandedBlocker(states map[string]string, edges map[string][]itemEdge) boo
 	return false
 }
 
-type landedBlockerCommit struct {
-	sha string
-	ref string
+type LandedBlockerCommit struct {
+	SHA string
+	Ref string
 }
 
-func readLandedBlockerCommits(r *store.Reader, states map[string]string, edges map[string][]itemEdge) (map[string]landedBlockerCommit, error) {
+func ReadLandedBlockerCommits(r *store.Reader, states map[string]string, edges map[string][]ItemEdge) (map[string]LandedBlockerCommit, error) {
 	var exists bool
 	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='landings')`).Scan(&exists); err != nil {
 		return nil, err
 	}
-	commits := map[string]landedBlockerCommit{}
+	commits := map[string]LandedBlockerCommit{}
 	for id, blockers := range edges {
-		if IsTrunkFixer(id) {
+		if drainmodel.IsTrunkFixer(id) {
 			continue
 		}
 		for _, edge := range blockers {
 			blocker := edge.Target
-			if states[blocker] != StateLanded {
+			if states[blocker] != drainmodel.StateLanded {
 				continue
 			}
 			if _, seen := commits[blocker]; seen {
@@ -321,13 +345,13 @@ func readLandedBlockerCommits(r *store.Reader, states map[string]string, edges m
 					sha = resolved
 				}
 			}
-			commits[blocker] = landedBlockerCommit{sha: sha, ref: ref}
+			commits[blocker] = LandedBlockerCommit{SHA: sha, Ref: ref}
 		}
 	}
 	return commits, nil
 }
 
-func unprovedBlockersFromCommits(ctx context.Context, root, green, tip string, states map[string]string, edges map[string][]itemEdge, commits map[string]landedBlockerCommit) (map[string]string, error) {
+func UnprovedBlockersFromCommits(ctx context.Context, root, green, tip string, states map[string]string, edges map[string][]ItemEdge, commits map[string]LandedBlockerCommit) (map[string]string, error) {
 	waits := map[string]string{}
 	if green == "" {
 		return waits, nil
@@ -336,38 +360,38 @@ func unprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 	seenTargetSHA := map[string]map[string]bool{}
 	seenBlocker := map[string]bool{}
 	for id, blockers := range edges {
-		if IsTrunkFixer(id) {
+		if drainmodel.IsTrunkFixer(id) {
 			continue
 		}
 		for _, edge := range blockers {
 			blocker := edge.Target
-			if states[blocker] != StateLanded || seenBlocker[blocker] {
+			if states[blocker] != drainmodel.StateLanded || seenBlocker[blocker] {
 				continue
 			}
 			seenBlocker[blocker] = true
 			landing := commits[blocker]
-			if landing.sha == "" {
+			if landing.SHA == "" {
 				continue
 			}
 			// A fork landing delivers an already judged commit to its patch
 			// branch, not to main. Its recorded trunk_after must be retained
 			// by that delivery branch; main's green pointer cannot contain it.
 			target := green
-			if strings.HasPrefix(landing.ref, "refs/heads/patch/") {
-				target = landing.ref
+			if strings.HasPrefix(landing.Ref, "refs/heads/patch/") {
+				target = landing.Ref
 			}
 			if seenTargetSHA[target] == nil {
 				seenTargetSHA[target] = map[string]bool{}
 			}
-			if !seenTargetSHA[target][landing.sha] {
-				seenTargetSHA[target][landing.sha] = true
-				byTarget[target] = append(byTarget[target], landing.sha)
+			if !seenTargetSHA[target][landing.SHA] {
+				seenTargetSHA[target][landing.SHA] = true
+				byTarget[target] = append(byTarget[target], landing.SHA)
 			}
 		}
 	}
 	containedByTarget := make(map[string]map[string]bool, len(byTarget))
 	for _, target := range slices.Sorted(maps.Keys(byTarget)) {
-		contained, err := containsCommits(ctx, root, byTarget[target], target)
+		contained, err := ContainsCommits(ctx, root, byTarget[target], target)
 		if err != nil {
 			return nil, err
 		}
@@ -383,7 +407,7 @@ func unprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 		}
 		if len(unprovedGreen) > 0 {
 			var err error
-			onTrunk, err = containsCommits(ctx, root, unprovedGreen, tip)
+			onTrunk, err = ContainsCommits(ctx, root, unprovedGreen, tip)
 			if err != nil {
 				return nil, err
 			}
@@ -391,27 +415,27 @@ func unprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 	}
 	reasons := map[string]string{}
 	for id, blockers := range edges {
-		if IsTrunkFixer(id) {
+		if drainmodel.IsTrunkFixer(id) {
 			continue
 		}
 		for _, edge := range blockers {
 			blocker := edge.Target
-			if states[blocker] != StateLanded {
+			if states[blocker] != drainmodel.StateLanded {
 				continue
 			}
 			reason, seen := reasons[blocker]
 			if !seen {
-				reason = ReasonTrunkUnproved
+				reason = drainmodel.ReasonTrunkUnproved
 				landing := commits[blocker]
-				if landing.sha != "" {
+				if landing.SHA != "" {
 					target := green
-					if strings.HasPrefix(landing.ref, "refs/heads/patch/") {
-						target = landing.ref
+					if strings.HasPrefix(landing.Ref, "refs/heads/patch/") {
+						target = landing.Ref
 					}
-					if containedByTarget[target][landing.sha] {
+					if containedByTarget[target][landing.SHA] {
 						reason = ""
-					} else if tip != "" && target == green && !onTrunk[landing.sha] {
-						reason = fmt.Sprintf("%s: %s at %s", ReasonBlockerLandingNotOnTrunk, blocker, landing.sha)
+					} else if tip != "" && target == green && !onTrunk[landing.SHA] {
+						reason = fmt.Sprintf("%s: %s at %s", drainmodel.ReasonBlockerLandingNotOnTrunk, blocker, landing.SHA)
 					}
 				}
 				reasons[blocker] = reason
@@ -425,49 +449,50 @@ func unprovedBlockersFromCommits(ctx context.Context, root, green, tip string, s
 	return waits, nil
 }
 
+// UnprovedBlockers checks whether any landed blocker is absent from green (or tip).
 // A nonempty tip adds planner diagnostics. Claim and release checks only need
 // to know whether the dependency is absent from the selected base.
-func unprovedBlockers(ctx context.Context, r *store.Reader, root, green, tip string, states map[string]string, edges map[string][]itemEdge) (map[string]string, error) {
+func UnprovedBlockers(ctx context.Context, r *store.Reader, root, green, tip string, states map[string]string, edges map[string][]ItemEdge) (map[string]string, error) {
 	if green == "" {
 		return map[string]string{}, nil
 	}
-	commits, err := readLandedBlockerCommits(r, states, edges)
+	commits, err := ReadLandedBlockerCommits(r, states, edges)
 	if err != nil {
 		return nil, err
 	}
-	return unprovedBlockersFromCommits(ctx, root, green, tip, states, edges, commits)
+	return UnprovedBlockersFromCommits(ctx, root, green, tip, states, edges, commits)
 }
 
-// unprovedBlockersPure checks landed blockers against the precomputed set of
+// UnprovedBlockersPure checks landed blockers against the precomputed set of
 // commits in green..tip without spawning any git subprocesses (D-SN1).
-func unprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]bool, states map[string]string, edges map[string][]itemEdge) (map[string]string, error) {
+func UnprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]bool, states map[string]string, edges map[string][]ItemEdge) (map[string]string, error) {
 	waits := map[string]string{}
 	if green == "" {
 		return waits, nil
 	}
-	commits, err := readLandedBlockerCommits(r, states, edges)
+	commits, err := ReadLandedBlockerCommits(r, states, edges)
 	if err != nil {
 		return nil, err
 	}
 	for id, blockers := range edges {
-		if IsTrunkFixer(id) {
+		if drainmodel.IsTrunkFixer(id) {
 			continue
 		}
 		for _, edge := range blockers {
 			blocker := edge.Target
-			if states[blocker] != StateLanded {
+			if states[blocker] != drainmodel.StateLanded {
 				continue
 			}
 			landing := commits[blocker]
-			if landing.sha == "" {
-				waits[id] = ReasonTrunkUnproved
+			if landing.SHA == "" {
+				waits[id] = drainmodel.ReasonTrunkUnproved
 				break
 			}
-			if strings.HasPrefix(landing.ref, "refs/heads/patch/") {
+			if strings.HasPrefix(landing.Ref, "refs/heads/patch/") {
 				continue
 			}
-			if unprovedSet[landing.sha] {
-				waits[id] = ReasonTrunkUnproved
+			if unprovedSet[landing.SHA] {
+				waits[id] = drainmodel.ReasonTrunkUnproved
 				break
 			}
 		}
@@ -475,14 +500,14 @@ func unprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]
 	return waits, nil
 }
 
-// blockSource is a cache of document blobs read from commits, keyed by
+// BlockSource is a cache of document blobs read from commits, keyed by
 // "<sha>:<path>". A missing path is cached as nil.
-type blockSource map[string]*string
+type BlockSource map[string]*string
 
-// blockBodyAt reads an item's definition as committed at sha, with the same values
+// BlockBodyAt reads an item's definition as committed at sha, with the same values
 // item.DefinitionBody gives a working tree for a missing source. A body reference
 // outside the repository answers ok=false: no commit carries it.
-func blockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache blockSource) (body string, ok bool, err error) {
+func BlockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache BlockSource) (body string, ok bool, err error) {
 	if ref == "" {
 		return "body source not named", true, nil
 	}
@@ -493,11 +518,11 @@ func blockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache block
 	key := sha + ":" + filepath.ToSlash(filepath.Clean(file))
 	raw, seen := cache[key]
 	if !seen {
-		if _, err := heavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", key); err == nil {
-			text, err := gather(ctx, gitKey("blob", root, []string{"cat-file", "blob", key}), func(ctx context.Context) (string, error) {
+		if _, err := gatespans.HeavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", key); err == nil {
+			text, err := runhistory.Gather(ctx, GitKey("blob", root, []string{"cat-file", "blob", key}), func(ctx context.Context) (string, error) {
 				out, err := exec.CommandContext(ctx, "git", "-C", root, "cat-file", "blob", key).Output()
 				if err != nil {
-					return "", Externalf("reading %s: %v", key, err)
+					return "", drainmodel.Externalf("reading %s: %v", key, err)
 				}
 				return string(out), nil
 			})
@@ -505,14 +530,14 @@ func blockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache block
 				return "", false, err
 			}
 			raw = &text
-		} else if isGatherMiss(err) {
+		} else if runhistory.IsGatherMiss(err) {
 			// Not an absent path: the answer has not been fetched yet.
 			return "", false, err
-		} else if _, err := heavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
-			if isGatherMiss(err) {
+		} else if _, err := gatespans.HeavyGitOutput(ctx, root, "rev-parse", "--verify", "--quiet", sha+"^{commit}"); err != nil {
+			if runhistory.IsGatherMiss(err) {
 				return "", false, err
 			}
-			return "", false, Externalf("reading %s: %s is not a commit: %v", key, sha, err)
+			return "", false, drainmodel.Externalf("reading %s: %s is not a commit: %v", key, sha, err)
 		}
 		cache[key] = raw
 	}
@@ -522,24 +547,24 @@ func blockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache block
 	return item.DefinitionBodyContent(ref, itemID, []byte(*raw)), true, nil
 }
 
-// blockBase answers the commit a new lane for itemID is cut from when the proved
+// BlockBase answers the commit a new lane for itemID is cut from when the proved
 // commit is base: base itself when it carries the trunk tip's version of the item's
 // block, else the oldest trunk commit after base that does. Sync reads blocks at the
 // tip, so a lane cut from base alone would brief its worker on a definition its tree
 // does not hold. Advancing only as far as that commit keeps the rest of the unproved
 // range out of the lane, and the item never waits on a proof for its own block.
-func blockBase(ctx context.Context, r *store.Reader, root, base, itemID string) (string, error) {
+func BlockBase(ctx context.Context, r *store.Reader, root, base, itemID string) (string, error) {
 	if base == "" {
 		return base, nil
 	}
-	tip, err := heavyGitOutput(ctx, root, "rev-parse", trunkBranchFor(root))
+	tip, err := gatespans.HeavyGitOutput(ctx, root, "rev-parse", TrunkBranchFor(root))
 	if err != nil {
 		return base, err
 	}
-	return blockBaseAt(ctx, r, root, base, tip, itemID)
+	return BlockBaseAt(ctx, r, root, base, tip, itemID)
 }
 
-func blockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID string) (string, error) {
+func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID string) (string, error) {
 	if base == "" || tip == base {
 		return base, nil
 	}
@@ -547,13 +572,13 @@ func blockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	if err := r.QueryRow(`SELECT COALESCE(body_ref, '') FROM items WHERE item_id=?`, itemID).Scan(&ref); err != nil {
 		return "", err
 	}
-	if landed, err := designAnswerLanded(ctx, r, root, tip, itemID); err != nil {
+	if landed, err := DesignAnswerLanded(ctx, r, root, tip, itemID); err != nil {
 		return "", err
 	} else if landed != "" && landed != base {
 		// A design run's landed answer (a decision ledger under docs/, with no item block
 		// to compare) is part of what the returned worker's base must contain, even when
 		// the green pointer the base came from lags the trunk.
-		if ok, err := containsCommit(ctx, root, base, landed); err != nil {
+		if ok, err := ContainsCommit(ctx, root, base, landed); err != nil {
 			return "", err
 		} else if ok {
 			base = landed
@@ -562,22 +587,22 @@ func blockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	if ref == "" {
 		return base, nil
 	}
-	cache := blockSource{}
-	at, ok, err := blockBodyAt(ctx, root, base, ref, itemID, cache)
+	cache := BlockSource{}
+	at, ok, err := BlockBodyAt(ctx, root, base, ref, itemID, cache)
 	if err != nil || !ok {
 		return base, err
 	}
-	want, _, err := blockBodyAt(ctx, root, tip, ref, itemID, cache)
+	want, _, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
 	if err != nil || at == want {
 		return base, err
 	}
 	file, _, _ := strings.Cut(ref, "#")
-	list, err := heavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", file)
+	list, err := gatespans.HeavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", file)
 	if err != nil {
 		return "", err
 	}
 	for _, sha := range strings.Fields(list) {
-		body, _, err := blockBodyAt(ctx, root, sha, ref, itemID, cache)
+		body, _, err := BlockBodyAt(ctx, root, sha, ref, itemID, cache)
 		if err != nil {
 			return "", err
 		}
@@ -588,11 +613,11 @@ func blockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	return tip, nil
 }
 
-// designAnswerLanded answers the trunk commit at which an item's answered (or closed)
+// DesignAnswerLanded answers the trunk commit at which an item's answered (or closed)
 // design conflict landed, or "" when it has none. It is the landing's trunk_after when the
 // tip contains it, else the answer's head when the tip contains that, else the tip itself
 // for a landed row whose commits were squashed away.
-func designAnswerLanded(ctx context.Context, r *store.Reader, root, tip, itemID string) (string, error) {
+func DesignAnswerLanded(ctx context.Context, r *store.Reader, root, tip, itemID string) (string, error) {
 	conflicts, err := item.ReadConflicts(r)
 	if err != nil {
 		return "", err
@@ -625,7 +650,7 @@ func designAnswerLanded(ctx context.Context, r *store.Reader, root, tip, itemID 
 		if sha == "" {
 			continue
 		}
-		if ok, err := containsCommit(ctx, root, sha, tip); err != nil {
+		if ok, err := ContainsCommit(ctx, root, sha, tip); err != nil {
 			return "", err
 		} else if ok {
 			return sha, nil

@@ -587,14 +587,14 @@ func TestUnprovedBlockersUsesOneGitProcessPerTip(t *testing.T) {
 		"dep-missing-1":  {{Target: "missing-1", Kind: item.EdgeKindBlockedBy}},
 	}
 	commits := map[string]landedBlockerCommit{
-		"proved-1":   {sha: provedSHAs[0]},
-		"proved-2":   {sha: provedSHAs[1]},
-		"proved-3":   {sha: provedSHAs[2]},
-		"proved-4":   {sha: provedSHAs[3]},
-		"proved-5":   {sha: provedSHAs[4]},
-		"unproved-1": {sha: unprovedSHAs[0]},
-		"unproved-2": {sha: unprovedSHAs[1]},
-		"missing-1":  {sha: missingSHA},
+		"proved-1":   {SHA: provedSHAs[0]},
+		"proved-2":   {SHA: provedSHAs[1]},
+		"proved-3":   {SHA: provedSHAs[2]},
+		"proved-4":   {SHA: provedSHAs[3]},
+		"proved-5":   {SHA: provedSHAs[4]},
+		"unproved-1": {SHA: unprovedSHAs[0]},
+		"unproved-2": {SHA: unprovedSHAs[1]},
+		"missing-1":  {SHA: missingSHA},
 	}
 
 	logPath := wrapGitLog(t)
@@ -676,10 +676,10 @@ func TestUnprovedBlockersBatchHonorsRewriteTranslate(t *testing.T) {
 		"dep-unmapped":           {{Target: "unmapped", Kind: item.EdgeKindBlockedBy}},
 	}
 	commits := map[string]landedBlockerCommit{
-		"direct":             {sha: directProved},
-		"rewritten-proved":   {sha: oldProved},
-		"rewritten-unproved": {sha: oldUnproved},
-		"unmapped":           {sha: unmapped},
+		"direct":             {SHA: directProved},
+		"rewritten-proved":   {SHA: oldProved},
+		"rewritten-unproved": {SHA: oldUnproved},
+		"unmapped":           {SHA: unmapped},
 	}
 
 	waits, err := unprovedBlockersFromCommits(context.Background(), f.root, green, tip, states, edges, commits)
@@ -717,7 +717,7 @@ func TestUnprovedBlockersBatchWorksWithGather(t *testing.T) {
 		{Target: "b2", Kind: item.EdgeKindBlockedBy},
 		{Target: "b3", Kind: item.EdgeKindBlockedBy},
 	}}
-	commits := map[string]landedBlockerCommit{"b1": {sha: s1}, "b2": {sha: s2}, "b3": {sha: s3}}
+	commits := map[string]landedBlockerCommit{"b1": {SHA: s1}, "b2": {SHA: s2}, "b3": {SHA: s3}}
 
 	s := gatheredStore(t)
 	logPath := wrapGitLog(t)

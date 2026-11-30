@@ -1,83 +1,26 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
-	"os/exec"
-	"sort"
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-land/land"
-	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const dirtyHeldKind = "drain.trunk-path-dirty"
-
-var errDirtyHeld = errors.New("landing waits on owner content")
 
 type dirtyHold struct {
 	Root      string    `json:"root"`
 	Candidate Candidate `json:"candidate"`
 }
 
-func init() {
-	if err := event.Register(dirtyHeldKind, Utility); err != nil {
-		panic(err)
-	}
-}
-
-func dirtyReason(paths []string) string {
-	paths = append([]string(nil), paths...)
-	sort.Strings(paths)
-	return ReasonTrunkPathDirty + ": " + strings.Join(paths, ", ")
-}
-
 // Recheck the candidate's change reapplied onto today's trunk, never the stale
 // original path set. A conflict must reach Land's conflict handling; it is not
 // evidence that owner dirt is still blocking a clean landing.
 func (h *dirtyHold) paths(ctx context.Context) ([]string, error) {
-	ref := h.Candidate.BaseRef
-	if ref == "" {
-		ref = trunkBranchFor(h.Root)
-	}
-	trunk, err := boundaryGit(ctx, h.Root, "rev-parse", "--verify", ref+"^{commit}")
-	if err != nil {
-		return nil, err
-	}
-	trunk = strings.TrimSpace(trunk)
-	cmd := exec.CommandContext(ctx, "git", "-C", h.Root, "merge-tree", "--write-tree", "--merge-base="+h.Candidate.BaseSHA, trunk, h.Candidate.HeadSHA)
-	cmd.Env = boundaryGitEnv()
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 && bytes.Contains(out, []byte("CONFLICT")) {
-			return nil, nil // Retry Land so it records and routes the conflict.
-		}
-		return nil, Externalf("reapplying retained candidate %s onto %s: %v: %s", h.Candidate.RunID, trunk, err, strings.TrimSpace(stderr.String()))
-	}
-	tree, _, _ := strings.Cut(string(out), "\n")
-	if tree == "" {
-		return nil, Externalf("reapplying retained candidate %s answered no tree", h.Candidate.RunID)
-	}
-	// The same prediction the lander makes: only a conflict between the owner's content
-	// and the landed result holds the landing. Dirt that restores cleanly does not.
-	landTrunk, err := land.OpenTrunk(h.Root)
-	if err != nil {
-		return nil, Externalf("opening the trunk of %s: %v", h.Root, err)
-	}
-	paths, err := landTrunk.PredictOwner(ref, trunk, tree)
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(paths)
-	return paths, nil
+	return lanepool.DirtyHoldPaths(ctx, h.Root, h.Candidate.BaseRef, h.Candidate.BaseSHA, h.Candidate.HeadSHA, h.Candidate.RunID)
 }
 
 func (l *Loop) holdDirty(ctx context.Context, c Candidate, paths []string) error {

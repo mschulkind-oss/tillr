@@ -878,11 +878,11 @@ func TestSnapshotWorkInventoriesUntrackedAndSkipsSpecialFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("snapshotWork: %v", err)
 	}
-	u := snap.untracked
+	u := snap.Untracked
 	if u.Files != 3 || u.Bytes != 15 || len(u.TopDirs) == 0 || u.TopDirs[0] != "out" {
 		t.Fatalf("inventory = %+v", u)
 	}
-	if len(snap.files) != 3 {
-		t.Fatalf("files = %+v, want the three regular files", snap.files)
+	if len(snap.Files) != 3 {
+		t.Fatalf("files = %+v, want the three regular files", snap.Files)
 	}
 }

@@ -2,96 +2,13 @@ package drain
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-run/run"
-	"github.com/mschulkind-oss/tillr/event"
-	"github.com/mschulkind-oss/tillr/record"
-	"github.com/mschulkind-oss/tillr/store"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 )
-
-// The lane conditions a staging refusal names. A lane-owned refusal is about the lane's own
-// state, never the item offered it: the next item offered that lane would be refused the
-// same way, so the lane — not the item — leaves rotation.
-
-const (
-	// laneRefusedKind records a lane taken out of rotation, once per condition: its
-	// object is the lane, and its payload is laneRefusal.
-	laneRefusedKind = "drain.lane-refused"
-	// laneRestoredKind records that lane back in rotation: it staged again.
-	laneRestoredKind = "drain.lane-restored"
-)
-
-// laneRecheckInterval is how long an unchanged lane stays out of rotation before the loop
-// stages it again to see whether the condition still holds. A lane whose HEAD, branch or
-// status changes is re-checked on the next pass instead.
-const laneRecheckInterval = 10 * time.Minute
-
-func init() {
-	for _, kind := range []string{laneRefusedKind, laneRestoredKind} {
-		if err := event.Register(kind, Utility); err != nil {
-			panic(err)
-		}
-	}
-}
-
-// LaneRefusalError is a staging refusal the lane's own state caused. It keeps the external
-// exit class a face answering one item reports, and adds what an operator needs: the lane,
-// the condition and the remedy.
-type LaneRefusalError struct {
-	*ExitError
-	LaneID        string
-	Reason        string
-	Remedy        string
-	LeftBy        string
-	ExcludedRunID string
-}
-
-func (e *LaneRefusalError) Unwrap() error { return e.ExitError }
-
-// laneRefusalf is the lane-refusal constructor.
-func laneRefusalf(lane, reason, remedy, format string, args ...any) error {
-	return &LaneRefusalError{
-		ExitError: &ExitError{Code: record.ExitExternal, Msg: fmt.Sprintf(format, args...)},
-		LaneID:    lane, Reason: reason, Remedy: remedy,
-	}
-}
-
-// unlandedLaneRefusal is refuseUnlandedCommit's refusal.
-func unlandedLaneRefusal(lane, sha, base string) error {
-	return laneRefusalf(lane, ReasonLaneUnlandedChange,
-		"land the change, or reset the lane deliberately (tillr-drain README, \"Resetting a lane\")",
-		"lane %s holds a change nobody landed: %s is not on the base %s, and staging does not reset a candidate. Land it, or reset the lane deliberately",
-		lane, sha, base)
-}
-
-func asLaneRefusal(err error) *LaneRefusalError {
-	var e *LaneRefusalError
-	if errors.As(err, &e) {
-		return e
-	}
-	return nil
-}
-
-// laneRefusal is drain.lane-refused's payload.
-// Existing drain.lane-refused events carried only lane_id, reason, detail and remedy;
-// left_by is the single added field attributing which run/item left the work, while
-// drain.lane-restored ({"lane_id": lane}) remains unchanged.
-type laneRefusal struct {
-	LaneID string `json:"lane_id"`
-	Reason string `json:"reason"`
-	Detail string `json:"detail"`
-	Remedy string `json:"remedy"`
-	LeftBy string `json:"left_by"`
-}
 
 // laneCondition is one lane's refusal as this loop session knows it. Out is whether the lane
 // is out of rotation now; a condition stays known after a re-check puts the lane back, so a
@@ -260,44 +177,11 @@ func (l *Loop) laneWorktreeClean(ctx context.Context, lane string) bool {
 	if l.cfg.LaneRoot == "" {
 		return false
 	}
-	worktree := l.lanePath(lane)
-	if _, err := os.Stat(worktree); err != nil {
-		return false
-	}
-	cleanDir := func(dir string) bool {
-		cmd := exec.CommandContext(ctx, "git", "-C", dir, "status", "--porcelain", "--untracked-files=all")
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-		out, err := cmd.Output()
-		return err == nil && strings.TrimSpace(string(out)) == ""
-	}
-	if !cleanDir(worktree) {
-		return false
-	}
-	if target := l.laneTarget(lane); target != worktree {
-		if _, err := os.Stat(target); err == nil && !cleanDir(target) {
-			return false
-		}
-	}
-	return true
-}
-
-// LaneProber is a Stager that can answer whether a lane's own state still refuses staging,
-// without a claim, a run or a write. It reports the lane-owned refusal, or nil when the lane
-// would stage.
-type LaneProber interface {
-	ProbeLane(ctx context.Context, lane, base string) error
-}
-
-// ProbeLane is refuseUnlandedCommit on the lane's worktree: the one lane-owned refusal that
-// persists with no change to the lane itself, because only the trunk moving can clear it.
-func (s *LaneStager) ProbeLane(ctx context.Context, lane, base string) error {
-	return s.refuseUnlandedCommit(ctx, StageSpec{LaneID: lane, BaseSHA: base}, filepath.Join(s.LaneRoot, lane, WorktreeDir))
+	return lanepool.LaneWorktreeClean(ctx, l.lanePath(lane), l.laneTarget(lane))
 }
 
 // laneStillRefuses re-checks a lane out of rotation for an unlanded change before it is
-// offered again. An allocation made only to learn that the lane still refuses is an attempt
-// number and a pass spent on no work, so a stager that can probe is asked first. A probe
-// that cannot answer returns the lane to rotation, where staging decides as it always did.
+// offered again.
 func (l *Loop) laneStillRefuses(ctx context.Context, lane string, c *laneCondition) bool {
 	if c.reason != ReasonLaneUnlandedChange {
 		return false
@@ -315,10 +199,7 @@ func (l *Loop) laneStillRefuses(ctx context.Context, lane string, c *laneConditi
 }
 
 // laneHeadRetained answers whether a lane refused for holding an unlanded change now holds
-// a commit that is retained elsewhere: a run pin contains its HEAD, or trunk does. Pinning
-// an offered commit changes neither the lane's HEAD nor its status, so the fingerprint
-// cannot see it, yet staging now clears such a copy (clearableLaneCopy) instead of
-// refusing it. The lane returns to rotation, and its next staging is the re-check.
+// a commit that is retained elsewhere: a run pin contains its HEAD, or trunk does.
 func (l *Loop) laneHeadRetained(ctx context.Context, lane string, c *laneCondition) bool {
 	if c.reason != ReasonLaneUnlandedChange {
 		return false
@@ -347,82 +228,21 @@ func (l *Loop) loadLaneConditions(ctx context.Context) error {
 	if l.laneConditions == nil {
 		l.laneConditions = map[string]*laneCondition{}
 	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
+	loaded, err := lanepool.LoadLaneConditionEvents(ctx, l.cfg.Store)
 	if err != nil {
 		return err
 	}
-	defer s.Close()
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind, object_id, payload FROM events WHERE kind IN (?, ?) AND object_type = 'lane' ORDER BY seq`, laneRefusedKind, laneRestoredKind)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var kind, lane string
-			var raw []byte
-			if err := rows.Scan(&kind, &lane, &raw); err != nil {
-				return err
-			}
-			if kind == laneRestoredKind {
-				delete(l.laneConditions, lane)
-				continue
-			}
-			var p laneRefusal
-			if err := json.Unmarshal(raw, &p); err != nil {
-				return err
-			}
-			l.laneConditions[lane] = &laneCondition{reason: p.Reason, detail: p.Detail, remedy: p.Remedy, leftBy: p.LeftBy, recorded: true}
-		}
-		return rows.Err()
-	})
-	l.laneConditionsLoaded = err == nil
-	return err
+	for lane, c := range loaded {
+		l.laneConditions[lane] = &laneCondition{reason: c.Reason, detail: c.Detail, remedy: c.Remedy, leftBy: c.LeftBy, recorded: c.Recorded}
+	}
+	l.laneConditionsLoaded = true
+	return nil
 }
 
 // laneFingerprint is what a re-check compares: the lane worktree's HEAD and status,
-// lane branch, and any other worktree holding that branch. It reads with optional locks
-// off, so a fingerprint never writes the index.
+// lane branch, and any other worktree holding that branch.
 func (l *Loop) laneFingerprint(ctx context.Context, lane string) string {
-	read := func(dir string, args ...string) string {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
-		out, err := cmd.Output()
-		if err != nil {
-			return "error"
-		}
-		return strings.TrimSpace(string(out))
-	}
-	worktree := l.lanePath(lane)
-	branch := LaneBranch(l.cfg.LaneRoot, lane)
-	holder, err := branchHolder(ctx, l.cfg.Root, branch, worktree)
-	if err != nil {
-		holder = "error"
-	}
-	return strings.Join([]string{
-		read(worktree, "rev-parse", "HEAD"),
-		read(worktree, "status", "--porcelain"),
-		read(l.cfg.Root, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch),
-		holder,
-	}, "\x00")
-}
-
-// appendLaneEvent appends one event whose object is a lane.
-func appendLaneEvent(ctx context.Context, storePath, kind, lane string, payload any, at time.Time) error {
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-	s, err := store.Open(ctx, storePath, true)
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	id := lane
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Append(event.Event{Kind: kind, ObjectType: "lane", ObjectID: &id, Payload: body, At: at})
-		return err
-	})
+	return lanepool.LaneFingerprint(ctx, l.cfg.Root, l.lanePath(lane), LaneBranch(l.cfg.LaneRoot, lane), branchHolder)
 }
 
 // outLanes answers the lanes a refusal has taken out of rotation.
@@ -438,143 +258,10 @@ func (l *Loop) outLanes() map[string]bool {
 	return out
 }
 
-func formatLeftBy(runID, itemID string) string {
-	runID = strings.TrimSpace(runID)
-	itemID = strings.TrimSpace(itemID)
-	switch {
-	case runID != "" && itemID != "":
-		return fmt.Sprintf("%s (%s)", runID, itemID)
-	case runID != "":
-		return runID
-	case itemID != "":
-		return itemID
-	default:
-		return "unknown"
-	}
-}
-
 func (l *Loop) resolveLaneLeftBy(ctx context.Context, lane, excludedRunID string) string {
-	if l.cfg.Store == "" || lane == "" {
-		return "unknown"
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return "unknown"
-	}
-	defer s.Close()
-	var runID, itemID string
-	_ = s.ReadTx(ctx, func(r *store.Reader) error {
-		runID, itemID = lookupLaneLeftBy(r, lane, excludedRunID)
-		return nil
-	})
-	return formatLeftBy(runID, itemID)
-}
-
-func lookupLaneLeftBy(r *store.Reader, lane, excludedRunID string) (string, string) {
-	var runID, itemID string
-	err := r.QueryRow(
-		`SELECT run_id, COALESCE(item_id, '') FROM runs WHERE lane_id = ? AND (? = '' OR run_id != ?) ORDER BY event_seq DESC, rowid DESC LIMIT 1`,
-		lane, excludedRunID, excludedRunID,
-	).Scan(&runID, &itemID)
-	if err == nil && (runID != "" || itemID != "") {
-		return runID, itemID
-	}
-
-	rows, err := r.Query(
-		`SELECT payload FROM events WHERE kind = ? AND object_type = 'lane' AND object_id = ? ORDER BY seq DESC`,
-		run.AllocateKind, lane,
-	)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if scanErr := rows.Scan(&raw); scanErr != nil {
-				break
-			}
-			var p struct {
-				RunID  string `json:"run_id"`
-				ItemID string `json:"item_id"`
-			}
-			if jsonErr := json.Unmarshal(raw, &p); jsonErr != nil {
-				continue
-			}
-			if excludedRunID != "" && p.RunID == excludedRunID {
-				continue
-			}
-			if p.RunID != "" || p.ItemID != "" {
-				return p.RunID, p.ItemID
-			}
-		}
-	}
-
-	runID, itemID = "", ""
-	err = r.QueryRow(
-		`SELECT COALESCE(run_id, ''), item_id FROM dispatches WHERE lane_id = ? AND (? = '' OR COALESCE(run_id, '') != ?) ORDER BY dispatched_at DESC, rowid DESC LIMIT 1`,
-		lane, excludedRunID, excludedRunID,
-	).Scan(&runID, &itemID)
-	if err == nil && (runID != "" || itemID != "") {
-		return runID, itemID
-	}
-
-	return "", ""
+	return lanepool.ResolveLaneLeftBy(ctx, l.cfg.Store, lane, excludedRunID)
 }
 
 func (l *Loop) resolveRunLeftBy(ctx context.Context, lane, runID string) string {
-	if runID == "" {
-		return "unknown"
-	}
-	if l.cfg.Store == "" {
-		return formatLeftBy(runID, "")
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return formatLeftBy(runID, "")
-	}
-	defer s.Close()
-	var itemID string
-	_ = s.ReadTx(ctx, func(r *store.Reader) error {
-		itemID = lookupRunItemID(r, lane, runID)
-		return nil
-	})
-	return formatLeftBy(runID, itemID)
-}
-
-func lookupRunItemID(r *store.Reader, lane, runID string) string {
-	if runID == "" {
-		return ""
-	}
-	var itemID string
-	if err := r.QueryRow(`SELECT COALESCE(item_id, '') FROM runs WHERE run_id = ? LIMIT 1`, runID).Scan(&itemID); err == nil && itemID != "" {
-		return itemID
-	}
-	rows, err := r.Query(
-		`SELECT payload FROM events WHERE kind = ? AND object_type = 'lane' AND object_id = ? ORDER BY seq DESC`,
-		run.AllocateKind, lane,
-	)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var raw []byte
-			if scanErr := rows.Scan(&raw); scanErr != nil {
-				break
-			}
-			var p struct {
-				RunID  string `json:"run_id"`
-				ItemID string `json:"item_id"`
-			}
-			if jsonErr := json.Unmarshal(raw, &p); jsonErr != nil {
-				continue
-			}
-			if p.RunID == runID && p.ItemID != "" {
-				return p.ItemID
-			}
-		}
-	}
-	if err := r.QueryRow(
-		`SELECT item_id FROM dispatches WHERE run_id = ? ORDER BY dispatched_at DESC, rowid DESC LIMIT 1`,
-		runID,
-	).Scan(&itemID); err == nil && itemID != "" {
-		return itemID
-	}
-	return ""
+	return lanepool.ResolveRunLeftBy(ctx, l.cfg.Store, lane, runID)
 }

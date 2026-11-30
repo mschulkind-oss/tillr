@@ -1,4 +1,4 @@
-package drain
+package lanepool
 
 import (
 	"context"
@@ -6,37 +6,41 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// preservedLaneDirtyCovered permits discarding only dirty bytes already retained
+// PreservedLaneDirtyCovered permits discarding only dirty bytes already retained
 // for this checkout's original run. Incoming item ownership is irrelevant: the
 // committed head is admitted separately by refuseUnlandedCommit.
-func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktree string) (bool, error) {
-	if s.Store == "" {
+func (h RepoHost) PreservedLaneDirtyCovered(ctx context.Context, lane, worktree string) (bool, error) {
+	if h.Store == "" {
 		return false, nil
 	}
-	db, err := store.OpenRead(ctx, s.Store)
+	db, err := store.OpenRead(ctx, h.Store)
 	if err != nil {
 		return false, err
 	}
-	var saved []PreservedWork
-	err = db.ReadTx(ctx, func(r *store.Reader) error { var err error; saved, err = ReadPreservedWork(r); return err })
+	var saved []preserved.PreservedWork
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		saved, err = preserved.ReadPreservedWork(r)
+		return err
+	})
 	db.Close()
 	if err != nil {
 		return false, err
 	}
-	head, err := s.git(ctx, worktree, "rev-parse", "HEAD")
+	head, err := h.git(ctx, worktree, "rev-parse", "HEAD")
 	if err != nil {
 		return false, err
 	}
-	l := &Loop{cfg: LoopConfig{Root: s.Root, LaneRoot: s.LaneRoot, Store: s.Store}}
-	if filepath.Clean(l.laneTarget(lane)) != filepath.Clean(worktree) {
+	if filepath.Clean(h.laneTarget(lane)) != filepath.Clean(worktree) {
 		return false, nil
 	}
 	// clearWorktree removes ignored files too, but preservation never snapshots
 	// them. Their presence cannot borrow a proof about the visible dirty paths.
-	ignored, err := s.git(ctx, worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	ignored, err := h.git(ctx, worktree, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
 	if err != nil {
 		return false, err
 	}
@@ -44,30 +48,30 @@ func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktr
 		return false, nil
 	}
 	for _, p := range saved {
-		if p.Pruned || p.LaneID != lane || p.RunID == "" || p.Ref != preservedPrefix+p.RunID || (filepath.Clean(p.Repository) != filepath.Clean(s.Root) && filepath.Clean(p.Repository) != filepath.Clean(worktree)) {
+		if p.Pruned || p.LaneID != lane || p.RunID == "" || p.Ref != PreservedPrefix+p.RunID || (filepath.Clean(p.Repository) != filepath.Clean(h.Root) && filepath.Clean(p.Repository) != filepath.Clean(worktree)) {
 			continue
 		}
-		parent, err := s.git(ctx, worktree, "rev-parse", "--verify", p.Ref+"^1")
+		parent, err := h.git(ctx, worktree, "rev-parse", "--verify", p.Ref+"^1")
 		if err != nil || strings.TrimSpace(parent) != strings.TrimSpace(head) {
 			continue
 		}
 		if p.FilesOmitted > 0 || p.IndexFilesOmit > 0 {
 			// The event caps its lists; the commit message holds the full record.
-			body, err := s.git(ctx, worktree, "show", "-s", "--format=%B", p.Ref)
+			body, err := h.git(ctx, worktree, "show", "-s", "--format=%B", p.Ref)
 			if err != nil {
 				continue
 			}
-			var full PreservedWork
+			var full preserved.PreservedWork
 			if json.Unmarshal([]byte(body), &full) != nil {
 				continue
 			}
 			p.Files, p.IndexFiles = full.Files, full.IndexFiles
 		}
-		snapshot, err := l.snapshotWork(ctx, lane, p.RunID)
+		snapshot, err := h.SnapshotWork(ctx, lane, p.RunID)
 		if err != nil {
 			return false, err
 		}
-		if snapshot.indexNote != "" || len(snapshot.unmerged) != 0 || !preservedPathsCover(p.Files, snapshot.files) {
+		if snapshot.IndexNote != "" || len(snapshot.Unmerged) != 0 || !PreservedPathsCover(p.Files, snapshot.Files) {
 			continue
 		}
 		indexRef, indexFiles := p.IndexRef, p.IndexFiles
@@ -77,13 +81,13 @@ func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktr
 		if indexRef != p.Ref && indexRef != p.Ref+"^2" {
 			continue
 		}
-		if !preservedPathsCover(indexFiles, snapshot.indexFiles) {
+		if !PreservedPathsCover(indexFiles, snapshot.IndexFiles) {
 			continue
 		}
-		if err := l.snapshotCovered(ctx, worktree, p.Ref, snapshot.tree, snapshot.files); err != nil {
+		if err := h.SnapshotCovered(ctx, worktree, p.Ref, snapshot.Tree, snapshot.Files); err != nil {
 			continue
 		}
-		if err := l.snapshotCovered(ctx, worktree, indexRef, snapshot.indexTree, snapshot.indexFiles); err != nil {
+		if err := h.SnapshotCovered(ctx, worktree, indexRef, snapshot.IndexTree, snapshot.IndexFiles); err != nil {
 			continue
 		}
 		return true, nil
@@ -91,7 +95,7 @@ func (s *LaneStager) preservedLaneDirtyCovered(ctx context.Context, lane, worktr
 	return false, nil
 }
 
-func preservedPathsCover(saved, current []PreservedFile) bool {
+func PreservedPathsCover(saved, current []preserved.PreservedFile) bool {
 	paths := map[string]bool{}
 	for _, file := range saved {
 		paths[file.Path] = true

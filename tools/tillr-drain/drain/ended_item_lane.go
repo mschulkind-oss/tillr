@@ -1,44 +1,23 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
-	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
-	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
-)
-
-const (
-	// endedWorkPrefix names commits holding uncommitted work left in a lane when its
-	// item ended for good (closed, resolved-elsewhere, landed, or another finished state).
-	// Unlike refs/tillr/preserved/, sweepRefs never deletes these refs automatically.
-	endedWorkPrefix = "refs/tillr/ended/"
-	// endedWorkSavedKind records uncommitted work saved from an ended item's lane before
-	// restoring the lane's worktree.
-	endedWorkSavedKind = "drain.ended-work-saved"
-	// endedWorktreeCollectedKind records deletion of an ended item's worktree and/or
-	// scratch (or an ended run's scratch under a pool lane).
-	endedWorktreeCollectedKind = "drain.ended-worktree-collected"
-	// endedWorktreeCollectFailedKind records a directory that could not be deleted during
-	// ended-item collection and was left in place to retry on a later pass.
-	endedWorktreeCollectFailedKind = "drain.ended-worktree-collect-failed"
 )
 
 // preservedScratchFiles names files that a drain reader may read from a run's scratch
@@ -53,33 +32,6 @@ var preservedScratchFiles = []string{
 	evalOutputFile,
 	commentRepliesFile,
 }
-
-func init() {
-	for _, kind := range []string{endedWorkSavedKind, endedWorktreeCollectedKind, endedWorktreeCollectFailedKind} {
-		if err := event.Register(kind, Utility); err != nil {
-			panic(err)
-		}
-	}
-}
-
-// EndedWorktreeCollected is drain.ended-worktree-collected's payload.
-type EndedWorktreeCollected struct {
-	ItemID    string   `json:"item_id"`
-	ItemState string   `json:"item_state"`
-	LaneID    string   `json:"lane_id"`
-	Deleted   []string `json:"deleted"`
-}
-
-// EndedWorktreeCollectFailed is drain.ended-worktree-collect-failed's payload.
-type EndedWorktreeCollectFailed struct {
-	ItemID    string `json:"item_id"`
-	ItemState string `json:"item_state"`
-	LaneID    string `json:"lane_id"`
-	Directory string `json:"directory"`
-	Reason    string `json:"reason"`
-}
-
-type EndedWorkSaved = preserved.EndedWorkSaved
 
 // terminalItemState answers the item's state and whether it has ended for good (any
 // finished state in the store's definition, or removed from items).
@@ -167,7 +119,7 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 	if err != nil {
 		return false, err
 	}
-	if len(snapshot.files) == 0 && len(snapshot.indexFiles) == 0 {
+	if len(snapshot.Files) == 0 && len(snapshot.IndexFiles) == 0 {
 		return false, nil
 	}
 	ref := endedWorkPrefix + runID
@@ -193,14 +145,14 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		if p.RunID != runID || p.Ref != ref {
 			return false, Externalf("saved ended work ref %s names a different run", ref)
 		}
-		if err := l.snapshotCovered(ctx, target, ref, snapshot.tree, snapshot.files); err != nil {
+		if err := l.snapshotCovered(ctx, target, ref, snapshot.Tree, snapshot.Files); err != nil {
 			return false, err
 		}
 		indexRef := p.IndexRef
 		if indexRef == "" {
 			indexRef = ref
 		}
-		if err := l.snapshotCovered(ctx, target, indexRef, snapshot.indexTree, snapshot.indexFiles); err != nil {
+		if err := l.snapshotCovered(ctx, target, indexRef, snapshot.IndexTree, snapshot.IndexFiles); err != nil {
 			return false, err
 		}
 		if p.KeptFiles == 0 && (len(p.Files) > 0 || len(p.IndexFiles) > 0) {
@@ -215,7 +167,7 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		if itemState == "" {
 			itemState = "closed"
 		}
-		hasSeparateIndex := snapshot.indexTree != snapshot.head && snapshot.indexTree != snapshot.tree
+		hasSeparateIndex := snapshot.IndexTree != snapshot.Head && snapshot.IndexTree != snapshot.Tree
 		keptFiles, keptBytes, err := l.measureEndedWorkKept(ctx, target, snapshot, hasSeparateIndex)
 		if err != nil {
 			return false, err
@@ -230,34 +182,34 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 			Reason:     reason,
 			KeptFiles:  keptFiles,
 			KeptBytes:  keptBytes,
-			Files:      snapshot.files,
-			Summary:    snapshot.summary,
-			Unmerged:   snapshot.unmerged,
+			Files:      snapshot.Files,
+			Summary:    snapshot.Summary,
+			Unmerged:   snapshot.Unmerged,
 
-			UntrackedFiles:   snapshot.untracked.Files,
-			UntrackedBytes:   snapshot.untracked.Bytes,
-			TopUntrackedDirs: snapshot.untracked.TopDirs,
-			SkippedSpecial:   snapshot.untracked.Skipped,
+			UntrackedFiles:   snapshot.Untracked.Files,
+			UntrackedBytes:   snapshot.Untracked.Bytes,
+			TopUntrackedDirs: snapshot.Untracked.TopDirs,
+			SkippedSpecial:   snapshot.Untracked.Skipped,
 		}
 		if same, ok := l.sharesRepository(ctx, target); ok && same {
 			p.Repository = l.cfg.Root
 		}
-		args := []string{"commit-tree", snapshot.tree, "-p", snapshot.head}
+		args := []string{"commit-tree", snapshot.Tree, "-p", snapshot.Head}
 		if hasSeparateIndex {
-			staged, err := l.git(ctx, target, "commit-tree", snapshot.indexTree, "-p", snapshot.head, "-m", "Staged contents of ended item run "+runID)
+			staged, err := l.git(ctx, target, "commit-tree", snapshot.IndexTree, "-p", snapshot.Head, "-m", "Staged contents of ended item run "+runID)
 			if err != nil {
 				return false, err
 			}
 			args = append(args, "-p", strings.TrimSpace(staged))
 			p.IndexRef = ref + "^2"
-			p.IndexFiles = snapshot.indexFiles
-			p.Summary += "; staged index: " + snapshot.indexSummary
+			p.IndexFiles = snapshot.IndexFiles
+			p.Summary += "; staged index: " + snapshot.IndexSummary
 		}
-		if len(snapshot.unmerged) > 0 {
-			p.Summary += "; unmerged in the lane's index: " + strings.Join(snapshot.unmerged, ", ") + " (kept as the working copy has them)"
+		if len(snapshot.Unmerged) > 0 {
+			p.Summary += "; unmerged in the lane's index: " + strings.Join(snapshot.Unmerged, ", ") + " (kept as the working copy has them)"
 		}
-		if snapshot.indexNote != "" {
-			p.Summary += "; " + snapshot.indexNote
+		if snapshot.IndexNote != "" {
+			p.Summary += "; " + snapshot.IndexNote
 		}
 		if err := l.writeEndedWorkRef(ctx, target, p, args...); err != nil {
 			return false, err
@@ -274,125 +226,6 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 		l.reportf("loop: saved uncommitted work from ended item %s (%s) on %s at %s: %s\n", p.ItemID, p.ItemState, lane, p.Ref, p.Summary)
 	}
 	return true, nil
-}
-
-func (l *Loop) writeEndedWorkRef(ctx context.Context, target string, p EndedWorkSaved, args ...string) error {
-	body, err := json.Marshal(p)
-	if err != nil {
-		return err
-	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", target}, args...)...)
-	cmd.Stdin = bytes.NewReader(body)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	sha, err := cmd.Output()
-	if err != nil {
-		return Externalf("writing %s (%d files, %d staged files): git commit-tree in %s: %v: %s", p.Ref, len(p.Files), len(p.IndexFiles), target, err, strings.TrimSpace(stderr.String()))
-	}
-	_, err = l.git(ctx, target, "update-ref", p.Ref, strings.TrimSpace(string(sha)), "")
-	return err
-}
-
-func (l *Loop) measureEndedWorkKept(ctx context.Context, target string, snapshot workSnapshot, includeIndex bool) (int64, int64, error) {
-	seenPaths := map[string]struct{}{}
-	workBlobs := map[string]string{}
-	var blobRefs []string
-
-	collectTree := func(tree string, isIndex bool) error {
-		out, err := l.git(ctx, target, "--no-optional-locks", "diff", "--raw", "--full-index", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", snapshot.head, tree)
-		if err != nil {
-			return err
-		}
-		for out != "" {
-			meta, rest, ok := strings.Cut(out, "\x00")
-			if !ok {
-				return fmt.Errorf("ended work size: incomplete raw diff metadata")
-			}
-			path, rest, ok := strings.Cut(rest, "\x00")
-			if !ok {
-				return fmt.Errorf("ended work size: incomplete raw diff path")
-			}
-			out = rest
-			fields := strings.Fields(strings.TrimPrefix(meta, ":"))
-			if len(fields) < 5 {
-				return fmt.Errorf("ended work size: malformed raw diff entry %q", meta)
-			}
-			dstMode, dstSHA := fields[1], fields[3]
-			seenPaths[path] = struct{}{}
-			if dstMode == "000000" || dstMode == "160000" || strings.Trim(dstSHA, "0") == "" {
-				continue
-			}
-			if !isIndex {
-				workBlobs[path] = dstSHA
-				blobRefs = append(blobRefs, dstSHA)
-			} else if workBlobs[path] != dstSHA {
-				blobRefs = append(blobRefs, dstSHA)
-			}
-		}
-		return nil
-	}
-
-	if err := collectTree(snapshot.tree, false); err != nil {
-		return 0, 0, err
-	}
-	if includeIndex && snapshot.indexTree != "" && snapshot.indexTree != snapshot.head && snapshot.indexTree != snapshot.tree {
-		if err := collectTree(snapshot.indexTree, true); err != nil {
-			return 0, 0, err
-		}
-	}
-
-	keptFiles := int64(len(seenPaths))
-	if len(blobRefs) == 0 {
-		return keptFiles, 0, nil
-	}
-
-	uniqueSHAs := make([]string, 0, len(blobRefs))
-	seenSHA := make(map[string]struct{}, len(blobRefs))
-	for _, sha := range blobRefs {
-		if _, ok := seenSHA[sha]; !ok {
-			seenSHA[sha] = struct{}{}
-			uniqueSHAs = append(uniqueSHAs, sha)
-		}
-	}
-
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "-C", target, "cat-file", "--batch-check=%(objectsize)")
-	cmd.Stdin = strings.NewReader(strings.Join(uniqueSHAs, "\n") + "\n")
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return 0, 0, Externalf("measuring ended work blobs in %s: git cat-file: %v: %s", target, err, strings.TrimSpace(stderr.String()))
-	}
-	lines := strings.Split(strings.TrimSuffix(string(out), "\n"), "\n")
-	if len(lines) != len(uniqueSHAs) {
-		return 0, 0, fmt.Errorf("measuring ended work blobs: got %d sizes for %d blobs", len(lines), len(uniqueSHAs))
-	}
-	sizes := make(map[string]int64, len(uniqueSHAs))
-	for i, line := range lines {
-		n, err := strconv.ParseInt(strings.TrimSpace(line), 10, 64)
-		if err != nil || n < 0 {
-			return 0, 0, fmt.Errorf("measuring ended work blob %s: invalid size %q", uniqueSHAs[i], line)
-		}
-		sizes[uniqueSHAs[i]] = n
-	}
-	var keptBytes int64
-	for _, sha := range blobRefs {
-		keptBytes += sizes[sha]
-	}
-	return keptFiles, keptBytes, nil
-}
-
-func (l *Loop) endedWorkRecorded(ctx context.Context, runID, ref string) (bool, error) {
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return false, err
-	}
-	defer s.Close()
-	var exists bool
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? AND json_extract(payload, '$.ref') = ?)`, endedWorkSavedKind, runID, ref).Scan(&exists)
-	})
-	return exists, err
 }
 
 var endedLaneQueryHook func(query string, args []any)
@@ -546,141 +379,12 @@ func (l *Loop) landingProven(ctx context.Context, trunkAfter string) (bool, erro
 	}
 }
 
-func latestLandedTrunkAfter(r *store.Reader, itemID string) (string, error) {
-	rows, err := queryEndedLaneRows(r, `SELECT trunk_after, event_seq FROM landings WHERE item_id = ? AND result = 'landed'`, itemID)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	var bestTrunk string
-	var bestSeq int64
-	found := false
-	for rows.Next() {
-		var trunk string
-		var seq int64
-		if err := rows.Scan(&trunk, &seq); err != nil {
-			return "", err
-		}
-		if !found || seq >= bestSeq {
-			bestTrunk = trunk
-			bestSeq = seq
-			found = true
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	if bestTrunk != "" {
-		if resolved, rErr := heavy.RewriteResolve(r, bestTrunk); rErr == nil && resolved != "" {
-			bestTrunk = resolved
-		}
-	}
-	return bestTrunk, nil
-}
-
-func itemHasLiveOrInterruptedNode(r *store.Reader, itemID string, leasedRunIDs, activeRunIDs map[string]bool) (bool, error) {
-	rows, err := queryEndedLaneRows(r, `SELECT run_id, outcome FROM node_runs WHERE item_id = ?`, itemID)
-	if err != nil {
-		return false, err
-	}
-	for rows.Next() {
-		var runID, outcome string
-		if err := rows.Scan(&runID, &outcome); err != nil {
-			rows.Close()
-			return false, err
-		}
-		if outcome == "" || outcome == "running" || outcome == "interrupted" || leasedRunIDs[runID] || activeRunIDs[runID] {
-			rows.Close()
-			return true, nil
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
-	}
-	rows.Close()
-
-	runRows, err := queryEndedLaneRows(r, `SELECT run_id, state FROM runs WHERE item_id = ?`, itemID)
-	if err != nil {
-		return false, err
-	}
-	for runRows.Next() {
-		var runID, state string
-		if err := runRows.Scan(&runID, &state); err != nil {
-			runRows.Close()
-			return false, err
-		}
-		if (state != run.StateExited && state != run.StateFailedToStart && state != run.StateTimedOut) || leasedRunIDs[runID] || activeRunIDs[runID] {
-			runRows.Close()
-			return true, nil
-		}
-	}
-	if err := runRows.Err(); err != nil {
-		runRows.Close()
-		return false, err
-	}
-	runRows.Close()
-	return false, nil
-}
-
 func preserveRunScratchFiles(root, scratchRunDir, runID string) error {
-	if root == "" || runID == "" {
-		return nil
-	}
-	dstDir := RunDir(root, runID)
-	for _, name := range preservedScratchFiles {
-		src := filepath.Join(scratchRunDir, name)
-		info, err := os.Stat(src)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if info.IsDir() {
-			continue
-		}
-		dst := filepath.Join(dstDir, name)
-		if _, err := os.Stat(dst); err == nil {
-			continue
-		} else if !os.IsNotExist(err) {
-			return err
-		}
-		data, err := os.ReadFile(src)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(dstDir, 0o755); err != nil {
-			return err
-		}
-		pending := dst + ".pending"
-		if err := os.WriteFile(pending, data, 0o644); err != nil {
-			return err
-		}
-		if err := os.Rename(pending, dst); err != nil {
-			return err
-		}
-	}
-	return nil
+	return lanepool.PreserveRunScratchFiles(root, scratchRunDir, runID, preservedScratchFiles)
 }
 
 func preserveLaneScratchFiles(root, subDir string) error {
-	entries, err := os.ReadDir(subDir)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if err := preserveRunScratchFiles(root, filepath.Join(subDir, e.Name()), e.Name()); err != nil {
-			return err
-		}
-	}
-	return nil
+	return lanepool.PreserveLaneScratchFiles(root, subDir, preservedScratchFiles)
 }
 
 func (l *Loop) dirHasLiveChildProcess(dir string) bool {
@@ -704,55 +408,15 @@ func (l *Loop) dirHasLiveChildProcess(dir string) bool {
 }
 
 func (l *Loop) recordCollectionCompleted(ctx context.Context, itemID, itemState, laneID string, deleted []string) {
-	p := EndedWorktreeCollected{
-		ItemID:    itemID,
-		ItemState: itemState,
-		LaneID:    laneID,
-		Deleted:   deleted,
-	}
-	if err := appendJudgment(ctx, l.cfg.Store, endedWorktreeCollectedKind, "item", itemID, p, l.cfg.Now().UTC()); err != nil {
-		l.reportf("loop: recording ended-item collection for %s: %v\n", itemID, err)
-	}
-	l.reportf("loop: collected ended item %s (%s) on %s: deleted %s\n", itemID, itemState, laneID, strings.Join(deleted, ", "))
+	lanepool.RecordCollectionCompleted(ctx, l.cfg.Store, l.cfg.Now(), itemID, itemState, laneID, deleted, l.reportf)
 }
 
 func (l *Loop) recordCollectionFailed(ctx context.Context, itemID, itemState, laneID, dir string, err error) {
-	p := EndedWorktreeCollectFailed{
-		ItemID:    itemID,
-		ItemState: itemState,
-		LaneID:    laneID,
-		Directory: dir,
-		Reason:    err.Error(),
-	}
-	if recErr := appendJudgment(ctx, l.cfg.Store, endedWorktreeCollectFailedKind, "item", itemID, p, l.cfg.Now().UTC()); recErr != nil {
-		l.reportf("loop: recording ended-item collection failure for %s: %v\n", itemID, recErr)
-	}
-	l.reportf("loop: ended item %s (%s) directory %s could not be deleted: %v\n", itemID, itemState, dir, err)
+	lanepool.RecordCollectionFailed(ctx, l.cfg.Store, l.cfg.Now(), itemID, itemState, laneID, dir, err, l.reportf)
 }
 
 func (l *Loop) deleteIdleItemLaneRow(ctx context.Context, lane string) (bool, error) {
-	if l.cfg.Store == "" || lane == "" || drainmodel.IsPoolLaneName(lane) {
-		return false, nil
-	}
-	s, err := store.Open(ctx, l.cfg.Store, true)
-	if err != nil {
-		return false, err
-	}
-	defer s.Close()
-	var deleted bool
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		res, err := tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND state != ?`, lane, run.LaneStateLeased)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		deleted = n > 0
-		return nil
-	})
-	return deleted, err
+	return lanepool.DeleteIdleItemLaneRow(ctx, l.cfg.Store, lane)
 }
 
 func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate) error {
@@ -1477,21 +1141,6 @@ func (l *Loop) restoreReclaimedLane(ctx context.Context, c endedLaneCandidate) b
 // poolLaneDirName reports whether a lane-root entry is an ordinary or express pool lane
 // directory (lane-<n>, express-<n>). Desks (desk-*) still stage under item-owned
 // worktrees, so they are not pool directories here.
-func poolLaneDirName(name string) bool {
-	return strings.HasPrefix(name, "lane-") || isExpressLane(name)
-}
-
-// poolLaneSweep is what the start-time sweep did with each pool lane directory.
-type poolLaneSweep struct {
-	Removed []string
-	Kept    []keptPoolLane
-}
-
-type keptPoolLane struct {
-	Lane   string
-	Reason string
-}
-
 // sweepPoolLaneDirs removes the pool lane directories (lane-<n>, express-<n>) left
 // under the lane root from before item-owned worktrees, once, when the loop starts.
 // Under item-owned worktrees every run takes its item's own directory, so a pool lane
@@ -1529,121 +1178,39 @@ func (l *Loop) sweepPoolLaneDirs(ctx context.Context) poolLaneSweep {
 			out.Removed = append(out.Removed, lane)
 		}
 	}
-	l.reportf("%s\n", out.line())
+	l.reportf("%s\n", out.Line())
 	return out
 }
 
-func (s poolLaneSweep) line() string {
-	removed := "none"
-	if len(s.Removed) > 0 {
-		removed = strings.Join(s.Removed, ", ")
-	}
-	kept := "none"
-	if len(s.Kept) > 0 {
-		parts := make([]string, len(s.Kept))
-		for i, k := range s.Kept {
-			parts[i] = k.Lane + " (" + k.Reason + ")"
-		}
-		kept = strings.Join(parts, ", ")
-	}
-	return fmt.Sprintf("loop: pool lane directories: removed %s (nothing needs them under item-owned worktrees); kept %s", removed, kept)
-}
-
-// preservedPoolLanes answers the pool lanes that unpruned preserved work names.
 func (l *Loop) preservedPoolLanes(ctx context.Context) map[string]string {
-	out := map[string]string{}
-	if l.cfg.Store == "" {
-		return out
-	}
-	s, err := store.OpenRead(ctx, l.cfg.Store)
-	if err != nil {
-		return nil
-	}
-	defer s.Close()
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		saved, err := ReadPreservedWork(r)
-		for _, p := range saved {
-			if !p.Pruned && poolLaneDirName(p.LaneID) {
-				out[p.LaneID] = p.RunID
-			}
-		}
-		return err
-	})
-	if err != nil {
-		return nil
-	}
-	return out
+	return lanepool.PreservedPoolLanes(ctx, l.cfg.Store)
 }
 
-// removePoolLaneDir removes one pool lane directory, or answers why it stays. A nil
-// preserved map means the preserved-work record could not be read, which keeps every
-// directory: removal is never decided on a guess.
 func (l *Loop) removePoolLaneDir(ctx context.Context, lane string, preserved map[string]string) string {
-	if preserved == nil {
-		return "preserved work could not be read"
-	}
-	if runID, ok := preserved[lane]; ok {
-		return "holds preserved work from " + runID
-	}
-	l.laneMu.Lock()
-	c, conditioned := l.laneConditions[lane]
-	l.laneMu.Unlock()
-	if conditioned {
-		return "lane condition " + c.reason
-	}
-	if l.laneForkTarget(lane) != "" {
-		return "holds a fork checkout"
-	}
-	worktree := l.lanePath(lane)
-	unlock, acquired, err := stagelaunch.AcquireStageLock(worktree)
-	if err != nil {
-		return "stage lock: " + err.Error()
-	}
-	if !acquired {
-		return "being staged"
-	}
-	defer unlock()
-	if inUse, err := l.isItemLaneInUseNow(ctx, lane, ""); err != nil {
-		return "use could not be read: " + err.Error()
-	} else if inUse {
-		return "in use by a run or pending work"
-	}
-	hasWorktree := false
-	if _, err := os.Stat(worktree); err == nil {
-		hasWorktree = true
-		status, err := l.git(ctx, worktree, "status", "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return "worktree status unreadable: " + err.Error()
-		}
-		if strings.TrimSpace(status) != "" {
-			return "worktree holds uncommitted changes"
-		}
-		head, err := l.revParse(ctx, worktree, "HEAD")
-		if err != nil || head == "" {
-			return "worktree HEAD unreadable"
-		}
-		if _, err := l.git(ctx, l.cfg.Root, "merge-base", "--is-ancestor", head, l.trunkRef()); err != nil {
-			return "HEAD " + shortSHA(head) + " is not on the trunk"
-		}
-	}
-	dir := l.laneDirPath(lane)
-	for _, sub := range []string{"scratch", "durable"} {
-		subPath := filepath.Join(dir, sub)
-		if _, err := os.Stat(subPath); err != nil {
-			continue
-		}
-		if err := preserveLaneScratchFiles(l.cfg.Root, subPath); err != nil {
-			return "saving scratch files failed: " + err.Error()
-		}
-	}
-	if hasWorktree {
-		l.noteLaneWrite(lane)
-		if err := l.deleteEndedItemWorktree(ctx, endedLaneCandidate{lane: lane}); err != nil {
-			return "removing worktree failed: " + err.Error()
-		}
-	}
-	if err := removeEndedDir(dir); err != nil {
-		return "removing directory failed: " + err.Error()
-	}
-	return ""
+	return lanepool.RemovePoolLaneDir(ctx, l.cfg.Root, lane, preserved, lanepool.PoolLaneRemoveHooks{
+		AcquireStageLock: acquireStageLockForLanepool(),
+		HasLaneCondition: func(lane string) (string, bool) {
+			l.laneMu.Lock()
+			c, ok := l.laneConditions[lane]
+			l.laneMu.Unlock()
+			if !ok {
+				return "", false
+			}
+			return c.reason, true
+		},
+		LaneForkTarget: l.laneForkTarget,
+		LanePath:       l.lanePath,
+		LaneDirPath:    l.laneDirPath,
+		IsInUseNow: func(ctx context.Context, lane string) (bool, error) {
+			return l.isItemLaneInUseNow(ctx, lane, "")
+		},
+		Git:           l.git,
+		RevParse:      l.revParse,
+		TrunkRef:      l.trunkRef,
+		NoteLaneWrite: l.noteLaneWrite,
+		DeleteWorktree: func(ctx context.Context, lane string) error {
+			return l.deleteEndedItemWorktree(ctx, endedLaneCandidate{lane: lane})
+		},
+		ScratchFiles: preservedScratchFiles,
+	})
 }

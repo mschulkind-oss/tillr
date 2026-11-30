@@ -621,7 +621,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 	}
 	if spec.preservedConflict != nil {
-		earlier += spec.preservedConflict.brief()
+		earlier += spec.preservedConflict.Brief()
 	}
 	if delivery.Kind == "both" {
 		if delivery.ForkLanded != "" {
