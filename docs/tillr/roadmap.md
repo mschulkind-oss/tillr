@@ -65,16 +65,11 @@ Second by rule 3. tillr's core still handles two things that belong to no reposi
 it: patch-series forks of an outside tool, and the report format of a judging program that no
 longer exists. Both are removed, and the first needs a seam to move behind.
 
-3. **Let a repository declare its own landing steps and item kinds.** The only extension seam
-   today is a declared gate check: one JSON file under [`tools/gate/checks/`](../../tools/gate/checks/).
-   A repository cannot declare a step that runs as part of a landing, or a kind of item with its
-   own handling, so anything of that sort has to be written into the lander and the drain.
-   - **Outcome:** a repository adds a landing step or an item kind by declaring it in its own
-     files, and tillr's core names none of them.
-   - **Next step:** a design. None exists. [The core and the landing charter](../design/tillr-core-and-git-landing.md)
-     and the unbuilt item kinds of [the idea pipeline](../design/tillr-idea-pipeline.md) are its
-     starting points.
-   - **Depends on:** nothing. Entry 4 depends on it.
+3. [Let a repository declare its own landing steps and item kinds](../design/tillr-repository-landing-steps-and-item-kinds.md):
+   ahead of fork removal (entry 4) and idea-pipeline item kinds (entry 48), which depend on this
+   seam so repository-specific landing steps and item kinds live in repository files instead of
+   the lander and the drain. Planning and builds wait on the owner's choice of what a repository
+   may declare and in which file.
 
 4. **Remove fork handling from the lander and the drain.** The core carries handling for
    patch-series forks of an outside tool that this repository does not own, and it calls a program,
@@ -497,7 +492,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Decision | Owner of the question | Blocks |
 | :--- | :--- | :--- |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| What a repository may declare: landing steps, item kinds, or both, and in which file | Unfiled; the design of entry 3 opens with it | Entries 3, 4 and 48 |
+| What a repository may declare: landing steps, item kinds, or both, and in which file | [`OQ-RL1`](../design/tillr-repository-landing-steps-and-item-kinds.md#OQ-RL1) | Entries 3, 4 and 48 |
 | Whether a run inside a lane may record evidence the gate trusts | [`OQ-ER1`](../design/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) | Entry 23 |
 | How the landing judge weighs a recorded bypass | [`OQ-LS5`](../design/tillr-lane-shims.md#OQ-LS5) | The last slice of entry 22 |
 | Which fallbacks are kept | [`OQ-FB1`](../design/tillr-fallback-inventory.md#OQ-FB1) to [`OQ-FB8`](../design/tillr-fallback-inventory.md#OQ-FB8) | Entry 34 |
