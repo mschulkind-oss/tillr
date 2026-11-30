@@ -167,6 +167,10 @@ type memEpisode struct {
 	settledSeq            sql.NullInt64
 	settledFingerprint    sql.NullString
 	settledLagPair        sql.NullString
+	settledRepo           sql.NullString
+	settledCommit         sql.NullString
+	settledRef            sql.NullString
+	settledReason         sql.NullString
 	reopenCountForItem    int64
 }
 
@@ -1123,6 +1127,10 @@ func clearMemSettlement(memEp *memEpisode) {
 	memEp.settledSeq = sql.NullInt64{}
 	memEp.settledFingerprint = sql.NullString{}
 	memEp.settledLagPair = sql.NullString{}
+	memEp.settledRepo = sql.NullString{}
+	memEp.settledCommit = sql.NullString{}
+	memEp.settledRef = sql.NullString{}
+	memEp.settledReason = sql.NullString{}
 }
 
 func (m *memoryState) reopenSettledOpenItemLocked(memEp *memEpisode, r Rule, key string, c *condition, fingerprint, lagPair, cause, itemID string, now time.Time) error {

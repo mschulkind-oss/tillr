@@ -49,6 +49,10 @@ func init() {
 		{"settled_seq", "INTEGER"},
 		{"settled_fingerprint", "TEXT"},
 		{"settled_lag_pair", "TEXT"},
+		{"settled_repo", "TEXT"},
+		{"settled_commit", "TEXT"},
+		{"settled_ref", "TEXT"},
+		{"settled_reason", "TEXT"},
 		{"reopen_count_for_item", "INTEGER NOT NULL DEFAULT 0"},
 		{"silence_id", "TEXT"},
 		{"escalated_to", "TEXT"},
@@ -125,6 +129,10 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
  settled_seq INTEGER,
  settled_fingerprint TEXT,
  settled_lag_pair TEXT,
+ settled_repo TEXT,
+ settled_commit TEXT,
+ settled_ref TEXT,
+ settled_reason TEXT,
  reopen_count_for_item INTEGER NOT NULL DEFAULT 0,
  silence_id TEXT,
  escalated_to TEXT,
@@ -1802,6 +1810,10 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 				"settled_lag_pair=NULL",
 			)
 		}
+		sets, err = appendExternalSettleResetSets(tx, sets)
+		if err != nil {
+			return err
+		}
 		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
 			return err
@@ -1861,6 +1873,10 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 				"settled_lag_pair=NULL",
 				"reopen_count_for_item=reopen_count_for_item+1",
 			)
+		}
+		sets, err = appendExternalSettleResetSets(tx, sets)
+		if err != nil {
+			return err
 		}
 		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
@@ -1931,6 +1947,10 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 				"settled_fingerprint=NULL",
 				"settled_lag_pair=NULL",
 			)
+		}
+		sets, err = appendExternalSettleResetSets(tx, sets)
+		if err != nil {
+			return err
 		}
 		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
@@ -2004,6 +2024,10 @@ func (changes *episodeChanges) reopenLagWhenSettledOpenItem(r Rule, key, id stri
 				"settled_lag_pair=NULL",
 				"reopen_count_for_item=reopen_count_for_item+1",
 			)
+		}
+		sets, err = appendExternalSettleResetSets(tx, sets)
+		if err != nil {
+			return err
 		}
 		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {
@@ -2084,6 +2108,10 @@ func (changes *episodeChanges) reopenLagWhen(r Rule, key, id string, c *conditio
 				"settled_fingerprint=NULL",
 				"settled_lag_pair=NULL",
 			)
+		}
+		sets, err = appendExternalSettleResetSets(tx, sets)
+		if err != nil {
+			return err
 		}
 		sets, err = appendTriageResetSets(tx, sets)
 		if err != nil {

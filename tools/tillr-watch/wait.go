@@ -358,6 +358,7 @@ func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {
 	fmt.Fprintf(buf, "  ack: tillr watch ack %s --by %s %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	fmt.Fprintf(buf, "  investigate: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	fmt.Fprintf(buf, "  settle: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
+	fmt.Fprintf(buf, "  settle (fix landed elsewhere): tillr watch settle %s --by %s --outcome external-fix (--repo <repo> --commit <sha> | --ref <text>) --reason <text> %s\n", alertID, shellWord(opts.owner), opts.backendFlag())
 	rulesClause := ""
 	if opts.rulesPath != "" {
 		rulesClause = " --rules " + shellWord(opts.rulesPath)

@@ -33,11 +33,70 @@ var ErrInvestigationRequired = errors.New("investigation required before settlem
 // SettleOptions configures Evaluator.Settle.
 type SettleOptions struct {
 	By       string
-	Outcome  string // "fix-rule" | "fix-fault"
+	Outcome  string // "fix-rule" | "fix-fault" | "external-fix"
 	ItemID   string
 	LinkKind string // optional: "filed" | "linked"
 	Cause    string // optional inline investigation cause
 	Evidence string // optional inline investigation evidence
+
+	// External-fix fields (D-AW14): either Repo and Commit, or Ref, plus Reason.
+	Repo   string
+	Commit string
+	Ref    string
+	Reason string
+}
+
+// OutcomeExternalFix settles an episode whose fix landed outside the store.
+const OutcomeExternalFix = "external-fix"
+
+var externalSettleColumnNames = []string{"settled_repo", "settled_commit", "settled_ref", "settled_reason"}
+
+func hasExternalSettleColumns(rd StateQuerier) (bool, error) {
+	for _, col := range externalSettleColumnNames {
+		ok, err := alertEpisodesHasColumn(rd, col)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// appendExternalSettleResetSets adds the assignments that clear a recorded
+// external-fix settlement when the store has the columns.
+func appendExternalSettleResetSets(rd StateQuerier, sets []string) ([]string, error) {
+	has, err := hasExternalSettleColumns(rd)
+	if err != nil {
+		return nil, err
+	}
+	if has {
+		sets = append(sets, "settled_repo=NULL", "settled_commit=NULL", "settled_ref=NULL", "settled_reason=NULL")
+	}
+	return sets, nil
+}
+
+func clearExternalSettle(tx StateWriter, id string) error {
+	sets, err := appendExternalSettleResetSets(tx, nil)
+	if err != nil || len(sets) == 0 {
+		return err
+	}
+	_, err = tx.Exec(`UPDATE alert_episodes SET `+strings.Join(sets, ",")+` WHERE alert_id=?`, id)
+	return err
+}
+
+// externalTarget renders the external fix as "<repo>@<commit>" or the free-text reference.
+func externalTarget(repo, commit, ref string) string {
+	if strings.TrimSpace(ref) != "" {
+		return ref
+	}
+	return repo + "@" + commit
+}
+
+// ExternalTarget renders the settle options' external fix for display.
+func (o SettleOptions) ExternalTarget() string {
+	return externalTarget(o.Repo, o.Commit, o.Ref)
 }
 
 var settlementColumnNames = []string{
@@ -80,6 +139,11 @@ type episodeAction struct {
 	settlementState    string
 	outcome            sql.NullString
 	settledBy          sql.NullString
+	settledRepo        sql.NullString
+	settledCommit      sql.NullString
+	settledRef         sql.NullString
+	settledReason      sql.NullString
+	hasExternalCols    bool
 	hasTrackingCol     bool
 	hasLagPairCol      bool
 	hasAckCols         bool
@@ -104,7 +168,11 @@ func (a episodeAction) refuse(id string) error {
 	return fmt.Errorf("alert %s is %s", id, a.state)
 }
 
-func validateStoreSettleItem(rd StateQuerier, a episodeAction, id, itemID string) error {
+func validateStoreSettleItem(rd StateQuerier, a episodeAction, id string, opts SettleOptions) error {
+	if opts.Outcome == OutcomeExternalFix {
+		return nil
+	}
+	itemID := opts.ItemID
 	srd := storeReaderOf(rd)
 	if srd == nil {
 		// A standalone state file has no items table: any non-empty external
@@ -278,7 +346,7 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 			if err := checkSettleConflict(a, id, opts); err != nil {
 				return err
 			}
-			need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol
+			need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol || (opts.Outcome == OutcomeExternalFix && !a.hasExternalCols)
 			return nil
 		}
 		if opts.Cause != "" || opts.Evidence != "" {
@@ -288,10 +356,10 @@ func (e Evaluator) NeedsSettleMigration(ctx context.Context, id string, opts Set
 		} else if a.settlementState != "investigated" {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
-		if err := validateStoreSettleItem(rd, a, id, opts.ItemID); err != nil {
+		if err := validateStoreSettleItem(rd, a, id, opts); err != nil {
 			return err
 		}
-		need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol
+		need = !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol || (opts.Outcome == OutcomeExternalFix && !a.hasExternalCols)
 		return nil
 	})
 	return need, err
@@ -301,8 +369,14 @@ func validateSettleOptions(a episodeAction, id string, opts SettleOptions) error
 	if strings.TrimSpace(opts.By) == "" {
 		return fmt.Errorf("%w: --by is required and must not be empty", a.refuse(id))
 	}
-	if opts.Outcome != "fix-rule" && opts.Outcome != "fix-fault" {
-		return fmt.Errorf("%w: --outcome must be fix-rule or fix-fault", a.refuse(id))
+	if opts.Outcome != "fix-rule" && opts.Outcome != "fix-fault" && opts.Outcome != OutcomeExternalFix {
+		return fmt.Errorf("%w: --outcome must be fix-rule or fix-fault, or external-fix", a.refuse(id))
+	}
+	if opts.Outcome == OutcomeExternalFix {
+		return validateExternalSettleOptions(a, id, opts)
+	}
+	if opts.Repo != "" || opts.Commit != "" || opts.Ref != "" || opts.Reason != "" {
+		return fmt.Errorf("%w: --repo, --commit, --ref and --reason are only accepted with --outcome external-fix", a.refuse(id))
 	}
 	if strings.TrimSpace(opts.ItemID) == "" {
 		return fmt.Errorf("%w: --item is required and must not be empty", a.refuse(id))
@@ -313,7 +387,39 @@ func validateSettleOptions(a episodeAction, id string, opts SettleOptions) error
 	return nil
 }
 
+func validateExternalSettleOptions(a episodeAction, id string, opts SettleOptions) error {
+	if opts.ItemID != "" || opts.LinkKind != "" {
+		return fmt.Errorf("%w: --item and --link-kind are not accepted with --outcome external-fix", a.refuse(id))
+	}
+	reason := strings.TrimSpace(opts.Reason)
+	if reason == "" {
+		return fmt.Errorf("%w: --reason is required and must not be empty", a.refuse(id))
+	}
+	if strings.EqualFold(reason, "unknown") {
+		return fmt.Errorf("%w: --reason must not be %q", a.refuse(id), "unknown")
+	}
+	repo, commit, ref := strings.TrimSpace(opts.Repo), strings.TrimSpace(opts.Commit), strings.TrimSpace(opts.Ref)
+	switch {
+	case ref != "" && (repo != "" || commit != ""):
+		return fmt.Errorf("%w: --ref cannot be combined with --repo or --commit", a.refuse(id))
+	case ref != "":
+	case repo == "" && commit == "":
+		return fmt.Errorf("%w: --outcome external-fix requires --repo and --commit, or --ref", a.refuse(id))
+	case repo == "" || commit == "":
+		return fmt.Errorf("%w: --repo and --commit must be given together", a.refuse(id))
+	}
+	return nil
+}
+
 func checkSettleConflict(a episodeAction, id string, opts SettleOptions) error {
+	if opts.Outcome == OutcomeExternalFix {
+		if a.settledBy.String == opts.By && a.outcome.String == opts.Outcome &&
+			a.settledRepo.String == opts.Repo && a.settledCommit.String == opts.Commit &&
+			a.settledRef.String == opts.Ref && a.settledReason.String == opts.Reason {
+			return nil
+		}
+		return fmt.Errorf("alert %s is already settled by %s (outcome=%s)", id, a.settledBy.String, a.outcome.String)
+	}
 	if a.settledBy.String == opts.By && a.outcome.String == opts.Outcome && a.trackingItemID.String == opts.ItemID {
 		return nil
 	}
@@ -456,8 +562,10 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			} else if a.settlementState != "investigated" {
 				return false, fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 			}
-			if err := validateSourceSettleItem(ctx, e.Source, a, id, opts.ItemID); err != nil {
-				return false, err
+			if opts.Outcome != OutcomeExternalFix {
+				if err := validateSourceSettleItem(ctx, e.Source, a, id, opts.ItemID); err != nil {
+					return false, err
+				}
 			}
 			if inline {
 				ep.investigatedBy = sql.NullString{String: opts.By, Valid: true}
@@ -482,6 +590,13 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			ep.settledSeq = sql.NullInt64{Int64: settledSeq, Valid: true}
 			ep.settledFingerprint = sql.NullString{String: ep.conditionFingerprint, Valid: true}
 			ep.settledLagPair = ep.trackedLagPair
+			if opts.Outcome == OutcomeExternalFix {
+				ep.trackingItemID = sql.NullString{}
+				ep.settledRepo = nullStringIfEmpty(opts.Repo)
+				ep.settledCommit = nullStringIfEmpty(opts.Commit)
+				ep.settledRef = nullStringIfEmpty(opts.Ref)
+				ep.settledReason = nullStringIfEmpty(opts.Reason)
+			}
 			return inline, nil
 		}, opts)
 	}
@@ -504,10 +619,11 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		} else if a.settlementState != "investigated" {
 			return fmt.Errorf("%w: %s", ErrInvestigationRequired, a.refuse(id))
 		}
-		if err := validateStoreSettleItem(tx, a, id, opts.ItemID); err != nil {
+		if err := validateStoreSettleItem(tx, a, id, opts); err != nil {
 			return err
 		}
-		if !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol {
+		external := opts.Outcome == OutcomeExternalFix
+		if !a.hasSettlementCols || !a.hasTrackingCol || !a.hasLagPairCol || (external && !a.hasExternalCols) {
 			return fmt.Errorf("alert %s: settlement columns missing; migrate store first", id)
 		}
 		now := e.now()
@@ -523,9 +639,16 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		if opts.LinkKind != "" {
 			linkKind = sql.NullString{String: opts.LinkKind, Valid: true}
 		}
+		itemArg := any(opts.ItemID)
+		extSet, extArgs := "", []any{}
+		if external {
+			itemArg = nil
+			extSet = ",settled_repo=?,settled_commit=?,settled_ref=?,settled_reason=?"
+			extArgs = []any{nullStringIfEmpty(opts.Repo), nullStringIfEmpty(opts.Commit), nullStringIfEmpty(opts.Ref), opts.Reason}
+		}
 		if inline {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=?,outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair WHERE alert_id=?`,
-				opts.By, now.UnixMilli(), opts.Cause, opts.Evidence, opts.Outcome, opts.ItemID, linkKind, opts.By, now.UnixMilli(), settledSeq, id); err != nil {
+			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',investigated_by=?,investigated_at=?,investigation_cause=?,investigation_evidence=?,outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
+				append(append([]any{opts.By, now.UnixMilli(), opts.Cause, opts.Evidence, opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
 				return err
 			}
 			invPayload := map[string]any{
@@ -541,8 +664,8 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 				return err
 			}
 		} else {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair WHERE alert_id=?`,
-				opts.Outcome, opts.ItemID, linkKind, opts.By, now.UnixMilli(), settledSeq, id); err != nil {
+			if _, err := tx.Exec(`UPDATE alert_episodes SET settlement_state='settled',outcome=?,tracking_item_id=?,item_link_kind=?,settled_by=?,settled_at=?,settled_seq=?,settled_fingerprint=condition_fingerprint,settled_lag_pair=tracked_lag_pair`+extSet+` WHERE alert_id=?`,
+				append(append([]any{opts.Outcome, itemArg, linkKind, opts.By, now.UnixMilli(), settledSeq}, extArgs...), id)...); err != nil {
 				return err
 			}
 		}
@@ -553,8 +676,18 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 			"severity":    a.payload["severity"],
 			"by":          opts.By,
 			"outcome":     opts.Outcome,
-			"item_id":     opts.ItemID,
 			"settled_seq": settledSeq,
+		}
+		if external {
+			settlePayload["reason"] = opts.Reason
+			if opts.Ref != "" {
+				settlePayload["ref"] = opts.Ref
+			} else {
+				settlePayload["repo"] = opts.Repo
+				settlePayload["commit"] = opts.Commit
+			}
+		} else {
+			settlePayload["item_id"] = opts.ItemID
 		}
 		if opts.LinkKind != "" {
 			settlePayload["link_kind"] = opts.LinkKind
@@ -563,8 +696,15 @@ func (e Evaluator) Settle(ctx context.Context, id string, opts SettleOptions) er
 		if err != nil {
 			return err
 		}
+		if external {
+			return nil
+		}
 		return upsertAlertItemLink(tx, id, opts.ItemID, opts.Outcome, opts.By, "", now.UnixMilli(), seq)
 	})
+}
+
+func nullStringIfEmpty(v string) sql.NullString {
+	return sql.NullString{String: v, Valid: v != ""}
 }
 
 func silenceTime(input string, now time.Time) (time.Time, error) {
@@ -639,6 +779,11 @@ func readEpisodeAction(rd StateQuerier, id string) (episodeAction, error) {
 	a.hasLagPairCol = hasLagPair
 	a.hasAckCols = hasAckedSeq && hasAckedFP && hasAckedLag
 	a.hasSettlementCols = hasSettlementCols
+	hasExternal, err := hasExternalSettleColumns(rd)
+	if err != nil {
+		return a, err
+	}
+	a.hasExternalCols = hasExternal
 	var rule, subject, severity string
 	cols := "state,condition_fingerprint,opened_seq,last_observed_seq,acked_by,acked_note"
 	dest := []any{&a.state, &a.fingerprint, &a.openedSeq, &a.lastObservedSeq, &a.ackedBy, &a.ackedNote}
@@ -653,6 +798,10 @@ func readEpisodeAction(rd StateQuerier, id string) (episodeAction, error) {
 	if hasSettlementCols {
 		cols += ",settlement_state,outcome,settled_by"
 		dest = append(dest, &a.settlementState, &a.outcome, &a.settledBy)
+	}
+	if hasSettlementCols && hasExternal {
+		cols += ",settled_repo,settled_commit,settled_ref,settled_reason"
+		dest = append(dest, &a.settledRepo, &a.settledCommit, &a.settledRef, &a.settledReason)
 	}
 	cols += ",rule_id,subject_key,severity"
 	dest = append(dest, &rule, &subject, &severity)

@@ -328,7 +328,7 @@ func (e Evaluator) NeedsRecordTriageMigration(ctx context.Context, alertID strin
 			}
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(rd, a, alertID, opts.ItemID); err != nil {
+			if err := validateStoreSettleItem(rd, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
 				return err
 			}
 		}
@@ -378,7 +378,7 @@ func (e Evaluator) RecordTriage(ctx context.Context, alertID string, opts Record
 			return fmt.Errorf("%w: alert %s is claimed by run %s, not %s", ErrTriageAlreadyClaimed, alertID, activeRun.String, opts.RunID)
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx, a, alertID, opts.ItemID); err != nil {
+			if err := validateStoreSettleItem(tx, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
 				return err
 			}
 		}
@@ -634,7 +634,7 @@ func (e Evaluator) RecordTriageFailure(ctx context.Context, alertID string, opts
 			return err
 		}
 		if opts.ItemID != "" {
-			if err := validateStoreSettleItem(tx, a, alertID, opts.ItemID); err != nil {
+			if err := validateStoreSettleItem(tx, a, alertID, SettleOptions{ItemID: opts.ItemID}); err != nil {
 				return err
 			}
 		}

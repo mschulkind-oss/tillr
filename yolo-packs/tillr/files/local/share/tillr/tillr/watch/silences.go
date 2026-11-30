@@ -823,6 +823,9 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 				WHERE alert_id = ?`, ep.id); err != nil {
 				return err
 			}
+			if err := clearExternalSettle(tx, ep.id); err != nil {
+				return err
+			}
 			if err := appendAlert(tx, ep.id, reopenedKind, now, map[string]any{
 				"alert_id":    ep.id,
 				"rule_id":     ruleID,

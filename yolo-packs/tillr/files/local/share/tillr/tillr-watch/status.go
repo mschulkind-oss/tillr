@@ -94,6 +94,13 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 		if a.Settlement != "" {
 			suffix += " settlement=" + a.Settlement
 		}
+		if a.Outcome == watch.OutcomeExternalFix {
+			target := a.SettledRef
+			if a.SettledRepo != "" {
+				target = a.SettledRepo + "@" + a.SettledCommit
+			}
+			suffix += " outcome=" + a.Outcome + " settled_by=" + jsonString(a.SettledBy) + " external=" + jsonString(target) + " reason=" + jsonString(a.SettledReason)
+		}
 		if a.UnsettledFor != "" {
 			suffix += " unsettled_for=" + a.UnsettledFor
 		}

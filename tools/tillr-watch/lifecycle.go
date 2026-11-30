@@ -18,7 +18,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	f := flag.NewFlagSet(face, flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	tgt := bindTarget(f)
-	var by, note, item, cause, evidence, outcome, linkKind string
+	var by, note, item, cause, evidence, outcome, linkKind, repo, commit, ref, reason string
 	switch face {
 	case "ack":
 		f.StringVar(&by, "by", "", "actor acknowledging the alert")
@@ -30,9 +30,13 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		f.StringVar(&evidence, "evidence", "", "concrete evidence read")
 	case "settle":
 		f.StringVar(&by, "by", "", "actor settling the alert")
-		f.StringVar(&outcome, "outcome", "", "settlement outcome (fix-rule or fix-fault)")
+		f.StringVar(&outcome, "outcome", "", "settlement outcome (fix-rule, fix-fault or external-fix)")
 		f.StringVar(&item, "item", "", "queue item ID")
 		f.StringVar(&linkKind, "link-kind", "", "link kind (filed or linked)")
+		f.StringVar(&repo, "repo", "", "external-fix: repository holding the fix")
+		f.StringVar(&commit, "commit", "", "external-fix: commit holding the fix")
+		f.StringVar(&ref, "ref", "", "external-fix: free-text reference to the fix")
+		f.StringVar(&reason, "reason", "", "external-fix: why the external fix settles the alert")
 		f.StringVar(&cause, "cause", "", "optional inline investigation cause")
 		f.StringVar(&evidence, "evidence", "", "optional inline investigation evidence")
 	}
@@ -76,6 +80,10 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		LinkKind: linkKind,
 		Cause:    cause,
 		Evidence: evidence,
+		Repo:     repo,
+		Commit:   commit,
+		Ref:      ref,
+		Reason:   reason,
 	}
 	apply := func(e watch.Evaluator) (string, error) {
 		switch face {
@@ -84,7 +92,11 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		case "investigate":
 			return "investigated", applyFailure(e.Investigate(ctx, id, by, cause, evidence))
 		default: // settle
-			return fmt.Sprintf("settled (%s -> %s)", outcome, item), applyFailure(e.Settle(ctx, id, settleOpts))
+			target := item
+			if outcome == watch.OutcomeExternalFix {
+				target = settleOpts.ExternalTarget()
+			}
+			return fmt.Sprintf("settled (%s -> %s)", outcome, target), applyFailure(e.Settle(ctx, id, settleOpts))
 		}
 	}
 	var state string

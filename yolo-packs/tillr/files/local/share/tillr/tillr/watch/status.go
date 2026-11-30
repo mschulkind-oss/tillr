@@ -79,21 +79,27 @@ type AlertTriageStatus struct {
 }
 
 type AlertStatus struct {
-	ID           string             `json:"alert_id"`
-	RuleID       string             `json:"rule_id"`
-	Subject      string             `json:"subject"`
-	State        string             `json:"state"`
-	Severity     string             `json:"severity"`
-	Opened       string             `json:"opened"`
-	Observed     int64              `json:"observed"`
-	Vars         map[string]string  `json:"vars"`
-	Settlement   string             `json:"settlement,omitempty"`
-	UnsettledFor string             `json:"unsettled_for,omitempty"`
-	EscalatedTo  string             `json:"escalated_to,omitempty"`
-	By           *string            `json:"by,omitempty"`
-	Until        string             `json:"until,omitempty"`
-	ItemID       *string            `json:"item_id,omitempty"`
-	Triage       *AlertTriageStatus `json:"triage,omitempty"`
+	ID            string             `json:"alert_id"`
+	RuleID        string             `json:"rule_id"`
+	Subject       string             `json:"subject"`
+	State         string             `json:"state"`
+	Severity      string             `json:"severity"`
+	Opened        string             `json:"opened"`
+	Observed      int64              `json:"observed"`
+	Vars          map[string]string  `json:"vars"`
+	Settlement    string             `json:"settlement,omitempty"`
+	UnsettledFor  string             `json:"unsettled_for,omitempty"`
+	Outcome       string             `json:"outcome,omitempty"`
+	SettledBy     string             `json:"settled_by,omitempty"`
+	SettledRepo   string             `json:"settled_repo,omitempty"`
+	SettledCommit string             `json:"settled_commit,omitempty"`
+	SettledRef    string             `json:"settled_ref,omitempty"`
+	SettledReason string             `json:"settled_reason,omitempty"`
+	EscalatedTo   string             `json:"escalated_to,omitempty"`
+	By            *string            `json:"by,omitempty"`
+	Until         string             `json:"until,omitempty"`
+	ItemID        *string            `json:"item_id,omitempty"`
+	Triage        *AlertTriageStatus `json:"triage,omitempty"`
 }
 
 type OwnerStatus struct {
@@ -464,6 +470,16 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if err != nil {
 		return err
 	}
+	hasExternal, err := hasExternalSettleColumns(rd)
+	if err != nil {
+		return err
+	}
+	hasExternal = hasExternal && hasSettlement
+	hasSettledBy, err := alertEpisodesHasColumn(rd, "settled_by")
+	if err != nil {
+		return err
+	}
+	hasExternal = hasExternal && hasSettledBy
 	hasTriage, err := hasTriageColumns(rd)
 	if err != nil {
 		return err
@@ -483,6 +499,9 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	}
 	if hasEscalated {
 		cols += ", COALESCE(escalated_to, '')"
+	}
+	if hasExternal {
+		cols += ", COALESCE(outcome, ''), COALESCE(settled_by, ''), COALESCE(settled_repo, ''), COALESCE(settled_commit, ''), COALESCE(settled_ref, ''), COALESCE(settled_reason, '')"
 	}
 	if hasTriage {
 		cols += ", COALESCE(NULLIF(triage_state, ''), 'untriaged'), COALESCE(triage_outcome, ''), COALESCE(triage_outcome_kind, ''), COALESCE(triage_run_id, ''), COALESCE(triage_finding, '')"
@@ -530,6 +549,10 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		if hasEscalated {
 			dest = append(dest, &escalated)
 		}
+		var ext struct{ outcome, by, repo, commit, ref, reason string }
+		if hasExternal {
+			dest = append(dest, &ext.outcome, &ext.by, &ext.repo, &ext.commit, &ext.ref, &ext.reason)
+		}
 		if hasTriage {
 			dest = append(dest, &triageState, &triageOutcome, &triageOutcomeKind, &triageRunID, &triageFinding)
 		}
@@ -548,6 +571,10 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 			alert.Settlement = "settled"
 		} else {
 			alert.Settlement = "uninvestigated"
+		}
+		if hasExternal && alert.Settlement == "settled" && ext.outcome == OutcomeExternalFix {
+			alert.Outcome, alert.SettledBy = ext.outcome, ext.by
+			alert.SettledRepo, alert.SettledCommit, alert.SettledRef, alert.SettledReason = ext.repo, ext.commit, ext.ref, ext.reason
 		}
 		if alert.Settlement != "settled" {
 			alert.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(opened)))
