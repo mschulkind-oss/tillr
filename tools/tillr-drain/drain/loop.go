@@ -1095,6 +1095,23 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 			}
 		}
 	}
+	if l.cfg.Policy != nil {
+		for _, name := range backendNames(l.cfg.Policy.Backends) {
+			if err := checkAdapterCompaction(cfg.Root, l.cfg.Policy.Backends[name].Adapter); err != nil {
+				return nil, Usagef("the policy's backend %q: %v", name, err)
+			}
+		}
+	}
+	for i, p := range l.profilePolicies {
+		if p == nil {
+			continue
+		}
+		for _, name := range backendNames(p.Backends) {
+			if err := checkAdapterCompaction(cfg.Root, p.Backends[name].Adapter); err != nil {
+				return nil, Usagef("profile policy %d backend %q: %v", i+1, name, err)
+			}
+		}
+	}
 	if err := l.selectStartupProfile(context.Background()); err != nil {
 		l.reportf("loop: startup profile selection read no stored quota facts (%v); the preferred profile starts in force\n", err)
 	}
@@ -3197,7 +3214,6 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{err: err}
 	}
 	if failedResume && !offered {
-		prepared = true
 		return l.replaceFailedDesigner(ctx, decision, record, mainSHA, tick, at, result, timing, watched, deferJudge)
 	}
 	if err := l.recordDesigner(ctx, decision, record); err != nil {

@@ -239,6 +239,12 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		// the fresh repair. Do not open it on the trunk checkout.
 		reason = "lane-unavailable"
 	}
+	if reason == ReasonSessionLost {
+		if err := l.holdItemFault(ctx, candidate, ReasonSessionLost, filepath.Join(worker.LaneDir, SessionIDFile)); err != nil {
+			return "", false, err
+		}
+		return "", false, nil
+	}
 	// Pin before resetting: the repair brief is not yet staged and its failure
 	// must leave the original candidate reachable even after garbage collection.
 	if err := l.pinCandidateHead(ctx, candidate); err != nil {

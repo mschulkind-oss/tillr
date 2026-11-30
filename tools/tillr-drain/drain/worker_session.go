@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,11 +50,11 @@ func gateBuildReturn(e *ReturnedEnding) bool {
 
 func workerSessionReason(s *WorkerSession, req *run.Request) string {
 	if s == nil || s.SessionID == "" {
-		return "session-missing"
+		return "no-worker-session"
 	}
 	id, err := ReadSessionID(s.LaneDir)
 	if err != nil || id != s.SessionID {
-		return "session-missing"
+		return ReasonSessionLost
 	}
 	if s.Backend != req.Backend || s.Route != req.Route() {
 		return "seat-changed"
@@ -251,6 +252,16 @@ func (l *Loop) gateBuildSession(ctx context.Context, c Candidate) (*WorkerSessio
 	return session, nil
 }
 
+func (l *Loop) candidateRecordIncomplete(ctx context.Context, c Candidate, detail string) error {
+	if l.cfg.Store != "" && c.ItemID != "" {
+		if err := l.holdItemFault(ctx, c, ReasonCandidateRecordIncomplete, detail); err != nil {
+			return err
+		}
+		return fmt.Errorf("%w: %s", errItemFaultHeld, detail)
+	}
+	return fmt.Errorf("%s: %s", ReasonCandidateRecordIncomplete, detail)
+}
+
 func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassification bool) (*WorkerSession, error) {
 	if c.laneReleasedForReplay() {
 		return nil, nil
@@ -294,25 +305,15 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 	if err != nil || req == nil {
 		return nil, err
 	}
-	var session string
-	if len(c.Writers) > 0 {
-		session = strings.TrimSpace(c.Writers[len(c.Writers)-1].SessionID)
+	session, err := ReadSessionID(RunDir(l.cfg.Root, writerID))
+	if err != nil || session == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", RunDir(l.cfg.Root, writerID), err))
 	}
-	if session == "" && writerID != "" {
-		if id, err := ReadSessionID(RunDir(l.cfg.Root, writerID)); err == nil {
-			session = id
-		}
+	baseRaw, err := os.ReadFile(filepath.Join(l.laneDirPath(c.LaneID), ItemBaseSHAFile))
+	if err != nil || strings.TrimSpace(string(baseRaw)) == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(l.laneDirPath(c.LaneID), ItemBaseSHAFile), err))
 	}
-	if session == "" {
-		session, err = ReadSessionID(l.laneDirPath(c.LaneID))
-		if err != nil {
-			return nil, err
-		}
-	}
-	base := l.laneBase(c.LaneID)
-	if session == "" || base == "" {
-		return nil, nil
-	}
+	base := strings.TrimSpace(string(baseRaw))
 	if c.Evaluator != nil || len(c.Writers) > 0 {
 		if err := os.WriteFile(filepath.Join(l.laneDirPath(c.LaneID), SessionIDFile), []byte(session+"\n"), 0644); err != nil {
 			return nil, err
@@ -330,7 +331,7 @@ func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassificat
 		head = c.HeadSHA
 	}
 	if head == "" {
-		head = l.headOf(ctx, c.LaneID)
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker head on candidate %s", c.RunID))
 	}
 	nodeBase := decision.NodeBaseSHA
 	if !l.nonLanding && nodeBase != "" {
@@ -350,22 +351,13 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 	dir := RunDir(l.cfg.Root, c.RunID)
 	id, err := ReadSessionID(dir)
 	if err != nil || id == "" {
-		return nil, err
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker session ID in %s (%v)", dir, err))
 	}
 	rawBase, err := os.ReadFile(filepath.Join(dir, ItemBaseSHAFile))
-	if os.IsNotExist(err) {
-		rawBase, err = os.ReadFile(filepath.Join(dir, BaseSHAFile))
-	}
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
+	if err != nil || strings.TrimSpace(string(rawBase)) == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing whole-item base in %s (%v)", filepath.Join(dir, ItemBaseSHAFile), err))
 	}
 	base := strings.TrimSpace(string(rawBase))
-	if base == "" {
-		return nil, nil
-	}
 	var work pendingWork
 	err = l.readStore(ctx, func(r *store.Reader) error {
 		var raw []byte
@@ -377,16 +369,19 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 		}
 		return json.Unmarshal(raw, &work)
 	})
-	if err != nil || work.Decision.RunRequest == nil {
+	if err != nil {
 		return nil, err
 	}
-	req := work.Decision.RunRequest
-	if req.RunID != c.RunID {
-		return nil, nil
+	if work.Decision.RunRequest == nil || work.Decision.RunRequest.RunID != c.RunID {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing dispatch record for %s", c.RunID))
 	}
+	req := work.Decision.RunRequest
 	head := c.WorkerHeadSHA
 	if head == "" {
 		head = c.HeadSHA
+	}
+	if head == "" {
+		return nil, l.candidateRecordIncomplete(ctx, c, fmt.Sprintf("missing worker head on candidate %s", c.RunID))
 	}
 	nodeBase := work.Decision.NodeBaseSHA
 	if !l.nonLanding && nodeBase != "" && c.Worktree != "" {

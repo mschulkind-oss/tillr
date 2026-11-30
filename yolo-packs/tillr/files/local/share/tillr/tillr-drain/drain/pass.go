@@ -1318,23 +1318,8 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 					return Decision{}, err
 				}
 				if failed && waiting {
-					// Settling a failed resume launches a replacement session. Leave the
-					// old run pending so the replacement can be planned after release.
+					// Keep the old run pending until the independent wait clears.
 					return d, nil
-				}
-				if failed {
-					target := d.RunRequest.Backend
-					if policy != nil {
-						if resolved, _, hasBackend := resolveStepBackend(policy, d.ItemID, "design", d.RunRequest.Backend, shut); hasBackend {
-							target = resolved
-						}
-					}
-					if shut[target] {
-						d.Action, d.Reason, d.To = ActionHold, ReasonBackendWindow, ""
-						d.DeferredBy = target
-						identifyDecision(&d)
-						return d, nil
-					}
 				}
 			}
 			d.To, d.Action, d.Reason = "candidate", ActionSettle, ActionSettle

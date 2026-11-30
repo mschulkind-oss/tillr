@@ -65,6 +65,9 @@ var (
 
 // Forwarding wrappers for policy.go and policy_reload.go.
 func resolveAdapterPath(root, adapter string) string { return policy.ResolveAdapterPath(root, adapter) }
+func checkAdapterCompaction(root, adapter string) error {
+	return policy.CheckAdapterCompaction(root, adapter)
+}
 func backendNames(backends map[string]Backend) []string {
 	return policy.BackendNames(backends)
 }

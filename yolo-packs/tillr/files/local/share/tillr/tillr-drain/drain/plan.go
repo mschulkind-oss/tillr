@@ -2164,7 +2164,14 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			if returned.WorkerSession != nil && lane != returned.WorkerSession.LaneID {
 				decision.WorkerSessionReason = "lane-unavailable"
 			}
-			if decision.WorkerSessionReason == "resumed-worker" {
+			if decision.WorkerSessionReason == ReasonSessionLost {
+				decision.Action = ActionHold
+				decision.Reason = ReasonSessionLost + ": " + filepath.Join(returned.WorkerSession.LaneDir, SessionIDFile)
+				decision.From = "held"
+				decision.To = ""
+				decision.SelectSeat = false
+				decision.RunRequest = nil
+			} else if decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = returnedBrief(*returned)
 			}
@@ -2190,10 +2197,19 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		chosen := pickDesigner(item.Designer, item.Designers, decision.RunRequest)
 		previousAdapter := ""
 		if chosen != nil && p.policy != nil {
-			previousAdapter = p.policy.Backends[chosen.Backend].Adapter
+			previousAdapter = resolveAdapterPath(p.policy.Root, p.policy.Backends[chosen.Backend].Adapter)
 		}
 		decision.Designer = chosen
-		decision.DesignerSessionID, decision.DesignerReason = chooseDesigner(chosen, decision.RunRequest, p.at, previousAdapter)
+		var holdReason string
+		decision.DesignerSessionID, decision.DesignerReason, holdReason = chooseDesignerChecked(chosen, decision.RunRequest, p.at, previousAdapter)
+		if holdReason != "" {
+			decision.Action = ActionHold
+			decision.Reason = holdReason
+			decision.From = "held"
+			decision.To = ""
+			decision.SelectSeat = false
+			decision.RunRequest = nil
+		}
 	}
 	if decision.RunRequest != nil {
 		stampDecisionRequest(decision, decision.RunRequest)
