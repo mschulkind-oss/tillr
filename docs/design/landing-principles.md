@@ -3,7 +3,7 @@ title: "Landing principles — the durable rulings, and what enforces each"
 status: accepted
 stage: CURRENT
 tags: [tillr, landing, principles, rulings, library]
-summary: "Seventeen landing principles, each with the measurement it rests on, what enforces it, what does not, and the program it binds. A principle whose enforcement line says 'nothing' is a stated intent, not a rule."
+summary: "Eighteen landing principles, each with the measurement it rests on, what enforces it, what does not, and the program it binds. A principle whose enforcement line says 'nothing' is a stated intent, not a rule."
 ---
 
 # Landing principles
@@ -459,6 +459,110 @@ returns nothing). The remaining slices are in
 
 *Scope:* **not lander-scoped.** It binds `tillr-gate`, `tillr-drain` and `tillr-loop`. The lander
 reads only the top-level `gate.verdict` result and keeps no check state.
+
+## 18. A passing verifier judgment survives a clean loop rebase; the gate runs once on the rebased tree
+
+When `tillr-drain` mechanically rebases an already-verified candidate onto a newer trunk before the
+gate (`Loop.preRebaseRepairedTrunk` in [`trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go),
+or `Loop.repairMirrorOnlyConflict` in [`conflict.go`](../../tools/tillr-drain/drain/conflict.go) when
+only derived pack-mirror paths conflicted) and the three-way merge resolves with no non-mirror hunk
+conflict, a completed passing `JudgeReceipt` (`len(receipt.Raw) > 0`, `Outcome == "pass"`) carries
+over without running another verifier; **only the gate** runs on the rebased `(new_base, prepared_tree)`.
+A verifier runs again only when no completed passing receipt exists yet (`len(receipt.Raw) == 0`),
+when a non-mirror conflict sends the candidate to `conflictFix` (`-cfix`) where a worker commits a
+new resolution ([`D-DR8`](./tillr-diff-review.md#D-DR8)), or when `item.CheckJudge` in
+[`judge.go`](../../tools/tillr-item/item/judge.go) refuses a changed `CriterionHash`,
+`EvaluatorBinding`, or `AmendmentID`. This entry is a designer's decision from an operator request
+of 2026-11-30 ([`D-VJR1`](./tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+[`D-VJR2`](./tillr-verifier-judgment-across-rebase.md#D-VJR2)), which the owner may overturn.
+
+- **Which evidence runs again (comparing the three alternatives against [Section 2](#2-re-application-preserves-the-change-not-the-patch) and [Section 3](#3-gate-what-will-be-the-tip-once)).**
+  1. *The gate only (chosen).* `Trunk.Squash` in [`trunk.go`](../../tools/tillr-land/land/trunk.go)
+     already re-applies `base_sha..head_sha` onto a moved trunk after the gate (`landed_tree !=
+     gated_tree`) with neither a second gate nor a second verifier
+     ([`D-JL28`](./tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow)). Performing
+     that same conflict-free three-way merge *before* the gate preserves the worker's authored
+     change ([Section 2](#2-re-application-preserves-the-change-not-the-patch)) and is strictly
+     stronger than post-gate `Trunk.Squash`, because the gate then checks compilation, types,
+     contracts, and affected tests on the combined tree. Because `preRebaseRepairedTrunk` runs
+     before the gate starts on an ungated candidate, the gate still runs once on what will be the
+     tip ([Section 3](#3-gate-what-will-be-the-tip-once), [`D-GR2`](../reference/gate.md#D-GR2)),
+     and verifier spend stays one run per authored candidate ([Section 5](#5-only-verdicts-charge),
+     [`D-SPS8`](./tillr-shared-path-serialization.md#D-SPS8)).
+  2. *The verifier when the rebase changed files the candidate touches; the gate always (rejected).*
+     Fails [Section 2](#2-re-application-preserves-the-change-not-the-patch) and
+     [Section 3](#3-gate-what-will-be-the-tip-once). [Section 2](#2-re-application-preserves-the-change-not-the-patch)
+     exists because sibling commits in shared files change replayed diffs and blob hashes without
+     conflicting with the candidate's hunks; on contested files such as
+     [`loop.go`](../../tools/tillr-drain/drain/loop.go), `Trunk.Squash` merges disjoint hunks after
+     the gate with no second verifier, so demanding a second verifier when the merge happens before
+     the gate penalizes shared-file traffic and holds higher-placed contenders out. Conversely, a
+     semantic regression from a trunk repair commonly crosses file boundaries (`callee.go` vs.
+     `caller.go`), where path overlap does not fire and the gate on `(new_base, prepared_tree)`
+     catches the break.
+  3. *The verifier always (rejected).* Fails
+     [Section 2](#2-re-application-preserves-the-change-not-the-patch),
+     [Section 3](#3-gate-what-will-be-the-tip-once) ([`D-GR2`](../reference/gate.md#D-GR2)),
+     [Section 4](#4-every-outcome-is-state-changing), [Section 5](#5-only-verdicts-charge),
+     [Section 6](#6-a-budget-escalates-it-does-not-loop) (`D-JL9`, `D-JL10`), and
+     [Section 11](#11-a-failure-is-diagnosed-not-waited-out): every trunk repair newer than
+     `BaseSHA` discards the passing receipt and spends ~30.5 minutes on a `-fresh` verifier run for
+     an unchanged authored change, letting further trunk repairs trigger additional rebases and
+     re-judgments before the candidate reaches the gate.
+- **Recorded binding and check sites.** `JudgeReceipt` records `JudgedBase` (`B_0`, the candidate
+  `BaseSHA` when judged) alongside immutable `Options.Head` (`H_0`) and `Options.Tree` (`T_0`),
+  pins `H_0` at `refs/tillr/runs/<judge_run_id>` (and pre-rebase `HeadSHA` at
+  `refs/tillr/runs/<run_id>`), and retains `Candidate.RebasedFromHead = H_0` across chained clean
+  rebases. Carry-over never compares `git patch-id` ("the candidate's own diff is unchanged"), which
+  breaks on nearby context edits ([Section 2](#2-re-application-preserves-the-change-not-the-patch));
+  instead, `joinmerge.RebasePreservesTree` in
+  [`tools/tillr-drain/internal/joinmerge/`](../../tools/tillr-drain/internal/joinmerge/) checks
+  against the object store in `l.cfg.Root` that `B_0` is an ancestor of `H_0` and `c.BaseSHA`
+  (`B_k`), `B_k` is an ancestor of `workerHead` (`c.WorkerHeadSHA` if non-empty, else `c.HeadSHA`),
+  and conflict-free three-way `git merge-tree --write-tree` re-application of `B_0..H_0` onto `B_k`
+  equals `workerHead^{tree}` (modulo `boundary.PackMirrorModule` paths matching `B_k^{tree}`). Three
+  sites enforce that binding alongside `item.CheckJudge` (called with immutable `H_0` and `T_0`):
+  `Loop.judgeCandidate` in [`judge.go`](../../tools/tillr-drain/drain/judge.go) before the gate,
+  `Loop.checkJudgeForLanding` in [`judge_landing.go`](../../tools/tillr-drain/drain/judge_landing.go)
+  before `tillr-land`, and `bindSavedJudge` / `Loop.recordLandedJudge` in
+  [`judge.go`](../../tools/tillr-drain/drain/judge.go) (including `recoverJudgePublication`) when
+  recording `item.verdict` with `evaluated_head: H_0`, `evaluated_tree: T_0`, and
+  `landed: [trunk_after]`.
+- **Bounding re-judgments against trunk-repair starvation.** If judgment did not carry over, every
+  candidate bound would break settled rulings: a numeric re-judgment cap breaks
+  [Section 1](#1-a-refusal-must-be-a-verdict), [Section 5](#5-only-verdicts-charge), and
+  [Section 6](#6-a-budget-escalates-it-does-not-loop) (`D-JL9`, `D-JL10`) whether it waives review
+  or parks valid work; skipping the rebase gates against a known-red base; and holding trunk repairs
+  behind an ordinary verifier breaks [Section 3](#3-gate-what-will-be-the-tip-once) and
+  [Section 9](#9-fix-the-machinery-never-hand-carry-the-work). Under carry-over, clean loop rebases
+  cause **zero** re-judgments regardless of trunk repair frequency, and genuine non-mirror merge
+  conflicts routed to `conflictFix` (`-cfix`) remain bounded without a counter by `D-JL12` in
+  [`tillr-judge-and-lifecycle.md`](./tillr-judge-and-lifecycle.md#decision-ledger) (a second
+  identical conflict restarts from trunk, and a further identical conflict parks for the operator).
+
+*Basis:* in the keeper session log of 2026-11-30, `pre-rebased <item> onto <tip> before gate`
+appeared 266 times and `re-judging <item> after pre-gate rebase` appeared 100 times. One candidate
+(the authority-refs slice of the namespace-confinement fix) passed its verifier, was rebased and
+re-judged, passed again, and was rebased and re-judged a second time within roughly 45 minutes
+because two trunk repairs landed in that window, holding
+[`loop.go`](../../tools/tillr-drain/drain/loop.go) throughout while three higher-placed items waited
+on that path. In the 24 hours before 6:40 AM US Eastern on 2026-11-30, the store recorded 46
+`-fresh` verifier runs costing $43.53 and averaging 30.5 minutes (including `-fresh` runs started
+for other reasons; the re-judgment share is not separated).
+
+*Enforced by:* nothing.
+
+*Not enforced:* `Loop.judgeCandidate` in [`judge.go`](../../tools/tillr-drain/drain/judge.go)
+discards a completed passing `JudgeReceipt` whenever `c.RebasedFromHead != ""` and
+`receipt.Options.Head == c.RebasedFromHead && receipt.Options.Head != workerHead`, starting a
+`-fresh` verifier run, and `rg -n 'JudgedBase|RebasePreservesTree' tools/` returns nothing. The
+design and its two testable build slices (`Task s1` and `Task s2`) are in
+[`tillr-verifier-judgment-across-rebase.md`](./tillr-verifier-judgment-across-rebase.md) and
+[`tillr-verifier-judgment-across-rebase-plan.md`](./tillr-verifier-judgment-across-rebase-plan.md).
+
+*Scope:* **not lander-scoped.** It binds `tillr-drain`'s pre-gate rebase, verify, pre-landing, and
+landing-verdict publication steps; `tillr-land` continues to enforce `gate.verdict` on
+`(base_sha, head_sha^{tree})` and three-way squash onto `trunk_before`.
 
 ---
 

@@ -630,6 +630,17 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1) through
   [`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3).
 
+- **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
+  ([design](../design/tillr-verifier-judgment-across-rebase.md),
+  [build plan](../design/tillr-verifier-judgment-across-rebase-plan.md)). Listed here unplaced
+  until the owner sets its roadmap order above, and settled under designer's decisions
+  [`D-VJR1`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+  [`D-VJR2`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR2) from an operator request
+  (which the owner may overturn). Tasks `s1` and `s2` (worktree-free three-way `merge-tree`
+  rebase-equivalence verification in `tools/tillr-drain/internal/joinmerge` and `JudgeReceipt`
+  carry-over plus pre-landing and landing-record checks in `tools/tillr-drain/drain`) wait on no
+  open question once placed.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
