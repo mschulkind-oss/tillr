@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -96,7 +97,19 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		}
 		reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
 	}
-	if _, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, candidate.BaseSHA); err != nil {
+	// The rebase runs on the pinned candidate: changes a run left in the lane are recorded
+	// and removed first, and an index lock is waited out rather than held for the operator.
+	if err := l.restoreCandidateLane(ctx, candidate, candidate.HeadSHA); err != nil {
+		return candidate, err
+	}
+	rebase := func() error {
+		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, candidate.BaseSHA)
+		if err != nil && boundary.IsIndexLockError(err) {
+			_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
+		}
+		return err
+	}
+	if err := l.withLaneIndexLock(ctx, candidate, rebase); err != nil {
 		return candidate, l.abortCandidateRebase(ctx, candidate, mainSHA, err)
 	}
 	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
@@ -148,7 +161,7 @@ func (l *Loop) abortCandidateRebase(ctx context.Context, candidate Candidate, ti
 	}
 	_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
 	if candidate.HeadSHA != "" {
-		if _, err := l.git(ctx, candidate.Worktree, "reset", "-q", "--hard", candidate.HeadSHA); err != nil {
+		if err := l.restoreCandidateLane(ctx, candidate, candidate.HeadSHA); err != nil {
 			return Externalf("restoring %s's lane after a failed pre-gate rebase: %v (rebase: %v)", candidate.ItemID, err, cause)
 		}
 	}

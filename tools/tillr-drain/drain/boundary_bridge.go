@@ -192,6 +192,14 @@ func (l *Loop) clearStaleIndexLock(ctx context.Context, lane, runID string) erro
 	return boundary.ClearStaleIndexLock(ctx, l.env(), l.laneTarget(lane), lane, runID, l.git)
 }
 
+func (l *Loop) restoreCandidateLane(ctx context.Context, c Candidate, sha string) error {
+	return boundary.RestoreLaneToCommit(ctx, l.env(), c.Worktree, c.LaneID, c.RunID, sha, l.git)
+}
+
+func (l *Loop) withLaneIndexLock(ctx context.Context, c Candidate, op func() error) error {
+	return boundary.WithIndexLock(ctx, l.env(), c.Worktree, c.LaneID, c.RunID, l.git, op)
+}
+
 func packMirrorModule(path string) (string, bool) { return boundary.PackMirrorModule(path) }
 
 func filterMirrorConflictReports(reports []string) ([]string, []string) {
