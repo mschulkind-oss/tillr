@@ -7,6 +7,9 @@ import (
 
 const goBuildEvidenceEnv = "TILLR_GO_BUILD_EVIDENCE_OUT"
 
+// goAffectedEvidenceEnv names the sidecar go-affected writes its evidence JSON to.
+const goAffectedEvidenceEnv = "TILLR_GO_AFFECTED_EVIDENCE_OUT"
+
 // GoBuildModule separates module reuse from the Go command's result cache.
 // No package inventory is claimed when a remembered module bypasses Go.
 type GoBuildModule struct {
@@ -41,4 +44,17 @@ func readGoBuildEvidence(path string) []GoBuildModule {
 		return nil
 	}
 	return evidence
+}
+
+// readGoAffectedEvidence returns the sidecar verbatim when it is a JSON object, else nil.
+func readGoAffectedEvidence(path string) json.RawMessage {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var probe map[string]json.RawMessage
+	if json.Unmarshal(body, &probe) != nil {
+		return nil
+	}
+	return json.RawMessage(body)
 }

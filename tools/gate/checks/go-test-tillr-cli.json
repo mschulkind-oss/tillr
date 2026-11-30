@@ -4,23 +4,26 @@
   "command": [
     "sh",
     "-c",
-    "cd tools/tillr-cli && CGO_ENABLED=0 GOFLAGS=-trimpath go test -parallel 1 -timeout 0 ./..."
+    "CGO_ENABLED=0 go run -C tools/tillr-gate . shards tools/tillr-cli -k 6 --cache --timeout 0"
   ],
   "scope": "tree",
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".tillr.toml",
     "tools/gate/checks/go-test-tillr-cli.json",
+    "tools/gate/disabled-tests.json",
+    "tools/gate/go-test-edges.json",
+    "tools/go-test-durations.json",
     "tools/tillr-cli/",
     "tools/tillr-drain/",
+    "tools/tillr-gate/",
     "tools/tillr-item/",
     "tools/tillr-land/",
     "tools/tillr-loop/",
     "tools/tillr-roll/",
     "tools/tillr-run/",
-    "tools/tillr/",
-    ".tillr.toml",
-    "tools/gate/disabled-tests.json"
+    "tools/tillr/"
   ],
   "tools": [
     "sh",

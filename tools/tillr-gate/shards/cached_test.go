@@ -682,3 +682,31 @@ func TestMaxShardsScalesWithCPUCount(t *testing.T) {
 		t.Fatalf("16 CPUs / 5000 tests: got %d shards, want 32", got)
 	}
 }
+
+func TestPackageCacheStatusDistinguishesHitPartialMiss(t *testing.T) {
+	for _, c := range []struct {
+		statuses []string
+		expected int
+		want     string
+		hits     int
+	}{
+		{[]string{"hit", "hit"}, 2, "hit", 2},
+		{[]string{"hit", "miss"}, 2, "partial", 1},
+		{[]string{"miss", "miss"}, 2, "miss", 0},
+		{[]string{"hit", "unknown"}, 2, "unknown", 1},
+		{[]string{"hit"}, 2, "not-started", 1},
+		{nil, 0, "not-started", 0},
+	} {
+		got, hits := packageCacheStatus(c.statuses, c.expected)
+		if got != c.want || hits != c.hits {
+			t.Errorf("%v/%d = %s,%d want %s,%d", c.statuses, c.expected, got, hits, c.want, c.hits)
+		}
+	}
+	var c CacheCounts
+	c.add("hit", 2, 2)
+	c.add("partial", 3, 1)
+	c.add("miss", 1, 0)
+	if got := c.String(); got != "cache: packages hit=1 partial=1 miss=1 unknown=0 not-started=0; groups cached 3 of 6" {
+		t.Fatal(got)
+	}
+}

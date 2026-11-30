@@ -577,13 +577,16 @@ func FormatProgressEvent(line string) (string, bool) {
 
 // EvidencePackage represents one package entry in go-affected evidence JSON.
 type EvidencePackage struct {
-	ImportPath string    `json:"import_path"`
-	Module     string    `json:"module"`
-	Reason     string    `json:"reason"`
-	ElapsedMS  int64     `json:"elapsed_ms"`
-	Cached     bool      `json:"cached"`
-	Reused     bool      `json:"reused,omitempty"`
-	Tests      *[]string `json:"tests,omitempty"`
+	ImportPath string `json:"import_path"`
+	Module     string `json:"module"`
+	Reason     string `json:"reason"`
+	ElapsedMS  int64  `json:"elapsed_ms"`
+	Cached     bool   `json:"cached"`
+	Reused     bool   `json:"reused,omitempty"`
+	// Shards and CachedShards count the package's test processes and how many were cache hits.
+	Shards       int       `json:"shards,omitempty"`
+	CachedShards int       `json:"cached_shards,omitempty"`
+	Tests        *[]string `json:"tests,omitempty"`
 }
 
 // Evidence is the go-affected evidence JSON payload.
@@ -1218,18 +1221,23 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		shardsList := pkgShards[ip]
 		var maxElapsed int64
 		allCached := len(shardsList) > 0
+		cachedShards := 0
 		for _, s := range shardsList {
 			if s.ElapsedMS > maxElapsed {
 				maxElapsed = s.ElapsedMS
 			}
 			if !s.Cached {
 				allCached = false
+			} else {
+				cachedShards++
 			}
 		}
 		if allCached {
 			cachedCount++
 		}
-		packagesEvidence = append(packagesEvidence, FormatEvidencePackage(item, maxElapsed, allCached, false))
+		ep := FormatEvidencePackage(item, maxElapsed, allCached, false)
+		ep.Shards, ep.CachedShards = len(shardsList), cachedShards
+		packagesEvidence = append(packagesEvidence, ep)
 	}
 
 	if opts.VerdictsOut != "" && fallbackGraph != nil {

@@ -529,40 +529,28 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		}
 	}
 
-	if opts.EvidenceOut != "" {
-		finalPackages := make([]evidencePackage, 0, len(initialInventory))
-		for _, entry := range initialInventory {
-			if entry.TestCache == "not-applicable" {
-				finalPackages = append(finalPackages, entry)
-				continue
-			}
-			statuses := groupResults[entry.ImportPath]
-			expected := plannedGroups[entry.ImportPath]
-			status := "miss"
-			if expected == 0 || len(statuses) < expected {
-				status = "not-started"
-			} else {
-				hasUnknown := false
-				allHit := true
-				for _, s := range statuses {
-					if s == "unknown" {
-						hasUnknown = true
-					}
-					if s != "hit" {
-						allHit = false
-					}
-				}
-				if hasUnknown {
-					status = "unknown"
-				} else if allHit {
-					status = "hit"
-				}
-			}
-			finalPackages = append(finalPackages, evidencePackage{
-				ImportPath: entry.ImportPath,
-				TestCache:  status,
-			})
+	counts := CacheCounts{}
+	finalPackages := make([]evidencePackage, 0, len(initialInventory))
+	for _, entry := range initialInventory {
+		if entry.TestCache == "not-applicable" {
+			finalPackages = append(finalPackages, entry)
+			continue
 		}
+		statuses := groupResults[entry.ImportPath]
+		expected := plannedGroups[entry.ImportPath]
+		status, hits := packageCacheStatus(statuses, expected)
+		counts.add(status, expected, hits)
+		finalPackages = append(finalPackages, evidencePackage{
+			ImportPath:   entry.ImportPath,
+			TestCache:    status,
+			Shards:       expected,
+			CachedShards: hits,
+		})
+	}
+	if opts.CacheCounts != nil {
+		*opts.CacheCounts = counts
+	}
+	if opts.EvidenceOut != "" {
 		writeEvidenceSafe(opts.EvidenceOut, map[string]any{
 			"mode":     "cached-shards",
 			"packages": finalPackages,
@@ -587,4 +575,59 @@ func namesPattern(names []string) string {
 		quoted[i] = regexp.QuoteMeta(n)
 	}
 	return "^(" + strings.Join(quoted, "|") + ")$"
+}
+
+// CacheCounts tallies a cached run's packages by cache status and its shard groups by hit.
+type CacheCounts struct {
+	Hit, Partial, Miss, Unknown, NotStarted int
+	Groups, CachedGroups                    int
+}
+
+func (c *CacheCounts) add(status string, groups, hits int) {
+	switch status {
+	case "hit":
+		c.Hit++
+	case "partial":
+		c.Partial++
+	case "unknown":
+		c.Unknown++
+	case "not-started":
+		c.NotStarted++
+	default:
+		c.Miss++
+	}
+	c.Groups += groups
+	c.CachedGroups += hits
+}
+
+// String renders the counts for the run summary line.
+func (c CacheCounts) String() string {
+	return fmt.Sprintf("cache: packages hit=%d partial=%d miss=%d unknown=%d not-started=%d; groups cached %d of %d",
+		c.Hit, c.Partial, c.Miss, c.Unknown, c.NotStarted, c.CachedGroups, c.Groups)
+}
+
+// packageCacheStatus folds one package's group classifications into hit, partial, miss,
+// unknown, or not-started, and returns how many groups were cache hits.
+func packageCacheStatus(statuses []string, expected int) (string, int) {
+	hits := 0
+	hasUnknown := false
+	for _, s := range statuses {
+		switch s {
+		case "hit":
+			hits++
+		case "unknown":
+			hasUnknown = true
+		}
+	}
+	switch {
+	case expected == 0 || len(statuses) < expected:
+		return "not-started", hits
+	case hasUnknown:
+		return "unknown", hits
+	case hits == len(statuses):
+		return "hit", hits
+	case hits > 0:
+		return "partial", hits
+	}
+	return "miss", hits
 }

@@ -314,8 +314,10 @@ func writeEvidenceSafe(evidenceOut string, payload any) {
 
 // RunOptions configures a sharded test run.
 type RunOptions struct {
-	ShardTimeout     float64
-	EvidenceOut      string
+	ShardTimeout float64
+	EvidenceOut  string
+	// CacheCounts, when set, receives the cached run's package and group hit counts.
+	CacheCounts      *CacheCounts
 	ProgressFile     string
 	ProgressInterval float64
 	Cache            bool
@@ -778,8 +780,10 @@ func Run(module string, count int, durations map[string]map[string]float64, scra
 }
 
 type evidencePackage struct {
-	ImportPath string `json:"import_path"`
-	TestCache  string `json:"test_cache"`
+	ImportPath   string `json:"import_path"`
+	TestCache    string `json:"test_cache"`
+	Shards       int    `json:"shards,omitempty"`
+	CachedShards int    `json:"cached_shards,omitempty"`
 }
 
 // RunUncached compiles each test package once, discovers tests, and runs shards concurrently.

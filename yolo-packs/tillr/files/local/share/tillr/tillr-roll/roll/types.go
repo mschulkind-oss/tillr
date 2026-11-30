@@ -20,6 +20,12 @@ var Sharded = []string{
 	"tools/tillr-view",
 	"tools/tillr-land",
 	"tools/tillr-drain",
+	"tools/tillr",
+	"tools/tillr-cli",
+	"tools/tillr-loop",
+	"tools/tillr-roll",
+	"tools/tillr-trace",
+	"tools/tillr-watch",
 }
 
 const (

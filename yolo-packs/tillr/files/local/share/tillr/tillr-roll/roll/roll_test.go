@@ -721,6 +721,9 @@ func TestShardedModulesMatchTheGate(t *testing.T) {
 			gateSharded[m[1]] = true
 		}
 	}
+	if len(gateSharded) != 14 {
+		t.Fatalf("gate shards %d modules, want all 14: %v", len(gateSharded), gateSharded)
+	}
 	wantSharded := make(map[string]bool, len(Sharded))
 	for _, s := range Sharded {
 		wantSharded[s] = true

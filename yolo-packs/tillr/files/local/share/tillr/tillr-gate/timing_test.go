@@ -123,3 +123,22 @@ func TestCheckTimingRecordsStartWithoutFinishOnSignal(t *testing.T) {
 		t.Fatalf("signaled-check should have start record and no finish record, got %+v", recs)
 	}
 }
+
+func TestGoAffectedEvidenceIsPrivateAndKeepsOutputAndFailure(t *testing.T) {
+	root, logs := t.TempDir(), t.TempDir()
+	inherited := filepath.Join(root, "inherited.json")
+	t.Setenv(goAffectedEvidenceEnv, inherited)
+	body := `{"mode":"go-affected","packages":[{"import_path":"p/a","cached":false,"shards":3,"cached_shards":1}]}`
+	check := PlanCheck{CheckID: "go-affected", measureLanding: true, Command: []string{"sh", "-c",
+		`echo marker-stdout; printf '%s' '` + body + `' > "$TILLR_GO_AFFECTED_EVIDENCE_OUT"; exit 1`}}
+	got := runCheck(check, root, logs, 0)
+	if got.Result != ResultFail || string(got.GoAffected) != body {
+		t.Fatalf("go-affected evidence not carried beside a failure: %+v", got)
+	}
+	if _, err := os.Stat(inherited); !os.IsNotExist(err) {
+		t.Fatalf("inherited sidecar must not be used: %v", err)
+	}
+	if paths, _ := filepath.Glob(filepath.Join(logs, "go-build-evidence-*")); len(paths) != 0 {
+		t.Fatalf("private sidecar must be cleaned up: %v", paths)
+	}
+}

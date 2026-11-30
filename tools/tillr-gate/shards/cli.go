@@ -407,9 +407,11 @@ func RunCLI(args []string) int {
 	}
 
 	var uncachedEvents []TestEvent
+	var cacheCounts CacheCounts
 	if cfg.cache {
 		opts.Cache = true
 		opts.UncachedEvents = &uncachedEvents
+		opts.CacheCounts = &cacheCounts
 		if cfg.hasScratch {
 			opts.ExplicitScratch = true
 			if abs, aerr := filepath.Abs(cfg.scratch); aerr == nil {
@@ -518,5 +520,8 @@ func RunCLI(args []string) int {
 		}
 	}
 	fmt.Printf("go-test-shards: %s: %d tests passed, %d shards per package, %d disabled\n", cfg.module, passed, cfg.shards, len(opts.Disabled.Applied()))
+	if cfg.cache {
+		fmt.Printf("go-test-shards: %s: %s\n", cfg.module, cacheCounts)
+	}
 	return 0
 }

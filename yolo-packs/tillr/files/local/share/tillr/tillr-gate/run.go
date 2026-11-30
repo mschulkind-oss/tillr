@@ -88,6 +88,9 @@ type VerdictCheck struct {
 	// reuse. DurationMS remains the command/watchdog duration used by budgets.
 	WallMS  *int64          `json:"wall_ms,omitempty"`
 	GoBuild []GoBuildModule `json:"go_build,omitempty"`
+	// GoAffected is go-affected's per-package and per-shard cached versus executed
+	// evidence, carried verbatim; it never changes the check's result.
+	GoAffected json.RawMessage `json:"go_affected,omitempty"`
 	// Targets are measurements, never kill deadlines.
 	BudgetMS            int    `json:"budget_ms,omitempty"`
 	OverBudgetMS        int64  `json:"over_budget_ms,omitempty"`
@@ -603,6 +606,16 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 			cmd.Env = append(cmd.Env, goBuildEvidenceEnv+"="+evidencePath)
 		}
 	}
+	var affectedPath string
+	if check.measureLanding && check.CheckID == "go-affected" {
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, goAffectedEvidenceEnv+"=")
+		})
+		if affectedPath = goBuildEvidencePath(logDir); affectedPath != "" {
+			defer os.Remove(affectedPath)
+			cmd.Env = append(cmd.Env, goAffectedEvidenceEnv+"="+affectedPath)
+		}
+	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -644,6 +657,9 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	outcome.WatchdogUnavailable = state.Unavailable
 	if evidencePath != "" {
 		outcome.GoBuild = readGoBuildEvidence(evidencePath)
+	}
+	if affectedPath != "" {
+		outcome.GoAffected = readGoAffectedEvidence(affectedPath)
 	}
 	var exitCodePtr *int
 	processErr := false

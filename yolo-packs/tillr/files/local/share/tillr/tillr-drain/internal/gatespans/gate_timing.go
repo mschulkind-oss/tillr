@@ -33,7 +33,9 @@ type GateCheckMeasurement struct {
 	Execution string          `json:"execution,omitempty"`
 	WallMS    *int64          `json:"wall_ms,omitempty"`
 	GoBuild   json.RawMessage `json:"go_build,omitempty"`
-	SelfSuite json.RawMessage `json:"self_suite,omitempty"`
+	// GoAffected carries go-affected's per-package and per-shard cached versus executed counts.
+	GoAffected json.RawMessage `json:"go_affected,omitempty"`
+	SelfSuite  json.RawMessage `json:"self_suite,omitempty"`
 }
 
 type FastGateTimingPayload struct {
@@ -178,6 +180,9 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 			}
 			if len(prev.GoBuild) == 0 {
 				prev.GoBuild = m.GoBuild
+			}
+			if len(prev.GoAffected) == 0 {
+				prev.GoAffected = m.GoAffected
 			}
 			if len(prev.SelfSuite) == 0 {
 				prev.SelfSuite = m.SelfSuite
