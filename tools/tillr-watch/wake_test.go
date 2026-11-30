@@ -235,7 +235,7 @@ func TestWatchWaitWakesOnRelayedFrameAndFallback(t *testing.T) {
 		t.Cleanup(func() { onFallbackTicker.Store(nil) })
 
 		var timeoutOut, timeoutErr bytes.Buffer
-		if code := run(t.Context(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--no-notify", "--timeout", "25ms"}, &timeoutOut, &timeoutErr); code != 2 || timeoutErr.Len() != 0 {
+		if code := run(t.Context(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--no-notify", "--timeout", "25ms"}, &timeoutOut, &timeoutErr); code != record.ExitNegative || timeoutErr.Len() != 0 {
 			t.Fatalf("default fallback wait: code=%d out=%q err=%q", code, &timeoutOut, &timeoutErr)
 		}
 		select {
@@ -556,14 +556,14 @@ func TestWatchWaitFlagValidationAndRearm(t *testing.T) {
 	for _, bad := range []string{"0s", "-5s"} {
 		var out, stderr bytes.Buffer
 		code := run(t.Context(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--fallback-poll", bad}, &out, &stderr)
-		if code != 1 || !strings.Contains(stderr.String(), "fallback-poll must be positive") {
+		if code != record.ExitUsage || !strings.Contains(stderr.String(), "fallback-poll must be positive") {
 			t.Fatalf("--fallback-poll %s: code=%d out=%q stderr=%q", bad, code, &out, &stderr)
 		}
 	}
 
 	var out, stderr bytes.Buffer
 	code := run(t.Context(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--no-notify", "--fallback-poll", "5s", "--timeout", "20ms"}, &out, &stderr)
-	if code != 2 || stderr.Len() != 0 || !strings.Contains(out.String(), "--fallback-poll 5s") || !strings.Contains(out.String(), "--no-notify") {
+	if code != record.ExitNegative || stderr.Len() != 0 || !strings.Contains(out.String(), "--fallback-poll 5s") || !strings.Contains(out.String(), "--no-notify") {
 		t.Fatalf("re-arm flags: code=%d out=%q stderr=%q", code, &out, &stderr)
 	}
 }

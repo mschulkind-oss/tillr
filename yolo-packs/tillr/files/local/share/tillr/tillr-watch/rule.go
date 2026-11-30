@@ -15,7 +15,7 @@ import (
 
 func runRule(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("rule requires list, show, add, tune, reset or export")
+		return usagef("rule requires list, show, add, tune, reset or export")
 	}
 	command := args[0]
 	if command == "--help" || command == "-h" {
@@ -45,7 +45,7 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 			})
 		}
 	default:
-		return fmt.Errorf("unknown rule command %q", command)
+		return usagef("unknown rule command %q", command)
 	}
 	operands, err := parseEpisodeArgs(f, args[1:])
 	if err == flag.ErrHelp {
@@ -63,33 +63,33 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if len(operands) != wantArgs || (needsArg && operands[0] == "") || tgt.path() == "" {
-		return fmt.Errorf("invalid arguments for rule %s; see --help", command)
+		return usagef("invalid arguments for rule %s; see --help", command)
 	}
 	set := map[string]bool{}
 	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 	if set["rules"] && *dir == "" {
-		return fmt.Errorf("--rules must not be empty")
+		return usagef("--rules must not be empty")
 	}
 	var arg string
 	if needsArg {
 		arg = operands[0]
 	}
 	if writes && by == "" {
-		return fmt.Errorf("--by is required and must not be empty")
+		return usagef("--by is required and must not be empty")
 	}
 	if command == "tune" && len(sets) == 0 {
-		return fmt.Errorf("tune requires at least one --set")
+		return usagef("tune requires at least one --set")
 	}
 	if tgt.isState() {
 		files, err := loadStateRules(*dir, *root)
 		if err != nil {
-			return err
+			return ruleLoadFailure(err)
 		}
 		return runStateRule(ctx, tgt.state, command, arg, files, sets, by, writes, out)
 	}
 	files, err := loadCLIRules(*dir, *root, tgt.store, *noShipped)
 	if err != nil {
-		return err
+		return ruleLoadFailure(err)
 	}
 	storePath, err := filepath.EvalSymlinks(tgt.store)
 	if err != nil {
@@ -102,18 +102,18 @@ func runRule(ctx context.Context, args []string, out io.Writer) error {
 				return err
 			}
 			if _, err := watch.LoadRuleDocument(arg, data); err != nil {
-				return err
+				return asUsage(err)
 			}
 		}
 		return store.EditExisting(ctx, storePath, func(s *store.Store) error {
 			changes := watch.RuleStore{Store: s, FileRules: files}
 			switch command {
 			case "add":
-				return changes.Add(ctx, arg, data, by)
+				return applyFailure(changes.Add(ctx, arg, data, by))
 			case "tune":
-				return changes.Tune(ctx, arg, sets, by)
+				return applyFailure(changes.Tune(ctx, arg, sets, by))
 			default: // reset
-				return changes.Reset(ctx, arg, by)
+				return applyFailure(changes.Reset(ctx, arg, by))
 			}
 		})
 	}
@@ -153,7 +153,7 @@ func reportRules(effective []watch.EffectiveRule, command, id string, out io.Wri
 		}
 	}
 	if command == "show" {
-		return fmt.Errorf("no effective rule %q", id)
+		return usagef("no effective rule %q", id)
 	}
 	return nil
 }

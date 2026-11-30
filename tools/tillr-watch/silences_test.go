@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/record"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,7 +167,7 @@ do = ["fix it"]
 	}
 
 	// Lift pkg-red silence -> reopens firing episode as open and uninvestigated.
-	if code, _, errOut := invoke("silence", "lift", pkgSilID, "--store", storePath, "--by", "", "--reason", "done"); code != 1 {
+	if code, _, errOut := invoke("silence", "lift", pkgSilID, "--store", storePath, "--by", "", "--reason", "done"); code != record.ExitUsage {
 		t.Fatalf("expected empty --by to fail with code 1, got %d (%q)", code, errOut)
 	}
 	code, out, errOut = invoke("silence", "lift", pkgSilID, "--store", storePath, "--by", "operator-session", "--reason", "fixed early")
@@ -174,7 +175,7 @@ do = ["fix it"]
 		t.Fatalf("silence lift: code=%d out=%q err=%q", code, out, errOut)
 	}
 	// Already lifted -> refused.
-	if code, _, _ := invoke("silence", "lift", pkgSilID, "--store", storePath, "--by", "operator-session", "--reason", "again"); code != 1 {
+	if code, _, _ := invoke("silence", "lift", pkgSilID, "--store", storePath, "--by", "operator-session", "--reason", "again"); code != record.ExitUsage {
 		t.Fatalf("expected already-lifted to fail, got %d", code)
 	}
 

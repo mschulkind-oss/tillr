@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func TestWatchEpisodeFaces(t *testing.T) {
 	refuse := func(msg, face string, args ...string) {
 		t.Helper()
 		code, out, diag := call(face, args...)
-		if code != 1 || out != "" || !strings.Contains(diag, msg) {
+		if code != record.ExitUsage || out != "" || !strings.Contains(diag, msg) {
 			t.Fatalf("%s: code=%d out=%q stderr=%q, want %q", face, code, out, diag, msg)
 		}
 	}
@@ -103,7 +104,7 @@ func TestWatchEpisodeFaces(t *testing.T) {
 		} {
 			before := head()
 			code, out, diag := call("silence", id, "--by=alice", "--item=item-1", "--reason=waiting", "--cause=c", "--evidence=e", "--until="+tc.until)
-			if code != 1 || out != "" || !strings.Contains(diag, tc.reason) || !strings.Contains(diag, wantEpisode) {
+			if code != record.ExitUsage || out != "" || !strings.Contains(diag, tc.reason) || !strings.Contains(diag, wantEpisode) {
 				t.Errorf("silence --until=%s: code=%d out=%q stderr=%q, want %q and %q", tc.until, code, out, diag, wantEpisode, tc.reason)
 			}
 			var gotState, gotBy string
@@ -149,7 +150,7 @@ func TestWatchEpisodeFaces(t *testing.T) {
 		} {
 			var out, diag bytes.Buffer
 			code := run(ctx, append([]string{tc.face}, tc.args...), &out, &diag)
-			if code != 1 || out.String() != "" || !strings.Contains(diag.String(), tc.reason) || !strings.Contains(diag.String(), wantEpisode) {
+			if code != record.ExitUsage || out.String() != "" || !strings.Contains(diag.String(), tc.reason) || !strings.Contains(diag.String(), wantEpisode) {
 				t.Errorf("%s %v: code=%d out=%q stderr=%q, want %q and %q", tc.face, tc.args, code, out.String(), diag.String(), wantEpisode, tc.reason)
 			}
 		}
@@ -213,7 +214,7 @@ func TestWatchEpisodeFaces(t *testing.T) {
 			lost = append(lost, o)
 		}
 	}
-	if winner == "" || len(lost) != 1 || lost[0].code != 1 || lost[0].out != "" || !strings.Contains(lost[0].diag, "acknowledged") || !strings.Contains(lost[0].diag, winner) {
+	if winner == "" || len(lost) != 1 || lost[0].code != record.ExitUsage || lost[0].out != "" || !strings.Contains(lost[0].diag, "acknowledged") || !strings.Contains(lost[0].diag, winner) {
 		t.Fatalf("competing acknowledgements: winner=%q lost=%+v", winner, lost)
 	}
 	refuse(winner, "ack", id, "--by", winner)
@@ -401,7 +402,7 @@ func TestWatchRefusedMutationsPreserveExistingStore(t *testing.T) {
 			}
 			before := snapshot()
 			var stdout, stderr bytes.Buffer
-			if code := run(ctx, append([]string{tc.args[0], "--store", path}, tc.args[1:]...), &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
+			if code := run(ctx, append([]string{tc.args[0], "--store", path}, tc.args[1:]...), &stdout, &stderr); code != record.ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
 				t.Fatalf("refusal: %d\nstdout: %s\nstderr: %s", code, &stdout, &stderr)
 			}
 			if mode := journal("PRAGMA journal_mode"); mode != "delete" {

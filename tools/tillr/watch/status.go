@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -242,11 +243,14 @@ func rulesInCharterScope(rules []Rule, charterName string) []Rule {
 	return out
 }
 
+// ErrRootRequired marks a rule that reads repository refs but was given no --root.
+var ErrRootRequired = errors.New("root required")
+
 func requireRoot(root string, rules []Rule) error {
 	if root == "" {
 		for _, r := range rules {
 			if r.Enabled && len(r.refs()) != 0 {
-				return fmt.Errorf("rule %s requires --root", r.ID)
+				return fmt.Errorf("rule %s requires --root: %w", r.ID, ErrRootRequired)
 			}
 		}
 	}

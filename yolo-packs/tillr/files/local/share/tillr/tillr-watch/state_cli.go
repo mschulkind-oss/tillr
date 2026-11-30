@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
@@ -38,7 +39,7 @@ func bindTarget(f *flag.FlagSet) *target {
 // conflict refuses naming both backends.
 func (t *target) conflict() error {
 	if t.store != "" && t.state != "" {
-		return errors.New("--store and --state are mutually exclusive")
+		return usagef("--store and --state are mutually exclusive")
 	}
 	return nil
 }
@@ -294,7 +295,7 @@ type stateFace struct {
 // runStateFace runs one of the main faces over a --state file with no tillr
 // store: the observation source comes from the rules' [rule.source] tables.
 func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks <-chan time.Time, hooks *waitTestHooks) int {
-	fail := func(err error) int { fmt.Fprintln(stderr, "tillr watch:", err); return 1 }
+	fail := failer(stderr, backend{path: p.path, state: true})
 	if p.face == "daemon" && ctx.Err() != nil {
 		return 0
 	}
@@ -341,7 +342,7 @@ func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks
 	e := watch.Evaluator{State: st, Source: src, Rules: p.rules, Root: p.root, Clock: clock}
 	if p.face == "seen" {
 		if err := e.Seen(ctx, p.owner, p.cursor); err != nil {
-			return fail(err)
+			return fail(seenFailure(err))
 		}
 		return 0
 	}
@@ -363,7 +364,7 @@ func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks
 }
 
 func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource, out, stderr io.Writer, ticks <-chan time.Time, hooks *waitTestHooks) int {
-	fail := func(err error) int { fmt.Fprintln(stderr, "tillr watch:", err); return 1 }
+	fail := failer(stderr, backend{path: p.path, state: true})
 	opts := waitOptions{
 		owner: p.owner, storePath: p.path, rulesPath: p.rulesDir, root: p.root, noShippedRules: p.noShipped,
 		stateMode: true, timeout: p.timeout, fallbackPoll: p.fallbackPoll, unsettledRemindAfter: p.unsettledRemindAfter,
@@ -424,7 +425,7 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.Seen(ctx, p.owner, p.cursor) }); expired {
 			return timedOut()
 		} else if err != nil {
-			return failWait(err)
+			return fail(seenFailure(err))
 		}
 	}
 	code, err := wait(ctx, e, opts, out, stderr)
@@ -433,7 +434,7 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		if code != 0 {
 			return code
 		}
-		return 1
+		return record.ExitInternal
 	}
 	return code
 }

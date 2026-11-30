@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +16,7 @@ import (
 	// Match tillr-store's producer registry. Linking the drain package registers
 	// its event kinds; no drain command or loop runs in this process.
 	"github.com/mschulkind-oss/tillr/buildstamp"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -73,8 +73,15 @@ func runWithTicks(ctx context.Context, args []string, out, stderr io.Writer, tic
 	return runWithWaitHooks(ctx, args, out, stderr, ticks, nil)
 }
 
-func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer, ticks <-chan time.Time, hooks *waitTestHooks) int {
-	fail := func(err error) int { fmt.Fprintln(stderr, "tillr watch:", err); return 1 }
+func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer, ticks <-chan time.Time, hooks *waitTestHooks) (code int) {
+	// A panic is a bug, not an outcome: exit 5.
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(stderr, "tillr watch: internal error: %v\n", r)
+			code = record.ExitInternal
+		}
+	}()
+	fail := failer(stderr, scanBackend(args))
 	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		fmt.Fprint(out, help)
 		return 0
@@ -87,10 +94,6 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	switch face {
 	case "ack", "investigate", "settle":
 		if err := runEpisode(ctx, face, args[1:], out); err != nil {
-			if errors.Is(err, watch.ErrInvestigationRequired) {
-				fmt.Fprintln(stderr, "tillr watch:", err)
-				return 2
-			}
 			return fail(err)
 		}
 		return 0
@@ -101,19 +104,11 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		return 0
 	case "record-triage":
 		if err := runRecordTriage(ctx, args[1:], out); err != nil {
-			if errors.Is(err, watch.ErrInvalidTriageOutcome) {
-				fmt.Fprintln(stderr, "tillr watch:", err)
-				return 2
-			}
 			return fail(err)
 		}
 		return 0
 	case "silence":
 		if err := runSilence(ctx, args[1:], out); err != nil {
-			if errors.Is(err, watch.ErrInvestigationRequired) || errors.Is(err, watch.ErrInvalidSilenceBinding) || strings.Contains(err.Error(), watch.ErrInvalidSilenceBinding.Error()) {
-				fmt.Fprintln(stderr, "tillr watch:", err)
-				return 2
-			}
 			return fail(err)
 		}
 		return 0
@@ -139,7 +134,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		f.BoolVar(&noShipped, "no-shipped-rules", false, "omit tillr's embedded shipped rules")
 	case "seen":
 	default:
-		return fail(fmt.Errorf("unknown face %q", face))
+		return fail(usagef("unknown face %q", face))
 	}
 	switch face {
 	case "eval":
@@ -165,7 +160,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			fmt.Fprint(out, help)
 			return 0
 		}
-		return fail(err)
+		return fail(asUsage(err))
 	}
 	set := map[string]bool{}
 	f.Visit(func(f *flag.Flag) { set[f.Name] = true })
@@ -181,28 +176,28 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		}
 	}
 	if f.NArg() != 0 || dbPath == "" || (face == "eval" && !once) || (face == "seen" && !set["through"]) {
-		return fail(fmt.Errorf("invalid arguments; see --help"))
+		return fail(usagef("invalid arguments; see --help"))
 	}
 	if set["rules"] && dir == "" {
-		return fail(fmt.Errorf("--rules must not be empty"))
+		return fail(usagef("--rules must not be empty"))
 	}
 	if (set["through"] || set["seen-through"]) && cursor < 0 {
-		return fail(fmt.Errorf("seen cursor must be nonnegative"))
+		return fail(usagef("seen cursor must be nonnegative"))
 	}
 	if follow && set["timeout"] {
-		return fail(fmt.Errorf("--follow cannot be combined with --timeout"))
+		return fail(usagef("--follow cannot be combined with --timeout"))
 	}
 	if set["timeout"] && timeout <= 0 {
-		return fail(fmt.Errorf("timeout must be positive"))
+		return fail(usagef("timeout must be positive"))
 	}
 	if set["fallback-poll"] && fallbackPoll <= 0 {
-		return fail(fmt.Errorf("fallback-poll must be positive"))
+		return fail(usagef("fallback-poll must be positive"))
 	}
 	if set["unsettled-remind-after"] && unsettledRemindAfter <= 0 {
-		return fail(fmt.Errorf("unsettled-remind-after must be positive"))
+		return fail(usagef("unsettled-remind-after must be positive"))
 	}
 	if set["owner"] && owner == "" {
-		return fail(fmt.Errorf("owner must not be empty"))
+		return fail(usagef("owner must not be empty"))
 	}
 	if set["recent"] {
 		recent = watch.ParseWindow(recentStr)
@@ -210,7 +205,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			var parseErr error
 			recent, parseErr = time.ParseDuration(recentStr)
 			if parseErr != nil || recent <= 0 {
-				return fail(fmt.Errorf("recent must be a positive duration"))
+				return fail(usagef("recent must be a positive duration"))
 			}
 		}
 	}
@@ -223,7 +218,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			rules, err = loadRuntimeCLIRules(dir, root, dbPath, noShipped)
 		}
 		if err != nil {
-			return fail(err)
+			return fail(ruleLoadFailure(err))
 		}
 	}
 	if face == "daemon" && ctx.Err() != nil {
@@ -317,7 +312,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			return code
 		} else if err != nil {
 			if strings.HasPrefix(err.Error(), "rule ") {
-				return fail(err)
+				return fail(asUsage(err))
 			}
 			return failWaitStore(err)
 		}
@@ -338,7 +333,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 				return code
 			} else if err != nil {
 				if strings.Contains(err.Error(), "seen cursor") {
-					return fail(err)
+					return fail(asUsage(err))
 				}
 				return failWaitStore(err)
 			}
@@ -349,7 +344,7 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			if code != 0 {
 				return code
 			}
-			return 1
+			return record.ExitInternal
 		}
 		return code
 	}
@@ -368,13 +363,16 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 	// Confirm before evaluating or printing any rule diagnostics.
 	if set["through"] {
 		if err := e.Seen(ctx, owner, cursor); err != nil {
-			return fail(err)
+			return fail(seenFailure(err))
 		}
 	}
 	switch face {
 	case "eval":
 		results, err := e.EvaluateRules(ctx)
 		if err != nil {
+			if strings.HasPrefix(err.Error(), "rule ") {
+				return fail(asUsage(err))
+			}
 			return fail(err)
 		}
 		var diagnostics ruleDiagnostics

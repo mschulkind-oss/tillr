@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"os"
 	"path/filepath"
 	"slices"
@@ -259,7 +260,7 @@ func TestStateOwnersKeepIndependentCursorsLocksAndReceivers(t *testing.T) {
 		}
 	}
 	mustCLI(t, "seen", "--state", state, "--owner", "builder", "--through", itoa(through))
-	if code, out, _ := wait("builder", "--timeout", "30ms"); code != 2 {
+	if code, out, _ := wait("builder", "--timeout", "30ms"); code != record.ExitNegative {
 		t.Fatalf("builder wait after seen: code=%d stdout=%q, want quiet", code, out)
 	}
 	if code, out, _ := wait("reviewer", "--timeout", "30ms"); code != 0 || !strings.HasPrefix(out, "WATCH_NOTICE 1 pending") {

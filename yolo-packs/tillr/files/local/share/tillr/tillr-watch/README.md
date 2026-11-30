@@ -1,0 +1,91 @@
+# tillr-watch
+
+`tillr watch` evaluates watch rules, records alert episodes, and tells an agent when
+one needs attention. An **episode** is one run of a condition from opening to
+settling. `tillr watch wait` is the face that blocks until a notice is pending, so a
+harness can sleep on it instead of polling. A **harness** is the program hosting the
+agent (Pi, Claude Code, or a plain shell).
+
+Run `tillr watch wait --help` for the flags. The recipes below use `--state PATH`, a
+standalone SQLite file that holds episodes, cursors and notices. Replace it with
+`--store PATH` to watch a tillr store; the output marker then reads
+`TILLR_WATCH_NOTICE` instead of `WATCH_NOTICE`.
+
+## Exit codes
+
+Every face answers with the record exit codes. `wait` uses them as follows:
+
+| Exit | Meaning for `wait` |
+| :--- | :--- |
+| `0` | Notices were printed. |
+| `1` | `--timeout` elapsed with nothing pending (quiet). |
+| `2` | Usage error. |
+| `3` | Incompatible schema, or a store failure. |
+| `4` | Rules or paths unreadable, or other external I/O failed. |
+| `5` | A bug. |
+
+`lint` also exits `1` when it finds errors. A notice batch ends with a line starting
+`re-arm:` holding the exact command that waits again, including `--seen-through SEQ`,
+which confirms the batch was read (**confirming** advances the cursor so a notice is
+not printed twice). Run `tillr watch seen --state PATH --through SEQ` to confirm
+without waiting.
+
+## Pi
+
+Start one background task running `wait --follow`, and register an output watch on
+the marker in the same start call:
+
+```text
+command: tillr watch wait --state /path/to/watch.db --rules /path/to/rules --follow
+watch:   {condition: "output", pattern: "WATCH_NOTICE", wake: true}
+```
+
+`--follow` never exits on its own. It prints one batch per new high-water mark of
+shown notices and does not repeat a batch while it is unconfirmed. After a wake, read
+the log, re-register the output watch, then confirm with `tillr watch seen`.
+
+For a one-shot wait, start the task with `completionPolicy: "wake"` so its exit wakes
+the session, and give `wait` a bounded `--timeout`:
+
+```text
+command:          tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 30m
+completionPolicy: "wake"
+```
+
+On wake, branch on the exit code as in the shell recipe, then start the printed
+`re-arm:` command the same way.
+
+## Claude Code
+
+Start a background Bash call (the harness reports its exit as a wake):
+
+```text
+command:            tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 110m
+run_in_background:  true
+timeout:            7200000
+```
+
+Set the harness timeout above the `--timeout` value. On exit `0`, read the notices,
+then start the printed `re-arm:` command as another background call with the same
+harness timeout. On exit `1`, nothing happened: re-arm the same way. On exit `2`
+through `5`, investigate before re-arming.
+
+## POSIX shell
+
+```sh
+cmd='tillr watch wait --state /path/to/watch.db --rules /path/to/rules --timeout 30m'
+while :; do
+  out=$($cmd); code=$?
+  case $code in
+    0) printf '%s\n' "$out"                      # notices: hand them to a reader
+       cmd=${out##*re-arm: } ;;                  # the last line is the next command
+    1) : ;;                                      # quiet timeout: wait again
+    *) printf 'watch failed with exit %s\n' "$code" >&2; exit "$code" ;;
+  esac
+done
+```
+
+The `re-arm:` line is the last line of the output, so `${out##*re-arm: }` keeps only
+the command. Because the command is a shell word list, run it with `eval` only if you
+trust the rules and paths it carries; the loop above splits it on whitespace and so
+suits paths without spaces.

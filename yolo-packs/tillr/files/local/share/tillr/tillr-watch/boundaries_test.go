@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -43,7 +44,7 @@ receiver = "foreground"
 `
 	seedStatusOverride(t, s, "lag", lag)
 	var stdout, stderr bytes.Buffer
-	if code := run(t.Context(), []string{"status", "--store", s.Path(), "--rules", dir, "--no-shipped-rules"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--root") {
+	if code := run(t.Context(), []string{"status", "--store", s.Path(), "--rules", dir, "--no-shipped-rules"}, &stdout, &stderr); code != record.ExitUsage || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--root") {
 		t.Fatalf("missing root: %d, stdout=%s stderr=%s", code, &stdout, &stderr)
 	}
 	git := func(root string, args ...string) {

@@ -77,38 +77,38 @@ func runSilenceCreate(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if tgt.path() == "" {
-		return fmt.Errorf("silence requires --store or --state; see --help")
+		return usagef("silence requires --store or --state; see --help")
 	}
 	set := map[string]bool{}
 	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
 
 	if set["rule"] && len(operands) > 0 {
-		return refuseEpisodeOptions(ctx, tgt, operands, fmt.Errorf("silence accepts either an alert ID or --rule, not both"))
+		return refuseEpisodeOptions(ctx, tgt, operands, usagef("silence accepts either an alert ID or --rule, not both"))
 	}
 	if !set["rule"] && (len(operands) != 1 || operands[0] == "") {
-		err := fmt.Errorf("silence requires one alert ID or --rule; see --help")
+		err := usagef("silence requires one alert ID or --rule; see --help")
 		if len(operands) > 0 {
 			return refuseEpisodeOptions(ctx, tgt, operands, err)
 		}
 		return err
 	}
 	if set["rule"] && ruleID == "" {
-		return fmt.Errorf("--rule must not be empty")
+		return usagef("--rule must not be empty")
 	}
 	if set["rules"] && *rulesDir == "" {
-		return fmt.Errorf("--rules must not be empty")
+		return usagef("--rules must not be empty")
 	}
 	if set["cause"] != set["evidence"] {
 		if len(operands) == 1 {
-			return refuseEpisodeOptions(ctx, tgt, operands, errors.New("--cause and --evidence must be provided together"))
+			return refuseEpisodeOptions(ctx, tgt, operands, usagef("--cause and --evidence must be provided together"))
 		}
-		return errors.New("--cause and --evidence must be provided together")
+		return usagef("--cause and --evidence must be provided together")
 	}
 	if set["until"] == set["until-change"] || (set["until-change"] && !untilChange) {
 		if len(operands) == 1 {
-			return refuseEpisodeOptions(ctx, tgt, operands, fmt.Errorf("silence requires exactly one of --until and --until-change"))
+			return refuseEpisodeOptions(ctx, tgt, operands, usagef("silence requires exactly one of --until and --until-change"))
 		}
-		return fmt.Errorf("silence requires exactly one of --until and --until-change")
+		return usagef("silence requires exactly one of --until and --until-change")
 	}
 
 	var rules []watch.Rule
@@ -149,7 +149,7 @@ func runSilenceCreate(ctx context.Context, args []string, out io.Writer) error {
 		}
 		defer st.Close()
 		if rec, err = (watch.Evaluator{State: st, Rules: rules}).Silence(ctx, opts); err != nil {
-			return err
+			return applyFailure(err)
 		}
 		return printSilenceCreated(out, opts, rec)
 	}
@@ -157,13 +157,13 @@ func runSilenceCreate(ctx context.Context, args []string, out io.Writer) error {
 		e := watch.Evaluator{Store: s, Rules: rules}
 		needMigrate, err := e.NeedsSilenceMigration(ctx, opts)
 		if err != nil {
-			return err
+			return applyFailure(err)
 		}
 		if needMigrate {
 			return errNeedSchemaMigration
 		}
 		rec, err = e.Silence(ctx, opts)
-		return err
+		return applyFailure(err)
 	})
 	if errors.Is(err, errNeedSchemaMigration) {
 		ms, openErr := store.OpenMigrated(ctx, tgt.store)
@@ -171,6 +171,7 @@ func runSilenceCreate(ctx context.Context, args []string, out io.Writer) error {
 			err = openErr
 		} else {
 			rec, err = watch.Evaluator{Store: ms, Rules: rules}.Silence(ctx, opts)
+			err = applyFailure(err)
 			if closeErr := ms.Close(); err == nil {
 				err = closeErr
 			}
@@ -203,13 +204,13 @@ func runSilenceList(ctx context.Context, args []string, out io.Writer) error {
 			_, err = io.WriteString(out, help)
 			return err
 		}
-		return err
+		return asUsage(err)
 	}
 	if err := tgt.conflict(); err != nil {
 		return err
 	}
 	if f.NArg() != 0 || tgt.path() == "" {
-		return fmt.Errorf("silence list requires --store or --state; see --help")
+		return usagef("silence list requires --store or --state; see --help")
 	}
 	var e watch.Evaluator
 	if tgt.isState() {
@@ -282,7 +283,7 @@ func runSilenceLift(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if len(operands) != 1 || operands[0] == "" || tgt.path() == "" {
-		return fmt.Errorf("silence lift requires --store or --state and one silence ID; see --help")
+		return usagef("silence lift requires --store or --state and one silence ID; see --help")
 	}
 	silenceID := operands[0]
 	if tgt.isState() {
@@ -301,19 +302,19 @@ func runSilenceLift(ctx context.Context, args []string, out io.Writer) error {
 		e := watch.Evaluator{Store: s}
 		needMigrate, err := e.NeedsLiftSilenceMigration(ctx, silenceID, *by, *reason)
 		if err != nil {
-			return err
+			return applyFailure(err)
 		}
 		if needMigrate {
 			return errNeedSchemaMigration
 		}
-		return e.LiftSilence(ctx, silenceID, *by, *reason)
+		return applyFailure(e.LiftSilence(ctx, silenceID, *by, *reason))
 	})
 	if errors.Is(err, errNeedSchemaMigration) {
 		ms, openErr := store.OpenMigrated(ctx, tgt.store)
 		if openErr != nil {
 			err = openErr
 		} else {
-			err = watch.Evaluator{Store: ms}.LiftSilence(ctx, silenceID, *by, *reason)
+			err = applyFailure(watch.Evaluator{Store: ms}.LiftSilence(ctx, silenceID, *by, *reason))
 			if closeErr := ms.Close(); err == nil {
 				err = closeErr
 			}

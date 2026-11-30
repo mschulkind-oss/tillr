@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"github.com/mschulkind-oss/tillr/record"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,7 +39,7 @@ func TestWatchLintArgParsingAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := run(t.Context(), tc.args, &stdout, &stderr)
-			if code != 1 || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "tillr watch: ") {
+			if code != record.ExitUsage || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "tillr watch: ") {
 				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 			}
 		})

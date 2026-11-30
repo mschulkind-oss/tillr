@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"os"
 	"path/filepath"
 	"strings"
@@ -61,7 +62,7 @@ func TestWatchAckSingleInstanceWakeAndItemRefusal(t *testing.T) {
 	}
 	for _, itemArg := range []string{"--item=item-open", "--item="} {
 		code, out, diag := invoke("ack", alertID, "--by", "operator", itemArg)
-		if code != 1 || out != "" || !strings.Contains(diag, "--item") || !(strings.Contains(diag, "track") || strings.Contains(diag, "silence")) {
+		if code != record.ExitUsage || out != "" || !strings.Contains(diag, "--item") || !(strings.Contains(diag, "track") || strings.Contains(diag, "silence")) {
 			t.Fatalf("ack %s: code=%d out=%q diag=%q", itemArg, code, out, diag)
 		}
 		afterHead, err := s.EventHeadSeq()

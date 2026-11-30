@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"os/exec"
@@ -102,9 +103,12 @@ func TestWatchDaemonTick(t *testing.T) {
 }
 
 func TestWatchDaemonRejectsLiveRule(t *testing.T) {
-	for _, tc := range []struct{ name, doc, want string }{
-		{"invalid", "[[bad", `stored rule "refusals"`},
-		{"missing-root", strings.Replace(testRule, "[rule.when]", "projections=['git_refs:refs/heads/missing']\n[rule.when]", 1), "rule refusals requires --root"},
+	for _, tc := range []struct {
+		name, doc, want string
+		code            int
+	}{
+		{"invalid", "[[bad", `stored rule "refusals"`, record.ExitExternal},
+		{"missing-root", strings.Replace(testRule, "[rule.when]", "projections=['git_refs:refs/heads/missing']\n[rule.when]", 1), "rule refusals requires --root", record.ExitUsage},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, rules := fixture(t, false)
@@ -118,7 +122,7 @@ func TestWatchDaemonRejectsLiveRule(t *testing.T) {
 			eventually(t, func() bool { return daemonCount(t, s, `SELECT COUNT(*) FROM alert_episodes`) == 1 })
 			seedStatusOverride(t, s, "refusals", tc.doc)
 			var exit *exec.ExitError
-			if err := child.wait(t); !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(child.stderr.String(), tc.want) || child.out.Len() != 0 {
+			if err := child.wait(t); !errors.As(err, &exit) || exit.ExitCode() != tc.code || !strings.Contains(child.stderr.String(), tc.want) || child.out.Len() != 0 {
 				t.Fatalf("daemon accepted refused rule: %v stdout=%q stderr=%q", err, &child.out, &child.stderr)
 			}
 		})

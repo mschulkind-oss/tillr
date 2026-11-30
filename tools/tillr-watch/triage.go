@@ -31,7 +31,7 @@ func runClaimTriage(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if err == nil && (len(operands) != 1 || operands[0] == "" || *path == "" || *runID == "") {
-		err = fmt.Errorf("claim-triage requires --store, --run, and one alert ID; see --help")
+		err = usagef("claim-triage requires --store, --run, and one alert ID; see --help")
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
@@ -45,19 +45,19 @@ func runClaimTriage(ctx context.Context, args []string, out io.Writer) error {
 		e := watch.Evaluator{Store: s}
 		needMigrate, err := e.NeedsClaimTriageMigration(ctx, id, *runID)
 		if err != nil {
-			return err
+			return applyFailure(err)
 		}
 		if needMigrate {
 			return errNeedSchemaMigration
 		}
-		return e.ClaimTriage(ctx, id, *runID)
+		return applyFailure(e.ClaimTriage(ctx, id, *runID))
 	})
 	if errors.Is(err, errNeedSchemaMigration) {
 		ms, openErr := store.OpenMigrated(ctx, *path)
 		if openErr != nil {
 			err = openErr
 		} else {
-			err = watch.Evaluator{Store: ms}.ClaimTriage(ctx, id, *runID)
+			err = applyFailure(watch.Evaluator{Store: ms}.ClaimTriage(ctx, id, *runID))
 			if closeErr := ms.Close(); err == nil {
 				err = closeErr
 			}
@@ -91,7 +91,7 @@ func runRecordTriage(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if err == nil && (len(operands) != 1 || operands[0] == "" || *path == "") {
-		err = fmt.Errorf("record-triage requires --store and one alert ID; see --help")
+		err = usagef("record-triage requires --store and one alert ID; see --help")
 	}
 	if err != nil {
 		if *path != "" && len(operands) > 0 {
@@ -117,19 +117,19 @@ func runRecordTriage(ctx context.Context, args []string, out io.Writer) error {
 		e := watch.Evaluator{Store: s}
 		needMigrate, err := e.NeedsRecordTriageMigration(ctx, id, opts)
 		if err != nil {
-			return err
+			return applyFailure(err)
 		}
 		if needMigrate {
 			return errNeedSchemaMigration
 		}
-		return e.RecordTriage(ctx, id, opts)
+		return applyFailure(e.RecordTriage(ctx, id, opts))
 	})
 	if errors.Is(err, errNeedSchemaMigration) {
 		ms, openErr := store.OpenMigrated(ctx, *path)
 		if openErr != nil {
 			err = openErr
 		} else {
-			err = watch.Evaluator{Store: ms}.RecordTriage(ctx, id, opts)
+			err = applyFailure(watch.Evaluator{Store: ms}.RecordTriage(ctx, id, opts))
 			if closeErr := ms.Close(); err == nil {
 				err = closeErr
 			}

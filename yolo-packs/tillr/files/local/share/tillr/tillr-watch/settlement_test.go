@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	// Retired commands are refused as unknown faces.
 	for _, retired := range []string{"resolve", "track"} {
 		code, _, errOut := invoke(retired, "alrt-any")
-		if code != 1 || !strings.Contains(errOut, "unknown face") {
+		if code != record.ExitUsage || !strings.Contains(errOut, "unknown face") {
 			t.Fatalf("%s should be retired: code=%d err=%q", retired, code, errOut)
 		}
 	}
@@ -97,7 +98,7 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 		{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-stale"},
 	} {
 		c, _, e := invoke(bad...)
-		if c != 1 || e == "" {
+		if c != record.ExitUsage || e == "" {
 			t.Fatalf("expected exit 1 for %v, got code=%d err=%q", bad, c, e)
 		}
 	}
@@ -112,7 +113,7 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	if c, _, e := invoke("settle", alertID, "--by", "operator", "--outcome", "fix-rule", "--item", "item-fresh"); c != 0 || e != "" {
 		t.Fatalf("idempotent settle: code=%d err=%q", c, e)
 	}
-	if c, _, e := invoke("settle", alertID, "--by", "other", "--outcome", "fix-fault", "--item", "item-open"); c != 1 || !strings.Contains(e, "operator") {
+	if c, _, e := invoke("settle", alertID, "--by", "other", "--outcome", "fix-fault", "--item", "item-open"); c != record.ExitUsage || !strings.Contains(e, "operator") {
 		t.Fatalf("conflicting settle: code=%d err=%q", c, e)
 	}
 

@@ -20,7 +20,7 @@ const (
 	busyRetryDelay    = 50 * time.Millisecond
 	maxBusyRetryDelay = 500 * time.Millisecond
 	// waitStoreErrorCode is the exit code when tillr watch wait stops on a
-	// store error: distinct from 0 (alert), 2 (quiet timeout), and 1.
+	// store error: distinct from 0 (notices), 1 (quiet timeout), and 4 (external).
 	waitStoreErrorCode = record.ExitIncompatible
 )
 
@@ -79,7 +79,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	if e.Store == nil {
 		w, err := newStateWake(opts.watchPath, pollInterval, opts.ticks)
 		if err != nil {
-			return 1, err
+			return record.ExitExternal, err
 		}
 		wake = w
 	} else {
@@ -92,7 +92,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 			onRelayProgress:   onRelayProgress,
 		})
 		if err != nil {
-			return 1, err
+			return record.ExitExternal, err
 		}
 		wake = w
 	}
@@ -238,7 +238,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				// this commit, the notice stays pending and the next marker prompts
 				// another confirmation.
 				if err := printNoticesAndReminders(out, opts, notices, reminders, through); err != nil {
-					return 1, err
+					return record.ExitExternal, err
 				}
 				if len(notices) > 0 {
 					if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
@@ -268,7 +268,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				}
 			} else if tick && len(notices) > 0 {
 				if _, err := fmt.Fprintf(out, "%s %d pending, through_seq %d\n", opts.noticeHeader(), len(notices), through); err != nil {
-					return 1, err
+					return record.ExitExternal, err
 				}
 			}
 		}
@@ -307,7 +307,7 @@ func evaluateRules(ctx context.Context, e *watch.Evaluator, hooks *waitTestHooks
 
 func waitStoreFailure(ctx context.Context, err error) (int, error) {
 	if ctx.Err() != nil {
-		return 1, err
+		return record.ExitNegative, err
 	}
 	return waitStoreErrorCode, fmt.Errorf("waiter stopped on store error; alerts are not being delivered: %w", err)
 }
@@ -348,7 +348,7 @@ func waitBusyRetry(ctx context.Context, deadline <-chan time.Time, delay time.Du
 
 func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
 	_, err := fmt.Fprintf(out, "tillr watch: timed out with no pending notices\nre-arm: %s\n", opts.rearm(0))
-	return 2, err
+	return record.ExitNegative, err
 }
 
 func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {

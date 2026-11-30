@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"path/filepath"
@@ -85,7 +86,7 @@ func TestWatchRuleRefusesGitRevision(t *testing.T) {
 		var out, diag bytes.Buffer
 		code := run(ctx, args, &out, &diag)
 		if code != wantCode || (wantCode == 0 && diag.Len() != 0) ||
-			(wantCode == 1 && (out.Len() != 0 || !strings.Contains(diag.String(), "reads.projections"))) {
+			(wantCode == record.ExitUsage && (out.Len() != 0 || !strings.Contains(diag.String(), "reads.projections"))) {
 			t.Fatalf("%q: code=%d stdout=%q stderr=%q, want code %d", args, code, &out, &diag, wantCode)
 		}
 	}
@@ -119,7 +120,7 @@ func TestWatchRuleRefusesGitRevision(t *testing.T) {
 		{"add", path, "--by=operator"},
 		{"tune", before.id, "--by=operator", `--set=when.leader="refs/heads/main~1"`, `--set=reads.projections=["git_refs:refs/heads/main~1,refs/tillr/green"]`},
 	} {
-		invoke(1, args...)
+		invoke(record.ExitUsage, args...)
 		if got := snapshot(); got != before {
 			t.Fatalf("refused rule %s changed the stored override or appended an event", args[0])
 		}
@@ -168,7 +169,7 @@ func TestWatchRuleCommands(t *testing.T) {
 		args = append(append([]string{"rule"}, args...), "--store", s.Path(), "--rules", dir, "--no-shipped-rules")
 		var out, stderr bytes.Buffer
 		code := run(ctx, args, &out, &stderr)
-		if ok && (code != 0 || stderr.Len() != 0) || !ok && (code != 1 || stderr.Len() == 0 || out.Len() != 0) {
+		if ok && (code != 0 || stderr.Len() != 0) || !ok && (code != record.ExitUsage || stderr.Len() == 0 || out.Len() != 0) {
 			t.Fatalf("%q: code=%d stdout=%q stderr=%q", args, code, &out, &stderr)
 		}
 		return out.String(), stderr.String()
@@ -216,7 +217,7 @@ func TestWatchRuleCommands(t *testing.T) {
 		{"rule", "list", "--rules", dir},
 	} {
 		var out, stderr bytes.Buffer
-		if code := run(ctx, rawArgs, &out, &stderr); code != 1 || out.Len() != 0 || stderr.Len() == 0 {
+		if code := run(ctx, rawArgs, &out, &stderr); code != record.ExitUsage || out.Len() != 0 || stderr.Len() == 0 {
 			t.Fatalf("missing required flag %q: code=%d stdout=%q stderr=%q", rawArgs, code, &out, &stderr)
 		}
 	}
@@ -322,7 +323,7 @@ func TestWatchRuleRequiresExistingStoreAndLeavesSidecarsUntouched(t *testing.T) 
 		{"rule", "reset", "refusals", "--by", "operator", "--rules", rules},
 	} {
 		var stderr bytes.Buffer
-		if code := run(t.Context(), append(args, "--store", missing), io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), missing) {
+		if code := run(t.Context(), append(args, "--store", missing), io.Discard, &stderr); code != record.ExitExternal || !strings.Contains(stderr.String(), missing) {
 			t.Fatalf("%v on missing store: code=%d stderr=%q", args, code, &stderr)
 		}
 		if _, err := os.Stat(missing); !os.IsNotExist(err) {
@@ -397,7 +398,7 @@ func TestWatchRuleRequiresExistingStoreAndLeavesSidecarsUntouched(t *testing.T) 
 		{"rule", "reset", "refusals", "--by", "operator"},
 	} {
 		var out, stderr bytes.Buffer
-		if code := run(t.Context(), append(cmd, "--store", rollback, "--rules", rules, "--no-shipped-rules"), &out, &stderr); code != 1 || out.Len() != 0 || stderr.Len() == 0 {
+		if code := run(t.Context(), append(cmd, "--store", rollback, "--rules", rules, "--no-shipped-rules"), &out, &stderr); code != record.ExitUsage || out.Len() != 0 || stderr.Len() == 0 {
 			t.Fatalf("%v on rollback store: code=%d stdout=%q stderr=%q", cmd, code, &out, &stderr)
 		}
 	}
@@ -418,7 +419,7 @@ func TestWatchRuleRequiresExistingStoreAndLeavesSidecarsUntouched(t *testing.T) 
 		{"rule", "add", addFile, "--by", "operator"},
 	} {
 		var out, stderr bytes.Buffer
-		if code := run(t.Context(), append(cmd, "--store", corrupt.Path(), "--rules", rules, "--no-shipped-rules"), &out, &stderr); code != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "store") || !strings.Contains(stderr.String(), "unregistered.kind") {
+		if code := run(t.Context(), append(cmd, "--store", corrupt.Path(), "--rules", rules, "--no-shipped-rules"), &out, &stderr); (code != record.ExitExternal && code != record.ExitUsage) || out.Len() != 0 || !strings.Contains(stderr.String(), "store") || !strings.Contains(stderr.String(), "unregistered.kind") {
 			t.Fatalf("%v on corrupt stored rule: code=%d stdout=%q stderr=%q", cmd, code, &out, &stderr)
 		}
 	}

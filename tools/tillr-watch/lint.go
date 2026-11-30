@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/watch"
 )
 
 func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
-	fail := func(err error) int {
-		fmt.Fprintln(stderr, "tillr watch:", err)
-		return 1
-	}
+	fail := failer(stderr, backend{})
 	f := flag.NewFlagSet("lint", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	var opts watch.LintOptions
@@ -36,7 +34,7 @@ func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
 		return 0
 	}
 	if err != nil {
-		return fail(err)
+		return fail(asUsage(err))
 	}
 	set := map[string]bool{}
 	f.Visit(func(fl *flag.Flag) { set[fl.Name] = true })
@@ -49,15 +47,15 @@ func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
 		{"rules", opts.RulesPath},
 	} {
 		if set[check.name] && check.val == "" {
-			return fail(fmt.Errorf("--%s must not be empty", check.name))
+			return fail(usagef("--%s must not be empty", check.name))
 		}
 	}
 	if len(operands) > 1 {
-		return fail(fmt.Errorf("lint accepts at most one <repo-or-dir>; see --help"))
+		return fail(usagef("lint accepts at most one <repo-or-dir>; see --help"))
 	}
 	if len(operands) == 1 {
 		if operands[0] == "" {
-			return fail(fmt.Errorf("lint <repo-or-dir> must not be empty"))
+			return fail(usagef("lint <repo-or-dir> must not be empty"))
 		}
 		opts.Root = operands[0]
 	}
@@ -75,5 +73,5 @@ func runLint(ctx context.Context, args []string, out, stderr io.Writer) int {
 	for _, finding := range report.Findings {
 		fmt.Fprintln(out, finding.String())
 	}
-	return 1
+	return record.ExitNegative
 }

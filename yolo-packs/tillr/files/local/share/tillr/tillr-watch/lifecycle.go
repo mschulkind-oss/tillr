@@ -45,7 +45,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		err = tgt.conflict()
 	}
 	if err == nil && (len(operands) != 1 || operands[0] == "" || tgt.path() == "") {
-		err = fmt.Errorf("%s requires --store or --state and one alert ID; see --help", face)
+		err = usagef("%s requires --store or --state and one alert ID; see --help", face)
 	}
 	if err != nil {
 		// Include the episode state in argument refusals when it can be looked up.
@@ -58,10 +58,10 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	set := map[string]bool{}
 	f.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	if face == "ack" && set["item"] {
-		return refuseEpisodeOptions(ctx, tgt, operands, errors.New("--item is not accepted on ack: ack covers one observed instance only; use 'tillr watch settle' or 'tillr watch silence' for item-linked settlement or suppression"))
+		return refuseEpisodeOptions(ctx, tgt, operands, usagef("--item is not accepted on ack: ack covers one observed instance only; use 'tillr watch settle' or 'tillr watch silence' for item-linked settlement or suppression"))
 	}
 	if face == "settle" && set["cause"] != set["evidence"] {
-		return refuseEpisodeOptions(ctx, tgt, operands, errors.New("--cause and --evidence must be provided together"))
+		return refuseEpisodeOptions(ctx, tgt, operands, usagef("--cause and --evidence must be provided together"))
 	}
 	optional := func(name string, value *string) *string {
 		if set[name] {
@@ -80,11 +80,11 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	apply := func(e watch.Evaluator) (string, error) {
 		switch face {
 		case "ack":
-			return "acknowledged", e.Ack(ctx, id, by, optional("note", &note))
+			return "acknowledged", applyFailure(e.Ack(ctx, id, by, optional("note", &note)))
 		case "investigate":
-			return "investigated", e.Investigate(ctx, id, by, cause, evidence)
+			return "investigated", applyFailure(e.Investigate(ctx, id, by, cause, evidence))
 		default: // settle
-			return fmt.Sprintf("settled (%s -> %s)", outcome, item), e.Settle(ctx, id, settleOpts)
+			return fmt.Sprintf("settled (%s -> %s)", outcome, item), applyFailure(e.Settle(ctx, id, settleOpts))
 		}
 	}
 	var state string
@@ -106,7 +106,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		case "ack":
 			needMigrate, err := e.NeedsAckMigration(ctx, id, by)
 			if err != nil {
-				return err
+				return applyFailure(err)
 			}
 			if needMigrate {
 				return errNeedSchemaMigration
@@ -114,7 +114,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		case "investigate":
 			needMigrate, err := e.NeedsInvestigateMigration(ctx, id, by, cause, evidence)
 			if err != nil {
-				return err
+				return applyFailure(err)
 			}
 			if needMigrate {
 				return errNeedSchemaMigration
@@ -122,7 +122,7 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 		case "settle":
 			needMigrate, err := e.NeedsSettleMigration(ctx, id, settleOpts)
 			if err != nil {
-				return err
+				return applyFailure(err)
 			}
 			if needMigrate {
 				return errNeedSchemaMigration
@@ -190,7 +190,7 @@ func parseEpisodeArgs(f *flag.FlagSet, args []string) ([]string, error) {
 		}
 		rem = rem[step:]
 	}
-	return operands, firstErr
+	return operands, asUsage(firstErr)
 }
 
 func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, reason error) error {
@@ -215,11 +215,11 @@ func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, r
 			continue
 		}
 		if refused := e.RefuseEpisode(ctx, candidate, reason); !errors.Is(refused, watch.ErrAlertNotFound) {
-			return refused
+			return asUsage(refused)
 		}
 	}
 	if len(operands) == 1 && operands[0] != "" {
-		return fmt.Errorf("alert %s not found: %w", operands[0], reason)
+		return asUsage(fmt.Errorf("alert %s not found: %w", operands[0], reason))
 	}
-	return reason
+	return asUsage(reason)
 }

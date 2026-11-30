@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"os/exec"
@@ -151,7 +152,7 @@ func TestClaudeRearmDelivery(t *testing.T) {
 		}
 	}
 	var rearmed, rearmErr bytes.Buffer
-	if code := run(ctx, args, &rearmed, &rearmErr); code != 2 || strings.Contains(rearmed.String(), "TILLR_WATCH_NOTICE") || !strings.Contains(rearmed.String(), "re-arm:") {
+	if code := run(ctx, args, &rearmed, &rearmErr); code != record.ExitNegative || strings.Contains(rearmed.String(), "TILLR_WATCH_NOTICE") || !strings.Contains(rearmed.String(), "re-arm:") {
 		t.Fatalf("confirmed re-arm: %d %q %q", code, rearmed.String(), rearmErr.String())
 	}
 }
@@ -243,7 +244,7 @@ func TestFailedPublicationDoesNotAdvanceShown(t *testing.T) {
 		return 0, fmt.Errorf("output failed")
 	})
 	var stderr bytes.Buffer
-	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, out, &stderr); code != 1 || !strings.Contains(stderr.String(), "output failed") {
+	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, out, &stderr); code != record.ExitExternal || !strings.Contains(stderr.String(), "output failed") {
 		t.Fatalf("failed output: %d %q", code, stderr.String())
 	}
 	assertSeenRefused(t, ctx, s.Path(), seq)
@@ -252,7 +253,7 @@ func TestFailedPublicationDoesNotAdvanceShown(t *testing.T) {
 func assertSeenRefused(t *testing.T, ctx context.Context, path string, seq int64) {
 	t.Helper()
 	var stderr bytes.Buffer
-	if code := run(ctx, []string{"seen", "--store", path, "--through", fmt.Sprint(seq)}, io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), "exceeds shown_seq") {
+	if code := run(ctx, []string{"seen", "--store", path, "--through", fmt.Sprint(seq)}, io.Discard, &stderr); code != record.ExitUsage || !strings.Contains(stderr.String(), "exceeds shown_seq") {
 		t.Fatalf("unprinted notice confirmation: %d %q", code, stderr.String())
 	}
 }
@@ -325,7 +326,7 @@ func TestFollowRejectsTimeout(t *testing.T) {
 	s, rules := fixture(t, false)
 	var out, stderr bytes.Buffer
 	code := run(context.Background(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--follow", "--timeout", "20ms"}, &out, &stderr)
-	if code != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "--follow cannot be combined with --timeout") {
+	if code != record.ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "--follow cannot be combined with --timeout") {
 		t.Fatalf("follow with timeout: %d %q %q", code, out.String(), stderr.String())
 	}
 }
@@ -349,4 +350,67 @@ func TestFollowEmptyRulesAttach(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// TestFollowStateDelivery is TestFollowDelivery over a --state file: one
+// WATCH_NOTICE batch per new shown_seq high-water mark, a bare marker (never the
+// bundle again) while it is unconfirmed, and an fsnotify wake, from the state
+// write that `seen --through` makes, that emits the newly opened episodes.
+func TestFollowStateDelivery(t *testing.T) {
+	src := useStateSource(t)
+	dir := t.TempDir()
+	rules := stateRules(t, dir)
+	state := filepath.Join(dir, "watch.db")
+	common := []string{"--state", state, "--rules", rules}
+	mustCLI(t, append([]string{"eval", "--once"}, common...)...)
+	src.add("test.failed", "pkg-a")
+
+	ctx, cancel := context.WithTimeout(t.Context(), hangGuard)
+	ticks := make(chan time.Time)
+	output := make(outputChunks, 20)
+	done := make(chan int, 1)
+	var stderr bytes.Buffer
+	go func() {
+		done <- runWithTicks(ctx, append([]string{"wait", "--follow"}, common...), output, &stderr, ticks)
+	}()
+	defer func() { cancel(); <-done }()
+
+	batch := func(text string) (pending int, through int64) {
+		t.Helper()
+		if _, err := fmt.Sscanf(text, "WATCH_NOTICE %d pending, through_seq %d", &pending, &through); err != nil || strings.Contains(text, "TILLR_WATCH_NOTICE") {
+			t.Fatalf("bad --state batch %q: %v", text, err)
+		}
+		return pending, through
+	}
+	first := awaitChunk(t, output)
+	pending, seq := batch(first)
+	if pending != 1 || !strings.Contains(first, "pkg-a failed") || !strings.Contains(first, "--follow") {
+		t.Fatalf("first batch: %q", first)
+	}
+	// Unconfirmed, a tick repeats only the marker, once per tick.
+	for range 2 {
+		ticks <- time.Now()
+		if marker := awaitChunk(t, output); marker != fmt.Sprintf("WATCH_NOTICE 1 pending, through_seq %d\n", seq) {
+			t.Fatalf("marker: %q", marker)
+		}
+	}
+	select {
+	case text := <-output:
+		t.Fatalf("extra output while unconfirmed: %q", text)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// The next episodes open only on a pass; confirming writes the state file and wakes one.
+	src.add("test.failed", "pkg-b")
+	mustCLI(t, append([]string{"seen", "--through", fmt.Sprint(seq)}, common[:2]...)...)
+	later := awaitChunk(t, output)
+	_, laterSeq := batch(later)
+	if laterSeq <= seq || !strings.Contains(later, "pkg-b failed") || strings.Contains(later, "pkg-a failed") {
+		t.Fatalf("later batch: %q", later)
+	}
+	select {
+	case code := <-done:
+		t.Fatalf("follow exited: %d %q", code, stderr.String())
+	default:
+	}
 }

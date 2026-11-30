@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/record"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,7 +96,7 @@ func TestTriageCLIClaimRecordWaitAndStatusRecent(t *testing.T) {
 	// wait must NOT wake on triage-settled alert (times out with exit 2).
 	out.Reset()
 	stderr.Reset()
-	if code := run(context.Background(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "10ms", "--no-notify"}, &out, &stderr); code != 2 {
+	if code := run(context.Background(), []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "10ms", "--no-notify"}, &out, &stderr); code != record.ExitNegative {
 		t.Fatalf("expected wait to time out on triage-settled alert, got %d stdout=%q stderr=%q", code, out.String(), stderr.String())
 	}
 

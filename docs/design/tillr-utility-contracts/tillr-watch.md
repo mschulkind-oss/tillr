@@ -4,7 +4,7 @@ status: in-review
 stage: DESIGN
 updated: 2026-11-29
 tags: [tillr, contract, watch]
-summary: "What tillr-watch provides and expects: evaluation, status, wait/seen, episode lifecycle and triage faces (ack, investigate, settle, claim-triage, record-triage, silence), live rule overrides (rule), and pre-flight lint, with agent-readable notice and status formats and three exit codes that differ from every other utility's."
+summary: "What tillr-watch provides and expects: evaluation, status, wait/seen, episode lifecycle and triage faces (ack, investigate, settle, claim-triage, record-triage, silence), live rule overrides (rule), and pre-flight lint, with agent-readable notice and status formats and the library's exit codes `0` to `5`."
 depends-on:
   - ../tillr-utility-contracts.md
 ---
@@ -37,10 +37,13 @@ depends-on:
 | Exit | Meaning |
 | :--- | :--- |
 | 0 | Done; for `wait`, notices were printed |
-| 1 | Every failure: usage, a refused rule, a store error |
-| 2 | `wait` timed out with nothing pending |
+| 1 | A negative decision: `wait --timeout` elapsed with nothing pending, or `lint` found errors |
+| 2 | Usage error: bad flags, `--state` and `--store` both or neither, invalid episode, silence or triage arguments |
+| 3 | A schema version this build does not read, or a store failure that stopped `wait` |
+| 4 | An external dependency: unreadable rules or repository paths, SQLite or file I/O failure, a git failure |
+| 5 | A bug: a recovered internal panic |
 
-These are not the library's exit codes, and no face prints a record envelope.
+These are the library's exit codes (`record.ExitOK` to `record.ExitInternal`, the same constants every other utility answers with), in both `--store` and `--state` modes; the gate-only code `6` does not apply. The faces still print no record envelope.
 
 ### 1.2 What `wait` prints
 
@@ -75,14 +78,14 @@ Two things it cannot have. The gate's kinds are registered in a `main` package t
 
 **Private:** the notice's wording, the separator line, and everything on standard error.
 
-**The exit codes are a defect and not a contract.** They become the library's: 2 for usage, 3 for a store this build cannot open, and a named code for the timeout. Which code the timeout takes is small, and the designer's default is 1 (a negative answer: nothing fired); the owner may overturn it.
+**The exit codes are the library's contract.** `0` to `5` as in [§1.1](#11-faces): a quiet `wait --timeout` is `1` (a negative answer: nothing fired), usage is `2`, an unreadable schema or a store failure that stops `wait` is `3`, and an external failure is `4`. Callers branch on the code, never on standard-error text.
 
 ## 4. How the contract is pinned
 
 In `tools/tillr-watch`, in its fast suite.
 
 - **Exists.** `TestWatchWaitFromQuietToFiring`, `TestWatchStatusReadOnly`, `TestWatchWritableFacesRequireExistingStore`, `TestFollowDelivery`, `TestClaudeRearmDelivery`. They append a `drain.refusal` with a payload typed by hand.
-- **To add.** One example of `wait`'s output per situation (one notice, several, cut guidance), compared for the marker lines and the JSON line. One example per exit code. A conformance test like every other Go utility's.
+- **To add.** One example of `wait`'s output per situation (one notice, several, cut guidance), compared for the marker lines and the JSON line. A conformance test like every other Go utility's. (One example per exit code is built: `exit_codes_test.go` in `tools/tillr-watch` asserts each of `0` to `5` across both modes.)
 - **Rules against their providers.** Each event entry in a provider's contract lists its payload fields. The rule loader's test reads those lists and fails a rule that addresses a field no entry has. The tests' hand-typed payloads are replaced by the provider's event examples.
 
 ## 5. Reach-ins to fix
@@ -90,4 +93,4 @@ In `tools/tillr-watch`, in its fast suite.
 Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
 
 - RI-42: the drain package is imported only for what loading it registers.
-- RI-46: no envelope, its own exit codes, no conformance test, and the gate's kinds cannot be linked.
+- RI-46: no envelope, no binary conformance suite, and the gate's kinds cannot be linked. The exit-code half is cleared: every exit is `0` to `5`.

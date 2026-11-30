@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"os/exec"
@@ -189,7 +190,7 @@ func TestWatchWaitRefusesConflictingLock(t *testing.T) {
 	}
 	child := startCLIChild(t, "wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "1s")
 	var exit *exec.ExitError
-	if err := child.wait(t); !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(child.stderr.String(), path) || child.out.Len() != 0 {
+	if err := child.wait(t); !errors.As(err, &exit) || exit.ExitCode() != record.ExitExternal || !strings.Contains(child.stderr.String(), path) || child.out.Len() != 0 {
 		t.Fatalf("wait did not refuse conflicting lock: %v stdout=%q stderr=%q", err, &child.out, &child.stderr)
 	}
 	if head, err := s.EventHeadSeq(); err != nil || head != 2 {

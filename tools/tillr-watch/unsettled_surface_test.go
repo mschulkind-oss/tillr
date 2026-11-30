@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"strings"
 	"testing"
 	"time"
@@ -136,7 +137,7 @@ func TestWatchWaitUnsettledReminderAndFooter(t *testing.T) {
 	out.Reset()
 	stderr.Reset()
 	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--seen-through", fmt.Sprint(through), "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
-	if code != 2 || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "TILLR_WATCH_NOTICE") {
+	if code != record.ExitNegative || strings.Contains(out.String(), "UNSETTLED") || strings.Contains(out.String(), "TILLR_WATCH_NOTICE") {
 		t.Fatalf("wait at 5m should time out quietly: code=%d out=%q err=%q", code, &out, &stderr)
 	}
 
@@ -161,7 +162,7 @@ func TestWatchWaitUnsettledReminderAndFooter(t *testing.T) {
 	out.Reset()
 	stderr.Reset()
 	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
-	if code != 2 || strings.Contains(out.String(), "UNSETTLED") {
+	if code != record.ExitNegative || strings.Contains(out.String(), "UNSETTLED") {
 		t.Fatalf("wait at 17m should not repeat reminder: code=%d out=%q err=%q", code, &out, &stderr)
 	}
 
@@ -176,7 +177,7 @@ func TestWatchWaitUnsettledReminderAndFooter(t *testing.T) {
 	out.Reset()
 	stderr.Reset()
 	code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30ms", "--no-notify"}, &out, &stderr, nil, hooks)
-	if code != 2 || strings.Contains(out.String(), "UNSETTLED") {
+	if code != record.ExitNegative || strings.Contains(out.String(), "UNSETTLED") {
 		t.Fatalf("settled alert must not remind: code=%d out=%q err=%q", code, &out, &stderr)
 	}
 }

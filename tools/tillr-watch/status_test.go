@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"path/filepath"
@@ -101,7 +102,7 @@ func TestWatchStatusRejectsInvalidStoredRule(t *testing.T) {
 	} {
 		seedStatusOverride(t, s, "refusals", tc.doc)
 		var stdout, stderr bytes.Buffer
-		if code := run(t.Context(), []string{"status", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
+		if code := run(t.Context(), []string{"status", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &stdout, &stderr); code != record.ExitExternal || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
 			t.Fatalf("invalid stored rule: %d, stdout=%s stderr=%s; want %q", code, &stdout, &stderr, tc.want)
 		}
 	}

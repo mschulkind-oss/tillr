@@ -164,8 +164,9 @@ timeout:            7200000
 An exit wakes the agent. On exit `0`, read the labeled notices and the recorded-data
 bundles, then start another background Bash call with the printed `re-arm:` command,
 including its `--seen-through` confirmation, and the same harness timeout. On quiet
-exit `2`, re-arm with the printed command and the same harness timeout. Re-arm before
-long work. On an error, investigate rather than blindly re-arming.
+exit `1` (the timeout elapsed with nothing pending), re-arm with the printed command and
+the same harness timeout. Re-arm before long work. On exit `2` through `5`, investigate
+rather than blindly re-arming; the codes are in "Exit codes, once".
 
 **Pi:** start one `background_task` with no timeout. Its command is
 `tillr watch wait --store '<root>/.tillr/state.db' --root '<root>' --owner operator-session --follow`.

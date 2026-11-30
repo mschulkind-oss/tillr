@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/record"
 	"io"
 	"os"
 	"os/exec"
@@ -121,7 +122,7 @@ func quietToFiring(t *testing.T, useSymlink bool) {
 		t.Fatalf("init eval: %+v", initEval)
 	}
 	fact(t, s, `{"item_id":"item-a"}`)
-	if quiet := invoke(append(append([]string(nil), args...), "--timeout", "30ms")...); quiet.code != 2 || quiet.err != "" || strings.Contains(quiet.out, "TILLR_WATCH_NOTICE") {
+	if quiet := invoke(append(append([]string(nil), args...), "--timeout", "30ms")...); quiet.code != record.ExitNegative || quiet.err != "" || strings.Contains(quiet.out, "TILLR_WATCH_NOTICE") {
 		t.Fatalf("one fact should not fire: %+v", quiet)
 	}
 	done := make(chan result, 1)
@@ -168,11 +169,11 @@ func quietToFiring(t *testing.T, useSymlink bool) {
 		if again := invokeWith(repeatCtx, args...); again != r {
 			t.Fatalf("unconfirmed notice changed after disabling rule: %+v vs %+v", again, r)
 		}
-		if bad := invoke("seen", "--store", s.Path(), "--through", fmt.Sprint(through+1)); bad.code != 1 {
+		if bad := invoke("seen", "--store", s.Path(), "--through", fmt.Sprint(through+1)); bad.code != record.ExitUsage {
 			t.Fatalf("unshown cursor accepted: %+v", bad)
 		}
 		quiet := invoke("wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--timeout", "30ms", "--seen-through", fmt.Sprint(through))
-		if quiet.code != 2 || strings.Contains(quiet.out, "TILLR_WATCH_NOTICE") {
+		if quiet.code != record.ExitNegative || strings.Contains(quiet.out, "TILLR_WATCH_NOTICE") {
 			t.Fatalf("confirmed wait: %+v", quiet)
 		}
 	case <-time.After(hangGuard):
@@ -261,7 +262,7 @@ func TestWatchDisabledRuleDiagnostics(t *testing.T) {
 	}{
 		{[]string{"eval", "--once"}, 0},
 		{[]string{"status"}, 0},
-		{[]string{"wait", "--timeout", "20ms"}, 2},
+		{[]string{"wait", "--timeout", "20ms"}, record.ExitNegative},
 	} {
 		t.Run(tc.args[0], func(t *testing.T) {
 			args := append(tc.args, "--store", s.Path(), "--rules", rules, "--no-shipped-rules")
@@ -283,7 +284,7 @@ func TestWatchEvalAndWaitUseEffectiveRules(t *testing.T) {
 	root := t.TempDir() // Not a repository: the supplied root makes this unreadable, not a refusal.
 	common := []string{"--store", s.Path(), "--rules", rules, "--no-shipped-rules"}
 	var out, stderr bytes.Buffer
-	if code := run(t.Context(), append([]string{"eval"}, common...), &out, &stderr); code != 1 || !strings.Contains(stderr.String(), "invalid arguments") {
+	if code := run(t.Context(), append([]string{"eval"}, common...), &out, &stderr); code != record.ExitUsage || !strings.Contains(stderr.String(), "invalid arguments") {
 		t.Fatalf("eval without --once: exit %d, stderr %q", code, &stderr)
 	}
 	for _, tc := range []struct {
@@ -291,13 +292,13 @@ func TestWatchEvalAndWaitUseEffectiveRules(t *testing.T) {
 		code int
 	}{
 		{[]string{"eval", "--once"}, 0},
-		{[]string{"wait", "--timeout", "20ms"}, 2},
+		{[]string{"wait", "--timeout", "20ms"}, record.ExitNegative},
 	} {
 		t.Run(tc.args[0], func(t *testing.T) {
 			args := append(tc.args, common...)
 			out.Reset()
 			stderr.Reset()
-			if code := run(t.Context(), args, &out, &stderr); code != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "rule refusals requires --root") {
+			if code := run(t.Context(), args, &out, &stderr); code != record.ExitUsage || out.Len() != 0 || !strings.Contains(stderr.String(), "rule refusals requires --root") {
 				t.Fatalf("no root: exit %d, stdout %q, stderr %q", code, &out, &stderr)
 			}
 			stderr.Reset()
@@ -344,7 +345,7 @@ func TestWatchWritableFacesRequireExistingStore(t *testing.T) {
 		{"silence", "missing", "--by", "operator", "--item", "item-1", "--reason", "r", "--cause", "c", "--evidence", "e", "--until", "1h"},
 	} {
 		var stderr bytes.Buffer
-		if code := run(context.Background(), append(args, "--store", path), io.Discard, &stderr); code != 1 || !strings.Contains(stderr.String(), path) {
+		if code := run(context.Background(), append(args, "--store", path), io.Discard, &stderr); code != record.ExitExternal || !strings.Contains(stderr.String(), path) {
 			t.Fatalf("%s on missing store: %d %q", args[0], code, &stderr)
 		}
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
@@ -450,7 +451,7 @@ receiver = "foreground"
 		t.Fatalf("status after seen: code=%d out=%q err=%q", code, statusOut.String(), statusErr.String())
 	}
 	var quietOut, quietErr bytes.Buffer
-	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--owner", "operator-session", "--timeout", "30ms"}, &quietOut, &quietErr); code != 2 || strings.Contains(quietOut.String(), "TILLR_WATCH_NOTICE") {
+	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rules, "--no-shipped-rules", "--owner", "operator-session", "--timeout", "30ms"}, &quietOut, &quietErr); code != record.ExitNegative || strings.Contains(quietOut.String(), "TILLR_WATCH_NOTICE") {
 		t.Fatalf("confirmed wait: code=%d out=%q err=%q", code, quietOut.String(), quietErr.String())
 	}
 }
