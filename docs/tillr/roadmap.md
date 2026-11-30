@@ -641,6 +641,15 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   carry-over plus pre-landing and landing-record checks in `tools/tillr-drain/drain`) wait on no
   open question once placed.
 
+- **An item names a tracked checklist, and each required step becomes a criterion at filing**
+  ([design](../design/tillr-item-checklists.md)). Listed here unplaced until the owner sets its
+  roadmap order above. Slices 1 and 2 (pre-transaction `config/tillr/checklists/<name>.json`
+  loading and `checklist-missing` refusal, copy-at-filing into `item_criteria` with
+  `item_checklist_criteria` provenance, separate checklist and filer criteria caps with numeric
+  `c<N>` ordering, and `tillr item show` plus `verify-not-done` end-to-end tests) wait on no open
+  question once placed; whether `RecordAmendment` may replace or defer an unjudged
+  checklist-derived criterion waits on [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
