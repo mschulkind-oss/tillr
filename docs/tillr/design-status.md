@@ -115,6 +115,7 @@ Each reference describes code that is in the tree and names it in its `covers` l
 | Document | Covers | Status | Pack |
 | :--- | :--- | :--- | :--- |
 | [Authority, not approval](../reference/authority-not-approval.md) | Who may decide what: mechanical, delegated or the owner's; what the owner is asked; and that a judge is never the agent whose work is judged. | Built; each rule names its enforcement or says it has none | not shipped |
+| [Consumer contract](../reference/tillr-consumer-contract.md) | Stable consumer surface (CLI faces, explicit-store flags, exit codes `0..5`, `record.Envelope` v1, record kinds, `tillr run exec` environment, lane-name aliases), internal boundaries, and dated `Changes` feed. | Built | shipped |
 | [Gate](../reference/gate.md) | Check declarations, the fast tier before the merge and the heavy proof after it, remembered passes, the trunk fixer's gate and upstream drift. | Built | shipped |
 | [Gate check rules](../reference/gate-check-rules.md) | A red is read once, a check asserts what was recorded, a set-aside check is named and counted, and a cited commit is reachable or marked. | Built | not shipped |
 | [Item graphs](../reference/tillr-item-graphs.md) | Tracked JSON workflows expanded into finite graphs of agent and command nodes, bounded mid-run proposals, evaluator nodes and graph exits. | Built | shipped |

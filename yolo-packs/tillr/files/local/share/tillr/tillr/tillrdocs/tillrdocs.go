@@ -654,6 +654,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	} else {
 		ok(msg)
 	}
+	if msg, err := CheckConsumerContractStatic(root); err != nil {
+		wg.Wait()
+		return fail(err)
+	} else {
+		ok(msg)
+	}
 	if msg, err := CheckWorkflowJudgeDocumented(root); err != nil {
 		wg.Wait()
 		return fail(err)

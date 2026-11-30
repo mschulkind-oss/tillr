@@ -471,6 +471,9 @@ func RunFacesLane(root string) (buildErr, helpErr error, checked int, fixtureErr
 	if helpErr != nil {
 		return nil, helpErr, checked, nil
 	}
+	if err := ConsumerContractHelpErrors(scratch, root, filepath.Join(root, ConsumerContractRelPath)); err != nil {
+		return nil, err, checked, nil
+	}
 	fixtureErr = FacesHelpFixtureError(scratch, root)
 	return nil, nil, checked, fixtureErr
 }

@@ -240,6 +240,10 @@ core, so several of these open up in a consumer's own definition. The reasons ar
 
 ## 2. The contract between tillr and a consumer
 
+The authoritative contract and its dated change feed live in
+[the consumer contract reference](../reference/tillr-consumer-contract.md). The subsections below
+summarize it and preserve existing section anchors.
+
 ### 2.1 The stable surface
 
 A consumer may rely on these. A change to any of them is announced as
@@ -305,11 +309,13 @@ A consumer may rely on these. A change to any of them is announced as
 
 ### 2.3 How a consumer learns of a breaking change
 
-There is no mechanism yet. Proposed, as [A5](#11-now-or-queued-at-once):
+Published in [the consumer contract reference](../reference/tillr-consumer-contract.md#changes)
+([A5](#11-now-or-queued-at-once)):
 
 - A change to a record's fields gets a new `record_version`, and readers of the old version are kept
   for one round.
-- Every change to the stable surface adds a dated line to the published contract in the same
+- Every change to the stable surface adds a dated line to
+  [the consumer contract reference](../reference/tillr-consumer-contract.md#changes) in the same
   commit, so `git log` on that one file is the change feed.
 - The module READMEs' Known Gaps callouts keep saying what is unfinished.
 

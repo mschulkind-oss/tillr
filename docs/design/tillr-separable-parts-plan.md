@@ -12,7 +12,7 @@ summary: "Surveyed at commit aab7689f9734: P1 (recorded-verdict example) and P5 
 # What tillr promises a consumer, and what it will not change — implementation plan
 
 **Design:** [`tillr-separable-parts.md`](./tillr-separable-parts.md)
-**Design stamped at:** `ccbfc2056839a98a1ef9c6fa662793450a63a2f4`
+**Design stamped at:** `c0ab864024b658a16be04f1dd2048ac012f270a1`
 **Tree surveyed at:** `aab7689f9734` (2026-11-29)
 
 Only [`OQ-FQ1`](./tillr-separable-parts.md#OQ-FQ1) (2026-11-17)
