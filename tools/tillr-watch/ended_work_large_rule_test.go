@@ -56,6 +56,7 @@ func TestDrainEndedWorkLargeRule(t *testing.T) {
 		}
 		t.Cleanup(func() { s.Close() })
 		e := watch.Evaluator{Store: s, Root: t.TempDir(), Rules: rules, Clock: func() time.Time { return now }}
+		holdTriageReceiver(t, s)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}

@@ -42,7 +42,8 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 	}
 	// Preserve file-rule routing for initial openings. Reopenings are new
 	// notices routed by the effective rules, independent of eligibility.
-	fileMatched := rulesForOwner(owner, e.Rules)
+	triageAccepting := e.triageAccepting()
+	fileMatched := rulesForOwnerWithFallback(owner, e.Rules, triageAccepting)
 	triageOwner := isTriageOwner(owner)
 	acceptsEscalations := ownerAcceptsEscalations(owner)
 	var notices []Notice
@@ -129,7 +130,7 @@ func (e Evaluator) Pending(ctx context.Context, owner string) ([]Notice, error) 
 						if err != nil {
 							return err
 						}
-						effectiveMatched = rulesForOwner(owner, rules)
+						effectiveMatched = rulesForOwnerWithFallback(owner, rules, triageAccepting)
 					}
 					matched = effectiveMatched
 				}
@@ -315,7 +316,9 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
-		effectiveMatched := rulesForOwner(owner, rules)
+		triageAccepting := e.triageAccepting()
+		effectiveMatched := rulesForOwnerWithFallback(owner, rules, triageAccepting)
+		triageRules := triageRuleIDs(rules)
 
 		escalatedExpr := "''"
 		if hasEscalated {
@@ -376,6 +379,12 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					continue
 				}
 				if !effectiveMatched[r.RuleID] {
+					continue
+				}
+				// A triage-routed alert reaches this owner only as the fallback
+				// for a missing triage receiver, and only while still open: a
+				// run that auto-resolved it never woke anyone.
+				if triageRules[r.RuleID] && r.State != "open" {
 					continue
 				}
 			}

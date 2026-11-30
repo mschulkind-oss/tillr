@@ -45,6 +45,7 @@ func TestDrainJudgeUnreadableRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 18, 25, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 
 	appendRefusal := func(runID, itemID, step, detail string) {
 		t.Helper()

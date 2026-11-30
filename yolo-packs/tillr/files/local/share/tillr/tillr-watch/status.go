@@ -107,6 +107,9 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 		if a.EscalatedTo != "" {
 			suffix += " escalated_to=" + a.EscalatedTo
 		}
+		if a.NextTaker != "" {
+			suffix += " next_taker=" + a.NextTaker
+		}
 		if a.By != nil {
 			suffix += " by=" + jsonString(*a.By)
 		}

@@ -821,7 +821,7 @@ type Loop struct {
 	triageActive             map[string]string // runID -> slotName
 	triageSlots              map[string]bool   // in-use "triage-1".."triage-<N>"
 	triageWake               chan struct{}
-	triageSeq                atomic.Int64
+	triageRT                 triageRuntime
 	examineTimer             func(time.Duration) (<-chan time.Time, func())
 	// heartbeatClock is a test seam: when set, the heartbeat waits on the ticker it
 	// returns instead of a wall-clock one, so a test decides when each tick happens.
@@ -1247,6 +1247,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.examinations.Wait()
 		l.heavyWG.Wait()
 		l.triageWG.Wait()
+		l.releaseTriageReceiver()
 	}()
 	// The result is written on every way out, including the failing one: a loop that stopped
 	// on a store it could not open is a stop an operator needs the record of, and a file
@@ -1279,6 +1280,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
 		return faultResult(result, err)
 	}
+	l.syncTriageReceiver()
 	l.recoverStaleTriageClaims(ctx)
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since

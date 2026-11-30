@@ -46,6 +46,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 16, 37, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -259,6 +260,7 @@ func TestLandRepeatedSquashConflictsRule(t *testing.T) {
 	}
 	replayNow := time.Date(2026, 11, 22, 16, 37, 0, 0, time.UTC)
 	allEval := watch.Evaluator{Store: allStore, Rules: eligible, Clock: func() time.Time { return replayNow }}
+	holdTriageReceiver(t, allStore)
 	if _, err := allEval.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}

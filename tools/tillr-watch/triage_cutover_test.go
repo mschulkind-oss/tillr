@@ -116,6 +116,12 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 	}
 	t.Cleanup(func() { s.Close() })
 
+	// A live triage receiver holds its lease, so triage-routed alerts have a taker.
+	lease, err := watch.AcquireReceiverLease(s.Path(), "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lease.Close() })
 	now := time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return now }}
 	if _, err := e.EvaluateRules(ctx); err != nil {

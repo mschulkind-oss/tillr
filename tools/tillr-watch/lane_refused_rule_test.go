@@ -38,6 +38,7 @@ func TestDrainLaneRefusedRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 
 	appendRefused := func(lane, reason, detail, leftBy string, includeLeftBy bool) {
 		t.Helper()
@@ -265,6 +266,7 @@ func TestDrainLaneRefusedAlertTextNamesCurrentCause(t *testing.T) {
 
 	now := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 
 	appendRefused := func(detail, leftBy string) {
 		t.Helper()

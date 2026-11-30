@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -103,6 +104,59 @@ func (l *Loop) consumeTriageWake() bool {
 func (l *Loop) hasTriageSeat() bool {
 	p := l.currentPolicy()
 	return p != nil && strings.TrimSpace(p.Seats[item.SeatTriage]) != ""
+}
+
+// triageRuntime is the triage state Loop keeps outside its maps: the run
+// counter and the held receiver lease, grouped to stay under Loop's field ceiling.
+type triageRuntime struct {
+	seq   atomic.Int64
+	lease atomic.Pointer[watch.ReceiverLease]
+}
+
+// hasRunnableTriageSeat is whether dispatchAlertTriage can start a run under
+// the policy in force: the triage seat names a backend the policy defines.
+func (l *Loop) hasRunnableTriageSeat() bool {
+	p := l.currentPolicy()
+	if p == nil {
+		return false
+	}
+	backend := strings.TrimSpace(p.Seats[item.SeatTriage])
+	if backend == "" {
+		return false
+	}
+	_, ok := p.Backends[backend]
+	return ok
+}
+
+// syncTriageReceiver holds the store's "triage" receiver lease exactly while
+// this loop can dispatch triage runs, so a watcher can tell a triage-routed
+// alert that a run will take from one nothing will take. It runs at loop start
+// and before every dispatch, so a policy or profile change is followed.
+func (l *Loop) syncTriageReceiver() {
+	if l.cfg.Store == "" {
+		return
+	}
+	held := l.triageRT.lease.Load() != nil
+	switch want := l.hasRunnableTriageSeat(); {
+	case want && !held:
+		lease, err := watch.AcquireReceiverLease(l.cfg.Store, "triage")
+		if err != nil {
+			l.reportf("loop: triage receiver lease: %v\n", err)
+			return
+		}
+		if !l.triageRT.lease.CompareAndSwap(nil, lease) {
+			lease.Close()
+		}
+	case !want && held:
+		l.releaseTriageReceiver()
+	}
+}
+
+// releaseTriageReceiver drops the lease: no triage run can take an alert now.
+func (l *Loop) releaseTriageReceiver() {
+	if lease := l.triageRT.lease.Swap(nil); lease != nil {
+		lease.Close()
+	}
 }
 
 func (l *Loop) triageRuleIDs(ctx context.Context) map[string]bool {
@@ -303,6 +357,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 	if l.cfg.Store == "" || ctx.Err() != nil {
 		return
 	}
+	l.syncTriageReceiver()
 	policy := l.currentPolicy()
 	if policy == nil {
 		return
@@ -380,7 +435,7 @@ func (l *Loop) dispatchAlertTriage(ctx context.Context) {
 			return
 		}
 
-		seq := l.triageSeq.Add(1)
+		seq := l.triageRT.seq.Add(1)
 		runID := fmt.Sprintf("triage-%s-%d-%d", ep.AlertID, now.UnixMilli(), seq)
 		if err := eval.ClaimTriage(ctx, ep.AlertID, runID); err != nil {
 			l.releaseTriageSlot(slot)

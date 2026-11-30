@@ -52,6 +52,7 @@ func TestDrainBackendClosedRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 16, 30, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 
 	var terminalSeq int64
 	appendOutcome := func(backend, class string, closes bool, cause string, includeCause bool, at time.Time) {

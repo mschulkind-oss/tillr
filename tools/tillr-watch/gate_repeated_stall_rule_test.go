@@ -41,6 +41,7 @@ func TestGateRepeatedStallRule(t *testing.T) {
 
 	now := time.Date(2026, 11, 22, 14, 5, 0, 0, time.UTC)
 	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, s)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +142,7 @@ func TestGateRepeatedStallRule(t *testing.T) {
 	}
 	t.Cleanup(func() { allStore.Close() })
 	allEval := watch.Evaluator{Store: allStore, Rules: rules, Clock: func() time.Time { return now }}
+	holdTriageReceiver(t, allStore)
 	if _, err := allEval.Evaluate(ctx); err != nil {
 		t.Fatal(err)
 	}

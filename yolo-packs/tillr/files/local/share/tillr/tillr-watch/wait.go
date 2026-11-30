@@ -114,7 +114,11 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	// appended as soon as attachment is visible are judged as post-load.
 	var lastVersion int64
 	var hasVersion bool
+	// The triage receiver's lease drops with no store write when its process
+	// dies, so a change in it forces a fresh evaluation like a new version.
+	var lastAccepting bool
 	if e.Store != nil {
+		lastAccepting = watch.TriageReceiverAccepting(e.Store.Path())
 		if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
 			var err error
 			lastVersion, err = storeDataVersion(ctx, e.Store)
@@ -181,6 +185,10 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				return waitStoreFailure(ctx, err)
 			}
 			changed = currentVersion != lastVersion
+			if accepting := watch.TriageReceiverAccepting(e.Store.Path()); accepting != lastAccepting {
+				lastAccepting = accepting
+				changed = true
+			}
 		}
 		if changed {
 			var results []watch.RuleResult

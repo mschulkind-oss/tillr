@@ -21,6 +21,10 @@ type Status struct {
 	// SourceNotes lists why a source cannot be read yet, such as
 	// "source not ready: missing <path>".
 	SourceNotes []string
+
+	// triageAccepting is whether a live triage receiver can take alerts when
+	// the snapshot was read.
+	triageAccepting bool
 }
 
 // sourceNotes asks a source whether it is ready.
@@ -100,6 +104,9 @@ type AlertStatus struct {
 	Until         string             `json:"until,omitempty"`
 	ItemID        *string            `json:"item_id,omitempty"`
 	Triage        *AlertTriageStatus `json:"triage,omitempty"`
+	// NextTaker is who is expected to take this unsettled alert next:
+	// "triage", "operator-session", "owner" or the rule's receiver.
+	NextTaker string `json:"next_taker,omitempty"`
 }
 
 type OwnerStatus struct {
@@ -136,7 +143,9 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 			return Status{}, err
 		}
 		s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
+		s.triageAccepting = e.triageAccepting()
 		e.mem.readStatusInto(&s, e.Rules, opts)
+		s.markNextTaker(e.Rules)
 		for i := range s.Owners {
 			owner := &s.Owners[i]
 			owner.Attached, err = attached(owner.Owner)
@@ -161,7 +170,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 	}); err != nil {
 		return Status{}, err
 	}
-	s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}}
+	s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting()}
 	err := e.readEvaluation(ctx, rules, charterName, func(rd *store.Reader, results []RuleResult) error {
 		s.Rules = results
 		return s.readRows(rd, rules, now, opts)
@@ -187,7 +196,7 @@ func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (b
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
+	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting()}
 	if err := e.State.ReadState(ctx, func(rd StateReader) error {
 		return s.readRows(rd, rules, now, opts)
 	}); err != nil {
@@ -213,6 +222,7 @@ func (s *Status) readRows(rd StateQuerier, rules []Rule, now time.Time, opts Sta
 	if err := s.readSilences(rd, hasAlerts); err != nil {
 		return err
 	}
+	s.markNextTaker(rules)
 	hasOwners, err := tableExists(rd, noticeTables(rd).Delivery)
 	if err != nil || !hasOwners {
 		return err
@@ -640,7 +650,7 @@ func (s *Status) readOwners(rd StateQuerier, rules []Rule, hasAlerts bool) error
 	}
 	if hasAlerts {
 		for i := range s.Owners {
-			if err := s.Owners[i].readPending(rd, rules); err != nil {
+			if err := s.Owners[i].readPending(rd, rules, s.triageAccepting); err != nil {
 				return err
 			}
 		}
@@ -648,9 +658,9 @@ func (s *Status) readOwners(rd StateQuerier, rules []Rule, hasAlerts bool) error
 	return nil
 }
 
-func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule) error {
+func (owner *OwnerStatus) readPending(rd StateQuerier, rules []Rule, triageAccepting bool) error {
 	t := noticeTables(rd)
-	matched := rulesForOwner(owner.Owner, rules)
+	matched := rulesForOwnerWithFallback(owner.Owner, rules, triageAccepting)
 	triageOwner := isTriageOwner(owner.Owner)
 	acceptsEscalations := ownerAcceptsEscalations(owner.Owner)
 	hasSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")

@@ -225,6 +225,13 @@ receiver = "triage"
 
 	// 2. CLI wait with --owner tillr-triage vs --owner operator-session routes each to its own rules only.
 	s, _ := fixture(t, false)
+	// A live triage receiver holds its lease while the triage-active
+	// assertions run; dropping it later shows the no-receiver fallback.
+	lease, err := watch.AcquireReceiverLease(s.Path(), "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
 	rulesDir := t.TempDir()
 	routingRules := `
 [[rule]]
@@ -309,5 +316,86 @@ receiver = "operator-session"
 	}
 	if !strings.Contains(out.String(), "cli-ops-rule") || strings.Contains(out.String(), "cli-triage-rule") {
 		t.Fatalf("operator-session received wrong notices:\n%s", out.String())
+	}
+
+	// With the triage receiver gone, nothing can take the triage-routed alert:
+	// a waiting foreground watcher exits with it on its next evaluation.
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--owner", "foreground", "--timeout", "100ms", "--no-notify"}, &out, &stderr); code != 0 {
+		t.Fatalf("wait foreground: %d stdout=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	if !strings.Contains(out.String(), "cli-triage-rule") || strings.Contains(out.String(), "cli-ops-rule") {
+		t.Fatalf("foreground without a triage receiver got wrong notices:\n%s", out.String())
+	}
+	out.Reset()
+	if code := run(ctx, []string{"status", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--unsettled"}, &out, &stderr); code != 0 {
+		t.Fatalf("status: %d stdout=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	if !strings.Contains(out.String(), "next_taker=operator-session") {
+		t.Fatalf("status lacks next_taker for the triage-routed alert:\n%s", out.String())
+	}
+}
+
+// holdTriageReceiver stands in for a live loop with a triage seat: it holds the
+// store's triage receiver lease until the test ends, so triage-routed alerts
+// have a taker and do not fall back to the operator watcher.
+func holdTriageReceiver(t *testing.T, s *store.Store) {
+	t.Helper()
+	lease, err := watch.AcquireReceiverLease(s.Path(), "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lease.Close() })
+}
+
+// With no triage receiver (a policy with no triage seat, or no loop), a waiting
+// operator-session watcher exits with a triage-routed alert as soon as it opens.
+func TestOperatorWaitReceivesTriageAlertWithNoTriageReceiver(t *testing.T) {
+	ctx := context.Background()
+	s, _ := fixture(t, false)
+	rulesDir := t.TempDir()
+	rule := `
+[[rule]]
+id = "cli-triage-only"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.refusal"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+window = "1h"
+
+[rule.guidance]
+summary = "Triage item {{subject}}"
+check = ["Check item."]
+do = ["File defect."]
+
+[rule.delivery]
+receiver = "triage"
+`
+	if err := os.WriteFile(filepath.Join(rulesDir, "t.toml"), []byte(rule), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, stderr bytes.Buffer
+	base := []string{"--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules"}
+	if code := run(ctx, append([]string{"eval", "--once"}, base...), &out, &stderr); code != 0 {
+		t.Fatalf("baseline eval: %d %s", code, &stderr)
+	}
+	fact(t, s, `{"item_id":"item-x"}`)
+	out.Reset()
+	stderr.Reset()
+	args := append([]string{"wait", "--owner", "operator-session", "--timeout", "5s", "--no-notify"}, base...)
+	if code := run(ctx, args, &out, &stderr); code != 0 {
+		t.Fatalf("wait: %d stdout=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	if !strings.Contains(out.String(), "cli-triage-only") || strings.Contains(out.String(), "timed out") {
+		t.Fatalf("operator wait did not exit with the triage-routed alert:\n%s", out.String())
 	}
 }

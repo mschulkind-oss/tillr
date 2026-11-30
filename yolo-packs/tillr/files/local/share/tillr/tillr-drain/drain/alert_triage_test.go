@@ -615,3 +615,43 @@ func TestAlertTriageBriefRendersAndPassesPreflight(t *testing.T) {
 		t.Fatalf("preflight.sh failed on rendered triage brief: %v\n%s", err, string(out))
 	}
 }
+
+// The loop holds the triage receiver lease exactly while it can dispatch a
+// triage run, so a watcher can tell a triage-routed alert with a taker from one
+// with none.
+func TestTriageReceiverLeaseFollowsPolicy(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1")
+	l := setupTriageLoop(t, f, &triageSteps{}, triageTestRules())
+	held := func() bool { return watch.TriageReceiverAccepting(f.storePath) }
+
+	if held() {
+		t.Fatal("lease held before the loop synced it")
+	}
+	l.syncTriageReceiver()
+	if !held() {
+		t.Fatal("lease not held with a runnable triage seat")
+	}
+	l.syncTriageReceiver()
+	if !held() {
+		t.Fatal("a second sync dropped the lease")
+	}
+
+	full := l.cfg.Policy
+	noSeat := *full
+	noSeat.Seats = map[string]string{item.SeatBuild: "fixture"}
+	l.cfg.Policy = &noSeat
+	l.syncTriageReceiver()
+	if held() {
+		t.Fatal("lease still held after the policy dropped the triage seat")
+	}
+
+	l.cfg.Policy = full
+	l.syncTriageReceiver()
+	if !held() {
+		t.Fatal("lease not re-acquired when the seat returned")
+	}
+	l.releaseTriageReceiver()
+	if held() {
+		t.Fatal("lease held after shutdown release")
+	}
+}

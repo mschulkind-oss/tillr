@@ -201,6 +201,7 @@ type memoryState struct {
 	events        []memAlertEvent
 	silences      []*SilenceRecord
 	owners        map[string]*memDeliveryCursor
+	receivers     map[string]bool
 }
 
 func newMemoryState() *memoryState {
@@ -434,7 +435,7 @@ func (m *memoryState) pending(owner string, fileRules []Rule) ([]Notice, error) 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	matched := rulesForOwner(owner, fileRules)
+	matched := rulesForOwnerWithFallback(owner, fileRules, m.receivers["triage"])
 	triageOwner := isTriageOwner(owner)
 	var seen int64
 	if cur := m.owners[owner]; cur != nil {

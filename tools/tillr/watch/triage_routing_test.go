@@ -83,6 +83,12 @@ func TestPerOwnerDeliveryIsolationAndNoTimerPromotion(t *testing.T) {
 	}
 
 	e := Evaluator{Store: s, Rules: rules, Clock: func() time.Time { return now }}
+	// A live triage receiver holds its lease, so rule-triage has a taker.
+	lease, err := AcquireReceiverLease(s.Path(), "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
 	evaluateLifecycle(t, &e)
 
 	// Open one episode on each rule.
@@ -302,6 +308,7 @@ func TestMemorySourcePerOwnerDelivery(t *testing.T) {
 		},
 	}
 	e := Evaluator{Source: src, Rules: rules, Clock: func() time.Time { return now }}
+	e.SetReceiverAccepting("triage", true)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
 	}

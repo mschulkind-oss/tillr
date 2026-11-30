@@ -198,6 +198,7 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 
 		now := t0
 		e := watch.Evaluator{Store: s, Rules: selected, Clock: func() time.Time { return now }}
+		holdTriageReceiver(t, s)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -248,6 +249,7 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 
 		now := t0
 		e := watch.Evaluator{Store: s, Rules: selected, Clock: func() time.Time { return now }}
+		holdTriageReceiver(t, s)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -287,6 +289,7 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 
 		now := t0
 		e := watch.Evaluator{Store: s, Rules: selected, Clock: func() time.Time { return now }}
+		holdTriageReceiver(t, s)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
