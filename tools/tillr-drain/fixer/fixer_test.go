@@ -267,9 +267,9 @@ func TestReadGreenProofAndCheckProofs(t *testing.T) {
 }
 
 func TestDeferredRepairPrefixesAndRecordTrunkRepair(t *testing.T) {
-	detail := "repair deferred to proof of abc1234: suite failed; repair deferred to proof of def5678: trunk was rewritten; repair deferred to proof of 999aaaa: still red"
+	detail := "repair deferred to proof of abc1234: the focused check passed on the advanced trunk; repair deferred to proof of def5678: trunk was rewritten; repair deferred to proof of 999aaaa: newer commits touched a declared input: x.go; repair deferred to proof of 777bbbb: still red"
 	got := DeferredRepairPrefixes(detail)
-	if !slices.Equal(got, []string{"abc1234", "999aaaa"}) {
+	if !slices.Equal(got, []string{"abc1234"}) {
 		t.Fatalf("DeferredRepairPrefixes = %v", got)
 	}
 

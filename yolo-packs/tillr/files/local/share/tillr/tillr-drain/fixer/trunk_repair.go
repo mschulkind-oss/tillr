@@ -12,9 +12,9 @@ import (
 
 const (
 	// TrunkRepairFile stores the latest recorded trunk repair commit.
-	TrunkRepairFile       = "trunk-repair.json"
-	repairDeferredLeadIn  = "repair deferred to proof of "
-	trunkRewrittenMessage = "trunk was rewritten"
+	TrunkRepairFile      = "trunk-repair.json"
+	repairDeferredLeadIn = "repair deferred to proof of "
+	provedPassMessage    = "the focused check passed on the advanced trunk"
 )
 
 // TrunkRepairRecord is the JSON payload stored in TrunkRepairFile.
@@ -57,7 +57,7 @@ func RecordTrunkRepair(ctx context.Context, root, sha, reason string) error {
 }
 
 // DeferredRepairPrefixes extracts commit prefixes from heavy check details written by
-// retainRedRepairs ("repair deferred to proof of <sha>: <reason>"), ignoring rewrites.
+// retainRedRepairs ("repair deferred to proof of <sha>: <reason>"), keeping only proved passes: other notes (rewrites, unproved input touches) are not repairs.
 func DeferredRepairPrefixes(detail string) []string {
 	var out []string
 	rest := detail
@@ -69,7 +69,7 @@ func DeferredRepairPrefixes(detail string) []string {
 		prefix, afterColon, hasColon := strings.Cut(after, ":")
 		prefix = strings.TrimSpace(prefix)
 		reason := strings.TrimSpace(afterColon)
-		if hasColon && prefix != "" && !strings.HasPrefix(reason, trunkRewrittenMessage) {
+		if hasColon && prefix != "" && strings.HasPrefix(reason, provedPassMessage) {
 			out = append(out, prefix)
 		}
 		rest = after

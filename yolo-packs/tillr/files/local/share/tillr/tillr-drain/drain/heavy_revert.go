@@ -161,14 +161,14 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 	l.reportf("loop: heavy %s red from landing %s (item %s); reverting it on tip %s\n", strings.Join(ids, ","), shortSHA(landing), of.itemID, shortSHA(tip))
 	work := filepath.Join(l.cfg.LaneRoot, ".revert", "worktree")
 	defer l.removeRevertTree(work)
-	revert, reason, err := l.buildRevert(ctx, work, tip, landing, of, ids)
+	revert, reason, err := l.buildRevert(ctx, work, confirmedRedTip, tip, landing, of, ids)
 	if err != nil {
 		return RevertOutcome{}, err
 	}
 	if reason != "" {
 		return refuse(reason)
 	}
-	candidate := Candidate{ItemID: RevertItemID(landing), LaneID: "revert", RunID: "run-revert-" + shortSHA(landing) + "-" + shortSHA(tip), Worktree: work, BaseSHA: tip, HeadSHA: revert}
+	candidate := Candidate{ItemID: RevertItemID(landing), LaneID: "revert", RunID: "run-revert-" + shortSHA(landing) + "-" + shortSHA(tip), Worktree: work, BaseSHA: confirmedRedTip, HeadSHA: revert}
 	gateCtx, cancelGate := context.WithCancel(ctx)
 	watchCtx, cancelWatch := context.WithCancel(ctx)
 	var (
@@ -358,16 +358,6 @@ func (l *Loop) revertFromGateReplay(ctx context.Context, candidate Candidate, re
 	if l.cfg.LaneRoot == "" {
 		return RevertOutcome{Refused: "revert worktree root is not configured"}, nil
 	}
-	currentTip, err := heavyGitOutput(ctx, l.cfg.Root, "rev-parse", l.trunkRef())
-	if err != nil {
-		if ctx.Err() != nil {
-			return RevertOutcome{}, err
-		}
-		return RevertOutcome{Refused: "the revert could not read trunk: " + err.Error()}, nil
-	}
-	if currentTip != tip {
-		return RevertOutcome{Refused: "trunk advanced beyond the confirmed red commit"}, nil
-	}
 	checks := make([]HeavyCheck, 0, len(redChecks))
 	for _, id := range redChecks {
 		checks = append(checks, HeavyCheck{CheckID: id, LogPath: gate.CheckLogs[id]})
@@ -421,18 +411,22 @@ func tipChecksPass(ctx context.Context, sha string, ids []string, replay HeavyRe
 // buildRevert makes the inverse of landing on tip in a detached checkout and commits it.
 // A reason is answered, not an error, when the revert does not apply cleanly or there
 // is nothing left to revert.
-func (l *Loop) buildRevert(ctx context.Context, work, tip, landing string, of landingOf, ids []string) (string, string, error) {
+func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string, of landingOf, ids []string) (string, string, error) {
 	l.removeRevertTree(work)
 	if err := os.MkdirAll(filepath.Dir(work), 0755); err != nil {
 		return "", "", err
 	}
 	if err := withWorktreeRegistryLock(ctx, l.cfg.Root, func() error {
-		_, err := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, tip)
+		_, err := heavyGitOutput(ctx, l.cfg.Root, "worktree", "add", "--detach", work, base)
 		return err
 	}); err != nil {
 		return "", "", err
 	}
-	if _, err := heavyGitOutput(ctx, work, "revert", "--no-commit", landing); err != nil {
+	revertArgs := []string{"revert", "--no-commit"}
+	if parents, perr := heavyGitOutput(ctx, l.cfg.Root, "rev-list", "--parents", "-n", "1", landing); perr == nil && len(strings.Fields(parents)) > 2 {
+		revertArgs = append(revertArgs, "-m", "1")
+	}
+	if _, err := heavyGitOutput(ctx, work, append(revertArgs, landing)...); err != nil {
 		conflicts, _ := heavyGitOutput(ctx, work, "diff", "--name-only", "--diff-filter=U")
 		_, _ = heavyGitOutput(ctx, work, "revert", "--abort")
 		if ctx.Err() != nil {
@@ -440,12 +434,12 @@ func (l *Loop) buildRevert(ctx context.Context, work, tip, landing string, of la
 		}
 		paths := strings.Join(strings.Fields(conflicts), ", ")
 		if paths == "" {
-			return "", "the revert of " + shortSHA(landing) + " does not apply on tip " + shortSHA(tip) + ": " + heavyBrief(err.Error()), nil
+			return "", "the revert of " + shortSHA(landing) + " does not apply on tip " + shortSHA(base) + ": " + heavyBrief(err.Error()), nil
 		}
-		return "", "the revert of " + shortSHA(landing) + " does not apply cleanly on tip " + shortSHA(tip) + ": later landings changed " + paths, nil
+		return "", "the revert of " + shortSHA(landing) + " does not apply cleanly on tip " + shortSHA(base) + ": later landings changed " + paths, nil
 	}
 	if _, err := heavyGitOutput(ctx, work, "diff", "--cached", "--quiet"); err == nil {
-		return "", shortSHA(landing) + " has nothing left to revert on tip " + shortSHA(tip), nil
+		return "", shortSHA(landing) + " has nothing left to revert on tip " + shortSHA(base), nil
 	}
 	subject, err := heavyGitOutput(ctx, l.cfg.Root, "show", "-s", "--format=%s", landing)
 	if err != nil {

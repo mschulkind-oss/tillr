@@ -47,6 +47,10 @@ func replayFileRed(root string, names ...string) func(context.Context, string, [
 				red = true
 				break
 			}
+			if ctx.Err() != nil {
+				// A cancelled lookup is no verdict, not a pass.
+				return ReplayOutcome{}, ctx.Err()
+			}
 		}
 		out := ReplayOutcome{Rev: rev, Known: true}
 		if red {
@@ -321,5 +325,79 @@ func TestGateReplayStillRedFilesFixerAgainstTip(t *testing.T) {
 	}
 	if count != 0 {
 		t.Fatalf("reverted count = %d, want 0", count)
+	}
+}
+
+// A gate replay that confirmed the red at tip reverts the landing even though trunk has
+// advanced since: the revert is built on the confirmed red tip, squashed onto the newer
+// trunk, and gated exactly once.
+func TestGateReplayRevertsOnAdvancedTrunkWithoutRegating(t *testing.T) {
+	h, steps := newGateReplayRevertHarness(t, fileRed("a"), nil)
+	steps.replay = replayFileRed(h.root, "a")
+
+	culprit := h.land("item-bad", "a", "broken\n")
+	tip := h.land("item-clean", "c", "unrelated\n")
+	var newer string
+	h.steps.onGate = func(Candidate) {
+		if newer == "" {
+			newer = h.land("item-later", "d", "landed while the revert gates\n")
+		}
+	}
+	// Trunk has already advanced past tip when the revert is offered.
+	moved := h.land("item-moved", "e", "landed before the revert\n")
+
+	cand := Candidate{ItemID: "item-other", LaneID: "lane-1", RunID: "run-other", BaseSHA: tip, HeadSHA: tip}
+	out, err := h.loop.revertFromGateReplay(context.Background(), cand, steps, tip, culprit, []string{"unit"}, GateOutcome{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Reverted == "" {
+		t.Fatalf("outcome = %+v, want a revert on the advanced trunk (culprit %s tip %s moved %s newer %s)", out, shortSHA(culprit), shortSHA(tip), shortSHA(moved), shortSHA(newer))
+	}
+	if newer == "" {
+		t.Fatal("trunk did not advance a second time during the revert gate")
+	}
+	trunk := heavyGit(t, h.root, "rev-parse", TrunkRef)
+	if out.Reverted != trunk || heavyGit(t, h.root, "rev-parse", trunk+"^") != newer {
+		t.Fatalf("revert %s is not squashed onto the newest trunk %s", shortSHA(out.Reverted), shortSHA(newer))
+	}
+	files := heavyGit(t, h.root, "ls-tree", "--name-only", trunk)
+	if strings.Contains(files, "a\n") || !strings.Contains(files, "e") || !strings.Contains(files, "d") {
+		t.Fatalf("squashed tree %q should drop a and keep later landings (moved %s)", files, shortSHA(moved))
+	}
+	if len(*h.steps.gated) != 1 {
+		t.Fatalf("gates = %d, want one gate despite the second advance", len(*h.steps.gated))
+	}
+	if got := (*h.steps.gated)[0].BaseSHA; got != moved {
+		t.Fatalf("revert gated on base %s, want confirmed red tip %s", shortSHA(got), shortSHA(moved))
+	}
+}
+
+// When a later landing changed the same file, the revert on the advanced trunk does not
+// apply: the gate-replay path answers a refusal (the caller then files fixer-main-<sha>)
+// and leaves trunk where the newer landing put it.
+func TestGateReplayRevertConflictOnAdvancedTrunkIsRefused(t *testing.T) {
+	h, steps := newGateReplayRevertHarness(t, fileRed("a"), nil)
+	steps.replay = replayFileRed(h.root, "a")
+	if err := os.WriteFile(filepath.Join(h.root, "shared"), []byte("from culprit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	culprit := h.land("item-bad", "a", "broken\n")
+	tip := h.land("item-clean", "c", "unrelated\n")
+	moved := h.land("item-edit", "shared", "edited after the culprit\n")
+
+	cand := Candidate{ItemID: "item-other", LaneID: "lane-1", RunID: "run-other", BaseSHA: tip, HeadSHA: tip}
+	out, err := h.loop.revertFromGateReplay(context.Background(), cand, steps, tip, culprit, []string{"unit"}, GateOutcome{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Reverted != "" || !strings.Contains(out.Refused, "does not apply cleanly") || !strings.Contains(out.Refused, "shared") {
+		t.Fatalf("outcome = %+v, want a conflict refusal naming shared", out)
+	}
+	if strings.Contains(out.Refused, "trunk advanced beyond") {
+		t.Fatalf("refusal %q still cites the removed moved-tip rule", out.Refused)
+	}
+	if got := heavyGit(t, h.root, "rev-parse", TrunkRef); got != moved {
+		t.Fatalf("trunk = %s, want it untouched at %s", shortSHA(got), shortSHA(moved))
 	}
 }

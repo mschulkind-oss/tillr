@@ -144,10 +144,6 @@ func (r HeavyRunner) RetainRedRepairs(ctx context.Context, run *HeavyRun, order 
 			paths = strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 		}
 	}
-	var priorDeferred map[string]bool
-	if dir, derr := HeavyDirectory(ctx, r.Root); derr == nil {
-		priorDeferred = priorDeferredChecks(dir, run.TipSHA)
-	}
 	remaining := order[:0]
 	for _, sha := range order {
 		keep := groups[sha][:0]
@@ -156,24 +152,18 @@ func (r HeavyRunner) RetainRedRepairs(ctx context.Context, run *HeavyRun, order 
 			switch {
 			case !ancestor:
 				reason = "trunk was rewritten"
-			case priorDeferred[check.CheckID]:
-				// The previous proof already deferred this check's repair to the next
-				// proof; failing again means the deferral did not hold, so file the fixer.
-				r.progressf("loop: heavy %s at %s: prior proof deferred repair; filing a fixer instead of deferring to %s\n", check.CheckID, ShortSHA(run.TipSHA), ShortSHA(tip))
-			case len(paths) == 0 || check.GoTimedOut:
-				// The next whole proof can supersede a timeout without a focused replay.
-			case len(check.Reads) != 0:
-				for _, path := range paths {
-					if fixer.ReadsCoverPath(check.Reads, path) {
-						reason = "newer commits touched a declared input: " + path
-						break
-					}
-				}
+			case len(paths) == 0 || check.GoTimedOut || check.Stalls >= 2:
+				// The next whole proof can supersede a timeout or a stall without a replay.
+			case len(check.Reads) != 0 && strings.HasPrefix(check.CheckID, goSuitePrefix):
+				// An unpinnable suite check is kept now; a second multi-shard replay
+				// would cost more than filing the remedy.
+			case len(check.Reads) != 0 && !readsTouched(check.Reads, paths):
+				// No newer commit touched a declared input: the failure stands.
 			default:
-				// A named Go test has no declared read set. Ask just that test on
-				// the sampled tip, not the whole tier. No verdict does not erase
-				// the finished red; only a demonstrated pass supersedes it.
-				red, err := r.Replay(ctx, tip, check.CheckID, "checking for a pass on the advanced trunk without declared inputs")
+				// Ask just this check on the sampled tip, not the whole tier. No
+				// verdict does not erase the finished red; only a demonstrated pass
+				// supersedes it.
+				red, err := r.Replay(ctx, tip, check.CheckID, "checking for a pass on the advanced trunk")
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
@@ -181,7 +171,7 @@ func (r HeavyRunner) RetainRedRepairs(ctx context.Context, run *HeavyRun, order 
 					return nil, err
 				}
 				if err == nil && !red {
-					reason = "the focused check passed on the advanced trunk"
+					reason = provedPassReason
 				}
 			}
 			if reason == "" {
@@ -190,7 +180,7 @@ func (r HeavyRunner) RetainRedRepairs(ctx context.Context, run *HeavyRun, order 
 			}
 			note := "repair deferred to proof of " + ShortSHA(tip) + ": " + reason
 			r.progressf("loop: heavy %s at %s: %s\n", check.CheckID, ShortSHA(run.TipSHA), note)
-			if ancestor {
+			if ancestor && reason == provedPassReason {
 				if recErr := fixer.RecordTrunkRepair(ctx, r.Root, tip, note); recErr != nil {
 					r.progressf("loop: heavy %s trunk repair at %s not recorded: %v\n", check.CheckID, ShortSHA(tip), recErr)
 				}
@@ -209,25 +199,19 @@ func (r HeavyRunner) RetainRedRepairs(ctx context.Context, run *HeavyRun, order 
 	return remaining, nil
 }
 
-func priorDeferredChecks(dir, currentTip string) map[string]bool {
-	raw, err := os.ReadFile(filepath.Join(dir, "heavy.json"))
-	if err != nil {
-		return nil
-	}
-	var prior HeavyRun
-	if json.Unmarshal(raw, &prior) != nil || prior.TipSHA == currentTip {
-		return nil
-	}
-	deferred := map[string]bool{}
-	for _, check := range prior.Checks {
-		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
-			continue
-		}
-		if len(fixer.DeferredRepairPrefixes(check.Detail)) > 0 {
-			deferred[check.CheckID] = true
+// goSuitePrefix names whole-module suite checks (go-test-<module>), distinct from the
+// single named tests under GoTestPrefix.
+const goSuitePrefix = "go-test-"
+
+const provedPassReason = "the focused check passed on the advanced trunk"
+
+func readsTouched(reads, paths []string) bool {
+	for _, path := range paths {
+		if fixer.ReadsCoverPath(reads, path) {
+			return true
 		}
 	}
-	return deferred
+	return false
 }
 
 func ReadHeavyAttributions(dir string) map[string]HeavyAttribution {
