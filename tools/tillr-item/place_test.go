@@ -173,7 +173,9 @@ func TestPlaceCrowdedAndRepeatedFirst(t *testing.T) {
 func TestPlaceRespacingRetainsUnchangedTargetReceipt(t *testing.T) {
 	// The moved target happens to already have its respaced key. Other rows
 	// change, but its stored receipt must still be echoed rather than zeroed.
-	path, s := placeFixture(t, "i0000000", "i0000000", "i0000000")
+	// Items 0 and 1 are tied with no room above the tie before "a0", so the whole order
+	// is respaced; item 2 already holds the key that respacing gives it.
+	path, s := placeFixture(t, "a", "a", "eeeeeeee", "a0")
 	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET event_seq=77 WHERE item_id='2'`)
 		return err

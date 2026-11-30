@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // commitDocument commits one tracked document into the fixture repository.
@@ -165,5 +167,47 @@ func TestASyncThatCannotRunIsAFault(t *testing.T) {
 	}
 	if len(lines(t, f.count)) != 0 {
 		t.Fatalf("something ran after a failed sync: %v", lines(t, f.count))
+	}
+}
+
+// A sync the item binary refuses (exit 2, as a placement the narrowed sync cannot make) must
+// not end the loop: it keeps running on the items the store already holds, records the
+// refusal as a drain.sync-refused event the alert rules read, and does not repeat it.
+func TestARefusedSyncKeepsTheLoopRunningAndRecordsTheRefusal(t *testing.T) {
+	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
+	commitDocument(t, f, "docs/plan.md", "# Plan\n\n### Write the candidate\n\n"+
+		"<!-- tillr: item\n     id=\"item-from-doc\"\n     paths=\"candidate.txt\" -->\n\n- **c1:** candidate.txt exists.\n")
+	fixtureAt(t, f.store)
+	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
+	// The store already holds the item: an earlier, healthy sync read it from the document.
+	if out, err := exec.Command(steps.ItemBin, "sync", "--store", f.store, "--root", f.root, "--now", "2026-11-12T00:00:00Z", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("seeding the store from the document failed: %v\n%s", err, out)
+	}
+	real := steps.ItemBin
+	steps.ItemBin = stub(t, "tillr-item", `if [ "$1" = sync ]; then echo 'tillr-item: narrowed sync cannot place item "item-new" after its source "item-src"' >&2; exit 2; fi
+exec `+real+` "$@"`)
+
+	var report bytes.Buffer
+	result, err := syncLoop(t, f, steps, &report, "docs/plan.md").Run(context.Background())
+	if err != nil || result.Stop == drain.StopFault {
+		t.Fatalf("a refused sync stopped the loop: %q %v\n%s", result.Stop, err, &report)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("the loop did not dispatch the work the store held: %+v\n%s", result, &report)
+	}
+	s, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	var detail string
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*),coalesce(max(json_extract(payload,'$.detail')),'') FROM events WHERE kind='drain.sync-refused'`).Scan(&n, &detail)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 || !strings.Contains(detail, `item "item-new" after its source "item-src"`) {
+		t.Fatalf("recorded %d refusal(s), detail %q", n, detail)
 	}
 }

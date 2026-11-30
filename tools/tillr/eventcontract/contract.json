@@ -160,6 +160,7 @@
         "drain.started",
         "drain.stop-requested",
         "drain.store-busy",
+        "drain.sync-refused",
         "drain.trunk-core-worktree",
         "drain.trunk-failure-linked",
         "drain.trunk-path-dirty",

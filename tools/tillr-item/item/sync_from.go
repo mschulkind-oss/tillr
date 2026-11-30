@@ -21,7 +21,7 @@ const placeFromOrder = `SELECT item_id,rank,state,
 // placeFrom reads the current order, not the plan's snapshot: earlier imports
 // may already have respaced it. Missing or unkeyed sources are historical marks,
 // not refusals. Terminal sources retain a key and are deliberately included.
-func placeFrom(tx *store.Tx, id, from string, at time.Time) error {
+func placeFrom(tx *store.Tx, id, from string, at time.Time, allowed map[string]bool) error {
 	rows, err := tx.Reader().Query(placeFromOrder, UpdateKind, from)
 	if err != nil {
 		return Internalf("reading source placement: %v", err)
@@ -63,6 +63,11 @@ func placeFrom(tx *store.Tx, id, from string, at time.Time) error {
 	for i := pos; i < len(rest); i++ {
 		if rest[i].rank != "" && siblings[rest[i].id] {
 			pos = i + 1
+		}
+	}
+	if _, keys := insertionKeys(rest, pos); keys != nil {
+		if err := scopedPlacementRefusal(id, from, rest, pos, keys, allowed); err != nil {
+			return err
 		}
 	}
 	_, err = insertOrdered(tx, target, rest, pos, at, "", "sync", placeSyncImport, from)

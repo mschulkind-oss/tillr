@@ -15,7 +15,6 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 	}
 	siblings = copied
 	all := map[string]orderedItem{}
-	protected := map[string]string{}
 	created := map[string]bool{}
 	last := ""
 	missing := []string{}
@@ -27,9 +26,6 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		all[v.id] = v
 		if v.rank > last {
 			last = v.rank
-		}
-		if !plan.allowed[v.id] {
-			protected[v.id] = v.rank
 		}
 		if InOrder(v.state) && v.rank == "" && !parking[v.id] && plan.allowed[v.id] {
 			missing = append(missing, v.id)
@@ -94,8 +90,11 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		})
 		return rest
 	}
-	insert := func(id string, rest []orderedItem, pos int) error {
+	insert := func(id, from string, rest []orderedItem, pos int) error {
 		key, keys := insertionKeys(rest, pos)
+		if err := scopedPlacementRefusal(id, from, rest, pos, keys, plan.allowed); err != nil {
+			return err
+		}
 		if keys == nil {
 			v := all[id]
 			v.rank = key
@@ -104,9 +103,6 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 		}
 		final := append(append(append([]orderedItem{}, rest[:pos]...), all[id]), rest[pos:]...)
 		for i, v := range final {
-			if before, protected := protected[v.id]; protected && before != keys[i] {
-				return unreadRankRefusal(v.id)
-			}
 			v.rank = keys[i]
 			all[v.id] = v
 		}
@@ -132,7 +128,7 @@ func previewScopedRanks(plan syncPlan, held []orderedItem, writes []fileWrites, 
 				pos = i + 1
 			}
 		}
-		if err := insert(p.id, rest, pos); err != nil {
+		if err := insert(p.id, p.from, rest, pos); err != nil {
 			return err
 		}
 		siblings[p.id] = p.from

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -119,6 +120,14 @@ func (s *ProcessSteps) syncRoadmaps() []string {
 	return append([]string(nil), s.SyncRoadmaps...)
 }
 
+// SyncRefusedError is a sync the item binary ran and refused (exit usage), as opposed to one
+// that could not start or open the store. The refusal is about the documents against the
+// queue, so the loop records it and keeps running on the queue the store already holds.
+type SyncRefusedError struct{ Err error }
+
+func (e *SyncRefusedError) Error() string { return e.Err.Error() }
+func (e *SyncRefusedError) Unwrap() error { return e.Err }
+
 // Sync runs `tillr-item sync` over the loop's repository and store. Exit 0 and exit 1 are
 // both a sync that ran: 1 says a document carried a finding, and the documents without one
 // were written. Any other exit, or a binary that cannot be started, is a sync that could not
@@ -167,7 +176,7 @@ func (s *ProcessSteps) Sync(ctx context.Context) (SyncOutcome, error) {
 		// answer, so it keeps the class the loop's face promises for it.
 		return SyncOutcome{}, Incompatiblef("%s sync could not open the store %s: %s", s.ItemBin, s.Store, strings.TrimSpace(stderr.String()))
 	case errors.As(err, &exit) && exit.ExitCode() == record.ExitUsage:
-		return SyncOutcome{}, Usagef("%s sync could not run: %s", s.ItemBin, strings.TrimSpace(stderr.String()))
+		return SyncOutcome{}, &SyncRefusedError{Err: Usagef("%s sync could not run: %s", s.ItemBin, strings.TrimSpace(stderr.String()))}
 	default:
 		return SyncOutcome{}, Externalf("%s sync could not run: %v: %s", s.ItemBin, err, strings.TrimSpace(stderr.String()))
 	}
@@ -616,4 +625,28 @@ func (l *Loop) updateDocsWatcherDirs(ctx context.Context, w bgactors.DocsWatcher
 		return nil
 	})
 	w.UpdateDocs(dirs)
+}
+
+// recordSyncRefused reports a refused document sync and records it as a drain.sync-refused
+// event, which the drain-sync-refused watch rule reads. A refusal identical to the newest
+// recorded one (same trunk commit, same detail) adds nothing, so a retry every poll
+// interval does not fill the event log.
+func (l *Loop) recordSyncRefused(ctx context.Context, tip string, err error) {
+	detail := err.Error()
+	l.reportf("loop: document sync refused at %.12s; running on the queue the store holds and retrying: %s\n", tip, detail)
+	if l.cfg.Store == "" {
+		return
+	}
+	s, openErr := store.OpenRead(ctx, l.cfg.Store)
+	if openErr == nil {
+		var lastTip, lastDetail string
+		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT coalesce(object_id,''),coalesce(json_extract(payload,'$.detail'),'') FROM events WHERE kind=? ORDER BY seq DESC LIMIT 1`, alarms.SyncRefusedKind).Scan(&lastTip, &lastDetail)
+		})
+		s.Close()
+		if lastTip == tip && lastDetail == detail {
+			return
+		}
+	}
+	l.recordSettingsEvent(ctx, alarms.SyncRefusedKind, tip, map[string]any{"detail": detail})
 }

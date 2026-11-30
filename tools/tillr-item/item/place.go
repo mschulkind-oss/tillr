@@ -253,6 +253,9 @@ func insertionKeys(rest []orderedItem, pos int) (string, []string) {
 	if ok {
 		return key, nil
 	}
+	if keys := tiedRunKeys(rest, pos); keys != nil {
+		return "", keys
+	}
 	// Eight base-36 digits leave wide gaps on both ends and between every pair.
 	const space int64 = 2821109907456 // 36^8
 	keys := make([]string, len(rest)+1)
@@ -305,4 +308,45 @@ func betweenKeys(lo, hi string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// tiedRunKeys answers a placement whose two neighbors share one key, which
+// leaves no key between them. Only the tied items at and after the insertion
+// point are re-keyed, into the open range above the tie; every other item keeps
+// its key. The result holds a key for each item of the final order (rest with
+// the new item at pos), or is nil when the neighbors are not tied or the range
+// above the tie has no room.
+func tiedRunKeys(rest []orderedItem, pos int) []string {
+	if pos <= 0 || pos >= len(rest) || rest[pos-1].rank == "" || rest[pos-1].rank != rest[pos].rank {
+		return nil
+	}
+	tie := rest[pos].rank
+	end := pos
+	for end < len(rest) && rest[end].rank == tie {
+		end++
+	}
+	hi := ""
+	if end < len(rest) {
+		hi = rest[end].rank
+		if hi == "" {
+			return nil
+		}
+	}
+	keys := make([]string, 0, len(rest)+1)
+	for _, v := range rest[:pos] {
+		keys = append(keys, v.rank)
+	}
+	lo := tie
+	for i := pos; i <= end; i++ {
+		next, ok := betweenKeys(lo, hi)
+		if !ok {
+			return nil
+		}
+		keys = append(keys, next)
+		lo = next
+	}
+	for _, v := range rest[end:] {
+		keys = append(keys, v.rank)
+	}
+	return keys
 }

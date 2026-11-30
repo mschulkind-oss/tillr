@@ -1589,6 +1589,13 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 			return sha, nil
 		}
 		if err := l.syncDocuments(ctx, result); err != nil {
+			var refused *SyncRefusedError
+			if errors.As(err, &refused) && !stoppedByOperator(ctx, err) {
+				// The queue the store holds is still work. The trunk stays unsynced, so the
+				// sync actor tries again on its schedule, and the alert rules see the refusal.
+				l.recordSyncRefused(ctx, sha, err)
+				return sha, nil
+			}
 			return "", err
 		}
 		after, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())

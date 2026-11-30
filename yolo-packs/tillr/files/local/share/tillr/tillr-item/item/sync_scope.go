@@ -184,6 +184,33 @@ func unreadRankRefusal(id string) error {
 	return Usagef("narrowed sync cannot change unread item %q's rank; placement needs a sync of every document", id)
 }
 
+// scopedPlacementRefusal is the refusal for a placement beside its source that would
+// re-key an item the narrowed sync did not read. It names the item being placed, its
+// source, the neighbors whose keys left no gap and the first unread item the re-key
+// reaches, so the stop points at the placement rather than at an arbitrary item. A
+// nil keys slice (a single new key) never refuses.
+func scopedPlacementRefusal(target, from string, rest []orderedItem, pos int, keys []string, allowed map[string]bool) error {
+	if allowed == nil || keys == nil {
+		return nil
+	}
+	final := append(append(append([]orderedItem{}, rest[:pos]...), orderedItem{id: target}), rest[pos:]...)
+	for i, v := range final {
+		if v.id == target || allowed[v.id] || v.rank == keys[i] {
+			continue
+		}
+		neighbors := []string{}
+		if pos > 0 {
+			neighbors = append(neighbors, fmt.Sprintf("%q (key %q)", rest[pos-1].id, rest[pos-1].rank))
+		}
+		if pos < len(rest) {
+			neighbors = append(neighbors, fmt.Sprintf("%q (key %q)", rest[pos].id, rest[pos].rank))
+		}
+		return Usagef("narrowed sync cannot place item %q after its source %q: its neighbors %s left no key gap, and re-keying unread item %q needs a sync of every document",
+			target, from, strings.Join(neighbors, " and "), v.id)
+	}
+	return nil
+}
+
 func allowedDocuments(in SyncInput) map[string]bool {
 	if !in.Partial {
 		return nil

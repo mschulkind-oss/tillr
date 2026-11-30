@@ -1,0 +1,25 @@
+# On 2026-11-29 the drain loop could not start for two hours (about 9:06 PM to 11:06 PM ET)
+# because its document sync was refused on every start. The loop now keeps running on the
+# queue the store holds and records each distinct refusal as a drain.sync-refused event,
+# so the stale queue is visible instead of the loop being down.
+[[rule]]
+id = "drain-sync-refused"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.sync-refused"]
+
+[rule.when]
+group_by = "global"
+pattern = "predicate_match"
+match = 'not empty(event.detail)'
+window = "6h"
+
+[rule.guidance]
+summary = "The drain's document sync was refused ({{count}} in the last 6 hours); the loop is running on a queue that does not include the newest documents."
+check = ["Read the newest drain.sync-refused event: its detail names the item being placed, its source and the neighbors that left no key gap.", "Run tillr item sync --dry-run to see the same refusal."]
+do = ["Fix what the refusal names (for example give one of two items that share a rank key another key with tillr item rank), so the next scheduled sync can apply the documents."]
+
+[rule.delivery]
+receiver = "foreground"
