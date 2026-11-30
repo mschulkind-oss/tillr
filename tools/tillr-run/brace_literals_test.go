@@ -32,6 +32,9 @@ func TestEachAdapterPreflightAcceptsABracePairStagingStated(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(brief), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			launch := func() (string, error) {
 				cmd := exec.Command(adapter, "--backend", c.name, "--model", "fixture-model", "--effort", "medium")
 				cmd.Dir = worktree

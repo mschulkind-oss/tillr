@@ -13,11 +13,14 @@ import (
 )
 
 func TestPiEndingCapabilityProbe(t *testing.T) {
-	for _, tc := range []struct{ name, script, want string }{
-		{"supported", "printf '[\"parked-tool-calls\"]\\n'", "call-suspends"},
-		{"unsupported", "printf '[\"other\"]\\n'", "footer"},
-		{"rejects", "exit 2", "footer"},
-		{"malformed", "echo parked-tool-calls", "footer"},
+	for _, tc := range []struct {
+		name, script, want string
+		wantErr            bool
+	}{
+		{"supported", "printf '[\"parked-tool-calls\"]\\n'", "call-suspends", false},
+		{"unsupported", "printf '[\"other\"]\\n'", "footer", false},
+		{"rejects", "exit 2", "", true},
+		{"malformed", "echo parked-tool-calls", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -26,9 +29,15 @@ func TestPiEndingCapabilityProbe(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir)
-			got, path, _ := probePiEndingCapability(context.Background())
-			if got != tc.want || path != pi {
-				t.Fatalf("got %q (%q), want %q (%q)", got, path, tc.want, pi)
+			got, path, _, err := probePiEndingCapability(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got (%q, nil), want error", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want || path != pi {
+				t.Fatalf("got %q (%q) err=%v, want %q (%q)", got, path, err, tc.want, pi)
 			}
 		})
 	}
@@ -54,27 +63,32 @@ func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T)
 		got      string
 		path     string
 		features []string
+		err      error
 	)
 	go func() {
 		defer close(done)
-		got, path, features = probePiEndingCapability(context.Background())
+		got, path, features, err = probePiEndingCapability(context.Background())
 	}()
 	select {
 	case <-done:
 	case <-time.After(hangGuard):
 		t.Fatal("probe held past bound; child holding stdout was not bounded")
 	}
-	if got != "footer" || path != pi || features != nil {
-		t.Fatalf("got %q (%q) features=%v, want footer (%q) nil", got, path, features, pi)
+	if err == nil || got != "" || path != pi || features != nil {
+		t.Fatalf("got %q (%q) features=%v err=%v, want error (%q)", got, path, features, err, pi)
 	}
 }
 
 func TestClaudeEndingCapabilityProbe(t *testing.T) {
 	sysPath := os.Getenv("PATH")
-	for _, tc := range []struct{ name, script, env, want string }{
-		{"knows deferred resume", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", "", "call-suspends"},
-		{"predates it", "echo 'No conversation found to continue' >&2; exit 1", "", "footer"},
-		{"switched off", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", "1", "footer"},
+	for _, tc := range []struct {
+		name, script, env, want string
+		wantErr                 bool
+	}{
+		{"knows deferred resume", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", "", "call-suspends", false},
+		{"predates it", "echo 'No conversation found to continue' >&2; exit 1", "", "footer", false},
+		{"switched off", "echo 'No deferred tool marker found in the resumed session' >&2; exit 1", "1", "footer", false},
+		{"failed probe", "echo 'auth failed' >&2; exit 2", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -83,14 +97,22 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 			}
 			t.Setenv("PATH", dir)
 			t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", tc.env)
-			if got, _ := probeClaudeEndingCapability(context.Background()); got != tc.want {
-				t.Fatalf("got %q, want %q", got, tc.want)
+			got, _, err := probeClaudeEndingCapability(context.Background())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("got (%q, nil), want error", got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("got (%q, %v), want %q", got, err, tc.want)
 			}
 		})
 	}
 	t.Setenv("PATH", t.TempDir())
-	if got, path := probeClaudeEndingCapability(context.Background()); got != "footer" || path != "" {
-		t.Fatalf("absent binary: got %q (%q), want footer", got, path)
+	t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", "")
+	if got, path, err := probeClaudeEndingCapability(context.Background()); err == nil || got != "" || path != "" {
+		t.Fatalf("absent binary: got %q (%q) err=%v, want error", got, path, err)
 	}
 
 	// A hung binary or child holding stderr is bounded by the probe timeout.
@@ -108,18 +130,38 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 	t.Setenv("PATH", hungDir+string(os.PathListSeparator)+sysPath)
 	t.Setenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME", "")
 	done := make(chan struct{})
-	var got, path string
+	var (
+		got, path string
+		err       error
+	)
 	go func() {
 		defer close(done)
-		got, path = probeClaudeEndingCapability(context.Background())
+		got, path, err = probeClaudeEndingCapability(context.Background())
 	}()
 	select {
 	case <-done:
 	case <-time.After(hangGuard):
 		t.Fatal("claude probe held past bound")
 	}
-	if got != "footer" || path != claudeBin {
-		t.Fatalf("hung probe: got %q (%q), want footer (%q)", got, path, claudeBin)
+	if err == nil || got != "" || path != claudeBin {
+		t.Fatalf("hung probe: got %q (%q) err=%v, want error (%q)", got, path, err, claudeBin)
+	}
+}
+
+func TestRecordEndingCapabilitiesRefusesMissingDeclaration(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	adapterDir := t.TempDir()
+	adapter := filepath.Join(adapterDir, "run-custom")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.Policy = &Policy{
+		DefaultBackend: "custom",
+		Backends:       map[string]Backend{"custom": {Adapter: adapter, Model: "m", Effort: "low"}},
+	}
+	_ = f
+	if err := l.recordEndingCapabilities(context.Background()); err == nil {
+		t.Fatal("recordEndingCapabilities succeeded for adapter missing ending-capability")
 	}
 }
 

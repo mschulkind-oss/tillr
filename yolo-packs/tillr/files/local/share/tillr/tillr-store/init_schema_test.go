@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,8 +230,19 @@ func drainEmptyStore(t *testing.T, dir, path string) {
 			t.Fatalf("fixture git %v: %v: %s", args, err, out)
 		}
 	}
+	adapterDir := filepath.Join(dir, "adapter")
+	if err := os.MkdirAll(adapterDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	adapter := filepath.Join(adapterDir, "run-fixture")
+	if err := os.WriteFile(adapter, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adapterDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	policy := filepath.Join(dir, "policy.json")
-	if err := os.WriteFile(policy, []byte(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":"/bin/true","model":"fixture"}}}`), 0o644); err != nil {
+	if err := os.WriteFile(policy, []byte(fmt.Sprintf(`{"default_backend":"fixture","preference":["fixture"],"backends":{"fixture":{"adapter":%q,"model":"fixture"}}}`, adapter)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	drain := buildUtility(t, dir, "drain")

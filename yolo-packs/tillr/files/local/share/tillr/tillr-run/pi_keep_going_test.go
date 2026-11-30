@@ -219,6 +219,9 @@ func TestThePiAdapterLoadsKeepGoingOnlyForALaneWorktreeWriter(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(brief), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(lane, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			if tc.baseFile {
 				if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(base+"\n"), 0o644); err != nil {
 					t.Fatal(err)

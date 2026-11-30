@@ -252,6 +252,9 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	if err := os.WriteFile(briefPath, []byte(brief), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(briefPath), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(runGit(t, repo, "rev-parse", "main")+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -386,6 +389,7 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 		"TILLR_PI_BUILDS_DIR="+filepath.Join(filepath.Dir(agentDirs), "pi-builds"),
 		"TILLR_EXTENSION_SET_RECORD_FILE="+recFile,
 		"TILLR_SESSION_MODE=resume",
+		"TILLR_RESUME_PROMPT_FILE="+briefPath,
 	)
 	// A failed build of the new set refuses; it never falls back to the previously built set.
 	_ = os.Remove(recFile)
@@ -426,6 +430,9 @@ func TestPiAdapterOutsideMattRepoUsesDeployed(t *testing.T) {
 	brief := filledBrief(t, work)
 	briefPath := filepath.Join(dir, "brief.md")
 	if err := os.WriteFile(briefPath, []byte(brief), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(briefPath), "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	customAgent := filepath.Join(dir, "custom-agent")

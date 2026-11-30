@@ -1179,6 +1179,13 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	if (l.cfg.Policy == nil || len(l.cfg.Policy.Backends) == 0) && !CommandOnlyWorkflows(l.cfg.Root) {
 		return faultResult(result, Usagef("the loop has no usable policy"))
 	}
+	if err := l.migratePrePinningEndingCapabilities(ctx); err != nil {
+		if ctx.Err() != nil {
+			result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
+			return result, nil
+		}
+		return faultResult(result, err)
+	}
 	if err := l.recordEndingCapabilities(ctx); err != nil {
 		if ctx.Err() != nil {
 			result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
@@ -3107,12 +3114,31 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 			return laneOutcome{err: err}
 		}
+		if deliveryRaw, dErr := os.ReadFile(filepath.Join(run.DurableDir(l.laneDirPath(lane), record.RunID), "landing-delivery")); dErr == nil && strings.TrimSpace(string(deliveryRaw)) == ReasonCallNotHeld {
+			words := strings.TrimSpace(rawLogTail(record.ArtifactRefs))
+			if errBytes, rErr := os.ReadFile(filepath.Join(l.laneDirPath(lane), "stream.err")); rErr == nil && strings.TrimSpace(string(errBytes)) != "" {
+				words = strings.TrimSpace(string(errBytes))
+			}
+			if words == "" {
+				words = ReasonCallNotHeld
+			}
+			if err := l.holdItemFault(ctx, Candidate{ItemID: decision.ItemID, RunID: record.RunID, LaneID: lane}, ReasonCallNotHeld, words); err != nil {
+				return laneOutcome{err: err}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, record.RunID, l.headOf(ctx, lane), ReasonCallNotHeld)}
+		}
 	}
 	intake, err := l.intakeLandingOffer(ctx, decision, record, mainSHA)
 	if err != nil {
 		var surviving *survivingProcessesError
 		if errors.As(err, &surviving) {
 			return l.retainSurvivingProcesses(ctx, decision.ItemID, lane, surviving.RunID, surviving.Processes)
+		}
+		if errors.Is(err, errEndingCapabilityMissing) {
+			if holdErr := l.holdItemFault(ctx, Candidate{ItemID: decision.ItemID, RunID: record.RunID, LaneID: lane}, ReasonEndingCapabilityMissing, err.Error()); holdErr != nil {
+				return laneOutcome{err: holdErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, record.RunID, l.headOf(ctx, lane), ReasonEndingCapabilityMissing)}
 		}
 		return laneOutcome{err: err}
 	}

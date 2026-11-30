@@ -126,6 +126,9 @@ func adapterRun(t *testing.T, c adapterCase, execID string, extra ...string) (in
 	if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(base, "lane", "ending-capability"), []byte("footer\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(adapter, append(append([]string{}, c.args...), extra...)...)
 	cmd.Dir = worktree
 	for _, entry := range os.Environ() {

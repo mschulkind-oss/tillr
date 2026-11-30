@@ -41,3 +41,28 @@ func TestFinalReportFromCommitOffer(t *testing.T) {
 		})
 	}
 }
+
+func TestMalformedOrUnreadableOfferMarksReportIncomplete(t *testing.T) {
+	t.Setenv("TILLR_RUN_BIN", "")
+	dir := t.TempDir()
+	stream := filepath.Join(dir, "stream.jsonl")
+	if err := os.WriteFile(stream, []byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done\n"}]}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	offer := filepath.Join(dir, "landing-offer.json")
+	if err := os.WriteFile(offer, []byte(`{malformed`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backends, err := filepath.Abs("../backends")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, note := readSpend(context.Background(), backends, "pi/run-pi", "pi", dir, stream, nil, true)
+	report, err := os.ReadFile(filepath.Join(dir, "report.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(report), "complete: no\nresult: missing\n") {
+		t.Fatalf("malformed offer did not mark report incomplete (note=%s):\n%s", note, report)
+	}
+}

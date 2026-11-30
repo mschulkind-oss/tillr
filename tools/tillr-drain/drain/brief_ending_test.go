@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,14 +60,11 @@ func TestStagePinsWorkerEndingAndPreflightsBothBriefs(t *testing.T) {
 			if err != nil || id == "" {
 				t.Fatalf("session: %q %v", id, err)
 			}
-			// Reverse the probe before restaging the same session. An older footer
-			// session didn't even have an ending-capability file.
+			// Reverse the probe before restaging the same session: it must keep its pinned
+			// ending capability.
 			next := run.EndingFooter
 			if capability == run.EndingFooter {
 				next = run.EndingCallSuspends
-				if err := os.Remove(filepath.Join(lane, endingCapabilityFile)); err != nil {
-					t.Fatal(err)
-				}
 			}
 			spec := StageSpec{Policy: l.currentPolicy(), LaneID: d.LaneID, ItemID: d.ItemID, RunID: "run-resumed", Backend: d.RunRequest.Backend, WorkingDir: WorktreeDir, BaseSHA: base, Continue: true, SessionID: id, EndingCapability: next}
 			if err := stager.Stage(ctx, spec); err != nil {
@@ -83,5 +81,85 @@ func TestStagePinsWorkerEndingAndPreflightsBothBriefs(t *testing.T) {
 			}
 			assertEnding(lane, run.EndingFooter)
 		})
+	}
+}
+
+func TestPrePinningEndingCapabilityMigrationRunsOnceAndMissingHolds(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &continuationSteps{}, &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath})
+	oldRunDir := RunDir(f.root, "run-old-1")
+	d := f.decisions()[0]
+	oldLaneDir := l.laneDirPath(d.LaneID)
+	for _, dir := range []string{oldRunDir, oldLaneDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, BriefFile), []byte("# brief\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.migratePrePinningEndingCapabilities(ctx); err != nil {
+		t.Fatalf("first migration: %v", err)
+	}
+	for _, dir := range []string{oldRunDir, oldLaneDir} {
+		got, err := stagedEndingCapability(dir)
+		if err != nil || got != run.EndingFooter {
+			t.Fatalf("after migration stagedEndingCapability(%s) = (%q, %v), want footer", dir, got, err)
+		}
+	}
+	// Remove ending-capability and run migration again: it is recorded once and must not rewrite.
+	if err := os.Remove(filepath.Join(oldLaneDir, endingCapabilityFile)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.migratePrePinningEndingCapabilities(ctx); err != nil {
+		t.Fatalf("second migration: %v", err)
+	}
+	if _, err := stagedEndingCapability(oldLaneDir); err == nil {
+		t.Fatal("second migration rewrote removed ending-capability file")
+	}
+
+	// stagedEndingCapability missing on a resumed session holds ending-capability-missing.
+	backends := filepath.Join("..", "..", "tillr-run", "backends")
+	stager := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(backends, "brief-template.md")}
+	l2 := f.loop(t, &continuationSteps{}, stager)
+	d = f.decisions()[0]
+	adapter := filepath.Join(backends, "pi", "run-pi")
+	d.RunRequest.Command = []string{adapter}
+	l2.endingCapabilities = map[string]string{adapter: run.EndingFooter}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	firstStaged, err := l2.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
+	if err != nil || len(firstStaged) != 1 {
+		t.Fatalf("initial stageDispatches = (%d, %v), want 1, nil", len(firstStaged), err)
+	}
+	id, err := ReadSessionID(oldLaneDir)
+	if err != nil || id == "" {
+		t.Fatalf("ReadSessionID = (%q, %v)", id, err)
+	}
+	if err := os.Remove(filepath.Join(oldLaneDir, endingCapabilityFile)); err != nil {
+		t.Fatal(err)
+	}
+	spec := StageSpec{
+		Policy:           l2.currentPolicy(),
+		LaneID:           d.LaneID,
+		ItemID:           d.ItemID,
+		RunID:            "run-item-a-2",
+		Backend:          d.RunRequest.Backend,
+		WorkingDir:       WorktreeDir,
+		BaseSHA:          base,
+		Continue:         true,
+		SessionID:        id,
+		EndingCapability: run.EndingFooter,
+	}
+	stageErr := stager.Stage(ctx, spec)
+	if !errors.Is(stageErr, errEndingCapabilityMissing) {
+		t.Fatalf("stager.Stage error = %v, want %v", stageErr, errEndingCapabilityMissing)
+	}
+	if err := l2.holdStageFailed(ctx, d, "stage", stageErr); err != nil {
+		t.Fatalf("holdStageFailed: %v", err)
+	}
+	fault, ok := faultOf(t, f, "item-a")
+	if !ok || fault.Reason != ReasonEndingCapabilityMissing {
+		t.Fatalf("fault = (%v, %+v), want %s", ok, fault, ReasonEndingCapabilityMissing)
 	}
 }

@@ -54,14 +54,19 @@ func stageClaudeLane(t *testing.T) (adapter, dir, worktree, durable, bin string)
 	return
 }
 
-func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) {
+func runClaudeAdapterRaw(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) ([]byte, error) {
 	t.Helper()
 	cmd := exec.Command(adapter, "--backend", "claude", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
 	cmd.Env = append(os.Environ(), "PATH="+withTillrRunPath(stubBin), "YOLO_DURABLE_DIR="+durable,
 		"TILLR_SESSION_MODE="+mode, "TILLR_RESUME_PROMPT_FILE=", "TILLR_READ_ONLY_GROUP=", "TILLR_PAUSE_REQUEST=")
 	cmd.Env = append(cmd.Env, extra...)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	return cmd.CombinedOutput()
+}
+
+func runClaudeAdapter(t *testing.T, adapter, worktree, durable, stubBin, mode string, extra ...string) {
+	t.Helper()
+	if out, err := runClaudeAdapterRaw(t, adapter, worktree, durable, stubBin, mode, extra...); err != nil {
 		t.Fatalf("adapter: %v %s", err, out)
 	}
 }
@@ -133,7 +138,7 @@ func TestClaudeAnswerIsDeliveredAsTheDeferredCallsResultWhenHeld(t *testing.T) {
 	}
 }
 
-func TestClaudeAnswerTravelsAsAMessageWhenNoDeferredCallIsHeld(t *testing.T) {
+func TestClaudeAnswerRefusesCallNotHeldWhenNoDeferredCallIsHeld(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > \"$STUB_INPUT\"\n")
 	transcript := filepath.Join(dir, "session.jsonl")
@@ -146,16 +151,22 @@ func TestClaudeAnswerTravelsAsAMessageWhenNoDeferredCallIsHeld(t *testing.T) {
 		}
 	}
 	input := filepath.Join(dir, "input")
-	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input)
-	if got := readFile(t, input); got != "ANSWER: refused" {
-		t.Fatalf("prompt = %q", got)
+	out, err := runClaudeAdapterRaw(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input)
+	if err == nil {
+		t.Fatalf("expected refusal, got success")
 	}
-	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "message" {
-		t.Fatalf("delivery = %q", got)
+	if !strings.Contains(string(out), "call-not-held") {
+		t.Fatalf("output = %q, want call-not-held", out)
+	}
+	if _, statErr := os.Stat(input); !os.IsNotExist(statErr) {
+		t.Fatalf("claude was launched when call was not held")
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "call-not-held" {
+		t.Fatalf("delivery = %q, want call-not-held", got)
 	}
 }
 
-func TestClaudeRefusedReplayFallsBackToTheAnswerAsAMessage(t *testing.T) {
+func TestClaudeRefusedReplayRecordsCallNotHeldWithoutMessageFallback(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	writeExecutable(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > \"$STUB_CALL\"\nif [ ! -e \"$STUB_REFUSED\" ]; then : > \"$STUB_REFUSED\"; echo 'No deferred tool marker found in the resumed session' >&2; exit 1; fi\ncp \"$STUB_CALL\" \"$STUB_INPUT\"\n")
 	transcript := filepath.Join(dir, "session.jsonl")
@@ -168,12 +179,18 @@ func TestClaudeRefusedReplayFallsBackToTheAnswerAsAMessage(t *testing.T) {
 		}
 	}
 	input := filepath.Join(dir, "input")
-	runClaudeAdapter(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"), "STUB_REFUSED="+filepath.Join(dir, "refused"))
-	if got := readFile(t, input); got != "ANSWER: refused" {
-		t.Fatalf("retry prompt = %q", got)
+	_, err := runClaudeAdapterRaw(t, adapter, worktree, durable, bin, "resume", "STUB_INPUT="+input, "STUB_CALL="+filepath.Join(dir, "call"), "STUB_REFUSED="+filepath.Join(dir, "refused"))
+	if err == nil {
+		t.Fatalf("expected failure when promptless replay was refused")
 	}
-	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "message" {
-		t.Fatalf("delivery = %q", got)
+	if _, statErr := os.Stat(input); !os.IsNotExist(statErr) {
+		t.Fatalf("claude was retried with a plain message")
+	}
+	if got := strings.TrimSpace(readFile(t, filepath.Join(durable, "landing-delivery"))); got != "call-not-held" {
+		t.Fatalf("delivery = %q, want call-not-held", got)
+	}
+	if got := readFile(t, filepath.Join(dir, "stream.err")); !strings.Contains(got, "No deferred tool marker found in the resumed session") {
+		t.Fatalf("stream.err = %q, want harness words", got)
 	}
 }
 

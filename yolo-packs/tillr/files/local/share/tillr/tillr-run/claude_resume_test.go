@@ -27,6 +27,9 @@ func TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(brief), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	const session = "12345678-1234-1234-1234-123456789abc"
 	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(session+"\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -68,5 +71,71 @@ func TestClaudeContinuationUsesResumeAndKeepsSessionFlagOrder(t *testing.T) {
 				t.Fatalf("first prompt=%q want=%q", raw, wantPrompt)
 			}
 		})
+	}
+}
+
+func TestAdaptersRefuseEmptyResumePromptFile(t *testing.T) {
+	for _, tc := range []struct {
+		name, rel, binName string
+	}{
+		{"pi", filepath.Join("backends", "pi", "run-pi"), "pi"},
+		{"claude", filepath.Join("backends", "claude", "run-claude"), "claude"},
+		{"muse", filepath.Join("backends", "muse", "run-muse"), "muse"},
+		{"agy", filepath.Join("backends", "agy", "run-agy"), "agy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter, err := filepath.Abs(tc.rel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := scratch(t, "resume-empty-"+tc.name)
+			bin := filepath.Join(dir, "bin")
+			writeExecutable(t, filepath.Join(bin, tc.binName), "#!/bin/sh\nexit 0\n")
+			worktree := filepath.Join(dir, "worktree")
+			if err := os.MkdirAll(worktree, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(filledBrief(t, worktree)), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--backend", tc.name, "--model", "fixture-model"}
+			if tc.name != "agy" {
+				args = append(args, "--effort", "medium")
+			}
+			cmd := exec.Command(adapter, args...)
+			cmd.Dir = worktree
+			cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "TILLR_SESSION_MODE=resume", "TILLR_RESUME_PROMPT_FILE=", "YOLO_DURABLE_DIR="+dir)
+			out, err := cmd.CombinedOutput()
+			if err == nil {
+				t.Fatalf("expected refusal, got success:\n%s", out)
+			}
+			if !strings.Contains(string(out), "TILLR_RESUME_PROMPT_FILE") {
+				t.Fatalf("output = %q, want TILLR_RESUME_PROMPT_FILE refusal", out)
+			}
+		})
+	}
+}
+
+func TestPreflightBriefRefusesMissingOrUnrecognizedEndingCapability(t *testing.T) {
+	preflight, err := filepath.Abs(filepath.Join("backends", "preflight.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := scratch(t, "preflight-cap")
+	brief := filepath.Join(dir, "brief.md")
+	if err := os.WriteFile(brief, []byte(filledBrief(t, dir)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", `. "$1"; PROG=test; preflight_brief "$2"`, "test", preflight, brief).CombinedOutput(); err == nil {
+		t.Fatalf("preflight_brief succeeded with missing ending-capability:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("bogus\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("sh", "-c", `. "$1"; PROG=test; preflight_brief "$2"`, "test", preflight, brief).CombinedOutput(); err == nil {
+		t.Fatalf("preflight_brief succeeded with unrecognized ending-capability:\n%s", out)
 	}
 }

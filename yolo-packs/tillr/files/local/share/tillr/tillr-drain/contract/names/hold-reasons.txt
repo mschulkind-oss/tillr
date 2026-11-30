@@ -11,6 +11,7 @@ backend-window
 blocked
 blocker-landing-not-on-trunk
 boundary-scope-escape
+call-not-held
 candidate-no-op
 candidate-record-mismatch
 capacity
@@ -28,6 +29,7 @@ definition-sync-failed
 delivery-order
 design-doc-missing
 design-under-comment
+ending-capability-missing
 eval-failed
 exclusive-active
 exclusive-busy

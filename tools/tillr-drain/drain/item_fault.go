@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -342,8 +343,12 @@ func (l *Loop) cancelStaging(ctx context.Context, d Decision) error {
 // the adapter's own words as the reason, and settles the lane. It counts no backend failure.
 func (l *Loop) holdAdapterRefusal(ctx context.Context, lane string, request run.Request, rec run.Record, log string) (string, error) {
 	words, _ := RecordAdapterRefusal(rec, log)
+	reason := ReasonAdapterRefused
+	if strings.HasPrefix(words, ReasonCallNotHeld+":") {
+		reason = ReasonCallNotHeld
+	}
 	c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID}
-	if err := l.holdItemFault(ctx, c, ReasonAdapterRefused, words); err != nil {
+	if err := l.holdItemFault(ctx, c, reason, words); err != nil {
 		return "", err
 	}
 	if err := l.clearUnrunNode(ctx, request.RunID); err != nil {
@@ -376,7 +381,11 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if step != "" {
 		detail = step + ": " + detail
 	}
-	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+	reason := ReasonStageFailed
+	if errors.Is(stageErr, errEndingCapabilityMissing) {
+		reason = ReasonEndingCapabilityMissing
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, reason, detail); err != nil {
 		var termErr *itemTerminalError
 		if errors.As(err, &termErr) {
 			return nil

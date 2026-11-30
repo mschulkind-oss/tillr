@@ -1,20 +1,32 @@
 package drain
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
-const endingCapabilityFile = "ending-capability"
+const (
+	endingCapabilityFile          = "ending-capability"
+	endingCapabilityMigrationKind = "drain.ending-capability-migrated"
+)
+
+var errEndingCapabilityMissing = errors.New("ending capability file is missing")
 
 func stagedEndingCapability(dir string) (string, error) {
 	path := filepath.Join(dir, endingCapabilityFile)
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
-		return run.EndingFooter, nil // Sessions staged before capability pinning used footers.
+		return "", fmt.Errorf("%w: %s", errEndingCapabilityMissing, path)
 	}
 	if err != nil {
 		return "", Externalf("reading %s: %v", path, err)
@@ -25,6 +37,106 @@ func stagedEndingCapability(dir string) (string, error) {
 	default:
 		return "", Externalf("invalid staged ending capability %q in %s", capability, path)
 	}
+}
+
+// migratePrePinningEndingCapabilities writes footer once to any run or lane directory
+// staged before ending-capability pinning, recording the migration in the store so
+// stagedEndingCapability never needs an implicit default.
+func (l *Loop) migratePrePinningEndingCapabilities(ctx context.Context) error {
+	if l.cfg.Store == "" {
+		return nil
+	}
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var already int
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT 1 FROM events WHERE kind = ? LIMIT 1`, endingCapabilityMigrationKind).Scan(&already)
+	})
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
+	var candidates []string
+	addIfStaged := func(dir string) {
+		for _, marker := range []string{BriefFile, SessionIDFile} {
+			if _, err := os.Stat(filepath.Join(dir, marker)); err == nil {
+				candidates = append(candidates, dir)
+				return
+			}
+		}
+	}
+	for _, root := range []string{LoopDir(l.cfg.Root), l.cfg.LaneRoot} {
+		if root == "" {
+			continue
+		}
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return err
+		}
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			dir := filepath.Join(root, entry.Name())
+			addIfStaged(dir)
+			nodesDir := filepath.Join(dir, "nodes")
+			if nodeEntries, nErr := os.ReadDir(nodesDir); nErr == nil {
+				for _, nodeEntry := range nodeEntries {
+					if nodeEntry.IsDir() {
+						addIfStaged(filepath.Join(nodesDir, nodeEntry.Name()))
+					}
+				}
+			}
+		}
+	}
+
+	var migrated []string
+	for _, dir := range candidates {
+		capPath := filepath.Join(dir, endingCapabilityFile)
+		if _, err := os.Stat(capPath); err == nil {
+			continue
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.WriteFile(capPath, []byte(run.EndingFooter+"\n"), 0644); err != nil {
+			return err
+		}
+		migrated = append(migrated, capPath)
+	}
+
+	body, err := json.Marshal(struct {
+		Migrated []string `json:"migrated,omitempty"`
+	}{Migrated: migrated})
+	if err != nil {
+		return err
+	}
+	return db.WriteTx(ctx, func(tx *store.Tx) error {
+		var seen int
+		err := tx.QueryRow(`SELECT 1 FROM events WHERE kind = ? LIMIT 1`, endingCapabilityMigrationKind).Scan(&seen)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		_, err = tx.Append(event.Event{
+			Kind:       endingCapabilityMigrationKind,
+			ObjectType: "drain",
+			Payload:    body,
+			At:         l.cfg.Now().UTC(),
+		})
+		return err
+	})
 }
 
 const callEndingRequired = `This run ends with one

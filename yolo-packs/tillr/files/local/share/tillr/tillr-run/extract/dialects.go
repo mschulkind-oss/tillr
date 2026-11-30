@@ -504,8 +504,6 @@ func ClaudeDialect(streamText string) DialectResult {
 		if s, ok := asString(final["session_id"]); ok {
 			session = s
 		}
-	} else {
-		text = strings.Join(pieces, "")
 	}
 
 	if tokens == nil && len(messageUsage) > 0 {
