@@ -2,7 +2,7 @@
 title: "What tillr promises a consumer, what it changes for one, and what it will not change"
 status: in-review
 stage: DESIGN
-updated: 2026-11-29
+updated: 2026-11-30
 tags:
   - tillr
   - design
@@ -150,13 +150,14 @@ has one dispatcher: the drain holds an item whose run it did not dispatch as `ru
 **A4. Plain commands run through `tillr run exec` without an agent adapter stub.** Partly built;
 standalone CLI path planned as Task `s1` (`P3`) in
 [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md). `Exec` in
-[`exec.go`](../../tools/tillr-run/run/exec.go) already executes `backend: "command"` (`command_argv`
+[`exec.go`](../../tools/tillr-run/run/exec.go) already executes `backend: "command"` (`command`
 and lane-relative `working_dir`) without `pause-kind` or `extract-report`, setting `route: ""` and
 `spend_status: "not-applicable"`, while `execFace` in [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go)
-still calls `run.ResolveBackendsDir()` when `--backends-dir` is omitted before inspecting `backend`
-and `ls tools/tillr-run/backends` holds no `command/` directory. Task `s1` skips backend-directory
-resolution for `backend: "command"` when `--backends-dir` is omitted and ships a tracked `command`
-adapter (`cannot-resume`, empty report) for callers passing `--backends-dir`.
+still calls `run.ResolveBackendsDir()` when `--backends-dir` is omitted without checking whether
+`backend` is `"command"`, and `ls tools/tillr-run/backends` holds no `command/` directory. Task `s1`
+skips backend-directory resolution for `backend: "command"` when `--backends-dir` is omitted and
+ships a tracked `command` adapter (`pause-kind` declaring `cannot-resume`, `extract-report` writing
+an empty report) for callers passing `--backends-dir`.
 
 - **Promised:** running a plain command via `tillr run exec` with no agent backend directory and a
   tracked `cannot-resume` `command` adapter when `--backends-dir` is supplied.
@@ -342,11 +343,14 @@ adapter.** *(A4.)*
 - `execFace` in [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) skips
   `run.ResolveBackendsDir()` when `--backends-dir` is omitted and the `run.request` names
   `"backend": "command"`, and [`tools/tillr-run/backends/`](../../tools/tillr-run/backends/) gains a
-  tracked `command/` directory (`pause-kind` printing `cannot-resume` and `extract-report` writing
+  tracked `command/` directory (`pause-kind` declaring `cannot-resume` and `extract-report` writing
   an empty report) for callers passing `--backends-dir`.
 - Tests run `/bin/true` and `/bin/false` through `tillr run exec` with no Git, no `tillr-drain` and
-  no external backend directory, asserting `normal-exit`, `error-exit`, `spend_status:
-  "not-applicable"`, and `run.allocate`, `run.usage` and `run.finish`.
+  no external backend directory, asserting `state: "exited"`, `end_cause: "normal-exit"` with
+  `exit_code` `0` and `1` (`EndNormalExit` in [`apply.go`](../../tools/tillr-run/run/apply.go)),
+  `spend_status: "not-applicable"`, recorded `run.allocate` and `run.finish` events, and zero
+  `run.usage` error events (`DescribeSpend` in [`spend.go`](../../tools/tillr-run/run/spend.go) and
+  `writeTerminal` in [`exec.go`](../../tools/tillr-run/run/exec.go)).
 
 **P2 (`s2`). Document how a program that is not the drain uses tillr on its own store.** *(A3.)*
 

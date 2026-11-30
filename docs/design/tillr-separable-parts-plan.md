@@ -2,7 +2,7 @@
 title: "What tillr promises a consumer, what it changes for one, and what it will not change — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-11-29
+updated: 2026-11-30
 planning-actions: none
 depends-on:
   - tillr-separable-parts.md
@@ -12,7 +12,7 @@ summary: "Surveyed at commit aab7689f9734: P1 (recorded-verdict example) and P5 
 # What tillr promises a consumer, and what it will not change — implementation plan
 
 **Design:** [`tillr-separable-parts.md`](./tillr-separable-parts.md)
-**Design stamped at:** `0f3a82071a56871dbab74e706e535a2f1b901c52`
+**Design stamped at:** `ccbfc2056839a98a1ef9c6fa662793450a63a2f4`
 **Tree surveyed at:** `aab7689f9734` (2026-11-29)
 
 Only [`OQ-FQ1`](./tillr-separable-parts.md#OQ-FQ1) (2026-11-17)
@@ -37,12 +37,12 @@ remain blocked until [`tillr-autoqa.md`](./tillr-autoqa.md) leaves the Icebox; u
   [`workflow.go`](../../tools/tillr-drain/workflow/workflow.go)).
 - **Standalone plain-command `tillr run exec` fails without an installed backends directory (`P3`):**
   `Exec` in [`exec.go`](../../tools/tillr-run/run/exec.go) already supports `req.Backend == "command"`
-  (`CommandArgv`, lane-relative `WorkingDir`, `Route: ""`, and `spend_status: "not-applicable"`),
+  (`Command`, lane-relative `WorkingDir`, `Route: ""`, and `spend_status: "not-applicable"`),
   skipping adapter-script reads when `req.Backend == "command"`. However, `execFace` in
   [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) calls `run.ResolveBackendsDir()`
-  whenever `--backends-dir` is empty before decoding `--input` (exiting `4` when `TILLR_INSTALL_ROOT`
-  is absent outside a source checkout), and `ls tools/tillr-run/backends` holds no `command/`
-  adapter directory for callers passing `--backends-dir`.
+  whenever `--backends-dir` is empty without checking `req.Backend` (exiting `4` when
+  `TILLR_INSTALL_ROOT` is absent outside a source checkout), and `ls tools/tillr-run/backends`
+  holds no `command/` adapter directory for callers passing `--backends-dir`.
 - **No explicit-store standalone recipe (`P2`) or published consumer contract (`P4`):**
   `fd -i 'changelog|consumer-contract' tools docs` returns nothing, and
   [`SKILL.md`](../../yolo-packs/tillr/skills/tillr-operating/SKILL.md) has no standalone
@@ -101,7 +101,7 @@ remain blocked until [`tillr-autoqa.md`](./tillr-autoqa.md) leaves the Icebox; u
 
 Update `execFace` in [`tools/tillr-run/main.go`](../../tools/tillr-run/main.go) so `"backend": "command"`
 runs via `tillr run exec` without requiring `--backends-dir` or an installed backends root, add a
-tracked `tools/tillr-run/backends/command/` adapter (`pause-kind` printing `cannot-resume` and
+tracked `tools/tillr-run/backends/command/` adapter (`pause-kind` declaring `cannot-resume` and
 `extract-report` writing an empty report) for callers passing `--backends-dir`, document plain
 command execution in [`tools/tillr-run/README.md`](../../tools/tillr-run/README.md) without flag
 tables, and run `just format` and `just pack-sync` ([Section 1.1 `A4`](./tillr-separable-parts.md#11-now-or-queued-at-once),
@@ -113,9 +113,9 @@ tables, and run `just format` and `just pack-sync` ([Section 1.1 `A4`](./tillr-s
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-run test ./run -run 'TestCommand' && go -C tools/tillr-run test . -run 'TestExecFace|TestCommand' && go run -C tools/tillr ./cmd/tillr-docs-check`
 - **Criteria:**
-  - **c1:** `execFace` in `tools/tillr-run/main.go` decodes the `--input` `run.request` before resolving a default backends directory and skips `run.ResolveBackendsDir()` when `--backends-dir` is empty and `req.Backend == "command"`, while still resolving `--backends-dir` as before for agent backends.
-  - **c2:** `tools/tillr-run/backends/command/pause-kind` (executable, outputting `cannot-resume`) and `tools/tillr-run/backends/command/extract-report` (executable, writing an empty report file to `$2` / stdout as the adapter contract requires and exiting `0`) are tracked and mirrored by `just pack-sync`.
-  - **c3:** Automated CLI tests in `tools/tillr-run` run `/bin/true` and `/bin/false` (exit `1`) through `tillr-run exec` in a non-Git temp directory with no `tillr-drain`, both with `--backends-dir` omitted (`TILLR_INSTALL_ROOT` pointed at a nonexistent path) and with `--backends-dir` pointing at `tools/tillr-run/backends`, asserting `normal-exit`, `error-exit`, `spend_status: "not-applicable"`, and recorded `run.allocate`, `run.usage`, and `run.finish` events; `tools/tillr-run/README.md` documents the plain-command path with zero `tillrdocs` findings.
+  - **c1:** `execFace` in `tools/tillr-run/main.go` skips `run.ResolveBackendsDir()` when `--backends-dir` is empty and the decoded `run.request` sets `req.Backend == "command"`, while still resolving `--backends-dir` as before for agent backends.
+  - **c2:** `tools/tillr-run/backends/command/pause-kind` (static single-line declaration file containing `cannot-resume\n`, readable by `run.ReadPauseKind` in `tools/tillr-run/run/pause.go`) and `tools/tillr-run/backends/command/extract-report` (executable script accepting `--backend`, `--exit-code`, `--out <path>`, and optional `--landing-offer <path>`, writing an empty report file to `--out <path>` when given and exiting `0`) are tracked and mirrored by `just pack-sync`.
+  - **c3:** Automated CLI tests in `tools/tillr-run` run `/bin/true` (exit `0`) and `/bin/false` (exit `1`) through `tillr-run exec` in a non-Git temp directory with no `tillr-drain`, both with `--backends-dir` omitted (`TILLR_INSTALL_ROOT` pointed at a nonexistent path) and with `--backends-dir` pointing at `tools/tillr-run/backends`, asserting `tillr-run exec` process exit codes `0` and `1`, `state: "exited"`, `end_cause: "normal-exit"` with `exit_code` `0` and `1`, `spend_status: "not-applicable"`, recorded `run.allocate` and `run.finish` events, and zero `run.usage` events; `tools/tillr-run/README.md` documents the plain-command path with zero `tillrdocs` findings.
 
 ### Task s2: Document the explicit-store consumer recipe and check every command in tillrdocs
 
