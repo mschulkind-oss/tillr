@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -264,7 +265,7 @@ PY`)
 			t.Fatal(err)
 		}
 		pids = append(pids, pid)
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		t.Cleanup(func() { proctest.Kill(t, pid) })
 		if !processAlive(pid) {
 			t.Fatalf("descendant %d not alive before cancel", pid)
 		}
@@ -351,7 +352,7 @@ PY`)
 			t.Fatal(err)
 		}
 		pids = append(pids, pid)
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		t.Cleanup(func() { proctest.Kill(t, pid) })
 		if !processAlive(pid) {
 			t.Fatalf("descendant %d not alive before stop", pid)
 		}
@@ -369,7 +370,7 @@ PY`)
 				if running, err := heavySupervisorRunning(handle.face.PID, handle.face.StartTicks); err != nil || !running {
 					return
 				}
-				_ = syscall.Kill(handle.face.PID, syscall.SIGTERM)
+				_ = proctest.Signal(t, handle.face.PID, syscall.SIGTERM)
 				time.Sleep(time.Millisecond)
 			}
 		}
@@ -380,7 +381,7 @@ PY`)
 	<-spamDone
 
 	for _, pid := range pids {
-		if err := syscall.Kill(pid, 0); err == nil {
+		if proctest.Alive(t, pid) {
 			t.Fatalf("separate-session gate descendant %d survived repeated SIGTERM during stop", pid)
 		}
 	}

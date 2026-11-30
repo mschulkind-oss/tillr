@@ -9,11 +9,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func buildTillrGateBinary(t *testing.T, outPath string) string {
@@ -223,8 +223,8 @@ func TestSpawnsDetachedOrphan(t *testing.T) {
 		t.Fatalf("expected 2 recorded pids, got %v", recorded)
 	}
 	for _, pid := range recorded {
-		if err := syscall.Kill(pid, 0); err != syscall.ESRCH {
-			t.Fatalf("detached orphan pid %d survived after tillr-gate finished (kill err=%v)", pid, err)
+		if proctest.Alive(t, pid) {
+			t.Fatalf("detached orphan pid %d survived after tillr-gate finished", pid)
 		}
 	}
 

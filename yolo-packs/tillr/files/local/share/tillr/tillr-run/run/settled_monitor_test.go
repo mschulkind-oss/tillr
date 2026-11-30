@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -183,6 +185,13 @@ func TestGroupCPUReadsHelperTicks(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		}
+	}
+	if reported, err := strconv.Atoi(child); err != nil {
+		t.Fatal(err)
+	} else if outer := proctest.Resolve(reported); outer == 0 {
+		t.Fatalf("helper pid %d is not a live process this test owns", reported)
+	} else {
+		child = strconv.Itoa(outer)
 	}
 	cpu, err := groupCPU(cmd.Process.Pid)
 	if err != nil {

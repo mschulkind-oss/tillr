@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func TestConcurrentRunsDoNotShareScratchAndPreserveCache(t *testing.T) {
@@ -1827,7 +1828,7 @@ func TestSlotGoTmpDir(t *testing.T) {
 	}
 	waitPIDGone := func(pid int) {
 		for {
-			if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			if !proctest.Alive(t, pid) {
 				return
 			}
 			time.Sleep(20 * time.Millisecond)
@@ -1867,7 +1868,7 @@ func TestSlotGoTmpDir(t *testing.T) {
 	}
 
 	// 2b. SIGKILL directly to the slot's go test process.
-	_ = syscall.Kill(rChild.GoTestPID, syscall.SIGKILL)
+	proctest.Kill(t, rChild.GoTestPID)
 	if err := <-sChildKill.done; err == nil {
 		t.Fatalf("expected non-zero exit after child SIGKILL:\n%s", sChildKill.out.String())
 	}

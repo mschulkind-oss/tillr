@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -248,13 +248,13 @@ PY`)
 			t.Fatal(err)
 		}
 		pids = append(pids, pid)
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		t.Cleanup(func() { proctest.Kill(t, pid) })
 	}
 
 	stopFixture(t, f, cmd, out, false)
 
 	for _, pid := range pids {
-		if err := syscall.Kill(pid, 0); err == nil {
+		if proctest.Alive(t, pid) {
 			t.Fatalf("separate-session gate descendant %d outlived tillr drain stop", pid)
 		}
 	}

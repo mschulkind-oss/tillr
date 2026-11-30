@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -227,10 +228,13 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 		}
 	}
 	first := strings.Fields(lines(t, pids)[0])
-	worker, err := strconv.Atoi(first[0])
-	if err != nil || !alive(worker) {
+	reportedWorker, err := strconv.Atoi(first[0])
+	if err != nil || !alive(reportedWorker) {
 		t.Fatalf("the original worker did not survive exec: %v", first)
 	}
+	// Both fixture processes wrote their own pids; every /proc read and signal below uses the
+	// outer pid of a process this test owns.
+	worker := proctest.Resolve(reportedWorker)
 	face := 0
 	for _, line := range lines(t, faces) {
 		fields := strings.Fields(line)
@@ -241,6 +245,7 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 	if face <= 0 || !alive(face) {
 		t.Fatalf("the original run face did not survive exec: %d", face)
 	}
+	face = proctest.Resolve(face)
 	if mode == "live" || mode == "schema" {
 		assertLiveRoll(t, s, db, first[1], fifo)
 		return
@@ -261,7 +266,7 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 		t.Fatal(err)
 	}
 	for _, pid := range []int{face, worker} {
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		if err := proctest.Signal(t, pid, syscall.SIGKILL); err != nil {
 			t.Fatal(err)
 		}
 	}

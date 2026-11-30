@@ -23,6 +23,8 @@ import (
 
 	"golang.org/x/sys/unix"
 	_ "modernc.org/sqlite"
+
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 const hangGuard = 5 * time.Minute
@@ -507,7 +509,7 @@ func TestStopLeavesLaunchedLoopRunning(t *testing.T) {
 	defer func() {
 		stopAndWait(child)
 		if loopPID > 0 {
-			_ = syscall.Kill(loopPID, syscall.SIGTERM)
+			_ = proctest.Signal(t, loopPID, syscall.SIGTERM)
 		}
 	}()
 
@@ -520,9 +522,12 @@ func TestStopLeavesLaunchedLoopRunning(t *testing.T) {
 		t.Fatalf("line1 = %q, want 'started loop'", line1)
 	}
 	fields := strings.Fields(line1)
-	loopPID, err = strconv.Atoi(fields[len(fields)-1])
+	reportedLoopPID, err := strconv.Atoi(fields[len(fields)-1])
 	if err != nil {
 		t.Fatalf("parse loop pid from %q: %v", line1, err)
+	}
+	if loopPID = proctest.Resolve(reportedLoopPID); loopPID == 0 {
+		t.Fatalf("loop pid %d from %q is not a live process this test owns", reportedLoopPID, line1)
 	}
 	line2, err := reader.ReadString('\n')
 	if err != nil {
@@ -1328,7 +1333,8 @@ esac
 }
 
 func stopAndWaitPID(pid int) {
-	if pid <= 0 {
+	// A pid a stub wrote about itself is signaled only once proctest proves it is this test's.
+	if pid = proctest.Resolve(pid); pid <= 0 {
 		return
 	}
 	pidfd, err := unix.PidfdOpen(pid, 0)
@@ -1506,9 +1512,10 @@ esac
 	deadline := time.Now().Add(hangGuard)
 	for {
 		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			loopPID, err = strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil {
-				break
+			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
+				if loopPID = proctest.Resolve(reported); loopPID != 0 {
+					break
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -1630,9 +1637,10 @@ esac
 	deadline := time.Now().Add(hangGuard)
 	for {
 		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			firstLoopPID, err = strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil {
-				break
+			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
+				if firstLoopPID = proctest.Resolve(reported); firstLoopPID != 0 {
+					break
+				}
 			}
 		}
 		if time.Now().After(deadline) {
@@ -1868,8 +1876,10 @@ func TestStoppedKeeperExitsCleanlyWhenSignaledAgainAfterReleasingLock(t *testing
 	deadline := time.Now().Add(hangGuard)
 	for {
 		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			if loopPID, err = strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
-				break
+			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
+				if loopPID = proctest.Resolve(reported); loopPID != 0 {
+					break
+				}
 			}
 		}
 		if time.Now().After(deadline) {

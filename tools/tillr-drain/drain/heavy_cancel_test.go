@@ -16,6 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
 )
@@ -141,7 +142,7 @@ sleep 60`)
 	if !ok || face.PID <= 0 {
 		t.Fatalf("missing heavy proof face: ok=%v face=%+v", ok, face)
 	}
-	if err := syscall.Kill(face.PID, syscall.SIGTERM); err != nil {
+	if err := proctest.Signal(t, face.PID, syscall.SIGTERM); err != nil {
 		t.Fatalf("SIGTERM proof supervisor %d: %v", face.PID, err)
 	}
 	l.heavyWG.Wait()

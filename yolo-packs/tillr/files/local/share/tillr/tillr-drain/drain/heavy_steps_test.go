@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,11 +100,13 @@ func TestHeavyCancellationEndsDeclarationChildrenBeforeRemovingTree(t *testing.T
 	if err := <-done; err == nil {
 		t.Fatal("cancellation passed")
 	}
-	// ps can retain a zombie until PID 1 reaps it; it must not still be running.
-	ps := exec.Command("ps", "-o", "stat=", "-p", strings.TrimSpace(string(raw)))
-	state, _ := ps.Output()
-	if len(strings.TrimSpace(string(state))) > 0 && !strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
-		t.Fatalf("child remains alive: %s", state)
+	// A zombie can remain until PID 1 reaps it; it must not still be running.
+	reported, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proctest.IsAlive(reported) {
+		t.Fatalf("child %d remains alive", reported)
 	}
 	if _, err := os.Stat(runner.Work); err != nil {
 		t.Fatalf("proof worktree should be retained for reuse: %v", err)

@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/presence"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 // rollHarness keeps a fixture worker in flight and records any TERM it receives, so
@@ -194,7 +195,9 @@ func forceEndStoreRuns(storePath string, here *presence.Owner, seen []presence.O
 	signalLive := func(sig syscall.Signal) {
 		for _, o := range seen {
 			if dead, err := presence.OwnerDead(&o, here); err == nil && !dead {
-				_ = syscall.Kill(o.PID, sig)
+				if owned := proctest.Resolve(o.PID); owned != 0 {
+					_ = syscall.Kill(owned, sig)
+				}
 			}
 		}
 	}
@@ -370,7 +373,9 @@ func stopStoreNotifyRelays(ctx context.Context, storePath string, here *presence
 			return err
 		}
 		relays = append(relays, presence.Owner{PID: pid, Start: start, Domain: here.Domain, UID: here.UID})
-		_ = syscall.Kill(pid, syscall.SIGTERM)
+		if owned := proctest.Resolve(pid); owned != 0 {
+			_ = syscall.Kill(owned, syscall.SIGTERM)
+		}
 	}
 	for _, o := range relays {
 		for {
@@ -460,7 +465,7 @@ func buildLines(out string) []string {
 	return got
 }
 
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+func alive(pid int) bool { return proctest.IsAlive(pid) }
 
 // The replacement keeps its PID, prints a new build line, and leaves the run alone.
 func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
@@ -488,7 +493,7 @@ func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
 	if len(after) != 2 || after[0] == after[1] {
 		t.Fatalf("build lines = %v: want two, and the second new", after)
 	}
-	workerPID, _ := strconv.Atoi(strings.Fields(lines(t, s.pids)[0])[0])
+	workerPID := resolveWorkerPID(t, s.pids)
 	if !alive(workerPID) || len(lines(t, s.signal)) != 0 {
 		t.Fatal("replacement signaled or ended the in-flight worker")
 	}
@@ -690,7 +695,9 @@ func markedRollProcesses(t *testing.T, here *presence.Owner, marker string) ([]p
 func cleanupLeakedMarkedProcesses(here *presence.Owner, owners []presence.Owner) {
 	for _, o := range owners {
 		if dead, err := presence.OwnerDead(&o, here); err == nil && !dead {
-			_ = syscall.Kill(o.PID, syscall.SIGKILL)
+			if owned := proctest.Resolve(o.PID); owned != 0 {
+				_ = syscall.Kill(owned, syscall.SIGKILL)
+			}
 		}
 	}
 }
@@ -726,10 +733,7 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 	assertNoMarkedProcessAliveAfter(t, "roll_process_tree", func(t *testing.T) {
 		s := startRoll(t, 1, "")
 		s.inFlight(t, 1)
-		workerPID, err := strconv.Atoi(strings.Fields(lines(t, s.pids)[0])[0])
-		if err != nil {
-			t.Fatalf("parsing worker pid: %v", err)
-		}
+		workerPID := resolveWorkerPID(t, s.pids)
 		stopAtGapPID := procParentPID(t, workerPID)
 		runFacePID := procParentPID(t, stopAtGapPID)
 		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "stop-at-gap") {
@@ -751,7 +755,9 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 			t.Fatalf("checking recorded process %d: %v", o.PID, err)
 		}
 		if !dead {
-			_ = syscall.Kill(o.PID, syscall.SIGKILL)
+			if owned := proctest.Resolve(o.PID); owned != 0 {
+				_ = syscall.Kill(owned, syscall.SIGKILL)
+			}
 			t.Fatalf("recorded process %d (%s) still alive after test returned", o.PID, procCmdline(o.PID))
 		}
 	}
@@ -759,10 +765,7 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 	assertNoMarkedProcessAliveAfter(t, "roll_adapter_stop_at_gap", func(t *testing.T) {
 		s := startRoll(t, 1, run.PauseWhereItStands)
 		s.inFlight(t, 1)
-		workerPID, err := strconv.Atoi(strings.Fields(lines(t, s.pids)[0])[0])
-		if err != nil {
-			t.Fatalf("parsing worker pid: %v", err)
-		}
+		workerPID := resolveWorkerPID(t, s.pids)
 		stopAtGapPID := procParentPID(t, workerPID)
 		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "roll-adapter-") || !strings.Contains(cmd, "pi-stop-at-gap") {
 			t.Fatalf("worker parent %d cmdline = %q, want roll-adapter pi-stop-at-gap", stopAtGapPID, cmd)
@@ -775,4 +778,20 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 	assertNoMarkedProcessAliveAfter(t, "restart_in_place", TestRestartReplacesTheLoopInPlaceWithoutSignalingARun)
 	assertNoMarkedProcessAliveAfter(t, "no_request", TestNoRequestMeansTheRunningBinaryNeverRestarts)
 	assertNoMarkedProcessAliveAfter(t, "launcher_restart", TestARestartThroughALauncherReachesTheLaunchersBuild)
+}
+
+// resolveWorkerPID reads the first worker pid the stub wrote to pidsFile and resolves it through
+// proctest: the stub writes its own pid from inside the run's PID namespace, so the raw number
+// is not a pid here. It fails the test when no live process the test owns has that number.
+func resolveWorkerPID(t *testing.T, pidsFile string) int {
+	t.Helper()
+	reported, err := strconv.Atoi(strings.Fields(lines(t, pidsFile)[0])[0])
+	if err != nil {
+		t.Fatalf("parsing worker pid: %v", err)
+	}
+	pid := proctest.Resolve(reported)
+	if pid == 0 {
+		t.Fatalf("worker pid %d is not a live process this test owns", reported)
+	}
+	return pid
 }

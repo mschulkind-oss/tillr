@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 // waitForPath polls until path exists. The path is written by a fixture process with no
@@ -270,8 +272,7 @@ func TestASiblingForkLandingsPatchBranchMoveDoesNotConvict(t *testing.T) {
 
 // processAlive answers whether pid is a live (not zombie) process.
 func processAlive(pid int) bool {
-	start, err := processStart(pid)
-	return err == nil && start != ""
+	return proctest.IsAlive(pid)
 }
 
 // A loop stop cancels a rolling run mid-check. The check's whole process tree — the
@@ -364,7 +365,7 @@ signal.pause()
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { proctest.Kill(t, pid) })
 	if !processAlive(pid) {
 		t.Fatal("fixture: the check's child is not running")
 	}

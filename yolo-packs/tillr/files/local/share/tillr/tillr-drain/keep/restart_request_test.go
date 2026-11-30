@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"io"
 	"os"
 	"os/exec"
@@ -326,7 +327,9 @@ esac
 		if raw, err := os.ReadFile(pidFile); err == nil {
 			var pid int
 			if _, scanErr := fmt.Sscanf(string(bytes.TrimSpace(raw)), "%d", &pid); scanErr == nil && pid > 0 {
-				_ = signalProcessSIGTERM(pid, "")
+				if owned := proctest.Resolve(pid); owned != 0 {
+					_ = signalProcessSIGTERM(owned, "")
+				}
 			}
 		}
 	}()

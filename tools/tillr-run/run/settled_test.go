@@ -3,9 +3,11 @@ package run_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -147,9 +149,14 @@ observations:
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A killed child may remain as a zombie until the container's init reaps it.
-		if rawStat, err := os.ReadFile(filepath.Join("/proc", strings.TrimSpace(string(raw)), "stat")); err == nil && !strings.Contains(string(rawStat), ") Z ") {
-			t.Fatalf("helper still running: %s", rawStat)
+		reported, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A killed child may remain as a zombie until the container's init reaps it;
+		// IsAlive counts a zombie as ended and refuses a pid the test does not own.
+		if proctest.IsAlive(reported) {
+			t.Fatalf("helper %d still running", reported)
 		}
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {

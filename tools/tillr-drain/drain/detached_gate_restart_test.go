@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -230,7 +231,7 @@ func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bo
 	}
 	t.Cleanup(func() {
 		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
-		_ = syscall.Kill(face.PID, syscall.SIGKILL)
+		proctest.Kill(t, face.PID)
 	})
 
 	req, err := restart.File(ctx1, f.storePath, restart.RoleDrain, time.Now())
@@ -650,13 +651,13 @@ PY
 			t.Fatal(err)
 		}
 		pids = append(pids, pid)
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+		t.Cleanup(func() { proctest.Kill(t, pid) })
 		if !processAlive(pid) {
 			t.Fatalf("descendant %d not alive before SIGKILL", pid)
 		}
 	}
 
-	if err := syscall.Kill(ownerPID, syscall.SIGKILL); err != nil {
+	if err := proctest.Signal(t, ownerPID, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -833,7 +834,7 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
-		_ = syscall.Kill(face.PID, syscall.SIGKILL)
+		proctest.Kill(t, face.PID)
 	})
 
 	req, err := restart.File(ctx1, f.storePath, restart.RoleDrain, time.Now())
@@ -1019,8 +1020,8 @@ PY
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				_ = syscall.Kill(gatePID, syscall.SIGKILL)
-				_ = syscall.Kill(leafPID, syscall.SIGKILL)
+				proctest.Kill(t, gatePID)
+				proctest.Kill(t, leafPID)
 			})
 			if !processAlive(gatePID) || !processAlive(leafPID) {
 				t.Fatalf("expected gatePID=%d and leafPID=%d to be alive before stop", gatePID, leafPID)

@@ -9,11 +9,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func initTestGitRepo(t *testing.T, dir string) {
@@ -165,13 +165,12 @@ func TestBashReapsBackgroundGrandchildrenViaExecID(t *testing.T) {
 	const hangGuard = 5 * time.Minute
 	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
-		err := syscall.Kill(bgPID, 0)
-		if err == syscall.ESRCH {
+		if !proctest.Alive(t, bgPID) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	_ = syscall.Kill(bgPID, syscall.SIGKILL)
+	proctest.Kill(t, bgPID)
 	t.Fatalf("background grandchild pid %d survived bash completion", bgPID)
 }
 

@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 func TestHeavyBusyDoesNotConsumeASameTipTrigger(t *testing.T) {
@@ -76,7 +78,7 @@ func heavyBackgroundDeclaration(t *testing.T, root, work string, wait bool) stri
 		if err == nil {
 			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
 			if err == nil {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				proctest.Kill(t, pid)
 			}
 		}
 	})
@@ -88,9 +90,12 @@ func heavyChildDead(t *testing.T, child string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, _ := exec.Command("ps", "-o", "stat=", "-p", strings.TrimSpace(string(raw))).Output()
-	if strings.TrimSpace(string(state)) != "" && !strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
-		t.Fatalf("child survived checkout cleanup: %s", state)
+	reported, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proctest.IsAlive(reported) {
+		t.Fatalf("child %d survived checkout cleanup", reported)
 	}
 }
 func TestHeavySuccessfulDeclarationEndsBackgroundChildren(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -45,19 +46,11 @@ func TestNormalExitEndsWorkerBackgroundChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { proctest.Kill(t, pid) })
 	// A killed orphan can remain a zombie until its new parent reaps it. Zombies
 	// cannot write in the lane, and are not live processes for lane rotation.
 	for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); {
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if os.IsNotExist(err) {
-			return
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		fields := strings.Fields(string(stat)[strings.LastIndexByte(string(stat), ')')+1:])
-		if len(fields) > 0 && fields[0] == "Z" {
+		if !proctest.Alive(t, pid) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -132,17 +125,9 @@ func assertProcessGone(t *testing.T, pidFile string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	t.Cleanup(func() { proctest.Kill(t, pid) })
 	for deadline := time.Now().Add(hangGuard); time.Now().Before(deadline); {
-		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-		if os.IsNotExist(err) {
-			return
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		fields := strings.Fields(string(stat)[strings.LastIndexByte(string(stat), ')')+1:])
-		if len(fields) > 0 && (fields[0] == "Z" || fields[0] == "X") {
+		if !proctest.Alive(t, pid) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)

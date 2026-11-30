@@ -3,10 +3,12 @@ package drain_test
 import (
 	"context"
 	"encoding/json"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -117,9 +119,18 @@ exec "`+sibling(t, "run")+`" "$@"`)
 	if err != nil {
 		t.Fatal(err)
 	}
+	reported, err := strconv.Atoi(strings.TrimSpace(string(pid)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The face wrote its own pid; translate it while it still runs, and wait on that outer pid.
+	face := proctest.Resolve(reported)
+	if face == 0 {
+		t.Fatalf("run face pid %d is not a live process this test owns", reported)
+	}
 	writeFile(t, filepath.Join(markers, first+".release"), "finish")
-	waitFor("reaping finished run face "+strings.TrimSpace(string(pid)), func() bool {
-		_, err := os.Stat(filepath.Join("/proc", strings.TrimSpace(string(pid))))
+	waitFor("reaping finished run face "+strconv.Itoa(face), func() bool {
+		_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(face)))
 		return os.IsNotExist(err)
 	})
 	waitFor("the first run's verdict after scaling up", func() bool { return verdict(first) })

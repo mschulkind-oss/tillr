@@ -4,6 +4,7 @@ package heavyrun
 
 import (
 	"bytes"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,8 +65,13 @@ func subreaperHelper(t *testing.T, dir string) {
 	for {
 		raw, err := os.ReadFile(pidFile)
 		if err == nil {
-			if orphan, err = strconv.Atoi(strings.TrimSpace(string(raw))); err != nil {
+			reported, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
 				t.Fatal(err)
+			}
+			// The orphan wrote its own pid; use only the pid of a process this test owns.
+			if orphan = proctest.Resolve(reported); orphan == 0 {
+				t.Fatalf("orphan pid %d is not a live process this test owns", reported)
 			}
 			break
 		}

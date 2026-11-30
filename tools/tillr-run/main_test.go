@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	_ "github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -477,7 +477,7 @@ func TestExecTimesOutACommandThatOutlivesItsBound(t *testing.T) {
 	// bound is on how long the test is willing to wait for that event.
 	deadline := time.Now().Add(hangGuard)
 	for {
-		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+		if !proctest.Alive(t, pid) {
 			return
 		}
 		if time.Now().After(deadline) {

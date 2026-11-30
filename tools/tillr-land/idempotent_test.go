@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -140,8 +141,8 @@ func landersIndexLock(t *testing.T, f fixture) {
 	if err := json.Unmarshal(data, &record); err != nil || record.Kind != "tillr-land-index-lock" || record.Pid <= 0 || record.Host == "" {
 		t.Fatalf("the index lock does not name the lander, its host and its process: %q (%v)", data, err)
 	}
-	if err := syscall.Kill(record.Pid, 0); err != syscall.ESRCH {
-		t.Fatalf("the lander the lock names (pid %d) is not gone: %v", record.Pid, err)
+	if proctest.Alive(t, record.Pid) {
+		t.Fatalf("the lander the lock names (pid %d) is not gone", record.Pid)
 	}
 }
 

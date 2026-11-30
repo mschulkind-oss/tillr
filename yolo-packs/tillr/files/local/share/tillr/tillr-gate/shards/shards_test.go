@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 const hangGuard = 5 * time.Minute
@@ -103,21 +104,9 @@ func assertProcessGone(t *testing.T, pids []int) {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard)
 	for _, pid := range pids {
-		for {
-			data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-			if err != nil {
-				break
-			}
-			s := string(data)
-			idx := strings.LastIndex(s, ")")
-			if idx >= 0 && idx+2 < len(s) {
-				fields := strings.Fields(s[idx+1:])
-				if len(fields) > 0 && fields[0] == "Z" {
-					break
-				}
-			}
+		for proctest.IsAlive(pid) {
 			if time.Now().After(deadline) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+				proctest.Kill(t, pid)
 				t.Fatalf("shard process %d outlived the runner", pid)
 			}
 			time.Sleep(10 * time.Millisecond)
