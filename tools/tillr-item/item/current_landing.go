@@ -53,9 +53,30 @@ func CurrentLanding(r *store.Reader, id string) (*LandingReference, error) {
 	return &receipt, nil
 }
 
+// landingsFinalFilter restricts a landings query to final landings when the table has a
+// kind column; a store from before the column holds only final landings. alias is the
+// table's alias, or empty.
+func landingsFinalFilter(r *store.Reader, alias string) (string, error) {
+	var has bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&has); err != nil {
+		return "", err
+	}
+	if !has {
+		return "", nil
+	}
+	if alias != "" {
+		alias += "."
+	}
+	return ` AND COALESCE(` + alias + `kind, 'final') = 'final'`, nil
+}
+
 func currentLandingQuery(r *store.Reader) (string, error) {
 	hasLandings, hasRewrites, err := landingTables(r)
 	if err != nil || !hasLandings {
+		return "", err
+	}
+	final, err := landingsFinalFilter(r, "l")
+	if err != nil {
 		return "", err
 	}
 	commitMatch := `e.object_id = l.trunk_after`
@@ -69,7 +90,7 @@ func currentLandingQuery(r *store.Reader) (string, error) {
 		)`
 	}
 	// Unary + removes column affinity so a numeric JSON field cannot match a text ID.
-	return `FROM landings l WHERE l.item_id = ? AND l.result = 'landed'
+	return `FROM landings l WHERE l.item_id = ? AND l.result = 'landed'` + final + `
 		AND NOT EXISTS (
 			SELECT 1 FROM events e INDEXED BY events_by_object WHERE ` + commitMatch + `
 			AND e.kind = 'drain.revert' AND e.object_type = 'landing' AND e.object_id <> ''

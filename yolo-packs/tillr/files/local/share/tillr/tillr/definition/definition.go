@@ -300,10 +300,15 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("default_criteria[%d].claim_class: unknown claim class %q", i, c.ClaimClass)
 		}
 	}
+	seenPaths := map[string]bool{}
 	for i, pattern := range d.DocumentPaths {
 		if !validDocumentPath(pattern) {
-			return fmt.Errorf("document_paths[%d]: must be a non-empty relative pattern with no leading /, .. segment or backslash, got %q", i, pattern)
+			return fmt.Errorf("document_paths[%d]: must be a clean non-empty relative slash pattern with no leading /, .. segment, backslash or invalid glob, got %q", i, pattern)
 		}
+		if seenPaths[pattern] {
+			return fmt.Errorf("document_paths[%d]: duplicate pattern %q", i, pattern)
+		}
+		seenPaths[pattern] = true
 	}
 	if d.Observability != nil {
 		if d.Observability.ProgressEvent != "" {
@@ -355,11 +360,61 @@ func validRulePackPath(rp string) bool {
 	return true
 }
 
-// validDocumentPath accepts a non-blank repository-relative pattern: no leading
-// slash, no backslash, and no ".." segment.
+// validDocumentPath accepts a non-blank, clean, repository-relative slash
+// pattern: no leading slash, no backslash, no "." or ".." or empty segment, and
+// every segment a valid path.Match glob.
 func validDocumentPath(pattern string) bool {
-	if strings.TrimSpace(pattern) == "" || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
+	if strings.TrimSpace(pattern) == "" || strings.TrimSpace(pattern) != pattern || strings.HasPrefix(pattern, "/") || strings.Contains(pattern, "\\") {
 		return false
 	}
-	return !slices.Contains(strings.Split(pattern, "/"), "..")
+	for _, seg := range strings.Split(pattern, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// MatchesDocumentPath reports whether the slash-separated repository-relative
+// path matches any document_paths pattern. A "**" segment matches zero or more
+// whole path segments; every other segment is a path.Match glob.
+func (d Definition) MatchesDocumentPath(relPath string) bool {
+	if relPath == "" || strings.HasPrefix(relPath, "/") {
+		return false
+	}
+	segs := strings.Split(relPath, "/")
+	for _, pattern := range d.DocumentPaths {
+		if matchSegments(strings.Split(pattern, "/"), segs) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchSegments(pattern, segs []string) bool {
+	for len(pattern) > 0 {
+		if pattern[0] == "**" {
+			for len(pattern) > 1 && pattern[1] == "**" {
+				pattern = pattern[1:]
+			}
+			rest := pattern[1:]
+			for i := 0; i <= len(segs); i++ {
+				if matchSegments(rest, segs[i:]) {
+					return true
+				}
+			}
+			return false
+		}
+		if len(segs) == 0 {
+			return false
+		}
+		if ok, err := path.Match(pattern[0], segs[0]); err != nil || !ok {
+			return false
+		}
+		pattern, segs = pattern[1:], segs[1:]
+	}
+	return len(segs) == 0
 }

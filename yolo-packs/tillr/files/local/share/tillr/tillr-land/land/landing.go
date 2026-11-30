@@ -87,6 +87,26 @@ func Reasons() []string {
 	}
 }
 
+// The kinds of landing. A final landing completes an item; an early landing moves
+// only an item's documents onto the trunk while the item is still in flight, and never
+// satisfies item completion.
+const (
+	KindFinal = "final"
+	KindEarly = "early"
+)
+
+// NormalizeKind answers kind with the empty value defaulted to KindFinal, and refuses
+// any other value than KindFinal and KindEarly.
+func NormalizeKind(kind string) (string, error) {
+	switch kind {
+	case "", KindFinal:
+		return KindFinal, nil
+	case KindEarly:
+		return KindEarly, nil
+	}
+	return "", Usagef("unknown landing kind %q: want %s or %s", kind, KindFinal, KindEarly)
+}
+
 // Landing is one row of the `landings` table and the `land.landing` payload: one stateless
 // squash of one judged head, and what it did.
 //
@@ -108,6 +128,8 @@ type Landing struct {
 	VerdictID       string           `json:"verdict_id"`
 	Result          string           `json:"result"`
 	Reason          string           `json:"reason"`
+	// Kind is KindFinal or KindEarly; an empty Kind is recorded as KindFinal.
+	Kind string `json:"kind,omitempty"`
 	// BaseRef is retained in the event payload for marker lifetime readers. Older
 	// rows/events omit it; their cleanup is conservative while a run is in flight.
 	BaseRef           string   `json:"base_ref,omitempty"`
@@ -201,6 +223,8 @@ type LandingRequest struct {
 	// loop-owned commits after it (such as document-block retirement), never the
 	// gated tree. Empty uses base..head; an explicit bound must belong to base..head.
 	MessageFrom string
+	// Kind is KindFinal (the default) or KindEarly.
+	Kind string
 	// RunDir is the commit-list directory; empty uses <git-common-dir>/tillr/runs/<run-id>.
 	RunDir  string
 	Verdict Verdict
@@ -296,6 +320,7 @@ func Land(ctx context.Context, s *store.Store, t *Trunk, req LandingRequest) (an
 		baseRef = ref // publication receipts name the canonical delivery ref
 	}
 	landing := Landing{
+		Kind:      req.Kind,
 		ItemID:    req.ItemID,
 		RunID:     req.RunID,
 		VerdictID: req.Verdict.VerdictID,
@@ -618,12 +643,12 @@ func storedLanding(r rowQueryer, req LandingRequest, commit, baseRef string) (*L
 		return nil, err
 	}
 	err = r.QueryRow(with+`SELECT landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha,
-		       trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths, gate_skipped_reason
+		       trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths, gate_skipped_reason, kind
 		  FROM landings
 		 WHERE result = ? AND `+cond+` AND item_id = ? AND run_id = ? AND head_sha = ?
 		 ORDER BY rowid LIMIT 1`, commit, ResultLanded, req.ItemID, req.RunID, req.HeadSHA).Scan(
 		&l.LandingID, &l.ItemID, &l.RunID, &l.VerdictID, &l.Result, &l.Reason, &l.BaseSHA, &l.HeadSHA,
-		&l.TrunkBefore, &l.TrunkAfter, &l.GatedTree, &l.LandedTree, &conflicts, &l.GateSkippedReason)
+		&l.TrunkBefore, &l.TrunkAfter, &l.GatedTree, &l.LandedTree, &conflicts, &l.GateSkippedReason, &l.Kind)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -1245,6 +1270,11 @@ func dropStaleClaims(tx *store.Tx, stale []landingClaim) error {
 // answers the landing as stored. It is the one place a landing becomes state, so the
 // landed and non-landed paths cannot disagree about what a recorded landing is.
 func recordLanding(ctx context.Context, tx *store.Tx, landing Landing, at time.Time) (Landing, error) {
+	kind, err := NormalizeKind(landing.Kind)
+	if err != nil {
+		return Landing{}, err
+	}
+	landing.Kind = kind
 	conflicts, err := json.Marshal(landing.ConflictPaths)
 	if err != nil {
 		return Landing{}, Internalf("encoding the conflict paths of %q: %v", landing.HeadSHA, err)
@@ -1262,12 +1292,12 @@ func recordLanding(ctx context.Context, tx *store.Tx, landing Landing, at time.T
 			`INSERT INTO landings
 			   (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha,
 			    trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths,
-			    gate_skipped_reason)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			    gate_skipped_reason, kind)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			landing.LandingID, landing.ItemID, landing.RunID, landing.VerdictID, landing.Result,
 			landing.Reason, landing.BaseSHA, landing.HeadSHA, landing.TrunkBefore,
 			landing.TrunkAfter, landing.GatedTree, landing.LandedTree, string(conflicts),
-			landing.GateSkippedReason,
+			landing.GateSkippedReason, landing.Kind,
 		); err != nil {
 			return Internalf("writing the landing: %v", err)
 		}
@@ -1381,6 +1411,9 @@ func checkLandingRequest(req LandingRequest) error {
 		if field.value == "" {
 			return Usagef("a landing needs a %s", field.name)
 		}
+	}
+	if _, err := NormalizeKind(req.Kind); err != nil {
+		return err
 	}
 	if req.BaseRef == "" {
 		return Usagef("a landing needs a base ref: a landing onto no branch is a landing in the wrong place")

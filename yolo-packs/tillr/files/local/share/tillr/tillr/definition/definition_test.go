@@ -319,7 +319,7 @@ func TestDocumentPaths(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(d.DocumentPaths, []string{"docs/**/*.md", "notes/*.txt"}) {
 		t.Fatalf("valid document_paths: %+v, %v", d.DocumentPaths, err)
 	}
-	for _, bad := range []string{`[""]`, `["  "]`, `["/docs/*.md"]`, `["../docs/*.md"]`, `["docs/../x.md"]`, `["docs\\*.md"]`, `[null]`} {
+	for _, bad := range []string{`[""]`, `["  "]`, `["/docs/*.md"]`, `["../docs/*.md"]`, `["docs/../x.md"]`, `["docs\\*.md"]`, `[null]`, `["docs/*.md","docs/*.md"]`, `["docs//x.md"]`, `["./docs/x.md"]`, `["docs/[x.md"]`, `["docs/"]`} {
 		if _, err := Read(strings.NewReader(withPaths(bad))); err == nil {
 			t.Fatalf("document_paths %s accepted", bad)
 		}
@@ -327,5 +327,26 @@ func TestDocumentPaths(t *testing.T) {
 	landing, err := GitLanding()
 	if err != nil || !reflect.DeepEqual(landing.DocumentPaths, []string{"docs/**/*.md"}) {
 		t.Fatalf("landing document_paths: %+v, %v", landing.DocumentPaths, err)
+	}
+}
+
+func TestMatchesDocumentPath(t *testing.T) {
+	landing, err := GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"docs/foo.md", "docs/design/bar.md", "docs/a/b/c.md"} {
+		if !landing.MatchesDocumentPath(p) {
+			t.Errorf("%s not matched", p)
+		}
+	}
+	for _, p := range []string{"README.md", "tools/tillr-drain/README.md", "config/tillr/brief-template.md", "yolo-packs/tillr/README.md", "docs/x.txt", "/docs/x.md", ""} {
+		if landing.MatchesDocumentPath(p) {
+			t.Errorf("%s matched", p)
+		}
+	}
+	mid := Definition{DocumentPaths: []string{"a/**/b.md"}}
+	if !mid.MatchesDocumentPath("a/b.md") || !mid.MatchesDocumentPath("a/x/y/b.md") || mid.MatchesDocumentPath("a/x/c.md") {
+		t.Error("middle ** mismatch")
 	}
 }

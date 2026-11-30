@@ -60,7 +60,8 @@ CREATE TABLE IF NOT EXISTS landings (
   landed_tree         TEXT NOT NULL DEFAULT '',
   conflict_paths      TEXT NOT NULL DEFAULT '[]',
   gate_skipped_reason TEXT NOT NULL DEFAULT '',
-  event_seq           INTEGER NOT NULL DEFAULT 0
+  event_seq           INTEGER NOT NULL DEFAULT 0,
+  kind                TEXT NOT NULL DEFAULT 'final'
 );
 
 CREATE INDEX IF NOT EXISTS landings_item_run ON landings (item_id, run_id);
@@ -124,6 +125,12 @@ CREATE INDEX IF NOT EXISTS landing_attempts_candidate ON landing_attempts (candi
 // happened. A store a reader inspects is written by a real landing or not at all.
 func init() {
 	if err := store.RegisterDDL("land", LandDDL); err != nil {
+		panic(err)
+	}
+	// kind joined landings after it shipped: CREATE TABLE IF NOT EXISTS leaves an existing
+	// table alone, so a store written before it gets the column on its next write-open.
+	// Every earlier row is a final landing.
+	if err := store.RegisterColumn(Utility, "landings", "kind", "TEXT NOT NULL DEFAULT 'final'"); err != nil {
 		panic(err)
 	}
 	if err := event.Register(LandingKind, "land"); err != nil {

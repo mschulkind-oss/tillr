@@ -17,6 +17,8 @@ import (
 type OneRequest struct {
 	Branch string
 	Trunk  string
+	// Kind is KindFinal (the default) or KindEarly.
+	Kind string
 	// Run is the run the landing is filed under. A manual landing names it explicitly; it
 	// is what a non-landing pins refs/tillr/runs/<run_id> at.
 	Run string
@@ -52,6 +54,9 @@ func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing
 	if req.Branch == "" || req.Trunk == "" || len(req.Gate) == 0 {
 		return Landing{}, Usagef("one needs --branch, --trunk and --gate")
 	}
+	if _, err := NormalizeKind(req.Kind); err != nil {
+		return Landing{}, err
+	}
 	head, err := t.Head(req.Branch)
 	if err != nil {
 		return Landing{}, err
@@ -77,6 +82,7 @@ func One(ctx context.Context, s *store.Store, t *Trunk, req OneRequest) (Landing
 		return Landing{}, err
 	}
 	return Land(ctx, s, t, LandingRequest{
+		Kind:     req.Kind,
 		ItemID:   item,
 		RunID:    run,
 		BaseRef:  req.Trunk,

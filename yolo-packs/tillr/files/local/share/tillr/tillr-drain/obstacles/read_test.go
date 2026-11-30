@@ -410,3 +410,48 @@ func TestLandedItemsForAndReadForItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLandedReadersIgnoreEarlyLandings(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "obstacles-kind.sqlite3")
+	st, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE landings(item_id TEXT, result TEXT, kind TEXT NOT NULL DEFAULT 'final');
+		INSERT INTO landings(item_id, result, kind) VALUES ('early-only', 'landed', 'early'), ('final-one', 'landed', 'final'), ('both', 'landed', 'early'), ('both', 'landed', 'final')`); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := store.OpenRead(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Close()
+	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
+		if got, err := HasLanded(r, "early-only"); err != nil || got {
+			t.Errorf("HasLanded(early-only) = %v, %v", got, err)
+		}
+		if got, err := HasLanded(r, "both"); err != nil || !got {
+			t.Errorf("HasLanded(both) = %v, %v", got, err)
+		}
+		all, err := LandedItems(r)
+		if err != nil || all["early-only"] || !all["final-one"] || !all["both"] {
+			t.Errorf("LandedItems = %v, %v", all, err)
+		}
+		some, err := LandedItemsFor(r, []string{"early-only", "final-one", "both"})
+		if err != nil || some["early-only"] || !some["final-one"] || !some["both"] {
+			t.Errorf("LandedItemsFor = %v, %v", some, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -33,8 +33,12 @@ func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
 	if !hasLandings {
 		return false, nil
 	}
+	final, err := landingsFinalFilter(r, "")
+	if err != nil {
+		return false, Internalf("checking landing schema: %v", err)
+	}
 	var landed bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM landings WHERE item_id=? AND result='landed' AND (?=0 OR event_seq>?))`, id, returned, returned).Scan(&landed); err != nil {
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM landings WHERE item_id=? AND result='landed' AND (?=0 OR event_seq>?)`+final+`)`, id, returned, returned).Scan(&landed); err != nil {
 		return false, Internalf("checking landing receipts: %v", err)
 	}
 	return landed, nil

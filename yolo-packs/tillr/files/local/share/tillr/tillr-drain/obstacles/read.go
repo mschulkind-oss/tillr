@@ -212,6 +212,20 @@ func landingsHasItemResultColumns(r *store.Reader) (bool, error) {
 	return cols == 2, nil
 }
 
+// landingsFinalClause restricts a landings query to final landings when the table has a
+// kind column. A store or fixture from before the column has only final landings, so it
+// adds nothing there. The clause starts with " AND " and names no table alias.
+func landingsFinalClause(r *store.Reader) (string, error) {
+	var has int
+	if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('landings') WHERE name = 'kind'`).Scan(&has); err != nil {
+		return "", err
+	}
+	if has == 0 {
+		return "", nil
+	}
+	return ` AND COALESCE(kind, 'final') = 'final'`, nil
+}
+
 // HasLanded reports whether the `landings` table has a `landed` row for itemID.
 // When `landings` has not been created yet or lacks `item_id`/`result` columns
 // (for example in minimal read-only fixtures), it returns false, nil.
@@ -223,8 +237,12 @@ func HasLanded(r *store.Reader, itemID string) (bool, error) {
 	if err != nil || !ok {
 		return false, err
 	}
+	final, err := landingsFinalClause(r)
+	if err != nil {
+		return false, err
+	}
 	var count int
-	if err := r.QueryRow(`SELECT COUNT(*) FROM landings WHERE item_id = ? AND result = 'landed'`, itemID).Scan(&count); err != nil {
+	if err := r.QueryRow(`SELECT COUNT(*) FROM landings WHERE item_id = ? AND result = 'landed'`+final, itemID).Scan(&count); err != nil {
 		return false, err
 	}
 	return count > 0, nil
@@ -237,7 +255,11 @@ func LandedItems(r *store.Reader) (map[string]bool, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	rows, err := r.Query(`SELECT DISTINCT item_id FROM landings WHERE result = 'landed'`)
+	final, err := landingsFinalClause(r)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := r.Query(`SELECT DISTINCT item_id FROM landings WHERE result = 'landed'` + final)
 	if err != nil {
 		return nil, err
 	}
@@ -263,6 +285,10 @@ func LandedItemsFor(r *store.Reader, itemIDs []string) (map[string]bool, error) 
 	if err != nil || !ok {
 		return out, err
 	}
+	final, err := landingsFinalClause(r)
+	if err != nil {
+		return nil, err
+	}
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
 		end := start + chunk
@@ -275,7 +301,7 @@ func LandedItemsFor(r *store.Reader, itemIDs []string) (map[string]bool, error) 
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT DISTINCT item_id FROM landings WHERE result = 'landed' AND item_id IN (`+placeholders+`)`, args...)
+		rows, err := r.Query(`SELECT DISTINCT item_id FROM landings WHERE result = 'landed' AND item_id IN (`+placeholders+`)`+final, args...)
 		if err != nil {
 			return nil, err
 		}

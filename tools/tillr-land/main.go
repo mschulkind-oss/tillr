@@ -72,6 +72,7 @@ func passFace(args []string) int {
 	observed := fs.String("observed-trunk", "", "the loop's last observed trunk tip; a rewrite refuses the landing under the lock")
 	baseRef := fs.String("base-ref", "", "the branch to land onto (default: the checkout's branch)")
 	verdictPath := fs.String("verdict", "", "the gate.verdict record that judged the head")
+	kind := fs.String("kind", land.KindFinal, "the landing kind: final or early")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	lockPath := fs.String("lock", "", "the land lock file; defaults to <git-common-dir>/land.lock")
 	lockWait := fs.Duration("lock-timeout", 0, "how long the landing waits for the land lock; 0 waits until the context ends")
@@ -117,7 +118,7 @@ func passFace(args []string) int {
 	defer s.Close()
 
 	req := land.LandingRequest{
-		ItemID: *item, RunID: *run, BaseRef: ref, BaseSHA: *base, HeadSHA: *head,
+		Kind: *kind, ItemID: *item, RunID: *run, BaseRef: ref, BaseSHA: *base, HeadSHA: *head,
 		Verdict: verdict, At: at, LockPath: *lockPath, LockWait: *lockWait,
 		MessageFrom: *messageFrom, RunDir: *runDir, ObservedTrunk: *observed,
 		ObserveLock: os.Getenv("TILLR_LAND_OBSERVE") == "1",
@@ -141,6 +142,7 @@ func oneFace(args []string) int {
 	item := fs.String("item", "", "the item this landing is for; the run when omitted")
 	run := fs.String("run", "", "the run id to file the landing under; derived from the head when omitted")
 	gate := fs.String("gate", "", "the gate program: it prints a gate.verdict and exits 0 pass, 1 fail, anything else could not judge")
+	kind := fs.String("kind", land.KindFinal, "the landing kind: final or early")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	lockPath := fs.String("lock", "", "the land lock file; defaults to <git-common-dir>/land.lock")
 	lockWait := fs.Duration("lock-timeout", 0, "how long the landing waits for the land lock; 0 waits until the context ends")
@@ -174,7 +176,7 @@ func oneFace(args []string) int {
 	defer s.Close()
 
 	req := land.OneRequest{
-		Branch: *branch, Trunk: resolvedTrunk, Run: *run, Item: *item,
+		Kind: *kind, Branch: *branch, Trunk: resolvedTrunk, Run: *run, Item: *item,
 		Gate: strings.Fields(*gate), At: at, LockPath: *lockPath, LockWait: *lockWait,
 	}
 	landed, err := land.One(ctx, s, trunk, req)
