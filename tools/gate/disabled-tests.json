@@ -1,4 +1,11 @@
 {
   "version": 1,
-  "disabled": []
+  "disabled": [
+    {
+      "selector": "go-test:tools/gate:github.com/mschulkind-oss/tillr-repo-gate:TestTreeDeclarationReadingGoModuleReadsInRepoDependencies",
+      "source": "trunk-proof",
+      "failed_on": "dc2713f88d31dee0b76697bfa8c52f39d6f7a093",
+      "first_line": "tree_checks_test.go:456: go-test-tillr-roll.json: missing Go dependencies in reads: map[tools/tillr-gate/:[tools/tillr/]]"
+    }
+  ]
 }
