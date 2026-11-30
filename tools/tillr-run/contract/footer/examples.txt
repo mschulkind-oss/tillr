@@ -1,0 +1,9 @@
+# input (Go quoted string) -> parsed result, empty when there is no footer
+"RESULT: done\n" -> done
+"text\nRESULT: blocked\n\n" -> blocked
+"RESULT: failed  \n" -> failed
+"RESULT: trunk-broken" -> trunk-broken
+"RESULT: done\nmore text\n" -> 
+"RESULT: other\n" -> 
+"result: done\n" -> 
+"" -> 

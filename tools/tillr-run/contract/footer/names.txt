@@ -1,0 +1,4 @@
+done
+blocked
+failed
+trunk-broken

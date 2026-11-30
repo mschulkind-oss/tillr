@@ -1,0 +1,3 @@
+# adapter exit codes the run reads besides the harness's own
+2 refusal that ran nothing
+124 the wall ended the harness

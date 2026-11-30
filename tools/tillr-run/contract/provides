@@ -1,0 +1,14 @@
+# tillr-run contract: provides (docs/design/tillr-utility-contracts.md, slice 4)
+# One entry per line: <kind> <name> <file under contract/>. Each is written by a test in
+# tools/tillr-run/extract/contract_test.go and read by tools/tillr-run/run/contract_test.go.
+# Sentences are never contract.
+record report-example report/done.md
+record report-example report/missing.md
+record report-example report/ended.md
+name-list report-header-keys report/header-keys.txt
+name-set result-footer footer/names.txt
+record footer-examples footer/examples.txt
+record obstacle-fields obstacle/fields.txt
+name-set ending-capability places/ending-capability.txt
+name-set pause-kind places/pause-kind.txt
+record exit-codes exit-codes.txt

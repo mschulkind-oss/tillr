@@ -84,11 +84,7 @@ func execFixture(t *testing.T, backendsDir, adapter, backend string) (run.Record
 // TestARunRecordsTheSpendItsReportCarries is the fill path: the extractor's report header
 // is where the run's spend comes from, and the record and the row both carry it.
 func TestARunRecordsTheSpendItsReportCarries(t *testing.T) {
-	backends, adapter := backendWithExtractor(t, `# run report
-tokens: 1500
-cost usd: 0.030000
----
-`, "0")
+	backends, adapter := backendWithExtractor(t, contractFile(t, "report/done.md"), "0")
 	rec, s := execFixture(t, backends, adapter, "fixture")
 	if rec.Usage == nil || rec.Usage.Tokens == nil || *rec.Usage.Tokens != 1500 {
 		t.Fatalf("the record's tokens are %+v, want 1500 read from the report", rec.Usage)
@@ -114,11 +110,7 @@ cost usd: 0.030000
 // backend that reports zero spent zero, and a run whose report carries no usage at all
 // carries no usage block — the two must not read the same.
 func TestAReportedZeroIsNotAnUnknownSpend(t *testing.T) {
-	zeroBackends, zeroAdapter := backendWithExtractor(t, `# run report
-tokens: 0
-cost usd: 0.000000
----
-`, "0")
+	zeroBackends, zeroAdapter := backendWithExtractor(t, contractFile(t, "report/ended.md"), "0")
 	zero, _ := execFixture(t, zeroBackends, zeroAdapter, "fixture")
 	if zero.Usage == nil || zero.Usage.Tokens == nil || *zero.Usage.Tokens != 0 {
 		t.Fatalf("a report of zero tokens produced %+v, want a reported zero", zero.Usage)
@@ -127,11 +119,7 @@ cost usd: 0.000000
 		t.Fatalf("a report of $0.000000 produced %+v, want a reported zero cost", zero.Usage.CostUSD)
 	}
 
-	unknownBackends, unknownAdapter := backendWithExtractor(t, `# run report
-tokens: unknown
-cost usd: unknown
----
-`, "0")
+	unknownBackends, unknownAdapter := backendWithExtractor(t, contractFile(t, "report/missing.md"), "0")
 	unknown, _ := execFixture(t, unknownBackends, unknownAdapter, "fixture")
 	if unknown.Usage != nil {
 		t.Fatalf("a report of two unknowns produced %+v, want no usage block at all", unknown.Usage)
@@ -187,11 +175,7 @@ func TestNoBackendDirectoryReadsNoSpend(t *testing.T) {
 // the 2026-11-15 incident's `missing .../backends/pi-designer/extract-report`: the run
 // finished and its spend read unknown for every seated backend.
 func TestAnAliasedBackendReadsTheExtractorBesideItsAdapter(t *testing.T) {
-	backends, adapter := backendWithExtractor(t, `# run report
-tokens: 1500
-cost usd: 0.030000
----
-`, "0")
+	backends, adapter := backendWithExtractor(t, contractFile(t, "report/done.md"), "0")
 	rec, _ := execFixture(t, backends, adapter, "fixture-designer")
 	if rec.Usage == nil || rec.Usage.Tokens == nil || *rec.Usage.Tokens != 1500 {
 		t.Fatalf("the aliased backend's record carries %+v, want 1500 read from the extractor beside its adapter", rec.Usage)

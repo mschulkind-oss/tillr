@@ -1,0 +1,3 @@
+stops-at-a-gap
+stops-where-it-stands
+cannot-resume

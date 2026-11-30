@@ -8,7 +8,7 @@ import (
 )
 
 func TestExtractedReportIsPinnedToItsRunNotTheReusableLane(t *testing.T) {
-	body := "# run report\ntokens: unknown\ncost usd: unknown\n---\nConflict: c1 contradicts the API\nRESULT: blocked\n"
+	body := contractFile(t, "report/missing.md")
 	backends, adapter := backendWithExtractor(t, body, "0")
 	rec, _ := execFixture(t, backends, adapter, "fixture")
 	report := ""
@@ -36,7 +36,7 @@ func TestExtractedReportIsPinnedToItsRunNotTheReusableLane(t *testing.T) {
 }
 
 func TestExtractedReportLivesOutsideScratchAndSurvivesScratchRemoval(t *testing.T) {
-	body := "# run report\ntokens: unknown\ncost usd: unknown\n---\nAll checks passed\nRESULT: done\n"
+	body := contractFile(t, "report/done.md")
 	backends, adapter := backendWithExtractor(t, body, "0")
 	rec, _ := execFixture(t, backends, adapter, "fixture")
 	var reportRef, logRef, scratchRef string

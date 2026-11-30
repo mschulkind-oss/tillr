@@ -1,0 +1,7 @@
+# kind: required fields; optional fields after a semicolon
+definition: CRITERIA EVIDENCE; DECISIONS
+delivery: FORK
+owner: QUESTION
+seat: TRIED MISSING
+tooling: COMMAND EVIDENCE PATHS
+trunk: CHECKS BASE

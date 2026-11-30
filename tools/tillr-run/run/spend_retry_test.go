@@ -13,7 +13,7 @@ import (
 )
 
 func TestInterruptedRetryCannotReadPrecedingAttemptsReport(t *testing.T) {
-	backends, adapter := backendWithExtractor(t, "# run report\ntokens: 1500\ncost usd: 0.03\n---\n", "0")
+	backends, adapter := backendWithExtractor(t, contractFile(t, "report/done.md"), "0")
 	dir := scratch(t)
 	s, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
 	if err != nil {

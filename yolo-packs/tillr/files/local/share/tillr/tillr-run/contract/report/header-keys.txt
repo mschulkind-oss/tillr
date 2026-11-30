@@ -1,0 +1,19 @@
+backend
+model
+route
+effort
+session
+exit code
+started
+finished
+stream lines
+events
+unparseable lines
+tokens
+cost usd
+rate limit kind
+fraction
+status
+reset
+complete
+result
