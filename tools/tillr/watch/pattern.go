@@ -201,13 +201,14 @@ func sharedPair(pairs [][2]string, v any, previous observation, hasPrevious bool
 }
 
 type ruleBaseline struct {
-	ruleID         string
-	definitionHash string
-	enabled        bool
-	firstLoadedSeq int64
-	firstLoadedAt  int64
-	loadedSeq      int64
-	loadedAt       int64
+	ruleID             string
+	definitionHash     string
+	evalDefinitionHash string
+	enabled            bool
+	firstLoadedSeq     int64
+	firstLoadedAt      int64
+	loadedSeq          int64
+	loadedAt           int64
 }
 
 type ruleDefinitionDigestInput struct {

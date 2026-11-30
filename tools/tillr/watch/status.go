@@ -136,7 +136,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 			return Status{}, err
 		}
 		s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
-		e.mem.readStatusInto(&s, e.Rules)
+		e.mem.readStatusInto(&s, e.Rules, opts)
 		for i := range s.Owners {
 			owner := &s.Owners[i]
 			owner.Attached, err = attached(owner.Owner)

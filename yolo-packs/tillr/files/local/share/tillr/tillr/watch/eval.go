@@ -71,6 +71,9 @@ func init() {
 			panic(err)
 		}
 	}
+	if err := store.RegisterColumn("watch", "watch_rule_baselines", "eval_definition_hash", "TEXT"); err != nil {
+		panic(err)
+	}
 	if err := store.RegisterColumnBackfill("watch", "alert_episodes", "settlement_state",
 		`UPDATE alert_episodes SET settlement_state = 'settled' WHERE state = 'resolved'`); err != nil {
 		panic(err)
@@ -542,13 +545,18 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				return nil, err
 			}
 			for i, subjects := range derived {
+				rule := rules[i]
+				defChanged := ruleDefinitionChanged(rule, baselines)
 				if subjects == nil {
-					continue
+					if !(defChanged && results[i].Diagnostic() != "") {
+						continue
+					}
+					subjects = make(map[string]*condition)
 				}
-				reconciled[rules[i].ID] = true
-				loadedSeq := effectiveLoadedSeq(rules[i], baselines, baselineHead)
-				if err := e.mem.reconcileRule(rules[i], subjects, startHead, loadedSeq, now, lookup, silences); err != nil {
-					return nil, fmt.Errorf("rule %s: %w", rules[i].ID, err)
+				reconciled[rule.ID] = true
+				loadedSeq := effectiveLoadedSeq(rule, baselines, baselineHead)
+				if err := e.mem.reconcileRule(rule, subjects, startHead, loadedSeq, defChanged, now, lookup, silences); err != nil {
+					return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}
 			if err := e.mem.resolveTerminalRemaining(ruleByID, reconciled, startHead, now, lookup); err != nil {
@@ -657,16 +665,17 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			changes.liftSilences(silences.liftedNow, now)
 			for i, subjects := range derived {
 				rule := rules[i]
+				defChanged := ruleDefinitionChanged(rule, baselines)
 				if subjects == nil {
-					if !disabledOverrides[rule.ID] {
+					if !disabledOverrides[rule.ID] && !(defChanged && results[i].Diagnostic() != "") {
 						continue
 					}
-					// A disabled override no longer fires for any subject.
+					// A disabled override or newly out-of-scope rule no longer fires for any subject.
 					subjects = make(map[string]*condition)
 				}
 				reconciled[rule.ID] = true
 				loadedSeq := effectiveLoadedSeq(rule, baselines, startHead)
-				if err := changes.reconcile(rd, rule, subjects, activeSnap.forRule(rule.ID), startHead, snapHead, loadedSeq, now, lookup, silences); err != nil {
+				if err := changes.reconcile(rd, rule, subjects, activeSnap.forRule(rule.ID), startHead, snapHead, loadedSeq, defChanged, now, lookup, silences); err != nil {
 					return nil, fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}
@@ -970,6 +979,7 @@ type episode struct {
 	ackedWatermark       int64
 	hasAckCols           bool
 	settlementState      string
+	outcome              sql.NullString
 	settledSeq           sql.NullInt64
 	settledFingerprint   sql.NullString
 	settledLagPair       sql.NullString
@@ -999,7 +1009,7 @@ func (ep episode) reopenCause(r Rule, now time.Time, newest observation, lagPair
 		if ep.settledFingerprint.Valid {
 			settledFP = ep.settledFingerprint.String
 		}
-		if newest.fingerprint != settledFP {
+		if newest.fingerprint != settledFP && (r.When.Pattern == LagBehind || r.isProjectionPredicateMatch() || newest.Seq >= ep.last || !ep.settledSeq.Valid || newest.Seq > ep.settledSeq.Int64) {
 			return "new-instance"
 		}
 		if r.When.Pattern == LagBehind {
@@ -1031,7 +1041,7 @@ func (ep episode) reopenCause(r Rule, now time.Time, newest observation, lagPair
 		if ep.ackedFingerprint.Valid {
 			ackedFP = ep.ackedFingerprint.String
 		}
-		if newest.fingerprint != ackedFP {
+		if newest.fingerprint != ackedFP && (r.When.Pattern == LagBehind || r.isProjectionPredicateMatch() || newest.Seq >= ep.last || !ep.ackedSeq.Valid || newest.Seq > ep.ackedSeq.Int64) {
 			return "new-instance"
 		}
 		if r.When.Pattern == LagBehind {
@@ -1169,7 +1179,7 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 		cols += ",COALESCE((SELECT MAX(seq) FROM " + noticeTables(rd).Events + " WHERE object_type='alert' AND object_id=alert_episodes.alert_id AND kind IN ('watch.alert.acknowledged','watch.alert.tracked')),last_observed_seq)"
 	}
 	if hasSettlementCols {
-		cols += ",settlement_state,settled_seq,settled_fingerprint,settled_lag_pair,reopen_count_for_item"
+		cols += ",settlement_state,outcome,settled_seq,settled_fingerprint,settled_lag_pair,reopen_count_for_item"
 	}
 	hasSilenceIDCol, err := alertEpisodesHasColumn(rd, "silence_id")
 	if err != nil {
@@ -1210,7 +1220,7 @@ func loadActiveEpisodes(rd StateQuerier, cache *evalCache) (activeSnapshot, erro
 		}
 		dest = append(dest, &row.ep.ackedWatermark)
 		if hasSettlementCols {
-			dest = append(dest, &row.ep.settlementState, &row.ep.settledSeq, &row.ep.settledFingerprint, &row.ep.settledLagPair, &row.ep.reopenCountForItem)
+			dest = append(dest, &row.ep.settlementState, &row.ep.outcome, &row.ep.settledSeq, &row.ep.settledFingerprint, &row.ep.settledLagPair, &row.ep.reopenCountForItem)
 		}
 		if hasSilenceIDCol {
 			dest = append(dest, &row.ep.silenceID)
@@ -1445,7 +1455,28 @@ func (changes episodeChanges) apply(tx StateWriter) error {
 	return nil
 }
 
-func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
+func preserveBundleTriage(rd StateQuerier, alertID string, bundle []byte) []byte {
+	var oldRaw []byte
+	if err := rd.QueryRow(`SELECT bundle_json FROM alert_episodes WHERE alert_id=?`, alertID).Scan(&oldRaw); err != nil || len(oldRaw) == 0 {
+		return bundle
+	}
+	var oldB Bundle
+	if err := json.Unmarshal(oldRaw, &oldB); err != nil || oldB.Triage == nil {
+		return bundle
+	}
+	var newB Bundle
+	if err := json.Unmarshal(bundle, &newB); err != nil {
+		return bundle
+	}
+	newB.Triage = oldB.Triage
+	merged, err := json.Marshal(newB)
+	if err != nil {
+		return bundle
+	}
+	return merged
+}
+
+func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[string]*condition, episodes map[string]episode, startHead, snapHead, loadedSeq int64, definitionChanged bool, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
 	keys := make([]string, 0, len(subjects)+len(episodes))
 	for key := range subjects {
 		keys = append(keys, key)
@@ -1462,6 +1493,22 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			c = &condition{}
 		}
 		ep, exists := episodes[key]
+		var silenceItemLandedState string
+		var landedSeq int64
+		if exists && ep.state == "silenced" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
+			if liftCause := silences.liftCauseFor(ep.silenceID.String); strings.HasPrefix(liftCause, "silence-item-") {
+				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLanded(st) {
+					silenceItemLandedState = st
+					landedSeq = ep.last
+					if ep.settledSeq.Valid && ep.settledSeq.Int64 > landedSeq {
+						landedSeq = ep.settledSeq.Int64
+					}
+					if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= snapHead && itemSeq > landedSeq {
+						landedSeq = itemSeq
+					}
+				}
+			}
+		}
 		termReason, err := lookup.reason(&r, key)
 		if err != nil {
 			return err
@@ -1471,6 +1518,11 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				rMeta := r
 				if ep.severity != "" {
 					rMeta.Severity = ep.severity
+				}
+				if silenceItemLandedState != "" {
+					if err := changes.recordSilenceLandedBeforeResolve(rMeta, key, ep.id, landedSeq, ep.trackingItem.String, silenceItemLandedState, now); err != nil {
+						return err
+					}
 				}
 				if err := changes.resolveWithReason(rMeta, key, ep.id, ep.trackingItem, snapHead, now, termReason); err != nil {
 					return err
@@ -1485,7 +1537,16 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			if firstClear < len(c.clears) {
 				seq = c.clears[firstClear]
 			}
-			if err := changes.resolve(r, key, ep.id, ep.trackingItem, seq, now); err != nil {
+			reason := "condition-cleared"
+			if definitionChanged && r.Enabled {
+				reason = "rule-changed"
+			}
+			if silenceItemLandedState != "" {
+				if err := changes.recordSilenceLandedBeforeResolve(r, key, ep.id, landedSeq, ep.trackingItem.String, silenceItemLandedState, now); err != nil {
+					return err
+				}
+			}
+			if err := changes.resolveWithReason(r, key, ep.id, ep.trackingItem, seq, now, reason); err != nil {
 				return err
 			}
 			exists = false
@@ -1506,6 +1567,64 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 		var currentLagPair string
 		if r.When.Pattern == LagBehind {
 			currentLagPair = c.lag.leaderOID + ":" + c.lag.followerOID
+		} else {
+			newest = conditionNewest(r, c, ep.last)
+		}
+		if silenceItemLandedState != "" {
+			trackedID := ep.trackingItem.String
+			postLanding := false
+			if r.When.Pattern == LagBehind {
+				settledFP := ep.conditionFingerprint
+				if ep.settledFingerprint.Valid {
+					settledFP = ep.settledFingerprint.String
+				}
+				if newest.fingerprint != settledFP {
+					postLanding = true
+				}
+				if r.When.ReopenWhen != nil {
+					if c.lag != nil && c.lag.reopenEvent != nil && c.lag.reopenEvent.Seq > max(landedSeq, loadedSeq) {
+						postLanding = true
+					}
+				} else if ep.settledLagPair.Valid {
+					if currentLagPair != ep.settledLagPair.String {
+						postLanding = true
+					}
+				} else if ep.trackedLagPair.Valid && ep.trackedLagPair.String != "" {
+					if currentLagPair != ep.trackedLagPair.String {
+						postLanding = true
+					}
+				}
+			} else if r.isProjectionPredicateMatch() {
+				settledFP := ep.conditionFingerprint
+				if ep.settledFingerprint.Valid {
+					settledFP = ep.settledFingerprint.String
+				}
+				postLanding = c.subjectSeq > landedSeq || newest.fingerprint != settledFP
+			} else {
+				postLanding = newest.Seq > landedSeq
+			}
+			if !postLanding {
+				if err := changes.settleSilencedOnLanding(rd, r, key, ep, c, newest, currentLagPair, landedSeq, trackedID, silenceItemLandedState, definitionChanged, now); err != nil {
+					return err
+				}
+				continue
+			}
+			var lagPairArg any
+			var nextSeq int64
+			if r.When.Pattern == LagBehind {
+				lagPairArg = currentLagPair
+				if r.When.ReopenWhen != nil && c.lag != nil && c.lag.reopenEvent != nil {
+					nextSeq = max(ep.last, max(startHead, c.lag.reopenEvent.Seq))
+				}
+			} else if newest.Seq > ep.last {
+				nextSeq = newest.Seq
+			}
+			if err := changes.reopenSettledTerminal(r, key, ep.id, c, newest.fingerprint, lagPairArg, nextSeq, "silence-item-"+silenceItemLandedState, trackedID, silenceItemLandedState, now); err != nil {
+				return err
+			}
+			continue
+		}
+		if r.When.Pattern == LagBehind {
 			watermark := ep.ackedWatermark
 			if ep.settlementState == "settled" && ep.settledSeq.Valid {
 				watermark = max(watermark, ep.settledSeq.Int64)
@@ -1525,6 +1644,9 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					}
 					if err == nil {
 						recCause, recState := lookup.reopenCause(itemState, itemExists)
+						if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+							recCause = "silence-item-" + itemState
+						}
 						if err := changes.reopenSettledTerminal(r, key, ep.id, c, newest.fingerprint, currentLagPair, nextSeq, recCause, trackedID, recState, now); err != nil {
 							return err
 						}
@@ -1550,12 +1672,49 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			}
 		}
 		if r.When.Pattern != LagBehind {
-			newest = conditionNewest(r, c, ep.last)
-			if newest.Seq > ep.last {
+			if definitionChanged && !r.isProjectionPredicateMatch() {
 				bundle, err := makeBundle(r, key, ep.id, c)
 				if err != nil {
 					return err
 				}
+				bundle = preserveBundleTriage(rd, ep.id, bundle)
+				varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
+				obsAt := now.UnixMilli()
+				if newest.TS > 0 {
+					obsAt = newest.TS
+				}
+				obsCount := int64(len(c.events))
+				updateSettledFP := newest.Seq < ep.last && ep.settlementState == "settled" && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64
+				updateAckedFP := newest.Seq < ep.last && ep.state == "acknowledged" && ep.ackedSeq.Valid && newest.Seq <= ep.ackedSeq.Int64
+				*changes = append(*changes, func(tx StateWriter) error {
+					hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
+					if err != nil {
+						return err
+					}
+					sets := []string{"last_observed_seq=?", "last_observed_at=?", "observation_count=?", "condition_fingerprint=?", "bundle_json=?"}
+					args := []any{newest.Seq, obsAt, obsCount, newest.fingerprint, string(bundle)}
+					if hasVarsCol {
+						sets = append(sets, "variables_json=?")
+						args = append(args, varsJSON)
+					}
+					if updateSettledFP {
+						sets = append(sets, "settled_fingerprint=?")
+						args = append(args, newest.fingerprint)
+					}
+					if updateAckedFP {
+						sets = append(sets, "acked_fingerprint=?")
+						args = append(args, newest.fingerprint)
+					}
+					args = append(args, ep.id)
+					_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
+					return err
+				})
+			} else if newest.Seq > ep.last {
+				bundle, err := makeBundle(r, key, ep.id, c)
+				if err != nil {
+					return err
+				}
+				bundle = preserveBundleTriage(rd, ep.id, bundle)
 				varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
 				*changes = append(*changes, func(tx StateWriter) error {
 					hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
@@ -1583,6 +1742,9 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				}
 				if err == nil {
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
+					if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+						recCause = "silence-item-" + itemState
+					}
 					var lagPair any
 					if r.When.Pattern == LagBehind {
 						lagPair = currentLagPair
@@ -1596,19 +1758,147 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			if err := changes.reopen(r, key, ep.id, c, newest.fingerprint, cause, ep.state == "silenced", now); err != nil {
 				return err
 			}
-		} else if ep.state == "acknowledged" && ep.hasAckCols && !ep.ackedSeq.Valid {
-			var backfillLag any
-			if r.When.Pattern == LagBehind {
-				backfillLag = currentLagPair
+		} else {
+			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready && r.When.Pattern != LagBehind {
+				if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLanded(itemState) {
+					if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= snapHead && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64 && itemSeq > ep.settledSeq.Int64 {
+						epID := ep.id
+						newSettledSeq := itemSeq
+						*changes = append(*changes, func(tx StateWriter) error {
+							_, err := tx.Exec(`UPDATE alert_episodes SET settled_seq=? WHERE alert_id=?`, newSettledSeq, epID)
+							return err
+						})
+					}
+				}
 			}
-			ackedSeq := ep.ackedWatermark
-			*changes = append(*changes, func(tx StateWriter) error {
-				_, err := tx.Exec(`UPDATE alert_episodes SET acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=? WHERE alert_id=? AND state='acknowledged' AND acked_seq IS NULL`, ackedSeq, backfillLag, ep.id)
-				return err
-			})
+			if ep.state == "acknowledged" && ep.hasAckCols && !ep.ackedSeq.Valid {
+				var backfillLag any
+				if r.When.Pattern == LagBehind {
+					backfillLag = currentLagPair
+				}
+				ackedSeq := ep.ackedWatermark
+				*changes = append(*changes, func(tx StateWriter) error {
+					_, err := tx.Exec(`UPDATE alert_episodes SET acked_seq=?,acked_fingerprint=condition_fingerprint,acked_lag_pair=? WHERE alert_id=? AND state='acknowledged' AND acked_seq IS NULL`, ackedSeq, backfillLag, ep.id)
+					return err
+				})
+			}
 		}
 	}
 	return nil
+}
+
+func (changes *episodeChanges) recordSilenceLandedBeforeResolve(r Rule, key, id string, landedSeq int64, trackedID, itemState string, now time.Time) error {
+	body := map[string]any{
+		"by":          "evaluator",
+		"outcome":     "silence",
+		"item_id":     trackedID,
+		"item_state":  itemState,
+		"settled_seq": landedSeq,
+	}
+	return changes.transition(r, key, id, settledKind, now, body, func(tx StateWriter) error {
+		hasSettle, err := hasSettlementColumns(tx)
+		if err != nil {
+			return err
+		}
+		if !hasSettle {
+			_, err = tx.Exec(`UPDATE alert_episodes SET silence_until_ms=NULL,silence_on_fingerprint=NULL WHERE alert_id=?`, id)
+			return err
+		}
+		nowMS := now.UnixMilli()
+		_, err = tx.Exec(`UPDATE alert_episodes SET silence_until_ms=NULL,silence_on_fingerprint=NULL,settlement_state='settled',outcome=COALESCE(NULLIF(outcome,''),'silence'),settled_by=COALESCE(settled_by,'evaluator'),settled_at=COALESCE(settled_at,?),settled_seq=? WHERE alert_id=?`,
+			nowMS, landedSeq, id)
+		return err
+	})
+}
+
+func (changes *episodeChanges) settleSilencedOnLanding(rd StateQuerier, r Rule, key string, ep episode, c *condition, newest observation, currentLagPair string, landedSeq int64, trackedID, itemState string, definitionChanged bool, now time.Time) error {
+	var lagPairArg any
+	if r.When.Pattern == LagBehind {
+		lagPairArg = currentLagPair
+	}
+	needCondUpdate := r.When.Pattern != LagBehind && ((definitionChanged && !r.isProjectionPredicateMatch()) || newest.Seq > ep.last)
+	var bundle []byte
+	var varsJSON string
+	if needCondUpdate {
+		var err error
+		bundle, err = makeBundle(r, key, ep.id, c)
+		if err != nil {
+			return err
+		}
+		bundle = preserveBundleTriage(rd, ep.id, bundle)
+		varsJSON = encodeVariablesJSON(extractVariables(r, key, c))
+	}
+	body := map[string]any{
+		"by":          "evaluator",
+		"outcome":     "silence",
+		"item_id":     trackedID,
+		"item_state":  itemState,
+		"settled_seq": landedSeq,
+	}
+	return changes.transition(r, key, ep.id, settledKind, now, body, func(tx StateWriter) error {
+		hasSettle, err := hasSettlementColumns(tx)
+		if err != nil {
+			return err
+		}
+		hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
+		if err != nil {
+			return err
+		}
+		hasLagCol, err := alertEpisodesHasColumn(tx, "settled_lag_pair")
+		if err != nil {
+			return err
+		}
+		sets := []string{
+			"state='open'",
+			"silence_until_ms=NULL",
+			"silence_on_fingerprint=NULL",
+		}
+		var args []any
+		if hasSettle {
+			nowMS := now.UnixMilli()
+			sets = append(sets,
+				"settlement_state='settled'",
+				"outcome=COALESCE(NULLIF(outcome,''),'silence')",
+				"settled_by=COALESCE(settled_by,'evaluator')",
+				"settled_at=COALESCE(settled_at,?)",
+				"settled_seq=?",
+				"settled_fingerprint=?",
+			)
+			args = append(args, nowMS, landedSeq, newest.fingerprint)
+			if hasLagCol {
+				sets = append(sets, "settled_lag_pair=?")
+				args = append(args, lagPairArg)
+			}
+		}
+		if r.When.Pattern == LagBehind {
+			if !ep.trackedLagPair.Valid {
+				sets = append(sets, "tracked_lag_pair=?")
+				args = append(args, currentLagPair)
+			}
+		} else if needCondUpdate {
+			obsAt := now.UnixMilli()
+			if definitionChanged && newest.TS > 0 {
+				obsAt = newest.TS
+			}
+			sets = append(sets, "last_observed_seq=?", "last_observed_at=?")
+			args = append(args, newest.Seq, obsAt)
+			if definitionChanged && !r.isProjectionPredicateMatch() {
+				sets = append(sets, "observation_count=?")
+				args = append(args, int64(len(c.events)))
+			} else {
+				sets = append(sets, "observation_count=observation_count+1")
+			}
+			sets = append(sets, "condition_fingerprint=?", "bundle_json=?")
+			args = append(args, newest.fingerprint, string(bundle))
+			if hasVarsCol {
+				sets = append(sets, "variables_json=?")
+				args = append(args, varsJSON)
+			}
+		}
+		args = append(args, ep.id)
+		_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
+		return err
+	})
 }
 
 func (changes *episodeChanges) resolveTerminalRemaining(rd StateQuerier, activeSnap activeSnapshot, ruleByID map[string]*Rule, reconciled map[string]bool, startHead int64, now time.Time, lookup itemTerminalChecker) error {
@@ -1653,10 +1943,19 @@ func (changes *episodeChanges) resolveTerminalRemaining(rd StateQuerier, activeS
 }
 
 func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *condition, newest observation, now time.Time, silences silenceEvalState) error {
+	hasPrevSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
+	if err != nil {
+		return err
+	}
+	prevSettlementExpr := "''"
+	if hasPrevSettlement {
+		prevSettlementExpr = "COALESCE(settlement_state,'')"
+	}
 	var previous, prevOpenedAt, prevResolvedAt int64
 	var reason sql.NullString
+	var prevSettlement string
 	var resolvedSeq sql.NullInt64
-	err := rd.QueryRow(`SELECT episode_num,resolved_reason,resolved_seq,opened_at,COALESCE(resolved_at,0) FROM alert_episodes WHERE rule_id=? AND subject_key=? ORDER BY episode_num DESC LIMIT 1`, r.ID, key).Scan(&previous, &reason, &resolvedSeq, &prevOpenedAt, &prevResolvedAt)
+	err = rd.QueryRow(`SELECT episode_num,resolved_reason,resolved_seq,opened_at,COALESCE(resolved_at,0),`+prevSettlementExpr+` FROM alert_episodes WHERE rule_id=? AND subject_key=? ORDER BY episode_num DESC LIMIT 1`, r.ID, key).Scan(&previous, &reason, &resolvedSeq, &prevOpenedAt, &prevResolvedAt, &prevSettlement)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -1677,10 +1976,14 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
 	sil := silences.matchActive(r.ID, varsJSON)
 	openedPayload := map[string]any{"opened_seq": newest.Seq}
+	sinceMS := max(prevOpenedAt, prevResolvedAt)
+	if prevSettlement == "settled" {
+		sinceMS = prevOpenedAt
+	}
 	if sil != nil {
 		openedPayload["state"] = "silenced"
 		openedPayload["silence_id"] = sil.SilenceID
-	} else if liftCause := silences.recentItemLiftCause(r.ID, varsJSON, max(prevOpenedAt, prevResolvedAt)); liftCause != "" {
+	} else if liftCause := silences.recentItemLiftCause(r.ID, varsJSON, sinceMS); liftCause != "" {
 		openedPayload["cause"] = liftCause
 	}
 	return changes.transitionAfter(r, key, id, openedKind, now, openedPayload, func(tx StateWriter) error {
@@ -1914,6 +2217,10 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		if err != nil {
 			return err
 		}
+		hasSilenceID, err := alertEpisodesHasColumn(tx, "silence_id")
+		if err != nil {
+			return err
+		}
 		hasSettle, err := hasSettlementColumns(tx)
 		if err != nil {
 			return err
@@ -1927,6 +2234,9 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 			"acked_by=NULL",
 			"acked_note=NULL",
 			"acked_at=NULL",
+		}
+		if hasSilenceID {
+			sets = append(sets, "silence_id=NULL")
 		}
 		args := []any{lagPair}
 		if nextSeq > 0 {
@@ -2233,7 +2543,7 @@ func (changes *episodeChanges) resolveWithReason(r Rule, key, id string, trackin
 		body["item_id"] = trackingItem.String
 	}
 	return changes.transition(r, key, id, resolvedKind, now, body, func(tx StateWriter) error {
-		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved',resolved_seq=?,resolved_at=?,resolved_reason=? WHERE alert_id=?`, seq, now.UnixMilli(), reason, id)
+		_, err := tx.Exec(`UPDATE alert_episodes SET state='resolved',silence_until_ms=NULL,silence_on_fingerprint=NULL,resolved_seq=?,resolved_at=?,resolved_reason=? WHERE alert_id=?`, seq, now.UnixMilli(), reason, id)
 		return err
 	})
 }

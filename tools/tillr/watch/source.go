@@ -261,20 +261,32 @@ func (m *memoryState) updateBaselines(rules []Rule, results []RuleResult, fullRu
 			row, exists := m.baselines[r.ID]
 			if !exists {
 				m.baselines[r.ID] = ruleBaseline{
-					ruleID:         r.ID,
-					definitionHash: hash,
-					enabled:        true,
-					firstLoadedSeq: startHead,
-					firstLoadedAt:  nowMS,
-					loadedSeq:      startHead,
-					loadedAt:       nowMS,
+					ruleID:             r.ID,
+					definitionHash:     hash,
+					evalDefinitionHash: hash,
+					enabled:            true,
+					firstLoadedSeq:     startHead,
+					firstLoadedAt:      nowMS,
+					loadedSeq:          startHead,
+					loadedAt:           nowMS,
 				}
-			} else if !row.enabled || row.definitionHash != hash {
+			} else if !row.enabled || row.definitionHash != hash || row.evalDefinitionHash != hash {
 				row.definitionHash = hash
+				row.evalDefinitionHash = hash
 				row.enabled = true
 				row.loadedSeq = startHead
 				row.loadedAt = nowMS
 				m.baselines[r.ID] = row
+			}
+		} else if res.Diagnostic() != "" {
+			if row, exists := m.baselines[r.ID]; exists {
+				hash := definitionHash(r)
+				if row.enabled || row.definitionHash != hash || row.evalDefinitionHash != hash {
+					row.definitionHash = hash
+					row.evalDefinitionHash = hash
+					row.enabled = false
+					m.baselines[r.ID] = row
+				}
 			}
 		} else if !r.Enabled {
 			if row, exists := m.baselines[r.ID]; exists && row.enabled {
@@ -376,6 +388,7 @@ func (m *memoryState) activeLocked(ruleID string) map[string]episode {
 				ackedWatermark:       ackedWatermark,
 				hasAckCols:           true,
 				settlementState:      settlementState,
+				outcome:              ep.outcome,
 				settledSeq:           ep.settledSeq,
 				settledFingerprint:   ep.settledFingerprint,
 				settledLagPair:       ep.settledLagPair,
@@ -399,7 +412,11 @@ func (m *memoryState) lastEpisodeLocked(ruleID, subjectKey string) (int64, strin
 	if best == nil {
 		return 0, "", 0, 0
 	}
-	return best.episodeNum, best.resolvedReason.String, best.resolvedSeq.Int64, max(best.openedAt, best.resolvedAt.Int64)
+	sinceMS := max(best.openedAt, best.resolvedAt.Int64)
+	if best.settlementState == "settled" {
+		sinceMS = best.openedAt
+	}
+	return best.episodeNum, best.resolvedReason.String, best.resolvedSeq.Int64, sinceMS
 }
 
 func (m *memoryState) findAlertLocked(id string) *memEpisode {
@@ -551,15 +568,49 @@ func (m *memoryState) endWait(owner string, start time.Time, now time.Time) {
 	}
 }
 
-func (m *memoryState) readStatusInto(s *Status, rules []Rule) {
+func (m *memoryState) readStatusInto(s *Status, rules []Rule, opts StatusOptions) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, sil := range m.silences {
+		if sil.LiftedAt == nil {
+			s.Summary.ActiveSilences++
+		}
+	}
 	activeEps := make([]*memEpisode, 0, len(m.episodes))
 	for _, ep := range m.episodes {
-		if ep.state != "resolved" {
+		sst := ep.settlementState
+		if sst == "" {
+			if ep.state == "resolved" {
+				sst = "settled"
+			} else {
+				sst = "uninvestigated"
+			}
+		}
+		switch sst {
+		case "settled":
+			s.Summary.Settled++
+			s.Summary.Triage.Settled++
+		case "investigating":
+			s.Summary.Investigating++
+			s.Summary.Unsettled++
+			s.Summary.Triage.Untriaged++
+		case "investigated":
+			s.Summary.Investigated++
+			s.Summary.Unsettled++
+			s.Summary.Triage.Untriaged++
+		default:
+			s.Summary.Uninvestigated++
+			s.Summary.Unsettled++
+			s.Summary.Triage.Untriaged++
+		}
+		if opts.OnlyUnsettled {
+			if sst != "settled" {
+				activeEps = append(activeEps, ep)
+			}
+		} else if ep.state != "resolved" {
 			activeEps = append(activeEps, ep)
 		}
 	}
@@ -674,6 +725,10 @@ func (c itemTerminalChecker) terminalSeq(itemID string) int64 {
 		return 0
 	}
 	return c.seqOf(itemID)
+}
+
+func (c itemTerminalChecker) isLanded(state string) bool {
+	return c.ready && state != "" && state != c.closedState && c.isTerminal(state)
 }
 
 func (c itemTerminalChecker) reopenCause(state string, exists bool) (string, string) {
@@ -860,6 +915,8 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 
 func (m *memoryState) resolveEpisodeLocked(memEp *memEpisode, ruleID, subjectKey, severity, receiver string, seq int64, now time.Time, reason string) error {
 	memEp.state = "resolved"
+	memEp.silenceUntilMS = sql.NullInt64{}
+	memEp.silenceOnFingerprint = sql.NullString{}
 	memEp.resolvedSeq = sql.NullInt64{Int64: seq, Valid: true}
 	memEp.resolvedAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 	memEp.resolvedReason = sql.NullString{String: reason, Valid: true}
@@ -874,7 +931,29 @@ func (m *memoryState) resolveEpisodeLocked(memEp *memEpisode, ruleID, subjectKey
 	return m.appendEventLocked(resolvedKind, memEp.alertID, now, body)
 }
 
-func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, startHead, loadedSeq int64, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
+func (m *memoryState) recordSilenceLandedLocked(memEp *memEpisode, r Rule, key string, landedSeq int64, trackedID, itemState string, now time.Time) error {
+	nowMS := now.UnixMilli()
+	memEp.silenceUntilMS = sql.NullInt64{}
+	memEp.silenceOnFingerprint = sql.NullString{}
+	memEp.settlementState = "settled"
+	if !memEp.outcome.Valid || memEp.outcome.String == "" {
+		memEp.outcome = sql.NullString{String: "silence", Valid: true}
+	}
+	if !memEp.settledBy.Valid || memEp.settledBy.String == "" {
+		memEp.settledBy = sql.NullString{String: "evaluator", Valid: true}
+	}
+	if !memEp.settledAt.Valid {
+		memEp.settledAt = sql.NullInt64{Int64: nowMS, Valid: true}
+	}
+	memEp.settledSeq = sql.NullInt64{Int64: landedSeq, Valid: true}
+	return m.appendEventLocked(settledKind, memEp.alertID, now, map[string]any{
+		"alert_id": memEp.alertID, "rule_id": r.ID, "subject_key": key,
+		"severity": r.Severity, "receiver": r.Delivery.Receiver,
+		"by": "evaluator", "outcome": "silence", "item_id": trackedID, "item_state": itemState, "settled_seq": landedSeq,
+	})
+}
+
+func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, startHead, loadedSeq int64, definitionChanged bool, now time.Time, lookup itemTerminalChecker, silences silenceEvalState) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if startHead > m.lastSourceSeq {
@@ -901,6 +980,22 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			c = &condition{}
 		}
 		ep, exists := episodes[key]
+		var silenceItemLandedState string
+		var landedSeq int64
+		if exists && ep.state == "silenced" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
+			if liftCause := silences.liftCauseFor(ep.silenceID.String); strings.HasPrefix(liftCause, "silence-item-") {
+				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLanded(st) {
+					silenceItemLandedState = st
+					landedSeq = ep.last
+					if ep.settledSeq.Valid && ep.settledSeq.Int64 > landedSeq {
+						landedSeq = ep.settledSeq.Int64
+					}
+					if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= headSeq && itemSeq > landedSeq {
+						landedSeq = itemSeq
+					}
+				}
+			}
+		}
 		termReason, err := lookup.reason(&r, key)
 		if err != nil {
 			return err
@@ -908,6 +1003,15 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 		if termReason != "" {
 			if exists {
 				memEp := m.findAlertLocked(ep.id)
+				if silenceItemLandedState != "" {
+					rMeta := r
+					if memEp.severity != "" {
+						rMeta.Severity = memEp.severity
+					}
+					if err := m.recordSilenceLandedLocked(memEp, rMeta, key, landedSeq, ep.trackingItem.String, silenceItemLandedState, now); err != nil {
+						return err
+					}
+				}
 				if err := m.resolveEpisodeLocked(memEp, r.ID, key, memEp.severity, r.Delivery.Receiver, headSeq, now, termReason); err != nil {
 					return err
 				}
@@ -921,8 +1025,17 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			if firstClear < len(c.clears) {
 				seq = c.clears[firstClear]
 			}
+			reason := "condition-cleared"
+			if definitionChanged && r.Enabled {
+				reason = "rule-changed"
+			}
 			memEp := m.findAlertLocked(ep.id)
-			if err := m.resolveEpisodeLocked(memEp, r.ID, key, r.Severity, r.Delivery.Receiver, seq, now, "condition-cleared"); err != nil {
+			if silenceItemLandedState != "" {
+				if err := m.recordSilenceLandedLocked(memEp, r, key, landedSeq, ep.trackingItem.String, silenceItemLandedState, now); err != nil {
+					return err
+				}
+			}
+			if err := m.resolveEpisodeLocked(memEp, r.ID, key, r.Severity, r.Delivery.Receiver, seq, now, reason); err != nil {
 				return err
 			}
 			exists = false
@@ -1011,6 +1124,90 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 		var currentLagPair string
 		if r.When.Pattern == LagBehind {
 			currentLagPair = c.lag.leaderOID + ":" + c.lag.followerOID
+		} else {
+			newest = conditionNewest(r, c, ep.last)
+		}
+		if silenceItemLandedState != "" {
+			trackedID := ep.trackingItem.String
+			postLanding := false
+			if r.When.Pattern == LagBehind {
+				settledFP := ep.conditionFingerprint
+				if ep.settledFingerprint.Valid {
+					settledFP = ep.settledFingerprint.String
+				}
+				if newest.fingerprint != settledFP {
+					postLanding = true
+				}
+				if r.When.ReopenWhen != nil {
+					if c.lag != nil && c.lag.reopenEvent != nil && c.lag.reopenEvent.Seq > max(landedSeq, loadedSeq) {
+						postLanding = true
+					}
+				} else if ep.settledLagPair.Valid {
+					if currentLagPair != ep.settledLagPair.String {
+						postLanding = true
+					}
+				} else if ep.trackedLagPair.Valid && ep.trackedLagPair.String != "" {
+					if currentLagPair != ep.trackedLagPair.String {
+						postLanding = true
+					}
+				}
+			} else if r.isProjectionPredicateMatch() {
+				settledFP := ep.conditionFingerprint
+				if ep.settledFingerprint.Valid {
+					settledFP = ep.settledFingerprint.String
+				}
+				postLanding = c.subjectSeq > landedSeq || newest.fingerprint != settledFP
+			} else {
+				postLanding = newest.Seq > landedSeq
+			}
+			if !postLanding {
+				memEp.state = "open"
+				memEp.settledFingerprint = sql.NullString{String: newest.fingerprint, Valid: true}
+				if r.When.Pattern == LagBehind {
+					memEp.settledLagPair = sql.NullString{String: currentLagPair, Valid: true}
+					if !memEp.trackedLagPair.Valid {
+						memEp.trackedLagPair = sql.NullString{String: currentLagPair, Valid: true}
+					}
+				} else {
+					memEp.settledLagPair = sql.NullString{}
+					if (definitionChanged && !r.isProjectionPredicateMatch()) || newest.Seq > ep.last {
+						bundle, err := makeBundle(r, key, ep.id, c)
+						if err != nil {
+							return err
+						}
+						memEp.lastObservedSeq = newest.Seq
+						if definitionChanged && newest.TS > 0 {
+							memEp.lastObservedAt = newest.TS
+						} else {
+							memEp.lastObservedAt = now.UnixMilli()
+						}
+						if definitionChanged && !r.isProjectionPredicateMatch() {
+							memEp.observationCount = int64(len(c.events))
+						} else {
+							memEp.observationCount++
+						}
+						memEp.conditionFingerprint = newest.fingerprint
+						memEp.bundleJSON = string(bundle)
+						memEp.variablesJSON = encodeVariablesJSON(extractVariables(r, key, c))
+					}
+				}
+				if err := m.recordSilenceLandedLocked(memEp, r, key, landedSeq, trackedID, silenceItemLandedState, now); err != nil {
+					return err
+				}
+				continue
+			}
+			var nextSeq int64
+			if r.When.Pattern == LagBehind && r.When.ReopenWhen != nil && c.lag != nil && c.lag.reopenEvent != nil {
+				nextSeq = max(ep.last, max(startHead, c.lag.reopenEvent.Seq))
+			} else if r.When.Pattern != LagBehind && newest.Seq > ep.last {
+				nextSeq = newest.Seq
+			}
+			if err := m.reopenSettledTerminalLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, nextSeq, "silence-item-"+silenceItemLandedState, trackedID, silenceItemLandedState, now); err != nil {
+				return err
+			}
+			continue
+		}
+		if r.When.Pattern == LagBehind {
 			watermark := ep.ackedWatermark
 			if ep.settlementState == "settled" && ep.settledSeq.Valid {
 				watermark = max(watermark, ep.settledSeq.Int64)
@@ -1030,6 +1227,9 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 					}
 					if err == nil {
 						recCause, recState := lookup.reopenCause(itemState, itemExists)
+						if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+							recCause = "silence-item-" + itemState
+						}
 						if err := m.reopenSettledTerminalLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, nextSeq, recCause, trackedID, recState, now); err != nil {
 							return err
 						}
@@ -1051,8 +1251,28 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			}
 		}
 		if r.When.Pattern != LagBehind {
-			newest = conditionNewest(r, c, ep.last)
-			if newest.Seq > ep.last {
+			if definitionChanged && !r.isProjectionPredicateMatch() {
+				bundle, err := makeBundle(r, key, ep.id, c)
+				if err != nil {
+					return err
+				}
+				memEp.lastObservedSeq = newest.Seq
+				if newest.TS > 0 {
+					memEp.lastObservedAt = newest.TS
+				} else {
+					memEp.lastObservedAt = now.UnixMilli()
+				}
+				memEp.observationCount = int64(len(c.events))
+				memEp.conditionFingerprint = newest.fingerprint
+				memEp.bundleJSON = string(bundle)
+				memEp.variablesJSON = encodeVariablesJSON(extractVariables(r, key, c))
+				if newest.Seq < ep.last && ep.settlementState == "settled" && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64 {
+					memEp.settledFingerprint = sql.NullString{String: newest.fingerprint, Valid: true}
+				}
+				if newest.Seq < ep.last && ep.state == "acknowledged" && ep.ackedSeq.Valid && newest.Seq <= ep.ackedSeq.Int64 {
+					memEp.ackedFingerprint = sql.NullString{String: newest.fingerprint, Valid: true}
+				}
+			} else if newest.Seq > ep.last {
 				bundle, err := makeBundle(r, key, ep.id, c)
 				if err != nil {
 					return err
@@ -1077,6 +1297,9 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				}
 				if err == nil {
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
+					if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+						recCause = "silence-item-" + itemState
+					}
 					if err := m.reopenSettledTerminalLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, 0, recCause, trackedID, recState, now); err != nil {
 						return err
 					}
@@ -1110,6 +1333,12 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				"cause": cause,
 			}); err != nil {
 				return err
+			}
+		} else if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready && r.When.Pattern != LagBehind {
+			if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLanded(itemState) {
+				if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= headSeq && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64 && itemSeq > ep.settledSeq.Int64 {
+					memEp.settledSeq = sql.NullInt64{Int64: itemSeq, Valid: true}
+				}
 			}
 		}
 	}
@@ -1166,6 +1395,7 @@ func (m *memoryState) reopenSettledTerminalLocked(memEp *memEpisode, r Rule, key
 	}
 	memEp.state = "open"
 	memEp.trackingItemID = sql.NullString{}
+	memEp.silenceID = sql.NullString{}
 	if lagPair != "" {
 		memEp.trackedLagPair = sql.NullString{String: lagPair, Valid: true}
 	}

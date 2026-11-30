@@ -771,7 +771,11 @@ func readAlertTransitions(rd StateQuerier, alertID string, episodeNum int64, sil
 			tr.Actor = stringField(body, "by")
 			if outcome := stringField(body, "outcome"); outcome != "" {
 				if itemID := stringField(body, "item_id"); itemID != "" {
-					tr.Detail = outcome + " (" + itemID + ")"
+					if itemState := stringField(body, "item_state"); itemState != "" {
+						tr.Detail = outcome + " (" + itemID + " " + itemState + ")"
+					} else {
+						tr.Detail = outcome + " (" + itemID + ")"
+					}
 				} else {
 					tr.Detail = outcome
 				}
@@ -805,7 +809,7 @@ func readAlertTransitions(rd StateQuerier, alertID string, episodeNum int64, sil
 			tr.StateChange = "resolved"
 			tr.Actor = stringField(body, "by")
 			tr.Detail = stringField(body, "reason")
-			if tr.Actor == "" && (tr.Detail == "condition-cleared" || strings.HasPrefix(tr.Detail, "item-")) {
+			if tr.Actor == "" && (tr.Detail == "condition-cleared" || tr.Detail == "rule-changed" || strings.HasPrefix(tr.Detail, "item-")) {
 				tr.Actor = "evaluator"
 			}
 		case triageStartedKind:

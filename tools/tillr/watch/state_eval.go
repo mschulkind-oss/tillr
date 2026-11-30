@@ -294,16 +294,17 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 			changes.liftSilences(silences.liftedNow, now)
 			for i, subjects := range derived {
 				rule := rules[i]
+				defChanged := ruleDefinitionChanged(rule, baselines)
 				if subjects == nil {
-					if !snap.disabledOverrides[rule.ID] {
+					if !snap.disabledOverrides[rule.ID] && !(defChanged && results[i].Diagnostic() != "") {
 						continue
 					}
-					// A disabled override no longer fires for any subject.
+					// A disabled override or newly out-of-scope rule no longer fires for any subject.
 					subjects = make(map[string]*condition)
 				}
 				reconciled[rule.ID] = true
 				loadedSeq := effectiveLoadedSeq(rule, baselines, baselineHead)
-				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, now, lookup, silences); err != nil {
+				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, defChanged, now, lookup, silences); err != nil {
 					return fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
 			}
