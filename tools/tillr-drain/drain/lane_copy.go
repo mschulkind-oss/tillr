@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -251,10 +252,11 @@ func (s *LaneStager) clearableLaneCopy(ctx context.Context, lane, itemID, sha, c
 		return false, nil
 	}
 	if ownRunID != "" {
-		if err := writeRunPin(ctx, s.git, repo, ownRunID, sha, true); err != nil {
+		pin, err := s.pinOwnRunCommit(ctx, repo, ownRunID, sha)
+		if err != nil {
 			return false, err
 		}
-		refs = append(refs, pinRef(ownRunID))
+		refs = append(refs, pin)
 		payload.Refs = refs
 		if payload.RunID == "" {
 			payload.RunID = ownRunID
@@ -335,4 +337,31 @@ func findOwnRunForCommit(reader *store.Reader, itemID, lane, sha string) (string
 		return "", err
 	}
 	return "", nil
+}
+
+// pinOwnRunCommit retains sha for the run that produced it and answers the ref that holds it.
+// A run's own pin is never replaced. When it already exists at another commit (the loop
+// rebased the candidate after the run was pinned), the earlier commit stays where it is and
+// sha is pinned beside it, so neither is lost and staging does not fail on the existing ref.
+func (s *LaneStager) pinOwnRunCommit(ctx context.Context, repo, runID, sha string) (string, error) {
+	err := writeRunPin(ctx, s.git, repo, runID, sha, true)
+	if err == nil {
+		return pinRef(runID), nil
+	}
+	var pinErr *runPinError
+	if !errors.As(err, &pinErr) {
+		return "", err
+	}
+	cur, readErr := s.git(ctx, repo, "rev-parse", "--verify", "--quiet", pinRef(runID)+"^{commit}")
+	if readErr != nil {
+		return "", err
+	}
+	if strings.TrimSpace(cur) == sha {
+		return pinRef(runID), nil
+	}
+	sibling := runID + "-rebased-" + sha
+	if err := writeRunPin(ctx, s.git, repo, sibling, sha, false); err != nil {
+		return "", err
+	}
+	return pinRef(sibling), nil
 }
