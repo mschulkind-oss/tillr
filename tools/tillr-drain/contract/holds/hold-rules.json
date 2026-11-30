@@ -594,6 +594,12 @@
     "mover": "the run from the earlier loop to finish; `tillr drain stop --end-runs` ends it"
   },
   {
+    "reason": "run-lost",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "the operator: the run's process vanished and no resumable session was confirmed; inspect the lane, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
+  },
+  {
     "reason": "run-processes-live",
     "class": "needs you",
     "where": "lane",

@@ -217,8 +217,8 @@ func (l *Loop) isRotatedLane(lane string) bool {
 	return slices.Contains(l.lanes(), lane)
 }
 
-func (l *Loop) hasInterruptedWork(ctx context.Context, w *pendingWork) (bool, error) {
-	return l.hasInterruptedWorkflowSession(ctx, w.Decision)
+func (l *Loop) failedSessionConfirmation(ctx context.Context, w *pendingWork) (string, error) {
+	return l.failedSessionConfirmationOf(ctx, w.Decision)
 }
 
 func (l *Loop) gatherReapEvidence(ctx context.Context, s *store.Store) (reapEvidence, error) {
@@ -226,7 +226,7 @@ func (l *Loop) gatherReapEvidence(ctx context.Context, s *store.Store) (reapEvid
 	return procguard.GatherReapEvidence(ctx, s, procguard.GatherHost[*pendingWork]{
 		StorePath: l.cfg.Store, CurrentSessionID: l.currentSessionID, IsActive: l.isActive,
 		IsRotatedLane: func(lane string) bool { return l.isRotatedLane(lane) || !isPoolLaneName(lane) }, IsDocumentDesk: documentDesk, ReadPending: readPendingViews,
-		TerminalRecord: terminalRecord, HasInterruptedWorkflowSession: l.hasInterruptedWork,
+		TerminalRecord: terminalRecord, FailedSessionConfirmation: l.failedSessionConfirmation,
 		RunOutputFiles: locatorFunc(locator),
 	})
 }
@@ -239,11 +239,15 @@ func (l *Loop) reapDeadLoopRuns(ctx context.Context, tx *store.Tx, at time.Time,
 	})
 }
 
-func (l *Loop) hasInterruptedWorkflowSession(ctx context.Context, d Decision) (bool, error) {
-	if ok, err := l.canCheckInterruptedSession(ctx, d); !ok || err != nil {
-		return false, err
+func (l *Loop) failedSessionConfirmationOf(ctx context.Context, d Decision) (string, error) {
+	ok, err := l.canCheckInterruptedSession(ctx, d)
+	if err != nil {
+		return "", err
 	}
-	return procguard.HasInterruptedWorkflowSession(l.cfg.Root, d.RunRequest.RunID, l.laneDirPath(d.LaneID), l.laneTarget(d.LaneID), BriefFile)
+	if !ok {
+		return procguard.NoSavedSession(len(d.Parallel) != 0), nil
+	}
+	return procguard.FailedSessionConfirmation(l.cfg.Root, d.RunRequest.RunID, l.laneDirPath(d.LaneID), l.laneTarget(d.LaneID), BriefFile)
 }
 
 func (l *Loop) canCheckInterruptedSession(ctx context.Context, d Decision) (bool, error) {

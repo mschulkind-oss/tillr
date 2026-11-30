@@ -71,6 +71,7 @@ type pendingWork struct {
 	ReleasePending string         `json:"release_pending,omitempty"`
 
 	ResumeAfterRestart   bool      `json:"-"`
+	RunLost              string    `json:"-"`
 	DesignQuotaBackend   string    `json:"-"`
 	ReopenedPausedJudge  bool      `json:"-"`
 	LaneBusyByOther      bool      `json:"-"`
@@ -379,7 +380,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				// Standalone resume after examination settled stays unowned.
 				resumingOwner = nil
 			}
-			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart = false, false, false, false
+			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.RunLost = false, false, false, false, ""
 			work.Owner, work.Examiner, work.Candidate, work.DirtyHold, work.RepairHold, work.GateStall = resumingOwner, nil, nil, nil, nil, nil
 			work.examinationStartedAt = time.Time{}
 		case examinationClaimedKind:
@@ -454,7 +455,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				if err := json.Unmarshal(e.Payload, &interrupted); err != nil {
 					return err
 				}
-				work.Orphaned, work.ResumeAfterRestart = true, interrupted.ResumeAfterRestart
+				work.Orphaned, work.ResumeAfterRestart, work.RunLost = true, interrupted.ResumeAfterRestart, interrupted.RunLost
 			}
 		case redCapHeldKind:
 			if work := byRun[*e.ObjectID]; work != nil {
@@ -851,6 +852,13 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 	d := work.Decision
 	d.From, d.To = "running", ""
 	d.Action, d.Reason = ActionHold, ReasonRunLive
+	if work.Orphaned && work.RunLost != "" && !work.BoundaryFailed && !work.Ready && (d.Workflow != nil || len(d.Parallel) > 0) {
+		// The process vanished across a loop restart and no resumable session was
+		// confirmed. Starting it again from the beginning is not this loop's choice.
+		d.Action, d.Reason = ActionHold, ReasonRunLost+": "+work.RunLost
+		identifyDecision(&d)
+		return d, nil
+	}
 	if len(d.Parallel) > 0 && work.Orphaned && !work.BoundaryFailed {
 		leases, err := activeLeasesExcept(r, at, []string{d.LaneID}, exceptLane, exceptRunID)
 		if err != nil {

@@ -97,6 +97,7 @@ returned-with-evidence
 run-infra-exhausted
 run-link-missing
 run-live
+run-lost
 run-processes-live
 run-unjudged
 seat-degraded

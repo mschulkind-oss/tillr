@@ -41,7 +41,15 @@ type laneReleasedPayload struct {
 
 type orphanedRunEffectPayload struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
+	// RunLost states in words which confirmation of a resumable session failed for a
+	// run whose process vanished across a loop restart. A run that carries it is held
+	// as run-lost, not dispatched again from the start.
+	RunLost string `json:"run_lost,omitempty"`
 }
+
+// NotRecorded is how a field of a reclaimed run's terminal record that nobody
+// recorded is written.
+const NotRecorded = "not recorded"
 
 // LoopOwner identifies one OS process without mistaking a reused PID for it.
 // Domain binds the evidence to the boot and PID namespace where it was observed.
@@ -243,6 +251,9 @@ type ReapEvidence[W any] struct {
 	// A gap-capable serial workflow node with a staged session and output can
 	// continue even when its detached face vanished without a pause record.
 	RestartSessions map[string]bool
+	// LostSessions maps a prior-session run whose resumable session was not confirmed to
+	// the words naming the confirmation that failed.
+	LostSessions map[string]string
 	// Unlaunched marks serial claims interrupted before the loop even opened
 	// the run face's streams. No face could have started from those claims.
 	Unlaunched map[string]bool
@@ -306,15 +317,17 @@ type PendingWorkView[W any] struct {
 
 // GatherHost provides the loop capabilities needed by GatherReapEvidence.
 type GatherHost[W any] struct {
-	StorePath                     string
-	CurrentSessionID              func() string
-	IsActive                      func(runID string) bool
-	IsRotatedLane                 func(lane string) bool
-	IsDocumentDesk                func(lane string) bool
-	ReadPending                   func(r *store.Reader) ([]PendingWorkView[W], error)
-	TerminalRecord                func(r *store.Reader, runID string) (*run.Record, error)
-	HasInterruptedWorkflowSession func(ctx context.Context, raw W) (bool, error)
-	RunOutputFiles                func(runID string) []string
+	StorePath        string
+	CurrentSessionID func() string
+	IsActive         func(runID string) bool
+	IsRotatedLane    func(lane string) bool
+	IsDocumentDesk   func(lane string) bool
+	ReadPending      func(r *store.Reader) ([]PendingWorkView[W], error)
+	TerminalRecord   func(r *store.Reader, runID string) (*run.Record, error)
+	// FailedSessionConfirmation names, in words, the confirmation of a resumable
+	// session that failed (session_id, log, brief or worktree); "" means confirmed.
+	FailedSessionConfirmation func(ctx context.Context, raw W) (string, error)
+	RunOutputFiles            func(runID string) []string
 }
 
 // ReapTxHost provides the transactional capabilities needed by ReapDeadLoopRuns.
@@ -345,6 +358,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		Dead:            map[LoopOwner]bool{},
 		Prior:           map[string]string{},
 		RestartSessions: map[string]bool{},
+		LostSessions:    map[string]string{},
 		Unlaunched:      map[string]bool{},
 		Live:            map[string]bool{},
 		Faces:           map[string]bool{},
@@ -487,12 +501,14 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		}
 		for id, work := range priorWork {
 			if !ev.Live[id] {
-				if ready, err := h.HasInterruptedWorkflowSession(ctx, work.Raw); err != nil {
+				if failed, err := h.FailedSessionConfirmation(ctx, work.Raw); err != nil {
 					return ev, err
-				} else if ready {
+				} else if failed == "" {
 					ev.RestartSessions[id] = true
 				} else if !work.HasParallel && MissingRunStreams(h.RunOutputFiles, id) {
 					ev.Unlaunched[id] = true
+				} else if work.HasWorkflow || work.HasParallel {
+					ev.LostSessions[id] = failed
 				}
 			}
 		}
@@ -806,10 +822,15 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		markOrphaned := func() error {
 			effect := orphanedRunEffectPayload{ResumeAfterRestart: priorSession && ev.RestartSessions[id]}
+			if priorSession && !effect.ResumeAfterRestart {
+				effect.RunLost = ev.LostSessions[id]
+			}
 			if err := h.AppendEffect(tx, LoopOrphanedKind, id, effect, at); err != nil {
 				return err
 			}
-			if priorSession && !effect.ResumeAfterRestart && ev.Reclaimed != nil {
+			if effect.RunLost != "" && ev.Reclaimed != nil {
+				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: holding run %s on %s as run-lost: its run face vanished across the loop restart and %s\n", id, work.LaneID, effect.RunLost))
+			} else if priorSession && !effect.ResumeAfterRestart && ev.Reclaimed != nil {
 				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: restarting run %s on %s: its run face vanished across the loop restart and no resumable session was confirmed\n", id, work.LaneID))
 			}
 			return nil
@@ -885,17 +906,21 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				if work.StampedBackend != "" {
 					backend = work.StampedBackend
 				}
+				// A field nobody recorded is written as not recorded. It is never taken from
+				// the request or from now: the run face died without saying it.
 				if seat == "" {
-					seat = work.StampedSeat
-				}
-				if workflow == "" {
-					workflow = work.StampedWorkflow
+					seat = NotRecorded
 				}
 				if node == "" {
-					node = work.StampedNode
+					node = NotRecorded
 				}
 				if startedAt == "" {
-					startedAt = at.UTC().Format(time.RFC3339)
+					// The store holds only a number for the start, so the earliest recorded
+					// fact stands in: the time the run was resumed. Never now.
+					startedAt, err = ResumeRecordedAt(tx.Reader(), id)
+					if err != nil {
+						return err
+					}
 				}
 				if usage != nil && usage.Tokens == nil && usage.CostUSD == nil && usage.Details == nil {
 					usage = nil
@@ -1007,6 +1032,15 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 	return nil
 }
 
+// ResumeRecordedAt reads when the run's latest resume was recorded, as an RFC 3339 time.
+func ResumeRecordedAt(r *store.Reader, id string) (string, error) {
+	var ts int64
+	if err := r.QueryRow(`SELECT ts FROM events WHERE object_type='run' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`, id, run.ResumeKind).Scan(&ts); err != nil {
+		return "", err
+	}
+	return time.UnixMilli(ts).UTC().Format(time.RFC3339), nil
+}
+
 func RunHasActiveResume(r *store.Reader, id string) (bool, error) {
 	var latest string
 	err := r.QueryRow(`SELECT kind FROM events WHERE object_type='run' AND object_id=? AND kind IN (?,?) ORDER BY seq DESC LIMIT 1`, id, run.ResumeKind, run.FinishKind).Scan(&latest)
@@ -1036,25 +1070,39 @@ func MissingRunStreams(locate func(runID string) []string, id string) bool {
 	return len(paths) > 0
 }
 
-// HasInterruptedWorkflowSession checks local staging outside the write
-// transaction. A staged id alone is not evidence that a worker ever started.
-func HasInterruptedWorkflowSession(root, id, lane, laneTarget, briefFile string) (bool, error) {
+// NoSavedSession names the failed session_id confirmation for a run that is not a
+// single workflow node saved at a gap, so has no session to continue.
+func NoSavedSession(parallel bool) string {
+	if parallel {
+		return "session_id: a read-only parallel node keeps no resumable session"
+	}
+	return "session_id: the run has no session saved at a gap to continue"
+}
+
+// FailedSessionConfirmation checks local staging outside the write transaction and
+// names, in words, the first confirmation that failed: the worktree, the log, the
+// brief or the session_id. "" means the session is confirmed. A staged id alone is
+// not evidence that a worker ever started.
+func FailedSessionConfirmation(root, id, lane, laneTarget, briefFile string) (string, error) {
 	if info, err := os.Stat(laneTarget); err != nil || !info.IsDir() {
-		return false, nil
+		return "worktree: the lane's worktree " + laneTarget + " is not a directory", nil
 	}
 	log, err := os.Stat(filepath.Join(lane, id+".log"))
 	if err != nil || log.Size() == 0 {
-		return false, nil
+		return "log: the run's log " + id + ".log is missing or empty", nil
 	}
 	if _, err := os.Stat(filepath.Join(lane, briefFile)); err != nil {
-		return false, nil
+		return "brief: the brief " + briefFile + " is missing from the lane", nil
 	}
 	session, err := drainmodel.ReadSessionID(lane)
 	if err != nil || session == "" {
-		return false, nil
+		return "session_id: the lane records no session id", nil
 	}
 	// A reused lane's session file is not proof of ownership. Staging archived
 	// the session of this exact run before handing it off.
 	stagedSession, err := drainmodel.ReadSessionID(drainmodel.RunDir(root, id))
-	return err == nil && session == stagedSession, nil
+	if err != nil || session != stagedSession {
+		return "session_id: the lane's session id is not the one staged for this run", nil
+	}
+	return "", nil
 }

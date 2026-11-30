@@ -62,6 +62,7 @@ const (
 	ReasonAgentLimit              = "agent-limit"
 	ReasonWorktreeBound           = "worktree-bound"
 	ReasonRunLive                 = "run-live"
+	ReasonRunLost                 = "run-lost"
 	ReasonNoFence                 = "no-fence"
 	ReasonForkHeld                = "fork-held"
 	ReasonPathHeld                = "shared-path-held"

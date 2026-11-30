@@ -60,6 +60,7 @@ const (
 	ReasonAgentLimit              = drainmodel.ReasonAgentLimit
 	ReasonWorktreeBound           = drainmodel.ReasonWorktreeBound
 	ReasonRunLive                 = drainmodel.ReasonRunLive
+	ReasonRunLost                 = drainmodel.ReasonRunLost
 	ReasonNoFence                 = drainmodel.ReasonNoFence
 	ReasonForkHeld                = drainmodel.ReasonForkHeld
 	ReasonPathHeld                = drainmodel.ReasonPathHeld

@@ -93,7 +93,14 @@ func (l *Loop) reapParallel(ctx context.Context, tx *store.Tx, work *pendingWork
 				*at.Reclaimed = append(*at.Reclaimed, "loop: restarting reader run "+id+" on "+d.LaneID+": its run face vanished without a saved pause\n")
 			}
 		}
-		return true, appendEffect(tx, loopOrphanedKind, d.RunRequest.RunID, struct{}{}, l.cfg.Now())
+		effect := orphanedRunEffect{}
+		if prior := at.Prior[d.RunRequest.RunID]; prior != "" && prior == work.LoopID {
+			effect.RunLost = at.LostSessions[d.RunRequest.RunID]
+		}
+		if effect.RunLost != "" && at.Reclaimed != nil {
+			*at.Reclaimed = append(*at.Reclaimed, "loop: holding reader run "+d.RunRequest.RunID+" on "+d.LaneID+" as run-lost: its run face vanished across the loop restart and "+effect.RunLost+"\n")
+		}
+		return true, appendEffect(tx, loopOrphanedKind, d.RunRequest.RunID, effect, l.cfg.Now())
 	}
 	return true, nil
 }

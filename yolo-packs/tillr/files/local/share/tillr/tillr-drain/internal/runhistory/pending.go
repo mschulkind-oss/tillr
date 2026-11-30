@@ -58,6 +58,8 @@ func init() {
 
 type OrphanedRunEffect struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
+	// RunLost names in words the confirmation that failed; the run is held, not restarted.
+	RunLost string `json:"run_lost,omitempty"`
 }
 
 func AppendEffect(tx *store.Tx, kind, id string, value any, at time.Time) error {

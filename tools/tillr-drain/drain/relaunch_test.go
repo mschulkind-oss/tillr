@@ -2,12 +2,14 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -520,6 +522,18 @@ func TestResumedWorkflowNodeKilledByRelaunchMarksInterruptedAndPreservesCommit(t
 		}
 		if outcome != "interrupted" {
 			t.Fatalf("node_runs.outcome = %q, want interrupted", outcome)
+		}
+		// S12: the reclaimed record never invents what the run face did not record.
+		var seat, node sql.NullString
+		var startedMS int64
+		if err := r.QueryRow(`SELECT seat, node, started_at FROM runs WHERE run_id = ?`, req.RunID).Scan(&seat, &node, &startedMS); err != nil {
+			return err
+		}
+		if seat.String != "not recorded" || node.String != "not recorded" {
+			t.Fatalf("reclaimed run seat=%q node=%q, want not recorded", seat.String, node.String)
+		}
+		if want := l.cfg.Now().UTC().Truncate(time.Second).UnixMilli(); startedMS != want {
+			t.Fatalf("reclaimed run started_at = %d, want the recorded %d", startedMS, want)
 		}
 		return nil
 	}); err != nil {
