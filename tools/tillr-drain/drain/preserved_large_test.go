@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -131,8 +132,16 @@ func TestPreservationKeepsThousandsOfFiles(t *testing.T) {
 			}
 			fixtureRead(t, f, func(r *store.Reader) error {
 				rows, err := ReadPreservedWork(r)
-				if err == nil && (len(rows) != 1 || rows[0].Ref != ref || len(rows[0].Files) != count) {
+				if err == nil && (len(rows) != 1 || rows[0].Ref != ref) {
 					t.Fatalf("wrong preservation event: %d records", len(rows))
+				}
+				if err == nil {
+					// The event carries the capped list, the true total and the omitted
+					// count; the full list is the ref's commit message, checked above.
+					got := rows[0]
+					if len(got.Files) != preserved.MaxEventFiles || got.FilesTotal != count || got.FilesOmitted != count-preserved.MaxEventFiles || len(saved.Files) != got.FilesTotal {
+						t.Fatalf("event files = %d, total %d, omitted %d; record holds %d", len(got.Files), got.FilesTotal, got.FilesOmitted, len(saved.Files))
+					}
 				}
 				return err
 			})

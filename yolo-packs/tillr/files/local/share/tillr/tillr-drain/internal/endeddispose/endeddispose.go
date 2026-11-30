@@ -61,6 +61,9 @@ func ReadDisposed(r *store.Reader) (map[string]Disposed, error) {
 	}
 	out := map[string]Disposed{}
 	for _, e := range events {
+		if e.Kind != DisposedKind {
+			continue
+		}
 		var d Disposed
 		if err := json.Unmarshal(e.Payload, &d); err != nil {
 			return nil, err
@@ -225,6 +228,9 @@ func ReadPrunedRuns(r *store.Reader) (map[string]bool, error) {
 	}
 	out := map[string]bool{}
 	for _, e := range events {
+		if e.Kind != PrunedKind {
+			continue
+		}
 		var p Pruned
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return nil, err

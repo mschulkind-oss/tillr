@@ -136,6 +136,9 @@ func ReadEndedWork(r *store.Reader) ([]EndedWorkSaved, error) {
 	}
 	out := []EndedWorkSaved{}
 	for _, e := range events {
+		if e.Kind != EndedKind {
+			continue
+		}
 		var p EndedWorkSaved
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return nil, err
