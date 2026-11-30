@@ -103,6 +103,12 @@ the one that holds:
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
 | `access` | Access outside the repository is missing: a host credential, subscription, spending limit, or host setting | `MISSING:` what access outside the repository is needed and what needs it; `EVIDENCE:` the command output or refusal showing it is missing | The item is held for the owner in the same pass with your words as the question, and no design run is dispatched |
 
+You cannot change what other lanes, gates, and proofs are doing. Do not wait or poll for
+the machine to become idle, for another run to end, or for an outside resource to appear.
+When a criterion cannot be met without such a condition, end at once with the obstacle
+kind that fits (`owner` when only a person can arrange the condition, `definition` when
+the criterion itself assumes it), stating the condition you need.
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

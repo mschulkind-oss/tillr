@@ -151,6 +151,12 @@ merge conflict, a test that fails, a suite that takes long, and work not
 yet done. An obstacle the loop cannot confirm (a `trunk` claim the base replay does not
 reproduce, for instance) comes back to this run with what the loop found.
 
+You cannot change what other lanes, gates, and proofs are doing. Do not wait or poll for
+the machine to become idle, for another run to end, or for an outside resource to appear.
+When a criterion cannot be met without such a condition, end at once with the obstacle
+kind that fits (`owner` when only a person can arrange the condition, `definition` when
+the criterion itself assumes it), stating the condition you need.
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

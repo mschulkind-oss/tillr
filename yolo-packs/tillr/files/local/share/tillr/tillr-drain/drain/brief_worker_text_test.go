@@ -1,10 +1,14 @@
 package drain
 
 import (
+	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 // A rendered brief is read by a worker that nobody answers, so everything in it is
@@ -50,4 +54,65 @@ func TestARenderedBriefIsAddressedToAnUnattendedWorker(t *testing.T) {
 			t.Fatalf("Report shape does not state %q:\n%s", want, shape)
 		}
 	}
+}
+
+func TestStagedWorkerBriefForbidsPollingForMachineOrOutsideCondition(t *testing.T) {
+	backends := filepath.Join("..", "..", "tillr-run", "backends")
+	wantPhrases := []string{
+		"cannot change what other lanes, gates, and proofs are doing",
+		"Do not wait or poll for",
+		"machine to become idle, for another run to end, or for an outside resource to appear",
+		"end at once with the obstacle",
+		"`owner`",
+		"`definition`",
+	}
+	for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
+		t.Run(capability, func(t *testing.T) {
+			ctx := context.Background()
+			f := newRefusalLoopFixture(t, "item-a")
+			stager := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join(backends, "brief-template.md")}
+			l := f.loop(t, &continuationSteps{}, stager)
+			d := f.decisions()[0]
+			adapter := filepath.Join(backends, "pi", "run-pi")
+			d.RunRequest.Command = []string{adapter}
+			l.endingCapabilities = map[string]string{adapter: capability}
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			staged, err := l.stageDispatches(ctx, []Decision{d}, base, &LoopResult{})
+			if err != nil || len(staged) != 1 {
+				t.Fatalf("stage: %v %v", staged, err)
+			}
+			raw, err := os.ReadFile(filepath.Join(l.laneDirPath(d.LaneID), BriefFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			brief := string(raw)
+			for _, want := range wantPhrases {
+				if !strings.Contains(brief, want) {
+					t.Fatalf("staged %s brief missing %q:\n%s", capability, want, brief)
+				}
+			}
+		})
+	}
+	t.Run("non-landing", func(t *testing.T) {
+		recorded := refusalStagedItem("item-a")
+		spec := refusalSpec(recorded.ItemID)
+		values, err := briefValuesFor(recorded, spec, "/wt", "plain", strings.Repeat("0", 40), "/lane/durable", time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		values = append(values, briefValue{placeholder: "DURABLE_DIR", text: "/lane/durable"})
+		template, err := filepath.Abs(filepath.Join(backends, "brief-template-non-landing.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered, err := renderBrief(template, recorded.ItemID, values)
+		if err != nil {
+			t.Fatalf("rendering non-landing template: %v", err)
+		}
+		for _, want := range wantPhrases {
+			if !strings.Contains(rendered, want) {
+				t.Fatalf("rendered non-landing brief missing %q:\n%s", want, rendered)
+			}
+		}
+	})
 }
