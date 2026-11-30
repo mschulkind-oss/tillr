@@ -12,7 +12,7 @@ summary: "Surveyed at commit c02604349855: nothing from tillr-early-design-landi
 # A question and its design reach the trunk ahead of their item — implementation plan
 
 **Design:** [`tillr-early-design-landing.md`](./tillr-early-design-landing.md)
-**Design stamped at:** `3db19819a18c694e2702e69f33d1eaa06f4b4035`
+**Design stamped at:** `0c29416eb699f021c03f1a34394e2f23fb452b04`
 **Tree surveyed at:** `c02604349855` (2026-11-29)
 
 Only [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1) (and parent rulings [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6) and `D-DR2` in [`tillr-diff-review.md`](./tillr-diff-review.md#decision-ledger)) are owner rulings. [`D-EL1`](./tillr-early-design-landing.md#D-EL1) through [`D-EL7`](./tillr-early-design-landing.md#D-EL7), [`OQ-EL2`](./tillr-early-design-landing.md#OQ-EL2), and the task cuts, package boundaries, store columns, and conflict fields below are the designer's engineering decisions, which the owner may overturn. [`OQ-EL3`](./tillr-early-design-landing.md#OQ-EL3) remains blocked until giving an item up is designed; per [Section 7](./tillr-early-design-landing.md#7-an-item-that-is-given-up), closing an item leaves early-landed documents on the trunk, so zero open questions hold tasks `el1` through `el6`.

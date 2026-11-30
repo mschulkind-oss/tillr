@@ -12,7 +12,7 @@ summary: "Seven companion-plan tasks (rj1 through rj4, rj5-design, rj5, and rj6)
 # Implementation plan: review rules
 
 **Design:** [`tillr-review-rules.md`](./tillr-review-rules.md)
-**Design stamped at:** `f766af3511c9ed07574b5e752f9360da770e61a5`
+**Design stamped at:** `1671e2c6eda45156b97419589cdeff0800416736`
 **Tree surveyed at:** `00d712f48ab7`
 
 **Owner rulings vs. designer decisions.** Only [`OQ-RJ1`](./tillr-review-rules.md#OQ-RJ1) through [`OQ-RJ4`](./tillr-review-rules.md#OQ-RJ4) (recorded verbatim in `c92f06c1` on 2026-11-20), together with the inherited owner rulings in [`tillr-diff-review.md`](./tillr-diff-review.md#decision-ledger) (`D-DR1`, `D-DR2`, [`OQ-DR1`](./tillr-diff-review.md#OQ-DR1), [`OQ-DR2`](./tillr-diff-review.md#OQ-DR2)) and [`tillr-design-document-check.md`](./tillr-design-document-check.md#decision-ledger) (`D-DP1`, `D-DP2`, `D-DP13`, [`OQ-DP1`](./tillr-design-document-check.md#OQ-DP1) through [`OQ-DP4`](./tillr-design-document-check.md#OQ-DP4)), are owner rulings. Every concrete mechanism in [`D-RJ1`](./tillr-review-rules.md#D-RJ1) through [`D-RJ6`](./tillr-review-rules.md#D-RJ6) and every task boundary (`rj1` through `rj4`, `rj5-design`, `rj5`, and `rj6`), seat assignment, workflow choice, package layout, `.tillr.toml` and TOML rulebook schema, JSON verdict contract, dependency edge, verification command, and criterion in this companion plan is a **designer's decision that the owner may overturn**.
