@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -70,12 +71,30 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		return candidate, err
 	}
 	repairedSHA, err := recordedTrunkRepair(ctx, l.cfg.Root, mainSHA)
-	if err != nil || repairedSHA == "" || repairedSHA == candidate.BaseSHA {
+	if err != nil {
 		return candidate, err
 	}
-	older, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, repairedSHA)
-	if err != nil || !older {
-		return candidate, err
+	reason := ""
+	if repairedSHA != "" && repairedSHA != candidate.BaseSHA {
+		older, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, repairedSHA)
+		if err != nil {
+			return candidate, err
+		}
+		if older {
+			reason = fmt.Sprintf("trunk repaired at %s, newer than base %s", shortSHA(repairedSHA), shortSHA(candidate.BaseSHA))
+		}
+	}
+	if reason == "" {
+		// Trunk moved but no repair is newer: rebase only when trunk touched this candidate's files.
+		behind, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, mainSHA)
+		if err != nil || !behind {
+			return candidate, err
+		}
+		paths := pathclaims.CandidatePaths(l.cfg.Root, candidate.BaseSHA, candidate.HeadSHA, nil)
+		if !pathclaims.TrunkOverlaps(l.cfg.Root, candidate.BaseSHA, mainSHA, paths) {
+			return candidate, nil
+		}
+		reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
 	}
 	if _, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, candidate.BaseSHA); err != nil {
 		return candidate, l.abortCandidateRebase(ctx, candidate, mainSHA, err)
@@ -84,7 +103,6 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	if err != nil {
 		return candidate, err
 	}
-	oldBase := candidate.BaseSHA
 	oldHead := candidate.HeadSHA
 	candidate.BaseSHA = mainSHA
 	candidate.HeadSHA = head
@@ -115,8 +133,8 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 			return candidate, err
 		}
 	}
-	l.reportf("loop: pre-rebased %s onto %s before gate (trunk repaired at %s, newer than base %s)\n",
-		candidate.ItemID, shortSHA(mainSHA), shortSHA(repairedSHA), shortSHA(oldBase))
+	l.reportf("loop: pre-rebased %s onto %s before gate (%s)\n",
+		candidate.ItemID, shortSHA(mainSHA), reason)
 	return candidate, nil
 }
 

@@ -850,3 +850,66 @@ func TestPreRebaseRejudgmentAdvancesPastEndedFreshRunID(t *testing.T) {
 		t.Fatalf("judgeCandidate did not accept: refused=%v detail=%q", res.RefusedSteps, res.Detail)
 	}
 }
+
+// Trunk that modified a file the candidate also changed (no repair recorded) pre-rebases
+// the candidate before gating; hunks that conflict abort into conflictFix with no gate.
+func TestPreRebaseOverlappingTrunkFilesRebasesBeforeGate(t *testing.T) {
+	const text = "a\nb\nc\nd\ne\nf\ng\nh\ni\n"
+	for _, conflicting := range []bool{false, true} {
+		f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+		// A shared base whose later edits sit far apart unless the test makes them collide.
+		writeForkFile(t, filepath.Join(f.root, "shared.txt"), text)
+		runGit(t, f.root, "add", "shared.txt")
+		runGit(t, f.root, "commit", "-qm", "chore: shared file")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		runGit(t, c.Worktree, "reset", "-q", "--hard", base)
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), name), []byte(base+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		writeForkFile(t, filepath.Join(c.Worktree, "shared.txt"), "a\nb\nc\nd\ne\nf\ng\nh\ncandidate\n")
+		runGit(t, c.Worktree, "commit", "-qam", "candidate edits shared")
+		c.BaseSHA = base
+		c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+		trunkText := "trunk\nb\nc\nd\ne\nf\ng\nh\ni\n"
+		if conflicting {
+			trunkText = "a\nb\nc\nd\ne\nf\ng\nh\ntrunk\n"
+		}
+		writeForkFile(t, filepath.Join(f.root, "shared.txt"), trunkText)
+		runGit(t, f.root, "commit", "-qam", "chore: trunk edits shared")
+
+		var result LoopResult
+		_, landed, err := l.Verify(context.Background(), c, &result, nil)
+		if err != nil {
+			t.Fatalf("conflicting=%v: %v\n%s", conflicting, err, report.String())
+		}
+		if conflicting {
+			if landed || len(steps.gated) != 0 {
+				t.Fatalf("conflicting overlap: landed=%v gated=%+v\n%s", landed, steps.gated, report.String())
+			}
+			continue
+		}
+		if !landed || len(steps.gated) != 1 || steps.gated[0].BaseSHA == base {
+			t.Fatalf("overlap was not pre-rebased: landed=%v gated=%+v\n%s", landed, steps.gated, report.String())
+		}
+	}
+}
+
+// Trunk that modified only files disjoint from the candidate leaves it untouched.
+func TestPreRebaseDisjointTrunkFilesLeavesCandidateAlone(t *testing.T) {
+	f, l, steps, c, oldBase, report := ordinaryCandidateFixture(t)
+
+	writeForkFile(t, filepath.Join(f.root, "disjoint.txt"), "other work\n")
+	runGit(t, f.root, "add", "disjoint.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: disjoint landing")
+
+	var result LoopResult
+	if _, landed, err := l.Verify(context.Background(), c, &result, nil); err != nil || !landed {
+		t.Fatalf("Verify = %v, %v\n%s", landed, err, report.String())
+	}
+	if len(steps.gated) != 1 || steps.gated[0].BaseSHA != oldBase {
+		t.Fatalf("disjoint trunk change rebased the candidate: %+v", steps.gated)
+	}
+}

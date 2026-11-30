@@ -40,3 +40,9 @@ func TestConflictDesignClaimJoinsBodyDesignDocAndTrackedMatches(t *testing.T) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
 }
+
+func TestTrunkOverlapsExactPath(t *testing.T) {
+	if TrunkOverlaps("", "", "x", []string{"a"}) || TrunkOverlaps("", "a", "b", nil) {
+		t.Fatal("empty input reported an overlap")
+	}
+}

@@ -50,6 +50,21 @@ func CandidatePaths(root, base, head string, conflictReports []string) []string 
 	return boundary.ClaimCompanionPaths(dedupe(kept))
 }
 
+// TrunkOverlaps reports whether base..trunk modified any of paths (an exact-path
+// match). Paths are a candidate's CandidatePaths, which already leave out the shared
+// build outputs; a trunk diff that cannot be read reports no overlap.
+func TrunkOverlaps(root, base, trunk string, paths []string) bool {
+	if base == "" || trunk == "" || len(paths) == 0 {
+		return false
+	}
+	for _, p := range diff(root, base, trunk) {
+		if slices.Contains(paths, p) {
+			return true
+		}
+	}
+	return false
+}
+
 func diff(root, base, head string) []string {
 	key := root + "\x00" + base + "\x00" + head
 	diffMu.Lock()
