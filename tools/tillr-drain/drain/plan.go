@@ -1233,7 +1233,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				// Settle a completed node before holding the next one: its result is
 				// already work done, not a new dispatch. An unmet dependency holds the
 				// next step below instead of discarding the settled workflow.
-				invalid := ownerNextNode || item.State != def.Ready || p.questionState(item).reason != "" ||
+				// An answer-and-check workflow runs while its item is blocked on the conflict
+				// it answers; that is not a reason to release it.
+				conflictLive := work.Decision.BlockConflict != nil && item.State == def.Blocked && p.conflicts[item.ItemID].WaitingOn == "design"
+				invalid := ownerNextNode || (item.State != def.Ready && !conflictLive) || p.questionState(item).reason != "" ||
 					(pathHolder != "" && work.Ready && heldAfterCommit(item, work))
 				// The persisted graph, including source digests, owns this attempt.
 				// Editing its source does not invalidate or replace an in-flight node, and
@@ -1526,6 +1529,20 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonWorkflowInvalid + ": " + strings.SplitN(loadErr.Error(), "\n", 2)[0], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			} else {
 				decision = p.decide(routed, edges[item.ItemID])
+				conflictWorkflow := false
+				if c := decision.BlockConflict; c != nil && c.WaitingOn == "design" && c.TriageVersion == "" && isDispatch(decision) && decision.RunRequest != nil && decision.RunRequest.Backend != "command" {
+					cw, cwErr := conflictDesignWorkflow(root, tick.WorkflowDefaults, policy)
+					if cwErr != nil {
+						decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonWorkflowInvalid + ": " + strings.SplitN(cwErr.Error(), "\n", 2)[0], From: "held", Attempt: p.nextAttempt(item.ItemID)}
+						identifyDecision(&decision)
+						goto decisionReady
+					}
+					if cw != nil {
+						// The blocked item's own workflow_selections row stays untouched:
+						// the conflict's workflow rides the decision, not the selection.
+						w, resumeNode, reused, conflictWorkflow = cw, 0, nil, true
+					}
+				}
 				if decision.RunRequest != nil && decision.Returned != nil && decision.Returned.WorkerSession != nil && w != nil && !retainedGraph {
 					decision.RunRequest.SessionTurn = false
 					decision.RunRequest.ResumePrompt = ""
@@ -1542,7 +1559,7 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				} else if len(reused) > 0 {
 					resumeNode = 0
 				}
-				if w != nil && decision.RunRequest != nil && decision.BlockConflict == nil && decision.SplitCall == nil {
+				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil {
 					decision.Workflow = w
 					decision.NodeIndex = resumeNode
 					if useSplitDonor {

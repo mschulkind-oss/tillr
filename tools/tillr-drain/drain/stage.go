@@ -215,6 +215,9 @@ type StageSpec struct {
 	Returned          *ReturnedEnding
 	RetryCandidate    *RetryCandidate
 	preservedConflict *preservedConflict
+	// checkInputs are the files the read-only check of a conflict answer is staged with,
+	// as (name, body) pairs: the blocked item's statement and any prior contradictions.
+	checkInputs [][2]string
 	// RepeatedCall is the repeating-call ending this dispatch answers
 	// (Decision.RepeatedCall). A non-nil value appends its note to the brief.
 	RepeatedCall *RepeatedCall
@@ -792,6 +795,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	brief += guidance
 	fence := fenceText(recorded.AllowedPaths)
+	if conflictCheckNode(spec) {
+		if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
+			return err
+		}
+	}
 	brief, err = s.workflowNodeBrief(spec, brief, true, fence)
 	if err != nil {
 		return err
@@ -875,6 +883,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	if spec.BlockConflict != nil {
 		files = append(files, stagedFile{"conflict.json", mustJSON(spec.BlockConflict) + "\n"})
+	}
+	for _, in := range spec.checkInputs {
+		files = append(files, stagedFile{in[0], in[1]})
 	}
 	if spec.SplitCall != nil {
 		files = append(files, stagedFile{"split-call.json", mustJSON(spec.SplitCall) + "\n"})

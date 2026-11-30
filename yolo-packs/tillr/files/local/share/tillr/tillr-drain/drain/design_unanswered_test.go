@@ -382,3 +382,169 @@ func TestAnOwnerHoldTheRemovedCountWroteIsRaisedAgain(t *testing.T) {
 		t.Fatalf("the migration wrote again: %d event(s)", got-before)
 	}
 }
+
+// conflictAnswerFixture is designConflictFixture with the tracked conflict-answer@v1
+// workflow in the repository and the review seat mapped.
+func conflictAnswerFixture(t *testing.T, mapReview bool) (refusalLoopFixture, *Loop) {
+	t.Helper()
+	f, l := designConflictFixture(t)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "conflict-answer@v1.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(f.root, "config", "tillr", "workflows")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "conflict-answer@v1.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, f.root, "add", "config/tillr/workflows")
+	runGit(t, f.root, "commit", "-qm", "workflow")
+	if mapReview {
+		l.cfg.Policy.Seats["review"] = "fixture"
+		l.cfg.Policy.SeatLists["review"] = []string{"fixture"}
+	}
+	return f, l
+}
+
+func TestConflictDesignAttachesConflictAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		review    bool
+		defaults  map[string]string
+		workflow  string
+		holdMatch string
+	}{
+		{name: "default with review mapped", review: true, workflow: "conflict-answer"},
+		{name: "review unmapped falls back to single turn", review: false},
+		{name: "single-worker opts out", review: true, defaults: map[string]string{"conflict-design": "single-worker@v1"}},
+		{name: "explicit ref with review unmapped holds", review: false, defaults: map[string]string{"conflict-design": "conflict-answer@v1"}, holdMatch: "workflow-unknown-seat"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, l := conflictAnswerFixture(t, tc.review)
+			l.cfg.WorkflowDefaults = tc.defaults
+			p := decisionFor(t, l, "item-a")
+			d := p.decision
+			if tc.holdMatch != "" {
+				if d.Action != ActionHold || !strings.Contains(d.Reason, tc.holdMatch) {
+					t.Fatalf("want hold on %s: %+v", tc.holdMatch, d)
+				}
+				return
+			}
+			if d.Action != ActionDispatch || d.BlockConflict == nil {
+				t.Fatalf("not a conflict-design dispatch: %+v", d)
+			}
+			if d.SelectedWorkflow != "" || d.WorkflowSource != "" {
+				t.Fatalf("the conflict touched the item's workflow selection: %+v", d)
+			}
+			if tc.workflow == "" {
+				if d.Workflow != nil {
+					t.Fatalf("want single-turn conflict-design, got workflow %s", d.Workflow.Name)
+				}
+				return
+			}
+			if d.Workflow == nil || d.Workflow.Name != tc.workflow || d.NodeIndex != 0 || d.RunRequest.NodeID != "answer" || !strings.HasSuffix(d.RunRequest.RunID, "-n1") {
+				t.Fatalf("want conflict-answer node answer: %+v", d)
+			}
+		})
+	}
+}
+
+// The check of a conflict answer runs read-only on the answer's committed head, keeps the
+// item's original base, is staged with the conflict and the blocked item's statement, and
+// never reads the answer's narrative report.
+func TestConflictCheckStagesOnTheAnswerWithoutItsReport(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	_ = l
+	const itemID = "item-conflict-check"
+	answerRun := "run-" + itemID + "-a1-n1"
+	_, wt, _, _, head := stageFixtureItemDir(t, f, itemID, answerRun)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'criterion 1', 'open')`, itemID)
+		return err
+	})
+	// The fixture's worktree commit is the answer; the trunk commit it was cut from is the base.
+	itemBase := runGit(t, wt, "rev-parse", "HEAD~1")
+	w, err := loadWorkflow(filepath.Join("..", "..", ".."), conflictAnswerWorkflow, &Policy{Seats: map[string]string{"design": "x", "review": "x"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := filepath.Join(f.root, "brief-template.md")
+	writeCollectFile(t, tpl, "# {{ITEM_ID}}\n{{TASK}}\n")
+	reportPath := filepath.Join(f.root, "answer-report.md")
+	writeCollectFile(t, reportPath, "ANSWER NARRATIVE\n")
+	stager := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: tpl}
+	node := w.Stages[1]
+	checkRun := "run-" + itemID + "-a1-n2"
+	if err := stager.Stage(ctx, StageSpec{
+		ItemID: itemID, RunID: checkRun, LaneID: itemID, WorkingDir: WorktreeDir,
+		BaseSHA: head, ItemBaseSHA: itemBase, Continue: true, Node: &node,
+		BlockConflict:      &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design"},
+		PreviousReport:     reportPath,
+		PreviousReportText: "ANSWER NARRATIVE",
+	}); err != nil {
+		t.Fatalf("staging the check: %v", err)
+	}
+	if got := runGit(t, wt, "rev-parse", "HEAD"); got != head {
+		t.Fatalf("check staged on %s, want the answer's head %s", got, head)
+	}
+	runDir := RunDir(f.root, checkRun)
+	for _, name := range []string{"conflict.json", "statement.md"} {
+		if _, err := os.Stat(filepath.Join(runDir, name)); err != nil {
+			t.Fatalf("check input %s not staged: %v", name, err)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, ItemBaseSHAFile))
+	if err != nil || strings.TrimSpace(string(raw)) != itemBase {
+		t.Fatalf("item base = %q (%v), want %s", raw, err, itemBase)
+	}
+	brief, err := os.ReadFile(filepath.Join(runDir, BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(brief), "ANSWER NARRATIVE") || strings.Contains(string(brief), reportPath) {
+		t.Fatalf("the answer's report reached the check's brief:\n%s", brief)
+	}
+	if !strings.Contains(string(brief), "conflict.json") {
+		t.Fatalf("the brief does not name the conflict:\n%s", brief)
+	}
+}
+
+// Advancing from answer to check keeps the conflict the answer was dispatched for.
+func TestAdvanceFromConflictAnswerKeepsTheConflict(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &LaneStager{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+	})
+	ctx := context.Background()
+	if err := l.stageLanes(ctx); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	wf := &Workflow{Name: "conflict-answer", Version: 1, Stages: []WorkflowStage{
+		{ID: "answer", Seat: "design", Kind: "agent", Access: "write"},
+		{ID: "check", Seat: "review", Kind: "agent", Access: "read_only"},
+	}, Edges: []WorkflowEdge{{From: "answer", To: "check"}}}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES('item-a',1,'answer','run-item-a-a1-n1','passed')`)
+		return err
+	})
+	d := Decision{
+		ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch, Attempt: 1,
+		Workflow: wf, NodeIndex: 0, NodeBaseSHA: base, ConflictID: "conflict-1",
+		BlockConflict: &item.Conflict{ConflictID: "conflict-1", WaitingOn: "design"},
+		RunRequest:    &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-item-a-a1-n1", Backend: "fixture", WorkingDir: WorktreeDir},
+	}
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture", "review": "fixture"}
+	if err := l.advanceNode(ctx, d, base, ""); err != nil {
+		t.Fatalf("advanceNode: %v", err)
+	}
+	w := advancedWork(t, f)
+	if w.Decision.BlockConflict == nil || w.Decision.ConflictID != "conflict-1" || w.Decision.NodeIndex != 1 {
+		t.Fatalf("check lost the conflict: %+v", w.Decision)
+	}
+}

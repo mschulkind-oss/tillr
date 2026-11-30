@@ -346,7 +346,9 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.RetryCandidate = nil
 	next.RepeatedCall = nil
 	next.WorkerSessionReason = ""
-	next.ConflictID = ""
+	if d.BlockConflict == nil {
+		next.ConflictID = ""
+	}
 	if classificationNode(d.Workflow.Stages[d.NodeIndex]) {
 		delivery, err := l.recordedDelivery(ctx, d.ItemID)
 		if err != nil {

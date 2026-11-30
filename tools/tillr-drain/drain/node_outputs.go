@@ -185,7 +185,7 @@ func (l *Loop) proposalPredecessorReport(ctx context.Context, d Decision) (strin
 			return "", "", nil
 		}
 	}
-	if len(paths) == 0 && d.PreviousReport != "" {
+	if len(paths) == 0 && d.PreviousReport != "" && d.BlockConflict == nil {
 		paths = append(paths, d.PreviousReport)
 		if raw, err := os.ReadFile(d.PreviousReport); err == nil {
 			if strings.TrimSpace(string(raw)) != "" {

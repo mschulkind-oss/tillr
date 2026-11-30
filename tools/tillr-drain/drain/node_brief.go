@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path"
@@ -8,11 +9,58 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // build-pieces expands its repeated "piece" stage into the planned work nodes.
 func plannedWritePiece(node WorkflowStage) bool {
 	return node.Kind == "agent" && node.Access == "write" && path.Base(node.CopiesOf) == "piece"
+}
+
+// designCauseAnswerContradiction is the cause of a design-unanswered record written when a
+// conflict answer's check found a contradiction.
+const designCauseAnswerContradiction = "answer-contradiction"
+
+// conflictCheckNode answers whether spec stages the read-only check of a conflict answer.
+func conflictCheckNode(spec StageSpec) bool {
+	return spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" && spec.Node != nil && spec.Node.Access == "read_only"
+}
+
+// conflictCheckInputs answers the files a conflict answer's check is staged with besides
+// conflict.json: the blocked item's statement (scope context only) and, on a re-check,
+// the answer-contradiction records already on this conflict's chain.
+func (s *LaneStager) conflictCheckInputs(ctx context.Context, spec StageSpec, recorded stagedItem, requestWords []byte) ([][2]string, error) {
+	statement := taskSection(recorded)
+	if requestWords != nil {
+		statement = recorded.Title + "\n\n" + string(requestWords)
+	}
+	inputs := [][2]string{{"statement.md", statement + "\n"}}
+	if s.Store == "" {
+		return inputs, nil
+	}
+	db, err := store.OpenRead(ctx, s.Store)
+	if err != nil {
+		return nil, Externalf("opening the store for prior contradictions: %v", err)
+	}
+	defer db.Close()
+	var marks map[string][]designUnanswered
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		marks, err = readDesignUnanswered(r)
+		return err
+	}); err != nil {
+		return nil, Externalf("reading prior contradictions: %v", err)
+	}
+	var prior []designUnanswered
+	for _, m := range marks[spec.BlockConflict.ConflictID] {
+		if m.Cause == designCauseAnswerContradiction {
+			prior = append(prior, m)
+		}
+	}
+	if len(prior) > 0 {
+		inputs = append(inputs, [2]string{"prior-contradictions.json", mustJSON(prior) + "\n"})
+	}
+	return inputs, nil
 }
 
 // workflowNodeBrief supplies node instructions and wired files for both lane layouts.
@@ -120,11 +168,20 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			brief += "Input " + name + " from node " + input.Producer + ": " + input.Path + "\n"
 		}
 	}
+	if conflictCheckNode(spec) {
+		runDir := RunDir(s.Root, spec.RunID)
+		brief += "Conflict record: " + filepath.Join(runDir, "conflict.json") + "\n"
+		for _, in := range spec.checkInputs {
+			brief += "Staged input " + in[0] + ": " + filepath.Join(runDir, in[0]) + "\n"
+		}
+		brief += "The answer's own report is withheld: judge the committed diff (item base to HEAD) and the tree, not the author's account of it.\n"
+	}
 	// Preserve report-only workflows; explicit inputs receive only their wired files.
-	if len(spec.Node.Inputs) == 0 && spec.PreviousReport != "" {
+	// A conflict answer's check never reads the answer's narrative report.
+	if len(spec.Node.Inputs) == 0 && spec.PreviousReport != "" && spec.BlockConflict == nil {
 		brief += "Read the previous node report: " + spec.PreviousReport + "\n"
 	}
-	if len(spec.Node.Inputs) == 0 && strings.TrimSpace(spec.PreviousReportText) != "" {
+	if len(spec.Node.Inputs) == 0 && strings.TrimSpace(spec.PreviousReportText) != "" && spec.BlockConflict == nil {
 		brief += "\nPrevious node report:\n" + quoteBriefLines(spec.PreviousReportText) + "\n"
 	}
 	return brief, nil

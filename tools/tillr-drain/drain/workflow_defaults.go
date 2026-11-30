@@ -165,3 +165,24 @@ WHERE workflow_selections.judge_attempt <> excluded.judge_attempt AND (workflow_
 		d.ItemID, d.SelectedWorkflow, d.WorkflowSource, graph, revised, d.Attempt)
 	return err
 }
+
+const (
+	conflictDesignSeat       = "conflict-design"
+	conflictAnswerWorkflow   = "conflict-answer@v1"
+	conflictAnswerReviewSeat = "review"
+)
+
+// conflictDesignWorkflow answers the workflow a conflict-design dispatch runs, or nil for
+// the single-turn design run. An explicit workflows.default["conflict-design"] wins
+// (single-worker@v1 opts out); otherwise conflict-answer@v1 attaches whenever the policy
+// maps the review seat, and an unmapped review seat falls back to the single turn.
+// It never reads or writes workflow_selections: that row is the blocked item's own.
+func conflictDesignWorkflow(root string, defaults map[string]string, policy *Policy) (*Workflow, error) {
+	if ref := defaults[conflictDesignSeat]; ref != "" {
+		return loadDefaultWorkflow(root, conflictDesignSeat, ref, policy)
+	}
+	if policy == nil || policy.Seats[conflictAnswerReviewSeat] == "" {
+		return nil, nil
+	}
+	return loadWorkflow(root, conflictAnswerWorkflow, policy)
+}
