@@ -1,0 +1,53 @@
+package drain_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/drain"
+)
+
+func TestStageDesignSubagentPolicy(t *testing.T) {
+	var pol drain.Policy
+	doc := `{"default_backend":"b","seats":{"design":"d","build":"b","scout":"s"},
+	"backends":{"b":{"adapter":"run-pi","model":"v/build","effort":"high"},
+	"d":{"adapter":"run-pi","model":"v/frontier","effort":"high"},
+	"s":{"adapter":"run-pi","model":"v/small","effort":"low"}}}`
+	if err := json.Unmarshal([]byte(doc), &pol); err != nil {
+		t.Fatal(err)
+	}
+	for _, seat := range []string{"design", "build"} {
+		f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "docs/"))
+		spec := f.spec("lane-1")
+		spec.Policy = &pol
+		spec.Node = &drain.WorkflowStage{ID: "work", Seat: seat, Access: "write"}
+		if err := f.stager().Stage(context.Background(), spec); err != nil {
+			t.Fatalf("%s: %v", seat, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", "subagent-policy.json"))
+		if seat == "build" {
+			if err == nil {
+				t.Fatalf("build run staged a subagent policy: %s", raw)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Allowed []string `json:"allowed_agents"`
+			Agents  map[string]struct {
+				Model string `json:"model"`
+			} `json:"agents"`
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Allowed) != 3 || got.Agents["scout"].Model != "v/small" {
+			t.Fatalf("staged policy %s", raw)
+		}
+	}
+}

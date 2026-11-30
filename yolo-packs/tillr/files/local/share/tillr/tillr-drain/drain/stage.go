@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -859,6 +860,17 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		{SessionIDFile, sessionID + "\n"},
 		{endingCapabilityFile, capability + "\n"},
 		{braceLiteralsFile, strconv.Itoa(braceLiteralCount(brief)) + "\n"},
+	}
+	// A design run (and a read-only plan run) may spawn only read-only scouts, pinned
+	// to the scout seat's route; the adapters read this file and enforce it at spawn.
+	if sub, ok := policy.CompileSubagentPolicy(spec.Policy, stagedSeat(recorded, spec), stagedAccess); ok {
+		files = append(files, stagedFile{policy.SubagentPolicyFile, string(policy.SubagentPolicyJSON(sub))})
+	} else {
+		// The lane is reused: an earlier design run's policy must not bind this run.
+		path := filepath.Join(metadataDir, policy.SubagentPolicyFile)
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return Externalf("clearing %s: %v", path, err)
+		}
 	}
 	if spec.BlockConflict != nil {
 		files = append(files, stagedFile{"conflict.json", mustJSON(spec.BlockConflict) + "\n"})

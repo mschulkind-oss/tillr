@@ -256,6 +256,36 @@ if [ -n "$goal_base" ] && [ -r "$capability" ] && [ "$(cat "$capability")" = cal
     fi
 fi
 
+# --- the run-scoped subagent policy -----------------------------------------------
+#
+# A staged `subagent-policy.json` (tillr-drain internal/policy, CompileSubagentPolicy) names
+# the read-only roles this run may delegate to and the Tier-1 model they run on. They become
+# `--agents` definitions limited to read-only tools, each pinned to the policy's route for
+# this harness. Fail-open: no file or no node leaves the run's ambient agents.
+agents_json=
+subagent_policy=$(lane_path "$brief" subagent-policy.json)
+if [ -r "$subagent_policy" ] && command -v node >/dev/null 2>&1; then
+    agents_json=$(node -e '
+const fs = require("node:fs");
+const policy = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const agents = {};
+for (const role of policy.allowed_agents || []) {
+  const entry = (policy.agents || {})[role] || {};
+  const route = [entry].concat(entry.fallbacks || []).find((r) => r.adapter === "claude" && r.model);
+  const def = {
+    description: "Read-only " + role + ": searches and reads the tree and reports findings; never writes.",
+    prompt: "You are a read-only " + role + ". Search and read as asked, report findings with file paths and quoted lines, and change nothing.",
+    tools: ["Read", "Grep", "Glob"],
+  };
+  if (route) {
+    def.model = route.model;
+  }
+  agents[role] = def;
+}
+process.stdout.write(JSON.stringify(agents));
+' "$subagent_policy") || agents_json=
+fi
+
 # The harness argv is built in front of the harness arguments still sitting in "$@", so
 # they keep their own words and order with no re-quoting. `${session:+...}` adds the pair
 # only when there is a session id to pass.
@@ -270,6 +300,7 @@ set -- claude -p --output-format stream-json --verbose \
     --strict-mcp-config --dangerously-skip-permissions \
     ${landing_args:+--mcp-config} ${landing_args:+"$landing_dir/claude-mcp.json"} \
     ${landing_args:+--settings} ${landing_args:+"$landing_dir/claude-settings.json"} \
+    ${agents_json:+--agents} ${agents_json:+"$agents_json"} \
     "$@"
 
 # --- child-session recording ----------------------------------------------------

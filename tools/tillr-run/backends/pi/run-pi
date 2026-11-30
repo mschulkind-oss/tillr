@@ -173,6 +173,53 @@ if [ -n "$session" ]; then
     fi
 fi
 
+# --- the run-scoped subagent policy -----------------------------------------------
+#
+# A design run (and a read-only plan run) is staged a `subagent-policy.json` beside its
+# brief (tillr-drain internal/policy, CompileSubagentPolicy). When it is there, the children
+# this run may spawn are read-only roles pinned to the policy's scout-seat model, and
+# pi-subagents refuses any other model before an API call (strict `modelScope`). The
+# settings travel on `--subagents-model-settings`, a JSON value local to this process; the
+# full run-scoped document, with `allowedAgents`, is also kept in the run's scratch. Nothing
+# here writes $PI_CODING_AGENT_DIR/settings.json. Fail-open: with no node, no file, or no
+# route this adapter's own harness can use, the run proceeds under its ambient settings.
+subagent_policy=$(lane_path "$brief" subagent-policy.json)
+design_run=
+if [ -r "$subagent_policy" ]; then
+    [ "$(sed -n 's/^  "seat": "\(.*\)",$/\1/p' "$subagent_policy")" = design ] && design_run=1
+    if command -v node >/dev/null 2>&1; then
+        subagent_scratch=${YOLO_DURABLE_DIR:-}
+        if [ -z "$subagent_scratch" ] && [ -n "${TILLR_PROGRESS_FILE:-}" ]; then
+            subagent_scratch=$(dirname -- "$TILLR_PROGRESS_FILE")
+        fi
+        if subagent_settings=$(node -e '
+const fs = require("node:fs");
+const policy = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const allowed = policy.allowed_agents || [];
+const overrides = {}, perAgent = {}, all = new Set();
+for (const role of allowed) {
+  const entry = (policy.agents || {})[role];
+  if (!entry) continue;
+  const routes = [entry].concat(entry.fallbacks || []).filter((r) => r.adapter === "pi" && String(r.model).includes("/"));
+  if (!routes.length) continue;
+  const models = routes.map((r) => r.model);
+  models.forEach((m) => all.add(m));
+  overrides[role] = { model: routes[0].model };
+  if (routes[0].effort) overrides[role].thinking = routes[0].effort;
+  perAgent[role] = { enforce: true, strict: true, allow: models };
+}
+if (!Object.keys(overrides).length) process.exit(3);
+const modelScope = { enforce: true, strict: true, allow: [...all], agents: perAgent };
+const doc = { allowedAgents: Object.keys(overrides), agentOverrides: overrides, modelScope,
+  maxConcurrency: policy.max_concurrency, timeoutMs: policy.timeout_ms };
+if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify(doc, null, 2) + "\n");
+process.stdout.write(JSON.stringify({ agentOverrides: overrides, modelScope }));
+' "$subagent_policy" "${subagent_scratch:+$subagent_scratch/subagent-run-settings.json}"); then
+            set -- "$@" --subagents-model-settings "$subagent_settings"
+        fi
+    fi
+fi
+
 # A run whose goal is a commit keeps going until it has one (keep-going.ts). That is a
 # worker in a lane worktree, with the base sha staging wrote beside its brief, that is
 # not a read-only node: a judge, a fork checkout and a plain directory have other goals,
@@ -260,6 +307,19 @@ try {
     # prompt tokens before, 9350 after.
     agent_dir=$PI_CODING_AGENT_DIR
     set -- "$@" --no-extensions --no-skills --no-context-files --no-prompt-templates
+    # A design run still gets no blanket skill discovery. It names the three authoring
+    # skills it needs, each only when its file exists, so a host outside yolo that has none
+    # of them runs on unchanged.
+    if [ -n "$design_run" ]; then
+        for skill in "$agent_dir/skills/design-doc/SKILL.md" "$agent_dir/skills/vantage-docs/SKILL.md" \
+            "$target/yolo-packs/tillr/skills/tillr-designs/SKILL.md" \
+            "$agent_dir/skills/tillr-designs/SKILL.md" \
+            "${TILLR_SHARE_DIR:-$SELF_DIR/../../..}/skills/tillr-designs/SKILL.md"; do
+            [ -f "$skill" ] || continue
+            case $skill in */tillr-designs/SKILL.md) [ -n "${have_tillr_designs:-}" ] && continue; have_tillr_designs=1 ;; esac
+            set -- "$@" --skill "$skill"
+        done
+    fi
     for extension in "$agent_dir"/extensions/*.ts "$agent_dir"/extensions/*.js; do
         case ${extension##*/} in steering-timer.ts) continue ;; esac
         [ -f "$extension" ] && set -- "$@" -e "$extension"
