@@ -116,6 +116,20 @@ uses the claimed id if publication was interrupted. A peer's paused finish also
 marks its quota row as waiting in the same transaction, so a restarted loop and
 the waiting face see the pause without needing another settlement pass.
 
+## Running a plain command
+
+A request whose `backend` is `command` runs an ordinary program, such as `/bin/true`, with no
+model and no tillr-drain. `exec` needs no Git repository, and it needs no backends directory:
+with `--backends-dir` omitted it does not look for the install root, so a standalone install
+runs it. The shipped `backends/command` directory still holds the stock adapter files, a
+`pause-kind` declaration of `cannot-resume` and an `extract-report` script that writes an empty
+report, for a caller that points `--backends-dir` at the shipped tree.
+
+The record ends `exited` with `end_cause` `normal-exit`, the command's own `exit_code`, and
+`spend_status` `not-applicable`. The store holds `run.allocate` and `run.finish` events and no
+`run.usage` event, because a command has no spend to attribute. `exec` itself exits with the
+command's code.
+
 ## Worker child cleanup
 
 When the worker ends (normal exit, timeout, signal, settled-idle stop, or pause), `exec`

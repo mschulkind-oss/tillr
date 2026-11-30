@@ -1,0 +1,16 @@
+#!/bin/sh
+# Stock extractor for the plain-command backend: a command has no model, so the report is
+# empty. Adapter contract: the report goes to the --out path, or stdout when none is given.
+set -eu
+out=
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --out) out=$2; shift 2 ;;
+    --backend|--exit-code|--landing-offer) shift 2 ;;
+    *) shift ;;
+    esac
+done
+if [ -n "$out" ]; then
+    : > "$out"
+fi
+exit 0

@@ -186,7 +186,9 @@ func execFace(args []string) int {
 	}
 	defer s.Close()
 
-	if *backendsDir == "" {
+	// A registered plain command has no adapter and no model, so it reads no extractor and
+	// needs no backends directory: a standalone install with no install root still runs it.
+	if *backendsDir == "" && req.Backend != "command" {
 		resolved, err := run.ResolveBackendsDir()
 		if err != nil {
 			return fail(run.Externalf("%v", err))
