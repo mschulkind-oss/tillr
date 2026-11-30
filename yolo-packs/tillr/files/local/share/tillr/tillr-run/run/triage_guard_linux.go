@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 
@@ -19,18 +18,6 @@ const (
 	roMountNSExecEnv   = "TILLR_RO_NS_EXEC"
 	roMountNSConfigEnv = "TILLR_RO_NS_CONFIG"
 )
-
-func openNSStatusFile() *os.File {
-	raw := os.Getenv("TILLR_NS_STATUS_FD")
-	if raw == "" {
-		return nil
-	}
-	fd, err := strconv.Atoi(raw)
-	if err != nil || fd < 3 {
-		return nil
-	}
-	return os.NewFile(uintptr(fd), "ns-status")
-}
 
 func init() {
 	if os.Getenv("TILLR_TRIAGE_NS_PROBE") == "1" {
@@ -43,10 +30,6 @@ func init() {
 	}
 	if os.Getenv(roMountNSExecEnv) == "1" {
 		if err := runInReadOnlyMountNamespace(); err != nil {
-			if sf := openNSStatusFile(); sf != nil {
-				_, _ = fmt.Fprintf(sf, "err:%s\n", strings.ReplaceAll(err.Error(), "\n", " "))
-				_ = sf.Close()
-			}
 			fmt.Fprintf(os.Stderr, "read-only mount namespace setup failed: %v\n", err)
 			store.FlushSQLiteTraceAtExit()
 			os.Exit(2)
@@ -82,12 +65,6 @@ func PrepareReadOnlyMountCmd(cmd *exec.Cmd, cfg ReadOnlyMountConfig) (bool, erro
 	if !CanUseReadOnlyMountNS() {
 		return false, nil
 	}
-	return prepareNSCmd(cmd, cfg)
-}
-
-// prepareNSCmd is PrepareReadOnlyMountCmd without the capability probe; cfg.NewPID selects
-// CLONE_NEWPID|CLONE_NEWNS on the child instead of an unshare of the mount namespace.
-func prepareNSCmd(cmd *exec.Cmd, cfg ReadOnlyMountConfig) (bool, error) {
 	if cfg.TargetPath == "" {
 		return false, Internalf("read-only mount namespace requires a target executable path")
 	}
@@ -105,11 +82,7 @@ func prepareNSCmd(cmd *exec.Cmd, cfg ReadOnlyMountConfig) (bool, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
-	if cfg.NewPID {
-		cmd.SysProcAttr.Cloneflags = syscall.CLONE_NEWPID | syscall.CLONE_NEWNS
-	} else {
-		cmd.SysProcAttr.Unshareflags = syscall.CLONE_NEWNS
-	}
+	cmd.SysProcAttr.Unshareflags = syscall.CLONE_NEWNS
 	cmd.Env = append(cmd.Env,
 		roMountNSExecEnv+"=1",
 		roMountNSConfigEnv+"="+string(encoded),
@@ -184,23 +157,11 @@ func prepareTriageExecCmd(cmd *exec.Cmd, adapterPath string, reqArgs []string, r
 	})
 }
 
-// keptMountFlags are the statvfs flags a bind remount must repeat: a remount that omits
-// one of them is refused, or silently drops it, depending on the kernel.
-const keptMountFlags = syscall.MS_NOSUID | syscall.MS_NODEV | syscall.MS_NOEXEC | syscall.MS_NOATIME | syscall.MS_NODIRATIME | syscall.MS_RELATIME
-
-func mountFlagsOf(path string) uintptr {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs(path, &st); err != nil {
-		return 0
-	}
-	return uintptr(st.Flags) & keptMountFlags
-}
-
 func bindReadOnly(src, dst string) error {
 	if err := syscall.Mount(src, dst, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return err
 	}
-	return syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_REC|mountFlagsOf(dst), "")
+	return syscall.Mount("", dst, "", syscall.MS_BIND|syscall.MS_REMOUNT|syscall.MS_RDONLY|syscall.MS_REC, "")
 }
 
 func bindWritable(dir string) error {
@@ -214,7 +175,7 @@ func bindWritable(dir string) error {
 	if err := syscall.Mount(dir, dir, "", syscall.MS_BIND, ""); err != nil {
 		return err
 	}
-	return syscall.Mount("", dir, "", syscall.MS_BIND|syscall.MS_REMOUNT|mountFlagsOf(dir), "")
+	return syscall.Mount("", dir, "", syscall.MS_BIND|syscall.MS_REMOUNT, "")
 }
 
 func runInReadOnlyMountNamespace() error {
@@ -226,18 +187,14 @@ func runInReadOnlyMountNamespace() error {
 	if err := syscall.Mount("", "/", "", syscall.MS_REC|syscall.MS_PRIVATE, ""); err != nil {
 		return err
 	}
-	if cfg.NewPID {
-		if err := syscall.Mount("proc", "/proc", "proc", syscall.MS_NOSUID|syscall.MS_NODEV|syscall.MS_NOEXEC, ""); err != nil {
-			return fmt.Errorf("mounting a private /proc: %w", err)
-		}
-	}
 	for _, m := range cfg.Mounts {
 		if m.ReadOnly {
 			if m.Src == "" || m.Dst == "" {
 				continue
 			}
 			if m.Src == m.Dst {
-				if _, err := os.Stat(m.Src); err != nil {
+				info, err := os.Stat(m.Src)
+				if err != nil || !info.IsDir() {
 					continue
 				}
 			}
@@ -264,17 +221,5 @@ func runInReadOnlyMountNamespace() error {
 		}
 	}
 	argv := append([]string{cfg.TargetPath}, os.Args[1:]...)
-	if cfg.NewPID {
-		sf := openNSStatusFile()
-		code, err := superviseNSTarget(cfg.TargetPath, argv, cleanEnv, cfg.WorkDir, sf)
-		if sf != nil {
-			_ = sf.Close()
-		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "lane namespace supervisor: %v\n", err)
-		}
-		store.FlushSQLiteTraceAtExit()
-		os.Exit(code)
-	}
 	return syscall.Exec(cfg.TargetPath, argv, cleanEnv)
 }

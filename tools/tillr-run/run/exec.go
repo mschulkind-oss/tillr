@@ -648,26 +648,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, err
 		}
 	}
-	var nsStatus laneStatusPipe
-	if req.Seat != triageSeatName && !nonLanding {
-		nsStatus = confineLaneRun(cmd, root, workDir, durableDir, env, req.RunID)
-	}
-	startErr := cmd.Start()
-	if startErr == nil && nsStatus != nil {
-		if err := nsStatus.waitStart(); err != nil {
-			_ = cmd.Wait()
-			startErr = err
-		}
-	}
-	if startErr != nil {
-		if nsStatus != nil {
-			nsStatus.close()
-		}
+	if err := cmd.Start(); err != nil {
 		logFile.Close()
 		// There was no process, so the injected clock is the only clock there is.
 		payload.StartedAt = now.UTC().Format(time.RFC3339)
 		payload.FinishedAt = payload.StartedAt
-		if errors.Is(startErr, context.DeadlineExceeded) || errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		if errors.Is(err, context.DeadlineExceeded) {
 			// A run whose time limit passed while starting is still a completed run
 			// that hit its bound, not a launch failure. Keeping the wall over cmd.Start
 			// preserves the total-duration bound while recording the limit honestly.
@@ -685,10 +671,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		if writeErr != nil {
 			return record.Envelope{}, writeErr
 		}
-		return stored, Externalf("starting %q: %v", req.Command[0], startErr)
-	}
-	if nsStatus != nil {
-		defer nsStatus.close()
+		return stored, Externalf("starting %q: %v", req.Command[0], err)
 	}
 	var note string
 	startedAt := time.Now().UTC()
@@ -778,24 +761,18 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, Internalf("waiting for %q: %v", req.Command[0], waitErr)
 		}
 		code := exitErr.ExitCode()
+		payload.State = StateExited
+		payload.ExitCode = &code
+		payload.EndCause = EndNormalExit
 		status, hasStatus := exitErr.Sys().(syscall.WaitStatus)
 		var sig syscall.Signal
 		switch {
 		case hasStatus && status.Signaled():
 			sig = status.Signal()
-		case nsStatus != nil:
-			if nsSig, ok := nsStatus.waitSignal(); ok {
-				sig = syscall.Signal(nsSig)
-				code = -1
-			}
-		}
-		if sig == 0 && code > 128 && code < 128+65 {
+		case code > 128 && code < 128+65:
 			// An adapter forwards its harness's death as 128 plus the signal number.
 			sig = syscall.Signal(code - 128)
 		}
-		payload.State = StateExited
-		payload.ExitCode = &code
-		payload.EndCause = EndNormalExit
 		name := SignalName(sig)
 		payload.Signal = name
 		// Only an external SIGTERM or SIGINT is an interruption. Every other signal,
