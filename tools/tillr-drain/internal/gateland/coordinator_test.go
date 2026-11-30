@@ -48,6 +48,14 @@ func TestStateTrackingAndWake(t *testing.T) {
 	default:
 		t.Fatal("expected wake signal on Gate.Wake")
 	}
+
+	if st.IsFaultExit() {
+		t.Fatal("fresh State should not report fault exit")
+	}
+	st.MarkFaultExit()
+	if !st.IsFaultExit() {
+		t.Fatal("expected IsFaultExit to be true after MarkFaultExit")
+	}
 }
 
 func TestEligibilityPredicates(t *testing.T) {

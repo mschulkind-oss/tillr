@@ -86,7 +86,7 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 		endTerminal()
 		return laneOutcome{err: termErr}
 	}
-	if errors.Is(err, errRestartPending) || (l.isRestartReplaced() && errors.Is(err, context.Canceled)) {
+	if errors.Is(err, errRestartPending) || (l.keepsDetachedGateOnCancel() && errors.Is(err, context.Canceled)) {
 		if !c.laneReleasedForReplay() {
 			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, c.Worktree, c.RunID)
 			if live, done := hasDetachedGateInDir(dir, *c, true); live || done {
@@ -743,7 +743,7 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 		completion.outcome.err = l.holdExaminationFailure(ctx, d, work, completion.step, completion.outcome.err)
 		endHold()
 		completion.outcome = retainedOutcome(completion.outcome)
-		if completion.outcome.stop == "" && completion.outcome.err == nil && !l.isRestartReplaced() && work != nil && work.Candidate != nil {
+		if completion.outcome.stop == "" && completion.outcome.err == nil && !l.keepsDetachedGateOnCancel() && work != nil && work.Candidate != nil {
 			cp := *work
 			relCand := *work.Candidate
 			if relCand.WorkerHeadSHA != "" && relCand.RetirementTreeSHA != "" {
@@ -757,7 +757,7 @@ func (l *Loop) executeGateCandidate(ctx context.Context, d Decision, work *pendi
 			endRelease()
 		}
 	}
-	if !l.nonLanding && !l.isRestartReplaced() && d.LaneID != "" {
+	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" {
 		checkout := l.laneForkTarget(d.LaneID)
 		ref := l.lanePatchRef(d.LaneID)
 		if checkout == "" {

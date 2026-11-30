@@ -293,8 +293,9 @@ out, then runs every change check and fast tree check through the `checks` face.
 With `--scope-to-change`, a check whose declared `reads` are disjoint from the changed paths
 is recorded as `skipped: no changed path is read`. A check with no declared `reads` always
 runs and is not remembered in that run. The drain runs the gate in a detached child session
-that survives an in-place restart of the loop and never blocks a sibling lane's gate
-([`D-GR43`](#D-GR43)).
+that survives an in-place restart of the loop or an orderly `StopFault` loop exit
+([`D-GR43`](#D-GR43), [`D-RT12`](./tillr-restart.md#D-RT12)) and never blocks a sibling
+lane's gate.
 
 On the ordinary pre-merge path, each gate run writes a durable record in `gate.timing.jsonl`
 in the run's directory ([`D-GR30`](#D-GR30)): total wall time, each check's elapsed time and

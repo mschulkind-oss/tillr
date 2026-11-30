@@ -4047,7 +4047,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		endHold()
 		completion.outcome = retainedOutcome(completion.outcome)
 	}
-	if !l.nonLanding && !l.isRestartReplaced() && d.LaneID != "" {
+	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" {
 		checkout := l.laneForkTarget(d.LaneID)
 		ref := l.lanePatchRef(d.LaneID)
 		if checkout == "" {

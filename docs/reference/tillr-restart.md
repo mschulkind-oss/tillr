@@ -2,7 +2,7 @@
 title: "Restarting tillr in place, pausing sessions, and post-landing roll and push"
 status: accepted
 stage: CURRENT
-verified: 2026-11-24
+verified: 2026-11-30
 covers:
   - .tillr.toml
   - tools/tillr/settings/settings.go
@@ -16,6 +16,8 @@ covers:
   - tools/tillr-drain/drain/restart_judge.go
   - tools/tillr-drain/drain/restart_rolling.go
   - tools/tillr-drain/drain/steps.go
+  - tools/tillr-drain/internal/gateland/coordinator.go
+  - tools/tillr-drain/internal/procguard/orphan.go
   - tools/tillr-drain/drain/parallel_restart.go
   - tools/tillr-drain/drain/quota_continue.go
   - tools/tillr-drain/drain/post_landing.go
@@ -157,6 +159,62 @@ when:
    and answers only the request carried across the exec; it does not pause,
    resume or record a build for any run. It lists the children the old image
    left (`inheritedChildren`), and `reapInherited` collects them as they exit.
+
+### Candidate gates across a loop fault vs. an operator stop
+
+When `tillr-drain loop` ends on a fault (`StopFault` — an unhandled pass or step
+error, or a failed session heartbeat), an in-flight candidate gate
+(`--tillr-gate-supervisor`) stays running instead of being terminated, its
+candidate's lane lease stays held, and the next loop reattaches to its live
+`gate.face.json` or consumes its finished `gate.done.json` and records
+`gate.verdict` without running the gate again ([`D-RT12`](#D-RT12), *designer
+decision from an operator request, 2026-11-30; not an owner ruling, and the
+owner may overturn it*). A fault in unrelated loop machinery says nothing about
+the candidate's tree ([Landing Principle §3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once),
+[`D-GR2`](./gate.md#D-GR2)), and non-stop loop transitions do not kill test work
+in flight ([`D-RT3`](#why-its-this-way), [`D-RT4`](#why-its-this-way)).
+
+- **Distinguishing a fault exit from an operator stop.** Before cancelling step
+  coordinators on `StopFault`, `Loop` marks fault-exit state on `gateland.State`
+  (`MarkFaultExit`). On context cancellation under that mark, `awaitDetachedGate`
+  atomically writes `gate.detached.json` (`run_id`, `owner_pid`,
+  `owner_start_ticks`, `detached_at_ms`) in the run's gate directory instead of
+  calling `stopDetachedGate` or recording `gate.stopped`, and `Loop` releases
+  the examination claim (`releaseRestartExaminations`) while retaining the
+  candidate's unbounded lane lease (if the faulted loop cannot write that
+  release before exiting, `ReapDeadLoopRuns` preserves the lease via
+  `DetachedGates` and `reclaimDetachedGateExaminations` reclaims the dead
+  examiner's candidate on the next loop). On its `50ms` owner poll,
+  `superviseDetachedGate` refreshes `(owner_pid, owner_start_ticks)` from
+  `gate.face.json`; when that owner process is gone, a matching
+  `gate.detached.json` keeps the supervisor running until the gate exits and
+  writes `gate.done.json`, or until a successor loop reattaches in
+  `startOrAttachDetachedGate` by rewriting `gate.face.json` with the new loop's
+  `(owner_pid, owner_start_ticks)` and removing `gate.detached.json`. An
+  operator stop (`tillr-drain stop` with or without `--end-runs`, `SIGINT` or
+  `SIGTERM` on a live loop, or caller context cancellation) or a trunk conflict
+  writes no `gate.detached.json` and sends `SIGTERM` to `--tillr-gate-supervisor`
+  (`stopDetachedGate`, and `stopDetachedGatesForStore` in `Stop` when no live
+  loop session remains); an unhanded crash (`SIGKILL`) leaves no matching
+  `gate.detached.json`, so the `50ms` owner poll kills the gate's process group
+  and reaps its subtree.
+- **Bounding a gate with no loop attached, without a time limit.** No wall-clock
+  timeout, lease deadline, or retry cap is added ([`D-GR15`](./gate.md#D-GR15),
+  [`D-GR17`](./gate.md#D-GR17), [Landing Principle §8](../design/landing-principles.md#8-a-gate-that-cannot-answer-must-say-which),
+  [Landing Principle §11](../design/landing-principles.md#11-a-failure-is-diagnosed-not-waited-out)).
+  `tillr-gate` executes a finite check plan under its progress watchdog
+  ([`tools/tillr-gate/watchdog.go`](../../tools/tillr-gate/watchdog.go):
+  `WatchdogSampleInterval = 1000ms`, `WatchdogSilentSamples = 60`), which samples
+  output bytes, CPU time (`CPUTimeNS`), and process membership every second: a
+  check making progress under load finishes normally, whereas a hung check with
+  `60` consecutive silent 1-second samples has its process group killed and ends
+  `tillr-gate` with `ExitStalled` (`6`), causing `--tillr-gate-supervisor` to
+  reap any remaining descendants (`finishHeavyTree`), write `gate.done.json`,
+  and exit `0`. `--tillr-gate-supervisor` holds `PR_SET_CHILD_SUBREAPER`
+  (`prepareHeavyTree`) and runs the gate in its own process group
+  (`Setpgid: true`), `tillr-gate shards` and `go-affected` bind test shard
+  process groups to `tillr-gate` ([`D-GR17`](./gate.md#D-GR17)), and
+  `tillr-drain stop` stops and reaps any headless fault-detached gate on demand.
 
 ### `tillr-view restart` and `tillr-view serve`
 
@@ -434,9 +492,12 @@ read from `<store>.roll-alarm.json` instead.
   closes at once. A pipe either stays open across the exec or kills the child
   when it closes.
 - **The detached gate supervisor watches its owner by process id and start
-  time.** A crashed or stopped loop therefore takes the gate's whole process
-  tree with it, while an in-place restart, which changes neither, leaves the
-  gate running.
+  time, unless released on `StopFault`.** An operator stop (`tillr-drain stop`,
+  `SIGINT`/`SIGTERM`) or an unhanded loop crash (`SIGKILL`, with no matching
+  `gate.detached.json`) takes the gate's whole process tree with it; an in-place
+  restart keeps `(owner_pid, owner_start_ticks)` unchanged, and an orderly
+  `StopFault` exit writes `gate.detached.json` so the gate finishes and the next
+  loop rebinds `gate.face.json` or consumes `gate.done.json` ([`D-RT12`](#D-RT12)).
 - **`tillr-run pi-stop-at-gap` signals only the harness process, only after the session
   header.** An earlier signal reaches the runtime's default handler, and a
   group-wide signal reaches tool children that die on it.
@@ -488,3 +549,4 @@ read from `<store>.roll-alarm.json` instead.
 | D-RT9 | A harness that cannot stop at a gap is terminated after a short grace on a pause, then resumed from its saved session or restarted from its transcript and worktree; the pi fork is patched to stop at a tool-call gap *(owner rulings, 2026-11-15 and 2026-11-18)* | An explicit pause stops every adapter promptly without losing worktree progress. |
 | D-RT10 | This repository sets `push.what = "green"`; `tip` stays available *(owner decision, 2026-11-18)* | With after-merge verification the trunk can briefly hold an unproved commit; pushing green advances the remote only to proved ones. |
 | D-RT11 | `.tillr.toml` defines `[gate] checks_dir` (default `"tools/gate/checks"`), validated as a clean repository-relative subdirectory outside `.git` with unknown keys, invalid paths and malformed `.tillr.toml` files refused under `D-RT7`, and reloaded in place on landing *(designer decision from an operator request, 2026-11-25; not an owner ruling, and the owner may overturn it; see [`D-UC23`](../design/tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml))* | A consumer repository that keeps its check declarations outside `tools/gate/checks` configures the path once for the fast gate, trunk proof, fixer gate and format check without per-invocation flags or silent fallbacks. |
+| <a id="D-RT12"></a>D-RT12 | When `tillr-drain loop` exits on `StopFault`, an in-flight detached candidate gate (`--tillr-gate-supervisor`) is released via `gate.detached.json` instead of stopped, keeps its candidate's lane leased, remains bounded without a wall-clock limit by `tillr-gate`'s finite check plan, 60-second silent-progress watchdog ([`D-GR15`](./gate.md#D-GR15)) and subreaper cleanup ([`D-GR17`](./gate.md#D-GR17)), and has its `gate.done.json` (or live `gate.face.json`) consumed by the next loop without running the gate again; `tillr-drain stop`, `SIGINT`/`SIGTERM` and unhanded `SIGKILL` still terminate and reap the gate tree *(designer decision from an operator request, 2026-11-30; not an owner ruling, and the owner may overturn it)* | A loop fault in unrelated machinery (such as nine busy-store loop exits observed in a consumer repository on 2026-11-26 that cancelled three gates in flight, one 62 minutes in, at ~100 gate-minutes lost) says nothing about the candidate being gated ([`D-GR2`](./gate.md#D-GR2), [Landing Principle §3](../design/landing-principles.md#3-gate-what-will-be-the-tip-once)), whereas an operator stop or `SIGKILL` must still bound every test process cleanly ([`D-RT4`](#why-its-this-way), [`D-GR17`](./gate.md#D-GR17)). |

@@ -535,7 +535,7 @@ func (l *Loop) executeLandCandidate(ctx context.Context, d Decision, work *pendi
 		endHold()
 		completion.outcome = retainedOutcome(completion.outcome)
 	}
-	if !l.nonLanding && !l.isRestartReplaced() && d.LaneID != "" {
+	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" {
 		checkout := l.laneForkTarget(d.LaneID)
 		ref := l.lanePatchRef(d.LaneID)
 		if checkout == "" {

@@ -334,7 +334,21 @@ func (l *Loop) restartDeferred() bool {
 }
 
 func (l *Loop) isRestartReplaced() bool {
-	return l.restartReplaced.Load()
+	return l != nil && l.restartReplaced.Load()
+}
+
+func (l *Loop) markFaultExit() {
+	if l != nil {
+		l.gateLand.MarkFaultExit()
+	}
+}
+
+func (l *Loop) isFaultExit() bool {
+	return l != nil && l.gateLand.IsFaultExit()
+}
+
+func (l *Loop) keepsDetachedGateOnCancel() bool {
+	return l.isRestartReplaced() || l.isFaultExit()
 }
 
 // gateRestart is the first action of a pass and is also called by unbounded waits.

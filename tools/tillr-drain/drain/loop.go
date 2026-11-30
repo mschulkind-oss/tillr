@@ -1214,7 +1214,10 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
 		return result, nil
 	}
-	stopHeartbeat := l.keepSessionAlive(ctx, func() { cancelCause(errHeartbeatFailed) })
+	stopHeartbeat := l.keepSessionAlive(ctx, func() {
+		l.markFaultExit()
+		cancelCause(errHeartbeatFailed)
+	})
 	defer func() {
 		// The heartbeat's failure is reported beside the error Run already has, labelled
 		// as the heartbeat's, never in its place: replacing it hid what startup was doing.
@@ -1246,6 +1249,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		// Judging workers own short-lived leases, not model lifetimes. Finish
 		// their cancellation cleanup before this process exits.
 		l.examinations.Wait()
+		if l.isFaultExit() && !l.nonLanding && l.cfg.Store != "" {
+			_ = l.releaseRestartExaminations(context.Background())
+		}
 		l.heavyWG.Wait()
 		l.triageWG.Wait()
 		l.releaseTriageReceiver()
@@ -1358,6 +1364,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 	}
 	err = l.runPasses(ctx, &result)
+	if err != nil || result.Stop == StopFault {
+		l.markFaultExit()
+	}
 	// Join background actors and step coordinators before copying the result or ending operator-requested runs.
 	l.actors.Active.Store(false)
 	stopSync()
@@ -4332,7 +4341,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 			l.gatesInFlight--
 			l.mu.Unlock()
 			if waitErr != nil {
-				if !l.isRestartReplaced() {
+				if !l.keepsDetachedGateOnCancel() {
 					procSteps.stopDetachedGate(handle)
 					reason := "aborted"
 					if active != nil {

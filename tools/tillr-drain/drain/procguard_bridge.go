@@ -226,7 +226,7 @@ func (l *Loop) gatherReapEvidence(ctx context.Context, s *store.Store) (reapEvid
 	return procguard.GatherReapEvidence(ctx, s, procguard.GatherHost[*pendingWork]{
 		StorePath: l.cfg.Store, CurrentSessionID: l.currentSessionID, IsActive: l.isActive,
 		IsRotatedLane: func(lane string) bool { return l.isRotatedLane(lane) || !isPoolLaneName(lane) }, IsDocumentDesk: documentDesk, ReadPending: readPendingViews,
-		TerminalRecord: terminalRecord, FailedSessionConfirmation: l.failedSessionConfirmation,
+		TerminalRecord: terminalRecord, HasDetachedGate: l.workHasDetachedGate, FailedSessionConfirmation: l.failedSessionConfirmation,
 		RunOutputFiles: locatorFunc(locator),
 	})
 }

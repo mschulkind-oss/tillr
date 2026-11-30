@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -377,10 +378,97 @@ func stop(ctx context.Context, cfg StopConfig, report *StopReport) error {
 	if len(foreignLive) > 0 {
 		return Externalf("loop %s belongs to another process domain and is live; stop it there", strings.Join(foreignLive, ", "))
 	}
-	if len(sessions) == 0 && !endRuns {
+	stoppedGates, err := stopDetachedGatesForStore(ctx, db, path, at)
+	if err != nil {
+		return err
+	}
+	if len(sessions) == 0 && stoppedGates == 0 && !endRuns {
 		return Usagef("no live loop is registered in %s; surviving runs were left alone", path)
 	}
 	return nil
+}
+
+func stopDetachedGatesForStore(ctx context.Context, db *store.Store, storePath string, at time.Time) (int, error) {
+	var candidates []Candidate
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		for _, w := range works {
+			if w == nil || w.Done || w.Candidate == nil || w.Decision.RunRequest == nil {
+				continue
+			}
+			c := *w.Candidate
+			if c.RunID == "" {
+				c.RunID = w.Decision.RunRequest.RunID
+			}
+			candidates = append(candidates, c)
+		}
+		return nil
+	}); err != nil {
+		return 0, err
+	}
+	steps := &ProcessSteps{
+		Store: storePath,
+		Now:   func() time.Time { return at },
+	}
+	stopped := 0
+	for _, c := range candidates {
+		for _, dir := range candidateGateDirsForStore(storePath, c) {
+			face, ok := readDetachedGateFace(dir)
+			if !ok || face.RunID != c.RunID {
+				continue
+			}
+			running, err := heavySupervisorRunning(face.PID, face.StartTicks)
+			if err != nil || !running {
+				continue
+			}
+			steps.stopDetachedGate(detachedGateHandle{dir: dir, face: face})
+			steps.recordGateStopped(ctx, c, "loop-stopped")
+			stopped++
+		}
+	}
+	return stopped, nil
+}
+
+func candidateGateDirsForStore(storePath string, c Candidate) []string {
+	var dirs []string
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		p = filepath.Clean(p)
+		for _, existing := range dirs {
+			if existing == p {
+				return
+			}
+		}
+		dirs = append(dirs, p)
+	}
+	if storePath != "" && filepath.Base(filepath.Dir(storePath)) == TillrDir {
+		add(RunDir(filepath.Dir(filepath.Dir(storePath)), c.RunID))
+	}
+	if c.Worktree != "" {
+		if raw, err := os.ReadFile(filepath.Join(c.Worktree, ".git")); err == nil {
+			line := strings.TrimSpace(string(raw))
+			if strings.HasPrefix(line, "gitdir:") {
+				gitdir := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
+				if !filepath.IsAbs(gitdir) {
+					gitdir = filepath.Join(c.Worktree, gitdir)
+				}
+				gitdir = filepath.Clean(gitdir)
+				if filepath.Base(filepath.Dir(gitdir)) == "worktrees" && filepath.Base(filepath.Dir(filepath.Dir(gitdir))) == ".git" {
+					add(RunDir(filepath.Dir(filepath.Dir(filepath.Dir(gitdir))), c.RunID))
+				}
+			}
+		}
+		add(filepath.Join(c.Worktree, ".git", "tillr-gate", c.RunID))
+	}
+	if storePath != "" {
+		add(filepath.Join(filepath.Dir(storePath), "gate-runs", c.RunID))
+	}
+	return dirs
 }
 
 func (l *Loop) endRequestedRuns() error {

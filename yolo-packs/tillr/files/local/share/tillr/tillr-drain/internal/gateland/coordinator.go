@@ -3,6 +3,7 @@ package gateland
 import (
 	"context"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
@@ -57,8 +58,21 @@ func (s *LaneState) MarkDone(itemID, runID string) {
 // State groups both Step 4 (Gate) and Step 5 (Land) coordinator states so
 // drain.Loop holds a single field for both coordinators.
 type State struct {
-	Gate LaneState
-	Land LaneState
+	Gate      LaneState
+	Land      LaneState
+	faultExit uint32
+}
+
+// MarkFaultExit records that the loop is exiting on a fault rather than an
+// operator stop, so in-flight detached candidate gates are handed off instead
+// of terminated.
+func (s *State) MarkFaultExit() {
+	atomic.StoreUint32(&s.faultExit, 1)
+}
+
+// IsFaultExit reports whether MarkFaultExit has been called on this loop state.
+func (s *State) IsFaultExit() bool {
+	return atomic.LoadUint32(&s.faultExit) != 0
 }
 
 // NewState returns an initialized State with ready wake channels and maps.

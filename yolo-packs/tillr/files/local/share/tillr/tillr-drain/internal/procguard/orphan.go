@@ -277,7 +277,10 @@ type ReapEvidence[W any] struct {
 	OffRotation map[string]string
 	// Reclaimed collects the lines the write's reclaims print once its transaction has
 	// closed: no report is written inside a write transaction.
-	Reclaimed *[]string
+	// DetachedGates names candidate runs whose live or finished detached gate preserves
+	// their unbounded lane lease across a dead loop.
+	DetachedGates map[string]bool
+	Reclaimed     *[]string
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
 	// can finish their preservation, lane reset, and examination in Pass 1.
 	ReapedSingle *[]W
@@ -324,6 +327,7 @@ type GatherHost[W any] struct {
 	IsDocumentDesk   func(lane string) bool
 	ReadPending      func(r *store.Reader) ([]PendingWorkView[W], error)
 	TerminalRecord   func(r *store.Reader, runID string) (*run.Record, error)
+	HasDetachedGate  func(raw W) bool
 	// FailedSessionConfirmation names, in words, the confirmation of a resumable
 	// session that failed (session_id, log, brief or worktree); "" means confirmed.
 	FailedSessionConfirmation func(ctx context.Context, raw W) (string, error)
@@ -365,6 +369,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		Stuck:           map[string]string{},
 		ResumeStuck:     map[string]string{},
 		OffRotation:     map[string]string{},
+		DetachedGates:   map[string]bool{},
 		Reclaimed:       &[]string{},
 		ReapedSingle:    &[]W{},
 	}
@@ -372,6 +377,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 	stuck := map[string]PendingWorkView[W]{}
 	resumed := map[string]PendingWorkView[W]{}
 	stranded := map[string]PendingWorkView[W]{}
+	detachedCandidates := map[string]PendingWorkView[W]{}
 	here, err := CurrentLoopOwner()
 	if err != nil {
 		return ev, err
@@ -450,6 +456,9 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 					stranded[work.RunID] = work
 				}
 			}
+			if !work.Done && !work.LaneReleased && work.RunID != "" && (work.Examiner != nil || work.Examining || unbounded[work.RunID] == work.LaneID) {
+				detachedCandidates[work.RunID] = work
+			}
 			for _, owner := range []*LoopOwner{work.Owner, work.Examiner} {
 				if owner != nil {
 					owners = append(owners, *owner)
@@ -465,6 +474,13 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		return nil
 	}); err != nil {
 		return ev, err
+	}
+	if h.HasDetachedGate != nil {
+		for id, work := range detachedCandidates {
+			if h.HasDetachedGate(work.Raw) {
+				ev.DetachedGates[id] = true
+			}
+		}
 	}
 	identity := ""
 	if len(foreignRuns) > 0 {
@@ -523,7 +539,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 			}
 		}
 		for id, work := range stranded {
-			if !ev.Faces[id] && !(h.RunOutputFiles != nil && ForeignRunLive(h.RunOutputFiles, id, foreignRuns[id], here.Domain)) && OffRotationClaimGone(work.Owner, work.Examiner, here, ev) {
+			if !ev.DetachedGates[id] && !ev.Faces[id] && !(h.RunOutputFiles != nil && ForeignRunLive(h.RunOutputFiles, id, foreignRuns[id], here.Domain)) && OffRotationClaimGone(work.Owner, work.Examiner, here, ev) {
 				ev.OffRotation[id] = work.LaneID
 			}
 		}
@@ -789,7 +805,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							return err
 						}
 					}
-					if !work.AwaitsPreservation {
+					if !work.AwaitsPreservation && !ev.DetachedGates[work.RunID] {
 						res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, work.LaneID, work.RunID)
 						if err != nil {
 							return err
@@ -841,7 +857,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			if work.ParentRunID != "" && ev.Live[work.ParentRunID] {
 				continue
 			}
-			if !work.AwaitsPreservation {
+			if !work.AwaitsPreservation && !ev.DetachedGates[id] {
 				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id IN (?,?,?) AND state=?`, run.LaneStateIdle, work.LaneID, id, work.ParentRunID, work.ReadOnlyGroup, run.LaneStateLeased); err != nil {
 					return err
 				}

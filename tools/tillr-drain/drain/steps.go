@@ -31,9 +31,10 @@ import (
 )
 
 const (
-	GateFaceFile = "gate.face.json"
-	GateDoneFile = "gate.done.json"
-	gateSpecFile = "gate.spec.json"
+	GateFaceFile     = "gate.face.json"
+	GateDoneFile     = "gate.done.json"
+	GateDetachedFile = "gate.detached.json"
+	gateSpecFile     = "gate.spec.json"
 )
 
 func init() {
@@ -455,6 +456,7 @@ type detachedGateSpec struct {
 	StderrFile          string   `json:"stderr_file"`
 	FaceFile            string   `json:"face_file"`
 	DoneFile            string   `json:"done_file"`
+	DetachedFile        string   `json:"detached_file,omitempty"`
 	OwnerPID            int      `json:"owner_pid"`
 	OwnerStartTicks     string   `json:"owner_start_ticks"`
 	PipelineStartedAtMS int64    `json:"pipeline_started_at_ms,omitempty"`
@@ -462,10 +464,32 @@ type detachedGateSpec struct {
 	NiceTarget          *int     `json:"nice_target,omitempty"`
 }
 
+type detachedGateRelease struct {
+	RunID           string `json:"run_id"`
+	OwnerPID        int    `json:"owner_pid"`
+	OwnerStartTicks string `json:"owner_start_ticks"`
+	DetachedAtMS    int64  `json:"detached_at_ms"`
+}
+
 type detachedGateHandle struct {
 	dir     string
 	face    detachedGateFace
 	preDone *detachedGateDone
+}
+
+func readDetachedGateReleaseFile(path string) (detachedGateRelease, bool) {
+	if path == "" {
+		return detachedGateRelease{}, false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return detachedGateRelease{}, false
+	}
+	var rel detachedGateRelease
+	if json.Unmarshal(raw, &rel) != nil || rel.RunID == "" || rel.OwnerPID <= 0 || rel.OwnerStartTicks == "" {
+		return detachedGateRelease{}, false
+	}
+	return rel, true
 }
 
 func readDetachedGateFace(dir string) (detachedGateFace, bool) {
@@ -551,16 +575,32 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		return detachedGateHandle{}, err
 	}
 	gateDir := s.gateRunDir(candidate)
-	if d, ok := readDetachedGateDone(gateDir); ok {
-		if !d.Interrupted && d.RunID == candidate.RunID && d.BaseSHA == candidate.BaseSHA && d.HeadSHA == candidate.HeadSHA {
-			face, _ := readDetachedGateFace(gateDir)
-			return detachedGateHandle{dir: gateDir, face: face, preDone: &d}, nil
+	consumeDone := func() (detachedGateHandle, bool) {
+		d, ok := readDetachedGateDone(gateDir)
+		if !ok || d.Interrupted || d.RunID != candidate.RunID || d.BaseSHA != candidate.BaseSHA || d.HeadSHA != candidate.HeadSHA {
+			return detachedGateHandle{}, false
 		}
+		_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
+		face, _ := readDetachedGateFace(gateDir)
+		return detachedGateHandle{dir: gateDir, face: face, preDone: &d}, true
+	}
+	if h, ok := consumeDone(); ok {
+		return h, nil
 	}
 	if f, ok := readDetachedGateFace(gateDir); ok {
 		if f.RunID == candidate.RunID && f.BaseSHA == candidate.BaseSHA && f.HeadSHA == candidate.HeadSHA {
 			if running, err := heavySupervisorRunning(f.PID, f.StartTicks); err == nil && running {
+				if ownerPID, ownerStartTicks, idErr := heavySupervisorIdentity(); idErr == nil &&
+					(f.OwnerPID != ownerPID || f.OwnerStartTicks != ownerStartTicks) {
+					f.OwnerPID = ownerPID
+					f.OwnerStartTicks = ownerStartTicks
+					_ = writeJSONAtomic(filepath.Join(gateDir, GateFaceFile), f)
+				}
+				_ = os.Remove(filepath.Join(gateDir, GateDetachedFile))
 				return detachedGateHandle{dir: gateDir, face: f}, nil
+			}
+			if h, ok := consumeDone(); ok {
+				return h, nil
 			}
 		}
 	}
@@ -598,7 +638,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	if err := os.MkdirAll(gateDir, 0o755); err != nil {
 		return detachedGateHandle{}, Externalf("creating gate directory %s: %v", gateDir, err)
 	}
-	for _, name := range []string{GateFaceFile, GateDoneFile, gateSpecFile, "gate.stdout", "gate.stderr", "gate.stdin"} {
+	for _, name := range []string{GateFaceFile, GateDoneFile, GateDetachedFile, gateSpecFile, "gate.stdout", "gate.stderr", "gate.stdin"} {
 		if err := os.Remove(filepath.Join(gateDir, name)); err != nil && !os.IsNotExist(err) {
 			return detachedGateHandle{}, Externalf("clearing stale gate state %s: %v", name, err)
 		}
@@ -644,6 +684,7 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 		StderrFile:          filepath.Join(gateDir, "gate.stderr"),
 		FaceFile:            filepath.Join(gateDir, GateFaceFile),
 		DoneFile:            filepath.Join(gateDir, GateDoneFile),
+		DetachedFile:        filepath.Join(gateDir, GateDetachedFile),
 		OwnerPID:            ownerPID,
 		OwnerStartTicks:     ownerStartTicks,
 		PipelineStartedAtMS: observation.StartedAtMS,
@@ -705,10 +746,39 @@ func (s *ProcessSteps) startOrAttachDetachedGate(ctx context.Context, candidate 
 	return handle, nil
 }
 
+func (s *ProcessSteps) detachGateOnFault(handle detachedGateHandle) {
+	if handle.dir == "" || handle.preDone != nil {
+		return
+	}
+	ownerPID, ownerStartTicks := handle.face.OwnerPID, handle.face.OwnerStartTicks
+	if f, ok := readDetachedGateFace(handle.dir); ok && f.OwnerPID > 0 && f.OwnerStartTicks != "" {
+		ownerPID, ownerStartTicks = f.OwnerPID, f.OwnerStartTicks
+	}
+	if ownerPID <= 0 || ownerStartTicks == "" {
+		if pid, ticks, err := heavySupervisorIdentity(); err == nil {
+			ownerPID, ownerStartTicks = pid, ticks
+		}
+	}
+	runID := handle.face.RunID
+	if runID == "" || ownerPID <= 0 || ownerStartTicks == "" {
+		return
+	}
+	nowMS := time.Now().UnixMilli()
+	if s != nil && s.Now != nil {
+		nowMS = s.Now().UnixMilli()
+	}
+	_ = writeJSONAtomic(filepath.Join(handle.dir, GateDetachedFile), detachedGateRelease{
+		RunID:           runID,
+		OwnerPID:        ownerPID,
+		OwnerStartTicks: ownerStartTicks,
+		DetachedAtMS:    nowMS,
+	})
+}
+
 func (s *ProcessSteps) awaitDetachedGate(waitCtx context.Context, loop *Loop, handle detachedGateHandle) (detachedGateDone, error) {
 	if handle.preDone != nil {
 		if waitCtx.Err() != nil {
-			if loop != nil && loop.isRestartReplaced() {
+			if loop != nil && loop.keepsDetachedGateOnCancel() {
 				return detachedGateDone{}, waitCtx.Err()
 			}
 			s.stopDetachedGate(handle)
@@ -736,6 +806,10 @@ func (s *ProcessSteps) awaitDetachedGate(waitCtx context.Context, loop *Loop, ha
 			if loop != nil && loop.isRestartReplaced() {
 				return detachedGateDone{}, waitCtx.Err()
 			}
+			if loop != nil && loop.isFaultExit() {
+				s.detachGateOnFault(handle)
+				return detachedGateDone{}, waitCtx.Err()
+			}
 			s.stopDetachedGate(handle)
 			return detachedGateDone{}, waitCtx.Err()
 		case <-ticker.C:
@@ -756,7 +830,7 @@ func (s *ProcessSteps) stopDetachedGate(handle detachedGateHandle) {
 			time.Sleep(15 * time.Millisecond)
 		}
 	}
-	for _, name := range []string{GateFaceFile, GateDoneFile, gateSpecFile, "gate.stdin"} {
+	for _, name := range []string{GateFaceFile, GateDoneFile, GateDetachedFile, gateSpecFile, "gate.stdin"} {
 		_ = os.Remove(filepath.Join(handle.dir, name))
 	}
 }
@@ -769,7 +843,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 			s.recordGateStopped(ctx, candidate, stopReason)
 		}
 	}()
-	for _, name := range []string{GateFaceFile, GateDoneFile, gateSpecFile, "gate.stdin"} {
+	for _, name := range []string{GateFaceFile, GateDoneFile, GateDetachedFile, gateSpecFile, "gate.stdin"} {
 		_ = os.Remove(filepath.Join(handle.dir, name))
 	}
 	if s.Root != "" && done.PipelineStartedAtMS > 0 {
@@ -1138,6 +1212,12 @@ func superviseDetachedGate(args []string) int {
 	waitDone := make(chan error, 1)
 	go func() { waitDone <- child.Wait() }()
 
+	detachedPath := spec.DetachedFile
+	if detachedPath == "" && spec.FaceFile != "" {
+		detachedPath = filepath.Join(filepath.Dir(spec.FaceFile), GateDetachedFile)
+	}
+	ownerPID := spec.OwnerPID
+	ownerStartTicks := spec.OwnerStartTicks
 	ticker := time.NewTicker(50 * time.Millisecond)
 
 waitLoop:
@@ -1148,9 +1228,23 @@ waitLoop:
 		case <-sigCh:
 			done.Interrupted = true
 		case <-ticker.C:
-			if spec.OwnerPID > 0 && spec.OwnerStartTicks != "" {
-				if running, err := heavySupervisorRunning(spec.OwnerPID, spec.OwnerStartTicks); err == nil && !running {
-					done.Interrupted = true
+			if spec.FaceFile != "" {
+				if f, ok := readDetachedGateFace(filepath.Dir(spec.FaceFile)); ok &&
+					f.RunID == spec.RunID && f.OwnerPID > 0 && f.OwnerStartTicks != "" {
+					ownerPID = f.OwnerPID
+					ownerStartTicks = f.OwnerStartTicks
+				}
+			}
+			if ownerPID > 0 && ownerStartTicks != "" {
+				if running, err := heavySupervisorRunning(ownerPID, ownerStartTicks); err == nil && !running {
+					detached := false
+					if rel, ok := readDetachedGateReleaseFile(detachedPath); ok &&
+						rel.RunID == spec.RunID && rel.OwnerPID == ownerPID && rel.OwnerStartTicks == ownerStartTicks {
+						detached = true
+					}
+					if !detached {
+						done.Interrupted = true
+					}
 				}
 			}
 		}

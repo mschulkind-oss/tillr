@@ -33,8 +33,10 @@ func (l *Loop) interruptBuildRun(id string) error {
 	return nil
 }
 
-// Exec keeps its PID and start time. Explicitly relinquish examination ownership:
-// the next image cannot infer that the old examiner died from /proc alone.
+// Exec keeps its PID and start time, and an orderly fault exit leaves any
+// fault-detached candidate gate alive for the next loop. Explicitly relinquish
+// examination ownership while keeping the lane lease for runs that still have
+// work to hand off.
 func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -44,6 +46,60 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 	here, err := currentLoopOwner()
 	if err != nil {
 		return err
+	}
+	type releaseCheck struct {
+		w *pendingWork
+	}
+	var checks []releaseCheck
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		for _, w := range works {
+			owner := w.Examiner
+			if w.Examining && owner == nil {
+				owner = w.Owner
+			}
+			if w.Decision.RunRequest == nil || owner == nil || *owner != *here {
+				continue
+			}
+			if awaits, err := runAwaitsPreservation(r, w, faults); err != nil {
+				return err
+			} else if !awaits {
+				checks = append(checks, releaseCheck{w: w})
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	keepExternal := map[string]bool{}
+	for _, chk := range checks {
+		w := chk.w
+		id := w.Decision.RunRequest.RunID
+		if w.Candidate != nil && !w.LaneReleased {
+			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, w.Candidate.Worktree, id)
+			liveGate, doneGate := hasDetachedGateInDir(dir, *w.Candidate, false)
+			if liveGate || doneGate {
+				keepExternal[id] = true
+			}
+			continue
+		}
+		for _, node := range parallelNodes(w.Decision) {
+			faces, err := liveRunFaces(l.cfg.Store, node.RunRequest.RunID, here)
+			if err != nil {
+				return err
+			}
+			if len(faces) > 0 {
+				keepExternal[id] = true
+				break
+			}
+		}
 	}
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
 		works, err := readPending(tx.Reader())
@@ -69,26 +125,13 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 			if err := appendEffect(tx, examinationOwnerKind, id, (*LoopOwner)(nil), l.cfg.Now()); err != nil {
 				return err
 			}
-			keepLease := false
-			if awaits, err := runAwaitsPreservation(tx.Reader(), w, faults); err != nil {
-				return err
-			} else if awaits {
-				keepLease = true
-			} else if w.Candidate != nil && !w.LaneReleased {
-				dir := detachedGateDir(l.cfg.Root, l.cfg.Store, w.Candidate.Worktree, id)
-				liveGate, doneGate := hasDetachedGateInDir(dir, *w.Candidate, false)
-				keepLease = liveGate || doneGate
-			} else {
-				for _, node := range parallelNodes(w.Decision) {
-					faces, err := liveRunFaces(l.cfg.Store, node.RunRequest.RunID, here)
-					if err != nil {
-						return err
-					}
-					if len(faces) > 0 {
-						keepLease = true
-						break
-					}
+			keepLease := keepExternal[id]
+			if !keepLease {
+				awaits, err := runAwaitsPreservation(tx.Reader(), w, faults)
+				if err != nil {
+					return err
 				}
+				keepLease = awaits
 			}
 			if !keepLease {
 				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, run.LaneStateIdle, w.Decision.LaneID, id); err != nil {
@@ -98,6 +141,25 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+func sameExaminationOwner(w *pendingWork, want *LoopOwner) bool {
+	if w == nil || want == nil {
+		return false
+	}
+	if w.Examiner != nil {
+		return *w.Examiner == *want
+	}
+	return w.Examining && w.Owner != nil && *w.Owner == *want
+}
+
+func (l *Loop) workHasDetachedGate(w *pendingWork) bool {
+	if w == nil || w.Candidate == nil || w.LaneReleased || w.Decision.RunRequest == nil {
+		return false
+	}
+	dir := detachedGateDir(l.cfg.Root, l.cfg.Store, w.Candidate.Worktree, w.Decision.RunRequest.RunID)
+	live, done := hasDetachedGateInDir(dir, *w.Candidate, false)
+	return live || done
 }
 
 // ownsExamination reports whether w's examination claim belongs to the loop process here.
@@ -174,6 +236,8 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		lane         leasedLane
 		laneHeld     bool // the item's lane row is leased to an inactive run
 		claimed      bool // a stranded examination claim of this loop
+		examOwner    *LoopOwner
+		deadExaminer *LoopOwner
 		staleLease   bool // an unbounded lease of this run or an earlier ended run of the item
 		reclaimJudge bool
 	}
@@ -226,9 +290,16 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			if w.Examining || w.Examiner != nil {
 				t.claimed = ownsExamination(w, here)
 				if !t.claimed {
-					continue // a cross-process owner is reaped by ReapDeadLoopRuns
-				}
-				if t.laneHeld && t.lane.hasDeadline {
+					examOwner := w.Examiner
+					if examOwner == nil && w.Examining {
+						examOwner = w.Owner
+					}
+					if examOwner == nil || (t.laneHeld && t.lane.hasDeadline) {
+						continue
+					}
+					cpOwner := *examOwner
+					t.examOwner = &cpOwner
+				} else if t.laneHeld && t.lane.hasDeadline {
 					continue // a bounded worker lease is never released here
 				}
 			}
@@ -243,12 +314,12 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					t.staleLease = rec != nil && rec.ItemID == w.Decision.ItemID
 				}
 			}
-			if t.laneHeld && !t.claimed && t.lane.runID != id {
+			if t.laneHeld && !t.claimed && t.examOwner == nil && t.lane.runID != id {
 				if t.reclaimJudge, err = isJudgeRunForItem(r, t.lane.runID, w.Decision.ItemID, w.Decision.LaneID); err != nil {
 					return err
 				}
 			}
-			if t.claimed || t.staleLease || t.reclaimJudge {
+			if t.claimed || t.staleLease || t.reclaimJudge || t.examOwner != nil {
 				targets = append(targets, t)
 			}
 		}
@@ -265,6 +336,13 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		}
 	}()
 	for _, tg := range targets {
+		if tg.examOwner != nil {
+			dead, err := ownerDead(tg.examOwner, here)
+			if err != nil || !dead {
+				continue
+			}
+			tg.deadExaminer = tg.examOwner
+		}
 		w, lane, reclaimJudge := tg.w, tg.lane, tg.reclaimJudge
 		id := w.Decision.RunRequest.RunID
 		var live, done bool
@@ -281,7 +359,10 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, c.Worktree, id)
 			live, done = hasDetachedGateInDir(dir, c, true)
 		}
-		if (live || done) && !tg.staleLease && !reclaimJudge {
+		if tg.deadExaminer != nil && !(live || done) {
+			continue
+		}
+		if (live || done) && !tg.staleLease && !reclaimJudge && tg.deadExaminer == nil {
 			continue
 		}
 		if !(live || done) {
@@ -327,7 +408,8 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					return err
 				}
 				w2 := pending[w.Decision.ItemID]
-				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || ((w2.Examining || w2.Examiner != nil) && !ownsExamination(w2, here)) {
+				canClaimExam := w2 != nil && (!w2.Examining && w2.Examiner == nil || ownsExamination(w2, here) || (tg.deadExaminer != nil && sameExaminationOwner(w2, tg.deadExaminer)))
+				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || !canClaimExam {
 					return nil
 				}
 				var state string
@@ -360,12 +442,24 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				req := *judgeDecision.RunRequest
 				req.CorrelationID = tickID
 				judgeDecision.RunRequest = &req
-				kind := examinationOwnerKind
 				if w2.Decision.Workflow != nil {
-					kind = examinationClaimedKind
-				}
-				if err := appendEffect(tx, kind, id, here, now); err != nil {
-					return err
+					if w2.Examiner != nil {
+						if err := appendEffect(tx, examinationOwnerKind, id, (*LoopOwner)(nil), now); err != nil {
+							return err
+						}
+					}
+					if err := appendEffect(tx, examinationClaimedKind, id, here, now); err != nil {
+						return err
+					}
+				} else {
+					if w2.Examining {
+						if err := appendEffect(tx, examinationReleasedKind, id, struct{}{}, now); err != nil {
+							return err
+						}
+					}
+					if err := appendEffect(tx, examinationOwnerKind, id, here, now); err != nil {
+						return err
+					}
 				}
 				if err := recordPassDecision(tx, judgeDecision, now); err != nil {
 					return err
