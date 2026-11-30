@@ -1265,6 +1265,13 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			if err != nil {
 				return nil, nil, readFailure(err)
 			}
+			if holder, paths := p.candidatePathHolder(item, work); holder != "" && decision.Action == ActionJudge && !decision.WorkflowRelease {
+				// A higher-placed or open-fixer mover took a file this waiting candidate
+				// holds: the judgment waits, and resumes once the mover stops.
+				decision.From, decision.To = "candidate", ""
+				decision.Action, decision.Reason, decision.DeferredBy, decision.ContendedPaths = ActionHold, ReasonPathHeld, holder, paths
+				identifyDecision(&decision)
+			}
 			if p.pausedBlocked[item.ItemID] && (decision.Action == ActionSettle || decision.Action == ActionJudge) && !decision.WorkflowRelease {
 				from := "running"
 				if decision.Action == ActionJudge {
@@ -2525,8 +2532,10 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		var base, head string
 		var reports []string
 		work := works[it.ItemID]
-		live := work != nil && !work.Done
-		if work != nil && work.Candidate != nil && live {
+		active := work != nil && !work.Done
+		_, waiting := p.waits[it.ItemID]
+		live := p.movingWork(it.ItemID, work, waiting)
+		if work != nil && work.Candidate != nil && active {
 			base, head, reports = work.Candidate.BaseSHA, work.Candidate.HeadSHA, work.ConflictPaths
 		} else if p.latest[it.ItemID] != "" {
 			if e := p.returnedEnding(it.ItemID); e != nil && !e.Restart {
@@ -2539,7 +2548,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 			}
 		}
 		var static []string
-		if live && work != nil {
+		if active {
 			static = p.staticClaims(it, work.Decision)
 			if base == "" && !work.Ready {
 				static = pathclaims.Union(static, p.declaredClaims(it, work.Decision))
@@ -2550,8 +2559,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		}
 		_, faulted := faults[it.ItemID]
 		_, obstructed := p.obstacleHolds[it.ItemID]
-		_, waiting := p.waits[it.ItemID]
-		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || p.fixerOpen != "" || it.OwnerOwed != nil
+		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || (p.fixerOpen != "" && !IsTrunkFixer(it.ItemID)) || it.OwnerOwed != nil
 		if parked && !live {
 			continue
 		}
@@ -2563,6 +2571,36 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		p.committedBase[it.ItemID] = base != ""
 		p.livePaths.Add(pathclaims.Holder{Item: it.ItemID, Live: live, Order: idx}, paths)
 	}
+}
+
+// movingWork answers whether an item's work is actively moving, so its claim is live: an
+// unfinished candidate under gate, judge or landing examination (never one that merely passed
+// a gate earlier), or pre-candidate work that is not a ready continuation, orphaned, waiting
+// on an item dependency or paused on a backend window. A waiting candidate and a ready
+// committed continuation hold their files without being live, so a higher-placed item
+// passes them.
+func (p *planner) movingWork(itemID string, work *pendingWork, waiting bool) bool {
+	if work == nil || work.Done {
+		return false
+	}
+	if work.Candidate != nil {
+		return work.Examining || work.Examiner != nil
+	}
+	return !work.Ready && !work.Orphaned && !waiting && !p.pausedBlocked[itemID] && p.pausedReserved[itemID] == ""
+}
+
+// candidatePathHolder answers the live item that holds a file a waiting candidate's
+// judgment would land, with the overlapping files, or "" when none does.
+func (p *planner) candidatePathHolder(it itemRow, work *pendingWork) (string, []string) {
+	if work == nil || work.Candidate == nil || work.Done || work.Examining || work.Examiner != nil || p.livePaths == nil {
+		return "", nil
+	}
+	claim := p.ownPaths[it.ItemID]
+	if len(claim) == 0 {
+		c := work.Candidate
+		claim = pathclaims.CandidatePaths(p.root, c.BaseSHA, c.HeadSHA, work.ConflictPaths)
+	}
+	return p.livePaths.Contended(it.ItemID, -1, claim)
 }
 
 // staticClaims is Sources 2 and 3 for one dispatch: the Markdown files a conflict-design

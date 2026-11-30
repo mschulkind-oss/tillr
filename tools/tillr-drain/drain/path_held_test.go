@@ -186,3 +186,85 @@ func TestHeldPieceLaneReleaseOnlyAfterACommittedStage(t *testing.T) {
 		t.Fatal("a both delivery is multi-write")
 	}
 }
+
+func TestPathHeldLiveContendedRanksLiveThenOrderPerHolder(t *testing.T) {
+	live := pathclaims.Live{}
+	live.Add(pathclaims.Holder{Item: "idle-early", Order: 0}, []string{"a.go"})
+	live.Add(pathclaims.Holder{Item: "idle-late", Order: 3}, []string{"b.go"})
+	live.Add(pathclaims.Holder{Item: "mover", Live: true, Order: 5}, []string{"a.go", "c.go"})
+	holder, contended := live.Contended("item-x", 9, []string{"a.go", "b.go", "c.go"})
+	if holder != "mover" || !slices.Equal(contended, []string{"a.go", "c.go"}) {
+		t.Fatalf("holder, contended = %q, %v; want the live mover and only its files", holder, contended)
+	}
+	holder, contended = live.Contended("item-x", 9, []string{"b.go", "a.go"})
+	if holder != "mover" || !slices.Equal(contended, []string{"a.go"}) {
+		t.Fatalf("holder, contended = %q, %v", holder, contended)
+	}
+	if holder, _ := live.Contended("item-x", 1, []string{"b.go"}); holder != "" {
+		t.Fatalf("an item placed before an idle holder is not held: %q", holder)
+	}
+}
+
+func TestPathHeldWaitingCandidateIsNotLiveAndYieldsToHigherPlacedMover(t *testing.T) {
+	root, base, head := pathHeldRepo(t, map[string]string{"tools/tillr/foo.go": "package x"})
+	ready := defaultDefinition().Ready
+	// order: mover (0), waiting candidate (1), examined candidate (2), later item (3).
+	items := []itemRow{{ItemID: "item-h", State: ready}, {ItemID: "item-c", State: ready}, {ItemID: "item-e", State: ready}, {ItemID: "item-l", State: ready}}
+	works := map[string]*pendingWork{
+		"item-c": {Gated: true, Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
+		"item-e": {Examining: true, Candidate: &Candidate{ItemID: "item-e", BaseSHA: base, HeadSHA: head}},
+	}
+	p := pathHeldPlanner(works, map[string]string{"item-h": ready, "item-c": ready, "item-e": ready, "item-l": ready})
+	p.seedLivePaths(items, works, nil, root)
+	file := "tools/tillr/foo.go"
+	if h := p.livePaths[file]; h.Item != "item-e" || !h.Live {
+		t.Fatalf("the examined candidate is the live holder, got %+v", h)
+	}
+	if h := p.livePaths["yolo-packs/tillr/files/local/share/tillr/tillr/foo.go"]; !h.Live {
+		t.Fatalf("mirror claim must follow: %+v", h)
+	}
+
+	// Without the examined candidate, the waiting one is idle and a higher-placed item passes it.
+	delete(works, "item-e")
+	p.seedLivePaths(items, works, nil, root)
+	if h := p.livePaths[file]; h.Item != "item-c" || h.Live || h.Order != 1 {
+		t.Fatalf("a waiting candidate holds idle at its order, got %+v", h)
+	}
+	if holder, _ := p.livePaths.Contended("item-h", 0, []string{file}); holder != "" {
+		t.Fatalf("a higher-placed item must pass a waiting candidate, held by %q", holder)
+	}
+	if holder, _ := p.livePaths.Contended("item-l", 3, []string{file}); holder != "item-c" {
+		t.Fatalf("a lower-placed item stays behind the waiting candidate, held by %q", holder)
+	}
+
+	// The higher-placed item dispatches and goes live: the candidate's judgment holds.
+	p.livePaths.Add(pathclaims.Holder{Item: "item-h", Live: true, Order: 0}, []string{file})
+	holder, contended := p.candidatePathHolder(items[1], works["item-c"])
+	if holder != "item-h" || !slices.Equal(contended, []string{file}) {
+		t.Fatalf("holder, contended = %q, %v", holder, contended)
+	}
+	// It resumes once the mover no longer holds.
+	p.seedLivePaths(items, works, nil, root)
+	if holder, _ := p.candidatePathHolder(items[1], works["item-c"]); holder != "" {
+		t.Fatalf("a candidate with no live holder judges: %q", holder)
+	}
+}
+
+func TestPathHeldOpenFixerPassesWaitingCandidates(t *testing.T) {
+	root, base, head := pathHeldRepo(t, map[string]string{"tools/tillr/foo.go": "package x"})
+	ready := defaultDefinition().Ready
+	items := []itemRow{{ItemID: "item-c", State: ready}, {ItemID: "fixer-main-aaaa", State: ready}}
+	works := map[string]*pendingWork{
+		"item-c": {Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
+	}
+	p := pathHeldPlanner(works, map[string]string{"item-c": ready, "fixer-main-aaaa": ready})
+	p.fixerOpen = "fixer-main-aaaa"
+	p.seedLivePaths(items, works, nil, root)
+	if _, ok := p.livePaths["tools/tillr/foo.go"]; ok {
+		t.Fatalf("an open fixer passes a waiting non-fixer candidate: %+v", p.livePaths)
+	}
+	p.livePaths.Add(pathclaims.Holder{Item: "fixer-main-aaaa", Live: true, Order: 1}, []string{"tools/tillr/foo.go"})
+	if holder, _ := p.candidatePathHolder(items[0], works["item-c"]); holder != "fixer-main-aaaa" {
+		t.Fatalf("the candidate's judgment holds behind the live fixer: %q", holder)
+	}
+}

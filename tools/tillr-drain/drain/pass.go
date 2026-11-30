@@ -3412,6 +3412,9 @@ plans:
 			}
 		}
 		if d.Action == ActionHold {
+			if err := l.releasePathHeldCandidate(ctx, p); err != nil {
+				return "", err
+			}
 			if write := holdWriter(p, at); write != nil {
 				holdWrites = append(holdWrites, write)
 			}

@@ -284,6 +284,22 @@ func (l *Loop) releaseHeldCandidate(ctx context.Context, work *pendingWork, reas
 	return l.releaseCandidate(ctx, work, reason, false)
 }
 
+// releasePathHeldCandidate pins a waiting candidate held behind a live path holder and releases
+// its shared pool lane, so the lane serves other work while the hold lasts. A dedicated
+// item worktree is left staged in place, and a lane another run still uses is not touched.
+func (l *Loop) releasePathHeldCandidate(ctx context.Context, p plannedApplication) error {
+	d, work := p.decision, p.work
+	if d.Action != ActionHold || d.Reason != ReasonPathHeld || d.From != "candidate" || work == nil || work.Candidate == nil {
+		return nil
+	}
+	if work.Done || work.LaneReleased || work.NeedsStage || work.Examiner != nil || work.Decision.RunRequest == nil ||
+		!isPoolLaneName(work.Decision.LaneID) || l.isActive(work.Decision.RunRequest.RunID) {
+		return nil
+	}
+	_, err := l.releaseHeldCandidate(ctx, work, ReasonPathHeld)
+	return err
+}
+
 func (l *Loop) releaseCandidate(ctx context.Context, work *pendingWork, reason string, examining bool) (released bool, err error) {
 	return l.releaseCandidateMode(ctx, work, reason, examining, false)
 }

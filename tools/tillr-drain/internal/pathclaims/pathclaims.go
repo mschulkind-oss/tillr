@@ -92,29 +92,47 @@ func dedupe(paths []string) []string {
 	return out
 }
 
-// Add records each path as held by h, replacing a holder that does not outrank it.
+// outranks reports whether a outranks b: a live holder precedes an idle one, and
+// among equals the smaller queue position wins.
+func outranks(a, b Holder) bool {
+	if a.Live != b.Live {
+		return a.Live
+	}
+	return a.Order < b.Order
+}
+
+// Add records each path as held by h, replacing a holder that h outranks.
 func (l Live) Add(h Holder, paths []string) {
 	for _, p := range paths {
-		if cur, ok := l[p]; !ok || cur.Item == h.Item || (!cur.Live && h.Live) {
+		if cur, ok := l[p]; !ok || cur.Item == h.Item || outranks(h, cur) {
 			l[p] = h
 		}
 	}
 }
 
-// Contended answers the holder blocking item (at queue position order) and the
-// overlapping paths. A live holder blocks anyone; an idle one blocks later items.
+// Contended answers the highest-precedence holder blocking item (at queue position
+// order) and only the overlapping paths that holder holds. A live holder blocks
+// anyone; an idle one blocks later items.
 func (l Live) Contended(item string, order int, paths []string) (string, []string) {
-	holder := ""
-	var contended []string
+	var best Holder
+	found := false
 	for _, p := range paths {
 		h, ok := l[p]
 		if !ok || h.Item == item || !(h.Live || h.Order < order) {
 			continue
 		}
-		if holder == "" {
-			holder = h.Item
+		if !found || outranks(h, best) {
+			best, found = h, true
 		}
-		contended = append(contended, p)
 	}
-	return holder, contended
+	if !found {
+		return "", nil
+	}
+	var contended []string
+	for _, p := range paths {
+		if h, ok := l[p]; ok && h.Item == best.Item {
+			contended = append(contended, p)
+		}
+	}
+	return best.Item, contended
 }
