@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -1376,7 +1377,8 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
 			}
 			if loadErr == nil && def.Completes == "landing" {
-				w = planDelivery(w, selected, item, known, p.unanchored(item))
+				seatExplicit, _ := requestmeta.SeatExplicit(r, item.ItemID)
+				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit)
 			}
 			if loadErr == nil && def.Completes != "landing" && evaluatorSlot(w) != "" {
 				loadErr = fmt.Errorf("workflow-evaluator-requires-landing: evaluator_slot judges a Git candidate; use an ordinary agent node and the definition's completion hook instead")

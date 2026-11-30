@@ -452,3 +452,26 @@ func TestBriefDesignProvenanceRuleBySeat(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefDesignDecisionRuleBySeat(t *testing.T) {
+	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, seat := range []string{"", "build", "edit", "docs", "test-write", "design", "plan", "verify", "scout"} {
+		recorded := refusalStagedItem("item-a")
+		recorded.Seat = seat
+		values, err := briefValuesFor(recorded, refusalSpec(recorded.ItemID), "/tmp/target", "lane worktree", strings.Repeat("0", 40), "/tmp/durable", time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		brief, err := renderBriefWithEnding(template, recorded.ItemID, values, run.EndingFooter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := seat == "" || seat == "build"
+		if got := strings.Contains(brief, DesignDecisionRule); got != want {
+			t.Fatalf("seat %q: contains DesignDecisionRule = %v, want %v", seat, got, want)
+		}
+	}
+}

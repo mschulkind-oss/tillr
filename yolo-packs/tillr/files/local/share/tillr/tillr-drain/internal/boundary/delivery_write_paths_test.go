@@ -49,7 +49,7 @@ func TestDeliveryWritePathsValidation(t *testing.T) {
 
 func TestUnanchoredClassifyWrapsWithoutForkCatalog(t *testing.T) {
 	plan := func(unanchored bool) bool {
-		w := PlanDelivery(nil, "single-worker@v1", "item-a", "build", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, unanchored)
+		w := PlanDelivery(nil, "single-worker@v1", "item-a", "build", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, unanchored, false)
 		return w != nil && len(w.Stages) == 2 && w.Stages[0].ID == "classify" && w.Stages[1].ID == "work"
 	}
 	if !plan(true) {
@@ -64,11 +64,40 @@ func TestUnanchoredClassifyWrapsBlocklessConflictAnswer(t *testing.T) {
 	answer := &workflow.Workflow{Name: "conflict-answer", Version: 1,
 		Stages: []workflow.WorkflowStage{{ID: "answer", Kind: "agent", Access: "write", Seat: "design"}, {ID: "check", Kind: "agent", Access: "read_only", Seat: "review"}},
 		Edges:  []workflow.WorkflowEdge{{From: "answer", To: "check"}}}
-	got := PlanDelivery(answer, ConflictAnswerWorkflow, "item-a", "design", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, true)
+	got := PlanDelivery(answer, ConflictAnswerWorkflow, "item-a", "design", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, true, false)
 	if got == nil || len(got.Stages) != 3 || got.Stages[0].ID != "classify" || got.Edges[0].From != "classify" || got.Edges[0].To != "answer" {
 		t.Fatalf("a blockless conflict-design answer must run classify -> answer: %+v", got)
 	}
-	if again := PlanDelivery(answer, ConflictAnswerWorkflow, "item-a", "design", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, false); again != answer {
+	if again := PlanDelivery(answer, ConflictAnswerWorkflow, "item-a", "design", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, false, false); again != answer {
 		t.Fatal("a conflict with a static Markdown path adds no classify run")
+	}
+}
+
+func TestClassifyPromotesDesignOnlyWorkToDesignSeat(t *testing.T) {
+	recorded := func() *workflow.Workflow {
+		return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
+			{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify", Outputs: map[string]string{DeliveryOutput: "json"}},
+			{ID: "work", Kind: "agent", Access: "write", Seat: "build"},
+		}, Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}}}
+	}
+	cases := []struct {
+		name         string
+		d            DeliveryDecision
+		unanchored   bool
+		seatExplicit bool
+		want         string
+	}{
+		{"design only", DeliveryDecision{Kind: "repo", WritePaths: []string{"docs/design/a.md", "docs/design/b/c.md"}}, true, false, "design"},
+		{"explicit seat", DeliveryDecision{Kind: "repo", WritePaths: []string{"docs/design/a.md"}}, true, true, "build"},
+		{"mixed paths", DeliveryDecision{Kind: "repo", WritePaths: []string{"docs/design/a.md", "tools/x.go"}}, true, false, "build"},
+		{"both kind", DeliveryDecision{Kind: "both", Fork: "pi", WritePaths: []string{"docs/design/a.md"}}, true, false, "build"},
+		{"no paths", DeliveryDecision{Kind: "repo"}, true, false, "build"},
+		{"anchored", DeliveryDecision{Kind: "repo", WritePaths: []string{"docs/design/a.md"}}, false, false, "build"},
+	}
+	for _, c := range cases {
+		got := PlanDelivery(recorded(), "single-worker@v1", "item-a", "build", c.d, map[string]bool{"pi": true}, nil, "single-worker@v1", nil, c.unanchored, c.seatExplicit)
+		if got == nil || got.Stages[len(got.Stages)-1].Seat != c.want {
+			t.Errorf("%s: work seat = %+v, want %s", c.name, got, c.want)
+		}
 	}
 }

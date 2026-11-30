@@ -94,6 +94,9 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if carriesDesignDocumentRule(seat) {
 		settled += "\n\n" + DesignDocumentRule
 	}
+	if carriesDesignDecisionRule(seat) {
+		settled += "\n\n" + DesignDecisionRule
+	}
 	if carriesDesignProvenanceRule(seat) {
 		settled += "\n\n" + DesignProvenanceRule
 	}

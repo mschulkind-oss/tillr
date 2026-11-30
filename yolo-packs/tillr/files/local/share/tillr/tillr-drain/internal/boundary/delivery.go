@@ -124,7 +124,7 @@ func PlanDelivery(
 	isGeneratedRepair func(string) bool,
 	singleWorkerWorkflow string,
 	evaluatorSlot func(*workflow.Workflow) string,
-	unanchored bool,
+	unanchored, seatExplicit bool,
 ) *workflow.Workflow {
 	// Without a fork catalog only an unanchored request classifies, and only as "repo":
 	// the classifier's write_paths are the item's claim, since no static path names one.
@@ -166,6 +166,9 @@ func PlanDelivery(
 		// A new attempt starts in the recorded piece. The classifier is kept
 		// in the original graph and accounts for its original attempt only.
 		w = withoutDeliveryStage(w, w.Stages[0].ID)
+		if unanchored && !seatExplicit && designOnlyDelivery(delivery) {
+			w = withWorkSeat(w, "design")
+		}
 		return WorkflowForDelivery(w, delivery, evaluatorSlot)
 	}
 	if w != nil && len(w.Stages) > 0 && delivery.Kind == "" && selected == "planned-build@v1" && !ClassificationNode(w.Stages[0]) {
@@ -181,6 +184,32 @@ func PlanDelivery(
 		return &copy
 	}
 	return WorkflowForDelivery(w, delivery, evaluatorSlot)
+}
+
+// designOnlyDelivery answers whether a classified delivery is a repository delivery
+// whose every write path lies inside docs/design/.
+func designOnlyDelivery(d DeliveryDecision) bool {
+	if d.Kind != "repo" || len(d.WritePaths) == 0 {
+		return false
+	}
+	for _, p := range d.WritePaths {
+		if !strings.HasPrefix(p, "docs/design/") {
+			return false
+		}
+	}
+	return true
+}
+
+// withWorkSeat copies w with the "work" stage's seat set to seat.
+func withWorkSeat(w *workflow.Workflow, seat string) *workflow.Workflow {
+	copy := *w
+	copy.Stages = append([]workflow.WorkflowStage(nil), w.Stages...)
+	for i := range copy.Stages {
+		if copy.Stages[i].ID == "work" {
+			copy.Stages[i].Seat = seat
+		}
+	}
+	return &copy
 }
 
 // The fork gate judges the first piece; the final repository evaluator judges

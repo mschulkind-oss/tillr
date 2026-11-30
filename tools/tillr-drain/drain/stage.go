@@ -1764,6 +1764,15 @@ const DesignDocumentRule = "Only an item's designer changes a design document: w
 // as theirs, and never to present an unquoted decision as an owner ruling (design D-JL19).
 const DesignProvenanceRule = "A decision the designer or operator made (including a filed request and any mechanism, format, field names, or rejected alternatives the design seat writes) is recorded as theirs — never presented as the owner's ruling, and marked in prose and Decision Ledger rows as the designer's (or from an operator request) that the owner may overturn — and only a quoted owner statement is recorded as an owner ruling (quoting the owner's dated words verbatim)."
 
+// DesignDecisionRule instructs the build seat, on its first turn, to check the governing
+// design decisions and to hand a design change it needs to the design seat (D-PSS2).
+const DesignDecisionRule = "On turn 1, before editing code, check the governing docs/design/ decisions for this task. When fulfilling the task alters or requires a design decision those documents do not settle, stop immediately without editing and end with `OBSTACLE: definition` (with `CRITERIA:`, `EVIDENCE:`, and `DECISIONS:` where applicable) so the design seat updates docs/design/ first."
+
+// carriesDesignDecisionRule answers whether a seat's brief carries DesignDecisionRule.
+func carriesDesignDecisionRule(seat string) bool {
+	return seat == "build"
+}
+
 // stagedSeat answers the seat that a staged run acts on.
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
 	if spec.BlockConflict != nil || spec.SplitCall != nil {
@@ -1886,6 +1895,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	seat := stagedSeat(recorded, spec)
 	if carriesDesignDocumentRule(seat) {
 		settled += "\n\n" + DesignDocumentRule
+	}
+	if carriesDesignDecisionRule(seat) {
+		settled += "\n\n" + DesignDecisionRule
 	}
 	if carriesDesignProvenanceRule(seat) {
 		settled += "\n\n" + DesignProvenanceRule
