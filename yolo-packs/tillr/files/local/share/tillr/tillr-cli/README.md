@@ -28,8 +28,12 @@ it requires `--store` and exits once no connection has remained for its idle per
 
 The tenth noun, `doctor`, is also built in and read-only: it checks a repository's whole
 tillr setup (store, settings, seat policy and adapter executables, brief template, default
-workflow, watch rules, and gate check declarations), prints one line per check, names the
+workflow, watch rules, review rules, and gate check declarations), prints one line per check, names the
 file or command that fixes any failure, and exits 1 when any check fails.
+The review rules check validates the `[review]` table in `.tillr.toml` (`in_scope`,
+`out_of_scope` and `compliance_dir`), loads the built-in rulebooks layered with the
+`*.toml` files in `<root>/config/tillr/compliance` (or `compliance_dir`), and reports how
+many rulebooks came from the repository.
 
 The design that splits this surface into `--help`, this README and the composition
 skill is [`docs/reference/tillr-distribution.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-distribution.md).

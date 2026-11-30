@@ -654,6 +654,13 @@ verdict for the head stands in for the design fact audit. The rulebooks are the 
 ones layered with `<root>/config/tillr/compliance/*.toml` (or `[review] compliance_dir`),
 and they and the `[review]` scope reload when a trunk landing changes either.
 
+The `[review]` table in `.tillr.toml` sets which paths the review covers. `in_scope` lists
+repository-relative path globs or prefixes; when it is omitted, every path is in scope.
+`out_of_scope` lists paths removed from that scope, and it wins over `in_scope` when both
+match. `compliance_dir` names the directory of the repository's own rulebooks and defaults
+to `config/tillr/compliance`. Each rulebook there is a `*.toml` file layered on the
+built-in ones.
+
 The review runs only when the backend policy names a `compliance` seat. Its readers start
 together as fresh read-only sessions on the gated head, in one read-only group of the
 item's lane. A reader that moves `HEAD` or dirties the worktree has the worktree restored
