@@ -200,6 +200,17 @@ func TestNamedOutputsProducerBindingAndValidation(t *testing.T) {
 				if hash != fmt.Sprintf("%x", sha256.Sum256(raw)) || location != first || typ != "json" || runID != steps.runs[0].RunID {
 					t.Errorf("artifact: %s %s %s %s", hash, location, typ, runID)
 				}
+				var evRaw string
+				if err := tx.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='item' AND object_id='item-a' AND json_extract(payload,'$.node_id')='first'`, nodeOutputAcceptedKind).Scan(&evRaw); err != nil {
+					return err
+				}
+				var ev nodeOutputAccepted
+				if err := json.Unmarshal([]byte(evRaw), &ev); err != nil {
+					return err
+				}
+				if ev.ItemID != "item-a" || ev.Attempt != 1 || ev.NodeID != "first" || ev.RunID != steps.runs[0].RunID || ev.Name != "findings" || ev.Type != "json" || ev.SHA256 != hash || ev.Location != first {
+					t.Errorf("unexpected drain.node-output-accepted payload: %+v", ev)
+				}
 				diff := runGit(t, f.root, "diff", "HEAD^", "HEAD", "--name-only")
 				if strings.Contains(diff, "artifacts") || strings.Contains(diff, "findings") {
 					t.Errorf("output in diff: %s", diff)

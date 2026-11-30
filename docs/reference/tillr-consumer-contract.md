@@ -126,7 +126,7 @@ Every record uses `record.Envelope` ([`envelope.go`](../../tools/tillr/record/en
     `run.status`, `run.lanes`, `store.report`, `view.status`, `view.events`, `view.running`
   - Store event kinds: `item.add`, `item.update`, `item.verdict`, `decision.record`,
     `decision.revoke`, `mail.send`, `mail.ack`, `run.allocate`, `run.usage`, `run.finish`,
-    `run.release`, `drain.graph-completed`
+    `run.release`, `drain.node-output-accepted`, `drain.graph-completed`
 
 ### Environment variables set by `tillr run exec`
 
@@ -209,3 +209,5 @@ These are not part of the consumer contract and may change without notice:
   flags, exit codes `0..5`, `record.Envelope` v1 and `producer.system` / `producer.utility` rules,
   consumer-written and consumer-read record kinds, `tillr run exec` environment variables,
   lane-name aliases, internal boundaries, and breaking-change policy.
+- **2026-11-30:** Added `drain.node-output-accepted` to the store event kinds and additive
+  `node_outputs` and `graph_completed` fields on `tillr item show` (`item.record`).

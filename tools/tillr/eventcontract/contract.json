@@ -115,6 +115,7 @@
         "drain.no-change",
         "drain.no-change-closed",
         "drain.node-advanced",
+        "drain.node-output-accepted",
         "drain.obstacle-hold",
         "drain.obstacle-hold-cleared",
         "drain.operator-hold",

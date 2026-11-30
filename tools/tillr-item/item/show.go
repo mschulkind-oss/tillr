@@ -189,7 +189,97 @@ func ShowWithQuestions(r *store.Reader, id, root string, source vantage.Question
 		}
 		fields["linked_alerts"] = rawLinked
 	}
+	nodeOutputs, err := readNodeOutputs(r, id)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if len(nodeOutputs) > 0 {
+		rawOutputs, err := json.Marshal(nodeOutputs)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		fields["node_outputs"] = rawOutputs
+	}
+	receipt, err := readGraphCompleted(r, id)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if receipt != nil {
+		rawReceipt, err := json.Marshal(receipt)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		fields["graph_completed"] = rawReceipt
+	}
 	return envelopeOf(RecordKind, "item-"+id, env.CreatedAt, fields)
+}
+
+// NodeOutput describes one accepted node output artifact recorded for an item.
+type NodeOutput struct {
+	Attempt  int    `json:"attempt"`
+	NodeID   string `json:"node_id"`
+	RunID    string `json:"run_id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	SHA256   string `json:"sha256"`
+	Location string `json:"location"`
+}
+
+// GraphCompletedReceipt holds the latest drain.graph-completed payload recorded for an item.
+type GraphCompletedReceipt struct {
+	Attempt int    `json:"attempt,omitempty"`
+	Landed  bool   `json:"landed"`
+	Reason  string `json:"reason,omitempty"`
+	Record  string `json:"record,omitempty"`
+}
+
+func readNodeOutputs(r *store.Reader, id string) ([]NodeOutput, error) {
+	var present bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('node_artifacts'))`).Scan(&present); err != nil {
+		return nil, Internalf("checking node_artifacts: %v", err)
+	}
+	if !present {
+		return nil, nil
+	}
+	rows, err := r.Query(
+		`SELECT attempt, node_id, run_id, name, type, sha256, location FROM node_artifacts WHERE item_id = ? ORDER BY rowid`,
+		id,
+	)
+	if err != nil {
+		return nil, Internalf("reading node_artifacts for %q: %v", id, err)
+	}
+	defer rows.Close()
+	var outputs []NodeOutput
+	for rows.Next() {
+		var out NodeOutput
+		if err := rows.Scan(&out.Attempt, &out.NodeID, &out.RunID, &out.Name, &out.Type, &out.SHA256, &out.Location); err != nil {
+			return nil, Internalf("scanning node_artifacts for %q: %v", id, err)
+		}
+		outputs = append(outputs, out)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, Internalf("reading node_artifacts for %q: %v", id, err)
+	}
+	return outputs, nil
+}
+
+func readGraphCompleted(r *store.Reader, id string) (*GraphCompletedReceipt, error) {
+	var raw []byte
+	err := r.QueryRow(
+		`SELECT payload FROM events WHERE kind = 'drain.graph-completed' AND json_valid(payload) AND json_extract(payload, '$.item_id') = ? ORDER BY seq DESC LIMIT 1`,
+		id,
+	).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, Internalf("reading graph completion for %q: %v", id, err)
+	}
+	var receipt GraphCompletedReceipt
+	if err := json.Unmarshal(raw, &receipt); err != nil {
+		return nil, Internalf("decoding graph completion for %q: %v", id, err)
+	}
+	return &receipt, nil
 }
 
 func readRequestProvenance(r *store.Reader, id string) (string, string, error) {

@@ -22,6 +22,7 @@ import (
 )
 
 const (
+	nodeOutputAcceptedKind  = "drain.node-output-accepted"
 	splitClosingStartedKind = splitclosing.StartedKind
 	splitClosingFindingKind = splitclosing.FindingKind
 	splitClosingRefusedKind = splitclosing.RefusedKind
@@ -29,7 +30,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}

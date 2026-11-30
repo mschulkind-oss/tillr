@@ -275,6 +275,17 @@ func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]Nod
 
 type nodeArtifact struct{ Name, Type, SHA256, Location string }
 
+type nodeOutputAccepted struct {
+	ItemID   string `json:"item_id"`
+	Attempt  int    `json:"attempt"`
+	NodeID   string `json:"node_id"`
+	RunID    string `json:"run_id"`
+	Name     string `json:"name"`
+	Type     string `json:"type"`
+	SHA256   string `json:"sha256"`
+	Location string `json:"location"`
+}
+
 func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
 	stage := d.Workflow.Stages[d.NodeIndex]
 	artifacts := []nodeArtifact{}
@@ -348,17 +359,38 @@ func (l *Loop) acceptNodeSettlementWithDelivery(ctx context.Context, decision *D
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		nodeID := d.Workflow.Stages[d.NodeIndex].ID
 		for _, a := range artifacts {
-			if _, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(item_id,attempt,node_id,name) DO NOTHING`, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, d.RunRequest.RunID, a.Name, a.Type, a.SHA256, a.Location); err != nil {
+			res, err := tx.Exec(`INSERT INTO node_artifacts(item_id,attempt,node_id,run_id,name,type,sha256,location) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(item_id,attempt,node_id,name) DO NOTHING`, d.ItemID, d.Attempt, nodeID, d.RunRequest.RunID, a.Name, a.Type, a.SHA256, a.Location)
+			if err != nil {
 				return err
 			}
 			var stored nodeArtifact
 			var runID string
-			if err := tx.QueryRow(`SELECT run_id,name,type,sha256,location FROM node_artifacts WHERE item_id=? AND attempt=? AND node_id=? AND name=?`, d.ItemID, d.Attempt, d.Workflow.Stages[d.NodeIndex].ID, a.Name).Scan(&runID, &stored.Name, &stored.Type, &stored.SHA256, &stored.Location); err != nil {
+			if err := tx.QueryRow(`SELECT run_id,name,type,sha256,location FROM node_artifacts WHERE item_id=? AND attempt=? AND node_id=? AND name=?`, d.ItemID, d.Attempt, nodeID, a.Name).Scan(&runID, &stored.Name, &stored.Type, &stored.SHA256, &stored.Location); err != nil {
 				return err
 			}
 			if stored != a || runID != d.RunRequest.RunID {
-				return fmt.Errorf("node artifact %s.%s already recorded with different contents", d.Workflow.Stages[d.NodeIndex].ID, a.Name)
+				return fmt.Errorf("node artifact %s.%s already recorded with different contents", nodeID, a.Name)
+			}
+			rows, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if rows > 0 {
+				ev := nodeOutputAccepted{
+					ItemID:   d.ItemID,
+					Attempt:  d.Attempt,
+					NodeID:   nodeID,
+					RunID:    d.RunRequest.RunID,
+					Name:     a.Name,
+					Type:     a.Type,
+					SHA256:   a.SHA256,
+					Location: a.Location,
+				}
+				if err := appendEffectOn(tx, nodeOutputAcceptedKind, "item", d.ItemID, ev, l.cfg.Now().UTC()); err != nil {
+					return err
+				}
 			}
 		}
 		if err := l.settleProposal(tx, &d, artifacts); err != nil {
