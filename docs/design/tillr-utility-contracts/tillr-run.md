@@ -2,7 +2,7 @@
 title: "Contract: tillr-run"
 status: in-review
 stage: DESIGN
-updated: 2026-11-25
+updated: 2026-11-30
 tags: [tillr, contract, run]
 summary: "What tillr-run provides and expects, read from the code. It has two parts: the Go program and `run` package, which give the drain the run record, lanes, run states and end causes (plus, under `D-UC21`, four `pi-*` faces porting the Pi adapter helpers to Go, and under `D-UC22`, the `extract-report` face and `extract` package porting the backend report extractors and shared report/usage modules to Go); and the adapter scripts, which give the Go part the report, the pause kind and the ending capability across a process boundary. The drain writes three of its four tables, and the report footer has three parsers with three grammars."
 depends-on:
@@ -11,7 +11,7 @@ depends-on:
 
 # Contract: tillr-run
 
-**Status:** The surface in sections 1 and 2 describes the code as it is. The contract examples, name-set files and builders of section 4 are not built: `fd -t d '^contract$' tools` finds nothing. This is one of the thirteen files of [every tillr utility has a written contract](../tillr-utility-contracts.md), which defines entry, expectation, contract example, reach-in and part, and holds the rules, the one open question and the build order. Which parts are contract and which are private is the designer's decision, and the owner may overturn it.
+**Status:** The surface in sections 1 and 2 describes the code as it is (plus optional `attempt` on `request`, `run.request` and `run.allocate` under [`D-TW-SFR1`](../tillr-watch/settled-fingerprint-reopen.md#D-TW-SFR1), designer's decision from a 2026-11-28 operator request, not built yet: `rg -n 'Attempt\s+int' tools/tillr-run` returns nothing). The contract examples, name-set files and builders of section 4 are not built: `fd -t d '^contract$' tools` finds nothing. This is one of the thirteen files of [every tillr utility has a written contract](../tillr-utility-contracts.md), which defines entry, expectation, contract example, reach-in and part, and holds the rules, the one open question and the build order. Which parts are contract and which are private is the designer's decision, and the owner may overturn it.
 
 **What it is.** The runner starts one agent in a lane and records what it did. It lives at `tools/tillr-run` and has two **parts**, each with its own tests in its own language:
 
@@ -27,7 +27,7 @@ The Go part runs the adapters and reads the files they write, so the adapters ar
 | Face | Flags others pass | What it prints | Exit |
 | :--- | :--- | :--- | :--- |
 | `exec` | `--store --lane-root --input --now`, and `--resume`, `--backends-dir` | `run.record` | The run's own exit code. The face's own failures keep 2 to 5, and are told from a run that exited 2 to 5 only by whether a record was printed |
-| `request` | `--policy --backend --item --lane --run`, and `--seat --workflow --node --now` | `run.request` | 0; 2 for a backend the policy lacks |
+| `request` | `--policy --backend --item --lane --run`, and `--seat --workflow --node --now` (plus optional `--attempt` under [`D-TW-SFR1`](../tillr-watch/settled-fingerprint-reopen.md#D-TW-SFR1), unbuilt) | `run.request` | 0; 2 for a backend the policy lacks or `--attempt < 0` |
 | `lanes` | `--store` | `run.lanes` | 0 |
 | `status` | `--store --run` | `run.status` | 0; 1 when the run is not in the store |
 | `release` | `--store --lane --reason` | `run.release` | 0 released; 1 refused |
@@ -54,7 +54,7 @@ Records: `run.record`, `run.request`, `run.lanes`, `run.status`, `run.release`. 
 
 | Event kind | Object | Payload fields |
 | :--- | :--- | :--- |
-| `run.allocate` | lane | `run_id item_id backend seat workflow node lane_id started_at correlation_id leased_until` |
+| `run.allocate` | lane | `run_id item_id backend seat workflow node lane_id started_at correlation_id leased_until` (plus optional positive integer `attempt` under [`D-TW-SFR1`](../tillr-watch/settled-fingerprint-reopen.md#D-TW-SFR1), omitted when `0`, unbuilt) |
 | `run.finish` | run | the whole record: `run_id item_id lane_id backend route harness seat workflow node state end_cause signal settled_at harness_ended_at resumed exit_code started_at finished_at event_seq artifact_refs usage spend_status spend_note ending_exception repeating_call loop_recovery extension_set` |
 | `run.resume` | run | `request run_id item_id lane_id backend session_id resumed_at` |
 | `run.release` | lane | `lane_id run_id leased_until released_at result reason terminal_record` |
@@ -63,7 +63,7 @@ Records: `run.record`, `run.request`, `run.lanes`, `run.status`, `run.release`. 
 | `run.child-session` | run | `run_id item_id lane_id session_id role started_at_ms ended_at_ms turn_count end_clock transcript` |
 | `run.usage`, `run.usage.copied`, `run.children-recorded`, `run.observation-error`, `run.record` | run | their own |
 
-The request's payload: `read_only_group run_id item_id node_id seat workflow node lane_id backend command working_dir timeout_ms env_refs scratch_env correlation_id resume session_turn resume_prompt fresh_session`.
+The request's payload: `read_only_group run_id item_id node_id seat workflow node lane_id backend command working_dir timeout_ms env_refs scratch_env correlation_id resume session_turn resume_prompt fresh_session` (plus optional positive integer `attempt` under [`D-TW-SFR1`](../tillr-watch/settled-fingerprint-reopen.md#D-TW-SFR1), omitted when `0`, unbuilt).
 
 ### 1.4 Tables
 
