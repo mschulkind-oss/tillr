@@ -176,7 +176,7 @@ tillr-item   tillr-item: apply, rank, dep, sync, reconcile, comments, list, show
 tillr-land   tillr-land: pass or one
 tillr-loop   tillr-loop: the Git-landing definition's hook program.
 tillr-run    tillr-run: exec, pause, request, lanes, status, release, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held or extract-report
-tillr-store  tillr-store: init, definition, seed, check, recover, checkpoint, inventory or events
+tillr-store  tillr-store: init, definition, seed, check, recover, checkpoint, inventory, events or trials
 tillr-trace  usage: tillr-trace [-h] [--trace-root TRACE_ROOT] [--store STORE] [--loop-dir LOOP_DIR]
 tillr-view   tillr-view: status, events, heavy-misses, waiting, alarms, passes, lanes, running, run, trace, serve, restart or perf-log
 tillr-watch  Usage:

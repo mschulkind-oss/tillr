@@ -24,6 +24,7 @@ import (
 	_ "github.com/mschulkind-oss/tillr-land/land"
 	_ "github.com/mschulkind-oss/tillr-run/run"
 
+	"github.com/mschulkind-oss/tillr-store/trials"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -43,7 +44,10 @@ const version = "0.1.0"
 // goroutine. Tracing off, each flush is one atomic load.
 func main() {
 	defer store.FlushSQLiteTraceAtExit()
-	code := run(os.Args[1:])
+	code, ran := trials.MaybeRole() // a trial writer, worker or reader runs its role
+	if !ran {
+		code = run(os.Args[1:])
+	}
 	store.FlushSQLiteTraceAtExit()
 	os.Exit(code)
 }
@@ -84,6 +88,8 @@ func run(args []string) int {
 		env, code = recoverFace(rest)
 	case "events":
 		env, code = eventsFace(rest)
+	case "trials":
+		env, code = trialsFace(rest)
 	case "checkpoint":
 		env, code = checkpointFace(rest)
 	default:
@@ -631,7 +637,7 @@ func newID() string {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "init, definition, seed, check, recover, checkpoint, inventory or events"
+const faceList = "init, definition, seed, check, recover, checkpoint, inventory, events or trials"
 
 // helpExit is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

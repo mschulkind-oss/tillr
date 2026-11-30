@@ -383,6 +383,44 @@ last restarted), so its growth is visible without a tool that reads SQLite's fil
   running. No time-budgeted gate check opens the store (`tools/gate` and `tillr-gate` do
   not import the store package), so this is interactive latency, not a gate timeout.
 
+## Storage trials
+
+```bash
+tillr store trials --dir <directory on the file system under test> [--trial 1,2,3,4,5,6]
+tillr store trials --dir <dir> --results <results.json> --report <tables.md>
+tillr store trials --trial 6 --role writer --dir <shared dir>
+tillr store trials --trial 6 --role client --dir <shared dir>
+```
+
+`trials` runs the six trials of [`docs/design/tillr-storage.md` Section 10](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-storage.md#10-trials-owed-before-building)
+against three structures that sit behind `graphstore.Store` (package
+[`trials`](./trials/)), and prints one `store.trials` record. It creates and removes its
+stores under `--dir`, and never opens the repository's own store.
+
+- **A:** many processes, each opening one SQLite file.
+- **B:** one writer process over SQLite, reached through a Unix domain socket, elected by `flock` on `writer.lock`.
+- **L:** one writer process over `items/<id>.jsonl` and `queue.jsonl`: one `write` call per line, no flush,
+  a torn last line cut at start, and every line above the first missing store sequence moved to `side/`
+  when the boot id changed.
+
+All three pass the `graphstore` conformance suite (`go -C tools/tillr-store test ./trials`).
+
+**The file system is checked first and last.** The check writes, syncs and reads back 8 MiB, runs concurrent
+`O_APPEND` writers, takes `flock` twice, binds a Unix socket, and reads the kernel log where permitted.
+When it fails, or a trial's logs show an I/O error, the command prints the reason on standard error, exits 1,
+and writes no record and no `--results` file.
+
+**Correctness is asserted; time is not.** A double claim, a lost acknowledged write, a sequence gap or a state
+that is not a prior state of the store is a violation: exit 1, the record still printed. Elapsed times are
+recorded and never judged.
+
+**Trial 6** unshares a PID namespace (`CLONE_NEWPID`, then with a user namespace) for the writer when the
+kernel permits it, and otherwise records that it skipped. For a real host and container, run
+`--role writer` on one side and `--role client` on the other over one shared directory; the client prints
+the pid namespaces, the writes it got acknowledged and found again, and what it says it is waiting on.
+
+The measured report is [`docs/reference/tillr-storage-trials.md`](https://github.com/mschulkind-oss/tillr/blob/main/docs/reference/tillr-storage-trials.md).
+
 ## Standalone invocation
 
 ```sh
