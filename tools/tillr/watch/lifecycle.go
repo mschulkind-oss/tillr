@@ -494,6 +494,38 @@ func (e Evaluator) Ack(ctx context.Context, id, by string, note *string) error {
 	})
 }
 
+// SettlementState returns the episode's current settlement_state
+// (uninvestigated when the store predates settlement columns).
+func (e Evaluator) SettlementState(ctx context.Context, id string) (string, error) {
+	ws := e.watchState()
+	if ws == nil {
+		if e.mem == nil {
+			return "", fmt.Errorf("alert %s %w", id, ErrAlertNotFound)
+		}
+		e.mem.mu.Lock()
+		defer e.mem.mu.Unlock()
+		_, a, err := e.mem.readEpisodeActionLocked(id)
+		if err != nil {
+			return "", err
+		}
+		return a.settlementState, nil
+	}
+	var settlement string
+	err := ws.ReadState(ctx, func(rd StateReader) error {
+		a, err := readEpisodeAction(rd, id)
+		if err != nil {
+			return err
+		}
+		if a.settlementState == "" {
+			settlement = "uninvestigated"
+		} else {
+			settlement = a.settlementState
+		}
+		return nil
+	})
+	return settlement, err
+}
+
 // Investigate records the established cause and evidence on an episode in any
 // state (including resolved), moving settlement_state to investigated.
 func (e Evaluator) Investigate(ctx context.Context, id, by, cause, evidence string) error {

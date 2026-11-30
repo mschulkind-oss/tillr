@@ -208,7 +208,7 @@ func TestWatchEpisodeFaces(t *testing.T) {
 	var winner string
 	var lost []outcome
 	for o := range outcomes {
-		if o.code == 0 && o.out == "alert "+id+" acknowledged\n" && o.diag == "" {
+		if o.code == 0 && strings.HasPrefix(o.out, "alert "+id+" acknowledged\n") && o.diag == "" {
 			winner = o.actor
 		} else {
 			lost = append(lost, o)
@@ -412,5 +412,66 @@ func TestWatchRefusedMutationsPreserveExistingStore(t *testing.T) {
 				t.Error("refusal changed database bytes")
 			}
 		})
+	}
+}
+
+func TestWatchAckNextCommandReply(t *testing.T) {
+	ctx := context.Background()
+	s, dir := fixture(t, false)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, updated_at, event_seq) VALUES ('item-1', 'open item', 'in-queue', 0, 0)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	invoke := func(args ...string) (int, string, string) {
+		var out, errOut bytes.Buffer
+		full := append([]string{args[0], "--store", s.Path()}, args[1:]...)
+		code := run(ctx, full, &out, &errOut)
+		return code, out.String(), errOut.String()
+	}
+
+	if code, _, errOut := invoke("eval", "--once", "--rules", dir, "--no-shipped-rules"); code != 0 || errOut != "" {
+		t.Fatalf("baseline eval: code=%d err=%q", code, errOut)
+	}
+	for _, item := range []string{"one", "one", "two", "two", "three", "three"} {
+		fact(t, s, fmt.Sprintf(`{"item_id":%q}`, item))
+	}
+	if code, _, errOut := invoke("eval", "--once", "--rules", dir, "--no-shipped-rules"); code != 0 || errOut != "" {
+		t.Fatalf("eval: code=%d err=%q", code, errOut)
+	}
+
+	var idUninv, idInv, idSettled string
+	faceRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='one'`, &idUninv)
+	faceRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='two'`, &idInv)
+	faceRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='three'`, &idSettled)
+
+	// 1. Uninvestigated alert -> prints investigate command for that alert and store.
+	code, out, errOut := invoke("ack", idUninv, "--by", "operator")
+	wantUninv := fmt.Sprintf("alert %s acknowledged\nalert %s stays unsettled; next: tillr watch investigate %s --by 'operator' --cause <cause> --evidence <evidence> --store %s\n",
+		idUninv, idUninv, idUninv, shellWord(s.Path()))
+	if code != 0 || errOut != "" || out != wantUninv {
+		t.Fatalf("ack uninvestigated: code=%d err=%q\ngot:  %q\nwant: %q", code, errOut, out, wantUninv)
+	}
+
+	// 2. Investigated (still open) alert -> prints settle command for that alert and store.
+	if code, _, errOut := invoke("investigate", idInv, "--by", "operator", "--cause", "bad retry", "--evidence", "seq 1"); code != 0 || errOut != "" {
+		t.Fatalf("investigate: code=%d err=%q", code, errOut)
+	}
+	code, out, errOut = invoke("ack", idInv, "--by", "operator")
+	wantInv := fmt.Sprintf("alert %s acknowledged\nalert %s stays unsettled; next: tillr watch settle %s --by 'operator' --outcome <fix-rule|fix-fault> --item <item-id> --store %s\n",
+		idInv, idInv, idInv, shellWord(s.Path()))
+	if code != 0 || errOut != "" || out != wantInv {
+		t.Fatalf("ack investigated: code=%d err=%q\ngot:  %q\nwant: %q", code, errOut, out, wantInv)
+	}
+
+	// 3. Already settled (still open) alert -> prints no further instruction.
+	if code, _, errOut := invoke("settle", idSettled, "--by", "operator", "--outcome", "fix-fault", "--item", "item-1", "--cause", "bad retry", "--evidence", "seq 2"); code != 0 || errOut != "" {
+		t.Fatalf("settle: code=%d err=%q", code, errOut)
+	}
+	code, out, errOut = invoke("ack", idSettled, "--by", "operator")
+	wantSettled := fmt.Sprintf("alert %s acknowledged\n", idSettled)
+	if code != 0 || errOut != "" || out != wantSettled {
+		t.Fatalf("ack settled: code=%d err=%q\ngot:  %q\nwant: %q", code, errOut, out, wantSettled)
 	}
 }

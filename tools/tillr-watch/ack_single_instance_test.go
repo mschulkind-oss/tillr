@@ -73,7 +73,7 @@ func TestWatchAckSingleInstanceWakeAndItemRefusal(t *testing.T) {
 
 	// Plain single-instance ack succeeds and records acked_seq / acked_fingerprint.
 	code, ackOut, ackErr := invoke("ack", alertID, "--by", "operator", "--note", "checking instance 1")
-	if code != 0 || ackErr != "" || ackOut != fmt.Sprintf("alert %s acknowledged\n", alertID) {
+	if code != 0 || ackErr != "" || !strings.HasPrefix(ackOut, fmt.Sprintf("alert %s acknowledged\n", alertID)) {
 		t.Fatalf("ack: code=%d out=%q err=%q", code, ackOut, ackErr)
 	}
 	var ackedSeq sql.NullInt64

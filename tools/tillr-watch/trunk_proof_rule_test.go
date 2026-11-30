@@ -584,7 +584,7 @@ func TestTrunkProofLagReopensOnRedProofCLI(t *testing.T) {
 				var out, errOut string
 				if ackMode == "ack" {
 					code, out, errOut = invokeStore("ack", alertID, "--by", "operator", "--note", "investigating lag")
-					if code != 0 || errOut != "" || out != fmt.Sprintf("alert %s acknowledged\n", alertID) {
+					if code != 0 || errOut != "" || !strings.HasPrefix(out, fmt.Sprintf("alert %s acknowledged\n", alertID)) {
 						t.Fatalf("ack: code=%d out=%q err=%q", code, out, errOut)
 					}
 				} else {

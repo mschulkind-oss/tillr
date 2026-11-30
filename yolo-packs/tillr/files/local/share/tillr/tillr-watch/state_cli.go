@@ -47,6 +47,13 @@ func (t *target) conflict() error {
 
 func (t *target) isState() bool { return t.state != "" }
 
+func (t *target) backendFlag() string {
+	if t.state != "" {
+		return "--state " + shellWord(t.state)
+	}
+	return "--store " + shellWord(t.store)
+}
+
 // path answers the named backend's path, empty when neither is named.
 func (t *target) path() string {
 	if t.state != "" {

@@ -88,7 +88,14 @@ func runEpisode(ctx context.Context, face string, args []string, out io.Writer) 
 	apply := func(e watch.Evaluator) (string, error) {
 		switch face {
 		case "ack":
-			return "acknowledged", applyFailure(e.Ack(ctx, id, by, optional("note", &note)))
+			if err := applyFailure(e.Ack(ctx, id, by, optional("note", &note))); err != nil {
+				return "", err
+			}
+			settlement, err := e.SettlementState(ctx, id)
+			if err != nil {
+				return "", err
+			}
+			return ackStateReply(id, by, tgt, settlement), nil
 		case "investigate":
 			return "investigated", applyFailure(e.Investigate(ctx, id, by, cause, evidence))
 		default: // settle
@@ -234,4 +241,17 @@ func refuseEpisodeOptions(ctx context.Context, tgt *target, operands []string, r
 		return asUsage(fmt.Errorf("alert %s not found: %w", operands[0], reason))
 	}
 	return asUsage(reason)
+}
+
+func ackStateReply(id, by string, tgt *target, settlement string) string {
+	switch settlement {
+	case "settled":
+		return "acknowledged"
+	case "investigated":
+		return fmt.Sprintf("acknowledged\nalert %s stays unsettled; next: tillr watch settle %s --by %s --outcome <fix-rule|fix-fault> --item <item-id> %s",
+			id, id, shellWord(by), tgt.backendFlag())
+	default:
+		return fmt.Sprintf("acknowledged\nalert %s stays unsettled; next: tillr watch investigate %s --by %s --cause <cause> --evidence <evidence> %s",
+			id, id, shellWord(by), tgt.backendFlag())
+	}
 }
