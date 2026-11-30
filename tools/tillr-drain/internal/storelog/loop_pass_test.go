@@ -44,3 +44,17 @@ func TestLoopPassTimerNilStepIsNoop(t *testing.T) {
 		t.Fatal("nil timer reported steps")
 	}
 }
+
+func TestSlowestStepNamesTheStepInsideDrainCompletions(t *testing.T) {
+	phases := map[string]int64{"drain_completions": 627918, "plan": 3516, "apply_plans": 161}
+	steps := map[string]int64{"finish_run_step": 627918, "take_completion": 236, "signal_gc_collect": 0}
+	if name, ms := SlowestStep(phases, steps); name != "finish_run_step" || ms != 627918 {
+		t.Fatalf("SlowestStep = %q, %d; want finish_run_step, 627918", name, ms)
+	}
+	if name, ms := SlowestStep(map[string]int64{"plan": 3455, "other": 8}, nil); name != "plan" || ms != 3455 {
+		t.Fatalf("SlowestStep without steps = %q, %d; want plan, 3455", name, ms)
+	}
+	if name, ms := SlowestStep(map[string]int64{"plan": 0}, nil); name != "" || ms != 0 {
+		t.Fatalf("SlowestStep of an idle pass = %q, %d; want none", name, ms)
+	}
+}

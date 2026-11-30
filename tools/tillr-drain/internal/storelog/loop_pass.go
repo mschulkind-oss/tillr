@@ -35,6 +35,35 @@ type LoopPassFact struct {
 	// separate from PhasesMS and is not part of the sum invariant: the steps
 	// subdivide a phase, and a step run outside the pass goroutine may overlap.
 	CompletionStepsMS map[string]int64 `json:"completion_steps_ms,omitempty"`
+	// SlowestStep names the one phase or completion step that took the most time, and
+	// SlowestStepMS is its milliseconds: a scalar a watch rule can group by.
+	SlowestStep   string `json:"slowest_step,omitempty"`
+	SlowestStepMS int64  `json:"slowest_step_ms,omitempty"`
+}
+
+// SlowestStep answers the phase or completion step with the most milliseconds, and
+// "" when none took any. The drain_completions phase yields to its own steps, which
+// subdivide it, so the answer names the step rather than the phase around it.
+func SlowestStep(phases, steps map[string]int64) (string, int64) {
+	best, bestMS := "", int64(0)
+	consider := func(name string, ms int64) {
+		if ms > bestMS || (ms == bestMS && ms > 0 && name < best) {
+			best, bestMS = name, ms
+		}
+	}
+	for name, ms := range phases {
+		if name == "drain_completions" && len(steps) > 0 {
+			continue
+		}
+		consider(name, ms)
+	}
+	for name, ms := range steps {
+		if name == "take_completion" {
+			continue // inside finish_run_step
+		}
+		consider(name, ms)
+	}
+	return best, bestMS
 }
 
 // LoopPassInterval is the minimum spacing between recorded LoopPassKind events.
@@ -205,12 +234,16 @@ func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
 	if id == "" {
 		id = "loop"
 	}
+	steps := p.Timer.Steps()
+	slowest, slowestMS := SlowestStep(phasesMS, steps)
 	body, err := json.Marshal(LoopPassFact{
 		SessionID: id,
 		WallMS:    wallMS,
 		PhasesMS:  phasesMS,
 
-		CompletionStepsMS: p.Timer.Steps(),
+		CompletionStepsMS: steps,
+		SlowestStep:       slowest,
+		SlowestStepMS:     slowestMS,
 	})
 	if err != nil {
 		if ctx.Err() == nil && p.Reportf != nil {

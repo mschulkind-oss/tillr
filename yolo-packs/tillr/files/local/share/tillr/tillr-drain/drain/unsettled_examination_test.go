@@ -277,10 +277,9 @@ func TestDrainCompletionsDoesNotPostponePlanningWhenCompletionsKeepArriving(t *t
 	baseNow := l.cfg.Now().UTC()
 	var injected atomic.Int64
 	var inPass atomic.Bool
-	l.cfg.Now = func() time.Time {
-		// Each time finishRunStep asks for Now() while draining completions,
-		// push another completion onto l.completions to simulate completions
-		// arriving faster than they are consumed.
+	inject := func() {
+		// Each time the drain starts or ends a step, push another completion onto
+		// l.completions to simulate completions arriving faster than they are consumed.
 		if inPass.Load() && len(l.completions) == 0 && injected.Load() < 5 {
 			n := injected.Add(1)
 			l.completions <- runCompletion{
@@ -291,8 +290,12 @@ func TestDrainCompletionsDoesNotPostponePlanningWhenCompletionsKeepArriving(t *t
 			}
 			_ = n
 		}
+	}
+	l.cfg.Now = func() time.Time {
+		inject()
 		return baseNow
 	}
+	l.passTimer = newLoopPassTimer(l.cfg.Now)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

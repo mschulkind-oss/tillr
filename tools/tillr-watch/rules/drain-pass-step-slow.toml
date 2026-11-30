@@ -1,0 +1,29 @@
+# Incident (2026-11-29, from 12:38 AM ET): every loop pass that finished a run spent
+# 34 to 671 seconds in the finish_run_step pass step, so the drain dispatched about once
+# every ten minutes and nothing alerted. Reads the drain.loop-pass event, which names its
+# slowest step (slowest_step) beside the per-phase and per-step milliseconds.
+
+[[rule]]
+id = "drain-pass-step-slow"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.loop-pass"]
+
+[rule.when]
+group_by = "slowest_step"
+pattern = "predicate_match"
+match = 'event.wall_ms > 120000'
+window = "1h"
+
+[rule.guidance]
+summary = "{{count}} loop passes in the last hour took over 120 seconds; the pass step that took the time was {{subject}} (latest pass {{event.wall_ms}} ms, that step {{event.slowest_step_ms}} ms)."
+check = [
+  "Read the newest drain.loop-pass events: phases_ms and completion_steps_ms give every step's milliseconds, and slowest_step names the largest.",
+  "Read drain.process-cpu for the same minutes: high CPU with a slow step means the step computes, low CPU means it waits on the store, git or a child process.",
+]
+do = ["Profile {{subject}} on a copy of the store (a CPU profile of that step), find the code that spent the time, and file or track the item that makes its cost independent of the store's size."]
+
+[rule.delivery]
+receiver = "triage"

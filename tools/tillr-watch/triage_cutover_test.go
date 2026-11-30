@@ -21,7 +21,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 	}
 
 	wantReceiver := map[string]string{
-		// Group A (15 rules): settleable inside tillr.
+		// Group A (16 rules): settleable inside tillr.
 		"fast-gate-run-slow":               "triage",
 		"fast-gate-median-slow":            "triage",
 		"gate-repeated-stall":              "triage",
@@ -31,6 +31,7 @@ func TestShippedRuleReceiversMatchAlertTriageDesign(t *testing.T) {
 		"drain-plan-output-unparseable":    "triage",
 		"drain-repeated-step-dispatches":   "triage",
 		"drain-dispatch-declined":          "triage",
+		"drain-pass-step-slow":             "triage",
 		"drain-item-fault":                 "triage",
 		"drain-judge-unreadable":           "triage",
 		"drain-store-busy":                 "triage",

@@ -56,7 +56,7 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 		select {
 		case c := <-l.completions:
 			endStep := startPassStep(ctx, "finish_run_step")
-			stop, err := l.finishRunStep(ctx, c, result)
+			stop, err := l.finishRunStepHandoff(ctx, c, result, false)
 			endStep()
 			if stop != "" || err != nil {
 				return 1, stop, err
@@ -77,7 +77,9 @@ func (l *Loop) drainCompletionsCount(ctx context.Context, result *LoopResult) (i
 		case c := <-l.completions:
 			drained++
 			endStep := startPassStep(ctx, "finish_run_step")
-			stop, err := l.finishRunStep(ctx, c, result)
+			// The pass drain only records each outcome: a handoff plans every open item,
+			// and the pass's own plan follows this drain and advances the reservation.
+			stop, err := l.finishRunStepHandoff(ctx, c, result, false)
 			endStep()
 			if stop != "" || err != nil {
 				return drained, stop, err
@@ -100,13 +102,20 @@ done:
 // on the same lane. Fresh starts belong to the coordinator; the pass still reaps
 // and does queue-wide maintenance.
 func (l *Loop) finishRunStep(ctx context.Context, c runCompletion, result *LoopResult) (stop string, err error) {
+	return l.finishRunStepHandoff(ctx, c, result, true)
+}
+
+// finishRunStepHandoff is finishRunStep; handoff false takes the completion and stops
+// there. The handoff costs one full plan, so a drain of N queued completions that
+// handed off each would cost N plans and hold the loop's next dispatch back for all of them.
+func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result *LoopResult, handoff bool) (stop string, err error) {
 	endTake := startPassStep(ctx, "take_completion")
 	stop, err = l.takeCompletion(c, result)
 	endTake()
 	if stop != "" || err != nil {
 		return stop, err
 	}
-	if l.pollOnly || c.itemID == "" || c.outcome.err != nil || c.outcome.stop != "" || c.laneRefusal != nil {
+	if !handoff || l.pollOnly || c.itemID == "" || c.outcome.err != nil || c.outcome.stop != "" || c.laneRefusal != nil {
 		return "", nil
 	}
 	if err := l.checkStopRequested(ctx); err != nil {

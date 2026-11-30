@@ -92,6 +92,8 @@ type LoopPassFact struct {
 	// separate from PhasesMS and is not part of the sum invariant: the steps
 	// subdivide a phase, and a step run outside the pass goroutine may overlap.
 	CompletionStepsMS map[string]int64 `json:"completion_steps_ms,omitempty"`
+	SlowestStep       string           `json:"slowest_step,omitempty"`
+	SlowestStepMS     int64            `json:"slowest_step_ms,omitempty"`
 }
 type BaseReplayStartedPayload struct {
 	BaseSHA       string   `json:"base_sha"`
