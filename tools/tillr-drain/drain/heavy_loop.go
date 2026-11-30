@@ -821,14 +821,19 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						}
 					}
 					err = l.withRestartCommit(sctx, func(txCtx context.Context) error {
+						treeSHA, err := heavy.GitOutput(txCtx, l.cfg.Root, "rev-parse", run.TipSHA+"^{tree}")
+						if err != nil {
+							return err
+						}
 						if err := heavyrun.PublishHeavyJSON(dir, "green-"+run.TipSHA+".json", heavy.GreenProof{
 							Commit:   run.TipSHA,
 							ProvedAt: l.nowTimeUTC(),
 							Passed:   passed,
+							TreeSHA:  strings.TrimSpace(treeSHA),
 						}); err != nil {
 							return err
 						}
-						_, err := heavy.GitOutput(txCtx, l.cfg.Root, "update-ref", heavy.GreenRef, run.TipSHA, old)
+						_, err = heavy.GitOutput(txCtx, l.cfg.Root, "update-ref", heavy.GreenRef, run.TipSHA, old)
 						return err
 					})
 					if err != nil {

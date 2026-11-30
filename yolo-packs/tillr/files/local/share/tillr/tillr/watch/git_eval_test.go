@@ -496,3 +496,22 @@ receiver = "foreground"
 		t.Fatalf("valid %s should evaluate cleanly, got %+v: %v", greenRef, results, err)
 	}
 }
+
+func TestParseGreenProofFileTreeFieldsAndLegacy(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "green-aaa.json")
+	if err := os.WriteFile(path, []byte(`{"commit":"aaa","tree_sha":"t1","carried_from":"old"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fact, err := parseGreenProofFile(path, "aaa", true)
+	if err != nil || !fact.recorded || fact.treeSHA != "t1" || fact.carriedFrom != "old" {
+		t.Fatalf("fact=%+v err=%v", fact, err)
+	}
+	if err := os.WriteFile(path, []byte(`{"commit":"aaa"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fact, err = parseGreenProofFile(path, "aaa", true)
+	if err != nil || !fact.recorded || fact.treeSHA != "" || fact.carriedFrom != "" {
+		t.Fatalf("legacy fact=%+v err=%v", fact, err)
+	}
+}

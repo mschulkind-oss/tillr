@@ -82,6 +82,11 @@ type GreenProof struct {
 	// by a proof only when each check it was filed for is in this list; an older proof
 	// without it resolves nothing.
 	Passed []string `json:"passed,omitempty"`
+	// TreeSHA is the root tree OID of Commit, so tree equality stays checkable after the
+	// commit is pruned. Proofs written before the field existed omit it.
+	TreeSHA string `json:"tree_sha,omitempty"`
+	// CarriedFrom names the commit whose proof this one inherits across a history rewrite.
+	CarriedFrom string `json:"carried_from,omitempty"`
 }
 
 type HeavyRun struct {

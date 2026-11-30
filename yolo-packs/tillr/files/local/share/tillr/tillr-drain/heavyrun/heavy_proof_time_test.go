@@ -2,6 +2,7 @@ package heavyrun
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -66,5 +67,31 @@ func TestHeavyUnpublishedProofKeepsPreviousGreenTime(t *testing.T) {
 				t.Fatalf("status=%+v err=%v", status, err)
 			}
 		})
+	}
+}
+
+func TestHeavyGreenProofRecordsRootTree(t *testing.T) {
+	root, _ := heavyRepo(t)
+	tip := heavyCommit(t, root, "next")
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+	})
+	if _, err := runner.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := HeavyDirectory(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "green-"+tip+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var proof heavy.GreenProof
+	if err := json.Unmarshal(raw, &proof); err != nil {
+		t.Fatal(err)
+	}
+	if want := heavyGit(t, root, "rev-parse", tip+"^{tree}"); proof.TreeSHA != want || proof.CarriedFrom != "" {
+		t.Fatalf("tree_sha=%q carried_from=%q want tree %q", proof.TreeSHA, proof.CarriedFrom, want)
 	}
 }

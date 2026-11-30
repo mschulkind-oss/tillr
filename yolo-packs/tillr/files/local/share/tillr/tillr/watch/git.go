@@ -34,7 +34,10 @@ type greenProofFact struct {
 	oid      string
 	provedAt time.Time
 	passed   []string
-	recorded bool
+	// treeSHA and carriedFrom are empty for proofs written before they existed.
+	treeSHA     string
+	carriedFrom string
+	recorded    bool
 }
 
 type greenProofCacheEntry struct {
@@ -378,9 +381,11 @@ func parseGreenProofFile(path, oid string, strictCommit bool) (greenProofFact, e
 		return greenProofFact{}, unreadableProjection{"green_proof", err}
 	}
 	var payload struct {
-		Commit   string   `json:"commit"`
-		ProvedAt string   `json:"proved_at"`
-		Passed   []string `json:"passed"`
+		Commit      string   `json:"commit"`
+		ProvedAt    string   `json:"proved_at"`
+		Passed      []string `json:"passed"`
+		TreeSHA     string   `json:"tree_sha"`
+		CarriedFrom string   `json:"carried_from"`
 	}
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return greenProofFact{}, unreadableProjection{"green_proof", err}
@@ -400,10 +405,12 @@ func parseGreenProofFile(path, oid string, strictCommit bool) (greenProofFact, e
 		}
 	}
 	return greenProofFact{
-		oid:      oid,
-		provedAt: provedAt,
-		passed:   payload.Passed,
-		recorded: true,
+		oid:         oid,
+		provedAt:    provedAt,
+		passed:      payload.Passed,
+		treeSHA:     payload.TreeSHA,
+		carriedFrom: payload.CarriedFrom,
+		recorded:    true,
 	}, nil
 }
 

@@ -361,7 +361,11 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 						passed = append(passed, check.CheckID)
 					}
 				}
-				e = PublishHeavyJSON(dir, "green-"+tip+".json", heavy.GreenProof{Commit: tip, ProvedAt: r.Now().UTC(), Passed: passed})
+				var treeSHA string
+				treeSHA, e = heavy.GitOutput(ctx, r.Root, "rev-parse", tip+"^{tree}")
+				if e == nil {
+					e = PublishHeavyJSON(dir, "green-"+tip+".json", heavy.GreenProof{Commit: tip, ProvedAt: r.Now().UTC(), Passed: passed, TreeSHA: strings.TrimSpace(treeSHA)})
+				}
 				if e == nil {
 					_, e = heavy.GitOutput(ctx, r.Root, "update-ref", GreenRef, tip, old)
 				}

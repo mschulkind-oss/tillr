@@ -310,3 +310,22 @@ func TestDeferredRepairPrefixesAndRecordTrunkRepair(t *testing.T) {
 		t.Fatalf("trunk-repair.json = %s, err=%v", raw, err)
 	}
 }
+
+func TestReadGreenProofFileTreeFieldsAndLegacy(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("green-aaa.json", `{"commit":"aaa","proved_at":"2026-11-30T00:00:00Z","tree_sha":"t1","carried_from":"old"}`)
+	write("green-bbb.json", `{"commit":"bbb","proved_at":"2026-11-30T00:00:00Z"}`)
+	got, err := ReadGreenProofFile(dir, "aaa")
+	if err != nil || got.TreeSHA != "t1" || got.CarriedFrom != "old" {
+		t.Fatalf("got %+v err=%v", got, err)
+	}
+	got, err = ReadGreenProofFile(dir, "bbb")
+	if err != nil || got.Commit != "bbb" || got.TreeSHA != "" || got.CarriedFrom != "" {
+		t.Fatalf("legacy got %+v err=%v", got, err)
+	}
+}
