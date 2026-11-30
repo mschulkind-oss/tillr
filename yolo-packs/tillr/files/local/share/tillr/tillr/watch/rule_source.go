@@ -128,6 +128,11 @@ func validateSourceTable(tbl map[string]any) (string, error) {
 		}
 	}
 	if typ == RuleSourceTypeProcess {
+		if text, ok := tbl["poll_every"].(string); ok {
+			if d, _ := time.ParseDuration(text); d < MinProcessPollEvery {
+				return "", fmt.Errorf("poll_every: %s is below the %s minimum", text, MinProcessPollEvery)
+			}
+		}
 		n := 0
 		for _, key := range []string{"pid", "pid_file", "lock_file"} {
 			if _, present := tbl[key]; present {

@@ -75,6 +75,9 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	if opts.unsettledRemindAfter > 0 && (pollInterval <= 0 || opts.unsettledRemindAfter < pollInterval) {
 		pollInterval = opts.unsettledRemindAfter
 	}
+	if sp := sourcePoll(e.Source); sp > 0 && e.Store == nil && (pollInterval <= 0 || sp < pollInterval) {
+		pollInterval = sp
+	}
 	var wake waitWake
 	if e.Store == nil {
 		w, err := newStateWake(opts.watchPath, pollInterval, opts.ticks, sourceFiles(e.Source)...)

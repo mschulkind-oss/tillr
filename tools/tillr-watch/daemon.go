@@ -20,7 +20,11 @@ func newDaemonWake(e watch.Evaluator, statePath string, ticks <-chan time.Time) 
 	if e.Store != nil {
 		return watchStore(e.Store, ticks)
 	}
-	w, err := newStateWake(statePath, 60*time.Second, ticks, sourceFiles(e.Source)...)
+	poll := 60 * time.Second
+	if sp := sourcePoll(e.Source); sp > 0 && sp < poll {
+		poll = sp
+	}
+	w, err := newStateWake(statePath, poll, ticks, sourceFiles(e.Source)...)
 	if err != nil {
 		return nil, err
 	}

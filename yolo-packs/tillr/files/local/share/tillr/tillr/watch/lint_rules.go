@@ -452,7 +452,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 				r.Reads.Projections = projList
 				for _, proj := range projList {
 					switch {
-					case proj == "items" || proj == "charter" || proj == "fixer_checks":
+					case proj == "items" || proj == "charter" || proj == "fixer_checks" || proj == ProcessProjection:
 					case strings.HasPrefix(proj, "git_refs:"):
 						list := strings.TrimPrefix(proj, "git_refs:")
 						if list == "" {
@@ -1034,6 +1034,10 @@ func lintRuleExpr(whenMap map[string]any, key string, required bool, groupBy str
 		case op.name == "git.ref":
 			if !refs[op.ref] {
 				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: git.ref(%q) requires a listed ref in reads.projections", key, op.ref))
+			}
+		case op.name == "process.alive" || op.name == "process.pid":
+			if !slices.Contains(reads.Projections, ProcessProjection) {
+				emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: %s requires the process projection in reads.projections", key, op.name))
 			}
 		case op.name == "item.fixer_proved":
 			if groupBy == "global" || !slices.Contains(reads.Projections, "fixer_checks") || !proofRefs[op.ref] {

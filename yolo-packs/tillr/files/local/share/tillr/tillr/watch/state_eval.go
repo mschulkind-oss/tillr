@@ -67,6 +67,8 @@ func (e Evaluator) sourceID() string {
 
 func checkpointKey(sourceID string) string { return "source_checkpoints:" + sourceID }
 
+func extraKey(sourceID string) string { return "source_extra:" + sourceID }
+
 // readSourceCursor answers the cursor recorded for sourceID, if any.
 func readSourceCursor(q StateQuerier, sourceID string) (SourceCursor, bool, error) {
 	var c SourceCursor
@@ -83,6 +85,9 @@ func readSourceCursor(q StateQuerier, sourceID string) (SourceCursor, bool, erro
 	var raw string
 	if err := q.QueryRow(`SELECT value FROM watch_meta WHERE key = ?`, checkpointKey(sourceID)).Scan(&raw); err == nil {
 		_ = json.Unmarshal([]byte(raw), &c.Checkpoints) // a damaged list only dates old records by the pass clock
+	}
+	if err := q.QueryRow(`SELECT value FROM watch_meta WHERE key = ?`, extraKey(sourceID)).Scan(&raw); err == nil {
+		c.Extra = raw
 	}
 	return c, true, nil
 }
@@ -249,8 +254,17 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
  dev = excluded.dev, ino = excluded.ino, updated_at = excluded.updated_at
  WHERE epoch != excluded.epoch OR seq != excluded.seq OR byte_offset != excluded.byte_offset OR dev != excluded.dev OR ino != excluded.ino`,
 						sourceID, passEpoch, startHead, passCursor.ByteOffset, int64(passCursor.Dev), int64(passCursor.Ino), now.UnixMilli())
-					if err != nil || passCursor.Checkpoints == nil {
+					if err != nil {
 						return err
+					}
+					if passCursor.Extra != "" {
+						if _, err := tx.Exec(`INSERT INTO watch_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value != excluded.value`,
+							extraKey(sourceID), passCursor.Extra); err != nil {
+							return err
+						}
+					}
+					if passCursor.Checkpoints == nil {
+						return nil
 					}
 					raw, err := json.Marshal(passCursor.Checkpoints)
 					if err != nil {

@@ -392,6 +392,9 @@ func (p *parser) value() (operand, termMeta) {
 			p.usesEvent = true
 			return func(v expressionValues) any { return v.event(field) }, termMeta{kind: "event", eventField: field}
 		}
+		if name == "process.alive" || name == "process.pid" {
+			return p.project(projectionOperand{name: name}), termMeta{kind: "bare"}
+		}
 		if strings.HasPrefix(name, "item.") || strings.HasPrefix(name, "charter.") {
 			return p.project(projectionOperand{name: name}), termMeta{kind: "bare"}
 		}

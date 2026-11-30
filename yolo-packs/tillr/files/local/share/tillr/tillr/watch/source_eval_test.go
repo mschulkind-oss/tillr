@@ -91,6 +91,8 @@ func TestSourceNeutralCoreFilesHaveZeroTillrImports(t *testing.T) {
 		"state_sqlite.go",
 		"state_eval.go",
 		"file_source.go",
+		"git_source.go",
+		"process_source.go",
 	} {
 		parsed, err := goparse.ParseFile(fset, file, nil, goparse.ImportsOnly)
 		if err != nil {

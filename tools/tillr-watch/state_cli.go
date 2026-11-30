@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -148,6 +149,12 @@ var sourceFactories = map[string]sourceFactory{
 	watch.RuleSourceTypeLog: func(root string, cfg map[string]any) (watch.ObservationSource, error) {
 		return watch.NewLogSource(root, cfg)
 	},
+	watch.RuleSourceTypeGit: func(root string, cfg map[string]any) (watch.ObservationSource, error) {
+		return watch.NewGitSource(root, cfg)
+	},
+	watch.RuleSourceTypeProcess: func(root string, cfg map[string]any) (watch.ObservationSource, error) {
+		return watch.NewProcessSource(root, cfg)
+	},
 }
 
 // emptySource is the source of a state with no rules: it observes nothing.
@@ -200,6 +207,7 @@ type stateWake struct {
 	watcher *fsnotify.Watcher
 	db, wal string
 	sources map[string]bool // source files whose directory entries also wake
+	dirs    map[string]bool // source directories (trailing slash) where any entry wakes
 	ticks   <-chan time.Time
 	ticker  *time.Ticker
 }
@@ -214,11 +222,23 @@ func newStateWake(path string, poll time.Duration, ticks <-chan time.Time, sourc
 		w.Close()
 		return nil, err
 	}
-	s := &stateWake{watcher: w, db: db, wal: db + "-wal", ticks: ticks, sources: map[string]bool{}}
+	s := &stateWake{watcher: w, db: db, wal: db + "-wal", ticks: ticks, sources: map[string]bool{}, dirs: map[string]bool{}}
 	// A source file is watched through its parent directory so that creating
 	// it, not only appending to it, wakes the loop.
 	added := map[string]bool{filepath.Dir(db): true}
 	for _, f := range sourceFiles {
+		if strings.HasSuffix(f, string(filepath.Separator)) {
+			dir := filepath.Clean(f)
+			s.dirs[dir] = true
+			if !added[dir] {
+				added[dir] = true
+				if err := w.Add(dir); err != nil && !os.IsNotExist(err) {
+					w.Close()
+					return nil, err
+				}
+			}
+			continue
+		}
 		f = filepath.Clean(f)
 		s.sources[f] = true
 		if dir := filepath.Dir(f); !added[dir] {
@@ -277,7 +297,7 @@ func (s *stateWake) next(ctx context.Context, deadline <-chan time.Time) (wakeRe
 			if !ok {
 				return walWake, errors.New("state watcher closed")
 			}
-			if (ev.Name == s.db || ev.Name == s.wal || s.sources[ev.Name]) && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+			if (ev.Name == s.db || ev.Name == s.wal || s.sources[ev.Name] || s.dirs[filepath.Dir(ev.Name)]) && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 				return walWake, nil
 			}
 		case err, ok := <-s.watcher.Errors:
@@ -326,6 +346,9 @@ func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks
 		var err error
 		if src, err = stateSource(p.rules, p.root); err != nil {
 			return fail(err)
+		}
+		if gs, ok := src.(*watch.GitSource); ok {
+			p.root = gs.Root() // git_refs and lag_behind read the source's repository
 		}
 		if ns, ok := src.(watch.NoticeSource); ok {
 			ns.SetNoticeSink(func(msg string) { fmt.Fprintln(stderr, msg) })
@@ -462,6 +485,15 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		return record.ExitInternal
 	}
 	return code
+}
+
+// sourcePoll is the interval a source asks to be polled at, or 0.
+func sourcePoll(src watch.ObservationSource) time.Duration {
+	if src == nil {
+		return 0
+	}
+	_, every := src.WatchTargets()
+	return every
 }
 
 // sourceFiles lists the files a source asks the wake loop to watch.

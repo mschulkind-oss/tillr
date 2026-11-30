@@ -56,6 +56,9 @@ type SourceCursor struct {
 	// Checkpoints record when each stretch of the file was first read, so a
 	// restored source dates untimestamped records by their real read time.
 	Checkpoints []ReadCheckpoint
+	// Extra is an opaque source-owned state string (a ref snapshot, a process
+	// identity) persisted beside the cursor so a restart resumes from it.
+	Extra string
 }
 
 // ReadCheckpoint says the bytes up to Offset had been read by At (Unix ms).

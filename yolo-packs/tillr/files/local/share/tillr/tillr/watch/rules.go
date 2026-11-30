@@ -125,7 +125,7 @@ func (r Rule) evaluatorReason() string {
 		return fmt.Sprintf("unregistered event kind %q", r.unregisteredKind)
 	}
 	for _, projection := range r.Reads.Projections {
-		if projection != "items" && projection != "charter" && projection != "git_refs" && projection != "fixer_checks" &&
+		if projection != "items" && projection != "charter" && projection != "git_refs" && projection != "fixer_checks" && projection != ProcessProjection &&
 			!strings.HasPrefix(projection, "git_refs:") && !strings.HasPrefix(projection, "green_proof:") {
 			return fmt.Sprintf("unsupported projection %q", projection)
 		}

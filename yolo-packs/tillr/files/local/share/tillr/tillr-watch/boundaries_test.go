@@ -334,5 +334,8 @@ func TestBoundaries(t *testing.T) {
 	}
 
 	checkDir(".", nil, true)
-	checkDir(watchPkgDir, map[string]bool{"git.go": true, "lint_charter.go": true}, false)
+	// process_source.go runs `ps -o lstart=` for a process's start-time identity
+	// where /proc is unavailable; the argument vector is fixed and the call is
+	// bounded by a two-second context.
+	checkDir(watchPkgDir, map[string]bool{"git.go": true, "lint_charter.go": true, "process_source.go": true}, false)
 }
