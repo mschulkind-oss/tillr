@@ -1,0 +1,195 @@
+package triage
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+)
+
+// RouteInput carries the loop-free fields needed by RouteObstacle.
+type RouteInput struct {
+	ItemID        string
+	LaneID        string
+	RunID         string
+	TickID        string
+	Seat          string
+	Backend       string
+	BaseSHA       string
+	HeadSHA       string
+	Obstacle      Obstacle
+	HasReplayStep bool
+}
+
+// TrunkRedReading summarizes the replay reading for a trunk obstacle claim.
+type TrunkRedReading struct {
+	Confirmed  bool
+	RedSHA     string
+	Red        []string
+	RepairedAt string
+	CheckLogs  map[string]string
+}
+
+// RouteOutcome is the result of RouteObstacle.
+type RouteOutcome struct {
+	Stop    string
+	Err     error
+	Handled bool
+}
+
+// RouteDeps provides the loop-coupled callbacks required by RouteObstacle.
+type RouteDeps struct {
+	SettleDelivery        func(ctx context.Context) (string, error)
+	HasRequestWords       func(ctx context.Context, itemID string) bool
+	ResolveKeptFixer      func(ctx context.Context, itemID string) (bool, error)
+	ForgetSegment         func(runID string)
+	Abandon               func(ctx context.Context, laneID, runID, headSHA, reason string) string
+	AbandonFromBase       func(ctx context.Context, laneID, runID, headSHA, baseSHA, reason string) string
+	RefuseNoOp            func(ctx context.Context, headSHA, detail, key string) error
+	ClassifyTrunkObstacle func(ctx context.Context, o Obstacle) (TrunkObstacleCheck, error)
+	RecordObstacleHold    func(ctx context.Context, o Obstacle) error
+	ReplayTrunkChecks     func(ctx context.Context, checks []string) (TrunkRedReading, error)
+	AcquitRedWithPaths    func(ctx context.Context, checks []string, reading TrunkRedReading) (held bool, newHead, refusalDetail string, err error)
+	RecordTrunkRepair     func(ctx context.Context, repairedAt, note string) error
+	MoveLaneOntoTip       func(ctx context.Context, laneID, headSHA, repairedAt string) (string, error)
+	RepairedAtTipDetail   func(checks []string, oldBase, repairedAt, moved string) string
+	FileDefectItem        func(ctx context.Context, reporter string, o Obstacle) (string, error)
+	HoldBehindDefect      func(ctx context.Context, defectID, command string) error
+	EscalateSeat          func(ctx context.Context, itemID, runID, seat, backend string) (string, error)
+	Reportf               func(format string, args ...any)
+}
+
+// RouteObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, tooling and seat.
+// It answers Handled=false for a kind the blocked route takes (reportedBlock): access holds directly for
+// the owner with no design run, and definition and owner go to the design seat, or to the owner
+// for a generated repair item, and so do a generated item's tooling obstacle and a seat obstacle
+// past the end of the escalation list.
+func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutcome {
+	o := in.Obstacle
+	if o.Kind == ObstacleDelivery && o.Problem == "" {
+		retained, err := deps.SettleDelivery(ctx)
+		if err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		return RouteOutcome{Stop: retained, Handled: true}
+	}
+	if !IsGeneratedItem(in.ItemID) && deps.HasRequestWords(ctx, in.ItemID) {
+		return RouteOutcome{}
+	}
+	head := in.HeadSHA
+	if drainmodel.IsTrunkFixer(in.ItemID) {
+		if resolved, err := deps.ResolveKeptFixer(ctx, in.ItemID); err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		} else if resolved {
+			deps.ForgetSegment(in.RunID)
+			return RouteOutcome{Stop: deps.Abandon(ctx, in.LaneID, in.RunID, head, "resolved elsewhere: rerun passed"), Handled: true}
+		}
+	}
+	returnToWorker := func(detail, key string) RouteOutcome {
+		if err := deps.RefuseNoOp(ctx, head, detail, key); err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		deps.ForgetSegment(in.RunID)
+		return RouteOutcome{Stop: deps.Abandon(ctx, in.LaneID, in.RunID, head, "returned to its worker: "+o.Kind+" obstacle"), Handled: true}
+	}
+	switch o.Kind {
+	case ObstacleTrunk:
+		if drainmodel.IsTrunkFixer(in.ItemID) {
+			return returnToWorker(MissingOutputDetail("this item is the trunk's repair, so a red trunk is its work and `trunk` is not an obstacle open to it"), "")
+		}
+		if drainmodel.IsRemoteSyncItem(in.ItemID) {
+			return returnToWorker(MissingOutputDetail("this item is the remote-sync conflict repair, so `trunk` is not an obstacle open to it"), "")
+		}
+		checks := o.TrunkChecks()
+		if len(checks) == 0 {
+			classified, err := deps.ClassifyTrunkObstacle(ctx, o)
+			if err != nil {
+				return RouteOutcome{Err: err, Handled: true}
+			}
+			if classified.Kind == TrunkObstaclePlainCommand {
+				if err := deps.RecordObstacleHold(ctx, o); err != nil {
+					return RouteOutcome{Err: err, Handled: true}
+				}
+				return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "trunk obstacle outside gate checks: held for operator"), Handled: true}
+			}
+			deps.Reportf("loop: %s named an invalid trunk obstacle (%s): returned to its worker\n", in.ItemID, FormatInvalidTrunkObstacle(classified.Entries, classified.Rejected))
+			return returnToWorker(InvalidTrunkObstacleDetail(o, classified.Rejected...), "")
+		}
+		// The replay runs in a scratch worktree of its own and holds no store transaction;
+		// it holds this lane only because a refuted claim continues this lane's session.
+		reading, err := deps.ReplayTrunkChecks(ctx, checks)
+		red := reading.Red
+		if err == nil && reading.Confirmed {
+			held, newHead, refusalDetail, aqErr := deps.AcquitRedWithPaths(ctx, checks, reading)
+			if aqErr == nil {
+				if !held {
+					head = newHead
+					deps.Reportf("loop: %s named a trunk obstacle whose culprit landing was reverted; returned to its worker\n", in.ItemID)
+					return returnToWorker(refusalDetail+" "+ObstacleContract, "")
+				}
+				deps.Reportf("loop: %s named a trunk obstacle the replay confirmed on %s: held behind the trunk repair\n", in.ItemID, boundary.ShortSHA(reading.RedSHA))
+				return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "trunk obstacle confirmed on the base"), Handled: true}
+			}
+			err = aqErr
+		}
+		if err == nil && reading.RepairedAt != "" {
+			// The checks are red only on the base this run started from: the trunk is
+			// repaired at its tip. The same session continues, on the tip.
+			if recErr := deps.RecordTrunkRepair(ctx, reading.RepairedAt, "trunk repaired at "+boundary.ShortSHA(reading.RepairedAt)); recErr != nil {
+				deps.Reportf("loop: %s trunk repair at %s not recorded: %v\n", in.ItemID, boundary.ShortSHA(reading.RepairedAt), recErr)
+			}
+			oldBase := in.BaseSHA
+			moved, moveErr := deps.MoveLaneOntoTip(ctx, in.LaneID, head, reading.RepairedAt)
+			if moveErr != nil {
+				return RouteOutcome{Err: moveErr, Handled: true}
+			}
+			if moved != "" {
+				head = moved
+			}
+			deps.Reportf("loop: %s named a trunk obstacle red only on its base %s; the trunk is repaired at %s: returned to its worker\n", in.ItemID, boundary.ShortSHA(oldBase), boundary.ShortSHA(reading.RepairedAt))
+			return returnToWorker(deps.RepairedAtTipDetail(checks, oldBase, reading.RepairedAt, moved)+" "+ObstacleContract, "")
+		}
+		saw := "red: " + strings.Join(red, ", ")
+		if len(red) == 0 {
+			saw = "none of them red"
+		}
+		if err != nil {
+			saw = "the replay or the repair filing failed: " + err.Error()
+		} else if !in.HasReplayStep {
+			saw = "this loop has no replay step, so the claim cannot be confirmed"
+		}
+		base := in.BaseSHA
+		note := ""
+		if claimed := o.Field("BASE"); claimed != "" && !strings.HasPrefix(base, claimed) && !strings.HasPrefix(claimed, base) {
+			note = fmt.Sprintf(" The report named base %s; this run's base is %s, which is the one replayed.", claimed, boundary.ShortSHA(base))
+		}
+		deps.Reportf("loop: %s named a trunk obstacle the base replay did not confirm (%s): returned to its worker\n", in.ItemID, saw)
+		return returnToWorker(fmt.Sprintf("The run's trunk obstacle named checks %s. Replayed on this run's base %s, the loop found %s, so the failure is not the trunk's: it is this change's to repair, or the ids are not gate check ids the replay knows.%s A failing test within your own fence, including in a fork checkout, is work to continue. Continue the work and commit. %s", strings.Join(checks, ", "), boundary.ShortSHA(base), saw, note, ObstacleContract), "")
+	case ObstacleTooling:
+		if IsGeneratedRepair(in.ItemID) {
+			return RouteOutcome{}
+		}
+		defect, err := deps.FileDefectItem(ctx, in.ItemID, o)
+		if err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		if err := deps.HoldBehindDefect(ctx, defect, o.Field("COMMAND")); err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		deps.Reportf("loop: %s named a tooling obstacle: held behind %s\n", in.ItemID, defect)
+		return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "tooling obstacle: waits on "+defect), Handled: true}
+	case ObstacleSeat:
+		next, err := deps.EscalateSeat(ctx, in.ItemID, in.RunID, in.Seat, in.Backend)
+		if err != nil {
+			return RouteOutcome{Err: err, Handled: true}
+		}
+		if next == "" {
+			return RouteOutcome{}
+		}
+		deps.Reportf("loop: %s named a seat obstacle on %s: its next run is a fresh run on %s\n", in.ItemID, in.Backend, next)
+		return returnToWorker(fmt.Sprintf("The run on backend %s named a seat obstacle, so this item moves to backend %s for every later run until it lands, and that run starts fresh with this record. Tried: %s Missing: %s The previous run's work is kept as described below; reuse what is sound. %s", in.Backend, next, o.Field("TRIED"), o.Field("MISSING"), ObstacleContract), "seat:"+in.Backend)
+	}
+	return RouteOutcome{}
+}

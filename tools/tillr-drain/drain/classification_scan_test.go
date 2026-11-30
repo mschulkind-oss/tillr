@@ -56,7 +56,7 @@ var slice1cDrainSites = []drainSiteRef{
 	// D10
 	{"drain/trunk.go", "trunkAlreadyRed"},
 	{"drain/trunk.go", "redOnTip"},
-	{"drain/obstacle_route.go", "routeObstacle"},
+	{"internal/triage/obstacle_route.go", "RouteObstacle"},
 	// D11
 	{"drain/trunk.go", "judgeTrunkChecks"},
 	// D12
@@ -139,8 +139,8 @@ var slice1dDrainSites = []drainSiteRef{
 	// D32
 	{"drain/fixer_resolve.go", "resolveProvedFixers"},
 	// D33
-	{"drain/obstacle_hold.go", "obstacleProofPassed"},
-	{"drain/obstacle_hold.go", "releaseTrunkObstacleHolds"},
+	{"internal/triage/obstacle_hold.go", "ObstacleProofPassed"},
+	{"internal/triage/obstacle_hold.go", "ReleaseTrunkObstacleHolds"},
 	{"drain/trunk_release.go", "repairedTrunkWaiter"},
 	{"drain/trunk_release.go", "releaseTrunkAcquittals"},
 }

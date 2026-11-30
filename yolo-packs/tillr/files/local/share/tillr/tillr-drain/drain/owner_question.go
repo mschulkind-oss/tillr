@@ -79,17 +79,6 @@ func (l *Loop) prepareOwnerQuestion(ctx context.Context, d *Decision, report str
 	return true, nil
 }
 
-func decorateOwnerQuestion(d *Decision, report, file, id string) {
-	c := *d.BlockConflict
-	c.QuestionRef = file + "#" + id
-	c.QuestionRunID = d.RunRequest.RunID
-	if !strings.Contains(c.Text, "\n\nDesign run "+d.RunRequest.RunID+":\n") || !strings.Contains(c.Text, "\n\nOwner question: "+c.QuestionRef) {
-		c.Text += "\n\nDesign run " + d.RunRequest.RunID + ":\n" + strings.TrimSpace(report) + "\n\nOwner question: " + c.QuestionRef
-	}
-	c.DesignRunID = d.RunRequest.RunID
-	d.BlockConflict = &c
-}
-
 // A process can die after git commit and before candidate-ready. The committed
 // origin marker recovers exactly that artifact and its report provenance, including
 // for command runs whose changed HEAD no longer matches the no-commit branch.

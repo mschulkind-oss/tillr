@@ -381,7 +381,7 @@ func TestTrunkObstacleChecksMustAllBeListed(t *testing.T) {
 		{"go-tool/unit passes now, gate-budget-test", false},
 	} {
 		o := Obstacle{Fields: map[string]string{"CHECKS": tc.field}}
-		if got, err := l.trunkProofLists(context.Background(), o.trunkChecks()); err != nil || got != tc.want {
+		if got, err := l.trunkProofLists(context.Background(), o.TrunkChecks()); err != nil || got != tc.want {
 			t.Errorf("CHECKS %q: listed = %v, error = %v, want %v", tc.field, got, err, tc.want)
 		}
 	}

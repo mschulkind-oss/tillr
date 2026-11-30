@@ -1,4 +1,4 @@
-package drain
+package triage
 
 import "testing"
 
@@ -15,7 +15,7 @@ func TestNextActorLineWithItsReasonStillNamesTheActor(t *testing.T) {
 		{"NEXT-ACTOR: ownership is unclear", ""},
 		{"NEXT-ACTOR: the owner should decide", ""},
 	} {
-		if got := designNextActor("report\n" + tc.line + "\nRESULT: blocked"); got != tc.want {
+		if got := DesignNextActor("report\n" + tc.line + "\nRESULT: blocked"); got != tc.want {
 			t.Errorf("%q: got %q, want %q", tc.line, got, tc.want)
 		}
 	}

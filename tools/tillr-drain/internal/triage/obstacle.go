@@ -1,4 +1,4 @@
-package drain
+package triage
 
 import (
 	"fmt"
@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 )
 
 // A worker run has two endings (docs/design/tillr-judge-and-lifecycle.md, D-JL11). Its goal
@@ -52,8 +54,8 @@ const (
 	ObstacleDelivery   = "delivery"
 )
 
-// obstacleRequired is each kind's required fields, in the order a brief lists them.
-var obstacleRequired = map[string][]string{
+// ObstacleRequired is each kind's required fields, in the order a brief lists them.
+var ObstacleRequired = map[string][]string{
 	ObstacleAccess:     {"MISSING", "EVIDENCE"},
 	ObstacleDefinition: {"CRITERIA", "EVIDENCE"},
 	ObstacleTrunk:      {"CHECKS", "BASE"},
@@ -63,22 +65,22 @@ var obstacleRequired = map[string][]string{
 	ObstacleDelivery:   {"FORK"},
 }
 
-// obstacleOptional is each kind's optional fields: a report may carry them, and omitting
+// ObstacleOptional is each kind's optional fields: a report may carry them, and omitting
 // one never makes the obstacle incomplete. A definition obstacle may list the settled
 // decision IDs it breaks on DECISIONS.
-var obstacleOptional = map[string][]string{
+var ObstacleOptional = map[string][]string{
 	ObstacleDefinition: {"DECISIONS"},
 }
 
 // obstacleFields is every field name an obstacle report may carry.
 var obstacleFields = func() map[string]bool {
 	fields := map[string]bool{ObstacleField: true}
-	for _, names := range obstacleOptional {
+	for _, names := range ObstacleOptional {
 		for _, name := range names {
 			fields[name] = true
 		}
 	}
-	for _, names := range obstacleRequired {
+	for _, names := range ObstacleRequired {
 		for _, name := range names {
 			fields[name] = true
 		}
@@ -108,10 +110,12 @@ func (o Obstacle) List(name string) []string {
 	return out
 }
 
+// ObstacleCheckID matches a valid gate check ID token in an obstacle's CHECKS field.
+var ObstacleCheckID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:-]*$`)
+
 var (
-	obstacleCheckID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_./:-]*$`)
-	commandWordRe   = regexp.MustCompile(`^(?:\.?/[A-Za-z0-9_./-]+|[A-Za-z0-9][A-Za-z0-9_./-]*)$`)
-	envAssignRe     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+	commandWordRe = regexp.MustCompile(`^(?:\.?/[A-Za-z0-9_./-]+|[A-Za-z0-9][A-Za-z0-9_./-]*)$`)
+	envAssignRe   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 )
 
 var proseStarters = map[string]bool{
@@ -132,8 +136,8 @@ var proseWords = map[string]bool{
 	"with": true,
 }
 
-// trunkCheckEntries splits CHECKS on commas and newlines, trimming whitespace and backticks.
-func (o Obstacle) trunkCheckEntries() []string {
+// TrunkCheckEntries splits CHECKS on commas and newlines, trimming whitespace and backticks.
+func (o Obstacle) TrunkCheckEntries() []string {
 	var out []string
 	for _, entry := range strings.FieldsFunc(o.Field("CHECKS"), func(r rune) bool { return r == ',' || r == '\n' }) {
 		item := strings.Trim(strings.TrimSpace(entry), "`")
@@ -144,25 +148,26 @@ func (o Obstacle) trunkCheckEntries() []string {
 	return out
 }
 
-// trunkChecks reads whole entries, never individual words in an explanation. Reject
+// TrunkChecks reads whole entries, never individual words in an explanation. Reject
 // the entire claim if any entry is not an ID; a partial claim is not what was reported.
-func (o Obstacle) trunkChecks() []string {
-	entries := o.trunkCheckEntries()
+func (o Obstacle) TrunkChecks() []string {
+	entries := o.TrunkCheckEntries()
 	for _, id := range entries {
-		if !obstacleCheckID.MatchString(id) {
+		if !ObstacleCheckID.MatchString(id) {
 			return nil
 		}
 	}
 	return entries
 }
 
-// rejectedTrunkCheck names one CHECKS entry that was not accepted and the reason why.
-type rejectedTrunkCheck struct {
+// RejectedTrunkCheck names one CHECKS entry that was not accepted and the reason why.
+type RejectedTrunkCheck struct {
 	Entry  string
 	Reason string
 }
 
-func formatRejectedTrunkChecks(rejected []rejectedTrunkCheck) string {
+// FormatRejectedTrunkChecks formats rejected CHECKS entries for diagnostics.
+func FormatRejectedTrunkChecks(rejected []RejectedTrunkCheck) string {
 	if len(rejected) == 0 {
 		return "no checks named"
 	}
@@ -177,15 +182,17 @@ func formatRejectedTrunkChecks(rejected []rejectedTrunkCheck) string {
 	return strings.Join(parts, "; ")
 }
 
-func formatInvalidTrunkObstacle(named []string, rejected []rejectedTrunkCheck) string {
-	rej := formatRejectedTrunkChecks(rejected)
+// FormatInvalidTrunkObstacle formats the summary of an invalid trunk obstacle's CHECKS entries.
+func FormatInvalidTrunkObstacle(named []string, rejected []RejectedTrunkCheck) string {
+	rej := FormatRejectedTrunkChecks(rejected)
 	if len(named) == 0 || len(named) == len(rejected) {
 		return rej
 	}
 	return fmt.Sprintf("named: %s; rejected: %s", strings.Join(named, ", "), rej)
 }
 
-func looksLikePlainCommand(entry string, knownGateChecks map[string]bool) bool {
+// LooksLikePlainCommand answers whether a CHECKS entry looks like a plain shell command rather than prose.
+func LooksLikePlainCommand(entry string, knownGateChecks map[string]bool) bool {
 	if strings.ContainsAny(entry, "—–“”‘’") {
 		return false
 	}
@@ -201,7 +208,7 @@ func looksLikePlainCommand(entry string, knownGateChecks map[string]bool) bool {
 		return false
 	}
 	cmd := fields[i]
-	if len(fields) == 1 && obstacleCheckID.MatchString(cmd) {
+	if len(fields) == 1 && ObstacleCheckID.MatchString(cmd) {
 		return false
 	}
 	if knownGateChecks[cmd] {
@@ -240,10 +247,11 @@ func hasCommandFlag(args []string) bool {
 	return false
 }
 
-func invalidTrunkObstacleDetail(o Obstacle, rejected ...rejectedTrunkCheck) string {
+// InvalidTrunkObstacleDetail builds the worker refusal detail for an invalid trunk obstacle.
+func InvalidTrunkObstacleDetail(o Obstacle, rejected ...RejectedTrunkCheck) string {
 	detail := "The run's trunk obstacle did not name only trunk check IDs: " + o.Field("CHECKS")
 	if len(rejected) > 0 {
-		detail += " (" + formatRejectedTrunkChecks(rejected) + ")"
+		detail += " (" + FormatRejectedTrunkChecks(rejected) + ")"
 	}
 	return detail +
 		". A failing test within your own fence, including in a fork checkout, is work to continue, not a trunk check to wait on. Continue the work and commit. Use CHECKS only for exact trunk check IDs, separated by commas or newlines."
@@ -281,10 +289,10 @@ func fieldLine(line string) (string, string, bool) {
 	return name, strings.TrimSpace(strings.Trim(strings.TrimSpace(value), "*`")), true
 }
 
-// parseObstacle reads a report's obstacle. A field's value is the rest of its line and
+// ParseObstacle reads a report's obstacle. A field's value is the rest of its line and
 // every following line up to the next field, the `RESULT:` footer, or the end. A legacy
 // `RESULT: trunk-broken` footer reads as the trunk kind, so its fields are what decides.
-func parseObstacle(report string) Obstacle {
+func ParseObstacle(report string) Obstacle {
 	o := Obstacle{Fields: map[string]string{}}
 	current := ""
 	var value []string
@@ -295,7 +303,7 @@ func parseObstacle(report string) Obstacle {
 		current, value = "", nil
 	}
 	for _, line := range strings.Split(report, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), ReportFooter) {
+		if strings.HasPrefix(strings.TrimSpace(line), policy.ReportFooter) {
 			flush()
 			continue
 		}
@@ -313,19 +321,19 @@ func parseObstacle(report string) Obstacle {
 		}
 	}
 	flush()
-	if o.Kind == "" && reportFooter(report) == "trunk-broken" {
+	if o.Kind == "" && policy.ReportFooterWord(report) == "trunk-broken" {
 		o.Kind = ObstacleTrunk
 	}
-	o.Problem = o.problem()
+	o.Problem = o.ValidateProblem()
 	return o
 }
 
-// problem answers what makes the obstacle incomplete, or "".
-func (o Obstacle) problem() string {
+// ValidateProblem answers what makes the obstacle incomplete, or "".
+func (o Obstacle) ValidateProblem() string {
 	if o.Kind == "" {
 		return "the report names no obstacle: a `" + ObstacleField + ": <kind>` line is missing, where the kind is one of " + strings.Join(ObstacleKinds(), ", ")
 	}
-	required, ok := obstacleRequired[o.Kind]
+	required, ok := ObstacleRequired[o.Kind]
 	if !ok {
 		return "`" + ObstacleField + ": " + o.Kind + "` is not an obstacle kind; the kinds are " + strings.Join(ObstacleKinds(), ", ")
 	}
@@ -363,17 +371,24 @@ const SeatNeedsAttempt = "the seat obstacle names no attempt: the worktree is un
 
 // ObstacleKinds answers the closed set of kinds, sorted.
 func ObstacleKinds() []string {
-	kinds := make([]string, 0, len(obstacleRequired))
-	for kind := range obstacleRequired {
+	kinds := make([]string, 0, len(ObstacleRequired))
+	for kind := range ObstacleRequired {
 		kinds = append(kinds, kind)
 	}
 	sort.Strings(kinds)
 	return kinds
 }
 
-// parseNoChangeFinding reads CAUSE:, EVIDENCE:, and WHY_NO_CHANGE: from a report before
+// LandingOfferFinding holds CAUSE, EVIDENCE, and WHY_NO_CHANGE from a no_change report.
+type LandingOfferFinding struct {
+	Cause       string
+	Evidence    string
+	WhyNoChange string
+}
+
+// ParseNoChangeFinding reads CAUSE:, EVIDENCE:, and WHY_NO_CHANGE: from a report before
 // its RESULT: no_change footer.
-func parseNoChangeFinding(report string) (landingOfferFinding, string) {
+func ParseNoChangeFinding(report string) (LandingOfferFinding, string) {
 	fields := map[string]string{}
 	current := ""
 	var value []string
@@ -384,7 +399,7 @@ func parseNoChangeFinding(report string) (landingOfferFinding, string) {
 		current, value = "", nil
 	}
 	for _, line := range strings.Split(report, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), ReportFooter) {
+		if strings.HasPrefix(strings.TrimSpace(line), policy.ReportFooter) {
 			flush()
 			continue
 		}
@@ -401,7 +416,7 @@ func parseNoChangeFinding(report string) (landingOfferFinding, string) {
 		}
 	}
 	flush()
-	f := landingOfferFinding{Cause: fields["CAUSE"], Evidence: fields["EVIDENCE"], WhyNoChange: fields["WHY_NO_CHANGE"]}
+	f := LandingOfferFinding{Cause: fields["CAUSE"], Evidence: fields["EVIDENCE"], WhyNoChange: fields["WHY_NO_CHANGE"]}
 	var missing []string
 	for _, pair := range [][2]string{{"`CAUSE:`", f.Cause}, {"`EVIDENCE:`", f.Evidence}, {"`WHY_NO_CHANGE:`", f.WhyNoChange}} {
 		if pair[1] == "" {
@@ -409,20 +424,20 @@ func parseNoChangeFinding(report string) (landingOfferFinding, string) {
 		}
 	}
 	if len(missing) > 0 {
-		return landingOfferFinding{}, "no_change finding is missing " + strings.Join(missing, ", ")
+		return LandingOfferFinding{}, "no_change finding is missing " + strings.Join(missing, ", ")
 	}
 	return f, ""
 }
 
-// workerEndingProblem answers why a worker's report is not one of its two endings, or ""
+// WorkerEndingProblem answers why a worker's report is not one of its two endings, or ""
 // when it is: `RESULT: done`, or `RESULT: blocked` (or the legacy `trunk-broken`) with a
 // complete obstacle. Whether a `done` run committed is the settlement's own question.
-func workerEndingProblem(report string) string {
-	switch footer := reportFooter(report); footer {
+func WorkerEndingProblem(report string) string {
+	switch footer := policy.ReportFooterWord(report); footer {
 	case "done":
 		return ""
 	case "blocked", "trunk-broken":
-		return parseObstacle(report).Problem
+		return ParseObstacle(report).Problem
 	case "":
 		return "the report has no `RESULT:` footer"
 	default:
@@ -430,10 +445,10 @@ func workerEndingProblem(report string) string {
 	}
 }
 
-// missingOutputDetail is the refusal detail a worker's run is returned with when its report
+// MissingOutputDetail is the refusal detail a worker's run is returned with when its report
 // is not one of its endings. It says what the two endings are, so the next turn of the same
 // session is told what to produce rather than to try again.
-func missingOutputDetail(problem string) string {
+func MissingOutputDetail(problem string) string {
 	return "The run ended without its commit, and its report is not an obstacle: " + problem + ". " + ObstacleContract
 }
 
@@ -441,9 +456,9 @@ func missingOutputDetail(problem string) string {
 // return to a worker carries.
 const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE, and optional DECISIONS: the IDs of the settled decisions it breaks, as `<id>, ...` or `<path>#<id>`) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `access` (MISSING, EVIDENCE) when credentials, a subscription, a spending limit, or a host setting outside the repository is missing; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
 
-// obstacleDesignInstruction is what the design seat is told to do with a worker's
+// ObstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle, by kind, or "" for a report that names none.
-func obstacleDesignInstruction(o Obstacle) string {
+func ObstacleDesignInstruction(o Obstacle) string {
 	switch o.Kind {
 	case ObstacleDefinition:
 		return "The worker named a definition obstacle: the item's words are wrong or contradict the tree. Amend the item's block so it is buildable as written, or object."
@@ -455,26 +470,26 @@ func obstacleDesignInstruction(o Obstacle) string {
 	return ""
 }
 
-// definitionDesignRules is what the design seat is told to do with a definition obstacle on
+// DefinitionDesignRules is what the design seat is told to do with a definition obstacle on
 // a filed request: answer within settled decisions, revise only a designer decision the
 // request named or the repository shows wrong, and never overturn an owner ruling without
 // the owner's dated words.
-const definitionDesignRules = "Answer a tree-fact mismatch or missing detail in the design documents under docs/ within the settled decisions. " +
+const DefinitionDesignRules = "Answer a tree-fact mismatch or missing detail in the design documents under docs/ within the settled decisions. " +
 	"Revise a `D-*` designer decision in docs/ only when the request explicitly named that `D-*` ID for revision or repository evidence shows the row is wrong, and mark the row as the designer's. " +
 	"Never alter or supersede an owner ruling (an `R-*` row, an answered `OQ-*` question, or an active decision the owner made) unless the request carries dated verbatim owner words superseding it. " +
 	"Otherwise commit nothing and end with `NEXT-ACTOR: build` (the request can be built within the existing decision) or `NEXT-ACTOR: owner` (only the owner can settle the collision)."
 
-// requestObstacleDesignInstruction is what the design seat is told to do with a worker's
+// RequestObstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle on a filed request, by kind, or "" for a report that names none. A filed
 // request has no item block, and the design seat must never add one: it answers in the
 // design documents under docs/, or objects.
-func requestObstacleDesignInstruction(o Obstacle) string {
+func RequestObstacleDesignInstruction(o Obstacle, designProvenanceRule string) string {
 	const noBlock = " The item is a filed request and has no item block: do not add, edit or remove a `<!-- tillr: item … -->` comment."
-	provenance := " " + DesignProvenanceRule
+	provenance := " " + designProvenanceRule
 	object := " Otherwise object with `" + DesignNextActorField + ": build` (the request stands as written) or `" + DesignNextActorField + ": owner` (only the owner can rule)."
 	switch o.Kind {
 	case ObstacleDefinition:
-		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. " + definitionDesignRules + noBlock + provenance + object
+		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. " + DefinitionDesignRules + noBlock + provenance + object
 	case ObstacleOwner:
 		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it in the design documents under docs/ when they settle it." + noBlock + provenance + " If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
 	case ObstacleSeat:

@@ -12,17 +12,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// ownerReport is the latest design statement, not the worker report it answered.
-func ownerReport(c item.Conflict) string {
-	report := c.Text
-	if i := strings.LastIndex(report, "\n\nDesign run "); i >= 0 {
-		if _, tail, ok := strings.Cut(report[i+2:], ":\n"); ok {
-			return tail
-		}
-	}
-	return report
-}
-
 // migrateOwnerQuestions spends no model run. Each eligible report is replayed by a
 // command run with an ordinary lane claim, settlement, gate, and landing. Skipped
 // reports stay conflicts with a named reason; converted reports are answered by

@@ -1,28 +1,64 @@
-package drain
+package triage
 
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const repeatedObstacleMarker = "\n\nPrevious obstacle before the design answer"
+// RepeatedObstacleMarker marks the loop-appended previous obstacle section in a conflict.
+const RepeatedObstacleMarker = "\n\nPrevious obstacle before the design answer"
 
-func repeatedObstacleActor(c item.Conflict) string {
-	if parseObstacle(workerConflictReport(c.Text)).Kind == ObstacleOwner {
+// WorkerConflictReport isolates the worker's own report from loop-appended notes or design
+// turns inside a conflict's text.
+func WorkerConflictReport(text string) string {
+	if strings.HasPrefix(text, runhistory.IdenticalRepeatPrefix) || strings.HasPrefix(text, "Second failed attempt:") {
+		if _, blocked, ok := strings.Cut(text, "\n\nBlocked finding:\n"); ok {
+			text = blocked
+		}
+	}
+	for _, marker := range []string{
+		RepeatedObstacleMarker,
+		"\n\nDesign run ",
+		"\n\nOwner question: ",
+		"\n\nNo item block reference",
+		"\n\nThe backend policy",
+		"\n\nDeliver the answer",
+		"\n\nThis item is a filed request",
+		"\n\nQuestion for the owner",
+		"\n\nStale base:",
+	} {
+		if before, _, ok := strings.Cut(text, marker); ok {
+			text = before
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+// CollapseSingleLine normalizes whitespace runs to single spaces.
+func CollapseSingleLine(s string) string {
+	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+}
+
+// RepeatedObstacleActor answers the actor ("owner" or "operator") for a repeated obstacle conflict.
+func RepeatedObstacleActor(c item.Conflict) string {
+	if ParseObstacle(WorkerConflictReport(c.Text)).Kind == ObstacleOwner {
 		return "owner"
 	}
 	return "operator"
 }
 
-func repeatedAnsweredObstacle(previous, next item.Conflict, current Obstacle) bool {
+// RepeatedAnsweredObstacle answers whether current repeats a previously answered obstacle conflict.
+func RepeatedAnsweredObstacle(previous, next item.Conflict, current Obstacle) bool {
 	if previous.Status != "closed" || previous.WaitingOn != "build" || previous.QuestionRef != "" ||
 		(previous.AnswerHead == "" && previous.DesignRunID == "") || previous.RunID == next.RunID || current.Kind == "" || current.Problem != "" {
 		return false
 	}
-	first := parseObstacle(workerConflictReport(previous.Text))
+	first := ParseObstacle(WorkerConflictReport(previous.Text))
 	if first.Kind != current.Kind || first.Problem != "" {
 		return false
 	}
@@ -38,15 +74,16 @@ func repeatedAnsweredObstacle(previous, next item.Conflict, current Obstacle) bo
 	}
 	switch current.Kind {
 	case ObstacleOwner:
-		return collapseSingleLine(first.Field("QUESTION")) == collapseSingleLine(current.Field("QUESTION"))
+		return CollapseSingleLine(first.Field("QUESTION")) == CollapseSingleLine(current.Field("QUESTION"))
 	default:
 		return true
 	}
 }
 
+// AnsweredObstacleCounts counts answered-obstacle transitions once per conflict.
 // The existing conflict journal records the landed answer and its later consumption
 // separately. Count the answer transition, once per conflict, not its closure.
-func answeredObstacleCounts(r *store.Reader) (map[string]int, error) {
+func AnsweredObstacleCounts(r *store.Reader) (map[string]int, error) {
 	rows, err := r.Query(`SELECT payload FROM events WHERE kind=?
  AND json_extract(payload,'$.status')='answered'
  AND COALESCE(json_extract(payload,'$.answer_head'),'')!=''
@@ -66,7 +103,7 @@ func answeredObstacleCounts(r *store.Reader) (map[string]int, error) {
 		if err := json.Unmarshal(raw, &c); err != nil {
 			return nil, err
 		}
-		o := parseObstacle(workerConflictReport(c.Text))
+		o := ParseObstacle(WorkerConflictReport(c.Text))
 		key := [2]string{c.ItemID, c.ConflictID}
 		if !seen[key] && o.Kind != "" && o.Problem == "" {
 			seen[key] = true
@@ -76,7 +113,8 @@ func answeredObstacleCounts(r *store.Reader) (map[string]int, error) {
 	return counts, rows.Err()
 }
 
-func answeredObstacleCountsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
+// AnsweredObstacleCountsForItems counts answered-obstacle transitions once per conflict for itemIDs.
+func AnsweredObstacleCountsForItems(r *store.Reader, itemIDs []string) (map[string]int, error) {
 	counts := map[string]int{}
 	if len(itemIDs) == 0 {
 		return counts, nil
@@ -94,7 +132,7 @@ func answeredObstacleCountsForItems(r *store.Reader, itemIDs []string) (map[stri
 		if c.Status != "answered" || c.AnswerHead == "" || c.QuestionRef != "" {
 			continue
 		}
-		o := parseObstacle(workerConflictReport(c.Text))
+		o := ParseObstacle(WorkerConflictReport(c.Text))
 		key := [2]string{c.ItemID, c.ConflictID}
 		if !seen[key] && o.Kind != "" && o.Problem == "" {
 			seen[key] = true

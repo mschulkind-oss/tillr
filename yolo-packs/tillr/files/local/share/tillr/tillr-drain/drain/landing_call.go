@@ -369,7 +369,7 @@ func obstacleFromOffer(raw *landingOfferObstacle) Obstacle {
 		fields[strings.ToUpper(strings.TrimSpace(k))] = strings.TrimSpace(v)
 	}
 	o := Obstacle{Kind: strings.ToLower(strings.TrimSpace(raw.Kind)), Fields: fields}
-	o.Problem = o.problem()
+	o.Problem = o.ValidateProblem()
 	return o
 }
 

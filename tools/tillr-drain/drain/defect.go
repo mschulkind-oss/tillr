@@ -2,11 +2,9 @@ package drain
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -25,41 +23,6 @@ import (
 // item is identified by the command it names, so a second report of the same command —
 // from the same item or another — attaches to the one item and both wait on it.
 
-const (
-	// DefectCriterion is the one criterion a defect item carries.
-	DefectCriterion = "tooling-works"
-	// RefusalToolingDefect is the `drain.refusal` step a tooling obstacle writes: the item
-	// is acquitted of its run and held behind the defect item.
-	RefusalToolingDefect = "tooling-defect"
-)
-
-// DefectItemID answers the defect item for a command: the prefix and the first twelve
-// hex digits of the digest of the command with its whitespace collapsed.
-func DefectItemID(command string) string {
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(command), " ")))
-	return fmt.Sprintf("%s%x", DefectItemPrefix, sum[:6])
-}
-
-// DefectItemIDFor answers the defect item for a normalized (PATHS, COMMAND) pair: the
-// command with its whitespace collapsed, and the named paths trimmed, sorted and
-// deduplicated. With no paths it is DefectItemID(command).
-func DefectItemIDFor(command string, paths []string) string {
-	seen := map[string]bool{}
-	var clean []string
-	for _, p := range paths {
-		if p = strings.TrimSpace(p); p != "" && !seen[p] {
-			seen[p] = true
-			clean = append(clean, p)
-		}
-	}
-	if len(clean) == 0 {
-		return DefectItemID(command)
-	}
-	sort.Strings(clean)
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(command), " ") + "\x00" + strings.Join(clean, "\n")))
-	return fmt.Sprintf("%s%x", DefectItemPrefix, sum[:6])
-}
-
 // holdToolingDefect settles a complete tooling obstacle reported by a filed request or a
 // workflow node: it files (or joins) the deduplicated defect item and holds the item behind it.
 func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) error {
@@ -73,37 +36,6 @@ func (l *Loop) holdToolingDefect(ctx context.Context, d Decision, o Obstacle) er
 	}
 	l.reportf("loop: %s named a tooling obstacle: held behind %s\n", d.ItemID, defect)
 	return nil
-}
-
-// IsGeneratedRepair answers whether the loop filed the item itself: a trunk fixer, a
-// tooling-defect item, a flaky-check repair item, or a remote-sync item. None has a
-// design document, so none has a block the design seat can amend.
-func IsGeneratedRepair(itemID string) bool {
-	return IsTrunkFixer(itemID) || IsDefectItem(itemID) || IsFlakyRepairItem(itemID) || IsRemoteSyncItem(itemID)
-}
-
-// acquittedRefusal answers whether a refusal step holds its item behind generated repair
-// work rather than against its own candidate. Such a run is not an attempt: the item
-// starts fresh once the repair lands.
-func acquittedRefusal(step string) bool {
-	return step == RefusalTrunkAlreadyRed || step == RefusalToolingDefect
-}
-
-// defectEvidenceLimit bounds how much of a report's evidence a defect criterion quotes.
-const defectEvidenceLimit = 2000
-
-func clip(text string, limit int) string {
-	text = strings.TrimSpace(text)
-	if len(text) <= limit {
-		return text
-	}
-	return text[:limit] + " [clipped]"
-}
-
-// defectCriterion is the defect item's one criterion: the command completes, and the
-// failure its evidence shows no longer reproduces.
-func defectCriterion(command, evidence, sourceItem string) string {
-	return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s:\n\n%s", command, sourceItem, clip(evidence, defectEvidenceLimit))
 }
 
 // fileDefectItem files the defect item a tooling obstacle names, or attaches the report to
@@ -241,17 +173,6 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 		return classifyWrite(err)
 	}
 	return nil
-}
-
-// IsGeneratedItem answers whether the loop or sync generated the item rather than anyone
-// requesting it: a trunk fixer, a tooling-defect item, a gate-budget alarm an older build
-// filed, a prose rewrite sync produced, or a revert's landing id. None has a block of its
-// own a request is declared in, so none is ever triaged for a document, and none reaches
-// the owner except by an explicit objection naming him. This is the one list of those
-// prefixes; a caller that needs "generated" asks here.
-func IsGeneratedItem(itemID string) bool {
-	return IsGeneratedRepair(itemID) || IsGateBudgetItem(itemID) || IsRevertItem(itemID) || IsDisableItem(itemID) ||
-		item.ProseRewriteOriginal(itemID) != ""
 }
 
 // checkInvariants checks the state the drain owns when it starts and when a run settles,

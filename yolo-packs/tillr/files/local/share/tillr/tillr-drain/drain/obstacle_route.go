@@ -2,12 +2,11 @@ package drain
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -37,149 +36,89 @@ func (l *Loop) laneAttempted(ctx context.Context, lane, mainSHA string) bool {
 // for a generated repair item, and so do a generated item's tooling obstacle and a seat obstacle
 // past the end of the escalation list.
 func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, lane, tick, mainSHA string, o Obstacle, result *LoopResult) (laneOutcome, bool) {
-	if o.Kind == ObstacleDelivery && o.Problem == "" {
-		target := l.laneTarget(lane)
-		c := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: l.settleBase(lane, mainSHA), HeadSHA: l.headOf(ctx, lane)}
-		_, retained, err := l.settleDeliveryObstacle(ctx, c, d, o, result, false)
-		if err != nil {
-			return laneOutcome{err: err}, true
-		}
-		return laneOutcome{stop: retained}, true
-	}
-	if !IsGeneratedItem(req.ItemID) {
-		if words, err := requestWordsFor(ctx, l.cfg.Store, req.ItemID); err == nil && words != nil {
-			return laneOutcome{}, false
-		}
-	}
 	target := l.laneTarget(lane)
+	base := l.settleBase(lane, mainSHA)
 	head := l.headOf(ctx, lane)
-	candidate := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: l.settleBase(lane, mainSHA), HeadSHA: head}
-	if IsTrunkFixer(req.ItemID) {
-		if resolved, err := l.resolveKeptProvedFixer(ctx, req.ItemID); err != nil {
-			return laneOutcome{err: err}, true
-		} else if resolved {
-			l.forgetSegment(req.RunID)
-			return laneOutcome{stop: l.abandon(ctx, lane, req.RunID, head, "resolved elsewhere: rerun passed")}, true
-		}
-	}
-	returnToWorker := func(detail, key string) laneOutcome {
-		candidate.RefusalDetail, candidate.EvidenceKey = detail, key
-		if err := l.refuse(ctx, candidate, result, RefusalNoOp); err != nil {
-			return laneOutcome{err: err}
-		}
-		l.forgetSegment(req.RunID)
-		return laneOutcome{stop: l.abandon(ctx, lane, req.RunID, head, "returned to its worker: "+o.Kind+" obstacle")}
-	}
-	switch o.Kind {
-	case ObstacleTrunk:
-		if IsTrunkFixer(req.ItemID) {
-			return returnToWorker(missingOutputDetail("this item is the trunk's repair, so a red trunk is its work and `trunk` is not an obstacle open to it"), ""), true
-		}
-		if IsRemoteSyncItem(req.ItemID) {
-			return returnToWorker(missingOutputDetail("this item is the remote-sync conflict repair, so `trunk` is not an obstacle open to it"), ""), true
-		}
-		checks := o.trunkChecks()
-		if len(checks) == 0 {
-			classified, err := l.classifyTrunkObstacle(ctx, o)
-			if err != nil {
-				return laneOutcome{err: err}, true
+	candidate := Candidate{ItemID: req.ItemID, LaneID: lane, RunID: req.RunID, TickID: tick, Worktree: target, BaseRef: l.lanePatchRef(lane), BaseSHA: base, HeadSHA: head}
+	_, hasReplayStep := l.cfg.Steps.(ReplayStep)
+	out := triage.RouteObstacle(ctx, triage.RouteInput{
+		ItemID:        req.ItemID,
+		LaneID:        lane,
+		RunID:         req.RunID,
+		TickID:        tick,
+		Seat:          d.Seat,
+		Backend:       req.Backend,
+		BaseSHA:       base,
+		HeadSHA:       head,
+		Obstacle:      o,
+		HasReplayStep: hasReplayStep,
+	}, triage.RouteDeps{
+		SettleDelivery: func(ctx context.Context) (string, error) {
+			_, retained, err := l.settleDeliveryObstacle(ctx, candidate, d, o, result, false)
+			return retained, err
+		},
+		HasRequestWords: func(ctx context.Context, itemID string) bool {
+			words, err := requestWordsFor(ctx, l.cfg.Store, itemID)
+			return err == nil && words != nil
+		},
+		ResolveKeptFixer: l.resolveKeptProvedFixer,
+		ForgetSegment:    l.forgetSegment,
+		Abandon: func(ctx context.Context, laneID, runID, headSHA, reason string) string {
+			return l.abandon(ctx, laneID, runID, headSHA, reason)
+		},
+		AbandonFromBase: func(ctx context.Context, laneID, runID, headSHA, baseSHA, reason string) string {
+			return l.abandonFromBase(ctx, laneID, runID, headSHA, baseSHA, reason)
+		},
+		RefuseNoOp: func(ctx context.Context, headSHA, detail, key string) error {
+			c := candidate
+			c.HeadSHA = headSHA
+			c.RefusalDetail, c.EvidenceKey = detail, key
+			return l.refuse(ctx, c, result, RefusalNoOp)
+		},
+		ClassifyTrunkObstacle: l.classifyTrunkObstacle,
+		RecordObstacleHold: func(ctx context.Context, obs Obstacle) error {
+			holdDecision := d
+			if holdDecision.NodeBaseSHA == "" {
+				holdDecision.NodeBaseSHA = candidate.BaseSHA
 			}
-			if classified.Kind == trunkObstaclePlainCommand {
-				holdDecision := d
-				if holdDecision.NodeBaseSHA == "" {
-					holdDecision.NodeBaseSHA = candidate.BaseSHA
-				}
-				if holdDecision.LaneID == "" {
-					holdDecision.LaneID = lane
-				}
-				if holdDecision.RunRequest == nil {
-					reqCopy := req
-					holdDecision.RunRequest = &reqCopy
-				}
-				if err := l.recordObstacleHold(ctx, holdDecision, o); err != nil {
-					return laneOutcome{err: err}, true
-				}
-				return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, candidate.BaseSHA, "trunk obstacle outside gate checks: held for operator")}, true
+			if holdDecision.LaneID == "" {
+				holdDecision.LaneID = lane
 			}
-			l.reportf("loop: %s named an invalid trunk obstacle (%s): returned to its worker\n", req.ItemID, formatInvalidTrunkObstacle(classified.Entries, classified.Rejected))
-			return returnToWorker(invalidTrunkObstacleDetail(o, classified.Rejected...), ""), true
-		}
-		// The replay runs in a scratch worktree of its own and holds no store transaction;
-		// it holds this lane only because a refuted claim continues this lane's session.
-		gate := GateOutcome{FailingChecks: checks}
-		reading, err := l.trunkAlreadyRed(ctx, candidate, gate)
-		red := reading.Red
-		if err == nil && reading.Confirmed {
-			gate.CheckLogs = preferReplayCheckLogs(gate.CheckLogs, reading.CheckLogs)
-			var held bool
-			if held, err = l.acquitRedWithPaths(ctx, &candidate, gate, reading.RedSHA, red, nil, result); err == nil {
-				if !held {
-					head = candidate.HeadSHA
-					l.reportf("loop: %s named a trunk obstacle whose culprit landing was reverted; returned to its worker\n", req.ItemID)
-					return returnToWorker(candidate.RefusalDetail+" "+ObstacleContract, ""), true
-				}
-				l.reportf("loop: %s named a trunk obstacle the replay confirmed on %s: held behind the trunk repair\n", req.ItemID, shortSHA(reading.RedSHA))
-				return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, candidate.BaseSHA, "trunk obstacle confirmed on the base")}, true
+			if holdDecision.RunRequest == nil {
+				reqCopy := req
+				holdDecision.RunRequest = &reqCopy
 			}
-		}
-		if err == nil && reading.RepairedAt != "" {
-			// The checks are red only on the base this run started from: the trunk is
-			// repaired at its tip. The same session continues, on the tip.
-			if recErr := recordTrunkRepair(ctx, l.cfg.Root, reading.RepairedAt, "trunk repaired at "+shortSHA(reading.RepairedAt)); recErr != nil {
-				l.reportf("loop: %s trunk repair at %s not recorded: %v\n", req.ItemID, shortSHA(reading.RepairedAt), recErr)
-			}
-			oldBase := candidate.BaseSHA
-			moved, moveErr := l.moveLaneOntoTip(ctx, lane, head, reading.RepairedAt)
-			if moveErr != nil {
-				return laneOutcome{err: moveErr}, true
-			}
-			if moved != "" {
-				head, candidate.HeadSHA, candidate.BaseSHA = moved, moved, reading.RepairedAt
-			}
-			l.reportf("loop: %s named a trunk obstacle red only on its base %s; the trunk is repaired at %s: returned to its worker\n", req.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt))
-			return returnToWorker(repairedAtTipDetail(checks, oldBase, reading.RepairedAt, moved)+" "+ObstacleContract, ""), true
-		}
-		saw := "red: " + strings.Join(red, ", ")
-		if len(red) == 0 {
-			saw = "none of them red"
-		}
-		if err != nil {
-			saw = "the replay or the repair filing failed: " + err.Error()
-		} else if _, known := l.cfg.Steps.(ReplayStep); !known {
-			saw = "this loop has no replay step, so the claim cannot be confirmed"
-		}
-		base := candidate.BaseSHA
-		note := ""
-		if claimed := o.Field("BASE"); claimed != "" && !strings.HasPrefix(base, claimed) && !strings.HasPrefix(claimed, base) {
-			note = fmt.Sprintf(" The report named base %s; this run's base is %s, which is the one replayed.", claimed, shortSHA(base))
-		}
-		l.reportf("loop: %s named a trunk obstacle the base replay did not confirm (%s): returned to its worker\n", req.ItemID, saw)
-		return returnToWorker(fmt.Sprintf("The run's trunk obstacle named checks %s. Replayed on this run's base %s, the loop found %s, so the failure is not the trunk's: it is this change's to repair, or the ids are not gate check ids the replay knows.%s A failing test within your own fence, including in a fork checkout, is work to continue. Continue the work and commit. %s", strings.Join(checks, ", "), shortSHA(base), saw, note, ObstacleContract), ""), true
-	case ObstacleTooling:
-		if IsGeneratedRepair(req.ItemID) {
-			return laneOutcome{}, false
-		}
-		defect, err := l.fileDefectItem(ctx, req.ItemID, o)
-		if err != nil {
-			return laneOutcome{err: err}, true
-		}
-		if err := l.holdBehindDefect(ctx, candidate, defect, o.Field("COMMAND")); err != nil {
-			return laneOutcome{err: err}, true
-		}
-		l.reportf("loop: %s named a tooling obstacle: held behind %s\n", req.ItemID, defect)
-		return laneOutcome{stop: l.abandonFromBase(ctx, lane, req.RunID, head, candidate.BaseSHA, "tooling obstacle: waits on "+defect)}, true
-	case ObstacleSeat:
-		next, err := l.escalateSeat(ctx, req.ItemID, req.RunID, d.Seat, req.Backend)
-		if err != nil {
-			return laneOutcome{err: err}, true
-		}
-		if next == "" {
-			return laneOutcome{}, false
-		}
-		l.reportf("loop: %s named a seat obstacle on %s: its next run is a fresh run on %s\n", req.ItemID, req.Backend, next)
-		return returnToWorker(fmt.Sprintf("The run on backend %s named a seat obstacle, so this item moves to backend %s for every later run until it lands, and that run starts fresh with this record. Tried: %s Missing: %s The previous run's work is kept as described below; reuse what is sound. %s", req.Backend, next, o.Field("TRIED"), o.Field("MISSING"), ObstacleContract), "seat:"+req.Backend), true
-	}
-	return laneOutcome{}, false
+			return l.recordObstacleHold(ctx, holdDecision, obs)
+		},
+		ReplayTrunkChecks: func(ctx context.Context, checks []string) (triage.TrunkRedReading, error) {
+			reading, err := l.trunkAlreadyRed(ctx, candidate, GateOutcome{FailingChecks: checks})
+			return triage.TrunkRedReading{
+				Confirmed:  reading.Confirmed,
+				RedSHA:     reading.RedSHA,
+				Red:        reading.Red,
+				RepairedAt: reading.RepairedAt,
+				CheckLogs:  reading.CheckLogs,
+			}, err
+		},
+		AcquitRedWithPaths: func(ctx context.Context, checks []string, reading triage.TrunkRedReading) (bool, string, string, error) {
+			gate := GateOutcome{FailingChecks: checks, CheckLogs: preferReplayCheckLogs(nil, reading.CheckLogs)}
+			c := candidate
+			held, err := l.acquitRedWithPaths(ctx, &c, gate, reading.RedSHA, reading.Red, nil, result)
+			return held, c.HeadSHA, c.RefusalDetail, err
+		},
+		RecordTrunkRepair: func(ctx context.Context, repairedAt, note string) error {
+			return recordTrunkRepair(ctx, l.cfg.Root, repairedAt, note)
+		},
+		MoveLaneOntoTip:     l.moveLaneOntoTip,
+		RepairedAtTipDetail: repairedAtTipDetail,
+		FileDefectItem:      l.fileDefectItem,
+		HoldBehindDefect: func(ctx context.Context, defectID, command string) error {
+			return l.holdBehindDefect(ctx, candidate, defectID, command)
+		},
+		EscalateSeat: l.escalateSeat,
+		Reportf:      l.reportf,
+	})
+	return laneOutcome{stop: out.Stop, err: out.Err}, out.Handled
 }
 
 // settleDeliveryObstacle settles a complete `OBSTACLE: delivery` from a writing run, a

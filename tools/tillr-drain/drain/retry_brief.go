@@ -121,36 +121,6 @@ func runLinkMissingHold(r *store.Reader, itemID, fallbackRunID string) (runID, w
 		"supersede run " + runID + " with " + cmd
 }
 
-// workerConflictReport isolates the worker's own report from loop-appended notes or design
-// turns inside a conflict's text.
-func workerConflictReport(text string) string {
-	if strings.HasPrefix(text, IdenticalRepeatPrefix) || strings.HasPrefix(text, "Second failed attempt:") {
-		if _, blocked, ok := strings.Cut(text, "\n\nBlocked finding:\n"); ok {
-			text = blocked
-		}
-	}
-	for _, marker := range []string{
-		repeatedObstacleMarker,
-		"\n\nDesign run ",
-		"\n\nOwner question: ",
-		"\n\nNo item block reference",
-		"\n\nThe backend policy",
-		"\n\nDeliver the answer",
-		"\n\nThis item is a filed request",
-		"\n\nQuestion for the owner",
-		"\n\nStale base:",
-	} {
-		if before, _, ok := strings.Cut(text, marker); ok {
-			text = before
-		}
-	}
-	return strings.TrimSpace(text)
-}
-
-func collapseSingleLine(s string) string {
-	return strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
-}
-
 func firstParagraph(s string) string {
 	s = strings.TrimSpace(s)
 	if before, _, ok := strings.Cut(s, "\n\n"); ok {
