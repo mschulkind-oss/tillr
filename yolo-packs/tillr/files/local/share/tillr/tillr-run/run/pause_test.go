@@ -38,7 +38,7 @@ func TestPauseAndResumeTwiceKeepsOneAttempt(t *testing.T) {
 			os.WriteFile(filepath.Join(lane, "session-id"), []byte("12345678-1234-1234-1234-123456789abc"), 0644)
 			os.WriteFile(filepath.Join(lane, "worktree", "untouched"), []byte("uncommitted\n"), 0644)
 			req := run.Request{RunID: "one", ItemID: "item", LaneID: "lane", Backend: "stub", Command: []string{adapter}, WorkingDir: "worktree"}
-			opts := run.ExecOptions{LaneRoot: filepath.Join(dir, "lanes"), BackendsDir: dir, Now: time.Now()}
+			opts := run.ExecOptions{LaneRoot: filepath.Join(dir, "lanes"), BackendsDir: dir, Now: time.Now(), PausePoll: 20 * time.Millisecond}
 			os.WriteFile(filepath.Join(lane, "report.md"), []byte("Earlier report\n"), 0644)
 			previousSession := "12345678-1234-1234-1234-123456789abc"
 			for segment := 1; segment <= 3; segment++ {

@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -200,5 +201,65 @@ func TestParallelReadersRefuseDirtyInterruptedGroupBeforeRestart(t *testing.T) {
 	drainOwned(t, l, result)
 	if steps.started != 4 || result.Rejected != 1 {
 		t.Fatalf("dirty reader group reran: %d started %+v", steps.started, result)
+	}
+}
+
+func TestParallelReaderStoreLockingEndingDoesNotCloseItsBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name, stderr string
+		wantInfra    int
+		wantClosed   bool
+	}{
+		{"store locking error", "tillr-run: reading pause request: locking protocol (15)\n", 0, false},
+		{"control: another tillr-run error", "tillr-run: connection reset by peer\n", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, steps := parallelFixture(t)
+			steps.failedStart = true
+			steps.writerAfter = 5
+			siblingsEnded := make(chan struct{}, 3)
+			steps.beforeTerminal = func(req run.Request) error {
+				if req.RunID != "run-item-a-a1-n2" {
+					return nil
+				}
+				for i := 0; i < 3; i++ {
+					select {
+					case <-siblingsEnded:
+					case <-time.After(hangGuard):
+						return context.DeadlineExceeded
+					}
+				}
+				dir := RunDir(f.root, req.RunID)
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					return err
+				}
+				return os.WriteFile(filepath.Join(dir, RunStderrFile), []byte(tc.stderr), 0o644)
+			}
+			steps.afterTerminal = func(req run.Request) error {
+				switch req.RunID {
+				case "run-item-a-a1-n1", "run-item-a-a1-n3", "run-item-a-a1-n4":
+					siblingsEnded <- struct{}{}
+				}
+				return nil
+			}
+			result := &LoopResult{}
+			graphPass(t, l, result)
+			graphPass(t, l, result)
+			if result.InfraFailures != tc.wantInfra {
+				t.Fatalf("InfraFailures = %d, want %d", result.InfraFailures, tc.wantInfra)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				closed, err := readInfrastructureClosed(r)
+				if closed["fixture"] != tc.wantClosed {
+					t.Errorf("backend fixture closed = %v, want %v (closed: %v)", closed["fixture"], tc.wantClosed, closed)
+				}
+				return err
+			})
+			if !tc.wantClosed {
+				if held := planFor(t, l, "item-a"); held.Reason == ReasonBackendClosed {
+					t.Fatalf("item held backend-closed: %+v", held)
+				}
+			}
+		})
 	}
 }

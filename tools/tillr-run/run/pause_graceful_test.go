@@ -39,7 +39,7 @@ func TestCooperativeGapAndSIGTERMExitPausePromptly(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				env, err := run.Exec(ctx, s, run.Request{RunID: "run", LaneID: "lane", Backend: "stub", Command: []string{adapter}, WorkingDir: "."}, run.ExecOptions{LaneRoot: root, BackendsDir: dir, Now: time.Now()})
+				env, err := run.Exec(ctx, s, run.Request{RunID: "run", LaneID: "lane", Backend: "stub", Command: []string{adapter}, WorkingDir: "."}, run.ExecOptions{LaneRoot: root, BackendsDir: dir, Now: time.Now(), PausePoll: 20 * time.Millisecond})
 				if err == nil && recordOf(t, env).State != run.StatePaused {
 					err = run.Internalf("not paused")
 				}

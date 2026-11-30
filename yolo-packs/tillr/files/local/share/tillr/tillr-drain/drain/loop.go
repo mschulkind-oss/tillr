@@ -3337,6 +3337,13 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if !offered {
 		class = classifyDecisionAttempt(decision, record, log)
 	}
+	if fault := ReclassifyStoreFault(class, diagnostic); fault != class {
+		// The backend-availability reader never sees tillr-run's stderr: save the answer.
+		if err := l.saveInterruptedOutcome(ctx, record); err != nil {
+			return laneOutcome{err: err}
+		}
+		class = fault
+	}
 	if evaluatorNode(decision) {
 		class = AttemptAnswered
 	}

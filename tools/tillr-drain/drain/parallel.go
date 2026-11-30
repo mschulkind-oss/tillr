@@ -694,6 +694,17 @@ func (l *Loop) settleParallelReader(ctx context.Context, work *pendingWork, node
 		}
 	} else {
 		class := ClassifyAttempt(rec, log)
+		diagnostic, e := runOutputTail(dir)
+		if e != nil {
+			return node, rec, log, "", laneOutcome{err: e}
+		}
+		if fault := ReclassifyStoreFault(class, diagnostic); fault != class {
+			// tillr-run's own store error is the store's fault, not the backend's.
+			if e = l.saveInterruptedOutcome(ctx, rec); e != nil {
+				return node, rec, log, "", laneOutcome{err: e}
+			}
+			class = fault
+		}
 		switch {
 		case class == AttemptInterrupted:
 			updated, ok, e := l.parallelInterrupted(node, rec)

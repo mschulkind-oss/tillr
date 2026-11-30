@@ -156,7 +156,7 @@ func write(t *testing.T, path, body string) {
 func (f *fakeRun) exec() run.Record {
 	f.t.Helper()
 	env, err := run.Exec(context.Background(), f.store, f.req, run.ExecOptions{
-		LaneRoot: f.laneRoot, BackendsDir: f.backends, Now: time.Now().UTC(),
+		LaneRoot: f.laneRoot, BackendsDir: f.backends, Now: time.Now().UTC(), PausePoll: 20 * time.Millisecond,
 	})
 	if err != nil {
 		f.t.Fatalf("run.Exec: %v", err)

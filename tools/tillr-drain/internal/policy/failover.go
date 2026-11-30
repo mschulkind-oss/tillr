@@ -2,6 +2,7 @@
 package policy
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -637,4 +639,53 @@ func ReadFileTail(path string) string {
 		return ""
 	}
 	return string(body)
+}
+
+// ReclassifyStoreFault answers AttemptInterrupted for an infrastructure ending whose
+// run diagnostics (tillr-run's own stderr, which the run record does not carry) name a
+// store locking error raised by tillr-run itself. The store was busy; the backend never
+// failed, so the ending must not count toward closing it. Any other class is returned as is.
+func ReclassifyStoreFault(class AttemptClass, diagnostic string) AttemptClass {
+	if class != AttemptInfrastructure || !strings.Contains(diagnostic, "tillr-run:") {
+		return class
+	}
+	for _, words := range []string{"locking protocol", "database is locked", "SQLITE_BUSY"} {
+		if strings.Contains(diagnostic, words) {
+			return AttemptInterrupted
+		}
+	}
+	return class
+}
+
+// SaveInterruptedOutcome saves the run's ending as an interruption that closes nothing,
+// so the backend-availability reader, which reads a saved outcome before it classifies
+// an ending itself, never closes the run's backend for it. The reader has only the run
+// record, not tillr-run's stderr, so the settle step that read the stderr saves the answer.
+func SaveInterruptedOutcome(ctx context.Context, path string, rec run.Record) error {
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		var seq int64
+		err := tx.QueryRow(`SELECT seq FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? ORDER BY seq DESC LIMIT 1`, run.FinishKind, rec.RunID).Scan(&seq)
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// The pass may have saved the ending as the backend's failure before this settle read
+		// tillr-run's stderr: the answer that read gives replaces it.
+		if _, err := tx.Exec(`INSERT INTO backend_outcomes(terminal_seq,class,closes) VALUES (?,?,?) ON CONFLICT(terminal_seq) DO UPDATE SET class=excluded.class, closes=excluded.closes`, seq, AttemptInterrupted, false); err != nil {
+			return err
+		}
+		return runhistory.AppendEffect(tx, BackendOutcomeKind, rec.Backend, struct {
+			TerminalSeq int64        `json:"terminal_seq"`
+			Class       AttemptClass `json:"class"`
+			Closes      bool         `json:"closes"`
+			Cause       string       `json:"cause,omitempty"`
+		}{seq, AttemptInterrupted, false, "store locking error in tillr-run"}, time.Now().UTC())
+	})
 }

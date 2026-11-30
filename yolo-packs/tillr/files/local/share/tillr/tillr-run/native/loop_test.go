@@ -383,7 +383,7 @@ func TestExecPauseAtTurnGapAndResumeContinuesSameSession(t *testing.T) {
 		close(releaseTurn)
 	}()
 
-	env, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, BackendsDir: backendsDir, Now: time.Now().UTC()})
+	env, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, BackendsDir: backendsDir, Now: time.Now().UTC(), PausePoll: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("first run.Exec failed: %v", err)
 	}
@@ -395,7 +395,7 @@ func TestExecPauseAtTurnGapAndResumeContinuesSameSession(t *testing.T) {
 	// Now resume the same run and verify it continues the same session.
 	req.Resume = true
 	req.ResumePrompt = "Continue from where you paused."
-	env2, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, BackendsDir: backendsDir, Now: time.Now().UTC()})
+	env2, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, BackendsDir: backendsDir, Now: time.Now().UTC(), PausePoll: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("resumed run.Exec failed: %v", err)
 	}

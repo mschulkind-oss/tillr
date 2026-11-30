@@ -116,6 +116,9 @@ type ExecOptions struct {
 	// time.After. A test supplies one to observe the bound the runner chose and to decide
 	// when it elapses, so "the runner waited for the bound" is an ordering, not a duration.
 	PauseAfter func(time.Duration) <-chan time.Time
+	// PausePoll is how often a live run reads the store for a pause request. Zero is the
+	// one-second default; a test shortens it to observe a pause without waiting a second.
+	PausePoll time.Duration
 	// SettledAfter supplies sample instants after a settled report is observed.
 	// Nil uses time.After; natural immediate exits never arm it.
 	SettledAfter func(time.Duration) <-chan time.Time
@@ -678,7 +681,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	monitor.records = func() error { return workerRecords.sample(writeCtx, false) }
 	monitor.offset = streamOffset
 	monitor.startOffset = streamOffset
-	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor)
+	waitErr, paused, interrupted, pauseErr := waitForPause(runCtx, s, cmd, req.RunID, mark, pauseKind, pausePath, opts.PauseAfter, monitor, opts.PausePoll)
 	// Wait reaps the worker, not its background children or detached sessions. End all
 	// remaining marked processes before releasing the lane in the terminal write.
 	if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {

@@ -99,7 +99,7 @@ while True: time.sleep(.01)
 			bounds := make(chan time.Duration, 1)
 			fire := make(chan time.Time)
 			req := runner.Request{RunID: "run", LaneID: "lane", Backend: "pi", WorkingDir: "worktree", Command: []string{adapter, "--backend", "pi", "--model", "fixture", "--effort", "low", "--timeout", "60"}}
-			opts := runner.ExecOptions{LaneRoot: root, BackendsDir: backends, Now: time.Now(), PauseAfter: func(d time.Duration) <-chan time.Time { bounds <- d; return fire }}
+			opts := runner.ExecOptions{LaneRoot: root, BackendsDir: backends, Now: time.Now(), PausePoll: 20 * time.Millisecond, PauseAfter: func(d time.Duration) <-chan time.Time { bounds <- d; return fire }}
 			done := make(chan error, 1)
 			joined := false
 			defer func() {

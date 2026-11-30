@@ -337,6 +337,7 @@ func TestDetachedSessionAndNestedChildCleanedUpOnExitTimeoutCancelAndPause(t *te
 			LaneRoot:    filepath.Join(dir, "lanes"),
 			BackendsDir: dir,
 			Now:         time.Now(),
+			PausePoll:   20 * time.Millisecond,
 			PauseAfter:  func(time.Duration) <-chan time.Time { return fire },
 		}
 		go func() {

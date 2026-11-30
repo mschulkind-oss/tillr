@@ -48,6 +48,10 @@ func ReadPauseKind(backendsDir, adapter string) (string, error) {
 	return "", Usagef("%s holds %q: want one line, stops-at-a-gap, stops-where-it-stands or cannot-resume", path, string(raw))
 }
 
+// pausePollInterval is how often a live run reads the store for a pause request. Each
+// read takes a WAL shared-memory lock, so a short interval across many runs adds contention.
+const pausePollInterval = time.Second
+
 type pauseRequest struct {
 	TimeoutMS int64 `json:"timeout_ms"`
 }
@@ -71,6 +75,9 @@ func RequestPause(ctx context.Context, s *store.Store, id string, bound time.Dur
 		return err
 	})
 }
+
+// readPendingPause is the wait's read of the pause request; tests replace it to meet a busy store.
+var readPendingPause = pendingPause
 
 func pendingPause(ctx context.Context, s *store.Store, id string) (*pauseRequest, error) {
 	var p *pauseRequest
@@ -99,13 +106,16 @@ func pendingPause(ctx context.Context, s *store.Store, id string) (*pauseRequest
 // waitForPause observes natural exits, durable pause requests and settled idle
 // sessions. At-gap adapters watch TILLR_PAUSE_REQUEST and exit at a tool-call gap;
 // the runner enforces the straggler bound. Other adapters receive TERM immediately.
-func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string, mark execMark, kind, path string, after func(time.Duration) <-chan time.Time, monitor *settledMonitor) (error, bool, bool, error) {
+func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string, mark execMark, kind, path string, after func(time.Duration) <-chan time.Time, monitor *settledMonitor, poll time.Duration) (error, bool, bool, error) {
+	if poll <= 0 {
+		poll = pausePollInterval
+	}
 	if after == nil {
 		after = time.After
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	var sample <-chan time.Time
 	for {
@@ -150,7 +160,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			sample = monitor.after(SettledSampleInterval)
 		case <-ticker.C:
 			if monitor.records != nil {
-				if err := monitor.records(); err != nil {
+				if err := monitor.records(); err != nil && !store.IsBusy(err) {
 					_ = endRunProcesses(cmd.Process.Pid, mark)
 					return <-done, false, false, Internalf("recording worker progress and sessions: %v", err)
 				}
@@ -169,7 +179,12 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				monitor.sample(ctx, cmd.Process.Pid) // Baseline, not an idle sample.
 				sample = monitor.after(SettledSampleInterval)
 			}
-			request, err := pendingPause(ctx, s, id)
+			request, err := readPendingPause(ctx, s, id)
+			if err != nil && store.IsBusy(err) && ctx.Err() == nil {
+				// A busy store is the store's fault, not the worker's: skip this check and
+				// look again at the next tick. A live worker is never ended for it.
+				continue
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {

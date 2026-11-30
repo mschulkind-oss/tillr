@@ -118,6 +118,11 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 	if !handoff || l.pollOnly || c.itemID == "" || c.outcome.err != nil || c.outcome.stop != "" || c.laneRefusal != nil {
 		return "", nil
 	}
+	if l.actorsActive() {
+		// The coordinators and the pure pass schedule ready work from cached inputs. Replanning
+		// here ran uncached git and vantage-check subprocesses inside an open read transaction.
+		return "", nil
+	}
 	if err := l.checkStopRequested(ctx); err != nil {
 		return "", err
 	}

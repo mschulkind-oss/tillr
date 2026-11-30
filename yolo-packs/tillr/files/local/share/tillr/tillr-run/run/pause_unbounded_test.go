@@ -40,7 +40,7 @@ func TestAPauseWithNoBoundWaitsForTheGapOrTheRunsOwnEnd(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	bounds := make(chan time.Duration, 1)
-	opts := run.ExecOptions{LaneRoot: root, BackendsDir: dir, Now: time.Now(), PauseAfter: func(d time.Duration) <-chan time.Time {
+	opts := run.ExecOptions{LaneRoot: root, BackendsDir: dir, Now: time.Now(), PausePoll: 20 * time.Millisecond, PauseAfter: func(d time.Duration) <-chan time.Time {
 		bounds <- d
 		return make(chan time.Time)
 	}}

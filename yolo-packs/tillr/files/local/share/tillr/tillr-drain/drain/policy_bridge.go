@@ -212,6 +212,12 @@ func ClassifyAttempt(rec run.Record, log string) AttemptClass {
 	}
 	return class
 }
+func ReclassifyStoreFault(class AttemptClass, diagnostic string) AttemptClass {
+	return policy.ReclassifyStoreFault(class, diagnostic)
+}
+func (l *Loop) saveInterruptedOutcome(ctx context.Context, rec run.Record) error {
+	return policy.SaveInterruptedOutcome(ctx, l.cfg.Store, rec)
+}
 func RecordAdapterRefusal(rec run.Record, log string) (string, bool) {
 	return policy.RecordAdapterRefusal(rec, log)
 }
