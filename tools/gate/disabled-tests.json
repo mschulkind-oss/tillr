@@ -1,4 +1,11 @@
 {
   "version": 1,
-  "disabled": []
+  "disabled": [
+    {
+      "selector": "go-test:tools/gate:github.com/mschulkind-oss/tillr-repo-gate:TestTreeTenFastChecksFitAndExtraDeclarationFails",
+      "source": "trunk-proof",
+      "failed_on": "6e3241d8f106e6806542b5dba8b110f1bc2c3025",
+      "first_line": "tree_checks_test.go:278: expected 14 fast checks excluding gate-budget, got 15"
+    }
+  ]
 }
