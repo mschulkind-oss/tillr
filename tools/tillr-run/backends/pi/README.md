@@ -35,9 +35,13 @@ run-pi --backend pi --model PATTERN --effort LEVEL
 It runs, from the target as its working directory:
 
 ```
-timeout <wall> pi --print --mode json --model <policy model> --thinking <policy effort> \
+tillr-run wall <wall> -- pi --print --mode json --model <policy model> --thinking <policy effort> \
     [--session-id <lane/session-id>] < <brief-path>
 ```
+
+The `tillr-run wall <wall> --` prefix is present only when `--timeout` is positive and the adapter
+runs outside `tillr-run exec`; under `exec` (`TILLR_RUN_EXEC_ID` set) the runner holds the wall itself
+and no wrapper is prepended.
 
 Pi prepends the redirected input to its first prompt. The brief's contents never travel
 in a command-line argument or an environment value: conflict evidence can exceed the
@@ -290,7 +294,7 @@ message.
 Pause kind: `stops-at-a-gap`, declared in [`pause-kind`](./pause-kind).
 When the runner writes `TILLR_PAUSE_REQUEST`, the adapter's
 `tillr-run pi-stop-at-gap` watcher sends **SIGUSR1 to the pi process itself**,
-never its process group or a tool child, even when an explicit wall uses `timeout`.
+never its process group or a tool child, even when an explicit wall uses `tillr-run wall`.
 The watcher forwards JSON output unchanged and waits for the session header before
 signaling: a pi that handles the stop signal emits that header after installing its
 SIGUSR1 handler, so a pause during startup is not lost to Node's debugger handler. Startup without a header

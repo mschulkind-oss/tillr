@@ -83,7 +83,7 @@ export YOLO_NO_LAUNCH_FLAGS
 
 # The brief is handed over as the harness's prompt, on stdin — a path passed to `-p`
 # would be read as prompt text. When there is a wall it is passed twice on purpose:
-# `timeout` bounds the process, and `--print-timeout` bounds the harness's own turn, which
+# `tillr-run wall` (or, under `tillr-run exec`, the runner itself) bounds the process, and `--print-timeout` bounds the harness's own turn, which
 # returns a partial answer and exits 0 when it fires. With no wall neither is passed, so
 # nothing in this adapter turns an unbounded brief into a bounded run.
 bounded=
@@ -93,8 +93,8 @@ if [ -n "$bounded" ]; then
     set -- "$@" --print-timeout "${wall}s"
 fi
 set -- "$@" --dangerously-skip-permissions
-if [ -n "$bounded" ]; then
-    set -- timeout "$wall" "$@"
+if [ -n "$bounded" ] && [ -z "${TILLR_RUN_EXEC_ID:-}" ]; then
+    set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
 exec "$@" <"$prompt" 2>"$err"

@@ -73,10 +73,19 @@ the shared adapter, brief, report, and policy contract is
 ```sh
 tillr-run exec
 tillr-run lanes
+tillr-run wall 1800 -- <program> [args...]
 ```
 
 `exec` is what a caller drives when it runs its own candidate rather than a whole drain;
 `lanes` is the read-only answer to what a tick left behind.
+
+`wall` is the portable replacement for GNU `timeout`, which macOS does not ship. It runs the
+program in its own process group and, when the whole-number seconds are positive and expire,
+ends that group and exits 124, as `timeout` does. A program that finishes in time, or a wall
+of 0, exits with the program's own status. Under `exec` the runner already holds the run's wall
+on the child group, so the adapters (`run-pi`, `run-claude`, `run-agy`, `run-muse`) prepend
+`${TILLR_RUN_BIN:-tillr-run} wall` only when `TILLR_RUN_EXEC_ID` is unset and `--timeout` is
+positive.
 
 `exec --resume` continues a run instead of starting one. The run id is unchanged, so the
 `runs` row is one row and the resume is a `run.resume` event on it; the harness session

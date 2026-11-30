@@ -44,12 +44,16 @@ run-claude --backend claude --model MODEL --effort LEVEL
 It runs, from the target as its working directory:
 
 ```
-timeout <wall> claude -p --output-format stream-json --verbose \
+tillr-run wall <wall> -- claude -p --output-format stream-json --verbose \
     --model <policy model> --effort <policy effort> \
     [--session-id <lane/session-id>] \
     --strict-mcp-config --dangerously-skip-permissions \
     <harness arguments> < brief.md
 ```
+
+The `tillr-run wall <wall> --` prefix is present only when `--timeout` is positive and the adapter
+runs outside `tillr-run exec`; under `exec` (`TILLR_RUN_EXEC_ID` set) the runner holds the wall itself
+and no wrapper is prepended.
 
 - **The brief travels on standard input**, so its size is not bounded by the argument list.
 - **`--strict-mcp-config` is always passed.** Without it a run loads every connector

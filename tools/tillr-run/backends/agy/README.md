@@ -21,9 +21,13 @@ run-agy --backend agy --model ID [--brief PATH] [--target PATH] [--timeout SECON
 It runs, from the target as its working directory, with the brief on stdin:
 
 ```
-timeout <wall> agy --print --output-format json --model <policy model> \
+tillr-run wall <wall> -- agy --print --output-format json --model <policy model> \
     --print-timeout <wall>s --dangerously-skip-permissions  < ../brief.md
 ```
+
+The `tillr-run wall <wall> --` prefix is present only when `--timeout` is positive and the adapter
+runs outside `tillr-run exec`; under `exec` (`TILLR_RUN_EXEC_ID` set) the runner holds the wall itself
+and no wrapper is prepended.
 
 and with `YOLO_NO_LAUNCH_FLAGS=1` exported. There is no `--effort`: this adapter refuses
 one, because the tier is a suffix of the id and a flag would be a second spelling of the
@@ -68,7 +72,7 @@ changes, followed by the original brief. No retry is spent.
   call is auto-denied while the envelope still reports success, `response` comes back
   empty, and `denied_actions` names the write that never happened.
 - **`--print-timeout` needs a unit** (`1800s`, not `1800`). The adapter passes the wall
-  twice on purpose: `timeout` bounds the process, `--print-timeout` bounds the harness's
+  twice on purpose: `tillr-run wall` bounds the process, `--print-timeout` bounds the harness's
   own turn.
 
 ## Silent-failure signatures

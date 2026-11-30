@@ -21,10 +21,14 @@ run-muse --backend muse --model ID --effort TIER
 It runs, from the target as its working directory:
 
 ```
-timeout <wall> muse exec --json --prompt-file ../brief.md --workspace <target> \
+tillr-run wall <wall> -- muse exec --json --prompt-file ../brief.md --workspace <target> \
     [--session-id <lane/session-id>] [--provider <knob>] [--permission-profile <id>] \
     [--model <policy model> --reasoning-effort <policy effort>]
 ```
+
+The `tillr-run wall <wall> --` prefix is present only when `--timeout` is positive and the adapter
+runs outside `tillr-run exec`; under `exec` (`TILLR_RUN_EXEC_ID` set) the runner holds the wall itself
+and no wrapper is prepended.
 
 `--provider echo` is the no-token rehearsal: the echo provider answers with the prompt
 and opens no provider connection, so the whole pipeline can be exercised for the cost of

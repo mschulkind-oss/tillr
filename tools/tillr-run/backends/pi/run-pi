@@ -425,15 +425,16 @@ for (const cand of distCandidates) {
 fi
 
 # Only runner-managed launches have a pause file. Keep pi's PID private to the
-# watcher: signaling a timeout wrapper or process group would also signal tools.
+# watcher: signaling a wall wrapper or process group would also signal tools.
 if [ -n "${TILLR_PAUSE_REQUEST:-}" ]; then
     set -- "${TILLR_RUN_BIN:-tillr-run}" pi-stop-at-gap "$TILLR_PAUSE_REQUEST" "$@"
 fi
 
-# The wall wraps the whole argv, so the bound is one process group and not the harness's
+# Under `tillr-run exec` the runner already holds the wall on the child group; run alone,
+# `tillr-run wall` wraps the whole argv, so the bound is one process group and not the harness's
 # own turn: omitted (or 0) prepends nothing at all.
-if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
-    set -- timeout "$wall" "$@"
+if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
+    set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
 # Keep pi's temporary files (saved tool output, codemode scratch) inside this run's

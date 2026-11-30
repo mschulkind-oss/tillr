@@ -319,10 +319,11 @@ if [ -n "${TILLR_CHILD_SESSIONS_ROOT:-}" ] && [ -n "${TILLR_CHILD_SESSIONS_MARKE
     fi
 fi
 
-# The wall wraps the whole argv, so the bound is one process group and not the harness's
+# Under `tillr-run exec` the runner already holds the wall on the child group; run alone,
+# `tillr-run wall` wraps the whole argv, so the bound is one process group and not the harness's
 # own turn: omitted (or 0) prepends nothing at all.
-if [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
-    set -- timeout "$wall" "$@"
+if [ -z "${TILLR_RUN_EXEC_ID:-}" ] && [ -n "$wall" ] && [ "$wall" -gt 0 ]; then
+    set -- "${TILLR_RUN_BIN:-tillr-run}" wall "$wall" -- "$@"
 fi
 
 if [ -z "$landing_answer_retry" ]; then
