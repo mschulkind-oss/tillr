@@ -1890,6 +1890,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	if carriesDesignProvenanceRule(seat) {
 		settled += "\n\n" + DesignProvenanceRule
 	}
+	if seat == "design" && spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
+		settled += "\n\n" + policy.ConflictDesignTriage
+	}
 	// The order matters: it is the order a brace pair is attributed in, and the item's own
 	// fields come first so the record — not the run — is what a refusal names. TASK carries
 	// the body reference, and the title it repeats is attributed through TITLE above it.

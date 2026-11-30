@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-item/item"
 )
 
 func TestStageDesignSubagentPolicy(t *testing.T) {
@@ -48,6 +50,48 @@ func TestStageDesignSubagentPolicy(t *testing.T) {
 		}
 		if len(got.Allowed) != 3 || got.Agents["scout"].Model != "v/small" {
 			t.Fatalf("staged policy %s", raw)
+		}
+	}
+}
+
+func TestStageConflictDesignTriageBrief(t *testing.T) {
+	var pol drain.Policy
+	doc := `{"default_backend":"b","seats":{"design":"d","build":"b","scout":"s"},
+	"backends":{"b":{"adapter":"run-pi","model":"v/build","effort":"high"},
+	"d":{"adapter":"run-pi","model":"v/frontier","effort":"high"},
+	"s":{"adapter":"run-pi","model":"v/small","effort":"low"}}}`
+	if err := json.Unmarshal([]byte(doc), &pol); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		node *drain.WorkflowStage
+	}{
+		{"single-turn", nil},
+		{"conflict-answer answer stage", &drain.WorkflowStage{ID: "answer", Seat: "design", Access: "write"}},
+	}
+	for _, tc := range cases {
+		f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "docs/"))
+		spec := f.spec("lane-1")
+		spec.Policy = &pol
+		spec.Node = tc.node
+		spec.BlockConflict = &item.Conflict{ConflictID: "c1", ItemID: "item_041", RunID: "run-1", BodyRef: "docs/a.md#x", WaitingOn: "design"}
+		if err := f.stager().Stage(context.Background(), spec); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		dir := filepath.Join(f.laneRoot, "lane-1")
+		raw, err := os.ReadFile(filepath.Join(dir, "subagent-policy.json"))
+		if err != nil || !strings.Contains(string(raw), `"v/small"`) {
+			t.Fatalf("%s: subagent policy %s, %v", tc.name, raw, err)
+		}
+		brief, err := os.ReadFile(filepath.Join(dir, drain.BriefFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"zero subagents", "at most four scouts", "go test ./...", "directly before you commit"} {
+			if !strings.Contains(string(brief), want) {
+				t.Errorf("%s: brief lacks %q", tc.name, want)
+			}
 		}
 	}
 }
