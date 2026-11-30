@@ -660,6 +660,17 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   `Steps.Replay` and returns `RefusalGate` to the builder immediately while keeping the lane
   worktree and preserving open-fixer holds and `OBSTACLE: trunk` clean-base replay.
 
+- **A repository declares once the environment variables every lane run receives**
+  ([design](../design/tillr-lane-env.md)). Listed here unplaced until the owner sets its roadmap
+  order above, and settled under designer's decisions
+  [`D-LEV1`](../design/tillr-lane-env.md#D-LEV1) through
+  [`D-LEV5`](../design/tillr-lane-env.md#D-LEV5) from an operator request (which the owner may
+  overturn). Trunk-only `.tillr.toml` `[lanes.env]` parsing and denylist validation in
+  `tools/tillr/settings`, caller-environment snapshotting and pre-claim enforcement in
+  `tools/tillr-run/run`, `TILLR_REPO_ROOT` propagation plus live settings reload and `{{FACTS}}`
+  brief rendering in `tools/tillr-drain/drain`, and the two-run loop test wait on no open question
+  once placed.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
