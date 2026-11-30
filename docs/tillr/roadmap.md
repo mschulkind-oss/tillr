@@ -580,6 +580,13 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   once placed; delegating writable per-run cgroup v2 subtrees with hard `pids.max` caps waits on
   [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
 
+- **Declared cheap checks that answer a worker inside its offer call before candidate intake**
+  ([design](../design/tillr-offer-checks.md)). Listed here unplaced until the owner sets its
+  roadmap order above. Builds wait on [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) to
+  settle whether offer checks use existing `tier: "fast"` declarations alone, an explicit
+  `"offer": true` opt-in field, or `tier: "fast"` by default with `"offer": true | false`
+  overrides.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
