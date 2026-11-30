@@ -24,10 +24,14 @@ const (
 	CandidateReadyKind      = "drain.candidate"
 	CandidateRetirementKind = "drain.retirement"
 	CandidatePreparedKind   = "drain.prepared-candidate"
-	ExaminationDoneKind     = "drain.examined"
-	DesignQuotaRefusedKind  = "drain.design-quota-refused"
-	ExaminationOwnerKind    = "drain.examination.owner"
-	LoopOrphanedKind        = "drain.orphaned"
+	// CandidateCarriedKind re-binds a waiting candidate to a rewritten trunk: its base, head,
+	// worker head and observed trunk are the replayed ones, and the candidate is examined
+	// again without a worker run.
+	CandidateCarriedKind   = "drain.candidate-carried"
+	ExaminationDoneKind    = "drain.examined"
+	DesignQuotaRefusedKind = "drain.design-quota-refused"
+	ExaminationOwnerKind   = "drain.examination.owner"
+	LoopOrphanedKind       = "drain.orphaned"
 	// LaneReleasedKind records a lane released after its run was examined, for every run,
 	// not only a workflow node (whose drain.examination-released also clears its claim).
 	LaneReleasedKind = "drain.lane-released"
@@ -44,6 +48,7 @@ func init() {
 		CandidateReadyKind,
 		CandidateRetirementKind,
 		CandidatePreparedKind,
+		CandidateCarriedKind,
 		ExaminationDoneKind,
 		DesignQuotaRefusedKind,
 		ExaminationOwnerKind,

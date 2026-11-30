@@ -102,7 +102,7 @@ var pendingHistoryKinds = []string{
 	run.ResumeKind,
 	examinationClaimedKind,
 	examinationReleasedKind,
-	candidateReadyKind, candidateRetirementKind, candidatePreparedKind,
+	candidateReadyKind, candidateRetirementKind, candidatePreparedKind, candidateCarriedKind,
 	judgeLandedKind,
 	candidateGatedKind,
 	BoundaryCheckKind,
@@ -415,6 +415,21 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				c.Request = work.Decision.RunRequest
 				c.Seat = work.Decision.Seat
 				work.Candidate = &c
+			}
+		case candidateCarriedKind:
+			// A carried candidate is the same work on a rewritten trunk: its bindings are
+			// the replayed ones and any earlier verdict or claim speaks no more, so the
+			// planner examines it again without dispatching a worker run.
+			if work := byRun[*e.ObjectID]; work != nil {
+				var c Candidate
+				if err := json.Unmarshal(e.Payload, &c); err != nil {
+					return err
+				}
+				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
+				work.BaseSHA = c.BaseSHA
+				work.Candidate = &c
+				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
+				work.examinationStartedAt = time.Time{}
 			}
 		case judgeLandedKind:
 			if work := byRun[*e.ObjectID]; work != nil {

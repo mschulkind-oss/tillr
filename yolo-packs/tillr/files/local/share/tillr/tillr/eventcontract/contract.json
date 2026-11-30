@@ -49,6 +49,7 @@
         "drain.build-started",
         "drain.candidate",
         "drain.candidate-assigned",
+        "drain.candidate-carried",
         "drain.candidate-discarded",
         "drain.candidate-lane",
         "drain.candidate-release-started",

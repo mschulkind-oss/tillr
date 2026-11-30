@@ -50,6 +50,7 @@ const (
 	dispatchStartedKind     = runhistory.DispatchStartedKind
 	dispatchStagedKind      = runhistory.DispatchStagedKind
 	candidateReadyKind      = runhistory.CandidateReadyKind
+	candidateCarriedKind    = runhistory.CandidateCarriedKind
 	candidateRetirementKind = runhistory.CandidateRetirementKind
 	candidatePreparedKind   = runhistory.CandidatePreparedKind
 	examinationDoneKind     = runhistory.ExaminationDoneKind
