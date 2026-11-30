@@ -1546,6 +1546,16 @@ func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t 
 			t.Fatal(err)
 		}
 	}
+	for _, pkgDir := range []string{"definition", "store"} {
+		dir := filepath.Join(f.repo, "tools", "tillr", pkgDir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stub := "package " + pkgDir + "_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestEdgeInputs(t *testing.T) { _ = os.Getenv(\"TILLR_GATE_EDGE_INPUTS\") }\n"
+		if err := os.WriteFile(filepath.Join(dir, "edge_inputs_test.go"), []byte(stub), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	writeEdges()
 	base := f.commit()
 

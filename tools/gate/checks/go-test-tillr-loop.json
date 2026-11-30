@@ -10,12 +10,15 @@
   "tier": "heavy",
   "timeout_ms": 120000,
   "reads": [
+    ".tillr.toml",
     "tools/gate/",
     "tools/gate/checks/go-test-tillr-loop.json",
+    "tools/gate/disabled-tests.json",
+    "tools/tillr-drain/drain/",
     "tools/tillr-gate/",
     "tools/tillr-loop/",
     "tools/tillr/",
-    ".tillr.toml"
+    "yolo-packs/tillr/programs/tillr-item/run"
   ],
   "tools": [
     "sh",

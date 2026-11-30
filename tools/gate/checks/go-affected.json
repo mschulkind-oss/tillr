@@ -11,6 +11,9 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".justfile",
+    ".tillr.toml",
+    "bin/hooks-install",
     "config/tillr/backend-policy.json",
     "config/tillr/brief-template.md",
     "config/tillr/commands.json",
@@ -18,6 +21,8 @@
     "config/tillr/gate-policy.json",
     "config/tillr/plan-guidance.md",
     "config/tillr/workflows/",
+    "hooks/",
+    "mise.toml",
     "tools/gate/checks/",
     "tools/gate/checks/go-affected.json",
     "tools/gate/go-test-edges.json",
@@ -40,7 +45,8 @@
     "tools/tillr/examples/",
     "tools/tillr/watch/testdata/",
     "yolo-packs/tillr/pack.json",
-    "yolo-packs/tillr/programs/"
+    "yolo-packs/tillr/programs/",
+    "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
   ],
   "tools": [
     "sh",

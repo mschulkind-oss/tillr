@@ -10,11 +10,13 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
-    "tools/gate/checks/go-test-tillr.json",
-    "tools/tillr/",
-    "tools/tillr-watch/rules/",
     ".tillr.toml",
-    "tools/gate/disabled-tests.json"
+    "bin/hooks-install",
+    "hooks/",
+    "tools/gate/checks/go-test-tillr.json",
+    "tools/gate/disabled-tests.json",
+    "tools/tillr-watch/rules/",
+    "tools/tillr/"
   ],
   "tools": [
     "sh",

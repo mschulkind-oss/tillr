@@ -43,7 +43,8 @@
       "github.com/mschulkind-oss/tillr-loop",
       "github.com/mschulkind-oss/tillr-run",
       "github.com/mschulkind-oss/tillr-store",
-      "github.com/mschulkind-oss/tillr-view"
+      "github.com/mschulkind-oss/tillr-view",
+      "github.com/mschulkind-oss/tillr/cmd/git-identity"
     ],
     "build_tests": {
       "github.com/mschulkind-oss/tillr-cli": [
@@ -783,6 +784,9 @@
         "TestTheComposedPipelineRunsEndToEndOnAFixture",
         "TestWhyAfterRestartOverLiveEvaluator",
         "TestWhyAfterRestartOverLiveResumedRun"
+      ],
+      "github.com/mschulkind-oss/tillr/cmd/git-identity": [
+        "TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor"
       ]
     },
     "reads": [
@@ -816,6 +820,23 @@
       ]
     },
     "reads": []
+  },
+  "github.com/mschulkind-oss/tillr-drain/keep": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr-drain",
+      "github.com/mschulkind-oss/tillr-loop"
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-loop": [
+        "TestKeeperPropagatesInstallRootToLoopAndGateAdapter"
+      ]
+    },
+    "reads": [
+      ".justfile",
+      "mise.toml",
+      "tools/tillr-watch/rules/drain-unrequested-start.toml",
+      "yolo-packs/tillr/programs/tillr-drain/run"
+    ]
   },
   "github.com/mschulkind-oss/tillr-gate": {
     "builds": [
@@ -895,7 +916,14 @@
     }
   },
   "github.com/mschulkind-oss/tillr-gate/shards": {
-    "builds": [],
+    "builds": [
+      "github.com/mschulkind-oss/tillr-drain"
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestDrainNameParity"
+      ]
+    },
     "reads": [
       "tools/go-test-durations.json",
       "tools/tillr-drain/"
@@ -1023,6 +1051,51 @@
     },
     "reads": []
   },
+  "github.com/mschulkind-oss/tillr-loop/loop": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr-drain/drain",
+      "github.com/mschulkind-oss/tillr-gate"
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-drain/drain": [
+        "TestHookDispatchMatchesDrainFlagCases"
+      ]
+    },
+    "reads": [
+      "yolo-packs/tillr/programs/tillr-item/run"
+    ],
+    "read_tests": {
+      "yolo-packs/tillr/programs/tillr-item/run": [
+        "TestVerdictFlowAndBuildNames"
+      ]
+    }
+  },
+  "github.com/mschulkind-oss/tillr-roll/roll": {
+    "reads": [
+      ".tillr.toml",
+      ".justfile",
+      "tools/gate/checks/",
+      "tools/tillr-drain/README.md",
+      "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
+    ],
+    "read_tests": {
+      ".justfile": [
+        "TestLateBuildFailurePreservesEveryLiveBinary"
+      ],
+      ".tillr.toml": [
+        "TestRepositoryEnablesRollAndPushAndExplainsTheInstall"
+      ],
+      "tools/gate/checks/": [
+        "TestShardedModulesMatchTheGate"
+      ],
+      "tools/tillr-drain/README.md": [
+        "TestRepositoryEnablesRollAndPushAndExplainsTheInstall"
+      ],
+      "yolo-packs/tillr/skills/tillr-operating/SKILL.md": [
+        "TestRepositoryEnablesRollAndPushAndExplainsTheInstall"
+      ]
+    }
+  },
   "github.com/mschulkind-oss/tillr-run": {
     "builds": [],
     "reads": [
@@ -1056,12 +1129,16 @@
   },
   "github.com/mschulkind-oss/tillr-view": {
     "builds": [
+      "github.com/mschulkind-oss/tillr-cli",
       "github.com/mschulkind-oss/tillr-drain",
       "github.com/mschulkind-oss/tillr-item",
       "github.com/mschulkind-oss/tillr-run",
       "github.com/mschulkind-oss/tillr-trace"
     ],
     "build_tests": {
+      "github.com/mschulkind-oss/tillr-cli": [
+        "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
+      ],
       "github.com/mschulkind-oss/tillr-drain": [
         "TestBackendAlarmsLeadQueueFacesAndClearOnEvidence",
         "TestBuildPairSharesOneVCSStampWhenWorkingTreeChangesMidBuild",
@@ -1110,6 +1187,16 @@
     "reads": [
       "tools/tillr/examples/",
       "tools/tillr/watch/testdata/"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/bench": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr-store"
+    ]
+  },
+  "github.com/mschulkind-oss/tillr/cmd/tillr-bench": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr-store"
     ]
   },
   "github.com/mschulkind-oss/tillr/definition": {
@@ -1170,6 +1257,15 @@
         "TestNameOnlyInOneConstantAndOnlyLifecycleConsumers"
       ]
     }
+  },
+  "github.com/mschulkind-oss/tillr/gitidentity": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr/cmd/pre-commit-hook"
+    ],
+    "reads": [
+      "bin/hooks-install",
+      "hooks/"
+    ]
   },
   "github.com/mschulkind-oss/tillr/store": {
     "builds": [],

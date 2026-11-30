@@ -12,9 +12,11 @@
   "reads": [
     ".justfile",
     ".tillr.toml",
+    "docs/guide.md",
+    "tools/gate/checks/",
     "tools/gate/checks/go-test-tillr-roll.json",
-    "tools/tillr-roll/",
-    "tools/gate/disabled-tests.json"
+    "tools/gate/disabled-tests.json",
+    "tools/tillr-roll/"
   ],
   "tools": [
     "sh",
