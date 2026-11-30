@@ -436,6 +436,17 @@ func RequestFiler(r *store.Reader, itemID string) (string, error) {
 	return by, nil
 }
 
+// RequestFilersForItems batch-reads the request filer for each filed request in itemIDs,
+// matching RequestFiler's provenance order for items with request_words. Items without
+// request_words or with no recorded filer are absent from the returned map.
+func RequestFilersForItems(r *store.Reader, itemIDs []string) (map[string]string, error) {
+	filers, err := requestmeta.FilersForRequests(r, itemIDs)
+	if err != nil {
+		return nil, Internalf("%v", err)
+	}
+	return filers, nil
+}
+
 // RequestSeatExplicit answers whether the filer named the item's seat, read-only: false
 // for any other item, a request filed before the column, or a store with no requests.
 func RequestSeatExplicit(r *store.Reader, itemID string) (bool, error) {

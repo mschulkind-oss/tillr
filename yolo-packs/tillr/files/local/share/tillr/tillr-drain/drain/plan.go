@@ -276,6 +276,7 @@ type itemRow struct {
 	WorkflowArgs map[string]any
 	Command      *WorkflowStage
 	ItemID       string
+	Title        string
 	State        string
 	Rank         string
 	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
@@ -4039,14 +4040,14 @@ func itemSelect(r *store.Reader) (string, error) {
 	if hasJudge {
 		judgeColumn = "COALESCE(judge_mode, '')"
 	}
-	return `SELECT item_id, state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + exclusiveColumn + `, ` + argsColumn + `, COALESCE(body_ref, '') FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
-	if err := scanner.Scan(&row.ItemID, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}

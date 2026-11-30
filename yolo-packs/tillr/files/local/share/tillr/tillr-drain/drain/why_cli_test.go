@@ -610,3 +610,88 @@ func TestWhyCLIPrintsRunAndRetryCommandOnRunLinkMissing(t *testing.T) {
 		t.Fatalf("why item detail missing run or command:\n%s", detail)
 	}
 }
+
+func TestWhyJSONAndTableCarryRequestTitleAndFiler(t *testing.T) {
+	ctx := context.Background()
+	path := fixture(t, itemRecordRanked("doc-item", "in-queue", "002"))
+	s, err := store.Open(ctx, path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reqID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Include title and filer on why rows."),
+			Title:       "Add title and filer to why",
+			Destination: item.Destination{To: "last"},
+			FiledBy:     "tillr-triage",
+			At:          time.Date(2026, 11, 27, 8, 0, 0, 0, time.UTC),
+			By:          "tillr-triage",
+			Via:         "cli",
+		})
+		if err != nil {
+			return err
+		}
+		var payload struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			return err
+		}
+		reqID = payload.ItemID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	ref := policy(t, "true")
+	code, out := invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1", "--now", "2026-11-27T08:05:00Z", "--json")
+	if code != 0 {
+		t.Fatalf("why --json: %d %s", code, out)
+	}
+	var raw struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := json.Unmarshal(out, &raw); err != nil {
+		t.Fatalf("unmarshal raw why: %v\n%s", err, out)
+	}
+	byID := map[string]map[string]any{}
+	for _, r := range raw.Rows {
+		id, _ := r["item_id"].(string)
+		byID[id] = r
+	}
+	reqRow, ok := byID[reqID]
+	if !ok {
+		t.Fatalf("missing filed request %q in rows: %+v", reqID, raw.Rows)
+	}
+	if reqRow["title"] != "Add title and filer to why" {
+		t.Errorf("request title = %v, want %q", reqRow["title"], "Add title and filer to why")
+	}
+	if reqRow["filed_by"] != "tillr-triage" {
+		t.Errorf("request filed_by = %v, want %q", reqRow["filed_by"], "tillr-triage")
+	}
+
+	docRow, ok := byID["doc-item"]
+	if !ok {
+		t.Fatalf("missing doc-item in rows: %+v", raw.Rows)
+	}
+	if docRow["title"] != "the item doc-item" {
+		t.Errorf("doc-item title = %v, want %q", docRow["title"], "the item doc-item")
+	}
+	if fb, hasFB := docRow["filed_by"]; hasFB && fb != "" {
+		t.Errorf("doc-item with no recorded filer had filed_by=%v, want omitted or empty", fb)
+	}
+
+	code, tableOut := invoke(t, "why", "--store", path, "--policy", ref, "--lanes", "lane-1", "--now", "2026-11-27T08:05:00Z")
+	if code != 0 {
+		t.Fatalf("why table: %d %s", code, tableOut)
+	}
+	table := string(tableOut)
+	if !strings.Contains(table, reqID+" (Add title and filer to why)") {
+		t.Errorf("human-readable table missing request title beside item id:\n%s", table)
+	}
+	if !strings.Contains(table, "doc-item (the item doc-item)") {
+		t.Errorf("human-readable table missing doc-item title beside item id:\n%s", table)
+	}
+}

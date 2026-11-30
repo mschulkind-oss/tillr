@@ -347,11 +347,18 @@ func formatWhyProcessPriority(p *drain.ProcessPrioritySummary) string {
 }
 
 func whyRowLabel(row drain.WhyRow) string {
+	title := strings.Join(strings.Fields(row.Title), " ")
 	if row.SplitPart == nil {
+		if title != "" {
+			return fmt.Sprintf("%s (%s)", row.ItemID, title)
+		}
 		return row.ItemID
 	}
 	if row.SplitPart.ParentTitle != "" {
 		return fmt.Sprintf("%s (%s · part %s)", row.ItemID, row.SplitPart.ParentTitle, row.SplitPart.PartLabel)
+	}
+	if title != "" {
+		return fmt.Sprintf("%s (%s · part %s)", row.ItemID, title, row.SplitPart.PartLabel)
 	}
 	return fmt.Sprintf("%s (part %s)", row.ItemID, row.SplitPart.PartLabel)
 }

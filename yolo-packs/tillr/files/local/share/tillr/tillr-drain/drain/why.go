@@ -74,6 +74,8 @@ type WhySplitPart struct {
 type WhyRow struct {
 	Place        int                      `json:"place,omitempty"`
 	ItemID       string                   `json:"item_id"`
+	Title        string                   `json:"title"`
+	FiledBy      string                   `json:"filed_by,omitempty"`
 	State        string                   `json:"state"`
 	Position     string                   `json:"position"`
 	Reason       string                   `json:"reason"`
@@ -192,6 +194,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	openItemIDs := make([]string, len(items))
 	for i, it := range items {
 		openItemIDs[i] = it.ItemID
+	}
+	requestFilers, err := item.RequestFilersForItems(r, openItemIDs)
+	if err != nil {
+		return answer, err
 	}
 	openRunIDs, err := readOpenRunIDs(r, openItemIDs)
 	if err != nil {
@@ -590,7 +596,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		}
 		class, where, mover := whyPresentation(d)
-		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
+		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
 		if m, ok := partIndex[it.ItemID]; ok {
 			req := m.Part.Required != nil && *m.Part.Required
 			row.SplitPart = &WhySplitPart{

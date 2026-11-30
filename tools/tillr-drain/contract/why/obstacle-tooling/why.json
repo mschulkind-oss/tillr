@@ -8,6 +8,7 @@
     {
       "place": 1,
       "item_id": "held",
+      "title": "the item held",
       "state": "in-queue",
       "position": "held",
       "reason": "obstacle-tooling",

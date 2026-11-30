@@ -77,7 +77,7 @@ func TestWhyCommandOperatorRetryWaitingForLanes(t *testing.T) {
 				}
 			} else {
 				for _, line := range strings.Split(string(out), "\n") {
-					if strings.Contains(line, "\tretry-item\t") {
+					if strings.Contains(line, "\tretry-item (") {
 						text = line
 					}
 				}

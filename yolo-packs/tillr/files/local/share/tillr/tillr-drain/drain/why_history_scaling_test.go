@@ -255,3 +255,92 @@ func TestWhyDoesNotScaleWithFinishedHistory(t *testing.T) {
 		t.Errorf("EventRowsRead grew with finished history: small=%d large=%d", smallEv, largeEv)
 	}
 }
+
+func seedWhyOpenRequestsStore(t *testing.T, count int) string {
+	t.Helper()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), fmt.Sprintf("open-req-%d.sqlite3", count))
+	s, err := store.InitFixture(ctx, path)
+	if err != nil {
+		t.Fatalf("init fixture: %v", err)
+	}
+	defer s.Close()
+
+	baseAt := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, lane := range []string{"lane-1", "lane-2"} {
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES (?, 'idle')`, lane); err != nil {
+				return err
+			}
+		}
+		for i := 0; i < count; i++ {
+			if _, err := item.FileRequest(ctx, tx, item.RequestFiling{
+				Words:       []byte(fmt.Sprintf("Do request %d", i)),
+				Title:       fmt.Sprintf("Request title %d", i),
+				Destination: item.Destination{To: "last"},
+				FiledBy:     fmt.Sprintf("filer-%d", i%3),
+				At:          baseAt.Add(time.Duration(i) * time.Second),
+				By:          fmt.Sprintf("filer-%d", i%3),
+				Via:         "cli",
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed open requests: %v", err)
+	}
+	return path
+}
+
+func measureRequestFilersQueries(t *testing.T, storePath string, itemIDs []string) (map[string]string, int64) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatalf("open read: %v", err)
+	}
+	defer s.Close()
+
+	qBefore := store.SQLQueriesIssued()
+	var got map[string]string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		got, err = item.RequestFilersForItems(r, itemIDs)
+		return err
+	}); err != nil {
+		t.Fatalf("RequestFilersForItems: %v", err)
+	}
+	return got, store.SQLQueriesIssued() - qBefore
+}
+
+func TestWhyDoesNotAddQueryPerRow(t *testing.T) {
+	fewPath := seedWhyOpenRequestsStore(t, 2)
+	manyPath := seedWhyOpenRequestsStore(t, 20)
+
+	fewAns, _, _, _ := measureWhy(t, fewPath)
+	manyAns, _, _, _ := measureWhy(t, manyPath)
+
+	if len(fewAns.Rows) != 2 || len(manyAns.Rows) != 20 {
+		t.Fatalf("rows len: few=%d many=%d, want 2 and 20", len(fewAns.Rows), len(manyAns.Rows))
+	}
+	fewIDs := make([]string, len(fewAns.Rows))
+	for i, r := range fewAns.Rows {
+		fewIDs[i] = r.ItemID
+	}
+	manyIDs := make([]string, len(manyAns.Rows))
+	for i, r := range manyAns.Rows {
+		manyIDs[i] = r.ItemID
+		if r.Title == "" || r.FiledBy == "" {
+			t.Fatalf("row %q missing title=%q or filed_by=%q", r.ItemID, r.Title, r.FiledBy)
+		}
+	}
+	fewFilers, fewQ := measureRequestFilersQueries(t, fewPath, fewIDs)
+	manyFilers, manyQ := measureRequestFilersQueries(t, manyPath, manyIDs)
+	if len(fewFilers) != 2 || len(manyFilers) != 20 {
+		t.Fatalf("filers len: few=%d many=%d, want 2 and 20", len(fewFilers), len(manyFilers))
+	}
+	if manyQ != fewQ {
+		t.Errorf("SQLQueriesIssued for RequestFilersForItems grew with row count: 2 rows=%d, 20 rows=%d (added query per row)", fewQ, manyQ)
+	}
+}

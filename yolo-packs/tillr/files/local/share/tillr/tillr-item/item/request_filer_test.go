@@ -92,3 +92,58 @@ func TestRequestFilerAndStoredRequestFields(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestFilersForItems(t *testing.T) {
+	ctx := context.Background()
+	s := syncStore(t)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range []string{"req-col", "req-placed", "req-none", "non-req"} {
+			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES (?, ?, 'in-queue', 0)`, id, "Title "+id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by) VALUES ('req-col','h1','Do 1','i1','  operator ')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash) VALUES ('req-placed','h2','Do 2','i2'), ('req-none','h3','Do 3','i3')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO events(kind,object_type,object_id,payload,ts) VALUES
+			('item.update','item','req-placed','{"placed_by":"owner"}',1),
+			('item.update','item','req-placed','{"placed_by":"operator"}',2),
+			('item.update','item','non-req','{"placed_by":"operator"}',3)`); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		got, err := item.RequestFilersForItems(r, []string{"req-col", "req-placed", "req-none", "non-req", "missing"})
+		if err != nil {
+			return err
+		}
+		if got["req-col"] != "operator" {
+			t.Errorf("req-col = %q, want operator", got["req-col"])
+		}
+		if got["req-placed"] != "owner" {
+			t.Errorf("req-placed = %q, want owner", got["req-placed"])
+		}
+		if _, ok := got["req-none"]; ok {
+			t.Errorf("req-none unexpectedly present: %q", got["req-none"])
+		}
+		if _, ok := got["non-req"]; ok {
+			t.Errorf("non-req unexpectedly present: %q", got["non-req"])
+		}
+		if _, ok := got["missing"]; ok {
+			t.Errorf("missing unexpectedly present: %q", got["missing"])
+		}
+		empty, err := item.RequestFilersForItems(r, nil)
+		if err != nil || len(empty) != 0 {
+			t.Errorf("empty = %v, %v; want empty", empty, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

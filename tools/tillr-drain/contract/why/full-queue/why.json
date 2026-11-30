@@ -8,6 +8,7 @@
     {
       "place": 1,
       "item_id": "ready",
+      "title": "the item ready",
       "state": "in-queue",
       "position": "queued",
       "reason": "ready",
@@ -67,6 +68,7 @@
     {
       "place": 2,
       "item_id": "blocked",
+      "title": "the item blocked",
       "state": "in-queue",
       "position": "held",
       "reason": "blocked",
@@ -96,6 +98,7 @@
     {
       "place": 3,
       "item_id": "second-ready",
+      "title": "the item second-ready",
       "state": "in-queue",
       "position": "queued",
       "reason": "agent-limit",
