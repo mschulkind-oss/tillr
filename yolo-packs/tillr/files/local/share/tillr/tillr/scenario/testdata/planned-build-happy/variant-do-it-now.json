@@ -1,0 +1,84 @@
+{
+  "record_version": 1,
+  "name": "planned-build-happy-do-it-now",
+  "description": "plan stage takes do-it-now quick path -> fast gate -> squash land -> heavy trunk proof",
+  "seed": {
+    "files": {
+      "config/tillr/workflows/planned-build@v1.json": "{\n  \"name\": \"planned-build\",\n  \"version\": 1,\n  \"stages\": [\n    { \"id\": \"plan\", \"kind\": \"agent\", \"seat\": \"plan\", \"access\": \"write\", \"outputs\": { \"proposal\": \"graph.proposal\" }, \"may_replace\": { \"work\": [\"build-pieces@v1\"] }, \"prompt\": \"Plan or take do-it-now for a tiny change.\" },\n    { \"id\": \"work\", \"kind\": \"agent\", \"seat\": \"build\", \"access\": \"write\", \"prompt\": \"Build the change.\" },\n    { \"id\": \"verify\", \"kind\": \"agent\", \"seat\": \"verify\", \"access\": \"read_only\", \"judge_classes\": [\"verification-only\"], \"prompt\": \"Verify the change.\" }\n  ],\n  \"edges\": [ { \"from_node\": \"plan\", \"to_node\": \"work\" }, { \"from_node\": \"work\", \"to_node\": \"verify\" } ],\n  \"exit\": { \"requires_nodes\": [\"plan\", \"work\", \"verify\"], \"requires_candidate\": \"commit_required\", \"evaluator_slot\": \"verify\" }\n}\n",
+      "greet/go.mod": "module example.com/greet\n\ngo 1.22\n",
+      "greet/greet.go": "package greet\n\nfunc Hello() string { return \"hello\" }\n",
+      "greet/greet_test.go": "package greet\n\nimport \"testing\"\n\nfunc TestGreet(t *testing.T) {\n\tif Hello() != \"hello\" {\n\t\tt.Fatalf(\"got %q, want hello\", Hello())\n\t}\n}\n"
+    },
+    "fast_checks": [
+      {
+        "id": "unit-fast",
+        "scope": "change",
+        "reads": ["greet/"],
+        "command": ["sh", "-c", "cd greet && go test ./..."]
+      }
+    ],
+    "heavy_checks": [
+      {
+        "id": "suite-heavy",
+        "scope": "tree",
+        "reads": ["."],
+        "command": ["sh", "-c", "cd greet && go test -count=1 ./..."]
+      }
+    ]
+  },
+  "seat_profile": {
+    "tiers": {
+      "plan": "planner",
+      "build": "worker",
+      "verify": "verifier",
+      "design": "designer"
+    }
+  },
+  "items": [
+    {
+      "id_alias": "greet_item",
+      "intake": "apply",
+      "seat": "build",
+      "workflow": "planned-build@v1",
+      "title": "Change greeting to salutations via do-it-now",
+      "paths": ["greet/"],
+      "criteria": [
+        {
+          "id": "c1",
+          "text": "Hello() in greet/greet.go and TestGreet return \"salutations\".",
+          "claim_class": "verification-only"
+        }
+      ],
+      "words": "Change Hello() in greet/greet.go and its test to return \"salutations\"."
+    }
+  ],
+  "scripts": {
+    "plan": "scripts/plan-do-it-now.json",
+    "build": "scripts/build.json",
+    "verify": "scripts/verify.json"
+  },
+  "expect": {
+    "items": {
+      "greet_item": {
+        "state": "landed",
+        "all_criteria_done": true
+      }
+    },
+    "trunk": {
+      "commits_added": 1,
+      "green_matches_head": true,
+      "file_contains": {
+        "greet/greet.go": "\"salutations\""
+      },
+      "no_trailers": ["Tillr-Item:"]
+    },
+    "events_in_order": [
+      "item.add",
+      "run.allocate",
+      "drain.plan-quick",
+      "gate.verdict",
+      "land.landing",
+      "item.verdict"
+    ]
+  }
+}

@@ -1538,32 +1538,44 @@ func TestCheckDeclarationsCoverSelectionInputs(t *testing.T) {
 		}
 	}
 
-	// After-merge proof for deferred packages (D-GR53, D-GR54): go-test-tillr-drain runs in
-	// the heavy tree tier and its reads cover every builds module directory and every reads
-	// rule declared for DeferredProofPackages in go-test-edges.json.
+	// After-merge proof for deferred packages (D-GR53, D-GR54): each deferred package's
+	// heavy tree check (go-test-tillr-drain.json for tillr-drain, go-test-tillr.json for
+	// tillr) must cover every builds module directory and every reads rule declared for it
+	// in go-test-edges.json.
 	{
-		rawDrainDecl, derr := os.ReadFile(filepath.Join(checksDir, "go-test-tillr-drain.json"))
-		if derr != nil {
-			t.Fatalf("read go-test-tillr-drain.json: %v", derr)
+		loadHeavyReads := func(filename string) []string {
+			raw, err := os.ReadFile(filepath.Join(checksDir, filename))
+			if err != nil {
+				t.Fatalf("read %s: %v", filename, err)
+			}
+			var decl struct {
+				Scope string   `json:"scope"`
+				Tier  string   `json:"tier"`
+				Reads []string `json:"reads"`
+			}
+			if err := json.Unmarshal(raw, &decl); err != nil {
+				t.Fatalf("unmarshal %s: %v", filename, err)
+			}
+			if decl.Scope != "tree" || decl.Tier != "heavy" {
+				t.Fatalf("unexpected %s metadata: %+v", filename, decl)
+			}
+			sorted := slices.Clone(decl.Reads)
+			sort.Strings(sorted)
+			sorted = slices.Compact(sorted)
+			if !reflect.DeepEqual(decl.Reads, sorted) {
+				t.Fatalf("%s reads must be sorted and unique", filename)
+			}
+			return decl.Reads
 		}
-		var drainDecl struct {
-			Scope string   `json:"scope"`
-			Tier  string   `json:"tier"`
-			Reads []string `json:"reads"`
-		}
-		if uerr := json.Unmarshal(rawDrainDecl, &drainDecl); uerr != nil {
-			t.Fatalf("unmarshal go-test-tillr-drain.json: %v", uerr)
-		}
-		if drainDecl.Scope != "tree" || drainDecl.Tier != "heavy" {
-			t.Fatalf("unexpected go-test-tillr-drain.json metadata: %+v", drainDecl)
-		}
-		sortedDrainReads := slices.Clone(drainDecl.Reads)
-		sort.Strings(sortedDrainReads)
-		sortedDrainReads = slices.Compact(sortedDrainReads)
-		if !reflect.DeepEqual(drainDecl.Reads, sortedDrainReads) {
-			t.Fatalf("go-test-tillr-drain.json reads must be sorted and unique")
-		}
+		drainReads := loadHeavyReads("go-test-tillr-drain.json")
+		tillrReads := loadHeavyReads("go-test-tillr.json")
 		for deferredPkg := range goaffected.DeferredProofPackages {
+			checkName := "go-test-tillr-drain.json"
+			checkReads := drainReads
+			if strings.HasPrefix(deferredPkg, "github.com/mschulkind-oss/tillr/") {
+				checkName = "go-test-tillr.json"
+				checkReads = tillrReads
+			}
 			edge := edges[deferredPkg]
 			for _, target := range edge.Builds {
 				parts := strings.Split(target, "/")
@@ -1571,13 +1583,13 @@ func TestCheckDeclarationsCoverSelectionInputs(t *testing.T) {
 					continue
 				}
 				probePath := "tools/" + parts[2] + "/main.go"
-				if !covered(probePath, drainDecl.Reads) {
-					t.Fatalf("go-test-tillr-drain.json reads do not cover builds target %s (%s)", target, probePath)
+				if !covered(probePath, checkReads) {
+					t.Fatalf("%s reads do not cover builds target %s (%s)", checkName, target, probePath)
 				}
 			}
 			for _, rule := range edge.Reads {
-				if !covered(rule, drainDecl.Reads) {
-					t.Fatalf("go-test-tillr-drain.json reads do not cover reads rule %q of %s", rule, deferredPkg)
+				if !covered(rule, checkReads) {
+					t.Fatalf("%s reads do not cover reads rule %q of %s", checkName, rule, deferredPkg)
 				}
 			}
 		}

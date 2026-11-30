@@ -1,0 +1,33 @@
+{
+  "record_version": 1,
+  "seat": "plan",
+  "rules": [
+    {
+      "id": "plan-read-and-pass",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "read_file",
+          "path": "greet/greet.go"
+        },
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"greet/greet.go\", \"greet/greet_test.go\"]}\n"
+        }
+      ],
+      "end": {
+        "kind": "done",
+        "summary": "Small single-commit change; proceed directly to work."
+      },
+      "usage": {
+        "input": 800,
+        "output": 90,
+        "cache_read": 400,
+        "cost_usd": 0.0021
+      }
+    }
+  ]
+}

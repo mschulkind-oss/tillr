@@ -1,0 +1,273 @@
+package scenario_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/scenario"
+)
+
+var (
+	sharedBinDir string
+	sharedRoot   string
+)
+
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	root, err := scenario.FindRepoRoot("")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "scenario_test: %v\n", err)
+		return 1
+	}
+	sharedRoot = root
+
+	dir, err := os.MkdirTemp("", "tillr-scenario-bin-*")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "scenario_test: mkdtemp: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(dir)
+
+	if err := scenario.BuildBinaries(root, dir); err != nil {
+		fmt.Fprintf(os.Stderr, "scenario_test: %v\n", err)
+		return 1
+	}
+	sharedBinDir = dir
+	return m.Run()
+}
+
+func TestPlannedBuildHappy(t *testing.T) {
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-happy")
+	for _, target := range scenario.AllTargetBackends {
+		target := target
+		t.Run(target, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+
+			res, err := scenario.RunScenario(ctx, scenario.RunOptions{
+				BundlePath:    bundleDir,
+				TargetBackend: target,
+				SourceRoot:    sharedRoot,
+				BinDir:        sharedBinDir,
+			})
+			if err != nil {
+				t.Fatalf("RunScenario(%s) failed: %v", target, err)
+			}
+			if res.Check == nil || res.Check.CapturesChecked == 0 {
+				t.Fatalf("expected at least 1 DialectContract capture checked, got %+v", res.Check)
+			}
+		})
+	}
+
+	t.Run("plan-do-it-now", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+
+		variantPath := filepath.Join(bundleDir, "variant-do-it-now.json")
+		res, err := scenario.RunScenario(ctx, scenario.RunOptions{
+			BundlePath:    variantPath,
+			TargetBackend: "native",
+			SourceRoot:    sharedRoot,
+			BinDir:        sharedBinDir,
+		})
+		if err != nil {
+			t.Fatalf("RunScenario(plan-do-it-now) failed: %v", err)
+		}
+		if res.Check == nil || res.Check.CapturesChecked == 0 {
+			t.Fatalf("expected DialectContract captures for plan-do-it-now, got %+v", res.Check)
+		}
+	})
+}
+
+func TestHermeticIsolation(t *testing.T) {
+	// 1. Secret scrubbing and proxy/credential isolation.
+	dirtyEnv := []string{
+		"PATH=/usr/bin:/bin",
+		"HOME=/home/realuser",
+		"AWS_ACCESS_KEY_ID=AKIAREALKEY",
+		"AWS_SECRET_ACCESS_KEY=realsecret",
+		"ANTHROPIC_API_KEY=sk-ant-real",
+		"OPENAI_API_KEY=sk-real",
+		"GH_TOKEN=ghp_real",
+		"CUSTOM_SECRET=xyz",
+		"PI_CODING_AGENT_DIR=/home/realuser/.pi/agent",
+		"YOLO_DURABLE_DIR=/tmp/real-durable",
+		"BOARD_DB=/tmp/real.db",
+	}
+	env, err := scenario.BuildSandboxEnv(dirtyEnv, scenario.SandboxEnvOptions{
+		WorldDir:      "/tmp/world",
+		BinDir:        "/tmp/world/bin",
+		FakeStateDir:  "/tmp/world/fake-state",
+		PolicyDir:     "/tmp/world/policy",
+		TargetBackend: "pi",
+		ProviderURL:   "http://127.0.0.1:43210",
+		QuotaURL:      "http://127.0.0.1:43210/claude-quota",
+	})
+	if err != nil {
+		t.Fatalf("BuildSandboxEnv failed: %v", err)
+	}
+	envMap := make(map[string]string)
+	for _, e := range env {
+		k, v, _ := strings.Cut(e, "=")
+		envMap[k] = v
+	}
+	for _, forbidden := range []string{
+		"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "ANTHROPIC_API_KEY",
+		"OPENAI_API_KEY", "GH_TOKEN", "CUSTOM_SECRET", "YOLO_DURABLE_DIR", "BOARD_DB",
+	} {
+		if _, ok := envMap[forbidden]; ok {
+			t.Errorf("secret/host env key %s was not scrubbed", forbidden)
+		}
+	}
+	if envMap["HTTP_PROXY"] != "http://127.0.0.1:1" || envMap["HTTPS_PROXY"] != "http://127.0.0.1:1" {
+		t.Errorf("fail-closed proxy not set: HTTP_PROXY=%q HTTPS_PROXY=%q", envMap["HTTP_PROXY"], envMap["HTTPS_PROXY"])
+	}
+	if envMap["TILLR_PI_BUILDS_DIR"] != "/tmp/world/fake-state/pi-builds" {
+		t.Errorf("TILLR_PI_BUILDS_DIR = %q", envMap["TILLR_PI_BUILDS_DIR"])
+	}
+
+	// 2. Non-loopback URLs must be refused.
+	for _, bad := range []string{
+		"https://127.0.0.1:8080",
+		"http://example.com:8080",
+		"http://user:pass@127.0.0.1:8080",
+		"http://127.0.0.1",
+	} {
+		if err := scenario.ValidateLoopbackURL(bad); err == nil {
+			t.Errorf("ValidateLoopbackURL(%q) succeeded, want refusal", bad)
+		}
+	}
+
+	// 3. Event contract validation rejects unknown event kinds.
+	contractPath := filepath.Join(sharedRoot, "tools", "tillr", "eventcontract", "contract.json")
+	if err := scenario.ValidateEventContract([]string{"item.add", "run.finish"}, contractPath); err != nil {
+		t.Errorf("ValidateEventContract valid events failed: %v", err)
+	}
+	if err := scenario.ValidateEventContract([]string{"not.a.real.event"}, contractPath); err == nil {
+		t.Error("ValidateEventContract accepted unknown event kind")
+	}
+
+	// 4. Intake modes (apply, request, roadmap) + empty pi-builds + synthetic credentials + global git identity.
+	tmp := t.TempDir()
+	bundle := map[string]any{
+		"record_version": 1,
+		"name":           "intake-check",
+		"seed": map[string]any{
+			"files": map[string]string{
+				"docs/roadmap.md": "# Roadmap\n\n## Items\n\n- [ ] `item-road-1` — Roadmap item\n",
+			},
+			"roadmaps": []string{"docs/roadmap.md"},
+		},
+		"seat_profile": map[string]any{"tiers": map[string]string{"build": "worker"}},
+		"items": []map[string]any{
+			{
+				"id_alias": "req_item",
+				"intake":   "request",
+				"seat":     "build",
+				"title":    "Requested item",
+				"words":    "Do requested work.",
+			},
+		},
+		"scripts": map[string]any{},
+		"expect":  map[string]any{},
+	}
+	bundlePath := filepath.Join(tmp, "bundle.json")
+	rawBundle, _ := json.Marshal(bundle)
+	if err := os.WriteFile(bundlePath, rawBundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worldDir := filepath.Join(tmp, "world")
+	w, err := scenario.CreateWorld(context.Background(), scenario.WorldOptions{
+		Dir:           worldDir,
+		BundlePath:    bundlePath,
+		TargetBackend: "claude",
+		SourceRoot:    sharedRoot,
+		BinDir:        sharedBinDir,
+	})
+	if err != nil {
+		t.Fatalf("CreateWorld(request intake): %v", err)
+	}
+	if w.ItemAliases["req_item"] == "" {
+		t.Errorf("request intake did not record item id alias")
+	}
+	entries, err := os.ReadDir(filepath.Join(w.FakeStateDir, "pi-builds"))
+	if err != nil || len(entries) != 0 {
+		t.Errorf("pi-builds must be an empty directory, got entries=%v err=%v", entries, err)
+	}
+	if _, err := os.Stat(filepath.Join(w.FakeStateDir, "claude", ".credentials.json")); err != nil {
+		t.Errorf("missing synthetic claude credentials: %v", err)
+	}
+}
+
+func TestReadFacesOnThrowawayWorld(t *testing.T) {
+	headBefore := gitOut(t, sharedRoot, "rev-parse", "HEAD")
+	statusBefore := gitOut(t, sharedRoot, "status", "--porcelain")
+
+	worldDir := filepath.Join(t.TempDir(), "world")
+	bundleDir := filepath.Join(sharedRoot, "tools", "tillr", "scenario", "testdata", "planned-build-happy")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	res, err := scenario.RunScenario(ctx, scenario.RunOptions{
+		BundlePath:    bundleDir,
+		TargetBackend: "native",
+		Dir:           worldDir,
+		Keep:          true,
+		SourceRoot:    sharedRoot,
+		BinDir:        sharedBinDir,
+	})
+	if err != nil {
+		t.Fatalf("RunScenario failed: %v", err)
+	}
+
+	// Exercise ordinary tillr read faces via env.sh inside <dir>/repo.
+	script := `
+set -eu
+. "$1"
+cd "$2"
+tillr item list --store .tillr/state.db >/dev/null
+tillr item show --store .tillr/state.db --item item-scen-01 >/dev/null
+tillr store check --store .tillr/state.db >/dev/null
+tillr store events --store .tillr/state.db --output ../fake-state/events.json >/dev/null
+tillr drain why --root . --store .tillr/state.db >/dev/null
+tillr drain policy --root . >/dev/null
+tillr run status --store .tillr/state.db --run run-item-scen-01-a1-n1 >/dev/null
+tillr run lanes --store .tillr/state.db >/dev/null
+tillr view status --root . --store .tillr/state.db >/dev/null
+tillr watch status --store .tillr/state.db --root . >/dev/null
+tillr trace cost >/dev/null
+`
+	cmd := exec.Command("sh", "-c", script, "sh", filepath.Join(res.WorldDir, "env.sh"), filepath.Join(res.WorldDir, "repo"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("read faces via env.sh failed: %v\n%s", err, out)
+	}
+
+	headAfter := gitOut(t, sharedRoot, "rev-parse", "HEAD")
+	statusAfter := gitOut(t, sharedRoot, "status", "--porcelain")
+	if headBefore != headAfter || statusBefore != statusAfter {
+		t.Fatalf("outer repository modified!\nHEAD before=%s after=%s\nstatus before=%q after=%q",
+			headBefore, headAfter, statusBefore, statusAfter)
+	}
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}

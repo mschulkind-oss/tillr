@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -353,6 +354,11 @@ func runPiCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 				inv, _ := eng.Position()
 				callID := fmt.Sprintf("call_%d_%d_end", inv, turnNum)
 				toolName, offer := endingOfferPayload(rule.End, callID, sessionID, sessPath, workDir, env.goalBase)
+				if toolName == "land" && workDir != "" {
+					if out, err := exec.Command("git", "-C", workDir, "rev-parse", "HEAD").Output(); err == nil {
+						offer["commit"] = strings.TrimSpace(string(out))
+					}
+				}
 				if sessPath != "" {
 					lastEntryID = appendPiSessionEntry(sessPath, lastEntryID, map[string]any{
 						"role":    "assistant",

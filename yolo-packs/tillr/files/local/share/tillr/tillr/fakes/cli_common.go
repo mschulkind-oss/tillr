@@ -333,6 +333,7 @@ func endingOfferPayload(e *End, callID, sessionID, transcript, cwd, baseSHA stri
 		"session_id": sessionID,
 		"transcript": transcript,
 		"cwd":        cwd,
+		"base":       baseSHA,
 		"base_sha":   baseSHA,
 		"input":      input,
 	}

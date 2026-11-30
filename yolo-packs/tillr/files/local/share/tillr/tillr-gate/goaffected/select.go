@@ -51,6 +51,7 @@ type Selection struct {
 // (D-GR53, D-GR54).
 var DeferredProofPackages = map[string]bool{
 	"github.com/mschulkind-oss/tillr-drain/drain": true,
+	"github.com/mschulkind-oss/tillr/scenario":    true,
 }
 
 // SelectAffectedPackages computes which Go test packages are affected by changed paths,

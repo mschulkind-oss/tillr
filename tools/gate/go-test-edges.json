@@ -1381,5 +1381,123 @@
         "TestDialectContractsRejectMutatedFixtures"
       ]
     }
+  },
+  "github.com/mschulkind-oss/tillr/scenario": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr",
+      "github.com/mschulkind-oss/tillr-cli",
+      "github.com/mschulkind-oss/tillr-drain",
+      "github.com/mschulkind-oss/tillr-gate",
+      "github.com/mschulkind-oss/tillr-item",
+      "github.com/mschulkind-oss/tillr-land",
+      "github.com/mschulkind-oss/tillr-loop",
+      "github.com/mschulkind-oss/tillr-run",
+      "github.com/mschulkind-oss/tillr-store",
+      "github.com/mschulkind-oss/tillr-trace",
+      "github.com/mschulkind-oss/tillr-view",
+      "github.com/mschulkind-oss/tillr-watch"
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-cli": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-drain": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-gate": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-item": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-land": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-loop": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-store": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-trace": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-view": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "github.com/mschulkind-oss/tillr-watch": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ]
+    },
+    "reads": [
+      "config/tillr/brief-template.md",
+      "config/tillr/deny-list.json",
+      "config/tillr/workflows/",
+      "tools/tillr-run/backends/",
+      "tools/tillr/definition/",
+      "tools/tillr/eventcontract/"
+    ],
+    "read_tests": {
+      "config/tillr/brief-template.md": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "config/tillr/deny-list.json": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "config/tillr/workflows/": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "tools/tillr-run/backends/": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "tools/tillr/definition/": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ],
+      "tools/tillr/eventcontract/": [
+        "TestHermeticIsolation",
+        "TestPlannedBuildHappy",
+        "TestReadFacesOnThrowawayWorld"
+      ]
+    }
   }
 }

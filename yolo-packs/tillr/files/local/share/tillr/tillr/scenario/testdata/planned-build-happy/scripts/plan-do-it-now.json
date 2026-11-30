@@ -1,0 +1,65 @@
+{
+  "record_version": 1,
+  "seat": "plan",
+  "rules": [
+    {
+      "id": "plan-do-it-now-edit-and-commit",
+      "when": {
+        "turn": 1
+      },
+      "tool_calls": [
+        {
+          "tool": "edit_file",
+          "path": "greet/greet.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "\"hello\"",
+          "new_string": "\"salutations\""
+        },
+        {
+          "tool": "edit_file",
+          "path": "greet/greet_test.go",
+          "old_string": "want hello",
+          "new_string": "want salutations"
+        },
+        {
+          "tool": "bash",
+          "command": "cd greet && go test . -run '^TestGreet$'"
+        },
+        {
+          "tool": "report_progress",
+          "criterion": "c1"
+        },
+        {
+          "tool": "write_output",
+          "name": "delivery",
+          "content": "{\"kind\": \"repo\", \"write_paths\": [\"greet/greet.go\", \"greet/greet_test.go\"]}\n"
+        },
+        {
+          "tool": "write_output",
+          "name": "do-it-now",
+          "content": "Took do-it-now for trivial change.\n"
+        },
+        {
+          "tool": "bash",
+          "command": "git add greet/greet.go greet/greet_test.go && git commit -m 'feat(greet): update greeting via do-it-now'"
+        }
+      ],
+      "end": {
+        "kind": "footer",
+        "footer": "done",
+        "summary": "Completed trivial greeting update via do-it-now."
+      },
+      "usage": {
+        "input": 1100,
+        "output": 140,
+        "cache_read": 600,
+        "cost_usd": 0.0030
+      }
+    }
+  ]
+}
