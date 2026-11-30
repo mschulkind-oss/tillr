@@ -2038,6 +2038,7 @@ func conflictFacts(conflict ConflictBrief, durableDir string) string {
 			body.WriteString("- " + path + "\n")
 		}
 	}
+	body.WriteString("\nBefore reporting done, run the targeted tests that cover each file you resolved (for a file that is a recorded list or table, the test that checks that list against its source) as well as any commands in Verification commands below. A resolution that drops entries from either side is the usual mistake.\n")
 	if conflict.MirrorOmitted {
 		body.WriteString("\nConflicting mirrored copies under `yolo-packs/tillr/files/local/share/tillr/` were omitted; `pack-sync` regenerates them after your repair.\n")
 	}

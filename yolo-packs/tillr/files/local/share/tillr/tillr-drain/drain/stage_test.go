@@ -748,3 +748,38 @@ func TestStagingWritesAccessMode(t *testing.T) {
 		t.Fatalf("run dir read_only staged access = %q, want %q", got, "read_only")
 	}
 }
+
+func TestConflictFixBriefRequiresTargetedTestsForResolvedPaths(t *testing.T) {
+	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
+	spec := f.spec("lane-1")
+	spec.Conflict = &drain.ConflictBrief{
+		Paths:         []string{"pkg/table.go"},
+		Reports:       []string{"CONFLICT (content): Merge conflict in pkg/table.go"},
+		Markers:       "### pkg/table.go\n<<<<<<< trunk\n=======\n>>>>>>> candidate\n",
+		HeadSHA:       f.base,
+		TrunkSHA:      f.base,
+		OriginalRunID: "original",
+	}
+	if err := f.stager().Stage(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	brief := readAll(t, filepath.Join(f.laneRoot, "lane-1", "brief.md"))
+	pathsIdx := strings.Index(brief, "Conflicting paths:\n- pkg/table.go")
+	if pathsIdx < 0 {
+		t.Fatalf("conflict-fix brief missing conflicting paths list:\n%s", brief)
+	}
+	afterPaths := brief[pathsIdx:]
+	for _, want := range []string{
+		"Before reporting done, run the targeted tests that cover each file you resolved",
+		"recorded list or table, the test that checks that list against its source",
+		"drops entries from either side is the usual mistake",
+		"Verification commands",
+	} {
+		if !strings.Contains(afterPaths, want) {
+			t.Fatalf("conflict-fix brief missing %q after conflicting paths:\n%s", want, afterPaths)
+		}
+	}
+	if !strings.Contains(brief, "## Verification commands") {
+		t.Fatalf("conflict-fix brief missing Verification commands section:\n%s", brief)
+	}
+}
