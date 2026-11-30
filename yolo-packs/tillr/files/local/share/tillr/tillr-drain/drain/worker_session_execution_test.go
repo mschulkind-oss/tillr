@@ -32,7 +32,6 @@ func returnedSessionFixtureWith(t *testing.T, cause, gateOutput string) (refusal
 	dir := l.laneDirPath(first.decision.LaneID)
 	writeForkFile(t, filepath.Join(dir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
 	target := l.laneTarget(first.decision.LaneID)
 	if cause != RefusalNoOp {
@@ -141,16 +140,20 @@ git commit -qm second
 }
 
 func TestReturnedWorkerFreshFallback(t *testing.T) {
-	for _, why := range []string{"cannot-resume"} {
+	for _, why := range []string{"cannot-resume", "session-missing"} {
 		t.Run(why, func(t *testing.T) {
 			f, l, _, base := returnedSessionFixture(t, RefusalGate)
-			adapter := filepath.Join(scratchUnderDurable(t), "adapter", "run-fixture")
-			if err := os.MkdirAll(filepath.Dir(adapter), 0755); err != nil {
+			if why == "cannot-resume" {
+				adapter := filepath.Join(scratchUnderDurable(t), "adapter", "run-fixture")
+				if err := os.MkdirAll(filepath.Dir(adapter), 0755); err != nil {
+					t.Fatal(err)
+				}
+				writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
+				writeForkFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseCannotResume+"\n")
+				l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter}
+			} else if err := os.Remove(filepath.Join(l.laneDirPath("lane-1"), SessionIDFile)); err != nil {
 				t.Fatal(err)
 			}
-			writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
-			writeForkFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseCannotResume+"\n")
-			l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter}
 			p := mustPlan(t, l)[0]
 			if p.decision.WorkerSessionReason != why || p.decision.RunRequest.SessionTurn {
 				t.Fatalf("fallback not explained: %+v", p.decision)
@@ -180,16 +183,6 @@ func TestReturnedWorkerFreshFallback(t *testing.T) {
 			})
 		})
 	}
-	t.Run("session-lost", func(t *testing.T) {
-		_, l, _, _ := returnedSessionFixture(t, RefusalGate)
-		if err := os.Remove(filepath.Join(l.laneDirPath("lane-1"), SessionIDFile)); err != nil {
-			t.Fatal(err)
-		}
-		p := mustPlan(t, l)[0]
-		if p.decision.Action != ActionHold || p.decision.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(p.decision.Reason, ReasonSessionLost) {
-			t.Fatalf("expected session-lost hold, got %+v", p.decision)
-		}
-	})
 }
 
 func TestReturnedSessionIdenticalRepeat(t *testing.T) {

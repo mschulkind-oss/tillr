@@ -313,7 +313,7 @@ func TestGateRefusalOnExpandedPiecesStagesWholeBuildOnCandidate(t *testing.T) {
 }
 
 func TestGateRefusalNonWorkflowSessionMissingStagesOnCandidate(t *testing.T) {
-	_, l, _, base := returnedSessionFixture(t, RefusalGate)
+	f, l, _, base := returnedSessionFixture(t, RefusalGate)
 	target := l.laneTarget("lane-1")
 	candHead := runGit(t, target, "rev-parse", "HEAD")
 	if candHead == base {
@@ -323,7 +323,28 @@ func TestGateRefusalNonWorkflowSessionMissingStagesOnCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := mustPlan(t, l)[0]
-	if p.decision.Action != ActionHold || p.decision.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(p.decision.Reason, ReasonSessionLost) {
-		t.Fatalf("expected session-lost hold, got %+v", p.decision)
+	if p.decision.WorkerSessionReason != "session-missing" || p.decision.RunRequest.SessionTurn {
+		t.Fatalf("expected fresh session-missing return, got %+v", p.decision)
 	}
+	if p.decision.NodeBaseSHA != candHead {
+		t.Fatalf("planned NodeBaseSHA = %s, want refused candidate %s", p.decision.NodeBaseSHA, candHead)
+	}
+	d := applyReturnedTurn(t, l, p, base)
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != candHead {
+		t.Fatalf("lane-1 HEAD = %s, want refused candidate %s (base %s)", got, candHead, base)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, d.RunRequest.RunID).Scan(&raw); err != nil {
+			return err
+		}
+		var started pendingWork
+		if err := json.Unmarshal(raw, &started); err != nil {
+			return err
+		}
+		if started.Decision.NodeBaseSHA != candHead {
+			t.Errorf("drain.started decision.node_base_sha = %s, want refused candidate %s", started.Decision.NodeBaseSHA, candHead)
+		}
+		return nil
+	})
 }

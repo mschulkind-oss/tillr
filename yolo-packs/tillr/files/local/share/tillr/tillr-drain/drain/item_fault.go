@@ -390,9 +390,6 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 // holdExaminationFailure is the per-item boundary for a claimed examination. The
 // loop still stops for interruptions and errors in its own machinery.
 func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pendingWork, step string, failure error) error {
-	if errors.Is(failure, errItemFaultHeld) {
-		return nil
-	}
 	code := ExitCode(failure)
 	if ctx.Err() != nil || stoppedByOperator(ctx, failure) || errors.Is(failure, context.Canceled) ||
 		errors.Is(failure, errRestartPending) || code == record.ExitUsage || code == record.ExitIncompatible {

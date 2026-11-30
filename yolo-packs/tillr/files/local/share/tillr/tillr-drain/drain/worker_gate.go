@@ -432,6 +432,19 @@ func (l *Loop) settlementHeldByBackendOrWait(r *store.Reader, d Decision, rec *r
 		if wait != nil {
 			return true, nil
 		}
+		s, err := loadShut()
+		if err != nil {
+			return false, err
+		}
+		target := d.RunRequest.Backend
+		if policy != nil {
+			if resolved, _, hasBackend := resolveStepBackend(policy, d.ItemID, "design", d.RunRequest.Backend, s); hasBackend {
+				target = resolved
+			}
+		}
+		if s[target] {
+			return true, nil
+		}
 	}
 	return false, nil
 }

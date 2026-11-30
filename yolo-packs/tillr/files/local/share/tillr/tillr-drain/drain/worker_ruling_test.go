@@ -55,19 +55,14 @@ func finishRefused(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplica
 	}
 	d := p.decision
 	id := d.RunRequest.RunID
-	dir := RunDir(l.cfg.Root, id)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
-	if raw, readErr := os.ReadFile(filepath.Join(l.laneDirPath(d.LaneID), SessionIDFile)); readErr == nil {
-		if err := os.WriteFile(filepath.Join(dir, SessionIDFile), raw, 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{RunID: id, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), ArtifactRefs: []run.ArtifactRef{}, EndCause: run.EndNormalExit})
 	})
 	if step == RefusalGate {
+		dir := RunDir(l.cfg.Root, id)
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
 		logPath := filepath.Join(dir, checkID+".log")
 		if err := os.WriteFile(logPath, []byte(output), 0600); err != nil {
 			t.Fatal(err)
@@ -80,7 +75,7 @@ func finishRefused(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplica
 			return appendEffect(tx, GateVerdictKind, id, map[string]any{"result": GateFailed}, l.cfg.Now())
 		})
 	}
-	if err := l.refuse(context.Background(), Candidate{ItemID: d.ItemID, RunID: id, LaneID: d.LaneID, HeadSHA: l.headOf(context.Background(), d.LaneID), RefusalDetail: detail}, &LoopResult{}, step); err != nil {
+	if err := l.refuse(context.Background(), Candidate{ItemID: d.ItemID, RunID: id, LaneID: d.LaneID, RefusalDetail: detail}, &LoopResult{}, step); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.markExamined(context.Background(), d); err != nil {

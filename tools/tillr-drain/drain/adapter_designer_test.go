@@ -17,7 +17,7 @@ func TestDesignerPolicyAdapterPauseKindPaths(t *testing.T) {
 		absolute bool
 		want     string
 	}{
-		{"explicit-relative", false, "cannot-resume"},
+		{"explicit-relative", false, "resumed-warm"},
 		{"installed-name", true, "cannot-resume"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

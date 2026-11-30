@@ -32,11 +32,6 @@ func conflictBaseFixture(t *testing.T, conflicting bool) (*Loop, Candidate, stri
 	dir := l.laneDirPath(lane)
 	writeForkFile(t, filepath.Join(dir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
-	if err := os.MkdirAll(RunDir(f.root, p.decision.RunRequest.RunID), 0755); err != nil {
-		t.Fatal(err)
-	}
-	writeForkFile(t, filepath.Join(RunDir(f.root, p.decision.RunRequest.RunID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 	writeForkFile(t, filepath.Join(dir, FenceFile), "shared.txt\n")
 	target := l.laneTarget(lane)
 	writeForkFile(t, filepath.Join(target, "shared.txt"), "the worker's line\n")

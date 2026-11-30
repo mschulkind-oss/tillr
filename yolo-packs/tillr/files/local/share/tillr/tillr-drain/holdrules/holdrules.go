@@ -108,9 +108,6 @@ var Rules = map[string]Rule{
 	"waits on the document's desk": {"waits on work", "desk", "the document's desk to finish its current item"},
 	"no-fence":                     {"needs you", "queue", "the owner"},
 	"run-lost":                     {"needs you", "lane", "the operator: the run's process vanished and no resumable session was confirmed; inspect the lane, then `tillr drain retry --item <item> --run <the held run>`"},
-	"resume-failed":                {"needs you", "lane", "operator; inspect the resume error and recorded session, then `tillr drain retry --item <item> --run <the held run>`"},
-	"session-lost":                 {"needs you", "lane", "operator; inspect the lost session path, then `tillr drain retry --item <item> --run <the held run>`"},
-	"candidate-record-incomplete":  {"needs you", "lane", "operator; inspect the incomplete candidate record, then `tillr drain retry --item <item> --run <the held run>`"},
 	"run-live":                     {"waits on work", "lane", "the run from the earlier loop to finish; `tillr drain stop --end-runs` ends it"},
 	"prose-criteria-count":         {"needs you", "queue", "the owner; reconcile the original criteria"},
 	"awaits-rewrite":               {"waits on work", "queue", "the prose rewrite to land"},
@@ -192,7 +189,7 @@ func For(reason string) Rule {
 	if strings.HasPrefix(reason, "workflow-invalid: ") {
 		return Rules["workflow-invalid"]
 	}
-	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "run-lost", "resume-failed", "session-lost", "candidate-record-incomplete", "adapter-refused"} {
+	for _, named := range []string{"node-failed", "run-link-missing", "node-answer-unread", "node-scope-outside-fence", "boundary-scope-escape", "prose-criteria-count", "backend-missing", "seat-unmapped", "icebox", "run-lost"} {
 		if strings.HasPrefix(reason, named+": ") {
 			return Rules[named]
 		}

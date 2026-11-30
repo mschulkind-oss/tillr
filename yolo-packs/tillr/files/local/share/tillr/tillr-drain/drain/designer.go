@@ -5,9 +5,9 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,53 +19,29 @@ import (
 // chooseDesigner applies the dispatch table in docs/reference/tillr-designer-sessions.md, in order.
 // Unknown cache retention is expired, never an invented five-minute lifetime.
 func chooseDesigner(d *lastDesigner, req *run.Request, at time.Time, previousAdapter string) (string, string) {
-	session, reason, _ := chooseDesignerChecked(d, req, at, previousAdapter)
-	return session, reason
-}
-
-func chooseDesignerChecked(d *lastDesigner, req *run.Request, at time.Time, previousAdapter string) (string, string, string) {
 	if d == nil {
-		return "", "no-designer", ""
+		return "", "no-designer"
 	}
 	if previousAdapter != "" {
-		pausePath := filepath.Join(filepath.Dir(previousAdapter), "pause-kind")
-		kind, err := os.ReadFile(pausePath)
-		if err != nil {
-			return "", "pause-kind-unreadable", fmt.Sprintf("%s: reading adapter pause-kind %s: %v", ReasonAdapterRefused, pausePath, err)
-		}
-		if strings.TrimSpace(string(kind)) == run.PauseCannotResume {
-			return "", "cannot-resume", ""
+		kind, err := os.ReadFile(filepath.Join(filepath.Dir(previousAdapter), "pause-kind"))
+		if err == nil && strings.TrimSpace(string(kind)) == run.PauseCannotResume {
+			return "", "cannot-resume"
 		}
 	}
 	if d.Backend != req.Backend || d.Model != req.Route() {
-		return "", "seat-changed", ""
+		return "", "seat-changed"
 	}
-	if d.Transcript == "" {
-		return "", ReasonSessionLost, fmt.Sprintf("%s: recorded designer transcript path is empty", ReasonSessionLost)
+	if info, err := os.Stat(d.Transcript); err != nil || !info.Mode().IsRegular() {
+		return "", "transcript-missing"
 	}
-	info, err := os.Stat(d.Transcript)
-	if err != nil {
-		return "", ReasonSessionLost, fmt.Sprintf("%s: %s: %v", ReasonSessionLost, d.Transcript, err)
-	}
-	if !info.Mode().IsRegular() {
-		return "", ReasonSessionLost, fmt.Sprintf("%s: %s is not a regular file", ReasonSessionLost, d.Transcript)
-	}
-	if info.Mode().Perm()&0444 == 0 {
-		return "", ReasonSessionLost, fmt.Sprintf("%s: %s: permission denied", ReasonSessionLost, d.Transcript)
-	}
-	f, err := os.Open(d.Transcript)
-	if err != nil {
-		return "", ReasonSessionLost, fmt.Sprintf("%s: %s: %v", ReasonSessionLost, d.Transcript, err)
-	}
-	f.Close()
 	last, err := time.Parse(time.RFC3339Nano, d.LastRequest)
 	if err == nil && d.CacheLifetimeSeconds != nil && *d.CacheLifetimeSeconds > 0 && at.Before(last.Add(time.Duration(*d.CacheLifetimeSeconds)*time.Second)) {
-		return d.SessionID, "resumed-warm", ""
+		return d.SessionID, "resumed-warm"
 	}
 	if d.ContextTokens != nil && *d.ContextTokens > 40000 && compactStep(req) != "" {
-		return d.SessionID, "resumed-compacted", ""
+		return d.SessionID, "resumed-compacted"
 	}
-	return d.SessionID, "resumed-expired", ""
+	return d.SessionID, "resumed-expired"
 }
 
 func compactStep(req *run.Request) string {
@@ -355,46 +331,67 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 	if err := l.readStore(ctx, checkWait); err != nil || held {
 		return laneOutcome{err: err}
 	}
-	sessionID := old.DesignerSessionID
-	if sessionID == "" && old.Returned != nil && old.Returned.WorkerSession != nil {
-		sessionID = old.Returned.WorkerSession.SessionID
+	var shut map[string]bool
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		shut, err = readQuotaShutBackends(r, l.cfg.Now(), l.currentPolicy())
+		return err
+	}); err != nil {
+		return laneOutcome{err: err}
 	}
-	if sessionID == "" {
-		for _, ref := range rec.ArtifactRefs {
-			if ref.Kind == "lane-root" {
-				dir := ref.Ref
-				if old.RunRequest != nil && old.RunRequest.ReadOnlyGroup != "" {
-					dir = run.NodeDir(ref.Ref, rec.RunID)
-				}
-				if id, err := run.ReadSessionID(dir); err == nil && id != "" {
-					sessionID = id
-					break
-				}
-			}
+	if shut[old.RunRequest.Backend] {
+		l.reportf("loop: failed designer resume %s waits for %s\n", rec.RunID, old.RunRequest.Backend)
+		// Keep the original terminal run pending until its backend reopens.
+		return laneOutcome{}
+	}
+	next := old
+	next.Action = ActionDispatch
+	next.Attempt++
+	next.Reason = "resume-failed"
+	next.DesignerReason = "resume-failed"
+	next.DesignerSessionID = ""
+	next.InfrastructureFrom = ""
+	if old.RunRequest.SessionTurn && old.DesignContinuationFrom == "" {
+		next.WorkerSessionReason = "resume-failed"
+	}
+	req := *old.RunRequest
+	req.RunID = attemptRunID(old.ItemID, next.Attempt)
+	req.Resume = false
+	req.SessionTurn = false
+	req.ResumePrompt = ""
+	if old.RunRequest.SessionTurn && next.Workflow != nil {
+		req.RunID += "-n" + strconv.Itoa(next.NodeIndex+1)
+	}
+	stampDecisionRequest(next, &req)
+	next.RunRequest = &req
+	identifyDecision(&next)
+	spec := StageSpec{Policy: l.currentPolicy(), Continue: true, LaneID: next.LaneID, ItemID: next.ItemID, RunID: req.RunID, Backend: req.Backend, BaseSHA: l.laneBase(next.LaneID), WorkingDir: req.WorkingDir, TimeoutMS: req.TimeoutMS, Returned: old.Returned}
+	if old.DesignContinuationFrom != "" {
+		c := *old.BlockConflict
+		c.DesignRunID = req.RunID
+		c.Text += "\n\nThe recorded designer session rejected continuation; starting a fresh design session."
+		next.BlockConflict, spec.BlockConflict = &c, &c
+	}
+	if old.RunRequest.SessionTurn && next.Workflow != nil {
+		spec.Node = &next.Workflow.Stages[next.NodeIndex]
+		var err error
+		spec.InputPaths, err = l.nodeInputPaths(ctx, old)
+		if err != nil {
+			return laneOutcome{err: err}
 		}
 	}
-	words := strings.TrimSpace(rec.StderrTail)
-	if words == "" {
-		words = strings.TrimSpace(rawLogTail(rec.ArtifactRefs))
-	}
-	if words == "" {
-		words = strings.TrimSpace(rec.EndingException)
-	}
-	detail := words
-	if sessionID != "" {
-		if detail != "" {
-			detail = fmt.Sprintf("session %s: %s", sessionID, detail)
-		} else {
-			detail = fmt.Sprintf("session %s: resume failed", sessionID)
+	if old.RunRequest.SessionTurn {
+		if err := l.preserveWork(ctx, old.LaneID, rec.RunID, "worker session could not resume"); err != nil {
+			return laneOutcome{err: err}
 		}
-	} else if detail == "" {
-		detail = "resume failed"
 	}
-	itemID := old.ItemID
-	if itemID == "" && old.RunRequest != nil {
-		itemID = old.RunRequest.ItemID
+	if err := l.stageComment(ctx, &next, &spec); err != nil {
+		return laneOutcome{err: err}
 	}
-	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: rec.RunID, LaneID: old.LaneID}, ReasonResumeFailed, detail); err != nil {
+	if err := l.stageLandingAnswer(ctx, next, &spec); err != nil {
+		return laneOutcome{err: err}
+	}
+	if err := l.stageLane(ctx, spec); err != nil {
 		return laneOutcome{err: err}
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
@@ -402,13 +399,63 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 		return laneOutcome{err: err}
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec("UPDATE comment_runs SET outcome='resume-failed' WHERE run_id=?", rec.RunID)
-		return err
+		// A block written during staging must also win over the replacement claim.
+		if err := checkWait(tx.Reader()); err != nil || held {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE comment_runs SET outcome='resume-failed' WHERE run_id=?", rec.RunID); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, rec.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		owner, err := currentLoopOwner()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?", run.LaneStateIdle, next.LaneID, rec.RunID); err != nil {
+			return err
+		}
+		if _, err = run.ClaimLease(ctx, tx, req, next.LaneID, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		if err := carryReturnedNodeInputs(tx, next); err != nil {
+			return err
+		}
+		if err := startNode(tx, next); err != nil {
+			return err
+		}
+		if err = recordPassDecision(tx, next, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		if next.DesignContinuationFrom != "" {
+			if err := item.RecordConflict(tx, *next.BlockConflict, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		l.mu.Lock()
+		l.stageLaunch.MarkLaunched(req.RunID)
+		l.mu.Unlock()
+		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: next, BaseSHA: spec.BaseSHA, Owner: owner, ParentRunID: rec.RunID, LoopID: l.sessionID, Staged: true}, l.cfg.Now().UTC())
 	})
 	s.Close()
+	if err != nil || held {
+		return laneOutcome{err: err}
+	}
+	before, err := l.snapshot(ctx, []string{l.lanePath(next.LaneID)}, watched)
 	if err != nil {
 		return laneOutcome{err: err}
 	}
-	l.reportf("loop: resume-failed %s (%s) on %s\n", rec.RunID, sessionID, old.LaneID)
-	return laneOutcome{stop: l.abandon(ctx, old.LaneID, rec.RunID, l.headOf(ctx, old.LaneID), "resume failed")}
+	l.addDispatched(result)
+	l.reportf("loop: resume-failed %s -> new session %s on %s\n", rec.RunID, next.DesignerSessionID, next.LaneID)
+	replacement, log, err := l.runRestartable(ctx, req)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	l.countSpend(result, replacement)
+	stop, err := l.closeRunBracket(ctx, l.lanePath(next.LaneID), req, tick, at, before, result, watched)
+	if err != nil || stop != "" {
+		return laneOutcome{stop: stop, err: err}
+	}
+	return l.settle(ctx, next, replacement, log, mainSHA, tick, at, result, timing, watched, deferJudge)
 }

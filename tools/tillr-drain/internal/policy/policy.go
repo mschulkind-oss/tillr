@@ -416,42 +416,8 @@ func (p Policy) CheckAdaptersWithOrigin(root string) (bool, error) {
 		if err != nil {
 			return usedInstall, drainmodel.Usagef("the policy's backend %q: %v", name, err)
 		}
-		if err := CheckAdapterCompaction(root, p.Backends[name].Adapter); err != nil {
-			return usedInstall, drainmodel.Usagef("the policy's backend %q: %v", name, err)
-		}
 	}
 	return usedInstall, nil
-}
-
-// CheckAdapterCompaction refuses an adapter that declares compaction (by placing a
-// compact entry beside the adapter) without an executable regular compact program.
-func CheckAdapterCompaction(root, adapter string) error {
-	if adapter == "" {
-		return nil
-	}
-	resolved := ResolveAdapterPath(root, adapter)
-	if resolved == adapter && !filepath.IsAbs(adapter) && !strings.ContainsRune(adapter, filepath.Separator) {
-		if found, err := setupcheck.CheckAdapter(root, adapter); err == nil {
-			resolved = found
-		} else {
-			return nil
-		}
-	}
-	compactPath := filepath.Join(filepath.Dir(resolved), "compact")
-	if _, lerr := os.Lstat(compactPath); lerr != nil {
-		if !os.IsNotExist(lerr) {
-			return drainmodel.Usagef("checking adapter compaction program at %s: %v", compactPath, lerr)
-		}
-		return nil
-	}
-	info, err := os.Stat(compactPath)
-	if err != nil {
-		return drainmodel.Usagef("adapter declares compaction at %s, which cannot be stated: %v", compactPath, err)
-	}
-	if !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
-		return drainmodel.Usagef("adapter declares compaction at %s, which is not an executable regular file", compactPath)
-	}
-	return nil
 }
 
 // FirstBackend answers the backend an item's first dispatch names: its per-item override

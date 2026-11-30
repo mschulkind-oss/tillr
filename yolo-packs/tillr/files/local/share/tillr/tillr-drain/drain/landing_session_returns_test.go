@@ -102,25 +102,12 @@ func TestRetainedLaneReservationCannotBeStolen(t *testing.T) {
 }
 
 func TestConflictWithoutRunSnapshotDoesNotBorrowLaneSession(t *testing.T) {
-	f, l, first, _ := returnedSessionFixture(t, RefusalGate)
-	if err := os.Remove(filepath.Join(RunDir(f.root, first.decision.RunRequest.RunID), SessionIDFile)); err != nil {
-		t.Fatal(err)
-	}
-	c := Candidate{ItemID: "item-a", RunID: first.decision.RunRequest.RunID, LaneID: first.decision.LaneID}
+	_, l, first, _ := returnedSessionFixture(t, RefusalGate)
+	c := Candidate{RunID: first.decision.RunRequest.RunID, LaneID: first.decision.LaneID}
 	worker, err := l.captureLandedWorkerSession(context.Background(), c)
-	if !errors.Is(err, errItemFaultHeld) || worker != nil {
-		t.Fatalf("missing run snapshot borrowed lane or did not hold: %+v %v", worker, err)
+	if err != nil || worker != nil {
+		t.Fatalf("missing run snapshot borrowed lane: %+v %v", worker, err)
 	}
-	fixtureRead(t, f, func(r *store.Reader) error {
-		faults, err := ReadItemFaults(r)
-		if err != nil {
-			return err
-		}
-		if f, ok := faults["item-a"]; !ok || f.Reason != ReasonCandidateRecordIncomplete {
-			t.Fatalf("expected candidate-record-incomplete hold, got (%v, %+v)", ok, f)
-		}
-		return nil
-	})
 }
 
 func TestConflictMovedCandidateCannotResumeAnotherLane(t *testing.T) {
@@ -180,7 +167,6 @@ func revertedSessionFixtureForSeat(t *testing.T, seat string) (refusalLoopFixtur
 	}
 	writeForkFile(t, filepath.Join(RunDir(f.root, id), SessionIDFile), session+"\n")
 	writeForkFile(t, filepath.Join(RunDir(f.root, id), BaseSHAFile), base+"\n")
-	writeForkFile(t, filepath.Join(RunDir(f.root, id), ItemBaseSHAFile), base+"\n")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{RunID: id, ItemID: "item-a", LaneID: lane, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), EndCause: run.EndNormalExit})
 	})
@@ -402,10 +388,9 @@ func TestRevertedWorkflowStagesProducingNodeOnCurrentTrunk(t *testing.T) {
 	}
 }
 
-// Failure case: lane-unavailable and seat-changed select a fresh session, while a
-// mismatched or lost worker session holds as session-lost.
+// Failure case: a missing saved worker-session handle selects a fresh session with a reason.
 func TestRevertedLandingFreshFallbacks(t *testing.T) {
-	for _, why := range []string{"lane-unavailable", "seat-changed"} {
+	for _, why := range []string{"lane-unavailable", "session-missing", "seat-changed"} {
 		t.Run(why, func(t *testing.T) {
 			f, l, lane, session := revertedSessionFixture(t)
 			switch why {
@@ -416,6 +401,8 @@ func TestRevertedLandingFreshFallbacks(t *testing.T) {
 					return err
 				})
 				writeForkFile(t, filepath.Join(l.laneTarget(lane), "other-item.txt"), "other item\n")
+			case "session-missing":
+				writeForkFile(t, filepath.Join(l.laneDirPath(lane), SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
 			case "seat-changed":
 				backend := l.cfg.Policy.Backends["fixture"]
 				backend.Model = "another-model"
@@ -459,12 +446,4 @@ func TestRevertedLandingFreshFallbacks(t *testing.T) {
 			})
 		})
 	}
-	t.Run("session-lost", func(t *testing.T) {
-		_, l, lane, _ := revertedSessionFixture(t)
-		writeForkFile(t, filepath.Join(l.laneDirPath(lane), SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
-		p := mustPlan(t, l)[0]
-		if p.decision.Action != ActionHold || p.decision.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(p.decision.Reason, ReasonSessionLost) {
-			t.Fatalf("expected session-lost hold, got %+v", p.decision)
-		}
-	})
 }

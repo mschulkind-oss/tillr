@@ -84,12 +84,6 @@
     "mover": "inspect the run's report for why it committed nothing, then authorize a retry"
   },
   {
-    "reason": "candidate-record-incomplete",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "operator; inspect the incomplete candidate record, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
-  },
-  {
     "reason": "candidate-record-mismatch",
     "class": "needs you",
     "where": "lane",
@@ -582,12 +576,6 @@
     "mover": "the next pass"
   },
   {
-    "reason": "resume-failed",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "operator; inspect the resume error and recorded session, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
-  },
-  {
     "reason": "retry-judged",
     "class": "needs you",
     "where": "gate",
@@ -658,12 +646,6 @@
     "class": "needs you",
     "where": "backend",
     "mover": "operator; put a policy that maps the named seat in force"
-  },
-  {
-    "reason": "session-lost",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "operator; inspect the lost session path, then `tillr drain retry --item \u003citem\u003e --run \u003cthe held run\u003e`"
   },
   {
     "reason": "settle-failed",
