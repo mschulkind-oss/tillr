@@ -523,6 +523,7 @@ func callField(call []string, prefix string) string {
 
 func TestPreflightAndAdapterArgv(t *testing.T) {
 	t.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")
+	t.Setenv("TILLR_RUN_EXEC_ID", "")
 	w := newBackendWorkspace(t)
 
 	for backend := range dialects {
@@ -617,7 +618,7 @@ func TestPreflightAndAdapterArgv(t *testing.T) {
 		t.Fatalf("agy exited %d: %s", code, stderr)
 	}
 	agyCalls := w.calls()
-	if len(agyCalls) != 1 || !strings.HasPrefix(callField(agyCalls[0], "parent="), "timeout 90 ") || callField(agyCalls[0], "env:YOLO_NO_LAUNCH_FLAGS=") != "1" {
+	if len(agyCalls) != 1 || !strings.Contains(callField(agyCalls[0], "parent="), "tillr-run wall 90 -- agy") || callField(agyCalls[0], "env:YOLO_NO_LAUNCH_FLAGS=") != "1" {
 		t.Fatalf("agy unexpected calls: %v", agyCalls)
 	}
 
