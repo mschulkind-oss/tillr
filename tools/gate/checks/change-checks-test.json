@@ -4,7 +4,7 @@
   "command": [
     "sh",
     "-c",
-    "cd tools/gate && CGO_ENABLED=0 GOFLAGS=-trimpath go test -run 'TestDocuments|TestChange|TestFileSize|TestCitations|TestCommitIdentity|TestElapsedTime' ./...",
+    "cd tools/gate && CGO_ENABLED=0 GOFLAGS=-trimpath go test -run 'TestDocuments|TestChange|TestFileSize|TestCitations|TestCommitIdentity|TestElapsedTime|TestProvenance' ./...",
     "change-checks-test"
   ],
   "scope": "change",

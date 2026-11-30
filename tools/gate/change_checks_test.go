@@ -1231,9 +1231,9 @@ func TestChangeAdapterRecordsCompleteFastInventoryIncludingSkips(t *testing.T) {
 	skipped := map[string]bool{
 		"change-checks-test": true, "format": true, "gate-adapters-test": true,
 		"gate-budget": true, "go-affected": true, "go-build": true,
-		"go-edges": true, "disabled-tests": true, "go-module-inventory": true, "go-vet": true, "workflows": true,
+		"go-edges": true, "disabled-tests": true, "go-module-inventory": true, "go-vet": true, "workflows": true, "provenance": true,
 	}
-	expected := []string{"commit-identity", "citations", "documents", "file-size", "workflows", "elapsed-time",
+	expected := []string{"commit-identity", "citations", "documents", "file-size", "provenance", "workflows", "elapsed-time",
 		"gate-budget", "no-python", "scratch", "tracked-tillr", "design-citations", "pack-sync", "go-build", "format", "go-affected",
 		"go-edges", "disabled-tests", "go-module-inventory", "go-vet", "gate-adapters-test", "change-checks-test"}
 	if len(got) != len(expected) {
@@ -2289,5 +2289,181 @@ func TestDocumentsPlanningIndexExcludesScratch(t *testing.T) {
 		if strings.HasPrefix(u.Path, "scratch/") {
 			t.Fatalf("planning index reported unreadable scratch file: %s", u.Path)
 		}
+	}
+}
+
+func (f *changeFixture) provenanceDoc(text string) string {
+	f.t.Helper()
+	p := filepath.Join(f.repo, "docs", "tillr", "fixture.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
+	return f.commit()
+}
+
+const provenanceLedgerHead = "# Fixture\n\n## Decision Ledger\n\n| ID | Ruling / Decision | Date |\n| :--- | :--- | :--- |\n"
+
+func TestProvenanceCheckLedgerRows(t *testing.T) {
+	f := newChangeFixture(t, true)
+	for _, tc := range []struct {
+		name string
+		row  string
+		rc   int
+	}{
+		{"quoted and dated", "| OQ-1 | **Owner ruling:** yes. *\"Yes, do it.\"* | 2026-11-20 |\n", 0},
+		{"unquoted", "| OQ-1 | **Owner ruling:** yes. | 2026-11-20 |\n", 1},
+		{"undated", "| OQ-1 | **Owner ruling:** yes. *\"Yes.\"* | |\n", 1},
+		{"curly quotes", "| OQ-1 | The owner ruled: “Yes.” | 2026-11-20 |\n", 0},
+		{"ruled without quote", "| OQ-1 | The owner ruled yes | 2026-11-20 |\n", 1},
+		{"designer decision", "| D-1 | Designer's decision: the owner may overturn it. | 2026-11-20 |\n", 0},
+		{"awaits owner", "| D-2 | Awaits owner. | 2026-11-20 |\n", 0},
+		{"withdrawn", "| OQ-1 | Withdrawn. | 2026-11-20 |\n", 0},
+		{"operator request", "| D-3 | Operator request: ruled out by the build. | 2026-11-20 |\n", 0},
+		{"explicit owner ruling beats mark", "| OQ-1 | Owner ruling, superseded. | 2026-11-20 |\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f.provenanceDoc(provenanceLedgerHead)
+			base := f.git("rev-parse", "HEAD")
+			f.provenanceDoc(provenanceLedgerHead + tc.row)
+			code, out, errOut := f.check("provenance", base, "")
+			if code != tc.rc {
+				t.Fatalf("code=%d want %d out=%s err=%s", code, tc.rc, out, errOut)
+			}
+			if tc.rc == 1 && !strings.Contains(out, "docs/tillr/fixture.md:7:") {
+				t.Fatalf("finding lacks path:line: %s", out)
+			}
+		})
+	}
+}
+
+func TestProvenanceCheckFencedAndUnchangedLinesPass(t *testing.T) {
+	f := newChangeFixture(t, true)
+	bad := "| OQ-1 | **Owner ruling:** yes. | 2026-11-20 |\n"
+	f.provenanceDoc(provenanceLedgerHead + bad)
+	base := f.git("rev-parse", "HEAD")
+	f.provenanceDoc(provenanceLedgerHead + bad + "\nMore prose.\n\n```\n" + bad + "```\n")
+	if code, out, errOut := f.check("provenance", base, ""); code != 0 {
+		t.Fatalf("unchanged and fenced: code=%d out=%s err=%s", code, out, errOut)
+	}
+	f.provenanceDoc("# Fixture\n\n```\n## Decision Ledger\n" + bad + "```\n")
+	if code, out, errOut := f.check("provenance", base, ""); code != 0 {
+		t.Fatalf("fenced ledger: code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestProvenanceCheckOutsideDocsIsIgnored(t *testing.T) {
+	f := newChangeFixture(t, true)
+	base := f.git("rev-parse", "HEAD")
+	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte(provenanceLedgerHead+"| OQ-1 | **Owner ruling:** yes. | |\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.commit()
+	if code, out, errOut := f.check("provenance", base, ""); code != 0 {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+const provenanceQuestionDoc = "# Fixture\n\n## 2. Questions\n\n" +
+	"1. **OQ-A: First?**\n\n   <!-- vantage: question id=OQ-A leaning=\"A\" -->\n\n   **Answer:**\n\n   > _(empty — fill in when decided)_\n\n" +
+	"2. **OQ-B: Second?**\n\n   <!-- vantage: question id=OQ-B leaning=\"A\" -->\n\n   **Answer:**\n\n   > _(empty — fill in when decided)_\n\n"
+
+func TestProvenanceCheckQuestionClosure(t *testing.T) {
+	ledger := func(rows string) string {
+		return "\n## Decision Ledger\n\n| ID | Ruling | Date |\n| :--- | :--- | :--- |\n" + rows
+	}
+	removeA := strings.Replace(provenanceQuestionDoc, "1. **OQ-A: First?**\n\n   <!-- vantage: question id=OQ-A leaning=\"A\" -->\n\n   **Answer:**\n\n   > _(empty — fill in when decided)_\n\n", "", 1)
+	answeredInline := func(answer string) string {
+		return strings.Replace(provenanceQuestionDoc, "   **Answer:**\n\n   > _(empty — fill in when decided)_\n\n2.", "   **Answer:**\n\n   > "+answer+"\n\n2.", 1)
+	}
+	for _, tc := range []struct {
+		name string
+		head string
+		rc   int
+	}{
+		{"removed, quoted and dated row", removeA + ledger("| OQ-A | Owner ruling: *\"Yes.\"* | 2026-11-20 |\n"), 0},
+		{"removed, no row", removeA + ledger(""), 1},
+		{"removed, row without date", removeA + ledger("| OQ-A | Owner ruling: *\"Yes.\"* | |\n"), 1},
+		{"removed, withdrawn row", removeA + ledger("| OQ-A | Withdrawn: no longer asked. | 2026-11-20 |\n"), 0},
+		{"removed, superseded row", removeA + ledger("| OQ-A | Superseded by D-9. | |\n"), 0},
+		{"removed, withdrawn but claims owner ruling", removeA + ledger("| OQ-A | Owner ruling, withdrawn. | |\n"), 1},
+		{"removed, other id's row does not count", removeA + ledger("| OQ-AB | Owner ruling: *\"Yes.\"* | 2026-11-20 |\n"), 1},
+		{"answered inline, quoted and dated", answeredInline("2026-11-20: \"A, go ahead.\""), 0},
+		{"answered inline, unquoted", answeredInline("A."), 1},
+		{"answered inline, ledger row rescues", answeredInline("A.") + ledger("| OQ-A | Owner ruling: *\"Yes.\"* | 2026-11-20 |\n"), 0},
+		{"unchanged questions", provenanceQuestionDoc + "\nExtra line.\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChangeFixture(t, true)
+			f.provenanceDoc(provenanceQuestionDoc)
+			base := f.git("rev-parse", "HEAD")
+			f.provenanceDoc(tc.head)
+			code, out, errOut := f.check("provenance", base, "")
+			if code != tc.rc {
+				t.Fatalf("code=%d want %d out=%s err=%s", code, tc.rc, out, errOut)
+			}
+			if tc.rc == 1 && !(strings.Contains(out, "docs/tillr/fixture.md") && strings.Contains(out, "OQ-A")) {
+				t.Fatalf("finding lacks path and id: %s", out)
+			}
+		})
+	}
+}
+
+func TestProvenanceCheckFencedDirectiveIsASpecimen(t *testing.T) {
+	f := newChangeFixture(t, true)
+	spec := "# Fixture\n\n```\n<!-- vantage: question id=OQ-S leaning=\"A\" -->\n```\n"
+	f.provenanceDoc(spec)
+	base := f.git("rev-parse", "HEAD")
+	f.provenanceDoc("# Fixture\n")
+	if code, out, errOut := f.check("provenance", base, ""); code != 0 {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
+	}
+}
+
+func TestProvenanceCheckDesignerDecisionsDisclosed(t *testing.T) {
+	ledger := "\n## Decision Ledger\n\n| ID | Ruling | Date |\n| :--- | :--- | :--- |\n| D-1 | Designer's decision: x. | 2026-11-20 |\n| D-2 | Designer decision: y. | 2026-11-20 |\n"
+	for _, tc := range []struct {
+		name string
+		doc  string
+		rc   int
+	}{
+		{"none undisclosed", "# Fixture\n\n**Needs your ruling:** None.\n" + ledger, 1},
+		{"nothing undisclosed", "# Fixture\n\n**Needs your ruling:** Nothing.\n" + ledger, 1},
+		{"no open questions", "# Fixture\n\n**Needs your ruling:** No open questions.\n" + ledger, 1},
+		{"none disclosed with count", "# Fixture\n\n**Needs your ruling:** None; the document holds 2 designer's decisions.\n" + ledger, 0},
+		{"none disclosed with ids", "# Fixture\n\n**Needs your ruling:** None; D-1 and D-2 are designer decisions.\n" + ledger, 0},
+		{"none disclosed without count", "# Fixture\n\n**Needs your ruling:** None; some designer's decisions.\n" + ledger, 1},
+		{"open question listed", "# Fixture\n\n**Needs your ruling:** OQ-1.\n" + ledger, 0},
+		{"fenced specimen", "# Fixture\n\n```\n**Needs your ruling:** None.\n```\n" + ledger, 0},
+		{"ruling heading", "# Ruling on the thing\n" + ledger, 1},
+		{"ruling title", "---\ntitle: \"Rulings for the thing\"\n---\n\n# Fixture\n" + ledger, 1},
+		{"neutral title", "---\ntitle: \"Decisions for the thing\"\n---\n\n# Fixture\n" + ledger, 0},
+		{"no designer rows", "# Fixture\n\n**Needs your ruling:** None.\n\n## Decision Ledger\n\n| ID | Ruling |\n| :--- | :--- |\n| D-1 | Done. |\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChangeFixture(t, true)
+			base := f.git("rev-parse", "HEAD")
+			f.provenanceDoc(tc.doc)
+			code, out, errOut := f.check("provenance", base, "")
+			if code != tc.rc {
+				t.Fatalf("code=%d want %d out=%s err=%s", code, tc.rc, out, errOut)
+			}
+			if tc.rc == 1 && !strings.Contains(out, "docs/tillr/fixture.md:") {
+				t.Fatalf("finding lacks path:line: %s", out)
+			}
+		})
+	}
+}
+
+func TestProvenanceCheckPreExistingNeedsLineIsNotJudged(t *testing.T) {
+	f := newChangeFixture(t, true)
+	ledger := "\n## Decision Ledger\n\n| ID | Ruling |\n| :--- | :--- |\n| D-1 | Designer's decision: x. |\n"
+	f.provenanceDoc("# Fixture\n\n**Needs your ruling:** None.\n" + ledger)
+	base := f.git("rev-parse", "HEAD")
+	f.provenanceDoc("# Fixture\n\n**Needs your ruling:** None.\n" + ledger + "\nTrailing prose.\n")
+	if code, out, errOut := f.check("provenance", base, ""); code != 0 {
+		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
 	}
 }

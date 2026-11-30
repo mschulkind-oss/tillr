@@ -28,7 +28,8 @@ func run(args []string) int {
 	case "citations",
 		"commit-identity",
 		"documents",
-		"file-size":
+		"file-size",
+		"provenance":
 		return runChangeCheck(sub, rest)
 	case "elapsed-time":
 		return cmdElapsedTime(rest)
