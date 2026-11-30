@@ -204,3 +204,74 @@ func TestRunQuotaRefusesArgumentsWithExit2(t *testing.T) {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 }
+
+func TestRunQuotaUsesLoopbackMockURLWithAccessTokenHeader(t *testing.T) {
+	var gotAuth, gotBeta, gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotBeta = r.Header.Get("anthropic-beta")
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"five_hour":{"utilization":42,"resets_at":"2026-11-30T12:00:00Z"},"seven_day":null}`)
+	}))
+	defer srv.Close()
+
+	t.Setenv("TILLR_CLAUDE_QUOTA_URL", srv.URL)
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-test-token")
+	t.Setenv("CLAUDE_SECURESTORAGE_CONFIG_DIR", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	var stdout, stderr bytes.Buffer
+	code := RunQuota(nil, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr: %s)", code, stderr.String())
+	}
+	if gotAuth != "Bearer synthetic-test-token" {
+		t.Errorf("Authorization = %q, want Bearer synthetic-test-token", gotAuth)
+	}
+	if gotBeta != "oauth-2025-04-20" {
+		t.Errorf("anthropic-beta = %q, want oauth-2025-04-20", gotBeta)
+	}
+	if !strings.Contains(gotUA, "claude-cli/") {
+		t.Errorf("User-Agent = %q, want claude-cli/...", gotUA)
+	}
+	var got QuotaResult
+	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal stdout: %v (%s)", err, stdout.String())
+	}
+	want := []QuotaWindow{{Kind: "five_hour", Fraction: 0.42, ResetAt: strPtr("2026-11-30T12:00:00Z")}}
+	if !reflect.DeepEqual(got.Windows, want) {
+		t.Fatalf("windows = %+v, want %+v", got.Windows, want)
+	}
+}
+
+func TestRunQuotaRefusesNonLoopbackHTTPSCredentialsAndRedirectsWithExit2(t *testing.T) {
+	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-test-token")
+
+	badURLs := []string{
+		"http://example.com/api/oauth/usage",
+		"http://192.0.2.1:8080/usage",
+		"https://127.0.0.1:8443/usage",
+		"https://localhost/usage",
+		"http://user:pass@127.0.0.1:8080/usage",
+		"http://tok@localhost/usage",
+		"http://[::1",
+	}
+	for _, bad := range badURLs {
+		t.Setenv("TILLR_CLAUDE_QUOTA_URL", bad)
+		var stdout, stderr bytes.Buffer
+		if code := RunQuota(nil, &stdout, &stderr); code != 2 {
+			t.Errorf("RunQuota(%q) = %d, want 2 (stderr: %s)", bad, code, stderr.String())
+		}
+	}
+
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://127.0.0.1:1/elsewhere", http.StatusFound)
+	}))
+	defer redir.Close()
+	t.Setenv("TILLR_CLAUDE_QUOTA_URL", redir.URL)
+	var stdout, stderr bytes.Buffer
+	if code := RunQuota(nil, &stdout, &stderr); code != 2 {
+		t.Fatalf("RunQuota(redirect) = %d, want 2 (stderr: %s)", code, stderr.String())
+	}
+}

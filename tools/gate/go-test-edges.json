@@ -1340,6 +1340,31 @@
       "tools/tillr-watch/rules/"
     ]
   },
+  "github.com/mschulkind-oss/tillr/fakes": {
+    "builds": [
+      "github.com/mschulkind-oss/tillr",
+      "github.com/mschulkind-oss/tillr-run"
+    ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr": [
+        "TestFakeAndRecordedExtractorEquivalence",
+        "TestFakeCLI"
+      ],
+      "github.com/mschulkind-oss/tillr-run": [
+        "TestFakeAndRecordedExtractorEquivalence",
+        "TestFakeCLI"
+      ]
+    },
+    "reads": [
+      "tools/tillr-run/backends/"
+    ],
+    "read_tests": {
+      "tools/tillr-run/backends/": [
+        "TestFakeAndRecordedExtractorEquivalence",
+        "TestFakeCLI"
+      ]
+    }
+  },
   "github.com/mschulkind-oss/tillr/fakes/contracts": {
     "builds": [],
     "reads": [

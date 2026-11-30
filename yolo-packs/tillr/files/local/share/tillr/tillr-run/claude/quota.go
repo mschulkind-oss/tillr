@@ -10,7 +10,9 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +23,43 @@ const (
 	quotaURL       = "https://api.anthropic.com/api/oauth/usage"
 	quotaBodyLimit = 64 * 1024
 )
+
+var errRedirectRefused = errors.New("quota endpoint redirect refused")
+
+type mockURLError struct {
+	err error
+}
+
+func (e *mockURLError) Error() string { return e.err.Error() }
+func (e *mockURLError) Unwrap() error { return e.err }
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// ValidateQuotaMockURL checks TILLR_CLAUDE_QUOTA_URL: an http URL on a
+// loopback host with no userinfo, so a mock endpoint can never carry
+// credentials to, or send a bearer token to, a non-local host.
+func ValidateQuotaMockURL(rawURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", &mockURLError{err: fmt.Errorf("invalid quota mock url: %w", err)}
+	}
+	if u.Scheme != "http" {
+		return "", &mockURLError{err: fmt.Errorf("quota mock url requires http scheme, got %q", u.Scheme)}
+	}
+	if u.User != nil {
+		return "", &mockURLError{err: errors.New("quota mock url must not carry userinfo")}
+	}
+	if host := u.Hostname(); !isLoopbackHost(host) {
+		return "", &mockURLError{err: fmt.Errorf("quota mock url refuses non-loopback host %q", host)}
+	}
+	return u.String(), nil
+}
 
 // QuotaWindow is one normalized subscription usage window.
 type QuotaWindow struct {
@@ -43,7 +82,7 @@ func (e *httpStatusError) Error() string {
 }
 
 func noRedirect(_ *http.Request, _ []*http.Request) error {
-	return errors.New("quota endpoint redirect refused")
+	return errRedirectRefused
 }
 
 // AccessToken reads the already-issued Claude subscription OAuth token from the
@@ -177,12 +216,20 @@ func NormalizeQuota(payload any) (QuotaResult, error) {
 // ReadQuota fetches and normalizes the subscription usage windows with one
 // authenticated GET. Never follows redirects or prints response bodies.
 func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (QuotaResult, error) {
+	if endpoint == "" {
+		if mock := strings.TrimSpace(os.Getenv("TILLR_CLAUDE_QUOTA_URL")); mock != "" {
+			validated, err := ValidateQuotaMockURL(mock)
+			if err != nil {
+				return QuotaResult{}, err
+			}
+			endpoint = validated
+		} else {
+			endpoint = quotaURL
+		}
+	}
 	token, err := AccessToken()
 	if err != nil {
 		return QuotaResult{}, err
-	}
-	if endpoint == "" {
-		endpoint = quotaURL
 	}
 	if client == nil {
 		client = &http.Client{
@@ -230,6 +277,11 @@ func RunQuota(args []string, stdout, stderr io.Writer) int {
 	}
 	result, err := ReadQuota(context.Background(), nil, "")
 	if err != nil {
+		var mockErr *mockURLError
+		if errors.As(err, &mockErr) || errors.Is(err, errRedirectRefused) {
+			fmt.Fprintf(stderr, "claude quota: refused: %v\n", err)
+			return 2
+		}
 		var statusErr *httpStatusError
 		if errors.As(err, &statusErr) {
 			fmt.Fprintf(stderr, "claude quota: HTTP %d; no reading recorded as open\n", statusErr.code)
