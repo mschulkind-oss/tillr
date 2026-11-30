@@ -597,6 +597,20 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) and
   [`OQ-OW2`](../design/tillr-worker-outside-work.md#OQ-OW2).
 
+- **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
+  ([design](../design/tillr-owed-live-proof.md),
+  [plan seed](../design/tillr-owed-live-proof-plan.md)). Listed here unplaced until the owner sets
+  its roadmap order above. Adds `claim_class: "live-run"` so an item lands once its pre-merge
+  criteria are met while staying on an owed-proof surface in `tillr-view waiting` and the Web
+  Observatory, flags or holds dependents until the proof is recorded, and runs declared
+  `tier: "live"` checks post-landing under a single per-environment lease outside worker lanes so a
+  failed live run reopens the same item with its failure log. The `tillr-gate --live` runner and
+  queue-view owed-proof projection wait on no open question once placed; mechanical verdict
+  authority waits on [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1), default dependent
+  holding vs. flagging waits on [`OQ-LP2`](../design/tillr-owed-live-proof.md#OQ-LP2), and
+  clean-tip revert vs. forward-only repair waits on
+  [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
