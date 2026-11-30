@@ -80,6 +80,8 @@ func TestWallFaceForwardsTheProgramsStatus(t *testing.T) {
 		{"zero is unbounded", []string{"0", "--", "sh", "-c", "sleep 1; exit 5"}, 5},
 		{"negative is unbounded", []string{"-1", "--", "sh", "-c", "exit 3"}, 3},
 		{"missing program", []string{"5", "--", "/nonexistent/program"}, 127},
+		{"help", []string{"--help"}, 0},
+		{"short help", []string{"-h"}, 0},
 		{"no separator", []string{"5", "true"}, 2},
 		{"bad seconds", []string{"soon", "--", "true"}, 2},
 	} {

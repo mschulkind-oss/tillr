@@ -57,7 +57,7 @@ func dispatch(args []string) int {
 	case "exec":
 		return execFace(rest)
 	case "wall":
-		return wallFace(rest, os.Stderr)
+		return wallFace(rest, os.Stdout, os.Stderr)
 	case "pause":
 		return pauseFace(rest)
 	case "mark-copied-usage":

@@ -23,7 +23,11 @@ const wallGrace = 2 * time.Second
 // wallFace runs `<seconds> -- <program> [args...]` in its own process group. A positive
 // wall ends the whole group when it expires and answers 124; any other wall, and any
 // program that finishes in time, answers the program's own status.
-func wallFace(args []string, stderr io.Writer) int {
+func wallFace(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(stdout, "usage: tillr-run wall <seconds> -- <program> [args...]")
+		return 0
+	}
 	if len(args) < 3 || args[1] != "--" {
 		fmt.Fprintln(stderr, "tillr-run wall: usage: wall <seconds> -- <program> [args...]")
 		return 2

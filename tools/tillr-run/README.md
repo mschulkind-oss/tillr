@@ -73,7 +73,7 @@ the shared adapter, brief, report, and policy contract is
 ```sh
 tillr-run exec
 tillr-run lanes
-tillr-run wall 1800 -- <program> [args...]
+tillr-run wall <seconds> -- <program> [args...]
 ```
 
 `exec` is what a caller drives when it runs its own candidate rather than a whole drain;
@@ -173,6 +173,7 @@ TILLR_LANE_ID             Always: the resolved lane id (allocated if omitted).
 TILLR_ACCESS              Always: read_only or write, resolved from access, read_only_group or triage seat, staged access metadata, or write by default.
 TILLR_SEAT                Only when seat is nonempty: the request's seat; otherwise unset.
 TILLR_OUTPUTS_DIR         When run_id is nonempty: <store parent>/loop/<run_id>/artifacts; otherwise unset.
+TILLR_INPUTS_FILE         When run_id is nonempty and <store parent>/loop/<run_id>/inputs.json exists as a file: that file's path; otherwise unset.
 TILLR_SESSION_MODE        Always: new for fresh/non-resumable sessions, resume for resumable continuations.
 TILLR_RESUME_PROMPT_FILE  Always: the continuation prompt path, empty for a fresh execution.
 TILLR_PAUSE_REQUEST       Always: the request-file path in this run's scratch directory.
