@@ -438,6 +438,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
     { kind: 'trunk', checks: 'go-build', base: '0123456789ab' },
     { kind: 'tooling', command: 'go test ./...', evidence: 'timed out', paths: 'tools/a_test.go' },
     { kind: 'seat', tried: 'two designs', missing: 'cannot keep both locks' },
+    { kind: 'access', missing: 'AWS_PROFILE', evidence: 'no credentials' },
     { kind: 'owner', question: 'which option should we ship?' },
     { kind: 'delivery', fork: 'pi' },
   ]) {
@@ -458,6 +459,8 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
     [{ kind: 'trunk', checks: 'go-build' }, /missing required field.*base/],
     [{ kind: 'tooling', command: 'go test', evidence: 'hung' }, /missing required field.*paths/],
     [{ kind: 'seat', missing: 'something' }, /missing required field.*tried/],
+    [{ kind: 'access', missing: 'AWS_PROFILE' }, /missing required field.*evidence/],
+    [{ kind: 'access', evidence: 'no credentials' }, /missing required field.*missing/],
     [{ kind: 'owner' }, /missing required field.*question/],
     [{ kind: 'delivery' }, /missing required field.*fork/],
     [{ kind: 'delivery', fork: 'pi tillr-pi' }, /one fork name/],
@@ -481,7 +484,7 @@ test('obstacle accepts all six kinds, rejects missing required fields, and repla
   obstacleTool({ registerTool: (value) => { registered = value; } });
   assert.equal(registered.name, 'obstacle');
   assert.deepEqual(registered.parameters.required, ['kind']);
-  assert.deepEqual(registered.parameters.properties.kind.enum, ['definition', 'delivery', 'owner', 'seat', 'tooling', 'trunk']);
+  assert.deepEqual(registered.parameters.properties.kind.enum, ['access', 'definition', 'delivery', 'owner', 'seat', 'tooling', 'trunk']);
 });
 
 test('land refuses committed unformatted Go files with their names until formatted', (t) => {

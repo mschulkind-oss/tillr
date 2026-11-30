@@ -69,6 +69,7 @@ node-failed
 node-output-missing
 node-scope-outside-fence
 not-ready
+obstacle-access
 obstacle-definition
 obstacle-owner
 obstacle-seat

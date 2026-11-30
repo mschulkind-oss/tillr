@@ -22,6 +22,14 @@ func TestNewHoldFormatsEveryObstacleKind(t *testing.T) {
 		wantMoverSub  string
 	}{
 		{
+			kind:          "access",
+			fields:        map[string]string{"MISSING": "AWS_PROFILE host credential for staging S3", "EVIDENCE": "aws sts get-caller-identity exited 253: Unable to locate credentials"},
+			wantReason:    "obstacle-access",
+			wantWhySub:    []string{"AWS_PROFILE host credential for staging S3", "Unable to locate credentials"},
+			wantMoverPref: "owner; ",
+			wantMoverSub:  "grant the access or answer with tillr drain retry",
+		},
+		{
 			kind:          "owner",
 			fields:        map[string]string{"QUESTION": "Which exit code should unknown flags return?"},
 			wantReason:    "obstacle-owner",
@@ -134,9 +142,11 @@ func TestReadTracksReleaseAcrossOwnerUnblockAndTrunkClear(t *testing.T) {
 	}
 
 	ownerHold := NewHold("item-owner", "run-owner-1", "owner", map[string]string{"QUESTION": "Proceed?"}, nil, "aaa", []string{"a/"})
+	accessHold := NewHold("item-access", "run-access-1", "access", map[string]string{"MISSING": "AWS_PROFILE", "EVIDENCE": "no credentials"}, nil, "aaa", nil)
 	trunkHold := NewHold("item-trunk", "run-trunk-1", "trunk", map[string]string{"CHECKS": "go-tool/unit"}, []string{"go-tool/unit"}, "aaa", []string{"a/"})
 
 	appendEvt(t, HeldKind, "item", "item-owner", ownerHold, 1)
+	appendEvt(t, HeldKind, "item", "item-access", accessHold, 2)
 	appendEvt(t, HeldKind, "item", "item-trunk", trunkHold, 3)
 
 	// Unrelated metadata update on the trunk item keeps its hold.
@@ -147,14 +157,15 @@ func TestReadTracksReleaseAcrossOwnerUnblockAndTrunkClear(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(active) != 2 || len(released) != 0 {
+		if len(active) != 3 || len(released) != 0 {
 			t.Fatalf("active=%v released=%v", active, released)
 		}
 		return nil
 	})
 
-	// Owner unblock (item.update -> in-queue) and trunk clear release both.
+	// Owner/access unblock (item.update -> in-queue) and trunk clear release all three.
 	appendEvt(t, "item.update", "item", "item-owner", map[string]any{"state": "in-queue", "allowed_paths": []string{"a/"}}, 5)
+	appendEvt(t, "item.update", "item", "item-access", map[string]any{"state": "in-queue"}, 6)
 	appendEvt(t, ClearedKind, "item", "item-trunk", ClearPayload{ItemID: "item-trunk", RunID: "run-trunk-1", Reason: "checks green"}, 7)
 
 	readCheck(t, func(r *store.Reader) error {
@@ -165,7 +176,7 @@ func TestReadTracksReleaseAcrossOwnerUnblockAndTrunkClear(t *testing.T) {
 		if len(active) != 0 {
 			t.Fatalf("expected all holds cleared, got %v", active)
 		}
-		if released["item-owner"] != "run-owner-1" || released["item-trunk"] != "run-trunk-1" {
+		if released["item-owner"] != "run-owner-1" || released["item-access"] != "run-access-1" || released["item-trunk"] != "run-trunk-1" {
 			t.Fatalf("released = %v", released)
 		}
 		return nil

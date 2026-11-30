@@ -206,6 +206,7 @@ the one that holds:
 | `tooling` | A tool or the harness is defective: a hung suite, a broken adapter, a missing binary | `COMMAND:` the command; `EVIDENCE:` its output; `PATHS:` the tool's paths | The loop files a defect item for the tool, and this item waits on it |
 | `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the change you made and what its tests showed; `MISSING:` what you could not do | The item moves to a stronger model, or to the design seat for a plan |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
+| `access` | Access outside the repository is missing: a host credential, subscription, spending limit, or host setting | `MISSING:` what access outside the repository is needed and what needs it; `EVIDENCE:` the command output or refusal showing it is missing | The item is held for the owner in the same pass with your words as the question, and no design run is dispatched |
 | `delivery` | The change belongs in a fork checkout this run was not staged for | `FORK:` the one fork name from `bin/pi-forks.list`, with no comma or slash | The loop restages the item onto that fork |
 
 These are not obstacles, and are work to continue: a patch that does not apply cleanly, a
@@ -240,4 +241,6 @@ situations that used to end a run here are each one of those kinds:
   checkout's status moves for reasons that are not yours: `tooling`;
 - a named symbol is gone, or the brief is otherwise wrong about the tree: `definition`;
 - a verification command fails outside this task's scope: `trunk` when the same check is
-  red on the base, else `tooling` when the tool itself is broken.
+  red on the base, else `tooling` when the tool itself is broken;
+- a host credential, subscription, spending limit, or host setting outside the repository
+  is missing: `access`.

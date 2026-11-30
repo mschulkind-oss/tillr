@@ -150,6 +150,7 @@ var Rules = map[string]Rule{
 	"trunk-rewritten":    {"needs you", "trunk", "restore the trunk's history"},
 	"trunk-broken":       {"waits on work", "trunk", "the trunk fixer to land, or a heavy proof green past its red commit"},
 	"trunk-unproved":     {"waits on work", "trunk", "the heavy runner; prove the trunk"},
+	"obstacle-access":    {"needs you", "queue", "the owner; grant the access or answer with tillr drain retry, or close the item"},
 	"obstacle-owner":     {"needs you", "queue", "the owner; answer the question with tillr drain retry, or close the item"},
 
 	"blocker-landing-not-on-trunk": {"needs you", "trunk", "the owner; restore the named landing to the trunk, or map its replacement with tillr drain accept-rewrite"},

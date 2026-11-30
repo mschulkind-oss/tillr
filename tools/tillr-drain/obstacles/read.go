@@ -54,6 +54,22 @@ func NewHold(itemID, runID, kind string, rawFields map[string]string, checks []s
 		AllowedPaths: append([]string(nil), allowedPaths...),
 	}
 	switch kind {
+	case "access":
+		missing := OneLine(fields["MISSING"])
+		ev := FirstLine(fields["EVIDENCE"])
+		h.Mover = "owner"
+		if missing != "" && ev != "" {
+			h.Reason = missing + " (" + ev + ")"
+		} else if missing != "" {
+			h.Reason = missing
+		} else {
+			h.Reason = ev
+		}
+		if runID != "" {
+			h.Action = "grant the access or answer with tillr drain retry --item " + itemID + " --run " + runID + " --by <who> --why <reason>, or close the item (tillr item close --item " + itemID + ")"
+		} else {
+			h.Action = "grant the access or answer and retry the item, or close the item (tillr item close --item " + itemID + ")"
+		}
 	case "owner":
 		q := OneLine(fields["QUESTION"])
 		h.Mover = "owner"
@@ -121,7 +137,7 @@ func NewHold(itemID, runID, kind string, rawFields map[string]string, checks []s
 // ReasonCode answers the planner hold reason for this obstacle kind.
 func (h Hold) ReasonCode() string {
 	switch h.Kind {
-	case "owner", "trunk", "tooling", "seat", "definition":
+	case "access", "owner", "trunk", "tooling", "seat", "definition":
 		return "obstacle-" + h.Kind
 	default:
 		return "obstacle-definition"
@@ -149,6 +165,12 @@ func (h Hold) MoverText() string {
 // refiling work when the item already has a landing receipt.
 func (h Hold) WithoutCloseRemedy() Hold {
 	switch h.Kind {
+	case "access":
+		if h.RunID != "" {
+			h.Action = "grant the access or answer with tillr drain retry --item " + h.ItemID + " --run " + h.RunID + " --by <who> --why <reason>"
+		} else {
+			h.Action = "grant the access or answer and retry the item"
+		}
 	case "owner":
 		if h.RunID != "" {
 			h.Action = "answer the question with tillr drain retry --item " + h.ItemID + " --run " + h.RunID + " --by <who> --why <reason>"
@@ -461,7 +483,7 @@ func foldObstacleEvents(r *store.Reader, events []event.Event) (map[string]Hold,
 				delete(active, id)
 				continue
 			case "in-queue":
-				if h.Kind == "owner" {
+				if h.Kind == "owner" || h.Kind == "access" {
 					delete(active, id)
 					released[id] = h.RunID
 					continue

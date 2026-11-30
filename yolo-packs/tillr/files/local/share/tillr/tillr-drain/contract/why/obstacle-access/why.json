@@ -1,0 +1,51 @@
+{
+  "definition": "git-landing",
+  "event_head_seq": 3,
+  "lanes": [
+    "lane-1"
+  ],
+  "rows": [
+    {
+      "place": 1,
+      "item_id": "held",
+      "state": "in-queue",
+      "position": "held",
+      "reason": "obstacle-access",
+      "why": "obstacle-access: host credential for test registry (exit 1: no credentials configured)",
+      "class": "needs you",
+      "where": "queue",
+      "mover": "owner; grant the access or answer with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)",
+      "since": "current plan",
+      "class_source": "planner",
+      "waiting_on": [],
+      "decision": {
+        "position": "held",
+        "transition": "none",
+        "transition_id": "transition-held-a1-held",
+        "attempt": 1,
+        "from": "held",
+        "decision_id": "decision-held-a1-held-2f6e35d6a587e53253170f54a663d1866a30fc849fa5f45fa33f6b03d8c045ca",
+        "item_id": "held",
+        "action": "hold",
+        "reason": "obstacle-access"
+      }
+    }
+  ],
+  "summary": {
+    "lanes_busy": 0,
+    "lanes_reserved": 0,
+    "lanes_workers": 0,
+    "lanes_examining": 0,
+    "lanes_offered": 1,
+    "running": 0,
+    "could_run": 0,
+    "held": {
+      "obstacle-access": 1
+    },
+    "owner_waiting": 1,
+    "drain_next": 0,
+    "design_next": 0,
+    "operator_next": 0,
+    "hand_actions": {}
+  }
+}

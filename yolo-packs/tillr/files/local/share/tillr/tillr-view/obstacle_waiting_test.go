@@ -81,6 +81,17 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 	}
 	specs := []spec{
 		{
+			itemID:     "item-request-access",
+			runID:      "run-access-1",
+			kind:       "access",
+			fields:     map[string]string{"MISSING": "AWS_PROFILE host credential", "EVIDENCE": "exit 253: no credentials"},
+			wantReason: "obstacle-access",
+			wantClass:  "needs you",
+			wantWhere:  "queue",
+			wantWhySub: []string{"obstacle-access:", "AWS_PROFILE host credential (exit 253: no credentials)"},
+			wantMover:  "owner; grant the access or answer with tillr drain retry",
+		},
+		{
 			itemID:     "item-request-owner",
 			runID:      "run-owner-1",
 			kind:       "owner",
@@ -148,6 +159,10 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			state = "blocked"
 			waitingJSON = `{"waiter":"owner","reason":"Should unknown flags exit 2 or 64?"}`
 			underlying = "in-queue"
+		} else if sp.kind == "access" {
+			state = "blocked"
+			waitingJSON = `{"waiter":"owner","reason":"AWS_PROFILE host credential (exit 253: no credentials)"}`
+			underlying = "in-queue"
 		}
 		execSQL(`INSERT INTO items (item_id, title, body_ref, state, waiting_on, underlying_state, design_doc, updated_at, allowed_paths)
 			VALUES (?, ?, '', ?, ?, ?, '', ?, ?)`,
@@ -166,10 +181,14 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if sp.kind == "owner" {
+		if sp.kind == "owner" || sp.kind == "access" {
+			rawReason, err := json.Marshal(hold.Reason)
+			if err != nil {
+				t.Fatal(err)
+			}
 			execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 				VALUES (?, 'item.update', 'item', ?, ?)`,
-				1300+i, sp.itemID, `{"state":"blocked","waiting_on":{"waiter":"owner","reason":"Should unknown flags exit 2 or 64?"}}`)
+				1300+i, sp.itemID, `{"state":"blocked","waiting_on":{"waiter":"owner","reason":`+string(rawReason)+`}}`)
 		}
 		execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 			VALUES (?, ?, 'item', ?, ?)`,
@@ -224,7 +243,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		if err := printWaiting(&out, rows); err != nil {
 			t.Fatal(err)
 		}
-		wantSummary := "summary: owner-waiting 1; next [drain=1, design seat=0, operator=3]"
+		wantSummary := "summary: owner-waiting 2; next [drain=1, design seat=0, operator=3]"
 		if !strings.Contains(out.String(), wantSummary) {
 			t.Fatalf("%s summary mismatch:\ngot:\n%s\nwant substring: %s", mode, out.String(), wantSummary)
 		}
@@ -261,6 +280,10 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 				if proj.State != "blocked" || proj.Underlying != "owner: Should unknown flags exit 2 or 64?" || len(proj.WaitingOn) != 1 || proj.WaitingOn[0] != "owner" {
 					t.Fatalf("owner item projection = %+v", proj)
 				}
+			} else if it.ItemID == "item-request-access" {
+				if proj.State != "blocked" || proj.Underlying != "owner: AWS_PROFILE host credential (exit 253: no credentials)" || len(proj.WaitingOn) != 1 || proj.WaitingOn[0] != "owner" {
+					t.Fatalf("access item projection = %+v", proj)
+				}
 			} else if proj.State != "in_queue" || len(proj.WaitingOn) != 0 {
 				t.Fatalf("non-owner item %s projection = %+v, want in_queue with no waiter", it.ItemID, proj)
 			}
@@ -272,10 +295,13 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 	}
 	rs.Close()
 
-	// 5. Clearing owner blocked state releases the hold in plan and view.
-	execSQL(`UPDATE items SET state='in-queue', waiting_on='', underlying_state='' WHERE item_id='item-request-owner'`)
+	// 5. Clearing owner and access blocked state releases both holds in plan and view.
+	execSQL(`UPDATE items SET state='in-queue', waiting_on='', underlying_state='' WHERE item_id IN ('item-request-owner', 'item-request-access')`)
 	execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 		VALUES (2000, 'item.update', 'item', 'item-request-owner', '{"state":"in-queue","allowed_paths":["tools/item-owner/"]}')`)
+	execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
+		VALUES (2001, 'item.update', 'item', 'item-request-access', '{"state":"in-queue","allowed_paths":["tools/item-access/"]}')`)
 	delete(wantHolds, "item-request-owner")
-	assertAgreesWithPlan(t, storePath, "after owner unblock", wantHolds, 1)
+	delete(wantHolds, "item-request-access")
+	assertAgreesWithPlan(t, storePath, "after owner and access unblock", wantHolds, 2)
 }

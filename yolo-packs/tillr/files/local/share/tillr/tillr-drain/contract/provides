@@ -8,6 +8,7 @@ name-set obstacle-kinds names/obstacle-kinds.txt
 record why-answer why/empty-queue/why.json
 record why-answer why/full-queue/why.json
 record why-answer why/no-policy/why.json
+record why-answer why/obstacle-access/why.json
 record why-answer why/obstacle-definition/why.json
 record why-answer why/obstacle-delivery/why.json
 record why-answer why/obstacle-owner/why.json

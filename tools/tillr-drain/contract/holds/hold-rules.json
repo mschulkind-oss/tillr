@@ -426,6 +426,12 @@
     "mover": "the owner"
   },
   {
+    "reason": "obstacle-access",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "the owner; grant the access or answer with tillr drain retry, or close the item"
+  },
+  {
     "reason": "obstacle-definition",
     "class": "needs you",
     "where": "queue",

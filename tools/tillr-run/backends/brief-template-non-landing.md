@@ -101,6 +101,7 @@ the one that holds:
 | `tooling` | A tool or the harness is defective: a hung command, a broken adapter, a missing binary | `COMMAND:` the command; `EVIDENCE:` its output; `PATHS:` the tool's paths | The loop records the tooling defect |
 | `seat` | You made the attempt, and it shows the task exceeds what this model can do | `TRIED:` the attempt you made and what its checks showed; `MISSING:` what you could not do | The item moves to a stronger model or design seat |
 | `owner` | A decision only the owner can make | `QUESTION:` the question | The design seat answers it from the documents, or asks the owner |
+| `access` | Access outside the repository is missing: a host credential, subscription, spending limit, or host setting | `MISSING:` what access outside the repository is needed and what needs it; `EVIDENCE:` the command output or refusal showing it is missing | The item is held for the owner in the same pass with your words as the question, and no design run is dispatched |
 
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
@@ -118,4 +119,5 @@ There is no stop other than completing the work and the obstacles in **Report sh
 
 - a required input or tool is missing or broken: `tooling`;
 - the item's own words contradict the inputs or workspace: `definition`;
-- a decision only the owner can make blocks progress: `owner`.
+- a decision only the owner can make blocks progress: `owner`;
+- a host credential, subscription, spending limit, or host setting outside the repository is missing: `access`.

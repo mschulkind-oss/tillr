@@ -446,6 +446,14 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 		c.BlockedCriteria = []string{"not stated in report"}
 	}
 	obstacle := parseObstacle(text)
+	if obstacle.Kind == ObstacleAccess {
+		if obstacle.Problem == "" && IsTrunkFixer(d.ItemID) {
+			if closed, err := l.closeFixerThatNoLongerReproduces(ctx, d, text); err != nil || closed {
+				return err
+			}
+		}
+		return l.recordObstacleHold(ctx, d, obstacle)
+	}
 	if err := l.snapshotConflictProvenance(ctx, &c, obstacle, text, isRequest); err != nil {
 		return err
 	}

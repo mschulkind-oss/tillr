@@ -219,6 +219,8 @@ func contractPolicy(t *testing.T) *drain.Policy {
 
 func obstacleFields(kind string) (map[string]string, []string) {
 	switch kind {
+	case drain.ObstacleAccess:
+		return map[string]string{"MISSING": "host credential for test registry", "EVIDENCE": "exit 1: no credentials configured"}, nil
 	case drain.ObstacleOwner:
 		return map[string]string{"QUESTION": "which of the two designs?"}, nil
 	case drain.ObstacleTrunk:

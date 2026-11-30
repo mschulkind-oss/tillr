@@ -34,6 +34,7 @@ const (
 
 // ObstacleRequired maps each closed obstacle kind to its required uppercase field names.
 var ObstacleRequired = map[string][]string{
+	"access":     {"MISSING", "EVIDENCE"},
 	"definition": {"CRITERIA", "EVIDENCE"},
 	"trunk":      {"CHECKS", "BASE"},
 	"tooling":    {"COMMAND", "EVIDENCE", "PATHS"},

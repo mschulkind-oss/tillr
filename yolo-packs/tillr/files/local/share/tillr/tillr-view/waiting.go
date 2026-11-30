@@ -1250,7 +1250,7 @@ func normalizeWaitingMover(row *waitingRow) {
 	if strings.HasPrefix(row.Why, "owner-only-owed: ") {
 		return
 	}
-	if strings.HasPrefix(row.Why, "obstacle-owner:") && strings.HasPrefix(row.Mover, "owner;") {
+	if (strings.HasPrefix(row.Why, "obstacle-owner:") || strings.HasPrefix(row.Why, "obstacle-access:")) && strings.HasPrefix(row.Mover, "owner;") {
 		return
 	}
 	if strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-") {
@@ -1297,7 +1297,7 @@ func printWaiting(w io.Writer, rows []waitingRow) error {
 			} else {
 				operator++
 			}
-		case (strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-")) || (strings.HasPrefix(row.Why, "obstacle-owner:") && strings.HasPrefix(row.Mover, "owner;")):
+		case (strings.HasPrefix(row.Mover, "owner; answer ") && strings.Contains(row.Mover, "#OQ-")) || ((strings.HasPrefix(row.Why, "obstacle-owner:") || strings.HasPrefix(row.Why, "obstacle-access:")) && strings.HasPrefix(row.Mover, "owner;")):
 			owner++
 		case strings.HasPrefix(row.Mover, "design seat;") || strings.Contains(row.Mover, "design seat"):
 			design++

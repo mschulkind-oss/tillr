@@ -20,6 +20,8 @@ test("call-suspends settles complete obstacles and nudges plain or incomplete st
 		return handlers.agent_before_settle({ entries: [], outcome: "completed" });
 	}
 	assert.equal(await end("OBSTACLE: owner\nQUESTION: Which option?\nRESULT: blocked"), undefined);
+	assert.equal(await end("OBSTACLE: access\nMISSING: AWS_PROFILE host credential\nEVIDENCE: Unable to locate credentials\nRESULT: blocked"), undefined);
+	assert.match((await end("OBSTACLE: access\nMISSING: AWS_PROFILE\nRESULT: blocked")).entries[0].content, /EVIDENCE/);
 	assert.match((await end("OBSTACLE: owner\nRESULT: blocked")).entries[0].content, /QUESTION/);
 	assert.match((await end("OBSTACLE: seat\nTRIED: Read files\nMISSING: Implementation\nRESULT: blocked")).entries[0].content, /unchanged from the base/);
 	assert.match((await end("RESULT: done")).entries[0].content, /Call `land`/);

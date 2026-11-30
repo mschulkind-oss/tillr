@@ -89,7 +89,7 @@ var generalHolds = map[string]string{
 	ReasonJudgeBlocked: "", ReasonJudgeDefective: "",
 	ReasonJudgeDefectiveMismatch: "", ReasonJudgeCloseRefused: "",
 	ReasonPiExtensionsBuildFailed: "",
-	ReasonObstacleOwner:           "", ReasonObstacleTooling: "",
+	ReasonObstacleAccess:          "", ReasonObstacleOwner: "", ReasonObstacleTooling: "",
 	ReasonObstacleSeat: "", ReasonObstacleDefinition: "",
 	ReasonIcebox: "", ReasonNeedsCompanionPlanSlice: "", ReasonWaitsOnPieces: "",
 	ReasonSplitCallDesign: "",

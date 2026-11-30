@@ -31,10 +31,11 @@ func (l *Loop) laneAttempted(ctx context.Context, lane, mainSHA string) bool {
 	return err != nil || len(paths) > 0
 }
 
-// routeObstacle takes a complete obstacle the loop acts on itself: trunk, tooling and seat.
-// It answers false for a kind the blocked route takes (reportedBlock): definition
-// and owner go to the design seat, or to the owner for a generated repair item, and so do a
-// generated item's tooling obstacle and a seat obstacle past the end of the escalation list.
+// routeObstacle takes a complete obstacle the loop acts on itself: delivery, trunk, tooling and seat.
+// It answers false for a kind the blocked route takes (reportedBlock): access holds directly for
+// the owner with no design run, and definition and owner go to the design seat, or to the owner
+// for a generated repair item, and so do a generated item's tooling obstacle and a seat obstacle
+// past the end of the escalation list.
 func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, lane, tick, mainSHA string, o Obstacle, result *LoopResult) (laneOutcome, bool) {
 	if o.Kind == ObstacleDelivery && o.Problem == "" {
 		target := l.laneTarget(lane)

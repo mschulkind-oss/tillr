@@ -294,6 +294,8 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			}
 			if h.Kind == ObstacleOwner && h.Fields["QUESTION"] != "" {
 				recordQuestion(h.RunID, h.Fields["QUESTION"])
+			} else if h.Kind == ObstacleAccess && h.Reason != "" {
+				recordQuestion(h.RunID, h.Reason)
 			}
 		}
 		if err := hRows.Err(); err != nil {
@@ -364,6 +366,8 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				}
 				if obs := parseObstacle(string(raw)); obs.Kind == ObstacleOwner && obs.Field("QUESTION") != "" {
 					recordQuestion(br.SupersedesRunID, obs.Field("QUESTION"))
+				} else if obs.Kind == ObstacleAccess && obs.Field("MISSING") != "" {
+					recordQuestion(br.SupersedesRunID, obstacles.NewHold(itemID, br.SupersedesRunID, obs.Kind, obs.Fields, nil, "", nil).Reason)
 				}
 			}
 		}

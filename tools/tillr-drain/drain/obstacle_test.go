@@ -68,7 +68,7 @@ func TestEachDesignKindCarriesItsOwnInstruction(t *testing.T) {
 		}
 		seen[text] = true
 	}
-	for _, kind := range []string{ObstacleTrunk, ObstacleTooling} {
+	for _, kind := range []string{ObstacleTrunk, ObstacleTooling, ObstacleAccess} {
 		if obstacleDesignInstruction(Obstacle{Kind: kind}) != "" {
 			t.Fatalf("%s is the loop's to act on, not the design seat's", kind)
 		}
@@ -91,7 +91,7 @@ func TestRequestObstacleDesignInstructionCarriesProvenanceRule(t *testing.T) {
 		}
 		seen[text] = true
 	}
-	for _, kind := range []string{ObstacleTrunk, ObstacleTooling} {
+	for _, kind := range []string{ObstacleTrunk, ObstacleTooling, ObstacleAccess} {
 		if requestObstacleDesignInstruction(Obstacle{Kind: kind}) != "" {
 			t.Fatalf("%s is the loop's to act on, not the design seat's", kind)
 		}

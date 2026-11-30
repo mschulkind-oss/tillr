@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 )
 
 const (
+	ReasonObstacleAccess     = "obstacle-access"
 	ReasonObstacleOwner      = "obstacle-owner"
 	ReasonObstacleTrunk      = "obstacle-trunk"
 	ReasonObstacleTooling    = "obstacle-tooling"
@@ -211,6 +213,72 @@ func (l *Loop) classifyTrunkObstacle(ctx context.Context, obs Obstacle) (trunkOb
 	}, nil
 }
 
+func accessMissingEntries(raw string) []string {
+	var out []string
+	for _, entry := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' }) {
+		if item := strings.Trim(strings.TrimSpace(entry), "`\"'"); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func existingInDir(dir, entry string) bool {
+	if dir == "" {
+		return false
+	}
+	var resolved string
+	if filepath.IsAbs(entry) {
+		clean := filepath.Clean(entry)
+		rel, err := filepath.Rel(dir, clean)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(filepath.ToSlash(rel), "../") {
+			return false
+		}
+		resolved = clean
+	} else {
+		clean := filepath.Clean(entry)
+		if clean == "." || clean == ".." || strings.HasPrefix(filepath.ToSlash(clean), "../") {
+			return false
+		}
+		resolved = filepath.Join(dir, clean)
+	}
+	_, err := os.Stat(resolved)
+	return err == nil
+}
+
+func (l *Loop) invalidAccessObstacle(ctx context.Context, laneID string, obs Obstacle) (string, error) {
+	entries := accessMissingEntries(obs.Field("MISSING"))
+	if len(entries) == 0 {
+		return "", nil
+	}
+	proof, other, err := l.gateCheckInventory(ctx)
+	if err != nil {
+		return "", err
+	}
+	target := ""
+	if laneID != "" {
+		target = l.laneTarget(laneID)
+	}
+	var rejected []string
+	for _, entry := range entries {
+		if len(strings.Fields(entry)) != 1 {
+			continue
+		}
+		switch {
+		case proof[entry] || other[entry] != "":
+			rejected = append(rejected, fmt.Sprintf("%q is a repository gate check, not access outside the repository", entry))
+		case existingInDir(target, entry) || existingInDir(l.cfg.Root, entry):
+			rejected = append(rejected, fmt.Sprintf("%q is a path inside the repository, not access outside it", entry))
+		}
+	}
+	return strings.Join(rejected, "; "), nil
+}
+
+func invalidAccessObstacleDetail(obs Obstacle, reason string) string {
+	return "The run's access obstacle did not name missing access outside the repository in MISSING: " + obs.Field("MISSING") +
+		" (" + reason + "). Use `access` only for credentials, subscriptions, spending limits, or host settings outside the repository; use `trunk` when the base is red on a trunk check, `tooling` when an in-repository tool or harness is defective, or `definition` when the item's words contradict the tree. " + ObstacleContract
+}
+
 func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle) error {
 	baseSHA := d.NodeBaseSHA
 	if baseSHA == "" && d.LaneID != "" {
@@ -226,6 +294,28 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 	headSHA := ""
 	if d.LaneID != "" {
 		headSHA = l.headOf(ctx, d.LaneID)
+	}
+	if obs.Kind == ObstacleAccess {
+		if obs.Problem != "" {
+			l.reportf("loop: %s named an incomplete access obstacle (%s): returned to its worker\n", d.ItemID, obs.Problem)
+			return l.recordRefusal(ctx, Candidate{
+				ItemID: d.ItemID, RunID: runID, LaneID: d.LaneID,
+				Worktree: l.laneTarget(d.LaneID), BaseSHA: baseSHA, HeadSHA: headSHA,
+				RefusalDetail: missingOutputDetail(obs.Problem),
+			}, RefusalNoOp)
+		}
+		invalid, err := l.invalidAccessObstacle(ctx, d.LaneID, obs)
+		if err != nil {
+			return err
+		}
+		if invalid != "" {
+			l.reportf("loop: %s named an invalid access obstacle (%s): returned to its worker\n", d.ItemID, invalid)
+			return l.recordRefusal(ctx, Candidate{
+				ItemID: d.ItemID, RunID: runID, LaneID: d.LaneID,
+				Worktree: l.laneTarget(d.LaneID), BaseSHA: baseSHA, HeadSHA: headSHA,
+				RefusalDetail: invalidAccessObstacleDetail(obs, invalid),
+			}, RefusalNoOp)
+		}
 	}
 	var checks []string
 	if obs.Kind == ObstacleTrunk {
@@ -273,7 +363,7 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 		if err := requireHold(tx.Reader(), hold.ReasonCode()); err != nil {
 			return err
 		}
-		if obs.Kind == ObstacleOwner {
+		if obs.Kind == ObstacleOwner || obs.Kind == ObstacleAccess {
 			if _, err := item.SetState(ctx, tx, d.ItemID, StateBlocked, at, item.WaitingOn{
 				Waiter: "owner",
 				Reason: hold.Reason,
@@ -297,6 +387,9 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 	})
 	if err == nil {
 		l.reportf("loop: %s held %s (%s): %s\n", d.ItemID, hold.ReasonCode(), hold.Mover, hold.Reason)
+		if IsRemoteSyncItem(d.ItemID) && hold.Mover == "owner" {
+			l.escalateRemoteSyncPushState(ctx, d.ItemID, "owner", obs.Kind)
+		}
 	}
 	return err
 }

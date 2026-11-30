@@ -2,9 +2,9 @@
 title: "What the operator settled without the owner is settled inside tillr: seven kinds of hand action, and who takes each"
 status: in-review
 stage: DESIGN
-updated: 2026-11-24
+updated: 2026-11-30
 tags: [tillr, drain, operator, holds, faults, design]
-summary: "The owner ruled that a problem the operating agent could solve without him goes to a similarly responsible agent, process or ticket inside tillr, and not to the operating agent. This design sorts the operator's hand actions into seven kinds and gives each one of three takers inside tillr: the drain when a recorded fact decides, the design seat when an item's words or shape must be judged, and a filed defect item when tillr itself is wrong. It lists what stays with the owner. Everything but his quoted words is the designer's decision. Three questions are open. Only the `no_change` close and defect filing for document-backed items are built."
+summary: "The owner ruled that a problem the operating agent could solve without him goes to a similarly responsible agent, process or ticket inside tillr, and not to the operating agent. This design sorts the operator's hand actions into seven kinds and gives each one of three takers inside tillr: the drain when a recorded fact decides, the design seat when an item's words or shape must be judged, and a filed defect item when tillr itself is wrong. It lists what stays with the owner, including direct same-pass owner holds (`OBSTACLE: access`, `D-OD13`) when access outside the repository is missing. Everything but his quoted words is the designer's decision. Three questions are open. Only the `no_change` close, defect filing for document-backed items, and `OBSTACLE: access` (`D-OD13`) are built."
 next: "Rule OQ-OD1, OQ-OD2 and OQ-OD3. Slices 1 to 9 and 11 of Section 12 wait on none of them and can be filed now."
 depends-on:
   - landing-principles.md
@@ -17,7 +17,7 @@ vantage:
 
 # What the operator settled without the owner is settled inside tillr
 
-**Status:** Not built, with two exceptions: an investigation that finds nothing to change closes through `verify` ([§5.3](#53-an-item-whose-fix-already-landed)), and a `tooling` obstacle on a document-backed item files a defect item ([§3](#3-what-exists-today)). The owner's statement quoted in [§1](#1-the-ruling) is the only ruling written here; every other decision is the designer's and is marked so in the [Decision Ledger](#decision-ledger).
+**Status:** Not built, with three exceptions: an investigation that finds nothing to change closes through `verify` ([§5.3](#53-an-item-whose-fix-already-landed)), a `tooling` obstacle on a document-backed item files a defect item ([§3](#3-what-exists-today)), and an `access` obstacle waiting on access outside the repository holds the item for the owner in the same pass with no design run ([§6.1](#61-reporting-a-wait-on-access-outside-the-repository-d-od13); `D-OD13`, a designer's decision from an operator request, measured on 2026-11-30 by `go -C tools/tillr-drain test ./drain -run '^TestAccessObstacle'` and `go -C tools/tillr-view test . -run '^TestObstacleHolds'`, both passing). The owner's statement quoted in [§1](#1-the-ruling) is the only ruling written here; every other decision is the designer's (`D-OD13` from an operator request) and is marked so in the [Decision Ledger](#decision-ledger).
 
 > **In short.** Every decision the operator takes by hand has one of three natural takers inside tillr: the drain, when a recorded fact decides it; the design seat, when an item's words or shape must be judged; and a filed defect item, when tillr itself is wrong. The operator keeps none of them, and the owner keeps only what changes what he asked for.
 
@@ -31,14 +31,14 @@ vantage:
 
 **Needs your ruling:** [OQ-OD1](#OQ-OD1) (may a tillr program repair its own stuck state), [OQ-OD2](#OQ-OD2) (what tillr does when no ordered work remains), [OQ-OD3](#OQ-OD3) (which seat takes these decisions).
 
-**Awaits your review:** the designer's decisions `D-OD1` to `D-OD12` in the [Decision Ledger](#decision-ledger).
+**Awaits your review:** the designer's decisions `D-OD1` to `D-OD13` (`D-OD13` from an operator request) in the [Decision Ledger](#decision-ledger).
 
 **Reads with:** [landing principles](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr) (where the ruling is recorded as a principle), [the split design](./tillr-item-split.md) (which owns the second kind whole), [the unattended-drain design](./unattended-drain.md#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves) (whose seventh rule this design fills in), and [the judge and lifecycle design](./tillr-judge-and-lifecycle.md) (how a worker's ending and a design run's ending move an item).
 
 **Words.** [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, criterion, candidate, lane, seat and verdict. [The unattended-drain design](./unattended-drain.md#2-terms) defines drain, hold, mover, fixer and operator. These are used here:
 
 - **Hand action** *(coined here)*: a change to the store or the working tree that the operator makes with a command, as opposed to one a tillr program makes while it runs.
-- **Obstacle**: one of the five named reasons a worker may end without a commit: `definition`, `trunk`, `tooling`, `seat` and `owner` ([the drain's reference](../../tools/tillr-drain/README.md#a-worker-ends-with-its-commit-or-a-named-obstacle)).
+- **Obstacle**: one of the seven named reasons a worker may end without a commit: `definition`, `trunk`, `tooling`, `seat`, `owner`, `access` and `delivery` ([the drain's reference](../../tools/tillr-drain/README.md#a-worker-ends-with-its-commit-or-a-named-obstacle)).
 - **Fault**: a recorded failure of tillr's own machinery that holds one item ([the drain's reference](../../tools/tillr-drain/README.md#faults-that-hold-one-item)).
 - **Clearing fact** *(coined here)*: the recorded fact that ends a fault, which is either a named check being green at a commit that contains a named commit, or a named item having landed.
 - **Closing check**: the read-only verification of an item's own criteria against the trunk, defined in [the split design](./tillr-item-split.md#75-when-the-parent-is-finished).
@@ -87,8 +87,8 @@ The 34 closes and finishes each carry a reason the operator wrote. Read by reaso
 
 | Mechanism | What it does | Where the operator is still the mover |
 | :--- | :--- | :--- |
-| A worker's obstacle on an item backed by a design document | `definition` and `owner` go to the design seat, which answers from the documents or objects naming the owner ([`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9), [`D-JL11`](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)). `tooling` files one defect item keyed by its command, and the item waits on it (`fileDefectItem` in `tools/tillr-drain/drain/defect.go`) | — |
-| A worker's obstacle on a filed request | `trunk` waits on the drain, `owner` on the owner | `tooling`, `seat`, and `definition` when no design seat is mapped, each set `Mover = "operator"` in `tools/tillr-drain/obstacles/read.go`. The worker's brief (`tools/tillr-run/backends/brief-template.md`) tells the worker something else: that for `tooling` "The loop files a defect item for the tool, and this item waits on it" |
+| A worker's obstacle on an item backed by a design document | `definition` and `owner` go to the design seat, which answers from the documents or objects naming the owner ([`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9), [`D-JL11`](./tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)). `access` holds for the owner in the same pass with no design run ([§6.1](#61-reporting-a-wait-on-access-outside-the-repository-d-od13), `D-OD13`). `tooling` files one defect item keyed by its command, and the item waits on it (`fileDefectItem` in `tools/tillr-drain/drain/defect.go`) | — |
+| A worker's obstacle on a filed request | `trunk` waits on the drain, and `owner` and `access` wait on the owner | `tooling`, `seat`, and `definition` when no design seat is mapped, each set `Mover = "operator"` in `tools/tillr-drain/obstacles/read.go`. The worker's brief (`tools/tillr-run/backends/brief-template.md`) tells the worker something else: that for `tooling` "The loop files a defect item for the tool, and this item waits on it" |
 | The per-item path list (`fence`) | Retired by the owner. The obstacle reader only releases `fence` holds that are in the store | — |
 | The table of hold reasons | Each reason declares its mover | `rg -n 'operator' tools/tillr-drain/holdrules/holdrules.go` finds seven reasons whose mover text names the operator: `backend-window`, `backend-closed`, `backend-missing`, `judge-backend-unavailable`, `infrastructure-repeat`, `verify-triage` and `repeating-call` |
 | A trunk obstacle | The drain releases the hold when the named checks are green, and records why (`drain.obstacle-hold-cleared`) | — |
@@ -247,6 +247,27 @@ A taker hands a decision to the owner only when it is one of these. The list is 
 
 Not on the list, and so never his: a technical reading of the tree, a division of work into parts, a diagnosis of a fault, a judgment that the trunk already satisfies an item, and the order in which a blocker and its waiters run.
 
+### 6.1 Reporting a wait on access outside the repository (D-OD13)
+
+*Designer's decision (`D-OD13`, from an operator request; not an owner ruling, and the owner may overturn it).*
+
+Item 5 above — credentials, subscriptions, spending limits, and host settings outside the repository — cannot be answered by reading or amending a design document inside the repository. On a document-backed item, `OBSTACLE: owner` dispatches a `design`-seat run first because many worker questions have answers in the repository's settled designs ([`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)). Sending a missing outside-access wait through `OBSTACLE: owner` therefore spends a `design` run only to repeat the worker's words back to the owner. `OBSTACLE: access` separates missing access outside the repository from design-answerable questions:
+
+- **How the worker reports the obstacle.** A worker that cannot proceed because access outside the repository is missing calls the `obstacle` ending tool with `kind: "access"`, `missing`, and `evidence` (`tools/tillr-run/backends/pi/obstacle.ts`, `tools/tillr-run/claude/landing.go`, `tools/tillr-run/native/ending.go`), or in footer mode ends with `RESULT: blocked`, `OBSTACLE: access`, `MISSING: <what access outside the repository is needed and what needs it>`, and `EVIDENCE: <the command output or refusal showing it is missing>` (`obstacleRequired` in `tools/tillr-drain/drain/obstacle.go`, `OBSTACLE_REQUIRED` in `tools/tillr-run/backends/pi/keep-going.ts`, and the obstacle table in `tools/tillr-run/backends/brief-template.md`).
+- **What the drain does with it.** In the same settlement pass (`reportedBlock` in `tools/tillr-drain/drain/blocked.go` calling `recordObstacleHold` in `tools/tillr-drain/drain/obstacle_hold.go`), the drain holds the item directly for the owner on every item shape — document-backed item, filed request, or generated repair — without writing an `item.conflict` event or planning or dispatching a `design`-seat run:
+  - It appends `drain.obstacle-hold` (`obstacles.NewHold` in `tools/tillr-drain/obstacles/read.go`) with `kind: "access"`, `mover: "owner"`, `reason_code: "obstacle-access"`, and `reason: "<MISSING> (<first line of EVIDENCE>)"`.
+  - It sets the item's state to `blocked` with `waiting_on: {waiter: "owner", reason: "<MISSING> (<first line of EVIDENCE>)"}`, placing the worker's words before the owner as the question in `tillr drain why` and `tillr view waiting` (`owner-waiting`).
+  - On a generated remote-sync item (`item-fix-remote-sync`), `escalateRemoteSyncPushState` records `owner` as the mover (`remoteSyncObstacleMover` in `tools/tillr-drain/drain/remote_sync.go`).
+- **What releases the hold.**
+  - *Granting the access or answering and retrying:* `tillr drain retry --item <id> --run <run> --by <who> --why <reason>` (`AuthorizeRetry` in `tools/tillr-drain/drain/retries.go`) records `drain.retry`, clears the `blocked` waiter back to `in-queue`, and quotes both the worker's `access` words and the recorded `--why` answer under `## Answered owner questions` in later briefs (`itemGuidanceBrief` in `tools/tillr-drain/drain/retry_brief.go`).
+  - *Unblocking the item to `in-queue`:* `tillr item state --item <id> --state in-queue` releases an `access` hold in `foldObstacleEvents` (`tools/tillr-drain/obstacles/read.go`), matching `owner`.
+  - *Closing an unlanded item:* `tillr item close --item <id>` closes the item when the owner decides not to grant the access; `WithoutCloseRemedy` (`tools/tillr-drain/obstacles/read.go`) omits the close remedy once the item has a final landing row.
+- **How wrong worker use is caught.** Four checks catch an incomplete or misclassified `access` claim without spending a `design` run:
+  1. *Missing required fields at the harness boundary:* omitting `MISSING` or `EVIDENCE` is rejected by the `obstacle` tool (`obstacle.ts`, `claude/landing.go`), nudged before settle by `keep-going.ts`, and returned to the worker as missing output (`RefusalNoOp`) if an incomplete footer report reaches `recordObstacleHold`.
+  2. *In-repository paths and gate checks returned to the worker:* `invalidAccessObstacle` in `tools/tillr-drain/drain/obstacle_hold.go` checks the comma- or newline-separated entries of `MISSING`. When an entry names a file or directory inside the repository worktree or root, or names a declared gate check ID from `gateCheckInventory`, `recordObstacleHold` refuses the run back to its worker (`recordRefusal` with `RefusalNoOp`) naming `trunk`, `tooling`, and `definition` instead of holding the owner.
+  3. *Identical-repeat guard:* if a returned worker repeats the same refused invalid `access` obstacle without changing its evidence, `repeatedEnding` (`tools/tillr-drain/drain/repeated_ending.go`) stops sending it back to the worker.
+  4. *Visible evidence and corrective retry on unneeded outside access:* when a worker names something outside the repository that the task did not actually need, `drain.obstacle-hold` fires the `drain-obstacle-hold` watch rule (`tools/tillr-watch/rules/drain-obstacle-hold.toml`), `tillr drain why` and `tillr view waiting` show `MISSING` and `EVIDENCE` verbatim, and `tillr drain retry --item <id> --run <run> --by <who> --why "<correction>"` sends the item back to work with the correction pinned under `## Answered owner questions`.
+
 ## 7. What the operator still does
 
 - **Relays the owner's words** into the queue, verbatim.
@@ -315,10 +336,12 @@ If that design gives the rewrite to a different seat, the row in [§5.1](#51-a-h
 | Clear a fault after it has stayed quiet for some time, or retry a set number of times | Rejected: the owner ruled out counts and time limits |
 | Tillr-watch clears faults and moves blockers | Rejected: the owner ruled that it applies no remedy |
 | Keep the operator as the mover and shorten the check-in | Rejected by the owner's words in [§1](#1-the-ruling) |
+| Route `OBSTACLE: access` through the `design` seat on document-backed items like `OBSTACLE: owner` | Rejected (`D-OD13`, designer's decision from an operator request): no design document inside the repository can supply a host credential, subscription, spending limit, or host setting outside it, so the design run spends tokens only to repeat the worker's words to the owner |
 
 | Risk | Mitigation |
 | :--- | :--- |
-| The design seat becomes the narrow point | Three kinds need no seat at all (3 for fixers, 6, and 4 when the clearing fact is recorded). How long holds wait on the seat is visible in the queue's reasons. [OQ-OD3](#OQ-OD3) lets the owner choose a different seat |
+| The design seat becomes the narrow point | Three kinds need no seat at all (3 for fixers, 6, and 4 when the clearing fact is recorded), and outside-access waits (`OBSTACLE: access`) bypass the seat ([§6.1](#61-reporting-a-wait-on-access-outside-the-repository-d-od13)). How long holds wait on the seat is visible in the queue's reasons. [OQ-OD3](#OQ-OD3) lets the owner choose a different seat |
+| A worker reports `OBSTACLE: access` for an in-repository problem or for outside access the task does not need | `invalidAccessObstacle` refuses in-repository paths and gate check IDs back to the worker as `RefusalNoOp`; required `EVIDENCE` surfaces false outside-access claims in `tillr view waiting` and `drain-obstacle-hold`, and `tillr drain retry --why` sends the item back with the correction pinned |
 | A defect item is filed for a tool that is sound | Its own worker tests the claim; the cost is one run |
 | A wrong diagnosis sends an item to wait on the wrong defect | The fault returns after the defect lands and goes back to the seat with both records |
 | The closing check passes work that does not satisfy the item | It is a verifier judging written criteria against a tree, the same bar as any landing. It replaces a reason typed by hand |
@@ -395,7 +418,7 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 
 ## Decision Ledger
 
-**Who decided each row.** `R-OD1` quotes the owner. Every other row is the designer's decision, made without him, and he may overturn it.
+**Who decided each row.** `R-OD1` quotes the owner. `D-OD1` to `D-OD12` are the designer's decisions, and `D-OD13` is the designer's decision from an operator request; none of `D-OD1` to `D-OD13` is an owner ruling, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -412,3 +435,4 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 | D-OD10 | **Designer's decision; the owner may overturn it.** Each source of ready work files its own. What happens when none remains is left to the owner in [OQ-OD2](#OQ-OD2) | 2026-11-21, designer | [§5.7](#57-ready-work-filed-when-no-item-waited-for-a-lane) | — |
 | D-OD11 | **Designer's decision; the owner may overturn it.** The seven things that are the owner's, and the statement that no hold reason reserves a decision for the operator. The operator keeps relaying, watching, and starting and stopping the drain, and no command is removed | 2026-11-21, designer | [§6](#6-what-is-the-owners), [§7](#7-what-the-operator-still-does) | — |
 | D-OD12 | **Designer's decision; the owner may overturn it.** The build is thirteen slices that each land alone, in the order of [§12](#12-the-build-in-slices-that-each-land-alone): the record first, then each taker | 2026-11-21, designer | [§12](#12-the-build-in-slices-that-each-land-alone) | — |
+| D-OD13 | **Designer's decision, from an operator request; not an owner ruling, and the owner may overturn it.** Add `OBSTACLE: access` requiring `MISSING` and `EVIDENCE` for missing access outside the repository (host credentials, subscriptions, spending limits, host settings). In the same pass (`reportedBlock` -> `recordObstacleHold`), hold the item for `owner` (`obstacle-access`, `state: "blocked"`, `waiting_on.waiter = "owner"`) with `<MISSING> (<EVIDENCE>)` as the question on every item shape without writing `item.conflict` or dispatching a `design` run. Release on `tillr drain retry` (quoting the worker's words and the answer under `## Answered owner questions`), `in-queue` unblock, or `tillr item close` (when unlanded); return incomplete fields and in-repository paths or gate check IDs in `MISSING` to the worker via `RefusalNoOp`. **Rejected:** reusing `OBSTACLE: owner` on document-backed items | 2026-11-30, designer, from an operator request | [§6.1](#61-reporting-a-wait-on-access-outside-the-repository-d-od13) | Built (`tools/tillr-drain`, `tools/tillr-run`, `tools/tillr-view`) |

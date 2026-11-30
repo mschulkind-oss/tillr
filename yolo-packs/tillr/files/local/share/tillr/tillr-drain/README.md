@@ -741,21 +741,27 @@ again. A claim without that evidence stays protected.
 A single-worker build run has two endings: its commit, or `RESULT: blocked` with a line
 `OBSTACLE: <kind>` and that kind's fields
 ([the design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-judge-and-lifecycle.md#45-what-a-worker-may-end-with-d-jl11)).
-An **obstacle** is one of five named reasons:
+An **obstacle** is one of seven named reasons:
 
 | Kind and fields | Route |
 | :--- | :--- |
-| `definition` (`CRITERIA`, `EVIDENCE`) | A design-seat conflict. |
+| `definition` (`CRITERIA`, `EVIDENCE`, optional `DECISIONS`) | A design-seat conflict. |
 | `owner` (`QUESTION`) | A design-seat conflict carrying the question; the design seat answers or objects `NEXT-ACTOR: owner`. |
+| `access` (`MISSING`, `EVIDENCE`) | Held for the owner in the same pass (`obstacle-access`, `waiting_on: owner`) with `<MISSING> (<EVIDENCE>)` as the question and no design run, on every item shape. |
 | `trunk` (`CHECKS`, `BASE`) | The named checks are replayed on the base and tip. All red: a trunk fixer is filed and the item waits on it. Red only on the base: the lane is rebased onto the tip and the session continues. |
 | `tooling` (`COMMAND`, `EVIDENCE`, `PATHS`) | A defect item `defect-<digest>`; the item holds as `tooling-defect` behind it. |
 | `seat` (`TRIED`, `MISSING`, and a change in the worktree) | `drain.seat-escalated` moves the item to the next backend on the policy's `escalate` list; past its end, a design-seat conflict. |
+| `delivery` (`FORK`) | Restages the item onto the named fork checkout from `bin/pi-forks.list`. |
 
 `RESULT: failed`, a blocked report without a complete obstacle, and a report with no footer
 are a missing output: with no commit the run is refused as `no-op` and returns to its
-worker. A filed request records `drain.obstacle-hold` instead of a conflict: `owner` holds
-on the owner with the question, `trunk` holds until a green proof covers the checks, and
-`tooling` and `seat` hold for the operator. Code:
+worker. An `access` obstacle whose `MISSING` names an in-repository path or a declared gate
+check ID is also refused as `no-op` and returned to its worker without holding the owner; a
+valid `access` hold releases on `tillr drain retry` (quoting the worker's words and the
+answer under `## Answered owner questions`), on unblocking the item to `in-queue`, or on
+`tillr item close` when unlanded. A filed request records `drain.obstacle-hold` instead of a
+conflict: `owner` and `access` hold on the owner, `trunk` holds until a green proof covers
+the checks, and `tooling` and `seat` hold for the operator. Code:
 [`drain/obstacle.go`](./drain/obstacle.go),
 [`drain/obstacle_route.go`](./drain/obstacle_route.go) and
 [`drain/obstacle_hold.go`](./drain/obstacle_hold.go).

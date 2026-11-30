@@ -27,6 +27,9 @@ import (
 //     plans or splits the item.
 //   - owner: a decision only the owner can make. The design seat answers it from the
 //     documents, or objects naming the owner with the question.
+//   - access: credentials, a subscription, a spending limit, or a host setting outside the
+//     repository is missing. The item is held for the owner in the same pass with the
+//     worker's words, and no design run is dispatched.
 //
 // Anything else is not an ending. `RESULT: failed`, a `blocked` report with no kind or
 // with a field missing, and a run that stops with neither commit nor obstacle are a
@@ -40,6 +43,7 @@ const ObstacleField = "OBSTACLE"
 // The obstacle kinds. The set is closed: a kind outside it is a missing output.
 // Note: `fence` was retired on 2026-11-19 when per-item allow-lists were replaced by the global deny-list.
 const (
+	ObstacleAccess     = "access"
 	ObstacleDefinition = "definition"
 	ObstacleTrunk      = "trunk"
 	ObstacleTooling    = "tooling"
@@ -50,6 +54,7 @@ const (
 
 // obstacleRequired is each kind's required fields, in the order a brief lists them.
 var obstacleRequired = map[string][]string{
+	ObstacleAccess:     {"MISSING", "EVIDENCE"},
 	ObstacleDefinition: {"CRITERIA", "EVIDENCE"},
 	ObstacleTrunk:      {"CHECKS", "BASE"},
 	ObstacleTooling:    {"COMMAND", "EVIDENCE", "PATHS"},
@@ -434,7 +439,7 @@ func missingOutputDetail(problem string) string {
 
 // ObstacleContract is the one statement of the worker's two endings, the text every
 // return to a worker carries.
-const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE, and optional DECISIONS: the IDs of the settled decisions it breaks, as `<id>, ...` or `<path>#<id>`) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
+const ObstacleContract = "A worker run has two endings. The goal is the commit, ending `RESULT: done`. The only other ending is `RESULT: blocked` with a line `OBSTACLE: <kind>` and that kind's fields: `definition` (CRITERIA, EVIDENCE, and optional DECISIONS: the IDs of the settled decisions it breaks, as `<id>, ...` or `<path>#<id>`) when the item's words are wrong or contradict the tree; `trunk` (CHECKS with exact trunk check IDs separated by commas or newlines, BASE) when the base is red and this change did not cause it; `tooling` (COMMAND, EVIDENCE, PATHS) when a tool or the harness is defective; `seat` (TRIED, MISSING) when an attempt you made and tested shows the task exceeds this model; `owner` (QUESTION) when only the owner can decide; `access` (MISSING, EVIDENCE) when credentials, a subscription, a spending limit, or a host setting outside the repository is missing; `delivery` (FORK, one fork name from bin/pi-forks.list, no comma or slash) when the change belongs in a fork checkout this run was not staged for. A merge conflict, a patch to reconcile, a failing test, a long suite and unfinished work are work to continue, not obstacles."
 
 // obstacleDesignInstruction is what the design seat is told to do with a worker's
 // obstacle, by kind, or "" for a report that names none.

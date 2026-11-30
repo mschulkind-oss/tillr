@@ -128,6 +128,22 @@
   "kind": "owner"
  },
  {
+  "name": "access complete",
+  "report": "OBSTACLE: access\nMISSING: AWS_PROFILE host credential for staging S3\nEVIDENCE: aws sts get-caller-identity exited 253: Unable to locate credentials\nRESULT: blocked",
+  "ending": true,
+  "kind": "access"
+ },
+ {
+  "name": "access missing evidence",
+  "report": "OBSTACLE: access\nMISSING: AWS_PROFILE host credential for staging S3\nRESULT: blocked",
+  "ending": false
+ },
+ {
+  "name": "access missing missing-line",
+  "report": "OBSTACLE: access\nEVIDENCE: aws sts get-caller-identity exited 253\nRESULT: blocked",
+  "ending": false
+ },
+ {
   "name": "delivery complete",
   "report": "OBSTACLE: delivery\nFORK: pi\nRESULT: blocked",
   "ending": true,

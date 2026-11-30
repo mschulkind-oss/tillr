@@ -134,6 +134,20 @@ func TestRequestObstacleHoldsRecordKindAndFields(t *testing.T) {
 		wantOpNext    int
 	}{
 		{
+			kind:          ObstacleAccess,
+			workflow:      "scout-then-build@v1",
+			body:          "OBSTACLE: access\nMISSING: AWS_PROFILE host credential for staging S3 bucket\nEVIDENCE: aws sts get-caller-identity exited 253: Unable to locate credentials\nRESULT: blocked\n",
+			wantReason:    ReasonObstacleAccess,
+			wantWhySub:    []string{"AWS_PROFILE host credential for staging S3 bucket (aws sts get-caller-identity exited 253: Unable to locate credentials)"},
+			wantMoverPref: "owner; ",
+			wantMoverSub:  "grant the access or answer with tillr drain retry",
+			wantClass:     "needs you",
+			wantWherePref: "queue",
+			wantWaiter:    "owner",
+			wantState:     StateBlocked,
+			wantOwnerWait: 1,
+		},
+		{
 			kind:          ObstacleOwner,
 			workflow:      "scout-then-build@v1",
 			body:          "OBSTACLE: owner\nQUESTION: Should the CLI print JSON or plain text by default?\nRESULT: blocked\n",
@@ -717,4 +731,262 @@ func TestTrunkObstacleGateCheckUnknownIDAndPlainCommand(t *testing.T) {
 			t.Fatalf("unrelated trunk proof released operator-held plain command: %+v", d)
 		}
 	})
+}
+
+// TestAccessObstacleHoldsForOwnerInSamePassWithNoDesignRun verifies that when a build
+// worker reports OBSTACLE: access — whether on a document-backed item (BodyRef != "")
+// where OBSTACLE: owner would dispatch a design run, or on a filed request — the item is
+// held for the owner in the same pass with the worker's words as the question, the run
+// count for the design seat is unchanged (0), and AuthorizeRetry releases the hold with
+// the worker's words and the owner's answer quoted in subsequent briefs.
+func TestAccessObstacleHoldsForOwnerInSamePassWithNoDesignRun(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		isRequest bool
+	}{
+		{name: "document-backed-build", isRequest: false},
+		{name: "filed-request-build", isRequest: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixture(t, "")
+			l.cfg.Policy.Backends["design-fixture"] = Backend{
+				Adapter: "fixture", Model: "design-model",
+			}
+			l.cfg.Policy.Seats["design"] = "design-fixture"
+
+			var id string
+			if tc.isRequest {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state='closed'`)
+					return err
+				})
+				id = fileFixtureRequestWith(t, f, "Upload fixture bundle to staging S3\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+			} else {
+				id = "item-b"
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id!='item-b'`)
+					return err
+				})
+			}
+
+			designRunCount := func(r *store.Reader) (int, error) {
+				var count int
+				err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE backend = 'design-fixture'`).Scan(&count)
+				return count, err
+			}
+
+			var beforeDesignRuns int
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var err error
+				beforeDesignRuns, err = designRunCount(r)
+				return err
+			})
+			if beforeDesignRuns != 0 {
+				t.Fatalf("initial design run count = %d, want 0", beforeDesignRuns)
+			}
+
+			const (
+				missingLine  = "AWS_PROFILE host credential for staging S3 bucket"
+				evidenceLine = "aws sts get-caller-identity exited 253: Unable to locate credentials"
+				wantQuestion = missingLine + " (" + evidenceLine + ")"
+			)
+			steps := &obstacleRequestSteps{
+				t: t, f: f,
+				report: func(req run.Request) (string, *landingOffer) {
+					if req.Backend == "design-fixture" {
+						t.Errorf("unexpected design-seat run dispatched: %+v", req)
+					}
+					return wrapExtractedReport(req.RunID, "OBSTACLE: access\nMISSING: "+missingLine+"\nEVIDENCE: "+evidenceLine+"\nRESULT: blocked\n"), nil
+				},
+			}
+			l.cfg.Steps = steps
+			result := &LoopResult{}
+
+			// Pass 1 dispatches the build run, and drainOwned settles its completion in that
+			// same pass — holding the item for the owner immediately with no design run.
+			if _, err := l.pass(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+			if len(steps.runs) != 1 {
+				t.Fatalf("runs after build dispatch = %v, want 1 build run", steps.runs)
+			}
+
+			checkSamePassOwnerHold := func() {
+				t.Helper()
+				fixtureRead(t, f, func(r *store.Reader) error {
+					afterDesignRuns, err := designRunCount(r)
+					if err != nil {
+						return err
+					}
+					if afterDesignRuns != beforeDesignRuns {
+						t.Fatalf("design-seat run count changed: got %d, want %d", afterDesignRuns, beforeDesignRuns)
+					}
+					var conflicts int
+					if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, item.ConflictKind, id).Scan(&conflicts); err != nil {
+						return err
+					}
+					if conflicts != 0 {
+						t.Fatalf("item.conflict count = %d, want 0 (no design conflict)", conflicts)
+					}
+					var state string
+					if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, id).Scan(&state); err != nil {
+						return err
+					}
+					if state != StateBlocked {
+						t.Fatalf("state = %q, want %q", state, StateBlocked)
+					}
+					waiting, _, err := item.ReadWaitingOn(r, id)
+					if err != nil {
+						return err
+					}
+					if waiting == nil || waiting.Waiter != "owner" || waiting.Reason != wantQuestion {
+						t.Fatalf("waiting_on = %+v, want waiter=owner reason=%q", waiting, wantQuestion)
+					}
+					active, _, err := obstacles.Read(r)
+					if err != nil {
+						return err
+					}
+					h, ok := active[id]
+					if !ok {
+						t.Fatalf("missing active obstacle hold for %s", id)
+					}
+					if h.Kind != ObstacleAccess || h.Mover != "owner" || h.ReasonCode() != ReasonObstacleAccess || h.Reason != wantQuestion {
+						t.Fatalf("hold = %+v, want kind=access mover=owner reason=%q", h, wantQuestion)
+					}
+					answer, err := Why(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+					if err != nil {
+						return err
+					}
+					if answer.Summary.OwnerWaiting != 1 || answer.Summary.DesignNext != 0 {
+						t.Fatalf("why summary = %+v, want owner_waiting=1 design_next=0", answer.Summary)
+					}
+					for _, row := range answer.Rows {
+						if row.ItemID != id {
+							continue
+						}
+						if row.Reason != ReasonObstacleAccess || !strings.HasPrefix(row.Mover, "owner; ") || !strings.Contains(row.Why, wantQuestion) {
+							t.Fatalf("why row = %+v, want reason=%s mover=owner why~=%q", row, ReasonObstacleAccess, wantQuestion)
+						}
+						return nil
+					}
+					t.Fatalf("missing why row for %s in %+v", id, answer.Rows)
+					return nil
+				})
+			}
+
+			// Verify immediately after the settlement pass (same pass) and after one more
+			// pass to confirm no design run is queued or dispatched later either.
+			checkSamePassOwnerHold()
+			if _, err := l.pass(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+			if len(steps.runs) != 1 {
+				t.Fatalf("extra runs dispatched while held on owner: %v", steps.runs)
+			}
+			checkSamePassOwnerHold()
+
+			// Release the hold via AuthorizeRetry and verify the item re-enters retry and
+			// carries the worker's access words and owner answer in itemGuidanceBrief.
+			const ownerAnswer = "AWS_PROFILE=staging-ci is now configured on the host."
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := AuthorizeRetry(ctx, tx, RetryRequest{
+					ItemID: id,
+					RunID:  steps.runs[0],
+					By:     "owner",
+					Why:    ownerAnswer,
+					At:     l.cfg.Now().UTC().Add(time.Minute),
+				})
+				return err
+			})
+			if d := planFor(t, l, id); d.Action != ActionRetry {
+				t.Fatalf("cleared access obstacle did not retry: %+v", d)
+			}
+			guidance, err := itemGuidanceBrief(ctx, f.storePath, id, f.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"## Answered owner questions", missingLine, ownerAnswer} {
+				if !strings.Contains(guidance, want) {
+					t.Errorf("guidance brief lacks %q:\n%s", want, guidance)
+				}
+			}
+		})
+	}
+}
+
+// TestAccessObstacleRejectsRepoPathAndGateCheck verifies that wrong worker use of
+// OBSTACLE: access — naming an existing repository path or a declared gate check in
+// MISSING: — returns the run to its worker as a no-op refusal without holding the owner
+// or dispatching a design-seat run.
+func TestAccessObstacleRejectsRepoPathAndGateCheck(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name        string
+		missingLine string
+		wantReason  string
+	}{
+		{
+			name:        "repo-path",
+			missingLine: "briefs/item-a.md",
+			wantReason:  "path inside the repository",
+		},
+		{
+			name:        "gate-check-id",
+			missingLine: "gate-budget-test",
+			wantReason:  "repository gate check",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, _ := workflowLoopFixture(t, "")
+			putTrunkObstacleChecks(t, f.root)
+			l.cfg.Policy.Backends["design-fixture"] = Backend{
+				Adapter: "fixture", Model: "design-model",
+			}
+			l.cfg.Policy.Seats["design"] = "design-fixture"
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id!='item-b'`)
+				return err
+			})
+
+			steps := &obstacleRequestSteps{
+				t: t, f: f,
+				report: func(req run.Request) (string, *landingOffer) {
+					return wrapExtractedReport(req.RunID, "OBSTACLE: access\nMISSING: "+tc.missingLine+"\nEVIDENCE: missing file\nRESULT: blocked\n"), nil
+				},
+			}
+			l.cfg.Steps = steps
+			result := &LoopResult{}
+			if _, err := l.pass(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+
+			d := planFor(t, l, "item-b")
+			if d.Action != ActionDispatch || d.Reason != ReasonReturned || d.Returned == nil {
+				t.Fatalf("expected worker return, got %+v", d)
+			}
+			if !strings.Contains(d.Returned.Detail, tc.wantReason) {
+				t.Fatalf("returned detail %q lacks %q", d.Returned.Detail, tc.wantReason)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				var designRuns, holds, conflicts int
+				if err := r.QueryRow(`SELECT COUNT(*) FROM runs WHERE backend = 'design-fixture'`).Scan(&designRuns); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, obstacles.HeldKind).Scan(&holds); err != nil {
+					return err
+				}
+				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, item.ConflictKind).Scan(&conflicts); err != nil {
+					return err
+				}
+				if designRuns != 0 || holds != 0 || conflicts != 0 {
+					t.Fatalf("designRuns=%d holds=%d conflicts=%d, want 0/0/0", designRuns, holds, conflicts)
+				}
+				return nil
+			})
+		})
+	}
 }
