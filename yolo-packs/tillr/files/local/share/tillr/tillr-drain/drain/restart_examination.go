@@ -100,6 +100,14 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 	})
 }
 
+// ownsExamination reports whether w's examination claim belongs to the loop process here.
+func ownsExamination(w *pendingWork, here *LoopOwner) bool {
+	if w.Examiner != nil {
+		return *w.Examiner == *here
+	}
+	return w.Examining && (w.Owner == nil || *w.Owner == *here)
+}
+
 func (l *Loop) isRunActive(runID string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -161,11 +169,23 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		runID       string
 		hasDeadline bool
 	}
+	type target struct {
+		w            *pendingWork
+		lane         leasedLane
+		laneHeld     bool // the item's lane row is leased to an inactive run
+		claimed      bool // a stranded examination claim of this loop
+		staleLease   bool // an unbounded lease of this run or an earlier ended run of the item
+		reclaimJudge bool
+	}
+	here, err := currentLoopOwner()
+	if err != nil {
+		return err
+	}
 	nowMS := l.cfg.Now().UTC().UnixMilli()
 	leased := map[string]leasedLane{}
-	judgeLeases := map[string]bool{}
-	var works map[string]*pendingWork
-	err := l.withPollReader(ctx, scope, func(r *store.Reader) error {
+	busy := map[string]bool{}
+	var targets []target
+	err = l.withPollReader(ctx, scope, func(r *store.Reader) error {
 		rows, err := r.Query(`SELECT lane_id, run_id, leased_until FROM lanes WHERE state=? AND run_id IS NOT NULL AND (leased_until IS NULL OR leased_until > ?)`, run.LaneStateLeased, nowMS)
 		if err != nil {
 			return err
@@ -177,7 +197,9 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				rows.Close()
 				return err
 			}
-			if !l.isRunActive(runID) {
+			if l.isRunActive(runID) {
+				busy[laneID] = true
+			} else {
 				leased[laneID] = leasedLane{runID: runID, hasDeadline: leasedUntil.Valid}
 			}
 		}
@@ -187,36 +209,52 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if len(leased) == 0 {
-			return nil
-		}
-		works, err = readPending(r)
+		works, err := readPending(r)
 		if err != nil {
 			return err
 		}
 		for _, w := range works {
-			if w.Done || w.Candidate == nil || w.Examining || w.Examiner != nil || w.Decision.RunRequest == nil {
+			if w.Done || w.Candidate == nil || w.Decision.RunRequest == nil {
 				continue
 			}
 			id := w.Decision.RunRequest.RunID
-			if l.isRunActive(id) {
+			if l.isRunActive(id) || busy[w.Decision.LaneID] {
 				continue
 			}
-			lane, ok := leased[w.Decision.LaneID]
-			if !ok || lane.runID == id {
-				continue
+			t := target{w: w}
+			t.lane, t.laneHeld = leased[w.Decision.LaneID]
+			if w.Examining || w.Examiner != nil {
+				t.claimed = ownsExamination(w, here)
+				if !t.claimed {
+					continue // a cross-process owner is reaped by ReapDeadLoopRuns
+				}
+				if t.laneHeld && t.lane.hasDeadline {
+					continue // a bounded worker lease is never released here
+				}
 			}
-			okJudge, err := isJudgeRunForItem(r, lane.runID, w.Decision.ItemID, w.Decision.LaneID)
-			if err != nil {
-				return err
+			if t.laneHeld && !t.lane.hasDeadline {
+				if t.lane.runID == id {
+					t.staleLease = true
+				} else {
+					rec, err := terminalRecord(r, t.lane.runID)
+					if err != nil {
+						return err
+					}
+					t.staleLease = rec != nil && rec.ItemID == w.Decision.ItemID
+				}
 			}
-			if okJudge {
-				judgeLeases[w.Decision.ItemID] = true
+			if t.laneHeld && !t.claimed && t.lane.runID != id {
+				if t.reclaimJudge, err = isJudgeRunForItem(r, t.lane.runID, w.Decision.ItemID, w.Decision.LaneID); err != nil {
+					return err
+				}
+			}
+			if t.claimed || t.staleLease || t.reclaimJudge {
+				targets = append(targets, t)
 			}
 		}
 		return nil
 	})
-	if err != nil || len(leased) == 0 {
+	if err != nil || len(targets) == 0 {
 		return err
 	}
 
@@ -226,26 +264,9 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			ws.Close()
 		}
 	}()
-	here, err := currentLoopOwner()
-	if err != nil {
-		return err
-	}
-	for _, w := range works {
-		if w.Done || w.Candidate == nil || w.Examining || w.Examiner != nil || w.Decision.RunRequest == nil {
-			continue
-		}
+	for _, tg := range targets {
+		w, lane, reclaimJudge := tg.w, tg.lane, tg.reclaimJudge
 		id := w.Decision.RunRequest.RunID
-		if l.isRunActive(id) {
-			continue
-		}
-		lane, ok := leased[w.Decision.LaneID]
-		if !ok {
-			continue
-		}
-		reclaimJudge := lane.runID != id && judgeLeases[w.Decision.ItemID]
-		if !reclaimJudge && (lane.runID != id || lane.hasDeadline) {
-			continue
-		}
 		var live, done bool
 		if reclaimJudge {
 			live = true
@@ -259,6 +280,32 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 			}
 			dir := detachedGateDir(l.cfg.Root, l.cfg.Store, c.Worktree, id)
 			live, done = hasDetachedGateInDir(dir, c, true)
+		}
+		if (live || done) && !tg.staleLease && !reclaimJudge {
+			continue
+		}
+		if !(live || done) {
+			// Nothing may be released while a process of either run still lives.
+			stop := false
+			for _, rid := range []string{id, lane.runID} {
+				if rid == "" {
+					continue
+				}
+				faces, err := liveRunFaces(l.cfg.Store, rid, here)
+				if err != nil {
+					return err
+				}
+				workers, err := liveRunWorkers(l.cfg.Store, rid, here)
+				if err != nil {
+					return err
+				}
+				if len(faces) > 0 || len(workers) > 0 {
+					stop = true
+				}
+			}
+			if stop {
+				continue
+			}
 		}
 		if ws == nil {
 			ws, err = store.Open(ctx, l.cfg.Store, true)
@@ -280,7 +327,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					return err
 				}
 				w2 := pending[w.Decision.ItemID]
-				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Examining || w2.Examiner != nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID {
+				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || ((w2.Examining || w2.Examiner != nil) && !ownsExamination(w2, here)) {
 					return nil
 				}
 				var state string
@@ -359,7 +406,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					return err
 				}
 				w2 := pending[w.Decision.ItemID]
-				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Examining || w2.Examiner != nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID {
+				if w2 == nil || w2.Done || w2.Candidate == nil || w2.Decision.RunRequest == nil || w2.Decision.RunRequest.RunID != id || w2.Decision.LaneID != w.Decision.LaneID || l.isRunActive(id) || ((w2.Examining || w2.Examiner != nil) && !ownsExamination(w2, here)) {
 					return nil
 				}
 				faults, err := ReadItemFaults(tx.Reader())
@@ -370,20 +417,31 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 					return err
 				}
 				var state string
-				var runID, leasedUntil sql.NullString
-				if err := tx.QueryRow(`SELECT state, run_id, leased_until FROM lanes WHERE lane_id=?`, w2.Decision.LaneID).Scan(&state, &runID, &leasedUntil); err != nil {
-					if err == sql.ErrNoRows {
-						return nil
-					}
+				var runID sql.NullString
+				var leasedUntil sql.NullInt64
+				err = tx.QueryRow(`SELECT state, run_id, leased_until FROM lanes WHERE lane_id=?`, w2.Decision.LaneID).Scan(&state, &runID, &leasedUntil)
+				if err != nil && err != sql.ErrNoRows {
 					return err
 				}
-				if state != run.LaneStateLeased || !runID.Valid || runID.String != id || leasedUntil.Valid {
+				laneLeased := err == nil && state == run.LaneStateLeased && runID.Valid
+				if laneLeased && (leasedUntil.Valid || !tg.laneHeld || runID.String != lane.runID || l.isRunActive(runID.String)) {
 					return nil
 				}
-				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, w2.Decision.LaneID, id); err != nil {
+				if w2.Examining || w2.Examiner != nil {
+					if err := appendEffect(tx, examinationReleasedKind, id, struct{}{}, now); err != nil {
+						return err
+					}
+					if err := appendEffect(tx, examinationOwnerKind, id, (*LoopOwner)(nil), now); err != nil {
+						return err
+					}
+				}
+				if !laneLeased {
+					return nil
+				}
+				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, w2.Decision.LaneID, lane.runID); err != nil {
 					return err
 				}
-				return appendEffect(tx, laneReleasedKind, id, laneReleased{LaneID: w2.Decision.LaneID, Cause: laneReleaseReap}, now)
+				return appendEffect(tx, laneReleasedKind, lane.runID, laneReleased{LaneID: w2.Decision.LaneID, Cause: laneReleaseReap}, now)
 			})
 			if err != nil {
 				return err
