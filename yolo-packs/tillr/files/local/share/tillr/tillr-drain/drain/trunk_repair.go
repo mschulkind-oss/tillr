@@ -151,6 +151,66 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	return candidate, nil
 }
 
+// rebaseCandidateOntoTip rebases a candidate onto a repaired trunk tip after its gate
+// failed on a check that was red only on its old base, returning *candidateRebaseConflict
+// if the rebase conflicts.
+func (l *Loop) rebaseCandidateOntoTip(ctx context.Context, candidate Candidate, tip string) (Candidate, error) {
+	from := candidate.WorkerHeadSHA
+	if from == "" {
+		from = candidate.HeadSHA
+	}
+	if err := l.restoreCandidateLane(ctx, candidate, from); err != nil {
+		return candidate, err
+	}
+	rebase := func() error {
+		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", tip, candidate.BaseSHA)
+		if err != nil && boundary.IsIndexLockError(err) {
+			_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
+		}
+		return err
+	}
+	if err := l.withLaneIndexLock(ctx, candidate, rebase); err != nil {
+		return candidate, l.abortCandidateRebase(ctx, candidate, tip, err)
+	}
+	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
+	if err != nil {
+		return candidate, err
+	}
+	oldHead := candidate.HeadSHA
+	candidate.BaseSHA = tip
+	candidate.HeadSHA = head
+	candidate.WorkerHeadSHA = ""
+	candidate.RetirementTreeSHA = ""
+	if candidate.RebasedFromHead == "" && oldHead != "" && oldHead != head {
+		candidate.RebasedFromHead = oldHead
+	}
+	if candidate.LaneID != "" && l.cfg.LaneRoot != "" {
+		laneDir := l.laneDirPath(candidate.LaneID)
+		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+			path := filepath.Join(laneDir, name)
+			if _, statErr := os.Stat(path); statErr == nil {
+				if err := os.WriteFile(path, []byte(tip+"\n"), 0o644); err != nil {
+					return candidate, Externalf("recording lane %s's base: %v", candidate.LaneID, err)
+				}
+			}
+		}
+	}
+	if l.cfg.Store != "" {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return candidate, err
+		}
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, candidatePreparedKind, candidate.RunID, candidate, l.cfg.Now().UTC())
+		})
+		s.Close()
+		if err != nil {
+			return candidate, err
+		}
+	}
+	return candidate, nil
+}
+
 func (l *Loop) abortCandidateRebase(ctx context.Context, candidate Candidate, tip string, cause error) error {
 	unmerged, _ := l.git(ctx, candidate.Worktree, "diff", "--name-only", "--diff-filter=U")
 	reports := []string{}

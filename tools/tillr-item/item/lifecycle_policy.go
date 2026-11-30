@@ -32,6 +32,9 @@ type MoveReceipt struct {
 	// conflictRelease permits RecordConflict to return an item to the queue in the same
 	// transaction that answers, publishes, or closes its conflict.
 	conflictRelease bool
+	// WaitReleasedBlocker permits tillr-drain to release a blocked item back to the
+	// queue when its holding item closed with a reason naming a landed fix.
+	WaitReleasedBlocker string
 }
 
 func itemDefinition(r *store.Reader) (definition.Definition, error) {

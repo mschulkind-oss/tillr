@@ -913,3 +913,264 @@ func TestPreRebaseDisjointTrunkFilesLeavesCandidateAlone(t *testing.T) {
 		t.Fatalf("disjoint trunk change rebased the candidate: %+v", steps.gated)
 	}
 }
+
+// A finished candidate whose gate fails on a check that is red on its base and green
+// at the trunk tip is rebased onto the repaired trunk and gated again with no worker
+// run dispatched in between.
+func TestRepairedAtTipRebasesAndReGatesWithoutWorkerRun(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, oldBase := fixerRoutingFixture(t)
+	report := &strings.Builder{}
+	l.cfg.Report = report
+
+	writeForkFile(t, filepath.Join(f.root, "repair.txt"), "trunk repair\n")
+	runGit(t, f.root, "add", "repair.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, tip)
+
+	var gated []Candidate
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		replays: map[string]ReplayOutcome{
+			oldBase: {Rev: oldBase, Red: []string{"unit"}, Known: true},
+			tip:     {Rev: tip, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			gated = append(gated, c)
+			if c.BaseSHA == oldBase {
+				return GateOutcome{
+					Outcome:       GateFailed,
+					FailingChecks: []string{"unit"},
+					SuspectPaths:  []string{"request.txt"},
+				}, nil
+			}
+			return GateOutcome{Outcome: GatePassed}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"request.txt"}, false)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id != ?`, candID)
+		return err
+	})
+
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", oldBase)
+	laneDir := l.laneDirPath("lane-1")
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(oldBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(lane, "request.txt"), "candidate change\n")
+	runGit(t, lane, "add", "request.txt")
+	runGit(t, lane, "commit", "-qm", "feat: candidate change")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:   candID,
+		LaneID:   "lane-1",
+		RunID:    "run-rebased-regate-1",
+		Worktree: lane,
+		BaseSHA:  oldBase,
+		HeadSHA:  head,
+	}
+
+	var result LoopResult
+	_, landed, err := l.Verify(ctx, c, &result, nil)
+	if err != nil {
+		t.Fatalf("Verify failed: %v\n%s", err, report.String())
+	}
+	if !landed {
+		t.Fatalf("candidate did not land\n%s", report.String())
+	}
+	if len(steps.runIDs) != 0 {
+		t.Fatalf("worker runs dispatched = %v, want 0", steps.runIDs)
+	}
+	if len(gated) != 2 {
+		t.Fatalf("gate calls = %d, want 2: %+v", len(gated), gated)
+	}
+	if gated[0].BaseSHA != oldBase {
+		t.Fatalf("first gate BaseSHA = %s, want %s", shortSHA(gated[0].BaseSHA), shortSHA(oldBase))
+	}
+	if gated[1].BaseSHA != tip {
+		t.Fatalf("second gate BaseSHA = %s, want repaired tip %s", shortSHA(gated[1].BaseSHA), shortSHA(tip))
+	}
+	if gated[1].HeadSHA == gated[0].HeadSHA {
+		t.Fatalf("second gate HeadSHA was not rebased from %s", shortSHA(gated[0].HeadSHA))
+	}
+	runGit(t, lane, "merge-base", "--is-ancestor", tip, gated[1].HeadSHA)
+}
+
+// A candidate whose second gate fails on the repaired trunk goes back to its worker
+// with that second gate's evidence.
+func TestRepairedAtTipSecondGateFailureReturnsToWorkerWithSecondGateEvidence(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, oldBase := fixerRoutingFixture(t)
+	report := &strings.Builder{}
+	l.cfg.Report = report
+
+	writeForkFile(t, filepath.Join(f.root, "repair.txt"), "trunk repair\n")
+	runGit(t, f.root, "add", "repair.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	var gated []Candidate
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+		},
+		replays: map[string]ReplayOutcome{
+			oldBase: {Rev: oldBase, Red: []string{"unit"}, Known: true},
+			tip:     {Rev: tip, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			gated = append(gated, c)
+			dir := RunDir(f.root, c.RunID)
+			_ = os.MkdirAll(dir, 0o755)
+			if c.BaseSHA == oldBase {
+				_ = os.WriteFile(filepath.Join(dir, GateVerdictRecord), []byte(`{"record_version":1,"kind":"gate.verdict","id":"v1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-28T00:00:00Z","payload":{"result":"fail","checks":[{"check_id":"unit","result":"fail","duration_ms":1,"log_ref":""}]}}`), 0o644)
+				return GateOutcome{
+					Outcome:       GateFailed,
+					FailingChecks: []string{"unit"},
+					SuspectPaths:  []string{"request.txt"},
+				}, nil
+			}
+			_ = os.WriteFile(filepath.Join(dir, GateVerdictRecord), []byte(`{"record_version":1,"kind":"gate.verdict","id":"v2","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-28T00:01:00Z","payload":{"result":"fail","checks":[{"check_id":"lint","result":"fail","duration_ms":1,"log_ref":""}]}}`), 0o644)
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"lint"},
+				SuspectPaths:  []string{"request.txt"},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"request.txt"}, false)
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", oldBase)
+	laneDir := l.laneDirPath("lane-1")
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(oldBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(lane, "request.txt"), "candidate change\n")
+	runGit(t, lane, "add", "request.txt")
+	runGit(t, lane, "commit", "-qm", "feat: candidate change")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:   candID,
+		LaneID:   "lane-1",
+		RunID:    "run-second-fail-1",
+		Worktree: lane,
+		BaseSHA:  oldBase,
+		HeadSHA:  head,
+	}
+
+	var result LoopResult
+	_, landed, err := l.Verify(ctx, c, &result, nil)
+	if err != nil {
+		t.Fatalf("Verify failed: %v\n%s", err, report.String())
+	}
+	if landed {
+		t.Fatalf("expected second gate failure to return to worker, not land")
+	}
+	if len(gated) != 2 {
+		t.Fatalf("gate calls = %d, want 2", len(gated))
+	}
+	if gated[1].BaseSHA != tip {
+		t.Fatalf("second gate BaseSHA = %s, want %s", shortSHA(gated[1].BaseSHA), shortSHA(tip))
+	}
+	var detail string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload, '$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, c.RunID).Scan(&detail)
+	})
+	if !strings.Contains(detail, "failing checks: lint") {
+		t.Fatalf("refusal detail = %q, want second gate's failing check 'lint'", detail)
+	}
+	if strings.Contains(detail, "repaired at") {
+		t.Fatalf("refusal detail = %q, should carry second gate evidence rather than stale base-repaired message", detail)
+	}
+}
+
+// A rebase onto the repaired trunk after a base-only gate failure takes the existing
+// conflict path when the candidate conflicts with the repaired trunk.
+func TestRepairedAtTipRebaseConflictTakesConflictPath(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, oldBase := fixerRoutingFixture(t)
+	report := &strings.Builder{}
+	l.cfg.Report = report
+
+	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "trunk repair content\n")
+	runGit(t, f.root, "add", "shared.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: repair shared.txt on trunk")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+		},
+		replays: map[string]ReplayOutcome{
+			oldBase: {Rev: oldBase, Red: []string{"unit"}, Known: true},
+			tip:     {Rev: tip, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"unit"},
+				SuspectPaths:  []string{"shared.txt"},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"shared.txt"}, false)
+	lane := l.laneTarget("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", oldBase)
+	laneDir := l.laneDirPath("lane-1")
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(laneDir, name), []byte(oldBase+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeForkFile(t, filepath.Join(lane, "shared.txt"), "conflicting candidate content\n")
+	runGit(t, lane, "add", "shared.txt")
+	runGit(t, lane, "commit", "-qm", "feat: conflicting candidate change")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:   candID,
+		LaneID:   "lane-1",
+		RunID:    "run-rebase-conflict-1",
+		Worktree: lane,
+		BaseSHA:  oldBase,
+		HeadSHA:  head,
+	}
+
+	var result LoopResult
+	_, landed, err := l.Verify(ctx, c, &result, nil)
+	if err != nil {
+		t.Fatalf("Verify failed: %v\n%s", err, report.String())
+	}
+	if landed {
+		t.Fatalf("conflicting rebase should not land")
+	}
+	var step string
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT json_extract(payload, '$.step') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, c.RunID).Scan(&step)
+	})
+	if step != RefusalConflict {
+		t.Fatalf("refusal step = %q, want %q", step, RefusalConflict)
+	}
+}

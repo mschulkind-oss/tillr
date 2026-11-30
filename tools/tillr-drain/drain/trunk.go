@@ -999,9 +999,14 @@ func (l *Loop) acquitTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	return acquitted, err
 }
 
+// gateRebasedRepaired is returned by settleTrunkAlreadyRed when a gate failure was red
+// only on the candidate's old base and the candidate has been moved onto the repaired
+// trunk tip for another gate without a worker run.
+const gateRebasedRepaired = "rebased-repaired"
+
 // settleTrunkAlreadyRed implements OQ-GP7:
 //   - If the failing checks are not confirmed red on base and trunk tip, returns ("", false, nil)
-//     (or updates candidate with repairedAtTipDetail when repaired on tip).
+//     (or returns gateRebasedRepaired when repaired on tip so the candidate is re-gated).
 //   - If confirmed red on trunk tip:
 //   - Compare candidate's changed paths against each red check's declared `reads`
 //     (defaulting to ["."] when undeclared, matching checkfiles.go).
@@ -1020,27 +1025,35 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			l.reportf("loop: %s trunk repair at %s not recorded: %v\n", candidate.ItemID, shortSHA(reading.RepairedAt), recErr)
 		}
 		oldBase := candidate.BaseSHA
-		var moved string
-		var detail string
 		if candidate.laneReleasedForReplay() {
-			detail = repairedAtTipReleasedDetail(gate.FailingChecks, oldBase, reading.RepairedAt)
 			candidate.RestartOnTip = true
-		} else {
-			from := candidate.WorkerHeadSHA
-			if from == "" {
-				from = candidate.HeadSHA
-			}
-			moved, err = l.moveLaneOntoTip(ctx, candidate.LaneID, from, reading.RepairedAt)
+			l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt))
+			return gateRebasedRepaired, false, nil
+		}
+		if l.cfg.Root != "" && candidate.Worktree != "" && l.laneBasedOnTrunk(candidate.LaneID) {
+			rebased, err := l.rebaseCandidateOntoTip(ctx, *candidate, reading.RepairedAt)
 			if err != nil {
 				return "", false, err
 			}
-			detail = repairedAtTipDetail(gate.FailingChecks, oldBase, reading.RepairedAt, moved)
-			if moved != "" {
-				candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = reading.RepairedAt, moved, moved
-			}
+			*candidate = rebased
+			l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed (rebased onto %s for re-gate)\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt), shortSHA(reading.RepairedAt))
+			return gateRebasedRepaired, false, nil
+		}
+		from := candidate.WorkerHeadSHA
+		if from == "" {
+			from = candidate.HeadSHA
+		}
+		moved, err := l.moveLaneOntoTip(ctx, candidate.LaneID, from, reading.RepairedAt)
+		if err != nil {
+			return "", false, err
+		}
+		detail := repairedAtTipDetail(gate.FailingChecks, oldBase, reading.RepairedAt, moved)
+		if moved != "" {
+			candidate.BaseSHA, candidate.HeadSHA, candidate.WorkerHeadSHA = reading.RepairedAt, moved, moved
 		}
 		candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + detail)
 		l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt))
+		return "", false, nil
 	}
 	if !reading.Confirmed {
 		evidence := reading.Evidence

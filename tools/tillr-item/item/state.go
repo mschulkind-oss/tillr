@@ -96,6 +96,9 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		if err != nil {
 			return record.Envelope{}, err
 		}
+		if landedBlocker == "" && receipt.WaitReleasedBlocker != "" {
+			landedBlocker = receipt.WaitReleasedBlocker
+		}
 	}
 	if landedBlocker == "" {
 		if err := checkBlockedTransition(tx.Reader(), d, itemID, payload.State, state, receipt.conflictRelease); err != nil {

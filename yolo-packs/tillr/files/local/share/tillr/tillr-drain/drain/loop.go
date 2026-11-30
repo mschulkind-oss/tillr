@@ -3971,7 +3971,19 @@ func (l *Loop) verifyOnly(ctx context.Context, prepared *Candidate, result *Loop
 	return stop, prepared.gatedForLand, landed, err
 }
 
+var errGateRebasedRepaired = errors.New("gate rebased onto repaired trunk")
+
 func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming, skipLand bool) (string, bool, error) {
+	for rebasedRepaired := false; ; rebasedRepaired = true {
+		stop, landed, err := l.verifyStepOnce(ctx, prepared, result, timing, skipLand, rebasedRepaired)
+		if errors.Is(err, errGateRebasedRepaired) && !rebasedRepaired {
+			continue
+		}
+		return stop, landed, err
+	}
+}
+
+func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *LoopResult, timing *PassTiming, skipLand, rebasedRepaired bool) (string, bool, error) {
 	candidate := *prepared
 	defer func() { *prepared = candidate }()
 	endPreGate := timeHandoffPhase(ctx, "verify_pre_gate")
@@ -4017,6 +4029,10 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		return "", false, recoveryErr
 	}
 	if handled, err := l.recoverSecondGateStall(ctx, candidate); handled || err != nil {
+		if errors.Is(err, errTrunkAcquittedHeld) {
+			candidate.trunkAcquitted = true
+			return "", false, nil
+		}
 		return "", false, err
 	}
 	if item.IsCommentItem(candidate.ItemID) {
@@ -4069,7 +4085,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 	}
 	procSteps, isProc := l.cfg.Steps.(*ProcessSteps)
 	var liveGate, doneGate bool
-	if isProc {
+	if isProc && !rebasedRepaired {
 		liveGate, doneGate = procSteps.hasDetachedGate(candidate)
 	}
 	reattaching := isProc && (liveGate || doneGate)
@@ -4430,7 +4446,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 			if ok {
 				gate = recovered
 			} else {
-				acquitted, acqErr := l.acquitInstalledGateFault(ctx, candidate, StopGateHarnessError, err.Error())
+				acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, StopGateHarnessError, err.Error())
 				if acqErr != nil {
 					return "", false, acqErr
 				}
@@ -4465,7 +4481,14 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 	switch gate.Outcome {
 	case GateStalled:
 		l.clearGateStartFailed(ctx)
-		return "", false, l.holdGateStall(ctx, candidate, gate, stalledGateCount)
+		if err := l.holdGateStall(ctx, candidate, gate, stalledGateCount); err != nil {
+			if errors.Is(err, errTrunkAcquittedHeld) {
+				candidate.trunkAcquitted = true
+				return "", false, nil
+			}
+			return "", false, err
+		}
+		return "", false, nil
 	case GatePassed, GatePassedInherited:
 		l.clearGateStartFailed(ctx)
 		// An item whose landing was reverted must pass the check that proved it broke
@@ -4512,7 +4535,29 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		//     intersecting paths.
 		outcome, acquitted, err := l.settleGateFailure(ctx, &candidate, gate, result)
 		if err != nil {
+			if conflict := asCandidateRebaseConflict(err); conflict != nil {
+				if finishErr := gate.finishJudgment(); finishErr != nil {
+					return "", false, finishErr
+				}
+				l.reportf("loop: %s does not rebase onto %s after base replay (%s); the rebase is aborted\n",
+					candidate.ItemID, shortSHA(conflict.Tip), strings.Join(conflictPaths(conflict.Reports), ", "))
+				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflict.Reports}, result, timing)
+			}
 			return "", false, err
+		}
+		if outcome == gateRebasedRepaired {
+			if err := gate.finishJudgment(); err != nil {
+				return "", false, err
+			}
+			if candidate.laneReleasedForReplay() {
+				return "", false, l.holdGateNoVerdict(ctx, candidate)
+			}
+			if !rebasedRepaired {
+				candidate.RefusalDetail = ""
+				candidate.InheritedDrift = nil
+				candidate.replayCheckLogs = nil
+				return "", false, errGateRebasedRepaired
+			}
 		}
 		if outcome == GatePassedInherited {
 			gate.Outcome = GatePassedInherited
@@ -4559,7 +4604,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		// pass, so the item is held for the operator with the gate's error as the reason,
 		// and its lane is released like any held one.
 		if gate.ErrorDetail != "" {
-			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, candidate, StopGateHarnessError, gate.ErrorDetail); acqErr != nil {
+			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, StopGateHarnessError, gate.ErrorDetail); acqErr != nil {
 				return "", false, acqErr
 			} else if acquitted {
 				return "", false, nil
@@ -4570,7 +4615,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 			return "", false, l.gateFault(ctx, candidate, gate.ErrorDetail)
 		}
 		if priorNoVerdict, priorErr := l.hasPriorGateNoVerdict(ctx, candidate); priorErr == nil && priorNoVerdict {
-			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, candidate, ReasonGateNoVerdict, "repeatable gate error with no verdict"); acqErr != nil {
+			if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, ReasonGateNoVerdict, "repeatable gate error with no verdict"); acqErr != nil {
 				return "", false, acqErr
 			} else if acquitted {
 				return "", false, nil
@@ -4582,7 +4627,7 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		// An outcome the drain does not know is a contract defect between the drain and its
 		// gate step; gating again would answer the same unknown word.
 		detail := fmt.Sprintf("the gate answered %q", gate.Outcome)
-		if acquitted, acqErr := l.acquitInstalledGateFault(ctx, candidate, StopGateHarnessError, detail); acqErr != nil {
+		if acquitted, acqErr := l.acquitInstalledGateFault(ctx, &candidate, StopGateHarnessError, detail); acqErr != nil {
 			return "", false, acqErr
 		} else if acquitted {
 			return "", false, nil

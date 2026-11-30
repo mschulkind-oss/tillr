@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+var closedFixCommitRe = regexp.MustCompile(`\b[0-9a-fA-F]{7,40}\b`)
 
 // releasableItemWait returns the next state for a fulfilled named item wait.
 // Generated repair holds keep their stronger rules: closing the repair can release
@@ -35,12 +38,21 @@ func (l *Loop) releasableItemWait(ctx context.Context, r *store.Reader, id strin
 	// the base staging will select (defect.go).
 	defect := IsDefectItem(fixer) && strings.HasPrefix(waiting.Reason, RefusalToolingDefect+":")
 	if !trunk && !defect {
-		// A test-fix-open hold only auto-releases when its fix item lands: if the fix
-		// item closed without landing, the candidate's gate-failed run is unanswered, so
-		// it stays held for the operator retry command rather than faulting SetState.
+		// Release when the holding item landed, or when it closed with a reason naming
+		// the landed commit or item that fixed the fault. Otherwise a closed blocker
+		// leaves the candidate held for the operator retry command rather than faulting SetState.
 		blocker, err := item.LandedBlocker(r, waiting)
-		if err != nil || blocker == "" {
+		if err != nil {
 			return "", err
+		}
+		if blocker == "" {
+			_, ok, err := l.closedBlockerLandedFix(ctx, r, fixer)
+			if err != nil {
+				return "", err
+			}
+			if !ok {
+				return "", nil
+			}
 		}
 		if underlying == "not-started" {
 			return underlying, nil // Restore a draft without admitting it to dispatch.
@@ -124,6 +136,61 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 		return "", err
 	}
 	return underlying, nil
+}
+
+func (l *Loop) closedBlockerLandedFix(ctx context.Context, r *store.Reader, blockerID string) (string, bool, error) {
+	var state, closeReason, lifecycleReason string
+	err := r.QueryRow(
+		`SELECT state, COALESCE(close_reason, ''), COALESCE(lifecycle_reason, '') FROM items WHERE item_id=?`,
+		blockerID,
+	).Scan(&state, &closeReason, &lifecycleReason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return "", false, err
+	}
+	if state != declared.Parsed.Closed && state != "closed" {
+		return "", false, nil
+	}
+	reason := strings.TrimSpace(closeReason)
+	if reason == "" {
+		reason = strings.TrimSpace(lifecycleReason)
+	}
+	if reason == "" {
+		return "", false, nil
+	}
+	for _, field := range strings.Fields(reason) {
+		tok := strings.Trim(field, ".,;:()[]\"'`")
+		if tok == "" || tok == blockerID {
+			continue
+		}
+		var targetState string
+		if qErr := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, tok).Scan(&targetState); qErr == nil && targetState == StateLanded {
+			sha, _ := landedBlockerSHA(r, tok)
+			return sha, true, nil
+		}
+	}
+	if l.cfg.Root != "" {
+		mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err == nil && mainSHA != "" {
+			for _, tok := range closedFixCommitRe.FindAllString(reason, -1) {
+				sha, revErr := l.revParse(ctx, l.cfg.Root, tok+"^{commit}")
+				if revErr != nil || sha == "" {
+					continue
+				}
+				ok, ancErr := trunkAncestor(ctx, l.cfg.Root, sha, mainSHA)
+				if ancErr == nil && ok {
+					return sha, true, nil
+				}
+			}
+		}
+	}
+	return "", false, nil
 }
 
 func trunkAcquittedWait(wait item.WaitingOn) bool {
@@ -238,10 +305,27 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if state == "" {
 				continue
 			}
-			if wait, _, werr := item.ReadWaitingOn(tx.Reader(), id); werr == nil && wait != nil && testFixHeldWait(*wait) {
-				if blockerID, berr := item.LandedBlocker(tx.Reader(), wait); berr == nil && blockerID != "" {
-					sha, _ := landedBlockerSHA(tx.Reader(), blockerID)
-					landedFixes = append(landedFixes, landedTestFix{blockerID: blockerID, sha: sha})
+			var receipt item.MoveReceipt
+			if wait, _, werr := item.ReadWaitingOn(tx.Reader(), id); werr == nil && wait != nil {
+				if blockerID, ok := strings.CutPrefix(wait.Waiter, "item:"); ok && blockerID != "" {
+					if landedID, berr := item.LandedBlocker(tx.Reader(), wait); berr == nil && landedID != "" {
+						if testFixHeldWait(*wait) || defectHeldWait(*wait) || pendingCandidates[id] != nil {
+							sha, _ := landedBlockerSHA(tx.Reader(), landedID)
+							landedFixes = append(landedFixes, landedTestFix{blockerID: landedID, sha: sha})
+						}
+					} else if fixSHA, closedWithFix, cerr := l.closedBlockerLandedFix(ctx, tx.Reader(), blockerID); cerr == nil && closedWithFix {
+						landedFixes = append(landedFixes, landedTestFix{blockerID: blockerID, sha: fixSHA})
+						if !trunkAcquittedWait(*wait) && !defectHeldWait(*wait) {
+							receipt.WaitReleasedBlocker = blockerID
+						}
+					} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
+						landedFixes = append(landedFixes, landedTestFix{blockerID: blockerID})
+					}
+					if defectHeldWait(*wait) {
+						if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND kind = ?`, id, blockerID, item.EdgeKindBlockedBy); delErr != nil {
+							return delErr
+						}
+					}
 				}
 			}
 			if m, ok := missing[id]; ok {
@@ -252,7 +336,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 					retired = append(retired, m)
 				}
 			}
-			if _, err := item.SetState(ctx, tx, id, state, at); err != nil {
+			if _, err := item.SetStateWithReceipt(ctx, tx, id, state, at, receipt); err != nil {
 				return err
 			}
 		}

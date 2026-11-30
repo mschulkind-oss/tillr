@@ -718,3 +718,129 @@ func TestClosingTestFixItemWithoutLandingHoldsCandidateAndKeepsLoopRunning(t *te
 		t.Fatalf("pass 3 with only held item = (%q, %v), want no fault", stop3, err3)
 	}
 }
+
+// A candidate held behind a test-fix item whose close reason names the landed commit
+// or landed item that fixed the fault is released, moved onto the current trunk, and
+// gated again without `tillr drain retry` or a new worker run.
+func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		byItemRef bool
+	}{
+		{name: "commit", byItemRef: false},
+		{name: "item", byItemRef: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l, _ := workflowLoopFixture(t, "")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state='closed'`)
+				return err
+			})
+			base := runGit(t, f.root, "rev-parse", TrunkRef)
+			runGit(t, f.root, "update-ref", GreenRef, base)
+
+			candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, true)
+			fixerID := fileFixtureRequestWith(t, f, "Fix TestAlpha flake.\n", "build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
+			otherFixID := fileFixtureRequestWith(t, f, "Earlier fix.\n", "build", item.SingleWorkerWorkflow, []string{"other.txt"}, false)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`UPDATE items SET title='Fix TestAlpha', rank='b' WHERE item_id=?`, fixerID); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET rank='a' WHERE item_id=?`, candID); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id=?`, otherFixID)
+				return err
+			})
+
+			failLog := writeGateLog(t, t.TempDir(), "unit.log", "--- FAIL: TestAlpha (0.01s)\nFAIL\n")
+			var candGates []Candidate
+			steps := &testFixSteps{
+				obstacleRequestSteps: obstacleRequestSteps{
+					t: t, f: f,
+					report: func(req run.Request) (string, *landingOffer) {
+						return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+					},
+				},
+				replays: map[string]ReplayOutcome{
+					base: {Rev: base, Red: nil, Known: true},
+				},
+			}
+			steps.gateFn = func(c Candidate) (GateOutcome, error) {
+				if c.ItemID == candID {
+					candGates = append(candGates, c)
+					if c.BaseSHA == base {
+						if err := appendJudgment(ctx, f.storePath, GateVerdictKind, "run", c.RunID, map[string]string{"result": GateFailed}, l.cfg.Now().UTC()); err != nil {
+							return GateOutcome{}, err
+						}
+						return GateOutcome{
+							Outcome:       GateFailed,
+							FailingChecks: []string{"go-tool/tools-tillr-drain"},
+							CheckLogs:     map[string]string{"go-tool/tools-tillr-drain": failLog},
+						}, nil
+					}
+				}
+				return GateOutcome{Outcome: GatePassed}, nil
+			}
+			l.cfg.Steps = steps
+
+			// Pass 1: candID runs, gates, fails on TestAlpha, and is held behind fixerID.
+			res1 := &LoopResult{}
+			if stop, err := l.pass(ctx, res1); err != nil || stop == StopFault {
+				t.Fatalf("pass 1 = (%q, %v), want no fault", stop, err)
+			}
+			drainOwned(t, l, res1)
+			if got := fixerState(t, f, candID); got != StateBlocked {
+				t.Fatalf("after pass 1: candID state = %s, want %s", got, StateBlocked)
+			}
+
+			// Another commit lands the fix on trunk, and the operator closes fixerID
+			// with a reason naming the landed commit or item.
+			repairedTip := ownerCommit(t, f.root, "landed-fix.txt")
+			runGit(t, f.root, "update-ref", GreenRef, repairedTip)
+			closeReason := "duplicate: already fixed in " + repairedTip[:12]
+			if tc.byItemRef {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id=?`, otherFixID)
+					return err
+				})
+				closeReason = "duplicate of landed " + otherFixID
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := item.Close(ctx, tx, fixerID, closeReason, "operator", l.cfg.Now())
+				return err
+			})
+
+			// Pass 2: candID is released without `tillr drain retry`, rebased onto
+			// repairedTip, and gated again with no new worker run, then lands.
+			res2 := &LoopResult{}
+			if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
+				t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)
+			}
+			drainOwned(t, l, res2)
+
+			candRuns := 0
+			for _, rid := range steps.runIDs {
+				if strings.Contains(rid, candID) {
+					candRuns++
+				}
+			}
+			if candRuns != 1 {
+				t.Fatalf("candID worker runs = %d, want 1 (no new worker run)", candRuns)
+			}
+			if len(candGates) != 2 {
+				t.Fatalf("candID gate calls = %d, want 2", len(candGates))
+			}
+			if candGates[1].RunID != candGates[0].RunID {
+				t.Fatalf("re-gated run = %s, want same run %s", candGates[1].RunID, candGates[0].RunID)
+			}
+			if candGates[1].BaseSHA != repairedTip {
+				t.Fatalf("re-gated base = %s, want %s", candGates[1].BaseSHA, repairedTip)
+			}
+			if got := fixerState(t, f, candID); got != StateLanded {
+				t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)
+			}
+		})
+	}
+}

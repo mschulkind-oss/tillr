@@ -31,8 +31,13 @@ func testFixHeldWait(wait item.WaitingOn) bool {
 	return ok && dep != "" && strings.HasPrefix(wait.Reason, TestFixWaitPrefix)
 }
 
+func defectHeldWait(wait item.WaitingOn) bool {
+	dep, ok := strings.CutPrefix(wait.Waiter, "item:")
+	return ok && IsDefectItem(dep) && strings.HasPrefix(wait.Reason, RefusalToolingDefect+":")
+}
+
 func candidateHeldWait(wait item.WaitingOn) bool {
-	return trunkAcquittedWait(wait) || testFixHeldWait(wait)
+	return trunkAcquittedWait(wait) || testFixHeldWait(wait) || defectHeldWait(wait)
 }
 
 // holdForOpenTestFix holds a candidate whose gate failed only on a single test

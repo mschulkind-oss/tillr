@@ -119,10 +119,10 @@ func (l *Loop) secondGateStallFault(ctx context.Context, c Candidate, first *gat
 	firstJSON, _ := json.Marshal(first)
 	secondJSON, _ := json.Marshal(second)
 	detail := fmt.Sprintf("second stall on head tree %s; first: %s; second: %s", first.HeadTree, firstJSON, secondJSON)
-	if acquitted, err := l.acquitInstalledGateFault(ctx, c, ReasonGateStalled, detail); err != nil {
+	if acquitted, err := l.acquitInstalledGateFault(ctx, &c, ReasonGateStalled, detail); err != nil {
 		return err
 	} else if acquitted {
-		return nil
+		return errTrunkAcquittedHeld
 	}
 	if err := l.holdItemFault(ctx, c, ReasonGateStalled, detail); err != nil {
 		return err

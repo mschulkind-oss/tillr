@@ -767,3 +767,101 @@ func TestGateNonGateDirectCheckFailureHoldsInsteadOfAcquitting(t *testing.T) {
 		}
 	})
 }
+
+// A finished candidate held behind a gate defect item after reaching no verdict is
+// rebased onto the repaired trunk and gated again with no worker run when the fix
+// lands through another commit and the defect item is closed.
+func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "fast-ok.json"),
+		`{"id":"fast-ok","label":"ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`)
+	runGit(t, f.root, "add", "tools/gate/checks/fast-ok.json")
+	runGit(t, f.root, "commit", "-qm", "chore: add fast-ok check")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, false)
+	var candGates []Candidate
+	steps := &testFixSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+	}
+	steps.gateFn = func(c Candidate) (GateOutcome, error) {
+		candGates = append(candGates, c)
+		if c.BaseSHA == base {
+			return GateOutcome{Outcome: GateErrored, ErrorDetail: "check declaration fault on base"}, nil
+		}
+		return GateOutcome{Outcome: GatePassed}, nil
+	}
+	l.cfg.Steps = steps
+
+	// Pass 1: candID runs, hits GateErrored, direct checks pass, and it is held behind defect-*.
+	res1 := &LoopResult{}
+	if stop, err := l.pass(ctx, res1); err != nil || stop == StopFault {
+		t.Fatalf("pass 1 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res1)
+
+	if got := fixerState(t, f, candID); got != StateBlocked {
+		t.Fatalf("after pass 1: candID state = %s, want %s", got, StateBlocked)
+	}
+	defectID := l.gateBinaryDefectID()
+	var wait *item.WaitingOn
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		wait, _, err = item.ReadWaitingOn(r, candID)
+		return err
+	})
+	if wait == nil || wait.Waiter != "item:"+defectID {
+		t.Fatalf("after pass 1: waiting_on = %+v, want item:%s", wait, defectID)
+	}
+
+	// Fix lands on trunk through another commit and the defect item is closed.
+	repairedTip := ownerCommit(t, f.root, "gate-fix.txt")
+	runGit(t, f.root, "update-ref", GreenRef, repairedTip)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, defectID, "fixed on trunk", "operator", l.cfg.Now())
+		return err
+	})
+
+	// Pass 2: candID is released, rebased onto repairedTip, and gated again with no worker run.
+	res2 := &LoopResult{}
+	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
+		t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res2)
+
+	candRuns := 0
+	for _, rid := range steps.runIDs {
+		if strings.Contains(rid, candID) {
+			candRuns++
+		}
+	}
+	if candRuns != 1 {
+		t.Fatalf("candID worker runs = %d, want 1 (no new worker run)", candRuns)
+	}
+	if len(candGates) != 2 {
+		t.Fatalf("candID gate calls = %d, want 2", len(candGates))
+	}
+	if candGates[1].RunID != candGates[0].RunID {
+		t.Fatalf("re-gated run = %s, want same run %s", candGates[1].RunID, candGates[0].RunID)
+	}
+	if candGates[1].BaseSHA != repairedTip {
+		t.Fatalf("re-gated base = %s, want %s", candGates[1].BaseSHA, repairedTip)
+	}
+	if got := fixerState(t, f, candID); got != StateLanded {
+		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)
+	}
+}

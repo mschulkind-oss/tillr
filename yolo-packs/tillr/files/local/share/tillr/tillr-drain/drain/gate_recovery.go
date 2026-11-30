@@ -668,8 +668,9 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 
 // acquitInstalledGateFault verifies whether direct execution passes on c's worktree
 // (proving the installed tillr-gate binary is at fault). When it passes, it files or
-// attaches to the deduplicated gate defect item and acquits c behind it.
-func (l *Loop) acquitInstalledGateFault(ctx context.Context, c Candidate, trigger, detail string) (bool, error) {
+// attaches to the deduplicated gate defect item and acquits c behind it, keeping
+// the finished candidate for re-gating once the defect is resolved.
+func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigger, detail string) (bool, error) {
 	if l.cfg.Store == "" || c.Worktree == "" {
 		return false, nil
 	}
@@ -687,9 +688,10 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c Candidate, trigge
 	if err != nil {
 		return false, err
 	}
-	if err := l.holdBehindDefect(ctx, c, defectID, gateBinaryDefectCommand); err != nil {
+	if err := l.holdBehindDefect(ctx, *c, defectID, gateBinaryDefectCommand); err != nil {
 		return false, err
 	}
+	c.trunkAcquitted = true
 	l.reportf("loop: acquitted %s behind %s after %s (direct checks passed)\n", c.ItemID, defectID, trigger)
 	return true, nil
 }
