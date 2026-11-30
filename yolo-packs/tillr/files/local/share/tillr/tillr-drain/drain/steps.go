@@ -325,6 +325,14 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		return run.Record{}, "", spanErr
 	}
 	out, readErr := os.ReadFile(filepath.Join(dir, RunRecordFile))
+	if errors.Is(readErr, os.ErrNotExist) {
+		// The record file is gone: the run was cut off before it wrote one (an
+		// item closed while its run was staged). That is this run's ending, not
+		// the loop's: answer it as interrupted, naming the path, so the loop
+		// abandons the run and carries on.
+		rec, log := missingRunRecord(req, filepath.Join(dir, RunRecordFile), started)
+		return rec, log, nil
+	}
 	if readErr != nil {
 		return run.Record{}, "", Externalf("reading run record output: %v", readErr)
 	}
@@ -2219,3 +2227,17 @@ type runStartError struct {
 }
 
 func (e *runStartError) Unwrap() error { return e.ExitError }
+
+// missingRunRecord is the interrupted ending of a run whose record file does not exist.
+// The path is carried in the record's stderr tail and in the log.
+func missingRunRecord(req run.Request, missing string, startedMS int64) (run.Record, string) {
+	code := 143
+	return run.Record{
+		RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: req.Backend,
+		Route: req.Route(), Seat: req.Seat, Workflow: req.Workflow, Node: req.Node,
+		State: run.StateExited, EndCause: run.EndSignal, ExitCode: &code,
+		StartedAt:  time.UnixMilli(startedMS).UTC().Format(time.RFC3339Nano),
+		FinishedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		StderrTail: "run record " + missing + " is missing: the run was interrupted before it wrote one",
+	}, "run record " + missing + " is missing"
+}
