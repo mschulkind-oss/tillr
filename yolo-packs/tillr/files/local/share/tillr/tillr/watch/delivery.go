@@ -209,11 +209,13 @@ func (e Evaluator) Seen(ctx context.Context, owner string, seq int64) error {
 		if seq < 0 {
 			return fmt.Errorf("seen cursor must be nonnegative")
 		}
-		if seq <= seen {
-			return nil
+		if seq > seen {
+			if _, err := tx.Exec(`UPDATE `+t.Delivery+` SET seen_seq=? WHERE owner_handle=?`, seq, owner); err != nil {
+				return err
+			}
+			seen = seq
 		}
-		_, err = tx.Exec(`UPDATE `+t.Delivery+` SET seen_seq=? WHERE owner_handle=?`, seq, owner)
-		return err
+		return retireConfirmedAgentWatches(tx, owner, seen, e.now())
 	})
 }
 

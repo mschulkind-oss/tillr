@@ -30,6 +30,29 @@ which confirms the batch was read (**confirming** advances the cursor so a notic
 not printed twice). Run `tillr watch seen --state PATH --through SEQ` to confirm
 without waiting.
 
+## Ad-hoc watches
+
+`add` registers one watch in the `--state` file with no rule file, `list` shows the
+watches (`--json` for scripts, `--all` to include retired ones) and `drop ID` deletes one:
+
+```sh
+tillr watch add --state tmp/watch.db --id api-ready --log tmp/api.log \
+  --matches '(?P<state>Listening on :8080|FATAL: .*)' --once --owner agent-main \
+  --severity warning --note "API startup finished or faulted."
+tillr watch list --state tmp/watch.db
+tillr watch drop api-ready --state tmp/watch.db
+```
+
+A watch compiles to the same rule a `[[rule]]` file loads to, so `wait`, `eval` and `status`
+evaluate it beside `--rules`. Name one source (`--jsonl`, `--log`, `--git-repo`, `--pid`,
+`--pid-file` or `--lock-file`); `--jsonl` also needs an `event.kind` in `--where` or
+`--clear-where`. `--once` keeps the watch active until its `--owner` confirms the notice with
+`seen --through SEQ` (or `wait --seen-through SEQ`); printing it, a `wait` timeout or a restart
+does not retire it. One state file reads one source, and `add` refuses a second one.
+
+`lint --rules PATH` checks standalone rule files (`jsonl`, `log`, `git`, `process`) anywhere,
+with no `.tillr` files: event kinds of a non-tillr source are not checked against tillr's.
+
 ## Pi
 
 Start one background task running `wait --follow`, and register an output watch on

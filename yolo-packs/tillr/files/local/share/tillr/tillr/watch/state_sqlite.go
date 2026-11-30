@@ -38,6 +38,7 @@ var sqliteStateTables = []string{
 	"watch_rule_overrides",
 	"watch_silences",
 	"alert_item_links",
+	"agent_watches",
 }
 
 const sqliteStateMetaDDL = `
@@ -90,7 +91,7 @@ CREATE TABLE IF NOT EXISTS delivery_cursors (
 `
 
 const sqliteStateSchema = sqliteStateMetaDDL + sourceCursorsDDL + alertEpisodesDDL + watchEventsDDL +
-	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL
+	deliveryCursorsDDL + ruleBaselinesDDL + ruleOverridesDDL + watchSilencesDDL + alertItemLinksDDL + agentWatchesDDL
 
 // SQLiteState is the standalone watch state: one self-initializing SQLite WAL
 // file named by --state. Reads run on a deferred snapshot connection and writes
@@ -243,7 +244,14 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 		return fmt.Errorf("watch: reading state %s: %w", s.path, err)
 	}
 	if found {
-		return checkSQLiteStateVersion(s.path, version)
+		if err := checkSQLiteStateVersion(s.path, version); err != nil {
+			return err
+		}
+		// A file made before ad-hoc watches gains their table in place.
+		if _, err := tx.ExecContext(ctx, agentWatchesDDL); err != nil {
+			return fmt.Errorf("watch: adding agent_watches to state %s: %w", s.path, err)
+		}
+		return tx.Commit()
 	}
 	if tables > 0 {
 		return fmt.Errorf("watch: %s is a SQLite database without watch_meta, not a watch state file", s.path)

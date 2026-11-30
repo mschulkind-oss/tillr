@@ -475,6 +475,11 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		} else if err != nil {
 			return fail(seenFailure(err))
 		}
+		// The confirmation may have retired a --once watch, which no later
+		// evaluation in this run may read.
+		if e.Rules, err = withAgentWatchRules(ctx, p.path, e.Rules); err != nil {
+			return fail(err)
+		}
 	}
 	code, err := wait(ctx, e, opts, out, stderr)
 	if err != nil {

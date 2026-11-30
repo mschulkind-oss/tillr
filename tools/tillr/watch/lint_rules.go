@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -351,6 +352,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 	emit := func(code, msg string) {
 		fc.add(path, code, fmt.Sprintf("%s: %s", label, msg))
 	}
+	kinds = kindsForSource(table["source"], kinds)
 
 	// Check for any "remedy" key recursively first.
 	checkNoRemedy(table, "", func(keyPath string) {
@@ -438,7 +440,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 				for _, ev := range evList {
 					if ev == "" {
 						emit(CodeWatchLintUnknownSignal, "reads.events: empty event kind")
-					} else if !kinds[ev] {
+					} else if !kindKnown(kinds, ev) {
 						emit(CodeWatchLintUnknownSignal, fmt.Sprintf("reads.events: unregistered event kind %q", ev))
 					}
 				}
@@ -527,8 +529,14 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 		r.Delivery = lintRuleDelivery(deliveryMap, emit)
 	}
 	if rawSource, present := table["source"]; present {
-		if _, err := resolveRuleSource(rawSource, nil, false); err != nil {
+		if src, err := resolveRuleSource(rawSource, nil, false); err != nil {
 			emit(CodeWatchLintRuleSchema, fmt.Sprintf("source: %v", err))
+		} else if src.Type == RuleSourceTypeLog {
+			if pattern, _ := src.Config["match"].(string); pattern != "" {
+				if _, err := regexp.Compile(pattern); err != nil {
+					emit(CodeWatchLintRuleSchema, fmt.Sprintf("source.match: %v", err))
+				}
+			}
 		}
 	}
 	if r.Delivery.Receiver == "triage" && isLivenessRule(r) {
@@ -1066,7 +1074,7 @@ func lintRuleExpr(whenMap map[string]any, key string, required bool, groupBy str
 	for _, cmp := range exp.eventComparisons {
 		if cmp.field == "kind" && (cmp.op == "==" || cmp.op == "in") {
 			for _, lit := range cmp.values {
-				if !kinds[lit] {
+				if !kindKnown(kinds, lit) {
 					emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: unregistered event.kind %q", key, lit))
 				} else if len(reads.Events) > 0 && !slices.Contains(reads.Events, lit) {
 					emit(CodeWatchLintUnknownSignal, fmt.Sprintf("when.%s: event.kind %q is not listed in reads.events", key, lit))
@@ -1386,4 +1394,34 @@ func lintRulesWithContext(rules []lintedRule, charter charterData, workflows []l
 			}
 		}
 	}
+}
+
+// anyKind is the kinds-map key that accepts every event kind: a rule that
+// names a source other than the tillr store reads that source's own kinds,
+// which the tillr producer registry says nothing about.
+const anyKind = "*"
+
+// kindKnown reports whether kind is acceptable under kinds.
+func kindKnown(kinds map[string]bool, kind string) bool {
+	return kinds[anyKind] || kinds[kind]
+}
+
+// kindsForSource answers the kinds a rule may read: the registry's for the
+// tillr store (named or implied), any kind for another source type. An alias
+// reference is resolved at load time, so lint accepts any kind for it.
+func kindsForSource(raw any, kinds map[string]bool) map[string]bool {
+	tbl, ok := raw.(map[string]any)
+	if !ok {
+		return kinds
+	}
+	typ, _ := tbl["type"].(string)
+	if _, alias := tbl["name"]; typ == RuleSourceTypeTillr || (typ == "" && !alias) {
+		return kinds
+	}
+	lax := maps.Clone(kinds)
+	if lax == nil {
+		lax = map[string]bool{}
+	}
+	lax[anyKind] = true
+	return lax
 }

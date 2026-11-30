@@ -43,6 +43,9 @@ const help = `Usage:
   tillr watch rule tune ID (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR --set KEY=TOML [--set KEY=TOML ...]
   tillr watch rule reset ID (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules] --by ACTOR
   tillr watch rule export (--store PATH | --state PATH) [--rules DIR] [--root DIR] [--no-shipped-rules]
+  tillr watch add --state PATH (--jsonl PATH | --log PATH [--matches REGEX] | --git-repo DIR | --pid N | --pid-file PATH | --lock-file PATH) [--id ID] [--where EXPR] [--clear-where EXPR] [--pattern PATTERN] [--window DUR] [--threshold N] [--group-by FIELD] [--once] [--owner ID] [--severity (info|warning|high)] [--note TEXT]
+  tillr watch list --state PATH [--all] [--json]
+  tillr watch drop ID --state PATH
   tillr watch lint [<repo-or-dir>] [--charter <path>] [--workflows <path>] [--policy <path>]... [--rules <path>] [--no-shipped-rules]
 
 --store reads the tillr store; --state PATH keeps episodes, cursors and notices in a standalone
@@ -50,6 +53,10 @@ SQLite file and takes rules that each name a [rule.source] (shipped tillr rules 
 --owner defaults to foreground with --store and to default with --state. wait prints
 TILLR_WATCH_NOTICE with --store and WATCH_NOTICE with --state. --store and --state are
 mutually exclusive.
+add records an ad-hoc watch in the --state file; wait, eval and status evaluate it beside --rules.
+A --once watch retires only when its owner confirms the notice with seen --through SEQ (or
+wait --seen-through SEQ), never when wait prints it. One --state file reads one source, so its
+watches must name the same source.
 
 Watch reports conditions from store events. It never executes guidance or dispatches a run.
 `
@@ -115,6 +122,11 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		return 0
 	case "rule":
 		if err := runRule(ctx, args[1:], out); err != nil {
+			return fail(err)
+		}
+		return 0
+	case "add", "list", "drop":
+		if err := runAgentWatch(ctx, face, args[1:], out); err != nil {
 			return fail(err)
 		}
 		return 0
@@ -215,6 +227,13 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 		var err error
 		if stateMode {
 			rules, err = loadStateRules(dir, root)
+			if err != nil {
+				return fail(ruleLoadFailure(err))
+			}
+			// A state file the watcher cannot read is a backend failure, not a rule fault.
+			if rules, err = withAgentWatchRules(ctx, dbPath, rules); err != nil {
+				return fail(err)
+			}
 		} else {
 			rules, err = loadRuntimeCLIRules(dir, root, dbPath, noShipped)
 		}
