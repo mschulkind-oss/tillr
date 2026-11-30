@@ -35,6 +35,7 @@ type HeavyProofSpec struct {
 	ReuseRed                 bool   `json:"reuse_red,omitempty"`
 	OwnerPID                 int    `json:"owner_pid"`
 	OwnerStartTicks          string `json:"owner_start_ticks"`
+	OwnerPollMS              int64  `json:"owner_poll_ms,omitempty"` // owner poll period; 0 means 50 ms
 	HeavyGateBin             string `json:"heavy_gate_bin,omitempty"`
 	RollingProgram           string `json:"rolling_program,omitempty"`
 	ReplayProgram            string `json:"replay_program,omitempty"`
@@ -286,10 +287,15 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		defer cancelReasonMu.Unlock()
 		return cancelReason
 	}
+	ownerWatch := NewOwnerWatch(spec.OwnerPID, spec.OwnerStartTicks, OwnerGoneGrace)
 	watchDone := make(chan struct{})
 	go func() {
 		defer close(watchDone)
-		ticker := time.NewTicker(50 * time.Millisecond)
+		poll := 50 * time.Millisecond
+		if spec.OwnerPollMS > 0 {
+			poll = time.Duration(spec.OwnerPollMS) * time.Millisecond
+		}
+		ticker := time.NewTicker(poll)
 		defer ticker.Stop()
 		for {
 			select {
@@ -308,7 +314,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 				return
 			case <-ticker.C:
 				if spec.OwnerPID > 0 && spec.OwnerStartTicks != "" {
-					if running, err := HeavySupervisorRunning(spec.OwnerPID, spec.OwnerStartTicks); err == nil && !running {
+					if ownerWatch.Gone() {
 						const reason = "loop stopped or restarted"
 						setCancelReason(reason)
 						interrupted.Store(true)

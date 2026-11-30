@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -441,5 +443,184 @@ func TestHeavyProofFaultOpensFaultAlert(t *testing.T) {
 	last := progress[len(progress)-1].Fact
 	if last.Phase != "ended" || last.Outcome != "fault" || last.CancelReason != "" {
 		t.Fatalf("last heavy-progress = %+v, want ended/fault with empty cancel_reason", last)
+	}
+}
+
+const proofOwnerExecEnv = "TILLR_TEST_EXEC_OWNER_GO"
+
+// TestProofOwnerExecHelper is the owner process of the in-place restart test. Once the
+// go file appears it re-execs itself from a thread other than the group leader, as the
+// loop's restart does, over and over until the stop file appears, then ends as sleep.
+// Repeating keeps a supervisor poll landing in an exec window on most runs.
+func TestProofOwnerExecHelper(t *testing.T) {
+	goFile := os.Getenv(proofOwnerExecEnv)
+	if goFile == "" {
+		t.Skip("helper process")
+	}
+	stopFile := goFile + ".stop"
+	for i := 0; i < 256; i++ {
+		go func() { runtime.LockOSThread(); time.Sleep(time.Minute) }()
+	}
+	if os.Getenv(proofOwnerExecEnv+"_RESTARTED") == "" {
+		os.Stdout.WriteString("ready\n")
+	}
+	for {
+		if _, err := os.Stat(goFile); err == nil {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	path, argv, env := "/bin/sleep", []string{"sleep", "60"}, os.Environ()
+	if _, err := os.Stat(stopFile); err != nil {
+		self, _ := os.Executable()
+		path, argv = self, os.Args
+		env = append(env, proofOwnerExecEnv+"_RESTARTED=1")
+	}
+	done := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		done <- syscall.Exec(path, argv, env)
+	}()
+	<-done
+}
+
+// An in-place restart execs the loop while its proof runs; the proof must be
+// adopted, not cancelled, and reach its verdict.
+func TestHeavyProofSurvivesOwnerExecInPlace(t *testing.T) {
+	root, _ := heavyRepo(t)
+	work := scratchUnderDurable(t)
+	checksDir := filepath.Join(root, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(checksDir, "unit.json"), `{"id":"unit","scope":"tree","tier":"heavy"}`)
+	base := heavyGit(t, root, "rev-parse", TrunkRef)
+	heavyGit(t, root, "update-ref", GreenRef, base)
+	tip := heavyCommit(t, root, "exec-tip")
+
+	s, err := store.InitFixture(context.Background(), filepath.Join(work, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	recordFixtureLandings(t, s.Path(), tip)
+
+	entered := filepath.Join(work, "proof-entered")
+	release := filepath.Join(work, "proof-release")
+	gate := executable(t, `touch `+entered+`
+while [ ! -e `+release+` ]; do sleep 0.05; done`)
+
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel()
+
+	goFile := filepath.Join(work, "owner-go")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCmd := exec.Command(self, "-test.run=^TestProofOwnerExecHelper$")
+	ownerCmd.Env = append(os.Environ(), proofOwnerExecEnv+"="+goFile)
+	ownerOut, err := ownerCmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerCmd.Start(); err != nil {
+		t.Fatalf("start owner: %v", err)
+	}
+	defer func() { _ = ownerCmd.Process.Kill(); _ = ownerCmd.Wait() }()
+	var ready [6]byte
+	if _, err := io.ReadFull(ownerOut, ready[:]); err != nil {
+		t.Fatalf("owner not ready: %v", err)
+	}
+	ownerProc, err := heavyrun.ReadHeavyProcess(ownerCmd.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gateDir, err := heavy.Directory(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spec := heavyrun.HeavyProofSpec{
+		Root:             root,
+		Work:             filepath.Join(work, ".rolling", "worktree"),
+		Trunk:            TrunkRef,
+		Store:            s.Path(),
+		LaneRoot:         work,
+		RequestedTip:     tip,
+		OwnerPID:         ownerCmd.Process.Pid,
+		OwnerStartTicks:  ownerProc.Start,
+		OwnerPollMS:      1, // poll often so a poll lands in an exec window
+		HeavyGateBin:     gate,
+		Dir:              gateDir,
+		FaceFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptFaceFile),
+		DoneFile:         filepath.Join(gateDir, heavyrun.HeavyAttemptDoneFile),
+		EarlyRequestFile: filepath.Join(gateDir, heavyrun.HeavyEarlyRequestFile),
+		EarlyAnswerFile:  filepath.Join(gateDir, heavyrun.HeavyEarlyAnswerFile),
+	}
+	if err := heavyrun.PublishHeavyJSON(gateDir, heavyrun.HeavyAttemptSpecFile, spec); err != nil {
+		t.Fatal(err)
+	}
+	readyR, readyW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	supCmd := exec.Command(self, "--tillr-heavy-proof", filepath.Join(gateDir, heavyrun.HeavyAttemptSpecFile))
+	supCmd.Dir = root
+	supCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	supCmd.ExtraFiles = []*os.File{readyW}
+	if err := supCmd.Start(); err != nil {
+		t.Fatalf("start heavy proof supervisor: %v", err)
+	}
+	_ = readyW.Close()
+	var b [1]byte
+	_, _ = readyR.Read(b[:])
+	_ = readyR.Close()
+
+	deadline := time.After(hangGuard)
+	for {
+		if _, err := os.Stat(entered); err == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("detached heavy proof did not enter its gate")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	// Restart the owner in place repeatedly for a few seconds while the proof's gate
+	// runs, then let the owner settle and the proof finish.
+	if err := os.WriteFile(goFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(4 * time.Second)
+	if err := os.WriteFile(goFile+".stop", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		raw, _ := os.ReadFile("/proc/" + strconv.Itoa(ownerProc.PID) + "/comm")
+		if strings.TrimSpace(string(raw)) == "sleep" {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("owner did not settle after its last exec")
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := os.WriteFile(release, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := supCmd.Wait(); err != nil {
+		t.Fatalf("supervisor exited with error: %v", err)
+	}
+	done, ok := heavyrun.ReadHeavyProofDone(gateDir)
+	if !ok || done.Interrupted || done.CancelReason != "" {
+		t.Fatalf("heavy-attempt.done.json = (ok=%v, %+v), want a verdict with no cancellation", ok, done)
 	}
 }
