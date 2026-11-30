@@ -163,9 +163,11 @@ func gateFailingChecks(runDir, runID string) []EndingCheck {
 		var file struct {
 			Payload struct {
 				Checks []struct {
-					CheckID string `json:"check_id"`
-					Result  string `json:"result"`
-					LogRef  string `json:"log_ref"`
+					CheckID       string          `json:"check_id"`
+					Result        string          `json:"result"`
+					LogRef        string          `json:"log_ref"`
+					TestReportRef string          `json:"test_report_ref"`
+					FailingTests  []AdapterTestID `json:"failing_tests"`
 				} `json:"checks"`
 			} `json:"payload"`
 		}
@@ -188,6 +190,9 @@ func gateFailingChecks(runDir, runID string) []EndingCheck {
 				c.Digest = evidenceDigest(string(output), runID)
 			}
 			c.Failing = readTriageBlock(check.LogRef)
+			if len(c.Failing) == 0 {
+				c.Failing = adapterEndingCases(runDir, check.CheckID, check.TestReportRef, check.FailingTests)
+			}
 			byID[check.CheckID] = c
 		}
 	}

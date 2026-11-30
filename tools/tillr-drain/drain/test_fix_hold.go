@@ -96,11 +96,14 @@ func singleFailingTestNames(root string, candidate Candidate, gate GateOutcome) 
 	seenTests := map[string]bool{}
 	var tests []string
 	for _, id := range checkIDs {
-		ref := checkLogs[id]
-		if ref == "" {
-			return nil
+		var found []string
+		var ok bool
+		if ref := checkLogs[id]; ref != "" {
+			found, ok = failingTestsFromLog(ref)
 		}
-		found, ok := failingTestsFromLog(ref)
+		if !ok || len(found) == 0 {
+			found, ok = adapterSingleFailingTests(root, candidate.RunID, []string{id})
+		}
 		if !ok || len(found) == 0 {
 			return nil
 		}

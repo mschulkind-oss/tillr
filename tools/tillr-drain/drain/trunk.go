@@ -532,7 +532,12 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	if gate.Outcome == GateFailed && len(gate.CheckLogs) > 0 {
 		candidate.replayCheckLogs = gate.CheckLogs
 	}
-	out, source, err := l.judgeTrunkChecks(ctx, replay, candidate, base, gate.FailingChecks, useBaseProof)
+	baseCandidate := candidate
+	if gate.Outcome == GateFailed && !gate.unfinished && !IsRemoteSyncItem(candidate.ItemID) && !IsTrunkFixer(candidate.ItemID) && !candidate.reenablesTests() {
+		gateCopy := gate
+		baseCandidate.fastReturnGate = &gateCopy
+	}
+	out, source, err := l.judgeTrunkChecks(ctx, replay, baseCandidate, base, gate.FailingChecks, useBaseProof)
 	reading := trunkReading{Evidence: "base " + source}
 	if err != nil || !out.Known {
 		return reading, err
@@ -670,6 +675,9 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 				source = "proof record and replay"
 			}
 		}
+	}
+	if candidate.fastReturnGate != nil && l.canFastReturnChangedPackages(ctx, candidate, *candidate.fastReturnGate, rest) {
+		return ReplayOutcome{Rev: rev, Known: false}, "changed-package fast return", nil
 	}
 	if err := candidate.releaseLaneBeforeReplay(ctx); err != nil {
 		return ReplayOutcome{}, source, err
@@ -1463,6 +1471,97 @@ func (l *Loop) openFixerFor(ctx context.Context, checks []string) (string, error
 		return rows.Err()
 	})
 	return found, err
+}
+
+func (l *Loop) canFastReturnChangedPackages(ctx context.Context, candidate Candidate, gate GateOutcome, checks []string) bool {
+	if len(checks) == 0 {
+		return false
+	}
+	worktree := candidate.Worktree
+	if worktree == "" && candidate.LaneID != "" {
+		worktree = l.lanePath(candidate.LaneID)
+	}
+	if worktree == "" {
+		worktree = l.cfg.Root
+	}
+	if l.cfg.Store != "" {
+		overlaps, err := l.hasOpenFixerOverlappingChecks(ctx, checks, worktree)
+		if err != nil || overlaps {
+			return false
+		}
+	}
+	changedPaths := gate.CandidateChangedPaths
+	if len(changedPaths) == 0 {
+		changedPaths = gate.SuspectPaths
+	}
+	if len(changedPaths) == 0 {
+		changedPaths = candidate.CandidateChangedPaths
+	}
+	if len(changedPaths) == 0 && worktree != "" && candidate.BaseSHA != "" && candidate.HeadSHA != "" {
+		changedPaths = candidateChangedPaths(ctx, Candidate{
+			Worktree: worktree,
+			BaseSHA:  candidate.BaseSHA,
+			HeadSHA:  candidate.HeadSHA,
+		})
+	}
+	if len(changedPaths) == 0 {
+		return false
+	}
+	checkReads := gate.CheckReads
+	if checkReads == nil {
+		checkReads = gate.CheckWatches
+	}
+	checkLogs := gate.CheckLogs
+	if checkLogs == nil {
+		checkLogs = candidate.replayCheckLogs
+	}
+	return changedPackagesCoverFailingTests(ChangedPackageAttribution{
+		Root:         l.cfg.Root,
+		Worktree:     worktree,
+		RunID:        candidate.RunID,
+		Commit:       candidate.HeadSHA,
+		Checks:       checks,
+		ChangedPaths: changedPaths,
+		CheckReads:   checkReads,
+		CheckLogs:    checkLogs,
+	})
+}
+
+func (l *Loop) hasOpenFixerOverlappingChecks(ctx context.Context, checks []string, worktree string) (bool, error) {
+	if len(checks) == 0 {
+		return false, nil
+	}
+	overlaps := false
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		rows, err := r.Query(`SELECT i.item_id,i.state,COALESCE(c.text,'') FROM items i LEFT JOIN item_criteria c ON i.item_id=c.item_id AND c.criterion_id='trunk-green' WHERE i.item_id LIKE 'fixer-main-%' ORDER BY i.rank,i.item_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, state, text string
+			if err := rows.Scan(&id, &state, &text); err != nil {
+				return err
+			}
+			if finishedState(declared.Parsed, state) {
+				continue
+			}
+			for _, named := range fixerChecks(text) {
+				for _, failed := range checks {
+					if fixerCheckOverlaps(named, failed, worktree) {
+						overlaps = true
+						return nil
+					}
+				}
+			}
+		}
+		return rows.Err()
+	})
+	return overlaps, err
 }
 
 // recordTrunkRefusal appends the `drain.refusal` that names the red sha and the failing

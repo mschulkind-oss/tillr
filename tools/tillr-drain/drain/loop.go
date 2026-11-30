@@ -268,6 +268,7 @@ type Candidate struct {
 	replayCheckLogs       map[string]string  // runtime-only: failing check logs from the gate outcome for case-scoped replay
 	wholeCheckReplay      bool               // runtime-only: force whole-check replay (e.g. stale-fixer tip verification)
 	replayRelease         *replayLaneRelease // runtime-only: release the lane before a slow gate-failure replay
+	fastReturnGate        *GateOutcome       // runtime-only: gate failure context for changed-package fast return on base
 	trunkAcquitted        bool               // runtime-only: acquitted as trunk-already-red; keep candidate for re-gate
 	trunkFixer            *trunkFixerHold    // runtime-only: trunk fixer hold recorded for kept-candidate attribution
 	mirrorRepairCount     int                // runtime-only: bounds mechanical mirror-only conflict repairs in one pass
@@ -4479,6 +4480,8 @@ func (l *Loop) verifyStep(ctx context.Context, prepared *Candidate, result *Loop
 		if len(gate.CandidateChangedPaths) == 0 && len(gate.SuspectPaths) == 0 && candidate.BaseSHA != "" && candidate.Worktree != "" {
 			if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 				gate.CandidateChangedPaths = ps.changedPaths(candidate)
+			} else {
+				gate.CandidateChangedPaths = candidateChangedPaths(ctx, candidate)
 			}
 		}
 		if len(candidate.CandidateChangedPaths) == 0 {

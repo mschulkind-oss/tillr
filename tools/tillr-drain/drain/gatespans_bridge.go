@@ -280,3 +280,16 @@ func (s *ProcessSteps) runNamedGoTestsInReplay(ctx context.Context, dir string, 
 func (s *ProcessSteps) gateStallContext(c Candidate) ([]StallObservation, error) {
 	return gatespans.GateStallContext(s.Root, c.RunID, c.HeadSHA, c.Worktree)
 }
+
+type ChangedPackageAttribution = gatespans.ChangedPackageAttribution
+type AdapterTestID = gatespans.AdapterTestID
+
+func changedPackagesCoverFailingTests(cfg ChangedPackageAttribution) bool {
+	return gatespans.ChangedPackagesCoverFailingTests(cfg)
+}
+func adapterEndingCases(runDir, checkID, reportRef string, failing []AdapterTestID) []FailingCheck {
+	return gatespans.AdapterEndingCases(runDir, checkID, reportRef, failing)
+}
+func adapterSingleFailingTests(root, runID string, checks []string) ([]string, bool) {
+	return gatespans.AdapterSingleFailingTests(root, runID, checks)
+}
