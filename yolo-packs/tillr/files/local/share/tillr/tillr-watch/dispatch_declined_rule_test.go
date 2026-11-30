@@ -85,14 +85,19 @@ func TestDrainDispatchDeclinedRule(t *testing.T) {
 	}
 
 	// One event outside the ten-minute window and two inside stay quiet for item-a,
-	// even with concurrent declines on another item.
+	// even with concurrent declines on another item or three agent-limit declines
+	// on item-waiting (waiting for a free lane is not an alert).
+	decline("item-waiting", "agent-limit", now.Add(-6*time.Minute))
+	decline("item-waiting", "agent-limit", now.Add(-3*time.Minute))
+	decline("item-waiting", "agent-limit", now)
 	decline("item-a", "item or lane state changed since planning", now.Add(-11*time.Minute))
 	decline("item-a", "item or lane state changed since planning", now.Add(-6*time.Minute))
 	decline("item-a", "item or lane state changed since planning", now.Add(-2*time.Minute))
+	decline("item-b", "agent-limit", now.Add(-4*time.Minute))
 	decline("item-b", "lane-1 is still finishing previous run", now.Add(-3*time.Minute))
 	decline("item-b", "lane-1 is still finishing previous run", now.Add(-1*time.Minute))
 	if notices := pending(); len(notices) != 0 {
-		t.Fatalf("two declines in ten minutes for one item should stay quiet, got %+v", notices)
+		t.Fatalf("agent-limit declines or two non-agent-limit declines in ten minutes should stay quiet, got %+v", notices)
 	}
 
 	// The third decline in ten minutes for item-a opens one foreground alert for item-a.

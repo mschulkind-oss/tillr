@@ -1,6 +1,6 @@
 # On 2026-11-21, repeated declined dispatches went without an alert.
-# Count drain.dispatch-declined events per item from the last ten minutes
-# and warn at three or more.
+# Count non-agent-limit drain.dispatch-declined events per item from the last
+# ten minutes and warn at three or more.
 [[rule]]
 id = "drain-dispatch-declined"
 scope = "core"
@@ -12,6 +12,7 @@ events = ["drain.dispatch-declined"]
 [rule.when]
 group_by = "object_id"
 pattern = "count_in_window"
+match = 'not (event.reason == "agent-limit")'
 threshold = 3
 window = "10m"
 
