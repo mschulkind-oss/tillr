@@ -367,3 +367,48 @@ func TestWireLaneShimEnvKeepsLaneExecID(t *testing.T) {
 		t.Errorf("TILLR_LANE_EXEC_ID = %q after a tool call, want run-constant", got)
 	}
 }
+
+// A stand-in ahead of the shim on PATH that runs the shim by path (a test's fake git, a wrapper)
+// must not be picked as the next program: the shim looks only behind its own directory, so the
+// real program runs once and the call finishes.
+func TestShimForwardIgnoresStandInAheadOfShim(t *testing.T) {
+	root := t.TempDir()
+	front := filepath.Join(root, "front")
+	real := filepath.Join(root, "real")
+	for _, d := range []string{front, real} {
+		os.MkdirAll(d, 0o755)
+	}
+	shimDir, _, env := stagedShims(t)
+	shimBin := filepath.Join(shimDir, "bin")
+	os.WriteFile(filepath.Join(front, "probe"), []byte("#!/bin/sh\nexec \""+shimBin+"/probe\" \"$@\"\n"), 0o755)
+	os.WriteFile(filepath.Join(real, "probe"), []byte("#!/bin/sh\necho real-probe\n"), 0o755)
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+front+":"+shimBin+":"+real+":/usr/bin:/bin")
+	out, errs, code := runIn(t, env, nil, "probe")
+	if code != 0 || strings.TrimSpace(out) != "real-probe" {
+		t.Errorf("exit %d out %q err %q; want the real program to run once", code, out, errs)
+	}
+}
+
+// A shim reached again by the program it handed off to, in the same process, stops with an error
+// naming both programs instead of looping.
+func TestShimEnteredTwiceInOneChainFailsNamingBoth(t *testing.T) {
+	root := t.TempDir()
+	back := filepath.Join(root, "back")
+	os.MkdirAll(back, 0o755)
+	shimDir, _, env := stagedShims(t)
+	shimBin := filepath.Join(shimDir, "bin")
+	// Behind the shim on PATH, and handing straight back to it: the loop this guards against.
+	os.WriteFile(filepath.Join(back, "probe"), []byte("#!/bin/sh\nexec \""+shimBin+"/probe\" \"$@\"\n"), 0o755)
+	env = withoutEnv(env, "PATH")
+	env = append(env, "PATH="+shimBin+":"+back+":/usr/bin:/bin")
+	_, errs, code := runIn(t, env, nil, "probe")
+	if code != 1 {
+		t.Fatalf("exit %d; want 1", code)
+	}
+	for _, want := range []string{"entered twice", filepath.Join(shimBin, "probe"), filepath.Join(back, "probe")} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr %q lacks %q", errs, want)
+		}
+	}
+}

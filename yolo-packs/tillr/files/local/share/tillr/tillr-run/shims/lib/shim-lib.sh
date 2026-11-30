@@ -56,19 +56,41 @@ shim__mise_inactive() {
     return 0
 }
 
-# shim_resolve strips every lane shim directory from PATH, so every guard behind them
-# (# tillr-git-guard, the yolo block shims) still runs. It also skips a mise shim whose tool
-# has no active version (shim__mise_inactive).
+# A shim that handed off to a program which handed straight back (same process id: exec carries
+# no new one) is a loop. shim_forward exports TILLR_SHIM_HANDOFF="<pid>|<shim>|<program>"; a shim
+# that starts with that pid and a handoff already recorded names both programs and stops. A child
+# process (a hook, an alias) has another pid, so legitimate nested calls are untouched.
+case ${TILLR_SHIM_HANDOFF:-} in
+    "$$|"*)
+        __h_rest=${TILLR_SHIM_HANDOFF#*|}
+        printf 'tillr-shim (%s): entered twice in one call chain: shim %s handed off to %s, which ran the shim again\n' \
+            "${0##*/}" "${__h_rest%%|*}" "${__h_rest#*|}" >&2
+        printf '  Remedy: a program placed ahead of the shim on PATH must run the next tool behind the shim, not the shim itself.\n' >&2
+        exit 1
+        ;;
+esac
+
+# shim_resolve picks the next program behind this shim. When the shim's own directory is on PATH
+# it looks only at the entries after it: a program ahead of the shim (a test's stand-in, a wrapper)
+# is what called the shim, and handing off to it would hand straight back. Otherwise it skips every
+# lane shim directory anywhere on PATH. Every guard behind the shim (# tillr-git-guard, the yolo
+# block shims) still runs. It also skips a mise shim whose tool has no active version
+# (shim__mise_inactive).
 shim_resolve() {
     __r_name=$1
+    case ":$PATH:" in
+        *":$TILLR_SHIM_BIN:"* | *":$TILLR_SHIM_BIN/:"*) __r_seen=0 ;;
+        *) __r_seen=1 ;;
+    esac
     __r_ifs=$IFS
     IFS=:
     case $- in *f*) __r_f=1 ;; *) __r_f=0; set -f ;; esac
     for __r_dir in $PATH; do
         [ -n "$__r_dir" ] || __r_dir=.
         case $__r_dir in
-            "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/) continue ;;
+            "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/) __r_seen=1; continue ;;
         esac
+        [ "$__r_seen" = 1 ] || continue
         if shim__lane_dir "$__r_dir"; then
             continue
         fi
@@ -95,6 +117,8 @@ shim_forward() {
         printf '  Remedy: install %s or put it on PATH.\n' "$__f_tool" >&2
         exit 1
     }
+    TILLR_SHIM_HANDOFF="$$|$0|$__f_real"
+    export TILLR_SHIM_HANDOFF
     exec "$__f_real" "$@"
 }
 
