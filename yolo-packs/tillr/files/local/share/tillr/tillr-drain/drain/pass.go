@@ -2197,6 +2197,16 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	if err := refreshHistory(ctx); err != nil {
 		return false, nil, err
 	}
+	// Read phase: the git and file answers the dispatch decision asks are gathered here in a
+	// read transaction, so the write below commits in one attempt with no fetch under it.
+	// Best effort: an answer that is wrong or missing here is a miss the write fetches.
+	gctx, facts := gatheringFor(ctx)
+	if !purePass && isDispatch(p.decision) {
+		_ = reader.ReadTx(gctx, func(r *store.Reader) error {
+			l.pregatherDispatch(gctx, r, p)
+			return nil
+		})
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return false, nil, err
@@ -2209,7 +2219,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	// at a commit) and files (the item's definition body, its workflow) about rows it
 	// reads here, so the write is gathered: each of those is fetched with no write open,
 	// and the write runs again from its first statement with the answer (gathered.go).
-	err = writeGathered(ctx, s, seatClaim(l.currentPolicy(), func(ctx context.Context, tx *store.Tx) error {
+	err = writeGatheredFrom(ctx, s, facts, seatClaim(l.currentPolicy(), func(ctx context.Context, tx *store.Tx) error {
 		applied, work, nextGeneration, trunkSHA = false, nil, *generation, *mainSHA
 		reason, waitingOn = "", ""
 		current, err := currentDefinition(tx.Reader(), p)
@@ -2728,6 +2738,56 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 		*mainSHA = trunkSHA
 	}
 	return applied, work, err
+}
+
+// pregatherDispatch asks, with no write open, the git and file questions a dispatch's
+// claim asks inside its write, in the order it asks them, so each is answered from the set.
+func (l *Loop) pregatherDispatch(ctx context.Context, r *store.Reader, p plannedApplication) {
+	d := p.decision
+	rows, err := readItems(r)
+	if err != nil {
+		return
+	}
+	var row itemRow
+	found := false
+	for _, it := range rows {
+		if it.ItemID == d.ItemID {
+			row, found = it, true
+			break
+		}
+	}
+	if !found {
+		return
+	}
+	if !l.nonLanding && p.start == nil {
+		if _, err := l.revParse(ctx, l.cfg.Root, l.trunkRef()); err != nil {
+			return
+		}
+	}
+	if d.Inputs != nil && !l.nonLanding {
+		if _, err := currentRunInputs(ctx, r, row, l.cfg.Policy, l.cfg.Root, l.build); err != nil {
+			return
+		}
+	}
+	if l.nonLanding || IsRemoteSyncItem(d.ItemID) || IsTrunkFixer(d.ItemID) || (d.Returned != nil && d.Returned.Cause == RefusalConflict) || p.start != nil {
+		return
+	}
+	green, err := provedLaneBase(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
+	if err != nil || green == "" {
+		return
+	}
+	edges, err := readItemEdges(r, d.ItemID)
+	if err != nil {
+		return
+	}
+	if len(edges) > 0 {
+		states := map[string]string{}
+		for _, it := range rows {
+			states[it.ItemID] = it.State
+		}
+		_, _ = unprovedBlockers(ctx, r, l.cfg.Root, green, "", states, map[string][]itemEdge{d.ItemID: edges})
+	}
+	_, _ = blockBase(ctx, r, l.cfg.Root, green, d.ItemID)
 }
 
 // laneReleased is drain.lane-released's payload: the lane and why it was released.

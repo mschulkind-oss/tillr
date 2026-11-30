@@ -47,8 +47,7 @@ import (
 // inside it, because the store's write lock never excluded a ref move or a file write.
 //
 // A wrapper reached outside writeGathered runs its I/O as before, and when its goroutine
-// holds a store write it reports the fact through the store's I/O trace (store.ReportIO):
-// the sites not yet converted are observed, not refused.
+// holds a store write it is refused (store.CheckIO) before the I/O starts.
 
 type gatheredAnswer struct {
 	out string
@@ -100,7 +99,9 @@ func IsGatherMiss(err error) bool {
 func Gather(ctx context.Context, key string, run func(context.Context) (string, error)) (string, error) {
 	g, _ := ctx.Value(gatheredKey{}).(*Gathered)
 	if g == nil {
-		store.ReportIO(key)
+		if err := store.CheckIO(key); err != nil {
+			return "", err
+		}
 		return run(ctx)
 	}
 	g.mu.Lock()

@@ -150,3 +150,67 @@ func TestASwallowedGatherMissStillRollsTheAttemptBack(t *testing.T) {
 		t.Fatalf("committed %q after %d attempts, %v", value, attempts, err)
 	}
 }
+
+// An unchanged store applies a dispatch in one write: the read phase gathered every git
+// and file answer, so no attempt misses and nothing is fetched while the write is open.
+func TestApplyPlanRecordedPregathersDispatchInputs(t *testing.T) {
+	f, l := passFixture(t, "target")
+	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))
+	var target plannedApplication
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "target" && p.decision.Action == ActionDispatch {
+			target = p
+		}
+	}
+	if target.decision.ItemID == "" {
+		t.Fatal("no dispatch plan for target")
+	}
+	var fetches []string
+	writeGatheredHooks.Fetch = func(key string) { fetches = append(fetches, key) }
+	t.Cleanup(func() { writeGatheredHooks.Fetch = nil })
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	generation := ""
+	ok, work, err := l.applyPlanRecorded(context.Background(), target, &tip, l.cfg.Now(), &generation)
+	if err != nil || !ok || work == nil {
+		t.Fatalf("apply: ok=%v work=%+v err=%v", ok, work, err)
+	}
+	if len(fetches) != 0 {
+		t.Fatalf("the write missed %d gathered facts: %v", len(fetches), fetches)
+	}
+}
+
+// Item state that changes after the plan was made is read again inside the write: the
+// stale application is declined and leaves no lease or pending work behind.
+func TestApplyPlanRecordedRefusesStateChangedAfterGathering(t *testing.T) {
+	f, l := passFixture(t, "target")
+	runGit(t, f.root, "update-ref", GreenRef, runGit(t, f.root, "rev-parse", TrunkRef))
+	var target plannedApplication
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == "target" && p.decision.Action == ActionDispatch {
+			target = p
+		}
+	}
+	if target.decision.ItemID == "" {
+		t.Fatal("no dispatch plan for target")
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='target'`)
+		return err
+	})
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	generation := ""
+	ok, work, err := l.applyPlanRecorded(context.Background(), target, &tip, l.cfg.Now(), &generation)
+	if err != nil || ok || work != nil {
+		t.Fatalf("stale apply: ok=%v work=%+v err=%v", ok, work, err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var n int
+		if err := r.QueryRow(`SELECT count(*) FROM lanes WHERE run_id IS NOT NULL AND run_id != ''`).Scan(&n); err != nil {
+			return err
+		}
+		if n != 0 {
+			t.Fatalf("stale apply left %d leased lanes", n)
+		}
+		return nil
+	})
+}
