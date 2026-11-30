@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-gate/goaffected"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -230,6 +231,7 @@ func changeGateFace(args []string) int {
 		timingVal = "1"
 	}
 	env := append(checkEnvironment(), "TILLR_FAST_TREE_TIMING="+timingVal)
+	env = withPriorVerdicts(env)
 
 	cmd := exec.Command(*runner, checksArgs...)
 	var stdout bytes.Buffer
@@ -255,4 +257,36 @@ func changeGateFace(args []string) int {
 		return failJudge(err)
 	}
 	return code
+}
+
+// withPriorVerdicts hands go-affected the reusable same-item Go package verdicts. When
+// TILLR_GO_VERDICTS_OUT names <run-dir>/gate.go-packages.json it materializes the prior
+// passing verdicts (same run_id, plus same-item predecessors of a -cfix run) as
+// <run-dir>/gate.go-packages.in.json and sets TILLR_GO_VERDICTS_IN to it, before the
+// gate overwrites the output file. Without prior verdicts any inherited input is dropped.
+func withPriorVerdicts(env []string) []string {
+	var out string
+	for _, e := range env {
+		if v, ok := strings.CutPrefix(e, goaffected.GoVerdictsOutEnv+"="); ok {
+			out = v
+		}
+	}
+	if out == "" || filepath.Base(out) != goaffected.GoPackageVerdictsFile {
+		return env
+	}
+	in, err := goaffected.MaterializePriorVerdictsIn(filepath.Dir(out))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "change-gate: prior Go verdicts unavailable (%v); every package runs\n", err)
+		in = ""
+	}
+	kept := env[:0:0]
+	for _, e := range env {
+		if !strings.HasPrefix(e, goaffected.GoVerdictsInEnv+"=") {
+			kept = append(kept, e)
+		}
+	}
+	if in != "" {
+		kept = append(kept, goaffected.GoVerdictsInEnv+"="+in)
+	}
+	return kept
 }

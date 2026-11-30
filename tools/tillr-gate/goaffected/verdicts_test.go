@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
 )
@@ -150,14 +151,14 @@ func TestCfixRegateReusesUnchangedPackageVerdicts(t *testing.T) {
 			"--evidence-out", evidencePath,
 			"--verdicts-out", verdictsOut,
 		}
-		if goaffected.IsCfixRunID(runID) {
-			if prior := goaffected.LoadPriorCfixVerdicts(runDir); prior != nil && len(prior.Packages) > 0 {
-				verdictsIn := filepath.Join(tmpPath, "verdicts-in-"+string(rune('0'+stepCounter))+".json")
-				if err := goaffected.SavePackageVerdictsAtomic(verdictsIn, prior); err != nil {
-					t.Fatalf("SavePackageVerdictsAtomic(verdictsIn): %v", err)
-				}
-				argv = append(argv, "--verdicts-in", verdictsIn)
-			}
+		// The same input change-gate materializes: this run's own verdicts plus, for a
+		// -cfix run, its same-item predecessors'.
+		verdictsIn, err := goaffected.MaterializePriorVerdictsIn(runDir)
+		if err != nil {
+			t.Fatalf("MaterializePriorVerdictsIn: %v", err)
+		}
+		if verdictsIn != "" {
+			argv = append(argv, "--verdicts-in", verdictsIn)
 		}
 
 		var env []string
@@ -263,6 +264,18 @@ func TestCfixRegateReusesUnchangedPackageVerdicts(t *testing.T) {
 		}
 	}
 
+	// 2b. A mechanical rebase re-gates the same run_id (not -cfix) with only a docs file changed
+	// on the new base: the run's own recorded verdicts keep every package from re-running.
+	evidenceRebase, ranRebase := runLandingGate(origRun, baseV2, "item-request-demo")
+	if len(ranRebase) != 0 {
+		t.Fatalf("expected zero Go packages to re-run on a same-run mechanical rebase, got %v", ranRebase)
+	}
+	for _, p := range evidenceRebase.Packages {
+		if !p.Reused {
+			t.Fatalf("same-run rebase did not reuse %s: %+v", p.ImportPath, p)
+		}
+	}
+
 	// 3. Ordinary (non-cfix) run — even when the item slug contains "cfix" — never reuses -cfix verdicts.
 	if goaffected.IsCfixRunID("run-item-cfix-slug-a1-n1") {
 		t.Fatal("IsCfixRunID should be false for run-item-cfix-slug-a1-n1")
@@ -273,6 +286,10 @@ func TestCfixRegateReusesUnchangedPackageVerdicts(t *testing.T) {
 	}
 
 	// 4. Cross-item mismatch never reuses another item's verdicts.
+	// (The -cfix run's own recorded file is dropped first: only a predecessor of another item is on trial.)
+	if err := os.Remove(filepath.Join(loopDir, origRun+"-cfix", goaffected.GoPackageVerdictsFile)); err != nil {
+		t.Fatal(err)
+	}
 	_, ranWrongItem := runLandingGate(origRun+"-cfix", baseV2, "item-request-other")
 	if !reflect.DeepEqual(ranWrongItem, affectedGoMarkers) {
 		t.Fatalf("ranWrongItem = %v, want %v", ranWrongItem, affectedGoMarkers)
@@ -362,5 +379,167 @@ func TestCfixRegateReusesUnchangedPackageVerdicts(t *testing.T) {
 		cache,
 	) {
 		t.Fatal("narrowed verdict must NOT satisfy whole-package selection")
+	}
+}
+
+// hangGuard is how long a test waits for an event that is certain to happen.
+const hangGuard = 5 * time.Minute
+
+func writeVerdictsFile(t *testing.T, dir, name string, ips ...string) {
+	t.Helper()
+	pv := &goaffected.PackageVerdicts{Schema: 1, Packages: map[string]goaffected.PackageVerdictEntry{}}
+	for _, ip := range ips {
+		pv.Packages[ip] = goaffected.PackageVerdictEntry{WholeDigests: []string{"digest-" + ip}}
+	}
+	if err := goaffected.SavePackageVerdictsAtomic(filepath.Join(dir, name), pv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeRunRecord(t *testing.T, dir, itemID string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"payload": map[string]any{"item_id": itemID}})
+	if err := os.WriteFile(filepath.Join(dir, "run.record.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadPriorRunVerdictsScopesReuseToTheSameItem(t *testing.T) {
+	loop := t.TempDir()
+	orig := filepath.Join(loop, "run-item-a-a1-n2")
+	cfix := orig + "-cfix"
+	other := filepath.Join(loop, "run-item-b-a1-n2")
+	for _, d := range []string{orig, cfix, other} {
+		writeRunRecord(t, d, "item-a")
+	}
+	writeRunRecord(t, other, "item-b")
+	writeVerdictsFile(t, orig, goaffected.GoPackageVerdictsFile, "pkg/orig")
+	writeVerdictsFile(t, cfix, goaffected.GoPackageVerdictsFile, "pkg/same-run")
+	writeVerdictsFile(t, other, goaffected.GoPackageVerdictsFile, "pkg/other")
+
+	// A -cfix run reuses its own earlier verdicts (mid-gate abort, mechanical rebase) and its
+	// same-item predecessor's, never another item's.
+	got := goaffected.LoadPriorRunVerdicts(cfix)
+	if got == nil || len(got.Packages) != 2 || got.Packages["pkg/orig"].WholeDigests == nil || got.Packages["pkg/same-run"].WholeDigests == nil {
+		t.Fatalf("cfix prior = %+v", got)
+	}
+
+	// An ordinary run sees only its own file: a sibling ordinary run of the same item is not reused.
+	ordinary := filepath.Join(loop, "run-item-a-a2-n2")
+	writeRunRecord(t, ordinary, "item-a")
+	if got := goaffected.LoadPriorRunVerdicts(ordinary); got != nil {
+		t.Fatalf("ordinary run reused another run's verdicts: %+v", got)
+	}
+	writeVerdictsFile(t, ordinary, goaffected.GoPackageVerdictsFile, "pkg/rebased")
+	if got := goaffected.LoadPriorRunVerdicts(ordinary); got == nil || len(got.Packages) != 1 || got.Packages["pkg/rebased"].WholeDigests == nil {
+		t.Fatalf("same-run reuse = %+v", got)
+	}
+
+	// A -cfix run recorded for a different item_id never reuses the predecessor.
+	writeRunRecord(t, cfix, "item-c")
+	got = goaffected.LoadPriorRunVerdicts(cfix)
+	if got == nil || len(got.Packages) != 1 || got.Packages["pkg/same-run"].WholeDigests == nil {
+		t.Fatalf("cross-item cfix prior = %+v", got)
+	}
+}
+
+func TestMaterializePriorVerdictsInWritesAndClearsTheInputFile(t *testing.T) {
+	run := filepath.Join(t.TempDir(), "run-item-a-a1-n2")
+	writeRunRecord(t, run, "item-a")
+	if in, err := goaffected.MaterializePriorVerdictsIn(run); err != nil || in != "" {
+		t.Fatalf("nothing to reuse: in=%q err=%v", in, err)
+	}
+	writeVerdictsFile(t, run, goaffected.GoPackageVerdictsFile, "pkg/a")
+	in, err := goaffected.MaterializePriorVerdictsIn(run)
+	if err != nil || in != filepath.Join(run, goaffected.GoPackageVerdictsInFile) {
+		t.Fatalf("in=%q err=%v", in, err)
+	}
+	if got := goaffected.LoadPackageVerdictsFile(in); got == nil || got.Packages["pkg/a"].WholeDigests == nil {
+		t.Fatalf("input file = %+v", got)
+	}
+	if err := os.Remove(filepath.Join(run, goaffected.GoPackageVerdictsFile)); err != nil {
+		t.Fatal(err)
+	}
+	if in, err := goaffected.MaterializePriorVerdictsIn(run); err != nil || in != "" {
+		t.Fatalf("stale input kept: in=%q err=%v", in, err)
+	}
+	if _, err := os.Stat(filepath.Join(run, goaffected.GoPackageVerdictsInFile)); !os.IsNotExist(err) {
+		t.Fatalf("stale input file survived: %v", err)
+	}
+}
+
+func TestRunSelectedTestsFlushesPassedPackagesBeforeSlowSiblingFinishes(t *testing.T) {
+	tmp := t.TempDir()
+	repo := filepath.Join(tmp, "repo")
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("tools/gate/go-test-edges.json", "{}\n")
+	write("tools/go-test-durations.json", "{}\n")
+	for _, m := range []string{"fast", "slow"} {
+		write("tools/tillr-"+m+"/go.mod", "module github.com/mschulkind-oss/tillr-"+m+"\n\ngo 1.22\n")
+		write("tools/tillr-"+m+"/"+m+".go", "package "+m+"\n")
+		write("tools/tillr-"+m+"/"+m+"_test.go", "package "+m+"\nimport \"testing\"\nfunc TestX(t *testing.T) {}\n")
+	}
+	runGit(t, repo, "init", "-q", "-b", "main")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-qm", "base")
+
+	sel := &goaffected.Selection{Selected: []goaffected.SelectedPackage{
+		{Module: "tools/tillr-fast", ImportPath: "github.com/mschulkind-oss/tillr-fast", DirRel: "tools/tillr-fast", TestFiles: []string{"fast_test.go"}, Reason: "direct"},
+		{Module: "tools/tillr-slow", ImportPath: "github.com/mschulkind-oss/tillr-slow", DirRel: "tools/tillr-slow", TestFiles: []string{"slow_test.go"}, Reason: "direct"},
+	}}
+	verdictsOut := filepath.Join(tmp, "out", goaffected.GoPackageVerdictsFile)
+	t.Setenv("YOLO_DURABLE_DIR", filepath.Join(tmp, "durable"))
+
+	passStream := func(pkg string) string {
+		return `{"Action":"pass","Package":"` + pkg + `","Elapsed":0.01}` + "\n"
+	}
+	var seenWhileSlowRunning *goaffected.PackageVerdicts
+	rc, out, _, err := goaffected.RunSelectedTests(repo, sel, goaffected.RunOptions{
+		DisableProgress: true,
+		VerdictsOut:     verdictsOut,
+		RunCommand: func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error) {
+			if strings.HasSuffix(cwd, "tillr-slow") {
+				// The sibling is still in flight (as if SIGTERM were about to land): the fast
+				// package's verdict must already be on disk.
+				deadline := time.Now().Add(hangGuard)
+				for time.Now().Before(deadline) {
+					if v := goaffected.LoadPackageVerdictsFile(verdictsOut); v != nil && len(v.Packages) > 0 {
+						seenWhileSlowRunning = v
+						break
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+				return 1, `{"Action":"fail","Package":"github.com/mschulkind-oss/tillr-slow","Elapsed":0.01}` + "\n", nil
+			}
+			return 0, passStream("github.com/mschulkind-oss/tillr-fast"), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunSelectedTests: %v", err)
+	}
+	if rc != 1 {
+		t.Fatalf("rc=%d want 1\n%s", rc, out)
+	}
+	if seenWhileSlowRunning == nil {
+		t.Fatal("fast package verdict was not flushed while the slow sibling was running")
+	}
+	if _, ok := seenWhileSlowRunning.Packages["github.com/mschulkind-oss/tillr-fast"]; !ok || len(seenWhileSlowRunning.Packages) != 1 {
+		t.Fatalf("mid-gate verdicts = %+v", seenWhileSlowRunning)
+	}
+	final := goaffected.LoadPackageVerdictsFile(verdictsOut)
+	if final == nil || len(final.Packages) != 1 || final.Packages["github.com/mschulkind-oss/tillr-fast"].WholeDigests == nil {
+		t.Fatalf("final verdicts = %+v", final)
 	}
 }

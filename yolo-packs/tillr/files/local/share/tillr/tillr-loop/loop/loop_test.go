@@ -1360,3 +1360,32 @@ exit 0
 		t.Fatalf("expected explicit --tillr-gate binary to handle classify, log:\n%s", raw)
 	}
 }
+
+func TestComposeGateRunStepRecordsGoPackageVerdictsInTheRunDirectory(t *testing.T) {
+	ctx := Ctx{
+		Item: "item-1", Lane: "lane-1", Run: "run-item-1-a1-n2",
+		Worktree: "/wt", Base: "b", Head: "h", WorkDir: "/work",
+		Registry: "/wt/tools/gate/checks", GateBin: "/bin/tillr-gate", Now: "2026-01-01T00:00:00Z",
+	}
+	steps, err := composeGate(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := steps[len(steps)-1]
+	if run.Argv[1] != "run" {
+		t.Fatalf("last step = %v", run.Argv)
+	}
+	want := "/work/run-item-1-a1-n2/gate.go-packages.json"
+	if got := run.Env["TILLR_GO_VERDICTS_OUT"]; got != want {
+		t.Fatalf("TILLR_GO_VERDICTS_OUT = %q, want %q", got, want)
+	}
+	// The input file is materialized by change-gate beside the output, never set here.
+	if _, ok := run.Env["TILLR_GO_VERDICTS_IN"]; ok {
+		t.Fatalf("loop must not name an input file: %v", run.Env)
+	}
+	for _, s := range steps[:len(steps)-1] {
+		if len(s.Env) != 0 {
+			t.Fatalf("prep step %v carries env %v", s.Argv[:2], s.Env)
+		}
+	}
+}

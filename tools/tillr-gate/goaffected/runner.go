@@ -1039,6 +1039,61 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 	}
 
+	// Incremental flush: write the passing verdicts after each package completes, so a gate
+	// cancelled mid-run (SIGTERM) keeps every package that already passed.
+	var flushMu sync.Mutex
+	incrVerdicts := &PackageVerdicts{Schema: 1, Packages: make(map[string]PackageVerdictEntry)}
+	incrEnabled := opts.VerdictsOut != "" && fallbackGraph != nil
+	pendingInvs := make(map[string]int)
+	pkgBroken := make(map[string]bool)
+	itemByIP := make(map[string]SelectedPackage)
+	if incrEnabled {
+		for _, item := range selected {
+			itemByIP[item.ImportPath] = item
+		}
+		for _, inv := range invocations {
+			for _, item := range inv.items {
+				if item.ImportPath != "./..." {
+					pendingInvs[item.ImportPath]++
+				}
+			}
+		}
+		flushMu.Lock()
+		for _, item := range selected {
+			if reusedIPs[item.ImportPath] && item.ImportPath != "./..." {
+				RecordPackageVerdict(resolvedRoot, item.ImportPath, fallbackGraph, edges, incrVerdicts, item.SelectedTests, digestCache)
+			}
+		}
+		_ = SavePackageVerdictsAtomic(opts.VerdictsOut, incrVerdicts)
+		flushMu.Unlock()
+	}
+	flushInvocation := func(inv invocation, res invResult) {
+		if !incrEnabled {
+			return
+		}
+		flushMu.Lock()
+		defer flushMu.Unlock()
+		changed := false
+		for _, item := range inv.items {
+			ip := item.ImportPath
+			if ip == "./..." {
+				continue
+			}
+			rec, ok := res.parsed[ip]
+			if res.rc != 0 || !ok || rec.Passed == nil || !*rec.Passed || len(rec.FailedTests) > 0 {
+				pkgBroken[ip] = true
+			}
+			pendingInvs[ip]--
+			if pendingInvs[ip] == 0 && !pkgBroken[ip] {
+				RecordPackageVerdict(resolvedRoot, ip, fallbackGraph, edges, incrVerdicts, itemByIP[ip].SelectedTests, digestCache)
+				changed = true
+			}
+		}
+		if changed {
+			_ = SavePackageVerdictsAtomic(opts.VerdictsOut, incrVerdicts)
+		}
+	}
+
 	results := make([]invResult, len(invocations))
 	if len(invocations) > 0 {
 		workers := len(invocations)
@@ -1058,6 +1113,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 				defer wg.Done()
 				for idx := range jobs {
 					results[idx] = runOne(invocations[idx])
+					flushInvocation(invocations[idx], results[idx])
 				}
 			}()
 		}

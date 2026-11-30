@@ -349,3 +349,81 @@ func TestChangeGateAndTreeCheckCustomChecksDirAndInvalidSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestChangeGateMaterializesPriorGoVerdictsForTheRun(t *testing.T) {
+	bin := buildTillrGateBinary(t)
+	repo := t.TempDir()
+	base, head := initTestRepo(t, repo)
+
+	loop := t.TempDir()
+	runDir := filepath.Join(loop, "run-item-a-a1-n2-cfix")
+	predDir := filepath.Join(loop, "run-item-a-a1-n2")
+	for _, d := range []string{runDir, predDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		rec := `{"payload":{"item_id":"item-a"}}`
+		if err := os.WriteFile(filepath.Join(d, "run.record.json"), []byte(rec), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	verdicts := func(ip string) string {
+		return `{"schema":1,"packages":{"` + ip + `":{"whole_digests":["d"],"narrowed":{}}}}`
+	}
+	if err := os.WriteFile(filepath.Join(predDir, "gate.go-packages.json"), []byte(verdicts("pkg/pred")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runDir, "gate.go-packages.json"), []byte(verdicts("pkg/same-run")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	envLog := filepath.Join(t.TempDir(), "env.log")
+	runner := filepath.Join(t.TempDir(), "stub-checks")
+	script := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"checks\" ] && [ \"$2\" = \"--help\" ]; then exit 0; fi\n" +
+		"{ printf 'in=%s\\nout=%s\\n' \"$TILLR_GO_VERDICTS_IN\" \"$TILLR_GO_VERDICTS_OUT\"; " +
+		"[ -n \"$TILLR_GO_VERDICTS_IN\" ] && cat \"$TILLR_GO_VERDICTS_IN\"; } > '" + envLog + "'\n" +
+		"exit 0\n"
+	if err := os.WriteFile(runner, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	out := filepath.Join(runDir, "gate.go-packages.json")
+	cmd := exec.Command(bin, "change-gate", "--base", base, "--head", head, "--runner", runner, "--logs", filepath.Join(repo, "logs"))
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "TILLR_FAST_VERDICT_OUT=", "TILLR_GO_VERDICTS_IN=stale", "TILLR_GO_VERDICTS_OUT="+out)
+	if o, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("change-gate: %v: %s", err, o)
+	}
+	logged, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(runDir, "gate.go-packages.in.json")
+	if !strings.Contains(string(logged), "in="+in+"\n") || !strings.Contains(string(logged), "out="+out+"\n") {
+		t.Fatalf("env handed to the runner = %s", logged)
+	}
+	if !strings.Contains(string(logged), "pkg/pred") || !strings.Contains(string(logged), "pkg/same-run") {
+		t.Fatalf("input verdicts lack the same-run or same-item predecessor entry: %s", logged)
+	}
+
+	// Without prior verdicts an inherited input is dropped, so nothing foreign is reused.
+	if err := os.Remove(filepath.Join(runDir, "gate.go-packages.json")); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := filepath.Join(loop, "run-item-a-a2-n2")
+	if err := os.MkdirAll(ordinary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(bin, "change-gate", "--base", base, "--head", head, "--runner", runner, "--logs", filepath.Join(repo, "logs"))
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "TILLR_FAST_VERDICT_OUT=", "TILLR_GO_VERDICTS_IN=stale",
+		"TILLR_GO_VERDICTS_OUT="+filepath.Join(ordinary, "gate.go-packages.json"))
+	if o, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("change-gate: %v: %s", err, o)
+	}
+	logged, _ = os.ReadFile(envLog)
+	if !strings.HasPrefix(string(logged), "in=\n") {
+		t.Fatalf("ordinary run was handed an input: %s", logged)
+	}
+}

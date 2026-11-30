@@ -20,6 +20,8 @@ import (
 const (
 	// GoPackageVerdictsFile is the per-run passing Go package verdicts file name.
 	GoPackageVerdictsFile = "gate.go-packages.json"
+	// GoPackageVerdictsInFile is the per-run input file materialized from prior verdicts.
+	GoPackageVerdictsInFile = "gate.go-packages.in.json"
 	// GoVerdictsInEnv is the environment variable naming the input verdicts JSON path.
 	GoVerdictsInEnv = "TILLR_GO_VERDICTS_IN"
 	// GoVerdictsOutEnv is the environment variable naming the output verdicts JSON path.
@@ -331,6 +333,48 @@ func LoadPriorCfixVerdicts(runDir string) *PackageVerdicts {
 		return nil
 	}
 	return merged
+}
+
+// LoadPriorRunVerdicts loads the passing package verdicts a re-gated run may reuse: those
+// already recorded in runDir itself (a mechanical rebase or an aborted gate on the same
+// run_id) and, when runDir is a -cfix run, those of its same-item predecessor runs. A run
+// that is not a -cfix run never reads another run's verdicts, so an unrelated ordinary run
+// or another item's run is never reused. Returns nil when nothing is found.
+func LoadPriorRunVerdicts(runDir string) *PackageVerdicts {
+	merged := &PackageVerdicts{
+		Schema:   1,
+		Packages: make(map[string]PackageVerdictEntry),
+	}
+	anyFound := false
+	if loaded := LoadPackageVerdictsFile(filepath.Join(runDir, GoPackageVerdictsFile)); loaded != nil &&
+		MergePackageVerdictsInto(merged, loaded) {
+		anyFound = true
+	}
+	if prior := LoadPriorCfixVerdicts(runDir); prior != nil && MergePackageVerdictsInto(merged, prior) {
+		anyFound = true
+	}
+	if !anyFound {
+		return nil
+	}
+	return merged
+}
+
+// MaterializePriorVerdictsIn writes the reusable prior verdicts for runDir to
+// <runDir>/gate.go-packages.in.json and returns that path. It returns "" and removes any
+// stale input file when there is nothing to reuse.
+func MaterializePriorVerdictsIn(runDir string) (string, error) {
+	inPath := filepath.Join(runDir, GoPackageVerdictsInFile)
+	prior := LoadPriorRunVerdicts(runDir)
+	if prior == nil || len(prior.Packages) == 0 {
+		if err := os.Remove(inPath); err != nil && !os.IsNotExist(err) {
+			return "", err
+		}
+		return "", nil
+	}
+	if err := SavePackageVerdictsAtomic(inPath, prior); err != nil {
+		return "", err
+	}
+	return inPath, nil
 }
 
 // SavePackageVerdictsAtomic writes data as formatted JSON atomically to path.

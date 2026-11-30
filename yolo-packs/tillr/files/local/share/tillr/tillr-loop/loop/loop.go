@@ -40,6 +40,8 @@ const (
 const (
 	registryEnv = "TILLR_LOOP_REGISTRY"
 	gateLogsDir = "logs"
+	// goPackageVerdictsFile is the run directory file of passing Go package verdicts.
+	goPackageVerdictsFile = "gate.go-packages.json"
 )
 
 var hookNames = []string{"gate", "land", "verdict", "fixer-gate", "replay", "rolling"}
@@ -514,6 +516,11 @@ func composeGate(ctx Ctx, dry bool) ([]Step, error) {
 		{
 			Argv: runArgv,
 			Cwd:  ctx.Worktree,
+			// The gate records each passing Go package here as it completes; tillr-gate
+			// change-gate materializes the reusable prior verdicts beside it.
+			Env: map[string]string{
+				"TILLR_GO_VERDICTS_OUT": filepath.Join(ctx.runDir(), goPackageVerdictsFile),
+			},
 		},
 	}
 	if !dry {
