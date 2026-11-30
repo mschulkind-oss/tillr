@@ -719,7 +719,10 @@ tillr drain stop --root <repository> --end-runs
 
 The first stops supervision only. `--end-runs` is the drain's only run-ending path: it
 records the interruption, then sends SIGTERM to each run face. An interruption is no attempt
-outcome; the next pass dispatches the item again on the same backend.
+outcome ([`D-DSP20`](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-seat-profiles.md#D-DSP20)): an interrupted run
+that resumes its recorded session stays on the recorded backend, while one restarted from
+preserved work in a new session keeps the recorded backend while the seat still maps to it
+and otherwise moves to the seat's current backend (`drain.backend-moved`).
 
 A stop takes effect without waiting for an in-flight gate or trunk proof: the loop cancels
 its run context and exits `operator-stop` without recording a verdict on interrupted work.
