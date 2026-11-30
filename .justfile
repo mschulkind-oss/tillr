@@ -142,6 +142,13 @@ pack-sync *modules:
     root="$(cd "$(dirname "{{justfile()}}")" && pwd)"
     exec go run -C "$root/tools/tillr" ./cmd/pack-mirror --sync "$root" "$@"
 
+# Install the eleven tillr programs and their sidecar files under <prefix> (default ~/.local):
+# binaries in <prefix>/bin; workflows, backend adapters and skills in <prefix>/share/tillr.
+# It builds the working tree and needs no scratch directory or environment variable. One Go
+# installer, shared with release archives, assembles the tree (docs/design/installing-tillr-outside-yolo.md).
+install prefix="~/.local":
+    go run -C tools/tillr ./cmd/install-prefix --prefix "{{prefix}}"
+
 # Build the eight tillr programs from refs/tillr/green (the last trunk commit proved by
 # the heavy runner), never from the newer tip or working tree. The pack's rendered copy
 # is a separate owner-run deployment and is not changed here.
