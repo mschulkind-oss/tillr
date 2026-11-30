@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/competition"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -288,10 +289,18 @@ func checkNodeOutputs(root string, d Decision) ([]nodeArtifact, error) {
 				return nil, fmt.Errorf("proposal-not-allowed: %s", stage.ID)
 			}
 		}
-		// No symlinks or special files: an output is the producer's regular file.
+		// No symlinks or special files: an output is the producer's regular file (or bounded bundle directory).
 		info, err := os.Lstat(dir)
 		if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("node-output-missing: %s.%s: output directory is missing or not a directory", stage.ID, name)
+		}
+		if stage.Outputs[name] == "bundle" {
+			b, err := competition.CheckBundle(path)
+			if err != nil {
+				return nil, fmt.Errorf("node-output-missing: %s.%s: %w", stage.ID, name, err)
+			}
+			artifacts = append(artifacts, nodeArtifact{Name: name, Type: stage.Outputs[name], SHA256: b.SHA256, Location: path})
+			continue
 		}
 		info, err = os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {

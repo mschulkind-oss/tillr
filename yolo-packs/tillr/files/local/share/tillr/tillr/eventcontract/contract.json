@@ -57,6 +57,7 @@
         "drain.candidate-superseded",
         "drain.checkpoint-not-restarted",
         "drain.comment-reply-state",
+        "drain.competition-round-settled",
         "drain.config-changed",
         "drain.delivery-decision",
         "drain.delivery-partial",

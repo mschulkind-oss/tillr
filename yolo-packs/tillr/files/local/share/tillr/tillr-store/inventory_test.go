@@ -439,3 +439,14 @@ func TestInventoryDescribesEndedAndHeldRefs(t *testing.T) {
 		}
 	}
 }
+
+func TestInventoryDescribesCompetitionTables(t *testing.T) {
+	root, _ := inventoryFixture(t)
+	p, _ := readInventory(t, root)
+	for _, name := range []string{"competition_rounds", "competition_entries", "competition_ratings"} {
+		row := findInventoryRow(t, p, "state.db", name)
+		if row.Description == "" || row.Description == "undescribed" {
+			t.Fatalf("%s description = %q, want described", name, row.Description)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/competition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -334,12 +335,24 @@ func readItemGraphIn(r *store.Reader, id, selection string, runs []storeRun, chi
 				rows.Close()
 				return nil, err
 			}
-			p := readArtifact(name, path, "text/plain", true)
-			if hash != "" && p.Present && p.SHA256 != hash {
-				p.Body = nil
-				p.Note = "output differs from the recorded sha256"
+			var output itemNodeOutput
+			if typ == "bundle" {
+				_, raw, err := competition.VerifyBundle(path, hash)
+				output = itemNodeOutput{Name: name, Type: typ, RunID: run}
+				if err != nil {
+					output.Note = err.Error()
+				} else {
+					body := string(raw)
+					output.Body = &body
+				}
+			} else {
+				p := readArtifact(name, path, "text/plain", true)
+				if hash != "" && p.Present && p.SHA256 != hash {
+					p.Body = nil
+					p.Note = "output differs from the recorded sha256"
+				}
+				output = itemNodeOutput{Name: name, Type: typ, RunID: run, Body: p.Body, Note: p.Note}
 			}
-			output := itemNodeOutput{Name: name, Type: typ, RunID: run, Body: p.Body, Note: p.Note}
 			for i := range result {
 				matches := result[i].Attempt == attempt
 				for _, x := range reused {

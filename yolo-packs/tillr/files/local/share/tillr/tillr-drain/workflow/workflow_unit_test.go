@@ -444,3 +444,12 @@ func TestConcurrentWriterAndJoinRespectFailAndExclusiveBranches(t *testing.T) {
 		}
 	})
 }
+
+func TestOutputTypeValidAcceptsBundle(t *testing.T) {
+	if !OutputTypeValid("bundle") {
+		t.Fatal("OutputTypeValid(\"bundle\") = false, want true")
+	}
+	if OutputTypeValid("directory") {
+		t.Fatal("OutputTypeValid(\"directory\") = true, want false")
+	}
+}

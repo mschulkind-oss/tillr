@@ -659,7 +659,7 @@ func OutputNameValid(name string) bool {
 
 // OutputTypeValid reports whether typ is a supported workflow port type.
 func OutputTypeValid(typ string) bool {
-	return typ == "markdown" || typ == "json" || typ == "patch" || typ == "graph.proposal"
+	return typ == "markdown" || typ == "json" || typ == "patch" || typ == "graph.proposal" || typ == "bundle"
 }
 
 // SortedNames returns the sorted keys of m.

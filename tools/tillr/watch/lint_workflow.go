@@ -342,6 +342,22 @@ func loadAndValidateWorkflowFile(absRoot, wfDir, path string, cmds map[string]li
 				}
 			}
 		}
+		for _, name := range slices.Sorted(mapsKeys(s.Outputs)) {
+			if !validPortType(s.Outputs[name]) {
+				fc.add(path, CodeWatchLintWorkflowSchema, fmt.Sprintf("workflow-output: stage %q invalid type %q for %q", s.ID, s.Outputs[name], name))
+			}
+		}
+		for _, name := range slices.Sorted(mapsKeys(s.Inputs)) {
+			if !validPortType(s.Inputs[name]) {
+				fc.add(path, CodeWatchLintWorkflowSchema, fmt.Sprintf("workflow-input: stage %q invalid type %q for %q", s.ID, s.Inputs[name], name))
+			}
+		}
+	}
+
+	for _, name := range slices.Sorted(mapsKeys(w.Inputs)) {
+		if !validPortType(w.Inputs[name]) {
+			fc.add(path, CodeWatchLintWorkflowSchema, fmt.Sprintf("workflow-input: workflow invalid type %q for %q", w.Inputs[name], name))
+		}
 	}
 
 	for name, arg := range w.Args {
@@ -450,6 +466,20 @@ func loadAndValidateWorkflowFile(absRoot, wfDir, path string, cmds map[string]li
 		stageIDs: ids,
 		seats:    seats,
 	}, true
+}
+
+func validPortType(typ string) bool {
+	return typ == "markdown" || typ == "json" || typ == "patch" || typ == "graph.proposal" || typ == "bundle"
+}
+
+func mapsKeys[M ~map[string]V, V any](m M) func(func(string) bool) {
+	return func(yield func(string) bool) {
+		for k := range m {
+			if !yield(k) {
+				return
+			}
+		}
+	}
 }
 
 func validateCommandStage(path string, s lintWorkflowStage, args map[string]lintWorkflowArg, cmds map[string]lintCommandEntry, cmdErr error, fc *findingCollector) {

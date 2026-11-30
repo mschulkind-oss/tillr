@@ -1290,3 +1290,54 @@ func TestLintWorkflowJoinKind(t *testing.T) {
 	}
 	assertHasLintCode(t, badFindings, CodeWatchLintWorkflowSchema, "join requires access write")
 }
+
+func TestLintWorkflowPortTypesAcceptBundleAndRejectUnknown(t *testing.T) {
+	goodRoot := t.TempDir()
+	goodPolicy := writeLintFile(t, goodRoot, "policy.json", minimalPolicyJSON)
+	goodDir := filepath.Join(goodRoot, "workflows")
+	writeLintFile(t, goodRoot, "workflows/bundle-ok@v1.json", `{
+  "name": "bundle-ok",
+  "version": 1,
+  "stages": [
+    { "id": "entrant", "kind": "agent", "seat": "scout", "access": "read_only", "outputs": { "entry": "bundle" } },
+    { "id": "judge", "kind": "agent", "seat": "review", "access": "read_only", "inputs": { "entry": "bundle" } }
+  ],
+  "edges": [
+    { "from_node": "entrant", "to_node": "judge", "from_output": "entry", "to_input": "entry" }
+  ],
+  "exit": { "requires_nodes": ["judge"] }
+}`)
+	findings, err := Lint(context.Background(), LintOptions{
+		Root:           goodRoot,
+		WorkflowsPath:  goodDir,
+		PolicyPaths:    []string{goodPolicy},
+		NoShippedRules: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoLintCode(t, findings, CodeWatchLintWorkflowSchema)
+
+	badRoot := t.TempDir()
+	badPolicy := writeLintFile(t, badRoot, "policy.json", minimalPolicyJSON)
+	badDir := filepath.Join(badRoot, "workflows")
+	writeLintFile(t, badRoot, "workflows/bundle-bad@v1.json", `{
+  "name": "bundle-bad",
+  "version": 1,
+  "stages": [
+    { "id": "entrant", "kind": "agent", "seat": "scout", "access": "read_only", "outputs": { "entry": "tarball" } }
+  ],
+  "edges": [],
+  "exit": { "requires_nodes": ["entrant"] }
+}`)
+	badFindings, err := Lint(context.Background(), LintOptions{
+		Root:           badRoot,
+		WorkflowsPath:  badDir,
+		PolicyPaths:    []string{badPolicy},
+		NoShippedRules: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHasLintCode(t, badFindings, CodeWatchLintWorkflowSchema, "workflow-output:")
+}

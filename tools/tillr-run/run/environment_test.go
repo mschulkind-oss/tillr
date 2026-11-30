@@ -259,3 +259,65 @@ func TestExecAccessPropagation(t *testing.T) {
 		})
 	}
 }
+
+func TestInputsFileEnvVarExportAndClear(t *testing.T) {
+	ctx := context.Background()
+	for _, withInputsFile := range []bool{false, true} {
+		name := "absent"
+		if withInputsFile {
+			name = "present"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			laneRoot := filepath.Join(root, ".tillr", "lanes")
+			s, err := store.Open(ctx, filepath.Join(root, ".tillr", "state.db"), true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			work := filepath.Join(laneRoot, "lane-a", "worktree")
+			if err := os.MkdirAll(work, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("TILLR_INPUTS_FILE", "/stale/inputs.json")
+			req := run.Request{
+				ItemID:     "item-a",
+				RunID:      "run-inputs-" + name,
+				LaneID:     "lane-a",
+				WorkingDir: "worktree",
+				Backend:    "native",
+				Command:    []string{"/bin/sh", "-c", "env"},
+			}
+			inputsPath := filepath.Join(filepath.Dir(laneRoot), "loop", req.RunID, "inputs.json")
+			if withInputsFile {
+				if err := os.MkdirAll(filepath.Dir(inputsPath), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(inputsPath, []byte("{}\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			artifactDir := filepath.Join(laneRoot, req.LaneID)
+			if _, err := run.Exec(ctx, s, req, run.ExecOptions{LaneRoot: laneRoot, Now: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			body, err := os.ReadFile(filepath.Join(artifactDir, req.RunID+".log"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			env := map[string]string{}
+			for _, line := range strings.Split(string(body), "\n") {
+				if k, v, ok := strings.Cut(line, "="); ok {
+					env[k] = v
+				}
+			}
+			if withInputsFile {
+				if env["TILLR_INPUTS_FILE"] != inputsPath {
+					t.Fatalf("TILLR_INPUTS_FILE = %q, want %q", env["TILLR_INPUTS_FILE"], inputsPath)
+				}
+			} else if v, exists := env["TILLR_INPUTS_FILE"]; exists {
+				t.Fatalf("TILLR_INPUTS_FILE leaked stale value %q", v)
+			}
+		})
+	}
+}

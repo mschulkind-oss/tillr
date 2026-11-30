@@ -102,6 +102,19 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			brief += "This output is optional. To request replacement, write one JSON object with target, workflow, and args. Allowed target/workflow pairs: " + string(allowed) + ". No file means no graph change. A refused proposal leaves the graph unchanged.\n"
 		}
 	}
+	if len(spec.InputPaths) > 0 {
+		inputsDir := RunDir(s.Root, spec.RunID)
+		if err := os.MkdirAll(inputsDir, 0o755); err != nil {
+			return "", err
+		}
+		raw, err := json.MarshalIndent(spec.InputPaths, "", "  ")
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(filepath.Join(inputsDir, "inputs.json"), append(raw, '\n'), 0o644); err != nil {
+			return "", err
+		}
+	}
 	for _, name := range sortedNames(spec.InputPaths) {
 		for _, input := range spec.InputPaths[name] {
 			brief += "Input " + name + " from node " + input.Producer + ": " + input.Path + "\n"
