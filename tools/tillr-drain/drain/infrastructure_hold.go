@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	ReasonInfrastructureRepeat = "infrastructure-repeat"
-	infrastructureFailureKind  = "drain.infrastructure-failure"
+	infrastructureFailureKind = "drain.infrastructure-failure"
 )
 
 func init() {

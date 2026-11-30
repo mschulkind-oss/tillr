@@ -13,10 +13,6 @@ import (
 
 const repairHeldKind = "drain.repair-held"
 
-// ReasonRepairStagingFailed means a retained candidate's conflict repair cannot be
-// staged. Only changed definition, policy, template, or executable inputs reopen it.
-const ReasonRepairStagingFailed = "conflict-repair-staging-failed"
-
 var errRepairHeld = errors.New("conflict repair held")
 var errRepairPending = errors.New("conflict repair owns the pending transition")
 

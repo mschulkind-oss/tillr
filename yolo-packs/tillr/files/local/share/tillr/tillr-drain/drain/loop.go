@@ -58,12 +58,6 @@ const (
 	// StopOperatorStop is a clean stop: the caller asked the loop to stop. That is the only
 	// authority the ruling recognizes for ending the loop while work remains.
 	StopOperatorStop = "operator-stop"
-	// StopHostBoundaryViolation holds the item whose run wrote outside its boundary.
-	// Only explicit fault clearance permits examination again.
-	StopHostBoundaryViolation = "host-boundary-violation"
-	// StopGateHarnessError holds an item whose gate could not judge; it is not
-	// a verdict against the candidate's code.
-	StopGateHarnessError = "gate-harness-error"
 	// StopLanesLeased is a hard stop: a full tick planned nothing dispatchable because a
 	// lane it may dispatch onto is held with no expiry. No clock will free that lane, so
 	// the operator's `tillr run release` is the missing act; the reason says so rather

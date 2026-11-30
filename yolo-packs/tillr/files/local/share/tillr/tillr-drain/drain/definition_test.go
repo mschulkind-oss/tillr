@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -26,6 +27,8 @@ func TestAllDefinedHoldReasonsAreClassified(t *testing.T) {
 		ReasonRestagedStaleBase: true,
 		// Dispatch reasons of the runs that answer a repeating-call ending.
 		ReasonRepeatingCallFresh: true,
+		// endeddispose's ref-prune reasons ride drain.ended-work-pruned events, not holds.
+		endeddispose.ReasonTrunkContains: true, endeddispose.ReasonCustodyTransferred: true,
 	}
 	isActionHold := func(expr ast.Expr) bool {
 		switch e := expr.(type) {

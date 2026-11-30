@@ -1,4 +1,4 @@
-package drain
+package docintake
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -51,20 +52,20 @@ func ReadVantageIndex(ctx context.Context, root string, command []string) Vantag
 	return vantage.ReadVantageIndex(ctx, root, command)
 }
 
-// firstUnanswered answers the first question in the document's own order that is not
+// FirstUnanswered answers the first question in the document's own order that is not
 // settled, and whether there is one.
-func firstUnanswered(questions []Question) (Question, bool) {
+func FirstUnanswered(questions []Question) (Question, bool) {
 	return vantage.FirstUnanswered(questions)
 }
 
-func withoutQuestions(questions []Question, ids []string) []Question {
+func WithoutQuestions(questions []Question, ids []string) []Question {
 	return vantage.WithoutQuestions(questions, ids)
 }
 
 // QuestionsIndexFile is where the loop saves its last valid Vantage index for reuse at the
 // same trunk SHA.
 func QuestionsIndexFile(root string) string {
-	return filepath.Join(LoopDir(root), "questions-index.json")
+	return filepath.Join(drainmodel.LoopDir(root), "questions-index.json")
 }
 
 type savedQuestionsIndex struct {
@@ -79,17 +80,17 @@ func LoadSavedQuestionsIndex(root, trunkSHA string, command []string, requireCom
 	if trunkSHA == "" {
 		return nil, false
 	}
-	q, sha, _, ok := loadSavedQuestionsIndexAny(root, command, requireCommandMatch)
+	q, sha, _, ok := LoadSavedQuestionsIndexAny(root, command, requireCommandMatch)
 	if !ok || sha != trunkSHA {
 		return nil, false
 	}
 	return q, true
 }
 
-// loadSavedQuestionsIndexAny reads the saved index at whatever trunk SHA it was read at,
+// LoadSavedQuestionsIndexAny reads the saved index at whatever trunk SHA it was read at,
 // answering that SHA and the file's modification time as the moment it was read. It never
 // starts the index command.
-func loadSavedQuestionsIndexAny(root string, command []string, requireCommandMatch bool) (*VantageQuestions, string, time.Time, bool) {
+func LoadSavedQuestionsIndexAny(root string, command []string, requireCommandMatch bool) (*VantageQuestions, string, time.Time, bool) {
 	path := QuestionsIndexFile(root)
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -171,7 +172,7 @@ func writeQuestionsIndexAtomic(path string, payload []byte) error {
 	return nil
 }
 
-type savedVantageQuestions struct {
+type SavedVantageQuestions struct {
 	root     string
 	trunkSHA string
 	command  []string
@@ -186,20 +187,20 @@ type savedVantageQuestions struct {
 // newSavedQuestions answers questions from an index that is already read: the saved file at
 // trunkSHA, else lastGood (possibly older), else a refusal the planner turns into
 // questions-unknown. It starts no subprocess; the loop refreshes the index elsewhere.
-func newSavedQuestions(root, trunkSHA string, command []string, lastGood func() *VantageQuestions) QuestionSource {
-	return &savedVantageQuestions{root: root, trunkSHA: trunkSHA, command: command, lastGood: lastGood}
+func NewSavedQuestions(root, trunkSHA string, command []string, lastGood func() *VantageQuestions) QuestionSource {
+	return &SavedVantageQuestions{root: root, trunkSHA: trunkSHA, command: command, lastGood: lastGood}
 }
 
-// errNoIndexYet is the refusal of a pass that has no questions index to plan with.
-var errNoIndexYet = errors.New("no question index has been read yet")
+// ErrNoIndexYet is the refusal of a pass that has no questions index to plan with.
+var ErrNoIndexYet = errors.New("no question index has been read yet")
 
-func (s *savedVantageQuestions) RootDir() string { return s.root }
+func (s *SavedVantageQuestions) RootDir() string { return s.root }
 
-func (s *savedVantageQuestions) DocumentPresence(path string) (DocumentQuestions, error) {
+func (s *SavedVantageQuestions) DocumentPresence(path string) (DocumentQuestions, error) {
 	return (&VantageQuestions{Root: s.root}).DocumentPresence(path)
 }
 
-func (s *savedVantageQuestions) ensure() *VantageQuestions {
+func (s *SavedVantageQuestions) ensure() *VantageQuestions {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.loaded != nil {
@@ -215,10 +216,10 @@ func (s *savedVantageQuestions) ensure() *VantageQuestions {
 			return q
 		}
 	}
-	return vantage.Preloaded(s.root, vantage.IndexError(errNoIndexYet))
+	return vantage.Preloaded(s.root, vantage.IndexError(ErrNoIndexYet))
 }
 
-func (s *savedVantageQuestions) Document(path string) (DocumentQuestions, error) {
+func (s *SavedVantageQuestions) Document(path string) (DocumentQuestions, error) {
 	present, err := s.DocumentPresence(path)
 	if err != nil || !present.Present {
 		return present, err
@@ -226,11 +227,11 @@ func (s *savedVantageQuestions) Document(path string) (DocumentQuestions, error)
 	return s.ensure().Document(path)
 }
 
-func (s *savedVantageQuestions) Done(path string) (bool, error) {
+func (s *SavedVantageQuestions) Done(path string) (bool, error) {
 	return s.ensure().Done(path)
 }
 
-func (s *savedVantageQuestions) syncIndexHint() ([]string, vantage.VantageIndex, bool) {
+func (s *SavedVantageQuestions) SyncIndexHint() ([]string, vantage.VantageIndex, bool) {
 	if s == nil {
 		return nil, vantage.VantageIndex{}, false
 	}

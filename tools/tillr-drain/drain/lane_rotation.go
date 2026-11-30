@@ -21,22 +21,6 @@ import (
 // The lane conditions a staging refusal names. A lane-owned refusal is about the lane's own
 // state, never the item offered it: the next item offered that lane would be refused the
 // same way, so the lane — not the item — leaves rotation.
-const (
-	// ReasonLaneUnlandedChange is a lane whose worktree or branch holds a commit the base
-	// does not contain (refuseUnlandedCommit): a candidate nobody landed, which staging
-	// will not reset.
-	ReasonLaneUnlandedChange = "lane-holds-unlanded-change"
-	// ReasonLaneBranchHeld is a lane whose branch another worktree has checked out
-	// (refuseBranchHeld).
-	ReasonLaneBranchHeld = "lane-branch-held"
-	// ReasonLaneUncommittedWork is a lane whose worktree holds uncommitted or untracked
-	// files when a pinned candidate is staged onto it (stagePinnedCandidate), which
-	// staging will not overwrite.
-	ReasonLaneUncommittedWork = "lane-holds-uncommitted-work"
-	// ReasonLaneChildren holds an idle lane while an ended run's marked processes
-	// have working directories inside it.
-	ReasonLaneChildren = "lane-run-children-live"
-)
 
 const (
 	// laneRefusedKind records a lane taken out of rotation, once per condition: its

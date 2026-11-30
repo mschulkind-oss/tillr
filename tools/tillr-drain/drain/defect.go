@@ -31,9 +31,6 @@ const (
 	// RefusalToolingDefect is the `drain.refusal` step a tooling obstacle writes: the item
 	// is acquitted of its run and held behind the defect item.
 	RefusalToolingDefect = "tooling-defect"
-	// ReasonToolingDefect is a hold's reason: the item waits on the defect item named in
-	// DeferredBy.
-	ReasonToolingDefect = "tooling-defect"
 )
 
 // DefectItemID answers the defect item for a command: the prefix and the first twelve

@@ -1,0 +1,179 @@
+package docintake
+
+import (
+	"strings"
+
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/workflow"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+const (
+	ReasonDesignUnderComment = "design-under-comment"
+	ReasonWorkflowInvalid    = "workflow-invalid"
+	ReasonNodeFailed         = "node-failed"
+	// ReasonNodeAnswerUnread holds a workflow item at a node recorded blocked whose
+	// retained report does not say blocked: its answer was misread, not given
+	// (workflow_order.go, unreadAnswerHold). It is written "node-answer-unread: <node>".
+	ReasonNodeAnswerUnread   = "node-answer-unread"
+	ReasonVantageUnavailable = "Vantage not answering"
+	ReasonNodeOutputMissing  = "node-output-missing"
+	ReasonReportMissing      = "report-missing"
+	ReasonAwaitsRewrite      = "awaits-rewrite"
+	ReasonProseCriteriaCount = "prose-criteria-count"
+	ReasonIcebox             = "icebox"
+)
+
+// LandingHolds is the single classification of holds that belong to Git landing,
+// including its gate, conflict repair and retained-candidate checks. A prerequisite
+// entry additionally requires that check to be named by the definition.
+var LandingHolds = map[string]string{
+	drainmodel.ReasonBoundaryScopeEscape: "",
+	drainmodel.ReasonGateFailed:          "",
+	drainmodel.ReasonGateReplay:          "",
+	drainmodel.ReasonLandRefused:         "",
+	drainmodel.RefusalDeliveryOrder:      "",
+	drainmodel.ReasonNoFence:             definition.PrerequisiteFence,
+	drainmodel.ReasonForkHeld:            "",
+	drainmodel.ReasonPathHeld:            "",
+	drainmodel.ReasonTrunkBroken:         "",
+	drainmodel.ReasonObstacleTrunk:       "",
+	drainmodel.ReasonConflictFix:         "",
+	drainmodel.ReasonConflictExhausted:   "",
+	drainmodel.ReasonConflictDesign:      "",
+	drainmodel.ReasonConflictOwner:       "",
+	drainmodel.ReasonQuestionRemoved:     "",
+	drainmodel.ReasonTrunkPathDirty:      definition.PrerequisiteOwnerClean,
+	fixer.ReasonTrunkRewritten:           "",
+	runhistory.ReasonCandidateMismatch:   "",
+	runhistory.ReasonPackSyncFailed:      "",
+	runhistory.ReasonLandHarnessError:    "",
+	drainmodel.StopGateHarnessError:      "",
+	drainmodel.ReasonTrunkUnproved:       "",
+	drainmodel.ReasonRedCap:              "",
+	runhistory.ReasonLandingReverted:     "",
+	drainmodel.ReasonRepairStagingFailed: "",
+	gatespans.ReasonGateStallRerun:       "",
+	gatespans.ReasonGateStalled:          "",
+	gatespans.ReasonGateNoVerdict:        "",
+	ReasonTriageNoBlock:                  definition.PrerequisiteDesignDocument,
+	ReasonAwaitsRewrite:                  definition.PrerequisiteDesignDocument,
+	ReasonProseCriteriaCount:             definition.PrerequisiteDesignDocument,
+
+	drainmodel.ReasonBlockerLandingNotOnTrunk: "",
+}
+
+// GeneralHolds covers execution, capacity, item readiness and optional design
+// checks. These are not landing-specific; the value names an optional prerequisite.
+var GeneralHolds = map[string]string{
+	drainmodel.ReasonCompleteItemFault: "", drainmodel.ReasonCriteriaUnjudged: "", drainmodel.ReasonCandidateNoOp: "",
+	drainmodel.ReasonBackendWindow: "", drainmodel.ReasonBackendClosed: "", drainmodel.ReasonBackendMissing: "", drainmodel.ReasonSeatUnmapped: "", drainmodel.ReasonInfrastructureRepeat: "", drainmodel.ReasonBlocked: "", drainmodel.ReasonNotReady: "",
+	drainmodel.ReasonRunLinkMissing: "", drainmodel.ReasonRunLost: "", drainmodel.ReasonRunUnjudged: "", drainmodel.ReasonNoPolicy: "", drainmodel.ReasonOwnerOnlyOwed: "",
+	drainmodel.ReasonNoLane: "", drainmodel.ReasonAgentLimit: "", drainmodel.ReasonExclusiveBusy: "", drainmodel.ReasonExclusiveActive: "", drainmodel.ReasonExclusiveWaiting: "", drainmodel.ReasonWorktreeBound: "", drainmodel.ReasonRunLive: "", drainmodel.ReasonInfraExhausted: "", drainmodel.ReasonCommandFault: "",
+	drainmodel.ReasonDeskCapacity: "", drainmodel.ReasonDocumentDeskBusy: "",
+	drainmodel.ReasonRetryJudged: "", drainmodel.ReasonRetryUnjudged: "", drainmodel.ReasonToolingDefect: "",
+	runhistory.ReasonDecisionCollision: "", runhistory.ReasonSettleFailed: "", runhistory.ReasonAdapterRefused: "", runhistory.ReasonStageFailed: "", runhistory.ReasonRepeatingCall: "",
+	drainmodel.ReasonQuestionOpen:     definition.PrerequisiteDesignQuestions,
+	drainmodel.ReasonQuestionsUnknown: definition.PrerequisiteDesignQuestions,
+	drainmodel.ReasonAwaitingReplan:   definition.PrerequisiteDesignQuestions,
+	drainmodel.ReasonDesignDocMissing: definition.PrerequisiteDesignDocument,
+	ReasonDesignUnderComment:          definition.PrerequisiteDesignQuestions,
+	ReasonVantageUnavailable:          definition.PrerequisiteDesignQuestions,
+	drainmodel.ReasonItemUnstagleable: "", drainmodel.ReasonStagingFailed: "", runhistory.ReasonDefinitionSyncFailed: "",
+	workflow.ReasonNodeScopeOutsideFence: "",
+	drainmodel.ReasonLaneUnlandedChange:  "", drainmodel.ReasonLaneBranchHeld: "", drainmodel.ReasonLaneUncommittedWork: "", drainmodel.ReasonLaneChildren: "",
+	drainmodel.ReasonPreserveFailed: "", procguard.ReasonRunProcessesLive: "",
+	drainmodel.StopHostBoundaryViolation: "",
+	ReasonWorkflowInvalid:                "", ReasonNodeFailed: "", ReasonNodeAnswerUnread: "", ReasonNodeOutputMissing: "", ReasonReportMissing: "",
+	drainmodel.ReasonJudgeUnreadable: "", runhistory.ReasonEvalFailed: "",
+	drainmodel.ReasonJudgeBlocked: "", drainmodel.ReasonJudgeDefective: "",
+	drainmodel.ReasonJudgeDefectiveMismatch: "", drainmodel.ReasonJudgeCloseRefused: "",
+	drainmodel.ReasonPiExtensionsBuildFailed: "",
+	drainmodel.ReasonObstacleAccess:          "", drainmodel.ReasonObstacleOwner: "", drainmodel.ReasonObstacleTooling: "",
+	drainmodel.ReasonObstacleSeat: "", drainmodel.ReasonObstacleDefinition: "",
+	ReasonIcebox: "", drainmodel.ReasonNeedsCompanionPlanSlice: "", drainmodel.ReasonWaitsOnPieces: "",
+	ReasonSplitCallDesign: "",
+}
+
+func HasPrerequisite(d definition.Definition, name string) bool {
+	for _, prerequisite := range d.Prerequisites {
+		if prerequisite == name {
+			return true
+		}
+	}
+	return false
+}
+
+func FinishedState(d definition.Definition, state string) bool {
+	for _, finished := range d.Finished {
+		if finished == state {
+			return true
+		}
+	}
+	return false
+}
+
+func ClosedState(d definition.Definition, state string) bool {
+	return (d.Closed != "" && state == d.Closed) || state == "closed"
+}
+
+// BlockerSatisfied reports whether a dependency in state satisfies a blocked_by edge.
+// Closing an item without landing does not satisfy work that waits on its landing; only
+// landed and resolved-elsewhere (or another non-closed finished state) unblock it.
+func BlockerSatisfied(d definition.Definition, state string) bool {
+	return !ClosedState(d, state) && FinishedState(d, state)
+}
+
+// EdgeSatisfied reports whether a scheduling edge of kind to a target in state is satisfied.
+// Ordering-only ("after") edges are satisfied by any finished state (including closed);
+// blocked_by edges require a non-closed finished state.
+func EdgeSatisfied(d definition.Definition, kind, state string) bool {
+	if state == "" {
+		return false
+	}
+	if kind == item.EdgeKindAfter {
+		return FinishedState(d, state)
+	}
+	return BlockerSatisfied(d, state)
+}
+
+func HoldEnabled(d definition.Definition, reason string) bool {
+	name, _, _ := strings.Cut(reason, ":")
+	prerequisite, landing := LandingHolds[name]
+	if landing && d.Completes != "landing" {
+		return false
+	}
+	if !landing {
+		prerequisite = GeneralHolds[name]
+	}
+	return prerequisite == "" || HasPrerequisite(d, prerequisite)
+}
+
+// RequireHold guards durable hold writes in the same transaction as the write.
+// An incompatible landing path is a configuration error, not a hold against the item.
+func RequireHold(r *store.Reader, reason string) error {
+	d, err := definition.ForReader(r)
+	if err != nil {
+		return err
+	}
+	if !HoldEnabled(d.Parsed, reason) {
+		return drainmodel.Usagef("definition %q does not enable hold %q", d.Name, reason)
+	}
+	return nil
+}
+
+// DefaultDefinition is the embedded default landing definition that direct planner fixtures use
+// before a pinned transaction supplies one.
+func DefaultDefinition() definition.Definition {
+	d, err := definition.GitLanding()
+	if err != nil {
+		panic(err)
+	} // The embedded declaration is validated by its package tests.
+	return d
+}

@@ -1,0 +1,205 @@
+package drain
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/docintake"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// Type aliases to tools/tillr-drain/internal/docintake.
+type (
+	Question              = docintake.Question
+	DocumentQuestions     = docintake.DocumentQuestions
+	QuestionSource        = docintake.QuestionSource
+	VantageQuestions      = docintake.VantageQuestions
+	VantageIndex          = docintake.VantageIndex
+	savedVantageQuestions = docintake.SavedVantageQuestions
+	versionSchema         = docintake.VersionSchema
+	ideaIntake            = docintake.IdeaIntake
+	ideaIntakeResult      = docintake.IdeaIntakeResult
+	claimCheck            = docintake.ClaimCheck
+	splitNoSplitJSON      = docintake.SplitNoSplitJSON
+)
+
+// Constants and variables re-exported from tools/tillr-drain/internal/docintake.
+const (
+	splitStatementFile = docintake.SplitStatementFile
+
+	QuestionAnswered = docintake.QuestionAnswered
+	IndexTimeout     = docintake.IndexTimeout
+
+	RequestBlockRefusal = docintake.RequestBlockRefusal
+
+	ReasonDesignUnderComment = docintake.ReasonDesignUnderComment
+	ReasonWorkflowInvalid    = docintake.ReasonWorkflowInvalid
+	ReasonNodeFailed         = docintake.ReasonNodeFailed
+	ReasonNodeAnswerUnread   = docintake.ReasonNodeAnswerUnread
+	ReasonVantageUnavailable = docintake.ReasonVantageUnavailable
+	ReasonNodeOutputMissing  = docintake.ReasonNodeOutputMissing
+	ReasonReportMissing      = docintake.ReasonReportMissing
+	ReasonAwaitsRewrite      = docintake.ReasonAwaitsRewrite
+	ReasonProseCriteriaCount = docintake.ReasonProseCriteriaCount
+	ReasonIcebox             = docintake.ReasonIcebox
+	ReasonTriageNoBlock      = docintake.ReasonTriageNoBlock
+	ReasonSplitCallDesign    = docintake.ReasonSplitCallDesign
+)
+
+var (
+	DefaultIndexCommand = docintake.DefaultIndexCommand
+	landingHolds        = docintake.LandingHolds
+	generalHolds        = docintake.GeneralHolds
+	errNoIndexYet       = docintake.ErrNoIndexYet
+
+	QuestionsIndexFile      = docintake.QuestionsIndexFile
+	LoadSavedQuestionsIndex = docintake.LoadSavedQuestionsIndex
+	SaveQuestionsIndex      = docintake.SaveQuestionsIndex
+
+	firstUnanswered            = docintake.FirstUnanswered
+	withoutQuestions           = docintake.WithoutQuestions
+	newSavedQuestions          = docintake.NewSavedQuestions
+	loadSavedQuestionsIndexAny = docintake.LoadSavedQuestionsIndexAny
+
+	readVersionSchema                = docintake.ReadVersionSchema
+	readAllItemContentVersions       = docintake.ReadAllItemContentVersions
+	readItemContentVersion           = docintake.ReadItemContentVersion
+	readIceboxDesignDocs             = docintake.ReadIceboxDesignDocs
+	finishedState                    = docintake.FinishedState
+	closedState                      = docintake.ClosedState
+	hasPrerequisite                  = docintake.HasPrerequisite
+	edgeSatisfied                    = docintake.EdgeSatisfied
+	holdEnabled                      = docintake.HoldEnabled
+	requireHold                      = docintake.RequireHold
+	clearCurrentFault                = docintake.ClearCurrentFault
+	examinedLanding                  = docintake.ExaminedLanding
+	evidenceClaimsAlreadyFixed       = docintake.EvidenceClaimsAlreadyFixed
+	evidenceCommits                  = docintake.EvidenceCommits
+	requestWordsFor                  = docintake.RequestWordsFor
+	requestWordsSuffix               = docintake.RequestWordsSuffix
+	triageDocument                   = docintake.TriageDocument
+	requestVersion                   = docintake.RequestVersion
+	parseSplitStatement              = docintake.ParseSplitStatement
+	splitClosingHoldPresentation     = docintake.SplitClosingHoldPresentation
+	readItemTitles                   = docintake.ReadItemTitles
+	readItemTitlesFor                = docintake.ReadItemTitlesFor
+	formatSplitCounts                = docintake.FormatSplitCounts
+	splitCallWhyText                 = docintake.SplitCallWhyText
+	readSplitCallsForPlanner         = docintake.ReadSplitCallsForPlanner
+	readSplitCallsForPlannerForItems = docintake.ReadSplitCallsForPlannerForItems
+	readSplitCallFindings            = docintake.ReadSplitCallFindings
+	splitCallOutputPath              = docintake.SplitCallOutputPath
+	splitCallBriefTask               = docintake.SplitCallBriefTask
+	splitCallBriefFacts              = docintake.SplitCallBriefFacts
+	splitCallBriefSettled            = docintake.SplitCallBriefSettled
+	parseNoSplitReport               = docintake.ParseNoSplitReport
+	extractFencedJSON                = docintake.ExtractFencedJSON
+	s1Signal                         = docintake.S1Signal
+	s1Holds                          = docintake.S1Holds
+)
+
+// Constants moved down to tools/tillr-drain/internal/drainmodel.
+const (
+	ReasonCompleteItemFault        = drainmodel.ReasonCompleteItemFault
+	ReasonConflictDesign           = drainmodel.ReasonConflictDesign
+	ReasonConflictOwner            = drainmodel.ReasonConflictOwner
+	ReasonCriteriaUnjudged         = drainmodel.ReasonCriteriaUnjudged
+	ReasonDeskCapacity             = drainmodel.ReasonDeskCapacity
+	ReasonDocumentDeskBusy         = drainmodel.ReasonDocumentDeskBusy
+	ReasonInfrastructureRepeat     = drainmodel.ReasonInfrastructureRepeat
+	ReasonJudgeBlocked             = drainmodel.ReasonJudgeBlocked
+	ReasonJudgeCloseRefused        = drainmodel.ReasonJudgeCloseRefused
+	ReasonJudgeDefective           = drainmodel.ReasonJudgeDefective
+	ReasonJudgeDefectiveMismatch   = drainmodel.ReasonJudgeDefectiveMismatch
+	ReasonJudgeUnreadable          = drainmodel.ReasonJudgeUnreadable
+	ReasonLaneBranchHeld           = drainmodel.ReasonLaneBranchHeld
+	ReasonLaneChildren             = drainmodel.ReasonLaneChildren
+	ReasonLaneUncommittedWork      = drainmodel.ReasonLaneUncommittedWork
+	ReasonLaneUnlandedChange       = drainmodel.ReasonLaneUnlandedChange
+	ReasonObstacleAccess           = drainmodel.ReasonObstacleAccess
+	ReasonObstacleDefinition       = drainmodel.ReasonObstacleDefinition
+	ReasonObstacleOwner            = drainmodel.ReasonObstacleOwner
+	ReasonObstacleSeat             = drainmodel.ReasonObstacleSeat
+	ReasonObstacleTooling          = drainmodel.ReasonObstacleTooling
+	ReasonObstacleTrunk            = drainmodel.ReasonObstacleTrunk
+	ReasonQuestionRemoved          = drainmodel.ReasonQuestionRemoved
+	ReasonToolingDefect            = drainmodel.ReasonToolingDefect
+	ReasonBlockerLandingNotOnTrunk = drainmodel.ReasonBlockerLandingNotOnTrunk
+	ReasonPiExtensionsBuildFailed  = drainmodel.ReasonPiExtensionsBuildFailed
+	ReasonPreserveFailed           = drainmodel.ReasonPreserveFailed
+	ReasonRedCap                   = drainmodel.ReasonRedCap
+	ReasonRepairStagingFailed      = drainmodel.ReasonRepairStagingFailed
+	ReasonTrunkPathDirty           = drainmodel.ReasonTrunkPathDirty
+	ReasonTrunkUnproved            = drainmodel.ReasonTrunkUnproved
+	StopGateHarnessError           = drainmodel.StopGateHarnessError
+	StopHostBoundaryViolation      = drainmodel.StopHostBoundaryViolation
+)
+
+// Forwarding wrappers to tools/tillr-drain/internal/docintake.
+func ReadVantageIndex(ctx context.Context, root string, command []string) VantageIndex {
+	return docintake.ReadVantageIndex(ctx, root, command)
+}
+
+func documentPrerequisites(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource) (map[string]bool, map[string]string, map[string]string, error) {
+	return docintake.DocumentPrerequisites(r, root, proseRewrite, questions, IsGeneratedItem)
+}
+
+func splitCallBriefCriteria(recorded stagedItem) string {
+	criteria := make([]docintake.Criterion, 0, len(recorded.Criteria))
+	for _, c := range recorded.Criteria {
+		criteria = append(criteria, docintake.Criterion{CriterionID: c.CriterionID, Text: c.Text})
+	}
+	return docintake.SplitCallBriefCriteria(criteria)
+}
+
+func requestTask(recorded stagedItem) string { return docintake.RequestTask(recorded.Title) }
+
+func triageTask(recorded stagedItem) string {
+	return docintake.TriageTask(recorded.ItemID, recorded.Title, recorded.BodyRef, recorded.Seat, recorded.Workflow)
+}
+
+func checkIceboxHold(r *store.Reader, row itemRow, root string, defReady string, enabled bool, iceboxDocs map[string]docintake.IceboxEntry, schema versionSchema) (string, error) {
+	return docintake.CheckIceboxHold(r, row.ItemID, row.State, row.DesignDoc, root, defReady, enabled, iceboxDocs, schema)
+}
+
+func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error) {
+	return docintake.ValidateRequest(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+}
+
+func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {
+	return docintake.BlobAt(ctx, l.git, c.Worktree, sha, name)
+}
+
+func (l *Loop) validateIdea(ctx context.Context, c Candidate) (string, error) {
+	return docintake.ValidateIdea(ctx, l.cfg.Store, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+}
+
+func (l *Loop) validateProseRewrite(ctx context.Context, c Candidate, ref string) (string, error) {
+	return docintake.ValidateProseRewrite(ctx, c.ItemID, c.Worktree, c.BaseSHA, c.HeadSHA, ref, l.git)
+}
+
+func (l *Loop) validateTriage(ctx context.Context, c Candidate) (string, error) {
+	return docintake.ValidateTriage(ctx, l.cfg.Store, c.ItemID, c.BlockConflict.BodyRef, c.Worktree, c.HeadSHA, l.cfg.Now(), l.git)
+}
+
+func (s *LaneStager) ideaTask(ctx context.Context, id string) (string, []byte, error) {
+	return docintake.IdeaTask(ctx, s.Root, s.Store, id)
+}
+
+func (s *LaneStager) proseRewriteTask(ctx context.Context, id string) (string, error) {
+	recorded, err := s.readItem(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	return docintake.ProseRewriteTask(ctx, s.Root, id, recorded.BodyRef)
+}
+
+func (l *Loop) readSplitAnswerRaw(lane, runID, log string) ([]byte, bool, bool, string) {
+	paths := []string{splitCallOutputPath(run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID))}
+	if l.cfg.Root != "" {
+		paths = append(paths, splitCallOutputPath(nodeOutputsDir(l.cfg.Root, runID)))
+	}
+	return docintake.DecodeSplitAnswerRaw(paths, log)
+}

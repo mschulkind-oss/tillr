@@ -18,9 +18,6 @@ import (
 )
 
 const (
-	ReasonConflictDesign   = "conflict-design"
-	ReasonConflictOwner    = "conflict-owner"
-	ReasonQuestionRemoved  = "question-removed"
 	ReasonConflictAnswered = "conflict-answered"
 )
 

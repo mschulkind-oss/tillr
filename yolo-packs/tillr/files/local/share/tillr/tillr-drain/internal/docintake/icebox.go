@@ -1,4 +1,4 @@
-package drain
+package docintake
 
 import (
 	"database/sql"
@@ -12,13 +12,14 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-type iceboxEntry struct {
+type IceboxEntry struct {
 	Title   string
 	Roadmap string
 }
@@ -42,11 +43,11 @@ var genericDocLinkLabels = map[string]bool{
 	"spec":          true,
 }
 
-func formatIceboxHold(entry iceboxEntry) string {
+func formatIceboxHold(entry IceboxEntry) string {
 	return fmt.Sprintf("%s: %q in %s", ReasonIcebox, entry.Title, entry.Roadmap)
 }
 
-func readIceboxDesignDocs(root string, configured *[]string) (map[string]iceboxEntry, error) {
+func ReadIceboxDesignDocs(root string, configured *[]string) (map[string]IceboxEntry, error) {
 	if root == "" {
 		return nil, nil
 	}
@@ -56,7 +57,7 @@ func readIceboxDesignDocs(root string, configured *[]string) (map[string]iceboxE
 	} else {
 		cfg, err := settings.Read(root)
 		if err != nil {
-			return nil, Usagef("%v", err)
+			return nil, drainmodel.Usagef("%v", err)
 		}
 		configuredRoadmaps = cfg.Sync.Roadmaps
 	}
@@ -67,7 +68,7 @@ func readIceboxDesignDocs(root string, configured *[]string) (map[string]iceboxE
 	if len(roadmaps) == 0 {
 		return nil, nil
 	}
-	icebox := map[string]iceboxEntry{}
+	icebox := map[string]IceboxEntry{}
 	for _, rel := range roadmaps {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		raw, err := os.ReadFile(full)
@@ -75,7 +76,7 @@ func readIceboxDesignDocs(root string, configured *[]string) (map[string]iceboxE
 			continue
 		}
 		if err != nil {
-			return nil, Externalf("reading roadmap %s: %v", rel, err)
+			return nil, drainmodel.Externalf("reading roadmap %s: %v", rel, err)
 		}
 		for doc, entry := range parseRoadmapIcebox(rel, raw) {
 			if _, exists := icebox[doc]; !exists {
@@ -101,7 +102,7 @@ func configuredOrDiscoveredRoadmaps(root string, configured []string) ([]string,
 	if _, err := os.Stat(docsRoot); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
-		return nil, Externalf("stat docs directory: %v", err)
+		return nil, drainmodel.Externalf("stat docs directory: %v", err)
 	}
 	var roadmaps []string
 	err := filepath.WalkDir(docsRoot, func(full string, d fs.DirEntry, walkErr error) error {
@@ -122,13 +123,13 @@ func configuredOrDiscoveredRoadmaps(root string, configured []string) ([]string,
 		return nil
 	})
 	if err != nil {
-		return nil, Externalf("walking docs for roadmaps: %v", err)
+		return nil, drainmodel.Externalf("walking docs for roadmaps: %v", err)
 	}
 	sort.Strings(roadmaps)
 	return roadmaps, nil
 }
 
-func parseRoadmapIcebox(roadmapRel string, raw []byte) map[string]iceboxEntry {
+func parseRoadmapIcebox(roadmapRel string, raw []byte) map[string]IceboxEntry {
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	fenced := make([]bool, len(lines))
 	var fence docshare.Fence
@@ -205,7 +206,7 @@ func parseRoadmapIcebox(roadmapRel string, raw []byte) map[string]iceboxEntry {
 		atParagraphStart = false
 	}
 
-	entries := map[string]iceboxEntry{}
+	entries := map[string]IceboxEntry{}
 	recordTarget := func(target, title string) {
 		if activeDocs[target] {
 			return
@@ -216,7 +217,7 @@ func parseRoadmapIcebox(roadmapRel string, raw []byte) map[string]iceboxEntry {
 		if title == "" {
 			title = target
 		}
-		entries[target] = iceboxEntry{Title: title, Roadmap: roadmapRel}
+		entries[target] = IceboxEntry{Title: title, Roadmap: roadmapRel}
 	}
 
 	iceboxDepth := 0
@@ -534,23 +535,23 @@ func normalizeDesignDocRef(ref string) string {
 	return clean
 }
 
-func checkIceboxHold(r *store.Reader, row itemRow, root string, defReady string, enabled bool, iceboxDocs map[string]iceboxEntry, schema versionSchema) (string, error) {
-	if !enabled || len(iceboxDocs) == 0 || row.State != defReady {
+func CheckIceboxHold(r *store.Reader, itemID, state, designDoc, root string, defReady string, enabled bool, iceboxDocs map[string]IceboxEntry, schema VersionSchema) (string, error) {
+	if !enabled || len(iceboxDocs) == 0 || state != defReady {
 		return "", nil
 	}
-	return iceboxHoldReason(r, row, root, iceboxDocs, schema.itemColumns["prose"], schema.hasCriteria)
+	return IceboxHoldReason(r, itemID, designDoc, root, iceboxDocs, schema.ItemColumns["prose"], schema.HasCriteria)
 }
 
-func iceboxHoldReason(r *store.Reader, row itemRow, root string, iceboxDocs map[string]iceboxEntry, hasProse, hasCriteria bool) (string, error) {
+func IceboxHoldReason(r *store.Reader, itemID, designDoc, root string, iceboxDocs map[string]IceboxEntry, hasProse, hasCriteria bool) (string, error) {
 	if len(iceboxDocs) == 0 {
 		return "", nil
 	}
-	if doc := normalizeDesignDocRef(row.DesignDoc); doc != "" {
+	if doc := normalizeDesignDocRef(designDoc); doc != "" {
 		if entry, ok := iceboxDocs[doc]; ok {
 			return formatIceboxHold(entry), nil
 		}
 	}
-	sources, err := readItemWordsSources(r, row.ItemID, hasProse, hasCriteria)
+	sources, err := readItemWordsSources(r, itemID, hasProse, hasCriteria)
 	if err != nil {
 		return "", err
 	}
@@ -569,7 +570,7 @@ func iceboxHoldReason(r *store.Reader, row itemRow, root string, iceboxDocs map[
 // hold itself names, so that entry must not hold them. Words that name only the design
 // file are build work on the parked design and stay held. The design_doc column is not
 // subject to this: an item recorded against the parked design is always held.
-func withoutEntriesOfNamedRoadmaps(iceboxDocs map[string]iceboxEntry, sources []string) map[string]iceboxEntry {
+func withoutEntriesOfNamedRoadmaps(iceboxDocs map[string]IceboxEntry, sources []string) map[string]IceboxEntry {
 	named := map[string]bool{}
 	for _, entry := range iceboxDocs {
 		if named[entry.Roadmap] {
@@ -585,7 +586,7 @@ func withoutEntriesOfNamedRoadmaps(iceboxDocs map[string]iceboxEntry, sources []
 	if len(named) == 0 {
 		return iceboxDocs
 	}
-	kept := make(map[string]iceboxEntry, len(iceboxDocs))
+	kept := make(map[string]IceboxEntry, len(iceboxDocs))
 	for doc, entry := range iceboxDocs {
 		if !named[entry.Roadmap] {
 			kept[doc] = entry
@@ -639,21 +640,21 @@ func readItemWordsSources(r *store.Reader, itemID string, hasProse, hasCriteria 
 			sources = append(sources, b.String())
 		}
 	}
-	intake, err := readIdeaIntake(r, itemID)
+	intake, err := ReadIdeaIntake(r, itemID)
 	if err != nil {
 		return nil, err
 	}
-	if intake != nil && intake.intake != "" {
-		if raw, err := os.ReadFile(intake.intake); err == nil && len(raw) > 0 {
+	if intake != nil && intake.Intake != "" {
+		if raw, err := os.ReadFile(intake.Intake); err == nil && len(raw) > 0 {
 			sources = append(sources, string(raw))
 		}
 	}
 	return sources, nil
 }
 
-func matchEarliestIceboxDoc(text string, iceboxDocs map[string]iceboxEntry) (iceboxEntry, bool) {
+func matchEarliestIceboxDoc(text string, iceboxDocs map[string]IceboxEntry) (IceboxEntry, bool) {
 	if text == "" {
-		return iceboxEntry{}, false
+		return IceboxEntry{}, false
 	}
 	bestPos := -1
 	bestDoc := ""
@@ -668,7 +669,7 @@ func matchEarliestIceboxDoc(text string, iceboxDocs map[string]iceboxEntry) (ice
 		}
 	}
 	if bestPos < 0 {
-		return iceboxEntry{}, false
+		return IceboxEntry{}, false
 	}
 	return iceboxDocs[bestDoc], true
 }

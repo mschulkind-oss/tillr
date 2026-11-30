@@ -16,11 +16,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// ReasonTrunkPathDirty means the owner's content on the main checkout would conflict with a
-// retained landing, or the checkout is in the middle of a merge, rebase or cherry-pick.
-// Resolving that reopens the landing without dispatching another run; dirt that restores
-// cleanly never holds one.
-const ReasonTrunkPathDirty = "trunk-path-dirty"
 const dirtyHeldKind = "drain.trunk-path-dirty"
 
 var errDirtyHeld = errors.New("landing waits on owner content")

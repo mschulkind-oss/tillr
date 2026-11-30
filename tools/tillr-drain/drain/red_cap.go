@@ -10,7 +10,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const ReasonRedCap = "red-cap"
 const redCapHeldKind = "drain.red-cap"
 
 var errRedCapHeld = errors.New("landing waits on green proof at red cap")

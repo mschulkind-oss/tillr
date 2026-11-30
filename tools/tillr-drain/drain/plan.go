@@ -37,11 +37,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const (
-	ReasonDeskCapacity     = "waits on a desk"
-	ReasonDocumentDeskBusy = "waits on the document's desk"
-)
-
 // Pass is the pure planner's input. The store supplies lanes when none are offered.
 // MaxDispatches optionally limits a simulation; the live loop never sets it.
 // Now optionally supplies observation metadata, never an identity.

@@ -16,14 +16,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// ReasonTrunkUnproved means a finished blocker's landing is not yet contained in
-// refs/tillr/green. The blocker is done; proof of the trunk is what is pending.
-const ReasonTrunkUnproved = "trunk-unproved"
-
-// ReasonBlockerLandingNotOnTrunk means a proof of the current history cannot
-// contain the blocker's recorded landing, even after following known rewrites.
-const ReasonBlockerLandingNotOnTrunk = "blocker-landing-not-on-trunk"
-
 func checkAncestry(ctx context.Context, root, a, t string) (bool, error) {
 	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", a, t)
 	raw, err := cmd.CombinedOutput()

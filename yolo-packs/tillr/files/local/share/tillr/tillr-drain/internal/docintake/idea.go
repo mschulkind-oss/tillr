@@ -1,5 +1,5 @@
 // Architecture and invariants: docs/reference/observatory-actions.md
-package drain
+package docintake
 
 import (
 	"context"
@@ -11,16 +11,19 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-type ideaIntake struct {
-	path, hash, intake string
-	size               int
+// IdeaIntake is a saved idea's intake row.
+type IdeaIntake struct {
+	Path, Hash, Intake string
+	Size               int
 }
 
-func readIdeaIntake(r *store.Reader, id string) (*ideaIntake, error) {
+func ReadIdeaIntake(r *store.Reader, id string) (*IdeaIntake, error) {
 	var exists int
 	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='idea_intake'`).Scan(&exists); err != nil {
 		return nil, err
@@ -28,26 +31,26 @@ func readIdeaIntake(r *store.Reader, id string) (*ideaIntake, error) {
 	if exists == 0 {
 		return nil, nil
 	}
-	v := &ideaIntake{}
-	err := r.QueryRow(`SELECT words_path,words_hash,words_size,intake_path FROM idea_intake WHERE item_id=?`, id).Scan(&v.path, &v.hash, &v.size, &v.intake)
+	v := &IdeaIntake{}
+	err := r.QueryRow(`SELECT words_path,words_hash,words_size,intake_path FROM idea_intake WHERE item_id=?`, id).Scan(&v.Path, &v.Hash, &v.Size, &v.Intake)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if !filepath.IsLocal(v.path) || filepath.ToSlash(filepath.Clean(v.path)) != v.path {
-		return nil, fmt.Errorf("invalid idea words path for %s: %q", id, v.path)
+	if !filepath.IsLocal(v.Path) || filepath.ToSlash(filepath.Clean(v.Path)) != v.Path {
+		return nil, fmt.Errorf("invalid idea words path for %s: %q", id, v.Path)
 	}
 	return v, nil
 }
 
-type ideaIntakeResult struct {
-	intake *ideaIntake
-	err    error
+type IdeaIntakeResult struct {
+	Intake *IdeaIntake
+	Err    error
 }
 
-func readAllIdeaIntakes(r *store.Reader) (map[string]ideaIntakeResult, error) {
+func ReadAllIdeaIntakes(r *store.Reader) (map[string]IdeaIntakeResult, error) {
 	var exists int
 	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='idea_intake'`).Scan(&exists); err != nil {
 		return nil, err
@@ -60,18 +63,18 @@ func readAllIdeaIntakes(r *store.Reader) (map[string]ideaIntakeResult, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]ideaIntakeResult{}
+	out := map[string]IdeaIntakeResult{}
 	for rows.Next() {
 		var id string
-		v := &ideaIntake{}
-		if err := rows.Scan(&id, &v.path, &v.hash, &v.size, &v.intake); err != nil {
+		v := &IdeaIntake{}
+		if err := rows.Scan(&id, &v.Path, &v.Hash, &v.Size, &v.Intake); err != nil {
 			return nil, err
 		}
-		if !filepath.IsLocal(v.path) || filepath.ToSlash(filepath.Clean(v.path)) != v.path {
-			out[id] = ideaIntakeResult{err: fmt.Errorf("invalid idea words path for %s: %q", id, v.path)}
+		if !filepath.IsLocal(v.Path) || filepath.ToSlash(filepath.Clean(v.Path)) != v.Path {
+			out[id] = IdeaIntakeResult{Err: fmt.Errorf("invalid idea words path for %s: %q", id, v.Path)}
 			continue
 		}
-		out[id] = ideaIntakeResult{intake: v}
+		out[id] = IdeaIntakeResult{Intake: v}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -79,32 +82,32 @@ func readAllIdeaIntakes(r *store.Reader) (map[string]ideaIntakeResult, error) {
 	return out, nil
 }
 
-func ideaIntakeFor(ctx context.Context, path, id string) (*ideaIntake, error) {
+func IdeaIntakeFor(ctx context.Context, path, id string) (*IdeaIntake, error) {
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
-	var v *ideaIntake
-	err = s.ReadTx(ctx, func(r *store.Reader) error { var err error; v, err = readIdeaIntake(r, id); return err })
+	var v *IdeaIntake
+	err = s.ReadTx(ctx, func(r *store.Reader) error { var err error; v, err = ReadIdeaIntake(r, id); return err })
 	return v, err
 }
 
-func (s *LaneStager) ideaTask(ctx context.Context, id string) (string, []byte, error) {
-	v, err := ideaIntakeFor(ctx, s.Store, id)
+func IdeaTask(ctx context.Context, root, storePath, id string) (string, []byte, error) {
+	v, err := IdeaIntakeFor(ctx, storePath, id)
 	if err != nil || v == nil {
 		return "", nil, err
 	}
-	raw, err := os.ReadFile(v.intake)
+	raw, err := os.ReadFile(v.Intake)
 	if err != nil {
-		return "", nil, Externalf("reading saved idea %s: %v", id, err)
+		return "", nil, drainmodel.Externalf("reading saved idea %s: %v", id, err)
 	}
-	if len(raw) != v.size || fmt.Sprintf("%x", sha256.Sum256(raw)) != v.hash {
-		return "", nil, Externalf("saved idea %s differs from intake hash", id)
+	if len(raw) != v.Size || fmt.Sprintf("%x", sha256.Sum256(raw)) != v.Hash {
+		return "", nil, drainmodel.Externalf("saved idea %s differs from intake hash", id)
 	}
-	guide, err := os.ReadFile(filepath.Join(s.Root, ".agents/skills/tillr-prose-style/SKILL.md"))
+	guide, err := os.ReadFile(filepath.Join(root, ".agents/skills/tillr-prose-style/SKILL.md"))
 	if err != nil {
-		return "", nil, Externalf("reading prose guide for %s: %v", id, err)
+		return "", nil, drainmodel.Externalf("reading prose guide for %s: %v", id, err)
 	}
 	return fmt.Sprintf(`Design this saved idea; do not implement the work it asks for.
 
@@ -121,40 +124,40 @@ Prose guide (whole text):
 
 %s
 
-The owner's words follow at the very end of this brief in a byte-counted section. Every byte after that section's heading, through the end of the file, is the saved text. Copy those bytes exactly, including line endings and any literal template braces.`, v.path, id, id, guide), raw, nil
+The owner's words follow at the very end of this brief in a byte-counted section. Every byte after that section's heading, through the end of the file, is the saved text. Copy those bytes exactly, including line endings and any literal template braces.`, v.Path, id, id, guide), raw, nil
 }
 
 // Validate pinned blobs, never loose worktree files. Existing source-marked items
 // (including a moved block) are not work produced by this turn.
-func (l *Loop) validateIdea(ctx context.Context, c Candidate) (string, error) {
-	v, err := ideaIntakeFor(ctx, l.cfg.Store, c.ItemID)
+func ValidateIdea(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
+	v, err := IdeaIntakeFor(ctx, storePath, itemID)
 	if err != nil || v == nil {
 		return "", err
 	}
-	listing, err := l.git(ctx, c.Worktree, "ls-tree", "-z", c.HeadSHA, "--", v.path)
+	listing, err := git(ctx, worktree, "ls-tree", "-z", headSHA, "--", v.Path)
 	if err != nil {
 		return "", err
 	}
 	if listing == "" {
-		return RefusalWordsMissing + ": " + v.path, nil
+		return runhistory.RefusalWordsMissing + ": " + v.Path, nil
 	}
 	if !strings.HasPrefix(listing, "100644 blob ") && !strings.HasPrefix(listing, "100755 blob ") {
-		return RefusalWordsAltered + ": words path is not a regular file: " + v.path, nil
+		return runhistory.RefusalWordsAltered + ": words path is not a regular file: " + v.Path, nil
 	}
-	raw, err := l.git(ctx, c.Worktree, "show", c.HeadSHA+":"+v.path)
+	raw, err := git(ctx, worktree, "show", headSHA+":"+v.Path)
 	if err != nil {
 		return "", err
 	}
-	if len(raw) != v.size || fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) != v.hash {
-		return RefusalWordsAltered + ": " + v.path, nil
+	if len(raw) != v.Size || fmt.Sprintf("%x", sha256.Sum256([]byte(raw))) != v.Hash {
+		return runhistory.RefusalWordsAltered + ": " + v.Path, nil
 	}
-	before, err := l.ideaBlocksAt(ctx, c, c.BaseSHA, "")
+	before, err := IdeaBlocksAt(ctx, git, worktree, baseSHA, "")
 	if err != nil {
 		return "", err
 	}
 	// Private requests may already exist without a declaration in the base.
 	// They too are old identities, not new items produced by this turn.
-	s, err := store.OpenRead(ctx, l.cfg.Store)
+	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
 		return "", err
 	}
@@ -176,20 +179,20 @@ func (l *Loop) validateIdea(ctx context.Context, c Candidate) (string, error) {
 	}); err != nil {
 		return "", err
 	}
-	after, err := l.ideaBlocksAt(ctx, c, c.HeadSHA, c.ItemID)
+	after, err := IdeaBlocksAt(ctx, git, worktree, headSHA, itemID)
 	if err != nil {
 		return "", err
 	}
 	for id := range after {
-		if id != c.ItemID && !before[id] {
+		if id != itemID && !before[id] {
 			return "", nil
 		}
 	}
-	return RefusalIdeaNoOutcome + ": no new item block carries from=" + c.ItemID, nil
+	return runhistory.RefusalIdeaNoOutcome + ": no new item block carries from=" + itemID, nil
 }
 
-func (l *Loop) ideaBlocksAt(ctx context.Context, c Candidate, sha, from string) (map[string]bool, error) {
-	names, err := l.git(ctx, c.Worktree, "ls-tree", "-r", "--name-only", "-z", sha, "--", "docs/")
+func IdeaBlocksAt(ctx context.Context, git Git, worktree, sha, from string) (map[string]bool, error) {
+	names, err := git(ctx, worktree, "ls-tree", "-r", "--name-only", "-z", sha, "--", "docs/")
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +201,7 @@ func (l *Loop) ideaBlocksAt(ctx context.Context, c Candidate, sha, from string) 
 		if !strings.HasSuffix(name, ".md") {
 			continue
 		}
-		raw, err := l.git(ctx, c.Worktree, "show", sha+":"+name)
+		raw, err := git(ctx, worktree, "show", sha+":"+name)
 		if err != nil {
 			return nil, err
 		}

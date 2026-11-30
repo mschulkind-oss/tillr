@@ -1,4 +1,4 @@
-package drain
+package docintake
 
 import (
 	"crypto/sha256"
@@ -11,18 +11,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-type versionSchema struct {
-	itemColumns   map[string]bool
-	hasCriteria   bool
-	hasClaimClass bool
-	hasEdges      bool
-	hasEdgeKind   bool
+type VersionSchema struct {
+	ItemColumns   map[string]bool
+	HasCriteria   bool
+	HasClaimClass bool
+	HasEdges      bool
+	HasEdgeKind   bool
 }
 
 // Older stores may not have every column or relationship table yet. Read the
 // schema in the same transaction as the content, without migrating the store.
-func readVersionSchema(r *store.Reader) (versionSchema, error) {
-	s := versionSchema{itemColumns: map[string]bool{}}
+func ReadVersionSchema(r *store.Reader) (VersionSchema, error) {
+	s := VersionSchema{ItemColumns: map[string]bool{}}
 	rows, err := r.Query(`SELECT 'items', name FROM pragma_table_info('items')
 		UNION ALL SELECT 'item_criteria', name FROM pragma_table_info('item_criteria')
 		UNION ALL SELECT 'item_edges', name FROM pragma_table_info('item_edges')
@@ -38,13 +38,13 @@ func readVersionSchema(r *store.Reader) (versionSchema, error) {
 		}
 		switch table {
 		case "items":
-			s.itemColumns[column] = true
+			s.ItemColumns[column] = true
 		case "item_criteria":
-			s.hasCriteria = true
-			s.hasClaimClass = s.hasClaimClass || column == "claim_class"
+			s.HasCriteria = true
+			s.HasClaimClass = s.HasClaimClass || column == "claim_class"
 		case "item_edges":
-			s.hasEdges = true
-			s.hasEdgeKind = s.hasEdgeKind || column == "kind"
+			s.HasEdges = true
+			s.HasEdgeKind = s.HasEdgeKind || column == "kind"
 		}
 	}
 	return s, rows.Err()
@@ -66,11 +66,11 @@ func (content *itemContent) version() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func readAllItemContentVersions(r *store.Reader, schema versionSchema) (map[string]string, error) {
+func ReadAllItemContentVersions(r *store.Reader, schema VersionSchema) (map[string]string, error) {
 	return readItemContentVersions(r, schema, nil)
 }
 
-func readItemContentVersion(r *store.Reader, schema versionSchema, itemID string) (string, error) {
+func ReadItemContentVersion(r *store.Reader, schema VersionSchema, itemID string) (string, error) {
 	versions, err := readItemContentVersions(r, schema, &itemID)
 	if err != nil {
 		return "", err
@@ -85,14 +85,14 @@ func readItemContentVersion(r *store.Reader, schema versionSchema, itemID string
 // Single and bulk reads share the projection, ordering and hash. In particular,
 // Place may rewrite rank, updated_at and event_seq even on neighboring rows;
 // none is evidence that an already planned start's content changed.
-func readItemContentVersions(r *store.Reader, schema versionSchema, only *string) (map[string]string, error) {
+func readItemContentVersions(r *store.Reader, schema VersionSchema, only *string) (map[string]string, error) {
 	fields := []string{"i.state", "i.title", "COALESCE(i.body_ref,'')", "COALESCE(i.design_doc,'')"}
 	for _, col := range []string{"allowed_paths", "seat", "express", "exclusive", "workflow", "workflow_args", "judge_mode", "prose", "waiting_on"} {
 		fallback := "''"
 		if col == "express" || col == "exclusive" {
 			fallback = "0"
 		}
-		if schema.itemColumns[col] {
+		if schema.ItemColumns[col] {
 			fields = append(fields, "COALESCE(i."+col+","+fallback+")")
 		} else {
 			fields = append(fields, fallback)
@@ -124,9 +124,9 @@ func readItemContentVersions(r *store.Reader, schema versionSchema, only *string
 	if err != nil {
 		return nil, err
 	}
-	if schema.hasCriteria {
+	if schema.HasCriteria {
 		claimClass := "''"
-		if schema.hasClaimClass {
+		if schema.HasClaimClass {
 			claimClass = "COALESCE(i.claim_class,'')"
 		}
 		err := readContentRows(r, `SELECT i.item_id, json_array(i.criterion_id, i.text, i.state, `+claimClass+`)
@@ -145,9 +145,9 @@ func readItemContentVersions(r *store.Reader, schema versionSchema, only *string
 			return nil, err
 		}
 	}
-	if schema.hasEdges {
+	if schema.HasEdges {
 		edgeSelect := `json_array(i.blocked_by, COALESCE(b.state,''))`
-		if schema.hasEdgeKind {
+		if schema.HasEdgeKind {
 			edgeSelect = `json_array(i.blocked_by, COALESCE(b.state,''), COALESCE(NULLIF(i.kind,''),'` + item.EdgeKindBlockedBy + `'))`
 		}
 		err := readContentRows(r, `SELECT i.item_id, `+edgeSelect+`

@@ -8,11 +8,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 )
 
-// ReasonPiExtensionsBuildFailed is recorded on drain.post-landing-action when
-// rebuilding the drain's trunk pi extension directory fails; the previous
-// working extension set stays active and the loop continues.
-const ReasonPiExtensionsBuildFailed = "pi-extensions-build-failed"
-
 var extensionRollPaths = []string{
 	"yolo-packs/matt/files/extensions/",
 	"yolo-packs/matt/patches/",

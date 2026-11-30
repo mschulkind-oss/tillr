@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,7 +15,10 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 )
 
-var reasonSubpackageDirs = []struct {
+// leafReasonDirs are the root-level subpackages that declare Reason constants. The
+// internal/* packages are discovered by internalReasonDirs, so a later extraction adds no
+// line here.
+var leafReasonDirs = []struct {
 	pkg string
 	dir string
 }{
@@ -22,25 +26,91 @@ var reasonSubpackageDirs = []struct {
 	{pkg: "remotesync", dir: "../remotesync"},
 	{pkg: "fixer", dir: "../fixer"},
 	{pkg: "heavyrun", dir: "../heavyrun"},
-	{pkg: "drainmodel", dir: "../internal/drainmodel"},
-	{pkg: "procguard", dir: "../internal/procguard"},
-	{pkg: "runhistory", dir: "../internal/runhistory"},
-	{pkg: "gatespans", dir: "../internal/gatespans"},
+}
+
+// nonHoldReasons are exported Reason* constants that name something other than a hold:
+// endeddispose's ref-prune reasons ride drain.ended-work-pruned events.
+var nonHoldReasons = map[string]bool{
+	"endeddispose.ReasonTrunkContains":      true,
+	"endeddispose.ReasonCustodyTransferred": true,
+}
+
+// internalReasonDirs lists every ../internal/* package except testinputs, ordered by the
+// layer its doc.go declares (// tillr-arch: layer=<N>) and then by name. A package may
+// re-export only constants of a lower layer, so this order resolves each pkg.ReasonX
+// before a higher layer refers to it.
+func internalReasonDirs(t *testing.T) []struct{ pkg, dir string } {
+	t.Helper()
+	entries, err := os.ReadDir("../internal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type layered struct {
+		pkg   string
+		layer int
+	}
+	var found []layered
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "testinputs" {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("../internal", entry.Name(), "doc.go"))
+		if err != nil {
+			t.Fatalf("internal/%s has no doc.go declaring its layer: %v", entry.Name(), err)
+		}
+		layer := -1
+		for _, line := range strings.Split(string(raw), "\n") {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(line), "// tillr-arch:")
+			if !ok {
+				continue
+			}
+			for _, field := range strings.Fields(rest) {
+				if value, ok := strings.CutPrefix(field, "layer="); ok {
+					if layer, err = strconv.Atoi(value); err != nil {
+						t.Fatalf("internal/%s: invalid layer %q", entry.Name(), value)
+					}
+				}
+			}
+		}
+		if layer < 0 {
+			t.Fatalf("internal/%s doc.go declares no // tillr-arch: layer=<N>", entry.Name())
+		}
+		found = append(found, layered{pkg: entry.Name(), layer: layer})
+	}
+	slices.SortFunc(found, func(a, b layered) int {
+		if a.layer != b.layer {
+			return a.layer - b.layer
+		}
+		return strings.Compare(a.pkg, b.pkg)
+	})
+	dirs := make([]struct{ pkg, dir string }, 0, len(found))
+	for _, f := range found {
+		dirs = append(dirs, struct{ pkg, dir string }{f.pkg, filepath.Join("../internal", f.pkg)})
+	}
+	return dirs
 }
 
 // allExportedReasons returns every exported Reason* string constant across drain and
 // its extracted domain subpackages. Subpackages allow only string literals; drain may
 // also re-export an already-enumerated subpackage constant (pkg.ReasonX). Any other
-// nonliteral value fails closed so coverage cannot be skipped.
+// nonliteral value fails closed so coverage cannot be skipped. Non-hold reasons
+// (nonHoldReasons) are left out.
 func allExportedReasons(t *testing.T) map[string]string {
 	t.Helper()
 	subpkgs := map[string]map[string]string{}
 	merged := map[string]string{}
-	for _, entry := range reasonSubpackageDirs {
+	var dirs []struct{ pkg, dir string }
+	for _, entry := range leafReasonDirs {
+		dirs = append(dirs, struct{ pkg, dir string }{entry.pkg, entry.dir})
+	}
+	dirs = append(dirs, internalReasonDirs(t)...)
+	for _, entry := range dirs {
 		pkgReasons := exportedReasonsFromDir(t, entry.dir, subpkgs)
 		subpkgs[entry.pkg] = pkgReasons
 		for name, val := range pkgReasons {
-			merged[entry.pkg+"."+name] = val
+			if !nonHoldReasons[entry.pkg+"."+name] {
+				merged[entry.pkg+"."+name] = val
+			}
 		}
 	}
 	for name, val := range exportedReasonsFromDir(t, ".", subpkgs) {

@@ -17,15 +17,10 @@ import (
 )
 
 const (
-	ReasonJudgeUnreadable        = "judge-unreadable"
-	ReasonJudgeBlocked           = "judge-blocked"
-	ReasonJudgeDefective         = "judge-defective"
-	ReasonJudgeDefectiveMismatch = "judge-defective-evidence-mismatch"
-	ReasonJudgeCloseRefused      = "judge-defective-close-refused"
-	judgeRequestKind             = "drain.judge.request"
-	judgeReceiptFile             = "judge.json"
-	judgeLandedKind              = "drain.judge.landed"
-	evalOutputFile               = "eval.output"
+	judgeRequestKind = "drain.judge.request"
+	judgeReceiptFile = "judge.json"
+	judgeLandedKind  = "drain.judge.landed"
+	evalOutputFile   = "eval.output"
 )
 
 var (

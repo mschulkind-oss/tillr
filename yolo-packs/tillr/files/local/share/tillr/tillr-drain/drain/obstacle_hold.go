@@ -16,15 +16,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const (
-	ReasonObstacleAccess     = "obstacle-access"
-	ReasonObstacleOwner      = "obstacle-owner"
-	ReasonObstacleTrunk      = "obstacle-trunk"
-	ReasonObstacleTooling    = "obstacle-tooling"
-	ReasonObstacleSeat       = "obstacle-seat"
-	ReasonObstacleDefinition = "obstacle-definition"
-)
-
 func init() {
 	for _, kind := range []string{obstacles.HeldKind, obstacles.ClearedKind} {
 		if err := event.Register(kind, Utility); err != nil {

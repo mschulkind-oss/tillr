@@ -1,4 +1,4 @@
-package drain
+package docintake
 
 import (
 	"context"
@@ -10,6 +10,9 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
+// Git runs one git command in dir and answers its output.
+type Git func(ctx context.Context, dir string, args ...string) (string, error)
+
 // A filed request (`tillr item request`) is an item whose whole statement is the words the
 // store holds for it: it has no document block, and its work must not give it one. Staging
 // hands every node and the judge those words verbatim, and the candidate check below
@@ -19,15 +22,15 @@ import (
 // item block. The refusal is a fence refusal, so it returns to the same session.
 const RequestBlockRefusal = "request-item-block"
 
-// requestWordsHeading is the byte-counted suffix the adapter's preflight excludes from its
+// RequestWordsSuffix is the byte-counted suffix the adapter's preflight excludes from its
 // template checks (backends/preflight.sh), the same form a saved idea's words use.
-func requestWordsSuffix(words []byte) string {
+func RequestWordsSuffix(words []byte) string {
 	return fmt.Sprintf("\n## Saved request words (verbatim; %d bytes)\n%s", len(words), words)
 }
 
-// requestWordsFor answers a filed request's words, or nil for any other item. It opens the
+// RequestWordsFor answers a filed request's words, or nil for any other item. It opens the
 // store read-only: staging writes no store row.
-func requestWordsFor(ctx context.Context, path, id string) ([]byte, error) {
+func RequestWordsFor(ctx context.Context, path, id string) ([]byte, error) {
 	s, err := store.OpenRead(ctx, path)
 	if err != nil {
 		return nil, err
@@ -42,9 +45,9 @@ func requestWordsFor(ctx context.Context, path, id string) ([]byte, error) {
 	return words, err
 }
 
-// requestTask is a request's statement of the work in its brief.
-func requestTask(recorded stagedItem) string {
-	return recorded.Title + `
+// RequestTask is a request's statement of the work in its brief.
+func RequestTask(title string) string {
+	return title + `
 
 This item was filed from the command line as a request: it has no document block, and the owner's words are its whole statement. They follow at the very end of this brief in a byte-counted section; every byte after that section's heading, through the end of the file, is the saved text. Do what they ask — change what the work needs, and nothing else — on this node's part of the workflow.
 
@@ -53,12 +56,12 @@ Do not add, edit or remove a ` + "`<!-- tillr: item … -->`" + ` comment in any
 
 // validateRequest refuses a request candidate whose change adds, removes or edits an item
 // block in any Markdown file it changes. It reads pinned blobs, never the lane's loose files.
-func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error) {
-	words, err := requestWordsFor(ctx, l.cfg.Store, c.ItemID)
+func ValidateRequest(ctx context.Context, storePath, itemID, worktree, baseSHA, headSHA string, git Git) (string, error) {
+	words, err := RequestWordsFor(ctx, storePath, itemID)
 	if err != nil || words == nil {
 		return "", err
 	}
-	changed, err := l.git(ctx, c.Worktree, "diff", "--no-renames", "--name-only", "-z", c.BaseSHA+".."+c.HeadSHA)
+	changed, err := git(ctx, worktree, "diff", "--no-renames", "--name-only", "-z", baseSHA+".."+headSHA)
 	if err != nil {
 		return "", err
 	}
@@ -66,11 +69,11 @@ func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error)
 		if !strings.HasSuffix(name, ".md") {
 			continue
 		}
-		before, err := l.blobAt(ctx, c, c.BaseSHA, name)
+		before, err := BlobAt(ctx, git, worktree, baseSHA, name)
 		if err != nil {
 			return "", err
 		}
-		after, err := l.blobAt(ctx, c, c.HeadSHA, name)
+		after, err := BlobAt(ctx, git, worktree, headSHA, name)
 		if err != nil {
 			return "", err
 		}
@@ -88,12 +91,12 @@ func (l *Loop) validateRequest(ctx context.Context, c Candidate) (string, error)
 	return "", nil
 }
 
-// blobAt answers a file's bytes at a commit, or nil when the commit has no such file.
-func (l *Loop) blobAt(ctx context.Context, c Candidate, sha, name string) ([]byte, error) {
-	listing, err := l.git(ctx, c.Worktree, "ls-tree", "-z", sha, "--", name)
+// BlobAt answers a file's bytes at a commit, or nil when the commit has no such file.
+func BlobAt(ctx context.Context, git Git, worktree, sha, name string) ([]byte, error) {
+	listing, err := git(ctx, worktree, "ls-tree", "-z", sha, "--", name)
 	if err != nil || listing == "" {
 		return nil, err
 	}
-	raw, err := l.git(ctx, c.Worktree, "show", sha+":"+name)
+	raw, err := git(ctx, worktree, "show", sha+":"+name)
 	return []byte(raw), err
 }

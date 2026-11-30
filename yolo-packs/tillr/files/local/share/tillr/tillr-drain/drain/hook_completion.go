@@ -19,11 +19,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const (
-	ReasonCompleteItemFault = "complete-item-fault"
-	ReasonCriteriaUnjudged  = "criteria-unjudged"
-)
-
 type completionFault struct{ reason, detail string }
 
 func (e *completionFault) Error() string { return e.reason + ": " + e.detail }

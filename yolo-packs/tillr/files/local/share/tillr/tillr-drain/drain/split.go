@@ -1,20 +1,15 @@
 package drain
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -22,33 +17,6 @@ import (
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
-
-const ReasonSplitCallDesign = "split-call-design"
-
-const splitStatementFile = "split-statement.json"
-
-func parseSplitStatement(raw []byte) (item.SplitStatement, error) {
-	// encoding/json would silently replace invalid bytes and unpaired surrogates.
-	if !utf8.Valid(raw) {
-		return item.SplitStatement{}, Usagef("invalid split statement: input must be UTF-8")
-	}
-	if err := checkSplitJSONSurrogates(raw); err != nil {
-		return item.SplitStatement{}, Usagef("invalid split statement: %v", err)
-	}
-	if err := uniqueJSON(raw); err != nil {
-		return item.SplitStatement{}, Usagef("invalid split statement: %v", err)
-	}
-	var statement item.SplitStatement
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&statement); err != nil {
-		return item.SplitStatement{}, Usagef("invalid split statement: %v", err)
-	}
-	if err := checkSplitJSONKeys(raw); err != nil {
-		return item.SplitStatement{}, Usagef("invalid split statement: %v", err)
-	}
-	return statement, nil
-}
 
 // FileSplit receives a person-filed design statement. Automatic calls to the
 // design seat and donor carving are separate from this entry point.
@@ -100,70 +68,6 @@ func FileSplit(ctx context.Context, root, path, parent string, input io.Reader, 
 		return nil, err
 	}
 	return parts, nil
-}
-
-// checkSplitJSONSurrogates walks escapes before any JSON decoding can discard
-// their original spelling. The JSON decoder still checks all syntax.
-func checkSplitJSONSurrogates(raw []byte) error {
-	return splitclosing.CheckSplitJSONSurrogates(raw)
-}
-
-// checkSplitJSONKeys checks exact field spellings after the typed decode checked
-// the shape. encoding/json accepts case aliases even with DisallowUnknownFields;
-// map keys (criterion IDs and sibling labels) are not struct fields.
-func checkSplitJSONKeys(raw []byte) error {
-	var shape struct {
-		Donor    map[string]json.RawMessage              `json:"donor"`
-		Parts    []map[string]json.RawMessage            `json:"parts"`
-		Coverage map[string][]map[string]json.RawMessage `json:"coverage"`
-	}
-	if err := json.Unmarshal(raw, &shape); err != nil {
-		return err
-	}
-	keys := func(fields map[string]json.RawMessage, allowed ...string) error {
-		for key := range fields {
-			if !slices.Contains(allowed, key) {
-				return fmt.Errorf("unknown field %q", key)
-			}
-		}
-		return nil
-	}
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return err
-	}
-	if err := keys(top, "donor", "parts", "coverage"); err != nil {
-		return err
-	}
-	if shape.Donor != nil {
-		if err := keys(shape.Donor, "run_id", "ref", "sha", "base_sha"); err != nil {
-			return err
-		}
-	}
-	for _, part := range shape.Parts {
-		if err := keys(part, "label", "title", "share", "leaves", "criteria", "follows", "required", "takes", "paths", "shared_files", "inherited_findings"); err != nil {
-			return err
-		}
-	}
-	for _, entries := range shape.Coverage {
-		for _, entry := range entries {
-			if err := keys(entry, "clause", "part", "closing_check"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func splitClosingHoldPresentation(held *splitclosing.HeldPayload) (class, mover string) {
-	switch {
-	case held.Mover == "owner":
-		return "needs you", "owner; " + held.Reason
-	case held.Mover == "operator" || held.Mover == "" || held.Mover == "review" || held.Mover == "design":
-		return "needs you", "operator; " + held.Reason
-	default:
-		return "waits on work", held.Mover
-	}
 }
 
 // splitWait describes a blocked parent without releasing it, reading the current
@@ -236,84 +140,6 @@ func splitWait(r *store.Reader, row *WhyRow, parent string, blockers []string, s
 		}
 	}
 	return nil
-}
-
-func readItemTitles(r *store.Reader) (map[string]string, error) {
-	out := map[string]string{}
-	rows, err := r.Query(`SELECT item_id, title FROM items`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, title string
-		if err := rows.Scan(&id, &title); err != nil {
-			return nil, err
-		}
-		out[id] = title
-	}
-	return out, rows.Err()
-}
-
-func readItemTitlesFor(r *store.Reader, itemIDs []string) (map[string]string, error) {
-	out := map[string]string{}
-	if len(itemIDs) == 0 {
-		return out, nil
-	}
-	const chunk = 400
-	for start := 0; start < len(itemIDs); start += chunk {
-		end := start + chunk
-		if end > len(itemIDs) {
-			end = len(itemIDs)
-		}
-		batch := itemIDs[start:end]
-		args := make([]any, len(batch))
-		for i, id := range batch {
-			args[i] = id
-		}
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT item_id, title FROM items WHERE item_id IN (`+placeholders+`)`, args...)
-		if err != nil {
-			return nil, err
-		}
-		for rows.Next() {
-			var id, title string
-			if err := rows.Scan(&id, &title); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			out[id] = title
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		rows.Close()
-	}
-	return out, nil
-}
-
-func formatSplitCounts(total, landed, working, held, queued, closed int) string {
-	var parts []string
-	if landed > 0 {
-		parts = append(parts, fmt.Sprintf("%d landed", landed))
-	}
-	if working > 0 {
-		parts = append(parts, fmt.Sprintf("%d working", working))
-	}
-	if held > 0 {
-		parts = append(parts, fmt.Sprintf("%d held", held))
-	}
-	if queued > 0 {
-		parts = append(parts, fmt.Sprintf("%d queued", queued))
-	}
-	if closed > 0 {
-		parts = append(parts, fmt.Sprintf("%d closed", closed))
-	}
-	if len(parts) == 0 {
-		return fmt.Sprintf("split into %d parts", total)
-	}
-	return fmt.Sprintf("split into %d parts: %s", total, strings.Join(parts, ", "))
 }
 
 func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStatement, states, closeReasons map[string]string, splitStates map[string]splitclosing.State, def definition.Definition) {
@@ -445,30 +271,6 @@ func decorateSplitParents(answer *WhyAnswer, splits map[string]item.SplitStateme
 	}
 }
 
-func splitCallWhyText(sc *item.SplitCall) string {
-	if sc != nil && sc.Caller != "" {
-		if sc.Caller == item.SplitCallerVerifier {
-			return "split called by the verifier; waiting on the design seat"
-		}
-		return "split called by " + sc.Caller + "; waiting on the design seat"
-	}
-	return "split called by the verifier; waiting on the design seat"
-}
-
-func s1Signal(size candidateSize) item.SplitSignal {
-	return item.SplitSignal{
-		Signal:         item.SplitSignalS1,
-		Files:          size.Files,
-		AddedLines:     size.AddedLines,
-		FileLimit:      size.FileLimit,
-		AddedLineLimit: size.AddedLineLimit,
-	}
-}
-
-func s1Holds(size candidateSize) bool {
-	return size.Files > size.FileLimit || size.AddedLines > size.AddedLineLimit
-}
-
 // verifierSplitCall evaluates whether a RefusalVerifyNotDone should record a
 // verifier split call on S1. It routes ONLY on measured signal S1, only on a
 // filed request item, never on repeated findings, and never re-raises an S1
@@ -504,73 +306,6 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 		Signals:   []item.SplitSignal{sig},
 		Status:    item.SplitCallStatusPending,
 	}, nil
-}
-
-func readSplitCallsForPlanner(r *store.Reader) (pending map[string]item.SplitCall, noSplit map[string]item.SplitCall, err error) {
-	return readSplitCallsForPlannerForItems(r, nil)
-}
-
-func readSplitCallsForPlannerForItems(r *store.Reader, itemIDs []string) (pending map[string]item.SplitCall, noSplit map[string]item.SplitCall, err error) {
-	pending = map[string]item.SplitCall{}
-	noSplit = map[string]item.SplitCall{}
-	var exists bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='split_calls')`).Scan(&exists); err != nil {
-		return nil, nil, err
-	}
-	if !exists {
-		return pending, noSplit, nil
-	}
-	query := `SELECT call_id, item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, no_split_reason, last_rejection_reason, created_at, answered_at
-		 FROM split_calls WHERE status IN (?,?)`
-	args := []any{item.SplitCallStatusPending, item.SplitCallStatusNoSplit}
-	if len(itemIDs) > 0 {
-		query += ` AND item_id IN (` + strings.TrimSuffix(strings.Repeat("?,", len(itemIDs)), ",") + `)`
-		for _, id := range itemIDs {
-			args = append(args, id)
-		}
-	}
-	query += ` ORDER BY call_id ASC`
-	rows, err := r.Query(query, args...)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var c item.SplitCall
-		var rawSignals []byte
-		var noSplitReason, createdAt, answeredAt string
-		if err := rows.Scan(
-			&c.CallID, &c.ItemID, &c.Caller, &c.RunID, &c.DonorRef, &c.DonorSHA, &c.BaseSHA,
-			&rawSignals, &c.Status, &c.DesignRunID, &noSplitReason, &c.LastRejectionReason,
-			&createdAt, &answeredAt,
-		); err != nil {
-			return nil, nil, err
-		}
-		if err := json.Unmarshal(rawSignals, &c.Signals); err != nil {
-			return nil, nil, err
-		}
-		if createdAt != "" {
-			t, err := time.Parse(time.RFC3339Nano, createdAt)
-			if err != nil {
-				return nil, nil, err
-			}
-			c.Timestamp = t
-		}
-		if answeredAt != "" {
-			t, err := time.Parse(time.RFC3339Nano, answeredAt)
-			if err != nil {
-				return nil, nil, err
-			}
-			c.AnsweredAt = &t
-		}
-		if c.Status == item.SplitCallStatusNoSplit {
-			c.NoSplit = &item.SplitNoSplit{Reason: noSplitReason, Signals: slices.Clone(c.Signals)}
-			noSplit[c.ItemID] = c
-		} else if c.Status == item.SplitCallStatusPending {
-			pending[c.ItemID] = c
-		}
-	}
-	return pending, noSplit, rows.Err()
 }
 
 func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *WorkerSession {
@@ -672,176 +407,6 @@ func (p *planner) splitCallDecision(row itemRow, sc item.SplitCall) Decision {
 	}
 	identifyDecision(&d)
 	return d
-}
-
-func readSplitCallFindings(ctx context.Context, storePath, runID string) (string, error) {
-	if storePath == "" || runID == "" {
-		return "", nil
-	}
-	s, err := store.OpenRead(ctx, storePath)
-	if err != nil {
-		return "", err
-	}
-	defer s.Close()
-	var raw []byte
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&raw)
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	var p refusalPayload
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	if p.Detail != "" {
-		b.WriteString(strings.TrimSpace(p.Detail))
-	}
-	if p.VerifyFeedback != nil {
-		for _, f := range p.VerifyFeedback.Findings {
-			if len(f.Findings) == 0 {
-				continue
-			}
-			for _, vf := range f.Findings {
-				if b.Len() > 0 {
-					b.WriteByte('\n')
-				}
-				fmt.Fprintf(&b, "- %s [%s] (%s; paths: %s): %s", f.Criterion, vf.Kind, vf.Case, strings.Join(vf.Paths, ", "), f.Reason)
-			}
-		}
-	}
-	return b.String(), nil
-}
-
-func splitCallOutputPath(durableDir string) string {
-	return filepath.Join(durableDir, splitStatementFile)
-}
-
-func splitCallBriefTask(call item.SplitCall, durableDir string) string {
-	outPath := splitCallOutputPath(durableDir)
-	return fmt.Sprintf(
-		"Answer split call %d (raised by %s on run %s). No repository edits or commits are required.\n\n"+
-			"Either:\n"+
-			"1. Write a valid split statement JSON (matching item.SplitStatement: `parts` with 2+ parts and `coverage` assigning every non-standard parent criterion/clause) to `%s` (or include a fenced ```json block in your report). "+
-			"When a donor is present, each part may set `takes` (`whole`, `named`, or `nothing`), `paths` and optional `shared_files` (for `named`), and `inherited_findings` (word-for-word findings the part inherits).\n"+
-			"2. Answer no-split by ending your report with:\n"+
-			"   SPLIT-ANSWER: no-split\n"+
-			"   REASON: <non-empty reason why the item should not be split>",
-		call.CallID, call.Caller, call.RunID, outPath,
-	)
-}
-
-func splitCallBriefCriteria(recorded stagedItem) string {
-	var b strings.Builder
-	b.WriteString("Answer the split call with either a valid split statement JSON or a no-split decision with a non-empty reason.\n\nParent criteria (use these criterion IDs in `coverage` for non-standard criteria c5+):")
-	for _, c := range recorded.Criteria {
-		fmt.Fprintf(&b, "\n- %s: %s", c.CriterionID, c.Text)
-	}
-	return b.String()
-}
-
-func splitCallBriefFacts(call item.SplitCall, requestWords, findings string) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "Split call: id=%d caller=%s run=%s\n", call.CallID, call.Caller, call.RunID)
-	if call.DonorRef != "" || call.DonorSHA != "" {
-		fmt.Fprintf(&b, "Donor: ref=%s sha=%s base=%s\n", call.DonorRef, call.DonorSHA, call.BaseSHA)
-	}
-	for _, sig := range call.Signals {
-		fmt.Fprintf(&b, "Measured signal %s: files=%d (limit %d), added_lines=%d (limit %d)\n", sig.Signal, sig.Files, sig.FileLimit, sig.AddedLines, sig.AddedLineLimit)
-	}
-	if strings.TrimSpace(call.LastRejectionReason) != "" {
-		fmt.Fprintf(&b, "\nPrevious malformed-statement rejection reason (fix this before resubmitting):\n%s\n", strings.TrimSpace(call.LastRejectionReason))
-	}
-	if strings.TrimSpace(findings) != "" {
-		fmt.Fprintf(&b, "\nVerifier findings from %s:\n%s\n", call.RunID, strings.TrimSpace(findings))
-	}
-	if strings.TrimSpace(requestWords) != "" {
-		fmt.Fprintf(&b, "\nOwner's saved request words (verbatim):\n%s\n", strings.TrimSpace(requestWords))
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func splitCallBriefSettled(durableDir string) string {
-	return fmt.Sprintf(
-		"This run acts on the design seat for a split call. No repository edits or commits are required.\n"+
-			"Write your split statement JSON to `%s`, or answer `SPLIT-ANSWER: no-split` with `REASON: <reason>` in your report.\n"+
-			"Every non-standard parent criterion (c5+) or its clauses must be owned in `coverage`.\n"+
-			"Donor carving (§8.2): if every finding is a gap and the whole candidate was examined, one part may set `takes: \"whole\"` while another takes `nothing` with `inherited_findings`; "+
-			"if regressions or unasked changes sit in separable paths, one part may set `takes: \"named\"` with `paths` (and optional `shared_files`) while another inherits the refused paths and `inherited_findings`; "+
-			"if a regression sits in code the rest depends on, answer `no-split`.",
-		splitCallOutputPath(durableDir),
-	)
-}
-
-type splitNoSplitJSON struct {
-	Decision string `json:"decision"`
-	Reason   string `json:"reason"`
-}
-
-func parseNoSplitReport(log string) (found bool, reason string) {
-	hasNoSplit := false
-	for _, line := range strings.Split(log, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if val, ok := strings.CutPrefix(trimmed, "SPLIT-ANSWER:"); ok {
-			if strings.EqualFold(strings.TrimSpace(val), "no-split") {
-				hasNoSplit = true
-			}
-		} else if val, ok := strings.CutPrefix(trimmed, "REASON:"); ok {
-			if reason == "" {
-				reason = strings.TrimSpace(val)
-			}
-		}
-	}
-	return hasNoSplit, reason
-}
-
-func extractFencedJSON(log string) ([]byte, bool) {
-	start := strings.Index(log, "```json")
-	if start < 0 {
-		return nil, false
-	}
-	rest := log[start+len("```json"):]
-	end := strings.Index(rest, "```")
-	if end < 0 {
-		return nil, false
-	}
-	return []byte(strings.TrimSpace(rest[:end])), true
-}
-
-func (l *Loop) readSplitAnswerRaw(lane, runID, log string) (raw []byte, fromFile bool, noSplit bool, noSplitReason string) {
-	candidates := []string{
-		splitCallOutputPath(run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)),
-	}
-	if l.cfg.Root != "" {
-		candidates = append(candidates, splitCallOutputPath(nodeOutputsDir(l.cfg.Root, runID)))
-	}
-	for _, path := range candidates {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			raw = data
-			fromFile = true
-			break
-		}
-	}
-	if !fromFile {
-		if hasNoSplit, reason := parseNoSplitReport(log); hasNoSplit {
-			return nil, false, true, reason
-		}
-		if fenced, ok := extractFencedJSON(log); ok {
-			raw = fenced
-		} else {
-			return nil, false, false, ""
-		}
-	}
-	var ns splitNoSplitJSON
-	if err := json.Unmarshal(raw, &ns); err == nil && strings.EqualFold(strings.TrimSpace(ns.Decision), "no-split") {
-		return raw, fromFile, true, strings.TrimSpace(ns.Reason)
-	}
-	return raw, fromFile, false, ""
 }
 
 func (l *Loop) recordSplitCallRejection(ctx context.Context, itemID, designRunID, reason string) error {

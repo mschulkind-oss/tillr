@@ -155,3 +155,74 @@ func IsDisableItem(itemID string) bool {
 func IsDefectItem(itemID string) bool {
 	return strings.HasPrefix(itemID, DefectItemPrefix)
 }
+
+// Hold reasons and stop reasons moved down from drain so that internal/docintake can
+// classify them by name.
+const (
+	ReasonCompleteItemFault      = "complete-item-fault"
+	ReasonConflictDesign         = "conflict-design"
+	ReasonConflictOwner          = "conflict-owner"
+	ReasonCriteriaUnjudged       = "criteria-unjudged"
+	ReasonDeskCapacity           = "waits on a desk"
+	ReasonDocumentDeskBusy       = "waits on the document's desk"
+	ReasonInfrastructureRepeat   = "infrastructure-repeat"
+	ReasonJudgeBlocked           = "judge-blocked"
+	ReasonJudgeCloseRefused      = "judge-defective-close-refused"
+	ReasonJudgeDefective         = "judge-defective"
+	ReasonJudgeDefectiveMismatch = "judge-defective-evidence-mismatch"
+	ReasonJudgeUnreadable        = "judge-unreadable"
+	// ReasonLaneBranchHeld is a lane whose branch another worktree has checked out
+	// (refuseBranchHeld).
+	ReasonLaneBranchHeld = "lane-branch-held"
+	// ReasonLaneChildren holds an idle lane while an ended run's marked processes
+	// have working directories inside it.
+	ReasonLaneChildren = "lane-run-children-live"
+	// ReasonLaneUncommittedWork is a lane whose worktree holds uncommitted or untracked
+	// files when a pinned candidate is staged onto it (stagePinnedCandidate), which
+	// staging will not overwrite.
+	ReasonLaneUncommittedWork = "lane-holds-uncommitted-work"
+	// ReasonLaneUnlandedChange is a lane whose worktree or branch holds a commit the base
+	// does not contain (refuseUnlandedCommit): a candidate nobody landed, which staging
+	// will not reset.
+	ReasonLaneUnlandedChange = "lane-holds-unlanded-change"
+	ReasonObstacleAccess     = "obstacle-access"
+	ReasonObstacleDefinition = "obstacle-definition"
+	ReasonObstacleOwner      = "obstacle-owner"
+	ReasonObstacleSeat       = "obstacle-seat"
+	ReasonObstacleTooling    = "obstacle-tooling"
+	ReasonObstacleTrunk      = "obstacle-trunk"
+	ReasonQuestionRemoved    = "question-removed"
+	// ReasonToolingDefect is a hold's reason: the item waits on the defect item named in
+	// DeferredBy.
+	ReasonToolingDefect = "tooling-defect"
+	// ReasonBlockerLandingNotOnTrunk means a proof of the current history cannot
+	// contain the blocker's recorded landing, even after following known rewrites.
+	ReasonBlockerLandingNotOnTrunk = "blocker-landing-not-on-trunk"
+	// ReasonPiExtensionsBuildFailed is recorded on drain.post-landing-action when
+	// rebuilding the drain's trunk pi extension directory fails; the previous
+	// working extension set stays active and the loop continues.
+	ReasonPiExtensionsBuildFailed = "pi-extensions-build-failed"
+	// ReasonPreserveFailed holds an item whose settled run left work in its lane
+	// that the loop could not preserve. The lane is retained as it stands — not reset, and not
+	// released for the next staging to clear — and the item waits for the operator, who
+	// repairs the cause and clears the fault so the next pass settles the run again.
+	ReasonPreserveFailed = "preserve-failed"
+	ReasonRedCap         = "red-cap"
+	// ReasonRepairStagingFailed means a retained candidate's conflict repair cannot be
+	// staged. Only changed definition, policy, template, or executable inputs reopen it.
+	ReasonRepairStagingFailed = "conflict-repair-staging-failed"
+	// ReasonTrunkPathDirty means the owner's content on the main checkout would conflict with a
+	// retained landing, or the checkout is in the middle of a merge, rebase or cherry-pick.
+	// Resolving that reopens the landing without dispatching another run; dirt that restores
+	// cleanly never holds one.
+	ReasonTrunkPathDirty = "trunk-path-dirty"
+	// ReasonTrunkUnproved means a finished blocker's landing is not yet contained in
+	// refs/tillr/green. The blocker is done; proof of the trunk is what is pending.
+	ReasonTrunkUnproved = "trunk-unproved"
+	// StopGateHarnessError holds an item whose gate could not judge; it is not
+	// a verdict against the candidate's code.
+	StopGateHarnessError = "gate-harness-error"
+	// StopHostBoundaryViolation holds the item whose run wrote outside its boundary.
+	// Only explicit fault clearance permits examination again.
+	StopHostBoundaryViolation = "host-boundary-violation"
+)

@@ -236,8 +236,8 @@ func TestStartVersionAndSignatureDetectEdgeKindChange(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if !schema.hasEdgeKind {
-				t.Fatal("expected versionSchema.hasEdgeKind to be true")
+			if !schema.HasEdgeKind {
+				t.Fatal("expected VersionSchema.HasEdgeKind to be true")
 			}
 			ver, err = readItemContentVersion(r, schema, "item-a")
 			return err

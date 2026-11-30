@@ -15,12 +15,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// ReasonPreserveFailed holds an item whose settled run left work in its lane
-// that the loop could not preserve. The lane is retained as it stands — not reset, and not
-// released for the next staging to clear — and the item waits for the operator, who
-// repairs the cause and clears the fault so the next pass settles the run again.
-const ReasonPreserveFailed = "preserve-failed"
-
 // stopLaneRetained is the settlement's stop for that case. It ends the one examination
 // without recording it examined — which would release the lane — and the loop takes it as
 // that lane's condition, not its own: the hold keeps the item from being re-examined, so
