@@ -49,6 +49,19 @@ type SourceCursor struct {
 	ByteOffset int64
 	Dev        uint64
 	Ino        uint64
+	// ReplayEpoch marks a source whose new epoch (a rotated or truncated
+	// file read from byte 0) holds only new records, so rule baselines for the
+	// epoch start at 0 instead of at the epoch's head.
+	ReplayEpoch bool
+	// Checkpoints record when each stretch of the file was first read, so a
+	// restored source dates untimestamped records by their real read time.
+	Checkpoints []ReadCheckpoint
+}
+
+// ReadCheckpoint says the bytes up to Offset had been read by At (Unix ms).
+type ReadCheckpoint struct {
+	Offset int64 `json:"o"`
+	At     int64 `json:"t"`
 }
 
 // SkippedLines counts malformed input records skipped while reading a window.
@@ -196,7 +209,13 @@ func (m *memoryState) resolveFirstLoadedSeq(ruleID string, cursor SourceCursor) 
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.hasEpoch || m.epoch != cursor.Epoch {
+	if !m.hasEpoch {
+		return cursor.Seq
+	}
+	if m.epoch != cursor.Epoch {
+		if cursor.Epoch > m.epoch && cursor.ReplayEpoch {
+			return 0
+		}
 		return cursor.Seq
 	}
 	if b, ok := m.baselines[ruleID]; ok {
@@ -205,19 +224,21 @@ func (m *memoryState) resolveFirstLoadedSeq(ruleID string, cursor SourceCursor) 
 	return cursor.Seq
 }
 
-func (m *memoryState) prepareEpoch(hasCursor bool, epoch int64) map[string]ruleBaseline {
+func (m *memoryState) prepareEpoch(hasCursor bool, epoch int64, replay bool) (map[string]ruleBaseline, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	rotated := false
 	if hasCursor {
 		if m.hasEpoch && m.epoch != epoch {
 			m.baselines = map[string]ruleBaseline{}
+			rotated = epoch > m.epoch && replay
 		}
 		m.hasEpoch = true
 		m.epoch = epoch
 	}
 	snap := make(map[string]ruleBaseline, len(m.baselines))
 	maps.Copy(snap, m.baselines)
-	return snap
+	return snap, rotated
 }
 
 func (m *memoryState) updateBaselines(rules []Rule, results []RuleResult, fullRules []Rule, live bool, startHead int64, now time.Time) {

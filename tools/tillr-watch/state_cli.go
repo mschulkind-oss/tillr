@@ -141,7 +141,14 @@ type sourceFactory func(root string, cfg map[string]any) (watch.ObservationSourc
 
 // sourceFactories maps a [rule.source] type to its adapter. Each source
 // adapter registers itself here; a type with no adapter is refused by name.
-var sourceFactories = map[string]sourceFactory{}
+var sourceFactories = map[string]sourceFactory{
+	watch.RuleSourceTypeJSONL: func(root string, cfg map[string]any) (watch.ObservationSource, error) {
+		return watch.NewJSONLSource(root, cfg)
+	},
+	watch.RuleSourceTypeLog: func(root string, cfg map[string]any) (watch.ObservationSource, error) {
+		return watch.NewLogSource(root, cfg)
+	},
+}
 
 // emptySource is the source of a state with no rules: it observes nothing.
 type emptySource struct{}
@@ -192,11 +199,12 @@ func stateSource(rules []watch.Rule, root string) (watch.ObservationSource, erro
 type stateWake struct {
 	watcher *fsnotify.Watcher
 	db, wal string
+	sources map[string]bool // source files whose directory entries also wake
 	ticks   <-chan time.Time
 	ticker  *time.Ticker
 }
 
-func newStateWake(path string, poll time.Duration, ticks <-chan time.Time) (*stateWake, error) {
+func newStateWake(path string, poll time.Duration, ticks <-chan time.Time, sourceFiles ...string) (*stateWake, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
@@ -206,7 +214,21 @@ func newStateWake(path string, poll time.Duration, ticks <-chan time.Time) (*sta
 		w.Close()
 		return nil, err
 	}
-	s := &stateWake{watcher: w, db: db, wal: db + "-wal", ticks: ticks}
+	s := &stateWake{watcher: w, db: db, wal: db + "-wal", ticks: ticks, sources: map[string]bool{}}
+	// A source file is watched through its parent directory so that creating
+	// it, not only appending to it, wakes the loop.
+	added := map[string]bool{filepath.Dir(db): true}
+	for _, f := range sourceFiles {
+		f = filepath.Clean(f)
+		s.sources[f] = true
+		if dir := filepath.Dir(f); !added[dir] {
+			added[dir] = true
+			if err := w.Add(dir); err != nil && !os.IsNotExist(err) {
+				w.Close()
+				return nil, err
+			}
+		}
+	}
 	if ticks == nil {
 		if poll <= 0 {
 			poll = defaultFallbackPoll
@@ -255,7 +277,7 @@ func (s *stateWake) next(ctx context.Context, deadline <-chan time.Time) (wakeRe
 			if !ok {
 				return walWake, errors.New("state watcher closed")
 			}
-			if (ev.Name == s.db || ev.Name == s.wal) && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
+			if (ev.Name == s.db || ev.Name == s.wal || s.sources[ev.Name]) && ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename) != 0 {
 				return walWake, nil
 			}
 		case err, ok := <-s.watcher.Errors:
@@ -304,6 +326,9 @@ func runStateFace(ctx context.Context, p stateFace, out, stderr io.Writer, ticks
 		var err error
 		if src, err = stateSource(p.rules, p.root); err != nil {
 			return fail(err)
+		}
+		if ns, ok := src.(watch.NoticeSource); ok {
+			ns.SetNoticeSink(func(msg string) { fmt.Fprintln(stderr, msg) })
 		}
 	}
 	var clock func() time.Time
@@ -437,4 +462,13 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		return record.ExitInternal
 	}
 	return code
+}
+
+// sourceFiles lists the files a source asks the wake loop to watch.
+func sourceFiles(src watch.ObservationSource) []string {
+	if src == nil {
+		return nil
+	}
+	paths, _ := src.WatchTargets()
+	return paths
 }

@@ -3,6 +3,7 @@ package watch
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -18,12 +19,21 @@ const DefaultSourceID = "default"
 type sourceStateView struct {
 	hasEpoch  bool
 	epoch     int64
+	cursor    SourceCursor
 	baselines map[string]ruleBaseline
 	active    activeSnapshot
 }
 
 func (v *sourceStateView) firstLoadedSeq(ruleID string, cursor SourceCursor) int64 {
-	if v == nil || !v.hasEpoch || v.epoch != cursor.Epoch {
+	if v == nil || !v.hasEpoch {
+		return cursor.Seq
+	}
+	if v.epoch != cursor.Epoch {
+		if cursor.Epoch > v.epoch && cursor.ReplayEpoch {
+			// A rotated or truncated file restarted at byte 0, and everything
+			// in the new epoch is new.
+			return 0
+		}
 		return cursor.Seq
 	}
 	if b, ok := v.baselines[ruleID]; ok {
@@ -55,17 +65,26 @@ func (e Evaluator) sourceID() string {
 	return DefaultSourceID
 }
 
-// readSourceEpoch answers the epoch recorded for sourceID, if any.
-func readSourceEpoch(q StateQuerier, sourceID string) (int64, bool, error) {
-	var epoch int64
-	err := q.QueryRow(`SELECT epoch FROM source_cursors WHERE source_id = ?`, sourceID).Scan(&epoch)
+func checkpointKey(sourceID string) string { return "source_checkpoints:" + sourceID }
+
+// readSourceCursor answers the cursor recorded for sourceID, if any.
+func readSourceCursor(q StateQuerier, sourceID string) (SourceCursor, bool, error) {
+	var c SourceCursor
+	var dev, ino int64
+	err := q.QueryRow(`SELECT epoch, seq, byte_offset, dev, ino FROM source_cursors WHERE source_id = ?`, sourceID).
+		Scan(&c.Epoch, &c.Seq, &c.ByteOffset, &dev, &ino)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, nil
+			return SourceCursor{}, false, nil
 		}
-		return 0, false, err
+		return SourceCursor{}, false, err
 	}
-	return epoch, true, nil
+	c.Dev, c.Ino = uint64(dev), uint64(ino)
+	var raw string
+	if err := q.QueryRow(`SELECT value FROM watch_meta WHERE key = ?`, checkpointKey(sourceID)).Scan(&raw); err == nil {
+		_ = json.Unmarshal([]byte(raw), &c.Checkpoints) // a damaged list only dates old records by the pass clock
+	}
+	return c, true, nil
 }
 
 // readStateToken summarizes every row a pass's plan depends on, so a write
@@ -99,9 +118,10 @@ func (e Evaluator) readStateSnapshot(rd StateQuerier, live bool) (stateSnapshot,
 	if snap.view.baselines, err = readRuleBaselines(rd); err != nil {
 		return snap, err
 	}
-	if snap.view.epoch, snap.view.hasEpoch, err = readSourceEpoch(rd, e.sourceID()); err != nil {
+	if snap.view.cursor, snap.view.hasEpoch, err = readSourceCursor(rd, e.sourceID()); err != nil {
 		return snap, err
 	}
+	snap.view.epoch = snap.view.cursor.Epoch
 	if snap.view.active, err = loadActiveEpisodes(rd, nil); err != nil {
 		return snap, err
 	}
@@ -193,6 +213,10 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 			return nil, err
 		}
 		lookup := newSourceItemTerminal(ctx, e.Source)
+		var passCursor SourceCursor
+		if cs, ok := e.Source.(CursorSource); ok {
+			passCursor = cs.PassCursor()
+		}
 		stale := false
 		err = e.State.WriteState(ctx, func(tx StateWriter) error {
 			token, err := readStateToken(tx, sourceID)
@@ -204,22 +228,36 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 				return nil
 			}
 			baselines := snap.view.baselines
+			baselineHead := startHead
 			var changes episodeChanges
 			if hasCursor {
 				if snap.view.hasEpoch && snap.view.epoch != passEpoch {
 					// A new source epoch restarts sequence numbering, so
 					// every rule's baseline restarts with it.
 					baselines = map[string]ruleBaseline{}
+					if passEpoch > snap.view.epoch && passCursor.ReplayEpoch {
+						baselineHead = 0
+					}
 					changes = append(changes, func(tx StateWriter) error {
 						_, err := tx.Exec(`DELETE FROM watch_rule_baselines`)
 						return err
 					})
 				}
 				changes = append(changes, func(tx StateWriter) error {
-					_, err := tx.Exec(`INSERT INTO source_cursors (source_id, epoch, seq, updated_at) VALUES (?, ?, ?, ?)
- ON CONFLICT(source_id) DO UPDATE SET epoch = excluded.epoch, seq = excluded.seq, updated_at = excluded.updated_at
- WHERE epoch != excluded.epoch OR seq != excluded.seq`,
-						sourceID, passEpoch, startHead, now.UnixMilli())
+					_, err := tx.Exec(`INSERT INTO source_cursors (source_id, epoch, seq, byte_offset, dev, ino, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+ ON CONFLICT(source_id) DO UPDATE SET epoch = excluded.epoch, seq = excluded.seq, byte_offset = excluded.byte_offset,
+ dev = excluded.dev, ino = excluded.ino, updated_at = excluded.updated_at
+ WHERE epoch != excluded.epoch OR seq != excluded.seq OR byte_offset != excluded.byte_offset OR dev != excluded.dev OR ino != excluded.ino`,
+						sourceID, passEpoch, startHead, passCursor.ByteOffset, int64(passCursor.Dev), int64(passCursor.Ino), now.UnixMilli())
+					if err != nil || passCursor.Checkpoints == nil {
+						return err
+					}
+					raw, err := json.Marshal(passCursor.Checkpoints)
+					if err != nil {
+						return err
+					}
+					_, err = tx.Exec(`INSERT INTO watch_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+						checkpointKey(sourceID), string(raw))
 					return err
 				})
 			}
@@ -250,7 +288,7 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 					subjects = make(map[string]*condition)
 				}
 				reconciled[rule.ID] = true
-				loadedSeq := effectiveLoadedSeq(rule, baselines, startHead)
+				loadedSeq := effectiveLoadedSeq(rule, baselines, baselineHead)
 				if err := changes.reconcile(tx, rule, subjects, activeSnap.forRule(rule.ID), startHead, startHead, loadedSeq, now, lookup, silences); err != nil {
 					return fmt.Errorf("rule %s: %w", rule.ID, err)
 				}
@@ -262,7 +300,7 @@ func (e *Evaluator) evaluateStateRules(ctx context.Context, live bool) ([]RuleRe
 			if !live {
 				fullRules = e.Rules
 			}
-			changes.planBaselines(rules, results, fullRules, live, baselines, startHead, now)
+			changes.planBaselines(rules, results, fullRules, live, baselines, baselineHead, now)
 			return changes.apply(tx)
 		})
 		if err != nil {

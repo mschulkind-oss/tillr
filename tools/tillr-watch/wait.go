@@ -77,7 +77,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	}
 	var wake waitWake
 	if e.Store == nil {
-		w, err := newStateWake(opts.watchPath, pollInterval, opts.ticks)
+		w, err := newStateWake(opts.watchPath, pollInterval, opts.ticks, sourceFiles(e.Source)...)
 		if err != nil {
 			return record.ExitExternal, err
 		}

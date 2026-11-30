@@ -18,6 +18,19 @@ type Status struct {
 	Alerts   []AlertStatus
 	Silences []SilenceStatus
 	Owners   []OwnerStatus
+	// SourceNotes lists why a source cannot be read yet, such as
+	// "source not ready: missing <path>".
+	SourceNotes []string
+}
+
+// sourceNotes asks a source whether it is ready.
+func sourceNotes(src ObservationSource) []string {
+	if nr, ok := src.(NotReadySource); ok {
+		if msg := nr.NotReady(); msg != "" {
+			return []string{msg}
+		}
+	}
+	return nil
 }
 
 // TriageSummary counts episodes by triage state.
@@ -116,7 +129,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 		if err != nil {
 			return Status{}, err
 		}
-		s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}}
+		s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
 		e.mem.readStatusInto(&s, e.Rules)
 		for i := range s.Owners {
 			owner := &s.Owners[i]
@@ -168,7 +181,7 @@ func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (b
 	if err != nil {
 		return Status{}, err
 	}
-	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}}
+	s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
 	if err := e.State.ReadState(ctx, func(rd StateReader) error {
 		return s.readRows(rd, rules, now, opts)
 	}); err != nil {

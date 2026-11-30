@@ -56,7 +56,8 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 			Alerts   []watch.AlertStatus   `json:"alerts"`
 			Silences []watch.SilenceStatus `json:"silences"`
 			Owners   []watch.OwnerStatus   `json:"owners"`
-		}{s.Summary, rules, s.Alerts, s.Silences, s.Owners})
+			Sources  []string              `json:"source_notes,omitempty"`
+		}{s.Summary, rules, s.Alerts, s.Silences, s.Owners, s.SourceNotes})
 	}
 	if _, err := fmt.Fprintf(out, "summary unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d active_silences=%d\n",
 		s.Summary.Unsettled, s.Summary.Uninvestigated, s.Summary.Investigating, s.Summary.Investigated,
@@ -66,6 +67,11 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 	if _, err := fmt.Fprintf(out, "triage untriaged=%d triaging=%d settled=%d escalated=%d\n",
 		s.Summary.Triage.Untriaged, s.Summary.Triage.Triaging, s.Summary.Triage.Settled, s.Summary.Triage.Escalated); err != nil {
 		return err
+	}
+	for _, note := range s.SourceNotes {
+		if _, err := fmt.Fprintln(out, note); err != nil {
+			return err
+		}
 	}
 	if !onlyUnsettled && recent == 0 {
 		for _, r := range rules {

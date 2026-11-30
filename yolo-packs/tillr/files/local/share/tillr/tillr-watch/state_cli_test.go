@@ -386,6 +386,8 @@ func TestStateRuleWithAnUnavailableSourceTypeIsRefusedByName(t *testing.T) {
 	dir := t.TempDir()
 	rules := stateRules(t, dir)
 	state := filepath.Join(dir, "watch.db")
+	previous := sourceFactories["jsonl"]
+	t.Cleanup(func() { sourceFactories["jsonl"] = previous })
 	delete(sourceFactories, "jsonl")
 	code, _, errOut := cli(t, "eval", "--once", "--state", state, "--rules", rules)
 	if code == 0 || !strings.Contains(errOut, `type "jsonl"`) {

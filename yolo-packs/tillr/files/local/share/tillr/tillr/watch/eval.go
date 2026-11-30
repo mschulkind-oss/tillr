@@ -520,7 +520,15 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 				ruleByID[r.ID] = &r
 			}
 			reconciled := make(map[string]bool, len(rules))
-			baselines := e.mem.prepareEpoch(hasCursor, passEpoch)
+			var replay bool
+			if cs, ok := e.Source.(CursorSource); ok {
+				replay = cs.PassCursor().ReplayEpoch
+			}
+			baselines, rotated := e.mem.prepareEpoch(hasCursor, passEpoch, replay)
+			baselineHead := startHead
+			if rotated {
+				baselineHead = 0
+			}
 			silences, err := e.mem.evaluateSilences(rules, derived, startHead, now, lookup)
 			if err != nil {
 				return nil, err
@@ -530,7 +538,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 					continue
 				}
 				reconciled[rules[i].ID] = true
-				loadedSeq := effectiveLoadedSeq(rules[i], baselines, startHead)
+				loadedSeq := effectiveLoadedSeq(rules[i], baselines, baselineHead)
 				if err := e.mem.reconcileRule(rules[i], subjects, startHead, loadedSeq, now, lookup, silences); err != nil {
 					return nil, fmt.Errorf("rule %s: %w", rules[i].ID, err)
 				}
@@ -542,7 +550,7 @@ func (e *Evaluator) evaluateRules(ctx context.Context, live bool) ([]RuleResult,
 			if !live {
 				fullRules = e.Rules
 			}
-			e.mem.updateBaselines(rules, results, fullRules, live, startHead, now)
+			e.mem.updateBaselines(rules, results, fullRules, live, baselineHead, now)
 			return results, nil
 		}
 	}
@@ -796,6 +804,14 @@ func (e Evaluator) deriveRules(rd *store.Reader, rules []Rule, git gitSnapshot, 
 }
 
 func (e Evaluator) deriveSourceRules(ctx context.Context, src ObservationSource, rules []Rule, git gitSnapshot, ancestors fixerAncestorFacts, now time.Time) ([]RuleResult, []map[string]*condition, int64, int64, bool, error) {
+	if cs, ok := src.(CursorSource); ok {
+		var restored SourceCursor
+		has := e.view != nil && e.view.hasEpoch
+		if has {
+			restored = e.view.cursor
+		}
+		cs.BeginPass(restored, has, now)
+	}
 	firstLoaded := e.mem.resolveFirstLoadedSeq
 	var resolveBaseline func(string, SourceCursor) int64
 	var activeSubjects activeCompositeFunc
