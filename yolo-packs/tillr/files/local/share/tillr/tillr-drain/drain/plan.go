@@ -229,6 +229,8 @@ type Decision struct {
 	// DeferredBy names the resource hold's blocker, such as a fork owner,
 	// the trunk's fixer, or a closed backend.
 	DeferredBy string `json:"deferred_by,omitempty"`
+	// CycleResolution records why the planner broke a wait cycle in this item's favor.
+	CycleResolution string `json:"cycle_resolution,omitempty"`
 	// ContendedPaths are the files a ReasonPathHeld hold overlaps with DeferredBy's claim.
 	ContendedPaths []string `json:"contended_paths,omitempty"`
 	// Backend holds carry the closure evidence and what can reopen the backend.
@@ -759,6 +761,13 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	}
 	runningAgentLimit := ordinaryLaneCount(*tick.AvailableLanes)
 	released := map[string]bool{}
+	ignoredCycleHolders := map[string]map[string]bool{}
+	cycleWinnerReason := map[string]string{}
+	itemOrder := make(map[string]int, len(items))
+	for i, row := range items {
+		itemOrder[row.ItemID] = i
+	}
+	cycleBreaks := 0
 	for {
 		clear(maskedWorkers)
 		owners := make(map[string]string, len(deskOwners))
@@ -784,6 +793,7 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			fixerOpen: trunkFixerOpen(items, def), unproved: unproved,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: r, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
+			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
 		if details != nil {
 			p.retryLaneWait = make(map[string]bool)
@@ -803,13 +813,28 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 				unused = true
 			}
 		}
-		if !unused || !p.laneShort {
-			if details != nil {
-				details.retryLaneWait = p.retryLaneWait
-				details.workerLanes = p.workerLanes
-			}
-			return decisions, nil
+		if unused && p.laneShort {
+			continue
 		}
+		if cycle := detectWaitCycle(decisions); len(cycle) > 1 && cycleBreaks < len(items) {
+			cycleBreaks++
+			winner, reason := resolveWaitCycle(cycle, works, itemOrder)
+			if ignoredCycleHolders[winner] == nil {
+				ignoredCycleHolders[winner] = map[string]bool{}
+			}
+			for _, id := range cycle {
+				if id != winner {
+					ignoredCycleHolders[winner][id] = true
+				}
+			}
+			cycleWinnerReason[winner] = reason
+			continue
+		}
+		if details != nil {
+			details.retryLaneWait = p.retryLaneWait
+			details.workerLanes = p.workerLanes
+		}
+		return decisions, nil
 	}
 }
 
@@ -1155,15 +1180,14 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 					claim = pathclaims.Union(claim, p.declaredClaims(item, decision))
 				}
 				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, claim)
-			}
-			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) &&
-				!(decision.Workflow != nil && classificationNode(decision.Workflow.Stages[decision.NodeIndex])) {
-				fork = item.Delivery.ActiveFork()
-				self := ""
-				if work.Ready || decision.WorkflowRestart || decision.Action == ActionJudge {
-					self = item.ItemID
+				if pathHolder != "" && p.ignoredCycleHolders[item.ItemID][pathHolder] {
+					pathHolder, contended = "", nil
 				}
-				forkHolder, _ = p.forkHeldBy(fork, self)
+			}
+			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) {
+				fork = item.Delivery.ActiveFork()
+				allowSelf := work.Ready || decision.WorkflowRestart || decision.Action == ActionJudge
+				forkHolder, _ = p.forkHeldByItem(fork, item.ItemID, allowSelf)
 			}
 			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" && pathHolder == "" {
 				if detachedNode {
@@ -1601,6 +1625,9 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			identifyDecision(&decision)
 		}
 	decisionReady:
+		if reason := p.cycleWinnerReason[item.ItemID]; reason != "" {
+			decision.CycleResolution = reason
+		}
 		if decision.RunRequest != nil {
 			request := *decision.RunRequest
 			stampDecisionRequest(decision, &request)
@@ -1723,7 +1750,9 @@ type planner struct {
 	laneShort bool
 	// forks includes live leases and unfinished examinations, then adds this plan's
 	// own dispatches. Disjoint item fences can still deliver one patch branch.
-	forks []plannedFork
+	forks               []plannedFork
+	ignoredCycleHolders map[string]map[string]bool
+	cycleWinnerReason   map[string]string
 	// livePaths maps each repository file to the item holding it (committed candidate
 	// diff, conflict repair or a dispatch this plan made); ownPaths is each item's own set.
 	livePaths pathclaims.Live
@@ -1760,6 +1789,7 @@ func (p *planner) firstBackend(row itemRow) string {
 type plannedFork struct {
 	itemID string
 	fork   string
+	live   bool
 }
 
 // A planned hold can describe the next action rather than the current worker.
@@ -1935,7 +1965,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	// One planner-level exclusion survives: two items that deliver one fork's patch branch
 	// cannot run at once, however disjoint their own fences are, because the second would
 	// move a branch the first is still building.
-	heldBy, forkHeld := p.forkHeldBy(item.Delivery.ActiveFork(), "")
+	heldBy, forkHeld := p.forkHeldByItem(item.Delivery.ActiveFork(), item.ItemID, false)
 	// The design document is read before the tick's resources, and before the item's attempt
 	// history: an item whose design still asks something is not dispatchable whatever else
 	// is true, and answering `no-lane` would send an operator looking for a lane to solve a
@@ -2737,15 +2767,144 @@ func (p *planner) writesRepo(d Decision) bool {
 // forkHeldBy finds the live or planned holder. A continuing node may reuse its
 // own claim but may not take a fork held by another item.
 func (p *planner) forkHeldBy(fork, exceptItem string) (string, bool) {
+	return p.forkHeldByItem(fork, exceptItem, exceptItem != "")
+}
+
+func (p *planner) forkHeldByItem(fork, itemID string, allowSelf bool) (string, bool) {
 	if fork == "" {
 		return "", false
 	}
 	for _, planned := range p.forks {
-		if planned.fork == fork && planned.itemID != exceptItem {
-			return planned.itemID, true
+		if planned.fork != fork {
+			continue
 		}
+		if allowSelf && planned.itemID == itemID {
+			continue
+		}
+		if p.ignoredCycleHolders[itemID][planned.itemID] {
+			continue
+		}
+		return planned.itemID, true
 	}
 	return "", false
+}
+
+func detectWaitCycle(decisions []record.Envelope) []string {
+	known := make(map[string]bool, len(decisions))
+	decoded := make([]Decision, 0, len(decisions))
+	order := make([]string, 0, len(decisions))
+	for _, env := range decisions {
+		var d Decision
+		if err := json.Unmarshal(env.Payload, &d); err != nil || d.ItemID == "" {
+			continue
+		}
+		known[d.ItemID] = true
+		decoded = append(decoded, d)
+		order = append(order, d.ItemID)
+	}
+	waits := make(map[string][]string)
+	for _, d := range decoded {
+		if d.Action != ActionHold || d.DeferredBy == "" {
+			continue
+		}
+		for _, part := range strings.Split(d.DeferredBy, ",") {
+			target := strings.TrimSpace(part)
+			if i := strings.Index(target, " ("); i > 0 {
+				target = strings.TrimSpace(target[:i])
+			}
+			if target != "" && known[target] && target != d.ItemID {
+				waits[d.ItemID] = append(waits[d.ItemID], target)
+			}
+		}
+	}
+	const (
+		unvisited = 0
+		visiting  = 1
+		visited   = 2
+	)
+	state := make(map[string]int, len(order))
+	var stack []string
+	var dfs func(string) []string
+	dfs = func(id string) []string {
+		state[id] = visiting
+		stack = append(stack, id)
+		for _, next := range waits[id] {
+			switch state[next] {
+			case visiting:
+				idx := slices.Index(stack, next)
+				if idx >= 0 {
+					return slices.Clone(stack[idx:])
+				}
+			case unvisited:
+				if cycle := dfs(next); len(cycle) > 0 {
+					return cycle
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[id] = visited
+		return nil
+	}
+	for _, id := range order {
+		if state[id] == unvisited {
+			if cycle := dfs(id); len(cycle) > 0 {
+				return cycle
+			}
+		}
+	}
+	return nil
+}
+
+func resolveWaitCycle(cycle []string, works map[string]*pendingWork, itemOrder map[string]int) (string, string) {
+	claimSeqOf := func(id string) int64 {
+		if w := works[id]; w != nil && w.claimSeq > 0 {
+			return w.claimSeq
+		}
+		return 0
+	}
+	winner := cycle[0]
+	for _, id := range cycle[1:] {
+		sw, si := claimSeqOf(winner), claimSeqOf(id)
+		if (si > 0) != (sw > 0) {
+			if si > 0 {
+				winner = id
+			}
+			continue
+		}
+		if si > 0 && sw > 0 && si != sw {
+			if si < sw {
+				winner = id
+			}
+			continue
+		}
+		ow, oi := itemOrder[winner], itemOrder[id]
+		if oi != ow {
+			if oi < ow {
+				winner = id
+			}
+			continue
+		}
+		if id < winner {
+			winner = id
+		}
+	}
+	sw := claimSeqOf(winner)
+	earlierClaim := sw > 0
+	if earlierClaim {
+		for _, id := range cycle {
+			if id == winner {
+				continue
+			}
+			if si := claimSeqOf(id); si == 0 || si <= sw {
+				earlierClaim = false
+				break
+			}
+		}
+	}
+	if earlierClaim {
+		return winner, fmt.Sprintf("broke wait cycle (%s): %s held the resource first", strings.Join(cycle, " -> "), winner)
+	}
+	return winner, fmt.Sprintf("broke wait cycle (%s): %s precedes in queue order", strings.Join(cycle, " -> "), winner)
 }
 
 // dependencyBlocked answers whether any scheduling edge on the item is not yet satisfied.

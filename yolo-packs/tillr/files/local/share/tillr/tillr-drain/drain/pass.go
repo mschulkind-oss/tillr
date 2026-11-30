@@ -84,6 +84,7 @@ type pendingWork struct {
 	StagedWorktree       string    `json:"-"`
 	StagedRequestPath    string    `json:"-"`
 	examinationStartedAt time.Time `json:"-"`
+	claimSeq             int64     `json:"-"`
 }
 
 func readPending(r *store.Reader) (map[string]*pendingWork, error) {
@@ -251,6 +252,11 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 			}
 			if work.Examining || work.Examiner != nil {
 				work.examinationStartedAt = e.At
+			}
+			if prev := works[work.Decision.ItemID]; prev != nil && !prev.Done && prev.Decision.Attempt == work.Decision.Attempt && prev.claimSeq > 0 {
+				work.claimSeq = prev.claimSeq
+			} else {
+				work.claimSeq = e.Seq
 			}
 			works[work.Decision.ItemID] = &work
 			byRun[*e.ObjectID] = &work
@@ -2419,11 +2425,8 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			if hasTargetRow {
 				fork := targetRow.Delivery.ActiveFork()
-				if d.Workflow != nil && classificationNode(d.Workflow.Stages[d.NodeIndex]) {
-					fork = ""
-				}
 				for _, held := range heldForks {
-					if fork != "" && held.fork == fork && !(work != nil && (work.Ready || d.WorkflowRestart) && held.itemID == d.ItemID) {
+					if fork != "" && held.fork == fork && !(work != nil && (work.Ready || d.WorkflowRestart) && held.itemID == d.ItemID) && !(d.CycleResolution != "" && !held.live) {
 						return decline("fork "+fork+" is held by "+held.itemID, held.itemID+" to release fork "+fork)
 					}
 				}
@@ -4252,9 +4255,14 @@ func liveForksForItems(r *store.Reader, at time.Time, works map[string]*pendingW
 		}
 	}
 	var out []plannedFork
+	seen := map[string]bool{}
+	itemOrder := make(map[string]int, len(items))
+	for i, item := range items {
+		itemOrder[item.ItemID] = i
+	}
 	var declared *definition.Definition
 	for id, work := range works {
-		if work.Done || forks[id] == "" || awaitingForkClaim(work) {
+		if work.Done || forks[id] == "" {
 			continue
 		}
 		// A blocked item with no live run and no recorded reason to keep its
@@ -4283,13 +4291,36 @@ func liveForksForItems(r *store.Reader, at time.Time, works map[string]*pendingW
 				continue
 			}
 		}
-		out = append(out, plannedFork{id, forks[id]})
+		seen[id] = true
+		out = append(out, plannedFork{itemID: id, fork: forks[id], live: liveItems[id]})
 	}
 	for _, owner := range owners {
-		if forks[owner.item] != "" && !awaitingForkClaim(works[owner.item]) {
-			out = append(out, plannedFork{owner.item, forks[owner.item]})
+		if forks[owner.item] != "" && !seen[owner.item] {
+			seen[owner.item] = true
+			out = append(out, plannedFork{itemID: owner.item, fork: forks[owner.item], live: true})
 		}
 	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].live != out[j].live {
+			return out[i].live
+		}
+		var si, sj int64
+		if w := works[out[i].itemID]; w != nil {
+			si = w.claimSeq
+		}
+		if w := works[out[j].itemID]; w != nil {
+			sj = w.claimSeq
+		}
+		if si != sj && si > 0 && sj > 0 {
+			return si < sj
+		}
+		oi, okI := itemOrder[out[i].itemID]
+		oj, okJ := itemOrder[out[j].itemID]
+		if okI && okJ && oi != oj {
+			return oi < oj
+		}
+		return out[i].itemID < out[j].itemID
+	})
 	return out, nil
 }
 
