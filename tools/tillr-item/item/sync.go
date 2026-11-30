@@ -176,10 +176,11 @@ func ReadSyncDocuments(root string) ([]SyncDocument, error) {
 // syncPlan is what one sync decided before writing: per file, the items to write in write
 // order, and the report as a dry run would print it.
 type syncPlan struct {
-	allowed      map[string]bool // nil for whole sync; declared in-scope ids for partial syncs
-	allowedDocs  map[string]bool // nil for whole sync; in-scope document paths for partial syncs
-	designMirror designMirrorPlan
-	report       SyncReport
+	allowed        map[string]bool // nil for whole sync; declared in-scope ids for partial syncs
+	allowedDocs    map[string]bool // nil for whole sync; in-scope document paths for partial syncs
+	designMirror   designMirrorPlan
+	disabledRepair *itemPayload
+	report         SyncReport
 	// writes are the files with something to write, in the order they may be written, and
 	// each file's payloads in the order its items may be written.
 	writes []fileWrites
@@ -416,6 +417,17 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			return SyncReport{}, err
 		}
 		report.Updated = append(report.Updated, tr.id)
+	}
+	if plan.disabledRepair != nil {
+		env, err := envelopeOf(RecordKind, "item-"+plan.disabledRepair.ItemID, in.At, *plan.disabledRepair)
+		if err != nil {
+			return SyncReport{}, err
+		}
+		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
+			return SyncReport{}, err
+		}
+		report.Created = append(report.Created, plan.disabledRepair.ItemID)
+		created[plan.disabledRepair.ItemID] = true
 	}
 	// Follow source marks after all successful imports have appended.
 	// A source imported later in block order must not move away from its children.
@@ -989,7 +1001,18 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 		allowed = docshare.Declared(in.Documents)
 		allowedDocs = allowedDocuments(in)
 	}
-	return syncPlan{report: report, writes: writes, placements: placements, allowed: allowed, allowedDocs: allowedDocs, designMirror: designMirror}, nil
+	var disabledRepair *itemPayload
+	if !in.Partial && in.Root != "" {
+		var err error
+		disabledRepair, err = planDisabledRepair(r, in.Root, d, writes)
+		if err != nil {
+			return syncPlan{}, err
+		}
+		if disabledRepair != nil {
+			report.Created = append(report.Created, disabledRepair.ItemID)
+		}
+	}
+	return syncPlan{report: report, writes: writes, placements: placements, allowed: allowed, allowedDocs: allowedDocs, designMirror: designMirror, disabledRepair: disabledRepair}, nil
 }
 
 // orderFileWrites answers the files with writes in an order where a file is written after
@@ -1177,7 +1200,7 @@ func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, fini
 	oldestSet := false
 	for _, id := range ids {
 		st := held[id]
-		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignItemID(id) {
+		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignItemID(id) || IsDisabledRepairID(id) {
 			continue
 		}
 		unsharedIDs = append(unsharedIDs, id)

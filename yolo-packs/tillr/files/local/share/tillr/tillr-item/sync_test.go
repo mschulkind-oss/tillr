@@ -362,3 +362,43 @@ EOF
 		t.Fatalf("created = %v, want [item-design-design-sample]", rec.Payload.Created)
 	}
 }
+
+func TestSyncFaceQueuesDisabledTestRepairs(t *testing.T) {
+	sel := "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestSyncCLI"
+	repo := syncRepo(t, map[string]string{
+		".tillr.toml": "[gate]\ndisabled_tests = \"tools/gate/disabled-tests.json\"\n",
+		"tools/gate/disabled-tests.json": `{
+  "version": 1,
+  "disabled": [
+    {"selector": "` + sel + `", "source": "hand"}
+  ]
+}
+`,
+		"docs/roadmap.md": syncGood,
+	})
+	db := filepath.Join(scratch(t, "sync-disabled-cli"), "state.db")
+	code, out := run(t, "sync", "--store", db, "--root", repo, "--json")
+	if code != 0 {
+		t.Fatalf("sync exited %d: %s", code, out)
+	}
+	rec := decodeSync(t, []byte(out))
+	var repairID string
+	for _, id := range rec.Payload.Created {
+		if strings.HasPrefix(id, "repair-disabled-") {
+			repairID = id
+		}
+	}
+	if repairID == "" {
+		t.Fatalf("created = %v, want a repair-disabled-* item", rec.Payload.Created)
+	}
+
+	// Second sync with nothing new uncovered files nothing.
+	code2, out2 := run(t, "sync", "--store", db, "--root", repo, "--json")
+	if code2 != 0 {
+		t.Fatalf("second sync exited %d: %s", code2, out2)
+	}
+	rec2 := decodeSync(t, []byte(out2))
+	if len(rec2.Payload.Created) != 0 || rec2.Payload.UnsharedOpen != 0 {
+		t.Fatalf("second sync created=%v unshared_open=%d, want empty and 0", rec2.Payload.Created, rec2.Payload.UnsharedOpen)
+	}
+}
