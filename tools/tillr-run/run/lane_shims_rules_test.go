@@ -983,3 +983,79 @@ func TestExecLoadsProtectedPathsFromRepoSettingsAndUnsetUnchanged(t *testing.T) 
 		}
 	})
 }
+
+// TestGitShimRebase holds the rebase rule: a lane may rewrite its own <base>..HEAD commits but
+// never rebase onto the trunk, and the base floor comes from rebased-base.json before
+// TILLR_GOAL_BASE.
+func TestGitShimRebase(t *testing.T) {
+	r := newLaneRig(t)
+	base := gitIn(t, r.lane1, "rev-parse", "HEAD")
+	gitIn(t, r.lane1, "commit", "-q", "--allow-empty", "-m", "w1")
+	w1 := gitIn(t, r.lane1, "rev-parse", "HEAD")
+	gitIn(t, r.lane1, "commit", "-q", "--allow-empty", "-m", "w2")
+	// The trunk moves on past the lane's base.
+	gitIn(t, r.root, "commit", "-q", "--allow-empty", "-m", "trunk moved")
+	goal := "TILLR_GOAL_BASE=" + base
+
+	type rc struct {
+		name   string
+		script string
+		extra  []string
+		refuse bool
+	}
+	cases := []rc{
+		{"rebase main", "git rebase main", []string{goal}, true},
+		{"rebase refs/heads/main", "git rebase refs/heads/main", []string{goal}, true},
+		{"rebase --onto main", "git rebase --onto main " + base, []string{goal}, true},
+		{"rebase --onto=main", "git rebase --onto=main " + base, []string{goal}, true},
+		{"rebase upstream onto main branch operand", "git rebase " + base + " main", []string{goal}, true},
+		{"rebase --root", "git rebase --root", []string{goal}, true},
+		{"rebase a sibling lane", "git rebase tillr/lane-02", []string{goal}, true},
+		{"rebase upstream is a trunk sha", "git rebase " + gitIn(t, r.root, "rev-parse", "main"), []string{goal}, true},
+		{"rebase interactive onto main", "GIT_SEQUENCE_EDITOR=true git rebase -i main", []string{goal}, true},
+		{"rebase with no known base", "git rebase " + base, nil, true},
+		{"rebase abort", "git rebase --abort || true", []string{goal}, false},
+		{"rebase continue", "git rebase --continue || true", []string{goal}, false},
+		{"rebase skip quit", "git rebase --skip || git rebase --quit || true", []string{goal}, false},
+		{"intra-branch rebase on the goal base", "git rebase " + base, []string{goal}, false},
+		{"intra-branch rebase onto HEAD~1", "git rebase HEAD~1", []string{goal}, false},
+		{"intra-branch rebase naming the lane branch", "git rebase " + base + " tillr/lane-01", []string{goal}, false},
+		{"fixture rebase onto main", `rm -rf "$TMPDIR/fx" && git init -q -b main "$TMPDIR/fx" && git -C "$TMPDIR/fx" commit -q --allow-empty -m a && ` +
+			`git -C "$TMPDIR/fx" checkout -q -b f && git -C "$TMPDIR/fx" commit -q --allow-empty -m b && git -C "$TMPDIR/fx" rebase main && git -C "$TMPDIR/fx" rebase --root`, nil, false},
+	}
+	for _, shell := range []string{"/bin/sh", "bash"} {
+		for _, tc := range cases {
+			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
+				headBefore := gitIn(t, r.lane1, "rev-parse", "HEAD")
+				_, errOut, code := r.run(t, tc.extra, shell, "-c", "cd "+r.lane1+" && "+tc.script)
+				if !tc.refuse {
+					if code != 0 {
+						t.Fatalf("exit %d: %s", code, errOut)
+					}
+					return
+				}
+				if code != 1 || !strings.Contains(errOut, "tillr-shim (git/rebase)") || !strings.Contains(errOut, "Remedy:") {
+					t.Fatalf("exit %d stderr %q", code, errOut)
+				}
+				if got := gitIn(t, r.lane1, "rev-parse", "HEAD"); got != headBefore {
+					t.Errorf("lane HEAD moved from %s to %s", headBefore, got)
+				}
+			})
+		}
+	}
+
+	t.Run("effective_base_sha in rebased-base.json is the floor", func(t *testing.T) {
+		// Floor advanced to w1: the original base is now below the floor and refused; w1 is allowed.
+		mustWrite(t, filepath.Join(r.scratch, "rebased-base.json"),
+			"{\n  \"previous_base_sha\": \""+base+"\",\n  \"effective_base_sha\": \""+w1+"\"\n}\n", 0o644)
+		if _, errOut, code := r.run(t, []string{goal}, "/bin/sh", "-c", "cd "+r.lane1+" && git rebase "+base); code != 1 || !strings.Contains(errOut, "git/rebase") {
+			t.Fatalf("base below the floor: exit %d stderr %q", code, errOut)
+		}
+		if _, errOut, code := r.run(t, []string{goal}, "/bin/sh", "-c", "cd "+r.lane1+" && git rebase "+w1); code != 0 {
+			t.Fatalf("floor commit refused: exit %d stderr %q", code, errOut)
+		}
+		if err := os.Remove(filepath.Join(r.scratch, "rebased-base.json")); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

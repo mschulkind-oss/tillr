@@ -249,6 +249,95 @@ shim__git_judge_worktree() {
     return 0
 }
 
+# shim__git_rebase_floor: sets __gx_floor to the lane's effective base: effective_base_sha from
+# rebased-base.json in the run's durable directory when present, else TILLR_GOAL_BASE.
+shim__git_rebase_floor() {
+    __gx_floor=
+    if [ -n "${TILLR_SCRATCH_DIR:-}" ] && [ -r "$TILLR_SCRATCH_DIR/rebased-base.json" ]; then
+        __gx_floor=$(sed -n 's/.*"effective_base_sha"[[:space:]]*:[[:space:]]*"\([0-9a-fA-F]*\)".*/\1/p' \
+            "$TILLR_SCRATCH_DIR/rebased-base.json" 2>/dev/null | head -n 1)
+    fi
+    [ -n "$__gx_floor" ] || __gx_floor=${TILLR_GOAL_BASE:-}
+}
+
+# shim__git_rebase_operand_ok <rev>: a commit inside <floor>..HEAD (floor <= rev <= HEAD), named by
+# something other than a protected branch or refs/tillr/*.
+shim__git_rebase_operand_ok() {
+    case $1 in
+        HEAD) return 0 ;;
+        refs/tillr/* | main | patch/* | refs/heads/main | refs/heads/patch/* | */main | */patch/*) return 1 ;;
+    esac
+    shim__git_ref_protected "$1" && return 1
+    __gx_sha=$(shim__git_run rev-parse --verify -q "$1^{commit}" 2>/dev/null) || return 1
+    shim__git_run merge-base --is-ancestor "$__gx_floor" "$__gx_sha" 2>/dev/null || return 1
+    shim__git_run merge-base --is-ancestor "$__gx_sha" HEAD 2>/dev/null || return 1
+    return 0
+}
+
+# shim__git_judge_rebase <args...>: a lane may rebase only its own commits, never onto the trunk.
+shim__git_judge_rebase() {
+    __gx_onto= __gx_up= __gx_br= __gx_n=0 __gx_root=0
+    for __gx_a in "$@"; do
+        case $__gx_a in
+            --abort | --continue | --skip | --quit | --edit-todo | --show-current-patch) return 0 ;;
+        esac
+    done
+    shim__git_current_protected && {
+        shim__git_deny rebase "rebase would rewrite the checked-out main, patch/* or another lane's branch of the live repository" \
+            "rebase only your own lane branch ${TILLR_LANE_BRANCH:-}" "rebase"
+        return
+    }
+    __gx_want=
+    for __gx_a in "$@"; do
+        if [ -n "$__gx_want" ]; then
+            [ "$__gx_want" = onto ] && __gx_onto=$__gx_a
+            __gx_want=
+            continue
+        fi
+        case $__gx_a in
+            --root) __gx_root=1 ;;
+            --onto) __gx_want=onto ;;
+            --onto=*) __gx_onto=${__gx_a#--onto=} ;;
+            -x | --exec | -s | --strategy | -X | --strategy-option) __gx_want=skip ;;
+            -*) ;;
+            *)
+                __gx_n=$((__gx_n + 1))
+                case $__gx_n in 1) __gx_up=$__gx_a ;; 2) __gx_br=$__gx_a ;; *) __gx_br="$__gx_br $__gx_a" ;; esac
+                ;;
+        esac
+    done
+    __gx_remedy="rebasing onto main leaves the recorded base stale; commit on your lane branch and call land (the loop merges onto main), or use rebase_trunk / tillr-run lane-rebase when your harness offers it; a git init fixture under \$TMPDIR is unrestricted"
+    if [ "$__gx_root" = 1 ]; then
+        shim__git_deny rebase "git rebase --root rewrites history below the lane's base" "$__gx_remedy" "--root"
+        return
+    fi
+    shim__git_rebase_floor
+    if [ -z "$__gx_floor" ]; then
+        shim__git_deny rebase "the lane's base commit is unknown, so a rebase target cannot be checked against <base>..HEAD" "$__gx_remedy" "rebase"
+        return
+    fi
+    if [ -n "$__gx_br" ]; then
+        __gx_cur=$(shim__git_run symbolic-ref -q --short HEAD 2>/dev/null) || __gx_cur=
+        if [ "$__gx_br" != HEAD ] && [ "$__gx_br" != "$__gx_cur" ]; then
+            shim__git_deny rebase "git rebase names another branch ($__gx_br) to check out and rewrite" \
+                "rebase only your own lane branch ${TILLR_LANE_BRANCH:-}" "$__gx_br"
+            return
+        fi
+    fi
+    if [ -z "$__gx_up" ] && [ -z "$__gx_onto" ]; then
+        __gx_up=$(shim__git_run rev-parse --abbrev-ref -q '@{upstream}' 2>/dev/null) || __gx_up=
+        [ -n "$__gx_up" ] || return 0
+    fi
+    for __gx_t in "$__gx_up" "$__gx_onto"; do
+        [ -n "$__gx_t" ] || continue
+        if ! shim__git_rebase_operand_ok "$__gx_t"; then
+            shim__git_deny rebase "$__gx_t is not a commit inside the lane's <base>..HEAD range (base $__gx_floor)" "$__gx_remedy" "$__gx_t"
+            return
+        fi
+    done
+    return 0
+}
+
 # shim__git_local_dest <remote-or-path>: the physical common dir of a local push destination.
 shim__git_local_dest() {
     __gl_d=$1
@@ -273,6 +362,7 @@ shim__git_judge() {
         switch) shim__git_judge_force_branch -C "$@" ;;
         reset) shim__git_judge_reset "$@" ;;
         worktree) shim__git_judge_worktree "$@" ;;
+        rebase) shim__git_judge_rebase "$@" ;;
         pull)
             shim__git_deny pull "git pull moves the live repository's checked-out branch from another ref" \
                 "fetch is not needed in a lane: your branch already holds the trunk you were staged on; rebase onto what the loop gives you" "pull"
@@ -325,7 +415,7 @@ shim_main_git() {
     fi
     shim__git_scan "$@"
     case $__gsub in
-        update-ref | branch | checkout | switch | reset | worktree | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push) ;;
+        update-ref | branch | checkout | switch | reset | worktree | rebase | pull | receive-pack | gc | repack | prune | pack-refs | fetch | push) ;;
         *) shim_forward git "$@" ;;
     esac
     __greal=$(shim_resolve git) || shim_forward git "$@"
