@@ -1131,18 +1131,18 @@ func loopFace(args []string) int {
 		resolvedProfileName = resolvedProfileNames[0]
 	}
 
-	runBinVal, runBinSrc, runBinDetail, err := resolveStringOption(
+	runBinVal, runBinSrc, runBinDetail, err := resolveProgramOption(
 		"run-bin", explicitSteps, *runBin,
-		repositorySettings.Drain.RunBinSet, repositorySettings.Drain.RunBin, "tillr-run", "drain.run_bin", false,
+		repositorySettings.Drain.RunBinSet, repositorySettings.Drain.RunBin, "tillr-run", "drain.run_bin",
 	)
 	if err != nil {
 		return failStartup(err)
 	}
 	*runBin = runBinVal
 
-	itemBinVal, itemBinSrc, itemBinDetail, err := resolveStringOption(
+	itemBinVal, itemBinSrc, itemBinDetail, err := resolveProgramOption(
 		"item-bin", explicitSteps, *itemBin,
-		repositorySettings.Drain.ItemBinSet, repositorySettings.Drain.ItemBin, "tillr-item", "drain.item_bin", false,
+		repositorySettings.Drain.ItemBinSet, repositorySettings.Drain.ItemBin, "tillr-item", "drain.item_bin",
 	)
 	if err != nil {
 		return failStartup(err)
@@ -1203,9 +1203,9 @@ func loopFace(args []string) int {
 	}
 	*replay = replayVal
 
-	heavyGateVal, heavyGateSrc, heavyGateDetail, err := resolveStringOption(
+	heavyGateVal, heavyGateSrc, heavyGateDetail, err := resolveProgramOption(
 		"heavy-gate", explicitSteps, *heavyGate,
-		repositorySettings.Drain.HeavyGateSet, repositorySettings.Drain.HeavyGate, "tillr-gate", "drain.heavy_gate", false,
+		repositorySettings.Drain.HeavyGateSet, repositorySettings.Drain.HeavyGate, "tillr-gate", "drain.heavy_gate",
 	)
 	if err != nil {
 		return failStartup(err)

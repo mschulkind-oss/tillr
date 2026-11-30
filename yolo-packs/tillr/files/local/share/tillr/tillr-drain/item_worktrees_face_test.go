@@ -38,6 +38,13 @@ func faceSiblingBins(t *testing.T) (runBin, itemBin string) {
 			faceSiblingsErr = fmt.Errorf("building tillr-item: %v\n%s", err, out)
 			return
 		}
+		// A bundle directory with tillr-run and tillr-item beside tillr-drain must hold
+		// tillr-gate too: the loop's default heavy-gate resolves beside it and refuses a
+		// partial bundle. A stand-in file is enough; no case here runs it.
+		if err := os.WriteFile(filepath.Join(binDir, "tillr-gate"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			faceSiblingsErr = fmt.Errorf("writing tillr-gate stand-in: %v", err)
+			return
+		}
 	})
 	if faceSiblingsErr != nil {
 		t.Fatalf("%v", faceSiblingsErr)

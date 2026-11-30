@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -71,6 +72,13 @@ func run(args []string) int {
 	return record.ExitOK // unreachable: a successful exec does not return
 }
 
+// selfExecutable and lookPath are the two inputs of sibling resolution, named so a test can
+// say which executable is asking and what PATH would answer.
+var (
+	selfExecutable = os.Executable
+	lookPath       = exec.LookPath
+)
+
 // resolve maps an invocation to the binary it dispatches to. A missing noun and a noun
 // outside the dispatch set are usage errors; a noun whose binary is not installed is
 // an external failure, because the invocation was well formed and the artifact is
@@ -84,9 +92,14 @@ func resolve(args []string) (dispatch, error) {
 		return dispatch{}, usagef("%q is not a tillr noun; name one of: %s", noun, nounList())
 	}
 	name := "tillr-" + noun
-	binary, err := exec.LookPath(name)
+	self, _ := selfExecutable()
+	binary, err := siblings.Resolve("", self, name, lookPath)
 	if err != nil {
-		return dispatch{}, externalf("%s is not on PATH", name)
+		var refusal *siblings.Error
+		if errors.As(err, &refusal) {
+			return dispatch{}, externalf("%s", refusal.Msg)
+		}
+		return dispatch{}, externalf("%s is not on PATH (and not beside this tillr)", name)
 	}
 	return dispatch{binary: binary, argv: rest}, nil
 }

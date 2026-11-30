@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/siblings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -390,6 +391,20 @@ func adapterBuildName() string {
 	return pathDigest(resolved, data)
 }
 
+// selfExecutable and lookPath are the inputs of sibling resolution, named so a test can say
+// which executable is asking and what PATH would answer.
+var (
+	selfExecutable = os.Executable
+	lookPath       = exec.LookPath
+)
+
+// resolveSibling finds the program name beside this executable before PATH, refusing a
+// partial bundle.
+func resolveSibling(name string) (string, error) {
+	self, _ := selfExecutable()
+	return siblings.Resolve("", self, name, lookPath)
+}
+
 func requireBinary(name, def string, dry bool) (string, error) {
 	if name == "" {
 		name = def
@@ -397,14 +412,18 @@ func requireBinary(name, def string, dry bool) (string, error) {
 	if strings.Contains(name, "/") {
 		return name, nil
 	}
-	found, err := exec.LookPath(name)
+	found, err := resolveSibling(name)
 	if err != nil {
 		if dry {
 			return name + " (MISSING)", nil
 		}
+		var partial *siblings.Error
+		if errors.As(err, &partial) {
+			return "", &Refusal{Code: ExitExternal, Message: partial.Msg + ": the step cannot judge, and a judge that could not run is not a candidate that failed"}
+		}
 		return "", &Refusal{
 			Code:    ExitExternal,
-			Message: fmt.Sprintf("%s is not on PATH: the step cannot judge, and a judge that could not run is not a candidate that failed", name),
+			Message: fmt.Sprintf("%s is not beside this tillr-loop and not on PATH: the step cannot judge, and a judge that could not run is not a candidate that failed", name),
 		}
 	}
 	return found, nil
@@ -755,7 +774,12 @@ func execute(kind string, steps []Step, gateBin string, stdin io.Reader, stdout,
 		}
 		classifyBin := gateBin
 		if classifyBin == "" {
-			classifyBin = "tillr-gate"
+			resolved, err := resolveSibling("tillr-gate")
+			if err != nil {
+				fmt.Fprintf(stderr, "tillr-loop gate: could not judge: tillr-gate classify: %v\n", err)
+				return ExitExternal
+			}
+			classifyBin = resolved
 		}
 		cmd := exec.Command(classifyBin, "classify")
 		cmd.Stdin = bytes.NewReader(payload)
@@ -956,9 +980,9 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 		}
 	}
 	logs := filepath.Join(scratch, "tillr-loop-revision-logs", strconv.Itoa(os.Getpid()))
-	runner, err := exec.LookPath("tillr-gate")
+	runner, err := resolveSibling("tillr-gate")
 	if err != nil {
-		return 0, &Refusal{Code: ExitExternal, Message: "cannot run revision check: tillr-gate is not on PATH"}
+		return 0, &Refusal{Code: ExitExternal, Message: "cannot run revision check: " + err.Error()}
 	}
 	argv := []string{
 		runner, "checks", "--heavy-tree", "--base", "HEAD", "--head", "HEAD",
@@ -1008,7 +1032,7 @@ func revisionCheck(kind string, args parsedArgs, stdin io.Reader, stdout, stderr
 	if stdin == os.Stdin && stdout == os.Stdout && stderr == os.Stderr {
 		execPath := argv[0]
 		if !filepath.IsAbs(execPath) {
-			resolved, lookErr := exec.LookPath(execPath)
+			resolved, lookErr := resolveSibling(execPath)
 			if lookErr != nil {
 				return 0, &Refusal{Code: ExitExternal, Message: fmt.Sprintf("cannot run revision check: %v", lookErr)}
 			}

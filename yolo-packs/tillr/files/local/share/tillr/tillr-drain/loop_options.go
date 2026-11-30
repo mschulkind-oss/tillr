@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/siblings"
 )
 
 const (
@@ -315,4 +318,33 @@ func resolveUpperRungs(root string, explicit map[string]bool, cliPolicy, cliProf
 		return resolved, []string{singleName}, []string{resolved}, sourceEnv, "TILLR_DRAIN_PROFILE", true, nil
 	}
 	return "", nil, nil, "", "", false, nil
+}
+
+// selfExecutable and lookPath are the inputs of sibling resolution, named so a test can say
+// which executable is asking and what PATH would answer.
+var (
+	selfExecutable = os.Executable
+	lookPath       = exec.LookPath
+)
+
+// resolveProgramOption is resolveStringOption for a program option whose default names a
+// sibling tillr program: a value left at the bare default name resolves beside this
+// executable before PATH, and a partial bundle is refused at startup. A value naming a path
+// or another program is kept as given, and a bare default found nowhere is kept so the step
+// that runs it reports the miss as it always did.
+func resolveProgramOption(flagName string, explicit map[string]bool, cliVal string, tomlSet bool, tomlVal, defVal, tomlKey string) (string, string, string, error) {
+	val, src, detail, err := resolveStringOption(flagName, explicit, cliVal, tomlSet, tomlVal, defVal, tomlKey, false)
+	if err != nil || val != defVal {
+		return val, src, detail, err
+	}
+	self, _ := selfExecutable()
+	found, err := siblings.Resolve(val, self, defVal, lookPath)
+	var partial *siblings.Error
+	if errors.As(err, &partial) {
+		return "", "", "", drain.Usagef("--%s: %s", flagName, partial.Msg)
+	}
+	if err == nil {
+		val = found
+	}
+	return val, src, detail, nil
 }

@@ -238,7 +238,7 @@ func drainEmptyStore(t *testing.T, dir, path string) {
 	run := buildUtility(t, dir, "run")
 	out := invokeUtility(t, drain, 0, "loop", "--root", root, "--store", path,
 		"--lane-root", filepath.Join(dir, "lanes"), "--lanes", "1", "--policy", policy,
-		"--item-bin", item, "--run-bin", run, "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
+		"--item-bin", item, "--run-bin", run, "--heavy-gate", "/bin/true", "--gate", "/bin/true", "--land", "/bin/true", "--verdict", "/bin/true",
 		"--rolling=", "--replay=", "--exit-when-drained")
 	if !strings.Contains(string(out), "queue-drained") || !strings.Contains(string(out), "dispatched 0") {
 		t.Fatalf("empty store did not drain: %s", out)
