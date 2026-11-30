@@ -8,11 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -79,9 +81,24 @@ func TestWhyAlarmsWhenInstalledBuildIsNewerThanLiveLoop(t *testing.T) {
 	}
 	setBuildTime(built)
 	out := why()
+	wantCmd := "tillr drain restart --store " + s.f.store
 	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "loop started at "+loopStart.Format(time.RFC3339Nano)) ||
-		!strings.Contains(out, "installed tillr-drain was built at "+built.Format(time.RFC3339Nano)) {
-		t.Fatalf("why did not report one alarm with both times:\n%s", out)
+		!strings.Contains(out, "installed tillr-drain was built at "+built.Format(time.RFC3339Nano)) ||
+		!strings.Contains(out, "no restart requested") || strings.Contains(out, "starved") ||
+		!strings.Contains(out, wantCmd) {
+		t.Fatalf("why did not report one alarm with both times and restart command:\n%s", out)
+	}
+	jsonOut, err := exec.Command(s.exe, "why", "--root", s.f.root, "--store", s.f.store, "--lanes", "0", "--json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("why --json: %v\n%s", err, jsonOut)
+	}
+	var ans drain.WhyAnswer
+	if err := json.Unmarshal(jsonOut, &ans); err != nil {
+		t.Fatalf("decode why --json: %v", err)
+	}
+	if len(ans.Alarms) != 1 || ans.Alarms[0].Command != wantCmd ||
+		!strings.Contains(ans.Alarms[0].Cause, "no restart requested") || strings.Contains(ans.Alarms[0].Cause, "starved") {
+		t.Fatalf("json why for stale build without restart request: alarms=%+v", ans.Alarms)
 	}
 	if image, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", s.cmd.Process.Pid)); err != nil || image != s.exe+" (deleted)" {
 		t.Fatalf("why changed the running loop: exe=%q err=%v", image, err)
@@ -91,6 +108,7 @@ func TestWhyAlarmsWhenInstalledBuildIsNewerThanLiveLoop(t *testing.T) {
 func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 	s := startRoll(t, 0, "")
 	t.Cleanup(func() {
+		_ = s.cmd.Process.Signal(syscall.SIGCONT)
 		_ = s.cmd.Process.Kill()
 		_ = s.cmd.Wait()
 	})
@@ -108,6 +126,9 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 		}) == nil && ownerRaw != ""
 	})
 	s.replaceBinary(t)
+	if err := s.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatal(err)
+	}
 	loopStart := time.UnixMilli(started).UTC()
 	setBuildTime := func(at time.Time) {
 		t.Helper()
@@ -190,8 +211,45 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 		t.Helper()
 		_ = os.Remove(filepath.Join(drain.RunDir(s.f.root, runID), drain.GateFaceFile))
 	}
+	var prevReqID string
+	setRestartRequest := func(reqID string, at time.Time) {
+		t.Helper()
+		db, err := store.Open(ctx, s.f.store, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			if prevReqID != "" {
+				ansRaw, err := json.Marshal(restart.Answer{RequestID: prevReqID, Role: restart.RoleDrain, Answer: restart.AnswerSuperseded, At: at})
+				if err != nil {
+					return err
+				}
+				prevID := prevReqID
+				if _, err := tx.Append(event.Event{Kind: restart.AnswerKind, ObjectType: "restart", ObjectID: &prevID, At: at, Payload: ansRaw}); err != nil {
+					return err
+				}
+				prevReqID = ""
+			}
+			if reqID == "" {
+				return nil
+			}
+			raw, err := json.Marshal(restart.Request{ID: reqID, Role: restart.RoleDrain, At: at})
+			if err != nil {
+				return err
+			}
+			id := reqID
+			if _, err := tx.Append(event.Event{Kind: restart.RequestKind, ObjectType: "restart", ObjectID: &id, At: at, Payload: raw}); err != nil {
+				return err
+			}
+			prevReqID = reqID
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	// 1. Candidate gate already running when the new build was installed -> status line, no alarm.
+	// 0. No restart request pending, even with a gate running after install -> alarm with restart command, not starved.
 	seedItem("item-pre")
 	gateAt := loopStart.Add(2 * time.Second)
 	gatePayload := map[string]any{
@@ -206,33 +264,59 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 	appendEvent("drain.examination.owner", "run", "run-pre", gateAt, owner)
 	writeGateFace("run-pre", "item-pre", "lane-1", gateAt)
 
-	setBuildTime(gateAt.Add(time.Second))
+	wantCmd := "tillr drain restart --store " + s.f.store
+	setBuildTime(gateAt.Add(-time.Second))
 	out := why()
-	if strings.Contains(out, alarm) {
-		t.Fatalf("why alarmed while waiting behind a pre-install gate:\n%s", out)
-	}
-	if !strings.Contains(out, "loop restart: waiting for gate item-pre on lane-1 (run-pre)") {
-		t.Fatalf("why did not show waiting status line naming the gate:\n%s", out)
+	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "no restart requested") ||
+		strings.Contains(out, "starved") || !strings.Contains(out, wantCmd) {
+		t.Fatalf("why without pending restart request:\n%s", out)
 	}
 	var ans drain.WhyAnswer
 	if err := json.Unmarshal([]byte(why("--json")), &ans); err != nil {
 		t.Fatalf("decode why --json: %v", err)
 	}
-	if len(ans.Alarms) != 0 || !strings.Contains(ans.LoopRestartLine, "gate item-pre on lane-1 (run-pre)") {
-		t.Fatalf("json why for pre-install gate: alarms=%+v restart=%q", ans.Alarms, ans.LoopRestartLine)
+	if len(ans.Alarms) != 1 || ans.Alarms[0].Command != wantCmd ||
+		!strings.Contains(ans.Alarms[0].Cause, "no restart requested") || strings.Contains(ans.Alarms[0].Cause, "starved") {
+		t.Fatalf("json why without pending restart request: alarms=%+v", ans.Alarms)
 	}
 
-	// 2. Candidate gate started after the new build was installed -> stale-loop-build alarm naming it.
-	setBuildTime(gateAt.Add(-time.Second))
+	// 1. Candidate gate already running when the restart was requested -> status line, no alarm.
+	setBuildTime(gateAt.Add(time.Second))
+	setRestartRequest("req-1", gateAt.Add(time.Second))
 	out = why()
-	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "gate item-pre on lane-1 (run-pre)") {
+	if strings.Contains(out, alarm) {
+		t.Fatalf("why alarmed while waiting behind a pre-request gate:\n%s", out)
+	}
+	if !strings.Contains(out, "loop restart: waiting for gate item-pre on lane-1 (run-pre)") {
+		t.Fatalf("why did not show waiting status line naming the gate:\n%s", out)
+	}
+	ans = drain.WhyAnswer{}
+	if err := json.Unmarshal([]byte(why("--json")), &ans); err != nil {
+		t.Fatalf("decode why --json: %v", err)
+	}
+	if len(ans.Alarms) != 0 || !strings.Contains(ans.LoopRestartLine, "gate item-pre on lane-1 (run-pre)") {
+		t.Fatalf("json why for pre-request gate: alarms=%+v restart=%q", ans.Alarms, ans.LoopRestartLine)
+	}
+
+	// 2. Candidate gate started after the restart was requested -> stale-loop-build alarm naming it.
+	setBuildTime(gateAt.Add(-time.Second))
+	setRestartRequest("req-2", gateAt.Add(-time.Second))
+	out = why()
+	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "restart starved by gate item-pre on lane-1 (run-pre)") {
 		t.Fatalf("why did not alarm naming the starving gate:\n%s", out)
 	}
 	if strings.Contains(out, "loop restart: waiting for") {
 		t.Fatalf("why printed waiting status line alongside starvation alarm:\n%s", out)
 	}
+	ans = drain.WhyAnswer{}
+	if err := json.Unmarshal([]byte(why("--json")), &ans); err != nil {
+		t.Fatalf("decode why --json: %v", err)
+	}
+	if len(ans.Alarms) != 1 || !strings.Contains(ans.Alarms[0].Cause, "restart starved by gate item-pre on lane-1 (run-pre)") || ans.Alarms[0].Command != "no automatic restart" {
+		t.Fatalf("json why for post-request gate: alarms=%+v", ans.Alarms)
+	}
 
-	// 3. Mixed: pre-install gate + post-install gate -> alarm stands and names the post-install gate.
+	// 3. Mixed: pre-request gate + post-request gate -> alarm stands and names the post-request gate.
 	seedItem("item-post")
 	postGateAt := gateAt.Add(4 * time.Second)
 	postGatePayload := map[string]any{
@@ -248,9 +332,10 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 	writeGateFace("run-post", "item-post", "lane-2", postGateAt)
 
 	setBuildTime(gateAt.Add(2 * time.Second))
+	setRestartRequest("req-3", gateAt.Add(2*time.Second))
 	out = why()
 	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "gate item-post on lane-2 (run-post)") {
-		t.Fatalf("why did not alarm naming the post-install gate when both pre- and post-install gates run:\n%s", out)
+		t.Fatalf("why did not alarm naming the post-request gate when both pre- and post-request gates run:\n%s", out)
 	}
 
 	// Finish both candidate gates so only the trunk proof cases remain.
@@ -259,16 +344,17 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 	appendEvent("drain.examined", "run", "run-pre", postGateAt.Add(time.Second), map[string]any{})
 	appendEvent("drain.examined", "run", "run-post", postGateAt.Add(time.Second), map[string]any{})
 
-	// 4. Trunk proof already running when the new build was installed -> status line, no alarm.
+	// 4. Trunk proof already running when the restart was requested -> status line, no alarm.
 	proofAt := postGateAt.Add(2 * time.Second)
 	appendEvent(drain.HeavyProgressKind, "trunk", "main", proofAt, drain.HeavyProgressFact{
 		TipSHA: "abcdef1234567890",
 		Phase:  "started",
 	})
 	setBuildTime(proofAt.Add(time.Second))
+	setRestartRequest("req-4", proofAt.Add(time.Second))
 	out = why()
 	if strings.Contains(out, alarm) {
-		t.Fatalf("why alarmed while waiting behind a pre-install trunk proof:\n%s", out)
+		t.Fatalf("why alarmed while waiting behind a pre-request trunk proof:\n%s", out)
 	}
 	if !strings.Contains(out, "loop restart: waiting for trunk proof at abcdef123456") {
 		t.Fatalf("why did not show waiting status line naming the trunk proof:\n%s", out)
@@ -348,8 +434,9 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 	appendEvent("drain.examined", "run", "run-unstarted-a", unstartedAt.Add(time.Second), map[string]any{})
 	appendEvent("drain.examined", "run", "run-unstarted-b", unstartedAt.Add(time.Second), map[string]any{})
 
-	// 5. Trunk proof started after the new build was installed -> stale-loop-build alarm naming it.
+	// 5. Trunk proof started after the restart was requested -> stale-loop-build alarm naming it.
 	setBuildTime(proofAt.Add(-time.Second))
+	setRestartRequest("req-5", proofAt.Add(-time.Second))
 	out = why()
 	if strings.Count(out, alarm) != 1 || !strings.Contains(out, "trunk proof at abcdef123456") {
 		t.Fatalf("why did not alarm naming the starving trunk proof:\n%s", out)
@@ -365,6 +452,7 @@ func TestWhyStaleLoopBuildDistinguishesNormalWaitFromStarvation(t *testing.T) {
 		Outcome: "green",
 	})
 	setBuildTime(proofAt.Add(time.Second))
+	setRestartRequest("req-6", proofAt.Add(time.Second))
 	out = why()
 	if strings.Contains(out, "loop restart: waiting for") || strings.Contains(out, "trunk proof at abcdef123456") {
 		t.Fatalf("ended trunk proof still appeared in why output:\n%s", out)

@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1836,12 +1837,26 @@ func joinRestartBlockerNames(blockers []activeRestartBlocker) string {
 	return strings.Join(names, ", ")
 }
 
+func restartCommand(storePath string) string {
+	if storePath == "" {
+		return "tillr drain restart"
+	}
+	if strings.IndexFunc(storePath, func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_@%+=:,./-", r))
+	}) == -1 {
+		return "tillr drain restart --store " + storePath
+	}
+	return "tillr drain restart --store '" + strings.ReplaceAll(storePath, "'", "'\"'\"'") + "'"
+}
+
 // staleLoopBuild compares the loop session's start with the mtime of the
 // executable serving why. This is the installed build the operator invoked;
 // resolving it again through the launcher could itself build a different one.
-// While the loop waits behind a gate or proof that was already running when the
-// new build was installed, why reports a status line instead of an alarm; if a
-// gate or proof started after the install is running, the alarm stands and names it.
+// When no restart request is pending, why reports the alarm with the restart
+// command. When a restart request is pending, why reports a status line while
+// waiting behind a gate or proof that was already running when the request was
+// filed; if a gate or proof started after the request is running, the alarm
+// stands and names it.
 func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSession, works map[string]*pendingWork) (*alarms.Alarm, string, error) {
 	if loop == nil {
 		return nil, "", nil
@@ -1864,13 +1879,26 @@ func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSessi
 	}
 	installedAt := installed.ModTime().UTC()
 	builtAt := installedAt.Format(time.RFC3339Nano)
+	restartState, err := restart.ReadState(r, restart.RoleDrain)
+	if err != nil {
+		return nil, "", readFailure(err)
+	}
+	if len(restartState.Pending) == 0 {
+		return &alarms.Alarm{
+			Kind: "stale-loop-build", Backend: "drain", Since: builtAt,
+			Cause:   fmt.Sprintf("loop started at %s; installed tillr-drain was built at %s; no restart requested", started.Format(time.RFC3339Nano), builtAt),
+			Clears:  "the running loop uses the installed build",
+			Command: restartCommand(storePath),
+		}, "", nil
+	}
+	req := restartState.Pending[len(restartState.Pending)-1]
 	blockers, err := activeRestartBlockers(r, root, storePath, loop, works)
 	if err != nil {
 		return nil, "", err
 	}
 	var starving, waiting []activeRestartBlocker
 	for _, b := range blockers {
-		if b.startedAt.After(installedAt) {
+		if b.startedAt.After(req.At) {
 			starving = append(starving, b)
 		} else {
 			waiting = append(waiting, b)
