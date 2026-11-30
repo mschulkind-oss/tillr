@@ -554,8 +554,10 @@ func TestWorkflowEvaluatorSingleVerdictReader(t *testing.T) {
 		t.Fatalf("eval.output literal references %d, want only evalOutputFile constant", literals)
 	}
 	// judge.go defines evalOutputFile, writes it into the judge brief, and resolves it in
-	// judgeEvalOutputPath; ended_item_lane.go only lists it in preservedScratchFiles.
-	if len(constRefs) != 2 || constRefs["judge.go"] != 4 || constRefs["ended_item_lane.go"] != 1 {
-		t.Fatalf("evalOutputFile references = %v, want only judge.go (4) and ended_item_lane.go (1)", constRefs)
+	// judgeEvalOutputPath; ended_item_lane.go only lists it in preservedScratchFiles;
+	// definition_already_fixed.go names it as the trunk claim's output path.
+	if len(constRefs) != 3 || constRefs["judge.go"] != 4 || constRefs["ended_item_lane.go"] != 1 ||
+		constRefs["definition_already_fixed.go"] != 1 {
+		t.Fatalf("evalOutputFile references = %v, want only judge.go (4), ended_item_lane.go (1) and definition_already_fixed.go (1)", constRefs)
 	}
 }

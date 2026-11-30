@@ -177,7 +177,7 @@ func (l *Loop) closingCheckAlreadyOnTrunk(ctx context.Context, d Decision, obs O
 	_, laneDir, durableDir := splitclosing.Dirs(l.cfg.Root, l.cfg.LaneRoot, l.laneDirPath, runID)
 	claim := trunkclaim.Claim{
 		ItemID: d.ItemID, RunID: runID, Target: repo, Head: head, Tree: tree,
-		Output: filepath.Join(durableDir, "eval.output"), Seats: seatLines(pol),
+		Output: filepath.Join(durableDir, evalOutputFile), Seats: seatLines(pol),
 		Commits: []string{commitSHA},
 	}
 	var words []byte
