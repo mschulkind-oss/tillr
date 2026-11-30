@@ -12,6 +12,11 @@ func TestMain(m *testing.M) {
 }
 
 func runTests(m *testing.M) int {
+	// Clear any outer lane worker's repository root and trace dir so temp-dir Exec
+	// fixtures read their own .tillr.toml and write their own refusal logs instead
+	// of the enclosing workspace's.
+	os.Unsetenv("TILLR_REPO_ROOT")
+	os.Unsetenv("TILLR_TRACE_DIR")
 	// The stand-in `pi` programs these cases write do not answer `pi --features`, so the
 	// features they stand for are stated to the adapter instead of probed.
 	os.Setenv("TILLR_PI_FEATURES", "parked-tool-calls")

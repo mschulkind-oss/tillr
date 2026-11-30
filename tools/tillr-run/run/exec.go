@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -298,6 +299,14 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if err := os.MkdirAll(durableDir, 0o755); err != nil {
 		return record.Envelope{}, Internalf("creating the run's scratch directory %q: %v", durableDir, err)
 	}
+	repoRoot := triageRepoRoot(root, os.Environ())
+	var protectedPaths []string
+	if repoRoot != "" {
+		protectedPaths, err = settings.ReadLaneProtectedPaths(repoRoot)
+		if err != nil {
+			return record.Envelope{}, Externalf("reading lane protected paths: %v", err)
+		}
+	}
 	// A resumed run continues the session staging pinned, and a resume with no session to
 	// continue is refused before anything is claimed: it would pay for the whole transcript
 	// again while recording itself as a continuation.
@@ -551,16 +560,17 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		shimStore = filepath.Dir(s.Path())
 	}
 	env, err = InstallLaneShims(LaneShimSpec{
-		DurableDir: durableDir,
-		RepoRoot:   triageRepoRoot(root, env),
-		LaneRoot:   root,
-		TargetDir:  workDir,
-		OutputDir:  lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
-		StoreDir:   shimStore,
-		ExecID:     execID,
-		WorkDir:    workDir,
-		LogDir:     filepath.Join(filepath.Dir(root), "loop", req.RunID),
-		GitLanding: !nonLanding,
+		DurableDir:     durableDir,
+		RepoRoot:       repoRoot,
+		LaneRoot:       root,
+		TargetDir:      workDir,
+		OutputDir:      lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
+		StoreDir:       shimStore,
+		ExecID:         execID,
+		WorkDir:        workDir,
+		LogDir:         filepath.Join(filepath.Dir(root), "loop", req.RunID),
+		GitLanding:     !nonLanding,
+		ProtectedPaths: protectedPaths,
 	}, env)
 	if err != nil {
 		logFile.Close()

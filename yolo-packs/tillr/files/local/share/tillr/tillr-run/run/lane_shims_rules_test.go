@@ -1,6 +1,8 @@
 package run
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // laneRig is a temp layout mirroring /workspace: a repository with .git and .tillr/state.db, two
@@ -729,4 +733,253 @@ func TestNestedLaneShimsReachTheRealProgram(t *testing.T) {
 	if !strings.Contains(out.String(), "real-git") {
 		t.Errorf("git did not reach the real program: %q", out.String())
 	}
+}
+
+func TestProtectedSharedInstallPathsShimRules(t *testing.T) {
+	r := newLaneRig(t)
+	home := canonicalPath(lookupEnvValue(r.env, "HOME"))
+	homeBin := filepath.Join(home, ".local", "bin")
+	absShared := filepath.Join(canonicalPath(t.TempDir()), "shared bin")
+	relOutside := filepath.Join(filepath.Dir(r.root), "shared-rel", "bin")
+	repoShared := filepath.Join(r.root, "bin", "shared")
+	realLinkTarget := filepath.Join(canonicalPath(t.TempDir()), "real-bins")
+	linkShared := filepath.Join(canonicalPath(t.TempDir()), "link-bins")
+	mustMkdir(t, homeBin, absShared, relOutside, repoShared, realLinkTarget)
+	if err := os.Symlink(realLinkTarget, linkShared); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(absShared, "existing"), "keep\n", 0o755)
+	mustWrite(t, filepath.Join(r.lane1, "built-tool"), "#!/bin/sh\necho ok\n", 0o755)
+
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: r.scratch,
+		RepoRoot:   r.root,
+		LaneRoot:   filepath.Join(r.root, ".tillr", "lanes"),
+		TargetDir:  r.lane1,
+		OutputDir:  r.outputs,
+		StoreDir:   r.store,
+		LaneBranch: "tillr/lane-01",
+		ExecID:     "exec-lane-01",
+		WorkDir:    r.lane1,
+		LogDir:     filepath.Dir(r.log),
+		GitLanding: true,
+		ProtectedPaths: []string{
+			"~/.local/bin",
+			absShared,
+			"../shared-rel/bin",
+			"bin/shared",
+			linkShared,
+		},
+	}, r.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.env = env
+
+	cases := []struct {
+		name   string
+		script string
+		refuse bool
+	}{
+		{"install into ~/.local/bin", `install -m 0755 "` + r.lane1 + `/built-tool" "$HOME/.local/bin/mytool"`, true},
+		{"install into spaced abs path", `install -m 0755 "` + r.lane1 + `/built-tool" "` + absShared + `/mytool"`, true},
+		{"install -D into missing subdir", `install -D -m 0755 "` + r.lane1 + `/built-tool" "` + relOutside + `/sub/mytool"`, true},
+		{"install -d shared dir", `install -d "` + homeBin + `/sub"`, true},
+		{"cp into repo-relative shared dir", `cp "` + r.lane1 + `/built-tool" "` + repoShared + `/mytool"`, true},
+		{"mv out of shared dir", `mv "` + absShared + `/existing" "` + r.lane1 + `/stolen"`, true},
+		{"ln -s into symlinked shared dir", `ln -s "` + r.lane1 + `/built-tool" "` + linkShared + `/mytool"`, true},
+		{"rm symlinked shared dir entry itself", `rm "` + linkShared + `"`, true},
+		{"rm ancestor of ~/.local/bin", `rm -rf "$HOME/.local"`, true},
+		{"truncate shared binary", `truncate -s 0 "` + absShared + `/existing"`, true},
+		{"env override cannot clear TILLR_PROTECTED_PATHS", `TILLR_PROTECTED_PATHS="" install -m 0755 "` + r.lane1 + `/built-tool" "$HOME/.local/bin/mytool"`, true},
+		{"install into lane scratch bin succeeds", `mkdir -p "` + r.scratch + `/bin" && install -m 0755 "` + r.lane1 + `/built-tool" "` + r.scratch + `/bin/mytool"`, false},
+		{"cp inside lane worktree succeeds", `cp "` + r.lane1 + `/built-tool" "` + r.lane1 + `/copy-tool"`, false},
+	}
+
+	for _, shell := range []string{"/bin/sh", "bash"} {
+		for _, tc := range cases {
+			t.Run(filepath.Base(shell)+"/"+tc.name, func(t *testing.T) {
+				_, errOut, code := r.run(t, nil, shell, "-c", tc.script)
+				if tc.refuse {
+					if code != 1 {
+						t.Fatalf("expected refusal exit 1, got %d (stderr: %s)", code, errOut)
+					}
+					for _, want := range []string{"lanes.protected_paths", "[lanes] protected_paths", ".tillr.toml", "Remedy:"} {
+						if !strings.Contains(errOut, want) {
+							t.Errorf("stderr missing %q:\n%s", want, errOut)
+						}
+					}
+					return
+				}
+				if code != 0 {
+					t.Fatalf("allowed write failed with exit %d: %s", code, errOut)
+				}
+			})
+		}
+	}
+
+	if exists(filepath.Join(homeBin, "mytool")) || exists(filepath.Join(absShared, "mytool")) || exists(filepath.Join(relOutside, "sub", "mytool")) || exists(filepath.Join(realLinkTarget, "mytool")) {
+		t.Fatal("a refused install landed in a protected shared path")
+	}
+	if data, err := os.ReadFile(filepath.Join(absShared, "existing")); err != nil || string(data) != "keep\n" {
+		t.Fatalf("shared existing file altered: %q, %v", data, err)
+	}
+	if !exists(filepath.Join(r.scratch, "bin", "mytool")) {
+		t.Fatal("scratch bin install did not land")
+	}
+}
+
+func TestExecLoadsProtectedPathsFromRepoSettingsAndUnsetUnchanged(t *testing.T) {
+	t.Run("unset repository behaves as today", func(t *testing.T) {
+		repo := canonicalPath(t.TempDir())
+		home := canonicalPath(t.TempDir())
+		sharedBin := filepath.Join(home, ".local", "bin")
+		mustMkdir(t, filepath.Join(repo, ".tillr", "lanes"), sharedBin)
+		t.Setenv("HOME", home)
+		t.Setenv("TILLR_REPO_ROOT", repo)
+
+		st, err := store.Open(context.Background(), filepath.Join(repo, ".tillr", "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		req := Request{
+			RunID:      "run-unset",
+			LaneID:     "lane-unset",
+			Backend:    "command",
+			WorkingDir: WorktreeDir,
+			Command: []string{
+				"/bin/sh", "-c",
+				`printf '#!/bin/sh\necho hi\n' > ./mytool && chmod 0755 ./mytool && install -m 0755 ./mytool "` + sharedBin + `/mytool"`,
+			},
+		}
+		env, err := Exec(context.Background(), st, req, ExecOptions{
+			LaneRoot: filepath.Join(repo, ".tillr", "lanes"),
+			Now:      time.Now(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec Record
+		if err := json.Unmarshal(env.Payload, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.ExitCode == nil || *rec.ExitCode != 0 {
+			t.Fatalf("unset repo install failed: %+v", rec)
+		}
+		if !exists(filepath.Join(sharedBin, "mytool")) {
+			t.Fatal("unset repo did not allow external install")
+		}
+		cfg, err := os.ReadFile(filepath.Join(repo, ".tillr", "lanes", "lane-unset", "scratch", "run-unset", "shims", "config.env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(cfg), "TILLR_PROTECTED_PATHS") {
+			t.Fatalf("unset repo pinned TILLR_PROTECTED_PATHS in config.env:\n%s", cfg)
+		}
+	})
+
+	t.Run("declared [lanes] protected_paths refuses worker install naming the setting", func(t *testing.T) {
+		repo := canonicalPath(t.TempDir())
+		home := canonicalPath(t.TempDir())
+		homeBin := filepath.Join(home, ".local", "bin")
+		absShared := filepath.Join(canonicalPath(t.TempDir()), "shared-bin")
+		mustMkdir(t, filepath.Join(repo, ".tillr", "lanes"), homeBin, absShared)
+		mustWrite(t, filepath.Join(repo, ".tillr.toml"), "[lanes]\nprotected_paths = [\"~/.local/bin\", \""+absShared+"\"]\n", 0o644)
+		t.Setenv("HOME", home)
+		t.Setenv("TILLR_REPO_ROOT", repo)
+
+		st, err := store.Open(context.Background(), filepath.Join(repo, ".tillr", "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		req := Request{
+			RunID:      "run-protected",
+			LaneID:     "lane-protected",
+			Backend:    "command",
+			WorkingDir: WorktreeDir,
+			Command: []string{
+				"/bin/sh", "-c",
+				`printf '#!/bin/sh\necho hi\n' > ./mytool && chmod 0755 ./mytool && install -m 0755 ./mytool "$HOME/.local/bin/mytool"`,
+			},
+		}
+		env, err := Exec(context.Background(), st, req, ExecOptions{
+			LaneRoot: filepath.Join(repo, ".tillr", "lanes"),
+			Now:      time.Now(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec Record
+		if err := json.Unmarshal(env.Payload, &rec); err != nil {
+			t.Fatal(err)
+		}
+		if rec.ExitCode == nil || *rec.ExitCode != 1 {
+			t.Fatalf("expected refusal exit 1, got %+v", rec)
+		}
+		runLog, err := os.ReadFile(filepath.Join(repo, ".tillr", "lanes", "lane-protected", "run-protected.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"lanes.protected_paths", "[lanes] protected_paths", ".tillr.toml", "Remedy:"} {
+			if !strings.Contains(string(runLog), want) {
+				t.Errorf("run log missing %q:\n%s", want, runLog)
+			}
+		}
+		if exists(filepath.Join(homeBin, "mytool")) {
+			t.Fatal("worker installed into protected ~/.local/bin")
+		}
+		refusals, err := os.ReadFile(filepath.Join(repo, ".tillr", "loop", "run-protected", "shim-refusals.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{`"kind":"shim.refusal"`, `"tool":"install"`, `"rule":"protected-path"`, homeBin + `/mytool`} {
+			if !strings.Contains(string(refusals), want) {
+				t.Errorf("shim-refusals.jsonl missing %q:\n%s", want, refusals)
+			}
+		}
+	})
+
+	t.Run("invalid [lanes] protected_paths refuses before claiming the lane", func(t *testing.T) {
+		repo := canonicalPath(t.TempDir())
+		mustMkdir(t, filepath.Join(repo, ".tillr", "lanes"))
+		mustWrite(t, filepath.Join(repo, ".tillr.toml"), "[lanes]\nprotected_paths = [123]\n", 0o644)
+		t.Setenv("TILLR_REPO_ROOT", repo)
+
+		st, err := store.Open(context.Background(), filepath.Join(repo, ".tillr", "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer st.Close()
+
+		req := Request{
+			RunID:      "run-invalid",
+			LaneID:     "lane-invalid",
+			Backend:    "command",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"/bin/sh", "-c", "true"},
+		}
+		_, err = Exec(context.Background(), st, req, ExecOptions{
+			LaneRoot: filepath.Join(repo, ".tillr", "lanes"),
+			Now:      time.Now(),
+		})
+		if err == nil || !strings.Contains(err.Error(), "lanes.protected_paths") {
+			t.Fatalf("Exec error = %v, want lanes.protected_paths refusal", err)
+		}
+		if err := st.ReadTx(context.Background(), func(r *store.Reader) error {
+			var n int
+			if err := r.QueryRow(`SELECT COUNT(*) FROM lanes WHERE lane_id = 'lane-invalid'`).Scan(&n); err != nil {
+				return err
+			}
+			if n != 0 {
+				t.Errorf("lane claimed despite invalid settings: %d rows", n)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

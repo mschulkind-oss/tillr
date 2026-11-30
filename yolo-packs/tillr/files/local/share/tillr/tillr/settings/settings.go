@@ -216,8 +216,12 @@ func DefaultCandidateSizeLimits() CandidateSizeLimits {
 	return CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200}
 }
 
-// Lanes configures lanes reserved for owner-facing work, outside the ordinary cap.
-type Lanes struct{ Express int64 }
+// Lanes configures lanes reserved for owner-facing work and repository-declared shared
+// paths that lane workers may not write (D-SIP1).
+type Lanes struct {
+	Express        int64
+	ProtectedPaths []string
+}
 
 // Comments configures automatic review intake. Seconds and hours are wall-clock units;
 // CompactOverTokens counts conversation tokens, and MaxRunning counts desk runs.
@@ -333,6 +337,12 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					return Settings{}, refuse(full, "a nonnegative integer")
 				}
 				s.Lanes.Express = n
+			case "lanes.protected_paths":
+				paths, err := parseLaneProtectedPaths(path, value)
+				if err != nil {
+					return Settings{}, err
+				}
+				s.Lanes.ProtectedPaths = paths
 			case "worktrees.disk_budget_bytes":
 				n, ok := value.(int64)
 				if !ok || n <= 0 {
@@ -751,7 +761,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					expected = "a known prose key (rewrite)"
 				}
 				if table == "lanes" {
-					expected = "a known lanes key (express)"
+					expected = "a known lanes key (express or protected_paths)"
 				}
 				if table == "worktrees" {
 					expected = "a known worktrees key (disk_budget_bytes or max_count)"
@@ -941,6 +951,10 @@ func (s Settings) StartupLine() string {
 	scope, _ := json.Marshal(roadmaps)
 	line += " sync.roadmaps=" + string(scope)
 	line += fmt.Sprintf(" prose.rewrite=%t lanes.express=%d", s.Prose.Rewrite, s.Lanes.Express)
+	if len(s.Lanes.ProtectedPaths) > 0 {
+		protected, _ := json.Marshal(s.Lanes.ProtectedPaths)
+		line += " lanes.protected_paths=" + string(protected)
+	}
 	if s.Worktrees.DiskBudgetSet {
 		line += fmt.Sprintf(" worktrees.disk_budget_bytes=%d", s.Worktrees.DiskBudgetBytes)
 	}
@@ -1084,4 +1098,63 @@ func ParseChecksDir(path string, raw []byte) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s: gate.checks_dir: expected a clean repository-relative subdirectory path outside .git", path)
+}
+
+// ReadLaneProtectedPaths reads only <root>/.tillr.toml's [lanes] protected_paths and
+// returns it, or nil when the file, [lanes] or protected_paths is absent. Every other
+// table and key is ignored so tillr-run can stage lane shims even while another key in
+// .tillr.toml is newer than the running binary; unreadable or malformed files, a non-table
+// [lanes] and an invalid protected_paths value refuse.
+func ReadLaneProtectedPaths(root string) ([]string, error) {
+	path := filepath.Join(root, ".tillr.toml")
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	return ParseLaneProtectedPaths(path, raw)
+}
+
+// ParseLaneProtectedPaths is ReadLaneProtectedPaths over bytes already read; path only
+// names the file in refusals.
+func ParseLaneProtectedPaths(path string, raw []byte) ([]string, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return nil, fmt.Errorf("%s: expected valid TOML: %w", path, err)
+	}
+	lanes, present := tables["lanes"]
+	if !present {
+		return nil, nil
+	}
+	values, ok := lanes.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: lanes: expected a table", path)
+	}
+	value, present := values["protected_paths"]
+	if !present {
+		return nil, nil
+	}
+	return parseLaneProtectedPaths(path, value)
+}
+
+func parseLaneProtectedPaths(path string, value any) ([]string, error) {
+	const expected = "an array of nonempty path strings without wildcards, newlines or ~user prefixes"
+	items, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%s: lanes.protected_paths: expected %s", path, expected)
+	}
+	paths := make([]string, 0, len(items))
+	for _, item := range items {
+		str, ok := item.(string)
+		if !ok || strings.TrimSpace(str) == "" || strings.ContainsAny(str, "\x00\r\n*?") {
+			return nil, fmt.Errorf("%s: lanes.protected_paths: expected %s", path, expected)
+		}
+		if strings.HasPrefix(str, "~") && str != "~" && !strings.HasPrefix(str, "~/") {
+			return nil, fmt.Errorf("%s: lanes.protected_paths: expected %s", path, expected)
+		}
+		paths = append(paths, str)
+	}
+	return paths, nil
 }

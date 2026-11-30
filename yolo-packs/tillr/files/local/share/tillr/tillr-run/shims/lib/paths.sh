@@ -1,4 +1,4 @@
-# paths.sh — physical path resolution and the protected-path rules (D-LS6, D-LS7).
+# paths.sh — physical path resolution and the protected-path rules (D-LS6, D-LS7, D-SIP1).
 # POSIX sh. Sourced after shim-lib.sh by the rm, mv, cp, ln, install, truncate and sqlite3 shims.
 #
 #   shim_phys <path> [follow]     the physical absolute path: the existing ancestor is resolved
@@ -87,6 +87,7 @@ shim__in_allowed() {
 shim_protected_path() {
     __pp=$1
     SHIM_WHY=
+    SHIM_REMEDY=
     __pp_cd=${TILLR_REPO_COMMON_DIR:-}
     __pp_repo=${TILLR_REPO_ROOT:-}
     __pp_target=${TILLR_TARGET_DIR:-}
@@ -165,6 +166,25 @@ shim_protected_path() {
     if [ -n "$__pp_target" ] && [ "$__pp" != "$__pp_target" ] && shim_within "$__pp_target" "$__pp"; then
         SHIM_WHY="$__pp contains this run's target directory ($__pp_target)"
         return 0
+    fi
+
+    if [ -n "${TILLR_PROTECTED_PATHS:-}" ]; then
+        __pp_ifs=$IFS
+        IFS='
+'
+        case $- in *f*) __pp_f=1 ;; *) __pp_f=0; set -f ;; esac
+        for __pp_p in $TILLR_PROTECTED_PATHS; do
+            [ -n "$__pp_p" ] || continue
+            if shim_within "$__pp" "$__pp_p" || shim_within "$__pp_p" "$__pp"; then
+                [ "$__pp_f" = 1 ] || set +f
+                IFS=$__pp_ifs
+                SHIM_WHY="$__pp is, or contains, a shared path protected by lanes.protected_paths ([lanes] protected_paths in .tillr.toml: $__pp_p)"
+                SHIM_REMEDY="write lane-built binaries and artifacts under \$TILLR_SCRATCH_DIR (for example \$TILLR_SCRATCH_DIR/bin prepended to PATH) or \$TILLR_TARGET_DIR instead of shared install paths; shared paths listed in .tillr.toml [lanes] protected_paths are off-limits to lane workers."
+                return 0
+            fi
+        done
+        [ "$__pp_f" = 1 ] || set +f
+        IFS=$__pp_ifs
     fi
 
     if [ -n "$__pp_repo" ]; then
@@ -277,9 +297,8 @@ shim__paths_refuse() {
     # shim__paths_refuse <tool> "$@": called after a hit, with the original arguments.
     __pr_tool=$1
     shift
-    shim_guard "$__pr_tool" protected-path "$SHIM_WHY" \
-        "work only inside \$TILLR_TARGET_DIR, \$TILLR_SCRATCH_DIR or \$TILLR_OUTPUT_DIR; shared repository, store and lane state belongs to the loop. Ask the whale to act, or set TILLR_SHIM_BYPASS_$(shim__upper "$__pr_tool")_PROTECTED_PATH to a one-sentence reason after this refusal." \
-        "$SHIM_HIT" "$@"
+    __pr_remedy=${SHIM_REMEDY:-"work only inside \$TILLR_TARGET_DIR, \$TILLR_SCRATCH_DIR or \$TILLR_OUTPUT_DIR; shared repository, store and lane state belongs to the loop. Ask the whale to act, or set TILLR_SHIM_BYPASS_$(shim__upper "$__pr_tool")_PROTECTED_PATH to a one-sentence reason after this refusal."}
+    shim_guard "$__pr_tool" protected-path "$SHIM_WHY" "$__pr_remedy" "$SHIM_HIT" "$@"
 }
 
 # shim__dest_check <check-sources:0|1> operands...: operands are the sources then the destination,

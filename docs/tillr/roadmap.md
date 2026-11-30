@@ -611,6 +611,16 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   clean-tip revert vs. forward-only repair waits on
   [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
 
+- **A repository can declare shared install paths that lane workers may not write**
+  ([design](../design/tillr-shared-install-paths.md)). Built under designer's decision
+  [`D-SIP1`](../design/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
+  listed here without setting roadmap order: `.tillr.toml` `[lanes] protected_paths`
+  (`lanes.protected_paths`) resolves per run into read-only `config.env` (`TILLR_PROTECTED_PATHS`)
+  so the `install`, `cp`, `mv`, `ln`, `rm`, and `truncate` lane shims refuse writes to declared
+  shared directories naming the setting, while per-run Linux mount confinement
+  ([`tillr-lane-shims-plan.md` Task `t4`](../design/tillr-lane-shims-plan.md#task-t4-add-per-run-linux-pid-and-mount-namespace-confinement-and-authority-side-ref-directory-setup))
+  can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's

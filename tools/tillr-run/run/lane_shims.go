@@ -24,18 +24,19 @@ const (
 // LaneShimSpec names what one run's shim layer pins. Every path is made canonical (symlinks
 // resolved) before it is written to config.env.
 type LaneShimSpec struct {
-	DurableDir string // the run's scratch directory; the shim tree lives under it
-	RepoRoot   string
-	LaneRoot   string
-	TargetDir  string
-	OutputDir  string
-	TraceDir   string
-	StoreDir   string
-	LaneBranch string
-	ExecID     string // run-constant TILLR_LANE_EXEC_ID
-	WorkDir    string // used to find the shared git common directory
-	LogDir     string // where shim-refusals.jsonl goes when TraceDir is empty
-	GitLanding bool   // the run delivers by landing on a git trunk: the git shim's refusals apply
+	DurableDir     string // the run's scratch directory; the shim tree lives under it
+	RepoRoot       string
+	LaneRoot       string
+	TargetDir      string
+	OutputDir      string
+	TraceDir       string
+	StoreDir       string
+	LaneBranch     string
+	ExecID         string   // run-constant TILLR_LANE_EXEC_ID
+	WorkDir        string   // used to find the shared git common directory
+	LogDir         string   // where shim-refusals.jsonl goes when TraceDir is empty
+	GitLanding     bool     // the run delivers by landing on a git trunk: the git shim's refusals apply
+	ProtectedPaths []string // additional protected paths from .tillr.toml [lanes] protected_paths (D-SIP1)
 }
 
 // InstallLaneShims stages <DurableDir>/shims (bin 0555, lane-bash-env.sh, lib, and a
@@ -74,6 +75,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	if lookupEnvValue(env, "TILLR_SEAT") == triageSeatName {
 		triageBin = canonicalPath(filepath.Join(durable, triageBinDirName))
 	}
+	resolvedProtected := ResolveProtectedPaths(spec.RepoRoot, spec.ProtectedPaths, env)
 	pins := []struct{ key, val string }{
 		{"TILLR_SHIM_DIR", shimDir},
 		{"TILLR_SHIM_BIN", binDir},
@@ -93,6 +95,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_LANE_ID", lookupEnvValue(env, "TILLR_LANE_ID")},
 		{"TILLR_ITEM_ID", lookupEnvValue(env, "TILLR_ITEM_ID")},
 		{"TILLR_TRIAGE_GUARD_BIN", triageBin},
+		{"TILLR_PROTECTED_PATHS", strings.Join(resolvedProtected, "\n")},
 	}
 	if spec.GitLanding {
 		pins = append(pins, struct{ key, val string }{"TILLR_GIT_LANDING", "1"})
@@ -239,6 +242,90 @@ func canonicalPath(p string) string {
 		return real
 	}
 	return filepath.Clean(p)
+}
+
+// ResolveProtectedPaths resolves [lanes] protected_paths entries for one run:
+// ~ and ~/... expand against HOME in env (falling back to os.UserHomeDir),
+// relative paths join against repoRoot, and the longest existing prefix of each
+// path has symlinks resolved physically while preserving normalized missing tails.
+// When an entry itself is a symlink, both its physical target and its parent-resolved
+// symlink path are returned so both destination-following writes (install, cp, ln,
+// truncate) and non-following unlinks or renames (rm, mv) match the rule.
+func ResolveProtectedPaths(repoRoot string, raw []string, env []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	home := strings.TrimSpace(lookupEnvValue(env, "HOME"))
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	absRepo := strings.TrimSpace(repoRoot)
+	if absRepo != "" {
+		if a, err := filepath.Abs(absRepo); err == nil {
+			absRepo = a
+		}
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	add := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, entry := range raw {
+		if strings.TrimSpace(entry) == "" || strings.ContainsAny(entry, "\x00\r\n") {
+			continue
+		}
+		p := entry
+		switch {
+		case p == "~" || p == "~/":
+			if home == "" {
+				continue
+			}
+			p = home
+		case strings.HasPrefix(p, "~/"):
+			if home == "" {
+				continue
+			}
+			p = filepath.Join(home, p[2:])
+		case strings.HasPrefix(p, "~"):
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			if absRepo != "" {
+				p = filepath.Join(absRepo, p)
+			} else if a, err := filepath.Abs(p); err == nil {
+				p = a
+			}
+		}
+		p = filepath.Clean(p)
+		add(canonicalWithExistingPrefix(p))
+		if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			add(filepath.Join(canonicalWithExistingPrefix(filepath.Dir(p)), filepath.Base(p)))
+		}
+	}
+	return out
+}
+
+func canonicalWithExistingPrefix(absPath string) string {
+	cur := filepath.Clean(absPath)
+	var tail []string
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return filepath.Clean(real)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(absPath)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 func shellQuote(s string) string {
