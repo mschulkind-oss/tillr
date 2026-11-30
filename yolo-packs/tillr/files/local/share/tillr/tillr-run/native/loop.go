@@ -640,6 +640,19 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 
 	var provider Provider
 	mockURL := strings.TrimSpace(os.Getenv("TILLR_NATIVE_MOCK_URL"))
+	bedrockMock := strings.TrimSpace(os.Getenv("TILLR_BEDROCK_MOCK_URL"))
+	if bedrockMock != "" {
+		// Refuse a non-loopback endpoint before any credential is read or any
+		// network I/O happens.
+		if _, err := ValidateBedrockMockURL(bedrockMock); err != nil {
+			fmt.Fprintf(stderr, "%s: refused: %v\n", prog, err)
+			return ExitRefused
+		}
+		if mockURL != "" {
+			fmt.Fprintf(stderr, "%s: refused: TILLR_NATIVE_MOCK_URL and TILLR_BEDROCK_MOCK_URL are both set\n", prog)
+			return ExitRefused
+		}
+	}
 	if mockURL != "" {
 		provider, err = NewLoopbackProvider(mockURL, nil)
 		if err != nil {
@@ -654,8 +667,9 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 		}
 		region := ResolveBedrockRegion(modelID, *account, os.Getenv)
 		provider, err = NewBedrockProvider(BedrockConfig{
-			Region: region,
-			Auth:   auth,
+			Region:  region,
+			Auth:    auth,
+			BaseURL: bedrockMock,
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "run-native: refused: %v\n", err)

@@ -1107,8 +1107,20 @@
       "github.com/mschulkind-oss/tillr-run"
     ],
     "reads": [
-      "tools/tillr-run/backends/"
-    ]
+      "tools/tillr-run/backends/",
+      "tools/tillr/fakes/"
+    ],
+    "read_tests": {
+      "tools/tillr/fakes/": [
+        "TestLoopbackAndBedrockMockWorkspaceToolsAndFooter",
+        "TestLoopbackAndBedrockMockCallSuspendsEndings",
+        "TestLoopbackAndBedrockMockRepeatCallEndsTheRun",
+        "TestLoopbackAndBedrockMockQuotaWindowRefusesTheRun",
+        "TestLoopbackAndBedrockMockStallHitsTheRunWall",
+        "TestLoopbackAndBedrockMockCrashEndsTheAttempt",
+        "TestLoopbackAndBedrockMockPauseBarrierThenResume"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-run/run": {
     "builds": [

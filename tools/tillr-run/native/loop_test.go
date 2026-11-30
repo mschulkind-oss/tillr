@@ -27,6 +27,21 @@ var (
 	builtRunBinErr  error
 )
 
+// TestMain removes the shared tillr-run test binary directory. os.Exit skips
+// deferred calls, so the removal happens inside runTests before TestMain exits.
+func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	defer func() {
+		if builtRunBinPath != "" {
+			_ = os.RemoveAll(filepath.Dir(builtRunBinPath))
+		}
+	}()
+	return m.Run()
+}
+
 func tillrRunBinary(t *testing.T) string {
 	t.Helper()
 	builtRunBinOnce.Do(func() {
@@ -614,4 +629,83 @@ func TestExecRateLimitRefusedWindowAndModelTimeoutEvent(t *testing.T) {
 			t.Fatalf("expected at least one %s event in store, got 0", run.ModelTimeoutKind)
 		}
 	})
+}
+
+func TestBedrockMockURLRefusesNonLoopbackBeforeNetworkIO(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits++ }))
+	defer srv.Close()
+	hostPort := strings.TrimPrefix(srv.URL, "http://")
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sid := "66666666-6666-4666-8666-666666666666"
+	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Credentials are present, so a refusal below is the URL's, not a missing key's.
+	t.Setenv("TILLR_NATIVE_MOCK_URL", "")
+	t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "fake-bearer")
+
+	for name, bad := range map[string]string{
+		"https scheme":        "https://127.0.0.1:8443",
+		"public host":         "http://example.com:8080",
+		"aws endpoint":        "https://bedrock-runtime.us-east-1.amazonaws.com",
+		"link-local metadata": "http://169.254.169.254",
+		"userinfo":            "http://user:secret@" + hostPort,
+		"user only":           "http://user@" + hostPort,
+		"lookalike host":      "http://localhost.example.com",
+		"other scheme":        "ftp://127.0.0.1",
+		"no scheme":           hostPort,
+		"unspecified address": "http://0.0.0.0:80",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("TILLR_BEDROCK_MOCK_URL", bad)
+			var stdout, stderr bytes.Buffer
+			code := native.RunCLI([]string{
+				"--backend", "native", "--model", "bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0",
+				"--brief", filepath.Join(dir, "brief.md"), "--target", dir,
+			}, &stdout, &stderr)
+			if code != native.ExitRefused {
+				t.Fatalf("RunCLI exited %d, want ExitRefused; stderr:\n%s", code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), "bedrock mock url") {
+				t.Fatalf("stderr does not name the mock url refusal:\n%s", stderr.String())
+			}
+			if strings.Contains(stderr.String(), "secret") {
+				t.Fatalf("stderr leaks URL userinfo:\n%s", stderr.String())
+			}
+		})
+	}
+	if hits != 0 {
+		t.Fatalf("the refused runs made %d network requests, want 0", hits)
+	}
+}
+
+func TestBedrockMockURLAcceptsLoopbackHosts(t *testing.T) {
+	for _, ok := range []string{"http://127.0.0.1:9", "http://localhost:9", "http://[::1]:9", "http://127.0.0.1:9/prefix"} {
+		if _, err := native.ValidateBedrockMockURL(ok); err != nil {
+			t.Errorf("ValidateBedrockMockURL(%q) refused: %v", ok, err)
+		}
+	}
+}
+
+func TestBedrockMockURLAndNativeMockURLTogetherAreRefused(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sid := "66666666-6666-4666-8666-666666666667"
+	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_NATIVE_MOCK_URL", "http://127.0.0.1:9")
+	t.Setenv("TILLR_BEDROCK_MOCK_URL", "http://127.0.0.1:9")
+	var stdout, stderr bytes.Buffer
+	code := native.RunCLI([]string{"--backend", "native", "--model", "mock/m", "--brief", filepath.Join(dir, "brief.md")}, &stdout, &stderr)
+	if code != native.ExitRefused || !strings.Contains(stderr.String(), "both set") {
+		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
+	}
 }

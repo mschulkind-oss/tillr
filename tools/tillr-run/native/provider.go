@@ -182,6 +182,27 @@ func NewLoopbackProvider(rawURL string, client *http.Client) (*LoopbackProvider,
 	return &LoopbackProvider{endpoint: u.String(), client: client}, nil
 }
 
+// ValidateBedrockMockURL checks the TILLR_BEDROCK_MOCK_URL value: an http URL
+// on a loopback host with no userinfo, so a mock endpoint can never carry
+// credentials to, or send a signed request at, a non-local host. It shares
+// isLoopbackHost with NewLoopbackProvider.
+func ValidateBedrockMockURL(rawURL string) (string, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return "", fmt.Errorf("invalid bedrock mock url: %w", err)
+	}
+	if u.Scheme != "http" {
+		return "", fmt.Errorf("bedrock mock url requires http scheme, got %q", u.Scheme)
+	}
+	if u.User != nil {
+		return "", errors.New("bedrock mock url must not carry userinfo")
+	}
+	if host := u.Hostname(); !isLoopbackHost(host) {
+		return "", fmt.Errorf("bedrock mock url refuses non-loopback host %q", host)
+	}
+	return u.String(), nil
+}
+
 func isLoopbackHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
