@@ -798,9 +798,7 @@ exec %q "$@"
 	if out.err != nil || out.result.Stop != StopOperatorStop {
 		t.Fatalf("mid-pass stop answered %+v / %v, want operator-stop", out.result, out.err)
 	}
-	if err := <-driverDone; err != nil {
-		t.Fatalf("update-ref driver: %v", err)
-	}
+	awaitPipeDriver(t, driverDone, once, inFIFO, outFIFO)
 	if steps.ran {
 		t.Fatal("mid-pass stop still launched Steps.Run after stop_requested was set")
 	}

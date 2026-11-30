@@ -330,9 +330,7 @@ exec %q "$@"
 	}
 
 	h.proof()
-	if err := <-driverDone; err != nil {
-		t.Fatalf("update-ref driver: %v", err)
-	}
+	awaitPipeDriver(t, driverDone, once, inFIFO, outFIFO)
 	reverts := h.reverts()
 	if len(reverts) != 1 || reverts[0].Result != "reverted" || reverts[0].Landing != culprit {
 		t.Fatalf("reverts = %+v, want one reverted event", reverts)
@@ -539,4 +537,50 @@ func TestHeavyRevertRestartCancelRecordsGateStopped(t *testing.T) {
 		t.Fatal("revert gate never started")
 	}
 	assertRevertGateStopped(t, h.path, runID, RevertItemID(culprit), "cancelled")
+}
+
+// awaitPipeDriver collects the result of a goroutine that opens the stand-in git's named
+// pipes. The driver blocks in open until the armed stand-in git opens the other end, so a
+// proof that returns without reaching the armed checkout would leave it, and the test,
+// blocked. The stand-in creates once before it opens the pipes: when that file is absent
+// the checkout was never reached, so the pipes are opened here to release the driver and
+// the test fails at once. A driver that has not finished after hangGuard is released the
+// same way.
+func awaitPipeDriver(t *testing.T, driverDone <-chan error, once, inFIFO, outFIFO string) {
+	t.Helper()
+	if _, err := os.Stat(once); err == nil {
+		select {
+		case err := <-driverDone:
+			if err != nil {
+				t.Fatalf("update-ref driver: %v", err)
+			}
+			return
+		case <-time.After(hangGuard):
+			releasePipeDriver(inFIFO, outFIFO)
+			<-driverDone
+			t.Fatal("update-ref driver did not finish after the armed checkout ran")
+		}
+	}
+	releasePipeDriver(inFIFO, outFIFO)
+	<-driverDone
+	t.Fatal("armed checkout was never reached: the stand-in git never opened the update-ref pipe")
+}
+
+// releasePipeDriver opens the far ends of both pipes so a driver blocked in open returns,
+// then closes them so the driver sees end of input and exits.
+func releasePipeDriver(inFIFO, outFIFO string) {
+	in, err := os.OpenFile(inFIFO, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return
+	}
+	defer in.Close()
+	deadline := time.Now().Add(hangGuard)
+	for time.Now().Before(deadline) {
+		out, err := os.OpenFile(outFIFO, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		if err == nil {
+			_ = out.Close()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
