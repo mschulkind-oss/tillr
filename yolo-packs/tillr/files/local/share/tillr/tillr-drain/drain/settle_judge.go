@@ -532,6 +532,23 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 		l.mu.Unlock()
 
 		gates := l.gateCount()
+		policy := l.currentPolicy()
+		var shut map[string]bool
+		var judgeModes map[string]string
+		if policy != nil {
+			shut, err = readQuotaShutBackends(r, l.cfg.Now().UTC(), policy)
+			if err != nil {
+				return err
+			}
+			itemRows, err := readItems(r)
+			if err != nil {
+				return err
+			}
+			judgeModes = make(map[string]string, len(itemRows))
+			for _, row := range itemRows {
+				judgeModes[row.ItemID] = row.JudgeMode
+			}
+		}
 		for itemID, work := range works {
 			if !isCandidateGateEligible(work, "") {
 				continue
@@ -551,6 +568,13 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 			}
 			if work.GateStall != nil && !work.GateStall.canRetry(gates) {
 				continue
+			}
+			if policy != nil {
+				if _, _, held, err := candidateReviewBackendHold(r, work, judgeModes[itemID], policy, shut); err != nil {
+					return err
+				} else if held {
+					continue
+				}
 			}
 			found = append(found, gateland.GateCandidate{ItemID: itemID, RunID: runID})
 		}
@@ -639,6 +663,28 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		}
 		if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
 			return nil
+		}
+		if policy := l.currentPolicy(); policy != nil {
+			shut, err := readQuotaShutBackendsFrom(r, at, policy, byRun)
+			if err != nil {
+				return err
+			}
+			var judgeMode string
+			itemRows, err := readItems(r)
+			if err != nil {
+				return err
+			}
+			for _, row := range itemRows {
+				if row.ItemID == itemID {
+					judgeMode = row.JudgeMode
+					break
+				}
+			}
+			if _, _, held, err := candidateReviewBackendHold(r, work, judgeMode, policy, shut); err != nil {
+				return err
+			} else if held {
+				return nil
+			}
 		}
 		exclByID, err := readExclusiveByID(r)
 		if err != nil {
@@ -860,4 +906,96 @@ func (l *Loop) runCandidateGateOnly(ctx context.Context, work *pendingWork, loca
 		return laneOutcome{}
 	}
 	return l.finishCandidateOutcome(ctx, work, &c, stop, alreadyLanded, err)
+}
+
+func candidateReviewBackendHold(r *store.Reader, work *pendingWork, judgeMode string, policy *Policy, shut map[string]bool) (string, string, bool, error) {
+	if work == nil || work.Candidate == nil || work.Candidate.Evaluator != nil || policy == nil {
+		return "", "", false, nil
+	}
+	c := work.Candidate
+	itemID := work.Decision.ItemID
+	if c.Judge != nil {
+		workerHead := c.HeadSHA
+		if c.WorkerHeadSHA != "" {
+			workerHead = c.WorkerHeadSHA
+		}
+		rebasedNeedsJudge := c.RebasedFromHead != "" && c.Judge.Options.ItemID == itemID && c.Judge.Options.Head == c.RebasedFromHead && c.Judge.Options.Head != workerHead
+		if len(c.Judge.Raw) > 0 && !rebasedNeedsJudge {
+			return "", "", false, nil
+		}
+		var hasTerminal bool
+		if len(c.Judge.Raw) == 0 {
+			rec, err := activeJudgeTerminalRecord(r, c.Judge.Request.RunID)
+			if err != nil {
+				return "", "", false, err
+			}
+			hasTerminal = rec != nil
+		}
+		if !rebasedNeedsJudge && !hasTerminal {
+			return "", "", false, nil
+		}
+		blocked := c.Judge.Request.Backend
+		open := blocked != "" && !shut[blocked]
+		if blocked != "" {
+			target, move, hasBackend := resolveStepBackend(policy, itemID, "review", blocked, shut)
+			if !hasBackend {
+				return backendMissingReason("review", blocked), blocked, true, nil
+			}
+			if move != nil {
+				blocked, open = target, policy.SeatMayStart("", "review", target, shut)
+			}
+		}
+		if !open {
+			return ReasonBackendWindow, blocked, true, nil
+		}
+		return "", "", false, nil
+	}
+	if judgeMode != "agent" {
+		return "", "", false, nil
+	}
+	seat := policy.SeatList("review")
+	if len(seat) == 0 {
+		return "", "", false, nil
+	}
+	blocked := seat[0]
+	open := policy.SeatMayStart("", "review", blocked, shut)
+	if len(policy.SeatShares["review"]) > 0 {
+		saved, err := waitingSeatBackend(r, judgeRunID(c.RunID), "review", seat)
+		if err != nil {
+			return "", "", false, err
+		}
+		if saved != "" {
+			blocked, open = saved, !shut[saved]
+		}
+	}
+	var recorded string
+	err := r.QueryRow(`SELECT json_extract(payload,'$.request.backend') FROM events
+		WHERE object_type='run' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`,
+		judgeRunID(c.RunID), judgeRequestKind).Scan(&recorded)
+	if err != nil && err != sql.ErrNoRows {
+		return "", "", false, err
+	}
+	if recorded != "" {
+		blocked, open = recorded, !shut[recorded]
+	}
+	failure, err := readRecordedInfrastructureFailure(r, itemID, "$.node", "review:judge")
+	if err != nil {
+		return "", "", false, err
+	}
+	if stem, _, _ := splitRunID(failure.RunID); stem == judgeRunID(c.RunID) {
+		blocked, open = failure.Backend, !shut[failure.Backend]
+	}
+	if blocked != "" {
+		target, move, hasBackend := resolveStepBackend(policy, itemID, "review", blocked, shut)
+		if !hasBackend {
+			return backendMissingReason("review", blocked), blocked, true, nil
+		}
+		if move != nil {
+			blocked, open = target, policy.SeatMayStart("", "review", target, shut)
+		}
+	}
+	if !open {
+		return ReasonBackendWindow, blocked, true, nil
+	}
+	return "", "", false, nil
 }

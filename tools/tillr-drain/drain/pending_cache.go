@@ -51,6 +51,29 @@ func readPendingHistoryStateCached(r *store.Reader) (*pendingHistoryState, error
 	return loadPendingHistoryStateCached(r, false)
 }
 
+// readPendingHistoryStateIfCached returns the cached pending history state when an
+// incremental snapshot already exists for r's store path, extending it from
+// lastEventHead. On a cold store it returns ok=false so scoped callers can read
+// only open items instead of scanning the full event log.
+func readPendingHistoryStateIfCached(r *store.Reader) (*pendingHistoryState, bool, error) {
+	path, err := readerStorePath(r)
+	if err != nil || path == "" {
+		return nil, false, err
+	}
+	entry := pendingHistoryCacheFor(path)
+	entry.mu.Lock()
+	warm := entry.state != nil && entry.lastPending > 0
+	entry.mu.Unlock()
+	if !warm {
+		return nil, false, nil
+	}
+	state, err := readPendingHistoryStateCached(r)
+	if err != nil {
+		return nil, false, err
+	}
+	return state, true, nil
+}
+
 func loadPendingHistoryStateCached(r *store.Reader, readOnly bool) (*pendingHistoryState, error) {
 	base, err := loadFoldedPendingHistoryStateCached(r, readOnly)
 	if err != nil {

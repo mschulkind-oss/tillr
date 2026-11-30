@@ -392,9 +392,11 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if details != nil && details.itemIDs != nil {
 		openItemIDs = details.itemIDs
 	} else {
-		openItemIDs = make([]string, len(items))
-		for i, it := range items {
-			openItemIDs[i] = it.ItemID
+		openItemIDs = make([]string, 0, len(items))
+		for _, it := range items {
+			if !finishedState(def, it.State) {
+				openItemIDs = append(openItemIDs, it.ItemID)
+			}
 		}
 	}
 	var openRunIDs []string
@@ -409,6 +411,10 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	var works, designHistory map[string]*pendingWork
 	if details != nil && details.works != nil && details.designHistory != nil {
 		works, designHistory = details.works, details.designHistory
+	} else if cached, ok, err := readPendingHistoryStateIfCached(r); err != nil {
+		return nil, readFailure(err)
+	} else if ok {
+		works, designHistory = cached.works, cached.byRun
 	} else {
 		works, designHistory, err = readPendingHistoryForItems(r, openItemIDs, openRunIDs)
 		if err != nil {

@@ -327,7 +327,7 @@ func (r *Reader) EventsForObjects(since int64, objectIDs []string, kinds ...stri
 		}
 		args = append(args, since)
 		if len(kinds) > 0 {
-			query += ` AND kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
+			query += ` AND +kind IN (` + strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",") + `)`
 			for _, k := range kinds {
 				args = append(args, k)
 			}

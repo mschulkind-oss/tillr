@@ -1151,66 +1151,30 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			return d, nil
 		}
 	}
-	if work.Candidate != nil && work.Candidate.Judge == nil && work.Candidate.Evaluator == nil && policy != nil {
+	if work.Candidate != nil && work.Candidate.Evaluator == nil && policy != nil {
 		rows, err := readItems(r)
 		if err != nil {
 			return Decision{}, err
 		}
+		var judgeMode string
 		for _, row := range rows {
-			if row.ItemID != d.ItemID || row.JudgeMode != "agent" {
-				continue
+			if row.ItemID == d.ItemID {
+				judgeMode = row.JudgeMode
+				break
 			}
-			seat := policy.SeatList("review")
-			if len(seat) > 0 {
-				blocked := seat[0]
-				open := policy.SeatMayStart("", "review", blocked, shut)
-				if len(policy.SeatShares["review"]) > 0 {
-					saved, err := waitingSeatBackend(r, judgeRunID(work.Candidate.RunID), "review", seat)
-					if err != nil {
-						return Decision{}, err
-					}
-					if saved != "" {
-						blocked, open = saved, !shut[saved]
-					}
-				}
-				// A recorded judge request, unlike a fresh draw, waits only for its own backend.
-				var recorded string
-				err := r.QueryRow(`SELECT json_extract(payload,'$.request.backend') FROM events
-					WHERE object_type='run' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`,
-					judgeRunID(work.Candidate.RunID), judgeRequestKind).Scan(&recorded)
-				if err != nil && err != sql.ErrNoRows {
-					return Decision{}, err
-				}
-				if recorded != "" {
-					blocked, open = recorded, !shut[recorded]
-				}
-				failure, err := readRecordedInfrastructureFailure(r, d.ItemID, "$.node", "review:judge")
-				if err != nil {
-					return Decision{}, err
-				}
-				if stem, _, _ := splitRunID(failure.RunID); stem == judgeRunID(work.Candidate.RunID) {
-					blocked, open = failure.Backend, !shut[failure.Backend]
-				}
-				if blocked != "" {
-					target, move, hasBackend := resolveStepBackend(policy, d.ItemID, "review", blocked, shut)
-					if !hasBackend {
-						d.Seat, d.DeferredBy = "review", blocked
-						d.From, d.To, d.Action, d.Reason = "candidate", "", ActionHold, backendMissingReason(d.Seat, blocked)
-						d.RunRequest = nil
-						identifyDecision(&d)
-						return d, nil
-					}
-					if move != nil {
-						blocked, open = target, policy.SeatMayStart("", "review", target, shut)
-					}
-				}
-				if !open {
-					d.From, d.To, d.Action, d.Reason = "candidate", "", ActionHold, ReasonBackendWindow
-					d.Seat, d.DeferredBy = "review", blocked
-					identifyDecision(&d)
-					return d, nil
-				}
+		}
+		reason, deferredBy, held, err := candidateReviewBackendHold(r, work, judgeMode, policy, shut)
+		if err != nil {
+			return Decision{}, err
+		}
+		if held {
+			d.From, d.To, d.Action, d.Reason = "candidate", "", ActionHold, reason
+			d.Seat, d.DeferredBy = "review", deferredBy
+			if strings.HasPrefix(reason, ReasonBackendMissing) {
+				d.RunRequest = nil
 			}
+			identifyDecision(&d)
+			return d, nil
 		}
 	}
 	if work.Candidate != nil && work.Gated && !work.JudgeLanded {
@@ -2058,7 +2022,8 @@ func writesOwnerConflict(d Decision) bool {
 
 func persistentHold(d Decision) bool {
 	return writesOwnerConflict(d) || strings.HasPrefix(d.Reason, ReasonTrunkPathDirty+": ") ||
-		strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") || strings.HasPrefix(d.Reason, ReasonRedCap+": ")
+		strings.HasPrefix(d.Reason, ReasonTrunkRewritten+": ") || strings.HasPrefix(d.Reason, ReasonRedCap+": ") ||
+		d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed
 }
 
 // holdWriter returns nil for report-only holds. Persistent holds recheck their
@@ -2072,6 +2037,12 @@ func holdWriter(p plannedApplication, at time.Time) func(*store.Tx) error {
 		current, err := currentDefinition(tx.Reader(), p)
 		if err != nil || !current {
 			return err
+		}
+		if d.Reason == ReasonBackendWindow || d.Reason == ReasonBackendClosed {
+			declared, err := definition.ForReader(tx.Reader())
+			if err != nil || !holdEnabled(declared.Parsed, d.Reason) {
+				return err
+			}
 		}
 		version, err := inputVersion(tx.Reader(), d)
 		if err != nil || version != p.version {
