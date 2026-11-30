@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -19,6 +21,12 @@ func insertOpenTestFixItem(t *testing.T, s *store.Store, id, title, state, words
 		if _, err := tx.Exec(
 			`INSERT INTO items(item_id, title, state, rank, updated_at) VALUES(?, ?, ?, 'a', 1000)`,
 			id, title, state,
+		); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(
+			`INSERT INTO events(kind, ts, object_type, object_id, payload) VALUES('item.item', 1000, 'item', ?, json_object('state', ?))`,
+			id, state,
 		); err != nil {
 			return err
 		}
@@ -171,7 +179,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		insertOpenTestFixItem(t, s, "item-request-lint", "Fix lint-check on main", StateBlocked, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "item-request-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
 		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
@@ -579,4 +587,320 @@ func TestHeavyProofAttributedChecksFileFixerWhenMatchingItemNotFirstInQueue(t *t
 	if links := readLinkedFailures(t, s); len(links) != 0 {
 		t.Fatalf("links=%+v, want none", links)
 	}
+}
+
+func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
+	t.Run("held on conflict waiting on owner files fixer and logs why link did not count", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		insertOpenTestFixItem(t, s, "item-held-conflict", "Fix go-test-tillr-drain on main", StateInQueue, "Repair go-test-tillr-drain.\n")
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return item.RecordConflict(tx, item.Conflict{
+				ConflictID: "conflict-owner-1",
+				ItemID:     "item-held-conflict",
+				RunID:      "run-item-held-conflict-a1",
+				BodyRef:    "docs/work.md#work",
+				Text:       "needs owner decision",
+				Status:     "raised",
+				WaitingOn:  "owner",
+			}, time.Now().UTC())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "go-test-tillr-drain", Result: "fail", Detail: "suite failed"}}, nil
+		}}
+		log := &strings.Builder{}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root:     root,
+				Store:    s.Path(),
+				LaneRoot: scratchUnderDurable(t),
+				Steps:    steps,
+				Now:      time.Now,
+				Report:   log,
+				Policy:   &Policy{Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}, Seats: map[string]string{"build": "fixture"}},
+			},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		fixers := readFixerItems(t, s)
+		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
+			t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(tip))
+		}
+		if links := readLinkedFailures(t, s); len(links) != 0 {
+			t.Fatalf("links=%+v, want none", links)
+		}
+		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), ReasonConflictOwner) || !strings.Contains(log.String(), "item-held-conflict") {
+			t.Fatalf("expected log to state link did not count and why (%s), got %q", ReasonConflictOwner, log.String())
+		}
+	})
+
+	t.Run("blocked item files fixer and logs why link did not count", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		insertOpenTestFixItem(t, s, "item-earlier-slice", "Earlier slice", StateInQueue, "")
+		insertOpenTestFixItem(t, s, "item-blocked-lint", "Fix tillr-docs on main", StateBlocked, "Repair tillr-docs.\n")
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.SetState(ctx, tx, "item-blocked-lint", StateBlocked, time.Now().UTC(), item.WaitingOn{
+				Waiter: "item:item-earlier-slice",
+				Reason: "blocked behind earlier slice",
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "tillr-docs", Result: "fail", Detail: "docs failed"}}, nil
+		}}
+		log := &strings.Builder{}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root:     root,
+				Store:    s.Path(),
+				LaneRoot: scratchUnderDurable(t),
+				Steps:    steps,
+				Now:      time.Now,
+				Report:   log,
+				Policy:   &Policy{Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}, Seats: map[string]string{"build": "fixture"}},
+			},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		fixers := readFixerItems(t, s)
+		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
+			t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(tip))
+		}
+		if links := readLinkedFailures(t, s); len(links) != 0 {
+			t.Fatalf("links=%+v, want none", links)
+		}
+		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), "blocked") || !strings.Contains(log.String(), "item-blocked-lint") {
+			t.Fatalf("expected log to state link did not count and why (blocked), got %q", log.String())
+		}
+	})
+
+	t.Run("dispatchable item with policy still links and files no fixer", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		insertOpenTestFixItem(t, s, "item-dispatchable-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
+		}}
+		log := &strings.Builder{}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root:     root,
+				Store:    s.Path(),
+				LaneRoot: scratchUnderDurable(t),
+				Steps:    steps,
+				Now:      time.Now,
+				Report:   log,
+				Lanes:    []string{"lane-1"},
+				Policy:   &Policy{Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}, Seats: map[string]string{"build": "fixture"}},
+			},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		if fixers := readFixerItems(t, s); len(fixers) != 0 {
+			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
+		}
+		links := readLinkedFailures(t, s)
+		if len(links) != 1 || links[0].ObjectID != "item-dispatchable-lint" {
+			t.Fatalf("links=%+v, want 1 link to item-dispatchable-lint", links)
+		}
+	})
+
+	t.Run("candidate item still links and files no fixer", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		laneRoot := scratchUnderDurable(t)
+		runID := "run-item-candidate-lint-a1"
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES('lane-1', 'free')`); err != nil {
+				return err
+			}
+			if _, err := run.ClaimLease(ctx, tx, run.Request{RunID: runID, ItemID: "item-candidate-lint", Backend: "fixture"}, "lane-1", time.Now().UTC()); err != nil {
+				return err
+			}
+			at := time.Now().UTC().Format(time.RFC3339)
+			if err := applyTerminal(tx, run.Record{
+				RunID:        runID,
+				ItemID:       "item-candidate-lint",
+				LaneID:       "lane-1",
+				Backend:      "fixture",
+				State:        run.StateExited,
+				ExitCode:     countPtr(0),
+				StartedAt:    at,
+				FinishedAt:   at,
+				ArtifactRefs: []run.ArtifactRef{},
+				EndCause:     run.EndNormalExit,
+			}); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{
+				Decision: Decision{
+					DecisionID: "dec-" + runID,
+					ItemID:     "item-candidate-lint",
+					LaneID:     "lane-1",
+					Action:     ActionDispatch,
+					Reason:     ReasonReady,
+					Attempt:    1,
+					From:       "queued",
+					To:         "running",
+					RunRequest: &run.Request{RunID: runID, ItemID: "item-candidate-lint", LaneID: "lane-1", Backend: "fixture"},
+				},
+				BaseSHA: base,
+			}, time.Now().UTC()); err != nil {
+				return err
+			}
+			return appendEffect(tx, candidateReadyKind, runID, Candidate{
+				ItemID:   "item-candidate-lint",
+				LaneID:   "lane-1",
+				RunID:    runID,
+				Worktree: filepath.Join(laneRoot, "lane-1", WorktreeDir),
+				BaseSHA:  base,
+				HeadSHA:  tip,
+			}, time.Now().UTC())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		insertOpenTestFixItem(t, s, "item-candidate-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
+		}}
+		log := &strings.Builder{}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root:     root,
+				Store:    s.Path(),
+				LaneRoot: laneRoot,
+				Steps:    steps,
+				Now:      time.Now,
+				Report:   log,
+				Lanes:    []string{"lane-1"},
+				Policy:   &Policy{Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}, Seats: map[string]string{"build": "fixture"}},
+			},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		if fixers := readFixerItems(t, s); len(fixers) != 0 {
+			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
+		}
+		links := readLinkedFailures(t, s)
+		if len(links) != 1 || links[0].ObjectID != "item-candidate-lint" {
+			t.Fatalf("links=%+v, want 1 link to item-candidate-lint; log=%s", links, log.String())
+		}
+	})
+
+	t.Run("running item with live run still links and files no fixer", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		insertOpenTestFixItem(t, s, "item-running-lint", "Fix lint-check on main", StateInProgress, "Repair lint-check.\n")
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0); err != nil {
+				return err
+			}
+			_, err := run.ClaimLease(ctx, tx, run.Request{RunID: "run-item-running-lint-a1", ItemID: "item-running-lint", Backend: "fixture"}, "lane-1", time.Now().UTC())
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
+		}}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg: LoopConfig{
+				Root:     root,
+				Store:    s.Path(),
+				LaneRoot: scratchUnderDurable(t),
+				Steps:    steps,
+				Now:      time.Now,
+				Report:   io.Discard,
+				Lanes:    []string{"lane-1"},
+				Policy:   &Policy{Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}, Seats: map[string]string{"build": "fixture"}},
+			},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		if fixers := readFixerItems(t, s); len(fixers) != 0 {
+			t.Fatalf("fixers=%v, want none", fixers)
+		}
+		links := readLinkedFailures(t, s)
+		if len(links) != 1 || links[0].ObjectID != "item-running-lint" {
+			t.Fatalf("links=%+v, want 1 link to item-running-lint", links)
+		}
+	})
 }
