@@ -1168,7 +1168,11 @@ printf 'RESULT: done\n'
 // (CompareRunObserved). The candidate is still gated and landed on its own merits, and the
 // movement is named on the run's boundary.check and in one report line.
 func TestARefWrittenDuringARunIsObservedNotConvicted(t *testing.T) {
-	tagging := stub(t, "tagging-adapter", counting+committingAdapterBody+`git update-ref refs/tillr/unauthorized HEAD
+	tagging := stub(t, "tagging-adapter", counting+committingAdapterBody+`# Another process moving the ref, not a git command: the lane git shim refuses
+# update-ref on refs/tillr/*, so write the loose ref file the way an outside writer would.
+ref_dir="$(git rev-parse --git-common-dir)/refs/tillr"
+mkdir -p "$ref_dir"
+git rev-parse HEAD > "$ref_dir/unauthorized"
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, tagging)
