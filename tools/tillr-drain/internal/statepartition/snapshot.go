@@ -1,0 +1,242 @@
+package statepartition
+
+import (
+	"database/sql"
+	"fmt"
+)
+
+// Reader is the read side of one store read transaction. *store.Reader satisfies it, so
+// a caller that wants a consistent snapshot opens one ReadTx and hands its reader here.
+type Reader interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// Run is a runs row that is running now.
+type Run struct {
+	RunID, ItemID string
+}
+
+// Attempt is a node_runs row whose outcome is running.
+type Attempt struct {
+	ItemID  string
+	Attempt int
+	RunID   string
+}
+
+// Checkout is a leased lanes row, with the item its run belongs to ("" when unknown).
+// Retained is true for a retention lease (no expiry): a finished run's checkout kept for a
+// pending candidate or a restart examination. A live lease carries an expiry.
+type Checkout struct {
+	LaneID, RunID, ItemID string
+	Retained              bool
+}
+
+// Receipt is a landings row (or a legacy landed attempt, always final).
+type Receipt struct {
+	ItemID, Result, Kind string
+}
+
+// Hold is an active revision-bound hold: it releases only after an attempt newer than
+// AfterAttempt, so a running attempt numbered above it contradicts the hold.
+type Hold struct {
+	HoldID, ItemID string
+	AfterAttempt   int
+}
+
+// Item is an items row.
+type Item struct {
+	ItemID, State string
+}
+
+// Snapshot is everything the reconciler and the partition read, taken in one transaction.
+type Snapshot struct {
+	Items     []Item
+	Runs      []Run
+	Attempts  []Attempt
+	Checkouts []Checkout
+	Receipts  []Receipt
+	Claims    map[string]string // landing_claims: item id to run id
+	Holds     []Hold
+	Blockers  map[string][]string // item id to the items it waits on
+}
+
+func tables(r Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		out[n] = true
+	}
+	return out, rows.Err()
+}
+
+func hasColumn(r Reader, table, column string) (bool, error) {
+	var n int
+	err := r.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, column).Scan(&n)
+	return n > 0, err
+}
+
+// ReadSnapshot reads every table the reconciler needs through r. Call it inside one read
+// transaction so the tables describe the same moment. A table an older store lacks reads
+// as empty.
+func ReadSnapshot(r Reader) (Snapshot, error) {
+	have, err := tables(r)
+	if err != nil {
+		return Snapshot{}, fmt.Errorf("statepartition: listing tables: %w", err)
+	}
+	s := Snapshot{Claims: map[string]string{}, Blockers: map[string][]string{}}
+	each := func(query string, scan func(*sql.Rows) error, args ...any) error {
+		rows, err := r.Query(query, args...)
+		if err != nil {
+			return fmt.Errorf("statepartition: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			if err := scan(rows); err != nil {
+				return fmt.Errorf("statepartition: %w", err)
+			}
+		}
+		return rows.Err()
+	}
+	if have["items"] {
+		if err := each(`SELECT item_id, state FROM items ORDER BY item_id`, func(rows *sql.Rows) error {
+			var it Item
+			err := rows.Scan(&it.ItemID, &it.State)
+			s.Items = append(s.Items, it)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	runItem := map[string]string{}
+	if have["runs"] {
+		if err := each(`SELECT run_id, coalesce(item_id,''), state FROM runs`, func(rows *sql.Rows) error {
+			var id, item, state string
+			if err := rows.Scan(&id, &item, &state); err != nil {
+				return err
+			}
+			runItem[id] = item
+			if state == "running" {
+				s.Runs = append(s.Runs, Run{RunID: id, ItemID: item})
+			}
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["read_only_runs"] {
+		if err := each(`SELECT run_id, item_id FROM read_only_runs`, func(rows *sql.Rows) error {
+			var id, item string
+			if err := rows.Scan(&id, &item); err != nil {
+				return err
+			}
+			if _, known := runItem[id]; !known {
+				runItem[id] = item
+			}
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["node_runs"] {
+		if err := each(`SELECT item_id, attempt, run_id FROM node_runs WHERE outcome='running' ORDER BY item_id, attempt, node_id`, func(rows *sql.Rows) error {
+			var a Attempt
+			err := rows.Scan(&a.ItemID, &a.Attempt, &a.RunID)
+			s.Attempts = append(s.Attempts, a)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["lanes"] {
+		if err := each(`SELECT lane_id, coalesce(run_id,''), leased_until FROM lanes WHERE state='leased' ORDER BY lane_id`, func(rows *sql.Rows) error {
+			var c Checkout
+			var until sql.NullInt64
+			if err := rows.Scan(&c.LaneID, &c.RunID, &until); err != nil {
+				return err
+			}
+			c.Retained = !until.Valid
+			c.ItemID = runItem[c.RunID]
+			s.Checkouts = append(s.Checkouts, c)
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["landings"] {
+		query := `SELECT item_id, result, 'final' FROM landings`
+		if ok, err := hasColumn(r, "landings", "kind"); err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		} else if ok {
+			query = `SELECT item_id, result, kind FROM landings`
+		}
+		if err := each(query, func(rows *sql.Rows) error {
+			var c Receipt
+			err := rows.Scan(&c.ItemID, &c.Result, &c.Kind)
+			s.Receipts = append(s.Receipts, c)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["candidates"] && have["landing_attempts"] {
+		// A legacy landed attempt is a final receipt: the retired ledger predates early cuts.
+		if err := each(`SELECT c.item_id FROM landing_attempts a JOIN candidates c ON c.candidate_id=a.candidate_id WHERE a.result='landed'`, func(rows *sql.Rows) error {
+			c := Receipt{Result: "landed", Kind: "final"}
+			err := rows.Scan(&c.ItemID)
+			s.Receipts = append(s.Receipts, c)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["landing_claims"] {
+		if err := each(`SELECT item_id, run_id FROM landing_claims`, func(rows *sql.Rows) error {
+			var item, run string
+			err := rows.Scan(&item, &run)
+			s.Claims[item] = run
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["holds"] {
+		// The Hold machine's table is not built yet; a store that has one is read, and a
+		// store without it has no revision-bound holds to violate.
+		if err := each(`SELECT hold_id, item_id, release_after_attempt FROM holds WHERE state='active'`, func(rows *sql.Rows) error {
+			var h Hold
+			err := rows.Scan(&h.HoldID, &h.ItemID, &h.AfterAttempt)
+			s.Holds = append(s.Holds, h)
+			return err
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	if have["item_edges"] {
+		query := `SELECT item_id, blocked_by FROM item_edges`
+		if ok, err := hasColumn(r, "item_edges", "kind"); err != nil {
+			return Snapshot{}, fmt.Errorf("statepartition: %w", err)
+		} else if ok {
+			query += ` WHERE kind='blocked_by'`
+		}
+		if err := each(query, func(rows *sql.Rows) error {
+			var item, by string
+			if err := rows.Scan(&item, &by); err != nil {
+				return err
+			}
+			s.Blockers[item] = append(s.Blockers[item], by)
+			return nil
+		}); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	return s, nil
+}

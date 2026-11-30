@@ -1243,6 +1243,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	// The four figures are boardCountsOf's, not this loop's: the same function answers
 	// `tillr view status --store`, so the two faces cannot disagree (§5.6).
 	counts := boardCountsOf(items, runs, candidates, attempts, edgesByItem, holds, history)
+	shadowStatePartition(r, logShadow)
 	allCalls, err := readLandingCalls(r)
 	if err != nil {
 		return nil, unreadable(err)

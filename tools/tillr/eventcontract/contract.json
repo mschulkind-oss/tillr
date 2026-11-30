@@ -159,6 +159,7 @@
         "drain.stale-index-lock-removed",
         "drain.stale-runs-repaired",
         "drain.started",
+        "drain.state-partition-mismatch",
         "drain.stop-requested",
         "drain.store-busy",
         "drain.sync-refused",

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -349,6 +350,10 @@ func (l *Loop) observePass(timing *PassTiming, answers string) error {
 		return fmt.Errorf("recording pass %s: %w", timing.TickID, err)
 	}
 	l.previousAnswers, l.hasAnswers = answers, true
+	// Shadow mode: the partition is evaluated and its mismatches recorded, never acted on.
+	if err := statepartition.Observe(context.Background(), l.cfg.Store, l.cfg.Now()); err != nil {
+		l.reportf("loop: state partition shadow at pass %s could not run: %v\n", timing.TickID, err)
+	}
 	return nil
 }
 
