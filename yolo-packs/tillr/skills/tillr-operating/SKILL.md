@@ -302,6 +302,52 @@ failure:
 `1` and `4` are the pair that matters unattended: `1` is a verdict about the candidate,
 `4` is the tool saying it could not judge. Retrying a `1` is not a fix.
 
+## Standalone on an explicit store
+
+A program that is not the drain can use tillr on a store of its own. Every face takes
+`--store`, and a plain command runs as a leased run with an end cause on a store the drain
+never opened. Nothing here needs a Git checkout, a drain or a keeper. This recipe runs as
+written in a directory outside any checkout, and the `tillr-docs-check` documentation check
+runs it on a fresh store.
+
+```sh
+mkdir -p consumer
+STORE="$PWD/consumer/state.db"
+LANES="$PWD/consumer/lanes"
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+tillr store init --store "$STORE"
+
+cat > consumer/item.json <<JSON
+{"record_version":1,"kind":"item.record","id":"consumer-item-1","producer":{"system":"tillr","utility":"item","version":"0.1.0"},"created_at":"$NOW","payload":{"item_id":"item-1","title":"Run a nightly check","body_ref":"briefs/item-1.md","state":"not-started","criteria":[{"criterion_id":"c1","text":"The check exits 0","state":"open"}],"blocked_by":[]}}
+JSON
+tillr item apply --store "$STORE" --input consumer/item.json --now "$NOW"
+
+cat > consumer/request.json <<JSON
+{"record_version":1,"kind":"run.request","id":"consumer-request-1","producer":{"system":"tillr","utility":"run","version":"0.1.0"},"created_at":"$NOW","payload":{"run_id":"run-1","item_id":"item-1","lane_id":"","backend":"command","command":["/bin/true"],"working_dir":".","timeout_ms":60000,"env_refs":[]}}
+JSON
+tillr run exec --store "$STORE" --lane-root "$LANES" --input consumer/request.json
+
+tillr item show --store "$STORE" --item item-1
+tillr run status --store "$STORE" --run run-1
+tillr view status --store "$STORE" --item item-1
+tillr view events --store "$STORE" --since 0
+```
+
+The `item.record` and `run.request` are versioned JSON records whose `producer.system` is
+`tillr`. `--lane-root` names a directory the run's lane lives under; keep it outside every
+checkout. `tillr run exec` exits with the command's own exit code and records `exited`, the
+`normal-exit` end cause and `spend_status` `not-applicable`, because a plain command has no
+model spend ([the plain-command path](../../../../tools/tillr-run/README.md#running-a-plain-command)).
+`tillr view events --since` reads the events after a cursor, so a caller keeps the last
+`seq` it saw and passes it next time.
+
+**One store has one dispatcher.** Either the caller or `tillr-drain` starts runs on a
+store, never both. The drain holds an item whose run it did not dispatch as
+`run-link-missing`, so a store a caller drives with `tillr run exec` must not also be given
+to a drain or a keeper unless the drain is the sole dispatcher. The hold's recovery is under
+[Recovery](#recovery).
+
 ## 1. Plan — preview dispatchable work
 `tillr drain why` and `tillr drain plan`
 
