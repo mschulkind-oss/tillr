@@ -56,6 +56,10 @@ func (s *pieceScopeSteps) Run(ctx context.Context, req run.Request) (run.Record,
 			file = "tools/item-a/" + sibling + "/from-" + node + ".txt"
 		case "outside":
 			file = "outside/from-" + node + ".txt"
+		case "def-plan-wrong":
+			report = "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: plan-wrong: piece " + node + " does not fit tools/item-a/" + sibling + "/\nRESULT: blocked\n"
+		case "def-other":
+			report = "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the criterion contradicts the tree\nRESULT: blocked\n"
 		case "plan-wrong":
 			report = "PLAN-WRONG: piece " + node + " needs tools/item-a/" + sibling + "/\nRESULT: blocked\n"
 		}
@@ -223,5 +227,45 @@ func TestPieceScopeEscapeOutsideItemStillHolds(t *testing.T) {
 	if len(refusals) != 1 || refusals[0].Step != RefusalFence || len(refusals[0].ScopeEscapes) != 0 ||
 		!strings.Contains(refusals[0].Detail, "boundary-scope-escape: outside/from-one.txt matches denied entry") {
 		t.Fatalf("refusals = %+v", refusals)
+	}
+}
+
+// A first-pass planned write piece that ends blocked with a definition obstacle whose
+// EVIDENCE begins plan-wrong: sends the item straight back to the plan step: no
+// item.conflict, no design run. Any other definition obstacle still takes the conflict route.
+func TestFirstPassPieceDefinitionPlanWrongRunsPlanAgain(t *testing.T) {
+	f, l, steps := pieceScopeFixture(t, map[string][]string{"one": {"def-plan-wrong", "inside"}})
+	result, held := drivePieceScope(t, l)
+	if held.Reason != "" || result.Landed != 1 {
+		t.Fatalf("held=%+v result=%+v nodes=%v refusals=%+v", held, result, steps.nodes, pieceScopeRefusals(t, f))
+	}
+	if got := strings.Join(steps.nodes, ","); got != "plan,one,plan,one,two" {
+		t.Fatalf("nodes ran %s, want plan,one,plan,one,two", got)
+	}
+	refusals := pieceScopeRefusals(t, f)
+	if len(refusals) != 1 || refusals[0].Step != RefusalPlanWrong || !strings.Contains(refusals[0].Detail, "plan-wrong:") {
+		t.Fatalf("refusals = %+v", refusals)
+	}
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='item.conflict'`); n != 0 {
+		t.Fatalf("item.conflict events = %d, want 0", n)
+	}
+	for _, node := range steps.nodes {
+		if node == "design" {
+			t.Fatalf("design ran: %v", steps.nodes)
+		}
+	}
+}
+
+func TestFirstPassPieceOtherDefinitionObstacleTakesConflictRoute(t *testing.T) {
+	f, l, steps := pieceScopeFixture(t, map[string][]string{"one": {"def-other"}})
+	l.cfg.Policy.Seats["design"] = "fixture"
+	drivePieceScope(t, l)
+	for _, r := range pieceScopeRefusals(t, f) {
+		if r.Step == RefusalPlanWrong {
+			t.Fatalf("non-plan-wrong definition obstacle routed to plan: %+v", r)
+		}
+	}
+	if n := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind='item.conflict'`); n == 0 {
+		t.Fatalf("no item.conflict recorded; nodes=%v", steps.nodes)
 	}
 }

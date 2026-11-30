@@ -930,14 +930,16 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if stage.Kind == "agent" {
-		if verifyBuildReturn(d.Returned) || gateBuildReturn(d.Returned) || pieceScopeReturnTo(d, stage) {
+		{
+			// Any writing stage of a graph with a plan step, a first-pass build worker
+			// included, can report that the plan's task or write_scope does not fit.
 			if why, wrong := l.builderPlanWrong(d, stage, footer, log); wrong {
 				// The build step cannot meet the findings within the plan: the plan step runs
 				// again, with the builder's explanation and the findings it was given.
 				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 					return true, err
 				}
-				if strings.TrimSpace(d.Returned.Detail) != "" {
+				if d.Returned != nil && strings.TrimSpace(d.Returned.Detail) != "" {
 					why += "\n\nThe findings this build step was given:\n" + strings.TrimSpace(d.Returned.Detail)
 				}
 				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: why}

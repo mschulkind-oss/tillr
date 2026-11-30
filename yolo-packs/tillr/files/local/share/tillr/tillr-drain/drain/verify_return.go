@@ -266,12 +266,12 @@ func (l *Loop) laneFileBody(lane, name string) string {
 }
 
 // builderPlanWrong reads a blocked write stage's report for the second route back to the
-// plan step: the builder cannot meet the findings within the plan. It answers the builder's
+// plan step: the builder cannot meet the findings, or its own node, within the plan. It answers the builder's
 // explanation and true when the stage is a write stage of a graph whose first stage is the
 // plan, it ended blocked, and its report says so in a definition obstacle whose EVIDENCE
 // begins `plan-wrong:` or a line beginning `PLAN-WRONG:`.
 func (l *Loop) builderPlanWrong(d Decision, stage WorkflowStage, footer, log string) (string, bool) {
-	if footer != "blocked" || stage.Access != "write" || stage.Kind != "agent" || d.Workflow == nil || len(d.Workflow.Stages) == 0 || d.Workflow.Stages[0].Seat != "plan" || d.NodeIndex == 0 {
+	if footer != "blocked" || stage.Access != "write" || stage.Kind != "agent" || !planStepReachable(d) {
 		return "", false
 	}
 	obstacle := parseObstacle(log)

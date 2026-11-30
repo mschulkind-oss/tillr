@@ -60,6 +60,9 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 	if landing && spec.Node.Access == "write" && fence != "" {
 		brief += "\nThis node may write only these paths:\n" + fence
 	}
+	if landing && plannedWritePiece(*spec.Node) {
+		brief += "\nIf your only obstacle is that this node's task or write_scope does not fit the change, while the item's own request is sound, do not write outside the write_scope and do not escalate to the design seat: end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <the paths or the task mismatch>. The plan step then runs again.\n"
+	}
 	dir := nodeOutputsDir(s.Root, spec.RunID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return "", err
