@@ -40,21 +40,22 @@ func candidateHeldWait(wait item.WaitingOn) bool {
 	return trunkAcquittedWait(wait) || testFixHeldWait(wait) || defectHeldWait(wait)
 }
 
-// holdForOpenTestFix holds a candidate whose gate failed only on a single test
-// that an open item names as the test it fixes. It records no refusal, blocks
-// the candidate on that item, and sets candidate.trunkAcquitted so the loop
-// keeps the candidate's commit and releases its lane for re-gating once the
-// fixing item lands.
+// holdForOpenTestFix holds a candidate whose gate failed only on tests that a
+// single open item names as tests it fixes. It records no refusal, blocks the
+// candidate on that item, and sets candidate.trunkAcquitted so the loop keeps
+// the candidate's commit and releases its lane for re-gating once the fixing
+// item lands.
 func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gate GateOutcome, evidence string) (bool, error) {
-	testNames := singleFailingTestNames(l.cfg.Root, *candidate, gate)
-	if len(testNames) == 0 {
+	groups := failingTestGroups(l.cfg.Root, *candidate, gate)
+	if len(groups) == 0 {
 		return false, nil
 	}
-	fixerID, matchedTest, err := l.findOpenTestFixer(ctx, candidate.ItemID, testNames)
+	fixerID, matchedTests, err := l.findOpenTestFixer(ctx, candidate.ItemID, groups)
 	if err != nil || fixerID == "" {
 		return false, err
 	}
-	reason := TestFixWaitPrefix + matchedTest + " (fixed by " + fixerID + ")"
+	matchedDesc := strings.Join(matchedTests, ", ")
+	reason := TestFixWaitPrefix + matchedDesc + " (fixed by " + fixerID + ")"
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{
 		Waiter: "item:" + fixerID,
 		Reason: reason,
@@ -62,9 +63,39 @@ func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gat
 		return false, err
 	}
 	l.reportf("loop: %s held blocked by %s: gate failed only on %s, which %s fixes (trunk evidence: %s)\n",
-		candidate.ItemID, fixerID, matchedTest, fixerID, evidence)
+		candidate.ItemID, fixerID, matchedDesc, fixerID, evidence)
 	candidate.trunkAcquitted = true
 	return true, nil
+}
+
+type failingTestGroup struct {
+	root   string
+	leaves []string
+}
+
+func failingTestGroups(root string, candidate Candidate, gate GateOutcome) []failingTestGroup {
+	return groupFailingTests(failingTestsForGate(root, candidate, gate))
+}
+
+func groupFailingTests(tests []string) []failingTestGroup {
+	if len(tests) == 0 {
+		return nil
+	}
+	index := map[string]int{}
+	var groups []failingTestGroup
+	for _, name := range tests {
+		root := testRootName(name)
+		idx, ok := index[root]
+		if !ok {
+			idx = len(groups)
+			index[root] = idx
+			groups = append(groups, failingTestGroup{root: root})
+		}
+		if strings.Contains(name, "/") {
+			groups[idx].leaves = append(groups[idx].leaves, name)
+		}
+	}
+	return groups
 }
 
 // singleFailingTestNames extracts the single failing test from a gate failure's
@@ -73,6 +104,10 @@ func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gat
 // failing subtest TestFoo/sub, it returns ["TestFoo/sub", "TestFoo"] so an item
 // naming either matches; for multiple subtests under TestFoo, it returns ["TestFoo"].
 func singleFailingTestNames(root string, candidate Candidate, gate GateOutcome) []string {
+	return collapseSingleTest(failingTestsForGate(root, candidate, gate))
+}
+
+func failingTestsForGate(root string, candidate Candidate, gate GateOutcome) []string {
 	checkLogs := map[string]string{}
 	for id, ref := range gate.CheckLogs {
 		if id != "" && ref != "" {
@@ -119,7 +154,7 @@ func singleFailingTestNames(root string, candidate Candidate, gate GateOutcome) 
 			}
 		}
 	}
-	return collapseSingleTest(tests)
+	return tests
 }
 
 func collapseSingleTest(tests []string) []string {
@@ -269,14 +304,15 @@ func isTestName(name string) bool {
 	return true
 }
 
-// findOpenTestFixer searches open items in queue order for one that names any
-// of testNames as the test it fixes, skipping candidateID and any item that
-// already depends on or waits on candidateID.
-func (l *Loop) findOpenTestFixer(ctx context.Context, candidateID string, testNames []string) (string, string, error) {
-	if len(testNames) == 0 || l.cfg.Store == "" {
-		return "", "", nil
+// findOpenTestFixer searches open items in queue order for one that names every
+// failing test group in groups as tests it fixes, skipping candidateID and any
+// item that already depends on or waits on candidateID.
+func (l *Loop) findOpenTestFixer(ctx context.Context, candidateID string, groups []failingTestGroup) (string, []string, error) {
+	if len(groups) == 0 || l.cfg.Store == "" {
+		return "", nil, nil
 	}
-	var foundID, foundTest string
+	var foundID string
+	var foundTests []string
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		declared, err := definition.ForReader(r)
 		if err != nil {
@@ -319,24 +355,55 @@ func (l *Loop) findOpenTestFixer(ctx context.Context, candidateID string, testNa
 			if err != nil {
 				return err
 			}
-			for _, testName := range testNames {
-				if !itemFixesTest(row.title, criteria, row.prose, string(words), testName) {
-					continue
-				}
-				cycle, err := wouldCreateWaitCycle(r, candidateID, row.id)
-				if err != nil {
-					return err
-				}
-				if cycle {
-					continue
-				}
-				foundID, foundTest = row.id, testName
-				return nil
+			matched, ok := itemFixesTestGroups(row.title, criteria, row.prose, string(words), groups)
+			if !ok {
+				continue
 			}
+			cycle, err := wouldCreateWaitCycle(r, candidateID, row.id)
+			if err != nil {
+				return err
+			}
+			if cycle {
+				continue
+			}
+			foundID, foundTests = row.id, matched
+			return nil
 		}
 		return nil
 	})
-	return foundID, foundTest, err
+	return foundID, foundTests, err
+}
+
+func itemFixesTestGroups(title string, criteria []string, prose, requestWords string, groups []failingTestGroup) ([]string, bool) {
+	if len(groups) == 0 {
+		return nil, false
+	}
+	var matched []string
+	for _, g := range groups {
+		if len(g.leaves) == 1 && itemFixesTest(title, criteria, prose, requestWords, g.leaves[0]) {
+			matched = append(matched, g.leaves[0])
+			continue
+		}
+		if itemFixesTest(title, criteria, prose, requestWords, g.root) {
+			matched = append(matched, g.root)
+			continue
+		}
+		if len(g.leaves) > 1 {
+			allLeaves := true
+			for _, leaf := range g.leaves {
+				if !itemFixesTest(title, criteria, prose, requestWords, leaf) {
+					allLeaves = false
+					break
+				}
+			}
+			if allLeaves {
+				matched = append(matched, g.leaves...)
+				continue
+			}
+		}
+		return nil, false
+	}
+	return matched, true
 }
 
 func readItemCriteriaTexts(r *store.Reader, itemID string) ([]string, error) {

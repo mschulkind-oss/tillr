@@ -240,7 +240,85 @@ func TestCandidateHeldBehindOpenTestFixItemAndRegatedOnLanding(t *testing.T) {
 	}
 }
 
-func TestCandidateNotHeldWhenGateFailsOnMultipleTests(t *testing.T) {
+// TestCandidateHeldBehindOpenTestFixItemFixingBothFailingTests covers the rule
+// that when a candidate's gate fails on two tests that one open repair item
+// names as tests it fixes, the candidate is held test-fix-open behind that item
+// with no gate refusal recorded.
+func TestCandidateHeldBehindOpenTestFixItemFixingBothFailingTests(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, true)
+	fixerID := fileFixtureRequestWith(t, f, "Fix TestAlpha and TestBeta under load.\n", "build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET title='Fix TestAlpha and TestBeta', rank='b' WHERE item_id=?`, fixerID); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET rank='a' WHERE item_id=?`, candID)
+		return err
+	})
+
+	failLog := writeGateLog(t, t.TempDir(), "unit.log",
+		"--- FAIL: TestAlpha (0.01s)\n--- FAIL: TestBeta (0.01s)\nFAIL\n")
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		replays: map[string]ReplayOutcome{
+			base: {Rev: base, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"unit"},
+				CheckLogs:     map[string]string{"unit": failLog},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	res := &LoopResult{}
+	if _, err := l.pass(ctx, res); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, res)
+
+	if got := fixerState(t, f, candID); got != StateBlocked {
+		t.Fatalf("candidate state = %s, want %s", got, StateBlocked)
+	}
+	var wait *item.WaitingOn
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		wait, _, err = item.ReadWaitingOn(r, candID)
+		return err
+	})
+	if wait == nil || wait.Waiter != "item:"+fixerID || !strings.HasPrefix(wait.Reason, TestFixWaitPrefix) {
+		t.Fatalf("candidate waiting_on = %+v, want Waiter=item:%s with prefix %q", wait, fixerID, TestFixWaitPrefix)
+	}
+	if !strings.Contains(wait.Reason, "TestAlpha") || !strings.Contains(wait.Reason, "TestBeta") {
+		t.Fatalf("candidate waiting_on.Reason = %q, want both TestAlpha and TestBeta", wait.Reason)
+	}
+	if hasRefusalStep(t, f, candID, RefusalGate) {
+		t.Fatalf("unexpected gate refusal recorded for %s", candID)
+	}
+	if d := planFor(t, l, candID); d.Action != ActionHold || d.Reason != ReasonBlocked || d.DeferredBy != fixerID {
+		t.Fatalf("held plan = %+v, want hold/%s deferred by %s", d, ReasonBlocked, fixerID)
+	}
+}
+
+// TestCandidateNotHeldWhenOpenItemFixesOnlyOneOfTwoFailingTests covers the rule
+// that when a candidate's gate fails on two tests and the open repair item names
+// only one of them, the candidate takes the ordinary gate refusal.
+func TestCandidateNotHeldWhenOpenItemFixesOnlyOneOfTwoFailingTests(t *testing.T) {
 	ctx := context.Background()
 	f, l, _ := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -289,10 +367,70 @@ func TestCandidateNotHeldWhenGateFailsOnMultipleTests(t *testing.T) {
 	drainOwned(t, l, res)
 
 	if got := fixerState(t, f, candID); got == StateBlocked {
-		t.Fatalf("candidate with two failing tests was unexpectedly held blocked")
+		t.Fatalf("candidate failing TestAlpha and TestBeta was unexpectedly held blocked behind an item fixing only TestAlpha")
 	}
 	if !hasRefusalStep(t, f, candID, RefusalGate) {
-		t.Fatalf("expected ordinary gate refusal when two tests failed")
+		t.Fatalf("expected ordinary gate refusal when open item fixes only one of two failing tests")
+	}
+}
+
+func TestCandidateNotHeldWhenTwoFailingTestsSplitAcrossOpenItems(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	candID := fileFixtureRequestWith(t, f, "Feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, true)
+	fixerA := fileFixtureRequestWith(t, f, "Fix TestAlpha under load.\n", "build", item.SingleWorkerWorkflow, []string{"fixerA.txt"}, true)
+	fixerB := fileFixtureRequestWith(t, f, "Fix TestBeta under load.\n", "build", item.SingleWorkerWorkflow, []string{"fixerB.txt"}, true)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET title='Fix TestAlpha', rank='b' WHERE item_id=?`, fixerA); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE items SET title='Fix TestBeta', rank='c' WHERE item_id=?`, fixerB); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET rank='a' WHERE item_id=?`, candID)
+		return err
+	})
+
+	failLog := writeGateLog(t, t.TempDir(), "unit.log",
+		"--- FAIL: TestAlpha (0.01s)\n--- FAIL: TestBeta (0.01s)\nFAIL\n")
+	steps := &acquittalRegateSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		replays: map[string]ReplayOutcome{
+			base: {Rev: base, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			return GateOutcome{
+				Outcome:       GateFailed,
+				FailingChecks: []string{"unit"},
+				CheckLogs:     map[string]string{"unit": failLog},
+			}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	res := &LoopResult{}
+	if _, err := l.pass(ctx, res); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, res)
+
+	if got := fixerState(t, f, candID); got == StateBlocked {
+		t.Fatalf("candidate with failing tests split across two open items was unexpectedly held blocked")
+	}
+	if !hasRefusalStep(t, f, candID, RefusalGate) {
+		t.Fatalf("expected ordinary gate refusal when failing tests are split across two open items")
 	}
 }
 
