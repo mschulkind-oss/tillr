@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
+	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 )
 
 // EnvSliceToMap converts a KEY=VALUE slice into a map.
@@ -308,40 +309,13 @@ func WritePrivateGitConfig(scratchDir string, gitValues [][2]string, env map[str
 	return configPath, nil
 }
 
-func withGitCeiling(existing, dir string) string {
-	if dir == "" {
-		return existing
-	}
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		absDir = dir
-	}
-	var out []string
-	seen := make(map[string]bool)
-	for _, entry := range filepath.SplitList(existing) {
-		if entry == "" || seen[entry] {
-			continue
-		}
-		seen[entry] = true
-		out = append(out, entry)
-	}
-	if !seen[absDir] {
-		out = append(out, absDir)
-	}
-	return strings.Join(out, string(os.PathListSeparator))
-}
-
 // PrivateEnvironment isolates a test or discovery process in scratch with a private gitconfig.
 func PrivateEnvironment(label, scratch string, gitValues [][2]string) (map[string]string, error) {
 	if err := os.MkdirAll(scratch, 0o755); err != nil {
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot prepare private git config: %v", label, err)}
 	}
 	base := EnvSliceToMap(os.Environ())
-	configPath := filepath.Join(scratch, "gitconfig")
-	base["TMPDIR"] = scratch
-	base["YOLO_DURABLE_DIR"] = scratch
-	base["GIT_CONFIG_GLOBAL"] = configPath
-	base["GIT_CEILING_DIRECTORIES"] = withGitCeiling(base["GIT_CEILING_DIRECTORIES"], scratch)
+	userenv.Apply(base, scratch)
 	env := BypassGitShimEnv(base, SharedCacheDir(base), scratch)
 	env["PATH"] = pathenv.StripExecutableFromPath(env["PATH"], "uvx", SharedCacheDir(base), scratch, os.TempDir())
 

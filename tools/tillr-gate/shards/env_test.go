@@ -371,3 +371,34 @@ func TestPrivateEnvironmentStripsUvxFromPath(t *testing.T) {
 		t.Fatalf("expected sibling tool kept on shard PrivateEnvironment PATH: %v", err)
 	}
 }
+
+func TestPrivateEnvironmentUserSpaceContract(t *testing.T) {
+	scratch := t.TempDir()
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+		t.Setenv(k, "/outer/"+k)
+	}
+	t.Setenv("TZ", "America/New_York")
+	t.Setenv("TMPDIR", t.TempDir())
+	env, err := PrivateEnvironment("test", scratch, [][2]string{{"user.name", "Fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"TMPDIR":              scratch,
+		"GOTMPDIR":            filepath.Join(scratch, "gotmp"),
+		"YOLO_DURABLE_DIR":    scratch,
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_CONFIG_GLOBAL":   filepath.Join(scratch, "gitconfig"),
+		"TZ":                  "UTC",
+	}
+	for k, v := range want {
+		if env[k] != v {
+			t.Errorf("%s = %q, want %q", k, env[k], v)
+		}
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+		if v, ok := env[k]; ok {
+			t.Errorf("%s must be stripped, got %q", k, v)
+		}
+	}
+}

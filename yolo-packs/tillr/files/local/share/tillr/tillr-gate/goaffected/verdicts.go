@@ -60,6 +60,10 @@ type VerdictDigestCache struct {
 	ModFailed    map[string]bool
 	GoVersion    string
 	HasGoVersion bool
+	// GoEnv is the canonical GOOS/GOARCH/CGO_ENABLED/GOFLAGS/GOEXPERIMENT line folded into
+	// every v2 digest; GoEnvFailed marks a lookup that failed so digests fail closed.
+	GoEnv       string
+	GoEnvFailed bool
 	// Disabled is the active disabled-test set; ComputePackageVerdictDigest folds a
 	// package's listed selectors into its digest, so a verdict recorded while a test was
 	// disabled is not reused once it is re-enabled. Nil folds in nothing.
@@ -412,8 +416,9 @@ func SavePackageVerdictsAtomic(path string, data *PackageVerdicts) error {
 }
 
 // ComputePackageVerdictDigest computes SHA-256 over a Go test package's files, transitive in-repo
-// Go dependencies, enclosing go.mod/go.sum files, Go toolchain version, and declared builds/reads edges.
-// Returns "" if any module or input cannot be resolved cleanly.
+// Go dependencies, enclosing go.mod/go.sum files, Go toolchain version and environment (GOOS, GOARCH, CGO_ENABLED, GOFLAGS, GOEXPERIMENT), and declared builds/reads edges.
+// Intra-repo symlinks are resolved and hashed with their targets; a broken or repo-escaping
+// symlink returns "". Returns "" if any module or input cannot be resolved cleanly.
 func ComputePackageVerdictDigest(
 	root string,
 	importPath string,
@@ -454,17 +459,10 @@ func ComputePackageVerdictDigest(
 		cache = NewVerdictDigestCache()
 	}
 	if !cache.HasGoVersion {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
-		cmd.Env = BuildEnv()
-		out, err := cmd.Output()
-		cancel()
-		if err == nil {
-			cache.GoVersion = strings.TrimSpace(string(out))
-		} else {
-			cache.GoVersion = ""
-		}
-		cache.HasGoVersion = true
+		loadGoEnv(cache)
+	}
+	if cache.GoEnvFailed {
+		return ""
 	}
 
 	pkgDirDigest := func(dirRel string, includeTestGo bool) (string, bool) {
@@ -482,28 +480,52 @@ func ComputePackageVerdictDigest(
 		}
 		h := sha256.New()
 		excludedTrim := strings.TrimRight(ExcludedPackMirrorPrefix, "/")
-		var walkDir func(curDir string) bool
-		walkDir = func(curDir string) bool {
-			entries, err := os.ReadDir(curDir)
+		type subDir struct{ virt, real string }
+		onStack := map[string]bool{}
+		var walkDir func(virtDir, realDir string) bool
+		walkDir = func(virtDir, realDir string) bool {
+			if onStack[realDir] {
+				return false // symlink cycle
+			}
+			onStack[realDir] = true
+			defer delete(onStack, realDir)
+			entries, err := os.ReadDir(realDir)
 			if err != nil {
 				return false
 			}
 			var filenames []string
-			var subDirs []string
+			var subDirs []subDir
+			links := map[string]string{} // entry name -> resolved repo-relative target
 			for _, ent := range entries {
 				name := ent.Name()
-				full := filepath.Join(curDir, name)
-				info, serr := os.Stat(full)
-				if serr == nil && info.IsDir() {
-					// Python os.walk(..., followlinks=False) puts symlinks to dirs in dirnames
-					// and does not recurse into them.
-					if ent.Type()&os.ModeSymlink != 0 {
-						continue
-					}
+				full := filepath.Join(realDir, name)
+				virt := filepath.Join(virtDir, name)
+				target := full
+				isLink := ent.Type()&os.ModeSymlink != 0
+				if isLink {
 					if name == ".git" || name == "node_modules" || name == "__pycache__" {
 						continue
 					}
-					rel, rerr := filepath.Rel(resolvedRoot, full)
+					resolved, lerr := filepath.EvalSymlinks(full)
+					if lerr != nil || !isSubpath(resolved, resolvedRoot) {
+						return false // broken or repo-escaping: uncacheable
+					}
+					rrel, rerr := filepath.Rel(resolvedRoot, resolved)
+					if rerr != nil {
+						return false
+					}
+					links[name] = filepath.ToSlash(rrel)
+					target = resolved
+				}
+				info, serr := os.Stat(target)
+				if serr != nil {
+					return false
+				}
+				if info.IsDir() {
+					if name == ".git" || name == "node_modules" || name == "__pycache__" {
+						continue
+					}
+					rel, rerr := filepath.Rel(resolvedRoot, target)
 					if rerr != nil {
 						return false
 					}
@@ -516,7 +538,7 @@ func ComputePackageVerdictDigest(
 					if subRel == excludedTrim || strings.HasPrefix(subRel, ExcludedPackMirrorPrefix) {
 						continue
 					}
-					subDirs = append(subDirs, full)
+					subDirs = append(subDirs, subDir{virt: virt, real: target})
 					continue
 				}
 				if !includeTestGo && strings.HasSuffix(name, "_test.go") {
@@ -525,10 +547,16 @@ func ComputePackageVerdictDigest(
 				filenames = append(filenames, name)
 			}
 			sort.Strings(filenames)
-			sort.Strings(subDirs)
+			sort.Slice(subDirs, func(i, j int) bool { return subDirs[i].virt < subDirs[j].virt })
+			hashLink := func(name string) {
+				if tgt, isLink := links[name]; isLink {
+					rel, _ := filepath.Rel(resolvedRoot, filepath.Join(virtDir, name))
+					h.Write([]byte("symlink\x00" + filepath.ToSlash(rel) + "\x00" + tgt + "\x00"))
+				}
+			}
 			for _, fn := range filenames {
-				full := filepath.Join(curDir, fn)
-				rel, rerr := filepath.Rel(resolvedRoot, full)
+				full := filepath.Join(realDir, fn)
+				rel, rerr := filepath.Rel(resolvedRoot, filepath.Join(virtDir, fn))
 				if rerr != nil {
 					return false
 				}
@@ -537,6 +565,7 @@ func ComputePackageVerdictDigest(
 				if rerr != nil {
 					return false
 				}
+				hashLink(fn)
 				h.Write([]byte(frel))
 				h.Write([]byte{0})
 				h.Write([]byte(strconv.Itoa(len(raw))))
@@ -545,13 +574,14 @@ func ComputePackageVerdictDigest(
 				h.Write([]byte{0})
 			}
 			for _, sd := range subDirs {
-				if !walkDir(sd) {
+				hashLink(filepath.Base(sd.virt))
+				if !walkDir(sd.virt, sd.real) {
 					return false
 				}
 			}
 			return true
 		}
-		if !walkDir(baseDir) {
+		if !walkDir(baseDir, baseDir) {
 			cache.DirFailed[key] = true
 			return "", false
 		}
@@ -598,7 +628,7 @@ func ComputePackageVerdictDigest(
 		scopeTag = "tests:" + strings.Join(sortedUniqueStrings(activeTests), ",")
 	}
 	hasher := sha256.New()
-	fmt.Fprintf(hasher, "v1\x00pkg=%s\x00goversion=%s\x00scope=%s\n", importPath, cache.GoVersion, scopeTag)
+	fmt.Fprintf(hasher, "v2\x00pkg=%s\x00goversion=%s\x00goenv=%s\x00scope=%s\n", importPath, cache.GoVersion, cache.GoEnv, scopeTag)
 
 	modSet := make(map[string]bool)
 	for _, dep := range inRepoDeps {
@@ -803,4 +833,27 @@ func sortedUniqueStrings(items []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// loadGoEnv fills cache.GoVersion and cache.GoEnv from `go env -json`, run in the same child
+// environment the tests use, so the digest binds the toolchain settings that shape a verdict.
+func loadGoEnv(cache *VerdictDigestCache) {
+	cache.HasGoVersion = true
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "env", "-json", "GOVERSION", "GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS", "GOEXPERIMENT")
+	cmd.Env = BuildEnv()
+	out, err := cmd.Output()
+	var vals map[string]string
+	if err != nil || json.Unmarshal(out, &vals) != nil {
+		cache.GoVersion, cache.GoEnv, cache.GoEnvFailed = "", "", true
+		return
+	}
+	cache.GoVersion = strings.TrimSpace(vals["GOVERSION"])
+	var parts []string
+	for _, k := range []string{"GOOS", "GOARCH", "CGO_ENABLED", "GOFLAGS", "GOEXPERIMENT"} {
+		parts = append(parts, k+"="+strings.TrimSpace(vals[k]))
+	}
+	cache.GoEnv = strings.Join(parts, ";")
+	cache.GoEnvFailed = cache.GoVersion == ""
 }

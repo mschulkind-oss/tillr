@@ -60,6 +60,8 @@ var strippedOuterEnv = []string{
 	"GIT_COMMON_DIR",
 	"GIT_OBJECT_DIRECTORY",
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 }
 
 // EdgeSpec describes a declared test edge from tools/gate/go-test-edges.json.

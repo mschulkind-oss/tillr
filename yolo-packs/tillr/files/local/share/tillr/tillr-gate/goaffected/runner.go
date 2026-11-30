@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"io"
 	"math"
 	"os"
@@ -1004,11 +1005,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 
 		envMap := BypassGitShimEnv(baseEnvMap, scratchDir)
 		envMap["GOMAXPROCS"] = "1"
-		gotmpDir, _ := filepath.Abs(filepath.Join(scratchDir, "gotmp"))
-		_ = os.MkdirAll(gotmpDir, 0o755)
-		envMap["GOTMPDIR"] = gotmpDir
-		envMap["YOLO_DURABLE_DIR"] = scratchDir
-		envMap["GIT_CEILING_DIRECTORIES"] = withGitCeiling(envMap["GIT_CEILING_DIRECTORIES"], scratchDir)
+		userenv.Apply(envMap, scratchDir)
 		gitconfig, gerr := WritePrivateGitconfig(scratchDir, gitValues, envMapToSlice(envMap))
 		if gerr != nil {
 			return invResult{rc: 1, readable: gerr.Error() + "\n", err: gerr}

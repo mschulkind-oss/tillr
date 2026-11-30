@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"math"
 	"os"
 	"os/exec"
@@ -78,11 +79,7 @@ func RunCachedGroup(
 
 	env := BypassGitShimEnv(baseEnv, scratchDir)
 	env["GOMAXPROCS"] = "1"
-	env["YOLO_DURABLE_DIR"] = scratchDir
-	if explicitScratch {
-		env["TMPDIR"] = scratchDir
-	}
-	env["GIT_CEILING_DIRECTORIES"] = withGitCeiling(env["GIT_CEILING_DIRECTORIES"], scratchDir)
+	userenv.Apply(env, scratchDir)
 	gitconfig, err := WritePrivateGitConfig(scratchDir, gitValues, env)
 	if err != nil {
 		return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot prepare private git config: %v", label, err)}
