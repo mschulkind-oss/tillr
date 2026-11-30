@@ -1,0 +1,26 @@
+# From 6:27 PM ET on 2026-11-29, every post-landing roll failed (20 by 7:40 PM ET) because
+# the new loop's check was run without the policy the running loop was started with. The
+# loop kept running the 6:24 PM ET build and the only sign was a repeated line in its
+# output. The loop records each failed roll as a drain.post-landing-action event with
+# action "roll" and a non-empty detail; this rule reports the first one.
+[[rule]]
+id = "drain-roll-failed"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.post-landing-action"]
+
+[rule.when]
+group_by = "global"
+pattern = "predicate_match"
+match = 'event.action == "roll" and not empty(event.detail)'
+window = "6h"
+
+[rule.guidance]
+summary = "A post-landing roll failed ({{count}} in the last 6 hours); the running loop is still on an older build."
+check = ["Read the newest drain.post-landing-action event with action roll: its detail names the roll step that failed.", "Run tillr drain why to see whether candidates are waiting for a restart."]
+do = ["Fix what the roll's failing step reports, then roll again, so the build in force includes the fixes that have landed."]
+
+[rule.delivery]
+receiver = "foreground"

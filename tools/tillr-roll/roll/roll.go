@@ -598,6 +598,7 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 	for _, face := range []string{"gate", "land", "verdict"} {
 		checkArgs = append(checkArgs, "--"+face, "tillr-loop "+face)
 	}
+	checkArgs = append(checkArgs, loopArgsFromEnv(os.Getenv(LoopArgsEnv))...)
 	checkEnv := withEnvVar(baseEnv, "PATH", stage+string(os.PathListSeparator)+os.Getenv("PATH"))
 	var checkedRes CmdResult
 	if err := deps.stepped("loop check", func() error {
@@ -994,4 +995,22 @@ func copyDir(src, dst string) error {
 		}
 		return out.Close()
 	})
+}
+
+// LoopArgsEnv names the environment variable in which the running loop hands the roll the
+// policy, profile and lane arguments it was started with, as a JSON array of strings. The
+// loop check of the replacement is given them, so it resolves the same policy the running
+// loop uses rather than walking the policy rungs to a tracked example. The drain's
+// rollargs package writes the same name.
+const LoopArgsEnv = "TILLR_ROLL_LOOP_ARGS"
+
+func loopArgsFromEnv(value string) []string {
+	if value == "" {
+		return nil
+	}
+	var args []string
+	if err := json.Unmarshal([]byte(value), &args); err != nil {
+		return nil
+	}
+	return args
 }

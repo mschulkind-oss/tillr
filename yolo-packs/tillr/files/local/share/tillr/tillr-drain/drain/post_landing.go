@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -229,8 +230,15 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			// After-merge proof owns the suites for a landing. The deployment only
 			// builds and smoke-checks the replacement; it does not queue another proof.
 			program, args := "sh", []string{"-c", r.Command}
+			var envArgs []string
 			if l.gatePolicy.LandingStrategy == "after-merge" {
-				program, args = "env", append([]string{"TILLR_ROLL_VERIFICATION=after-merge", program}, args...)
+				envArgs = append(envArgs, "TILLR_ROLL_VERIFICATION=after-merge")
+			}
+			if v := l.rollLoopArgs(); v != "" {
+				envArgs = append(envArgs, rollargs.Env+"="+v)
+			}
+			if len(envArgs) > 0 {
+				program, args = "env", append(append(envArgs, program), args...)
 			}
 			output, err := actionCommand(ctx, l.cfg.Root, program, args...)
 			if err == nil {
@@ -259,6 +267,17 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 	if matchesExtensionRollPaths(changed) {
 		l.submitExtensionRoll(ctx, r.Command, tip)
 	}
+}
+
+// rollLoopArgs is the roll command's TILLR_ROLL_LOOP_ARGS value: the policy, profile and lane
+// arguments this loop was started with, so the replacement's loop check uses the policy the
+// running loop does. It is empty for a loop with no restart configuration.
+func (l *Loop) rollLoopArgs() string {
+	if l.cfg.Restart == nil {
+		return ""
+	}
+	cwd, _ := os.Getwd()
+	return rollargs.Encode(rollargs.Select(l.cfg.Restart.Argv, cwd))
 }
 
 // fileRestartRequest records one post-landing restart request for role, waiting

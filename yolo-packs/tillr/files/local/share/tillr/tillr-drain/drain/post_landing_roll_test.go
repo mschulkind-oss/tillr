@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-roll/roll"
 	"github.com/mschulkind-oss/tillr/settings"
@@ -55,6 +56,9 @@ func TestRollHelperProcess(t *testing.T) {
 					return roll.CmdResult{}, err
 				}
 				return roll.CmdResult{}, nil
+			}
+			if want := os.Getenv("ROLL_FIXTURE_POLICY"); want != "" && len(args) >= 3 && args[1] == "loop" && args[2] == "--check" && !slices.Contains(args, "--policy="+want) {
+				return roll.CmdResult{}, errors.New("policy <roll source>/config/tillr/backend-policy.json is an example policy (\"example\": true)")
 			}
 			if (len(args) == 2 && args[1] == "--help") || (len(args) >= 3 && args[1] == "loop" && args[2] == "--check") {
 				info, err := os.Stat(args[0])
@@ -124,5 +128,38 @@ func TestAfterMergeLandingRollInstallsWithoutRepeatingProof(t *testing.T) {
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A loop started with --policy rolls even when the tracked policy of the repository is an
+// example: the replacement's check is given the policy the running loop uses.
+func TestPostLandingRollChecksReplacementWithRunningLoopPolicy(t *testing.T) {
+	l, _, commit := actionFixture(t)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := filepath.Join(t.TempDir(), "policy.json")
+	t.Setenv("ROLL_FIXTURE_STORE", l.cfg.Store)
+	t.Setenv("ROLL_FIXTURE_POLICY", policy)
+	l.gatePolicy.LandingStrategy = "after-merge"
+	l.cfg.Restart = &RestartConfig{Argv: []string{"/bin/tillr-drain", "loop", "--root", l.cfg.Root, "--policy", policy}}
+	l.cfg.PostLanding.Roll = settings.Roll{
+		Paths:   []string{"tools/tillr*/"},
+		Command: fmt.Sprintf("GO_WANT_ROLL_HELPER=post-landing %q -test.run='^TestRollHelperProcess$'", exe),
+	}
+	l.afterLanding(context.Background(), commit("tools/tillr-drain/change"))
+	waitAction(t, &l.rollAction)
+	if _, err := os.Stat(filepath.Join(l.cfg.Root, "bin", "tillr-drain")); err != nil {
+		t.Fatalf("roll did not install: %v\n%s", err, l.cfg.Report)
+	}
+	if strings.Contains(l.cfg.Report.(*strings.Builder).String(), "failed") {
+		t.Fatalf("roll reported a failure:\n%s", l.cfg.Report)
+	}
+}
+
+func TestRollEnvNameMatchesRollProgram(t *testing.T) {
+	if rollargs.Env != roll.LoopArgsEnv {
+		t.Fatalf("drain writes %q, roll reads %q", rollargs.Env, roll.LoopArgsEnv)
 	}
 }
