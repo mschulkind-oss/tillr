@@ -143,7 +143,7 @@ func noNodeEnv(t *testing.T, dir, home string) []string {
 	if err := os.MkdirAll(noNodeBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"sh", "go", "cat", "sort", "xargs", "sha256sum", "shasum", "cut", "mkdir", "mv", "rm", "ln"} {
+	for _, tool := range []string{"sh", "go", "cat", "ls", "sort", "xargs", "sha256sum", "shasum", "cut", "mkdir", "mv", "rm", "ln"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			_ = os.Symlink(p, filepath.Join(noNodeBin, tool))
 		}
