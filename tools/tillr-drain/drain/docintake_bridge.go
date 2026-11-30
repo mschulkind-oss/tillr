@@ -54,9 +54,10 @@ var (
 	generalHolds        = docintake.GeneralHolds
 	errNoIndexYet       = docintake.ErrNoIndexYet
 
-	QuestionsIndexFile      = docintake.QuestionsIndexFile
-	LoadSavedQuestionsIndex = docintake.LoadSavedQuestionsIndex
-	SaveQuestionsIndex      = docintake.SaveQuestionsIndex
+	QuestionsIndexFile         = docintake.QuestionsIndexFile
+	LoadSavedQuestionsIndex    = docintake.LoadSavedQuestionsIndex
+	LoadSavedQuestionsIndexAny = docintake.LoadSavedQuestionsIndexAny
+	SaveQuestionsIndex         = docintake.SaveQuestionsIndex
 
 	firstUnanswered            = docintake.FirstUnanswered
 	withoutQuestions           = docintake.WithoutQuestions

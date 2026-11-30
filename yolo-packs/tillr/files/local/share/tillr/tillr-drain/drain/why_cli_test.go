@@ -460,6 +460,121 @@ func TestWhyReusesFreshSavedQuestionsIndex(t *testing.T) {
 	}
 }
 
+func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
+	root := fixtureRepo(t, "docs/design/open.md")
+	if err := os.WriteFile(filepath.Join(root, ".vantage.toml"), []byte("[planning.stages]\nDESIGN = \"design\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/design/open.md"), []byte("---\ntitle: Open\nstage: DESIGN\n---\n# Open\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/design/uncovered.md"), []byte("---\ntitle: Uncovered\nstage: DESIGN\n---\n# Uncovered\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "docs/roadmap.md"), []byte("# Roadmap\n\n- [Open](design/open.md)\n- [Uncovered](design/uncovered.md)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-b", "main")
+	git("config", "user.name", "Test")
+	git("config", "user.email", "test@example.com")
+	git("add", ".")
+	git("commit", "-m", "initial")
+	sha1 := git("rev-parse", "main")
+
+	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("ready", "in-queue", "a"))
+	ref := policy(t, "true")
+
+	rawIndex := []byte(`{"index":{"documents":[{"path":"docs/design/open.md","questions":[{"id":"OQ-1","state":"open"}]}]}}`)
+	if err := drain.SaveQuestionsIndex(root, sha1, nil, rawIndex); err != nil {
+		t.Fatalf("SaveQuestionsIndex: %v", err)
+	}
+
+	// Advance main so the saved index at sha1 is older than the trunk tip.
+	if err := os.WriteFile(filepath.Join(root, "docs/design/open.md"), []byte("# updated\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-m", "advance trunk")
+
+	// Guard against any index subprocess being started by placing a trap `uvx` first on PATH.
+	trapDir := scratch(t, "trap-bin")
+	marker := filepath.Join(trapDir, "uvx-started")
+	trap := filepath.Join(trapDir, "uvx")
+	if err := os.WriteFile(trap, []byte("#!/bin/sh\ntouch "+marker+"\necho 'unexpected index subprocess' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runWhy := func(args ...string) (int, []byte) {
+		t.Helper()
+		cmd := exec.Command(drainBin(t), args...)
+		cmd.Env = append(os.Environ(),
+			"BOARD_DB=",
+			"XDG_STATE_HOME="+scratch(t, "state"),
+			"PATH="+trapDir+":"+os.Getenv("PATH"),
+		)
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); ok {
+			return exit.ExitCode(), out
+		}
+		if err != nil {
+			t.Fatalf("running %v failed: %v", args, err)
+		}
+		return 0, out
+	}
+
+	code, out := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1", "--json")
+	if code != 0 {
+		t.Fatalf("why json with stale saved index: exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("why started an index subprocess (%v)", err)
+	}
+	var answer drain.WhyAnswer
+	if err := json.Unmarshal(out, &answer); err != nil {
+		t.Fatalf("unmarshal why json: %v\n%s", err, out)
+	}
+	if len(answer.Rows) != 2 {
+		t.Fatalf("expected 2 rows, got %+v", answer.Rows)
+	}
+	if answer.Rows[0].Reason != drain.ReasonReady || answer.Rows[1].Reason != drain.ReasonQuestionOpen || answer.Rows[1].Mover != "owner; answer docs/design/open.md#OQ-1" {
+		t.Fatalf("unexpected rows from stale saved index: %+v", answer.Rows)
+	}
+	if !strings.Contains(answer.QuestionsIndexLine, "older trunk commit") || !strings.Contains(answer.QuestionsIndexLine, sha1) {
+		t.Fatalf("QuestionsIndexLine = %q, want mention of older trunk commit and %s", answer.QuestionsIndexLine, sha1)
+	}
+
+	code, textOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1")
+	if code != 0 {
+		t.Fatalf("why text with stale saved index: exit %d: %s", code, textOut)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("why text started an index subprocess (%v)", err)
+	}
+	text := string(textOut)
+	if !strings.Contains(text, "older trunk commit") || !strings.Contains(text, sha1) {
+		t.Fatalf("text output did not state older trunk commit %s:\n%s", sha1, text)
+	}
+
+	code, detailOut := runWhy("why", "--store", path, "--root", root, "--policy", ref, "--lanes", "lane-1", "question")
+	if code != 0 {
+		t.Fatalf("why detail text with stale saved index: exit %d: %s", code, detailOut)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("why detail text started an index subprocess (%v)", err)
+	}
+	if !strings.Contains(string(detailOut), "older trunk commit") || !strings.Contains(string(detailOut), sha1) {
+		t.Fatalf("detail text output did not state older trunk commit %s:\n%s", sha1, detailOut)
+	}
+}
+
 func TestWhyCLIPrintsRunAndRetryCommandOnRunLinkMissing(t *testing.T) {
 	runEnv := envelope("run.record", "run-rec-1", map[string]any{
 		"run_id":        "run-item_041-a1-n1",

@@ -83,6 +83,7 @@ func whyFace(args []string) int {
 	}
 	defer s.Close()
 	questions := &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	questionsIndexLine := ""
 	if *questionsIndex != "" {
 		if *questionsCmd != "" {
 			return fail(drain.Usagef("why takes --questions-index or --questions-cmd, not both: the index document is the command's answer"))
@@ -99,8 +100,11 @@ func whyFace(args []string) int {
 		questions = vantage.Preloaded(*root, vantage.ParseIndex(raw, "--questions-index "+*questionsIndex))
 	} else if *questionsCmd == "" {
 		if sha, ok := revParseTrunk(ctx, *root, repositorySettings.TrunkBranch()); ok {
-			if preloaded, ok := drain.LoadSavedQuestionsIndex(*root, sha, nil, false); ok {
+			if preloaded, savedSHA, _, ok := drain.LoadSavedQuestionsIndexAny(*root, nil, false); ok {
 				questions = preloaded
+				if savedSHA != sha {
+					questionsIndexLine = fmt.Sprintf("question holds: read from an index saved at an older trunk commit %s (trunk is %s)", savedSHA, sha)
+				}
 			}
 		}
 	}
@@ -150,6 +154,7 @@ func whyFace(args []string) int {
 		return fail(err)
 	}
 	answer.Trunk, answer.TrunkLine = whyTrunk(ctx, *root, *path, answer.Definition, tick.Now)
+	answer.QuestionsIndexLine = questionsIndexLine
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
@@ -165,11 +170,12 @@ func whyFace(args []string) int {
 				var report any = row
 				if *asJSON {
 					report = struct {
-						Alarms          []alarms.Alarm                `json:"alarms,omitempty"`
-						LoopRestartLine string                        `json:"loop_restart_line,omitempty"`
-						ProcessPriority *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
+						Alarms             []alarms.Alarm                `json:"alarms,omitempty"`
+						LoopRestartLine    string                        `json:"loop_restart_line,omitempty"`
+						QuestionsIndexLine string                        `json:"questions_index_line,omitempty"`
+						ProcessPriority    *drain.ProcessPrioritySummary `json:"process_priority,omitempty"`
 						drain.WhyRow
-					}{answer.Alarms, answer.LoopRestartLine, answer.ProcessPriority, row}
+					}{answer.Alarms, answer.LoopRestartLine, answer.QuestionsIndexLine, answer.ProcessPriority, row}
 				}
 				if err := enc.Encode(report); err != nil {
 					return fail(drain.Externalf("writing why: %v", err))
@@ -194,6 +200,9 @@ func whyFace(args []string) int {
 					}
 					if answer.LoopRestartLine != "" {
 						fmt.Println(answer.LoopRestartLine)
+					}
+					if answer.QuestionsIndexLine != "" {
+						fmt.Println(answer.QuestionsIndexLine)
 					}
 				}
 				return record.ExitOK
@@ -238,6 +247,9 @@ func whyFace(args []string) int {
 		}
 		if err == nil && answer.LoopRestartLine != "" {
 			_, err = fmt.Fprintln(os.Stdout, answer.LoopRestartLine)
+		}
+		if err == nil && answer.QuestionsIndexLine != "" {
+			_, err = fmt.Fprintln(os.Stdout, answer.QuestionsIndexLine)
 		}
 		if err == nil {
 			_, err = io.Copy(os.Stdout, &costs)

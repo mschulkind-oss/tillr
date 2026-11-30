@@ -151,6 +151,9 @@ type WhyAnswer struct {
 	// LoopRestartLine is set when a newer build is installed and the live loop is waiting
 	// its normal turn behind a gate or proof that was already running when the build landed.
 	LoopRestartLine string `json:"loop_restart_line,omitempty"`
+	// QuestionsIndexLine is set when question holds were read from an index saved at an
+	// older trunk commit rather than the current trunk tip.
+	QuestionsIndexLine string `json:"questions_index_line,omitempty"`
 }
 
 // Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
