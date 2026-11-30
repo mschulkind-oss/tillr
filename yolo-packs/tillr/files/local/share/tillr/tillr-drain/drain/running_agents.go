@@ -122,6 +122,11 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 			if isCommandRunInWork(work, runID) {
 				continue
 			}
+			if inGate, err := candidateInGateNotAgent(r, work, itemID, runID, row.laneID); err != nil {
+				return nil, err
+			} else if inGate {
+				continue
+			}
 		} else if !isPoolLaneName(row.laneID) {
 			itemID = row.laneID
 		}
@@ -345,6 +350,27 @@ func isCommandRunInWork(work *pendingWork, runID string) bool {
 		}
 	}
 	return isCommandDecision(work.Decision)
+}
+
+// candidateInGateNotAgent reports whether a leased lane belongs to a finished
+// worker whose candidate is waiting for or running in its gate rather than an
+// active agent judge or evaluator.
+func candidateInGateNotAgent(r *store.Reader, work *pendingWork, itemID, runID, laneID string) (bool, error) {
+	if work == nil || work.Candidate == nil {
+		return false, nil
+	}
+	if isJudge, err := isJudgeRunForItem(r, runID, itemID, laneID); err != nil {
+		return false, err
+	} else if isJudge {
+		return false, nil
+	}
+	if work.Candidate.Judge != nil && work.Candidate.Judge.Request.RunID == runID && work.Candidate.Judge.Request.Backend != "command" {
+		return false, nil
+	}
+	if work.Candidate.Evaluator != nil && work.Candidate.Evaluator.RunID == runID && !isCommandDecision(Decision{RunRequest: work.Candidate.Evaluator}) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func workCurrentNodeTerminal(r *store.Reader, work *pendingWork) (bool, error) {

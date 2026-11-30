@@ -436,3 +436,176 @@ func TestAgentJudgeHeldByRunningAgentLimitNamesRunningRuns(t *testing.T) {
 		return nil
 	})
 }
+
+func TestFinishedCandidatesInGateDoNotConsumeRunningAgentLimit(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b", "item-c", "item-d")
+	at := l.cfg.Now().UTC()
+
+	setupCandidate := func(tx *store.Tx, itemID, runID string, examining bool) error {
+		req := &run.Request{RunID: runID, ItemID: itemID, LaneID: itemID, Backend: "fixture"}
+		dec := Decision{ItemID: itemID, LaneID: itemID, Action: ActionDispatch, Attempt: 1, RunRequest: req}
+		cand := &Candidate{ItemID: itemID, LaneID: itemID, RunID: runID, HeadSHA: "deadbeef"}
+		pw := &pendingWork{Decision: dec}
+		if err := appendEffect(tx, dispatchStartedKind, runID, pw, at); err != nil {
+			return err
+		}
+		code := 0
+		if err := applyTerminal(tx, run.Record{
+			RunID: runID, ItemID: itemID, LaneID: itemID, Backend: "fixture",
+			State: run.StateExited, ExitCode: &code,
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, candidateReadyKind, runID, cand, at); err != nil {
+			return err
+		}
+		if examining {
+			owner, err := currentLoopOwner()
+			if err != nil {
+				return err
+			}
+			if err := appendEffect(tx, examinationClaimedKind, runID, owner, at); err != nil {
+				return err
+			}
+			if err := appendEffect(tx, examinationOwnerKind, runID, owner, at); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(
+			`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL)
+			 ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`,
+			itemID, run.LaneStateLeased, runID,
+		)
+		return err
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		// item-a is waiting for its gate; item-b is running in its gate.
+		if err := setupCandidate(tx, "item-a", "run-item-a-a1", false); err != nil {
+			return err
+		}
+		if err := setupCandidate(tx, "item-b", "run-item-b-a1", true); err != nil {
+			return err
+		}
+		// item-d has one live ordinary worker running, leaving 1 of 2 slots open.
+		reqD := &run.Request{RunID: "run-item-d-a1", ItemID: "item-d", LaneID: "item-d", Backend: "fixture"}
+		decD := Decision{ItemID: "item-d", LaneID: "item-d", Action: ActionDispatch, Attempt: 1, RunRequest: reqD}
+		if _, err := run.ClaimLease(context.Background(), tx, *reqD, "item-d", at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, reqD.RunID, &pendingWork{Decision: decD}, at)
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		active, err := collectActiveOrdinaryAgents(r, at, works, byRun, nil)
+		if err != nil {
+			return err
+		}
+		if len(active) != 1 || active["run-item-d-a1"] != "item-d" {
+			t.Fatalf("collectActiveOrdinaryAgents = %v, want only run-item-d-a1", active)
+		}
+		return nil
+	})
+
+	lanes := []string{"lane-1", "lane-2"}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
+	if got["item-c"].Action != ActionDispatch || got["item-c"].LaneID != "item-c" {
+		t.Fatalf("item-c = %+v, want dispatch on item-c (finished candidates in gates must not consume running-agent slots)", got["item-c"])
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		answer, err := Why(r, pass, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			if row.Reason == ReasonAgentLimit {
+				t.Fatalf("why row %s reported %s while running ordinary agents < limit: %+v", row.ItemID, ReasonAgentLimit, row)
+			}
+		}
+		return nil
+	})
+}
+
+func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	at := l.cfg.Now().UTC()
+
+	reqA := &run.Request{RunID: "run-item-a-a1", ItemID: "item-a", LaneID: "item-a", Backend: "fixture"}
+	decA := Decision{ItemID: "item-a", LaneID: "item-a", Action: ActionDispatch, Attempt: 1, RunRequest: reqA}
+	candA := &Candidate{ItemID: "item-a", LaneID: "item-a", RunID: reqA.RunID, HeadSHA: "deadbeef"}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, reqA.RunID, &pendingWork{Decision: decA}, at); err != nil {
+			return err
+		}
+		code := 0
+		if err := applyTerminal(tx, run.Record{
+			RunID: reqA.RunID, ItemID: "item-a", LaneID: "item-a", Backend: "fixture",
+			State: run.StateExited, ExitCode: &code,
+			StartedAt: at.Format(time.RFC3339), FinishedAt: at.Format(time.RFC3339),
+		}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, candidateReadyKind, reqA.RunID, candA, at); err != nil {
+			return err
+		}
+		_, err := tx.Exec(
+			`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL)
+			 ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`,
+			"item-a", run.LaneStateLeased, reqA.RunID,
+		)
+		return err
+	})
+
+	lanes := []string{"lane-1"}
+	pass := Pass{Now: at.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	got := planDecisionByItem(t, f, pass, l.cfg.Policy)
+	if got["item-b"].Action != ActionDispatch || got["item-b"].LaneID != "item-b" {
+		t.Fatalf("item-b while item-a awaits gate = %+v, want dispatch on item-b", got["item-b"])
+	}
+
+	// Gate returns item-a to its builder and the builder's next run starts (resumed segment).
+	resumeAt := at.Add(time.Minute)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, run.ResumeKind, reqA.RunID, map[string]any{
+			"run_id":     reqA.RunID,
+			"item_id":    "item-a",
+			"lane_id":    "item-a",
+			"backend":    "fixture",
+			"session_id": "11111111-1111-1111-1111-111111111111",
+			"resumed_at": resumeAt.Format(time.RFC3339),
+		}, resumeAt); err != nil {
+			return err
+		}
+		_, err := run.ClaimLease(context.Background(), tx, *reqA, "item-a", resumeAt)
+		return err
+	})
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		active, err := collectActiveOrdinaryAgents(r, resumeAt, works, byRun, nil)
+		if err != nil {
+			return err
+		}
+		if len(active) != 1 || active[reqA.RunID] != "item-a" {
+			t.Fatalf("collectActiveOrdinaryAgents after builder resume = %v, want %s on item-a", active, reqA.RunID)
+		}
+		return nil
+	})
+
+	pass2 := Pass{Now: resumeAt.Format(time.RFC3339Nano), AvailableLanes: &lanes, ItemWorktrees: true, Build: &l.build}
+	got2 := planDecisionByItem(t, f, pass2, l.cfg.Policy)
+	if got2["item-b"].Action != ActionHold || got2["item-b"].Reason != ReasonAgentLimit || got2["item-b"].DeferredBy != reqA.RunID {
+		t.Fatalf("item-b after builder resume = %+v, want hold/%s deferred by %s", got2["item-b"], ReasonAgentLimit, reqA.RunID)
+	}
+}
