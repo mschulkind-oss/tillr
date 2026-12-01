@@ -111,10 +111,18 @@ The runner records every line as a `run.progress` event while you work.
 printf '%s\n' c1 >> "$TILLR_PROGRESS_FILE"
 ```
 
-Run the narrowest targeted tests that cover the behavior you changed, and leave whole
-repository suites to the landing gate. When a failure is handed to you (a red check, a
-gate log, a triage packet), it already names the failing test: run that test, not the
-whole suite it came from.
+Run the narrowest targeted tests that cover the behavior you changed (in small batches,
+passing `-timeout` to every `go test`), and leave whole repository suites to the landing
+gate. When a failure is handed to you (a red check, a gate log, a triage packet), it
+already names the failing test: run that test, not the whole suite it came from.
+
+If a command may outlive the foreground limit (120s default on Claude Code `Bash`, 600s
+default on Pi `bash`), pass `timeout` on the shell tool (`Bash` in milliseconds up to
+`600000`, never lowercase `bash`; `bash` in seconds). If a command is moved to the
+background, wait for its completion notification or use `Read` on its output file on Claude
+Code, or `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi —
+never poll with `sleep N; cat` or `until [ -s ... ]` loops, and never call `Monitor`
+without loading its schema via `ToolSearch` first.
 
 Never end processes by name or pattern: no `pkill`, no `killall`, no `kill` fed from
 `pgrep`. End only a process you started, by the process ID you recorded when you started it.

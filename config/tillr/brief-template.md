@@ -164,13 +164,22 @@ with SIGTERM, and the trunk went unproved for eight hours. End only a process yo
 started, by the process ID you recorded when you started it.
 
 Replace the module path for another tillr suite. Set `TMPDIR` to this run's scratch
-or pass `--scratch` there. On each iteration, run the narrowest test selection (the
-specific package and targeted `-run` pattern) that covers your change rather than a whole
-module suite:
+or pass `--scratch` there. On each iteration, pass `-timeout` to every `go test` (for
+example `-timeout 60s`) and run the narrowest test selection (the specific package and
+targeted `-run` pattern in small batches, not broad patterns) that covers your change
+rather than a whole module suite:
 
 ```bash
-cd tools/tillr-drain && go test ./drain -run '^TestName$'
+cd tools/tillr-drain && go test -timeout 60s ./drain -run '^TestName$'
 ```
+
+If a command may outlive the foreground limit (120s default on Claude Code `Bash`, 600s
+default on Pi `bash`), pass `timeout` on the shell tool (`Bash` in milliseconds up to
+`600000`, never lowercase `bash`; `bash` in seconds). If a command is moved to the
+background, wait for its completion notification or use `Read` on its output file on Claude
+Code, or `background_task` (`action: "start"`, `completionPolicy: "wake"`, `logs`) on Pi —
+never poll with `sleep N; cat` or `until [ -s ... ]` loops, and never call `Monitor`
+without loading its schema via `ToolSearch` first.
 
 Before committing, run the tests for the behavior you changed and every test in a file
 you edited; leave whole suites to the gate. Never run `just done` in a lane.

@@ -1155,7 +1155,16 @@ func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
 		{
 			name:   "planned-build work",
 			prompt: work.Prompt,
-			wants:  []string{"go test", "-timeout", "small batches"},
+			wants: []string{
+				"go test",
+				"-timeout",
+				"small batches",
+				"Bash",
+				"120s",
+				"Read",
+				"background_task",
+				"ToolSearch",
+			},
 		},
 		{
 			name:   "planned-build verify",
@@ -1165,12 +1174,48 @@ func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
 		{
 			name:   "scout-then-build work",
 			prompt: scoutWork.Prompt,
-			wants:  []string{"go test", "-timeout", "small batches"},
+			wants: []string{
+				"go test",
+				"-timeout",
+				"small batches",
+				"Bash",
+				"120s",
+				"Read",
+				"background_task",
+				"ToolSearch",
+			},
 		},
 	} {
 		for _, want := range tc.wants {
 			if !strings.Contains(tc.prompt, want) {
 				t.Errorf("%s prompt missing %q:\n%s", tc.name, want, tc.prompt)
+			}
+		}
+	}
+}
+
+func TestBuildBriefTemplatesBackgroundWaitAndTimeout(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	for _, rel := range []string{
+		"config/tillr/brief-template.md",
+		"tools/tillr-run/backends/brief-template.md",
+	} {
+		raw, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := string(raw)
+		for _, want := range []string{
+			"go test",
+			"-timeout",
+			"120s",
+			"Bash",
+			"Read",
+			"background_task",
+			"ToolSearch",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s missing %q", rel, want)
 			}
 		}
 	}
