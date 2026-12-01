@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
@@ -105,6 +106,61 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 			}
 			return appendEffect(tx, FixerAttachedKind, id, map[string]any{"item_id": id, "defect_item": id, "reporter": reporter, "allowed_paths": merged, "kept_candidate": false}, l.cfg.Now())
 		case errors.Is(scanErr, sql.ErrNoRows):
+			declared, err := definition.ForReader(tx.Reader())
+			if err != nil {
+				return err
+			}
+			rows, qErr := tx.Query(`
+				SELECT i.item_id, i.state, COALESCE(i.allowed_paths, '[]'), COALESCE(c.text, '')
+				FROM items i
+				LEFT JOIN item_criteria c ON c.item_id = i.item_id AND c.criterion_id = ?
+				WHERE i.item_id LIKE ?
+				ORDER BY i.updated_at ASC, i.item_id ASC`,
+				DefectCriterion, DefectItemPrefix+"%")
+			if qErr != nil {
+				return readFailure(qErr)
+			}
+			type openDefect struct {
+				itemID, state, fence, criterion string
+			}
+			var candidates []openDefect
+			for rows.Next() {
+				var d openDefect
+				if sErr := rows.Scan(&d.itemID, &d.state, &d.fence, &d.criterion); sErr != nil {
+					rows.Close()
+					return readFailure(sErr)
+				}
+				candidates = append(candidates, d)
+			}
+			if rErr := rows.Err(); rErr != nil {
+				rows.Close()
+				return readFailure(rErr)
+			}
+			rows.Close()
+			evidence := o.Field("EVIDENCE")
+			for _, d := range candidates {
+				if finishedState(declared.Parsed, d.state) {
+					continue
+				}
+				var old []string
+				if err := json.Unmarshal([]byte(d.fence), &old); err != nil {
+					continue
+				}
+				oldCmd, oldEvidence, ok := triage.ExtractDefectCommandAndEvidence(d.criterion)
+				if !ok || !triage.SameToolingDefect(oldCmd, old, oldEvidence, command, paths, evidence) {
+					continue
+				}
+				merged := TrunkFixerFenceWithGate(old, paths, l.fixerGateCodePaths())
+				raw, err := json.Marshal(merged)
+				if err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, string(raw), d.itemID); err != nil {
+					return err
+				}
+				id = d.itemID
+				return appendEffect(tx, FixerAttachedKind, d.itemID, map[string]any{"item_id": d.itemID, "defect_item": d.itemID, "reporter": reporter, "allowed_paths": merged, "kept_candidate": false}, l.cfg.Now())
+			}
 		default:
 			return readFailure(scanErr)
 		}

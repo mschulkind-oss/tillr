@@ -1560,7 +1560,7 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 	defer db.Close()
 	options := receipt.Options
 	options.At = l.cfg.Now()
-	return db.WriteTx(ctx, func(tx *store.Tx) error {
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := bindSavedJudge(tx.Reader(), c, receipt, &options); err != nil {
 			return err
 		}
@@ -1571,7 +1571,11 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 			return err
 		}
 		return endItemUnfinishedRunsInTx(ctx, tx, c.ItemID, c.RunID, l.cfg.Now().UTC())
-	})
+	}); err != nil {
+		return err
+	}
+	l.signalTrunkProofWake()
+	return nil
 }
 
 // Reject the old report-only finding protocol and report citations as verifier-form

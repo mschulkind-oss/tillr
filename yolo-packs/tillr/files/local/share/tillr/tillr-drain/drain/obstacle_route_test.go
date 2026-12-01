@@ -473,3 +473,187 @@ func TestRouteObstaclePlainCommandHoldsForOperator(t *testing.T) {
 		return nil
 	})
 }
+
+func TestToolingObstaclesWithSameToolAndErrorTextShareOneDefectItem(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	idA := fileFixtureRequestWith(t, f, "First item hitting broken go shim\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	idB := fileFixtureRequestWith(t, f, "Second item hitting broken go shim\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	steps := &obstacleRequestSteps{
+		t: t, f: f,
+		report: func(req run.Request) (string, *landingOffer) {
+			if req.ItemID == idA {
+				return wrapExtractedReport(req.RunID,
+					"OBSTACLE: tooling\n"+
+						"COMMAND: go version\n"+
+						"EVIDENCE:\nmise ERROR shim fallback recursion detected for go: /workspace/.tillr/lanes/"+idA+"/scratch/"+req.RunID+"/shims/bin/go keeps resolving back through mise.\n"+
+						"PATHS: tools/tillr-run/shims/bin/go, tools/tillr-run/shims/lib/go.sh\n"+
+						"RESULT: blocked\n"), nil
+			}
+			return wrapExtractedReport(req.RunID,
+				"OBSTACLE: tooling\n"+
+					"COMMAND: just format\n"+
+					"EVIDENCE:\nmise ERROR shim fallback recursion detected for go: /workspace/.tillr/lanes/"+idB+"/scratch/"+req.RunID+"/shims/bin/go keeps resolving back through mise.\n"+
+					"PATHS: tools/tillr-run/shims/lib/go.sh\n"+
+					"RESULT: blocked\n"), nil
+		},
+	}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 8; i++ {
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+		var blockedCount int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM items WHERE item_id IN (?, ?) AND state = ?`, idA, idB, StateBlocked).Scan(&blockedCount)
+		})
+		if blockedCount == 2 {
+			break
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id, allowed_paths FROM items WHERE item_id LIKE 'defect-%'`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		var defects []string
+		var allowed string
+		for rows.Next() {
+			var id, ap string
+			if err := rows.Scan(&id, &ap); err != nil {
+				return err
+			}
+			defects = append(defects, id)
+			allowed = ap
+		}
+		if len(defects) != 1 {
+			t.Fatalf("got %d defect items %v, want 1", len(defects), defects)
+		}
+		defectID := defects[0]
+		if !strings.Contains(allowed, "tools/tillr-run/shims/bin/go") || !strings.Contains(allowed, "tools/tillr-run/shims/lib/go.sh") {
+			t.Fatalf("defect %s allowed_paths = %s, want both shim paths", defectID, allowed)
+		}
+		for _, id := range []string{idA, idB} {
+			var state string
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, id).Scan(&state); err != nil {
+				return err
+			}
+			waiting, _, err := item.ReadWaitingOn(r, id)
+			if err != nil {
+				return err
+			}
+			if state != StateBlocked || waiting == nil || waiting.Waiter != "item:"+defectID {
+				t.Fatalf("%s: state=%q waiting=%+v, want blocked on item:%s", id, state, waiting, defectID)
+			}
+			var edges int
+			if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=? AND blocked_by=?`, id, defectID).Scan(&edges); err != nil {
+				return err
+			}
+			if edges != 1 {
+				t.Fatalf("%s: item_edges to %s = %d, want 1", id, defectID, edges)
+			}
+		}
+		return nil
+	})
+}
+
+func TestRaisingItemDispatchedAgainInPassAfterDefectLands(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	l.gatePolicy.LaneBase = "tip"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	id := fileFixtureRequestWith(t, f, "Fix feature after tooling is repaired\n", "build", item.SingleWorkerWorkflow, requestFence, false)
+	defectFixed := false
+	var defectID string
+	steps := &obstacleRequestSteps{
+		t: t, f: f,
+		report: func(req run.Request) (string, *landingOffer) {
+			if strings.HasPrefix(req.ItemID, DefectItemPrefix) {
+				defectID = req.ItemID
+				target := l.laneTarget(req.LaneID)
+				if err := os.MkdirAll(filepath.Join(target, "tools/foo"), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(target, "tools/foo/bar.go"), []byte("package foo\n"), 0644); err != nil {
+					t.Fatal(err)
+				}
+				runGit(t, target, "add", "tools/foo/bar.go")
+				runGit(t, target, "commit", "-qm", "fix tool")
+				defectFixed = true
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			}
+			if !defectFixed {
+				return wrapExtractedReport(req.RunID,
+					"OBSTACLE: tooling\n"+
+						"COMMAND: go test ./tools/foo/...\n"+
+						"EVIDENCE: broken tool\n"+
+						"PATHS: tools/foo/bar.go\n"+
+						"RESULT: blocked\n"), nil
+			}
+			target := l.laneTarget(req.LaneID)
+			if err := os.WriteFile(filepath.Join(target, "a.go"), []byte("package a\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, target, "add", "a.go")
+			runGit(t, target, "commit", "-qm", "complete item")
+			return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+		},
+	}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+
+	// Advance until the defect item lands.
+	for i := 0; i < 12; i++ {
+		if _, err := l.pass(ctx, result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+		if defectID != "" && itemStateOf(t, f.storePath, defectID) == StateLanded {
+			break
+		}
+	}
+	if defectID == "" || itemStateOf(t, f.storePath, defectID) != StateLanded {
+		var refs []string
+		fixtureRead(t, f, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT kind, object_id, payload FROM events WHERE kind IN (?, ?, ?) ORDER BY seq`, RefusalKind, GateVerdictKind, "land.landing")
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var k, o, p string
+				_ = rows.Scan(&k, &o, &p)
+				refs = append(refs, k+":"+o+":"+p)
+			}
+			return nil
+		})
+		t.Fatalf("defect item %q state=%q did not land; runs=%v events=%v", defectID, itemStateOf(t, f.storePath, defectID), steps.runs, refs)
+	}
+	runsBeforePass := len(steps.runs)
+
+	// In the very next pass after the defect lands, the raising item must be dispatched again.
+	if _, err := l.pass(ctx, result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	var redispatched bool
+	for _, r := range steps.runs[runsBeforePass:] {
+		if strings.HasPrefix(r, "run-"+id+"-") {
+			redispatched = true
+			break
+		}
+	}
+	if !redispatched {
+		t.Fatalf("raising item %s was not dispatched in the pass after %s landed; new runs=%v", id, defectID, steps.runs[runsBeforePass:])
+	}
+}

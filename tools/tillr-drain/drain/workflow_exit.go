@@ -180,5 +180,6 @@ func (l *Loop) completeItem(ctx context.Context, c Candidate) error {
 	if err := l.cfg.Steps.ItemState(ctx, c.ItemID, c.RunID, StateLanded); err != nil {
 		return err
 	}
+	l.signalTrunkProofWake()
 	return l.endItemUnfinishedRuns(ctx, c.ItemID, c.RunID)
 }

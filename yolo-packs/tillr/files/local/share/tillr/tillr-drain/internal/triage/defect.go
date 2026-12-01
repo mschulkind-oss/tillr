@@ -3,6 +3,8 @@ package triage
 import (
 	"crypto/sha256"
 	"fmt"
+	"path"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -74,6 +76,83 @@ func Clip(text string, limit int) string {
 // failure its evidence shows no longer reproduces.
 func DefectCriterionText(command, evidence, sourceItem string) string {
 	return fmt.Sprintf("`%s` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item %s:\n\n%s", command, sourceItem, Clip(evidence, DefectEvidenceLimit))
+}
+
+var (
+	laneScratchPathRe  = regexp.MustCompile(`/lanes/[^/\s]+/scratch/[^/\s]+`)
+	laneWorktreePathRe = regexp.MustCompile(`/lanes/[^/\s]+/worktree`)
+)
+
+// ToolingCommandName extracts the leading tool name from a command string, skipping
+// leading environment variable assignments and stripping any directory prefix.
+func ToolingCommandName(command string) string {
+	for _, field := range strings.Fields(command) {
+		tok := strings.Trim(field, "`\"'")
+		if tok == "" {
+			continue
+		}
+		if eq := strings.IndexByte(tok, '='); eq > 0 && !strings.Contains(tok[:eq], "/") {
+			continue
+		}
+		return path.Base(tok)
+	}
+	return ""
+}
+
+// NormalizeToolingError normalizes a tooling obstacle's error text for deduplication:
+// lane-specific scratch and worktree paths are canonicalized and whitespace runs collapsed.
+func NormalizeToolingError(evidence string) string {
+	s := strings.ReplaceAll(evidence, "\r\n", "\n")
+	s = laneScratchPathRe.ReplaceAllString(s, "/lanes/<lane>/scratch/<run>")
+	s = laneWorktreePathRe.ReplaceAllString(s, "/lanes/<lane>/worktree")
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// ExtractDefectCommandAndEvidence parses the command and evidence out of a defect
+// criterion formatted by DefectCriterionText.
+func ExtractDefectCommandAndEvidence(criterionText string) (command, evidence string, ok bool) {
+	const mid = "` completes, and the failure below no longer reproduces. Evidence from the tooling obstacle on item "
+	if !strings.HasPrefix(criterionText, "`") {
+		return "", "", false
+	}
+	rest := criterionText[1:]
+	idx := strings.Index(rest, mid)
+	if idx < 0 {
+		return "", "", false
+	}
+	command = rest[:idx]
+	afterMid := rest[idx+len(mid):]
+	sep := strings.Index(afterMid, ":\n\n")
+	if sep < 0 {
+		return "", "", false
+	}
+	evidence = strings.TrimSuffix(afterMid[sep+3:], " [clipped]")
+	return command, evidence, true
+}
+
+// SameToolingDefect reports whether two tooling obstacles describe the same broken-tool
+// error: they share a non-empty normalized error text and either share at least one
+// normalized tool path or invoke the same leading tool name.
+func SameToolingDefect(cmd1 string, paths1 []string, err1 string, cmd2 string, paths2 []string, err2 string) bool {
+	ne1 := NormalizeToolingError(err1)
+	ne2 := NormalizeToolingError(err2)
+	if ne1 == "" || ne2 == "" || ne1 != ne2 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, p := range paths1 {
+		if p = strings.TrimSpace(p); p != "" {
+			seen[p] = true
+		}
+	}
+	for _, p := range paths2 {
+		if p = strings.TrimSpace(p); p != "" && seen[p] {
+			return true
+		}
+	}
+	t1 := ToolingCommandName(cmd1)
+	t2 := ToolingCommandName(cmd2)
+	return t1 != "" && t1 == t2
 }
 
 // IsGeneratedItem answers whether the loop or sync generated the item rather than anyone
