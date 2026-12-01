@@ -209,6 +209,22 @@ INSERT INTO delivery_events VALUES ('d2', 'observed');
 	if code != 0 || strings.TrimSpace(out.String()) != `["t1"]` {
 		t.Fatalf("unexpected --owed-wakes output: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
+
+	missingPath := filepath.Join(dir, "missing.sqlite")
+	out.Reset()
+	errBuf.Reset()
+	code = RunStopAtGap([]string{"--owed-wakes", "4242", "500"}, []string{"PI_BACKGROUND_TASK_JOURNAL=" + missingPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != "null" || !strings.Contains(errBuf.String(), missingPath) {
+		t.Fatalf("expected null on stdout and path %q on stderr, got code=%d out=%q err=%q", missingPath, code, out.String(), errBuf.String())
+	}
+
+	corruptPath := filepath.Join(dir, "corrupt.sqlite")
+	if err := os.WriteFile(corruptPath, []byte("not sqlite"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, reason := OwedWakesReason(corruptPath, 4242, 500); !strings.Contains(reason, corruptPath) || !strings.Contains(reason, "cannot query instances") {
+		t.Fatalf("expected reason naming %q and query failure, got %q", corruptPath, reason)
+	}
 }
 
 func TestBuildAgentDirHelpers(t *testing.T) {

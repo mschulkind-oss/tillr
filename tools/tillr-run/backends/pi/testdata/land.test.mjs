@@ -534,3 +534,65 @@ test('no_change validates clean base and finding, parks offer, and rejects repea
   noChangeTool({ registerTool: (v) => { registered = v; } });
   assert.equal(registered.name, 'no_change');
 });
+
+test('unreadable journal fails land and obstacle with journal path and reason, writes adapter-fault, and stops keep-going nudges', async (t) => {
+  const { cwd, base, change, offer } = landFixture(t);
+  const dir = join(cwd, '..');
+  const journal = join(dir, 'journal.sqlite');
+  writeFileSync(journal, 'not a sqlite database\n');
+  writeFileSync(join(dir, 'brief.md'), '# brief\n');
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  change();
+  Object.assign(process.env, {
+    YOLO_DURABLE_DIR: dir,
+    TILLR_GOAL_BASE: base,
+    TILLR_CALL_SUSPENDS: '1',
+    TILLR_RUN_BIN: tillrRunBin(),
+    BOARD_DRAIN_BRIEF: join(dir, 'brief.md'),
+    PI_BACKGROUND_TASK_JOURNAL: journal,
+  });
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const tools = {};
+  const handlers = {};
+  landTool({ on() {}, registerTool: (v) => { tools.land = v; } });
+  obstacleTool({ on() {}, registerTool: (v) => { tools.obstacle = v; } });
+  keepGoing({
+    on: (name, fn) => { handlers[name] = fn; },
+    exec: async () => ({ code: 0, stdout: '', stderr: '' }),
+  });
+
+  // Actionable refusal (e.g. uncommitted file) still triggers keep-going nudge and writes no adapter-fault.
+  writeFileSync(join(cwd, 'dirty.txt'), 'x\n');
+  let settled = await settle(tools.land.execute('call-dirty', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.match(settled.error.message, /dirty\.txt/);
+  assert.equal(existsSync(join(dir, 'adapter-fault.json')), false);
+  handlers.agent_end({ messages: [{ role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'stopped' }] }] });
+  let nudge = await handlers.agent_before_settle({ outcome: 'completed', entries: [] });
+  assert.equal(nudge?.continue, true);
+  assert.match(nudge.entries[0].content, /ended without calling `land` or `obstacle`/);
+  rmSync(join(cwd, 'dirty.txt'));
+
+  // Unreadable journal: land still refuses, names the journal path and reason, writes adapter-fault.json, and keep-going stops nudging.
+  settled = await settle(tools.land.execute('call-land', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.equal(existsSync(offer), false);
+  assert.ok(settled.error.message.includes(journal), `expected journal path ${journal} in error: ${settled.error.message}`);
+  assert.match(settled.error.message, /not a database|cannot (?:open|query) journal/i);
+
+  const faultPath = join(dir, 'adapter-fault.json');
+  assert.equal(existsSync(faultPath), true, 'adapter-fault.json should be written');
+  const fault = JSON.parse(readFileSync(faultPath, 'utf8'));
+  assert.equal(fault.call_id, 'call-land');
+  assert.ok(String(fault.detail).includes(journal), `expected journal path in fault detail: ${fault.detail}`);
+
+  nudge = await handlers.agent_before_settle({ outcome: 'completed', entries: [] });
+  assert.equal(nudge, undefined, 'keep-going must not nudge after adapter-fault.json is written');
+
+  // obstacle also refuses with journal path and reason.
+  settled = await settle(tools.obstacle.execute('call-obs', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.equal(existsSync(offer), false);
+  assert.ok(settled.error.message.includes(journal), `expected journal path ${journal} in obstacle error: ${settled.error.message}`);
+});

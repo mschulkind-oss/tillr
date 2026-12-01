@@ -769,6 +769,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		payload.State = StateExited
 		payload.ExitCode = &code
 		payload.EndCause = EndAdapterFault
+		if detail, _ := monitor.fault["detail"].(string); strings.TrimSpace(detail) != "" {
+			payload.AdapterFault = strings.TrimSpace(detail)
+		} else if kind, _ := monitor.fault["kind"].(string); strings.TrimSpace(kind) != "" {
+			payload.AdapterFault = strings.TrimSpace(kind)
+		}
 		fault := map[string]any{"run_id": req.RunID}
 		for k, v := range monitor.fault {
 			fault[k] = v

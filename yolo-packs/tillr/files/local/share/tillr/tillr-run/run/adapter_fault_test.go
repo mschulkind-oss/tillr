@@ -40,6 +40,19 @@ func TestAnAdapterFaultRecordEndsTheRunAsAnAdapterFaultWithOneEvent(t *testing.T
 	}
 }
 
+func TestAnAdapterFaultRecordCarriesDetailOnRecord(t *testing.T) {
+	s, root := leaseFixture(t)
+	script := `printf '{"kind":"owed-wakes-unanswered","call_id":"toolu_2","detail":"cannot open journal /tmp/j.sqlite: file is not a database"}' > "$YOLO_DURABLE_DIR/adapter-fault.json"; sleep 60`
+	_, err := run.Exec(context.Background(), s, run.Request{RunID: "run-fault-detail", LaneID: "lane-fault-detail", Backend: "fixture", Command: []string{"/bin/sh", "-c", script}, WorkingDir: "."}, run.ExecOptions{LaneRoot: filepath.Join(root, "lanes"), Now: time.Now().UTC()})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	got := statusRun(t, s, "run-fault-detail")
+	if got.EndCause != run.EndAdapterFault || !strings.Contains(got.AdapterFault, "/tmp/j.sqlite") {
+		t.Fatalf("cause=%q adapter_fault=%q, want adapter-fault naming /tmp/j.sqlite", got.EndCause, got.AdapterFault)
+	}
+}
+
 func TestExecRefusesUnresolvedAdapterAsFailedToStart(t *testing.T) {
 	s, root := leaseFixture(t)
 	backendsDir := filepath.Join(t.TempDir(), "backends")

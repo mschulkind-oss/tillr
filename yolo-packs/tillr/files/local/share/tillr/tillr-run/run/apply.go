@@ -176,6 +176,9 @@ type Record struct {
 	// ProviderError is the provider's message when the run ended for EndProviderError, and
 	// is carried only by such a run.
 	ProviderError string `json:"provider_error,omitempty"`
+	// AdapterFault is the adapter's fault detail when the run ended for EndAdapterFault,
+	// and is carried only by such a run.
+	AdapterFault string `json:"adapter_fault,omitempty"`
 	// LoopRecovery summarizes in-run loop recoveries pi performed during the session.
 	LoopRecovery *LoopRecovery `json:"loop_recovery,omitempty"`
 	// ExtensionSet records which Pi extension set (agent dir and content key or held
@@ -408,6 +411,9 @@ func checkRecord(payload Record) error {
 	}
 	if payload.EndCause != EndProviderError && payload.ProviderError != "" {
 		return Usagef("a provider_error requires the provider-error end cause")
+	}
+	if payload.EndCause != EndAdapterFault && payload.AdapterFault != "" {
+		return Usagef("an adapter_fault requires the adapter-fault end cause")
 	}
 	if payload.LoopRecovery != nil && payload.LoopRecovery.Count <= 0 {
 		return Usagef("a loop_recovery requires a positive count")

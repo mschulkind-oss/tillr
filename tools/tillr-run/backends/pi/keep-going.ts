@@ -26,9 +26,65 @@
 // "RESULT: failed" and "no blocker established" after one to five read-only commands. In
 // an interactive session a human says "continue"; an unattended run had nobody to say it.
 
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+export function queryOwedWakes(since: number, verb = "offering"): string[] {
+	const result = spawnSync(
+		process.env.TILLR_RUN_BIN || "tillr-run",
+		["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)],
+		{ encoding: "utf8" },
+	);
+	if (result.error) {
+		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${result.error.message}`);
+	}
+	const stderr = String(result.stderr ?? "").trim();
+	if (result.status !== 0) {
+		const detail = stderr || String(result.stdout ?? "").trim() || `exit ${result.status}`;
+		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${detail}`);
+	}
+	let wakes: unknown;
+	try {
+		wakes = JSON.parse(String(result.stdout ?? ""));
+	} catch (error: any) {
+		const detail = stderr || error?.message || "invalid JSON";
+		throw new Error(`Cannot determine whether this Pi session owes a background task wake: ${detail}`);
+	}
+	if (!Array.isArray(wakes)) {
+		throw new Error(
+			stderr
+				? `Cannot determine whether this Pi session owes a background task wake: ${stderr}`
+				: `Cannot determine whether this Pi session owes a background task wake; check its journal before ${verb}.`,
+		);
+	}
+	return wakes;
+}
+
+export function writeAdapterFault(durable: string, callId: string, kind: string, detail: string, transcript = ""): void {
+	if (!durable) return;
+	const path = join(durable, "adapter-fault.json");
+	if (existsSync(path)) return;
+	const runId = process.env.BOARD_DRAIN_RUN || process.env.TILLR_RUN_ID || "";
+	const sessionId = process.env.BOARD_DRAIN_SESSION || "";
+	const record: Record<string, string> = {
+		kind,
+		call_id: callId,
+		detail,
+		at: new Date().toISOString(),
+	};
+	if (runId) record.run_id = runId;
+	if (sessionId) record.session_id = sessionId;
+	if (transcript) record.transcript = transcript;
+	const temp = `${path}.${randomUUID()}`;
+	try {
+		writeFileSync(temp, JSON.stringify(record) + "\n", { mode: 0o600, flag: "wx" });
+		renameSync(temp, path);
+	} finally {
+		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
+	}
+}
 
 export type Footer = "done" | "blocked" | "failed" | "trunk-broken" | "no_change";
 
@@ -414,6 +470,8 @@ export default function keepGoing(pi: any) {
 		for (const message of event?.messages ?? []) if (message?.role === "assistant") last = message;
 	});
 	pi.on("agent_before_settle", async (event: any) => {
+		const durable = process.env.YOLO_DURABLE_DIR;
+		if (durable && existsSync(join(durable, "adapter-fault.json"))) return;
 		const pause = process.env.TILLR_PAUSE_REQUEST;
 		if (process.env.TILLR_CALL_SUSPENDS === "1") {
 			if ((pause && existsSync(pause)) || last?.stopReason !== "stop" ||

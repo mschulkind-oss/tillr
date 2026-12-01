@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
 
 function readRecord(path: string) {
 	try {
@@ -69,7 +70,13 @@ export function executeLand(
 	const refusal = state?.refused?.find((entry: { commit: string; report_only?: boolean }) =>
 		entry.commit === commit && entry.report_only !== true);
 	if (refusal) throw new Error(`This commit was already refused. A new commit is required.\n${refusal.answer}`);
-	const wakes = owedWakes();
+	let wakes: string[];
+	try {
+		wakes = owedWakes();
+	} catch (error: any) {
+		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+		throw error;
+	}
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
 
 	const temp = `${path}.${randomUUID()}`;
@@ -94,12 +101,8 @@ export default function land(pi: any) {
 		async execute(callId: string, _args: Record<string, never>, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => {
-					const raw = execFileSync(process.env.TILLR_RUN_BIN || "tillr-run", ["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)], { encoding: "utf8" });
-					const wakes = JSON.parse(raw);
-					if (!Array.isArray(wakes)) throw new Error("Cannot determine whether this Pi session owes a background task wake; check its journal before offering.");
-					return wakes;
-				}, (id) => ctx.sessionManager.getBranch().some((entry) =>
+			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering"),
+				(id) => ctx.sessionManager.getBranch().some((entry) =>
 					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},
 	});

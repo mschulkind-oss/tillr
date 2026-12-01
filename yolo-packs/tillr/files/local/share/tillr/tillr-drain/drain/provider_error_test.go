@@ -109,6 +109,7 @@ func TestAdapterFaultNodeHoldsTheItemOnTheFirstEnding(t *testing.T) {
 	runGit(t, l.laneTarget(d.LaneID), "reset", "--hard", base)
 	rec := providerErrorRecord(d.RunRequest.RunID, d.ItemID, d.LaneID, "fixture", nil)
 	rec.EndCause, rec.ProviderError = run.EndAdapterFault, ""
+	rec.AdapterFault = "cannot open journal /tmp/missing.sqlite: no such file"
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	result := &LoopResult{}
 	if handled, err := l.settleNode(ctx, d, rec, "", base, result, false); err != nil || !handled {
@@ -124,6 +125,9 @@ func TestAdapterFaultNodeHoldsTheItemOnTheFirstEnding(t *testing.T) {
 		}
 		if got := faults[d.ItemID].Reason; got != ReasonInfrastructureRepeat {
 			t.Errorf("item fault reason = %q, want %q", got, ReasonInfrastructureRepeat)
+		}
+		if detail := faults[d.ItemID].Detail; !strings.Contains(detail, "/tmp/missing.sqlite") {
+			t.Errorf("item fault detail = %q, want journal path /tmp/missing.sqlite", detail)
 		}
 		return nil
 	})

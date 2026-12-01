@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, SEAT_NEEDS_ATTEMPT } from "./keep-going.ts";
+import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakes, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
 
 function readRecord(path: string) {
 	try {
@@ -107,7 +107,13 @@ export function executeObstacle(
 	if (obstacle.kind === "seat" && !attempted()) {
 		throw new Error(SEAT_NEEDS_ATTEMPT);
 	}
-	const wakes = owedWakes();
+	let wakes: string[];
+	try {
+		wakes = owedWakes();
+	} catch (error: any) {
+		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+		throw error;
+	}
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling obstacle: ${wakes.join(", ")}.`);
 
 	const temp = `${path}.${randomUUID()}`;
@@ -150,13 +156,9 @@ export default function obstacle(pi: any) {
 		async execute(callId: string, args: ObstacleArgs, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => {
-				const raw = execFileSync(process.env.TILLR_RUN_BIN || "tillr-run", ["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)], { encoding: "utf8" });
-				const wakes = JSON.parse(raw);
-				if (!Array.isArray(wakes)) throw new Error("Cannot determine whether this Pi session owes a background task wake; check its journal before reporting an obstacle.");
-				return wakes;
-			}, (id) => ctx.sessionManager.getBranch().some((entry) =>
-				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
+			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "reporting an obstacle"),
+				(id) => ctx.sessionManager.getBranch().some((entry) =>
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},
 	});
 }

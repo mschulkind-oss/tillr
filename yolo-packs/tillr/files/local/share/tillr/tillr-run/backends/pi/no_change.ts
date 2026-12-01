@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
 
 function readRecord(path: string) {
 	try { return JSON.parse(readFileSync(path, "utf8")); }
@@ -42,7 +43,13 @@ export function executeNoChange(
 	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return park;
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 
-	const wakes = owedWakes();
+	let wakes: string[];
+	try {
+		wakes = owedWakes();
+	} catch (error: any) {
+		writeAdapterFault(durable, callId, "owed-wakes-unanswered", error?.message ? String(error.message) : String(error), transcript);
+		throw error;
+	}
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling no_change: ${wakes.join(", ")}.`);
 
 	const finding = validateNoChangeArgs(args);
@@ -88,13 +95,9 @@ export default function noChange(pi: any) {
 		async execute(callId: string, args: NoChangeArgs, _signal: unknown, _update: unknown, ctx: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			return executeNoChange(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => {
-				const raw = execFileSync(process.env.TILLR_RUN_BIN || "tillr-run", ["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)], { encoding: "utf8" });
-				const wakes = JSON.parse(raw);
-				if (!Array.isArray(wakes)) throw new Error("Cannot determine whether this Pi session owes a background task wake; check its journal before calling no_change.");
-				return wakes;
-			}, (id) => ctx.sessionManager.getBranch().some((entry: any) =>
-				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
+			return executeNoChange(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "calling no_change"),
+				(id) => ctx.sessionManager.getBranch().some((entry: any) =>
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},
 	});
 }
