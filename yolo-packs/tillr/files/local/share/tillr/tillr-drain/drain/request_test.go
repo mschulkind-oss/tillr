@@ -1268,3 +1268,63 @@ func TestRequestPlannedVerifyCallSuspendsEndToEnd(t *testing.T) {
 		return nil
 	})
 }
+
+func TestClassifyBriefFramesRequestWordsAsMaterialToClassify(t *testing.T) {
+	f, l := generatedFixture(t)
+	l.cfg.Policy.Seats["classify"] = "fixture"
+	if err := os.MkdirAll(filepath.Join(f.root, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "upstream/pi patch/pi\n")
+	orders := "Edit docs/notes.md to document the new flag and commit your change.\n"
+	id := fileFixtureRequestWith(t, f, orders, "build", item.SingleWorkerWorkflow, nil, false)
+	d := planFor(t, l, id)
+	if d.Action != ActionDispatch || d.Seat != "classify" || d.Workflow == nil {
+		t.Fatalf("expected classify dispatch, got %+v", d)
+	}
+	node := d.Workflow.Stages[d.NodeIndex]
+	if node.ID != "classify" || node.Seat != "classify" {
+		t.Fatalf("expected classify node, got %+v", node)
+	}
+	s := &LaneStager{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+	spec := StageSpec{
+		ItemID:     d.ItemID,
+		LaneID:     d.LaneID,
+		RunID:      d.RunRequest.RunID,
+		Backend:    d.RunRequest.Backend,
+		WorkingDir: WorktreeDir,
+		BaseSHA:    runGit(t, f.root, "rev-parse", TrunkRef),
+		Node:       &node,
+	}
+	if err := s.Stage(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(f.laneRoot, d.LaneID, BriefFile)
+	if err := probePreflight(t, briefPath); err != nil {
+		t.Fatalf("preflight refused classify brief: %v", err)
+	}
+	raw, err := os.ReadFile(briefPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := string(raw)
+	suffix := requestWordsSuffix([]byte(orders))
+	wordsIdx := strings.Index(brief, suffix)
+	if wordsIdx < 0 {
+		t.Fatalf("classify brief missing saved request words suffix:\n%s", brief)
+	}
+	beforeWords := brief[:wordsIdx]
+	if strings.Contains(beforeWords, "Do what they ask") {
+		t.Errorf("classify brief tells classify step to carry out the request words:\n%s", beforeWords)
+	}
+	for _, want := range []string{
+		"describe work for a later step",
+		"only to be classified",
+		"whole output is the delivery description and the result line",
+		"change no file",
+	} {
+		if !strings.Contains(beforeWords, want) {
+			t.Errorf("classify brief before saved words lacks %q:\n%s", want, beforeWords)
+		}
+	}
+}
