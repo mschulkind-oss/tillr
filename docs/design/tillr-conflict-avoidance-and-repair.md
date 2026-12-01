@@ -289,47 +289,47 @@ Layered onto `eab5370855` + `347d54ef07` across the 2026-11-25 workload:
 
 ## 6. Open Questions
 
-1. 💬 **OQ-CAR1: How should hot files (`docs/design/tillr-utility-contracts.md` and gate edge declarations) be split versus serialized in the queue (`Option 4`)?**
+1. 💬 **OQ-CAR1: Should we split the shared utility contracts document and test-edge map, or serialize concurrent edits in the queue?**
 
-   On 2026-11-25, [`docs/design/tillr-utility-contracts.md`](./tillr-utility-contracts.md) appeared in `9` of the `22` conflicts (`10` including [`tillr-utility-contracts/tillr-run.md`](./tillr-utility-contracts/tillr-run.md)) because every utility's contract item edited the parent file's shared Decision Ledger and reach-in/slice tables, even though per-utility files already live under `docs/design/tillr-utility-contracts/<utility>.md`. Meanwhile, individual gate checks already live in separate `tools/gate/checks/<id>.json` files, while `tools/gate/go-test-edges.json` appeared in `3` conflicts. Exact-file queue serialization (`CAR-B3`, `D-SPS1`–`D-SPS7`) prevents conflicts on any shared file, but serializing [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) forces otherwise independent Go utilities (`tillr-run`, `tillr-loop`, `tillr-roll`, `tillr-drain`) to wait on one another in the queue.
+   On November 25, the shared utility contracts document appeared in 9 of 22 landing conflicts because every utility task edited the same parent ledger and slice tables, even though separate per-utility contract files already exist. Meanwhile, individual gate checks already live in their own files, while the Go test-edge map appeared in 3 conflicts. Holding overlapping tasks in the queue prevents conflicts on any shared file, but keeping the utility contracts document as one file forces independent Go utilities to wait on each other.
 
-   - **A — Split `docs/design/tillr-utility-contracts.md`'s per-utility tables into `docs/design/tillr-utility-contracts/<utility>.md`, and serialize remaining shared files (`go-test-edges.json`, `watch/*.go`) via `livePaths`.** Each utility's `D-UC*` ledger rows, reach-ins, and build-slice status live in its own `docs/design/tillr-utility-contracts/<utility>.md` file; the parent document keeps only the cross-utility rules (`R-UC1`, `D-UC1`–`D-UC15`) and links to the thirteen utility files. Independent utility builds run in parallel with zero conflicts, while `go-test-edges.json` stays a single file serialized by `livePaths`.
-   - **B — Queue serialization only (`livePaths`), with no document or file splits.** Leave `docs/design/tillr-utility-contracts.md` and `tools/gate/go-test-edges.json` as single files; `CAR-B3` holds a second writer in `ReasonPathHeld` until the first lands. Zero doc churn, at the cost of serializing concurrent utility-contract items.
-   - **C — Split both `docs/design/tillr-utility-contracts.md` (as in A) and `tools/gate/go-test-edges.json` (into `tools/gate/edges/<module>.json` fragments merged by `tillr-gate go-affected`).** Removes cross-module queue holds on `go-test-edges.json` as well, at the cost of changing [`tools/tillr-gate/goaffected/`](../../tools/tillr-gate/goaffected/) and edge-lint tests to load a directory of edge files.
+   - **A — Split the utility contracts document and serialize the remaining shared files.** Move each utility's ledger rows, cross-tool boundaries, and build-slice tables into its own per-utility contract file, keeping only cross-utility rules and links in the parent document, while holding concurrent edits to the Go test-edge map and other shared files in the queue.
+   - **B — Serialize all shared files in the queue without splitting documents.** Keep both the utility contracts document and the Go test-edge map as single files, holding a second overlapping task in the queue until the first one lands.
+   - **C — Split both the utility contracts document and the Go test-edge map.** Move per-utility contract tables into their own files as in A, and also split the Go test-edge map into per-module files so changes to different Go modules never wait on each other in the queue.
 
-   <!-- vantage: question id=OQ-CAR1 leaning="A — per-utility contract sub-documents already exist, and moving per-utility ledger/slice rows into them removes 9 of 22 conflicts without serializing unrelated utility builds or changing goaffected's edge loader." -->
+   <!-- vantage: question id=OQ-CAR1 leaning="A (Split the utility contracts document and serialize the remaining shared files) — per-utility contract files already exist, so moving their tables out eliminates nearly half of the observed conflicts without changing how the test runner loads edge files." -->
 
-   _Leaning:_ A — per-utility contract sub-documents already exist, and moving per-utility ledger/slice rows into them removes 9 of 22 conflicts without serializing unrelated utility builds or changing `goaffected`'s edge loader.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-CAR2: Should the drain also run a gate-entry pairwise `git merge-tree` check against already-gating candidates (`Option 3`), or omit it once `livePaths` (`Option 4`), `347d54ef07`, `Option 2`, and `Option 5` are in place?**
-
-   When a fast newcomer edits an undeclared file already touched by a slow Go candidate currently in `Loop.verify` (as in `#20`, where a `3.0m` gate on `variables_test.go` leapfrogged `8fdabc44ba-a4-n3`'s `38.4m` gate), `livePaths` misses the undeclared path. Checking `git merge-tree --write-tree` at gate entry against `l.verifying` catches that leapfrog and holds the newcomer (`ReasonInFlightConflict`) until the running gate finishes — **but** if the running gate fails on its own bug, the newcomer waited up to ~35 minutes for a conflict that never landed (the throughput trade-off flagged in [`OQ-GTC4`](./gate-test-capacity.md#OQ-GTC4)).
-
-   - **A — Omit `Option 3` initially; rely on `CAR-B1`–`CAR-B3` + `347d54ef07`, and revisit only if undeclared-path leapfrogs recur.** Keeps Schedule A pure (`every ready gate starts immediately`), avoids false-alarm gate waits when an ahead candidate fails its gate, and handles the rare undeclared collision (`2` of `22` on 2026-11-25) via `347d54ef07` abort + `CAR-B1` warm repair + `CAR-B2` incremental Go verdict reuse.
-   - **B — Enable `Option 3` strictly at gate entry against `l.verifying` (`ReasonInFlightConflict`), never against uncommitted building worktrees.** Prevents a late fast gate from leapfrogging and aborting an already-running slow gate on undeclared overlapping files, releasing immediately if the ahead gate fails.
-   - **C — Enable `Option 3` only when the ahead gating candidate has already run longer than a threshold (e.g., `5` minutes of heavy Go testing) and the newcomer's predicted gate is fast.** Protects sunk heavy-gate investment against fast-gate leapfrogs (`#20`, `#22`) while avoiding symmetric waits between peers.
-
-   <!-- vantage: question id=OQ-CAR2 leaning="A — after pre-lane livePaths (CAR-B3), warm repair (CAR-B1), and incremental Go verdict reuse (CAR-B2), only ~20 gate-minutes across 2 undeclared overlaps remain on the 2026-11-25 record, which does not justify holding ready gates behind ahead gates that may fail." -->
-
-   _Leaning:_ A — after pre-lane `livePaths` (`CAR-B3`), warm repair (`CAR-B1`), and incremental Go verdict reuse (`CAR-B2`), only `~20` gate-minutes across `2` undeclared overlaps remain on the 2026-11-25 record, which does not justify holding ready gates behind ahead gates that may fail.
+   _Leaning:_ A (Split the utility contracts document and serialize the remaining shared files) — per-utility contract files already exist, so moving their tables out eliminates nearly half of the observed conflicts without changing how the test runner loads edge files.
 
    **Answer:**
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-CAR3: On a `path-overlap` turn-gap notice (`Option 1`, ordered onto [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md)), should the running worker rebase opt-in while working, be required to rebase before `land`, or leave rebasing to the loop?**
+2. 💬 **OQ-CAR2: Should the queue hold a newly finished change at gate entry when it conflicts with a gate already running?**
 
-   [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md) ([`OQ-WR2`](./tillr-green-trunk-worker-rebase.md#OQ-WR2)) asks whether `trunk-green.json` notices expose an opt-in `rebase_trunk` (`tillr-run lane-rebase`) tool backed by loop fallback; `Option 1` poses the twin policy choice when a sibling landing touches files the running worker has already edited (`<lane>/trunk-overlap.json`). Forcing an immediate rebase mid-node can collide with half-edited uncommitted files, whereas keeping `rebase_trunk` opt-in lets a warm worker reconcile (`--reconcile`) when convenient while `CAR-B1` catches anything left un-rebased at node exit.
+   When a fast task edits an undeclared file that a slow Go task is already testing in the gate, pre-lane path holds miss the overlap and the fast change can land first and abort the slow gate. Checking for merge conflicts at gate entry against already-running gates catches that overlap and holds the newcomer until the active gate finishes. However, if the active gate fails on its own bug, the newcomer waited for nothing.
 
-   - **A — Opt-in turn-gap notice + `rebase_trunk` (`tillr-run lane-rebase`, including `--reconcile`) while working, backed by automatic mechanical loop rebase between nodes and before `gate.started` (`CAR-B1`).** Matches [`OQ-WR2`](./tillr-green-trunk-worker-rebase.md#OQ-WR2) Option A: the worker receives the `path-overlap` notice at its next turn gap and *may* rebase onto `target_sha` with warm context before calling `land`; if it finishes on its current base instead, `CAR-B1` mechanically merges onto `main` before gating (`0` LLM turns if hunks are disjoint, warm `SessionTurn = true` resume if hunks conflict).
-   - **B — Mandatory worker rebase before `land` settles whenever `<lane>/trunk-overlap.json` is unapplied.** `land` (`land.ts`, `claude-landing`, and `keep-going.ts`) refuses to settle while `effective_base_sha` lags `<lane>/trunk-overlap.json`'s `target_sha`, forcing the running `pi` or `claude` worker to reconcile onto `target_sha` in-turn before offering a candidate (with `CAR-B1` still covering `muse` and `agy`).
-   - **C — Loop-only rebase between nodes and before gate (`CAR-B1` only); omit `<lane>/trunk-overlap.json` mid-run notices.** Workers are never told about overlapping sibling landings mid-turn; `CAR-B1` rebases mechanically after the node finishes and resumes the warm session only if hunks actually conflict.
+   - **A — Omit the gate-entry conflict check for now.** Start every ready gate immediately, and handle the rare undeclared overlap through early gate-abort detection, warm-session conflict repair, and per-package test reuse.
+   - **B — Hold any newcomer that conflicts with an active gate.** Check for merge conflicts at gate entry against candidates currently in the gate, and hold overlapping newcomers until the active gate either lands or fails.
+   - **C — Hold newcomers only when an active gate has already invested heavy test time.** Enable the gate-entry conflict check only when the running gate has been testing for several minutes and the newcomer's predicted gate is fast.
 
-   <!-- vantage: question id=OQ-CAR3 leaning="A — many same-file edits touch disjoint hunks that CAR-B1 merges in <10 ms with 0 LLM turns, while opt-in rebase_trunk lets a warm worker adapt immediately when an upstream signature or table change affects its work." -->
+   <!-- vantage: question id=OQ-CAR2 leaning="A (Omit the gate-entry conflict check for now) — once pre-lane path holds, warm repair, and per-package test reuse are active, only two rare undeclared overlaps remain in the baseline record, which is too small to justify holding ready gates behind ahead gates that might fail." -->
 
-   _Leaning:_ A — many same-file edits touch disjoint hunks that `CAR-B1` merges in `< 10 ms` with `0` LLM turns, while opt-in `rebase_trunk` lets a warm worker adapt immediately when an upstream signature or table change affects its work.
+   _Leaning:_ A (Omit the gate-entry conflict check for now) — once pre-lane path holds, warm repair, and per-package test reuse are active, only two rare undeclared overlaps remain in the baseline record, which is too small to justify holding ready gates behind ahead gates that might fail.
+
+   **Answer:**
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-CAR3: When a trunk landing edits files a running worker already changed, how should the worker rebase?**
+
+   When a sibling task lands changes to a file that an active worker has already edited, the loop can notify that worker between turns so it sees the overlap early. Forcing an immediate rebase mid-task can collide with half-edited uncommitted files, whereas offering an optional rebase lets the worker reconcile while its context is warm or leave disjoint merges to the loop after the turn finishes.
+
+   - **A — Notify the worker between turns with an optional rebase tool, backed by automatic loop rebase.** Surface the overlap notice at the next turn boundary so the worker can rebase with warm context if needed, and let the loop mechanically merge or resume the warm session if the worker finishes on its old base.
+   - **B — Require the worker to rebase before landing.** Block the worker's landing call whenever an overlapping trunk update has not been applied yet, forcing the worker to rebase in-turn before submitting its candidate.
+   - **C — Leave rebasing to the loop after the worker finishes.** Omit mid-run overlap notices, and let the loop mechanically merge onto the latest trunk after the worker completes its task, resuming the warm session only when edits collide.
+
+   <!-- vantage: question id=OQ-CAR3 leaning="A (Notify the worker between turns with an optional rebase tool, backed by automatic loop rebase) — most same-file edits touch separate sections that the loop merges mechanically with zero agent turns, while an optional tool lets a worker adapt immediately when an upstream change affects its work." -->
+
+   _Leaning:_ A (Notify the worker between turns with an optional rebase tool, backed by automatic loop rebase) — most same-file edits touch separate sections that the loop merges mechanically with zero agent turns, while an optional tool lets a worker adapt immediately when an upstream change affects its work.
 
    **Answer:**
    > _(empty — fill in when decided)_
