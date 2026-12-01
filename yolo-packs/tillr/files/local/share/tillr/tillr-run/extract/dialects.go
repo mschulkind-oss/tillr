@@ -435,15 +435,101 @@ func normalizeWindow(info map[string]any) *WindowInfo {
 	return w
 }
 
+type claudeTurn struct {
+	tokens  int64
+	partial bool
+	cost    *float64
+}
+
+type claudeSegment struct {
+	model   string
+	hasData bool
+	turns   map[string]claudeTurn
+	order   []string
+	final   map[string]any
+	window  *WindowInfo
+}
+
+func newClaudeSegment(model string) claudeSegment {
+	return claudeSegment{
+		model: model,
+		turns: make(map[string]claudeTurn),
+	}
+}
+
+func claudeSegmentUsage(seg claudeSegment) (*int64, bool, *float64) {
+	var (
+		sumTokens       int64
+		sawTurnTokens   bool
+		turnPartial     bool
+		sumCost         float64
+		sawTurnCost     bool
+		missingTurnCost bool
+	)
+	for _, key := range seg.order {
+		t := seg.turns[key]
+		sumTokens += t.tokens
+		sawTurnTokens = true
+		if t.partial {
+			turnPartial = true
+		}
+		if t.tokens > 0 {
+			if t.cost != nil {
+				sumCost += *t.cost
+				sawTurnCost = true
+			} else {
+				missingTurnCost = true
+			}
+		}
+	}
+	var turnCost *float64
+	if sawTurnCost && !missingTurnCost {
+		v := sumCost
+		turnCost = &v
+	}
+
+	if seg.final != nil {
+		resTokens, resPartial := claudeUsageTotal(asMap(seg.final["usage"]))
+		var resCost *float64
+		if c, ok := asFloat(seg.final["total_cost_usd"]); ok {
+			resCost = &c
+		}
+		isErr, _ := seg.final["is_error"].(bool)
+		if isErr && (resTokens == nil || *resTokens == 0) && sawTurnTokens && sumTokens > 0 {
+			v := sumTokens
+			return &v, turnPartial, turnCost
+		}
+		if resTokens == nil && sawTurnTokens {
+			v := sumTokens
+			resTokens, resPartial = &v, turnPartial
+		}
+		if resCost == nil {
+			resCost = turnCost
+		}
+		return resTokens, resPartial, resCost
+	}
+
+	if !sawTurnTokens {
+		return nil, false, nil
+	}
+	v := sumTokens
+	return &v, turnPartial, turnCost
+}
+
 func ClaudeDialect(streamText string) DialectResult {
 	records, unparseable := Records(streamText)
 	var pieces []string
-	messageUsage := make(map[string]int64)
-	messagePartial := false
-	var final map[string]any
-	var window *WindowInfo
+	var segments []claudeSegment
+	cur := newClaudeSegment("")
 	var initSession, model string
 	var firstAt, lastAt string
+
+	flush := func() {
+		if cur.hasData || cur.final != nil {
+			segments = append(segments, cur)
+			cur = newClaudeSegment(model)
+		}
+	}
 
 	for index, record := range records {
 		kind, _ := asString(record["type"])
@@ -456,75 +542,135 @@ func ClaudeDialect(streamText string) DialectResult {
 		switch kind {
 		case "system":
 			if sub, _ := asString(record["subtype"]); sub == "init" {
-				if initSession == "" {
-					if s, ok := asString(record["session_id"]); ok {
+				flush()
+				if s, ok := asString(record["session_id"]); ok && s != "" {
+					if initSession == "" {
 						initSession = s
 					}
 				}
-				if model == "" {
-					if m, ok := asString(record["model"]); ok {
+				if m, ok := asString(record["model"]); ok && m != "" {
+					if model == "" {
 						model = m
 					}
+					cur.model = m
 				}
 			}
 		case "assistant":
+			if cur.final != nil {
+				flush()
+			}
 			msg := asMap(record["message"])
 			if msg == nil {
 				continue
 			}
+			cur.hasData = true
 			pieces = append(pieces, claudeTextBlocks(msg))
-			if total, partial := claudeUsageTotal(asMap(msg["usage"])); total != nil {
-				key, _ := asString(msg["id"])
-				if key == "" {
-					key = fmt.Sprintf("line-%d", index)
-				}
-				if _, exists := messageUsage[key]; !exists {
-					messageUsage[key] = *total
-					if partial {
-						messagePartial = true
+			if u := asMap(msg["usage"]); u != nil {
+				if total, partial := claudeUsageTotal(u); total != nil {
+					key, _ := asString(msg["id"])
+					if key == "" {
+						key = fmt.Sprintf("line-%d", index)
+					}
+					if _, exists := cur.turns[key]; !exists {
+						cur.order = append(cur.order, key)
+					}
+					turnModel := cur.model
+					if m, ok := asString(msg["model"]); ok && m != "" {
+						turnModel = m
+					}
+					var turnCost *float64
+					if c, ok := asFloat(u["cost_usd"]); ok {
+						turnCost = &c
+					} else if costMap := asMap(u["cost"]); costMap != nil {
+						if c, ok := asFloat(costMap["total"]); ok {
+							turnCost = &c
+						}
+					} else if *total > 0 && turnModel != "" && turnModel != "<synthetic>" {
+						var mPtr *string
+						m := turnModel
+						mPtr = &m
+						c := counters(u, "claude", mPtr)
+						if est, ok := EstimateModelCostUSD(turnModel, c); ok {
+							turnCost = &est
+						}
+					}
+					cur.turns[key] = claudeTurn{
+						tokens:  *total,
+						partial: partial,
+						cost:    turnCost,
 					}
 				}
 			}
 		case "rate_limit_event":
-			window = normalizeWindow(asMap(record["rate_limit_info"]))
+			cur.hasData = true
+			cur.window = normalizeWindow(asMap(record["rate_limit_info"]))
 		case "result":
-			final = record
+			if cur.final != nil {
+				flush()
+			}
+			cur.hasData = true
+			cur.final = record
 		}
+	}
+	flush()
+
+	var (
+		totalTokens   int64
+		sawTokens     bool
+		partialTokens bool
+		totalCost     float64
+		sawCost       bool
+		window        *WindowInfo
+		lastFinal     map[string]any
+	)
+	for _, seg := range segments {
+		segTokens, segPartial, segCost := claudeSegmentUsage(seg)
+		if segTokens != nil {
+			totalTokens += *segTokens
+			sawTokens = true
+		}
+		if segPartial {
+			partialTokens = true
+		}
+		if segCost != nil {
+			totalCost += *segCost
+			sawCost = true
+		}
+		if seg.final != nil {
+			lastFinal = seg.final
+		}
+	}
+	if len(segments) > 0 {
+		window = segments[len(segments)-1].window
 	}
 
 	var tokens *int64
-	var partialTokens bool
+	if sawTokens {
+		v := totalTokens
+		tokens = &v
+	}
 	var cost *float64
+	if sawCost {
+		v := totalCost
+		cost = &v
+	}
+
 	session := initSession
 	var text string
-
-	if final != nil {
-		if res, ok := asString(final["result"]); ok {
+	if lastFinal != nil {
+		if res, ok := asString(lastFinal["result"]); ok {
 			text = res
 		} else {
 			text = strings.Join(pieces, "")
 		}
-		if sr, _ := asString(final["stop_reason"]); sr == "tool_deferred" && strings.TrimSpace(text) == "" {
+		if sr, _ := asString(lastFinal["stop_reason"]); sr == "tool_deferred" && strings.TrimSpace(text) == "" {
 			text = "[delivery call deferred; waiting for the gate's answer]"
 		}
-		tokens, partialTokens = claudeUsageTotal(asMap(final["usage"]))
-		if c, ok := asFloat(final["total_cost_usd"]); ok {
-			cost = &c
-		}
-		if s, ok := asString(final["session_id"]); ok {
+		if s, ok := asString(lastFinal["session_id"]); ok && s != "" {
 			session = s
 		}
 	} else {
 		text = strings.Join(pieces, "")
-	}
-
-	if tokens == nil && len(messageUsage) > 0 {
-		var sum int64
-		for _, v := range messageUsage {
-			sum += v
-		}
-		tokens = &sum
-		partialTokens = messagePartial
 	}
 
 	return DialectResult{

@@ -119,6 +119,18 @@ func EstimateModelCostUSD(model string, u run.ModelUsage) (float64, bool) {
 		return 0, false
 	}
 	p, ok := bedrockModelPricing[id]
+	if !ok && strings.HasPrefix(id, "claude-") {
+		for _, candidate := range []string{
+			"anthropic." + id,
+			"anthropic." + id + "-v1:0",
+			"anthropic." + id + "-v2:0",
+			"anthropic." + id + "-v1",
+		} {
+			if p, ok = bedrockModelPricing[candidate]; ok {
+				break
+			}
+		}
+	}
 	if !ok {
 		return 0, false
 	}
