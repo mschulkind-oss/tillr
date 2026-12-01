@@ -291,48 +291,48 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) (2026-11-27, Opt
 
 ## Open Questions
 
-1. 💬 **OQ-EW1: Who may authorize `drop` on a `refs/tillr/ended/<run>` save whose bytes are not on the trunk?**
+1. 💬 **OQ-EW1: Who may delete saved leftover work from an ended item when those changes are not on the main branch?**
 
-   When `trunk-contains` holds, `SweepRefs` deletes the redundant ref mechanically. When saved bytes are *not* on `main` — as with the `9` junk saves for closed items in the 2026-11-25 consumer repository — dropping the ref deletes the last copy of those bytes once `git gc` runs.
+   When leftover work from a finished item is already on the main branch, the cleanup pass removes the backup automatically. When those saved files are not on the main branch—such as the 9 routine junk saves found on closed items in the November 25 report—deleting the backup permanently removes the last copy of those bytes. We need to decide who has authority to discard non-redundant saves so routine junk does not pile up without risking real unpublished work.
 
-   - **A — Delegated inside tillr and to the operator with a commit-bound evidence packet; escalate ambiguous source work to the owner.** Triage / the design seat inside tillr (under [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling)) and the operator may record `dispose-ended --disposition drop --sha <S>` with `cause` and `evidence` when inspection establishes the save is build/test residue, outside-the-item scratch, or superseded by an explicit item closure; if inspection finds substantive unpublished source work whose value is ambiguous, the actor pins `refs/tillr/held/<name>` and asks you.
-   - **B — Operator or owner only.** Seats inside tillr may inspect saves, file root-cause `.gitignore` / cleanup items, `promote` a save to a follow-up item, or `hold` it, and never record `drop`; only the operator or you may drop non-trunk saves.
-   - **C — Owner only whenever bytes are absent from `main`.** Every non-redundant `refs/tillr/ended/<run>` waits for your explicit ruling before `drop`.
+   - **A — Automated triage and the operator, with evidence; escalate ambiguous code to you.** Triage agents and the operator can discard a save after inspecting it and recording the exact commit and reason, such as build residue, temporary scratch files, or work superseded by closing the item. If inspection turns up real source edits whose value is unclear, they pin a permanent hold on the save and ask you instead.
+   - **B — The operator or you only.** Automated triage can inspect saves, file cleanup items, attach a save to a follow-up item, or place a hold on it, but only the operator or you can permanently discard a save that is not on the main branch.
+   - **C — You only.** Every saved leftover that is not already on the main branch waits for your explicit approval before it can be deleted.
 
-   <!-- vantage: question id=OQ-EW1 leaning="A: nine of thirteen saves in the 2026-11-25 case were routine junk on closed items that R-OD1 says should not require hand cleanup, while requiring --sha plus an evidence packet and escalating ambiguous source edits behind refs/tillr/held/ protects real work." -->
+   <!-- vantage: question id=OQ-EW1 leaning="A (Automated triage and the operator, with evidence) — nine of thirteen saves in the November 25 report were routine junk on closed items that should not need manual cleanup, while requiring a commit-bound reason and holding ambiguous code protects real work." -->
 
-   _Leaning:_ A: nine of thirteen saves in the 2026-11-25 case were routine junk on closed items that `R-OD1` says should not require hand cleanup, while requiring `--sha` plus an evidence packet and escalating ambiguous source edits behind `refs/tillr/held/` protects real work.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-EW2: What should the drain do when non-ignored untracked files exceed the pre-add save bound (`256` files, `2 MiB` single file, or `16 MiB` total)?**
-
-   Two saves in the consumer repository held ~`7,190` untracked build-output files each because a build wrote into an unignored directory. Pre-add `lstat` catches that before `git add` writes any loose blobs, leaving the choice of what to do with the dirty lane.
-
-   - **A — Save tracked and staged edits, leave the untracked files on disk, and hold that lane (`drain.lane-refused`).** Tracked/staged changes are saved to `refs/tillr/ended/<run>`, `HEAD` is pinned, neither `.git/objects/` nor `.tillr/state.db` ingests the `7,190` files, `git clean -fd` does **not** run, and `drain-lane-refused` wakes triage to file the missing `.gitignore` or build-output fix and clean the lane. One lane sits out of rotation until cleaned; zero untracked source files can ever be silently wiped.
-   - **B — Save tracked and staged edits, omit the oversized untracked set with a recorded directory summary, and `git clean -fd` the lane immediately.** Full lane capacity continues unattended and `.git/objects/` stays clean, at the risk of irreversibly deleting new untracked source files that happened to sit in the same worktree alongside unignored build output.
-   - **C — Never include untracked files in `refs/tillr/ended/<run>` saves.** Save tracked and staged edits only and `git clean -fd` every ended-item lane. Simplest, and discards every new untracked file a worker created before its item ended.
-
-   <!-- vantage: question id=OQ-EW2 leaning="A: D-JL33 rules that unexpected leftover work is an alert rather than a silent wipe, holding one lane leaves sibling lanes running, and any brand-new untracked source file sitting beside build output survives until inspected." -->
-
-   _Leaning:_ A: `D-JL33` rules that unexpected leftover work is an alert rather than a silent wipe, holding one lane leaves sibling lanes running, and any brand-new untracked source file sitting beside build output survives until inspected.
+   _Leaning:_ A (Automated triage and the operator, with evidence) — nine of thirteen saves in the November 25 report were routine junk on closed items that should not need manual cleanup, while requiring a commit-bound reason and holding ambiguous code protects real work.
 
    **Answer:**
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-EW3: Should `reclaimEndedItemLanes` keep saving and resetting within-bound idle ended-item lanes once `drain-ended-work-saved` alerts on every save, or hold unexpected dirty idle lanes under `D-JL33`?**
+2. 💬 **OQ-EW2: What should the drain do when leftover untracked files in a worktree exceed the save limit?**
 
-   Commit `9cb58a6279` noted that `reclaimEndedItemLanes` sweeps idle ended-item lanes despite `D-JL33`. Once every `drain.ended-work-saved` event opens a `drain-ended-work-saved` watch episode (`D-EW3`) and respects the untracked bound (`D-EW4`), two policies are coherent:
+   When a build writes into an unignored folder, a finished worktree can hold thousands of untracked output files—two saves in the November 25 report held about 7,190 files each. Checking file counts and sizes before staging stops Git from bloating the repository database (with limits of 256 files, 2 MiB per file, or 16 MiB total). When those limits are exceeded, we must choose between protecting any new untracked source files and keeping the worktree in rotation.
 
-   - **A — Keep bounded save-and-reset for ended items, and open `drain-ended-work-saved` on every save.** Within `D-EW4` bounds, the drain saves the bytes under `refs/tillr/ended/<run>`, frees the lane for the next item, and opens `drain-ended-work-saved` so the root cause is still investigated and settled under [`OQ-AW2`](./tillr-watch-alert-workflow.md#OQ-AW2).
-   - **B — Save-and-reset only on known item-ending transitions; hold unexpected dirty idle lanes.** `settleTerminalItem`, `abandonFromBase`, and orphaned workflow release save to `refs/tillr/ended/<run>` and reset the lane because the drain itself is ending that run; `reclaimEndedItemLanes` stops resetting unexpected dirty idle lanes and instead records `drain.lane-refused` until cleaned, matching `D-JL33` literally.
+   - **A — Save tracked changes, leave untracked files on disk, and hold the worktree.** The drain backs up tracked edits, skips hashing the oversized untracked files, and takes that worktree out of rotation while alerting triage to fix the ignore rules and clean it up. One lane waits until cleaned, and no new untracked source file can ever be wiped silently.
+   - **B — Save tracked changes, record a directory summary, and wipe the untracked files immediately.** The worktree returns to rotation right away and the repository stays small, but any brand-new untracked source file sitting beside the build output is permanently deleted.
+   - **C — Never back up untracked files when an item ends.** The drain saves only tracked edits and wipes all untracked files in every finished worktree. This is the simplest rule, but it discards every new file a worker created before its item ended.
 
-   <!-- vantage: question id=OQ-EW3 leaning="A: saving within-bound bytes into refs/tillr/ended/<run> and opening a mandatory-investigation watch episode preserves every byte, avoids stranding lanes on closed items, and still forces root-cause diagnosis instead of covering the fault." -->
+   <!-- vantage: question id=OQ-EW2 leaning="A (Save tracked changes and hold the worktree) — unexpected leftover work should trigger an alert rather than a silent wipe, other lanes keep running, and any new source file sitting beside build output survives until inspected." -->
 
-   _Leaning:_ A: saving within-bound bytes into `refs/tillr/ended/<run>` and opening a mandatory-investigation watch episode preserves every byte, avoids stranding lanes on closed items, and still forces root-cause diagnosis instead of covering the fault.
+   _Leaning:_ A (Save tracked changes and hold the worktree) — unexpected leftover work should trigger an alert rather than a silent wipe, other lanes keep running, and any new source file sitting beside build output survives until inspected.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-EW3: Should the drain save and reset idle worktrees with leftover files from finished items, or hold them in place for investigation?**
+
+   An earlier ruling requires leftover work in a lane to raise an alert rather than being swept away silently, yet the background collector currently saves and resets idle worktrees belonging to finished items. Now that every save will respect size limits and open a watch alert requiring root-cause investigation, saving and resetting no longer hides the problem. We need to decide whether the collector should keep freeing those idle worktrees automatically or leave unexpected dirty ones parked until someone cleans them.
+
+   - **A — Save and reset within-limit worktrees, and alert on every save.** When leftover files fit within the size limits, the drain backs them up, resets the worktree for the next task, and opens a watch alert so the root cause is still investigated and fixed.
+   - **B — Save and reset only when a run ends normally; hold unexpected dirty worktrees in place.** The drain saves and resets worktrees only when it is actively closing out a run; if an idle worktree from a finished item is unexpectedly dirty, the drain refuses to reuse it and raises an alert until it is cleaned by hand.
+
+   <!-- vantage: question id=OQ-EW3 leaning="A (Save and reset within-limit worktrees, and alert on every save) — backing up small leftovers and opening a mandatory alert preserves every byte, keeps lanes available, and still forces root-cause investigation." -->
+
+   _Leaning:_ A (Save and reset within-limit worktrees, and alert on every save) — backing up small leftovers and opening a mandatory alert preserves every byte, keeps lanes available, and still forces root-cause investigation.
 
    **Answer:**
 
