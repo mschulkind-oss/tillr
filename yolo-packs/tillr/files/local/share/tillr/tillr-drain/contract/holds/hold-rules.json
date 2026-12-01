@@ -397,9 +397,9 @@
   },
   {
     "reason": "needs-companion-plan-slice",
-    "class": "waits on work",
+    "class": "needs you",
     "where": "queue",
-    "mover": "Slice 2 companion-plan piece reader; clear hold once multi-commit companion plans are supported"
+    "mover": "write the companion plan (\u003ctopic\u003e-plan.md) with ### Task \u003clocal_id\u003e: \u003cTitle\u003e headings, then tillr drain clear-fault or tillr drain retry"
   },
   {
     "reason": "no-fence",

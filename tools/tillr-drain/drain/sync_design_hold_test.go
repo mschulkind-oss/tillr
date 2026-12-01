@@ -400,10 +400,13 @@ func TestMirroredAcceptedDesignDispatchesPlannedBuildAndHoldsMultiCommitWithNoth
 	if steps.plans != 1 || steps.works != 0 || steps.gates != 0 || steps.lands != 0 {
 		t.Fatalf("counts = plans:%d works:%d gates:%d lands:%d, want 1/0/0/0", steps.plans, steps.works, steps.gates, steps.lands)
 	}
-	for _, want := range []string{"write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "**Design stamped at:**", "## Tasks", "**Waits on questions:**", "reconciliation pass", "rework task"} {
+	for _, want := range []string{"follow the Mirrored design instructions to write its companion plan <stem>-plan.md", "write ONLY its companion plan `<stem>-plan.md`", "stage: DECIDED", "**Design stamped at:**", "## Tasks", "**Waits on questions:**", "reconciliation pass", "rework task"} {
 		if !strings.Contains(steps.planBrief, want) {
 			t.Fatalf("plan brief missing %q:\n%s", want, steps.planBrief)
 		}
+	}
+	if strings.Contains(steps.planBrief, ReasonNeedsCompanionPlanSlice) {
+		t.Fatalf("plan brief must not instruct the planner to end blocked with %q:\n%s", ReasonNeedsCompanionPlanSlice, steps.planBrief)
 	}
 
 	held := decisionFor(t, l, id).decision
@@ -665,5 +668,47 @@ func TestMirroredAcceptedDesignHeldStampGateSettleFailedMovesOnItsOwn(t *testing
 	}
 	if len(next.Returned.Checks) != 1 || next.Returned.Checks[0].CheckID != "documents" || next.Returned.Checks[0].LogRef != logPath {
 		t.Fatalf("next returned checks = %+v, want documents with log %q", next.Returned.Checks, logPath)
+	}
+}
+
+// TestNeedsCompanionPlanSliceHoldMoverAndClass verifies that if a
+// needs-companion-plan-slice hold still occurs, its mover text names the
+// companion plan file with ### Task <local_id>: <Title> headings as what
+// releases it, and its class does not read "waits on work" with an empty
+// waiting-on list.
+func TestNeedsCompanionPlanSliceHoldMoverAndClass(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	if err := l.holdItemFault(context.Background(), Candidate{ItemID: "item-a"}, ReasonNeedsCompanionPlanSlice, "needs-companion-plan-slice: design requires three separate commits"); err != nil {
+		t.Fatal(err)
+	}
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		answer, err := Why(r, Pass{StorePath: f.storePath, Now: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			if row.ItemID != "item-a" {
+				continue
+			}
+			if row.Reason != ReasonNeedsCompanionPlanSlice {
+				t.Fatalf("reason = %q, want %q", row.Reason, ReasonNeedsCompanionPlanSlice)
+			}
+			if row.Class == "waits on work" && len(row.WaitingOn) == 0 {
+				t.Fatalf("class = %q with empty waiting_on; want a class naming who acts or non-empty waiting_on", row.Class)
+			}
+			if row.Class != "needs you" {
+				t.Fatalf("class = %q, want %q", row.Class, "needs you")
+			}
+			if !strings.Contains(row.Mover, "-plan.md") || !strings.Contains(row.Mover, "### Task <local_id>: <Title>") {
+				t.Fatalf("mover = %q, want companion plan file and ### Task <local_id>: <Title> headings", row.Mover)
+			}
+			return nil
+		}
+		t.Fatal("item-a has no row in why output")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

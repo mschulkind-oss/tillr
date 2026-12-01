@@ -115,7 +115,7 @@ var Rules = map[string]Rule{
 	"prose-criteria-count":         {"needs you", "queue", "the owner; reconcile the original criteria"},
 	"awaits-rewrite":               {"waits on work", "queue", "the prose rewrite to land"},
 	"icebox":                       {"needs you", "queue", "move the design out of the roadmap Icebox, or close the item"},
-	"needs-companion-plan-slice":   {"waits on work", "queue", "Slice 2 companion-plan piece reader; clear hold once multi-commit companion plans are supported"},
+	"needs-companion-plan-slice":   {"needs you", "queue", "write the companion plan (<topic>-plan.md) with ### Task <local_id>: <Title> headings, then tillr drain clear-fault or tillr drain retry"},
 	"waits-on-pieces":              {"waits on work", "queue", "the design's companion-plan tasks to land or be answered"},
 	// History only: OQ-QM2 and OQ-QM3 were ruled by the owner on 2026-11-27.
 	"awaiting-oq-qm2":           {"needs you", "queue", "owner; answer OQ-QM2 in docs/design/tillr-queue-mirrors-designs.md"},
