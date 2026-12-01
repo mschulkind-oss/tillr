@@ -988,6 +988,9 @@ export interface ItemData {
   ended_work?: EndedWork[];
   linked_alerts?: LinkedAlertView[];
   split?: ItemSplitView;
+  questions?: Question[];
+  questions_source?: string;
+  questions_state?: "questions-ok" | "questions-unknown" | "design-doc-missing";
 }
 
 export interface StageView {

@@ -1897,3 +1897,103 @@ func TestTheQuestionsListDropsAnAnsweredQuestionOnTheNextRead(t *testing.T) {
 		t.Fatalf("an answered question still listed the item: %s", secondRaw)
 	}
 }
+
+// TestTheItemRouteReportsOpenQuestionsAndStates pins GET /api/v1/items/{id}'s question
+// fields: unanswered questions with their source and questions-ok when the document is
+// indexed, design-doc-missing when the file is absent, questions-unknown when the index
+// fails, and no question field when the item names no design document.
+func TestTheItemRouteReportsOpenQuestionsAndStates(t *testing.T) {
+	index := `{"index":{"documents":[{"path":"docs/design.md","questions":[` +
+		`{"id":"OQ-1","state":"open","title":"OQ-1: first open question","preference":true,"leaning":"option A"},` +
+		`{"id":"OQ-2","state":"answered","title":"OQ-2: already settled"},` +
+		`{"id":"OQ-3","state":"blocked","title":"OQ-3: blocked question","blocked_on":["OQ-1"]}` +
+		`]}]}}`
+	h := newServeHarnessWithQuestions(t, "", stubIndexCommand(t, index))
+	docs := filepath.Join(h.dir, "docs")
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatalf("creating %s: %v", docs, err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "design.md"), []byte("# a design\n"), 0o644); err != nil {
+		t.Fatalf("writing the design document: %v", err)
+	}
+	pointItemAt(t, h.store, "item-seed-02", "docs/design.md")
+	pointItemAt(t, h.store, "item-seed-04", "docs/missing.md")
+
+	// 1. Item with a design document: returns unanswered questions, source, and questions-ok.
+	status, decoded, raw := h.get("/api/v1/items/item-seed-02")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/items/item-seed-02 = %d: %s", status, raw)
+	}
+	data, _ := decoded["data"].(map[string]any)
+	if got, _ := data["questions_source"].(string); got != "docs/design.md" {
+		t.Fatalf("questions_source = %q, want %q: %s", got, "docs/design.md", raw)
+	}
+	if got, _ := data["questions_state"].(string); got != "questions-ok" {
+		t.Fatalf("questions_state = %q, want %q: %s", got, "questions-ok", raw)
+	}
+	qs, _ := data["questions"].([]any)
+	if len(qs) != 2 {
+		t.Fatalf("got %d questions, want 2 unanswered: %s", len(qs), raw)
+	}
+	q0, _ := qs[0].(map[string]any)
+	if q0["question_id"] != "OQ-1" || q0["text"] != "first open question" || q0["state"] != "open" {
+		t.Fatalf("unexpected first question: %v", q0)
+	}
+	q1, _ := qs[1].(map[string]any)
+	if q1["question_id"] != "OQ-3" || q1["state"] != "blocked" {
+		t.Fatalf("unexpected second question: %v", q1)
+	}
+
+	// 2. Item with no design document: no question fields at all.
+	status, noDocDecoded, noDocRaw := h.get("/api/v1/items/item-seed-06")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/items/item-seed-06 = %d: %s", status, noDocRaw)
+	}
+	noDocData, _ := noDocDecoded["data"].(map[string]any)
+	for _, field := range []string{"questions", "questions_source", "questions_state"} {
+		if _, present := noDocData[field]; present {
+			t.Fatalf("item with no design_doc carried %q: %s", field, noDocRaw)
+		}
+	}
+
+	// 3. Item pointing at a missing design document: design-doc-missing, no questions.
+	status, missingDecoded, missingRaw := h.get("/api/v1/items/item-seed-04")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/items/item-seed-04 = %d: %s", status, missingRaw)
+	}
+	missingData, _ := missingDecoded["data"].(map[string]any)
+	if got, _ := missingData["questions_state"].(string); got != "design-doc-missing" {
+		t.Fatalf("questions_state = %q, want %q: %s", got, "design-doc-missing", missingRaw)
+	}
+	if got, _ := missingData["questions_source"].(string); got != "docs/missing.md" {
+		t.Fatalf("questions_source = %q, want %q: %s", got, "docs/missing.md", missingRaw)
+	}
+	if _, present := missingData["questions"]; present {
+		t.Fatalf("missing design_doc carried questions: %s", missingRaw)
+	}
+
+	// 4. Unreadable index: questions-unknown, no questions.
+	hUnknown := newServeHarnessWithQuestions(t, "", []string{"false"})
+	unknownDocs := filepath.Join(hUnknown.dir, "docs")
+	if err := os.MkdirAll(unknownDocs, 0o755); err != nil {
+		t.Fatalf("creating %s: %v", unknownDocs, err)
+	}
+	if err := os.WriteFile(filepath.Join(unknownDocs, "design.md"), []byte("# a design\n"), 0o644); err != nil {
+		t.Fatalf("writing the design document: %v", err)
+	}
+	pointItemAt(t, hUnknown.store, "item-seed-02", "docs/design.md")
+	status, unknownDecoded, unknownRaw := hUnknown.get("/api/v1/items/item-seed-02")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/items/item-seed-02 (unknown) = %d: %s", status, unknownRaw)
+	}
+	unknownData, _ := unknownDecoded["data"].(map[string]any)
+	if got, _ := unknownData["questions_state"].(string); got != "questions-unknown" {
+		t.Fatalf("questions_state = %q, want %q: %s", got, "questions-unknown", unknownRaw)
+	}
+	if got, _ := unknownData["questions_source"].(string); got != "docs/design.md" {
+		t.Fatalf("questions_source = %q, want %q: %s", got, "docs/design.md", unknownRaw)
+	}
+	if _, present := unknownData["questions"]; present {
+		t.Fatalf("unknown index carried questions: %s", unknownRaw)
+	}
+}

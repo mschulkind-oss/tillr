@@ -13,8 +13,9 @@ import { RefusalState, refusalCode } from "./RefusalState";
 import type { RefusalSentence } from "./RefusalState";
 import { StateGlyph } from "./StateGlyph";
 import { relativeTime, stateLabel } from "../models/board";
+import { vantageLink } from "../models/document";
 import type { DocumentPaneProps } from "./DocumentPane";
-import type { CriterionView, ItemData, ItemProjection, RunSummary } from "../models/types";
+import type { CriterionView, ItemData, ItemProjection, Question, RunSummary } from "../models/types";
 
 export interface ItemDetailPaneProps {
   itemId: string | null;
@@ -162,6 +163,88 @@ function Section({
       </div>
       {children}
     </section>
+  );
+}
+
+function ItemQuestionsSection({ item, baseUrl }: { item: ItemData; baseUrl: string }) {
+  if (!item.questions_state) return null;
+  const source = item.questions_source || item.item.design_doc;
+  if (item.questions_state === "questions-unknown") {
+    return (
+      <Section title="Open questions" note={source || undefined}>
+        <p className="empty">
+          <EpistemicBadge state="unreadable" /> question state unknown: the Vantage index was unavailable
+        </p>
+      </Section>
+    );
+  }
+  if (item.questions_state === "design-doc-missing") {
+    return (
+      <Section title="Open questions" note={source || undefined}>
+        <p className="empty">
+          <EpistemicBadge state="absent" /> the design document is not there
+        </p>
+      </Section>
+    );
+  }
+  const questions: Question[] = item.questions ?? [];
+  const note = source ? `${questions.length} open · ${source}` : `${questions.length} open`;
+  const configured = baseUrl.trim() !== "" && source !== "";
+  return (
+    <Section title="Open questions" note={note}>
+      {questions.length === 0 ? (
+        <p className="empty">no open questions</p>
+      ) : (
+        <ul className="question-list">
+          {questions.map((question) => {
+            const href = source ? vantageLink(baseUrl, source, question.question_id) : "";
+            return (
+              <li className="question" key={question.question_id}>
+                {configured ? (
+                  <a
+                    className="question__link"
+                    href={href}
+                    data-href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    title={`open ${question.question_id} in Vantage: ${href}`}
+                  >
+                    {question.question_id}
+                  </a>
+                ) : (
+                  <span
+                    className="question__link question__link--inert"
+                    aria-disabled="true"
+                    data-href={href || undefined}
+                    title={
+                      href
+                        ? `${href} — no Vantage base URL is configured, so this link goes nowhere`
+                        : undefined
+                    }
+                  >
+                    {question.question_id}
+                  </span>
+                )}
+                <span className="question__text">{question.text}</span>
+                {question.preference ? (
+                  <span className="question__tag" title="the design states a preference">
+                    preference
+                  </span>
+                ) : null}
+                {question.leaning ? (
+                  <span className="question__leaning">leaning: {question.leaning}</span>
+                ) : null}
+                {question.blocked_on && question.blocked_on.length > 0 ? (
+                  <span className="question__leaning">
+                    blocked on: {question.blocked_on.join(", ")}
+                  </span>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
   );
 }
 
@@ -431,6 +514,7 @@ export function ItemDetailPane({
             </section>
           ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}
+          <ItemQuestionsSection item={item} baseUrl={doc.baseUrl} />
           <Section title="Design document" note={detail.design_doc || "none named"}>
             <DocumentPane {...doc} />
           </Section>

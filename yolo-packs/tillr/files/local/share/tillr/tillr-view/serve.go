@@ -434,7 +434,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/perf/checks", s.get(s.performanceChecksPayload))
 	mux.HandleFunc("GET /api/v1/perf/items", s.get(s.performanceItemsPayload))
 	mux.HandleFunc("GET /api/v1/checks/{id}", s.get(s.checkExecutionsPayload))
-	mux.HandleFunc("GET /api/v1/items/{id}", s.get(s.itemPayload))
+	mux.HandleFunc("GET /api/v1/items/{id}", s.vantage.prefetch(s.get(s.itemPayload)))
 	mux.HandleFunc("GET /api/v1/alerts", s.get(s.alertsPayload))
 	mux.HandleFunc("GET /api/v1/alerts/{id}", s.get(s.alertPayload))
 	// The item's design document as metadata: its frontmatter, the count of open questions
@@ -1587,9 +1587,8 @@ func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiF
 	}, nil
 }
 
-// itemData is one item's dossier. It carries no question list: the board does not track
-// question state, and the one question fact it shows — the count — belongs to the document
-// route, which owns the parse (design §8.1, ledger `D-OBS6`).
+// itemData is one item's dossier, including the open questions read from its design
+// document when the item names one.
 type itemData struct {
 	Progress       []progressClaim     `json:"progress"`
 	Idea           *ideaWords          `json:"idea,omitempty"`
@@ -1626,6 +1625,12 @@ type itemData struct {
 	// document-backed item carries neither.
 	RequestWords string `json:"request_words,omitempty"`
 	FiledBy      string `json:"filed_by,omitempty"`
+	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
+	// document the item points at (status_store.go). Omitted when the item names no
+	// design document.
+	Questions       []question `json:"questions,omitempty"`
+	QuestionsSource string     `json:"questions_source,omitempty"`
+	QuestionsState  string     `json:"questions_state,omitempty"`
 }
 
 // verdictView preserves each recorded judgment, not just the criterion's current state.
@@ -1709,6 +1714,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		Decisions:      []dispatchView{},
 		Attempts:       []attemptView{},
 		ClosedBlockers: []string{},
+	}
+	if it.DesignDoc != "" {
+		answer := readQuestions(s.vantage.source(req.Context()), it.DesignDoc)
+		out.Questions = answer.Questions
+		out.QuestionsSource = it.DesignDoc
+		out.QuestionsState = answer.State
 	}
 	var children map[string]childrenView
 	out.Progress, children, err = readWorkerRecords(r, "", id)
