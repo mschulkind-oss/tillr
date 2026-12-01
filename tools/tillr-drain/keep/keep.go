@@ -652,9 +652,51 @@ func LoopCommand(root string, extra []string) []string {
 	return append(cmd, extra...)
 }
 
+func isDrainLauncher(launcher string) bool {
+	base := filepath.Base(launcher)
+	if drainNameRE.MatchString(base) {
+		return true
+	}
+	return base == "run" && drainNameRE.MatchString(filepath.Base(filepath.Dir(launcher)))
+}
+
+func siblingDrainLauncher(launcher string) string {
+	if !strings.ContainsRune(launcher, filepath.Separator) {
+		return ""
+	}
+	var cand string
+	if filepath.Base(launcher) == "run" {
+		cand = filepath.Join(filepath.Dir(filepath.Dir(launcher)), "tillr-drain", "run")
+	} else {
+		cand = filepath.Join(filepath.Dir(launcher), "tillr-drain")
+	}
+	info, err := os.Stat(cand)
+	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		return ""
+	}
+	return cand
+}
+
+func envWithout(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if strings.HasPrefix(entry, prefix) {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
 func resolveDrainExecutable() string {
 	if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" {
-		return launcher
+		if isDrainLauncher(launcher) {
+			return launcher
+		}
+		if sibling := siblingDrainLauncher(launcher); sibling != "" {
+			return sibling
+		}
 	}
 	if _, err := exec.LookPath("tillr-drain"); err == nil {
 		return "tillr-drain"
@@ -893,6 +935,9 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		cmd.Stdout = stdout
 		cmd.Stderr = stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if launcher := strings.TrimSpace(os.Getenv("TILLR_LAUNCHER")); launcher != "" && !isDrainLauncher(launcher) {
+			cmd.Env = envWithout(os.Environ(), "TILLR_LAUNCHER")
+		}
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
