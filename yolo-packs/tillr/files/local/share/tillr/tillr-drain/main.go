@@ -1180,6 +1180,17 @@ func loopFace(args []string) int {
 	}
 	*noNotify = noNotifyVal
 
+	gatePolicy, absent, err := drain.ReadGatePolicy(*root)
+	if err != nil {
+		return failStartup(err)
+	}
+	// Check's failure must be one diagnostic, not startup chatter followed by a
+	// refusal. Normal startup reports settings as soon as they have been read.
+	if !*check {
+		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
+		fmt.Fprintln(os.Stderr, gatePolicy.StartupLine(absent))
+	}
+
 	resolvedPolicyRef, resolvedProfileNames, resolvedProfileRefs, policySrc, policyDetail, policySkipped, err := resolvePolicyAndProfileOptions(*root, explicitSteps, *policyPath, *profileName, *profileList, repositorySettings)
 	if err != nil {
 		return failStartup(err)
@@ -1348,16 +1359,6 @@ func loopFace(args []string) int {
 	}
 	if hooks == nil && (*gate == "" || *land == "" || *verdict == "") {
 		return failStartup(drain.Usagef("loop needs --gate, --land and --verdict: the three programs that judge a candidate, and the loop judges nothing itself"))
-	}
-	gatePolicy, absent, err := drain.ReadGatePolicy(*root)
-	if err != nil {
-		return failStartup(err)
-	}
-	// Check's failure must be one diagnostic, not startup chatter followed by a
-	// refusal. Normal startup reports settings as soon as they have been read.
-	if !*check {
-		fmt.Fprintln(os.Stderr, repositorySettings.StartupLine())
-		fmt.Fprintln(os.Stderr, gatePolicy.StartupLine(absent))
 	}
 	var laneRootReason string
 	*laneRoot, laneRootReason = resolveLaneRoot(*root, *laneRoot)

@@ -1259,9 +1259,6 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	// on a store it could not open is a stop an operator needs the record of, and a file
 	// written only on the clean path would answer "why did it stop" for everything except
 	// the stops that matter most.
-	if err := l.ensureAuthorityDirs(ctx); err != nil {
-		return faultResult(result, err)
-	}
 	if err := l.resolveStartupLaneCount(ctx, inPlaceRestart); err != nil {
 		if stoppedByOperator(ctx, err) {
 			result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
@@ -1283,6 +1280,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		l.reportf("loop: %s\n", window)
 	}
 	if err := l.startDefinition(ctx); err != nil {
+		return faultResult(result, err)
+	}
+	if err := l.ensureAuthorityDirs(ctx); err != nil {
 		return faultResult(result, err)
 	}
 	// Runs that ended while no loop was running have no saved class yet.
@@ -6131,6 +6131,9 @@ func (l *Loop) reportActorError(ctx context.Context, step string, err error) {
 // ensureAuthorityDirs pre-creates the shared ref and gate directories a per-run mount
 // namespace bind-mounts read-only (D-LS8). A root that is not a git repository has none.
 func (l *Loop) ensureAuthorityDirs(ctx context.Context) error {
+	if l.nonLanding {
+		return nil
+	}
 	out, err := l.git(ctx, l.cfg.Root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil

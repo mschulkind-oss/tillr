@@ -71,6 +71,8 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 	sibling(t, "store")
 	sibling(t, "item")
 	sibling(t, "run")
+	sibling(t, "gate")
+	sibling(t, "land")
 	sibling(t, "view")
 	cli, err := filepath.Abs(sibling(t, "cli"))
 	if err != nil {

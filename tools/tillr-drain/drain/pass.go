@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1781,6 +1782,13 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 	tick := Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 	if refs != nil && refs.purePass {
 		tick.docPrereqs = l.cachedDocPrereqs()
+	}
+	if l.settingsUnreadable() && (tick.docPrereqs == nil || !tick.docPrereqs.Valid) {
+		if cached := l.cachedDocPrereqs(); cached != nil && cached.Valid {
+			tick.docPrereqs = cached
+		} else {
+			tick.docPrereqs = &bgactors.DocPrereqsCache{Valid: true}
+		}
 	}
 	if l.ownerMigrationItem != "" {
 		tick.examineItem = l.ownerMigrationItem

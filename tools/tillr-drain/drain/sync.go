@@ -568,6 +568,9 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 	// replaces it when it finishes.
 	preloaded := l.lastGoodQuestions()
 
+	if l.settingsUnreadable() {
+		return false, nil
+	}
 	next := bgactors.DocPrereqsCache{Valid: true}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		if hasPrerequisite(declaredDef, definition.PrerequisiteDesignDocument) && declaredDef.Completes == "landing" {
