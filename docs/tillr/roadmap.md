@@ -729,6 +729,18 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
   [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
 
+- **Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers**
+  ([design](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md)). Listed here unplaced
+  until the owner sets its roadmap order above, and settled under designer's decisions
+  [`D-TFS1`](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through
+  [`D-TFS4`](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) from an operator
+  request (which the owner may overturn). Four follow-on slices (single-cause per-package scoping
+  with empty-log guards and `fixer-package-busy` serialization, focused pre-dispatch tip
+  verification, refusal-time splitting of pre-existing and newly-pinned cases, and bounded
+  cross-fixer brief handoff with narrow reproduction commands) wait on no new open question once
+  placed; non-converging disjoint-set candidate splits (`S11`) remain governed by existing
+  [`OQ-SP2`](../design/tillr-item-split.md#OQ-SP2).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
