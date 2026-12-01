@@ -701,6 +701,22 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   `change-checks-test.json`; and refreshing `tools/go-test-durations.json` across all `14` Go
   modules with duration-based shard sizing) wait on no open question once placed.
 
+- **Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`**
+  ([design](../design/drain-subpackages-and-parallel-tests.md)). Listed here unplaced until the
+  owner sets its roadmap order above. Reconciles the live `b7f6fe90` state (`190` non-test `.go`
+  files, `682` test files, `2,622` `Test*` functions, `0` `t.Parallel()` calls, `40` `internal/*`
+  packages) with the standing `E08`–`E23` decomposition, separates the `123` `Setenv`/`Chdir` and
+  `15` mutable-global-blocked test files from the `544` hermetic test files under `D-GR47`, and
+  sequences eight trunk-green slices (`S1`–`S8`). Slices `S1` through `S3` (removing mutable-global
+  blockers and enabling `t.Parallel()` across `internal/*` and the `559` hermetic `drain` test
+  files) wait on no open question once placed; refactoring the ~`115` parameterizable `Setenv`
+  files, relaxing `tools/tillr-gate/shards` `-parallel 1`, and adding an `internal/*`
+  `Setenv`/`Chdir` allowlist in `TestArchitecture` wait on
+  [`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
+  [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) (alongside
+  [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1) for `E08`, `E18`, `E19`, and
+  `E23`).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
