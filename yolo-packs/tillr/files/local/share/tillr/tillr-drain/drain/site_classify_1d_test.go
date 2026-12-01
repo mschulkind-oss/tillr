@@ -94,8 +94,8 @@ exit 0`)
 	if err := l.recordRollingRun(ctx, "", tip, out); err != nil {
 		t.Fatal(err)
 	}
-	if streak := l.rollingUnknownStreak(ctx); streak != 0 {
-		t.Fatalf("rollingUnknownStreak after red = %d, want 0", streak)
+	if streak, err := l.rollingUnknownStreak(ctx); err != nil || streak != 0 {
+		t.Fatalf("rollingUnknownStreak after red = (%d, %v), want (0, nil)", streak, err)
 	}
 	// Override JudgingProgram(0) -> Unknown/DetailStalled and LegacySpan("PASS") -> Unknown/DetailStalled.
 	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
@@ -121,14 +121,14 @@ exit 0`)
 	if err := l.maybeRolling(ctx, tip, true, &res); err != nil {
 		t.Fatal(err)
 	}
-	if streak := l.rollingUnknownStreak(ctx); streak != 0 {
-		t.Fatalf("rollingUnknownStreak after stall = %d, want 0", streak)
+	if streak, err := l.rollingUnknownStreak(ctx); err != nil || streak != 0 {
+		t.Fatalf("rollingUnknownStreak after stall = (%d, %v), want (0, nil)", streak, err)
 	}
 	if err := l.recordRollingRun(ctx, "", tip, RollingOutcome{Known: false}); err != nil {
 		t.Fatal(err)
 	}
-	if streak := l.rollingUnknownStreak(ctx); streak != 1 {
-		t.Fatalf("rollingUnknownStreak after unknown = %d, want 1", streak)
+	if streak, err := l.rollingUnknownStreak(ctx); err != nil || streak != 1 {
+		t.Fatalf("rollingUnknownStreak after unknown = (%d, %v), want (1, nil)", streak, err)
 	}
 	if _, err := l.repeatedRollingStalls(ctx, "", tip, []string{"roll-chk"}); err != nil {
 		t.Fatal(err)

@@ -1822,7 +1822,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		}
 		l.mu.Unlock()
 		for _, id := range heldIDs {
-			if reason, held := l.heldFor(r, id); held {
+			reason, held, err := l.heldFor(r, id)
+			if err != nil {
+				return err
+			}
+			if held {
 				loopHolds[id] = reason
 			}
 		}
@@ -1957,8 +1961,11 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 	}
 	for i := range decisions {
 		if err := readTx(func(r *store.Reader) error {
-			var err error
-			if reason, held := l.heldFor(r, decisions[i].ItemID); held && holdEnabled(declaredDef, reason) {
+			reason, held, err := l.heldFor(r, decisions[i].ItemID)
+			if err != nil {
+				return err
+			}
+			if held && holdEnabled(declaredDef, reason) {
 				decisions[i].Action, decisions[i].Reason, decisions[i].From, decisions[i].To = ActionHold, reason, "held", ""
 				decisions[i].LaneID, decisions[i].RunRequest = "", nil
 				identifyDecision(&decisions[i])

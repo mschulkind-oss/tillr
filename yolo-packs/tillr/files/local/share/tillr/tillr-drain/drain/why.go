@@ -3,6 +3,7 @@ package drain
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr-drain/internal/questionwhy"
 	"github.com/mschulkind-oss/tillr/handaction"
@@ -958,10 +959,15 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				answer.Summary.LanesWorkers++
 			}
 			if tick.StorePath != "" && work.LoopID != "" {
+				var presenceErr error
 				if !lookedForLoop {
 					runningLoop, err = findLiveLoopSession(r, tick.StorePath, at)
 					if err != nil {
-						return answer, err
+						if errors.Is(err, ErrLoopPresenceUnknown) {
+							presenceErr = err
+						} else {
+							return answer, err
+						}
 					}
 					lookedForLoop = true
 				}
@@ -975,7 +981,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 						earlierRuns = append(earlierRuns, worker.id)
 					}
 				}
-				if len(earlierRuns) != 0 {
+				if presenceErr != nil {
+					row.Why += "; " + presenceErr.Error()
+				} else if len(earlierRuns) != 0 {
 					timing := "; worker dispatch or resume precedes the current loop: " + strings.Join(earlierRuns, ", ")
 					next := "; drain waits for its recorded finish"
 					if len(earlierRuns) > 1 {
@@ -1058,7 +1066,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					}
 					row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
 					if testFixHeldWait(*waiting) {
-						if cmd := testFixClosedRetryCommand(r, it.ItemID, work); cmd != "" {
+						cmd, cmdErr := testFixClosedRetryCommand(r, it.ItemID, work)
+						if cmdErr != nil {
+							row.Why += "; lookup error: " + cmdErr.Error()
+						} else if cmd != "" {
 							row.Mover = cmd
 						}
 					}
@@ -1068,7 +1079,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					if strings.TrimSpace(waiting.Reason) != "" {
 						row.Why += ": " + waiting.Reason
 					}
-					if cmd := testFixClosedRetryCommand(r, it.ItemID, work); cmd != "" {
+					cmd, cmdErr := testFixClosedRetryCommand(r, it.ItemID, work)
+					if cmdErr != nil {
+						row.Why += "; lookup error: " + cmdErr.Error()
+						row.Mover = "remove the dependency or reopen the closed item (" + depID + "); lookup error: " + cmdErr.Error()
+					} else if cmd != "" {
 						row.Mover = cmd
 					} else {
 						row.Mover = "remove the dependency or reopen the closed item (" + depID + ")"
@@ -1230,7 +1245,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 							row.Why += ": run " + c.RunID + "'s report names the owner as its next actor (conflict " + c.ConflictID + ")"
 						}
 						if hasLanded {
-							if cmd := acceptedConflictRetryCommand(r, it.ItemID, c); cmd != "" {
+							cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
+							if cmdErr != nil {
+								row.Why += "; lookup error: " + cmdErr.Error()
+								row.Mover = "answer conflict " + c.ConflictID + "; lookup error: " + cmdErr.Error()
+							} else if cmd != "" {
 								row.Mover = "answer conflict " + c.ConflictID + " with " + cmd
 							} else {
 								row.Mover = "answer conflict " + c.ConflictID
@@ -1239,11 +1258,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 							row.Mover = "answer conflict " + c.ConflictID + ", or close the item (tillr item close --item " + it.ItemID + ")"
 						}
 					case isReq:
-						cmd := acceptedConflictRetryCommand(r, it.ItemID, c)
+						cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
 						if obs := parseObstacle(workerConflictReport(c.Text)); obs.Kind == ObstacleOwner && obs.Field("QUESTION") != "" {
 							actor = "owner"
 							row.Why += ": " + collapseSingleLine(obs.Field("QUESTION"))
-							if hasLanded {
+							if cmdErr != nil {
+								row.Why += "; lookup error: " + cmdErr.Error()
+								row.Mover = "lookup error: " + cmdErr.Error()
+							} else if hasLanded {
 								row.Mover = "answer with " + cmd
 							} else {
 								row.Mover = "answer with " + cmd + ", or close the item (tillr item close --item " + it.ItemID + ")"
@@ -1255,7 +1277,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 								para = obstacles.StripCloseRemedy(para)
 							}
 							row.Why += ": " + para
-							if hasLanded {
+							if cmdErr != nil {
+								row.Why += "; lookup error: " + cmdErr.Error()
+								row.Mover = "lookup error: " + cmdErr.Error()
+							} else if hasLanded {
 								row.Mover = "deliver a revised instruction with " + cmd
 							} else {
 								row.Mover = "deliver a revised instruction with " + cmd + ", or close the item (tillr item close --item " + it.ItemID + ")"
@@ -1275,18 +1300,23 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					}
 				}
 				if strings.HasPrefix(d.Reason, ReasonRunLinkMissing) {
-					runID, whyDetail, moverAction := runLinkMissingHold(r, it.ItemID, d.SupersedesRunID)
+					runID, whyDetail, moverAction, holdErr := runLinkMissingHold(r, it.ItemID, d.SupersedesRunID)
 					actor = "operator"
 					if runID != "" {
 						row.WaitingOn = append(row.WaitingOn, runID)
 					}
-					if row.Why == ReasonRunLinkMissing {
-						row.Why = ReasonRunLinkMissing + ": " + whyDetail
+					if holdErr != nil {
+						row.Why += "; lookup error: " + holdErr.Error()
+						row.Mover = "lookup error: " + holdErr.Error()
 					} else {
-						// The planner already named what it found; the retry command follows it.
-						row.Why += "; " + whyDetail
+						if row.Why == ReasonRunLinkMissing {
+							row.Why = ReasonRunLinkMissing + ": " + whyDetail
+						} else {
+							// The planner already named what it found; the retry command follows it.
+							row.Why += "; " + whyDetail
+						}
+						row.Mover = moverAction
 					}
-					row.Mover = moverAction
 				}
 				if d.Reason == ReasonRewriteCallDesign {
 					row.Mover = "design"
@@ -1341,7 +1371,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		if c := conflicts[it.ItemID]; d.Reason == ReasonConflictOwner && strings.Contains(c.Text, repeatedObstacleMarker) {
 			row.Why = collapseSingleLine(c.Text)
 			row.Mover = repeatedObstacleActor(c) + "; resolve the recorded hold"
-			if cmd := acceptedConflictRetryCommand(r, it.ItemID, c); cmd != "" {
+			cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
+			if cmdErr != nil {
+				row.Why += "; lookup error: " + cmdErr.Error()
+				row.Mover = repeatedObstacleActor(c) + "; lookup error: " + cmdErr.Error()
+			} else if cmd != "" {
 				row.Mover = repeatedObstacleActor(c) + "; answer with " + cmd
 			}
 			row.Mover += "; " + row.Why
@@ -1397,7 +1431,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if tick.StorePath != "" {
 		if !lookedForLoop {
 			runningLoop, err = findLiveLoopSession(r, tick.StorePath, at)
-			if err != nil {
+			if err != nil && !errors.Is(err, ErrLoopPresenceUnknown) {
 				return answer, err
 			}
 		}
@@ -1963,6 +1997,10 @@ func staleLoopBuild(r *store.Reader, root, storePath string, loop *liveLoopSessi
 	}, "", nil
 }
 
+// ErrLoopPresenceUnknown is returned when LiveLoopLanes or LiveLoopProcessPriority
+// cannot check whether a recorded loop session's process is still live.
+var ErrLoopPresenceUnknown = errors.New("loop presence unknown")
+
 // LiveLoopLanes returns the lane set recorded by a currently live loop session for
 // storePath, if any.
 func LiveLoopLanes(r *store.Reader, storePath string, now time.Time) ([]string, bool, error) {
@@ -2015,45 +2053,63 @@ func findLiveLoopSession(r *store.Reader, storePath string, now time.Time) (*liv
 	}
 	rows.Close()
 
-	here, _ := currentLoopOwner()
-	identity, _ := processStoreIdentity(storePath)
+	here, hereErr := currentLoopOwner()
+	identity, idErr := processStoreIdentity(storePath)
 	for _, c := range candidates {
 		if c.lanesRaw == "" {
 			continue
 		}
 		var lanes []string
-		if err := json.Unmarshal([]byte(c.lanesRaw), &lanes); err != nil || lanes == nil {
+		if err := json.Unmarshal([]byte(c.lanesRaw), &lanes); err != nil {
+			return nil, readFailure(fmt.Errorf("decode drain_sessions.lanes for %s: %w", c.id, err))
+		}
+		if lanes == nil {
 			continue
 		}
 		var owner LoopOwner
 		if err := json.Unmarshal([]byte(c.ownerRaw), &owner); err != nil {
-			continue
+			return nil, readFailure(fmt.Errorf("decode drain_sessions.loop_owner for %s: %w", c.id, err))
 		}
 		var procPriority *ProcessPrioritySummary
 		if c.priorityRaw != "" {
 			var parsed ProcessPrioritySummary
-			if err := json.Unmarshal([]byte(c.priorityRaw), &parsed); err == nil && parsed.Mechanism != "" {
+			if err := json.Unmarshal([]byte(c.priorityRaw), &parsed); err != nil {
+				return nil, readFailure(fmt.Errorf("decode drain_sessions.process_priority for %s: %w", c.id, err))
+			}
+			if parsed.Mechanism != "" {
 				procPriority = &parsed
 			}
 		}
 		session := &liveLoopSession{id: c.id, startedAt: c.startedAt, lanes: lanes, owner: owner, processPriority: procPriority}
-		if here != nil && owner.Domain == here.Domain && owner.UID == here.UID {
+		if hereErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, hereErr)
+		}
+		if owner.Domain == here.Domain && owner.UID == here.UID {
 			dead, err := ownerDead(&owner, here)
-			if err == nil && !dead {
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, err)
+			}
+			if !dead {
 				return session, nil
 			}
 			continue
 		}
-		if here != nil && !presence.SameBoot(owner.Domain, here.Domain) {
+		if !presence.SameBoot(owner.Domain, here.Domain) {
 			// A session recorded before this boot cannot be live, whatever its grace.
 			continue
 		}
+		if idErr != nil {
+			return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, idErr)
+		}
 		if identity != "" {
 			state, err := openForWriting(loopPresencePath(identity, owner))
-			if err == nil && state == streamWritten {
+			if err != nil {
+				return nil, fmt.Errorf("%w: %v", ErrLoopPresenceUnknown, err)
+			}
+			if state == streamWritten {
 				return session, nil
 			}
-			if err == nil && state == streamUnwritten {
+			if state == streamUnwritten {
 				continue
 			}
 		}
@@ -2137,40 +2193,35 @@ func refusedLaneWaits(configured []string, express bool, refused map[string]lane
 // (`c.DesignRunID != ""`), `authorizeDesignRetry` expects `--run <c.DesignRunID>`
 // with no `--acknowledge`; otherwise `AuthorizeRetry` expects the build retry
 // command for `c.RunID` (including `--acknowledge` when the run was judged or unjudged).
-func acceptedConflictRetryCommand(r *store.Reader, itemID string, c item.Conflict) string {
+func acceptedConflictRetryCommand(r *store.Reader, itemID string, c item.Conflict) (string, error) {
 	if c.DesignRunID != "" {
-		return retryCommand(itemID, c.DesignRunID, "")
+		return retryCommand(itemID, c.DesignRunID, ""), nil
 	}
 	if c.RunID == "" {
-		return ""
+		return "", nil
 	}
-	cmd, err := acceptedBuildRetryCommand(r, itemID, c.RunID)
-	if err != nil {
-		return retryCommand(itemID, c.RunID, "")
-	}
-	return cmd
+	return acceptedBuildRetryCommand(r, itemID, c.RunID)
 }
 
 // testFixClosedRetryCommand returns the exact `tillr drain retry` invocation that
 // releases a test-fix-open hold after its named fix item closed without landing.
-func testFixClosedRetryCommand(r *store.Reader, itemID string, work *pendingWork) string {
+func testFixClosedRetryCommand(r *store.Reader, itemID string, work *pendingWork) (string, error) {
 	var runID string
-	_ = r.QueryRow(
+	err := r.QueryRow(
 		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
 		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
 		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
 	).Scan(&runID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", readFailure(err)
+	}
 	if runID == "" && work != nil && work.Decision.RunRequest != nil {
 		runID = work.Decision.RunRequest.RunID
 	}
 	if runID == "" {
-		return ""
+		return "", nil
 	}
-	cmd, err := acceptedBuildRetryCommand(r, itemID, runID)
-	if err != nil {
-		return retryCommand(itemID, runID, "")
-	}
-	return cmd
+	return acceptedBuildRetryCommand(r, itemID, runID)
 }
 
 func shadowRotation(r *store.Reader, tick *Pass) (map[string]laneRefusal, error) {

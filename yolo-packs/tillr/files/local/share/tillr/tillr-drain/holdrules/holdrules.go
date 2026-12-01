@@ -65,6 +65,7 @@ var Rules = map[string]Rule{
 	"verify-triage":               {"needs you", "lane", "the operator addresses the repeated finding and runs the retry command in the hold detail"},
 	"adapter-refused":             {"needs you", "lane", "correct what the adapter's words name, then tillr drain clear-fault"},
 	"stage-failed":                {"needs you", "lane", "fix the staging fault the detail names, then tillr drain retry naming the held run or tillr drain clear-fault"},
+	"store-read-failed":           {"needs you", "queue", "operator; inspect the store read failure in the hold detail, then tillr drain clear-fault or tillr drain retry"},
 	"settle-failed":               {"needs a cause", "loop", "fix the drain defect the fault names, then tillr drain clear-fault"},
 	// Every backend on the seat's list ended a session repeating one identical call (pi's
 	// loop_detected): nothing automatic is left to try.

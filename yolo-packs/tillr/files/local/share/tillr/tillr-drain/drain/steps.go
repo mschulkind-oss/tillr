@@ -1851,7 +1851,11 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 			}
 		}
 	}
-	return checks, s.changedPaths(candidate), watches, nil
+	paths, err := s.changedPaths(candidate)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return checks, paths, watches, nil
 }
 
 // gateCheckReads resolves declared `reads` per check for OQ-GP7 path intersection.
@@ -1925,14 +1929,14 @@ func readRecordPayloadErr(path string) (json.RawMessage, error) {
 }
 
 // changedPaths answers the candidate's changed paths, base..head, for a fixer's fence.
-func (s *ProcessSteps) changedPaths(candidate Candidate) []string {
+func (s *ProcessSteps) changedPaths(candidate Candidate) ([]string, error) {
 	base := candidate.BaseSHA
 	if base == "" || candidate.Worktree == "" {
-		return nil
+		return nil, nil
 	}
 	out, err := exec.Command("git", "-C", candidate.Worktree, "diff", "--name-only", "-z", base+".."+candidate.HeadSHA).Output()
 	if err != nil {
-		return nil
+		return nil, Externalf("git diff --name-only %s..%s: %v", base, candidate.HeadSHA, err)
 	}
 	paths := make([]string, 0)
 	for _, path := range strings.Split(string(out), "\x00") {
@@ -1940,7 +1944,7 @@ func (s *ProcessSteps) changedPaths(candidate Candidate) []string {
 			paths = append(paths, path)
 		}
 	}
-	return paths
+	return paths, nil
 }
 
 // Replay re-runs a named set of checks on one revision in a scratch worktree, and answers

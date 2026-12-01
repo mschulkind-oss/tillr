@@ -110,6 +110,7 @@ const (
 	ReasonSettleFailed         = runhistory.ReasonSettleFailed
 	ReasonAdapterRefused       = runhistory.ReasonAdapterRefused
 	ReasonStageFailed          = runhistory.ReasonStageFailed
+	ReasonStoreReadFailed      = runhistory.ReasonStoreReadFailed
 )
 
 // Variables re-exported from tools/tillr-drain/internal/runhistory.

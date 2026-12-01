@@ -79,7 +79,11 @@ func acceptedBuildRetryCommand(r *store.Reader, itemID, fallbackRunID string) (s
 		rec.ExitCode = &code
 	}
 	var artifactRefs []run.ArtifactRef
-	_ = json.Unmarshal([]byte(refs), &artifactRefs)
+	if refs != "" {
+		if err := json.Unmarshal([]byte(refs), &artifactRefs); err != nil {
+			return "", readFailure(fmt.Errorf("decode artifact_refs for %s: %w", rec.RunID, err))
+		}
+	}
 	judged, gateFailed, err := runNeedsGateFailedAck(r, rec.RunID)
 	if err != nil {
 		return "", err
@@ -92,33 +96,40 @@ func acceptedBuildRetryCommand(r *store.Reader, itemID, fallbackRunID string) (s
 // the operator action string for an item held as `run-link-missing`. When the store has
 // no finished run row at all (an item inserted directly without event history), runID is
 // empty and the action directs the operator to record the item with `tillr item apply`.
-func runLinkMissingHold(r *store.Reader, itemID, fallbackRunID string) (runID, whyDetail, moverAction string) {
-	if conflicts, err := item.ReadConflictsForItems(r, []string{itemID}); err == nil {
-		if c, ok := conflicts[itemID]; ok && c.Status == "owner" && c.DesignRunID != "" && c.TriageVersion == "" {
-			cmd := retryCommand(itemID, c.DesignRunID, "")
-			return c.DesignRunID,
-				"design run " + c.DesignRunID + " was never answered; use " + cmd,
-				"supersede design run " + c.DesignRunID + " with " + cmd
-		}
+func runLinkMissingHold(r *store.Reader, itemID, fallbackRunID string) (runID, whyDetail, moverAction string, err error) {
+	conflicts, err := item.ReadConflictsForItems(r, []string{itemID})
+	if err != nil {
+		return "", "", "", readFailure(err)
 	}
-	_ = r.QueryRow(
+	if c, ok := conflicts[itemID]; ok && c.Status == "owner" && c.DesignRunID != "" && c.TriageVersion == "" {
+		cmd := retryCommand(itemID, c.DesignRunID, "")
+		return c.DesignRunID,
+			"design run " + c.DesignRunID + " was never answered; use " + cmd,
+			"supersede design run " + c.DesignRunID + " with " + cmd,
+			nil
+	}
+	err = r.QueryRow(
 		`SELECT run_id FROM runs WHERE item_id = ? AND state IN (?, ?, ?)
 		  ORDER BY started_at DESC, event_seq DESC, rowid DESC LIMIT 1`,
 		itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut,
 	).Scan(&runID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", readFailure(err)
+	}
 	if runID == "" {
 		runID = fallbackRunID
 	}
 	if runID == "" {
-		return "", "item history has no recorded run", "record the item with tillr item apply"
+		return "", "item history has no recorded run", "record the item with tillr item apply", nil
 	}
 	cmd, err := acceptedBuildRetryCommand(r, itemID, runID)
 	if err != nil {
-		cmd = retryCommand(itemID, runID, "")
+		return runID, "", "", err
 	}
 	return runID,
 		"run " + runID + " was never answered; use " + cmd,
-		"supersede run " + runID + " with " + cmd
+		"supersede run " + runID + " with " + cmd,
+		nil
 }
 
 func firstParagraph(s string) string {
@@ -157,7 +168,7 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 	}
 	s, err := store.OpenRead(ctx, storePath)
 	if err != nil {
-		return "", err
+		return "", storeReadErr(readFailure(err))
 	}
 	defer s.Close()
 
@@ -213,7 +224,11 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				cRows.Close()
 				return readFailure(err)
 			}
-			if json.Unmarshal(payload, &c) != nil || c.ConflictID == "" {
+			if err := json.Unmarshal(payload, &c); err != nil {
+				cRows.Close()
+				return readFailure(fmt.Errorf("decode item.conflict for %s: %w", itemID, err))
+			}
+			if c.ConflictID == "" {
 				continue
 			}
 			if _, seen := conflictByID[c.ConflictID]; !seen {
@@ -259,8 +274,9 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				hRows.Close()
 				return readFailure(err)
 			}
-			if json.Unmarshal(payload, &h) != nil {
-				continue
+			if err := json.Unmarshal(payload, &h); err != nil {
+				hRows.Close()
+				return readFailure(fmt.Errorf("decode %s for %s: %w", obstacles.HeldKind, itemID, err))
 			}
 			if h.Kind == ObstacleOwner && h.Fields["QUESTION"] != "" {
 				recordQuestion(h.RunID, h.Fields["QUESTION"])
@@ -319,12 +335,18 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				continue
 			}
 			var refsRaw string
-			if err := r.QueryRow(`SELECT artifact_refs FROM runs WHERE run_id = ?`, br.SupersedesRunID).Scan(&refsRaw); err != nil {
+			err := r.QueryRow(`SELECT artifact_refs FROM runs WHERE run_id = ?`, br.SupersedesRunID).Scan(&refsRaw)
+			if errors.Is(err, sql.ErrNoRows) {
 				continue
 			}
+			if err != nil {
+				return readFailure(err)
+			}
 			var refs []run.ArtifactRef
-			if json.Unmarshal([]byte(refsRaw), &refs) != nil {
-				continue
+			if refsRaw != "" {
+				if err := json.Unmarshal([]byte(refsRaw), &refs); err != nil {
+					return readFailure(fmt.Errorf("decode artifact_refs for %s: %w", br.SupersedesRunID, err))
+				}
 			}
 			for _, ref := range refs {
 				if ref.Kind != "report" || ref.Ref == "" {
@@ -359,8 +381,9 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 				dRows.Close()
 				return readFailure(err)
 			}
-			if json.Unmarshal(payload, &dr) != nil {
-				continue
+			if err := json.Unmarshal(payload, &dr); err != nil {
+				dRows.Close()
+				return readFailure(fmt.Errorf("decode %s for %s: %w", DesignRetryKind, itemID, err))
 			}
 			if dr.RequestedAt.IsZero() {
 				dr.RequestedAt = time.UnixMilli(ts).UTC()
@@ -418,7 +441,7 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", storeReadErr(err)
 	}
 
 	var (

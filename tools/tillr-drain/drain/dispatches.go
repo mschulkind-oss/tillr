@@ -16,7 +16,11 @@ import (
 func recordPassDecision(tx *store.Tx, decision Decision, at time.Time) error {
 	columns := decisionColumns(decision)
 	if columns.deferredBy == nil && decision.Action == ActionHold && strings.HasPrefix(decision.Reason, ReasonRunLinkMissing) {
-		if _, _, moverAction := runLinkMissingHold(tx.Reader(), decision.ItemID, decision.SupersedesRunID); moverAction != "" {
+		_, _, moverAction, err := runLinkMissingHold(tx.Reader(), decision.ItemID, decision.SupersedesRunID)
+		if err != nil {
+			return err
+		}
+		if moverAction != "" {
 			columns.deferredBy = moverAction
 		}
 	}

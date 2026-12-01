@@ -231,8 +231,14 @@ func (l *Loop) saveBlockConflictWithQuota(ctx context.Context, c item.Conflict, 
 				return err
 			}
 		}
-		if c.Status == "answered" && isObstacleCallRun(tx.Reader(), c.RunID) {
-			return l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, l.cfg.Now().UTC())
+		if c.Status == "answered" {
+			obstacleCall, err := isObstacleCallRun(tx.Reader(), c.RunID)
+			if err != nil {
+				return err
+			}
+			if obstacleCall {
+				return l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, l.cfg.Now().UTC())
+			}
 		}
 		return nil
 	})
@@ -770,7 +776,15 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 			if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?)`, callOffered, c.RunID).Scan(&offeredCall); err != nil {
 				return err
 			}
-			if offeredCall && (strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || isObstacleCallRun(tx.Reader(), c.RunID)) {
+			obstacleCall := false
+			if offeredCall && !strings.HasPrefix(c.Text, IdenticalRepeatPrefix) {
+				var err error
+				obstacleCall, err = isObstacleCallRun(tx.Reader(), c.RunID)
+				if err != nil {
+					return err
+				}
+			}
+			if offeredCall && (strings.HasPrefix(c.Text, IdenticalRepeatPrefix) || obstacleCall) {
 				design := candidate
 				design.RunID = c.RunID
 				detail := fmt.Sprintf("Design answer commit: %s", candidate.HeadSHA)
@@ -937,10 +951,13 @@ func (l *Loop) syncAnswerBlock(ctx context.Context, tx *store.Tx, c item.Conflic
 	return nil
 }
 
-func isObstacleCallRun(r *store.Reader, runID string) bool {
+func isObstacleCallRun(r *store.Reader, runID string) (bool, error) {
 	var ok bool
-	_ = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.tool')='obstacle')`, callOffered, runID).Scan(&ok)
-	return ok
+	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.tool')='obstacle')`, callOffered, runID).Scan(&ok)
+	if err != nil {
+		return false, readFailure(err)
+	}
+	return ok, nil
 }
 
 // closeFixerThatNoLongerReproduces ends a trunk fixer whose worker reports that the named
@@ -1013,7 +1030,11 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 			if err != nil {
 				return err
 			}
-			if isObstacleCallRun(tx.Reader(), updated.RunID) {
+			obstacleCall, err := isObstacleCallRun(tx.Reader(), updated.RunID)
+			if err != nil {
+				return err
+			}
+			if obstacleCall {
 				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
 				detail := updated.AnswerDetail
 				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, at); err != nil {
@@ -1043,7 +1064,11 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 			if err != nil {
 				return err
 			}
-			if isObstacleCallRun(tx.Reader(), updated.RunID) {
+			obstacleCall, err := isObstacleCallRun(tx.Reader(), updated.RunID)
+			if err != nil {
+				return err
+			}
+			if obstacleCall {
 				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
 				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: updated.AnswerDetail}, refusalEvidence{}, at); err != nil {
 					return err

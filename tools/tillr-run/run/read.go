@@ -233,12 +233,16 @@ func StatusRecord(r *store.Reader, runID string) (record.Envelope, bool, error) 
 		}
 	}
 	if payload.EventSeq > 0 {
+		var kind string
 		var body []byte
-		err := r.QueryRow(`SELECT payload FROM events WHERE seq = ? AND kind = ?`, payload.EventSeq, FinishKind).Scan(&body)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		err := r.QueryRow(`SELECT kind, payload FROM events WHERE seq = ?`, payload.EventSeq).Scan(&kind, &body)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return record.Envelope{}, false, Internalf("missing finish event %d for run %q", payload.EventSeq, runID)
+			}
 			return record.Envelope{}, false, readFailure(err)
 		}
-		if err == nil {
+		if kind == FinishKind {
 			var finish Record
 			if err := json.Unmarshal(body, &finish); err != nil {
 				return record.Envelope{}, false, Internalf("reading spend reason: %v", err)

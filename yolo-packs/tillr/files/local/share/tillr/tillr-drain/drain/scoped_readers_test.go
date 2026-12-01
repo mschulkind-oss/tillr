@@ -411,9 +411,9 @@ func TestRunLinkMissingHoldUsesItemScopedConflicts(t *testing.T) {
 	}
 
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		runID, detail, action := runLinkMissingHold(r, "item-open", "fallback-run")
-		if runID != "run-design-1" || detail == "" || action == "" {
-			t.Fatalf("runLinkMissingHold = (%q, %q, %q), want run-design-1", runID, detail, action)
+		runID, detail, action, err := runLinkMissingHold(r, "item-open", "fallback-run")
+		if err != nil || runID != "run-design-1" || detail == "" || action == "" {
+			t.Fatalf("runLinkMissingHold = (%q, %q, %q, %v), want run-design-1", runID, detail, action, err)
 		}
 		return nil
 	}); err != nil {

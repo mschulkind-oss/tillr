@@ -19,7 +19,29 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-var errItemFaultHeld = errors.New("item fault held")
+var (
+	errItemFaultHeld   = errors.New("item fault held")
+	errStoreReadFailed = errors.New("store read failed")
+)
+
+type storeReadError struct {
+	err error
+}
+
+func (e *storeReadError) Error() string        { return e.err.Error() }
+func (e *storeReadError) Unwrap() error        { return e.err }
+func (e *storeReadError) Is(target error) bool { return target == errStoreReadFailed }
+
+func storeReadErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &storeReadError{err: err}
+}
+
+func isStoreReadFailure(err error) bool {
+	return errors.Is(err, errStoreReadFailed)
+}
 
 func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail string) error {
 	s, err := store.Open(ctx, l.cfg.Store, true)
@@ -377,7 +399,11 @@ func (l *Loop) holdStageFailed(ctx context.Context, d Decision, step string, sta
 	if step != "" {
 		detail = step + ": " + detail
 	}
-	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, ReasonStageFailed, detail); err != nil {
+	reason := ReasonStageFailed
+	if isStoreReadFailure(stageErr) {
+		reason = ReasonStoreReadFailed
+	}
+	if err := l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: d.LaneID}, reason, detail); err != nil {
 		var termErr *itemTerminalError
 		if errors.As(err, &termErr) {
 			return nil
@@ -396,7 +422,7 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	}
 	code := ExitCode(failure)
 	if ctx.Err() != nil || stoppedByOperator(ctx, failure) || errors.Is(failure, context.Canceled) ||
-		errors.Is(failure, errRestartPending) || code == record.ExitUsage || code == record.ExitIncompatible {
+		errors.Is(failure, errRestartPending) || code == record.ExitUsage || (code == record.ExitIncompatible && !isStoreReadFailure(failure)) {
 		return failure
 	}
 	if terminal := asItemTerminal(failure); terminal != nil {
@@ -441,6 +467,8 @@ func (l *Loop) holdExaminationFailure(ctx context.Context, d Decision, work *pen
 	var seatConflict *seatDispatchConflictError
 	if errors.As(failure, &collision) || errors.As(failure, &seatConflict) {
 		reason = ReasonDecisionCollision
+	} else if isStoreReadFailure(failure) {
+		reason = ReasonStoreReadFailed
 	}
 	err := l.holdItemFault(ctx, c, reason, detail)
 	if terminal := asItemTerminal(err); terminal != nil {

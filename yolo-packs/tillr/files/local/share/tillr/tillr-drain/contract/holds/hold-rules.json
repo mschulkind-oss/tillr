@@ -720,6 +720,12 @@
     "mover": "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition"
   },
   {
+    "reason": "store-read-failed",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "operator; inspect the store read failure in the hold detail, then tillr drain clear-fault or tillr drain retry"
+  },
+  {
     "reason": "tooling-defect",
     "class": "waits on work",
     "where": "queue",

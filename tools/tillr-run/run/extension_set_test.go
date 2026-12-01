@@ -211,3 +211,26 @@ func TestStatusRecordExtensionSetUnmigratedStoreFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStatusRecordMissingFinishEventReturnsError(t *testing.T) {
+	ctx := context.Background()
+	s, _ := leaseFixture(t)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at, artifact_refs, event_seq)
+			 VALUES ('run-missing-finish', 'item-a', 'lane-1', 'codex', 'exited', 1000, 2000, '[]', 999)`,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, found, err := run.StatusRecord(r, "run-missing-finish")
+		if err == nil {
+			t.Fatalf("StatusRecord with missing finish event succeeded (found=%v), want error", found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -324,3 +324,28 @@ func TestReadPriorRunsAndJudgmentsForItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadEscalationsRejectsMalformedJSON(t *testing.T) {
+	ctx := context.Background()
+	s := openPolicyTestStore(t)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO events (kind, ts, actor, object_type, object_id, payload) VALUES (?, ?, 'test', 'run', 'run-bad', ?)`,
+			SeatEscalatedKind, 1000, `{not json`,
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if _, err := ReadEscalations(r); err == nil {
+			t.Errorf("ReadEscalations succeeded on malformed JSON, want error")
+		}
+		if _, err := ReadEscalationsForItems(r, []string{"item-a"}, []string{"run-bad"}); err == nil {
+			t.Errorf("ReadEscalationsForItems succeeded on malformed JSON, want error")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

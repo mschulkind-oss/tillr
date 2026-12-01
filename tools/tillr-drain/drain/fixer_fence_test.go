@@ -181,7 +181,10 @@ func TestFixerRangeIncludesEveryCommitEvenRevertedPaths(t *testing.T) {
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "tip")
 	tip := runGit(t, f.root, "rev-parse", "HEAD")
-	paths := l.rangePaths(context.Background(), base, tip)
+	paths, err := l.rangePaths(context.Background(), base, tip)
+	if err != nil {
+		t.Fatalf("rangePaths: %v", err)
+	}
 	id, err := l.fileTrunkFixer(context.Background(), tip, []string{"unit"}, GateOutcome{SuspectPaths: paths, CheckWatches: map[string][]string{"unit": {"tests/unit_test.go", "tools/", "tools/gate/", "tools/tillr-gate/run.go"}}})
 	if err != nil {
 		t.Fatal(err)

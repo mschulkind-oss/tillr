@@ -408,8 +408,8 @@ func TestTheHoldDropsWhenTheItemRecordIsWrittenAgain(t *testing.T) {
 		"item-a": {reason: ReasonItemUnstagleable, at: heldAt},
 	}}
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		if reason, held := loop.heldFor(r, "item-a"); !held || reason != ReasonItemUnstagleable {
-			t.Fatalf("an unedited record dropped its hold: held=%v reason=%q", held, reason)
+		if reason, held, err := loop.heldFor(r, "item-a"); err != nil || !held || reason != ReasonItemUnstagleable {
+			t.Fatalf("an unedited record dropped its hold: held=%v reason=%q err=%v", held, reason, err)
 		}
 		return nil
 	}); err != nil {
@@ -418,8 +418,8 @@ func TestTheHoldDropsWhenTheItemRecordIsWrittenAgain(t *testing.T) {
 	// The operator fixes the item: a new record, written after the refusal.
 	seedRefusalItemAt(t, s, "item-a", heldAt.Add(time.Minute))
 	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		if reason, held := loop.heldFor(r, "item-a"); held {
-			t.Fatalf("an edited record is still held as %q, so a fixed item never dispatches again", reason)
+		if reason, held, err := loop.heldFor(r, "item-a"); err != nil || held {
+			t.Fatalf("an edited record is still held as %q (err=%v), so a fixed item never dispatches again", reason, err)
 		}
 		return nil
 	}); err != nil {

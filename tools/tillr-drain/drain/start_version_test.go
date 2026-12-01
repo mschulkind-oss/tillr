@@ -343,7 +343,9 @@ func TestLoopHoldSurvivesRankOnlyPlaceAndDropsOnContentEdit(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
 	ctx := context.Background()
 
-	l.holdLocal(ctx, "item-a", ReasonItemUnstagleable)
+	if err := l.holdLocal(ctx, "item-a", ReasonItemUnstagleable); err != nil {
+		t.Fatal(err)
+	}
 
 	// Re-rank item-a via item.Place (updates rank and updated_at, not content).
 	later := l.cfg.Now().Add(time.Minute)
@@ -356,8 +358,8 @@ func TestLoopHoldSurvivesRankOnlyPlaceAndDropsOnContentEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		if reason, held := l.heldFor(r, "item-a"); !held || reason != ReasonItemUnstagleable {
-			t.Fatalf("rank-only Place dropped loop hold: held=%v reason=%q", held, reason)
+		if reason, held, err := l.heldFor(r, "item-a"); err != nil || !held || reason != ReasonItemUnstagleable {
+			t.Fatalf("rank-only Place dropped loop hold: held=%v reason=%q err=%v", held, reason, err)
 		}
 		return nil
 	}); err != nil {
@@ -376,8 +378,8 @@ func TestLoopHoldSurvivesRankOnlyPlaceAndDropsOnContentEdit(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		if reason, held := l.heldFor(r, "item-a"); held {
-			t.Fatalf("content edit did not drop loop hold: reason=%q", reason)
+		if reason, held, err := l.heldFor(r, "item-a"); err != nil || held {
+			t.Fatalf("content edit did not drop loop hold: reason=%q err=%v", reason, err)
 		}
 		return nil
 	}); err != nil {

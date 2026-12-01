@@ -2260,19 +2260,26 @@ type laneOutcome struct {
 }
 
 // holdLocal captures the item content on a staging refusal, not its place in line.
-func (l *Loop) holdLocal(ctx context.Context, itemID, reason string) {
+func (l *Loop) holdLocal(ctx context.Context, itemID, reason string) error {
 	hold := heldItem{reason: reason, at: l.cfg.Now().UTC()}
-	if s, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
+	if l.cfg.Store != "" {
+		s, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return readFailure(err)
+		}
 		defer s.Close()
-		_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
 			version, err := localHoldVersion(r, itemID)
 			hold.contentVersion = version
 			return err
-		})
+		}); err != nil {
+			return readFailure(err)
+		}
 	}
 	l.mu.Lock()
 	l.held[itemID] = hold
 	l.mu.Unlock()
+	return nil
 }
 
 func localHoldVersion(r *store.Reader, itemID string) (string, error) {
@@ -2283,36 +2290,39 @@ func localHoldVersion(r *store.Reader, itemID string) (string, error) {
 	return readItemContentVersion(r, schema, itemID)
 }
 
-// heldFor drops the hold on a content edit, not a rerank. A record that cannot
-// be read keeps the hold, which is the safe direction.
-func (l *Loop) heldFor(r *store.Reader, itemID string) (string, bool) {
+// heldFor drops the hold on a content edit, not a rerank.
+func (l *Loop) heldFor(r *store.Reader, itemID string) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	hold, held := l.held[itemID]
 	if !held {
-		return "", false
+		return "", false, nil
 	}
-	drop := func() (string, bool) {
+	drop := func() (string, bool, error) {
 		if lane, ok := strings.CutPrefix(hold.reason, ReasonStagingFailed+": "); ok {
 			delete(l.infraLines, itemID+"\x00"+lane)
 		} else if hold.reason == ReasonStagingFailed {
 			delete(l.infraLines, itemID+"\x00")
 		}
 		delete(l.held, itemID)
-		return "", false
+		return "", false, nil
 	}
 	if hold.contentVersion != "" {
 		version, err := localHoldVersion(r, itemID)
 		if err != nil {
-			return hold.reason, true
+			return "", false, readFailure(err)
 		}
 		if version != hold.contentVersion {
 			return drop()
 		}
 	} else {
 		var updatedAt int64
-		if err := r.QueryRow(`SELECT updated_at FROM items WHERE item_id = ?`, itemID).Scan(&updatedAt); err != nil {
-			return hold.reason, true
+		err := r.QueryRow(`SELECT updated_at FROM items WHERE item_id = ?`, itemID).Scan(&updatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return hold.reason, true, nil
+		}
+		if err != nil {
+			return "", false, readFailure(err)
 		}
 		if updatedAt > hold.at.UnixMilli() {
 			return drop()
@@ -2320,20 +2330,29 @@ func (l *Loop) heldFor(r *store.Reader, itemID string) (string, bool) {
 	}
 	if strings.HasPrefix(hold.reason, ReasonStagingFailed) {
 		var hasRetries bool
-		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retries')`).Scan(&hasRetries); err == nil && hasRetries {
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='retries')`).Scan(&hasRetries); err != nil {
+			return "", false, readFailure(err)
+		}
+		if hasRetries {
 			var retryAt int64
-			if err := r.QueryRow(`SELECT COALESCE(MAX(requested_at), 0) FROM retries WHERE item_id = ?`, itemID).Scan(&retryAt); err == nil && retryAt > hold.at.UnixMilli() {
+			if err := r.QueryRow(`SELECT COALESCE(MAX(requested_at), 0) FROM retries WHERE item_id = ?`, itemID).Scan(&retryAt); err != nil {
+				return "", false, readFailure(err)
+			}
+			if retryAt > hold.at.UnixMilli() {
 				return drop()
 			}
 		}
 		if lane, ok := strings.CutPrefix(hold.reason, ReasonStagingFailed+": "); ok && lane != "" {
 			var restoredAt int64
-			if err := r.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM events WHERE kind = ? AND object_type = 'lane' AND object_id = ?`, laneRestoredKind, lane).Scan(&restoredAt); err == nil && restoredAt > hold.at.UnixMilli() {
+			if err := r.QueryRow(`SELECT COALESCE(MAX(ts), 0) FROM events WHERE kind = ? AND object_type = 'lane' AND object_id = ?`, laneRestoredKind, lane).Scan(&restoredAt); err != nil {
+				return "", false, readFailure(err)
+			}
+			if restoredAt > hold.at.UnixMilli() {
 				return drop()
 			}
 		}
 	}
-	return hold.reason, true
+	return hold.reason, true, nil
 }
 
 func (l *Loop) prepareContinuedLane(ctx context.Context, decision Decision, itemID, expectedHead string) (bool, error) {
@@ -2962,7 +2981,12 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		// The record itself refused: hold this item and keep the rest of the pass. The
 		// refusal is recorded before the hold, so a crash between the two still leaves the
 		// event a reader needs.
-		l.holdLocal(ctx, request.ItemID, ReasonItemUnstagleable)
+		if holdErr := l.holdLocal(ctx, request.ItemID, ReasonItemUnstagleable); holdErr != nil {
+			if faultErr := l.holdItemFault(ctx, Candidate{ItemID: request.ItemID, RunID: request.RunID, LaneID: decision.LaneID}, ReasonStoreReadFailed, holdErr.Error()); faultErr != nil {
+				return nil, faultErr
+			}
+			continue
+		}
 		l.reportf("loop: holding %s on %s: its own record cannot be staged (%s): %v\n",
 			request.ItemID, decision.LaneID, ReasonItemUnstagleable, err)
 		if err := l.recordItemRefusal(ctx, request.ItemID, ReasonItemUnstagleable, err.Error()); err != nil {
@@ -4726,7 +4750,11 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		// Capture candidate changed paths before any replay releases the lane worktree.
 		if len(gate.CandidateChangedPaths) == 0 && len(gate.SuspectPaths) == 0 && candidate.BaseSHA != "" && candidate.Worktree != "" {
 			if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
-				gate.CandidateChangedPaths = ps.changedPaths(candidate)
+				var err error
+				gate.CandidateChangedPaths, err = ps.changedPaths(candidate)
+				if err != nil {
+					return "", false, err
+				}
 			} else {
 				gate.CandidateChangedPaths = candidateChangedPaths(ctx, candidate)
 			}

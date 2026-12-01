@@ -394,31 +394,38 @@ func (l *Loop) recordRollingRun(ctx context.Context, base, tip string, out Rolli
 }
 
 // rollingUnknownStreak is how many of the newest rolling runs in a row ended without a judgment.
-// A store that cannot be read answers 0: the count only decorates a line, and a loop must not
-// stop because it could not decorate one.
-func (l *Loop) rollingUnknownStreak(ctx context.Context) int {
-	s, err := store.Open(ctx, l.cfg.Store, true)
+func (l *Loop) rollingUnknownStreak(ctx context.Context) (int, error) {
+	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
-		return 0
+		return 0, readFailure(err)
 	}
 	defer s.Close()
 	streak := 0
-	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		rows, err := r.Query(`SELECT outcome FROM rolling_runs ORDER BY at DESC, run_id DESC`)
 		if err != nil {
-			return err
+			return readFailure(err)
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var outcome string
-			if err := rows.Scan(&outcome); err != nil || outcome != "unknown" {
+			if err := rows.Scan(&outcome); err != nil {
+				return readFailure(err)
+			}
+			if outcome != "unknown" {
 				break
 			}
 			streak++
 		}
+		if err := rows.Err(); err != nil {
+			return readFailure(err)
+		}
 		return nil
 	})
-	return streak
+	if err != nil {
+		return 0, err
+	}
+	return streak, nil
 }
 
 // bumpLandings advances the landing count the rolling trigger reads. It is called once per
@@ -1132,7 +1139,11 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 	}
 	if len(changedPaths) == 0 && candidate.BaseSHA != "" && candidate.Worktree != "" {
 		if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
-			changedPaths = ps.changedPaths(*candidate)
+			var err error
+			changedPaths, err = ps.changedPaths(*candidate)
+			if err != nil {
+				return "", false, err
+			}
 		}
 	}
 	checkReads := gate.CheckReads
@@ -1329,7 +1340,11 @@ func (l *Loop) acquitRedWithPaths(ctx context.Context, candidate *Candidate, gat
 		}
 		green = state.WatermarkSHA
 	}
-	gate.SuspectPaths = append(gate.SuspectPaths, l.rangePaths(ctx, green, redSHA)...)
+	suspectPaths, err := l.rangePaths(ctx, green, redSHA)
+	if err != nil {
+		return false, err
+	}
+	gate.SuspectPaths = append(gate.SuspectPaths, suspectPaths...)
 	tipSHA := redSHA
 	note := ""
 	if l.gatePolicy.LandingStrategy == "after-merge" {
@@ -2030,7 +2045,10 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 		// The streak is read back from the log just written, so it counts across loop
 		// restarts. A tier that has never judged is the one an operator needs to see: it
 		// advances nothing and files nothing, so a red trunk would go unnoticed behind it.
-		streak := l.rollingUnknownStreak(ctx)
+		streak, err := l.rollingUnknownStreak(ctx)
+		if err != nil {
+			return err
+		}
 		where := "the watermark stays at " + shortSHA(state.WatermarkSHA)
 		span := shortSHA(base) + ".." + shortSHA(mainSHA)
 		if base == "" {
@@ -2077,7 +2095,11 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 	// the fallback for a run that named no path. A first run has no range at all, so the
 	// whole tree is the fence — and that is a broad fence deliberately, because a narrower
 	// guess would leave the actual breakage outside the one item allowed to repair it.
-	suspect := append(out.SuspectPaths, l.rangePaths(ctx, base, mainSHA)...)
+	rangeSuspects, err := l.rangePaths(ctx, base, mainSHA)
+	if err != nil {
+		return err
+	}
+	suspect := append(out.SuspectPaths, rangeSuspects...)
 	fixerGate := GateOutcome{SuspectPaths: suspect, FailingChecks: fixerChecks, CheckWatches: out.CheckWatches, CheckLogs: filterCheckLogs(out.CheckLogs, fixerChecks)}
 	fixerID, fixerErr := l.fileTrunkFixer(ctx, mainSHA, fixerChecks, fixerGate)
 	if fixerErr != nil {
@@ -2153,14 +2175,14 @@ func (l *Loop) repeatedRollingStalls(ctx context.Context, base, tip string, chec
 // path is a suspect, and the fixer's fence is the whole tree minus the gate's own code.
 // That is a broad fence and deliberately so — a narrower guess on the first run would
 // leave the actual breakage outside the one item allowed to repair it.
-func (l *Loop) rangePaths(ctx context.Context, base, tip string) []string {
+func (l *Loop) rangePaths(ctx context.Context, base, tip string) ([]string, error) {
 	args := []string{"log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", base + ".." + tip}
 	if base == "" {
 		args = []string{"ls-tree", "-r", "--name-only", tip}
 	}
 	out, err := l.git(ctx, l.cfg.Root, args...)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	paths := make([]string, 0)
 	for _, line := range strings.Split(out, "\n") {
@@ -2168,7 +2190,7 @@ func (l *Loop) rangePaths(ctx context.Context, base, tip string) []string {
 			paths = append(paths, path)
 		}
 	}
-	return paths
+	return paths, nil
 }
 
 // preRebaseFixer rebases a fixer branch onto the current trunk before it is gated, so the

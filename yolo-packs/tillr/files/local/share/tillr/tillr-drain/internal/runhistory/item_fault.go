@@ -25,6 +25,7 @@ const (
 	ReasonSettleFailed         = "settle-failed"
 	ReasonAdapterRefused       = "adapter-refused"
 	ReasonStageFailed          = "stage-failed"
+	ReasonStoreReadFailed      = "store-read-failed"
 )
 
 func init() {

@@ -118,6 +118,7 @@ shared-path-held
 split-call-design
 stage-failed
 staging-failed
+store-read-failed
 tooling-defect
 triage-no-block
 trunk-broken

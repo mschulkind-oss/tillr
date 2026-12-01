@@ -82,7 +82,11 @@ func (l *Loop) releaseStaleBaseConflicts(ctx context.Context) error {
 			if err := item.RecordConflict(tx, c, at); err != nil {
 				return err
 			}
-			if isObstacleCallRun(tx.Reader(), c.RunID) {
+			obstacleCall, err := isObstacleCallRun(tx.Reader(), c.RunID)
+			if err != nil {
+				return err
+			}
+			if obstacleCall {
 				if err := l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at); err != nil {
 					return err
 				}
@@ -149,7 +153,11 @@ func (l *Loop) staleBlockedReport(ctx context.Context, d Decision) (bool, error)
 			if err := item.RecordConflict(tx, c, at); err != nil {
 				return err
 			}
-			if isObstacleCallRun(tx.Reader(), c.RunID) {
+			obstacleCall, err := isObstacleCallRun(tx.Reader(), c.RunID)
+			if err != nil {
+				return err
+			}
+			if obstacleCall {
 				if err := l.answerLandingRefusal(tx, Candidate{RunID: c.RunID}, refusalPayload{Step: IdenticalRepeatPrefix, Detail: c.Text}, refusalEvidence{}, at); err != nil {
 					return err
 				}

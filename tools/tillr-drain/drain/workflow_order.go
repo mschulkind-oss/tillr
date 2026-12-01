@@ -224,7 +224,11 @@ func unreadAnswerHold(r *store.Reader, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if isObstacleCallRun(r, runID) {
+	obstacleCall, err := isObstacleCallRun(r, runID)
+	if err != nil {
+		return "", err
+	}
+	if obstacleCall {
 		return "", nil
 	}
 	var artifacts []run.ArtifactRef

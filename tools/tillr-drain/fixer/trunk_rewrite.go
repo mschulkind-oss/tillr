@@ -35,29 +35,36 @@ func RegisterRewriteStore(root, storePath string) {
 }
 
 // RewriteTranslate answers ancestor and tip as the trunk now spells them: each follows the
-// recorded rewrites to the commit that replaced it. Unchanged when no map is registered or
-// readable, so ancestry stays what git says.
-func RewriteTranslate(ctx context.Context, root, ancestor, tip string) (string, string) {
+// recorded rewrites to the commit that replaced it. Unchanged when no rewrite store is
+// registered for root, so ancestry stays what git says.
+func RewriteTranslate(ctx context.Context, root, ancestor, tip string) (string, string, error) {
 	path, ok := rewriteStores.Load(filepath.Clean(root))
 	if !ok {
-		return ancestor, tip
+		return ancestor, tip, nil
 	}
 	s, err := store.OpenRead(ctx, path.(string))
 	if err != nil {
-		return ancestor, tip
+		return "", "", err
 	}
 	defer s.Close()
 	a, t := ancestor, tip
-	_ = s.ReadTx(ctx, func(r *store.Reader) error {
-		if x, err := heavy.RewriteResolve(r, ancestor); err == nil {
-			a = x
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		x, err := heavy.RewriteResolve(r, ancestor)
+		if err != nil {
+			return err
 		}
-		if x, err := heavy.RewriteResolve(r, tip); err == nil {
-			t = x
+		a = x
+		x, err = heavy.RewriteResolve(r, tip)
+		if err != nil {
+			return err
 		}
+		t = x
 		return nil
 	})
-	return a, t
+	if err != nil {
+		return "", "", err
+	}
+	return a, t, nil
 }
 
 // LandingShas answers sha and every earlier sha a rewrite replaced with it, the shas a

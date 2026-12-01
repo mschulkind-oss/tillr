@@ -112,7 +112,10 @@ func ReadEscalations(r *store.Reader) (map[string][]SeatEscalation, error) {
 			return nil, err
 		}
 		var e SeatEscalation
-		if json.Unmarshal(raw, &e) == nil && e.ItemID != "" {
+		if err := json.Unmarshal(raw, &e); err != nil {
+			return nil, storelog.ReadFailure(fmt.Errorf("decode %s: %w", SeatEscalatedKind, err))
+		}
+		if e.ItemID != "" {
 			out[e.ItemID] = append(out[e.ItemID], e)
 		}
 	}
@@ -142,7 +145,10 @@ func ReadEscalationsForItems(r *store.Reader, itemIDs, runIDs []string) (map[str
 	}
 	for _, ev := range events {
 		var e SeatEscalation
-		if json.Unmarshal(ev.Payload, &e) == nil && e.ItemID != "" && itemSet[e.ItemID] {
+		if err := json.Unmarshal(ev.Payload, &e); err != nil {
+			return nil, storelog.ReadFailure(fmt.Errorf("decode %s: %w", SeatEscalatedKind, err))
+		}
+		if e.ItemID != "" && itemSet[e.ItemID] {
 			out[e.ItemID] = append(out[e.ItemID], e)
 		}
 	}

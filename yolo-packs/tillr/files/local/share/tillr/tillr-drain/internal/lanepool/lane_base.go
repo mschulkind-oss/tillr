@@ -99,7 +99,11 @@ func ContainsCommit(ctx context.Context, root, ancestor, tip string) (bool, erro
 			// A commit the trunk's rewrite replaced is contained as the commit that
 			// replaced it (trunk_rewrites); git itself no longer knows the old sha as
 			// ancestry.
-			if a, t := fixer.RewriteTranslate(ctx, root, ancestor, tip); a != ancestor || t != tip {
+			a, t, err := fixer.RewriteTranslate(ctx, root, ancestor, tip)
+			if err != nil {
+				return "", err
+			}
+			if a != ancestor || t != tip {
 				if yes, err = CheckAncestry(ctx, root, a, t); err != nil {
 					return "", err
 				}
@@ -180,7 +184,11 @@ func ContainsCommits(ctx context.Context, root string, ancestors []string, tip s
 			// A commit the trunk's rewrite replaced is contained as the commit that
 			// replaced it (trunk_rewrites); git itself no longer knows the old sha as
 			// ancestry.
-			if ta, tt := fixer.RewriteTranslate(ctx, root, a, tip); ta != a || tt != tip {
+			ta, tt, err := fixer.RewriteTranslate(ctx, root, a, tip)
+			if err != nil {
+				return "", err
+			}
+			if ta != a || tt != tip {
 				if tt == tip && fullSet[ta] {
 					if !origMissing[ta] {
 						delete(stillMissing, a)

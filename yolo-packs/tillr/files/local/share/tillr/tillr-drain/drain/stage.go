@@ -779,9 +779,11 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if IsRemoteSyncItem(spec.ItemID) {
 		trunkNotice = ""
 	} else if trunkNotice == "" && !IsTrunkFixer(spec.ItemID) && s.Store != "" {
-		if n, noticeErr := openTrunkRedNotice(ctx, s.Store); noticeErr == nil {
-			trunkNotice = n
+		n, noticeErr := openTrunkRedNotice(ctx, s.Store)
+		if noticeErr != nil {
+			return storeReadErr(noticeErr)
 		}
+		trunkNotice = n
 	}
 	if trunkNotice != "" {
 		if earlier != "" {

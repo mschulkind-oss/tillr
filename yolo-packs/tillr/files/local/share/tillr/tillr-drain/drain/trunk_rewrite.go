@@ -22,7 +22,7 @@ func registerRewriteStore(root, storePath string) {
 	fixer.RegisterRewriteStore(root, storePath)
 }
 
-func rewriteTranslate(ctx context.Context, root, ancestor, tip string) (string, string) {
+func rewriteTranslate(ctx context.Context, root, ancestor, tip string) (string, string, error) {
 	return fixer.RewriteTranslate(ctx, root, ancestor, tip)
 }
 

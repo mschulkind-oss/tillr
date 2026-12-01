@@ -116,16 +116,19 @@ func whyFace(args []string) int {
 		if tick.AvailableLanes == nil {
 			liveLanes, ok, err := drain.LiveLoopLanes(r, *path, time.Now().UTC())
 			if err != nil {
-				return err
-			}
-			if ok {
+				if errors.Is(err, drain.ErrLoopPresenceUnknown) {
+					lanesSource = "unknown"
+				} else {
+					return err
+				}
+			} else if ok {
 				tick.AvailableLanes = &liveLanes
 				lanesSource = "live loop"
 			} else {
 				lanesSource = "store"
 			}
 		}
-		if lp, ok, err := drain.LiveLoopProcessPriority(r, *path, time.Now().UTC()); err != nil {
+		if lp, ok, err := drain.LiveLoopProcessPriority(r, *path, time.Now().UTC()); err != nil && !errors.Is(err, drain.ErrLoopPresenceUnknown) {
 			return err
 		} else if ok {
 			livePriority = lp

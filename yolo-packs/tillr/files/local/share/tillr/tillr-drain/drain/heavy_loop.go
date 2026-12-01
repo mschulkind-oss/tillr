@@ -359,7 +359,10 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	if err != nil {
 		return err
 	}
-	paths := l.rangePaths(ctx, green, tip)
+	paths, err := l.rangePaths(ctx, green, tip)
+	if err != nil {
+		return err
+	}
 	// The job names the landings since the last pass, as the disabled-test job does
 	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
 	notes = append(notes, mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha)))
