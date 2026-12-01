@@ -854,6 +854,19 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1) through
   [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4).
 
+- **Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof**
+  ([design](../design/per-check-targeted-green.md)). Listed here unplaced until the owner sets its
+  roadmap order above, and settled under designer's decisions `D-TG1` through `D-TG7` (which the
+  owner may overturn) alongside verbatim 2026-12-01 owner direction to scope red/green to predicted
+  or actual file scope and keep `red_cap` disabled by default for now. Replaces global binary
+  red/green blocking with a language-agnostic per-check watermark ledger (`check-watermarks.json`),
+  scopes optional `red_cap` to overlapping check scopes, reorders trunk fixer verification to run
+  targeted checks first and fail fast with a language-agnostic runner hint protocol, and keeps
+  `refs/tillr/green` as a derived global summary. Slices `TG-B1`, `TG-B2`, `TG-B4`, and `TG-B5`
+  wait on no open question once placed; `TG-B3`, `TG-B6`, and any change to `D-GR5` binary builds
+  wait on [`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
+  [`OQ-TG4`](../design/per-check-targeted-green.md#OQ-TG4).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
