@@ -283,15 +283,16 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
 
-- [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](../design/tillr-worker-outside-work.md):
+- [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](../design/tillr-worker-outside-work.md)
+  ([plan](../design/tillr-worker-outside-work-plan.md)):
   prioritized at the front of section 4 per the owner's 2026-12-01 direction so lanes hitting
   broken prerequisites or out-of-scope defects have an immediate visible out mid-run and at run
-  end instead of hammering silently against a wall. Slices 1 through 3 (the shared
+  end instead of hammering silently against a wall. Tasks `ow1` through `ow3` (the
   `item_followups` provenance table and open-item deduplication in `tools/tillr-item`, mid-run
   `surface_work` plus run-end `outside_work` / `OUTSIDE-WORK:` / `SURFACE-BLOCK:` in
   `tools/tillr-run`, and single-writer `tillr-drain` settlement with cycle/depth guards,
   partial-progress snapshots, auto-resume, and `why`/`show`/Observatory visibility) wait on no
-  open question under explicit `[outside_work]` configuration; Slice 4 (default caps, queue
+  open question under explicit `[outside_work]` configuration; task `ow4` (default caps, queue
   placement, cap bypass for self-blocks, and resumed-run snapshot handoff) waits on
   [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) through
   [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4).
