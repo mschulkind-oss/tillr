@@ -569,10 +569,7 @@ Last because it changes how tillr is delivered and nothing about what it does.
     embedded default workflows. One slice waits on no question; public archives and installers wait
     on Python removal, embedded watch rules, and its three questions.
 
-78. Graduate a built design into a reference:
-    [the utilities](../design/board-utilities.md).
-
-79. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
+78. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
     keeps, overturns or reopens the decisions a designer made. It is last in build order because
     it builds nothing; its questions are listed in
     [Open decisions that block entries](#open-decisions-that-block-entries) above.

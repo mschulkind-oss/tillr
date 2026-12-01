@@ -20,7 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// The actor kinds a verdict may be recorded under, in board-utilities.md §5.3's closed
+// The actor kinds a verdict may be recorded under, in docs/reference/board-utilities.md's closed
 // vocabulary: the item record's own. agent-runtime.md §12 spells the middle one "gate"
 // because it is describing a gate's command verdict; the record owner's spelling is the
 // one written here, and a mechanical verdict is exactly that gate verdict — its evidence
@@ -201,7 +201,7 @@ func (e *VerdictExamined) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-// verdictPayload is the item.verdict payload: board-utilities.md §5.3's field list —
+// verdictPayload is the item.verdict payload: docs/reference/board-utilities.md's field list —
 // item, criterion hash, verdict, reason, the landed refs and evidence pointers it read,
 // the evaluated head and its actor kind — plus the two identities the independence rule
 // needs, the persisted evaluator binding, and the clock the store sets.

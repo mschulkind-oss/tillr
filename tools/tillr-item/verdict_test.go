@@ -20,7 +20,7 @@ const issuedAt = "2026-11-10T00:00:00Z"
 // naming a criterion hash is bound to.
 const frozenText = "the first criterion"
 
-// verdictInput is board-utilities.md §5.3's item.verdict payload. A case varies one
+// verdictInput is docs/reference/board-utilities.md's item.verdict payload. A case varies one
 // field and leaves the rest, so a refusal is attributable to the field the case names.
 type verdictInput struct {
 	ItemID        string   `json:"item_id"`

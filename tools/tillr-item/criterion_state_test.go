@@ -10,7 +10,7 @@ import (
 // criterion a verdict froze stays frozen, and an edit that asks for a different state is
 // refused by name. A criterion the store already holds with a state has been presented,
 // so its text is frozen too: it may be kept or appended after, never rewritten and never
-// dropped. The rule is board-utilities.md §5.3's writer contract and D-UT16's retirement
+// dropped. The rule is docs/reference/board-utilities.md's writer contract and D-UT16's retirement
 // split; these cases pin the edit half of it.
 
 // showItem reads one item back through the show face, which answers the row rather than

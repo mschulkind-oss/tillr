@@ -24,7 +24,7 @@ tags:
   - reference
 summary: "How tillr-drain advances the queue: a pure per-item successor function, derived positions, clock-free identities, compare-and-swap application, asynchronous settlement, store-counted generations, and a trigger-driven loop."
 depends-on:
-  - ../design/board-utilities.md
+  - ./board-utilities.md
   - ../design/landing-principles.md
   - ../design/momentum-principle.md
   - ./tillr-build-commit.md

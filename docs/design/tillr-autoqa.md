@@ -15,7 +15,7 @@ next: "Nothing until the owner picks the design up from the roadmap's Icebox. Pi
 depends-on:
   - ../reference/tillr-item-graphs.md
   - tillr-judge-and-lifecycle.md
-  - board-utilities.md
+  - ../reference/board-utilities.md
   - ../reference/tillr-distribution.md
 vantage:
   status-chip: true
@@ -39,7 +39,7 @@ vantage:
 
 **Needs your ruling:** None while the design is iceboxed. [OQ-AQ2](#OQ-AQ2) is blocked until the owner picks the design up.
 
-**Reads with:** [item graphs](../reference/tillr-item-graphs.md) ([workflows](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), [producer-bound artifacts](../reference/tillr-item-graphs.md#producer-bound-artifacts) and [the workflow evaluator](../reference/tillr-item-graphs.md#workflow-evaluator)), [the judge and lifecycle](./tillr-judge-and-lifecycle.md) (the judge contract, and `D-JL7`, which keeps AutoQA vocabulary out of the store), [board utilities](./board-utilities.md) (the standalone utility boundaries), [tillr distribution](../reference/tillr-distribution.md) (the pack), and [the idea pipeline](./tillr-idea-pipeline.md) (`derived_from` lineage).
+**Reads with:** [item graphs](../reference/tillr-item-graphs.md) ([workflows](../reference/tillr-item-graphs.md#workflows-selection-and-expansion), [producer-bound artifacts](../reference/tillr-item-graphs.md#producer-bound-artifacts) and [the workflow evaluator](../reference/tillr-item-graphs.md#workflow-evaluator)), [the judge and lifecycle](./tillr-judge-and-lifecycle.md) (the judge contract, and `D-JL7`, which keeps AutoQA vocabulary out of the store), [board utilities](../reference/board-utilities.md) (the standalone utility boundaries), [tillr distribution](../reference/tillr-distribution.md) (the pack), and [the idea pipeline](./tillr-idea-pipeline.md) (`derived_from` lineage).
 
 **Words.** A **System Under Test (SUT)** is the program AutoQA probes; the first is tillr. A **workflow** is a tracked graph of nodes an item runs through, defined by [item graphs](../reference/tillr-item-graphs.md). An **evaluator slot** is the place in a workflow where a judge node sits. [The vocabulary](./tillr-vocabulary.md#5-the-words) defines item, node, judge, gate and lane.
 
@@ -51,7 +51,7 @@ vantage:
 
 | Capability | Where | Status |
 | :--- | :--- | :--- |
-| **Standalone queue, runner, and read UI** | `tools/tillr-{store,item,run,drain,gate,land,view}` ([board utilities](./board-utilities.md)) | **Built.** Every binary takes explicit store, lane-root and record inputs, so AutoQA can drive a private `tillr` instance over `PATH`. |
+| **Standalone queue, runner, and read UI** | `tools/tillr-{store,item,run,drain,gate,land,view}` ([board utilities](../reference/board-utilities.md)) | **Built.** Every binary takes explicit store, lane-root and record inputs, so AutoQA can drive a private `tillr` instance over `PATH`. |
 | **Gate events and CLI faces** | [events.go](../../tools/tillr-drain/drain/events.go), [tools/tillr-run/main.go](../../tools/tillr-run/main.go), [change.go](../../tools/tillr-gate/change.go) | **Built.** The drain publishes `boundary.check`, `gate.plan` and `gate.verdict`; `tillr-run exec` propagates the child's exit code; `tillr-gate change` and `tillr-run request` exist as CLI faces. |
 | **Fresh-store schema** | [tools/tillr-store/main.go](../../tools/tillr-store/main.go) | **Built.** `tillr-store init` creates the full schema (`tools/tillr-store/init_schema_test.go`), so read-only faces exit `0` on a freshly initialized store. |
 | **Workflows and the evaluator slot** | [item graphs](../reference/tillr-item-graphs.md), [the judge and lifecycle](./tillr-judge-and-lifecycle.md) | **Built.** Workflows supply `no_commit` read-only agent nodes, `command` nodes, typed run artifacts, and an evaluator step that declares the criterion classes it can judge in `judge_classes`. |
@@ -95,7 +95,7 @@ AutoQA never shares a SQLite database, lane pool, or working tree with the Syste
 | Surface | AutoQA's private runtime (`$XDG_STATE_HOME/autoqa/<campaign>/`) | The SUT's live workspace |
 | :--- | :--- | :--- |
 | **Queue and execution store** | `state.db` (a `tillr` store holding `qa-probe` and `qa-confirm` items, selected workflows, and runs) plus `autoqa.db` (dedup signatures, surface saturation, precision ledger) | The SUT's `.tillr/state.db`: untouched during probing; written **only** when a confirmed bug is exported |
-| **Working tree and git refs** | Read-only SUT snapshot `<state_dir>/sut/<sut_sha>/` plus throwaway per-probe scratch directories | The live checkout and its trunk: **zero** reads or writes by QA lanes, so the drain's take boundary ([boundary.go](../../tools/tillr-drain/drain/boundary.go)) never trips |
+| **Working tree and git refs** | Read-only SUT snapshot `<state_dir>/sut/<sut_sha>/` plus throwaway per-probe scratch directories | The live checkout and its trunk: **zero** reads or writes by QA lanes, so the drain's take boundary ([boundary.go](../../tools/tillr-drain/internal/boundary/boundary.go)) never trips |
 | **Observability** | A separate `tillr view serve --store <state_dir>/state.db` instance showing probes and confirmations | The owner's `tillr view serve` stays clean of unconfirmed QA noise |
 
 **Store initialization.** `autoqa init` initializes `<state_dir>/state.db` with `tillr-store init`, which creates every table the read-only faces need.

@@ -25,7 +25,7 @@ covers:
 depends-on:
   - ./observatory-actions.md
   - ./tillr-item-states.md
-  - ../design/board-utilities.md
+  - ./board-utilities.md
 tags: [tillr, reference, queue-persistence, sync, reconcile, vantage, store, inventory]
 summary: "How tillr projects tracked Markdown item blocks and roadmap links into .tillr/state.db without a committed JSON queue file, places first-time imports in interleaved roadmap order, parks Icebox and Exploration documents, reads open questions through one Vantage index reader, reports unfiled staged designs via tillr item reconcile, and inventories the epoch execution record via tillr store inventory."
 vantage:
@@ -59,7 +59,7 @@ Two read-only companion faces expose what lies outside the synced item set: `til
 
 | Artifact | Tier | Lives in | Committed in git | Rebuild and retention behavior |
 | :--- | :--- | :--- | :--- | :--- |
-| **Design prose, `OQ-*` questions, and `## Decision Ledger` rows** | Shared source of truth | `docs/**/*.md` | **Yes** | Authoritative (`D-UT4` in [`board-utilities.md`](../design/board-utilities.md#14-decision-ledger): questions are document state, never item rows). Read through `uvx vantage-check index --format json` (`tools/tillr/vantage/vantage.go`). |
+| **Design prose, `OQ-*` questions, and `## Decision Ledger` rows** | Shared source of truth | `docs/**/*.md` | **Yes** | Authoritative (`D-UT4` in [`board-utilities.md`](./board-utilities.md#why-its-this-way): questions are document state, never item rows). Read through `uvx vantage-check index --format json` (`tools/tillr/vantage/vantage.go`). |
 | **Open document-backed item definitions and `blocked_by` edges** | Shared source of truth | `<!-- tillr: item … -->` blocks in `docs/**/*.md` | **Yes** (while open) | Rebuilt on a cold store by `tillr item sync`. Removed from documents before landing by `Loop.retireDocumentBlock` (`tools/tillr-drain/drain/retire.go`), so landed items are absent on cold rebuild without scanning `git log` (`D-RS3`). Governed for future replacement by [`OQ-QM1`](../design/tillr-queue-mirrors-designs.md#OQ-QM1) (unbuilt). |
 | **Initial import order and parked-document routing** | Shared source of truth | `docs/roadmap.md`, `docs/<dir>/roadmap.md` (`[sync] roadmaps`) | **Yes** | `sync` places first-time imports in interleaved roadmap order and creates items in documents linked only under `## Icebox` or `## Exploration` as `not-started`. |
 | **Hand-dragged queue order (`items.rank`), active leases, and terminal item rows** | Scheduling projection | `.tillr/state.db` (`items`, `lanes`, `dispatches`) | **No** (private, `D-RS5`) | Kept across restarts in `.tillr/state.db`; never written back into design documents. When `.tillr.toml` sets `[order] record` ([`observatory-actions.md`](./observatory-actions.md#the-order-record)), `sync` also applies that order file (ruled out by [`OQ-PR13`](../tillr/decision-provenance-review.md#OQ-PR13); the removal is not built). |
@@ -121,7 +121,7 @@ A qualifying block lives inside its accepted plan or design document when one ex
 otherwise inline on [the tillr roadmap](../tillr/roadmap.md). The rest get no block:
 
 - **Owner rulings and host actions** live in Vantage question directives. A duplicate item block
-  breaks `D-UT4` of [`board-utilities.md`](../design/board-utilities.md#14-decision-ledger) and
+  breaks `D-UT4` of [`board-utilities.md`](./board-utilities.md#why-its-this-way) and
   lets a lane mechanically stamp `c1` done.
 - **Slices cut from an `in-review` draft** are private staging; the design's prose already holds
   the architecture.

@@ -70,7 +70,7 @@ work from the start on a second backend and count against that backend.
      in `tools/tillr-run/run/lease.go`. A `NULL`-deadline lease is skipped by that reaper,
      the loop stops with `lanes-leased` naming `tillr run release <lane>`, and
      `ReleaseLane` frees it (`D-UT17` in the
-     [utilities design's decision ledger](../design/board-utilities.md#14-decision-ledger)).
+     [utilities reference's rationale](./board-utilities.md#why-its-this-way)).
   4. *A stalled network stream inside a harness:* a wall on total duration cannot tell a
      stalled socket from a long stretch of thinking. An idle timeout belongs on one read
      inside the harness, never on the run.

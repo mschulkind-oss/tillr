@@ -13,7 +13,7 @@ import (
 )
 
 // SetState moves one item's own state, and nothing else about it: not a criterion's state
-// (that moves only on an item.verdict — board-utilities.md §5.3), not a criterion's frozen
+// (that moves only on an item.verdict — docs/reference/board-utilities.md), not a criterion's frozen
 // text, not the edges, not the fence. It is the writer of the item-state half of
 // docs/reference/tillr-item-states.md: a landed candidate moves its item to `landed`, and a
 // candidate that failed the gate leaves its item where it was — `in-queue` — because a

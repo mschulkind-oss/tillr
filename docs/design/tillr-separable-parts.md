@@ -62,7 +62,7 @@ skippable preconditions, `release-run` and plain-directory boundaries),
 [tillr-item-graphs.md](../reference/tillr-item-graphs.md) (graphs inside
 one item), [tillr-judge-and-lifecycle.md](./tillr-judge-and-lifecycle.md) (item states),
 [tillr-idea-pipeline.md](./tillr-idea-pipeline.md) (item kinds and child items),
-[board-utilities.md](./board-utilities.md) (the process-and-record seam),
+[board-utilities.md](../reference/board-utilities.md) (the process-and-record seam),
 [the vocabulary](./tillr-vocabulary.md) (which keeps this contract's lane names as aliases).
 
 ## For a consumer's agent
@@ -93,7 +93,7 @@ and the first use **`git-landing`**; the code and the flag `--definition` keep t
 - **Consumer:** a program other than tillr's own loop that uses tillr's commands on a store.
 - **Store:** tillr's SQLite database of items, runs and events.
 - **Face:** one subcommand of a tillr program, such as `tillr item apply`. **Record:** the JSON
-  document a face reads or writes, in the envelope [board-utilities.md](./board-utilities.md)
+  document a face reads or writes, in the envelope [board-utilities.md](../reference/board-utilities.md)
   defines.
 - **Drain:** the loop that plans, runs, gates and lands items. **Keeper:** the program that restarts
   the drain when it exits ([`tillr-drain keep`](../../tools/tillr-drain/keep/keep.go)).
@@ -791,5 +791,5 @@ staged in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md) (`s
 | ID | What happened | Date | Now lives in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | OQ-FQ2 | "Should a finished item record how it ended, in words its kind defines?" Superseded: lifecycle is the definition's, so each definition names its own finished states, and the worked example ends items as confirmed, rejected, inconclusive, repeat or tooling fault. Counting them in the views is not built. | 2026-11-18 | [The direction](./tillr-core-and-git-landing.md) | ✅ |
-| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](./board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
+| OQ-FQ4 | "Are tillr's commands and records the only supported connection for another program?" Nothing left to decide: the request for a Go library was withdrawn, and commands and records are the seam [board-utilities.md](../reference/board-utilities.md) sets. | 2026-11-17 | [Section 2](#2-the-contract-between-tillr-and-a-consumer) | ✅ |
 | OQ-FQ5 | "Does tillr hold a design round on an artifact recorded and judged as a second way an item completes?" Superseded: a definition may complete its items on a hook's recorded verdict, with no landing. Anything wider is not asked until a second definition shows a case the hook cannot express. | 2026-11-18 | [Section 1.3](#13-what-tillr-will-not-change) | ✅ |
