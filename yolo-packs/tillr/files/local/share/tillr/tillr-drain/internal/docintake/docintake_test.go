@@ -2,6 +2,9 @@ package docintake
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -203,5 +206,46 @@ func TestBlobAtAnswersNilForMissingFile(t *testing.T) {
 	}
 	if raw, err := BlobAt(context.Background(), git, "wt", "sha", "f.md"); err != nil || raw != nil {
 		t.Fatalf("BlobAt = %q, %v", raw, err)
+	}
+}
+
+func TestSavedQuestionsInitialSyncLoadsOnceWhenNoSavedIndexExists(t *testing.T) {
+	root := t.TempDir()
+	doc := filepath.Join(root, "docs", "design.md")
+	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(doc, []byte("# Design\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	countFile := filepath.Join(t.TempDir(), "count")
+	cmd := []string{"sh", "-c", `echo x >> "$1"; printf '{"index":{"documents":[{"path":"docs/design.md","questions":[]}]}}'`, "_", countFile}
+
+	// While a background refresh is in flight, initial sync is deferred to ErrNoIndexYet.
+	deferred := NewSavedQuestionsInitialSync(root, "sha-1", cmd, nil, func() bool { return true }, nil)
+	if _, err := deferred.Document("docs/design.md"); !errors.Is(err, ErrNoIndexYet) {
+		t.Fatalf("Document while refreshing = %v, want ErrNoIndexYet", err)
+	}
+
+	// With no saved index and no refresh in flight, initial sync reads once and saves.
+	var loadedSHA string
+	q := NewSavedQuestionsInitialSync(root, "sha-1", cmd, nil, func() bool { return false }, func(sha string, _ *VantageQuestions) {
+		loadedSHA = sha
+	})
+	if doc, err := q.Document("docs/design.md"); err != nil || !doc.Present {
+		t.Fatalf("Document = %+v, %v; want present, nil", doc, err)
+	}
+	if loadedSHA != "sha-1" {
+		t.Fatalf("loadedSHA = %q, want sha-1", loadedSHA)
+	}
+	if _, ok := q.(*SavedVantageQuestions).LoadedIndex(); !ok {
+		t.Fatal("expected LoadedIndex to be populated after initial sync")
+	}
+	rawCount, err := os.ReadFile(countFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(rawCount), "x\n"); got != 1 {
+		t.Fatalf("index command ran %d times, want 1", got)
 	}
 }

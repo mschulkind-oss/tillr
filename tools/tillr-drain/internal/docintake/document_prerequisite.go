@@ -16,12 +16,22 @@ import (
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
-	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 // ReasonTriageNoBlock is a prerequisite of the document-fed Git landing workflow,
 // not of the queue: an undeclared request must be shaped before it can be built.
 const ReasonTriageNoBlock = "triage-no-block"
+
+func NeedsDesignIndex(r *store.Reader, root string, proseRewrite *bool) (bool, error) {
+	if root == "" {
+		return false, nil
+	}
+	docs, err := docshare.ReadQueue(root)
+	if err != nil {
+		return false, err
+	}
+	return item.NeedsDesignIndex(r, item.SyncInput{Root: root, Documents: docs, ProseRewrite: proseRewrite})
+}
 
 func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource, isGenerated func(string) bool) (map[string]bool, map[string]string, map[string]string, error) {
 	missing := map[string]bool{}
@@ -41,22 +51,25 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 			in.QuestionsCmd = source.Command
 			if idx, ok := source.LoadedIndex(); ok {
 				in.Index = &idx
+			} else if needed, err := item.NeedsDesignIndex(r, in); err == nil && needed {
+				_, _ = source.Done("")
+				if idx, ok := source.LoadedIndex(); ok {
+					in.Index = &idx
+				}
 			}
 		}
 	case *SavedVantageQuestions:
 		if source != nil {
-			cmd, idx, ok := source.SyncIndexHint()
-			in.QuestionsCmd = cmd
-			if ok {
+			in.QuestionsCmd = source.Command()
+			if idx, ok := source.LoadedIndex(); ok {
 				in.Index = &idx
+			} else if needed, err := item.NeedsDesignIndex(r, in); err == nil && needed {
+				_, _ = source.Done("")
+				if idx, ok := source.LoadedIndex(); ok {
+					in.Index = &idx
+				}
 			}
 		}
-	}
-	if in.Index == nil {
-		// Sync must never start the index command: this runs inside a store transaction.
-		// With no index to hand it refuses (index-unreadable), as it does for a failed read.
-		refused := vantage.IndexError(ErrNoIndexYet)
-		in.Index = &refused
 	}
 	report, err := item.Sync(context.Background(), r, nil, in)
 	if err != nil {

@@ -59,10 +59,11 @@ var (
 	LoadSavedQuestionsIndexAny = docintake.LoadSavedQuestionsIndexAny
 	SaveQuestionsIndex         = docintake.SaveQuestionsIndex
 
-	firstUnanswered            = docintake.FirstUnanswered
-	withoutQuestions           = docintake.WithoutQuestions
-	newSavedQuestions          = docintake.NewSavedQuestions
-	loadSavedQuestionsIndexAny = docintake.LoadSavedQuestionsIndexAny
+	firstUnanswered              = docintake.FirstUnanswered
+	withoutQuestions             = docintake.WithoutQuestions
+	newSavedQuestions            = docintake.NewSavedQuestions
+	newSavedQuestionsInitialSync = docintake.NewSavedQuestionsInitialSync
+	loadSavedQuestionsIndexAny   = docintake.LoadSavedQuestionsIndexAny
 
 	readVersionSchema                = docintake.ReadVersionSchema
 	readAllItemContentVersions       = docintake.ReadAllItemContentVersions
@@ -141,6 +142,10 @@ const (
 // Forwarding wrappers to tools/tillr-drain/internal/docintake.
 func ReadVantageIndex(ctx context.Context, root string, command []string) VantageIndex {
 	return docintake.ReadVantageIndex(ctx, root, command)
+}
+
+func needsDesignIndex(r *store.Reader, root string, proseRewrite *bool) (bool, error) {
+	return docintake.NeedsDesignIndex(r, root, proseRewrite)
 }
 
 func documentPrerequisites(r *store.Reader, root string, proseRewrite *bool, questions QuestionSource) (map[string]bool, map[string]string, map[string]string, error) {

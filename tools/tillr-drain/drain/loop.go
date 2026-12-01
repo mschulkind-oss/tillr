@@ -1636,7 +1636,19 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 
 // The pass's question source is loop-owned and pinned to its synced SHA.
 func (l *Loop) resetPassQuestions(ctx context.Context) {
-	q := newSavedQuestions(l.cfg.Root, l.syncedTrunkSHA(), l.cfg.QuestionsCmd, l.lastGoodQuestions)
+	q := newSavedQuestionsInitialSync(
+		l.cfg.Root,
+		l.syncedTrunkSHA(),
+		l.cfg.QuestionsCmd,
+		l.lastGoodQuestions,
+		func() bool {
+			_, refreshing := l.actors.IndexRefreshSince()
+			return refreshing
+		},
+		func(trunkSHA string, loaded *VantageQuestions) {
+			l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: loaded, TrunkSHA: trunkSHA, ReadAt: l.cfg.Now()})
+		},
+	)
 	l.mu.Lock()
 	l.questions = q
 	l.mu.Unlock()
@@ -1691,6 +1703,32 @@ func (l *Loop) lastGoodSource() QuestionSource {
 	return vantage.Preloaded(l.cfg.Root, vantage.IndexError(errNoIndexYet))
 }
 
+func (l *Loop) refreshIndexSync(ctx context.Context, tip string) {
+	if !l.actors.BeginIndexRefresh(l.cfg.Now()) {
+		return
+	}
+	defer l.actors.EndIndexRefresh()
+	l.readAndSaveIndex(ctx, tip)
+}
+
+func (l *Loop) readAndSaveIndex(ctx context.Context, tip string) bool {
+	raw, err := vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd)
+	if err != nil {
+		l.reportf("loop: question index refresh failed: %v\n", err)
+		return false
+	}
+	idx := vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
+	if _, err := idx.Questions(""); err != nil {
+		l.reportf("loop: question index refresh unreadable: %v\n", err)
+		return false
+	}
+	if tip != "" {
+		_ = SaveQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, raw)
+	}
+	l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: vantage.Preloaded(l.cfg.Root, idx), TrunkSHA: tip, ReadAt: l.cfg.Now()})
+	return true
+}
+
 // startIndexRefresh reads the questions index on its own goroutine, outside any store
 // transaction, and publishes it as the last good index when it parses. Only one refresh
 // runs at a time; a refresh that hangs delays no pass, which plans with the last good index.
@@ -1700,20 +1738,9 @@ func (l *Loop) startIndexRefresh(ctx context.Context, tip string) {
 	}
 	go func() {
 		defer l.actors.EndIndexRefresh()
-		raw, err := vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd)
-		if err != nil {
-			l.reportf("loop: question index refresh failed: %v\n", err)
+		if !l.readAndSaveIndex(ctx, tip) {
 			return
 		}
-		idx := vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
-		if _, err := idx.Questions(""); err != nil {
-			l.reportf("loop: question index refresh unreadable: %v\n", err)
-			return
-		}
-		if tip != "" {
-			_ = SaveQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, raw)
-		}
-		l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: vantage.Preloaded(l.cfg.Root, idx), TrunkSHA: tip, ReadAt: l.cfg.Now()})
 		l.actors.DocsGen.Add(1)
 		l.actors.SignalSync()
 		l.signalPassWake()

@@ -537,6 +537,12 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 			needsQuestions = true
 			break
 		}
+		if !needsQuestions && checkDoc && declaredDef.Completes == "landing" {
+			proseRewrite := l.proseRewriteSettings()
+			if needed, needErr := needsDesignIndex(r, l.cfg.Root, &proseRewrite); needErr == nil && needed {
+				needsQuestions = true
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -551,7 +557,11 @@ func (l *Loop) refreshSyncPlannerCaches(ctx context.Context) (bool, error) {
 		if saved, ok := LoadSavedQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, true); ok {
 			l.actors.SetLastGoodIndex(bgactors.IndexSnapshot{Questions: saved, TrunkSHA: tip, ReadAt: l.cfg.Now()})
 		} else if needsQuestions {
-			l.startIndexRefresh(ctx, tip)
+			if l.lastGoodQuestions() == nil || !l.actorsActive() {
+				l.refreshIndexSync(ctx, tip)
+			} else {
+				l.startIndexRefresh(ctx, tip)
+			}
 		}
 	}
 	// The pass plans with the last good index, which may predate tip; the refresh above

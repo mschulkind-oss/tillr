@@ -1800,8 +1800,12 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 		}
 	}
 	if questions == nil {
-		// Standalone planner callers do not own a document refresh lifecycle.
-		questions = l.lastGoodSource()
+		if !l.actorsActive() {
+			questions = l.designerQuestions(ctx)
+		} else {
+			// Standalone planner callers do not own a document refresh lifecycle.
+			questions = l.lastGoodSource()
+		}
 	}
 	declared, err := definition.ForReader(r)
 	if err != nil {

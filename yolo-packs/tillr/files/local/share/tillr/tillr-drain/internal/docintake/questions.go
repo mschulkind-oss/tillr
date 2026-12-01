@@ -178,17 +178,26 @@ type SavedVantageQuestions struct {
 	command  []string
 	// lastGood answers the index the loop last read successfully, at any trunk SHA. It
 	// never starts the index command.
-	lastGood func() *VantageQuestions
+	lastGood         func() *VantageQuestions
+	isRefreshing     func() bool
+	onLoad           func(trunkSHA string, q *VantageQuestions)
+	allowInitialSync bool
 
 	mu     sync.Mutex
 	loaded *VantageQuestions
 }
 
-// newSavedQuestions answers questions from an index that is already read: the saved file at
+// NewSavedQuestions answers questions from an index that is already read: the saved file at
 // trunkSHA, else lastGood (possibly older), else a refusal the planner turns into
 // questions-unknown. It starts no subprocess; the loop refreshes the index elsewhere.
 func NewSavedQuestions(root, trunkSHA string, command []string, lastGood func() *VantageQuestions) QuestionSource {
 	return &SavedVantageQuestions{root: root, trunkSHA: trunkSHA, command: command, lastGood: lastGood}
+}
+
+// NewSavedQuestionsInitialSync is like NewSavedQuestions, but performs a synchronous initial
+// read when no saved index exists yet and no background refresh is in flight.
+func NewSavedQuestionsInitialSync(root, trunkSHA string, command []string, lastGood func() *VantageQuestions, isRefreshing func() bool, onLoad func(trunkSHA string, q *VantageQuestions)) QuestionSource {
+	return &SavedVantageQuestions{root: root, trunkSHA: trunkSHA, command: command, lastGood: lastGood, isRefreshing: isRefreshing, onLoad: onLoad, allowInitialSync: true}
 }
 
 // ErrNoIndexYet is the refusal of a pass that has no questions index to plan with.
@@ -216,7 +225,27 @@ func (s *SavedVantageQuestions) ensure() *VantageQuestions {
 			return q
 		}
 	}
-	return vantage.Preloaded(s.root, vantage.IndexError(ErrNoIndexYet))
+	if !s.allowInitialSync || (s.isRefreshing != nil && s.isRefreshing()) {
+		return vantage.Preloaded(s.root, vantage.IndexError(ErrNoIndexYet))
+	}
+	raw, err := vantage.RunIndexCommand(context.Background(), s.root, s.command)
+	if err != nil {
+		s.loaded = vantage.Preloaded(s.root, vantage.IndexError(err))
+		return s.loaded
+	}
+	idx := vantage.ParseIndex(raw, vantage.IndexCommandName(s.command))
+	if _, err := idx.Questions(""); err != nil {
+		s.loaded = vantage.Preloaded(s.root, idx)
+		return s.loaded
+	}
+	if s.trunkSHA != "" {
+		_ = SaveQuestionsIndex(s.root, s.trunkSHA, s.command, raw)
+	}
+	s.loaded = vantage.Preloaded(s.root, idx)
+	if s.onLoad != nil {
+		s.onLoad(s.trunkSHA, s.loaded)
+	}
+	return s.loaded
 }
 
 func (s *SavedVantageQuestions) Document(path string) (DocumentQuestions, error) {
@@ -229,6 +258,34 @@ func (s *SavedVantageQuestions) Document(path string) (DocumentQuestions, error)
 
 func (s *SavedVantageQuestions) Done(path string) (bool, error) {
 	return s.ensure().Done(path)
+}
+
+func (s *SavedVantageQuestions) Command() []string {
+	if s == nil {
+		return nil
+	}
+	return s.command
+}
+
+func (s *SavedVantageQuestions) LoadedIndex() (vantage.VantageIndex, bool) {
+	if s == nil {
+		return vantage.VantageIndex{}, false
+	}
+	s.mu.Lock()
+	loaded := s.loaded
+	s.mu.Unlock()
+	if loaded != nil {
+		return loaded.LoadedIndex()
+	}
+	if preloaded, ok := LoadSavedQuestionsIndex(s.root, s.trunkSHA, s.command, true); ok {
+		return preloaded.LoadedIndex()
+	}
+	if s.lastGood != nil {
+		if q := s.lastGood(); q != nil {
+			return q.LoadedIndex()
+		}
+	}
+	return vantage.VantageIndex{}, false
 }
 
 func (s *SavedVantageQuestions) SyncIndexHint() ([]string, vantage.VantageIndex, bool) {
