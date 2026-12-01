@@ -105,6 +105,9 @@ func ReuseHeavyCheck(ctx context.Context, id string) (HeavyCheck, bool) {
 	return check, true
 }
 func SaveHeavyCheck(ctx context.Context, check HeavyCheck) error {
+	if err := SaveWatermarkCheck(ctx, check); err != nil {
+		return err
+	}
 	p, _ := ctx.Value(HeavyProgressKey{}).(*HeavyProgress)
 	if p == nil || ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
 		return nil

@@ -5173,6 +5173,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			if recErr := recordTrunkRepair(ctx, l.cfg.Root, repaired, "trunk fixer "+candidate.ItemID+" landed"); recErr != nil {
 				l.reportf("loop: landed %s but could not record trunk repair at %s: %v\n", candidate.ItemID, shortSHA(repaired), recErr)
 			}
+			l.recordFixerWatermarkProof(ctx, candidate, repaired)
 		}
 	}
 	l.mu.Lock()

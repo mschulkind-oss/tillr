@@ -48,6 +48,8 @@ type HeavyCheck struct {
 	BudgetMS        int64    `json:"budget_ms,omitempty"`
 	OverBudgetMS    int64    `json:"over_budget_ms,omitempty"`
 	Reads           []string `json:"reads,omitempty"`
+	ObservedReads   []string `json:"observed_reads,omitempty"`
+	FailingUnits    []string `json:"failing_units,omitempty"`
 	Needs           []string `json:"needs,omitempty"`
 	Tools           []string `json:"tools,omitempty"`
 	Remember        *bool    `json:"remember,omitempty"`

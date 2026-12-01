@@ -321,6 +321,7 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 	if err := l.appendRevert(ctx, record, &ending); err != nil {
 		return RevertOutcome{}, err
 	}
+	l.recordRevertWatermarkProof(ctx, after, ids)
 	// The runner itself proves the moved trunk next: its loop re-reads the tip.
 	l.reportf("loop: reverted %s as %s; %s passes on the tip with it\n", shortSHA(landing), shortSHA(after), strings.Join(ids, ","))
 	if err := l.returnReverted(ctx, of, landing, ids); err != nil {

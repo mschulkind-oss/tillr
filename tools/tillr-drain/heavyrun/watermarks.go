@@ -1,0 +1,237 @@
+package heavyrun
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/checkresult"
+)
+
+// WatermarkState holds the in-flight per-check watermark ledger for a
+// loop-lock-authorized HeavyRunner attempt.
+type WatermarkState struct {
+	Dir        string
+	Root       string
+	TipSHA     string
+	TipTreeSHA string
+	Store      string
+	Now        func() time.Time
+	Watermarks heavy.CheckWatermarks
+}
+
+// WatermarkStateKey is the context key carrying *WatermarkState during HeavyRunner.RunAttempt.
+type WatermarkStateKey struct{}
+
+func (ws *WatermarkState) now() time.Time {
+	if ws != nil && ws.Now != nil {
+		return ws.Now()
+	}
+	return time.Now()
+}
+
+// LoadWatermarkState loads or migrates check-watermarks.json at tip, evaluates
+// carry-forward for unchanged green checks, and persists any migration or carry-forward.
+func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, now func() time.Time) (*WatermarkState, error) {
+	if now == nil {
+		now = time.Now
+	}
+	activeChecks, err := heavy.ReadActiveHeavyDeclarations(root)
+	if err != nil {
+		return nil, err
+	}
+	_, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile))
+	migrated := os.IsNotExist(statErr)
+
+	wm, _ := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
+	if wm.Checks == nil {
+		wm.Checks = map[string]heavy.CheckWatermark{}
+	}
+	if wm.Version == 0 {
+		wm.Version = heavy.CheckWatermarksVersion
+	}
+
+	var tipTree string
+	if root != "" && tip != "" {
+		if tree, treeErr := heavy.GitOutput(ctx, root, "rev-parse", tip+"^{tree}"); treeErr == nil {
+			tipTree = strings.TrimSpace(tree)
+		}
+	}
+
+	needPublish := migrated && len(wm.Checks) > 0
+	diffCache := map[string][]string{}
+	for id, c := range wm.Checks {
+		if c.Status != "green" || c.LastJudgedCommit == "" || c.LastJudgedCommit == tip || tip == "" {
+			continue
+		}
+		ancestor, ancErr := fixer.TrunkAncestor(ctx, root, c.LastJudgedCommit, tip)
+		if ancErr != nil || !ancestor {
+			continue
+		}
+		changed, ok := diffCache[c.LastJudgedCommit]
+		if !ok {
+			raw, diffErr := exec.CommandContext(ctx, "git", "-C", root, "diff", "--name-only", "--no-renames", "-z", c.LastJudgedCommit, tip, "--").Output()
+			if diffErr != nil {
+				continue
+			}
+			for _, name := range strings.Split(string(raw), "\x00") {
+				if name != "" {
+					changed = append(changed, name)
+				}
+			}
+			diffCache[c.LastJudgedCommit] = changed
+		}
+		next := heavy.AdvanceWatermark(c, tip, tipTree, changed, heavy.WatermarkVerdict{}, now())
+		if next.GreenCommit == tip && next.LastJudgedCommit == tip {
+			wm.Checks[id] = next
+			needPublish = true
+		}
+	}
+
+	if needPublish {
+		wm.UpdatedAt = now().UTC()
+		if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, wm); err != nil {
+			return nil, err
+		}
+	}
+
+	return &WatermarkState{
+		Dir:        dir,
+		Root:       root,
+		TipSHA:     tip,
+		TipTreeSHA: tipTree,
+		Store:      storePath,
+		Now:        now,
+		Watermarks: wm,
+	}, nil
+}
+
+// SaveWatermarkCheck updates check-watermarks.json atomically for one completed check
+// when ctx carries a loop-lock-authorized WatermarkState.
+func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
+	ws, _ := ctx.Value(WatermarkStateKey{}).(*WatermarkState)
+	if ws == nil || check.CheckID == "" {
+		return nil
+	}
+	classified := ClassifyCheck(checkresult.Observation{
+		Check:  check.CheckID,
+		Source: checkresult.HeavyCheckWord,
+		Word:   check.Result,
+	})
+	now := ws.now()
+	prior := ws.Watermarks.Checks[check.CheckID]
+	next := heavy.AdvanceWatermark(prior, ws.TipSHA, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
+		CheckID:       check.CheckID,
+		Outcome:       classified.Outcome,
+		Reads:         check.Reads,
+		ObservedReads: check.ObservedReads,
+		Remember:      check.Remember,
+		FailingUnits:  check.FailingUnits,
+	}, now)
+	ws.Watermarks.Checks[check.CheckID] = next
+	ws.Watermarks.UpdatedAt = now.UTC()
+	return PublishHeavyJSON(ws.Dir, heavy.CheckWatermarksFile, ws.Watermarks)
+}
+
+// RecordCheckProof advances check-watermarks.json for checks proved on commit (such as
+// a fixer or revert landing). Only a loop-lock-authorized HeavyRunner may write.
+func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks []HeavyCheck) error {
+	if err := r.authorize(ctx); err != nil {
+		return err
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+	dir, err := HeavyDirectory(ctx, r.Root)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	nowFn := r.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	ws, err := LoadWatermarkState(ctx, r.Root, dir, r.Store, commit, nowFn)
+	if err != nil {
+		return err
+	}
+	now := nowFn()
+	for _, check := range checks {
+		if check.CheckID == "" {
+			continue
+		}
+		classified := ClassifyCheck(checkresult.Observation{
+			Check:  check.CheckID,
+			Source: checkresult.HeavyCheckWord,
+			Word:   check.Result,
+		})
+		prior := ws.Watermarks.Checks[check.CheckID]
+		ws.Watermarks.Checks[check.CheckID] = heavy.AdvanceWatermark(prior, commit, ws.TipTreeSHA, nil, heavy.WatermarkVerdict{
+			CheckID:       check.CheckID,
+			Outcome:       classified.Outcome,
+			Reads:         check.Reads,
+			ObservedReads: check.ObservedReads,
+			Remember:      check.Remember,
+			FailingUnits:  check.FailingUnits,
+		}, now)
+	}
+	ws.Watermarks.UpdatedAt = now.UTC()
+	return PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks)
+}
+
+// RecordFixerItems records the active fixer item ID on matching red checks in
+// check-watermarks.json. Only a loop-lock-authorized HeavyRunner may write.
+func (r HeavyRunner) RecordFixerItems(ctx context.Context, fixerID string, checks []HeavyCheck) error {
+	if err := r.authorize(ctx); err != nil {
+		return err
+	}
+	if fixerID == "" || len(checks) == 0 {
+		return nil
+	}
+	dir, err := HeavyDirectory(ctx, r.Root)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return err
+	}
+	nowFn := r.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	activeChecks, err := heavy.ReadActiveHeavyDeclarations(r.Root)
+	if err != nil {
+		return err
+	}
+	wm, _ := heavy.ReadCheckWatermarks(ctx, r.Root, dir, r.Store, activeChecks)
+	if wm.Checks == nil {
+		wm.Checks = map[string]heavy.CheckWatermark{}
+	}
+	if wm.Version == 0 {
+		wm.Version = heavy.CheckWatermarksVersion
+	}
+	changed := false
+	for _, check := range checks {
+		if check.CheckID == "" {
+			continue
+		}
+		c, ok := wm.Checks[check.CheckID]
+		if ok && c.Status == "red" && c.FixerItem != fixerID {
+			c.FixerItem = fixerID
+			wm.Checks[check.CheckID] = c
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	wm.UpdatedAt = nowFn().UTC()
+	return PublishHeavyJSON(dir, heavy.CheckWatermarksFile, wm)
+}

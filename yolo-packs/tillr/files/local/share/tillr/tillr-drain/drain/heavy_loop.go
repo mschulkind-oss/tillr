@@ -373,6 +373,53 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	return err
 }
 
+func (l *Loop) recordFixerWatermarkProof(ctx context.Context, candidate Candidate, commit string) {
+	if l.cfg.Root == "" || commit == "" {
+		return
+	}
+	ids, err := l.fixerNamedChecks(ctx, candidate.ItemID)
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
+	if err != nil || busy || hold == nil {
+		return
+	}
+	defer hold.Close()
+	checks := make([]HeavyCheck, 0, len(ids))
+	for _, id := range ids {
+		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+	}
+	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordCheckProof(ctx, commit, checks)
+}
+
+func (l *Loop) recordRevertWatermarkProof(ctx context.Context, commit string, ids []string) {
+	if l.cfg.Root == "" || commit == "" || len(ids) == 0 {
+		return
+	}
+	hold, busy, err := acquireLoopLock(ctx, l.cfg.Root)
+	if err != nil || busy || hold == nil {
+		return
+	}
+	defer hold.Close()
+	checks := make([]HeavyCheck, 0, len(ids))
+	for _, id := range ids {
+		checks = append(checks, HeavyCheck{CheckID: id, Result: "pass"})
+	}
+	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordCheckProof(ctx, commit, checks)
+}
+
+func (l *Loop) recordFixerItemsWithLock(ctx context.Context, hold *heavyrun.LoopLock, sha string, checks []HeavyCheck) {
+	if l.cfg.Root == "" || hold == nil || len(checks) == 0 {
+		return
+	}
+	fixerID, err := l.openFixerForLanding(ctx, sha)
+	if err != nil || fixerID == "" {
+		return
+	}
+	_ = (HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Lock: hold, Now: l.cfg.Now}).RecordFixerItems(ctx, fixerID, checks)
+}
+
 func (l *Loop) heavyInFlight() bool {
 	l.heavyMu.Lock()
 	defer l.heavyMu.Unlock()
@@ -940,6 +987,8 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 				return l.fixHeavyChecks(txCtx, sha, fp.ByLanding[sha])
 			}); fixErr != nil && settleErr == nil {
 				settleErr = fixErr
+			} else if fixErr == nil {
+				l.recordFixerItemsWithLock(sctx, hold, sha, fp.ByLanding[sha])
 			}
 		}
 	}

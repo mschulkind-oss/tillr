@@ -64,14 +64,7 @@ func IsTrunkFixer(itemID string) bool {
 
 // ReadsCoverPath answers whether any declared read path covers path.
 func ReadsCoverPath(reads []string, path string) bool {
-	path = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "./")
-	for _, r := range reads {
-		r = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(r)), "./")
-		if r == "." || r == "" || path == r || strings.HasPrefix(path, r+"/") {
-			return true
-		}
-	}
-	return false
+	return heavy.ReadsCoverPath(reads, path)
 }
 
 // BoundaryGitEnv returns this process's environment without GIT_DIR or GIT_WORK_TREE.

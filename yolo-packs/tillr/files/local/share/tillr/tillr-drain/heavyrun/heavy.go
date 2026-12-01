@@ -301,6 +301,10 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
+		wmState, e := LoadWatermarkState(ctx, r.Root, dir, r.Store, tip, r.Now)
+		if e != nil {
+			return out, e
+		}
 		if err = ctx.Err(); err != nil {
 			return out, context.Cause(ctx)
 		}
@@ -312,7 +316,9 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		activeStop = stopRunning
 		attemptCtx, storeProgress := r.StartStoreProgress(ctx, tip)
 		attemptCtx = WithHeavyDisabling(attemptCtx)
-		run, e = r.judgeTip(context.WithValue(attemptCtx, HeavyProgressKey{}, progress), run)
+		attemptCtx = context.WithValue(attemptCtx, HeavyProgressKey{}, progress)
+		attemptCtx = context.WithValue(attemptCtx, WatermarkStateKey{}, wmState)
+		run, e = r.judgeTip(attemptCtx, run)
 		run.ReusedChecks = progress.reused
 		if ctx.Err() != nil || IsHeavyCancelled(e) {
 			stopRunning()
