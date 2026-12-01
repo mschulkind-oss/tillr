@@ -147,3 +147,47 @@ func TestRequestFilersForItems(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestApplyAcceptsReadStoredRequestWordsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := syncStore(t)
+	root := scratch(t)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('req-rt','Round trip','in-queue',0)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by) VALUES ('req-rt','h-rt','Keep these words','i-rt','operator')`); err != nil {
+			return err
+		}
+		env, err := item.ReadStored(tx.Reader(), "req-rt", root)
+		if err != nil {
+			return err
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(env.Payload, &payload); err != nil {
+			return err
+		}
+		if _, ok := payload["request_words"]; !ok {
+			t.Fatalf("ReadStored omitted request_words: %s", env.Payload)
+		}
+		payload["title"] = json.RawMessage(`"Round trip updated"`)
+		env.Payload, err = json.Marshal(payload)
+		if err != nil {
+			return err
+		}
+		applied, err := item.Apply(ctx, tx, env)
+		if err != nil {
+			return err
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(applied.Payload, &out); err != nil {
+			return err
+		}
+		if _, ok := out["request_words"]; ok {
+			t.Fatalf("Apply echoed read-through request_words: %s", applied.Payload)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
