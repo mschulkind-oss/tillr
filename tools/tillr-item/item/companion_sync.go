@@ -37,7 +37,7 @@ type companionResult struct {
 func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, d definition.Definition, finished func(string) bool, declared map[string]bool) (companionResult, error) {
 	out := companionResult{waits: map[string][]QuestionRef{}}
 	var plans []companionPlan
-	for _, planPath := range companionCandidates(rd) {
+	for _, planPath := range companionCandidates(rd, held, finished) {
 		parent := companionParentPath(planPath)
 		planDoc := rd.byPath[planPath]
 		if line := planHasQuestionDirective(planDoc.Content); line > 0 {

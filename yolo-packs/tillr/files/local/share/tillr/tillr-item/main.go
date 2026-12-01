@@ -269,6 +269,7 @@ func syncFace(args []string) int {
 	root := fs.String("root", ".", "the repository root whose tracked docs/**/*.md are read")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: the wall clock)")
 	dryRun := fs.Bool("dry-run", false, "read and report, write nothing")
+	checkPlan := fs.String("check-plan", "", "validate one companion *-plan.md against its parent design without opening the store")
 	asJSON := fs.Bool("json", false, "print the item.sync record instead of the text report")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
 	var roadmaps []string
@@ -279,9 +280,6 @@ func syncFace(args []string) int {
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
 	}
-	if *path == "" {
-		return fail(item.Usagef("sync needs --store <path>"))
-	}
 	at := time.Now().UTC()
 	if *now != "" {
 		parsed, err := time.Parse(time.RFC3339, *now)
@@ -289,6 +287,32 @@ func syncFace(args []string) int {
 			return fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
 		}
 		at = parsed.UTC()
+	}
+	if *checkPlan != "" {
+		report, err := item.CheckCompanionPlan(*root, *checkPlan)
+		if err != nil {
+			return fail(err)
+		}
+		if *asJSON {
+			env, err := item.SyncEnvelope(report, at)
+			if err != nil {
+				return fail(err)
+			}
+			raw, err := record.Encode(env)
+			if err != nil {
+				return fail(item.Internalf("encoding the record: %v", err))
+			}
+			fmt.Println(string(raw))
+		} else {
+			fmt.Print(item.SyncText(report, at))
+		}
+		if len(report.Findings) > 0 {
+			return record.ExitNegative
+		}
+		return record.ExitOK
+	}
+	if *path == "" {
+		return fail(item.Usagef("sync needs --store <path>"))
 	}
 	docs, selected, err := item.ReadRoadmapDocuments(*root, roadmaps)
 	if err != nil {

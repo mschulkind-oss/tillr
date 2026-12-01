@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -259,5 +260,210 @@ func TestSyncMirrorsFailClosedOnRefusedIndexAndCheckDocumentSharingExemptsDesign
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReopenFinishedDesignItemsAndWithdrawVerdicts(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		setupState string
+		parked     bool
+		stage      string
+		wantState  string
+		wantSeat   string
+	}{
+		{name: "landed-to-plan", setupState: "landed", stage: "DECIDED", wantState: "in-queue", wantSeat: "plan"},
+		{name: "closed-to-design", setupState: "closed", stage: "DESIGN", wantState: "in-queue", wantSeat: "design"},
+		{name: "resolved-elsewhere-parked", setupState: "resolved-elsewhere", parked: true, stage: "DECIDED", wantState: "blocked", wantSeat: "plan"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := syncStore(t)
+			roadmap := "# Roadmap\n- [Topic](design/topic.md)\n"
+			if tc.parked {
+				roadmap = "# Roadmap\n## Icebox\n- [Topic](design/topic.md)\n"
+			}
+			docs := []item.SyncDocument{
+				doc("docs/roadmap.md", roadmap),
+				doc("docs/design/topic.md", "---\ntitle: Topic\nstage: DESIGN\n---\n# Topic\n"),
+			}
+			idxOpen := indexForStages(
+				map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+				map[string]string{"docs/design/topic.md": "DESIGN"},
+			)
+			syncWithIndex(t, s, idxOpen, syncAt, docs...)
+
+			id := "item-design-design-topic"
+			// Record a c1 verdict and move item into its finished state.
+			if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+				body, _ := json.Marshal(map[string]any{
+					"item_id":        id,
+					"criterion_id":   "c1",
+					"criterion_hash": item.CriterionHash("Advance or settle docs/design/topic.md per its design stage"),
+					"verdict":        "done",
+					"claim_class":    item.ClaimVerification,
+					"reason":         "landed",
+					"evidence":       []string{"gate-verdict-1"},
+					"actor_kind":     "mechanical",
+				})
+				if _, err := item.RecordVerdict(context.Background(), tx, record.Envelope{Kind: item.VerdictRecordKind, CreatedAt: syncAt.Add(time.Minute), Payload: body}); err != nil {
+					return err
+				}
+				switch tc.setupState {
+				case "landed":
+					_, err := tx.Exec(`UPDATE items SET state = 'landed' WHERE item_id = ?`, id)
+					return err
+				case "closed":
+					_, err := item.Close(context.Background(), tx, id, "superseded", "operator", syncAt.Add(2*time.Minute))
+					return err
+				case "resolved-elsewhere":
+					_, err := item.SetStateWithReceipt(context.Background(), tx, id, "resolved-elsewhere", syncAt.Add(2*time.Minute), item.MoveReceipt{
+						By:          "tillr-item/sync",
+						Reason:      "built",
+						ResolvesVia: "doc:docs/design/topic.md",
+					})
+					return err
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("setup finished state %s: %v", tc.setupState, err)
+			}
+
+			// Re-sync while docs/design/topic.md still has an outstanding stage.
+			docs[1] = doc("docs/design/topic.md", "---\ntitle: Topic\nstage: "+tc.stage+"\n---\n# Topic\n")
+			idxNext := indexForStages(
+				map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+				map[string]string{"docs/design/topic.md": tc.stage},
+			)
+			report := syncWithIndex(t, s, idxNext, syncAt.Add(3*time.Minute), docs...)
+			if len(report.Updated) != 1 || report.Updated[0] != id {
+				t.Fatalf("updated = %v, want [%s]", report.Updated, id)
+			}
+			if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, id); got != tc.wantState {
+				t.Fatalf("state = %q, want %q", got, tc.wantState)
+			}
+			if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, id); got != tc.wantSeat {
+				t.Fatalf("seat = %q, want %q", got, tc.wantSeat)
+			}
+			if tc.parked {
+				var w item.WaitingOn
+				raw := column(t, s, `SELECT waiting_on FROM items WHERE item_id=?`, id)
+				if err := json.Unmarshal([]byte(raw), &w); err != nil || w.Waiter != "owner" || w.Reason != "icebox" {
+					t.Fatalf("waiting_on = %q (%v), want owner/icebox", raw, err)
+				}
+			}
+			if got := column(t, s, `SELECT state FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, id); got != "" {
+				t.Fatalf("c1 verdict not withdrawn: state=%q", got)
+			}
+			if n := count(t, s, `SELECT count(*) FROM events WHERE kind=? AND object_id=?`, item.VerdictsWithdrawnKind, id); n != 1 {
+				t.Fatalf("verdicts-withdrawn events = %d, want 1", n)
+			}
+			if actor := column(t, s, `SELECT json_extract(payload, '$.lifecycle_by') FROM events WHERE kind=? AND object_id=? AND json_extract(payload, '$.lifecycle_action')='state' ORDER BY seq DESC LIMIT 1`, item.UpdateKind, id); actor != "tillr-item/sync" {
+				t.Fatalf("reopen lifecycle actor = %q, want tillr-item/sync", actor)
+			}
+		})
+	}
+}
+
+func TestStandaloneDesignLandingAndCompanionPlanSync(t *testing.T) {
+	s := syncStore(t)
+	// Seed an originating request item in the queue.
+	runSync(t, s, "", doc("docs/seed.md", strings.ReplaceAll(goodBlock, "item-build-thing", "item-origin-req")))
+	// Also seed a second item after it to verify queue rank placement right after origin.
+	runSync(t, s, "", doc("docs/after.md", strings.ReplaceAll(goodBlock, "item-build-thing", "item-later")))
+
+	idxOpen := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{"docs/design/standalone.md": "DESIGN"},
+	)
+	designContent := "---\ntitle: Standalone Design\nstage: DESIGN\n---\n# Standalone\n"
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		report, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			DocPath:      "docs/design/standalone.md",
+			DocContent:   []byte(designContent),
+			OriginItemID: "item-origin-req",
+			At:           syncAt,
+			Index:        idxOpen,
+		})
+		if err != nil {
+			return err
+		}
+		if len(report.Created) != 1 || report.Created[0] != "item-design-design-standalone" {
+			t.Fatalf("SyncDesignLanding created = %v", report.Created)
+		}
+		if len(report.Placed) != 1 || report.Placed[0].From != "item-origin-req" {
+			t.Fatalf("SyncDesignLanding placed = %+v, want from=item-origin-req", report.Placed)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	designID := "item-design-design-standalone"
+	if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, designID); got != "design" {
+		t.Fatalf("initial standalone seat = %q, want design", got)
+	}
+	originRank := column(t, s, `SELECT rank FROM items WHERE item_id='item-origin-req'`)
+	designRank := column(t, s, `SELECT rank FROM items WHERE item_id=?`, designID)
+	laterRank := column(t, s, `SELECT rank FROM items WHERE item_id='item-later'`)
+	if !(originRank < designRank && designRank < laterRank) {
+		t.Fatalf("ranks out of order: origin=%q design=%q later=%q", originRank, designRank, laterRank)
+	}
+
+	// Refresh to DECIDED -> seat transitions to plan, and companion plan tasks import on Sync.
+	idxDecided := indexForStages(
+		map[string]string{"DESIGN": "open", "DECIDED": "ready", "BUILT": "built"},
+		map[string]string{
+			"docs/design/standalone.md":      "DECIDED",
+			"docs/design/standalone-plan.md": "DECIDED",
+		},
+	)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		report, err := item.SyncDesignLanding(context.Background(), tx, item.SyncDesignLandingInput{
+			DocPath:      "docs/design/standalone.md",
+			DocContent:   []byte("---\ntitle: Standalone Design\nstage: DECIDED\n---\n# Standalone\n"),
+			OriginItemID: "item-origin-req",
+			At:           syncAt.Add(time.Minute),
+			Index:        idxDecided,
+		})
+		if err != nil {
+			return err
+		}
+		if len(report.Updated) != 1 || report.Updated[0] != designID {
+			t.Fatalf("SyncDesignLanding updated = %v, want [%s]", report.Updated, designID)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := column(t, s, `SELECT seat FROM items WHERE item_id=?`, designID); got != "plan" {
+		t.Fatalf("refreshed standalone seat = %q, want plan", got)
+	}
+
+	planDoc := `---
+title: Standalone Plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - standalone.md
+---
+## Tasks
+
+### Task s1: First slice
+- **After:** none
+- **Seat:** build
+- **Criteria:**
+  - **c1:** Slice builds.
+`
+	report := syncWithIndex(t, s, idxDecided, syncAt.Add(2*time.Minute),
+		doc("docs/roadmap.md", "# Roadmap\n"),
+		doc("docs/design/standalone.md", "---\ntitle: Standalone Design\nstage: DECIDED\n---\n# Standalone\n"),
+		doc("docs/design/standalone-plan.md", planDoc),
+	)
+	if st := column(t, s, `SELECT state FROM items WHERE item_id=?`, designID); st != "in-queue" {
+		t.Fatalf("standalone design item closed by unrouted sync: state=%q", st)
+	}
+	taskID := "item-standalone-s1"
+	if got := column(t, s, `SELECT state FROM items WHERE item_id=?`, taskID); got != "in-queue" {
+		t.Fatalf("companion task %s state = %q, want in-queue (created=%v)", taskID, got, report.Created)
 	}
 }

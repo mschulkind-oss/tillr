@@ -71,8 +71,10 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 			return record.Envelope{}, err
 		}
 	}
-	if err := checkClosedTransition(d, itemID, payload.State, state, false); err != nil {
-		return record.Envelope{}, err
+	if !(receipt.reopenFinished && payload.State == d.Closed && !d.IsFinished(state) && state != d.Closed) {
+		if err := checkClosedTransition(d, itemID, payload.State, state, false); err != nil {
+			return record.Envelope{}, err
+		}
 	}
 	if err := checkMove(d, itemID, payload.State, state, receipt); err != nil {
 		return record.Envelope{}, err
@@ -164,10 +166,13 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		} else if d.IsFinished(payload.State) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
 		}
+		if payload.State == d.Closed {
+			payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = "", "", "", ""
+		}
 	}
 	if _, err := tx.Exec(
-		`UPDATE items SET state = ?, waiting_on = ?, underlying_state = ?, lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?, updated_at = ? WHERE item_id = ?`,
-		state, waitingJSON, payload.UnderlyingState, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia, at.UnixMilli(), itemID,
+		`UPDATE items SET state = ?, waiting_on = ?, underlying_state = ?, lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`,
+		state, waitingJSON, payload.UnderlyingState, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia, payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom, at.UnixMilli(), itemID,
 	); err != nil {
 		return record.Envelope{}, Internalf("moving item %q to %q: %v", itemID, state, err)
 	}

@@ -372,7 +372,18 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		created[tr.id] = true
 	}
 	for _, tr := range plan.designMirror.updates {
+		if tr.isReopen {
+			if _, err := SetStateWithReceipt(ctx, tx, tr.id, d.Ready, in.At, tr.receipt); err != nil {
+				return SyncReport{}, err
+			}
+			if _, err := WithdrawVerdicts(ctx, tx, tr.id, tr.receipt.Reason, tr.receipt.By, in.At); err != nil {
+				return SyncReport{}, err
+			}
+		}
 		payload := tr.payload
+		if tr.isReopen && tr.waitingOn != nil {
+			payload.State = d.Ready
+		}
 		if payload.Rank == "" && InOrder(payload.State) {
 			if !tr.isUnpark {
 				if err := tx.Reader().QueryRow(`SELECT rank FROM items WHERE item_id=?`, payload.ItemID).Scan(&payload.Rank); err != nil {
@@ -699,7 +710,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	// Companion plans: the tasks of a DECIDED plan become items beside the design's own.
 	if !(in.Partial && len(in.Roadmaps) == 0) {
 		rd := collectRoutedDesigns(in)
-		if len(companionCandidates(rd)) > 0 {
+		if len(companionCandidates(rd, held, finished)) > 0 {
 			var index vantage.VantageIndex
 			if designMirror.index != nil {
 				index = *designMirror.index
@@ -1085,6 +1096,7 @@ type storedState struct {
 	state     string
 	designDoc string
 	bodyRef   string
+	filedBy   string
 	updatedAt int64
 	// storeDeclared is an item whose record is its declaration, so it is never unshared:
 	// one carrying its workflow's arguments, which no document block can carry, or a filed
@@ -1108,7 +1120,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	if hasRequests {
 		argsColumn = "(" + argsColumn + " OR item_id IN (SELECT item_id FROM request_words))"
 	}
-	rows, err := r.Query(`SELECT item_id, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), ` + argsColumn + ` FROM items`)
+	rows, err := r.Query(`SELECT item_id, state, COALESCE(updated_at, 0), COALESCE(design_doc, ''), COALESCE(body_ref, ''), CASE WHEN item_id LIKE 'item-design-%' THEN COALESCE((SELECT json_extract(payload, '$.filed_by') FROM events WHERE kind = ? AND object_id = items.item_id ORDER BY seq ASC LIMIT 1), '') ELSE '' END, `+argsColumn+` FROM items`, AddKind)
 	if err != nil {
 		return nil, Internalf("reading the stored items: %v", err)
 	}
@@ -1117,7 +1129,7 @@ func readStoredStates(r *store.Reader) (map[string]storedState, error) {
 	for rows.Next() {
 		var id string
 		var st storedState
-		if err := rows.Scan(&id, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.storeDeclared); err != nil {
+		if err := rows.Scan(&id, &st.state, &st.updatedAt, &st.designDoc, &st.bodyRef, &st.filedBy, &st.storeDeclared); err != nil {
 			return nil, Internalf("reading a stored item: %v", err)
 		}
 		held[id] = st

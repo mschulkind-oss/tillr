@@ -5,7 +5,9 @@ package item
 import (
 	"crypto/sha1" //nolint:gosec // git's blob identity is SHA-1; this is not a security use
 	"fmt"
+	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -654,4 +656,88 @@ func planHasQuestionDirective(content []byte) int {
 		}
 	}
 	return 0
+}
+
+// CheckCompanionPlan validates one companion plan `<plan.md>` against the working tree
+// under root and its parent design without opening `.tillr/state.db`.
+func CheckCompanionPlan(root, planPath string) (SyncReport, error) {
+	if strings.TrimSpace(planPath) == "" {
+		return SyncReport{}, Usagef("--check-plan needs <plan.md>")
+	}
+	if root == "" {
+		root = "."
+	}
+	relPlan := filepath.ToSlash(filepath.Clean(planPath))
+	if filepath.IsAbs(planPath) {
+		rootAbs, err := filepath.Abs(root)
+		if err != nil {
+			return SyncReport{}, Internalf("resolving root %q: %v", root, err)
+		}
+		planAbs, err := filepath.Abs(planPath)
+		if err != nil {
+			return SyncReport{}, Internalf("resolving plan path %q: %v", planPath, err)
+		}
+		if rel, err := filepath.Rel(rootAbs, planAbs); err == nil && !strings.HasPrefix(rel, "..") {
+			relPlan = filepath.ToSlash(rel)
+		}
+	}
+	diskPath := planPath
+	if !filepath.IsAbs(planPath) {
+		diskPath = filepath.Join(root, filepath.FromSlash(relPlan))
+	}
+	planBytes, err := os.ReadFile(diskPath)
+	if err != nil {
+		return SyncReport{}, Usagef("reading companion plan %q: %v", planPath, err)
+	}
+
+	report := SyncReport{
+		DryRun:    true,
+		Partial:   true,
+		Documents: 1,
+	}
+	parent := companionParentPath(relPlan)
+	if parent == "" {
+		report.Findings = append(report.Findings, SyncNote{
+			File:    relPlan,
+			Line:    1,
+			Rule:    ruleTaskInvalid,
+			Message: "a companion plan path must end in `-plan.md`",
+		})
+		return finishReport(report), nil
+	}
+
+	byPath := map[string]SyncDocument{}
+	if docs, err := ReadSyncDocuments(root); err == nil {
+		for _, doc := range docs {
+			byPath[doc.Path] = doc
+		}
+	}
+	if parentBytes, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(parent))); err == nil {
+		byPath[parent] = SyncDocument{Path: parent, Content: parentBytes}
+	}
+	planDoc := SyncDocument{Path: relPlan, Content: planBytes}
+	byPath[relPlan] = planDoc
+
+	if line := planHasQuestionDirective(planBytes); line > 0 {
+		report.Findings = append(report.Findings, SyncNote{
+			File:    relPlan,
+			Line:    line,
+			Rule:    ruleHasQuestion,
+			Message: "a companion plan carries no `question` or `oq` directive: owner questions live in " + parent,
+		})
+		return finishReport(report), nil
+	}
+
+	if stages, ok := frontmatterValues(planBytes, "stage"); ok && len(stages) > 0 {
+		switch strings.ToUpper(strings.TrimSpace(stages[0])) {
+		case "SKETCH", "DESIGN":
+			return finishReport(report), nil
+		}
+	}
+
+	plan := parseCompanionPlan(planDoc, parent, byPath)
+	if len(plan.findings) > 0 {
+		report.Findings = append(report.Findings, plan.findings...)
+	}
+	return finishReport(report), nil
 }

@@ -495,6 +495,17 @@ The following rules describe Git-landing, including its refusal names
   tillr item sync --store .tillr/state.db --root . --roadmap docs/tillr/roadmap.md --roadmap docs/roadmap.md
   ```
 
+- **Validate one companion plan before landing with `--check-plan <plan.md>`.**
+  `tillr item sync --check-plan <plan.md> [--root .] [--json]` validates `<plan.md>` against
+  the working tree and its parent design without opening `.tillr/state.db`. It exits `0` on
+  valid `SKETCH`/`DESIGN` plans (with zero `question` or `oq` directives) and valid `DECIDED`
+  plans, and exits non-zero (`2`) with structured `plan-has-question` or `plan-task-invalid`
+  findings otherwise.
+
+  ```bash
+  tillr item sync --check-plan docs/design/example-plan.md --root . --json
+  ```
+
 - **Mirrored roadmaps also materialize one `item-design-<slug>` item per uncovered outstanding design (Slice 1).**
   For every tracked design under `docs/` linked from a mirrored roadmap (excluding paired
   `<stem>-plan.md` files, designs with stage role `built` or `done`, and designs already

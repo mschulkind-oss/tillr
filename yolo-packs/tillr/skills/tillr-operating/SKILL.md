@@ -365,7 +365,11 @@ The item state a pass will act on, read from the item blocks in the repository's
 documents: sync is how a document-declared item enters a store, and `tillr drain loop` runs
 it before its first plan and whenever the trunk moves. A second run over unchanged documents
 writes nothing. `1` names a block with a finding, and every other document was still
-written (`tillr item reconcile` reports tracked documents that still owe queue work).
+written (`tillr item reconcile` reports tracked documents that still owe queue work). To
+validate a companion `*-plan.md` against its parent design without opening `.tillr/state.db`,
+run `tillr item sync --check-plan <plan.md> [--root .] [--json]`, which exits `0` on valid
+`DECIDED` or `SKETCH` plans and non-zero with structured `plan-has-question` or
+`plan-task-invalid` findings otherwise.
 
 For work that needs no Markdown block, `tillr item request` files an item straight from
 standard input with a title and optional dependencies. The retired `--path` flag is ignored

@@ -35,6 +35,9 @@ type MoveReceipt struct {
 	// WaitReleasedBlocker permits tillr-drain to release a blocked item back to the
 	// queue when its holding item closed with a reason naming a landed fix.
 	WaitReleasedBlocker string
+	// reopenFinished permits tillr-item/sync to reopen a finished item-design-* row
+	// when its design document still has an outstanding stage role.
+	reopenFinished bool
 }
 
 func itemDefinition(r *store.Reader) (definition.Definition, error) {
@@ -61,7 +64,7 @@ func checkMove(d definition.Definition, id, from, to string, receipt MoveReceipt
 	if from == "" || from == to || frozenStates[from] {
 		return nil
 	}
-	if !d.Allows(from, to) {
+	if !d.Allows(from, to) && !(receipt.reopenFinished && d.IsFinished(from) && !d.IsFinished(to) && to != d.Closed) {
 		// Keep the established Git-landing terminal refusal (including malformed targets).
 		// Its policy still comes from the declaration's absence of outgoing moves.
 		if d.Name == definition.GitLandingName && d.IsFinished(from) && from != d.Closed {
