@@ -717,9 +717,25 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if err != nil {
 		return nil, readFailure(err)
 	}
+	var finishedIDs []string
+	if details == nil || details.itemIDs == nil {
+		for _, row := range items {
+			if finishedState(def, row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
+				finishedIDs = append(finishedIDs, row.ItemID)
+			}
+		}
+	}
+	finishedRunIDs, finishedTerminalCounts, err := readFinishedRunCountsForItems(r, finishedIDs)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	var nodeMaxByItem map[string]int
 	if hasNodes {
-		nodeMaxByItem, err = readNodeAttemptMaxesForItems(r, openItemIDs)
+		nodeItems := openItemIDs
+		if len(finishedIDs) > 0 {
+			nodeItems = append(append([]string(nil), openItemIDs...), finishedIDs...)
+		}
+		nodeMaxByItem, err = readNodeAttemptMaxesForItems(r, nodeItems)
 		if err != nil {
 			return nil, readFailure(err)
 		}
@@ -729,7 +745,17 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 		if !tick.plansItem(row.ItemID, works[row.ItemID]) {
 			continue
 		}
-		attempts[row.ItemID], nodeCounts[row.ItemID] = computeAttemptInputs(row.ItemID, nodeMaxByItem[row.ItemID], priors[row.ItemID], runIDsByItem[row.ItemID], designHistory)
+		ids := runIDsByItem[row.ItemID]
+		if len(ids) == 0 && len(finishedRunIDs[row.ItemID]) > 0 {
+			ids = finishedRunIDs[row.ItemID]
+		}
+		next, nc := computeAttemptInputs(row.ItemID, nodeMaxByItem[row.ItemID], priors[row.ItemID], ids, designHistory)
+		if nodeMaxByItem[row.ItemID] == 0 {
+			if tc := finishedTerminalCounts[row.ItemID]; tc+1 > next {
+				next = tc + 1
+			}
+		}
+		attempts[row.ItemID], nodeCounts[row.ItemID] = next, nc
 	}
 	if details != nil {
 		details.nextOrdinals = attempts
@@ -3583,6 +3609,48 @@ func readAllRunIDsForItems(r *store.Reader, itemIDs []string) (map[string][]stri
 		rows.Close()
 	}
 	return out, nil
+}
+
+func readFinishedRunCountsForItems(r *store.Reader, itemIDs []string) (map[string][]string, map[string]int, error) {
+	runIDs := map[string][]string{}
+	terminalCounts := map[string]int{}
+	if len(itemIDs) == 0 {
+		return runIDs, terminalCounts, nil
+	}
+	const chunk = 400
+	for start := 0; start < len(itemIDs); start += chunk {
+		end := start + chunk
+		if end > len(itemIDs) {
+			end = len(itemIDs)
+		}
+		batch := itemIDs[start:end]
+		args := make([]any, len(batch))
+		for i, id := range batch {
+			args[i] = id
+		}
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		rows, err := r.Query(`SELECT item_id, run_id, state FROM runs WHERE item_id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var itemID, runID, state string
+			if err := rows.Scan(&itemID, &runID, &state); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			runIDs[itemID] = append(runIDs[itemID], runID)
+			if terminalRunStates[state] {
+				terminalCounts[itemID]++
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		rows.Close()
+	}
+	return runIDs, terminalCounts, nil
 }
 
 func readOpenRunIDs(r *store.Reader, itemIDs []string) ([]string, error) {

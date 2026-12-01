@@ -588,9 +588,9 @@ func TestAnApplicationSkipsStalePendingHistory(t *testing.T) {
 			if phase == "fold" {
 				pendingHistoryFoldHook = compete
 			} else {
-				writeGatheredHooks.Fetch = func(string) { compete() }
+				writeGatheredHooks.Record = func(string) { compete() }
 			}
-			t.Cleanup(func() { pendingHistoryFoldHook = nil; writeGatheredHooks.Fetch = nil })
+			t.Cleanup(func() { pendingHistoryFoldHook = nil; writeGatheredHooks.Record = nil })
 			before := pendingFolds.Load()
 			generation := ""
 			ok, work, err := l.applyPlanRecorded(context.Background(), p, &base, l.cfg.Now(), &generation)
@@ -600,7 +600,7 @@ func TestAnApplicationSkipsStalePendingHistory(t *testing.T) {
 			if n := pendingFolds.Load() - before; n != 1 {
 				t.Fatalf("stale application refolded history %d times", n)
 			}
-			pendingHistoryFoldHook, writeGatheredHooks.Fetch = nil, nil
+			pendingHistoryFoldHook, writeGatheredHooks.Record = nil, nil
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				var claimed int
 				if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, dispatchStartedKind, p.decision.RunRequest.RunID).Scan(&claimed); err != nil {

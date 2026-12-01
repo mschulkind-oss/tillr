@@ -119,6 +119,9 @@ func Gather(ctx context.Context, key string, run func(context.Context) (string, 
 		g.mu.Lock()
 		g.answers[key] = gatheredAnswer{out: out, err: err}
 		g.mu.Unlock()
+		if WriteGatheredHooks.Record != nil {
+			WriteGatheredHooks.Record(key)
+		}
 		return out, err
 	}
 	miss := &GatherMiss{key: key, run: run}
@@ -130,8 +133,10 @@ func Gather(ctx context.Context, key string, run func(context.Context) (string, 
 	return "", miss
 }
 
-// WriteGatheredHooks lets a test see each attempt and each fetch.
+// WriteGatheredHooks lets a test see each attempt, record, and fetch.
 var WriteGatheredHooks struct {
+	// Record runs after a fact was gathered in the unlocked read phase.
+	Record func(key string)
 	// Fetch runs after a missing fact was fetched with no write open.
 	Fetch func(key string)
 	// Held runs with how long an attempt held the write lock, and Yield with the pause
