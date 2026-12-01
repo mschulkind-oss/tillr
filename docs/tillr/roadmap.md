@@ -767,6 +767,19 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
   [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
 
+- **Removing the design workflow's upfront `open` step**
+  ([design](../design/design-workflow-open-step.md)). Listed here unplaced until the owner sets its
+  roadmap order above, and settled under designer's decision
+  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) from an operator request (which the
+  owner may overturn via existing [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)). Measures
+  all `110` `scouted-design@v1` `open` runs (`3` proposals overall, `0` of `96` in the primary
+  window, `0` of `68` open/write pairs sharing a session ID), decides to remove `open` from the
+  default `design`-seat request workflow (`RequestDefaultWorkflow["design"] = "single-worker@v1"`),
+  and routes the follow-up build to
+  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
+  (or its standalone default-switch slice) once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)
+  is ruled.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
