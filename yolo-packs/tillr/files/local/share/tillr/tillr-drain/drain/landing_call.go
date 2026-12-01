@@ -458,52 +458,44 @@ var (
 	piFeaturesWaitDelay    = time.Second
 )
 
-// Probe the executable, not its version or an adapter declaration: a truthful
-// "no such feature" answer selects footer, while a missing binary, timeout, exit
-// failure, or malformed output refuses loop startup.
-func probePiEndingCapability(ctx context.Context) (string, string, []string, error) {
+// Probe the executable, not its version or an adapter declaration: a rejected or
+// malformed feature response means the original footer protocol remains in force.
+func probePiEndingCapability(ctx context.Context) (string, string, []string) {
 	path, err := exec.LookPath("pi")
 	if err != nil {
-		return "", "", nil, Externalf("probing pi ending capability: %v", err)
+		return run.EndingFooter, "", nil
 	}
 	probe, cancel := context.WithTimeout(ctx, piFeaturesProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "--features")
 	cmd.WaitDelay = piFeaturesWaitDelay
 	out, err := cmd.Output()
-	if err != nil {
-		return "", path, nil, Externalf("probing pi ending capability (%s --features): %v", path, err)
-	}
 	var features []string
-	if err := json.Unmarshal(out, &features); err != nil {
-		return "", path, nil, Externalf("probing pi ending capability (%s --features): malformed JSON output: %v", path, err)
-	}
-	for _, feature := range features {
-		if feature == "parked-tool-calls" {
-			return run.EndingCallSuspends, path, features, nil
+	if err == nil && json.Unmarshal(out, &features) == nil {
+		for _, feature := range features {
+			if feature == "parked-tool-calls" {
+				return run.EndingCallSuspends, path, features
+			}
 		}
+		return run.EndingFooter, path, features
 	}
-	return run.EndingFooter, path, features, nil
+	return run.EndingFooter, path, nil
 }
 
 const claudeDeferredMarker = "No deferred tool marker found in the resumed session"
-const claudeNoConversationMarker = "No conversation found to continue"
 
-// Probe the executable, as pi's probe does: a binary that truthfully reports
-// no conversation to continue (or has deferred-tool resume switched off in the
-// environment) selects footer; a missing binary, timeout, or unexpected error
-// refuses loop startup.
-func probeClaudeEndingCapability(ctx context.Context) (string, string, error) {
-	if os.Getenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME") != "" {
-		return run.EndingFooter, "", nil
-	}
+// Probe the executable, as pi's probe does: a binary that predates deferred-tool resume, an
+// absent one, or one with the feature switched off in the environment keeps the footer.
+// `--continue` in an empty directory has no session to continue, so the probe starts no
+// model turn; a binary that knows deferred-tool resume names its marker on standard error.
+func probeClaudeEndingCapability(ctx context.Context) (string, string) {
 	path, err := exec.LookPath("claude")
-	if err != nil {
-		return "", "", Externalf("probing claude ending capability: %v", err)
+	if err != nil || os.Getenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME") != "" {
+		return run.EndingFooter, ""
 	}
 	dir, err := os.MkdirTemp("", "tillr-claude-probe-")
 	if err != nil {
-		return "", path, err
+		return run.EndingFooter, path
 	}
 	defer os.RemoveAll(dir)
 	probe, cancel := context.WithTimeout(ctx, piFeaturesProbeTimeout)
@@ -515,21 +507,11 @@ func probeClaudeEndingCapability(ctx context.Context) (string, string, error) {
 	cmd.WaitDelay = piFeaturesWaitDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	runErr := cmd.Run()
-	if probe.Err() != nil {
-		return "", path, Externalf("probing claude ending capability (%s): %v", path, probe.Err())
+	_ = cmd.Run()
+	if probe.Err() == nil && strings.Contains(stderr.String(), claudeDeferredMarker) {
+		return run.EndingCallSuspends, path
 	}
-	errText := stderr.String()
-	if strings.Contains(errText, claudeDeferredMarker) {
-		return run.EndingCallSuspends, path, nil
-	}
-	if strings.Contains(errText, claudeNoConversationMarker) {
-		return run.EndingFooter, path, nil
-	}
-	if runErr != nil {
-		return "", path, Externalf("probing claude ending capability (%s): %v (%s)", path, runErr, strings.TrimSpace(errText))
-	}
-	return "", path, Externalf("probing claude ending capability (%s): unexpected output %q", path, strings.TrimSpace(errText))
+	return run.EndingFooter, path
 }
 
 func (l *Loop) recordEndingCapabilities(ctx context.Context) error {
@@ -556,26 +538,25 @@ func (l *Loop) recordEndingCapabilities(ctx context.Context) error {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(l.cfg.Root, path)
 		}
-		capability, err := run.ReadEndingCapability("", path)
-		if err != nil {
+		capability := run.EndingFooter
+		if _, err := os.Stat(filepath.Join(filepath.Dir(path), "ending-capability")); err == nil {
+			capability, err = run.ReadEndingCapability("", path)
+			if err != nil {
+				return err
+			}
+		} else if !os.IsNotExist(err) {
 			return err
 		}
 		if filepath.Base(filepath.Dir(path)) == "pi" {
 			if !probed {
-				piCapability, piPath, piFeatures, err = probePiEndingCapability(ctx)
-				if err != nil {
-					return err
-				}
+				piCapability, piPath, piFeatures = probePiEndingCapability(ctx)
 				probed = true
 			}
 			capability = piCapability
 		}
 		if filepath.Base(filepath.Dir(path)) == "claude" && capability == run.EndingCallSuspends {
 			if !claudeProbed {
-				claudeCapability, _, err = probeClaudeEndingCapability(ctx)
-				if err != nil {
-					return err
-				}
+				claudeCapability, _ = probeClaudeEndingCapability(ctx)
 				claudeProbed = true
 			}
 			capability = claudeCapability

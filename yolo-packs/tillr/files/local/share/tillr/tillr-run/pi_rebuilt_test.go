@@ -157,9 +157,6 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
 		if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -261,9 +258,6 @@ func TestPiAdapterResolvesRebuiltPiPrivatelyAndRecordsHarness(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
 
 		chosen := filepath.Join(dir, "chosen.txt")
 		t.Setenv("STUB_CHOSEN", chosen)
@@ -339,9 +333,6 @@ cat "$STUB_STREAM"
 			t.Fatalf("git worktree add: %v: %s", err, out)
 		}
 		if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 

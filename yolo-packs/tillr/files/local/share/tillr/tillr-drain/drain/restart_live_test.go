@@ -80,7 +80,7 @@ func startConfiguredRoll(t *testing.T, lanes int, pauseKind string, configure fu
 		adapterDir = copyTo
 		writeFile(t, filepath.Join(adapterDir, "pi", "pause-kind"), pauseKind+"\n")
 	}
-	body := `if [ "${1:-}" = --features ]; then printf '[]\n'; exit 0; fi
+	body := `[ "${1:-}" != --features ] || exit 2
 ` + rollHarness
 	if len(harnessBody) > 0 {
 		body = harnessBody[0]

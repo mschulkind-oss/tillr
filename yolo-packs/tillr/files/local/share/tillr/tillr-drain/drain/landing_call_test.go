@@ -1028,19 +1028,3 @@ func TestLandingAnswerForMissingSessionGoesInBrief(t *testing.T) {
 		t.Fatalf("answer staged as a call answer for a session that is not reopened: %v", err)
 	}
 }
-
-func TestCallNotHeldHoldsItemWithHarnessWords(t *testing.T) {
-	f, l, d, _ := returnedLandingFixture(t, "")
-	log := "run-pi: refused: call-not-held: landing call first is not held in transcript"
-	rec := run.Record{
-		RunID:  d.RunRequest.RunID,
-		ItemID: d.ItemID,
-	}
-	if _, err := l.holdAdapterRefusal(context.Background(), d.LaneID, *d.RunRequest, rec, log); err != nil {
-		t.Fatalf("holdAdapterRefusal: %v", err)
-	}
-	fault, ok := faultOf(t, f, d.ItemID)
-	if !ok || fault.Reason != ReasonCallNotHeld || !strings.Contains(fault.Detail, "is not held in transcript") {
-		t.Fatalf("fault = (%v, %+v), want %s with harness words", ok, fault, ReasonCallNotHeld)
-	}
-}

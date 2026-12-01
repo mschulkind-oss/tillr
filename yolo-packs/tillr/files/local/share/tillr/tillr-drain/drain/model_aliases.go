@@ -83,8 +83,6 @@ const (
 	ReasonConflictExhausted       = drainmodel.ReasonConflictExhausted
 	ReasonItemUnstagleable        = drainmodel.ReasonItemUnstagleable
 	ReasonStagingFailed           = drainmodel.ReasonStagingFailed
-	ReasonEndingCapabilityMissing = drainmodel.ReasonEndingCapabilityMissing
-	ReasonCallNotHeld             = drainmodel.ReasonCallNotHeld
 	StateInQueue                  = drainmodel.StateInQueue
 	StateBlocked                  = drainmodel.StateBlocked
 	StateInProgress               = drainmodel.StateInProgress

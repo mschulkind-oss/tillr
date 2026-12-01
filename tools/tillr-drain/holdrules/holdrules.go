@@ -62,8 +62,6 @@ var Rules = map[string]Rule{
 	"decision-collision":          {"needs a cause", "loop", "fix the drain defect the fault names, then tillr drain clear-fault"},
 	"verify-triage":               {"needs you", "lane", "the operator addresses the repeated finding and runs the retry command in the hold detail"},
 	"adapter-refused":             {"needs you", "lane", "correct what the adapter's words name, then tillr drain clear-fault"},
-	"call-not-held":               {"needs you", "lane", "operator: inspect the unheld landing call and authorize a retry"},
-	"ending-capability-missing":   {"needs you", "lane", "operator: inspect the missing ending-capability file and authorize a retry"},
 	"stage-failed":                {"needs you", "lane", "fix the staging fault the detail names, then tillr drain retry naming the held run or tillr drain clear-fault"},
 	"settle-failed":               {"needs a cause", "loop", "fix the drain defect the fault names, then tillr drain clear-fault"},
 	// Every backend on the seat's list ended a session repeating one identical call (pi's

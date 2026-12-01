@@ -102,7 +102,6 @@ export function executeObstacle(
 	if (open) throw new Error(`Another ending call is open: ${open.call_id}.`);
 	if (state?.open?.some((entry: { call_id: string }) => entry.call_id === callId)) return park;
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
-	if (!transcript) throw new Error("Pi has no session file; cannot offer obstacle.");
 
 	const obstacle = validateObstacleArgs(args);
 	if (obstacle.kind === "seat" && !attempted()) {
@@ -151,15 +150,13 @@ export default function obstacle(pi: any) {
 		async execute(callId: string, args: ObstacleArgs, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			const sessionFile = ctx.sessionManager.getSessionFile();
-			if (!sessionFile) throw new Error("Pi has no session file; cannot offer obstacle.");
 			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => {
 				const raw = execFileSync(process.env.TILLR_RUN_BIN || "tillr-run", ["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)], { encoding: "utf8" });
 				const wakes = JSON.parse(raw);
 				if (!Array.isArray(wakes)) throw new Error("Cannot determine whether this Pi session owes a background task wake; check its journal before reporting an obstacle.");
 				return wakes;
 			}, (id) => ctx.sessionManager.getBranch().some((entry) =>
-				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), sessionFile);
+				entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},
 	});
 }

@@ -85,8 +85,6 @@ const (
 	ReasonConflictExhausted       = "conflict-exhausted"
 	ReasonItemUnstagleable        = "item-unstagleable"
 	ReasonStagingFailed           = "staging-failed"
-	ReasonEndingCapabilityMissing = "ending-capability-missing"
-	ReasonCallNotHeld             = "call-not-held"
 )
 
 // Item and lane states read by drain.

@@ -31,9 +31,8 @@ func stagePolicyLane(t *testing.T, policy bool) (lane, worktree string) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"brief.md":          filledBrief(t, worktree+" (lane worktree)"),
-		"base_sha":          "0000000000000000000000000000000000000000\n",
-		"ending-capability": "footer\n",
+		"brief.md": filledBrief(t, worktree+" (lane worktree)"),
+		"base_sha": "0000000000000000000000000000000000000000\n",
 	}
 	if policy {
 		files["subagent-policy.json"] = stagedSubagentPolicy

@@ -239,11 +239,13 @@ func numberedDocs(n int) []string {
 }
 
 // More readers than the parallel width (four) run as more than one set and still reach the
-// report node.
+// report node. Two readers end with the footer in Markdown bold — the form that stopped
+// the 2026-11-18 triage item at read-9 — one in a set of four (the parallel settlement)
+// and one alone in the last set (the single-node settlement); both read as done.
 func TestDocTriageWithMoreReadersThanTheWidthReachesTheReport(t *testing.T) {
 	docs := numberedDocs(5)
 	f, steps, result := runDocTriage(t, docs, func(_ *Loop, s *parallelSteps) {
-		s.badReports = map[string]string{"-n2": "Finding written.\nRESULT: done\n", "-n5": "Finding written.\nRESULT: done\n"}
+		s.badReports = map[string]string{"-n2": "Finding written.\n**RESULT: done**\n", "-n5": "Finding written.\n**RESULT: done**\n"}
 	})
 	if result.Landed != 1 || steps.builders != 1 || len(steps.requests) != len(docs)+1 {
 		t.Fatalf("landed=%d builders=%d runs=%d result=%+v", result.Landed, steps.builders, len(steps.requests), result)

@@ -121,25 +121,16 @@ preflight_brief() {
     headings=$REQUIRED_HEADINGS
     contract="all ten of the template's sections"
     capability=$(lane_path "$1" ending-capability)
-    [ -r "$capability" ] || refuse "the brief '$1' has no readable ending-capability file at '$capability'"
-    cap_val=$(cat "$capability")
-    case $cap_val in
-        call-suspends)
-            contract="the common sections and Finishing"
-            headings="${REQUIRED_HEADINGS%
+    if [ -r "$capability" ] && [ "$(cat "$capability")" = call-suspends ]; then
+        contract="the common sections and Finishing"
+        headings="${REQUIRED_HEADINGS%
 Report shape
 Stop conditions}
 Finishing"
-            if ! printf '%s\n' "$template_text" | grep -qx '## Finishing'; then
-                refuse "the brief '$1' has no '## Finishing' section for its staged call-suspends ending"
-            fi
-            ;;
-        footer)
-            ;;
-        *)
-            refuse "the brief '$1' has unrecognized ending-capability '$cap_val' in '$capability' (expected footer or call-suspends)"
-            ;;
-    esac
+        if ! printf '%s\n' "$template_text" | grep -qx '## Finishing'; then
+            refuse "the brief '$1' has no '## Finishing' section for its staged call-suspends ending"
+        fi
+    fi
     while IFS= read -r heading; do
         # Runs staged before the fence was retired may still resume with an old brief.
         if [ "$heading" = 'Scope and boundaries' ] && printf '%s\n' "$template_text" | grep -qx '## Fence'; then

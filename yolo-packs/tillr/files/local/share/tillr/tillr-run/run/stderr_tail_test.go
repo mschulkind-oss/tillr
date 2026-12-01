@@ -41,9 +41,6 @@ func TestNonZeroPiWorkerRecordsStderrTail(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(minimalPiBrief), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	fakePi := `#!/bin/sh
 printf '%s\n' '{"type":"turn_start"}' '{"type":"request_start","timestamp":1795365026487}'
 printf '%s\n' 'Warning: startup noise' 'Error: provider stream closed unexpectedly' >&2
@@ -122,9 +119,6 @@ func TestZeroExitAndStaleStreamErrDoNotLeakStderrTail(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(minimalPiBrief), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Seed a stale stream.err from an earlier run on the same lane.
@@ -212,9 +206,6 @@ func TestStderrTailTruncatesToLastLinesWithinLimit(t *testing.T) {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(minimalPiBrief), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// Write > 4096 bytes to stderr, ending with a recognizable error line.

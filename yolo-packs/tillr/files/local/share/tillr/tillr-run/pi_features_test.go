@@ -27,9 +27,6 @@ func runPiWithStub(t *testing.T, body string, env ...string) (int, string, strin
 	if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(base, "lane", "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
 	for _, entry := range os.Environ() {

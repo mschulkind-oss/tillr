@@ -26,9 +26,6 @@ func TestPiContinuationRequiresExistingSession(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(brief), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	session := "12345678-1234-1234-1234-123456789abc"
 	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(session+"\n"), 0644); err != nil {
 		t.Fatal(err)

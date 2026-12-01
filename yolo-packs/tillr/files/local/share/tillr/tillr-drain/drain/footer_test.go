@@ -12,20 +12,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// ReportFooterWord uses the extractor's strict last-line rule alone so non-exact
-// footers return "" and return to the worker as missing output.
-func TestReportFooterUsesStrictLastLineRule(t *testing.T) {
+// A model that writes its footer in Markdown emphasis or code still answered: the word is
+// read through the markers. `**RESULT: done**` read as `done**` is what held the
+// 2026-11-18 triage item at read-9 under run-link-missing.
+func TestReportFooterReadsTheAnswerThroughMarkdownEmphasis(t *testing.T) {
 	for log, want := range map[string]string{
-		"Findings.\n**RESULT: done**\n": "",
-		"`RESULT: failed`":              "",
-		"RESULT: **blocked**.":          "",
-		"_RESULT: done_\n":              "",
-		"RESULT: done\nmore text\n":     "",
+		"Findings.\n**RESULT: done**\n": "done",
+		"`RESULT: failed`":              "failed",
+		"RESULT: **blocked**.":          "blocked",
+		"_RESULT: done_\n":              "done",
 		"RESULT: done\n":                "done",
 		"RESULT: trunk-broken\n":        "trunk-broken",
-		"RESULT: blocked\n":             "blocked",
-		"RESULT: failed\n":              "failed",
-		"RESULT: finished\n":            "",
+		"RESULT: finished\n":            "finished",
 		"no footer at all\n":            "",
 	} {
 		if got := reportFooter(log); got != want {

@@ -78,12 +78,6 @@
     "mover": "inspect the named node and escaped path, then authorize a retry"
   },
   {
-    "reason": "call-not-held",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "operator: inspect the unheld landing call and authorize a retry"
-  },
-  {
     "reason": "candidate-no-op",
     "class": "needs a cause",
     "where": "lane",
@@ -184,12 +178,6 @@
     "class": "waits on work",
     "where": "queue",
     "mover": "the comment item"
-  },
-  {
-    "reason": "ending-capability-missing",
-    "class": "needs you",
-    "where": "lane",
-    "mover": "operator: inspect the missing ending-capability file and authorize a retry"
   },
   {
     "reason": "eval-failed",

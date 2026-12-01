@@ -174,12 +174,6 @@ PY
 
 func writeFaceAdapterPolicy(t *testing.T, adapter string) string {
 	t.Helper()
-	capPath := filepath.Join(filepath.Dir(adapter), "ending-capability")
-	if _, err := os.Stat(capPath); os.IsNotExist(err) {
-		if wErr := os.WriteFile(capPath, []byte("footer\n"), 0o644); wErr != nil {
-			t.Fatal(wErr)
-		}
-	}
 	return policyDoc(t, map[string]any{
 		"default_backend": "fixture",
 		"seats":           map[string]string{"build": "fixture", "plan": "fixture", "verify": "fixture"},

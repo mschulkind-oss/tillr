@@ -74,7 +74,6 @@
         "drain.ended-worktree-collect-failed",
         "drain.ended-worktree-collected",
         "drain.ending-capabilities",
-        "drain.ending-capability-migrated",
         "drain.examination-claimed",
         "drain.examination-released",
         "drain.examination.owner",

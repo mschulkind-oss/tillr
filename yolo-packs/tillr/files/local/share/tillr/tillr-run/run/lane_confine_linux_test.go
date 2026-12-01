@@ -237,9 +237,6 @@ func TestLaneConfinementShippedAdaptersWriteLaneFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(briefBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("footer\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	const sessionUUID = "11111111-1111-4111-8111-111111111111"
 	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(sessionUUID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
