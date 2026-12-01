@@ -1322,6 +1322,51 @@ func TestVerifyPromptBansWholeSuiteAndBackgroundWait(t *testing.T) {
 	}
 }
 
+func TestDesignPromptBansSuitesShardsAndGoEdits(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		paths, err = filepath.Glob(filepath.Join("..", "..", "workflows", "*.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(paths) == 0 {
+		t.Fatal("no shipped workflow files found")
+	}
+	checked := 0
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wf Workflow
+		if err := json.Unmarshal(raw, &wf); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, stage := range wf.Stages {
+			if stage.Seat != "design" {
+				continue
+			}
+			checked++
+			for _, want := range []string{
+				"Do not run test suites or shard scripts",
+				"do not edit Go code",
+				"state any measurement or code change needed as a build item in the design",
+			} {
+				if !strings.Contains(stage.Prompt, want) {
+					t.Errorf("%s stage %q design prompt missing %q:\n%s", filepath.Base(path), stage.ID, want, stage.Prompt)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one design stage in shipped workflows")
+	}
+}
+
 func TestClassifyBriefFramesRequestWordsAsMaterialToClassify(t *testing.T) {
 	f, l := generatedFixture(t)
 	l.cfg.Policy.Seats["classify"] = "fixture"

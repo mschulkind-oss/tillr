@@ -9,14 +9,14 @@
       "access": "read_only",
       "outputs": { "proposal": "graph.proposal" },
       "may_replace": { "write": ["design-from-scouts@v1"] },
-      "prompt": "Read the item and decide how to write its design. Propose scouts only when their work must be planned, fenced, or judged apart. Otherwise propose nothing and let write use sub-agents of its own. To request scouts, write the optional proposal output with target write, workflow design-from-scouts@v1, and args.prompts containing up to 8 bounded scout prompts. Do not write or commit repository files."
+      "prompt": "Read the item and decide how to write its design. Propose scouts only when their work must be planned, fenced, or judged apart. Otherwise propose nothing and let write use sub-agents of its own. To request scouts, write the optional proposal output with target write, workflow design-from-scouts@v1, and args.prompts containing up to 8 bounded scout prompts. Do not run test suites or shard scripts, and do not edit Go code; instead, state any measurement or code change needed as a build item in the design. Do not write or commit repository files."
     },
     {
       "id": "write",
       "kind": "agent",
       "seat": "design",
       "access": "write",
-      "prompt": "Write the item's design — change what the work needs, and nothing else. Use sub-agents of your own when their work need not be planned, fenced, or judged apart. When adding a design or leaving open questions, add a link to the design from a tracked roadmap in the same change — at the end of the roadmap's unordered or Icebox section, without setting priority, because order on the roadmap is the owner's to set. Verify the document and commit the finished deliverable."
+      "prompt": "Write the item's design — change what the work needs, and nothing else. Use sub-agents of your own when their work need not be planned, fenced, or judged apart. Do not run test suites or shard scripts, and do not edit Go code; instead, state any measurement or code change needed as a build item in the design. When adding a design or leaving open questions, add a link to the design from a tracked roadmap in the same change — at the end of the roadmap's unordered or Icebox section, without setting priority, because order on the roadmap is the owner's to set. Verify the document and commit the finished deliverable."
     }
   ],
   "edges": [{ "from_node": "open", "to_node": "write" }],
