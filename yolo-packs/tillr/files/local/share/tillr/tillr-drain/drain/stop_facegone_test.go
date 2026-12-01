@@ -41,3 +41,56 @@ func TestEndRunsEndsWorkerWhoseRunFaceIsGone(t *testing.T) {
 	}
 	<-exited // the worker was signaled; the test's own deadline bounds this
 }
+
+func TestStopEndRunsReleasesLeasedLanes(t *testing.T) {
+	t.Run("live-worker", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		id := claimRun(t, f, l)
+		if holder := laneHolder(t, f, "lane-1"); holder != id {
+			t.Fatalf("lane-1 holder before stop = %q, want %s", holder, id)
+		}
+		identity, err := processStoreIdentity(f.storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sleep", "300")
+		cmd.Env = append(os.Environ(), "TILLR_RUN_ID="+id, "TILLR_LOOP_STORE="+identity)
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		exited := make(chan error, 1)
+		go func() { exited <- cmd.Wait() }()
+		t.Cleanup(func() { cmd.Process.Kill() })
+
+		report, err := Stop(context.Background(), StopConfig{Store: f.storePath, EndRuns: true})
+		if err != nil {
+			t.Fatalf("Stop: %v (skipped %q)", err, report.Skipped)
+		}
+		if !orphanedRuns(t, f)[id] {
+			t.Fatalf("run %s was not recorded as interrupted", id)
+		}
+		if holder := laneHolder(t, f, "lane-1"); holder != "" {
+			t.Fatalf("lane-1 remained leased to ended run %s: %q", id, holder)
+		}
+		<-exited
+	})
+
+	t.Run("claimed-without-live-process", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		id := claimRun(t, f, l)
+		if holder := laneHolder(t, f, "lane-1"); holder != id {
+			t.Fatalf("lane-1 holder before stop = %q, want %s", holder, id)
+		}
+
+		report, err := Stop(context.Background(), StopConfig{Store: f.storePath, EndRuns: true})
+		if err != nil {
+			t.Fatalf("Stop: %v (skipped %q)", err, report.Skipped)
+		}
+		if !orphanedRuns(t, f)[id] {
+			t.Fatalf("run %s was not recorded as interrupted", id)
+		}
+		if holder := laneHolder(t, f, "lane-1"); holder != "" {
+			t.Fatalf("lane-1 remained leased to ended run %s: %q", id, holder)
+		}
+	})
+}

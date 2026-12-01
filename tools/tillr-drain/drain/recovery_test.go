@@ -2,8 +2,10 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -108,8 +110,24 @@ func TestRecoveryRefusesLeasedLane(t *testing.T) {
 		p := newPendingTerminalFixture(t, true, "")
 		l := p.replacement(t, &terminalSteps{})
 		fixtureWrite(t, p.f, func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID)
-			return err
+			if _, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID); err != nil {
+				return err
+			}
+			if face == "set-aside" {
+				owner, err := currentLoopOwner()
+				if err != nil {
+					return err
+				}
+				raw, err := json.Marshal(owner)
+				if err != nil {
+					return err
+				}
+				now := l.cfg.Now()
+				_, err = tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, loop_owner) VALUES (?, ?, ?, ?, ?)`,
+					"live-loop", now.Add(-time.Minute).UnixMilli(), now.Add(-time.Second).UnixMilli(), now.Add(time.Minute).UnixMilli(), string(raw))
+				return err
+			}
+			return nil
 		})
 		before := snapshotStore(t, p.f.storePath)
 		var err error
@@ -127,6 +145,28 @@ func TestRecoveryRefusesLeasedLane(t *testing.T) {
 		if head := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"); head != p.head {
 			t.Fatal("moved refused candidate")
 		}
+	}
+}
+
+func TestSetAsideAllowsLaneLeasedToDeadRunOnStoppedLoop(t *testing.T) {
+	p := newPendingTerminalFixture(t, true, "")
+	l := p.replacement(t, &terminalSteps{})
+	fixtureWrite(t, p.f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='leased',run_id=?,leased_until=NULL WHERE lane_id='lane-1'`, p.runID)
+		return err
+	})
+	ref, err := l.SetAside(context.Background(), "item-a", "needs rework")
+	if err != nil {
+		t.Fatalf("SetAside refused on stopped loop with dead run: %v", err)
+	}
+	if got := runGit(t, p.f.root, "rev-parse", ref); got != p.head {
+		t.Fatalf("retained %s, want %s", got, p.head)
+	}
+	if got := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD"); got != p.base {
+		t.Fatalf("lane not freed: %s", got)
+	}
+	if holder := laneHolder(t, p.f, "lane-1"); holder != "" {
+		t.Fatalf("lane-1 still leased after set-aside: %q", holder)
 	}
 }
 

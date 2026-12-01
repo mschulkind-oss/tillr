@@ -70,6 +70,12 @@ func reclaimedEvaluatorRun(t *testing.T) (refusalLoopFixture, *Loop, *judgeSigna
 	if rec := terminalFor(t, f, id); rec == nil || rec.EndCause != "lease-reclaimed" {
 		t.Fatalf("the cut-off verify run has no lease-reclaimed record: %+v", rec)
 	}
+	if holder := laneHolder(t, f, lane); holder != "" {
+		t.Fatalf("lane %s remained leased to reclaimed judge run %s: %q", lane, id, holder)
+	}
+	if head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD"); head != kept {
+		t.Fatalf("lane %s worktree HEAD changed after reclaim: %s != %s", lane, head, kept)
+	}
 	restart := decisionFor(t, starting, "item-a")
 	if d := restart.decision; d.Action != ActionDispatch || !d.WorkflowRestart || d.RunRequest == nil || d.RunRequest.RunID != markRunID(id, "restart") {
 		t.Fatalf("the starting loop did not restart the ended verify run under a fresh run id: %+v", d)

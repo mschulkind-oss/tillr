@@ -56,33 +56,109 @@ func AcquitRun(tx *store.Tx, runID, why string, at time.Time) error {
 // recoveryWork validates the assignment under the same write lock that claims or
 // releases it. No lease, including an expired-looking lease, is stolen here.
 func recoveryWork(r *store.Reader, runID string) (*pendingWork, error) {
+	w, _, _, err := recoveryWorkState(r, runID, false)
+	return w, err
+}
+
+func recoveryWorkState(r *store.Reader, runID string, allowLeased bool) (*pendingWork, string, *string, error) {
 	works, byRun, err := readPendingHistory(r)
 	if err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 	w := byRun[runID]
 	if w == nil || w.Done || works[w.Decision.ItemID] != w || w.Decision.RunRequest == nil {
-		return nil, Usagef("run %q has no pending candidate in its lane", runID)
+		return nil, "", nil, Usagef("run %q has no pending candidate in its lane", runID)
 	}
+	var state string
+	var leasedRun *string
 	if !w.LaneReleased {
-		var state string
-		var leasedRun *string
 		err := r.QueryRow(`SELECT state,run_id FROM lanes WHERE lane_id=?`, w.Decision.LaneID).Scan(&state, &leasedRun)
 		if err != nil && (err != sql.ErrNoRows || isPoolLaneName(w.Decision.LaneID)) {
-			return nil, err
+			return nil, "", nil, err
 		}
-		if err == nil && (state != run.LaneStateIdle || leasedRun != nil) {
-			return nil, Usagef("lane %q is held; stop its loop before recovery", w.Decision.LaneID)
+		if err == sql.ErrNoRows {
+			state = run.LaneStateIdle
+		} else if !allowLeased && (state != run.LaneStateIdle || leasedRun != nil) {
+			return nil, "", nil, Usagef("lane %q is held; stop its loop before recovery", w.Decision.LaneID)
 		}
 	}
 	rec, err := terminalRecord(r, runID)
 	if err != nil {
-		return nil, err
+		return nil, "", nil, err
 	}
 	if rec == nil {
-		return nil, Usagef("run %q has no terminal record", runID)
+		return nil, "", nil, Usagef("run %q has no terminal record", runID)
 	}
-	return w, nil
+	return w, state, leasedRun, nil
+}
+
+type recoverySession struct {
+	owner      LoopOwner
+	nextPassAt int64
+}
+
+func equalLeaseHolder(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
+func (l *Loop) setAsideLaneHeld(sessions []recoverySession, c Candidate, leasedRun *string) (bool, error) {
+	here, err := currentLoopOwner()
+	if err != nil {
+		return false, err
+	}
+	at := l.cfg.Now()
+	for _, s := range sessions {
+		if s.owner.Domain != here.Domain || s.owner.UID != here.UID {
+			if at.UnixMilli() <= s.nextPassAt+SessionGrace.Milliseconds() {
+				return true, nil
+			}
+			continue
+		}
+		dead, err := ownerDead(&s.owner, here)
+		if err != nil {
+			return false, err
+		}
+		if !dead {
+			return true, nil
+		}
+	}
+	live, err := liveRunIDs(l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	if live[c.RunID] || (leasedRun != nil && *leasedRun != "" && live[*leasedRun]) {
+		return true, nil
+	}
+	checkGate := func(cand Candidate) bool {
+		if cand.RunID == "" {
+			return false
+		}
+		for _, dir := range candidateGateDirsForStore(l.cfg.Store, cand) {
+			face, ok := readDetachedGateFace(dir)
+			if !ok || face.RunID != cand.RunID {
+				continue
+			}
+			running, err := heavySupervisorRunning(face.PID, face.StartTicks)
+			if err == nil && running {
+				return true
+			}
+		}
+		return false
+	}
+	if checkGate(c) {
+		return true, nil
+	}
+	if leasedRun != nil && *leasedRun != "" && *leasedRun != c.RunID {
+		leasedCand := c
+		leasedCand.RunID = *leasedRun
+		if checkGate(leasedCand) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Examine claims one pending lane and calls the loop's actual examination worker.
@@ -267,7 +343,9 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		return "", err
 	}
 	defer s.Close()
-	var ref, head, worktree string
+	var ref, head, worktree, laneState string
+	var leasedRun *string
+	var sessions []recoverySession
 	var c Candidate
 	var laneReleased bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
@@ -279,7 +357,7 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		if w == nil || w.Decision.RunRequest == nil {
 			return Usagef("item %q has no pending candidate", itemID)
 		}
-		w, err = recoveryWork(r, w.Decision.RunRequest.RunID)
+		w, laneState, leasedRun, err = recoveryWorkState(r, w.Decision.RunRequest.RunID, true)
 		if err != nil {
 			return err
 		}
@@ -298,10 +376,41 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		if !laneReleased && c.Worktree != l.laneTarget(c.LaneID) {
 			return Usagef("candidate %q is not in its assigned lane", c.RunID)
 		}
+		if !laneReleased && (laneState != run.LaneStateIdle || leasedRun != nil) {
+			rows, err := r.Query(`SELECT loop_owner, next_pass_at FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var raw []byte
+				var next int64
+				if err := rows.Scan(&raw, &next); err != nil {
+					return err
+				}
+				var owner LoopOwner
+				if err := json.Unmarshal(raw, &owner); err != nil {
+					return err
+				}
+				sessions = append(sessions, recoverySession{owner: owner, nextPassAt: next})
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return "", err
+	}
+	if !laneReleased && (laneState != run.LaneStateIdle || leasedRun != nil) {
+		held, err := l.setAsideLaneHeld(sessions, c, leasedRun)
+		if err != nil {
+			return "", err
+		}
+		if held {
+			return "", Usagef("lane %q is held; stop its loop before recovery", c.LaneID)
+		}
 	}
 	moved := false
 	if laneReleased {
@@ -370,9 +479,17 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		if w == nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != c.RunID {
 			return Usagef("item %q has no pending candidate", itemID)
 		}
-		w, err = recoveryWork(tx.Reader(), w.Decision.RunRequest.RunID)
+		w, txState, txLeasedRun, err := recoveryWorkState(tx.Reader(), w.Decision.RunRequest.RunID, true)
 		if err != nil {
 			return err
+		}
+		if !w.LaneReleased && (txState != run.LaneStateIdle || txLeasedRun != nil) {
+			if laneState == run.LaneStateIdle && leasedRun == nil {
+				return Usagef("lane %q is held; stop its loop before recovery", c.LaneID)
+			}
+			if txState != laneState || !equalLeaseHolder(txLeasedRun, leasedRun) {
+				return Usagef("lane %q is held; stop its loop before recovery", c.LaneID)
+			}
 		}
 		if err := refuseTerminalItem(tx.Reader(), itemID, "set-aside"); err != nil {
 			return err

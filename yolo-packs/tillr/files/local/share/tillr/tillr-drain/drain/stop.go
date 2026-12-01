@@ -583,7 +583,16 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 		}
 		var owners []*runFaceOwner
 		var ended []string
+		var releaseIDs []string
 		ending := map[string]bool{}
+		releasing := map[string]bool{}
+		addReleaseID := func(rid string) {
+			if rid == "" || releasing[rid] {
+				return
+			}
+			releasing[rid] = true
+			releaseIDs = append(releaseIDs, rid)
+		}
 		closedRuns := map[string]closedEndMeta{}
 		for _, c := range candidates {
 			work, id := c.work, c.work.Decision.RunRequest.RunID
@@ -637,6 +646,9 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 				ended = append(ended, c.control)
 				ending[c.control] = true
 			}
+			addReleaseID(id)
+			addReleaseID(c.control)
+			addReleaseID(work.Decision.RunRequest.ReadOnlyGroup)
 		}
 		if len(ended) > 0 {
 			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
@@ -691,6 +703,65 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 				continue
 			}
 			if err := syscall.Kill(owner.PID, syscall.SIGTERM); err != nil && !processGone(err) {
+				return err
+			}
+		}
+		if len(owners) > 0 {
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for _, owner := range owners {
+				for {
+					dead, err := ownerDead(&owner.LoopOwner, here)
+					if err != nil {
+						return err
+					}
+					if dead {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						return ctx.Err()
+					case <-ticker.C:
+					}
+				}
+			}
+		}
+		if len(releaseIDs) > 0 {
+			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+				at := time.Now().UTC()
+				for _, id := range releaseIDs {
+					rows, err := tx.Query(`SELECT lane_id FROM lanes WHERE run_id = ? AND state = ?`, id, run.LaneStateLeased)
+					if err != nil {
+						return err
+					}
+					var laneIDs []string
+					for rows.Next() {
+						var laneID string
+						if err := rows.Scan(&laneID); err != nil {
+							rows.Close()
+							return err
+						}
+						laneIDs = append(laneIDs, laneID)
+					}
+					if err := rows.Err(); err != nil {
+						rows.Close()
+						return err
+					}
+					rows.Close()
+					if len(laneIDs) == 0 {
+						continue
+					}
+					if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE run_id = ? AND state = ?`, run.LaneStateIdle, id, run.LaneStateLeased); err != nil {
+						return err
+					}
+					for _, laneID := range laneIDs {
+						if err := appendEffect(tx, laneReleasedKind, id, laneReleased{LaneID: laneID, Cause: laneReleaseEnded}, at); err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
 		}
