@@ -236,9 +236,9 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 		cmd := exec.CommandContext(probeCtx, pool.quota[0], pool.quota[1:]...)
 		cmd.Dir = root
 		var output quotaBuffer
+		var stderr limitedBuffer
 		cmd.Stdout = &output
-		// Discard stderr: an adapter must not make credentials into recorded state.
-		cmd.Stderr = io.Discard
+		cmd.Stderr = &stderr
 		err := heavyrun.RunCheckGroupStarted(cmd, nil)
 		cancel()
 		if ctx.Err() != nil {
@@ -252,6 +252,9 @@ func RefreshQuotas(ctx context.Context, root, storePath string, mu *sync.Mutex, 
 		}
 		if err != nil {
 			errMsg = fmt.Sprintf("quota command failed: %v", err)
+			if reason := ProbeSummary(stderr.buf.String()); reason != "" {
+				errMsg += ": " + reason
+			}
 			windows = []QuotaWindow{}
 			reportf("loop: backend %s: %s\n", strings.Join(pool.members, ","), errMsg)
 		}

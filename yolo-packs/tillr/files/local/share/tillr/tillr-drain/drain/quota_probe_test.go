@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -192,5 +194,104 @@ func TestQuotaDocumentValidation(t *testing.T) {
 		if _, err := decodeQuota([]byte(raw), at); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
+	}
+}
+
+func TestQuotaProbeFailureRecordsStderrReasonInErrorHoldAndAlarm(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	at := l.cfg.Now()
+	l.cfg.Now = func() time.Time { return at }
+	b := l.cfg.Policy.Backends["fixture"]
+	b.Quota = []string{"/bin/sh", "-c", "printf '%s\n' 'HTTP 429; no reading recorded as open' >&2; exit 1"}
+	l.cfg.Policy.Backends["fixture"] = b
+
+	d := mustPlan(t, l)[0].decision
+	if d.Action != ActionHold || d.Reason != ReasonBackendWindow || d.DeferredBy != "fixture" {
+		t.Fatalf("failed probe did not hold backend: %+v", d)
+	}
+	if !strings.Contains(d.BackendHoldCause, "exit status 1") ||
+		!strings.Contains(d.BackendHoldCause, "HTTP 429; no reading recorded as open") ||
+		strings.Contains(d.BackendHoldCause, "no current quota reading") {
+		t.Fatalf("hold cause=%q", d.BackendHoldCause)
+	}
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var message string
+		if err := r.QueryRow(`SELECT error FROM backend_quota WHERE backend='fixture'`).Scan(&message); err != nil {
+			return err
+		}
+		if !strings.Contains(message, "exit status 1") || !strings.Contains(message, "HTTP 429; no reading recorded as open") {
+			t.Errorf("stored error=%q", message)
+		}
+		statuses, err := policy.ReadQuotaStatuses(r)
+		if err != nil {
+			return err
+		}
+		staleCause, _ := policy.DescribeQuotaHoldFromStatuses(b, "fixture", statuses, at.Add(QuotaProbeInterval+time.Minute))
+		if !strings.Contains(staleCause, "HTTP 429; no reading recorded as open") || strings.Contains(staleCause, "no current quota reading") {
+			t.Errorf("stale hold cause=%q", staleCause)
+		}
+		active, err := alarms.Read(r, at, &alarms.Policy{
+			Since:    at,
+			Backends: map[string]alarms.Backend{"fixture": {Quota: b.Quota, Reserve: b.Reserve}},
+		})
+		if err != nil {
+			return err
+		}
+		if len(active) != 1 || active[0].Kind != alarms.Window ||
+			!strings.Contains(active[0].Cause, "exit status 1") ||
+			!strings.Contains(active[0].Cause, "HTTP 429; no reading recorded as open") {
+			t.Errorf("alarms=%+v", active)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQuotaProbeFailureBoundsAndRedactsStderr(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	b := l.cfg.Policy.Backends["fixture"]
+	longTail := strings.Repeat("x", policy.ProbeSummaryLimit+100)
+	b.Quota = []string{"/bin/sh", "-c", fmt.Sprintf("printf '%%s\\n' 'Bearer sk-ant-secret1234567890 %s' >&2; exit 1", longTail)}
+	l.cfg.Policy.Backends["fixture"] = b
+
+	d := mustPlan(t, l)[0].decision
+	if d.Action != ActionHold || d.Reason != ReasonBackendWindow {
+		t.Fatalf("failed probe did not hold backend: %+v", d)
+	}
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var message string
+		if err := r.QueryRow(`SELECT error FROM backend_quota WHERE backend='fixture'`).Scan(&message); err != nil {
+			return err
+		}
+		if strings.Contains(message, "sk-ant-secret1234567890") {
+			t.Errorf("unredacted token in error=%q", message)
+		}
+		if !strings.Contains(message, "[REDACTED]") {
+			t.Errorf("missing redaction marker in error=%q", message)
+		}
+		const prefix = "quota command failed: exit status 1: "
+		if !strings.HasPrefix(message, prefix) {
+			t.Fatalf("unexpected error prefix: %q", message)
+		}
+		reason := strings.TrimPrefix(message, prefix)
+		if len(reason) != policy.ProbeSummaryLimit {
+			t.Errorf("reason len=%d, want %d", len(reason), policy.ProbeSummaryLimit)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

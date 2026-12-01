@@ -198,11 +198,13 @@ func DescribeQuotaHoldFromStatuses(b Backend, name string, statuses []QuotaStatu
 		}
 		command, _ := json.Marshal(b.Quota)
 		switch {
-		case !QuotaFresh(q, string(command), at):
+		case q.Command != string(command):
 			cause = "no current quota reading (last observed " + q.ObservedAt.Format(time.RFC3339) + ")"
 		case q.Error != "":
 			cause = q.Error
 			mover = "operator: repair the quota probe so it records a successful reading"
+		case !QuotaFresh(q, string(command), at):
+			cause = "no current quota reading (last observed " + q.ObservedAt.Format(time.RFC3339) + ")"
 		default:
 			var causes []string
 			for _, w := range q.Windows {
