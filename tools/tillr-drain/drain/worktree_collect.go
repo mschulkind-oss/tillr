@@ -52,9 +52,11 @@ type WorktreeCollected struct {
 
 // WorktreeBudgetOvershoot is drain.worktree-budget-overshoot's payload.
 type WorktreeBudgetOvershoot struct {
-	TotalBytes      int64                     `json:"total_bytes"`
-	DiskBudgetBytes int64                     `json:"disk_budget_bytes"`
-	LargestScratch  []worktreebudget.DirBytes `json:"largest_scratch,omitempty"`
+	TotalBytes          int64                     `json:"total_bytes"`
+	DiskBudgetBytes     int64                     `json:"disk_budget_bytes"`
+	HoldingNewWorktrees bool                      `json:"holding_new_worktrees"`
+	LargestWorktrees    []worktreebudget.DirBytes `json:"largest_worktrees,omitempty"`
+	LargestScratch      []worktreebudget.DirBytes `json:"largest_scratch,omitempty"`
 }
 
 // WorktreeBudgetOvershootCleared is drain.worktree-budget-overshoot-cleared's payload.
@@ -1049,11 +1051,28 @@ func (l *Loop) recordIdleWorktreeCollected(ctx context.Context, itemID, laneID, 
 	})
 }
 
+func formatOvershootLine(snap worktreebudget.Snapshot, holding bool) string {
+	holdMsg := "not holding new worktrees (idle worktrees available); free space: idle-worktree LRU collection skips preserved/locked worktrees; run tillr drain dispose-ended or clean idle worktrees"
+	if holding {
+		holdMsg = "holding new worktrees at disk bound; free space: idle-worktree LRU collection runs when an in-use worktree finishes (or run tillr drain dispose-ended)"
+	}
+	return fmt.Sprintf("loop: worktree disk budget overshoot: %s used > %s budget; %s; largest worktrees: %s; largest scratch: %s",
+		worktreebudget.FormatBytes(snap.TotalBytes),
+		worktreebudget.FormatBytes(snap.DiskBudgetBytes),
+		holdMsg,
+		worktreebudget.FormatDirList(snap.LargestWorktrees),
+		worktreebudget.FormatDirList(snap.LargestScratch),
+	)
+}
+
 func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {
+	holding := snap.DiskBoundHolding()
 	raw, err := json.Marshal(WorktreeBudgetOvershoot{
-		TotalBytes:      snap.TotalBytes,
-		DiskBudgetBytes: snap.DiskBudgetBytes,
-		LargestScratch:  snap.LargestScratch,
+		TotalBytes:          snap.TotalBytes,
+		DiskBudgetBytes:     snap.DiskBudgetBytes,
+		HoldingNewWorktrees: holding,
+		LargestWorktrees:    snap.LargestWorktrees,
+		LargestScratch:      snap.LargestScratch,
 	})
 	if err != nil {
 		return
@@ -1062,18 +1081,10 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 	if key == l.endedLanes.lastOvershoot {
 		return
 	}
-	var parts []string
-	for _, sc := range snap.LargestScratch {
-		parts = append(parts, fmt.Sprintf("%s (%s)", sc.Path, worktreebudget.FormatBytes(sc.Bytes)))
-	}
-	detail := "none"
-	if len(parts) > 0 {
-		detail = strings.Join(parts, ", ")
-	}
+	line := formatOvershootLine(snap, holding)
 	if l.cfg.Store == "" {
 		l.endedLanes.lastOvershoot = key
-		l.reportf("loop: worktree disk budget overshoot: %s used > %s budget; largest scratch: %s\n",
-			worktreebudget.FormatBytes(snap.TotalBytes), worktreebudget.FormatBytes(snap.DiskBudgetBytes), detail)
+		l.reportf("%s\n", line)
 		return
 	}
 	now := time.Now().UTC()
@@ -1097,8 +1108,7 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 		return
 	}
 	l.endedLanes.lastOvershoot = key
-	l.reportf("loop: worktree disk budget overshoot: %s used > %s budget; largest scratch: %s\n",
-		worktreebudget.FormatBytes(snap.TotalBytes), worktreebudget.FormatBytes(snap.DiskBudgetBytes), detail)
+	l.reportf("%s\n", line)
 }
 
 func (l *Loop) clearOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {

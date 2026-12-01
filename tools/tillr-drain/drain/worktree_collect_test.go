@@ -9,9 +9,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -545,5 +547,131 @@ func TestWorktreeCollectInUseItemEndedRunScratchOverBudget(t *testing.T) {
 	}
 	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
 		t.Errorf("expected TotalBytes <= %d after collecting ended scratch, got %d", l.cfg.WorktreeDiskBudgetOverride, snap.TotalBytes)
+	}
+}
+
+func TestWorktreeOvershootNamesLargestWorktreeAndHoldState(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, reports := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeCountOverride = 10
+	l.cfg.WorktreeDiskBudgetOverride = 4 * 1024 // 4 KiB
+
+	// Stage one idle item worktree holding most of the bytes (16 KiB) and a small
+	// scratch directory (100 B). Lock the idle worktree's stage lock so it stays on
+	// disk as an uncollected idle worktree, triggering an overshoot.
+	_, wtIdle, scIdle, _, _ := stageFixtureItemDir(t, f, "item-big-idle", "run-big-idle-1")
+	writeCollectFile(t, filepath.Join(wtIdle, "build-out", "artifact.bin"), strings.Repeat("w", 16*1024))
+	writeCollectFile(t, filepath.Join(scIdle, "small.log"), strings.Repeat("s", 100))
+
+	lockPath := wtIdle + ".stage.lock"
+	lockFile, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lockFile.Close() })
+	if err := syscall.Flock(int(lockFile.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	unlock := func() { _ = syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN) }
+	defer unlock()
+
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (idle overshoot): %v", err)
+	}
+
+	if len(snap.LargestWorktrees) == 0 || snap.LargestWorktrees[0].Bytes < 16*1024 {
+		t.Fatalf("unexpected snap.LargestWorktrees: %+v", snap.LargestWorktrees)
+	}
+	if len(snap.LargestScratch) == 0 || snap.LargestScratch[0].Bytes < 100 {
+		t.Fatalf("unexpected snap.LargestScratch: %+v", snap.LargestScratch)
+	}
+	line := reports.String()
+	for _, want := range []string{
+		"worktree disk budget overshoot:",
+		"not holding new worktrees (idle worktrees available)",
+		"idle-worktree LRU collection",
+		"tillr drain dispose-ended",
+		wtIdle,
+		worktreebudget.FormatBytes(snap.LargestWorktrees[0].Bytes) + ", idle",
+		scIdle,
+		worktreebudget.FormatBytes(snap.LargestScratch[0].Bytes) + ", idle",
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("overshoot line missing %q:\n%s", want, line)
+		}
+	}
+
+	// Verify the recorded event payload matches.
+	var payload WorktreeBudgetOvershoot
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, worktreeBudgetOvershootKind).Scan(&raw); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(raw), &payload)
+	})
+	if payload.HoldingNewWorktrees {
+		t.Fatalf("payload.HoldingNewWorktrees = true, want false")
+	}
+	if len(payload.LargestWorktrees) == 0 || payload.LargestWorktrees[0].Path != wtIdle || payload.LargestWorktrees[0].Bytes < 16*1024 || payload.LargestWorktrees[0].InUse {
+		t.Fatalf("unexpected payload.LargestWorktrees: %+v", payload.LargestWorktrees)
+	}
+	if len(payload.LargestScratch) == 0 || payload.LargestScratch[0].Path != scIdle || payload.LargestScratch[0].Bytes < 100 || payload.LargestScratch[0].InUse {
+		t.Fatalf("unexpected payload.LargestScratch: %+v", payload.LargestScratch)
+	}
+
+	// Statement matches planner.worktreeBoundReached for the same snapshot.
+	pIdle := planner{tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snap}}
+	if bound, _ := pIdle.worktreeBoundReached("item-other"); bound != payload.HoldingNewWorktrees {
+		t.Fatalf("worktreeBoundReached = %v, payload.HoldingNewWorktrees = %v", bound, payload.HoldingNewWorktrees)
+	}
+
+	// Now mark the worktree in use (Idle == 0) and grow it slightly so a second
+	// overshoot event is emitted.
+	unlock()
+	reports.Reset()
+	writeCollectFile(t, filepath.Join(wtIdle, "build-out", "artifact2.bin"), strings.Repeat("x", 1024))
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-big-idle-1' WHERE lane_id='item-big-idle'`)
+		return err
+	})
+
+	snapInUse, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (in-use overshoot): %v", err)
+	}
+	lineInUse := reports.String()
+	for _, want := range []string{
+		"holding new worktrees at disk bound",
+		"idle-worktree LRU collection",
+		wtIdle,
+		worktreebudget.FormatBytes(snapInUse.LargestWorktrees[0].Bytes) + ", in use",
+		scIdle,
+		worktreebudget.FormatBytes(snapInUse.LargestScratch[0].Bytes) + ", in use",
+	} {
+		if !strings.Contains(lineInUse, want) {
+			t.Fatalf("in-use overshoot line missing %q:\n%s", want, lineInUse)
+		}
+	}
+
+	var payloadInUse WorktreeBudgetOvershoot
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1`, worktreeBudgetOvershootKind).Scan(&raw); err != nil {
+			return err
+		}
+		return json.Unmarshal([]byte(raw), &payloadInUse)
+	})
+	if !payloadInUse.HoldingNewWorktrees {
+		t.Fatalf("payloadInUse.HoldingNewWorktrees = false, want true")
+	}
+	if len(payloadInUse.LargestWorktrees) == 0 || !payloadInUse.LargestWorktrees[0].InUse {
+		t.Fatalf("expected LargestWorktrees[0].InUse = true, got %+v", payloadInUse.LargestWorktrees)
+	}
+	pInUse := planner{tick: Pass{ItemWorktrees: true, WorktreeSnapshot: &snapInUse}, activeOrdinaryAgents: map[string]string{"run-big-idle-1": "item-big-idle"}}
+	if bound, _ := pInUse.worktreeBoundReached("item-other"); bound != payloadInUse.HoldingNewWorktrees {
+		t.Fatalf("worktreeBoundReached = %v, payloadInUse.HoldingNewWorktrees = %v", bound, payloadInUse.HoldingNewWorktrees)
 	}
 }

@@ -71,8 +71,24 @@ func TestMeasureLaneRootAndRunLogs(t *testing.T) {
 	if snap.RunLogBytes != 777 {
 		t.Fatalf("RunLogBytes = %d, want 777", snap.RunLogBytes)
 	}
-	if len(snap.LargestScratch) != 2 || snap.LargestScratch[0].RunID != "run-b-1" || snap.LargestScratch[0].Bytes != 400 {
+	if len(snap.LargestScratch) != 2 || snap.LargestScratch[0].RunID != "run-b-1" || snap.LargestScratch[0].Bytes != 400 || snap.LargestScratch[0].InUse {
 		t.Fatalf("unexpected LargestScratch: %+v", snap.LargestScratch)
+	}
+	if len(snap.LargestWorktrees) != 2 || snap.LargestWorktrees[0].Path != wtA || snap.LargestWorktrees[0].Bytes != 100 || !snap.LargestWorktrees[0].InUse {
+		t.Fatalf("unexpected LargestWorktrees[0]: %+v", snap.LargestWorktrees)
+	}
+	if snap.LargestWorktrees[1].Path != wtB || snap.LargestWorktrees[1].Bytes != 50 || snap.LargestWorktrees[1].InUse {
+		t.Fatalf("unexpected LargestWorktrees[1]: %+v", snap.LargestWorktrees)
+	}
+	if got := FormatDirList(snap.LargestWorktrees); got != wtA+" (100 B, in use), "+wtB+" (50 B, idle)" {
+		t.Fatalf("FormatDirList(LargestWorktrees) = %q", got)
+	}
+	if snap.DiskBudgetBytes = 500; snap.DiskBoundHolding() {
+		t.Fatalf("DiskBoundHolding() = true when Idle=1, want false")
+	}
+	snap.Idle = 0
+	if !snap.DiskBoundHolding() {
+		t.Fatalf("DiskBoundHolding() = false when Idle=0 and TotalBytes >= DiskBudgetBytes, want true")
 	}
 }
 

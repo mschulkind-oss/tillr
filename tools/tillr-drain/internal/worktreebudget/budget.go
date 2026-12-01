@@ -10,11 +10,13 @@ import (
 	"time"
 )
 
-// DirBytes records the measured disk usage of one scratch subdirectory.
+// DirBytes records the measured disk usage of one worktree or scratch subdirectory.
 type DirBytes struct {
-	Path  string `json:"path"`
-	RunID string `json:"run_id,omitempty"`
-	Bytes int64  `json:"bytes"`
+	Path   string `json:"path"`
+	ItemID string `json:"item_id,omitempty"`
+	RunID  string `json:"run_id,omitempty"`
+	Bytes  int64  `json:"bytes"`
+	InUse  bool   `json:"in_use"`
 }
 
 // ItemUsage holds measured worktree and scratch usage for one directory under LaneRoot.
@@ -31,17 +33,28 @@ type ItemUsage struct {
 
 // Snapshot summarizes worktree count, worktree+scratch bytes, and run log bytes.
 type Snapshot struct {
-	OnDisk          int                  `json:"on_disk"`
-	InUse           int                  `json:"in_use"`
-	Idle            int                  `json:"idle"`
-	CountLimit      int                  `json:"count_limit"`
-	WorktreeBytes   int64                `json:"worktree_bytes"`
-	ScratchBytes    int64                `json:"scratch_bytes"`
-	TotalBytes      int64                `json:"total_bytes"`
-	DiskBudgetBytes int64                `json:"disk_budget_bytes"`
-	RunLogBytes     int64                `json:"run_log_bytes"`
-	Items           map[string]ItemUsage `json:"-"`
-	LargestScratch  []DirBytes           `json:"largest_scratch,omitempty"`
+	OnDisk           int                  `json:"on_disk"`
+	InUse            int                  `json:"in_use"`
+	Idle             int                  `json:"idle"`
+	CountLimit       int                  `json:"count_limit"`
+	WorktreeBytes    int64                `json:"worktree_bytes"`
+	ScratchBytes     int64                `json:"scratch_bytes"`
+	TotalBytes       int64                `json:"total_bytes"`
+	DiskBudgetBytes  int64                `json:"disk_budget_bytes"`
+	RunLogBytes      int64                `json:"run_log_bytes"`
+	Items            map[string]ItemUsage `json:"-"`
+	LargestWorktrees []DirBytes           `json:"largest_worktrees,omitempty"`
+	LargestScratch   []DirBytes           `json:"largest_scratch,omitempty"`
+}
+
+// DiskBoundHolding returns true when the disk budget is reached and no idle
+// worktree is available to collect, matching the disk-bound condition in
+// planner.worktreeBoundReached.
+func (s Snapshot) DiskBoundHolding() bool {
+	if s.Idle > 0 {
+		return false
+	}
+	return s.DiskBudgetBytes > 0 && s.TotalBytes >= s.DiskBudgetBytes
 }
 
 // MeasureLaneRoot walks <laneRoot>/* and measures worktree and scratch+durable bytes.
@@ -61,6 +74,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 		return snap, err
 	}
 
+	var allWorktrees []DirBytes
 	var allScratch []DirBytes
 	for _, entry := range entries {
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
@@ -82,6 +96,12 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 		if st, err := os.Stat(wtPath); err == nil && st.IsDir() {
 			usage.HasWorktree = true
 			usage.WorktreeBytes = dirBytes(wtPath)
+			allWorktrees = append(allWorktrees, DirBytes{
+				Path:   wtPath,
+				ItemID: laneID,
+				Bytes:  usage.WorktreeBytes,
+				InUse:  usage.InUse,
+			})
 			if st.ModTime().After(usage.ModTime) {
 				usage.ModTime = st.ModTime()
 			}
@@ -97,7 +117,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 				var b int64
 				if se.IsDir() {
 					b = dirBytes(p)
-					db := DirBytes{Path: p, RunID: se.Name(), Bytes: b}
+					db := DirBytes{Path: p, ItemID: laneID, RunID: se.Name(), Bytes: b, InUse: usage.InUse}
 					usage.ScratchDirs = append(usage.ScratchDirs, db)
 					allScratch = append(allScratch, db)
 				} else if fi, err := se.Info(); err == nil {
@@ -134,6 +154,12 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 					usage.TotalBytes += b
 					snap.WorktreeBytes += b
 					snap.TotalBytes += b
+					allWorktrees = append(allWorktrees, DirBytes{
+						Path:   nodeWT,
+						ItemID: laneID,
+						Bytes:  b,
+						InUse:  usage.InUse,
+					})
 					if st.ModTime().After(usage.ModTime) {
 						usage.ModTime = st.ModTime()
 					}
@@ -155,7 +181,7 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 						var b int64
 						if se.IsDir() {
 							b = dirBytes(p)
-							db := DirBytes{Path: p, RunID: se.Name(), Bytes: b}
+							db := DirBytes{Path: p, ItemID: laneID, RunID: se.Name(), Bytes: b, InUse: usage.InUse}
 							usage.ScratchDirs = append(usage.ScratchDirs, db)
 							allScratch = append(allScratch, db)
 						} else if fi, err := se.Info(); err == nil {
@@ -171,6 +197,17 @@ func MeasureLaneRoot(laneRoot string, inUse map[string]bool) (Snapshot, error) {
 		}
 		snap.Items[laneID] = usage
 	}
+
+	sort.Slice(allWorktrees, func(i, j int) bool {
+		if allWorktrees[i].Bytes != allWorktrees[j].Bytes {
+			return allWorktrees[i].Bytes > allWorktrees[j].Bytes
+		}
+		return allWorktrees[i].Path < allWorktrees[j].Path
+	})
+	if len(allWorktrees) > 5 {
+		allWorktrees = allWorktrees[:5]
+	}
+	snap.LargestWorktrees = allWorktrees
 
 	sort.Slice(allScratch, func(i, j int) bool {
 		if allScratch[i].Bytes != allScratch[j].Bytes {
@@ -191,6 +228,23 @@ func MeasureRunLogs(root string) int64 {
 		return 0
 	}
 	return dirBytes(filepath.Join(root, ".tillr", "loop"))
+}
+
+// FormatDirList formats worktree or scratch directory entries with their size
+// and whether each is in use or idle.
+func FormatDirList(dirs []DirBytes) string {
+	if len(dirs) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		state := "idle"
+		if d.InUse {
+			state = "in use"
+		}
+		parts = append(parts, fmt.Sprintf("%s (%s, %s)", d.Path, FormatBytes(d.Bytes), state))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // FormatBytes formats a byte count in human-readable binary units.

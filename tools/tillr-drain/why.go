@@ -415,11 +415,25 @@ func formatWhyWorktrees(w *worktreebudget.Snapshot) string {
 	if w == nil {
 		return ""
 	}
-	return fmt.Sprintf("worktrees: %d on disk (%d in use, %d idle; limit %d), %s worktrees + %s scratch / %s budget, %s run logs",
+	line := fmt.Sprintf("worktrees: %d on disk (%d in use, %d idle; limit %d), %s worktrees + %s scratch / %s budget, %s run logs",
 		w.OnDisk, w.InUse, w.Idle, w.CountLimit,
 		worktreebudget.FormatBytes(w.WorktreeBytes),
 		worktreebudget.FormatBytes(w.ScratchBytes),
 		worktreebudget.FormatBytes(w.DiskBudgetBytes),
 		worktreebudget.FormatBytes(w.RunLogBytes),
 	)
+	if w.DiskBudgetBytes > 0 && w.TotalBytes > w.DiskBudgetBytes {
+		if w.DiskBoundHolding() {
+			line += "; holding new worktrees at disk bound"
+		} else {
+			line += "; not holding new worktrees (idle worktrees available)"
+		}
+	}
+	if len(w.LargestWorktrees) > 0 || len(w.LargestScratch) > 0 {
+		line += fmt.Sprintf("; largest worktrees: %s; largest scratch: %s",
+			worktreebudget.FormatDirList(w.LargestWorktrees),
+			worktreebudget.FormatDirList(w.LargestScratch),
+		)
+	}
+	return line
 }

@@ -3595,7 +3595,7 @@ func (p *planner) worktreeBoundReached(itemID string) (bool, string) {
 		return false, ""
 	}
 	atCount := snap.CountLimit > 0 && snap.OnDisk+p.plannedNewWorktrees >= snap.CountLimit
-	atDisk := snap.DiskBudgetBytes > 0 && snap.TotalBytes >= snap.DiskBudgetBytes
+	atDisk := snap.DiskBoundHolding()
 	if !atCount && !atDisk {
 		return false, ""
 	}

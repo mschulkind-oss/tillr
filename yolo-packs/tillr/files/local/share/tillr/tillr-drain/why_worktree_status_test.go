@@ -86,6 +86,17 @@ func TestWhyWorktreeStatusReportsCountsAndBytes(t *testing.T) {
 	if !strings.Contains(out, "512 B run logs") {
 		t.Fatalf("human output missing run logs bytes:\n%s", out)
 	}
+	for _, want := range []string{
+		"largest worktrees:",
+		filepath.Join(laneRoot, "item-live", "worktree") + " (2.0 KiB, in use)",
+		filepath.Join(laneRoot, "item-idle", "worktree") + " (1.0 KiB, idle)",
+		"largest scratch:",
+		filepath.Join(laneRoot, "item-live", "scratch", "run-1") + " (4.0 KiB, in use)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("human output missing %q:\n%s", want, out)
+		}
+	}
 
 	// Test JSON output.
 	code, jsonOut := invoke(t, "why", "--root", root, "--store", storePath, "--json")
@@ -122,5 +133,17 @@ func TestWhyWorktreeStatusReportsCountsAndBytes(t *testing.T) {
 		parsed.Worktrees.DiskBudgetBytes != want.DiskBudgetBytes ||
 		parsed.Worktrees.RunLogBytes != want.RunLogBytes {
 		t.Fatalf("JSON Worktrees = %+v, want %+v", *parsed.Worktrees, want)
+	}
+	if len(parsed.Worktrees.LargestWorktrees) != 2 ||
+		parsed.Worktrees.LargestWorktrees[0].Path != filepath.Join(laneRoot, "item-live", "worktree") ||
+		!parsed.Worktrees.LargestWorktrees[0].InUse ||
+		parsed.Worktrees.LargestWorktrees[1].Path != filepath.Join(laneRoot, "item-idle", "worktree") ||
+		parsed.Worktrees.LargestWorktrees[1].InUse {
+		t.Fatalf("JSON Worktrees.LargestWorktrees = %+v", parsed.Worktrees.LargestWorktrees)
+	}
+	if len(parsed.Worktrees.LargestScratch) != 1 ||
+		parsed.Worktrees.LargestScratch[0].Path != filepath.Join(laneRoot, "item-live", "scratch", "run-1") ||
+		!parsed.Worktrees.LargestScratch[0].InUse {
+		t.Fatalf("JSON Worktrees.LargestScratch = %+v", parsed.Worktrees.LargestScratch)
 	}
 }
