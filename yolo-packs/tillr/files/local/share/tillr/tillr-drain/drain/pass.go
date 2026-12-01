@@ -3519,6 +3519,24 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err != nil {
 		return "", err
 	}
+	if !l.nonLanding {
+		needSupersede := false
+		for _, p := range plans {
+			if p.decision.Action == ActionHold && p.decision.Reason == ReasonRetry && p.work != nil && p.work.Candidate != nil {
+				needSupersede = true
+				break
+			}
+		}
+		if needSupersede {
+			if err := l.supersedeRetriedCandidates(ctx); err != nil {
+				return "", err
+			}
+			plans, leases, err = plan(ctx, at, &timing.TickID)
+			if err != nil {
+				return "", err
+			}
+		}
+	}
 	// A close or explicit finish can arrive while a run face still owns its lease.
 	// End only those runs, using normal interruption and recovery before settlement.
 	var finished map[string]bool

@@ -1317,6 +1317,15 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: reason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if work != nil && !work.Done {
+			// An operator retry targeting this pending candidate's run withdraws it before
+			// settlement or gating can proceed.
+			if p.lands() && work.Candidate != nil && work.Decision.RunRequest != nil && !work.BoundaryFailed && (!faultHeld || supersededByRetry[fault.Reason]) {
+				if retry := p.retryFor(item.ItemID); retry != nil && retry.refusal == "" && retry.supersedesRunID == work.Decision.RunRequest.RunID {
+					decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonRetry, LaneID: work.Decision.LaneID, RunRequest: work.Decision.RunRequest, From: "held"}
+					identifyDecision(&decision)
+					goto decisionReady
+				}
+			}
 			// An already dispatched attempt advances before readiness and retry
 			// rules: a terminal record is work to settle, not a retry to authorize.
 			// An item already terminal by another route settles it unjudged instead

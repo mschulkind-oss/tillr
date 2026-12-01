@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -177,5 +178,142 @@ func TestNoRetryOrAnotherHoldSupersedesNothing(t *testing.T) {
 				t.Fatalf("lane moved to %s", got)
 			}
 		})
+	}
+}
+
+type waitingCandidateSteps struct {
+	dirtyPathSteps
+	gatedRuns  []string
+	landedRuns []string
+}
+
+func (s *waitingCandidateSteps) Gate(_ context.Context, c Candidate) (GateOutcome, error) {
+	s.gatedRuns = append(s.gatedRuns, c.RunID)
+	return GateOutcome{Outcome: GatePassed}, nil
+}
+
+func (s *waitingCandidateSteps) Land(_ context.Context, c Candidate) (LandOutcome, error) {
+	s.landedRuns = append(s.landedRuns, c.RunID)
+	return LandOutcome{Result: "landed"}, nil
+}
+
+type capturingRetryStager struct {
+	specs []StageSpec
+}
+
+func (s *capturingRetryStager) Stage(_ context.Context, spec StageSpec) error {
+	s.specs = append(s.specs, spec)
+	return nil
+}
+
+// On 2026-11-30 an operator reviewed a waiting candidate and ran `tillr drain retry`
+// with findings in --why. Because the candidate had no fault hold, supersedeRetriedCandidates
+// left it pending and the loop later prepared and gated the old candidate when a lane came
+// free. An operator retry on a waiting candidate must withdraw it so no gate starts and no
+// landing happens for the old candidate, and the next run receives the operator's words.
+func TestOperatorRetryWithdrawsWaitingCandidateWithoutStartingGateOrLanding(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &waitingCandidateSteps{dirtyPathSteps: dirtyPathSteps{t: t, root: f.root, store: f.storePath}}
+	stager := &capturingRetryStager{}
+	l.cfg.Steps = steps
+	l.cfg.Stage = stager
+
+	p := mustPlan(t, l)[0]
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("dispatch: %v %v", ok, err)
+	}
+	lane := l.lanePath("lane-1")
+	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate work\n")
+	runGit(t, lane, "add", "candidate.txt")
+	runGit(t, lane, "commit", "-qm", "candidate")
+	c := Candidate{
+		ItemID:   "item-a",
+		RunID:    p.decision.RunRequest.RunID,
+		LaneID:   "lane-1",
+		Worktree: lane,
+		BaseSHA:  base,
+		HeadSHA:  runGit(t, lane, "rev-parse", "HEAD"),
+		Request:  p.decision.RunRequest,
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return applyTerminal(tx, run.Record{
+			RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt:    l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			FinishedAt:   l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"),
+			ArtifactRefs: []run.ArtifactRef{},
+		})
+	})
+	if err := appendJudgment(ctx, f.storePath, candidateReadyKind, "run", c.RunID, c, l.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Release the lane so the candidate waits for a free lane (no fault hold).
+	if _, err := l.releaseCandidate(ctx, pendingForTest(t, f, c.ItemID), "no-lane", false); err != nil {
+		t.Fatal(err)
+	}
+
+	const why = "do not land: needs a different approach"
+	var retryID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		retry, err := AuthorizeRetry(ctx, tx, RetryRequest{
+			ItemID: c.ItemID, RunID: c.RunID, By: "operator", Why: why, At: l.cfg.Now(),
+		})
+		retryID = retry.RetryID
+		return err
+	})
+
+	// Before any supersession pass runs, plan must not offer the old candidate for settlement or gating.
+	if d := planFor(t, l, c.ItemID); d.Action == ActionJudge || d.Action == ActionSettle {
+		t.Fatalf("plan offered old candidate after retry: %+v", d)
+	}
+
+	var result LoopResult
+	if _, err := l.passMode(ctx, &result); err != nil {
+		t.Fatalf("passMode: %v", err)
+	}
+
+	for _, runID := range steps.gatedRuns {
+		if runID == c.RunID {
+			t.Fatalf("gate started for old candidate %s after operator retry", c.RunID)
+		}
+	}
+	for _, runID := range steps.landedRuns {
+		if runID == c.RunID {
+			t.Fatalf("landing ran for old candidate %s after operator retry", c.RunID)
+		}
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var prepared int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, candidatePreparedKind, c.RunID).Scan(&prepared); err != nil {
+			return err
+		}
+		if prepared != 0 {
+			t.Fatalf("drain.prepared-candidate recorded %d time(s) for withdrawn candidate %s", prepared, c.RunID)
+		}
+		var superseded int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND json_extract(payload,'$.retry_id')=?`, candidateSupersededKind, c.RunID, retryID).Scan(&superseded); err != nil {
+			return err
+		}
+		if superseded != 1 {
+			t.Fatalf("drain.candidate-superseded count = %d, want 1", superseded)
+		}
+		return nil
+	})
+	if len(stager.specs) == 0 {
+		t.Fatal("expected a fresh retry run to be staged, got 0 Stage calls")
+	}
+	lastSpec := stager.specs[len(stager.specs)-1]
+	if lastSpec.RunID == c.RunID {
+		t.Fatalf("staged run %s is the old candidate run", lastSpec.RunID)
+	}
+	brief, err := itemGuidanceBrief(ctx, f.storePath, lastSpec.ItemID, lastSpec.WorkingDir)
+	if err != nil {
+		t.Fatalf("itemGuidanceBrief: %v", err)
+	}
+	if !strings.Contains(brief, why) {
+		t.Fatalf("next run's guidance brief %q does not contain operator's --why %q", brief, why)
 	}
 }

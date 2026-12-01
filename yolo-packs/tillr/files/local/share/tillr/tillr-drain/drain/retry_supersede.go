@@ -66,14 +66,15 @@ type candidateSuperseded struct {
 type supersession struct {
 	work  *pendingWork
 	fault ItemFault
+	held  bool
 	retry retryRow
 }
 
-// supersedableCandidates answers the held candidates an operator's retry supersedes: the
-// item's pending candidate is held by a fault in supersededByRetry for its own run, and the
-// item's latest retry authorization names that run, which is still the item's latest
-// finished run, under the same acknowledgment rule the plan honours (retryFor). Anything
-// else is left to the hold's own release.
+// supersedableCandidates answers the pending candidates an operator's retry supersedes: the
+// item's pending candidate (either unheld, or held by a fault in supersededByRetry for its
+// own run) is named by the item's latest retry authorization, which is still the item's
+// latest finished run, under the same acknowledgment rule the plan honours (retryFor).
+// Other holds (such as host-boundary-violation) are left to their own release.
 func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 	works, err := readPending(r)
 	if err != nil {
@@ -86,8 +87,11 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 	var found []supersession
 	var retries map[string]retryRow
 	for id, w := range works {
+		if w.Done || w.Decision.RunRequest == nil || w.Candidate == nil || w.BoundaryFailed {
+			continue
+		}
 		f, held := faults[id]
-		if w.Done || w.Decision.RunRequest == nil || w.Candidate == nil || !held || !supersededByRetry[f.Reason] || f.RunID != w.Decision.RunRequest.RunID {
+		if held && (!supersededByRetry[f.Reason] || f.RunID != w.Decision.RunRequest.RunID) {
 			continue
 		}
 		if retries == nil {
@@ -96,10 +100,10 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 			}
 		}
 		row, ok := retries[id]
-		if !ok || row.SupersedesRunID != f.RunID {
+		if !ok || row.SupersedesRunID != w.Decision.RunRequest.RunID {
 			continue
 		}
-		found = append(found, supersession{work: w, fault: f, retry: row})
+		found = append(found, supersession{work: w, fault: f, held: held, retry: row})
 	}
 	if len(found) == 0 {
 		return nil, nil
@@ -115,11 +119,12 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 	}
 	kept := found[:0]
 	for _, s := range found {
-		runID := s.fault.RunID
-		if latest[s.fault.ItemID] != runID {
+		runID := s.work.Decision.RunRequest.RunID
+		itemID := s.work.Decision.ItemID
+		if latest[itemID] != runID {
 			continue
 		}
-		if c, ok := conflicts[s.fault.ItemID]; ok && c.Status == "answered" {
+		if c, ok := conflicts[itemID]; ok && c.Status == "answered" {
 			continue
 		}
 		judged, gateFailed, err := runNeedsGateFailedAck(r, runID)
@@ -137,12 +142,12 @@ func supersedableCandidates(r *store.Reader) ([]supersession, error) {
 	return kept, nil
 }
 
-// supersedeRetriedCandidates runs before planning. For each held candidate an operator's
+// supersedeRetriedCandidates runs before planning. For each pending candidate an operator's
 // retry supersedes, it pins the candidate under its run ref, saves the lane's uncommitted work
 // and resets the lane to the trunk when the lane is still this candidate's, then records the
-// candidate superseded, ends its run's examination and clears its fault in one transaction.
-// The plan then reads the retry as it reads any other: the item is dispatched fresh on the
-// latest trunk. A pass with nothing to supersede writes nothing.
+// candidate superseded, ends its run's examination and clears any superseded fault in one
+// transaction. The plan then reads the retry as it reads any other: the item is dispatched
+// fresh on the latest trunk. A pass with nothing to supersede writes nothing.
 func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -159,6 +164,9 @@ func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
 		return err
 	}
 	for _, s := range found {
+		if l.isRunActive(s.work.Decision.RunRequest.RunID) {
+			continue
+		}
 		if err := l.supersedeCandidate(ctx, s); err != nil {
 			return err
 		}
@@ -168,7 +176,8 @@ func (l *Loop) supersedeRetriedCandidates(ctx context.Context) error {
 
 func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 	c := *s.work.Candidate
-	runID := s.fault.RunID
+	runID := s.work.Decision.RunRequest.RunID
+	itemID := s.work.Decision.ItemID
 	record := candidateSuperseded{Candidate: c, RetryID: s.retry.RetryID, Fault: s.fault, PinRef: pinRef(runID)}
 	repo := l.cfg.Root
 	if c.BaseRef != "" {
@@ -252,7 +261,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 			return err
 		}
 		for _, other := range current {
-			if other.fault.RunID == runID && other.fault.Seq == s.fault.Seq && other.retry.RetryID == s.retry.RetryID {
+			if other.work.Decision.RunRequest.RunID == runID && other.held == s.held && other.fault.Seq == s.fault.Seq && other.retry.RetryID == s.retry.RetryID {
 				proceed = true
 			}
 		}
@@ -302,7 +311,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		}
 		still := false
 		for _, other := range current {
-			if other.fault.RunID == runID && other.fault.Seq == s.fault.Seq && other.retry.RetryID == s.retry.RetryID {
+			if other.work.Decision.RunRequest.RunID == runID && other.held == s.held && other.fault.Seq == s.fault.Seq && other.retry.RetryID == s.retry.RetryID {
 				still = true
 			}
 		}
@@ -324,15 +333,16 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		if err := appendEffect(tx, examinationDoneKind, runID, struct{}{}, at); err != nil {
 			return err
 		}
-		itemID := s.fault.ItemID
-		body := struct {
-			ItemFault
-			Why string `json:"why"`
-		}{s.fault, "superseded by retry " + s.retry.RetryID}
-		if err := appendEffectOn(tx, itemFaultClearedKind, "item", itemID, body, at); err != nil {
-			return err
+		if s.held {
+			body := struct {
+				ItemFault
+				Why string `json:"why"`
+			}{s.fault, "superseded by retry " + s.retry.RetryID}
+			if err := appendEffectOn(tx, itemFaultClearedKind, "item", itemID, body, at); err != nil {
+				return err
+			}
 		}
-		if err := supersedeItemUnfinishedRunsInTxAt(ctx, tx, s.fault.ItemID, s.work.Decision.Attempt, true, nil, "superseded by retry "+s.retry.RetryID, at); err != nil {
+		if err := supersedeItemUnfinishedRunsInTxAt(ctx, tx, itemID, s.work.Decision.Attempt, true, nil, "superseded by retry "+s.retry.RetryID, at); err != nil {
 			return err
 		}
 		applied = true
@@ -349,7 +359,11 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 	if record.HeadRef != "" {
 		kept += " and " + record.HeadRef + " (" + shortSHA(record.HeadSHA) + ")"
 	}
-	l.reportf("loop: retry %s supersedes %s's candidate %s (%s): kept at %s; %s; %s is dispatched fresh\n", s.retry.RetryID, runID, shortSHA(c.HeadSHA), s.fault.Reason, kept, where, s.fault.ItemID)
+	reason := "candidate-state"
+	if s.held && s.fault.Reason != "" {
+		reason = s.fault.Reason
+	}
+	l.reportf("loop: retry %s supersedes %s's candidate %s (%s): kept at %s; %s; %s is dispatched fresh\n", s.retry.RetryID, runID, shortSHA(c.HeadSHA), reason, kept, where, itemID)
 	return nil
 }
 
