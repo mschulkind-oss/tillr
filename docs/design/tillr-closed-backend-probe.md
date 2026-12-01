@@ -214,46 +214,46 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ## Open Questions
 
-1. 💬 **OQ-BP1: Should the drain run one immediate smoke probe on every closing outcome, skip closures whose cause is already literal, or probe automatically only after the backend's inputs change?**
+1. 💬 **OQ-BP1: Should tillr automatically test a disabled backend right after a failure, or wait until its setup changes?**
 
-   Some closing outcomes are transient single failures; others quote a literal cause, such as a binary that failed to start or a missing key.
+   When a worker run fails because of an infrastructure problem—such as a network blip, a missing program, or an expired key—tillr disables that backend and pauses every task waiting on it. Sometimes the problem was a brief glitch that a single quick test prompt would clear right away, while other times the error message already points to a broken setup or missing credential. Deciding when to run that automatic test determines whether tillr recovers from brief glitches on its own or waits for a configuration change or human help.
 
-   - **A — Probe once on every closing outcome (unless falsified), and once whenever the inputs digest changes while closed.** Settles transient closures with no table of error strings; a literal failure fails the probe in milliseconds and escalates once.
-   - **B — As A, except a closure whose run failed to start or quoted a literal credential or configuration error goes straight to a failed probe.** Saves one doomed turn, at the cost of maintaining a table of literal errors.
-   - **C — Never probe on a closing outcome; escalate every closure and probe only when the inputs digest changes.** The strictest reading of "no retry as a test", at the cost of waking the operating session for every transient failure.
+   - **A — Test once right after any failure, and again if the setup changes.** Tillr sends one minimal test prompt as soon as a backend is disabled, and retests only if its configuration or runner files change later. This clears brief glitches automatically without maintaining a list of error patterns, and a permanent failure still fails once and escalates. (If a backend passes the test prompt but fails the next real task, tillr stops reopening it automatically.)
+   - **B — Skip the immediate test when the error message already names a setup or credential failure.** Tillr tests immediately only for unclear or possibly temporary failures, and raises an alert right away when the error clearly states a missing key, bad configuration, or missing program. This saves one doomed test call on obvious setup errors, at the cost of maintaining a list of those error patterns.
+   - **C — Never test automatically right after a failure; wait until the setup changes.** Tillr disables the backend and wakes the operating session (the foreground session watching the queue) on every failure, running an automatic test only after a configuration or runner fix lands. This avoids any automatic check after a failure, at the cost of waking the operating session for every brief glitch.
 
-   <!-- vantage: question id=OQ-BP1 leaning="A — one minimal turn in the adapter's real environment settles transient closures without an error-string classifier, and the back-to-back guard and one-probe-per-digest rule prevent loops." -->
+   <!-- vantage: question id=OQ-BP1 leaning="A (Test once right after any failure) — one quick test prompt clears brief glitches without maintaining an error-pattern list, while the repeat guard prevents endless reopenings." -->
 
-   _Leaning:_ A — one minimal turn in the adapter's real environment settles transient closures without an error-string classifier, and the back-to-back guard and one-probe-per-digest rule prevent loops.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-BP2: How should a backend's smoke check be configured and derived?**
-
-   A backend's policy entry already names its adapter, model, effort, account and harness arguments, and each adapter resolves its own environment.
-
-   - **A — An adapter `--probe` mode derived from the policy entry, with an optional command override in policy.** No duplicated configuration and no drift from worker runs, while test fixtures may supply a direct command.
-   - **B — An adapter `--probe` mode derived from the policy entry only.** One path, which cannot be overridden with a weak command; test fixtures implement `--probe` on their fake adapters.
-   - **C — An explicit probe command on each backend's policy entry.** Leaves the adapters untouched, at the cost of duplicating model and environment setup in policy.
-
-   <!-- vantage: question id=OQ-BP2 leaning="A, or B for no override surface — deriving the probe from the policy entry reuses the adapter's own resolution, so a smoke check cannot drift from real worker runs." -->
-
-   _Leaning:_ A, or B for no override surface — deriving the probe from the policy entry reuses the adapter's own resolution, so a smoke check cannot drift from real worker runs.
+   _Leaning:_ A (Test once right after any failure) — one quick test prompt clears brief glitches without maintaining an error-pattern list, while the repeat guard prevents endless reopenings.
 
    **Answer:**
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-BP3: When the drain's smoke probe fails, should the alert go through the alert-triage seat first or wake the operating session directly every time?**
+2. 💬 **OQ-BP2: Should tillr derive the backend test command from each backend's existing runner, or configure a separate command per backend?**
 
-   A failed probe has already ruled out a transient failure.
+   Each backend already has a runner script that sets up its model, account, environment variables, and flags for real worker tasks. If the health test uses a separate, hand-written command, it can test the wrong environment and pass even when real worker tasks still fail. We need to decide whether the runner scripts themselves should provide a built-in test mode, and whether operators or automated tests should be able to override that command.
 
-   - **A — Through the triage seat when triage and the repair seats are open, bypassing to the operating session whenever the closed backend blocks either.** A defect on a secondary backend is repaired inside tillr; a core closure or a credential failure still escalates at once.
-   - **B — Straight to the operating session, every time.** Treats a backend that failed its own probe as urgent, and spends no triage tokens.
+   - **A — Derive the test from the backend's existing runner, with an optional override in configuration.** Each backend runner provides a built-in test mode that uses the same model and environment setup as a worker task, while configuration can still supply a custom command when needed. This prevents configuration drift in normal use while keeping a simple hook for automated tests.
+   - **B — Derive the test from the backend's existing runner only, with no override.** Every test runs through the same built-in runner mode, with no way to substitute a different command in configuration. This guarantees that even test setups exercise the real runner path, at the cost of requiring test doubles to implement that mode.
+   - **C — Require an explicit test command in each backend's configuration.** Leave the backend runners unchanged and configure a standalone shell command for each backend's test. This avoids modifying the runners, at the cost of duplicating model, account, and environment settings that can drift out of sync.
 
-   <!-- vantage: question id=OQ-BP3 leaning="A — tillr files and repairs secondary adapter defects itself when the core seats are open, and the reachability bypass guarantees an immediate wake-up with no deadlock when they are not." -->
+   <!-- vantage: question id=OQ-BP2 leaning="A (Derive from the runner, with an optional override) — reusing the backend runner keeps the test faithful to real worker runs while giving automated tests a simple way to plug in a stub." -->
 
-   _Leaning:_ A — tillr files and repairs secondary adapter defects itself when the core seats are open, and the reachability bypass guarantees an immediate wake-up with no deadlock when they are not.
+   _Leaning:_ A (Derive from the runner, with an optional override) — reusing the backend runner keeps the test faithful to real worker runs while giving automated tests a simple way to plug in a stub.
+
+   **Answer:**
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-BP3: When an automatic backend test fails, should tillr try automated alert triage first or wake the operating session right away?**
+
+   When an automatic test fails, tillr has already confirmed that the failure is not a brief glitch. Some failures—such as a broken script on a secondary backend—can be diagnosed and queued for repair automatically by the alert-triage role (the automated responder that investigates alerts), as long as that role and the repair roles still have working backends. Other failures—such as an expired credential or an outage that takes down the core repair roles—need the operating session or the owner right away.
+
+   - **A — Route through automated triage when it can still run and file repairs, and wake the operating session immediately otherwise.** If the triage role and the roles needed to build and verify a fix are on working backends, triage investigates and files a repair task inside tillr; if the disabled backend blocks any of them, tillr skips triage and wakes the operating session at once. This keeps routine secondary-backend defects inside tillr without risking a stalled repair.
+   - **B — Wake the operating session directly every time a test fails.** Skip automated triage whenever a backend fails its test and hand the failure straight to the operating session. This treats every confirmed backend outage as urgent and spends no extra model tokens on triage, at the cost of waking the operating session for defects tillr could repair on its own.
+
+   <!-- vantage: question id=OQ-BP3 leaning="A (Route through triage when repair roles are open) — tillr can file and fix secondary backend defects on its own when core roles are healthy, while skipping triage prevents a deadlock when they are not." -->
+
+   _Leaning:_ A (Route through triage when repair roles are open) — tillr can file and fix secondary backend defects on its own when core roles are healthy, while skipping triage prevents a deadlock when they are not.
 
    **Answer:**
    > _(empty — fill in when decided)_
