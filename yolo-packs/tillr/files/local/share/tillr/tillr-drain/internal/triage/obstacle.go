@@ -509,7 +509,7 @@ func RequestObstacleDesignInstruction(o Obstacle, designProvenanceRule string) s
 	object := " Otherwise object with `" + DesignNextActorField + ": build` (the request stands as written) or `" + DesignNextActorField + ": owner` (only the owner can rule)."
 	switch o.Kind {
 	case ObstacleDefinition:
-		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. " + DefinitionDesignRules + noBlock + provenance + object
+		return "The worker named a definition obstacle: the request's words amend or overturn a decision, or contradict the tree. Read the whole request against `config/tillr/request-flaws.json` (P6). Edit a design document under docs/ only when a design decision is missing or changes. " + DefinitionDesignRules + noBlock + provenance + " End with `amendment-statement.json` (naming any changed `design_sections`), `split-statement.json`, `NO-AMENDMENT: <reason>`, or `OBSTACLE: owner`." + object
 	case ObstacleOwner:
 		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it in the design documents under docs/ when they settle it." + noBlock + provenance + " If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
 	case ObstacleSeat:

@@ -171,30 +171,31 @@ func OutOfFence(durableDir string) string {
 // StageSpec is one dispatch as the stager reads it: the request's identity, the values the
 // brief's header carries, and the commit the worktree is pinned to.
 type StageSpec struct {
-	Policy              *Policy // policy in force at dispatch; seats are brief context, not adapter options
-	Isolated            bool    // parallel readers keep their own adapter metadata
-	Continue            bool
-	PreviousRunID       string
-	Node                *WorkflowStage
-	InputPaths          map[string][]NodeInput
-	PreviousReport      string
-	PreviousReportText  string
-	BlockConflict       *item.Conflict
-	SplitCall           *item.SplitCall
-	SplitCallWords      string
-	SplitCallFindings   string
-	SplitCallAmendments []item.Amendment
-	RewriteCall         *item.RewriteCall
-	RewriteCallBrief    *amendmentBriefContext
-	LeftUndone          []item.LeftUndoneEntry
-	LeftUndoneBrief     *leftUndoneBriefContext
-	LaneID              string
-	ItemID              string
-	RunID               string
-	Backend             string
-	BaseSHA             string
-	ItemBaseSHA         string
-	WorkingDir          string
+	Policy                 *Policy // policy in force at dispatch; seats are brief context, not adapter options
+	Isolated               bool    // parallel readers keep their own adapter metadata
+	Continue               bool
+	PreviousRunID          string
+	Node                   *WorkflowStage
+	InputPaths             map[string][]NodeInput
+	PreviousReport         string
+	PreviousReportText     string
+	BlockConflict          *item.Conflict
+	ObstacleAmendmentFacts string
+	SplitCall              *item.SplitCall
+	SplitCallWords         string
+	SplitCallFindings      string
+	SplitCallAmendments    []item.Amendment
+	RewriteCall            *item.RewriteCall
+	RewriteCallBrief       *amendmentBriefContext
+	LeftUndone             []item.LeftUndoneEntry
+	LeftUndoneBrief        *leftUndoneBriefContext
+	LaneID                 string
+	ItemID                 string
+	RunID                  string
+	Backend                string
+	BaseSHA                string
+	ItemBaseSHA            string
+	WorkingDir             string
 
 	// KeptItemBaseSHA is the offer boundary when a dispatch keeps a candidate.
 	// KeptHeadSHA, when set, materializes that candidate in the checkout; an
@@ -649,6 +650,24 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 		spec.LeftUndoneBrief = &lctx
 	}
+	if spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" && spec.BlockConflict.BodyRef == "" {
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			return Externalf("creating conflict scratch directory %s: %v", durableDir, err)
+		}
+		var criteria []amendmentCriterion
+		var earlier []item.Amendment
+		if s.Store != "" {
+			if db, rerr := store.OpenRead(ctx, s.Store); rerr == nil {
+				_ = db.ReadTx(ctx, func(r *store.Reader) error {
+					criteria, _ = readAmendmentCriteria(r, spec.ItemID)
+					earlier, _ = item.Amendments(r, spec.ItemID)
+					return nil
+				})
+				db.Close()
+			}
+		}
+		spec.ObstacleAmendmentFacts = obstacleBriefFacts(*spec.BlockConflict, criteria, earlier, item.RequestFlaws())
+	}
 	values, err := briefValuesFor(recorded, spec, target, targetKind, baseSHA, durableDir, now().UTC())
 	if err != nil {
 		return err
@@ -1006,6 +1025,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	if spec.BlockConflict != nil {
 		files = append(files, stagedFile{"conflict.json", mustJSON(spec.BlockConflict) + "\n"})
+		if spec.BlockConflict.TriageVersion == "" && spec.BlockConflict.BodyRef == "" {
+			files = append(files, stagedFile{"request-flaws.json", mustJSON(map[string]any{"flaws": item.RequestFlaws()}) + "\n"})
+		}
 	}
 	for _, in := range spec.checkInputs {
 		files = append(files, stagedFile{in[0], in[1]})
@@ -2047,9 +2069,15 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		}
 		if c.TriageVersion == "" && c.BodyRef == "" {
 			// A filed request has no item block, and the design seat must never add one.
-			task = fmt.Sprintf("Answer conflict %s raised by run %s against a filed request. Your brief is the complete conflict record at %s, and the request's words are saved in the item's request record. Read both before editing. %s Do not add, edit or remove any `<!-- tillr: item … -->` comment, and do not implement the build work.", c.ConflictID, c.RunID, filepath.Join(filepath.Dir(target), "conflict.json"), definitionDesignRules)
-			criteria = "The recorded conflict is answered in the design documents under docs/ within the settled decisions, or nothing is committed and the report ends with NEXT-ACTOR: build or NEXT-ACTOR: owner. No item block is added, edited or removed."
-			settled = strings.Replace(settled, "when the block stands as written", "when the request stands as written", 1)
+			task = obstacleBriefTask(*c, filepath.Join(filepath.Dir(target), "conflict.json"), durableDir)
+			criteria = "The recorded conflict is answered with amendment-statement.json, split-statement.json, NO-AMENDMENT: <reason>, or OBSTACLE: owner (editing docs/ only when a design decision is missing or changes). No item block is added, edited or removed."
+			settled = strings.Replace(settled, "when the block stands as written", "when the request stands as written", 1) + "\n\n" + obstacleBriefSettled(durableDir)
+			if spec.ObstacleAmendmentFacts != "" {
+				if facts != "" {
+					facts += "\n\n"
+				}
+				facts += spec.ObstacleAmendmentFacts
+			}
 		} else if c.TriageVersion == "" && len(recorded.AllowedPaths) > 1 {
 			task = fmt.Sprintf("Answer conflict %s raised by run %s against %s. Your brief is the complete conflict record at %s. Read it before editing. Amend the item's block, or the design document under docs/ that the conflict names, so it answers the conflict; do not implement the original work.", c.ConflictID, c.RunID, c.BodyRef, filepath.Join(filepath.Dir(target), "conflict.json"))
 			criteria = "The item's block or the named design document is amended to answer the recorded conflict. Leave the block's directive and item identity intact."

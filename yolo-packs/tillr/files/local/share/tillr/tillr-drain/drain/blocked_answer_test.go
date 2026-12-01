@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestDesignAmendmentLandsThenDispatchesOriginalSeat(t *testing.T) {
@@ -153,5 +155,344 @@ printf 'RESULT: done\n'
 	}
 	if countMatching(lines(t, f.count), "gate") != 1 {
 		t.Fatal("unrelated section was refused")
+	}
+}
+
+func filedRequestObstacleFixture(t *testing.T, words string, criteria []string, worker, designer string) (loopFixture, string, *drain.ProcessSteps) {
+	t.Helper()
+	f := newLoopFixture(t, stub(t, "worker", worker))
+	if err := os.MkdirAll(filepath.Join(f.root, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.root, "docs/design/example.md"), "# Example\n\n## Section A\n\nInitial design.\n")
+	git(t, f.root, "add", "docs/design/example.md")
+	git(t, f.root, "commit", "-m", "initial design")
+	f.policy.Seats = map[string]string{"design": "designer", "build": "fixture"}
+	f.policy.Backends["designer"] = drain.Backend{Adapter: stub(t, "designer", designer), Model: "design-model"}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, f.store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var itemID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		out, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte(words),
+			Title:       "Implement feature X",
+			Seat:        "build",
+			Workflow:    item.SingleWorkerWorkflow,
+			Criteria:    criteria,
+			Destination: item.Destination{To: "last"},
+			At:          time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			return err
+		}
+		itemID = out.ID
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	land := stub(t, "land", counting+fmt.Sprintf(`unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+root=%q
+store=%q
+item_id=""
+run_id=""
+base=""
+head=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --item) shift; item_id=$1 ;;
+    --run) shift; run_id=$1 ;;
+    --base) shift; base=$1 ;;
+    --head) shift; head=$1 ;;
+  esac
+  shift
+done
+before=$(git -C "$root" rev-parse HEAD)
+git -C "$root" cherry-pick --no-commit "$head"
+git -C "$root" commit -qm "$(git -C "$root" log -1 --format=%%B "$head")"
+after=$(git -C "$root" rev-parse HEAD)
+python3 - "$store" "$item_id" "$run_id" "$base" "$head" "$before" "$after" <<'PY'
+import json, sqlite3, sys
+db, item_id, run_id, base, head, before, after = sys.argv[1:]
+con = sqlite3.connect(db)
+seq = con.execute("SELECT COALESCE(MAX(seq), 1) FROM events").fetchone()[0]
+con.execute(
+    "INSERT INTO landings(landing_id,item_id,run_id,verdict_id,result,base_sha,head_sha,trunk_before,trunk_after,event_seq) VALUES(?,?,?,'verdict-1','landed',?,?,?,?,?)",
+    (f"land-{run_id}", item_id, run_id, base, head, before, after, seq),
+)
+con.commit()
+con.close()
+print(json.dumps({
+    "record_version": 1,
+    "kind": "tillr.landing",
+    "id": f"land-{run_id}",
+    "producer": {"system": "tillr", "component": "stub", "version": "1"},
+    "created_at": "2026-12-01T00:00:00Z",
+    "payload": {
+        "result": "landed",
+        "trunk_after": after,
+        "lock_observation": {
+            "run_id": run_id,
+            "events": [
+                {"kind": "acquired", "at_ns": 1},
+                {"kind": "released", "at_ns": 2},
+            ],
+        },
+    },
+}))
+PY
+`, f.root, f.store))
+	gate := stub(t, "gate", counting+"exit 0\n")
+	steps := f.steps(t, gate, land, always(t, "verdict", 0))
+	return f, itemID, steps
+}
+
+func TestFiledRequestDefinitionObstacleAmendmentOnlyNoGateNoLand(t *testing.T) {
+	words := "Implement feature X and update the slice table."
+	worker := counting + `
+if grep -q 'Current amendment' ../brief.md; then
+  ` + committingAdapterBody + `printf 'RESULT: done\n'
+else
+  printf 'OBSTACLE: definition\nCRITERIA: c6\nEVIDENCE: slice table is design seat share\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+amend_out=$(sed -n 's/.*` + "`" + `\([^` + "`" + `]*amendment-statement\.json\)` + "`" + `.*/\1/p' ../brief.md | head -n1)
+mkdir -p "$(dirname "$amend_out")"
+cat > "$amend_out" <<'JSON'
+{
+  "reasons": [{"flaw": "F1", "evidence": "slice table is design seat share"}],
+  "readings": [{"quote": "update the slice table.", "reading": "design seat marks slice", "share_seat": "design"}],
+  "scope": ["Implement feature X"],
+  "criteria": {
+    "c5": {"action": "keep"},
+    "c6": {"action": "replace", "new_text": "Design seat marks slice table", "reason": "F1"}
+  }
+}
+JSON
+printf 'RESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works", "Slice table is updated"}, worker, designer)
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Dispatched != 3 || result.Landed != 1 {
+		t.Fatalf("result = %+v, want Dispatched=3 Landed=1", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+	// Only the returned worker commit was gated and landed (zero gate/land for design).
+	if g := countMatching(lines(t, f.count), "gate"); g != 1 {
+		t.Fatalf("gate count = %d, want 1 (worker only)", g)
+	}
+	if l := countMatching(lines(t, f.count), "land"); l != 1 {
+		t.Fatalf("land count = %d, want 1 (worker only)", l)
+	}
+
+	var designRunID, workerResumeBrief string
+	for _, e := range eventsOf(t, f.store) {
+		if e.Kind == "item.conflict" {
+			var c item.Conflict
+			if err := json.Unmarshal(e.Payload, &c); err == nil && c.Status == "answered" {
+				if c.AnswerHead != "" {
+					t.Fatalf("expected empty AnswerHead for amendment-only conflict answer, got %q", c.AnswerHead)
+				}
+				designRunID = c.DesignRunID
+			}
+		}
+		if e.Kind == "drain.started" {
+			var w struct {
+				Decision drain.Decision `json:"decision"`
+			}
+			if err := json.Unmarshal(e.Payload, &w); err == nil && w.Decision.Reason == drain.ReasonConflictAnswered {
+				workerResumeBrief = w.Decision.RunRequest.RunID
+			}
+		}
+	}
+	if designRunID == "" || workerResumeBrief == "" {
+		t.Fatalf("missing designRunID=%q or workerResumeBrief=%q", designRunID, workerResumeBrief)
+	}
+	designBrief, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", designRunID, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"config/tillr/request-flaws.json", "P6", "amendment-statement.json", "NO-AMENDMENT:", "has no item block"} {
+		if !strings.Contains(string(designBrief), want) {
+			t.Fatalf("design brief missing %q:\n%s", want, designBrief)
+		}
+	}
+	resumeBrief, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", workerResumeBrief, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(resumeBrief), "Current amendment") || !strings.Contains(string(resumeBrief), "Design seat marks slice table") {
+		t.Fatalf("returned worker brief missing amendment:\n%s", resumeBrief)
+	}
+}
+
+func TestFiledRequestDefinitionObstacleNoAmendmentNoGateNoLand(t *testing.T) {
+	words := "Implement feature X."
+	worker := counting + `
+if grep -q 'NO-AMENDMENT: request stands as written' ../brief.md; then
+  ` + committingAdapterBody + `printf 'RESULT: done\n'
+else
+  printf 'OBSTACLE: definition\nCRITERIA: c5\nEVIDENCE: unsure about wording\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+printf 'NO-AMENDMENT: request stands as written\nRESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works"}, worker, designer)
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Dispatched != 3 || result.Landed != 1 {
+		t.Fatalf("result = %+v, want Dispatched=3 Landed=1", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+	if g := countMatching(lines(t, f.count), "gate"); g != 1 {
+		t.Fatalf("gate count = %d, want 1 (worker only)", g)
+	}
+	if l := countMatching(lines(t, f.count), "land"); l != 1 {
+		t.Fatalf("land count = %d, want 1 (worker only)", l)
+	}
+}
+
+func TestFiledRequestDefinitionObstacleCombinedDocsCommitAndAmendment(t *testing.T) {
+	words := "Implement feature X and update the slice table."
+	worker := counting + `
+if grep -q 'Current amendment' ../brief.md; then
+  ` + committingAdapterBody + `printf 'RESULT: done\n'
+else
+  printf 'OBSTACLE: definition\nCRITERIA: c6\nEVIDENCE: design doc needs Section A decision and slice table is design share\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+printf '\nUpdated design decision.\n' >> docs/design/example.md
+git add docs/design/example.md
+git -c user.name=stub -c user.email=stub@example.invalid commit -qm 'docs: settle section A'
+amend_out=$(sed -n 's/.*` + "`" + `\([^` + "`" + `]*amendment-statement\.json\)` + "`" + `.*/\1/p' ../brief.md | head -n1)
+mkdir -p "$(dirname "$amend_out")"
+cat > "$amend_out" <<'JSON'
+{
+  "reasons": [{"flaw": "F1", "evidence": "slice table is design seat share"}],
+  "readings": [{"quote": "update the slice table.", "reading": "design seat marks slice", "share_seat": "design"}],
+  "scope": ["Implement feature X"],
+  "criteria": {
+    "c5": {"action": "keep"},
+    "c6": {"action": "replace", "new_text": "Design seat marks slice table", "reason": "F1"}
+  },
+  "design_sections": ["docs/design/example.md#section-a"]
+}
+JSON
+printf 'RESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works", "Slice table is updated"}, worker, designer)
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Dispatched != 3 || result.Landed != 2 {
+		t.Fatalf("result = %+v, want Dispatched=3 Landed=2 (design docs commit + worker)", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+	if g := countMatching(lines(t, f.count), "gate"); g != 2 {
+		t.Fatalf("gate count = %d, want 2 (design + worker)", g)
+	}
+	if l := countMatching(lines(t, f.count), "land"); l != 2 {
+		t.Fatalf("land count = %d, want 2 (design + worker)", l)
+	}
+	s, err := store.OpenRead(context.Background(), f.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		ams, err := item.Amendments(r, itemID)
+		if err != nil {
+			return err
+		}
+		if len(ams) != 1 || len(ams[0].Statement.DesignSections) != 1 || ams[0].Statement.DesignSections[0] != "docs/design/example.md#section-a" {
+			t.Fatalf("unexpected amendments: %+v", ams)
+		}
+		conflicts, err := item.ReadConflicts(r)
+		if err != nil {
+			return err
+		}
+		if c := conflicts[itemID]; c.AnswerHead == "" {
+			t.Fatalf("expected non-empty AnswerHead for combined docs commit + amendment, got %+v", c)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFiledRequestDefinitionObstacleMalformedAmendmentRefusedToDesign(t *testing.T) {
+	words := "Implement feature X and update the slice table."
+	worker := counting + `
+if grep -q 'Current amendment' ../brief.md; then
+  ` + committingAdapterBody + `printf 'RESULT: done\n'
+else
+  printf 'OBSTACLE: definition\nCRITERIA: c6\nEVIDENCE: slice table is design seat share\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+amend_out=$(sed -n 's/.*` + "`" + `\([^` + "`" + `]*amendment-statement\.json\)` + "`" + `.*/\1/p' ../brief.md | head -n1)
+mkdir -p "$(dirname "$amend_out")"
+if grep -q 'malformed amendment statement' ../conflict.json; then
+  cat > "$amend_out" <<'JSON'
+{
+  "reasons": [{"flaw": "F1", "evidence": "slice table is design seat share"}],
+  "readings": [{"quote": "update the slice table.", "reading": "design seat marks slice", "share_seat": "design"}],
+  "scope": ["Implement feature X"],
+  "criteria": {
+    "c5": {"action": "keep"},
+    "c6": {"action": "replace", "new_text": "Design seat marks slice table", "reason": "F1"}
+  }
+}
+JSON
+else
+  cat > "$amend_out" <<'JSON'
+{
+  "reasons": [{"flaw": "F1", "evidence": "bad quote"}],
+  "readings": [{"quote": "QUOTE NOT IN SAVED WORDS", "reading": "bad"}],
+  "criteria": {"c5": {"action": "keep"}, "c6": {"action": "keep"}}
+}
+JSON
+fi
+printf 'RESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works", "Slice table is updated"}, worker, designer)
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// worker (blocked) -> design (malformed) -> design (valid amendment) -> worker (done) = 4 dispatches, 1 land.
+	if result.Dispatched != 4 || result.Landed != 1 {
+		t.Fatalf("result = %+v, want Dispatched=4 Landed=1", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+	if g := countMatching(lines(t, f.count), "gate"); g != 1 {
+		t.Fatalf("gate count = %d, want 1", g)
 	}
 }

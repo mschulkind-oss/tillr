@@ -3661,6 +3661,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	if noNewCommit {
+		if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.BodyRef == "" {
+			if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, decision, request, lane, headSHA, baseSHA, log, at); handled {
+				return outcome
+			}
+		}
 		if len(leftUndone) > 0 {
 			crit, ev := leftUndoneAsObstacle(leftUndone)
 			obs := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"CRITERIA": crit, "EVIDENCE": ev}}
@@ -4379,6 +4384,22 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		if candidate.BlockConflict != nil {
 			triage := candidate.BlockConflict.TriageVersion != ""
+			if !triage && candidate.BlockConflict.BodyRef == "" {
+				amendRaw, splitRaw := l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
+				if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
+					if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
+						ItemID:      candidate.ItemID,
+						DesignRunID: candidate.RunID,
+						Statement:   ans.Raw,
+						At:          l.cfg.Now().UTC(),
+					}); valErr != nil {
+						if refErr := l.refuseObstacleAmendment(ctx, *candidate.BlockConflict, candidate.RunID, "amendment statement", valErr.Error()); refErr != nil {
+							return "", false, refErr
+						}
+						return "", false, nil
+					}
+				}
+			}
 			exists, answered := true, false
 			if !triage && ref == "" {
 				// A filed request has no item block to compare: a commit is the answer.

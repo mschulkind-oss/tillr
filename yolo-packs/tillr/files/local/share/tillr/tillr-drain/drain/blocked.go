@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -755,14 +757,28 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				return err
 			}
 		}
+		var amendRaw []byte
+		if c.QuestionRef == "" && c.TriageVersion == "" && c.BodyRef == "" && candidate.LaneID != "" && candidate.RunID != "" {
+			amendRaw, _ = l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
+		}
 		if c.QuestionRef != "" {
 			c.QuestionHead, c.AnswerHead, c.AnswerDetail = candidate.HeadSHA, "", ""
 			c.Status, c.WaitingOn = "question", "owner"
+			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		} else if len(amendRaw) > 0 {
+			c.AnswerHead = candidate.HeadSHA
+			if _, updated, err := recordObstacleAmendment(ctx, tx, c, candidate.RunID, amendRaw, l.cfg.Now().UTC()); err != nil {
+				return err
+			} else {
+				c = updated
+			}
 		} else {
 			c.Status, c.WaitingOn, c.AnswerHead, c.AnswerDetail = "answered", "build", candidate.HeadSHA, answerDetail
-		}
-		if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
-			return err
+			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
 		}
 		if c.Status == "answered" {
 			var offeredCall bool
@@ -976,4 +992,125 @@ func (l *Loop) closeFixerThatNoLongerReproduces(ctx context.Context, d Decision,
 		return false, err
 	}
 	return true, nil
+}
+
+func (l *Loop) refuseObstacleAmendment(ctx context.Context, c item.Conflict, runID, kind, errReason string) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer-refused"); err != nil {
+			return err
+		}
+		_, err := refuseObstacleStatement(ctx, tx, c, runID, kind, errReason, l.cfg.Now().UTC())
+		return err
+	})
+}
+
+func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision Decision, request run.Request, lane, headSHA, baseSHA, log string, at time.Time) (laneOutcome, bool) {
+	amendRaw, splitRaw := l.readRewriteAnswerFiles(lane, request.RunID)
+	ans := parseRewriteDesignAnswer(amendRaw, splitRaw, log)
+	c := *decision.BlockConflict
+	switch ans.Kind {
+	case amendmentSettleAmended:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}, true
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
+				return err
+			}
+			c.AnswerHead = ""
+			_, updated, err := recordObstacleAmendment(ctx, tx, c, request.RunID, ans.Raw, at)
+			if err != nil {
+				return err
+			}
+			if isObstacleCallRun(tx.Reader(), updated.RunID) {
+				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
+				detail := updated.AnswerDetail
+				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: detail}, refusalEvidence{}, at); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		s.Close()
+		if writeErr != nil {
+			if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "amendment statement", writeErr.Error()); refErr != nil {
+				return laneOutcome{err: refErr}, true
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "malformed amendment statement")}, true
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "amendment recorded for conflict")}, true
+	case amendmentSettleNoChange:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}, true
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
+				return err
+			}
+			updated, err := recordObstacleNoAmendment(ctx, tx, c, request.RunID, ans.NoChangeReason, at)
+			if err != nil {
+				return err
+			}
+			if isObstacleCallRun(tx.Reader(), updated.RunID) {
+				design := Candidate{ItemID: updated.ItemID, LaneID: lane, RunID: updated.RunID}
+				if err := l.answerLandingRefusal(tx, design, refusalPayload{Step: IdenticalRepeatPrefix, Detail: updated.AnswerDetail}, refusalEvidence{}, at); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}, true
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "no-amendment recorded for conflict")}, true
+	case amendmentSettleSplit:
+		statement, err := parseSplitStatement(ans.Raw)
+		if err != nil {
+			if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "split statement", err.Error()); refErr != nil {
+				return laneOutcome{err: refErr}, true
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "malformed split statement")}, true
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}, true
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if err := refuseTerminalItem(tx.Reader(), c.ItemID, "conflict-answer"); err != nil {
+				return err
+			}
+			if _, err := item.FileSplit(ctx, tx, request.ItemID, statement, at); err != nil {
+				return err
+			}
+			c.Status = "closed"
+			c.WaitingOn = "build"
+			c.DesignRunID = request.RunID
+			c.AnswerHead = ""
+			c.AnswerDetail = "Split statement filed"
+			return item.RecordConflict(tx, c, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "split statement", writeErr.Error()); refErr != nil {
+				return laneOutcome{err: refErr}, true
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "rejected split statement")}, true
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "split statement filed for conflict")}, true
+	case amendmentSettleMalformed:
+		if refErr := l.refuseObstacleAmendment(ctx, c, request.RunID, "amendment answer", ans.ErrorReason); refErr != nil {
+			return laneOutcome{err: refErr}, true
+		}
+		return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "malformed amendment answer")}, true
+	default:
+		return laneOutcome{}, false
+	}
 }

@@ -81,6 +81,13 @@ var (
 	parsePlannerFlawCall          = amendment.ParsePlannerFlawCall
 	amendmentAltersPlan           = amendment.AmendmentAltersPlan
 	formatPlannerFlawCallNote     = amendment.FormatPlannerFlawCallInstruction
+	obstacleBriefTask             = amendment.ObstacleBriefTask
+	obstacleBriefFacts            = amendment.ObstacleBriefFacts
+	obstacleBriefSettled          = amendment.ObstacleBriefSettled
+	validateObstacleAmendment     = amendment.ValidateAmendmentStatement
+	recordObstacleAmendment       = amendment.RecordObstacleAmendment
+	recordObstacleNoAmendment     = amendment.RecordObstacleNoAmendment
+	refuseObstacleStatement       = amendment.RefuseObstacleStatement
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {
