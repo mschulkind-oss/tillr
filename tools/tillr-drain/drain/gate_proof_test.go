@@ -21,7 +21,7 @@ func TestGateRefusalUsesExactTrunkProof(t *testing.T) {
 	}{
 		{name: "base is tip", record: "base", check: "scratch", result: "pass", wantSource: "base proof record"},
 		{name: "archived base", record: "base", check: "scratch", result: "pass", moveTip: true, wantSource: "base proof record"},
-		{name: "repaired tip", record: "tip", check: "scratch", result: "pass", moveTip: true, wantReplay: "scratch", wantSource: "base replay; tip proof record"},
+		{name: "repaired tip", record: "tip", check: "scratch", result: "pass", moveTip: true, wantReplay: "scratch", wantSource: "base proof record"},
 		{name: "different commit", record: "other", check: "scratch", result: "pass", wantReplay: "scratch", wantSource: "base replay"},
 		{name: "different check", record: "base", check: "unrelated", result: "pass", wantReplay: "scratch", wantSource: "base replay"},
 		{name: "red record", record: "base", check: "scratch", result: "fail", wantReplay: "scratch", wantSource: "base replay"},
@@ -133,7 +133,7 @@ func TestGoAffectedCoveredByGreenTrunkProof(t *testing.T) {
 			passed:     allModuleChecks,
 			moveTip:    true,
 			wantReplay: goAffectedCheck,
-			wantSource: "base replay; tip proof record",
+			wantSource: "base proof record",
 		},
 		{
 			name:       "missing tillr module check without failing-package summary replays",

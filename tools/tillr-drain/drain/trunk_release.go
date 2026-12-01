@@ -203,6 +203,11 @@ func (l *Loop) candidateCommitAvailable(ctx context.Context, work *pendingWork) 
 		return false
 	}
 	c := *work.Candidate
+	if l.cfg.Root != "" && c.RunID != "" {
+		if err := l.pinnedCandidate(ctx, c); err != nil {
+			return false
+		}
+	}
 	if work.LaneReleased {
 		return l.pinnedCandidate(ctx, c) == nil
 	}
