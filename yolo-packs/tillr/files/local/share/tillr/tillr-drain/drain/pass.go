@@ -1586,13 +1586,15 @@ func currentDefinition(r *store.Reader, p plannedApplication) (bool, error) {
 }
 
 type runCompletion struct {
-	id      string
-	itemID  string
-	step    string
-	outcome laneOutcome
-	detail  string
-	result  *LoopResult
-	timing  *PassTiming
+	id          string
+	itemID      string
+	laneID      string
+	step        string
+	commandStep bool
+	outcome     laneOutcome
+	detail      string
+	result      *LoopResult
+	timing      *PassTiming
 	// A worker-end examination has its own generation, separate from dispatch.
 	dispatchTiming *PassTiming
 	// laneRefusal is a pinned candidate's staging refused by its assigned lane's own
@@ -3055,7 +3057,14 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 		}
 		defer clearBracket()
 		start := time.Now()
-		completion := runCompletion{id: id, itemID: d.ItemID, step: "run", timing: &PassTiming{TickID: d.RunRequest.CorrelationID, AtMS: at.UnixMilli(), GateBudgetMS: l.gateBudget.Milliseconds()}}
+		completion := runCompletion{
+			id:          id,
+			itemID:      d.ItemID,
+			laneID:      d.LaneID,
+			step:        "run",
+			commandStep: commandStage(d) || joinStage(d) || (d.RunRequest != nil && d.RunRequest.Backend == "command"),
+			timing:      &PassTiming{TickID: d.RunRequest.CorrelationID, AtMS: at.UnixMilli(), GateBudgetMS: l.gateBudget.Milliseconds()},
+		}
 		local := LoopResult{}
 		var evaluatorHold *Candidate
 		var record run.Record
@@ -3214,6 +3223,7 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	var started *runStartError
 	var pinErr *runPinError
 	var missingWT *targetWorktreeMissingError
+	var packSyncErr *packSyncError
 	if c.itemID == "" {
 		return false
 	}
@@ -3221,13 +3231,16 @@ func (l *Loop) holdSettleFailure(c runCompletion) bool {
 	switch {
 	case errors.As(c.outcome.err, &collision), errors.As(c.outcome.err, &seatConflict):
 		reason = ReasonDecisionCollision
+	case errors.As(c.outcome.err, &packSyncErr):
+		reason = ReasonPackSyncFailed
 	case errors.As(c.outcome.err, &pinErr), errors.As(c.outcome.err, &missingWT), c.step == "run" && errors.As(c.outcome.err, &started):
+	case c.commandStep && !errors.Is(c.outcome.err, context.Canceled):
 	default:
 		return false
 	}
 	detail := c.step + ": " + c.outcome.err.Error()
 	ctx := context.Background()
-	if l.holdItemFault(ctx, Candidate{ItemID: c.itemID, RunID: c.id}, reason, detail) == nil {
+	if l.holdItemFault(ctx, Candidate{ItemID: c.itemID, RunID: c.id, LaneID: c.laneID}, reason, detail) == nil {
 		return true
 	}
 	// A terminal item's run is not judged, so its fault is recorded without the run.
@@ -3914,7 +3927,15 @@ func (l *Loop) launchExamination(ctx context.Context, d Decision, work *pendingW
 
 func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork, at time.Time, timing *PassTiming, watched []string) runCompletion {
 	local := &LoopResult{}
-	completion := runCompletion{id: d.RunRequest.RunID, itemID: d.ItemID, step: d.Action, result: local, timing: timing}
+	completion := runCompletion{
+		id:          d.RunRequest.RunID,
+		itemID:      d.ItemID,
+		laneID:      d.LaneID,
+		step:        d.Action,
+		commandStep: commandStage(d) || joinStage(d) || (d.RunRequest != nil && d.RunRequest.Backend == "command"),
+		result:      local,
+		timing:      timing,
+	}
 	initialForkCheckout := l.laneForkTarget(d.LaneID)
 	initialForkRef := l.lanePatchRef(d.LaneID)
 	ctx, recordTiming := l.timeHandoff(ctx, work.Decision, "examination")

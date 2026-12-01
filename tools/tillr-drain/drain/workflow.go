@@ -1269,6 +1269,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	return true, l.advanceNode(ctx, d, base, path)
 }
 
+type packSyncError struct{ err error }
+
+func (e *packSyncError) Error() string { return e.err.Error() }
+func (e *packSyncError) Unwrap() error { return e.err }
+
 func (l *Loop) runJoinStage(ctx context.Context, d Decision, at time.Time, result *LoopResult) (run.Record, string, error) {
 	joinStage := d.Workflow.Stages[d.NodeIndex]
 	primaryWT := l.laneTarget(d.LaneID)
@@ -1364,18 +1369,20 @@ func (l *Loop) runJoinStage(ctx context.Context, d Decision, at time.Time, resul
 				return run.Record{}, "", mErr
 			}
 			if hasManifest {
-				if _, err := l.git(ctx, primaryWT, "read-tree", "--reset", "-u", mergeRes.TreeSHA); err != nil {
-					return run.Record{}, "", err
-				}
 				tmpCommit, err := joinmerge.CommitTreeWithRepoIdentity(ctx, primaryWT, mergeRes.TreeSHA, base, changed[0].AuthorDate, "join: temporary merge tree", l.git)
 				if err != nil {
 					return run.Record{}, "", err
 				}
-				if _, err := boundary.StagePackMirror(ctx, primaryWT, base, tmpCommit, d.ItemID, l.git); err != nil {
+				if _, err := l.git(ctx, primaryWT, "reset", "--hard", tmpCommit); err != nil {
 					return run.Record{}, "", err
+				}
+				if _, err := boundary.StagePackMirror(ctx, primaryWT, base, tmpCommit, d.ItemID, l.git); err != nil {
+					_, _ = l.git(ctx, primaryWT, "reset", "--hard", base)
+					return run.Record{}, "", &packSyncError{err: err}
 				}
 				wtTree, err := l.git(ctx, primaryWT, "write-tree")
 				if err != nil {
+					_, _ = l.git(ctx, primaryWT, "reset", "--hard", base)
 					return run.Record{}, "", err
 				}
 				finalTree = strings.TrimSpace(wtTree)
