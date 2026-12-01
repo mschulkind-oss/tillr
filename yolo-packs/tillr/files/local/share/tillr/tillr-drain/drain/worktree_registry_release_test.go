@@ -34,13 +34,12 @@ func TestDeskReleaseTakesLandLockBeforeSQLiteWriter(t *testing.T) {
 	// Stop immediately before the registry lock request. The competing lander
 	// already owns that lock, and must be able to obtain its SQLite writer.
 	script := fmt.Sprintf(`#!/usr/bin/env python3
-import os, socket, subprocess, sys
+import os, socket, sys
 if '--git-common-dir' in sys.argv:
-    if subprocess.run([%q, '-C', %q, 'show-ref', '--verify', '--quiet', 'refs/tillr/items/' + %q]).returncode == 0:
-        with socket.create_connection((%q, %d)) as sock:
-            sock.recv(1)
+    with socket.create_connection((%q, %d)) as sock:
+        sock.recv(1)
 os.execv(%q,[%q]+sys.argv[1:])
-`, real, f.root, c.ItemID, address.IP.String(), address.Port, real, real)
+`, address.IP.String(), address.Port, real, real)
 	if err := writeForkSafe(filepath.Join(scratch, "git"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
