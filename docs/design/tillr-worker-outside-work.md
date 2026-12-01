@@ -408,7 +408,7 @@ None — all open questions are settled in the [Decision Ledger](#decision-ledge
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), the owner's 2026-12-01 direction (quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today)) established the two-choice requirement (`surface-and-continue` and `surface-and-block-self`), and owner rulings [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) are recorded below. Every mechanism row `D-OW1` through `D-OW8` below is **the designer's decision, not an owner ruling**, which the owner may overturn (`OQ-OW1` and `OQ-OW2` supersede the numeric filing cap in `D-OW5`).
+Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), the owner's 2026-12-01 direction (quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today)) established the two-choice requirement (`surface-and-continue` and `surface-and-block-self`), and owner rulings [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) are recorded below. Every mechanism row `D-OW1` through `D-OW8` below is **the designer's decision, not an owner ruling**, which the owner may overturn ([`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2) supersede the numeric filing cap in `D-OW5`).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
