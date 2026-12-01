@@ -1432,7 +1432,7 @@ func observeWorkers(r *store.Reader, path string, work *pendingWork, live, faces
 
 func whyPresentation(d Decision) (class, where, mover string) {
 	if d.Reason == whyRunAwaitsRecovery {
-		return "waits on work", "lane", "reconcile the ended session's run with no surviving process"
+		return "waits on work", "lane", "the loop reconciles the ended run and runs the step again on the next pass; nothing is needed from the operator"
 	}
 	if strings.HasPrefix(d.Reason, "prose-criteria-count: ") {
 		return "needs you", "queue", "the owner; reconcile the original criteria"
