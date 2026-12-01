@@ -145,11 +145,14 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 	var plans []plannedApplication
 	var watched []string
 	epochs := l.idleLaneEpochs()
+	if err = l.readPassPlansStore(ctx, s, at, c.itemID, nil, &plans, nil, nil); err != nil || len(plans) == 0 {
+		s.Close()
+		return "", err
+	}
+	var busy map[string]bool
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		if err := l.readPassPlans(ctx, r, at, c.itemID, nil, &plans, nil, nil); err != nil || len(plans) == 0 {
-			return err
-		}
-		busy, err := readLanes(r, at)
+		var err error
+		busy, err = readLanes(r, at)
 		if err != nil {
 			return err
 		}
@@ -162,22 +165,22 @@ func (l *Loop) finishRunStepHandoff(ctx context.Context, c runCompletion, result
 				busy[work.Decision.LaneID] = true
 			}
 		}
-		for _, lane := range l.lanes() {
-			if busy[lane] {
-				continue
-			}
-			if l.hasLaneCondition(lane, "") {
-				if _, err := os.Stat(l.lanePath(lane)); os.IsNotExist(err) {
-					continue
-				}
-			}
-			watched = append(watched, lane)
-		}
 		return nil
 	})
 	s.Close()
-	if err != nil || len(plans) == 0 {
+	if err != nil {
 		return "", err
+	}
+	for _, lane := range l.lanes() {
+		if busy[lane] {
+			continue
+		}
+		if l.hasLaneCondition(lane, "") {
+			if _, err := os.Stat(l.lanePath(lane)); os.IsNotExist(err) {
+				continue
+			}
+		}
+		watched = append(watched, lane)
 	}
 	p := plans[0]
 	d := p.decision

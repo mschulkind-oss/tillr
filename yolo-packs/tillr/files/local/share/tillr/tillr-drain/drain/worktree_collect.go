@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -27,6 +28,10 @@ const (
 	worktreeBudgetOvershootKind        = "drain.worktree-budget-overshoot"
 	worktreeBudgetOvershootClearedKind = "drain.worktree-budget-overshoot-cleared"
 )
+
+// collectIdleWorktreesScanHook is an optional test hook called during the
+// filesystem/process scan phase of collectIdleWorktrees, outside any ReadTx.
+var collectIdleWorktreesScanHook atomic.Pointer[func()]
 
 func init() {
 	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind, worktreeBudgetOvershootClearedKind} {
@@ -188,8 +193,10 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			return worktreebudget.Snapshot{}, err
 		}
 		idleMeta = map[string]idleWorktreeCandidate{}
+		leasedRunIDs := map[string]bool{}
+		busyItems := map[string]bool{}
+		var declaredDef definition.Definition
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
-			leasedRunIDs := map[string]bool{}
 			rows, err := queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
 			if err != nil {
 				return err
@@ -211,7 +218,6 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			rows.Close()
 
-			busyItems := map[string]bool{}
 			works, err := readPending(r)
 			if err != nil {
 				return err
@@ -288,88 +294,130 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			if err != nil {
 				return err
 			}
+			declaredDef = declared.Parsed
+			return nil
+		})
+		if err != nil {
+			s.Close()
+			return worktreebudget.Snapshot{}, err
+		}
 
-			// Scan directories under LaneRoot to check item liveness and wait metadata.
-			entries, err := os.ReadDir(l.cfg.LaneRoot)
-			if err != nil && !os.IsNotExist(err) {
-				return err
+		// Scan directories and live child processes outside any read transaction so
+		// checkpoint cycles never wait on filesystem or process walks.
+		if hook := collectIdleWorktreesScanHook.Load(); hook != nil {
+			(*hook)()
+		}
+		entries, err := os.ReadDir(l.cfg.LaneRoot)
+		if err != nil && !os.IsNotExist(err) {
+			s.Close()
+			return worktreebudget.Snapshot{}, err
+		}
+		var poolScratchToCheck []poolScratchEntry
+		var itemLanes []string
+		itemScratchByLane := map[string][]poolScratchEntry{}
+		for _, entry := range entries {
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
 			}
-			for _, entry := range entries {
-				if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
-					continue
-				}
-				laneID := entry.Name()
-				if drainmodel.IsPoolLaneName(laneID) {
-					for _, ps := range l.scanPoolScratchEntries(laneID) {
-						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
-						if l.dirHasLiveChildProcess(runScratchPath) {
-							continue
-						}
-						collectable, orphaned, itemID, runState, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
-						if runErr != nil {
-							return runErr
-						}
-						if !collectable {
-							continue
-						}
-						if orphaned {
-							// Per docs/design/tillr-vocabulary.md §3.3 ("State that already exists"),
-							// per-run scratch under a pool lane with no run record is collectable.
-							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
-								laneID:      ps.lane,
-								latestRunID: ps.runID,
-								poolSub:     ps.sub,
-								waitReason:  "orphaned-pool-scratch",
-							})
-							continue
-						}
-						_ = runState
-						if itemID == "" {
-							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
-								laneID:       ps.lane,
-								latestRunID:  ps.runID,
-								poolSub:      ps.sub,
-								waitReason:   "orphaned-pool-scratch",
-								lastActiveAt: lastActive,
-							})
-							continue
-						}
-						var state, waitingOn string
-						itemErr := queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
-						if itemErr == sql.ErrNoRows {
-							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
-								laneID:       ps.lane,
-								itemID:       itemID,
-								itemState:    "removed",
-								latestRunID:  ps.runID,
-								poolSub:      ps.sub,
-								waitReason:   "ended-item",
-								lastActiveAt: lastActive,
-							})
-							continue
-						}
-						if itemErr != nil {
-							return itemErr
-						}
-						waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed)
-						if waitReason == "" && finishedState(declared.Parsed, state) && state != StateLanded {
-							waitReason = "ended-item"
-						}
-						poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
-							laneID:       ps.lane,
-							itemID:       itemID,
-							itemState:    state,
-							latestRunID:  ps.runID,
-							poolSub:      ps.sub,
-							waitReason:   waitReason,
-							lastActiveAt: lastActive,
-						})
+			laneID := entry.Name()
+			if drainmodel.IsPoolLaneName(laneID) {
+				for _, ps := range l.scanPoolScratchEntries(laneID) {
+					runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
+					if l.dirHasLiveChildProcess(runScratchPath) {
+						continue
 					}
+					poolScratchToCheck = append(poolScratchToCheck, ps)
+				}
+				continue
+			}
+			if l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
+				inUse[laneID] = true
+			}
+			var liveChecked []poolScratchEntry
+			for _, ps := range l.scanItemScratchEntries(laneID) {
+				runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
+				if l.dirHasLiveChildProcess(runScratchPath) {
 					continue
 				}
-				if l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
-					inUse[laneID] = true
+				liveChecked = append(liveChecked, ps)
+			}
+			if len(liveChecked) > 0 {
+				itemScratchByLane[laneID] = liveChecked
+			}
+			itemLanes = append(itemLanes, laneID)
+		}
+
+		for _, ps := range poolScratchToCheck {
+			err = s.ReadTx(ctx, func(r *store.Reader) error {
+				collectable, orphaned, itemID, runState, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+				if runErr != nil {
+					return runErr
 				}
+				if !collectable {
+					return nil
+				}
+				if orphaned {
+					// Per docs/design/tillr-vocabulary.md §3.3 ("State that already exists"),
+					// per-run scratch under a pool lane with no run record is collectable.
+					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+						laneID:      ps.lane,
+						latestRunID: ps.runID,
+						poolSub:     ps.sub,
+						waitReason:  "orphaned-pool-scratch",
+					})
+					return nil
+				}
+				_ = runState
+				if itemID == "" {
+					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+						laneID:       ps.lane,
+						latestRunID:  ps.runID,
+						poolSub:      ps.sub,
+						waitReason:   "orphaned-pool-scratch",
+						lastActiveAt: lastActive,
+					})
+					return nil
+				}
+				var state, waitingOn string
+				itemErr := queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				if itemErr == sql.ErrNoRows {
+					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+						laneID:       ps.lane,
+						itemID:       itemID,
+						itemState:    "removed",
+						latestRunID:  ps.runID,
+						poolSub:      ps.sub,
+						waitReason:   "ended-item",
+						lastActiveAt: lastActive,
+					})
+					return nil
+				}
+				if itemErr != nil {
+					return itemErr
+				}
+				waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+				if waitReason == "" && finishedState(declaredDef, state) && state != StateLanded {
+					waitReason = "ended-item"
+				}
+				poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+					laneID:       ps.lane,
+					itemID:       itemID,
+					itemState:    state,
+					latestRunID:  ps.runID,
+					poolSub:      ps.sub,
+					waitReason:   waitReason,
+					lastActiveAt: lastActive,
+				})
+				return nil
+			})
+			if err != nil {
+				s.Close()
+				return worktreebudget.Snapshot{}, err
+			}
+		}
+
+		for _, laneID := range itemLanes {
+			err = s.ReadTx(ctx, func(r *store.Reader) error {
 				itemID := laneID
 				if !inUse[laneID] && !busyItems[itemID] {
 					live, err := itemHasLiveOrInterruptedNode(r, itemID, leasedRunIDs, activeRunIDs)
@@ -386,11 +434,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					if itemErr != nil && itemErr != sql.ErrNoRows {
 						return itemErr
 					}
-					for _, ps := range l.scanItemScratchEntries(laneID) {
-						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
-						if l.dirHasLiveChildProcess(runScratchPath) {
-							continue
-						}
+					for _, ps := range itemScratchByLane[laneID] {
 						collectable, _, _, _, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 						if runErr != nil {
 							return runErr
@@ -407,18 +451,18 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							lastActiveAt: lastActive,
 						})
 					}
-					continue
+					return nil
 				}
 				var state, waitingOn string
 				err = queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 				if err == sql.ErrNoRows {
-					continue // ended/removed item: handled by reclaimEndedItemLanes
+					return nil // ended/removed item: handled by reclaimEndedItemLanes
 				}
 				if err != nil {
 					return err
 				}
-				if finishedState(declared.Parsed, state) && state != StateLanded {
-					continue // ended item: handled by reclaimEndedItemLanes
+				if finishedState(declaredDef, state) && state != StateLanded {
+					return nil // ended item: handled by reclaimEndedItemLanes
 				}
 
 				// Determine latest run and last activity timestamp for LRU ordering.
@@ -436,7 +480,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					lastActive = startedAt
 				}
 
-				waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declared.Parsed)
+				waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 				idleMeta[laneID] = idleWorktreeCandidate{
 					laneID:       laneID,
 					itemID:       itemID,
@@ -446,12 +490,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					lastActiveAt: lastActive,
 				}
 				if waitReason == "" {
-					for _, ps := range l.scanItemScratchEntries(laneID) {
+					for _, ps := range itemScratchByLane[laneID] {
 						if ps.runID == latestRunID {
-							continue
-						}
-						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
-						if l.dirHasLiveChildProcess(runScratchPath) {
 							continue
 						}
 						collectable, _, _, _, psLastActive, psErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
@@ -471,13 +511,14 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 						})
 					}
 				}
+				return nil
+			})
+			if err != nil {
+				s.Close()
+				return worktreebudget.Snapshot{}, err
 			}
-			return nil
-		})
-		s.Close()
-		if err != nil {
-			return worktreebudget.Snapshot{}, err
 		}
+		s.Close()
 	}
 
 	snap, err := worktreebudget.MeasureLaneRoot(l.cfg.LaneRoot, inUse)

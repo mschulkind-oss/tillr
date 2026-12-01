@@ -1658,12 +1658,10 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		}
 		var plans []plannedApplication
 		var leases []LaneLease
-		err = s.ReadTx(ctx, func(r *store.Reader) error {
-			if err := l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap); err != nil {
-				return err
-			}
-			return l.recordPlanStoreRows(r)
-		})
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
+			return nil, nil, err
+		}
+		err = s.ReadTx(ctx, l.recordPlanStoreRows)
 		return plans, leases, err
 	}
 
@@ -1725,12 +1723,10 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 		if l.cfg.ItemWorktrees && !l.nonLanding {
 			wtSnap = l.cachedWorktreeSnapshot()
 		}
-		err := s.ReadTx(ctx, func(r *store.Reader) error {
-			if err := l.readPassPlans(ctx, r, at, "", refs, &plans, &leases, wtSnap); err != nil {
-				return err
-			}
-			return l.recordPlanStoreRows(r)
-		})
+		if err := l.readPassPlansStore(ctx, s, at, "", refs, &plans, &leases, wtSnap); err != nil {
+			return nil, nil, err
+		}
+		err := s.ReadTx(ctx, l.recordPlanStoreRows)
 		if err != nil || !slices.ContainsFunc(plans, func(p plannedApplication) bool { return p.start != nil }) {
 			return plans, leases, err
 		}
@@ -1747,74 +1743,125 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 // readPassPlans binds the planner's decisions to a read snapshot. A completion
 // only plans an existing reservation, never a fresh attempt or another lane.
 func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
-	var err error
-	observed := append([]string(nil), l.lanes()...)
-	held, err := readLanes(r, at)
-	if err != nil {
-		return err
-	}
-	for lane, busy := range held {
-		if busy && (documentDesk(lane) || l.cfg.ItemWorktrees) && !slices.Contains(observed, lane) {
-			observed = append(observed, lane)
-		}
-	}
-	// A lane above the lane count that still holds work is observed too, so the loop
-	// neither calls itself drained nor stops waiting while that work is unfinished.
-	works, err := readPending(r)
-	if err != nil {
-		return err
-	}
-	if onlyItem != "" {
-		work := works[onlyItem]
-		if work == nil || work.Done || work.LaneReleased || l.hasLaneCondition(work.Decision.LaneID, "") {
-			return nil
-		}
-	}
-	for _, d := range drainingLanes(works, l.lanes()) {
-		observed = append(observed, d.LaneID)
-	}
-	if leases != nil {
-		*leases, err = activeLeases(r, at, observed)
+	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return fn(r) }, r, at, onlyItem, refs, plans, leases, wtSnap)
+}
+
+func (l *Loop) readPassPlansStore(ctx context.Context, s *store.Store, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
+	return l.readPassPlansWith(ctx, func(fn func(*store.Reader) error) error { return s.ReadTx(ctx, fn) }, nil, at, onlyItem, refs, plans, leases, wtSnap)
+}
+
+func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Reader) error) error, singleReader *store.Reader, at time.Time, onlyItem string, refs *startRefs, plans *[]plannedApplication, leases *[]LaneLease, wtSnap *worktreebudget.Snapshot) error {
+	var works map[string]*pendingWork
+	var earlyReturn bool
+	var tick Pass
+	var declaredSHA string
+	var declaredDef definition.Definition
+	var needLiveProcs bool
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		observed := append([]string(nil), l.lanes()...)
+		held, err := readLanes(r, at)
 		if err != nil {
 			return err
 		}
-	}
-	// A lane a lane-owned staging refusal took out of rotation is offered to no item
-	// until a re-check puts it back (lane_rotation.go).
-	available := l.rotationLanes()
-	// The loop's own holds go to the planner, so it holds those items before it offers
-	// lanes rather than having a lane it gave one overridden below and left unused.
-	loopHolds := map[string]string{}
-	l.mu.Lock()
-	heldIDs := make([]string, 0, len(l.held))
-	for id := range l.held {
-		heldIDs = append(heldIDs, id)
-	}
-	l.mu.Unlock()
-	for _, id := range heldIDs {
-		if reason, held := l.heldFor(r, id); held {
-			loopHolds[id] = reason
+		for lane, busy := range held {
+			if busy && (documentDesk(lane) || l.cfg.ItemWorktrees) && !slices.Contains(observed, lane) {
+				observed = append(observed, lane)
+			}
 		}
-	}
-	syncRoadmaps := l.syncRoadmapsSettings()
-	proseRewrite := l.proseRewriteSettings()
-	replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-	tick := Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
-	if refs != nil && refs.purePass {
-		tick.docPrereqs = l.cachedDocPrereqs()
-	}
-	if l.settingsUnreadable() && (tick.docPrereqs == nil || !tick.docPrereqs.Valid) {
-		if cached := l.cachedDocPrereqs(); cached != nil && cached.Valid {
-			tick.docPrereqs = cached
-		} else {
-			tick.docPrereqs = &bgactors.DocPrereqsCache{Valid: true}
+		// A lane above the lane count that still holds work is observed too, so the loop
+		// neither calls itself drained nor stops waiting while that work is unfinished.
+		works, err = readPending(r)
+		if err != nil {
+			return err
 		}
-	}
-	if l.ownerMigrationItem != "" {
-		tick.examineItem = l.ownerMigrationItem
-	}
-	if _, tick.runFaces, err = observeFirstSegmentFaces(r, l.cfg.Store, tick, works); err != nil {
+		if onlyItem != "" {
+			work := works[onlyItem]
+			if work == nil || work.Done || work.LaneReleased || l.hasLaneCondition(work.Decision.LaneID, "") {
+				earlyReturn = true
+				return nil
+			}
+		}
+		for _, d := range drainingLanes(works, l.lanes()) {
+			observed = append(observed, d.LaneID)
+		}
+		if leases != nil {
+			*leases, err = activeLeases(r, at, observed)
+			if err != nil {
+				return err
+			}
+		}
+		// A lane a lane-owned staging refusal took out of rotation is offered to no item
+		// until a re-check puts it back (lane_rotation.go).
+		available := l.rotationLanes()
+		// The loop's own holds go to the planner, so it holds those items before it offers
+		// lanes rather than having a lane it gave one overridden below and left unused.
+		loopHolds := map[string]string{}
+		l.mu.Lock()
+		heldIDs := make([]string, 0, len(l.held))
+		for id := range l.held {
+			heldIDs = append(heldIDs, id)
+		}
+		l.mu.Unlock()
+		for _, id := range heldIDs {
+			if reason, held := l.heldFor(r, id); held {
+				loopHolds[id] = reason
+			}
+		}
+		syncRoadmaps := l.syncRoadmapsSettings()
+		proseRewrite := l.proseRewriteSettings()
+		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
+		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		if refs != nil && refs.purePass {
+			tick.docPrereqs = l.cachedDocPrereqs()
+		}
+		if l.settingsUnreadable() && (tick.docPrereqs == nil || !tick.docPrereqs.Valid) {
+			if cached := l.cachedDocPrereqs(); cached != nil && cached.Valid {
+				tick.docPrereqs = cached
+			} else {
+				tick.docPrereqs = &bgactors.DocPrereqsCache{Valid: true}
+			}
+		}
+		if l.ownerMigrationItem != "" {
+			tick.examineItem = l.ownerMigrationItem
+		}
+		if l.cfg.Store != "" {
+			for id, work := range works {
+				if !tick.plansItem(id, work) || !mayHaveFirstSegmentWorker(work) {
+					continue
+				}
+				if !evaluatorNode(work.Decision) {
+					wait, _, wErr := item.ReadWaitingOn(r, id)
+					if wErr != nil {
+						return readFailure(wErr)
+					}
+					if wait == nil || wait.Waiter == "" {
+						continue
+					}
+				}
+				needLiveProcs = true
+				break
+			}
+		}
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return readFailure(err)
+		}
+		declaredSHA = declared.SHA256
+		declaredDef = declared.Parsed
+		return nil
+	}); err != nil {
 		return err
+	}
+	if earlyReturn {
+		return nil
+	}
+	if needLiveProcs && l.cfg.Store != "" {
+		_, faces, err := liveRunProcessIDs(l.cfg.Store)
+		if err != nil {
+			return readFailure(err)
+		}
+		tick.runFaces = faces
 	}
 	if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 		tick.BriefTemplate = &stager.Template
@@ -1835,56 +1882,88 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 			questions = l.lastGoodSource()
 		}
 	}
-	declared, err := definition.ForReader(r)
-	if err != nil {
-		return readFailure(err)
-	}
-	envs, err := planDefinition(r, tick, l.cfg.Policy, questions, declared.Parsed)
+	envs, err := planDefinitionWith(readTx, singleReader, tick, l.cfg.Policy, questions, declaredDef)
 	if err != nil {
 		return err
 	}
-	folds, err := readVersionFolds(r)
-	if err != nil {
-		return err
-	}
-	planItems, err := readItems(r)
-	if err != nil {
-		return err
-	}
-	expressByID := make(map[string]bool, len(planItems))
-	finishedByID := make(map[string]bool, len(planItems))
-	for _, row := range planItems {
-		expressByID[row.ItemID] = row.Express
-		finishedByID[row.ItemID] = finishedState(declared.Parsed, row.State)
-	}
-	heldExpressSoFar := map[string]heldExpressItem{}
-	for _, env := range envs {
-		var d Decision
-		if err := json.Unmarshal(env.Payload, &d); err != nil {
+	decisions := make([]Decision, len(envs))
+	needContentVersions := false
+	for i, env := range envs {
+		if err := json.Unmarshal(env.Payload, &decisions[i]); err != nil {
 			return err
 		}
-		if d.Reason == ReasonNoPolicy {
-			return Usagef("the loop's policy cannot build a request for item %s (seat %s)", d.ItemID, d.Seat)
+		if decisions[i].Reason == ReasonNoPolicy {
+			return Usagef("the loop's policy cannot build a request for item %s (seat %s)", decisions[i].ItemID, decisions[i].Seat)
 		}
-		if reason, held := l.heldFor(r, d.ItemID); held && holdEnabled(declared.Parsed, reason) {
-			d.Action, d.Reason, d.From, d.To = ActionHold, reason, "held", ""
-			d.LaneID, d.RunRequest = "", nil
-			identifyDecision(&d)
+		if onlyItem == "" && (decisions[i].Action == ActionDispatch || decisions[i].Action == ActionRetry) {
+			needContentVersions = true
 		}
-		if onlyItem == "" && folds.contentVersions == nil && (d.Action == ActionDispatch || d.Action == ActionRetry) {
+	}
+	var folds versionFolds
+	var expressByID, finishedByID map[string]bool
+	versions := make([]string, len(decisions))
+	heldVersions := make([]string, len(decisions))
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		folds, err = readVersionFolds(r)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := readTx(func(r *store.Reader) error {
+		planItems, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		expressByID = make(map[string]bool, len(planItems))
+		finishedByID = make(map[string]bool, len(planItems))
+		for _, row := range planItems {
+			expressByID[row.ItemID] = row.Express
+			finishedByID[row.ItemID] = finishedState(declaredDef, row.State)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if needContentVersions {
+		if err := readTx(func(r *store.Reader) error {
 			schema, err := readVersionSchema(r)
 			if err != nil {
 				return err
 			}
 			folds.contentVersions, err = readAllItemContentVersions(r, schema)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	for i := range decisions {
+		if err := readTx(func(r *store.Reader) error {
+			var err error
+			if reason, held := l.heldFor(r, decisions[i].ItemID); held && holdEnabled(declaredDef, reason) {
+				decisions[i].Action, decisions[i].Reason, decisions[i].From, decisions[i].To = ActionHold, reason, "held", ""
+				decisions[i].LaneID, decisions[i].RunRequest = "", nil
+				identifyDecision(&decisions[i])
+			}
+			versions[i], err = inputVersionFrom(r, decisions[i], folds)
 			if err != nil {
 				return err
 			}
-		}
-		version, err := inputVersionFrom(r, d, folds)
-		if err != nil {
+			if expressByID[decisions[i].ItemID] && decisions[i].Action == ActionHold && decisions[i].LaneID != "" {
+				heldDec := Decision{ItemID: decisions[i].ItemID, BlockConflict: decisions[i].BlockConflict}
+				heldVersions[i], err = inputVersionFrom(r, heldDec, folds)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
+	}
+	heldExpressSoFar := map[string]heldExpressItem{}
+	for i, d := range decisions {
+		version := versions[i]
 		parent := ""
 		if work := folds.works[d.ItemID]; work != nil {
 			parent = work.ParentRunID
@@ -1905,10 +1984,7 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 			heldDec := Decision{ItemID: d.ItemID, BlockConflict: d.BlockConflict}
 			heldVer := version
 			if d.LaneID != "" {
-				heldVer, err = inputVersionFrom(r, heldDec, folds)
-				if err != nil {
-					return err
-				}
+				heldVer = heldVersions[i]
 			}
 			heldExpressSoFar[d.ItemID] = heldExpressItem{decision: heldDec, version: heldVer}
 		}
@@ -1920,6 +1996,7 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 		if refs != nil && isDispatch(d) && !d.WorkflowRestart && (work == nil || !work.Ready) {
 			start = &plannedStart{tip: refs.tip, base: refs.tip, purePass: refs.purePass, unprovedSet: refs.unprovedSet}
 			if !IsTrunkFixer(d.ItemID) && !IsRemoteSyncItem(d.ItemID) {
+				var err error
 				start.green, err = refs.proved(ctx, l.cfg.Root, l.gatePolicy.LaneBase)
 				if err == nil && start.green != "" {
 					if refs.purePass {
@@ -1929,7 +2006,11 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 							start.base = start.green
 						}
 					} else {
-						start.base, err = blockBaseAt(ctx, r, l.cfg.Root, start.green, refs.tip, d.ItemID)
+						err = readTx(func(r *store.Reader) error {
+							var bErr error
+							start.base, bErr = blockBaseAt(ctx, r, l.cfg.Root, start.green, refs.tip, d.ItemID)
+							return bErr
+						})
 					}
 				}
 				if err != nil {
@@ -1939,7 +2020,7 @@ func (l *Loop) readPassPlans(ctx context.Context, r *store.Reader, at time.Time,
 		}
 		*plans = append(*plans, plannedApplication{
 			decision: d, work: work, version: version, parentRunID: parent, start: start,
-			definitionSHA: declared.SHA256, definition: &declared.Parsed, finished: finishedByID[d.ItemID],
+			definitionSHA: declaredSHA, definition: &declaredDef, finished: finishedByID[d.ItemID],
 			expressAheadChecked: aheadChecked, expressAheadHeld: aheadHeld,
 		})
 	}

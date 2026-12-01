@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -1132,5 +1133,281 @@ func TestHeartbeatCheckpointsBeforeRecordingProcessCPU(t *testing.T) {
 	}
 	if cpuAtBegin.Load() != 0 || cpuAtEnd.Load() != 0 {
 		t.Errorf("process-CPU events seen at the cycle's begin and end = %d and %d, want 0 and 0: the record came before the checkpoint", cpuAtBegin.Load(), cpuAtEnd.Load())
+	}
+}
+
+type blockingQuestionSource struct {
+	once    sync.Once
+	entered chan struct{}
+	release <-chan struct{}
+}
+
+func (b *blockingQuestionSource) Document(string) (DocumentQuestions, error) {
+	b.once.Do(func() { close(b.entered) })
+	<-b.release
+	return DocumentQuestions{Present: true}, nil
+}
+
+func setItemDesignDocForTest(t *testing.T, storePath, itemID, doc string) {
+	t.Helper()
+	ctx := context.Background()
+	w, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET design_doc = ? WHERE item_id = ?`, doc, itemID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeMetaFrameForTest(t *testing.T, storePath, key string) {
+	t.Helper()
+	ctx := context.Background()
+	w, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err := w.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, 'v')`, key)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPassPlansModeAllowsCheckpointRestartWhilePlanning(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1")
+	setItemDesignDocForTest(t, f.storePath, "item-1", "docs/d.md")
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.Now = func() time.Time { return now }
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	l.questions = &blockingQuestionSource{entered: entered, release: release}
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := l.passPlansMode(ctx, now, nil)
+		done <- err
+	}()
+	<-entered
+	writeMetaFrameForTest(t, f.storePath, "pass-plans-restart")
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		close(release)
+		t.Fatalf("checkpointIfDue: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("passPlansMode: %v", err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want 1 restarted cycle with no fence timeout", cycles)
+	}
+}
+
+func TestCollectIdleWorktreesAllowsCheckpointRestartWhileScanning(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1")
+	if err := os.MkdirAll(filepath.Join(f.laneRoot, "item-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.ItemWorktrees = true
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	hook := func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	collectIdleWorktreesScanHook.Store(&hook)
+	defer collectIdleWorktreesScanHook.Store(nil)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.collectIdleWorktrees(ctx)
+		done <- err
+	}()
+	<-entered
+	writeMetaFrameForTest(t, f.storePath, "collect-worktrees-restart")
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		close(release)
+		t.Fatalf("checkpointIfDue: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("collectIdleWorktrees: %v", err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want 1 restarted cycle with no fence timeout", cycles)
+	}
+}
+
+func TestFinishRunStepAllowsCheckpointRestartWhilePlanning(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	l.cfg.Now = func() time.Time { return now }
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	p := mustPlan(t, l)[0]
+	if ok, _, err := l.applyPlan(ctx, p, runGit(t, f.root, "rev-parse", TrunkRef), now); err != nil || !ok {
+		t.Fatalf("applyPlan = (%v, %v), want (true, nil)", ok, err)
+	}
+	itemID := p.decision.ItemID
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	hook := func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	planItemsHook.Store(&hook)
+	defer planItemsHook.Store(nil)
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := l.finishRunStep(ctx, runCompletion{itemID: itemID}, &LoopResult{})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("finishRunStep returned (%v) before entering planning computation", err)
+	}
+	writeMetaFrameForTest(t, f.storePath, "finish-run-step-restart")
+	now = now.Add(CheckpointInterval)
+	if err := l.checkpointIfDue(ctx); err != nil {
+		close(release)
+		t.Fatalf("checkpointIfDue: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("finishRunStep: %v", err)
+	}
+	if len(cycles) != 1 || !cycles[0].Restarted || cycles[0].FenceTimedOut {
+		t.Fatalf("cycles = %+v, want 1 restarted cycle with no fence timeout", cycles)
+	}
+}
+
+func TestLoopPassesAndWorktreeCollectionRecordZeroMissedRestarts(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-1", "item-2")
+	setItemDesignDocForTest(t, f.storePath, "item-1", "docs/d.md")
+	if err := os.MkdirAll(filepath.Join(f.laneRoot, "item-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.cfg.ItemWorktrees = true
+	l.cfg.Now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	l.questions = guardSource{doc: DocumentQuestions{Present: true}}
+	l.keepWALWhileRunning()
+	defer l.closeWALKeeper()
+	ctx := context.Background()
+	if err := l.refreshSession(ctx, now.Add(PassInterval)); err != nil {
+		t.Fatal(err)
+	}
+	var cycles []store.Checkpointed
+	l.checkpointed = func(c store.Checkpointed) { cycles = append(cycles, c) }
+
+	stopWork := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stopWork:
+				return
+			default:
+			}
+			_, _, _ = l.passPlansMode(ctx, l.cfg.Now(), nil)
+			_, _ = l.collectIdleWorktrees(ctx)
+			_, _ = l.finishRunStep(ctx, runCompletion{itemID: "item-1"}, &LoopResult{})
+		}
+	}()
+	writer, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	go func() {
+		defer wg.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stopWork:
+				return
+			default:
+			}
+			if err := writer.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES (?, 'v')`, fmt.Sprintf("loop-pass-%d", i%50))
+				return err
+			}); err != nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+
+	const rounds = 5
+	for i := 0; i < rounds; i++ {
+		nowMu.Lock()
+		now = now.Add(CheckpointInterval)
+		nowMu.Unlock()
+		if err := l.checkpointIfDue(ctx); err != nil {
+			close(stopWork)
+			wg.Wait()
+			t.Fatalf("checkpointIfDue, cycle %d: %v", i+1, err)
+		}
+	}
+	close(stopWork)
+	wg.Wait()
+
+	if len(cycles) != rounds {
+		t.Fatalf("recorded %d cycles, want %d: %+v", len(cycles), rounds, cycles)
+	}
+	for i, c := range cycles {
+		if !c.Restarted || c.FenceTimedOut {
+			t.Errorf("cycle %d: %+v, want restarted with no fence timeout", i+1, c)
+		}
+	}
+	if got := checkpointNotRestartedPayloads(t, f.storePath); len(got) != 0 {
+		t.Errorf("recorded %d %s events, want none: %q", len(got), CheckpointNotRestartedKind, got)
 	}
 }

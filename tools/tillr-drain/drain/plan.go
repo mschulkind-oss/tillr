@@ -322,11 +322,22 @@ func Plan(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource) 
 // planDefinitionCalls is an optional test hook counting planDefinition invocations.
 var planDefinitionCalls atomic.Pointer[atomic.Int64]
 
+// planItemsHook is an optional test hook called during planItems computation,
+// outside any ReadTx.
+var planItemsHook atomic.Pointer[func()]
+
 func planDefinition(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
 	if counter := planDefinitionCalls.Load(); counter != nil {
 		counter.Add(1)
 	}
 	return planWithDetails(r, tick, policy, questions, def, nil)
+}
+
+func planDefinitionWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition) ([]record.Envelope, error) {
+	if counter := planDefinitionCalls.Load(); counter != nil {
+		counter.Add(1)
+	}
+	return planWithDetailsWith(readTx, singleReader, tick, policy, questions, def, nil)
 }
 
 func (t Pass) plansItem(id string, work *pendingWork) bool {
@@ -362,6 +373,10 @@ type planDetails struct {
 }
 
 func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
+	return planWithDetailsWith(func(fn func(*store.Reader) error) error { return fn(r) }, r, tick, policy, questions, def, details)
+}
+
+func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleReader *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
 	if err := tick.check(); err != nil {
 		return nil, err
 	}
@@ -369,102 +384,141 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if err != nil {
 		return nil, err
 	}
-	shut, err := readQuotaShutBackends(r, at, policy)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	quotaShut, err := readQuotaOnlyShut(r, at, policy)
-	if err != nil {
-		return nil, readFailure(err)
-	}
+	var shut, quotaShut map[string]bool
 	var items []itemRow
-	if details != nil && details.items != nil {
-		items = details.items
-	} else {
-		items, err = readItems(r)
-		if err != nil {
-			return nil, err
-		}
-	}
-	var openItemIDs []string
-	if details != nil && details.itemIDs != nil {
-		openItemIDs = details.itemIDs
-	} else {
-		openItemIDs = make([]string, 0, len(items))
-		for _, it := range items {
-			if !finishedState(def, it.State) {
-				openItemIDs = append(openItemIDs, it.ItemID)
-			}
-		}
-	}
-	var openRunIDs []string
-	if details != nil && details.runIDs != nil {
-		openRunIDs = details.runIDs
-	} else {
-		openRunIDs, err = readOpenRunIDs(r, openItemIDs)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-	}
+	var openItemIDs, openRunIDs []string
 	var works, designHistory map[string]*pendingWork
-	if details != nil && details.works != nil && details.designHistory != nil {
-		works, designHistory = details.works, details.designHistory
-	} else if cached, ok, err := readPendingHistoryStateIfCached(r); err != nil {
-		return nil, readFailure(err)
-	} else if ok {
-		works, designHistory = cached.works, cached.byRun
-	} else {
-		works, designHistory, err = readPendingHistoryForItems(r, openItemIDs, openRunIDs)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-	}
-	for i := range items {
-		if !tick.plansItem(items[i].ItemID, works[items[i].ItemID]) {
-			continue
-		}
-		if doc := deskDocument(items[i], tick.Comments); doc != "" {
-			items[i].Designer, err = readDesigner(r, doc)
-			if err != nil {
-				return nil, readFailure(err)
-			}
-			items[i].Designers, err = readDesignersFor(r, doc)
-			if err != nil {
-				return nil, readFailure(err)
-			}
-		}
-	}
 	var edges map[string][]itemEdge
-	if details != nil && details.edges != nil {
-		edges = details.edges
-	} else {
-		edges, err = readEdgesForItems(r, openItemIDs)
+	var lanes map[string]bool
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		shut, err = readQuotaShutBackends(r, at, policy)
 		if err != nil {
-			return nil, err
+			return readFailure(err)
 		}
-	}
-	if details == nil || details.items == nil {
-		// A caller that supplies its items has ordered them already.
-		items, err = promoteBlockers(r, items, edges, def)
+		quotaShut, err = readQuotaOnlyShut(r, at, policy)
 		if err != nil {
-			return nil, err
+			return readFailure(err)
 		}
-	}
-	lanes, err := readLanes(r, at)
-	if err != nil {
+		if details != nil && details.items != nil {
+			items = details.items
+		} else {
+			items, err = readItems(r)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	history, err := readRunHistoryForItems(r, openItemIDs, openRunIDs)
-	if err != nil {
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		if details != nil && details.itemIDs != nil {
+			openItemIDs = details.itemIDs
+		} else {
+			openItemIDs = make([]string, 0, len(items))
+			for _, it := range items {
+				if !finishedState(def, it.State) {
+					openItemIDs = append(openItemIDs, it.ItemID)
+				}
+			}
+		}
+		if details != nil && details.runIDs != nil {
+			openRunIDs = details.runIDs
+		} else {
+			openRunIDs, err = readOpenRunIDs(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
+	if err := readTx(func(r *store.Reader) error {
+		if details != nil && details.works != nil && details.designHistory != nil {
+			works, designHistory = details.works, details.designHistory
+		} else if cached, ok, err := readPendingHistoryStateIfCached(r); err != nil {
+			return readFailure(err)
+		} else if ok {
+			works, designHistory = cached.works, cached.byRun
+		} else {
+			works, designHistory, err = readPendingHistoryForItems(r, openItemIDs, openRunIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		for i := range items {
+			if !tick.plansItem(items[i].ItemID, works[items[i].ItemID]) {
+				continue
+			}
+			if doc := deskDocument(items[i], tick.Comments); doc != "" {
+				items[i].Designer, err = readDesigner(r, doc)
+				if err != nil {
+					return readFailure(err)
+				}
+				items[i].Designers, err = readDesignersFor(r, doc)
+				if err != nil {
+					return readFailure(err)
+				}
+			}
+		}
+		if details != nil && details.edges != nil {
+			edges = details.edges
+		} else {
+			edges, err = readEdgesForItems(r, openItemIDs)
+			if err != nil {
+				return err
+			}
+		}
+		if details == nil || details.items == nil {
+			// A caller that supplies its items has ordered them already.
+			items, err = promoteBlockers(r, items, edges, def)
+			if err != nil {
+				return err
+			}
+		}
+		lanes, err = readLanes(r, at)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
+	var history runHistory
 	latestFinished := map[string]string{}
-	priors, err := readPriorRunsWithOutcomesForItems(r, openItemIDs, openRunIDs, designHistory, latestFinished)
-	if err != nil {
-		return nil, err
-	}
-	retries, err := readRetriesForItems(r, openItemIDs)
-	if err != nil {
+	var priors map[string][]priorRun
+	var retries map[string]retryRow
+	escalated := map[string]string{}
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		history, err = readRunHistoryForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return err
+		}
+		priors, err = readPriorRunsWithOutcomesForItems(r, openItemIDs, openRunIDs, designHistory, latestFinished)
+		if err != nil {
+			return err
+		}
+		retries, err = readRetriesForItems(r, openItemIDs)
+		if err != nil {
+			return err
+		}
+		escalations, err := readEscalationsForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		for id, list := range escalations {
+			escalated[id] = escalatedBackend(list, policy)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	classes, latest := indexPriorRuns(priors)
@@ -477,14 +531,6 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 				attemptPriors[id] = append(attemptPriors[id], prior)
 			}
 		}
-	}
-	escalations, err := readEscalationsForItems(r, openItemIDs, openRunIDs)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	escalated := map[string]string{}
-	for id, list := range escalations {
-		escalated[id] = escalatedBackend(list, policy)
 	}
 	inputDecisions := map[string]Decision{}
 	inputDecisionsLoaded := map[string]bool{}
@@ -515,8 +561,10 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 				rewriteOwnerHolds = tick.docPrereqs.RewriteOwnerHolds
 			}
 		} else {
-			unshared, rewriteHolds, rewriteOwnerHolds, err = documentPrerequisites(r, root, tick.ProseRewrite, questions)
-			if err != nil {
+			if err := readTx(func(r *store.Reader) error {
+				unshared, rewriteHolds, rewriteOwnerHolds, err = documentPrerequisites(r, root, tick.ProseRewrite, questions)
+				return err
+			}); err != nil {
 				return nil, err
 			}
 		}
@@ -529,12 +577,31 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if vq, ok := questions.(*VantageQuestions); ok && vq != nil && vq.Context != nil {
 		planCtx = vq.Context
 	}
-	inputs := map[string]*RunInputs{}
+	readyRows := make([]itemRow, 0)
 	for _, row := range items {
 		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != def.Ready || unshared[row.ItemID] {
 			continue
 		}
-		inputs[row.ItemID], err = currentRunInputs(planCtx, r, row, policy, root, build)
+		readyRows = append(readyRows, row)
+	}
+	storedFields := make(map[string]storedBlockFields, len(readyRows))
+	if len(readyRows) > 0 {
+		if err := readTx(func(r *store.Reader) error {
+			for _, row := range readyRows {
+				fields, fErr := readStoredBlockFields(r, row.ItemID)
+				if fErr != nil {
+					return readFailure(fErr)
+				}
+				storedFields[row.ItemID] = fields
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	inputs := map[string]*RunInputs{}
+	for _, row := range readyRows {
+		inputs[row.ItemID], err = currentRunInputsFromStored(planCtx, row, storedFields[row.ItemID], policy, root, build)
 		if err != nil {
 			if isGatherMiss(err) {
 				return nil, err
@@ -555,8 +622,12 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 			}
 		}
 	}
-	if err := readMissingItemStates(r, states, edgeTargets); err != nil {
-		return nil, err
+	if len(edgeTargets) > 0 {
+		if err := readTx(func(r *store.Reader) error {
+			return readMissingItemStates(r, states, edgeTargets)
+		}); err != nil {
+			return nil, err
+		}
 	}
 	plannedEdges := make(map[string][]itemEdge)
 	for id, blockers := range edges {
@@ -586,16 +657,28 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	unproved := map[string]string{}
 	if def.Completes == "landing" {
 		if tick.startRefs != nil && tick.startRefs.purePass {
-			unproved, err = unprovedBlockersPure(r, green, tick.startRefs.unprovedSet, states, plannedEdges)
+			if err := readTx(func(r *store.Reader) error {
+				unproved, err = unprovedBlockersPure(r, green, tick.startRefs.unprovedSet, states, plannedEdges)
+				return err
+			}); err != nil {
+				return nil, err
+			}
 		} else {
+			var commits map[string]landedBlockerCommit
+			if err := readTx(func(r *store.Reader) error {
+				commits, err = readLandedBlockerCommits(r, states, plannedEdges)
+				return err
+			}); err != nil {
+				return nil, err
+			}
 			tip := trunkBranchFor(root)
 			if tick.startRefs != nil {
 				tip = tick.startRefs.tip
 			}
-			unproved, err = unprovedBlockers(context.Background(), r, root, green, tip, states, plannedEdges)
-		}
-		if err != nil {
-			return nil, err
+			unproved, err = unprovedBlockersFromCommits(context.Background(), root, green, tip, states, plannedEdges, commits)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	// An override naming an item the store does not hold is refused rather than ignored:
@@ -604,59 +687,64 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if err := checkOverrides(policy, states); err != nil {
 		return nil, err
 	}
-	forks, err := liveForksForItems(r, at, works, items)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	deskOwners, err := readDeskOwners(r, lanes)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	// A terminal run released its lease, but its candidate still occupies the
-	// worktree until settlement and judgment have accounted for it.
-	for _, work := range works {
-		if !work.Done && !work.LaneReleased && !work.LaneBusyByOther {
-			lanes[work.Decision.LaneID] = true
-			deskOwners[work.Decision.LaneID] = work.Decision.ItemID
-		}
-	}
+	var forks []plannedFork
+	var deskOwners map[string]string
 	var conflicts map[string]item.Conflict
-	if details != nil && details.conflicts != nil {
-		conflicts = details.conflicts
-	} else {
-		conflicts, err = item.ReadConflictsForItems(r, openItemIDs)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-	}
 	var splitCalls, noSplitCalls map[string]item.SplitCall
-	if details != nil && details.pendingSplitCalls != nil && details.noSplitCalls != nil {
-		splitCalls, noSplitCalls = details.pendingSplitCalls, details.noSplitCalls
-	} else {
-		splitCalls, noSplitCalls, err = readSplitCallsForPlannerForItems(r, openItemIDs)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-	}
 	var splits map[string]item.SplitStatement
-	if details != nil && details.splits != nil {
-		splits = details.splits
-	} else {
-		splits, err = item.ReadSplitsForItems(r, openItemIDs)
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		forks, err = liveForksForItems(r, at, works, items)
 		if err != nil {
-			return nil, readFailure(err)
+			return readFailure(err)
 		}
-	}
-	var splitPartIDs []string
-	for parentID, st := range splits {
-		for _, p := range st.Parts {
-			partID := item.SplitPartID(parentID, p.Label)
-			if _, ok := states[partID]; !ok {
-				splitPartIDs = append(splitPartIDs, partID)
+		deskOwners, err = readDeskOwners(r, lanes)
+		if err != nil {
+			return readFailure(err)
+		}
+		// A terminal run released its lease, but its candidate still occupies the
+		// worktree until settlement and judgment have accounted for it.
+		for _, work := range works {
+			if !work.Done && !work.LaneReleased && !work.LaneBusyByOther {
+				lanes[work.Decision.LaneID] = true
+				deskOwners[work.Decision.LaneID] = work.Decision.ItemID
 			}
 		}
-	}
-	if err := readMissingItemStates(r, states, splitPartIDs); err != nil {
+		if details != nil && details.conflicts != nil {
+			conflicts = details.conflicts
+		} else {
+			conflicts, err = item.ReadConflictsForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.pendingSplitCalls != nil && details.noSplitCalls != nil {
+			splitCalls, noSplitCalls = details.pendingSplitCalls, details.noSplitCalls
+		} else {
+			splitCalls, noSplitCalls, err = readSplitCallsForPlannerForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.splits != nil {
+			splits = details.splits
+		} else {
+			splits, err = item.ReadSplitsForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		var splitPartIDs []string
+		for parentID, st := range splits {
+			for _, p := range st.Parts {
+				partID := item.SplitPartID(parentID, p.Label)
+				if _, ok := states[partID]; !ok {
+					splitPartIDs = append(splitPartIDs, partID)
+				}
+			}
+		}
+		return readMissingItemStates(r, states, splitPartIDs)
+	}); err != nil {
 		return nil, err
 	}
 	splitParts := item.SplitPartIndex(splits)
@@ -666,78 +754,88 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 		}
 	}
 	waits := map[string]item.WaitingOn{}
-	for _, row := range items {
-		if row.State != def.Blocked {
-			continue
-		}
-		waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-		if conflicts[row.ItemID].HasIndependentWait(waiting) {
-			waits[row.ItemID] = *waiting
-		}
-	}
-	if tick.AvailableLanes == nil {
-		rows, err := r.Query(`SELECT lane_id FROM lanes ORDER BY lane_id`)
-		if err != nil {
-			return nil, readFailure(err)
-		}
-		var offered []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				rows.Close()
-				return nil, readFailure(err)
+	var hasNodes bool
+	var requests map[string]bool
+	var runIDsByItem map[string][]string
+	var finishedIDs []string
+	var finishedRunIDs map[string][]string
+	var finishedTerminalCounts map[string]int
+	var nodeMaxByItem map[string]int
+	if err := readTx(func(r *store.Reader) error {
+		for _, row := range items {
+			if row.State != def.Blocked {
+				continue
 			}
-			offered = append(offered, id)
+			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
+			if err != nil {
+				return readFailure(err)
+			}
+			if conflicts[row.ItemID].HasIndependentWait(waiting) {
+				waits[row.ItemID] = *waiting
+			}
 		}
-		if err := rows.Err(); err != nil {
+		if tick.AvailableLanes == nil {
+			rows, err := r.Query(`SELECT lane_id FROM lanes ORDER BY lane_id`)
+			if err != nil {
+				return readFailure(err)
+			}
+			var offered []string
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return readFailure(err)
+				}
+				offered = append(offered, id)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return readFailure(err)
+			}
 			rows.Close()
-			return nil, readFailure(err)
+			tick.AvailableLanes = &offered
 		}
-		rows.Close()
-		tick.AvailableLanes = &offered
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil {
+			return readFailure(err)
+		}
+		var err error
+		requests, err = readRequestIDsForItems(r, openItemIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		runIDsByItem, err = readAllRunIDsForItems(r, openItemIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		if details == nil || details.itemIDs == nil {
+			for _, row := range items {
+				if finishedState(def, row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
+					finishedIDs = append(finishedIDs, row.ItemID)
+				}
+			}
+		}
+		finishedRunIDs, finishedTerminalCounts, err = readFinishedRunCountsForItems(r, finishedIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		if hasNodes {
+			nodeItems := openItemIDs
+			if len(finishedIDs) > 0 {
+				nodeItems = append(append([]string(nil), openItemIDs...), finishedIDs...)
+			}
+			nodeMaxByItem, err = readNodeAttemptMaxesForItems(r, nodeItems)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	commentHolds := map[string]string{}
 	for _, row := range items {
 		if hasPrerequisite(def, definition.PrerequisiteDesignQuestions) && item.IsCommentItem(row.ItemID) && !finishedState(def, row.State) {
 			commentHolds[plannerDocumentKey(root, row.DesignDoc)] = row.ItemID
-		}
-	}
-	var hasNodes bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil {
-		return nil, readFailure(err)
-	}
-	requests, err := readRequestIDsForItems(r, openItemIDs)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	runIDsByItem, err := readAllRunIDsForItems(r, openItemIDs)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	var finishedIDs []string
-	if details == nil || details.itemIDs == nil {
-		for _, row := range items {
-			if finishedState(def, row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
-				finishedIDs = append(finishedIDs, row.ItemID)
-			}
-		}
-	}
-	finishedRunIDs, finishedTerminalCounts, err := readFinishedRunCountsForItems(r, finishedIDs)
-	if err != nil {
-		return nil, readFailure(err)
-	}
-	var nodeMaxByItem map[string]int
-	if hasNodes {
-		nodeItems := openItemIDs
-		if len(finishedIDs) > 0 {
-			nodeItems = append(append([]string(nil), openItemIDs...), finishedIDs...)
-		}
-		nodeMaxByItem, err = readNodeAttemptMaxesForItems(r, nodeItems)
-		if err != nil {
-			return nil, readFailure(err)
 		}
 	}
 	attempts, nodeCounts := map[string]int{}, map[string]int{}
@@ -760,13 +858,39 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if details != nil {
 		details.nextOrdinals = attempts
 	}
-	faults, err := ReadItemFaultsForItems(r, openItemIDs, openRunIDs)
-	if err != nil {
-		return nil, readFailure(err)
+	var faults map[string]ItemFault
+	var obstacleHolds map[string]obstacles.Hold
+	var releasedObstacles map[string]string
+	var initialActiveOrdinary map[string]string
+	var initialActiveExcl, initialExclBusy []exclusiveBlocker
+	exclByID := exclusiveByIDFromRows(items)
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		faults, err = ReadItemFaultsForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		obstacleHolds, releasedObstacles, err = ReadObstacleHoldsForItems(r, openItemIDs, openRunIDs)
+		if err != nil {
+			return readFailure(err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	obstacleHolds, releasedObstacles, err := ReadObstacleHoldsForItems(r, openItemIDs, openRunIDs)
-	if err != nil {
-		return nil, readFailure(err)
+	if err := readTx(func(r *store.Reader) error {
+		var err error
+		initialActiveOrdinary, err = collectActiveOrdinaryAgents(r, at, works, designHistory, expressByIDFromRows(items))
+		if err != nil {
+			return err
+		}
+		initialActiveExcl, initialExclBusy, err = collectExclusiveState(r, at, works, designHistory, exclByID, tick)
+		if err != nil {
+			return readFailure(err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if details != nil {
 		details.faults = faults
@@ -783,15 +907,6 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	var maskedWorkers map[string]Decision
 	if details != nil {
 		maskedWorkers = details.maskedWorkers
-	}
-	initialActiveOrdinary, err := collectActiveOrdinaryAgents(r, at, works, designHistory, expressByIDFromRows(items))
-	if err != nil {
-		return nil, err
-	}
-	exclByID := exclusiveByIDFromRows(items)
-	initialActiveExcl, initialExclBusy, err := collectExclusiveState(r, at, works, designHistory, exclByID, tick)
-	if err != nil {
-		return nil, readFailure(err)
 	}
 	runningAgentLimit := ordinaryLaneCount(*tick.AvailableLanes)
 	released := map[string]bool{}
@@ -826,17 +941,17 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			fixerOpen: trunkFixerOpen(items, def), unproved: unproved,
-			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: r, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
+			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
 			ignoredCycleHolders: ignoredCycleHolders, cycleWinnerReason: cycleWinnerReason,
 		}
 		if details != nil {
 			p.retryLaneWait = make(map[string]bool)
 		}
 		p.reserveWorkerLanes(items, released)
-		if _, err := p.reserveDrainingWork(r, items, edges); err != nil {
+		if _, err := p.reserveDrainingWork(items, edges); err != nil {
 			return nil, readFailure(err)
 		}
-		decisions, claimed, err := p.planItems(r, items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at)
+		decisions, claimed, err := p.planItems(items, edges, faults, works, inputs, retries, rewriteOwnerHolds, rewriteHolds, unshared, hasNodes, buildHash, policy, shut, tick, root, def, at)
 		if err != nil {
 			return nil, err
 		}
@@ -911,7 +1026,7 @@ func (p *planner) reserveWorkerLanes(items []itemRow, released map[string]bool) 
 	}
 }
 
-func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges map[string][]itemEdge) ([]bool, error) {
+func (p *planner) reserveDrainingWork(items []itemRow, edges map[string][]itemEdge) ([]bool, error) {
 	p.pausedBlocked = map[string]bool{}
 	p.pausedReserved = map[string]string{}
 	if p.tick.AvailableLanes == nil || p.tick.examineItem != "" {
@@ -919,39 +1034,44 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 	}
 	pausedByItem := map[string]bool{}
 	var pausedOfferedLanes []string
-	for _, row := range items {
-		work := p.works[row.ItemID]
-		if work == nil || work.Done || work.LaneReleased {
-			continue
-		}
-		paused, err := pausedPendingWork(r, work)
-		if err != nil {
-			return nil, err
-		}
-		var ownLeases []LaneLease
-		if paused {
-			ownLeases, err = activeLeases(r, p.at, []string{work.Decision.LaneID})
+	if err := p.withReader(func(r *store.Reader) error {
+		for _, row := range items {
+			work := p.works[row.ItemID]
+			if work == nil || work.Done || work.LaneReleased {
+				continue
+			}
+			paused, err := pausedPendingWork(r, work)
 			if err != nil {
-				return nil, err
+				return err
+			}
+			var ownLeases []LaneLease
+			if paused {
+				ownLeases, err = activeLeases(r, p.at, []string{work.Decision.LaneID})
+				if err != nil {
+					return err
+				}
+			}
+			if !paused {
+				continue
+			}
+			if work.LaneBusyByOther || (work.ReopenedPausedJudge && len(ownLeases) > 0) {
+				p.pausedBlocked[row.ItemID] = true
+				if p.captureStart == nil {
+					p.laneShort = true
+				}
+				continue
+			}
+			if len(ownLeases) > 0 {
+				continue
+			}
+			pausedByItem[row.ItemID] = true
+			if lane := work.Decision.LaneID; lane != "" && p.offersLane(lane) {
+				pausedOfferedLanes = append(pausedOfferedLanes, row.ItemID)
 			}
 		}
-		if !paused {
-			continue
-		}
-		if work.LaneBusyByOther || (work.ReopenedPausedJudge && len(ownLeases) > 0) {
-			p.pausedBlocked[row.ItemID] = true
-			if p.captureStart == nil {
-				p.laneShort = true
-			}
-			continue
-		}
-		if len(ownLeases) > 0 {
-			continue
-		}
-		pausedByItem[row.ItemID] = true
-		if lane := work.Decision.LaneID; lane != "" && p.offersLane(lane) {
-			pausedOfferedLanes = append(pausedOfferedLanes, row.ItemID)
-		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	if len(pausedByItem) == 0 {
 		return nil, nil
@@ -992,8 +1112,12 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 		if lane == "" || p.offersLane(lane) || documentDesk(lane) || p.tick.OutLanes[lane] {
 			return nil
 		}
-		live, err := liveDrainingWorker(r, work, p.at)
-		if err != nil || !live {
+		var live bool
+		if err := p.withReader(func(r *store.Reader) error {
+			var err error
+			live, err = liveDrainingWorker(r, work, p.at)
+			return err
+		}); err != nil || !live {
 			return err
 		}
 		if slot, ok := claimCapacity(express); ok {
@@ -1031,8 +1155,12 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 			continue
 		}
 		_, waiting := p.waits[row.ItemID]
-		d, err := pendingDecisionExcept(r, work, p.at, p.inputs[row.ItemID], p.tick.BriefTemplate, p.policy, p.shut, p.tick.GatesInFlight, p.tick.ownExaminationLane, p.tick.ownExaminationRunID, waiting)
-		if err != nil {
+		var d Decision
+		if err := p.withReader(func(r *store.Reader) error {
+			var err error
+			d, err = pendingDecisionExcept(r, work, p.at, p.inputs[row.ItemID], p.tick.BriefTemplate, p.policy, p.shut, p.tick.GatesInFlight, p.tick.ownExaminationLane, p.tick.ownExaminationRunID, waiting)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 		if (d.Action != ActionSettle && d.Action != ActionJudge) || d.WorkflowRelease {
@@ -1092,7 +1220,10 @@ func (p *planner) reserveDrainingWork(r *store.Reader, items []itemRow, edges ma
 
 // planItems decides every item in order with the planner's lane state, and answers the
 // decisions and, for each lane a dispatch or retry took, the item that took it.
-func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][]itemEdge, faults map[string]ItemFault, works map[string]*pendingWork, inputs map[string]*RunInputs, retries map[string]retryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time) ([]record.Envelope, map[string]string, error) {
+func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults map[string]ItemFault, works map[string]*pendingWork, inputs map[string]*RunInputs, retries map[string]retryRow, rewriteOwnerHolds, rewriteHolds map[string]string, unshared map[string]bool, hasNodes bool, buildHash string, policy *Policy, shut map[string]bool, tick Pass, root string, def definition.Definition, at time.Time) ([]record.Envelope, map[string]string, error) {
+	if hook := planItemsHook.Load(); hook != nil {
+		(*hook)()
+	}
 	claimed := map[string]string{}
 	p.items = items
 	p.seedLivePaths(items, works, faults, root)
@@ -1106,8 +1237,11 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 	}
 	var iceboxSchema versionSchema
 	if len(iceboxDocs) > 0 {
-		iceboxSchema, err = readVersionSchema(r)
-		if err != nil {
+		if err := p.withReader(func(r *store.Reader) error {
+			var err error
+			iceboxSchema, err = readVersionSchema(r)
+			return err
+		}); err != nil {
 			return nil, nil, readFailure(err)
 		}
 	}
@@ -1142,16 +1276,22 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			// (terminal_item.go); a workflow item is released below on the same fact.
 			settled := false
 			if p.finished(item.State) && work.Decision.Workflow == nil {
-				decision, settled, err = terminalSettlementExcept(r, work, at, tick.ownExaminationLane, tick.ownExaminationRunID)
-				if err != nil {
+				if err := p.withReader(func(r *store.Reader) error {
+					var err error
+					decision, settled, err = terminalSettlementExcept(r, work, at, tick.ownExaminationLane, tick.ownExaminationRunID)
+					return err
+				}); err != nil {
 					return nil, nil, readFailure(err)
 				}
 			}
 			if !settled && !work.BoundaryFailed {
 				endLive := closedState(def, item.State)
 				if !endLive && item.State == StateLanded {
-					endLive, err = operatorFinishedLanding(r, item.ItemID)
-					if err != nil {
+					if err := p.withReader(func(r *store.Reader) error {
+						var err error
+						endLive, err = operatorFinishedLanding(r, item.ItemID)
+						return err
+					}); err != nil {
 						return nil, nil, readFailure(err)
 					}
 				}
@@ -1171,8 +1311,11 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				// treating it as an ordinary hold can stop the loop before it
 				// settles the worker's result.
 				if len(tick.runFaces) != 0 && (waiting || evaluatorNode(work.Decision)) {
-					liveFirstSegment, err = liveFirstSegmentWorker(r, work, at, tick.runFaces)
-					if err != nil {
+					if err := p.withReader(func(r *store.Reader) error {
+						var err error
+						liveFirstSegment, err = liveFirstSegmentWorker(r, work, at, tick.runFaces)
+						return err
+					}); err != nil {
 						return nil, nil, readFailure(err)
 					}
 				}
@@ -1181,7 +1324,13 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 					decision.From, decision.To, decision.Action, decision.Reason = "running", "", ActionHold, ReasonRunLive
 					identifyDecision(&decision)
 				} else {
-					decision, err = pendingDecisionExcept(r, definitionWork(def, work), at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.ownExaminationLane, tick.ownExaminationRunID, waiting)
+					if err := p.withReader(func(r *store.Reader) error {
+						var err error
+						decision, err = pendingDecisionExcept(r, definitionWork(def, work), at, inputs[item.ItemID], tick.BriefTemplate, policy, shut, tick.GatesInFlight, tick.ownExaminationLane, tick.ownExaminationRunID, waiting)
+						return err
+					}); err != nil {
+						return nil, nil, readFailure(err)
+					}
 				}
 			}
 			ownerNextNode := ownerOwed && (work.Ready || decision.Action == ActionDispatch || decision.Action == ActionRetry)
@@ -1308,18 +1457,22 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 					var leases []LaneLease
 					if !(work.LaneReleased && work.Candidate == nil) && (!ownerNextNode || !work.LaneReleased) {
 						var leaseErr error
-						leases, leaseErr = activeLeasesExcept(r, at, []string{laneID}, tick.ownExaminationLane, tick.ownExaminationRunID)
-						if leaseErr != nil {
-							return nil, nil, readFailure(leaseErr)
+						if err := p.withReader(func(r *store.Reader) error {
+							leases, leaseErr = activeLeasesExcept(r, at, []string{laneID}, tick.ownExaminationLane, tick.ownExaminationRunID)
+							return leaseErr
+						}); err != nil {
+							return nil, nil, readFailure(err)
 						}
 					}
 					if len(leases) == 0 {
 						keepEnding := false
 						if decision.Action == ActionHold && decision.Reason == ReasonItemAlreadyTerminal {
-							var unfinishedErr error
-							keepEnding, unfinishedErr = workHasUnfinishedRun(r, work)
-							if unfinishedErr != nil {
-								return nil, nil, readFailure(unfinishedErr)
+							if err := p.withReader(func(r *store.Reader) error {
+								var unfinishedErr error
+								keepEnding, unfinishedErr = workHasUnfinishedRun(r, work)
+								return unfinishedErr
+							}); err != nil {
+								return nil, nil, readFailure(err)
 							}
 						}
 						if !keepEnding {
@@ -1446,7 +1599,17 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 		} else if rewriteHolds[item.ItemID] != "" && !p.finished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonAwaitsRewrite, DeferredBy: rewriteHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if iceboxReason, iceboxErr := checkIceboxHold(r, item, root, def.Ready, holdEnabled(def, ReasonIcebox), iceboxDocs, iceboxSchema); iceboxErr != nil {
+		} else if iceboxReason, iceboxErr := func() (string, error) {
+			var reason string
+			if err := p.withReader(func(r *store.Reader) error {
+				var iErr error
+				reason, iErr = checkIceboxHold(r, item, root, def.Ready, holdEnabled(def, ReasonIcebox), iceboxDocs, iceboxSchema)
+				return iErr
+			}); err != nil {
+				return "", err
+			}
+			return reason, nil
+		}(); iceboxErr != nil {
 			return nil, nil, readFailure(iceboxErr)
 		} else if iceboxReason != "" {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: iceboxReason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
@@ -1455,8 +1618,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			// Only an open item needs triage. A cached unshared set (DocPrereqsCache) can
 			// predate the landing that retired the item's block, so it is re-read against
 			// the item's state here rather than trusted.
-			decision, err = p.triageDecision(r, item)
-			if err != nil {
+			if err := p.withReader(func(r *store.Reader) error {
+				decision, err = p.triageDecision(r, item)
+				return err
+			}); err != nil {
 				return nil, nil, err
 			}
 		} else {
@@ -1472,10 +1637,17 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			)
 			_, hasSplit = p.splitCalls[item.ItemID]
 			if !hasSplit || !p.lands() || item.State != def.Ready {
-				w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
+				_ = p.withReader(func(r *store.Reader) error {
+					w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
+					return nil
+				})
 			}
 			if loadErr == nil && def.Completes == "landing" {
-				seatExplicit, _ := requestmeta.SeatExplicit(r, item.ItemID)
+				var seatExplicit bool
+				_ = p.withReader(func(r *store.Reader) error {
+					seatExplicit, _ = requestmeta.SeatExplicit(r, item.ItemID)
+					return nil
+				})
 				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit)
 			}
 			if loadErr == nil && def.Completes != "landing" && evaluatorSlot(w) != "" {
@@ -1533,8 +1705,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 				if n := p.nodeCounts[item.ItemID]; n > 0 {
 					reusedFrom = n
 				}
-				resumeNode, reused, err = retainedReaders(r, item.ItemID, reusedFrom, w)
-				if err != nil {
+				if err := p.withReader(func(r *store.Reader) error {
+					resumeNode, reused, err = retainedReaders(r, item.ItemID, reusedFrom, w)
+					return err
+				}); err != nil {
 					return nil, nil, readFailure(err)
 				}
 			}
@@ -1556,9 +1730,12 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan {
 				if w == nil {
 					if call, ok := p.noSplitCalls[item.ItemID]; ok && call.RunID == e.RunID {
-						if rw, _, _ := reconstructSplitCallWorkflow(p.inputDecisionReader, call); rw != nil {
-							w, loadErr = rw, nil
-						}
+						_ = p.withReader(func(r *store.Reader) error {
+							if rw, _, _ := reconstructSplitCallWorkflow(r, call); rw != nil {
+								w, loadErr = rw, nil
+							}
+							return nil
+						})
 					}
 				}
 				if w != nil && loadErr == nil {
@@ -1586,8 +1763,10 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			missingWorktreeReleased := p.latest[item.ItemID] != "" && p.history.missingWorktreeSettled[p.latest[item.ItemID]]
 			workflowReleased := p.latest[item.ItemID] != "" && p.history.workflowReleased[p.latest[item.ItemID]]
 			if w != nil && hasNodes && !p.finished(item.State) && !hasRetry && !obstacleReleased && !missingWorktreeReleased && !workflowReleased && !p.waitReleased(item.ItemID) {
-				hold, err = commandNodeHold(r, item.ItemID)
-				if err != nil {
+				if err := p.withReader(func(r *store.Reader) error {
+					hold, err = commandNodeHold(r, item.ItemID)
+					return err
+				}); err != nil {
 					return nil, nil, readFailure(err)
 				}
 			}
@@ -1694,12 +1873,17 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 			decision.RunRequest = &request
 		}
 		if decision.Action == ActionHold && decision.Reason == ReasonBackendWindow && policy != nil && p.infrastructureClosed == nil {
-			var err error
-			if p.infrastructureClosed, err = readInfrastructureClosedFrom(r, p.designHistory); err != nil {
+			if err := p.withReader(func(r *store.Reader) error {
+				var err error
+				p.infrastructureClosed, err = readInfrastructureClosedFrom(r, p.designHistory)
+				return err
+			}); err != nil {
 				return nil, nil, err
 			}
 		}
-		if err := describeBackendHoldWithClosed(r, &decision, policy, at, p.shut, p.infrastructureClosed); err != nil {
+		if err := p.withReader(func(r *store.Reader) error {
+			return describeBackendHoldWithClosed(r, &decision, policy, at, p.shut, p.infrastructureClosed)
+		}); err != nil {
 			return nil, nil, err
 		}
 		if def.Completes != "landing" && decision.RunRequest != nil && decision.RunRequest.WorkingDir == WorktreeDir {
@@ -1772,6 +1956,7 @@ type planner struct {
 	inputDecisions       map[string]Decision
 	inputDecisionsLoaded map[string]bool
 	inputDecisionReader  *store.Reader
+	readTx               func(func(*store.Reader) error) error
 	works                map[string]*pendingWork
 	designHistory        map[string]*pendingWork
 	tick                 Pass
@@ -3155,7 +3340,10 @@ func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 	ws := e.WorkerSession
 	if cause == RefusalVerifyNotDone && !e.Replan && ws == nil {
 		if call, ok := p.noSplitCalls[itemID]; ok && call.RunID == latest {
-			ws = reconstructSplitCallWorkerSession(p.inputDecisionReader, call)
+			_ = p.withReader(func(r *store.Reader) error {
+				ws = reconstructSplitCallWorkerSession(r, call)
+				return nil
+			})
 		}
 	}
 	return &ReturnedEnding{RunID: latest, Cause: cause, Detail: detail, Checks: e.Checks, WorkerSession: ws, Replan: e.Replan, ScopeEscapes: e.ScopeEscapes}
@@ -3382,12 +3570,23 @@ func (p *planner) worktreeBoundReached(itemID string) (bool, string) {
 	return true, p.worktreeBoundMover()
 }
 
+func (p *planner) withReader(fn func(*store.Reader) error) error {
+	if p.inputDecisionReader != nil {
+		return fn(p.inputDecisionReader)
+	}
+	if p.readTx != nil {
+		return p.readTx(fn)
+	}
+	return nil
+}
+
 func (p *planner) worktreeBoundMover() string {
 	if len(p.activeOrdinaryAgents) > 0 {
 		return activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
 	}
-	if p.inputDecisionReader != nil {
-		if rows, err := p.inputDecisionReader.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`); err == nil {
+	mover := ""
+	_ = p.withReader(func(r *store.Reader) error {
+		if rows, err := r.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`); err == nil {
 			runs := map[string]string{}
 			for rows.Next() {
 				var lane, runID string
@@ -3397,10 +3596,11 @@ func (p *planner) worktreeBoundMover() string {
 			}
 			rows.Close()
 			if len(runs) > 0 {
-				return activeOrdinaryAgentSummary(runs)
+				mover = activeOrdinaryAgentSummary(runs)
+				return nil
 			}
 		}
-		if rows, err := p.inputDecisionReader.Query(`SELECT run_id, COALESCE(NULLIF(lane_id, ''), item_id) FROM runs WHERE state = 'running'`); err == nil {
+		if rows, err := r.Query(`SELECT run_id, COALESCE(NULLIF(lane_id, ''), item_id) FROM runs WHERE state = 'running'`); err == nil {
 			runs := map[string]string{}
 			for rows.Next() {
 				var runID, lane string
@@ -3410,9 +3610,14 @@ func (p *planner) worktreeBoundMover() string {
 			}
 			rows.Close()
 			if len(runs) > 0 {
-				return activeOrdinaryAgentSummary(runs)
+				mover = activeOrdinaryAgentSummary(runs)
+				return nil
 			}
 		}
+		return nil
+	})
+	if mover != "" {
+		return mover
 	}
 	return "a running node holding a worktree"
 }
@@ -3908,7 +4113,7 @@ func (p *planner) inputDecision(runID string) Decision {
 	if d, ok := p.inputDecisions[runID]; ok {
 		return d
 	}
-	if p.inputDecisionReader == nil || p.inputDecisionsLoaded[runID] {
+	if (p.inputDecisionReader == nil && p.readTx == nil) || p.inputDecisionsLoaded[runID] {
 		return Decision{}
 	}
 	if p.inputDecisionsLoaded == nil {
@@ -3916,7 +4121,9 @@ func (p *planner) inputDecision(runID string) Decision {
 	}
 	p.inputDecisionsLoaded[runID] = true
 	var payload []byte
-	if err := p.inputDecisionReader.QueryRow(`SELECT payload FROM events WHERE object_id = ? AND +kind = ? ORDER BY seq DESC LIMIT 1`, runID, inputRecordedKind).Scan(&payload); err != nil {
+	if err := p.withReader(func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE object_id = ? AND +kind = ? ORDER BY seq DESC LIMIT 1`, runID, inputRecordedKind).Scan(&payload)
+	}); err != nil {
 		return Decision{}
 	}
 	var d Decision
