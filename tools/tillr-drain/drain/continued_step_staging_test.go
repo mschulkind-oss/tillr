@@ -440,3 +440,94 @@ func TestRepeatedUnchangedStagingFailureIsHeldOnceAndNotRetried(t *testing.T) {
 		t.Fatalf("pass 4 after retry calls=%d, want 3", stager.calls)
 	}
 }
+
+func TestSuccessorRunAppliesPreservedCommitAfterInterruptedRun(t *testing.T) {
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &LaneStager{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+	})
+	var report bytes.Buffer
+	l.cfg.Report = &report
+	if err := l.stageLanes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Interrupted run made a commit on lane-1, preserved it, and the lane was reset to base.
+	lane1 := l.laneTarget("lane-1")
+	if err := os.MkdirAll(filepath.Join(lane1, "tools/item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(lane1, "tools/item-a/work.txt"), "preserved commit\n")
+	runGit(t, lane1, "add", "tools/item-a/work.txt")
+	runGit(t, lane1, "commit", "-qm", "work before interruption")
+	commitSHA := runGit(t, lane1, "rev-parse", "HEAD")
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES('dec-prev', 'item-a', 'lane-1', 'run-prev', 'dispatch', 'ready', 1)`)
+		return err
+	})
+	if err := l.preserveWorkFromBase(context.Background(), "lane-1", "run-prev", base, "run interrupted by signal"); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, lane1, "reset", "--hard", base)
+	runGit(t, lane1, "clean", "-fd")
+
+	d := Decision{
+		ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch,
+		Reason:     "earlier run orphaned by a loop stop",
+		RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-next", Backend: "fixture", WorkingDir: WorktreeDir},
+	}
+	if err := appendJudgment(context.Background(), f.storePath, dispatchStartedKind, "run", d.RunRequest.RunID, pendingWork{Decision: d}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	staged, err := l.stageDispatches(context.Background(), []Decision{d}, base, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches on lane-1 failed: %v", err)
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d, want 1 (report: %s)", len(staged), report.String())
+	}
+	if gotHead := runGit(t, lane1, "rev-parse", "HEAD"); gotHead != commitSHA {
+		t.Fatalf("lane-1 HEAD = %s, want preserved commit %s", gotHead, commitSHA)
+	}
+	if status := strings.TrimSpace(runGit(t, lane1, "status", "--porcelain", "--untracked-files=all")); status != "" {
+		t.Fatalf("lane-1 status = %q, want clean worktree with commit applied", status)
+	}
+	if got, err := os.ReadFile(filepath.Join(lane1, "tools/item-a/work.txt")); err != nil || string(got) != "preserved commit\n" {
+		t.Fatalf("lane-1 tools/item-a/work.txt = %q (%v), want %q", string(got), err, "preserved commit\n")
+	}
+
+	// When trunk has moved forward, staging on another lane cherry-picks the preserved commit onto the new base.
+	writeForkFile(t, filepath.Join(f.root, "trunk-only.txt"), "trunk moved\n")
+	runGit(t, f.root, "add", "trunk-only.txt")
+	runGit(t, f.root, "commit", "-qm", "trunk advances")
+	trunk2 := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	d2 := Decision{
+		ItemID: "item-a", LaneID: "lane-2", Action: ActionDispatch,
+		Reason:     "earlier run orphaned by a loop stop",
+		RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-2", RunID: "run-next-2", Backend: "fixture", WorkingDir: WorktreeDir},
+	}
+	if err := appendJudgment(context.Background(), f.storePath, dispatchStartedKind, "run", d2.RunRequest.RunID, pendingWork{Decision: d2}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	staged2, err := l.stageDispatches(context.Background(), []Decision{d2}, trunk2, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches on lane-2 failed: %v", err)
+	}
+	if len(staged2) != 1 {
+		t.Fatalf("staged2 = %d, want 1 (report: %s)", len(staged2), report.String())
+	}
+	lane2 := l.laneTarget("lane-2")
+	if gotHead := runGit(t, lane2, "rev-parse", "HEAD"); gotHead == trunk2 || gotHead == base {
+		t.Fatalf("lane-2 HEAD = %s, want preserved commit cherry-picked on top of %s", gotHead, trunk2)
+	}
+	if got, err := os.ReadFile(filepath.Join(lane2, "tools/item-a/work.txt")); err != nil || string(got) != "preserved commit\n" {
+		t.Fatalf("lane-2 tools/item-a/work.txt = %q (%v), want %q", string(got), err, "preserved commit\n")
+	}
+	if got, err := os.ReadFile(filepath.Join(lane2, "trunk-only.txt")); err != nil || string(got) != "trunk moved\n" {
+		t.Fatalf("lane-2 trunk-only.txt = %q (%v), want %q", string(got), err, "trunk moved\n")
+	}
+}

@@ -276,3 +276,35 @@ test("isReadOnlyBrief refuses unreadable brief and readTree surfaces git errors 
 	assert.equal(second.continue, true);
 	assert.match(second.entries.at(-1).content, /fatal: not a git repository/);
 });
+
+test("keep-going does not prompt again after loop_detected with action ended", async (t) => {
+	const prevBase = process.env.TILLR_GOAL_BASE;
+	const prevSuspends = process.env.TILLR_CALL_SUSPENDS;
+	t.after(() => {
+		if (prevBase === undefined) delete process.env.TILLR_GOAL_BASE; else process.env.TILLR_GOAL_BASE = prevBase;
+		if (prevSuspends === undefined) delete process.env.TILLR_CALL_SUSPENDS; else process.env.TILLR_CALL_SUSPENDS = prevSuspends;
+	});
+
+	process.env.TILLR_GOAL_BASE = "base";
+	process.env.TILLR_CALL_SUSPENDS = "1";
+
+	const handlers = {};
+	keepGoing({
+		on(name, fn) { handlers[name] = fn; },
+	});
+	const sessionEntries = [
+		{ type: "custom", customType: "loop_detected", data: { action: "ended", shape: "no-tool", streak: 5 } },
+	];
+	handlers.session_start({}, { sessionManager: { getEntries: () => sessionEntries } });
+	// Even if session_start saw no loop_detected, a loop_detected recorded during the run stops nudging.
+	const runtimeEntries = [];
+	handlers.session_start({}, { sessionManager: { getEntries: () => runtimeEntries } });
+	runtimeEntries.push({ type: "custom", customType: "loop_detected", data: { action: "ended", shape: "no-tool", streak: 5 } });
+	handlers.agent_end({ messages: [{ role: "assistant", content: "stuck", stopReason: "stop" }] });
+	const res = await handlers.agent_before_settle(
+		{ entries: [], outcome: "completed" },
+		{ sessionManager: { getEntries: () => runtimeEntries } },
+	);
+	assert.equal(res, undefined);
+});
+

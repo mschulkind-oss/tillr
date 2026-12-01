@@ -822,6 +822,36 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 			"lane %s holds uncommitted work (%s)", lane, first)
 	}
 
+	parentSHA, parentErr := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.Ref+"^1")
+	if parentErr == nil && strings.TrimSpace(parentSHA) != "" {
+		parent := strings.TrimSpace(parentSHA)
+		if _, ancErr := h.git(ctx, target, "merge-base", "--is-ancestor", parent, "HEAD"); ancErr != nil {
+			if _, ffErr := h.git(ctx, target, "merge-base", "--is-ancestor", "HEAD", parent); ffErr == nil {
+				if _, err := h.git(ctx, target, "merge", "--ff-only", parent); err != nil {
+					return nil, err
+				}
+			} else if mergeBase, mbErr := h.git(ctx, target, "merge-base", "HEAD", parent); mbErr == nil {
+				mb := strings.TrimSpace(mergeBase)
+				if mb != "" && mb != parent {
+					if _, cpErr := h.git(ctx, target, "cherry-pick", mb+".."+parent); cpErr != nil {
+						unmerged, _ := h.git(ctx, target, "diff", "--name-only", "--diff-filter=U", "-z")
+						var paths []string
+						for _, path := range strings.Split(strings.TrimSuffix(unmerged, "\x00"), "\x00") {
+							if path != "" && !slices.Contains(paths, path) {
+								paths = append(paths, path)
+							}
+						}
+						_, _ = h.git(ctx, target, "cherry-pick", "--abort")
+						if len(paths) > 0 {
+							return h.FinishPreservedReplay(ctx, target, p.Ref, paths, nil)
+						}
+						return nil, drainmodel.Externalf("applying preserved commit (%s..%s): %v", mb, parent, cpErr)
+					}
+				}
+			}
+		}
+	}
+
 	from := p.Ref + "^1"
 	if p.IndexRef != "" {
 		if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.IndexRef); err == nil {

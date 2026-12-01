@@ -215,6 +215,7 @@ type StageSpec struct {
 	Returned          *ReturnedEnding
 	RetryCandidate    *RetryCandidate
 	preservedConflict *preservedConflict
+	WorktreePrepared  bool
 	// checkInputs are the files the read-only check of a conflict answer is staged with,
 	// as (name, body) pairs: the blocked item's statement and any prior contradictions.
 	checkInputs [][2]string
@@ -773,7 +774,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		}
 	}
 	endBrief()
-	if !spec.Continue {
+	if !spec.Continue && !spec.WorktreePrepared {
 		endWT := timeHandoffPhase(ctx, "ensure_worktree")
 		err := s.ensureWorktree(ctx, worktreeSpec, laneDir, primaryWorktree)
 		endWT()

@@ -175,7 +175,24 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				_ = killErr
 				return waitErr, false, false, nil
 			}
-			if sample == nil && monitor.observe() == nil && monitor.reportReady(ctx) {
+			obsErr := monitor.observe()
+			if obsErr == nil && monitor.repeating != nil && ctx.Err() == nil {
+				select {
+				case err := <-done:
+					return err, false, false, nil
+				default:
+				}
+				// The harness recorded a detected loop as ended; end the group rather than
+				// letting an in-session hook prompt it again.
+				killErr := procgroup.Kill(cmd.Process.Pid)
+				waitErr := <-done
+				if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+					return waitErr, false, false, cleanupErr
+				}
+				_ = killErr
+				return waitErr, false, false, nil
+			}
+			if sample == nil && obsErr == nil && monitor.reportReady(ctx) {
 				monitor.sample(ctx, cmd.Process.Pid) // Baseline, not an idle sample.
 				sample = monitor.after(SettledSampleInterval)
 			}

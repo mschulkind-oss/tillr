@@ -469,12 +469,26 @@ export default function keepGoing(pi: any) {
 	const artifactsDir = briefPath ? join(dirname(briefPath), "artifacts") : undefined;
 	let last: any;
 	let previous: string | undefined;
+	let entriesAtStart = 0;
+	pi.on("session_start", (_event: any, ctx: any) => {
+		const entries = ctx?.sessionManager?.getEntries?.();
+		entriesAtStart = Array.isArray(entries) ? entries.length : 0;
+	});
 	pi.on("agent_end", (event: any) => {
 		for (const message of event?.messages ?? []) if (message?.role === "assistant") last = message;
 	});
-	pi.on("agent_before_settle", async (event: any) => {
+	pi.on("agent_before_settle", async (event: any, ctx: any) => {
 		const durable = process.env.YOLO_DURABLE_DIR;
 		if (durable && existsSync(join(durable, "adapter-fault.json"))) return;
+		const sessionEntries = ctx?.sessionManager?.getEntries?.();
+		if (Array.isArray(sessionEntries)) {
+			for (let i = entriesAtStart; i < sessionEntries.length; i++) {
+				const entry = sessionEntries[i];
+				if (entry?.type === "custom" && entry?.customType === "loop_detected" && entry?.data?.action === "ended") {
+					return;
+				}
+			}
+		}
 		const pause = process.env.TILLR_PAUSE_REQUEST;
 		if (process.env.TILLR_CALL_SUSPENDS === "1") {
 			if ((pause && existsSync(pause)) || last?.stopReason !== "stop" ||

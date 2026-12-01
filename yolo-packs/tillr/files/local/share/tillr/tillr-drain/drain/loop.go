@@ -2762,7 +2762,9 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				}
 			}
 		}
-		if !l.nonLanding && spec.Continue {
+		applyPreserved := spec.Continue || decision.Reason == "earlier run orphaned by a loop stop" || decision.RepeatedCall != nil
+		if !l.nonLanding && applyPreserved && !freshRetry && !freshCandidateReturn && !freshCandidateRetry && !revertedSession &&
+			(spec.KeptHeadSHA == "" || spec.KeptHeadSHA == spec.BaseSHA) {
 			prevRun := spec.PreviousRunID
 			if prevRun == "" {
 				if decision.RepeatedCall != nil && decision.RepeatedCall.RunID != "" {
@@ -2776,36 +2778,56 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					return nil, holdErr
 				}
 				continue
-			} else if p != nil && p.LaneID != "" && p.LaneID != decision.LaneID {
-				end := l.beginLaneStaging(decision.LaneID)
-				conflict, applyErr := l.applyPreservedWork(ctx, decision.LaneID, l.laneTarget(decision.LaneID), *p)
-				end()
-				if applyErr != nil {
-					if holdErr := failStage("apply preserved work", applyErr); holdErr != nil {
-						return nil, holdErr
+			} else if p != nil && p.Ref != "" {
+				skipSameDirty := false
+				if p.LaneID == decision.LaneID && spec.Continue {
+					if status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"); err == nil && strings.TrimSpace(status) != "" {
+						skipSameDirty = true
 					}
-					continue
 				}
-				if conflict != nil {
-					spec.preservedConflict = conflict
-					if l.laneForkTarget(decision.LaneID) == "" {
-						// The dispatch's usual base may be green. Conflict work
-						// starts at the actual trunk tip, with a fresh offer range.
-						tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-						if err != nil {
-							if holdErr := failStage("read trunk for preserved conflict", err); holdErr != nil {
+				if !skipSameDirty {
+					stager, isLaneStager := l.cfg.Stage.(*LaneStager)
+					if spec.Continue || isLaneStager {
+						if !spec.Continue {
+							if err := stager.ensureWorktree(ctx, spec, l.lanePath(decision.LaneID), l.laneTarget(decision.LaneID)); err != nil {
+								if holdErr := failStage("ensure worktree for preserved work", err); holdErr != nil {
+									return nil, holdErr
+								}
+								continue
+							}
+							spec.WorktreePrepared = true
+						}
+						end := l.beginLaneStaging(decision.LaneID)
+						conflict, applyErr := l.applyPreservedWork(ctx, decision.LaneID, l.laneTarget(decision.LaneID), *p)
+						end()
+						if applyErr != nil {
+							if holdErr := failStage("apply preserved work", applyErr); holdErr != nil {
 								return nil, holdErr
 							}
 							continue
 						}
-						if _, err := l.prepareContinuedLane(ctx, decision, request.ItemID, tip); err != nil {
-							if holdErr := failStage("stage preserved conflict at trunk tip", err); holdErr != nil {
-								return nil, holdErr
+						if conflict != nil {
+							spec.preservedConflict = conflict
+							if l.laneForkTarget(decision.LaneID) == "" {
+								// The dispatch's usual base may be green. Conflict work
+								// starts at the actual trunk tip, with a fresh offer range.
+								tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+								if err != nil {
+									if holdErr := failStage("read trunk for preserved conflict", err); holdErr != nil {
+										return nil, holdErr
+									}
+									continue
+								}
+								if _, err := l.prepareContinuedLane(ctx, decision, request.ItemID, tip); err != nil {
+									if holdErr := failStage("stage preserved conflict at trunk tip", err); holdErr != nil {
+										return nil, holdErr
+									}
+									continue
+								}
+								spec.BaseSHA, spec.ItemBaseSHA = tip, tip
+								spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
 							}
-							continue
 						}
-						spec.BaseSHA, spec.ItemBaseSHA = tip, tip
-						spec.KeptHeadSHA, spec.KeptItemBaseSHA = "", ""
 					}
 				}
 			}

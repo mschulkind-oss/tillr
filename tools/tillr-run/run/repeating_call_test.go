@@ -229,3 +229,37 @@ func TestLoopDetectedRecoveredThenEndedRecordsBoth(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopDetectedEndedTerminatesLiveHarness(t *testing.T) {
+	s, root := leaseFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	script := `printf '{"type":"loop_detected","action":"ended","shape":"no-tool","toolName":"","args":null,"streak":5}\n'; sleep 60`
+	env, err := run.Exec(ctx, s, run.Request{
+		RunID:      "run-live-loop",
+		LaneID:     "lane-live-loop",
+		Backend:    "fixture",
+		Command:    []string{"/bin/sh", "-c", script},
+		WorkingDir: ".",
+	}, run.ExecOptions{
+		LaneRoot:  filepath.Join(root, "lanes"),
+		Now:       time.Now().UTC(),
+		PausePoll: 20 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var rec run.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	wantCall := run.RepeatingCall{Tool: "", Args: "null", ArgsDigest: fmt.Sprintf("%x", sha256.Sum256([]byte("null"))), Streak: 5, Action: "ended", Shape: "no-tool"}
+	for name, got := range map[string]run.Record{"record": rec, "status": statusRun(t, s, "run-live-loop")} {
+		if got.EndCause != run.EndRepeatingCall || got.State != run.StateExited {
+			t.Errorf("%s: cause %q state %q, want repeating-call exited", name, got.EndCause, got.State)
+		}
+		if got.RepeatingCall == nil || *got.RepeatingCall != wantCall {
+			t.Errorf("%s: repeating call %+v, want %+v", name, got.RepeatingCall, wantCall)
+		}
+	}
+}
