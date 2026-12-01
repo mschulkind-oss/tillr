@@ -413,8 +413,10 @@ func TestWorkflowEvaluatorProposalKeepsSlot(t *testing.T) {
 		if err := recordWorkflowSelection(tx, d); err != nil {
 			return err
 		}
-		if _, err := item.ReadEvaluatorBinding(tx.Reader(), d.ItemID); err == nil {
-			t.Fatal("an earlier attempt's replacement widened the pinned selection")
+		if binding, err := item.ReadEvaluatorBinding(tx.Reader(), d.ItemID); err != nil {
+			return err
+		} else if binding.EvaluatorNode != "" {
+			t.Fatalf("an earlier attempt's replacement widened the pinned selection: %+v", binding)
 		}
 		return nil
 	})

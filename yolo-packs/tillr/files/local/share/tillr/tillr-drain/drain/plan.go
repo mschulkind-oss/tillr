@@ -1527,6 +1527,23 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 					}
 				}
 			}
+			if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan {
+				if w == nil {
+					if call, ok := p.noSplitCalls[item.ItemID]; ok && call.RunID == e.RunID {
+						if rw, _, _ := reconstructSplitCallWorkflow(p.inputDecisionReader, call); rw != nil {
+							w, loadErr = rw, nil
+						}
+					}
+				}
+				if w != nil && loadErr == nil {
+					for idx, stage := range w.Stages {
+						if stage.Seat == "plan" {
+							resumeNode = idx
+							break
+						}
+					}
+				}
+			}
 			if w != nil {
 				if loadErr == nil {
 					routed.Seat = w.Stages[resumeNode].Seat
@@ -1534,6 +1551,8 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 						routed.Command = &w.Stages[resumeNode]
 					}
 				}
+			} else if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan {
+				routed.Seat = "plan"
 			}
 			hold := ""
 			_, hasRetry := retries[item.ItemID]
@@ -1600,9 +1619,15 @@ func (p *planner) planItems(r *store.Reader, items []itemRow, edges map[string][
 						decision.NodeBaseSHA = donor.SHA
 					}
 					if c := decision.RetryCandidate; c != nil && c.Available {
-						decision.NodeBaseSHA = c.BaseSHA
-						if c.WorkerSession != nil && c.WorkerSession.NodeBaseSHA != "" {
-							decision.NodeBaseSHA = c.WorkerSession.NodeBaseSHA
+						if w.Stages[resumeNode].ID == evaluatorSlot(w) {
+							if c.HeadSHA != "" {
+								decision.NodeBaseSHA = c.HeadSHA
+							}
+						} else {
+							decision.NodeBaseSHA = c.BaseSHA
+							if c.WorkerSession != nil && c.WorkerSession.NodeBaseSHA != "" {
+								decision.NodeBaseSHA = c.WorkerSession.NodeBaseSHA
+							}
 						}
 					}
 					if decision.RunRequest.SessionTurn && decision.Returned.WorkerSession.Workflow != nil {

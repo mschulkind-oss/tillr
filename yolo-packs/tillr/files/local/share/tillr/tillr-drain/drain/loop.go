@@ -2824,12 +2824,14 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			}
 			l.clearStageInfraLine(request.ItemID, decision.LaneID)
 			if decision.Workflow != nil {
-				if spec.preservedConflict != nil || decision.NodeBaseSHA == "" || (decision.NodeIndex == 0 && !request.SessionTurn && !resumeCommitted && spec.KeptHeadSHA == "") || revertedSession {
-					decision.NodeBaseSHA = l.laneBase(decision.LaneID)
-				}
-				decision.NodeBaseSHA = l.baseInCheckout(ctx, decision.LaneID, decision.NodeBaseSHA)
-				if !l.nonLanding && decision.NodeBaseSHA != "" {
-					decision.NodeBaseSHA = l.nodeBaseOnCandidate(ctx, l.laneTarget(decision.LaneID), l.laneBase(decision.LaneID), l.headOf(ctx, decision.LaneID), decision.NodeBaseSHA)
+				if !evaluatorNode(decision) {
+					if spec.preservedConflict != nil || decision.NodeBaseSHA == "" || (decision.NodeIndex == 0 && !request.SessionTurn && !resumeCommitted && spec.KeptHeadSHA == "") || revertedSession {
+						decision.NodeBaseSHA = l.laneBase(decision.LaneID)
+					}
+					decision.NodeBaseSHA = l.baseInCheckout(ctx, decision.LaneID, decision.NodeBaseSHA)
+					if !l.nonLanding && decision.NodeBaseSHA != "" {
+						decision.NodeBaseSHA = l.nodeBaseOnCandidate(ctx, l.laneTarget(decision.LaneID), l.laneBase(decision.LaneID), l.headOf(ctx, decision.LaneID), decision.NodeBaseSHA)
+					}
 				}
 				decision.NodeStartRunID = decision.RunRequest.RunID
 				if recErr := l.recordStagedNode(ctx, decision); recErr != nil {

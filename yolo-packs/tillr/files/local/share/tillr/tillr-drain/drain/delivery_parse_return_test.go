@@ -163,8 +163,9 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 	steps := &malformedDeliveryPlanSteps{workflowSteps: baseSteps}
 	l.cfg.Steps = steps
 
-	// Pass 1: planner runs, writes bare "repo", gets refused with RefusalPlanOutput.
+	// Pass 1: planner runs, writes bare "repo"; next pass settles it with RefusalPlanOutput.
 	var firstResult LoopResult
+	graphPass(t, l, &firstResult)
 	graphPass(t, l, &firstResult)
 	if firstResult.RefusedSteps[RefusalPlanOutput] != 1 {
 		t.Fatalf("want 1 %s refusal, got %+v", RefusalPlanOutput, firstResult.RefusedSteps)
@@ -219,8 +220,9 @@ func TestPlanDeliveryBareStringReturnsToSameSession(t *testing.T) {
 		}
 	}
 
-	// Pass 2: resumed planner writes {"kind": "repo"}; the plan node settles.
+	// Pass 2: resumed planner writes {"kind": "repo"}; next pass settles the plan node.
 	var secondResult LoopResult
+	graphPass(t, l, &secondResult)
 	graphPass(t, l, &secondResult)
 	if len(steps.requests) != 2 {
 		t.Fatalf("want 2 planner runs, got %d", len(steps.requests))

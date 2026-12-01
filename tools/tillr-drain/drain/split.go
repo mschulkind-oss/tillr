@@ -308,19 +308,26 @@ func (l *Loop) verifierSplitCall(ctx context.Context, candidate Candidate, size 
 	}, nil
 }
 
-func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *WorkerSession {
+func reconstructSplitCallWorkflow(r *store.Reader, call item.SplitCall) (*Workflow, string, string) {
 	if r == nil || call.RunID == "" {
-		return nil
+		return nil, "", ""
 	}
 	var raw []byte
 	if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, call.RunID).Scan(&raw); err != nil {
-		return nil
+		return nil, "", ""
 	}
 	var w pendingWork
 	if err := json.Unmarshal(raw, &w); err != nil || w.Decision.Workflow == nil {
+		return nil, "", ""
+	}
+	return w.Decision.Workflow, w.Decision.LaneID, w.BaseSHA
+}
+
+func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *WorkerSession {
+	wf, laneID, workBase := reconstructSplitCallWorkflow(r, call)
+	if wf == nil {
 		return nil
 	}
-	wf := w.Decision.Workflow
 	evalIdx := -1
 	for i, s := range wf.Stages {
 		if s.ID == evaluatorSlot(wf) {
@@ -342,11 +349,11 @@ func reconstructSplitCallWorkerSession(r *store.Reader, call item.SplitCall) *Wo
 	}
 	baseSHA := call.BaseSHA
 	if baseSHA == "" {
-		baseSHA = w.BaseSHA
+		baseSHA = workBase
 	}
 	return &WorkerSession{
 		RunID:       call.RunID,
-		LaneID:      w.Decision.LaneID,
+		LaneID:      laneID,
 		Workflow:    wf,
 		NodeIndex:   writeIdx,
 		BaseSHA:     baseSHA,

@@ -250,6 +250,7 @@ case "${TILLR_NODE_ID:-}" in
 esac
 `, cfixCountFile, planCountFile, buildCountFile))
 
+	writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
 	f := newLoopFixture(t, adapter)
 	f.policy.Seats = map[string]string{
 		"plan":  "fixture",
@@ -275,7 +276,7 @@ esac
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 [ "${1:-}" = "--help" ] && exit 1
 case "$*" in
- *--run*-a2-n2*)
+ *run-item_042-a2-n2*)
   printf '%%s\n' '%[3]s'
   exit 0 ;;
  *)
@@ -303,12 +304,17 @@ esac
 		ProcessSteps: baseSteps,
 		onFirstCfix: func(runID string) {
 			lostCfixID = runID
-			// Create stream files so orphan.go treats the run face as vanished (not unlaunched)
-			// and reaps it with run.finish (timed-out / lease-reclaimed) + drain.orphaned.
+			// Create stream files and confirmed gap-session markers so orphan.go treats
+			// the run face as vanished with a resumable session and reaps it with
+			// run.finish (timed-out / lease-reclaimed) + drain.orphaned.
 			outDir := filepath.Join(f.root, ".tillr", "loop", runID)
 			_ = os.MkdirAll(outDir, 0o755)
 			writeFile(t, filepath.Join(outDir, drain.RunRecordFile), "")
 			writeFile(t, filepath.Join(outDir, drain.RunStderrFile), "")
+			laneDir := filepath.Join(f.laneRoot, "lane-1")
+			writeFile(t, filepath.Join(laneDir, runID+".log"), "started\n")
+			writeFile(t, filepath.Join(laneDir, drain.SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+			writeFile(t, filepath.Join(drain.RunDir(f.root, runID), drain.SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 			cancel1()
 		},
 	}

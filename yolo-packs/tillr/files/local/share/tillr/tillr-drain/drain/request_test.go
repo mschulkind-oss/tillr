@@ -494,7 +494,7 @@ func TestRequestPlannedVerifyFailReturnsToBuilderSessionAndLands(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
 	})
-	id := fileFixtureRequest(t, f, "build", "", requestFence)
+	id := fileFixtureRequest(t, f, "build", "planned-build@v1", requestFence)
 	base.firstHead = runGit(t, f.root, "rev-parse", TrunkRef)
 	steps := &requestVerifySteps{workflowSteps: base}
 	l.cfg.Steps = steps
@@ -607,7 +607,7 @@ func TestRequestPlannedVerifyIdenticalRepeatHoldsForOwner(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
 	})
-	id := fileFixtureRequest(t, f, "build", "", requestFence)
+	id := fileFixtureRequest(t, f, "build", "planned-build@v1", requestFence)
 	base.firstHead = runGit(t, f.root, "rev-parse", TrunkRef)
 	steps := &requestVerifySteps{workflowSteps: base, repeatSame: true}
 	l.cfg.Steps = steps
@@ -1179,7 +1179,7 @@ func TestRequestPlannedVerifyCallSuspendsEndToEnd(t *testing.T) {
 		_, err := tx.Exec(`UPDATE items SET state='closed'`)
 		return err
 	})
-	id := fileFixtureRequest(t, f, "build", "", requestFence)
+	id := fileFixtureRequest(t, f, "build", "planned-build@v1", requestFence)
 	t0 := runGit(t, f.root, "rev-parse", TrunkRef)
 	base.firstHead = t0
 	transcript := filepath.Join(scratchUnderDurable(t), "session.jsonl")

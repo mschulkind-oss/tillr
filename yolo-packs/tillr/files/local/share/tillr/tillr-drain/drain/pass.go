@@ -2606,7 +2606,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				}
 			}
 			// A fork's base comes from staging its checkout, not from the trunk observation.
-			if d.Workflow != nil && d.NodeBaseSHA == "" && targetRow.Delivery.ActiveFork() == "" {
+			if d.Workflow != nil && d.NodeBaseSHA == "" && !evaluatorNode(d) && targetRow.Delivery.ActiveFork() == "" {
 				d.NodeBaseSHA = base
 			}
 			if d.Workflow != nil {
