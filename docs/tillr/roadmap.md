@@ -38,6 +38,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 
 | Decision | Owner of the question | Blocks |
 | :--- | :--- | :--- |
+| Whether a worker's surfaced outside-work items enforce default caps, how they enter the queue, whether `surface-and-block-self` bypasses full caps, and how preserved partial progress is handed back on auto-resume | [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) to [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4) | Slice 4 of worker outside-work surfacing in section 4; slices 1 to 3 do not wait |
 | Whether candidates keep landing while a heavy check is red on the trunk | [`OQ-TRM1`](../design/trunk-repair-on-moving-trunk.md#OQ-TRM1) | Task `s3` of entry 12; tasks `s1` and `s2` do not wait |
 | Whether a closed blocker releases the items it blocks | [`OQ-IP5`](../design/tillr-idea-pipeline.md#OQ-IP5) | Closing-blocker release on `blocked_by` items in entry 48 |
 | Whether an operator may edit the saved words of a set of open items in one command | [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) | Multi-item operator request-word edits in entry 43; slices 1 to 8 do not wait |
@@ -281,6 +282,19 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
 person who did not need to be asked.
+
+- [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](../design/tillr-worker-outside-work.md):
+  prioritized at the front of section 4 per the owner's 2026-12-01 direction so lanes hitting
+  broken prerequisites or out-of-scope defects have an immediate visible out mid-run and at run
+  end instead of hammering silently against a wall. Slices 1 through 3 (the shared
+  `item_followups` provenance table and open-item deduplication in `tools/tillr-item`, mid-run
+  `surface_work` plus run-end `outside_work` / `OUTSIDE-WORK:` / `SURFACE-BLOCK:` in
+  `tools/tillr-run`, and single-writer `tillr-drain` settlement with cycle/depth guards,
+  partial-progress snapshots, auto-resume, and `why`/`show`/Observatory visibility) wait on no
+  open question under explicit `[outside_work]` configuration; Slice 4 (default caps, queue
+  placement, cap bypass for self-blocks, and resumed-run snapshot handoff) waits on
+  [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) through
+  [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4).
 
 20. [Why the drain cannot yet run a night alone](../design/unattended-drain.md): eight structural
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
@@ -621,16 +635,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   settle whether offer checks use existing `tier: "fast"` declarations alone, an explicit
   `"offer": true` opt-in field, or `tier: "fast"` by default with `"offer": true | false`
   overrides.
-
-- **A running worker names work outside its item, and the drain files it once within an owner-set limit**
-  ([design](../design/tillr-worker-outside-work.md)). Listed here unplaced until the owner sets its
-  roadmap order above. Slices 1 through 3 (the shared `item_followups` provenance table and
-  open-item deduplication in `tools/tillr-item`, `outside_work` on `land` and `no_change` plus
-  `OUTSIDE-WORK:` on footer runs, and single-writer `tillr-drain` settlement with `held-at-limit`
-  surfacing) wait on no question under explicit `[outside_work]` configuration once placed; default
-  limit bounds and unattended queue placement wait on
-  [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) and
-  [`OQ-OW2`](../design/tillr-worker-outside-work.md#OQ-OW2).
 
 - **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
   ([design](../design/tillr-owed-live-proof.md),

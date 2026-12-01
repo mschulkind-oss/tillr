@@ -1,8 +1,8 @@
 ---
-title: "A running worker names work outside its item, and the drain files it once within an owner-set limit"
+title: "Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self"
 status: in-review
 stage: DESIGN
-updated: 2026-11-30
+updated: 2026-12-01
 tags:
   - tillr
   - drain
@@ -11,8 +11,8 @@ tags:
   - request
   - intake
   - design
-summary: "Gives a worker finishing its item a structured `outside_work` field on ending tools (`land`, `no_change`) and a matching `OUTSIDE-WORK:` footer block before `RESULT: done` so unrelated defects and follow-ups are named without editing unasked files or touching `.tillr/` from a lane. `tillr-drain` settles entries in one `store.WriteTx` via `item.RecordOutsideWork` and a shared `item_followups` provenance table (shared with request-amendment follow-ups), deduplicates against open items by canonical `dedup_key`, normalized title, and report digest without spending cap slots, and holds excess distinct reports as `held-at-limit` on item, run, CLI, and Observatory surfaces rather than dropping them."
-next: "Rule OQ-OW1 (default outside-work limit shape and ceiling) and OQ-OW2 (initial queue placement and readiness of worker-filed items); Slices 1 through 3 can build with explicit `[outside_work]` configuration under OQ-PR8 while compiled-in defaults and unattended queue placement wait on OQ-OW1 and OQ-OW2."
+summary: "Gives lane workers a first-class, repo- and language-agnostic out mid-run and at run end with two choices: surface-and-continue (file or attach to a deduplicated open item and keep working or finish) and surface-and-block-self (file or attach to a deduplicated open prerequisite item, preserve partial progress, park the current item cleanly as blocked_by that item without charging a fault, and auto-resume once it lands). `tillr-drain` settles every report in one `store.WriteTx` via `item.RecordOutsideWork` and a shared `item_followups` table, prevents transitive cycles and unbounded chains, and surfaces every relationship on `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory."
+next: "Rule OQ-OW1 (default outside-work limit shape and ceiling), OQ-OW2 (initial queue placement and readiness of worker-filed items), OQ-OW3 (whether surface-and-block-self bypasses automatic filing caps when full), and OQ-OW4 (how preserved partial progress is handed back on auto-resume); Slices 1 through 3 can build with explicit `[outside_work]` configuration under OQ-PR8 while compiled-in defaults, cap interaction, and auto-resume handoff wait on OQ-OW1 through OQ-OW4."
 depends-on:
   - ./landing-principles.md
   - ./landing-principles.md#5-only-verdicts-charge
@@ -29,6 +29,8 @@ depends-on:
   - ./tillr-intake-paths.md
   - ./tillr-intake-paths.md#4-one-field-records-the-door
   - ./tillr-landing-call.md
+  - ./tillr-ended-item-saves.md
+  - ./tillr-idea-pipeline.md#OQ-IP5
   - ./operator-decisions-inside-tillr.md
   - ./tillr-live-drain-config.md
   - ./tillr-vocabulary.md#5-the-words
@@ -38,64 +40,73 @@ vantage:
   status-chip: true
 ---
 
-# A running worker names work outside its item, and the drain files it once within an owner-set limit
+# Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self
 
-**Status:** 2026-11-30. Proposed; nothing of worker outside-work filing is built at `65fd8d131fa7` (`rg -n 'outside_work|OutsideWork|OUTSIDE-WORK|item_followups|request_followups' tools/` returns nothing on 2026-11-30; [`request.go`](../../tools/tillr-item/item/request.go) already stores `filed_by` and `dedup_key` on `request_words`, [`defect.go`](../../tools/tillr-drain/drain/defect.go) already files `OBSTACLE: tooling` defects, and [`amendment.go`](../../tools/tillr-item/item/amendment.go) registers `request_rewrite_calls`, `request_amendments`, and `request_criterion_replacements` while refusing `deferred_cases` as `deferral-not-built` pending Slice 5 of [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)). Every mechanism, schema, deduplication rule, limit disposition, and test contract below ([`D-OW1`](#D-OW1) through [`D-OW6`](#D-OW6) in the [Decision Ledger](#decision-ledger)) is recorded from an operator request as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). No owner ruling is claimed here; [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2) await the owner's ruling.
+**Status:** 2026-12-01. Proposed; nothing of worker outside-work surfacing is built at `3bd4570484dc` (`rg -n 'outside_work|OutsideWork|OUTSIDE-WORK|item_followups|request_followups' tools/` returns nothing on 2026-12-01; [`request.go`](../../tools/tillr-item/item/request.go) already stores `filed_by` and `dedup_key` on `request_words`, [`defect.go`](../../tools/tillr-drain/drain/defect.go) already files `OBSTACLE: tooling` defects, [`plan.go`](../../tools/tillr-drain/drain/plan.go) already promotes `blocked_by` and `item:<id>` blockers in `promoteBlockers`, [`ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) already snapshots uncommitted work to `refs/tillr/ended/<run>`, and [`amendment.go`](../../tools/tillr-item/item/amendment.go) registers `request_rewrite_calls`, `request_amendments`, and `request_criterion_replacements` while refusing `deferred_cases` as `deferral-not-built` pending Slice 5 of [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)). On 2026-12-01 the owner directed the two-choice requirement quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today); every mechanism, tool schema, deduplication rule, cycle/depth guard, limit disposition, visibility projection, and test contract below ([`D-OW1`](#D-OW1) through [`D-OW8`](#D-OW8) in the [Decision Ledger](#decision-ledger)) is recorded as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) await the owner's ruling.
 
-> **In short.** A worker that finishes its item and also spotted an unrelated defect or follow-up names it in a structured `outside_work` list on its ending call (`land` or `no_change`, or `OUTSIDE-WORK:` before `RESULT: done` on footer runs), never by calling `tillr item` from a lane. `tillr-drain` settles the list inside one `store.WriteTx` through a shared `item_followups` provenance table, deduplicates against open items without spending cap slots, and keeps reports made past the owner's limit visible as `held-at-limit` rather than dropping them or delaying the reporting candidate.
+> **In short.** A lane worker that discovers broken work outside its item has an immediate, repo- and language-agnostic out — mid-run via `surface_work` or at run end — with two explicit choices: **surface-and-continue** (file or attach to a deduplicated open item and keep working or finish) or **surface-and-block-self** (file or attach to a deduplicated open prerequisite item, preserve partial progress, park cleanly as `blocked_by` that item without charging a fault, and auto-resume once it lands). `tillr-drain` settles every call atomically in one `store.WriteTx` through a shared `item_followups` table, enforces transitive cycle and chain-depth bounds, and projects every surfaced item and self-blocked relationship directly onto `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory.
 
-**Why it matters.** Observed in a consumer repository on 2026-11-26: without a structured worker channel, either the operating agent reads run reports and files follow-ups by hand ([`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)), or a consumer wraps `tillr item list` and `tillr item request` in a lane-side shell helper that reaches across the worker store boundary.
+**Why it matters.** Without a clean worker-side out, a lane that hits a broken prerequisite or out-of-scope defect is forced either to edit unasked files (violating scope), pierce `.tillr/` from a lane, or hammer against a failing wall out of sight until its run burns out.
 
-**The shape.** One optional `outside_work` array on run endings ([§2](#2-how-a-running-worker-names-outside-work)), one single-writer settlement step in `tillr-drain` calling `item.RecordOutsideWork` over a shared `item_followups` table ([§3](#3-who-files-it-and-how-provenance-shares-records-with-amendment-follow-ups)), and deterministic open-item deduplication plus `held-at-limit` retention under `[outside_work]` ([§4](#4-duplicate-rule-against-open-items-and-behavior-past-the-owners-limit)).
+**The shape.** One suspending `surface_work` tool (mid-run) plus `outside_work` on `land`/`no_change` and `OUTSIDE-WORK:`/`SURFACE-BLOCK:` footers ([§2](#2-how-a-running-worker-surfaces-outside-work)), one single-writer settlement path in `tillr-drain` over a shared `item_followups` table with cycle-safe `blocked_by` + `refs/tillr/ended/<run>` preservation ([§3](#3-who-files-it-provenance-and-self-block-lifecycle)), and deterministic open-item deduplication, `[outside_work]` limits, and full status-surface visibility ([§4](#4-deduplication-against-open-items-limits-and-visibility-across-surfaces)).
 
-**Cost.** Optional `outside_work` fields on ending adapters and footer extraction, one `item_followups` table in `tools/tillr-item/item/` shared with [`tillr-request-amendment.md`](./tillr-request-amendment.md) Slice 5, one internal package `tools/tillr-drain/internal/outsidework/` respecting [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go), `[outside_work]` settings in [`.tillr.toml`](../../.tillr.toml), and CLI/Observatory read and promotion faces. Zero extra model runs and zero delay on the reporting candidate.
+**Cost.** One suspending tool (`surface_work`) and optional `outside_work` fields across `pi`, `claude`, `native`, and footer extraction, one `item_followups` table in `tools/tillr-item/item/` shared with [`tillr-request-amendment.md`](./tillr-request-amendment.md) Slice 5, one internal package `tools/tillr-drain/internal/outsidework/` respecting [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go), `[outside_work]` settings in [`.tillr.toml`](../../.tillr.toml), release recognition in [`trunk_release.go`](../../tools/tillr-drain/drain/trunk_release.go), and CLI/Observatory read and promotion faces. Zero extra model runs on the happy path.
 
-**Start at** [§3](#3-who-files-it-and-how-provenance-shares-records-with-amendment-follow-ups) for the shared `item_followups` record, then [§4](#4-duplicate-rule-against-open-items-and-behavior-past-the-owners-limit) for open-item deduplication and limit handling.
+**Start at** [§2](#2-how-a-running-worker-surfaces-outside-work) for the two-choice worker contract, then [§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7) for cycle-safe self-blocking and auto-resume.
 
-**Needs your ruling:** [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2) (plus six designer's decisions [`D-OW1`](#D-OW1) to [`D-OW6`](#D-OW6) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
+**Needs your ruling:** [`OQ-OW1`](#OQ-OW1), [`OQ-OW2`](#OQ-OW2), [`OQ-OW3`](#OQ-OW3), and [`OQ-OW4`](#OQ-OW4) (plus eight designer's decisions [`D-OW1`](#D-OW1) to [`D-OW8`](#D-OW8) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
 
-**Reads with:** [request amendment](./tillr-request-amendment.md) and [its companion plan](./tillr-request-amendment-plan.md) (whose deferred-case follow-ups share `item_followups` while keeping distinct closing rules), [intake paths](./tillr-intake-paths.md) (the `request` door and `intake_source`), [the landing call](./tillr-landing-call.md) (`land` and `no_change` offers), [operator decisions inside tillr](./operator-decisions-inside-tillr.md) (removing manual report-reading work), [live drain capacity](./tillr-live-drain-config.md) (runtime config overrides), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
+**Reads with:** [request amendment](./tillr-request-amendment.md) and [its companion plan](./tillr-request-amendment-plan.md) (whose deferred-case follow-ups share `item_followups` while keeping distinct closing rules), [ended-item saves](./tillr-ended-item-saves.md) (`refs/tillr/ended/<run>` partial-progress snapshots), [intake paths](./tillr-intake-paths.md) (the `request` door and `intake_source`), [the landing call](./tillr-landing-call.md) (`land`, `no_change`, and suspending `call.offered` / `call.answered` transport), [idea pipeline](./tillr-idea-pipeline.md) ([`OQ-IP5`](./tillr-idea-pipeline.md#OQ-IP5) on closed blockers), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [live drain capacity](./tillr-live-drain-config.md), [landing principles](./landing-principles.md), and [authority, not approval](../reference/authority-not-approval.md).
 
-**Words.** **Item**, **run**, **lane**, **seat**, **candidate**, **verdict**, and **whale** (**operator**) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). **Filed request**, **amendment**, **left-undone list**, **deferred case**, and **follow-up** keep their definitions in [request amendment](./tillr-request-amendment.md). Three terms are coined here:
+**Words.** **Item**, **run**, **lane**, **seat**, **candidate**, **verdict**, and **whale** (**operator**) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). **Filed request**, **amendment**, **left-undone list**, **deferred case**, and **follow-up** keep their definitions in [request amendment](./tillr-request-amendment.md). Four terms are coined here:
 
-- **Outside-work report** *(coined here)*: a structured entry attached to a finished worker run naming a defect or follow-up outside the reporting item's own scope. It is not an `OBSTACLE: tooling` report (which blocks the reporting item on a broken tool) and not a `left_undone` entry (which names an unbuilt part of the reporting item's own request).
-- **Follow-up provenance link** *(coined here)*: an append-only row in `item_followups` recording which source item and run (or design amendment) originated or corroborated a follow-up report, its deduplication key, and its disposition. It is not a `blocked_by` or `after` scheduling edge in `item_edges`.
-- **Held-at-limit report** *(coined here)*: a distinct outside-work report recorded in `item_followups` with `disposition = "held-at-limit"` and `target_item_id = NULL` because filing it would exceed the owner's configured outside-work limit. It is kept in the store and shown on item, run, CLI, and Observatory surfaces until promoted or dismissed; it is never dropped.
+- **Outside-work report** *(coined here)*: a structured entry emitted by a lane worker (mid-run or at run end) naming a broken prerequisite, defect, or follow-up outside the reporting item's own scope. It is not a `left_undone` entry (which names an unbuilt part of the reporting item's own request) and not an `OBSTACLE: tooling` report (which is restricted to a broken harness or tool binary).
+- **Self-block** *(coined here)*: a worker choosing `mode = "block"` (`surface-and-block-self`), asking `tillr-drain` to file or attach to a deduplicated open prerequisite item, record `blocked_by` + `waiting_on = "item:<target_id>"`, snapshot any partial work, and park the current item cleanly until that prerequisite lands. It is not a run failure or fault.
+- **Follow-up provenance link** *(coined here)*: an append-only row in `item_followups` recording which source item and run (or design amendment) originated or corroborated a report, its mode (`continue` or `block`), its deduplication key, and its disposition. By itself it is provenance, not a scheduling edge; only `mode = "block"` also writes a `blocked_by` row in `item_edges`.
+- **Held-at-limit report** *(coined here)*: a distinct outside-work report recorded in `item_followups` with `disposition = "held-at-limit"` and `target_item_id = NULL` because automatic filing would exceed the owner's configured `[outside_work]` limit. It is kept in the store and shown on item, run, CLI, and Observatory surfaces until promoted or dismissed; it is never dropped.
 
 ---
 
-## 1. The 2026-11-26 Observation and What Exists Today
+## 1. Why Workers Need a Two-Choice Out, and What Exists Today
 
-On 2026-11-26, a consumer repository hit a recurring gap: a worker finishing its assigned item discovered an unrelated defect or follow-up elsewhere in the tree. Standard request criterion `c1` (`requestCriteria` in [`request.go`](../../tools/tillr-item/item/request.go)) rightly forbids fixing unasked work inside the item's own commit (*"nothing the words do not ask for is changed"*), and the worker's deny-list forbids touching `.tillr/` from a lane worktree. Without a structured channel, the worker could only mention the finding in prose, leaving the operating agent to read every finished report and run `tillr item request` by hand — or tempting consumers to wrap `tillr item list` and `tillr item request` in a lane shell script that pierces the store boundary.
+Two field observations motivate this unified design:
 
-Several neighboring pieces already exist in the tree (`65fd8d131fa7`), and none covers a worker that *succeeded* on its own item and also found unrelated work:
+1. **2026-11-26 (surface-and-continue gap):** A worker finishing its assigned item discovered an unrelated defect elsewhere in the tree. Standard request criterion `c1` (`requestCriteria` in [`request.go`](../../tools/tillr-item/item/request.go)) rightly forbids editing unasked files inside the item's commit (*"nothing the words do not ask for is changed"*), and the lane deny-list forbids touching `.tillr/`. Without a structured channel, the worker could only mention the finding in prose, forcing the operating agent to read every run report and run `tillr item request` by hand — or tempting consumers to wrap `tillr item` in a lane-side shell helper that pierces the store boundary.
+2. **2026-12-01 (owner direction — two choices and an immediate out):**
 
-| Mechanism | Where it lives | What it handles | Why it does not cover outside work |
+   > "did we file somethign to let lanes surface things tha tneed work? they should have twp choices, curface and continue, or surface and block themselves on the item. we have too many situations where lanes have no 'out' when they see things that are broken and they are just then forced to hammer their head against a wall, with their hammering hidden from sight"
+   > — Owner direction, 2026-12-01
+
+   When a lane discovers a broken prerequisite or out-of-scope defect *while working*, waiting until run end (`land` / `no_change`) is useless: the worker cannot finish its item while the prerequisite is broken, and `OBSTACLE: tooling` covers only a defective harness or tool binary. With no explicit `surface-and-block-self` out, the worker keeps retrying in a loop invisible to the operator and the board.
+
+Several neighboring mechanisms exist in the tree (`3bd4570484dc`), and none provides a general, language-agnostic two-choice worker out:
+
+| Mechanism | Where it lives | What it handles | Why it does not cover worker surfacing |
 | :--- | :--- | :--- | :--- |
-| **`FileRequest` provenance and `--dedup-key`** | [`request.go`](../../tools/tillr-item/item/request.go), [`show.go`](../../tools/tillr-item/item/show.go) | Writes `request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit)` in one `store.Tx`; `findOpenByDedupKey` deduplicates `<rule_id>:<cause_key>` against open items (`isOpenState`) while letting closed items re-file | Callable by the CLI and internal Go callers, never directly by a lane worker; does not match open items whose title matches without a shared `dedup_key`, does not record multi-run origin rows, and enforces no worker flood limit |
-| **`OBSTACLE: tooling` defect filing** | `fileDefectItem` in [`defect.go`](../../tools/tillr-drain/drain/defect.go) | Computes `DefectItemIDFor(command, paths)`, files or attaches one `defect-<hash>` item (`drain.fixer-attached`), and holds the reporting item behind `writeBlockedByEdge` | Requires the worker to fail its run (`RESULT: blocked`) and blocks the reporting item until the defect lands |
-| **Worker `left_undone` list** | [Request amendment §7.2](./tillr-request-amendment.md#72-the-left-undone-list) (Task `s4` in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md), not yet built) | Carries sentences or criteria *of the worker's own request* that hit a flaw (`F1`, `F2`, `F3`, `F7`), routing the candidate to `design` before `verify` | Scoped to the current item's own words (`readings[].quote` must match `request_words` byte-for-byte), and holds the candidate for a `design` turn before verification |
-| **Amendment `deferred_cases` follow-ups** | [Request amendment §6.2](./tillr-request-amendment.md#62-deferring-a-case) (Task `s5` in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md); [`amendment.go`](../../tools/tillr-item/item/amendment.go) currently refuses `deferred_cases` with `deferral-not-built`) | The `design` seat carves named cases out of an oversized/unbounded request and files follow-up requests in the amendment's `store.Tx`; only the owner releases one | Carves scope *out of* what was asked on the current item; holds parent rollup at `"landed; K of N deferred cases landed"` until every deferred case lands |
-| **Worker `outside_work` (this design)** | Ending adapters + `tools/tillr-item/item/` + `tools/tillr-drain/internal/outsidework/` | A worker finishing its run (`land`, `no_change`, or `RESULT: done`) reports unrelated defects or follow-ups; `tillr-drain` files at most one open item per distinct report within the owner's limit | Never blocks, holds, re-routes, or delays the reporting item's candidate, verification, gate, or landing |
+| **`FileRequest` provenance and `--dedup-key`** | [`request.go`](../../tools/tillr-item/item/request.go), [`show.go`](../../tools/tillr-item/item/show.go) | Writes `request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit)` in one `store.Tx`; `findOpenByDedupKey` deduplicates `<rule_id>:<cause_key>` against open items (`isOpenState`) | Callable by CLI and internal Go callers, never directly by a lane worker; does not match open titles without a shared `dedup_key`, does not record multi-run origins, and enforces no worker flood limit |
+| **`OBSTACLE: tooling` defect filing** | `fileDefectItem` and `holdBehindDefect` in [`defect.go`](../../tools/tillr-drain/drain/defect.go) | Computes `DefectItemIDFor(command, paths)`, files or attaches one `defect-<hash>` item, and holds the reporting item via `writeBlockedByEdge` | Scoped only to a broken command/tool binary (`COMMAND` + `PATHS`), requires `RESULT: blocked`, cannot be used for `surface-and-continue`, and `writeBlockedByEdge` checks only a direct 2-node reverse edge rather than full transitive cycles |
+| **Worker `left_undone` list** | [Request amendment §7.2](./tillr-request-amendment.md#72-the-left-undone-list) (Task `s4` in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md), not yet built) | Carries sentences or criteria *of the worker's own request* that hit a flaw (`F1`, `F2`, `F3`, `F7`), routing the candidate to `design` before `verify` | Scoped to the current item's own words (`readings[].quote` must match `request_words` byte-for-byte), and holds the candidate for a `design` turn |
+| **Amendment `deferred_cases` follow-ups** | [Request amendment §6.2](./tillr-request-amendment.md#62-deferring-a-case) (Task `s5` in [`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md); [`amendment.go`](../../tools/tillr-item/item/amendment.go) currently refuses `deferred_cases` as `deferral-not-built`) | The `design` seat carves named cases out of an oversized request and files follow-up requests in the amendment's `store.Tx` | Carves scope *out of* the current item; holds parent rollup at `"landed; K of N deferred cases landed"` until every deferred case lands |
+| **Worker surfacing (this design)** | `surface_work` tool + ending adapters + `tools/tillr-item/item/` + `tools/tillr-drain/internal/outsidework/` | Works **mid-run** and **at run end** with two explicit choices: `surface-and-continue` (`mode = "continue"`) and `surface-and-block-self` (`mode = "block"`) | Repo- and language-agnostic; deduplicates across concurrent lanes, prevents cycles/infinite chains, preserves partial progress, and never charges a worker fault |
 
 ---
 
-## 2. How a Running Worker Names Outside Work
+## 2. How a Running Worker Surfaces Outside Work
 
-*Designer's decision ([`D-OW1`](#D-OW1), from an operator request); the owner may overturn this.*
+*Designer's decision ([`D-OW1`](#D-OW1), implementing the owner's 2026-12-01 direction); the owner may overturn this.*
 
 ### 2.1 One structured entry shape (`OutsideWorkEntry`)
 
-Whether a run ends through a suspending tool call or a report footer, each outside-work report decodes to the same JSON object:
+The contract is completely repository- and language-agnostic: it names no language, test runner, or repository layout. Whether invoked mid-run via `surface_work`, attached to `land` / `no_change`, or emitted in a footer block, every surfaced report decodes to the same `OutsideWorkEntry` JSON object:
 
 ```json
 {
-  "title": "tillr-gate runner drops stderr snippet when a check times out with zero stdout",
-  "words": "Observed while reading tools/tillr-gate/runner.go: when a check hits timeout_ms with empty stdout and non-empty stderr, buildFailureSummary reads only stdoutBuf and writes an empty summary line. Preserve the last 4 KiB of stderrBuf on timeout and add a unit test in runner_test.go.",
-  "cause_key": "tools/tillr-gate/runner.go:timeout-empty-stdout",
-  "paths": ["tools/tillr-gate/runner.go", "tools/tillr-gate/runner_test.go"],
+  "title": "Configuration parser drops trailing comments on multi-line blocks",
+  "words": "Observed while integrating the settings loader: parsing a multi-line block with a trailing inline comment in src/config/parser.ext fails with an unexpected-EOF error instead of returning the parsed value. Reproduce with the parser unit test on a multi-line block ending in a comment, fix the lexer state transition, and add a regression test.",
+  "cause_key": "src/config/parser.ext:multiline-trailing-comment-eof",
+  "paths": ["src/config/parser.ext", "tests/config/parser_test.ext"],
   "criteria": [
-    "Timed-out checks with empty stdout and non-empty stderr retain the bounded stderr tail in the recorded check summary."
+    "Multi-line blocks ending with an inline comment parse without unexpected-EOF errors and are covered by a regression test."
   ],
   "seat": "build"
 }
@@ -104,50 +115,91 @@ Whether a run ends through a suspending tool call or a report footer, each outsi
 Field rules and bounds:
 
 - **`title`** (`string`, required): trimmed single-line summary, `1..200` UTF-8 bytes, containing no `\r` or `\n` and no literal `{{` placeholder (matching `normalizeRequest` in [`request.go`](../../tools/tillr-item/item/request.go)).
-- **`words`** (`string`, required): self-contained problem statement and evidence (file paths, symbols, or command and observed output), `1..16384` UTF-8 bytes (`16 KiB`), non-whitespace (`IdeaHash` valid).
+- **`words`** (`string`, required): self-contained problem statement and concrete evidence (file paths, symbols, or command and observed output), `1..16384` UTF-8 bytes (`16 KiB`), non-whitespace (`IdeaHash` valid).
 - **`cause_key`** (`string`, optional): compact stable identifier of the underlying fault (`1..160` ASCII graphic characters after trim, no whitespace or newlines), such as `<path>:<symptom>`. When present, `RecordOutsideWork` prefixes it with the reserved namespace `outside-work:` to form `dedup_key = "outside-work:<cause_key>"`, satisfying `FileRequest`'s `<rule_id>:<cause_key>` check without colliding with `tillr-watch` rule IDs. When omitted, `dedup_key` defaults to `"outside-work:title-" + sha256_12(normTitle(title))`.
 - **`paths`** (`[]string`, optional, `0..32` entries): cleaned repository-relative paths (`filepath.ToSlash`, no leading `/`, no `..` segment) stored on `item_followups.paths_json` for inspection and search. `RequestFiling.Paths` stays `nil` because per-item path fences are retired ([`tillr-intake-paths.md` §1](./tillr-intake-paths.md#1-the-shape-every-door-ends-in)).
 - **`criteria`** (`[]string`, optional, `0..4` entries, `1..500` UTF-8 bytes each, single-line, no `{{`): appended after the four standard request criteria (`MaxRequestCriteria = 8` in [`request.go`](../../tools/tillr-item/item/request.go)).
-- **`seat`** (`string`, optional, `"build"` or `"design"`, default `"build"`): target seat for the filed request (`SeatExplicit = true` when `"design"` is named explicitly, selecting `RequestDefaultWorkflow["design"] = "scouted-design@v1"`). Workers cannot set `express`, `rank`, `workflow`, or `blocked_by`.
-- **Array bound:** `0..16` entries per ending call (`MaxOutsideWorkPerCall = 16`), so a single malformed or runaway tool payload is bounded in memory and store size even before the owner's filing limit is checked.
+- **`seat`** (`string`, optional, `"build"` or `"design"`, default `"build"`): target seat for the filed request (`SeatExplicit = true` when `"design"` is named explicitly, selecting `RequestDefaultWorkflow["design"] = "scouted-design@v1"`). Workers cannot set `express`, `rank`, `workflow`, or arbitrary `blocked_by` targets.
+- **Additional fields on `surface_work` and `SURFACE-BLOCK:`:**
+  - **`mode`** (`string`, required on `surface_work`): `"continue"` (`surface-and-continue`) or `"block"` (`surface-and-block-self`).
+  - **`block_reason`** (`string`, optional, `1..200` UTF-8 bytes, single-line; used only when `mode == "block"`): explains why the current item cannot proceed until the surfaced prerequisite lands. Defaults to `title` when omitted.
+- **Array bound at run end:** `0..16` entries per `land` / `no_change` / `OUTSIDE-WORK:` call (`MaxOutsideWorkPerCall = 16`). Mid-run `surface_work` submits one entry per call (so each call yields one unambiguous `disposition` and `target_item_id`) and is bounded by the same `MaxOutsideWorkPerCall = 16` total calls per run.
 
 ### 2.2 Symmetric transport across suspending ending tools and footer harnesses
 
-1. **Suspending ending tools (`EndingCallSuspends` — `pi`, `claude`, `native`):**
+Workers have both choices **mid-run** (so a lane never has to keep hammering after hitting a broken prerequisite) and **at run end**:
+
+1. **Mid-run suspending tool (`surface_work` on `EndingCallSuspends` — `pi`, `claude`, `native`):**
+   - Registered beside `land`, `no_change`, and `obstacle` in the `pi`, `claude`, and `native` run adapters, reusing the exact suspending-call transport (`landing-offer.json` / `landing-answer.json`, `call.offered` / `call.answered` / `call.delivered` in [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go)) with `tool: "surface_work"`.
+   - **Pre-park validation:** Before writing `landing-offer.json` in `run.DurableDir`, the adapter validates `mode`, every `OutsideWorkEntry` field ([§2.1](#21-one-structured-entry-shape-outsideworkentry)), and that `normTitle(title)` does not equal the current item's own normalized title. Any schema error returns an immediate local tool error (`RefusalError` / `isError: true`) in-turn without parking or touching the drain.
+   - **When `mode == "continue"` (mid-run `surface-and-continue`):**
+     - `tillr-drain` detects `call.offered` with `tool: "surface_work"` and `mode: "continue"`, settles the entry via `outsidework.SettleSurfaceCall` (`item.RecordOutsideWork` inside one `store.WriteTx`), and immediately writes `landing-answer.json` (`call.answered`) with:
+
+       ```json
+       {
+         "call_id": "...",
+         "kind": "surfaced",
+         "mode": "continue",
+         "disposition": "filed",
+         "target_item_id": "item-request-...",
+         "followup_link_id": "fup-...",
+         "matched_by": ""
+       }
+       ```
+
+     - The drain resumes the same worker session in-turn with that tool result. Zero candidate intake, zero gate run, and zero fault/attempt charge occur; the worker sees the exact `target_item_id` (or `disposition: "held-at-limit"`) and keeps working on its own item.
+   - **When `mode == "block"` (mid-run `surface-and-block-self`):**
+     - `tillr-drain` settles the entry and runs the cycle + chain-depth checks ([§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7)) inside one `store.WriteTx`.
+     - If the block is **refused** (would create a cycle or exceed `max_block_chain_depth`), `tillr-drain` appends `item.outside-work-block-refused` and returns `landing-answer.json` with `kind: "refused"` naming the cycle path or chain-depth ceiling so the worker resumes in-turn and can either call `surface_work(mode="continue")`, report an `obstacle`, or keep working.
+     - If the block is **accepted**, `tillr-drain` wires `blocked_by` + `waiting_on`, preserves any partial lane progress ([§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7)), records `call.closed` with terminal outcome `parked-on-blocker` (zero failure or fault charged), and releases the lane cleanly so the drain can dispatch the prerequisite immediately.
+2. **Run-end `surface-and-continue` on `land` and `no_change` (`EndingCallSuspends`):**
    - `land` ([`land.ts`](../../tools/tillr-run/backends/pi/land.ts), [`landing.go`](../../tools/tillr-run/claude/landing.go), [`ending.go`](../../tools/tillr-run/native/ending.go)) and `no_change` ([`no_change.ts`](../../tools/tillr-run/backends/pi/no_change.ts), [`landing.go`](../../tools/tillr-run/claude/landing.go), [`ending.go`](../../tools/tillr-run/native/ending.go)) accept an optional `outside_work?: OutsideWorkEntry[]` parameter (alongside `left_undone` on `land` when Amendment Slice 4 lands).
-   - **Pre-park validation:** Before writing `landing-offer.json` in the run's durable directory (`run.DurableDir`), the adapter validates every `OutsideWorkEntry` against [§2.1](#21-one-structured-entry-shape-outsideworkentry) and checks that `normTitle(entry.title)` does not equal the current item's own normalized title. Any schema error returns a synchronous local tool error (`RefusalError` / `isError: true`) in-turn naming the offending index and field so the worker fixes the call immediately without parking or burning a gate run.
-   - **Persistence in the offer record:** Validated entries are written into `landing-offer.json` under `"outside_work"` and carried on `landingOffer` (`OutsideWork []OutsideWorkEntry`) in [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) (`equalOffer` includes `OutsideWork`, and `call.offered` records the exact offered payload).
-2. **Non-suspending footer harnesses (`EndingFooter` — compatibility mode and read-only `scout`, `verify`, or `test-run` runs):**
-   - Worker brief templates ([`brief-template.md`](../../tools/tillr-run/backends/brief-template.md), [`brief-template-non-landing.md`](../../tools/tillr-run/backends/brief-template-non-landing.md), [`config/tillr/brief-template.md`](../../config/tillr/brief-template.md)) document an optional `OUTSIDE-WORK:` JSON array block placed above the final `RESULT: done` line:
+   - Validated pre-park against [§2.1](#21-one-structured-entry-shape-outsideworkentry), persisted in `landing-offer.json` (`landingOffer.OutsideWork`, included in `equalOffer` and `call.offered`), and settled with `mode = "continue"` without blocking or delaying the candidate.
+3. **Non-suspending footer harnesses (`EndingFooter` — compatibility mode and read-only `scout`, `verify`, or `test-run` runs):**
+   - Worker brief templates ([`brief-template.md`](../../tools/tillr-run/backends/brief-template.md), [`brief-template-non-landing.md`](../../tools/tillr-run/backends/brief-template-non-landing.md), [`config/tillr/brief-template.md`](../../config/tillr/brief-template.md)) document two optional footer blocks:
+     - **`OUTSIDE-WORK:`** (JSON array, `mode = "continue"`) placed above `RESULT: done`:
 
-     ```text
-     OUTSIDE-WORK:
-     [{"title":"...","words":"...","cause_key":"..."}]
-     RESULT: done
-     ```
+       ```text
+       OUTSIDE-WORK:
+       [{"title":"...","words":"...","cause_key":"..."}]
+       RESULT: done
+       ```
 
-   - [`report.go`](../../tools/tillr-run/extract/report.go) extracts `OUTSIDE-WORK:` when the terminal line is `RESULT: done`. Because a footer process has already exited when `tillr-drain` reads its output, a malformed `OUTSIDE-WORK:` block or invalid entry **never** invalidates `RESULT: done` or holds the committed candidate: `tillr-drain` appends `item.outside-work-malformed` with `(source_item_id, source_run_id, error, raw_excerpt)`, skips the malformed entry, and continues judging and landing the candidate.
-3. **Excluded on `obstacle` (`RESULT: blocked`):**
-   - `obstacle` ([`obstacle.ts`](../../tools/tillr-run/backends/pi/obstacle.ts)) and `RESULT: blocked` footers ([`read.go`](../../tools/tillr-drain/obstacles/read.go)) do **not** accept `outside_work`. A blocked worker has not finished its item; if a broken tool stopped it, `OBSTACLE: tooling` is the channel that files the repair and holds the item behind it. Any `OUTSIDE-WORK:` text above `RESULT: blocked` is ignored.
-4. **Strict non-interference with the reporting item:**
-   - Settling `outside_work` never adds a `blocked_by` or `after` edge in `item_edges`, never routes the reporting candidate to `design` before `verify`, never alters `gate.verdict`, and never delays `tools/tillr-land`.
+       A malformed `OUTSIDE-WORK:` block never invalidates `RESULT: done` or holds the candidate: `tillr-drain` appends `item.outside-work-malformed` with `(source_item_id, source_run_id, error, raw_excerpt)`, skips the malformed entry, and continues judging and landing the candidate.
+     - **`SURFACE-BLOCK:`** (single JSON object with `OutsideWorkEntry` + optional `block_reason`, `mode = "block"`) placed above `RESULT: blocked` (with no `OBSTACLE:` header):
+
+       ```text
+       SURFACE-BLOCK:
+       {"title":"...","words":"...","cause_key":"...","block_reason":"..."}
+       RESULT: blocked
+       ```
+
+       [`report.go`](../../tools/tillr-run/extract/report.go) extracts `SURFACE-BLOCK:` when the terminal line is `RESULT: blocked` and routes it to the same `outsidework.SettleSurfaceBlock` path as `surface_work(mode="block")`. Because the process has already exited, a malformed `SURFACE-BLOCK:` block (or a cycle/depth refusal on a footer run) records `item.outside-work-malformed` or `item.outside-work-block-refused` and falls back to normal missing-obstacle handling rather than silently dropping the report.
+4. **Excluded on `obstacle`:**
+   - `obstacle` ([`obstacle.ts`](../../tools/tillr-run/backends/pi/obstacle.ts)) and `OBSTACLE:` footers ([`read.go`](../../tools/tillr-drain/obstacles/read.go)) do **not** accept `outside_work`. If a broken tool stopped the worker, `OBSTACLE: tooling` files the tool repair; if a broken prerequisite in the codebase stopped the worker, `surface_work(mode="block")` / `SURFACE-BLOCK:` is the channel. Any `OUTSIDE-WORK:` text above `OBSTACLE:` + `RESULT: blocked` is ignored.
+5. **Strict non-interference and zero fault penalty:**
+   - `surface-and-continue` never adds a `blocked_by` or `after` edge, never routes the candidate to `design`, never alters `gate.verdict`, and never delays `tools/tillr-land`.
+   - `surface-and-block-self` never increments failure/fault counters or records a refusal against the reporting worker ([Landing Principle 5](./landing-principles.md#5-only-verdicts-charge)).
 
 ---
 
-## 3. Who Files It, and How Provenance Shares Records with Amendment Follow-Ups
+## 3. Who Files It, Provenance, and Self-Block Lifecycle
 
-*Designer's decisions ([`D-OW2`](#D-OW2) and [`D-OW3`](#D-OW3), from an operator request); the owner may overturn either.*
+*Designer's decisions ([`D-OW2`](#D-OW2), [`D-OW3`](#D-OW3), and [`D-OW7`](#D-OW7)); the owner may overturn any of them.*
 
 ### 3.1 Single writer: `tillr-drain` files via `item.RecordOutsideWork` (`D-OW2`)
 
-- **Workers never touch `.tillr/`.** Calling `tillr item request` or `tillr item apply` from inside a lane remains forbidden by the brief and lane shims.
-- **Trigger and package boundary:** When `intakeLandingOffer` in [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) records a new `call.offered` for `land` or `no_change` carrying `len(offer.OutsideWork) > 0`, or when terminal run settlement settles a `RESULT: done` footer run carrying parsed `OutsideWork` entries, `tillr-drain` invokes `outsidework.SettleRun` in a dedicated internal package `tools/tillr-drain/internal/outsidework/` (`// tillr-arch: layer=0`, bridged through `<= 10`-line wrappers in `tools/tillr-drain/drain/outsidework_bridge.go` with **zero** new fields and **zero** new mutexes on `struct Loop` so `TestArchitecture` in [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go) stays green).
-- **Zero filesystem I/O inside `WriteTx`:** Before opening `store.WriteTx`, `outsidework.SettleRun` runs `item.RequestWorkflowCheck(root, workflow)` for every distinct target seat/workflow (`"single-worker@v1"` for `"build"`, `"scouted-design@v1"` for `"design"`), honoring [`request.go`](../../tools/tillr-item/item/request.go) and [`tillr-store-contention.md`](../reference/tillr-store-contention.md).
-- **Atomic transaction:** Inside one `store.WriteTx` (`BEGIN IMMEDIATE`), `item.RecordOutsideWork` processes the run's entries in index order. When filing a net-new item, it calls `item.FileRequest` in that same transaction with:
+- **Workers never touch `.tillr/`.** Calling `tillr item request`, `tillr item dep`, or `tillr item apply` from inside a lane remains forbidden by the brief and lane shims.
+- **Trigger and package boundary:** `tillr-drain` invokes `tools/tillr-drain/internal/outsidework/` (`// tillr-arch: layer=0`, bridged through `<= 10`-line wrappers in `tools/tillr-drain/drain/outsidework_bridge.go` with **zero** new fields and **zero** new mutexes on `struct Loop` so `TestArchitecture` in [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go) stays green) on three triggers:
+  1. `intakeLandingOffer` in [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) observes `call.offered` with `tool == "surface_work"` (mid-run `continue` or `block`).
+  2. `intakeLandingOffer` observes `call.offered` for `land` or `no_change` carrying `len(offer.OutsideWork) > 0`.
+  3. Terminal footer run settlement observes `OUTSIDE-WORK:` (on `RESULT: done`) or `SURFACE-BLOCK:` (on `RESULT: blocked`).
+- **Zero filesystem I/O inside `WriteTx`:** Before opening `store.WriteTx`, `outsidework` runs `item.RequestWorkflowCheck(root, workflow)` for every distinct target seat/workflow (`"single-worker@v1"` for `"build"`, `"scouted-design@v1"` for `"design"`), honoring [`request.go`](../../tools/tillr-item/item/request.go) and [`tillr-store-contention.md`](../reference/tillr-store-contention.md).
+- **Atomic transaction:** Inside one `store.WriteTx` (`BEGIN IMMEDIATE`), `item.RecordOutsideWork` processes entries in index order. When filing a net-new item, it calls `item.FileRequest` in that same transaction with:
   - `FiledBy = fmt.Sprintf("worker:%s/%s", sourceItemID, sourceRunID)`
   - `By = "tillr-drain"`, `Via = "outside-work"`
-  - `intake_source = "request"` (matching [`tillr-intake-paths.md` §4](./tillr-intake-paths.md#4-one-field-records-the-door) `D-IN2`, where requests filed by `triage`, an idea turn, or a follow-up share the `request` door and record their specific origin in `filed_by` and side tables)
-  - `Ordinary = true` (never `express`), `BlockedBy = nil`, `AfterItems = nil`
+  - `intake_source = "request"` (matching [`tillr-intake-paths.md` §4](./tillr-intake-paths.md#4-one-field-records-the-door) `D-IN2`)
+  - `Ordinary = true` (never `express` on the stored item; `promoteBlockers` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) grants temporary express standing while an express item waits on it), `BlockedBy = nil`, `AfterItems = nil`
   - Destination and initial state governed by the owner's ruling on [`OQ-OW2`](#OQ-OW2).
 
 ### 3.2 Shared `item_followups` provenance table (`D-OW3`)
@@ -160,6 +212,9 @@ CREATE TABLE IF NOT EXISTS item_followups (
     source_item_id   TEXT NOT NULL REFERENCES items(item_id),
     source_run_id    TEXT NOT NULL,
     origin_kind      TEXT NOT NULL, -- 'worker-outside-work' | 'amendment-deferred' | 'amendment-remaining'
+    mode             TEXT NOT NULL DEFAULT 'continue', -- 'continue' | 'block'
+    block_reason     TEXT NOT NULL DEFAULT '',
+    saved_ref        TEXT NOT NULL DEFAULT '',
     amendment_id     TEXT NOT NULL DEFAULT '',
     entry_seq        INTEGER NOT NULL DEFAULT 0,
     entry_hash       TEXT NOT NULL,
@@ -188,33 +243,59 @@ How the two writers share `item_followups` without conflating their invariants:
 
 | Property | `origin_kind = 'worker-outside-work'` | `origin_kind IN ('amendment-deferred', 'amendment-remaining')` |
 | :--- | :--- | :--- |
-| **Writer** | `item.RecordOutsideWork` called by `tillr-drain` on worker run settlement (or `tillr item outside-work file\|dismiss`) | `item.RecordAmendment` called by `tillr-drain` on `design`-seat amendment settlement ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md) `s5`) |
-| **Origin columns** | `source_item_id` = reporting item, `source_run_id` = reporting worker run, `amendment_id = ''` | `source_item_id` = amended request, `source_run_id` = `design_run_id`, `amendment_id` = `amendment.AmendmentID`, `label` = case label |
+| **Writer** | `item.RecordOutsideWork` called by `tillr-drain` on worker surfacing (or `tillr item outside-work file\|dismiss`) | `item.RecordAmendment` called by `tillr-drain` on `design`-seat amendment settlement ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md) `s5`) |
+| **Origin columns** | `source_item_id` = reporting item, `source_run_id` = reporting worker run, `mode` = `'continue'` \| `'block'`, `amendment_id = ''` | `source_item_id` = amended request, `source_run_id` = `design_run_id`, `mode = 'continue'`, `amendment_id` = `amendment.AmendmentID`, `label` = case label |
 | **`words` stored on `request_words`** | Worker's `entry.Words` followed by `\n\n---\nReported outside work: item=<source_item_id> run=<source_run_id>` (raw `entry.Words` kept verbatim in `item_followups.words`) | Original item's `request_words` verbatim followed by the deferred case ([`tillr-request-amendment.md` §6.2](./tillr-request-amendment.md#62-deferring-a-case)) |
 | **Inbound & outbound read views ([`show.go`](../../tools/tillr-item/item/show.go), Observatory)** | Shared: `followups` on `source_item_id` and `followup_origins` (many-to-one) on `target_item_id` | Shared: same `followups` and `followup_origins` readers |
-| **Parent completion rollup** | **None:** unasked outside work never delays or qualifies the reporting item's `"landed"` status | `"landed; <K> of <N> deferred cases landed"` until every deferred case lands or is owner-released |
-| **Closing without landing** | Ordinary item close (no `release-deferred` hold on the reporting item) | Requires `tillr item release-deferred --owner-words` (`P3`) |
+| **Scheduling edge (`item_edges`)** | None when `mode = 'continue'`; `blocked_by` edge + `waiting_on = "item:<target_id>"` when `mode = 'block'` | None |
+| **Parent completion rollup** | **None:** `mode = 'continue'` never delays `"landed"`; `mode = 'block'` parks the item before landing and clears when the prerequisite lands | `"landed; <K> of <N> deferred cases landed"` until every deferred case lands or is owner-released |
+| **Closing without landing** | Ordinary item close (if a `mode = 'block'` prerequisite closes without landing, [§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7) applies) | Requires `tillr item release-deferred --owner-words` (`P3`) |
 | **Verifier gap routing (`item.amendment-gap`)** | Never receives verifier gaps from `source_item_id` | Receives `deferred_gaps` for deferred/unnamed cases of `source_item_id` |
-| **Counted against `[outside_work]` limit** | **Yes** (`disposition = 'filed'` rows only) | **No** (`P3`, `P8`: design-seat deferrals never hit the worker flood limit) |
+| **Counted against `[outside_work]` limit** | `mode = 'continue'` always counted (`disposition = 'filed'` rows only); `mode = 'block'` cap interaction awaits [`OQ-OW3`](#OQ-OW3) | **No** (`P3`, `P8`: design-seat deferrals never hit the worker flood limit) |
 
 Whichever of Amendment Slice 5 (`s5`) or Outside-Work Slice 1 lands first registers `item_followups` DDL; the second reuses the table and read helpers unchanged.
 
+### 3.3 Self-blocking, partial-progress preservation, and automatic resume (`D-OW7`)
+
+When a worker invokes `surface_work(mode="block")` (or `SURFACE-BLOCK:` on a footer run), `outsidework.SettleSurfaceBlock` executes the following sequence:
+
+1. **Deduplicate or file inside `BEGIN IMMEDIATE` `store.WriteTx`:**
+   - Runs `M1` → `M2` → `M3` open-item deduplication ([§4.1](#41-duplicate-rule-against-open-items-d-ow4)) first.
+   - If an open item `existingID` matches, `target_item_id = existingID` (`disposition = "deduplicated"`, zero new items created).
+   - Otherwise, subject to the `[outside_work]` cap ruling in [`OQ-OW3`](#OQ-OW3), calls `item.FileRequest` to create `target_item_id` (`disposition = "filed"`).
+2. **Transitive cycle guard and chain-depth ceiling (before committing any edge or state change):**
+   - **No self-block:** If `target_item_id == source_item_id`, abort the transaction and return refusal `self-block`.
+   - **Full transitive cycle detection:** Run a breadth-first search from `target_item_id` across both `item_edges` (`blocked_by` and `after`) and `items.waiting_on` (`item:<id>`), matching `wouldCreateWaitCycle` in [`test_fix_hold.go`](../../tools/tillr-drain/drain/test_fix_hold.go) and `edge-cycle` in [`apply.go`](../../tools/tillr-item/item/apply.go) (unlike `writeBlockedByEdge` in [`defect.go`](../../tools/tillr-drain/drain/defect.go), which checks only a direct 2-node reverse edge). If `source_item_id` is reachable from `target_item_id`, roll back the transaction, append `item.outside-work-block-refused` (`reason = "edge-cycle"`, naming the cycle path), and return a synchronous `refused` answer to the worker without parking the item.
+   - **Bounded prerequisite chain depth:** Walk incoming `item_followups` rows where `mode = 'block'` and `target_item_id == source_item_id` (i.e., how many self-blocked ancestors are already waiting on `source_item_id` in an active chain). If adding `source_item_id -> target_item_id` would push the active self-block chain depth past `max_block_chain_depth` (default `3`, configurable under `[outside_work]` in [`.tillr.toml`](../../.tillr.toml)), roll back, append `item.outside-work-block-refused` (`reason = "chain-depth-exceeded"`, naming the chain), and return a synchronous `refused` answer. This stops runaway `A -> B -> C -> D -> ...` prerequisite chains.
+3. **Atomic self-block wiring:**
+   - Insert `item_edges (item_id = source_item_id, blocked_by = target_item_id, kind = 'blocked_by')` (`INSERT OR IGNORE`).
+   - Transition `source_item_id` to `state = 'blocked'` with `waiting_on = { waiter: "item:" + target_item_id, reason: "surfaced-blocker: " + clip(block_reason, 200) }` (`SurfacedBlockerWaitPrefix = "surfaced-blocker: "`).
+   - Insert the `item_followups` row with `mode = 'block'`, `block_reason`, `disposition = 'filed' | 'deduplicated'`, and `target_item_id`.
+   - Append event `item.outside-work-blocked-self` (`source_item_id`, `source_run_id`, `target_item_id`, `followup_link_id`, `disposition`, `block_reason`).
+4. **Partial-progress preservation and clean lane release (outside `WriteTx`):**
+   - Before releasing the lane worktree, `tillr-drain` checks whether the lane has uncommitted changes or commits ahead of `base_sha`. If any exist, it snapshots them via the existing `saveEndedItemWork` / `snapshotWork` mechanism (`refs/tillr/ended/<run-id>`, [`ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go), [`tillr-ended-item-saves.md`](./tillr-ended-item-saves.md)) with reason `"surfaced blocker " + target_item_id`, records `saved_ref` on the `item_followups` row, and appends `saved_ref` to the run's settlement record.
+   - Closes the suspending call cleanly (`call.closed`, outcome `parked-on-blocker`) with zero fault or failure charged, and releases the lane so queued work (including `target_item_id`) can run immediately.
+5. **Dispatch promotion and automatic resume:**
+   - **Priority promotion:** `promoteBlockers` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) already reads both `item_edges` (`blocked_by`) and `items.waiting_on` (`item:<id>`), so once `target_item_id` is `in-queue`, it automatically sits ahead of `source_item_id` in dispatch order and inherits `source_item_id`'s `express` standing while the wait lasts (without mutating stored `rank` or `express`).
+   - **Auto-resume when `target_item_id` lands:** `namedWaitHold` in [`plan.go`](../../tools/tillr-drain/drain/plan.go) and `releasableItemWait` in [`trunk_release.go`](../../tools/tillr-drain/drain/trunk_release.go) recognize `surfacedBlockerHeldWait(*wait)` (matching `SurfacedBlockerWaitPrefix`, parallel to `testFixHeldWait` and `defectHeldWait`). When `target_item_id` reaches `landed`, the release pass clears `waiting_on`, removes the satisfied `blocked_by` edge, and returns `source_item_id` to `in-queue` so the drain dispatches it automatically on the new trunk containing the prerequisite's fix. How `saved_ref` is handed back to the resumed run awaits [`OQ-OW4`](#OQ-OW4).
+   - **If `target_item_id` is closed without landing:** [`why.go`](../../tools/tillr-drain/drain/why.go) already flags any `waiting_on = "item:<depID>"` whose target is `closed` as `class = "needs you"` (`"<depID> closed without landing"`); whether a closed blocker releases or holds its waiters follows [`OQ-IP5`](./tillr-idea-pipeline.md#OQ-IP5).
+
 ---
 
-## 4. Duplicate Rule Against Open Items and Behavior Past the Owner's Limit
+## 4. Deduplication Against Open Items, Limits, and Visibility Across Surfaces
 
-*Designer's decisions ([`D-OW4`](#D-OW4) and [`D-OW5`](#D-OW5), from an operator request), bounded by owner open questions [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2).*
+*Designer's decisions ([`D-OW4`](#D-OW4), [`D-OW5`](#D-OW5), and [`D-OW8`](#D-OW8)), bounded by owner open questions [`OQ-OW1`](#OQ-OW1) through [`OQ-OW3`](#OQ-OW3).*
 
 ### 4.1 Duplicate rule against open items (`D-OW4`)
 
-All duplicate checks execute inside `store.WriteTx` (`BEGIN IMMEDIATE`), serializing concurrent lane settlements at the SQLite writer lock so two workers finishing in the same tick cannot race past one another.
+All duplicate checks execute inside `store.WriteTx` (`BEGIN IMMEDIATE`), serializing concurrent lane settlements at the SQLite writer lock so two workers finishing or self-blocking in the same tick cannot race past one another.
 
 An existing item is **open** iff `isOpenState(d, state)` in [`request.go`](../../tools/tillr-item/item/request.go) holds (`!d.IsFinished(state) && state != d.Closed && state != "abandoned" && state != "deleted"`). Closed and landed items **never** match: if a defect was previously landed or closed and a worker observes it again on a newer base, that report represents a regression or incomplete fix and files a fresh open item.
 
 For each `OutsideWorkEntry` on `(source_item_id, source_run_id)`:
 
 1. **Idempotent run replay (`UNIQUE(source_run_id, origin_kind, entry_hash)`):**
-   - `entry_hash` is `sha256` over `(normTitle(title), strings.TrimSpace(words), canonicalDedupKey, seat, criteria, paths)`.
+   - `entry_hash` is `sha256` over `(mode, normTitle(title), strings.TrimSpace(words), canonicalDedupKey, seat, criteria, paths)`.
    - If `(source_run_id, 'worker-outside-work', entry_hash)` already exists in `item_followups` (for example after a crash replay, or when a resumed `land` call re-sends an identical entry from an earlier offer in the same run), `RecordOutsideWork` returns that existing row (`Replayed: true`) and writes nothing.
    - If `normTitle(entry.Title)` matches `source_item_id`'s own normalized title, the entry is skipped as self-referential (refused pre-park on suspending tools).
 2. **Ordered open-item match (`M1` -> `M2` -> `M3`, excluding `item_id == source_item_id`):**
@@ -223,64 +304,71 @@ For each `OutsideWorkEntry` on `(source_item_id, source_run_id)`:
    - **`M3` — Trimmed report-body digest match:** Compare `sha256(strings.TrimSpace(entry.Words))` against `sha256(strings.TrimSpace(words))` of `item_followups` rows whose `target_item_id` is currently open, catching two workers that pasted the identical failing assertion or stack snippet under slightly different titles.
 3. **When `M1`, `M2`, or `M3` matches an open `existingID`:**
    - `FileRequest` is **not** called; zero new rows are added to `items` or `request_words`.
-   - `RecordOutsideWork` inserts an `item_followups` row with `disposition = "deduplicated"` and `target_item_id = existingID`, appends event `item.outside-work-deduplicated` (`source_item_id`, `source_run_id`, `target_item_id`, `matched_by` in `"dedup_key"` | `"open_title"` | `"words_digest"`), and consumes **zero** slots of the owner's limit.
-   - Open-item deduplication runs *before* the limit check, so a second worker corroborating an already-open item still attaches its `(source_item_id, source_run_id)` provenance link even when the outside-work limit is full.
+   - `RecordOutsideWork` inserts an `item_followups` row with `disposition = "deduplicated"`, `mode = entry.Mode`, and `target_item_id = existingID`, appends event `item.outside-work-deduplicated` (`source_item_id`, `source_run_id`, `mode`, `target_item_id`, `matched_by` in `"dedup_key"` | `"open_title"` | `"words_digest"`), and consumes **zero** slots of the owner's limit.
+   - **Multi-lane convergence on `surface-and-block-self`:** When Lane A and Lane B both hit the same broken prerequisite and call `surface_work(mode="block")`, Lane A files `targetID` (`disposition = "filed"`) and attaches `blocked_by -> targetID`; Lane B matches `targetID` via `M1`/`M2`/`M3` (`disposition = "deduplicated"`) and attaches `blocked_by -> targetID` to that **same** single open item. Both lanes auto-resume together when `targetID` lands.
+   - Open-item deduplication runs *before* the limit check, so corroborating an already-open item succeeds even when the `[outside_work]` limit is full.
 4. **Why historical closed/landed `words_hash` rows never block re-filing:**
    - `request_words.words_hash` in [`request.go`](../../tools/tillr-item/item/request.go) has a `UNIQUE` index across all items (including `closed` and `landed` ones, where `FileRequest` otherwise returns `request-closed` or the landed item's position). Appending the deterministic provenance trailer `\n\n---\nReported outside work: item=<source_item_id> run=<source_run_id>` to `RequestFiling.Words` (while storing raw `entry.Words` in `item_followups.words`) makes `words_hash` unique per originating `(source_item_id, source_run_id)` so re-filing after a closed/landed regression never collides on `request_words.words_hash`.
 
 ### 4.2 Owner-set limit and behavior at or past the limit (`D-OW5`)
 
 1. **Configuration surface:**
-   - [`.tillr.toml`](../../.tillr.toml) gains an optional `[outside_work]` table parsed in [`settings.go`](../../tools/tillr/settings/settings.go) (`OutsideWorkSettings{MaxPerRun, MaxPerRunSet, MaxOpen, MaxOpenSet}`), reloaded on trunk landings by `reloadSettingsOnLanding` in [`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), and overridable on a running loop in `drain_runtime_config` ([`tillr-live-drain-config.md`](./tillr-live-drain-config.md)):
+   - [`.tillr.toml`](../../.tillr.toml) gains an optional `[outside_work]` table parsed in [`settings.go`](../../tools/tillr/settings/settings.go) (`OutsideWorkSettings{MaxPerRun, MaxPerRunSet, MaxOpen, MaxOpenSet, MaxBlockChainDepth, MaxBlockChainDepthSet}`), reloaded on trunk landings by `reloadSettingsOnLanding` in [`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), and overridable on a running loop in `drain_runtime_config` ([`tillr-live-drain-config.md`](./tillr-live-drain-config.md)):
 
      ```toml
      [outside_work]
-     max_per_run = 3   # distinct outside-work items one run may file (0 holds all)
-     max_open    = 10  # open worker-filed outside-work items across the store (0 holds all)
+     max_per_run           = 3   # distinct outside-work items one run may file (0 holds all)
+     max_open              = 10  # open worker-filed outside-work items across the store (0 holds all)
+     max_block_chain_depth = 3   # maximum active surface-and-block-self ancestor chain depth
      ```
 
-   - Negative values are rejected by `settings.Parse` at startup and settings reload. Compiled-in defaults when `[outside_work]` is unset wait on the owner's ruling in [`OQ-OW1`](#OQ-OW1).
+   - Negative values (and `max_block_chain_depth < 1` when explicitly set) are rejected by `settings.Parse` at startup and settings reload. Compiled-in defaults for `max_per_run` and `max_open` wait on [`OQ-OW1`](#OQ-OW1); whether `mode = "block"` bypasses or shares those caps waits on [`OQ-OW3`](#OQ-OW3).
 2. **Pure state counting (no wall-clock window):**
    - Inside `store.WriteTx`, `per_run_used` is `SELECT count(*) FROM item_followups WHERE source_run_id = ? AND origin_kind = 'worker-outside-work' AND disposition = 'filed'`.
    - `open_used` is `SELECT count(DISTINCT f.target_item_id) FROM item_followups f JOIN items i ON i.item_id = f.target_item_id WHERE f.origin_kind = 'worker-outside-work' AND f.disposition = 'filed'` filtered by `isOpenState(d, i.state)`.
    - Neither count uses a clock or rolling time window: as worker-filed items land or close, `open_used` drops automatically.
 3. **What happens to a report made at or past the limit (`held-at-limit`):**
-   - When a non-duplicate report arrives and `per_run_used >= max_per_run` (`limit_scope = "per-run"`, `limit_value = max_per_run`) or `open_used >= max_open` (`limit_scope = "max-open"`, `limit_value = max_open`):
-     1. **Kept in the store, never dropped:** `RecordOutsideWork` inserts the `item_followups` row with `disposition = "held-at-limit"`, `target_item_id = NULL`, `limit_scope`, and `limit_value`, preserving `title`, `words`, `criteria_json`, `paths_json`, `seat`, and `dedup_key` verbatim, and appends event `item.outside-work-held-at-limit`.
-     2. **Reporting worker unaffected:** The reporting run's `land` / `no_change` / `RESULT: done` outcome proceeds with zero hold, refusal, or warning fault against the worker.
-     3. **Shown across all status surfaces ([Landing Principle 7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report)):**
-        - `tillr item show <source-item>` (`followups` field) and Observatory's item page (`ItemDetailPane.tsx`) display each `held-at-limit` entry with its `followup_link_id`, `source_run_id`, `limit_scope` (`per-run` or `max-open`), `title`, `words`, `paths`, and `criteria`.
-        - `tillr item outside-work list [--held]` and Observatory (`GET /api/v1/outside-work?disposition=held-at-limit`, surfaced as a count badge on the queue header whenever `held_count > 0`) list all held reports across the store in one place so neither the operator nor the owner has to open every landed item to see what hit the cap.
-        - `tillr view run <run-id>` and the drain's settlement log line summarize `"outside_work: <F> filed, <D> deduplicated, <H> held-at-limit"`.
+   - When a non-duplicate report is subject to the limit and `per_run_used >= max_per_run` (`limit_scope = "per-run"`, `limit_value = max_per_run`) or `open_used >= max_open` (`limit_scope = "max-open"`, `limit_value = max_open`):
+     1. **Kept in the store, never dropped:** `RecordOutsideWork` inserts the `item_followups` row with `disposition = "held-at-limit"`, `target_item_id = NULL`, `limit_scope`, and `limit_value`, preserving `title`, `words`, `criteria_json`, `paths_json`, `seat`, `mode`, `block_reason`, and `dedup_key` verbatim, and appends event `item.outside-work-held-at-limit`.
+     2. **For `mode = "continue"`:** The reporting run proceeds with zero hold, refusal, or fault against the worker (and mid-run `surface_work` answers immediately with `disposition: "held-at-limit"`).
+     3. **For `mode = "block"` (only if [`OQ-OW3`](#OQ-OW3) chooses Option B):** Because auto-resume cannot wait on `target_item_id = NULL`, the reporting item snapshots partial work and parks on `waiting_on = { waiter: "owner", reason: "surfaced-blocker held-at-limit (" + followup_link_id + "): " + clip(block_reason, 160) }` until the held report is promoted (which atomically re-points `waiting_on` + `blocked_by` to the promoted item) or dismissed.
      4. **Explicit promotion or dismissal (with sibling coalescing):**
-        - `tillr item outside-work file <followup_link_id> --by <who>` promotes a `held-at-limit` (or previously `dismissed`) row inside one `store.WriteTx` (bypassing the automatic worker cap because an operator or owner explicitly authorized filing). If an open item now matches by `M1`–`M3`, the row transitions to `disposition = "deduplicated"` pointing to that open item; otherwise `FileRequest` creates one new item, sets `disposition = "filed"` and `target_item_id = newID` (`item.outside-work-promoted`), **and** updates any sibling `held-at-limit` rows in `item_followups` sharing the same `dedup_key` or `normTitle(title)` to `disposition = "deduplicated"`, `target_item_id = newID` so promoting one held report never leaves duplicate held copies behind.
+        - `tillr item outside-work file <followup_link_id> --by <who>` promotes a `held-at-limit` (or previously `dismissed`) row inside one `store.WriteTx` (bypassing the automatic worker cap because an operator or owner explicitly authorized filing). If an open item now matches by `M1`–`M3`, the row transitions to `disposition = "deduplicated"` pointing to that open item; otherwise `FileRequest` creates one new item, sets `disposition = "filed"` and `target_item_id = newID` (`item.outside-work-promoted`), **and** updates any sibling `held-at-limit` rows in `item_followups` sharing the same `dedup_key` or `normTitle(title)` to `disposition = "deduplicated"`, `target_item_id = newID` (and re-points any owner-parked `mode = "block"` waiters onto `newID`).
         - `tillr item outside-work dismiss <followup_link_id> --by <who> --reason <text>` transitions a noisy or obsolete `held-at-limit` row to `disposition = "dismissed"` (`item.outside-work-dismissed`), keeping the full row in `item_followups` so the decision remains auditable and reversible (`tillr item outside-work file` can still promote it later).
+
+### 4.3 Visibility across `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory (`D-OW8`)
+
+Per [Landing Principle 7](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report) and the owner's 2026-12-01 requirement that broken work and self-blocked lanes are never hidden from sight, every status surface projects both surfaced items and self-blocked relationships directly:
+
+| Surface | What it shows for `surface-and-continue` | What it shows for `surface-and-block-self` |
+| :--- | :--- | :--- |
+| **`tillr drain why`** ([`why.go`](../../tools/tillr-drain/drain/why.go)) | Reporting item is unaffected; newly filed item appears in its queue position with `FiledBy = "worker:<item>/<run>"`. | Self-blocked item appears with `State = blocked`, `Class = waiting` (or `needs you` if the blocker closed without landing), `WaitingOn = ["item:<target_id>"]`, `Why = "surfaced-blocker: <block_reason> (waiting on <target_id>)"`, and `Mover = "<target_id>"`. |
+| **`tillr item show <id>`** ([`show.go`](../../tools/tillr-item/item/show.go)) | Source item's `followups` lists `{followup_link_id, source_run_id, mode: "continue", disposition, target_item_id, limit_scope?, title, words, paths, criteria}`. Target item's `followup_origins` lists every `(source_item_id, source_run_id, mode, disposition)`. | Source item's `blocked_by` lists `<target_id>`, `waiting_on` names `item:<target_id>` and reason, and `followups` includes `mode: "block"`, `block_reason`, and `saved_ref` (when partial work was snapshotted). Target item's `unblocks` lists all waiting items and `followup_origins` lists all corroborating runs. |
+| **`tillr item outside-work list [--held]`** | Lists all worker-surfaced rows across the store with `mode`, `disposition`, `source_item_id`, `target_item_id`, and `limit_scope`. | Same view, filterable by `--held` or `--mode block`, so every surfaced prerequisite and held report is inspectable in one command. |
+| **`tillr view run <run-id>` and drain logs** | Summarizes `"outside_work: <F> filed, <D> deduplicated, <H> held-at-limit, <B> blocked-self"`. | Same summary plus `parked_on = <target_id>` and `saved_ref` when partial work was snapshotted. |
+| **Observatory board (`tools/tillr-view`, `ItemDetailPane.tsx`)** | Queue header displays a `held-at-limit` badge (`GET /api/v1/outside-work?disposition=held-at-limit`) whenever `held_count > 0`; `ItemDetailPane.tsx` renders `followups` and `followup_origins`. | Queue board renders self-blocked items in the `blocked` / `waiting` group with a clickable `waiting on <target_id>` link, renders the surfaced prerequisite with an `unblocks N` badge when lanes are parked behind it, and shows `mode: block` + `saved_ref` in `ItemDetailPane.tsx`. |
 
 ---
 
-## 5. Verification and Named Multi-Worker Deduplication Tests
+## 5. Verification and Named Multi-Worker Tests
 
-*Designer's decision ([`D-OW6`](#D-OW6), from an operator request); the owner may overturn this.*
+*Designer's decision ([`D-OW6`](#D-OW6)); the owner may overturn this.*
 
-Two named tests pin the core multi-worker deduplication, provenance, and limit-accounting guarantees before any slice using them lands:
+Five named tests pin the core two-choice surfacing, multi-worker deduplication, cycle/depth safety, auto-resume, and limit-accounting guarantees before any slice using them lands:
 
 1. **`TestTwoWorkersReportingSameDefectProduceOneItem` (`tools/tillr-item/item/followups_test.go`):**
    - **Setup:** Initialize a store with two distinct active items (`item-alpha` on `run-alpha-1`, and `item-bravo` on `run-bravo-1`) and `[outside_work]` limits `max_per_run = 3`, `max_open = 2`.
-   - **Subtests:**
-     - `same_cause_key`: Worker A and Worker B supply the same `cause_key` (`"tools/tillr-gate/runner.go:timeout-empty-stdout"`) with different titles and prose.
-     - `same_normalized_open_title`: Neither worker supplies `cause_key`; Worker A reports `"Fix nil verdict in `tillr-gate`"` and Worker B reports `"  fix nil verdict in tillr-gate  "` with different `words`.
-     - `concurrent_write_tx`: Two goroutines invoke `store.WriteTx` -> `RecordOutsideWork` simultaneously against the same SQLite store file.
-   - **Assertions in every subtest:**
-     - Exactly **one** new request item `targetID` is created in `items` (`Ordinary == true`, `blocked_by` empty on `item-alpha`, `item-bravo`, and `targetID`).
-     - `item_followups` contains **two** rows with `target_item_id == targetID`: one with `disposition == "filed"` and one with `disposition == "deduplicated"`.
-     - `Show` (`tillr item show <targetID>`) returns `followup_origins` containing **both** `(item-alpha, run-alpha-1)` and `(item-bravo, run-bravo-1)`, and `Show` on `item-alpha` and `item-bravo` each returns `followups` naming `targetID`.
-     - Open limit consumption is **`1` of `2`** (verified by having a third run `run-charlie-1` report a distinct defect and asserting `disposition == "filed"` rather than `"held-at-limit"`).
-     - After `targetID` moves to `closed` or `landed`, a subsequent worker run reporting the same `cause_key` and `words` files a **new** open item (`targetID2 != targetID`) without raising `request-closed` or `request-differs`.
-2. **`TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`):**
-   - Exercises one suspending lane run (`landing-offer.json` with `outside_work`) and one footer lane run (`OUTSIDE-WORK:` above `RESULT: done`) reporting the same defect while committing valid changes on their own items; asserts both candidates advance without hold or `design` detour, exactly one open item is filed with both `(source_item_id, source_run_id)` origins attached, and re-running settlement is an idempotent no-op.
-3. **Companion behavioral and architecture checks:**
-   - `TestOutsideWorkPastOwnerLimitKeepsAndShowsReport` (`tools/tillr-item/item/followups_test.go`): verifies `per-run` and `max-open` (`0` and `> 0`) hold excess distinct reports as `held-at-limit` (`target_item_id = NULL`), still deduplicate reports matching already-open items even while at the limit, surface held rows on `Show` and `ListOutsideWork`, and coalesce sibling held rows on `PromoteOutsideWork`.
-   - `go -C tools/tillr-drain test . -run '^TestArchitecture$'`: verifies zero new domain `.go` files in `tools/tillr-drain/drain/`, `<= 10`-line wrappers in `outsidework_bridge.go`, and unchanged `struct Loop` field/mutex ceilings.
+   - **Subtests:** `same_cause_key`, `same_normalized_open_title`, and `concurrent_write_tx` (two goroutines invoking `store.WriteTx` -> `RecordOutsideWork` simultaneously).
+   - **Assertions:** Exactly **one** new request item `targetID` is created (`Ordinary == true`, `blocked_by` empty on `item-alpha`, `item-bravo`, and `targetID`); `item_followups` holds two rows pointing to `targetID` (`filed` + `deduplicated`); `Show` on `targetID` returns `followup_origins` containing both runs; open limit consumption is `1` of `2`; and after `targetID` moves to `closed` or `landed`, a subsequent report files a new open item without raising `request-closed` or `request-differs`.
+2. **`TestTwoWorkersSelfBlockingOnSamePrerequisiteShareOneBlockerAndAutoResume` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`):**
+   - **Setup:** Two concurrent lanes (`item-alpha`, `item-bravo`) both invoke `surface_work(mode="block")` for the same broken prerequisite (one with uncommitted partial work in its lane).
+   - **Assertions:** Exactly **one** prerequisite item `prereqID` is filed; both `item-alpha` and `item-bravo` record `blocked_by -> prereqID` and `waiting_on = "item:" + prereqID` with zero fault/failure charged; `item-alpha`'s uncommitted work is snapshotted to `refs/tillr/ended/<run-id>` and recorded in `saved_ref`; `tillr drain why` and `tillr item show` project both waiting items and `prereqID`'s `unblocks` + `followup_origins`; `promoteBlockers` orders `prereqID` ahead of both waiters; and once `prereqID` reaches `landed`, the release pass returns both `item-alpha` and `item-bravo` to `in-queue` automatically.
+3. **`TestSurfaceBlockRejectsTransitiveCycleAndChainDepthWithoutParking` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`):**
+   - **Assertions:** Attempting `surface_work(mode="block")` targeting an item that transitively depends on `source_item_id` (via `item_edges` or `waiting_on`), or pushing an active self-block chain past `max_block_chain_depth`, rolls back cleanly, emits `item.outside-work-block-refused`, returns a synchronous `refused` answer in `landing-answer.json`, and leaves `source_item_id` unparked and active.
+4. **`TestMidRunSurfaceContinueAnswersInTurnWithoutEndingSession` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`):**
+   - **Assertions:** A suspending worker calling `surface_work(mode="continue")` mid-run receives `landing-answer.json` (`kind: "surfaced"`, `disposition: "filed"`, `target_item_id`) without ending the run, triggering a gate, or charging a fault, and then finishes with `land` cleanly.
+5. **`TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem` & `TestOutsideWorkPastOwnerLimitKeepsAndShowsReport` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`, `tools/tillr-item/item/followups_test.go`):**
+   - Exercises run-end suspending (`outside_work` on `land`) + footer (`OUTSIDE-WORK:` above `RESULT: done`) deduplication, `SURFACE-BLOCK:` above `RESULT: blocked` footer extraction, `held-at-limit` retention + sibling-coalescing `PromoteOutsideWork`, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` (zero new domain `.go` files in `tools/tillr-drain/drain/`, `<= 10`-line wrappers in `outsidework_bridge.go`, unchanged `struct Loop` ceilings).
 
 ---
 
@@ -290,28 +378,29 @@ Two named tests pin the core multi-worker deduplication, provenance, and limit-a
 
 | Rule / Principle | How this design conforms |
 | :--- | :--- |
-| **[Landing Principle 5 — Only verdicts charge](./landing-principles.md#5-only-verdicts-charge)** | Reporting outside work (including hitting `held-at-limit` or emitting a malformed footer block) never fails, refuses, or delays the reporting worker's candidate. |
-| **[Landing Principle 7 — Surface parked work](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report)** | `held-at-limit` reports are stored in `item_followups` and surfaced on `tillr item show`, `tillr item outside-work list --held`, `tillr view run`, and Observatory's queue header and item detail pane. |
-| **[Landing Principle 16 — Settle inside tillr](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)** | Replaces both manual operator report-reading/refiling ([`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)) and lane-side shell helpers that violate the store deny-list. |
-| **[Authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for)** & **[`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)** | Schema, adapter transport, deduplication, and `held-at-limit` retention are marked as designer decisions; queue flood bounds and unattended spend/placement policy are left to the owner in [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2). |
+| **[Landing Principle 5 — Only verdicts charge](./landing-principles.md#5-only-verdicts-charge)** | Neither `surface-and-continue` (including `held-at-limit` or malformed footers) nor `surface-and-block-self` charges a worker fault, failure, or refusal. |
+| **[Landing Principle 7 — Surface parked work](./landing-principles.md#7-a-surface-that-hides-parked-work-is-a-false-report)** | Self-blocked items, surfaced prerequisites, `saved_ref` snapshots, and `held-at-limit` reports are projected on `tillr drain why`, `tillr item show`, `tillr item outside-work list`, `tillr view run`, and Observatory. |
+| **[Landing Principle 16 — Settle inside tillr](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)** | Replaces silent lane hammering, manual operator report-reading/refiling ([`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)), and lane-side shell helpers that violate the store deny-list. |
+| **[Authority, not approval](../reference/authority-not-approval.md#what-owner-only-is-for)** & **[`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)** | Tool schema, provenance table, deduplication, cycle/depth guards, and status projections are marked as designer decisions implementing the owner's 2026-12-01 direction; queue flood bounds, unattended placement, cap bypass for self-blocks, and partial-work resume handoff are left to the owner in [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4). |
 
 ### 6.2 Build slices (overview)
 
-Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), Slices 1 to 3 depend on no open question when explicit `[outside_work]` test/config values are supplied (`max_open = 0` safe fallback until [`OQ-OW1`](#OQ-OW1) is ruled), while Slice 4 wires the owner's ruled defaults and queue-entry policy from [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2):
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), Slices 1 to 3 depend on no open question when explicit `[outside_work]` test/config values are supplied (`max_open = 0` safe fallback until [`OQ-OW1`](#OQ-OW1) is ruled), while Slice 4 wires the owner's rulings on [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4):
 
-1. **Slice 1 (`tools/tillr`, `tools/tillr-item`):** `[outside_work]` settings in [`settings.go`](../../tools/tillr/settings/settings.go), `item_followups` DDL and `RecordOutsideWork` / `ListOutsideWork` / `PromoteOutsideWork` / `DismissOutsideWork` in `tools/tillr-item/item/followups.go`, `tillr item show` bidirectional `followups` + `followup_origins` fields, `tillr item outside-work` CLI subcommands, and `TestTwoWorkersReportingSameDefectProduceOneItem` + `TestOutsideWorkPastOwnerLimitKeepsAndShowsReport`.
-2. **Slice 2 (`tools/tillr-run`):** `outside_work` schema validation and serialization on `land` and `no_change` across `pi` ([`land.ts`](../../tools/tillr-run/backends/pi/land.ts), [`no_change.ts`](../../tools/tillr-run/backends/pi/no_change.ts)), `claude` ([`landing.go`](../../tools/tillr-run/claude/landing.go)), and `native` ([`ending.go`](../../tools/tillr-run/native/ending.go)), `OUTSIDE-WORK:` extraction in [`report.go`](../../tools/tillr-run/extract/report.go), and brief template instructions.
-3. **Slice 3 (`tools/tillr-drain`, `tools/tillr-view`):** `tools/tillr-drain/internal/outsidework/` + `drain/outsidework_bridge.go` settlement from [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) and footer finish, live settings reload in [`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), `TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem`, and Observatory `ItemDetailPane.tsx` + held-report queue badge.
-4. **Slice 4 (waits on [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2)):** Apply the owner's ruled default `[outside_work]` limits ([`OQ-OW1`](#OQ-OW1)) and initial queue placement/readiness ([`OQ-OW2`](#OQ-OW2)), and share `item_followups` with Amendment Task `s5` ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)).
+1. **Slice 1 (`tools/tillr`, `tools/tillr-item`):** `[outside_work]` settings in [`settings.go`](../../tools/tillr/settings/settings.go), `item_followups` DDL (with `mode`, `block_reason`, `saved_ref`) and `RecordOutsideWork` / `ListOutsideWork` / `PromoteOutsideWork` / `DismissOutsideWork` in `tools/tillr-item/item/followups.go`, `tillr item show` bidirectional `followups` + `followup_origins` fields, `tillr item outside-work` CLI subcommands, and `TestTwoWorkersReportingSameDefectProduceOneItem` + `TestOutsideWorkPastOwnerLimitKeepsAndShowsReport`.
+2. **Slice 2 (`tools/tillr-run`):** Mid-run `surface_work` tool (`mode: "continue" | "block"`) and run-end `outside_work` parameter on `land` and `no_change` across `pi` ([`land.ts`](../../tools/tillr-run/backends/pi/land.ts), [`no_change.ts`](../../tools/tillr-run/backends/pi/no_change.ts)), `claude` ([`landing.go`](../../tools/tillr-run/claude/landing.go)), and `native` ([`ending.go`](../../tools/tillr-run/native/ending.go)), `OUTSIDE-WORK:` and `SURFACE-BLOCK:` extraction in [`report.go`](../../tools/tillr-run/extract/report.go), and brief template instructions explaining both choices.
+3. **Slice 3 (`tools/tillr-drain`, `tools/tillr-view`):** `tools/tillr-drain/internal/outsidework/` + `drain/outsidework_bridge.go` settlement from [`landing_call.go`](../../tools/tillr-drain/drain/landing_call.go) and footer finish, transitive cycle + chain-depth guards, `saveEndedItemWork` snapshot integration, `surfacedBlockerHeldWait` recognition in [`plan.go`](../../tools/tillr-drain/drain/plan.go), [`trunk_release.go`](../../tools/tillr-drain/drain/trunk_release.go), and [`why.go`](../../tools/tillr-drain/drain/why.go), live settings reload in [`settings_reload.go`](../../tools/tillr-drain/drain/settings_reload.go), Observatory board + `ItemDetailPane.tsx` projections, and the named multi-worker drain tests + `TestArchitecture`.
+4. **Slice 4 (waits on [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4)):** Apply the owner's ruled default `[outside_work]` limits ([`OQ-OW1`](#OQ-OW1)), initial queue placement/readiness ([`OQ-OW2`](#OQ-OW2)), cap behavior for `surface-and-block-self` ([`OQ-OW3`](#OQ-OW3)), and resumed-run snapshot handoff ([`OQ-OW4`](#OQ-OW4)), and share `item_followups` with Amendment Task `s5` ([`tillr-request-amendment-plan.md`](./tillr-request-amendment-plan.md)).
 
 ### 6.3 Alternatives considered
 
 | Alternative | Why it fails | Verdict |
 | :--- | :--- | :--- |
-| **Let workers run a shimmed `tillr item request` from inside a lane** | Breaks the invariant that lane workers never write `.tillr/`, lets an un-settled or crashing run mutate queue state mid-turn, and contends on the store writer lock from `N` lanes. | Rejected. |
-| **Overload `left_undone` ([`tillr-request-amendment.md` §7.2](./tillr-request-amendment.md#72-the-left-undone-list)) for outside work** | `left_undone` quotes the current item's own `request_words` and holds the candidate for a `design` turn before `verify`; unrelated discoveries should never delay landing the finished item. | Rejected. |
+| **Let workers run a shimmed `tillr item request` / `tillr item dep` from inside a lane** | Breaks the invariant that lane workers never write `.tillr/`, lets an un-settled or crashing run mutate queue state mid-turn, and contends on the store writer lock from `N` lanes. | Rejected. |
+| **Overload `OBSTACLE: tooling` for general broken prerequisites** | `OBSTACLE: tooling` is keyed to a broken `COMMAND` + `PATHS`, always ends the run as blocked (no `surface-and-continue`), uses `defect-*` items with a direct 2-node-only cycle check, and misclassifies ordinary codebase prerequisites as broken harness tooling. | Rejected. |
+| **Overload `left_undone` ([`tillr-request-amendment.md` §7.2](./tillr-request-amendment.md#72-the-left-undone-list)) for outside work** | `left_undone` quotes the current item's own `request_words` and holds the candidate for a `design` turn before `verify`; unrelated discoveries should never delay landing a finished item. | Rejected. |
+| **Allow `surface-and-block-self` only at run end** | Forces a worker that discovers a broken prerequisite ten seconds into its run to either abandon partial work or keep hammering against a wall until it gives up. | Rejected. |
 | **Drop or refuse reports once the owner's limit is reached** | Dropping loses genuine defect evidence the worker already paid tokens to find; refusing `land` punishes a good candidate for queue-wide cap state outside its control. | Rejected. |
-| **Deduplicate only on explicit `--dedup-key`** | Two independent workers hitting the same bug rarely invent the exact same synthetic `cause_key` string; matching normalized open-item titles (`M2`) and report digests (`M3`) alongside `dedup_key` (`M1`) catches real two-worker collisions. | Rejected. |
 
 ---
 
@@ -319,11 +408,11 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 1. 💬 **OQ-OW1: What bounds should the owner's outside-work limit enforce when `[outside_work]` is not overridden in `.tillr.toml`?**
 
-   Every net-new item filed from a worker's `outside_work` report can spend future worker, verifier, and gate runs, while reports past the limit are still saved in `item_followups` as `held-at-limit` and shown on Observatory and `tillr item outside-work list --held`. Deduplicated matches onto open items never consume a slot.
+   Every net-new item filed automatically from a worker report can spend future worker, verifier, and gate runs, while reports past the limit are saved as `held-at-limit` and shown on Observatory and `tillr item outside-work list --held`. Deduplicated matches never consume a slot.
 
-   - **A — Both a per-run cap (`max_per_run = 3`) and a store-wide open cap (`max_open = 10` open worker-filed items at once).** One runaway run can queue at most `3` items, and across the whole drain unattended workers can keep at most `10` open outside-work items in flight at a time; slots reopen automatically as those items land or close, with no clock window.
-   - **B — Per-run cap only (`max_per_run = 3`, unlimited `max_open` unless configured).** Bounds a single noisy run while letting sustained discoveries across many runs enter the queue without hitting a store-wide ceiling, at the risk that `N` runs queue up to `3N` items overnight.
-   - **C — Record-and-hold by default (`max_open = 0` until `.tillr.toml` sets a positive limit).** Every outside-work report is captured and shown as `held-at-limit` with zero automatic queue additions until you set `[outside_work]` in `.tillr.toml` or promote selected reports.
+   - **A — Both a per-run cap (`max_per_run = 3`) and a store-wide open cap (`max_open = 10` open worker-filed items at once).** Bounds both a single noisy run and cumulative unattended queue growth; slots reopen automatically as items land or close.
+   - **B — Per-run cap only (`max_per_run = 3`, unlimited `max_open` unless configured).**
+   - **C — Record-and-hold by default (`max_open = 0` until `.tillr.toml` sets a positive limit).**
 
    <!-- vantage: question id=OQ-OW1 leaning="A (max_per_run = 3 and max_open = 10 open worker-filed items) — bounds both a single runaway run and cumulative unattended queue growth while letting ordinary discoveries drain without hand promotion." -->
 
@@ -335,15 +424,45 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 2. 💬 **OQ-OW2: Where in the queue should a newly filed outside-work item land, and should it run unattended at once?**
 
-   When `RecordOutsideWork` files a net-new item within the limit, it is always `Ordinary: true` (never `express`), and `tillr-drain` must place it and set its initial state.
+   When `RecordOutsideWork` files a net-new item, it is always `Ordinary: true` (never `express` on the stored item; for `surface-and-block-self`, `promoteBlockers` already promotes an `in-queue` blocker ahead of its waiters).
 
-   - **A — Back of the ordinary queue (`in-queue`, `--to last`), ready to run after existing queued work.** Discovered defects drain unattended behind everything already ahead of them ([`operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md)), without jumping ahead of your roadmap order or express items.
-   - **B — Routed through the cheap read-only `triage` seat before `build`.** One short `triage` pass checks that the worker's report is genuine and not already covered in meaning by another item before spending a full `build` + `verify` + `gate` cycle, adding one `triage` run per distinct filing.
-   - **C — Parked on `owner` (`blocked` with `waiting_on = owner`, at the tail) until placed.** Zero unattended build spend on worker-reported work; every filed item sits visible in the queue until you place or unpark it.
+   - **A — Back of the ordinary queue (`in-queue`, `--to last`), ready to run after existing queued work.** Discovered defects drain unattended behind ranked work without jumping ahead of owner-ordered items.
+   - **B — Routed through the read-only `triage` seat before `build`.** Adds one cheap `triage` run per distinct filing to verify novelty before full build spend.
+   - **C — Parked on `owner` (`blocked` with `waiting_on = owner`) until placed.** Zero unattended build spend until you unpark it.
 
-   <!-- vantage: question id=OQ-OW2 leaning="A (in-queue at --to last, Ordinary: true) — placing at the back of the ordinary queue behind all ranked roadmap work avoids spending a triage run on every report while keeping owner-prioritized items strictly ahead." -->
+   <!-- vantage: question id=OQ-OW2 leaning="A (in-queue at --to last, Ordinary: true) — placing at the back of the ordinary queue behind ranked work avoids spending a triage run on every report while letting surfaced blockers promote ahead of their waiters." -->
 
-   _Leaning:_ **A** (`in-queue` at `--to last`, `Ordinary: true`) — placing at the back of the ordinary queue behind all ranked work avoids spending an extra `triage` run on every report while keeping owner-ordered items strictly ahead.
+   _Leaning:_ **A** (`in-queue` at `--to last`, `Ordinary: true`) — placing at the back of the ordinary queue behind ranked work avoids spending an extra `triage` run on every report while letting `surface-and-block-self` blockers promote ahead of their waiters automatically.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-OW3: When `[outside_work]` automatic filing limits are full, should `surface-and-block-self` bypass the cap or park the worker on `owner`?**
+
+   Deduplicating onto an existing open item always succeeds even at the limit. When a worker hits a *brand-new* broken prerequisite while `max_open` or `max_per_run` is full, auto-resume cannot wait on a `held-at-limit` row with no item ID.
+
+   - **A — Bypass `[outside_work]` caps for `surface-and-block-self`.** A genuinely blocked lane always gets a runnable prerequisite item and auto-resumes when it lands, bounded instead by transitive cycle detection and `max_block_chain_depth`.
+   - **B — Enforce `[outside_work]` caps uniformly.** Save the prerequisite as `held-at-limit` and park the reporting item on `waiting_on = owner` naming the `followup_link_id` until you promote or dismiss it.
+
+   <!-- vantage: question id=OQ-OW3 leaning="A (bypass automatic filing caps for surface-and-block-self, bounded by cycle detection and max_block_chain_depth) — keeps a genuinely blocked lane from stalling on the owner when unrelated surface-and-continue reports have filled max_open." -->
+
+   _Leaning:_ **A** (bypass automatic filing caps for `surface-and-block-self`, bounded by cycle detection and `max_block_chain_depth`) — keeps a genuinely blocked lane from stalling on the owner just because unrelated `surface-and-continue` reports filled `max_open`.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+4. 💬 **OQ-OW4: When a self-blocked item auto-resumes after its prerequisite lands, how should preserved partial progress (`refs/tillr/ended/<run-id>`) be handed back?**
+
+   Before parking a self-blocked lane, `tillr-drain` snapshots any uncommitted or unlanded partial progress to `refs/tillr/ended/<run-id>`. Once the prerequisite lands, the trunk has moved forward.
+
+   - **A — Fresh worktree on the new trunk, naming `saved_ref` in the resumed brief.** The resumed worker starts clean on the fixed trunk and inspects or cherry-picks whatever still applies, avoiding blind merge conflicts.
+   - **B — Auto-apply the saved snapshot onto the new trunk worktree before launch.** Falls back to naming `saved_ref` in the brief only if the three-way apply conflicts.
+
+   <!-- vantage: question id=OQ-OW4 leaning="A (fresh worktree on the new trunk with saved_ref named in the resumed brief) — avoids stale-diff merge conflicts after the prerequisite changes the underlying code while keeping all partial work one git command away." -->
+
+   _Leaning:_ **A** (fresh worktree on the new trunk with `saved_ref` named in the resumed brief) — avoids stale-diff merge conflicts after the prerequisite changes the underlying code while keeping all partial work one `git` command away.
 
    **Answer:**
 
@@ -353,13 +472,15 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), zero owner rulings are claimed in this document, and every row `D-OW1` through `D-OW6` below is **the designer's decision (from an operator request), not an owner ruling**, which the owner may overturn. [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2) enter this ledger only when closed with the owner's dated words verbatim.
+Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), the owner's 2026-12-01 direction (quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today)) established the two-choice requirement (`surface-and-continue` and `surface-and-block-self`), while every mechanism row `D-OW1` through `D-OW8` below is **the designer's decision, not an owner ruling**, which the owner may overturn. [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) enter this ledger only when closed with the owner's dated words verbatim.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-OW1"></a>[`D-OW1`](#D-OW1) | **Designer's decision (from an operator request); the owner may overturn this.** Workers name unrelated defects or follow-ups via an optional `outside_work` array (`OutsideWorkEntry`: `title`, `words`, optional `cause_key`, `paths`, `criteria`, `seat` in `"build"` \| `"design"`, max `16` entries) on suspending `land` and `no_change` calls (validated pre-park, persisted in `landing-offer.json` and `call.offered`) or an `OUTSIDE-WORK:` JSON block before `RESULT: done` on footer runs (where malformed blocks log `item.outside-work-malformed` without failing the candidate), never on `obstacle`, and never blocking or delaying the reporting candidate. **Rejected:** overloading `left_undone` or `OBSTACLE: tooling`. | 2026-11-30, designer, from an operator request | [§2](#2-how-a-running-worker-names-outside-work) | No |
-| <a id="D-OW2"></a>[`D-OW2`](#D-OW2) | **Designer's decision (from an operator request); the owner may overturn this.** `tillr-drain` (`tools/tillr-drain/internal/outsidework/`, `// tillr-arch: layer=0`, zero new `Loop` fields/mutexes) is the sole writer for worker reports, running `RequestWorkflowCheck` before `store.WriteTx` and settling entries via `item.RecordOutsideWork` -> `item.FileRequest` (`FiledBy = "worker:<item>/<run>"`, `intake_source = "request"`, `Ordinary = true`, zero `blocked_by` edges); lane workers never call `tillr item` against `.tillr/`. **Rejected:** lane-side shell helpers or shimmed store writes from workers. | 2026-11-30, designer, from an operator request | [§3.1](#31-single-writer-tillr-drain-files-via-itemrecordoutsidework-d-ow2) | No |
-| <a id="D-OW3"></a>[`D-OW3`](#D-OW3) | **Designer's decision (from an operator request); the owner may overturn this.** Register one shared `item_followups` provenance table in `tools/tillr-item/item/` (`followups.go`) used by both `RecordOutsideWork` (`origin_kind = 'worker-outside-work'`) and `RecordAmendment` ([`tillr-request-amendment.md` §6.2](./tillr-request-amendment.md#62-deferring-a-case), `origin_kind IN ('amendment-deferred', 'amendment-remaining')`), projecting outbound `followups` and many-to-one inbound `followup_origins` on `tillr item show` and Observatory while keeping `release-deferred`, `"K of N deferred cases landed"`, and `item.amendment-gap` strictly scoped to amendment rows. **Rejected:** separate duplicate link tables or applying owner-release holds to unasked outside work. | 2026-11-30, designer, from an operator request | [§3.2](#32-shared-item_followups-provenance-table-d-ow3) | No |
-| <a id="D-OW4"></a>[`D-OW4`](#D-OW4) | **Designer's decision (from an operator request); the owner may overturn this.** Inside `BEGIN IMMEDIATE` `store.WriteTx`, deduplicate idempotently per `(source_run_id, origin_kind, entry_hash)` and against open items (`isOpenState`, excluding closed/landed items and `source_item_id`) by `M1` canonical `dedup_key` (`outside-work:<cause_key>`), `M2` normalized open-item title across all open `items`, and `M3` trimmed `words` digest across open `item_followups`, recording matches as `disposition = "deduplicated"` linked to `existingID` at zero limit cost and appending a provenance trailer on `RequestFiling.Words` so regressions after closed/landed items never collide on `request_words.words_hash`. **Rejected:** `dedup_key`-only matching or matching closed items. | 2026-11-30, designer, from an operator request | [§4.1](#41-duplicate-rule-against-open-items-d-ow4) | No |
-| <a id="D-OW5"></a>[`D-OW5`](#D-OW5) | **Designer's decision (from an operator request); the owner may overturn this.** Configure `[outside_work]` (`max_per_run`, `max_open`) in `.tillr.toml` with landing reload and `drain_runtime_config` override, counting only `disposition = 'filed'` rows (`per_run_used` and open worker-filed `open_used` with no clock window); keep non-duplicate reports at or past the limit in `item_followups` as `disposition = "held-at-limit"` (`target_item_id = NULL`), surface them on `tillr item show`, `tillr item outside-work list --held`, `tillr view run`, and Observatory, and provide `tillr item outside-work file` (coalescing sibling held duplicates) and reversible `dismiss`. **Rejected:** dropping excess reports or failing `land` at the limit. | 2026-11-30, designer, from an operator request | [§4.2](#42-owner-set-limit-and-behavior-at-or-past-the-limit-d-ow5) | No |
-| <a id="D-OW6"></a>[`D-OW6`](#D-OW6) | **Designer's decision (from an operator request); the owner may overturn this.** Pin two-worker deduplication, dual-origin provenance on `tillr item show`, single-slot cap accounting, and post-close regression re-filing in `TestTwoWorkersReportingSameDefectProduceOneItem` (`tools/tillr-item/item/followups_test.go`) and `TestDrainSettlesConcurrentWorkerOutsideWorkIntoOneItem` (`tools/tillr-drain/internal/outsidework/outsidework_test.go`), alongside `TestOutsideWorkPastOwnerLimitKeepsAndShowsReport` and `TestArchitecture`. | 2026-11-30, designer, from an operator request | [§5](#5-verification-and-named-multi-worker-deduplication-tests) | No |
+| <a id="D-OW1"></a>[`D-OW1`](#D-OW1) | **Designer's decision (implementing the 2026-12-01 owner direction); the owner may overturn this.** Expose a repo- and language-agnostic `OutsideWorkEntry` contract both mid-run (`surface_work` suspending tool with `mode: "continue" \| "block"` over `landing-offer.json` / `landing-answer.json`) and at run end (`outside_work` on `land` and `no_change`, plus `OUTSIDE-WORK:` above `RESULT: done` and `SURFACE-BLOCK:` above `RESULT: blocked` on footer harnesses), never on `obstacle`, with zero fault/failure penalty. **Rejected:** run-end-only surfacing, overloading `left_undone`, or overloading `OBSTACLE: tooling`. | 2026-12-01, designer | [§2](#2-how-a-running-worker-surfaces-outside-work) | No |
+| <a id="D-OW2"></a>[`D-OW2`](#D-OW2) | **Designer's decision (from an operator request); the owner may overturn this.** `tillr-drain` (`tools/tillr-drain/internal/outsidework/`, `// tillr-arch: layer=0`, zero new `Loop` fields/mutexes) is the sole writer for worker reports, running `RequestWorkflowCheck` before `store.WriteTx` and settling entries via `item.RecordOutsideWork` -> `item.FileRequest` (`FiledBy = "worker:<item>/<run>"`, `intake_source = "request"`, `Ordinary = true`); lane workers never call `tillr item` against `.tillr/`. **Rejected:** lane-side shell helpers or shimmed store writes from workers. | 2026-11-30, designer, from an operator request | [§3.1](#31-single-writer-tillr-drain-files-via-itemrecordoutsidework-d-ow2) | No |
+| <a id="D-OW3"></a>[`D-OW3`](#D-OW3) | **Designer's decision (updated 2026-12-01); the owner may overturn this.** Register one shared `item_followups` provenance table in `tools/tillr-item/item/` (`followups.go`, including `mode`, `block_reason`, and `saved_ref`) used by both `RecordOutsideWork` (`origin_kind = 'worker-outside-work'`) and `RecordAmendment` ([`tillr-request-amendment.md` §6.2](./tillr-request-amendment.md#62-deferring-a-case), `origin_kind IN ('amendment-deferred', 'amendment-remaining')`), projecting outbound `followups` and many-to-one inbound `followup_origins` on `tillr item show` and Observatory while keeping `release-deferred`, `"K of N deferred cases landed"`, and `item.amendment-gap` strictly scoped to amendment rows. **Rejected:** separate duplicate link tables. | 2026-12-01, designer | [§3.2](#32-shared-item_followups-provenance-table-d-ow3) | No |
+| <a id="D-OW4"></a>[`D-OW4`](#D-OW4) | **Designer's decision (updated 2026-12-01); the owner may overturn this.** Inside `BEGIN IMMEDIATE` `store.WriteTx`, deduplicate idempotently per `(source_run_id, origin_kind, entry_hash)` and against open items (`isOpenState`, excluding closed/landed items and `source_item_id`) by `M1` canonical `dedup_key` (`outside-work:<cause_key>`), `M2` normalized open-item title across all open `items`, and `M3` trimmed `words` digest across open `item_followups`, recording matches as `disposition = "deduplicated"` at zero limit cost so multiple lanes hitting the same broken prerequisite all attach `blocked_by` to the same single open item, and appending a provenance trailer on `RequestFiling.Words` so post-close regressions never collide on `words_hash`. **Rejected:** `dedup_key`-only matching or matching closed items. | 2026-12-01, designer | [§4.1](#41-duplicate-rule-against-open-items-d-ow4) | No |
+| <a id="D-OW5"></a>[`D-OW5`](#D-OW5) | **Designer's decision (updated 2026-12-01); the owner may overturn this.** Configure `[outside_work]` (`max_per_run`, `max_open`, `max_block_chain_depth`) in `.tillr.toml` with landing reload and `drain_runtime_config` override, counting only `disposition = 'filed'` rows (`per_run_used` and open worker-filed `open_used` with no clock window); keep non-duplicate reports at or past the limit in `item_followups` as `disposition = "held-at-limit"` (`target_item_id = NULL`) and provide `tillr item outside-work file` (coalescing sibling held duplicates) and reversible `dismiss`. **Rejected:** dropping excess reports or failing `land` at the limit. | 2026-12-01, designer | [§4.2](#42-owner-set-limit-and-behavior-at-or-past-the-limit-d-ow5) | No |
+| <a id="D-OW6"></a>[`D-OW6`](#D-OW6) | **Designer's decision (updated 2026-12-01); the owner may overturn this.** Pin two-worker deduplication, shared-prerequisite self-blocking + auto-resume, transitive cycle + chain-depth refusal, mid-run `surface-and-continue` in-turn answer, limit accounting, and `TestArchitecture` via the five named tests in [§5](#5-verification-and-named-multi-worker-tests). | 2026-12-01, designer | [§5](#5-verification-and-named-multi-worker-tests) | No |
+| <a id="D-OW7"></a>[`D-OW7`](#D-OW7) | **Designer's decision (implementing the 2026-12-01 owner direction); the owner may overturn this.** For `mode = "block"`, enforce non-self-block, full transitive BFS cycle detection over `item_edges` + `items.waiting_on`, and `max_block_chain_depth` (default `3`), write `item_edges(kind='blocked_by')` + `waiting_on = "item:<target_id>"` (`SurfacedBlockerWaitPrefix`), snapshot partial lane progress via `saveEndedItemWork` (`refs/tillr/ended/<run-id>`), rely on `promoteBlockers` for dispatch priority, and auto-resume via `surfacedBlockerHeldWait` in `trunk_release.go` when the prerequisite lands. **Rejected:** 2-node-only cycle checks or discarding partial lane work on park. | 2026-12-01, designer | [§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7) | No |
+| <a id="D-OW8"></a>[`D-OW8`](#D-OW8) | **Designer's decision (implementing the 2026-12-01 owner direction); the owner may overturn this.** Project surfaced items, self-blocked relationships, `saved_ref` snapshots, and `held-at-limit` counts directly on `tillr drain why`, `tillr item show`, `tillr item outside-work list`, `tillr view run`, and the Observatory board (`ItemDetailPane.tsx` + `unblocks N` / `waiting on` / `held-at-limit` badges). | 2026-12-01, designer | [§4.3](#43-visibility-across-tillr-drain-why-tillr-item-show-tillr-view-run-and-observatory-d-ow8) | No |
