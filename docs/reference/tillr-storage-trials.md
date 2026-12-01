@@ -1,20 +1,30 @@
 ---
 title: "Storage trials — Trials 1 to 6 of the repository storage design, as measured"
 status: accepted
-stage: BUILT
-verified: 2026-11-30
+stage: CURRENT
+verified: 2026-12-01
+verified_commit: fe64192683ca8fcdad4d39e94b571dc41c96d9f2
 tags: [tillr, store, storage, trials, reference]
 covers:
   - tools/tillr-store/trials/
+  - tools/tillr-store/trialsface.go
 summary: "What `tillr store trials` measured on 2026-11-30 for three storage structures behind graphstore: many processes over one SQLite file (A), one writer over SQLite (B) and one writer over a log per item (L). Correctness counts are zero lost acknowledged writes, zero double claims and zero counterexamples; every time is a measurement and none is judged."
 ---
 
 # Storage trials — Trials 1 to 6 of the repository storage design, as measured
 
+**Status:** Verified 2026-12-01 against `fe64192683ca8fcdad4d39e94b571dc41c96d9f2` by reading the code named in `covers`. Measurements below are from the 2026-11-30 run recorded in commit `984a6b76`.
+
 This page records one run of the harness in [`tools/tillr-store/trials`](../../tools/tillr-store/trials/),
 the command [`tillr store trials`](../../tools/tillr-store/README.md#storage-trials). The trials are
 those listed in [Section 10 of the storage design](../design/tillr-storage.md#10-trials-owed-before-building).
 This page states what was measured and nothing about what to build.
+
+| Component | Lives in |
+| :--- | :--- |
+| `tillr store trials` CLI face | [`tools/tillr-store/trialsface.go`](../../tools/tillr-store/trialsface.go) (`trialsFace`) |
+| Trial harness, structures **A**, **B**, **L**, and report | [`tools/tillr-store/trials`](../../tools/tillr-store/trials/) (`Run`, `CheckFS`, `Results.Markdown`) |
+| Conformance suite for **A**, **B**, and **L** | [`structures_test.go`](../../tools/tillr-store/trials/structures_test.go) |
 
 **Reading the numbers.** A correctness count is an invariant of the run: the run exits nonzero if it breaks.
 An elapsed time is a measurement only; no check in the harness compares one to a limit. Each time is the
@@ -24,7 +34,7 @@ takes each position.
 
 ## What was run
 
-Date: 2026-11-30. Commit: the tree this page lands with, built with `go build` of `tools/tillr-store`.
+Date: 2026-11-30. Commit: `984a6b76` (verified at `fe64192683ca8fcdad4d39e94b571dc41c96d9f2`), built with `go build` of `tools/tillr-store`.
 
 ```bash
 cd tools/tillr-store && go build -o tillr-store-trials .
@@ -159,7 +169,7 @@ scenarios**. No scenario lost an acknowledged write.
 
 What a waiting client reports after half a second is one line naming the writer, for example "the writer of
 `<dir>` (L, pid 315329, process state T) has not answered". The client has no time limit; the harness
-cancelled each call at its own deadline.
+canceled each call at its own deadline.
 
 Other observations:
 
