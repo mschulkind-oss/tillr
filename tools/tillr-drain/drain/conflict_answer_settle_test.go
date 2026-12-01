@@ -1,0 +1,700 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func seedAnswerNodeDispatch(t *testing.T, f refusalLoopFixture, l *Loop, bodyRef string) (Decision, string) {
+	t.Helper()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state = 'blocked', body_ref = ? WHERE item_id = 'item-a'`, bodyRef); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:      "conflict-item-a",
+			ItemID:          "item-a",
+			RunID:           "run-item-a-a1",
+			BodyRef:         bodyRef,
+			Text:            "needs design clarification",
+			Status:          "raised",
+			WaitingOn:       "design",
+			BlockedCriteria: []string{"c1"},
+		}, l.cfg.Now().UTC())
+	})
+	p := decisionFor(t, l, "item-a")
+	if p.decision.Action != ActionDispatch || p.decision.Workflow == nil || p.decision.Workflow.Name != "conflict-answer" || p.decision.NodeIndex != 0 {
+		t.Fatalf("expected conflict-answer answer dispatch, got %+v", p.decision)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	ok, work, err := l.applyPlan(context.Background(), p, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("applyPlan answer: ok=%v err=%v", ok, err)
+	}
+	if err := os.MkdirAll(l.laneDirPath(work.Decision.LaneID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.laneDirPath(work.Decision.LaneID), FenceFile), []byte(bodyRef+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return work.Decision, base
+}
+
+func makeTerminalRunRecord(t *testing.T, d Decision, report string, at time.Time) run.Record {
+	t.Helper()
+	reportPath := filepath.Join(t.TempDir(), d.RunRequest.RunID+"-report.md")
+	if err := os.WriteFile(reportPath, []byte(report), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return run.Record{
+		RunID:        d.RunRequest.RunID,
+		ItemID:       d.ItemID,
+		LaneID:       d.LaneID,
+		Backend:      d.RunRequest.Backend,
+		State:        run.StateExited,
+		ExitCode:     countPtr(0),
+		StartedAt:    at.Format(time.RFC3339),
+		FinishedAt:   at.Format(time.RFC3339),
+		EndCause:     run.EndNormalExit,
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+}
+
+func TestConflictAnswerNonCommittingEndingsBypassCheck(t *testing.T) {
+	cases := []struct {
+		name      string
+		report    string
+		wantStat  string
+		wantWait  string
+		wantCause string
+	}{
+		{
+			name:     "blocked naming owner",
+			report:   "Only owner can decide.\nNEXT-ACTOR: owner\nRESULT: blocked\n",
+			wantStat: "owner",
+			wantWait: "owner",
+		},
+		{
+			name:     "done with no commit naming build",
+			report:   "The block stands as written.\nNEXT-ACTOR: build\nRESULT: done\n",
+			wantStat: "answered",
+			wantWait: "build",
+		},
+		{
+			name:      "done with no commit omitting actor",
+			report:    "Nothing to commit.\nRESULT: done\n",
+			wantStat:  "raised",
+			wantWait:  "design",
+			wantCause: designCauseMissingActor,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, true)
+			l.cfg.Lanes = []string{"lane-1"}
+			d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+			lane := l.lanePath(d.LaneID)
+			runGit(t, lane, "checkout", "-q", "--detach", base)
+
+			rec := makeTerminalRunRecord(t, d, tc.report, l.cfg.Now().UTC())
+			var res LoopResult
+			handled, err := l.settleNode(context.Background(), d, rec, tc.report, base, &res, false)
+			if err != nil || !handled {
+				t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			c, ok := conflictOf(t, f, "item-a")
+			if !ok || c.Status != tc.wantStat || c.WaitingOn != tc.wantWait {
+				t.Fatalf("conflict = %+v (ok=%v), want status=%s waiting_on=%s", c, ok, tc.wantStat, tc.wantWait)
+			}
+			s := openFixture(t, f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				outcomes, err := workflowOutcomes(r, d.ItemID, d.Attempt)
+				if err != nil {
+					return err
+				}
+				if outcomes["check"] != "" {
+					t.Fatalf("check node must not be dispatched or settled: outcomes=%v", outcomes)
+				}
+				if tc.wantCause != "" {
+					marks, err := readDesignUnanswered(r)
+					if err != nil {
+						return err
+					}
+					if len(marks[c.ConflictID]) != 1 || marks[c.ConflictID][0].Cause != tc.wantCause {
+						t.Fatalf("design marks = %+v, want cause %s", marks[c.ConflictID], tc.wantCause)
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestConflictAnswerMechanicalChecksGateBeforeCheck(t *testing.T) {
+	t.Run("write-fence escape returns to answer without advancing to check", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		if err := os.MkdirAll(l.laneDirPath(d.LaneID), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(l.laneDirPath(d.LaneID), FenceFile), []byte("briefs/item-a.md\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		if err := os.MkdirAll(filepath.Join(lane, "tools", "item-a"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(lane, "tools", "item-a", "main.go"), "package main\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "escaped fence")
+
+		rec := makeTerminalRunRecord(t, d, "Edited Go code.\nRESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, "Edited Go code.\nRESULT: done\n", base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		if res.RefusedSteps[RefusalFence] != 1 {
+			t.Fatalf("RefusedSteps = %v, want 1 %s", res.RefusedSteps, RefusalFence)
+		}
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			outcomes, err := workflowOutcomes(r, d.ItemID, d.Attempt)
+			if err != nil {
+				return err
+			}
+			if outcomes["answer"] != "refused" || outcomes["check"] != "" {
+				t.Fatalf("outcomes = %v, want answer=refused check=''", outcomes)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("fast document gate failure returns to answer without advancing to check", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &gateFailSteps{outcome: GateOutcome{Outcome: GateFailed, FailingChecks: []string{"documents"}}}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer with doc lint error")
+
+		rec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, "Updated.\nRESULT: done\n", base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		if res.RefusedSteps[RefusalGate] != 1 {
+			t.Fatalf("RefusedSteps = %v, want 1 %s", res.RefusedSteps, RefusalGate)
+		}
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			outcomes, err := workflowOutcomes(r, d.ItemID, d.Attempt)
+			if err != nil {
+				return err
+			}
+			if outcomes["answer"] != "refused" || outcomes["check"] != "" {
+				t.Fatalf("outcomes = %v, want answer=refused check=''", outcomes)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("green answer pins run ref and retains answer Decision in designHistory across nodeAdvancedKind", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer for item-a")
+		head := runGit(t, lane, "rev-parse", "HEAD")
+
+		rec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		var res LoopResult
+		handled, err := l.settleNode(context.Background(), d, rec, "Updated.\nRESULT: done\n", base, &res, false)
+		if err != nil || !handled {
+			t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+		}
+		pin := runGit(t, f.root, "rev-parse", "--verify", "refs/tillr/runs/"+d.RunRequest.RunID+"^{commit}")
+		if pin != head {
+			t.Fatalf("pinned ref = %s, want %s", pin, head)
+		}
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			works, byRun, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			if works["item-a"] == nil || works["item-a"].Decision.NodeIndex != 1 {
+				t.Fatalf("works[item-a] = %+v, want NodeIndex=1", works["item-a"])
+			}
+			if byRun[d.RunRequest.RunID] == nil || byRun[d.RunRequest.RunID].Decision.NodeIndex != 0 {
+				t.Fatalf("designHistory[%s] = %+v, want answer Decision retained", d.RunRequest.RunID, byRun[d.RunRequest.RunID])
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+type gateFailSteps struct {
+	recordingSteps
+	outcome GateOutcome
+}
+
+func (s *gateFailSteps) Gate(_ context.Context, _ Candidate) (GateOutcome, error) {
+	return s.outcome, nil
+}
+
+func TestConflictCheckReadOnlyViolationAndMalformedVerdict(t *testing.T) {
+	t.Run("read-only violation resets worktree to answer head, restarts once, and holds on repeat", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer")
+		head := runGit(t, lane, "rev-parse", "HEAD")
+
+		// Settle answer -> advances to check.
+		ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+			return err
+		})
+		if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+			t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+		}
+		drainOwned(t, l, &LoopResult{})
+		var checkDec Decision
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			works, _, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			checkDec = works["item-a"].Decision
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+			return err
+		})
+
+		// Dirty the worktree during check.
+		writeForkFile(t, filepath.Join(lane, "dirty.txt"), "oops\n")
+		checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+		if handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("first check dirty settleNode = (%v, %v)", handled, err)
+		}
+		if status := runGit(t, lane, "status", "--porcelain"); status != "" {
+			t.Fatalf("worktree not reset after check dirty violation: %q", status)
+		}
+		if curHead := runGit(t, lane, "rev-parse", "HEAD"); curHead != head {
+			t.Fatalf("worktree HEAD = %s, want %s", curHead, head)
+		}
+
+		var restartedDec Decision
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			works, _, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			restartedDec = works["item-a"].Decision
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(restartedDec.RunRequest.RunID, "-readonly-reset") {
+			t.Fatalf("expected -readonly-reset run ID, got %s", restartedDec.RunRequest.RunID)
+		}
+
+		// Dirty again on the restarted check -> holds item fault.
+		writeForkFile(t, filepath.Join(lane, "dirty-again.txt"), "oops2\n")
+		restartedRec := makeTerminalRunRecord(t, restartedDec, "RESULT: done\n", l.cfg.Now().UTC())
+		if handled, err := l.settleNode(context.Background(), restartedDec, restartedRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("repeat check dirty settleNode = (%v, %v)", handled, err)
+		}
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if faults["item-a"].Reason != ReasonSettleFailed {
+				t.Fatalf("fault = %+v, want %s", faults["item-a"], ReasonSettleFailed)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("malformed verdict resumes check once and holds on ReasonJudgeUnreadable on repeat", func(t *testing.T) {
+		f, l := conflictAnswerFixture(t, true)
+		l.cfg.Lanes = []string{"lane-1"}
+		steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+		l.cfg.Steps = steps
+		d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+		lane := l.lanePath(d.LaneID)
+		runGit(t, lane, "checkout", "-q", "--detach", base)
+		writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified\n")
+		runGit(t, lane, "add", ".")
+		runGit(t, lane, "commit", "-qm", "design answer")
+
+		ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+		if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+			t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+		}
+		var checkDec Decision
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			works, _, err := readPendingHistory(r)
+			if err != nil {
+				return err
+			}
+			checkDec = works["item-a"].Decision
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Write verdict missing changed path briefs/item-a.md.
+		verdictPath := filepath.Join(nodeOutputsDir(f.root, checkDec.RunRequest.RunID), "verdict")
+		if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(verdictPath, []byte(`{"verdict":"pass","read_paths":[],"contradictions":[]}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+		var resumePrompt string
+		if handled, err := l.settleNodeFormat(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false, &resumePrompt); err != nil || !handled {
+			t.Fatalf("first malformed check settleNodeFormat = (%v, %v)", handled, err)
+		}
+		if !strings.Contains(resumePrompt, "read_paths omit changed files") {
+			t.Fatalf("expected resumePrompt naming unread path, got %q", resumePrompt)
+		}
+
+		// Second malformed output (Resumed=true) holds on ReasonJudgeUnreadable.
+		checkRec.Resumed = true
+		var res LoopResult
+		if handled, err := l.settleNodeFormat(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &res, false, &resumePrompt); err != nil || !handled {
+			t.Fatalf("second malformed check settleNodeFormat = (%v, %v)", handled, err)
+		}
+		if res.RefusedSteps[ReasonJudgeUnreadable] != 1 {
+			t.Fatalf("RefusedSteps = %v, want 1 %s", res.RefusedSteps, ReasonJudgeUnreadable)
+		}
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if faults["item-a"].Reason != ReasonJudgeUnreadable {
+				t.Fatalf("fault = %+v, want %s", faults["item-a"], ReasonJudgeUnreadable)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+	l.cfg.Steps = steps
+	d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+	answerRunID := d.RunRequest.RunID
+
+	// Record a session ID for answer so prepareDesignContinuation can resume it.
+	const answerSessionID = "11111111-1111-4111-8111-111111111111"
+	if err := os.MkdirAll(RunDir(f.root, answerRunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, answerRunID), SessionIDFile), []byte(answerSessionID+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	lane := l.lanePath(d.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** calls MissingFunc\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer v1")
+	head1 := runGit(t, lane, "rev-parse", "HEAD")
+
+	ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, ansRec) })
+	if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+
+	var checkDec Decision
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		checkDec = works["item-a"].Decision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// First contradiction from check.
+	c1 := conflictcheck.Contradiction{
+		Category:    conflictcheck.CategoryWrongSymbolOrType,
+		Path:        "briefs/item-a.md",
+		Claim:       "c1 says MissingFunc exists",
+		Checked:     "tools/item-a/main.go#MissingFunc",
+		SymbolOrKey: "MissingFunc",
+		Actual:      "no such function exists",
+	}
+	v1, _ := json.Marshal(conflictcheck.Verdict{
+		Verdict:        conflictcheck.OutcomeContradiction,
+		ReadPaths:      []string{"briefs/item-a.md", "tools/item-a/main.go"},
+		Contradictions: []conflictcheck.Contradiction{c1},
+	})
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, checkDec.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdictPath, v1, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pass.go:2690 overwriting BlockConflict.DesignRunID with check's RunID on claim.
+	checkBC := *checkDec.BlockConflict
+	checkBC.DesignRunID = checkDec.RunRequest.RunID
+	checkDec.BlockConflict = &checkBC
+	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, checkRec) })
+	if handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("check contradiction settleNode = (%v, %v)", handled, err)
+	}
+
+	// Verify main did not move, conflict stays raised on design with answerRunID, and mark recorded.
+	if trunkNow := runGit(t, f.root, "rev-parse", TrunkRef); trunkNow != base {
+		t.Fatalf("trunk moved on contradiction: got %s, want %s", trunkNow, base)
+	}
+	c, ok := conflictOf(t, f, "item-a")
+	if !ok || c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != answerRunID {
+		t.Fatalf("conflict after contradiction = %+v (ok=%v), want raised/design DesignRunID=%s", c, ok, answerRunID)
+	}
+	if !strings.Contains(c.Text, "MissingFunc") || !strings.Contains(c.Text, "tools/item-a/main.go#MissingFunc") {
+		t.Fatalf("conflict text missing formatted contradiction table:\n%s", c.Text)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+
+	// Next plan resumes answer's warm session at head1 with base preserved.
+	p2 := decisionFor(t, l, "item-a")
+	ok2, work2, err := l.applyPlan(context.Background(), p2, base, l.cfg.Now())
+	if err != nil || !ok2 {
+		t.Fatalf("applyPlan attempt 2: ok=%v err=%v decision=%+v", ok2, err, p2.decision)
+	}
+	d2 := work2.Decision
+	if !d2.RunRequest.SessionTurn || d2.DesignerSessionID != answerSessionID || d2.DesignContinuationHead != head1 {
+		t.Fatalf("expected warm continuation of %s at %s, got SessionTurn=%v Session=%q Head=%s", answerRunID, head1, d2.RunRequest.SessionTurn, d2.DesignerSessionID, d2.DesignContinuationHead)
+	}
+
+	// Answer commits head2; check emits the SAME tuple with reworded claim/actual prose -> identical repeat -> owner!
+	runGit(t, lane, "checkout", "-q", "--detach", head1)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** still calls MissingFunc\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer v2")
+	ans2Rec := makeTerminalRunRecord(t, d2, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, ans2Rec) })
+	if handled, err := l.settleNode(context.Background(), d2, ans2Rec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer2 settleNode = (%v, %v)", handled, err)
+	}
+	var check2Dec Decision
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		check2Dec = works["item-a"].Decision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	c2 := conflictcheck.Contradiction{
+		Category:    conflictcheck.CategoryWrongSymbolOrType,
+		Path:        "briefs/item-a.md",
+		Claim:       "reworded claim prose",
+		Checked:     "tools/item-a/main.go#MissingFunc",
+		SymbolOrKey: "MissingFunc",
+		Actual:      "reworded actual prose",
+	}
+	v2, _ := json.Marshal(conflictcheck.Verdict{
+		Verdict:        conflictcheck.OutcomeContradiction,
+		ReadPaths:      []string{"briefs/item-a.md", "tools/item-a/main.go"},
+		Contradictions: []conflictcheck.Contradiction{c2},
+	})
+	verdict2Path := filepath.Join(nodeOutputsDir(f.root, check2Dec.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdict2Path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdict2Path, v2, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	check2Rec := makeTerminalRunRecord(t, check2Dec, "RESULT: done\n", l.cfg.Now().UTC())
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, check2Rec) })
+	if handled, err := l.settleNode(context.Background(), check2Dec, check2Rec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("check2 contradiction settleNode = (%v, %v)", handled, err)
+	}
+
+	cFinal, ok := conflictOf(t, f, "item-a")
+	if !ok || cFinal.Status != "owner" || cFinal.WaitingOn != "owner" {
+		t.Fatalf("identical repeat must route to owner, got %+v (ok=%v)", cFinal, ok)
+	}
+}
+
+func TestConflictCheckPassCopiesConflictToCandidateAndSkipsJudgeAndRetire(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+	l.cfg.Steps = steps
+	d, base := seedAnswerNodeDispatch(t, f, l, "briefs/item-a.md")
+
+	// Set a workflow_selections row for item-a and verify it is never overwritten.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, graph, source) VALUES('item-a', 'planned-build@v1', '{}', 'item') ON CONFLICT(item_id) DO UPDATE SET workflow='planned-build@v1'`)
+		return err
+	})
+
+	lane := l.lanePath(d.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** clarified by design\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer pass")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+	if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+		t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &LoopResult{})
+	var checkDec Decision
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		checkDec = works["item-a"].Decision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, checkDec.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), SessionIDFile), []byte("22222222-2222-4222-8222-222222222222\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), ItemBaseSHAFile), []byte(base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(verdictPath, []byte(`{"verdict":"pass","read_paths":["briefs/item-a.md"],"contradictions":[]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+	handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false)
+	if err != nil || handled {
+		t.Fatalf("check settleNode = (%v, %v), want (false, nil)", handled, err)
+	}
+
+	// Verify verify() skips judgeCandidate/retireBlock, lands with answer's commit, and records recordBlockAnswer.
+	cand := Candidate{
+		ItemID:        checkDec.ItemID,
+		LaneID:        checkDec.LaneID,
+		RunID:         checkDec.RunRequest.RunID,
+		Worktree:      lane,
+		BaseSHA:       base,
+		HeadSHA:       head,
+		BlockConflict: copyBlockConflict(checkDec.BlockConflict, checkDec.ConflictID),
+	}
+	var res LoopResult
+	if stop, landed, err := l.verify(context.Background(), &cand, &res, nil); err != nil || stop != "" || !landed {
+		t.Fatalf("verify = (stop=%q, landed=%v, err=%v), want ('', true, nil)", stop, landed, err)
+	}
+	if steps.verdicts.Load() != 0 {
+		t.Fatalf("judge/verdict ran %d times, want 0", steps.verdicts.Load())
+	}
+	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "answered" || c.WaitingOn != "build" || c.AnswerHead != head {
+		t.Fatalf("conflict = %+v (ok=%v), want answered/build head=%s", c, ok, head)
+	}
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		var wf string
+		if err := r.QueryRow(`SELECT workflow FROM workflow_selections WHERE item_id = 'item-a'`).Scan(&wf); err != nil {
+			return err
+		}
+		if wf != "planned-build@v1" {
+			t.Fatalf("workflow_selections[item-a] = %q, want planned-build@v1", wf)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
@@ -86,10 +87,11 @@ type designUnanswered struct {
 	// and RepeatOf record an identical repeat the loop sent to the owner instead of the
 	// design seat, naming the earlier design run it repeated (design_repeat.go). Records
 	// written before keys existed carry neither, and an empty key repeats nothing.
-	Cause    string `json:"cause,omitempty"`
-	Key      string `json:"key,omitempty"`
-	Repeat   bool   `json:"repeat,omitempty"`
-	RepeatOf string `json:"repeat_of,omitempty"`
+	Cause          string                        `json:"cause,omitempty"`
+	Key            string                        `json:"key,omitempty"`
+	Repeat         bool                          `json:"repeat,omitempty"`
+	RepeatOf       string                        `json:"repeat_of,omitempty"`
+	Contradictions []conflictcheck.Contradiction `json:"contradictions,omitempty"`
 	// seq is the record's position in the event log, for ordering across conflicts.
 	seq int64
 }

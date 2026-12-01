@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -77,6 +78,17 @@ func workflowAttemptDone(r *store.Reader, w *Workflow, itemID string, attempt in
 // Finish a graph only after its declared required nodes pass. A no-commit
 // completion records its own evidence and mechanical verdicts, then uses the
 // same item-state step as a landing without invoking gate, land, or verdict programs.
+func copyBlockConflict(c *item.Conflict, conflictID string) *item.Conflict {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if cp.ConflictID == "" {
+		cp.ConflictID = conflictID
+	}
+	return &cp
+}
+
 func (l *Loop) finishWorkflow(ctx context.Context, d Decision, rec run.Record, base, head string, result *LoopResult) (bool, error) {
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -124,7 +136,7 @@ func (l *Loop) finishWorkflow(ctx context.Context, d Decision, rec run.Record, b
 		return true, l.markExamined(ctx, d)
 	}
 	policy := workflowCandidatePolicy(d.Workflow)
-	candidate := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: l.laneTarget(d.LaneID), BaseSHA: base, HeadSHA: head}
+	candidate := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: l.laneTarget(d.LaneID), BaseSHA: base, HeadSHA: head, BlockConflict: copyBlockConflict(d.BlockConflict, d.ConflictID)}
 	if policy == "no_commit" && head != base {
 		candidate.RefusalDetail = "workflow exit forbids a commit"
 		if err := l.refuse(ctx, candidate, result, RefusalFence); err != nil {

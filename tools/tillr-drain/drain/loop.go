@@ -3816,7 +3816,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
 		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
-		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(), BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
+		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {
 		return laneOutcome{err: err}

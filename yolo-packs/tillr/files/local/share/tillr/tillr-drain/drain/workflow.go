@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -756,6 +757,24 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 		uncleanNoChange := plannedWritePiece(stage) && head == nodeBase && reportFooter(log) == "done" && strings.TrimSpace(dirty) != ""
+		if isConflictAnswerNode(d, "check") && (head != nodeBase || strings.TrimSpace(dirty) != "") {
+			_, _ = l.git(ctx, target, "reset", "--hard", nodeBase)
+			_, _ = l.git(ctx, target, "clean", "-fd")
+			if strings.Contains(rec.RunID, "-readonly-reset") || d.Reason == "workflow-node-readonly-reset" {
+				detail := "node " + stage.ID + " violated its read_only worktree boundary twice"
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				if err := l.holdItemFault(ctx, Candidate{ItemID: d.ItemID, RunID: rec.RunID, LaneID: d.LaneID, BaseSHA: base, HeadSHA: nodeBase}, ReasonSettleFailed, detail); err != nil {
+					return true, err
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, nodeBase, detail); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+			return true, l.recordWorkflowRestart(ctx, d, base, rec, "readonly-reset", "", false)
+		}
 		if (effectiveAccess == "read_only" && head != nodeBase) || ((effectiveAccess == "read_only" || stage.Kind == "command") && strings.TrimSpace(dirty) != "") || uncleanNoChange {
 			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 				return true, err
@@ -926,7 +945,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		// An inherited scope on an ordinary node no longer uses the legacy
 		// fence file, including for already dispatched runs.
 		var scopeFile string
-		if stage.WriteScope.Paths != nil {
+		if stage.WriteScope.Paths != nil || isConflictAnswerNode(d, "answer") {
 			scopeFile = filepath.Join(l.nodeMetaDir(d), FenceFile)
 		}
 		escape, escaped, err := l.changeFenceEscapeAt(ctx, c, scopeFile, blocked)
@@ -1174,6 +1193,32 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 		return false, nil
 	}
+	if !l.nonLanding && isConflictAnswerNode(d, "answer") && stage.Kind == "agent" {
+		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead)
+		if noNewCommit {
+			if d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && designNextActor(log) == "" && d.RunRequest != nil {
+				if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, d, *d.RunRequest, d.LaneID, head, base, log, l.cfg.Now().UTC()); handled {
+					if outcome.err != nil {
+						return true, outcome.err
+					}
+					if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+						return true, err
+					}
+					return true, l.markExamined(ctx, d)
+				}
+			}
+			if err := l.reportedBlock(ctx, d, log); err != nil {
+				return true, err
+			}
+			if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+				return true, err
+			}
+			if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, l.settleBase(d.LaneID, base), "answer ended without a commit"); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+	}
 	artifacts, outputErr := checkNodeOutputs(l.cfg.Root, d)
 	var delivery *deliveryDecision
 	if outputErr == nil && classificationNode(stage) {
@@ -1203,6 +1248,40 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 		} else if !os.IsNotExist(err) {
 			outputErr = plannerFlawCallError{Err: err}
+		}
+	}
+	if isConflictAnswerNode(d, "check") {
+		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, base, head, rec.RunID, outputErr)
+		if verdictErr != nil {
+			if !rec.Resumed && d.RunRequest != nil {
+				var cErr error
+				rec.Resumed, cErr = l.continuationStarted(ctx, *d.RunRequest)
+				if cErr != nil {
+					return true, cErr
+				}
+			}
+			if formatResumePrompt != nil && !offered && stage.Kind == "agent" && !rec.Resumed {
+				*formatResumePrompt = malformedConflictVerdictPrompt(verdictErr)
+				return true, nil
+			}
+			detail := "node " + stage.ID + ": " + verdictErr.Error()
+			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+				return true, err
+			}
+			cand := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head}
+			if err := l.holdJudge(ctx, cand, rec.RunID, ReasonJudgeUnreadable, detail, result); err != nil {
+				return true, err
+			}
+			if err := l.holdItemFault(ctx, cand, ReasonJudgeUnreadable, detail); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+		if verdict.Verdict == conflictcheck.OutcomeContradiction {
+			return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, verdict.Contradictions)
 		}
 	}
 	if outputErr != nil {
@@ -1310,6 +1389,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				}
 				return true, l.markExamined(ctx, d)
 			}
+		}
+	}
+	if !l.nonLanding && isConflictAnswerNode(d, "answer") {
+		if handled, err := l.settleConflictAnswerMechanical(ctx, d, rec, target, base, head, result); handled || err != nil {
+			return true, err
 		}
 	}
 	if quickWay {
@@ -1690,4 +1774,180 @@ func (l *Loop) settleJoinStage(ctx context.Context, d Decision, rec run.Record, 
 		return l.finishWorkflow(ctx, d, rec, base, head, result)
 	}
 	return true, l.advanceNode(ctx, d, base, "")
+}
+
+func isConflictAnswerNode(d Decision, nodeID string) bool {
+	return d.BlockConflict != nil && d.Workflow != nil && d.Workflow.Name == "conflict-answer" &&
+		d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].ID == nodeID
+}
+
+func malformedConflictVerdictPrompt(err error) string {
+	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict so it is strict JSON with verdict in {\"pass\", \"contradiction\"}, read_paths covering every changed file in item_base_sha..head_sha (and at least one existing path outside docs/ when the diff cites code or config), and valid contradictions entries on \"contradiction\". End with RESULT: done."
+}
+
+func (l *Loop) validateConflictCheckVerdict(ctx context.Context, target, base, head, runID string, outputErr error) (conflictcheck.Verdict, error) {
+	if outputErr != nil {
+		return conflictcheck.Verdict{}, outputErr
+	}
+	verdictPath := filepath.Join(nodeOutputsDir(l.cfg.Root, runID), "verdict")
+	raw, err := os.ReadFile(verdictPath)
+	if err != nil {
+		return conflictcheck.Verdict{}, err
+	}
+	if l.nonLanding {
+		return conflictcheck.ValidateVerdict(raw, conflictcheck.Inputs{})
+	}
+	changedRaw, err := l.git(ctx, target, "diff", "--name-only", base+".."+head)
+	if err != nil {
+		return conflictcheck.Verdict{}, err
+	}
+	var changed []string
+	for _, line := range strings.Split(strings.TrimSpace(changedRaw), "\n") {
+		if p := strings.TrimSpace(line); p != "" {
+			changed = append(changed, p)
+		}
+	}
+	diffText, err := l.git(ctx, target, "diff", base+".."+head)
+	if err != nil {
+		return conflictcheck.Verdict{}, err
+	}
+	return conflictcheck.ValidateVerdict(raw, conflictcheck.Inputs{
+		ChangedFiles:          changed,
+		DiffCitesCodeOrConfig: conflictcheck.DiffCitesCodeOrConfig(diffText),
+		Exists:                conflictcheck.RootExists(target),
+	})
+}
+
+func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, rec run.Record, target, base, head string, result *LoopResult) (bool, error) {
+	triage := d.BlockConflict.TriageVersion != ""
+	if !triage && d.BlockConflict.BodyRef == "" {
+		amendRaw, splitRaw := l.readRewriteAnswerFiles(d.LaneID, rec.RunID)
+		if ans := parseRewriteDesignAnswer(amendRaw, splitRaw, ""); ans.Kind == amendmentSettleAmended {
+			if valErr := validateObstacleAmendment(ctx, l.cfg.Store, item.AmendmentInput{
+				ItemID:      d.ItemID,
+				DesignRunID: rec.RunID,
+				Statement:   ans.Raw,
+				At:          l.cfg.Now().UTC(),
+			}); valErr != nil {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				if refErr := l.refuseObstacleAmendment(ctx, *d.BlockConflict, rec.RunID, "amendment statement", valErr.Error()); refErr != nil {
+					return true, refErr
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, valErr.Error()); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
+			}
+		}
+	}
+	ref, err := l.blockReference(ctx, d.ItemID)
+	if err != nil {
+		return true, err
+	}
+	cand := Candidate{
+		ItemID:        d.ItemID,
+		LaneID:        d.LaneID,
+		RunID:         rec.RunID,
+		Worktree:      target,
+		BaseSHA:       base,
+		HeadSHA:       head,
+		Request:       d.RunRequest,
+		Seat:          d.Seat,
+		BlockConflict: copyBlockConflict(d.BlockConflict, d.ConflictID),
+	}
+	if !triage && ref != "" {
+		exists, _, err := l.designBlockAnswer(ctx, cand, ref)
+		if err != nil {
+			return true, err
+		}
+		if designReadingOf(true, exists, "") == designBlockRemoved {
+			if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
+				return true, err
+			}
+			if err := l.settleDesignStatement(ctx, *d.BlockConflict, rec.RunID, designCauseBlockRemoved, "removed its item block", func(c *item.Conflict) {
+				c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", ""
+				c.Text += "\n\nDesign run " + rec.RunID + " removed or renamed its item block " + ref + " in commit " + shortSHA(head) + " (pinned at refs/tillr/runs/" + rec.RunID + "). An answer keeps the block's directive and item id; the design seat is dispatched again."
+				l.reportf("loop: %s conflict %s is raised again for the design seat: design run %s removed its item block\n", c.ItemID, c.ConflictID, rec.RunID)
+			}); err != nil {
+				return true, err
+			}
+			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "removed its item block"); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+	}
+	if l.cfg.Steps != nil {
+		gate, err := l.cfg.Steps.Gate(ctx, cand)
+		if err != nil {
+			return true, err
+		}
+		if gate.Outcome == GateFailed {
+			detail := strings.TrimSpace(gate.ErrorDetail)
+			if detail == "" && len(gate.FailingChecks) > 0 {
+				detail = "fast document checks failed: " + strings.Join(gate.FailingChecks, ", ")
+			}
+			if detail == "" {
+				detail = "fast document checks failed"
+			}
+			cand.RefusalDetail = detail
+			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+				return true, err
+			}
+			if err := l.refuse(ctx, cand, result, RefusalGate); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, detail); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+	}
+	return false, nil
+}
+
+func (l *Loop) settleConflictAnswerContradiction(ctx context.Context, d Decision, rec run.Record, base, head string, contradictions []conflictcheck.Contradiction) error {
+	answerRunID := workflowNodeRunID(d, 0)
+	mark := designUnanswered{
+		ConflictID:     d.BlockConflict.ConflictID,
+		ItemID:         d.ItemID,
+		RunID:          answerRunID,
+		Outcome:        "check found contradictions",
+		Changes:        []string{},
+		Reraised:       true,
+		BaseSHA:        base,
+		Contradictions: contradictions,
+	}
+	mark.Cause, mark.Key = designEndingKey(designEndingFacts{
+		Step:           designCauseAnswerContradiction,
+		ConflictID:     d.BlockConflict.ConflictID,
+		RunID:          answerRunID,
+		Contradictions: contradictions,
+	})
+	marks, err := l.readItemDesignMarks(ctx, d.ItemID)
+	if err != nil {
+		return err
+	}
+	c := *d.BlockConflict
+	c.Text += "\n\nCheck run " + rec.RunID + " found tree contradictions in " + answerRunID + ":\n\n" + conflictcheck.FormatContradictions(contradictions)
+	if earlier, repeat := designRepeatOf(conflictDesignMarks(marks, c.ConflictID), mark); repeat {
+		l.routeDesignRepeat(&c, &mark, earlier)
+	} else {
+		c.Status, c.WaitingOn, c.DesignRunID = "raised", "design", answerRunID
+	}
+	if err := l.saveDesignEnding(ctx, c, mark); err != nil {
+		return err
+	}
+	if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+		return err
+	}
+	if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, l.settleBase(d.LaneID, base), "conflict check found contradictions"); stop != "" {
+		return retainedAfter(d.LaneID, stop)
+	}
+	return l.markExamined(ctx, d)
 }

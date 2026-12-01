@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
@@ -42,12 +43,13 @@ const (
 // was recorded; the failing gate checks read from its record directory; and the conflict
 // and item-block revision it answered.
 type designEndingFacts struct {
-	Step       string
-	Evidence   string
-	Checks     []EndingCheck
-	ConflictID string
-	Block      string
-	RunID      string
+	Step           string
+	Evidence       string
+	Checks         []EndingCheck
+	ConflictID     string
+	Block          string
+	RunID          string
+	Contradictions []conflictcheck.Contradiction
 }
 
 // designEndingKey answers a design run's ending's cause and evidence key. The cause is
@@ -77,6 +79,11 @@ func designEndingKey(e designEndingFacts) (string, string) {
 		return RefusalGate, endingKey(RefusalGate, e.Checks, "", e.RunID)
 	case RefusalFence, RefusalLand:
 		return e.Step, e.Evidence
+	case designCauseAnswerContradiction:
+		if len(e.Contradictions) > 0 {
+			return designCauseAnswerContradiction, conflictcheck.ContradictionKey(e.Contradictions)
+		}
+		return designCauseAnswerContradiction, e.Evidence
 	}
 	return "", ""
 }
@@ -144,6 +151,8 @@ func designCauseText(m designUnanswered) string {
 		return "each one's commit changed the same paths outside the item's fence"
 	case RefusalLand:
 		return "the lander refused each one's commit the same way"
+	case designCauseAnswerContradiction:
+		return "each committed an answer with the same tree contradictions"
 	}
 	return "each ended " + m.Outcome
 }
@@ -210,6 +219,16 @@ func (l *Loop) saveDesignEnding(ctx context.Context, c item.Conflict, mark desig
 		}
 		return appendEffect(tx, designUnansweredKind, mark.RunID, mark, at)
 	})
+}
+
+func conflictDesignMarks(marks []designUnanswered, conflictID string) []designUnanswered {
+	out := make([]designUnanswered, 0, len(marks))
+	for _, m := range marks {
+		if m.ConflictID == conflictID {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // settleDesignStatement routes a design run's ending that would otherwise go back to the

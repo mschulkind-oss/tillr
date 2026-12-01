@@ -319,6 +319,12 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), answerRunID, "", base)
 
 	// The design seat commits the answer and exits 0.
+	if err := os.MkdirAll(l.laneDirPath(d.LaneID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(l.laneDirPath(d.LaneID), FenceFile), []byte("briefs/item-a.md\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	lane := l.lanePath(d.LaneID)
 	runGit(t, lane, "checkout", "-q", "--detach", base)
 	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** the first criterion, clarified by the design seat\n")
@@ -440,11 +446,12 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 		t.Fatalf("drain.candidate count for %s = %d, want 1", checkRunID, candCount)
 	}
 
-	// Gate coordinator must gate the conflict-answer@v1 candidate while item-a is blocked.
+	// Answer's fast document checks ran 1 gate before advancing to check, and the gate
+	// coordinator must run 1 gate on the conflict-answer@v1 candidate while item-a is blocked.
 	l.scanAndGate(ctx, &result)
 	l.examinations.Wait()
-	if steps.gates.Load() != 1 {
-		t.Fatalf("gate coordinator ran %d gate(s) for conflict-answer@v1 candidate, want 1", steps.gates.Load())
+	if steps.gates.Load() != 2 {
+		t.Fatalf("gate calls = %d for conflict-answer@v1 candidate, want 2 (answer fast check + gate coordinator)", steps.gates.Load())
 	}
 	if gatedCount := storeCount(t, f, `SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, candidateGatedKind, checkRunID); gatedCount != 1 {
 		t.Fatalf("drain.candidate-gated count for %s = %d, want 1", checkRunID, gatedCount)
