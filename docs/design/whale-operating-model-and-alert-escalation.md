@@ -2,12 +2,12 @@
 title: "First-class whale operating model, binary alert remediation, and unified operator briefing"
 author: "Agent"
 date: 2026-12-01
-status: in-review
+status: accepted
 stage: DESIGN
 stage-since: 2026-12-01
 tags: [tillr, whale, operator, watch, alerting, escalation, design]
 summary: "Replaces the external attended-drain stopgap with a versioned, repo-agnostic whale operating contract surfaced by tillr, splits all watch rules into binary remediation modes (auto-item vs. escalate) integrated with D-TW-AF1–D-TW-AF5 and D-TB6, defines a three-rung out-of-band escalation ladder for meta-failures, and specifies one machine-readable whale briefing command."
-next: "Rule OQ-WO1, OQ-WO2, and OQ-WO3; build slices WO-B1 (operating contract CLI) and WO-B2 (binary remediation mode schema and rule reclassification) wait on no open question once placed on the roadmap."
+next: "All three open questions (OQ-WO1 through OQ-WO3) are settled; build slices WO-B1 through WO-B6 are unblocked."
 depends-on:
   - ./tillr-watch/alert-dedup-and-reminder-lifecycle.md
   - ./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1
@@ -43,7 +43,7 @@ vantage:
 
 **Start at [§2](#2-versioned-repo-agnostic-whale-operating-contract-d-wo1)** for the built-in whale contract, [§3](#3-binary-watch-remediation-modes-auto-item-vs-escalate-d-wo2-d-wo3) for `auto-item` vs. `escalate`, and [§5](#5-unified-machine-readable-whale-briefing-surface-d-wo5) for the unified briefing schema.
 
-**Needs your ruling:** [OQ-WO1](#OQ-WO1), [OQ-WO2](#OQ-WO2), [OQ-WO3](#OQ-WO3).
+**Needs your ruling:** None — [`OQ-WO1`](#OQ-WO1) through [`OQ-WO3`](#OQ-WO3) are settled.
 
 **Reads with:** [`./tillr-watch/alert-dedup-and-reminder-lifecycle.md`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md) (deduplication and item-linked quiet period [`D-TW-AF1`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)), [`./load-invariant-test-budgets-and-slowness-profiling.md`](./load-invariant-test-budgets-and-slowness-profiling.md) (deduplicated drift-maintenance filing [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6)), [`../reference/authority-not-approval.md`](../reference/authority-not-approval.md) (owner vs. whale authority boundaries), and [`./operator-decisions-inside-tillr.md`](./operator-decisions-inside-tillr.md) (three takers [`D-OD1`](./operator-decisions-inside-tillr.md#4-the-rules), invariant remedies [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), and direct access holds [`D-OD13`](./operator-decisions-inside-tillr.md#61-reporting-a-wait-on-access-outside-the-repository-d-od13)).
 
@@ -368,69 +368,30 @@ Per [Landing Principle 15](./landing-principles.md#15-land-the-smallest-function
 
 | Slice | Scope | Waits on | Observable done criteria |
 | :--- | :--- | :--- | :--- |
-| **`WO-B1`** | **Versioned operating contract CLI ([`D-WO1`](#D-WO1)):** embed `contract_version = 1` content and add `tillr operator contract [--json]` (or flag per [OQ-WO3](#OQ-WO3)) covering all six normative sections. | None (or [OQ-WO3](#OQ-WO3) if flag placement is preferred) | `tillr operator contract --json` outputs valid JSON with `contract_version: 1`, `content_hash`, and all six sections with zero language-specific tokens; pack mirror stays in sync. |
+| **`WO-B1`** | **Versioned operating contract CLI ([`D-WO1`](#D-WO1), [`OQ-WO3`](#OQ-WO3)):** embed `contract_version = 1` content and add `tillr operator contract [--json]` covering all six normative sections. | None | `tillr operator contract --json` outputs valid JSON with `contract_version: 1`, `content_hash`, and all six sections with zero language-specific tokens; pack mirror stays in sync. |
 | **`WO-B2`** | **Binary `delivery.remediation` schema, lint, and rule reclassification ([`D-WO2`](#D-WO2)):** add mandatory `remediation = "auto-item" \| "escalate"` to `watch.Delivery`, enforce liveness-rule lint (`escalate` required), and reclassify all 54 shipped rules under `tools/tillr-watch/rules/`. | None | `tillr watch lint` rejects missing/invalid `remediation` and rejects any loop/store/trunk-liveness rule marked `auto-item`; all 54 shipped rules pass lint with 28 `auto-item` and 26 `escalate`. |
-| **`WO-B3`** | **`auto-item` deduplicated filer wired to [`D-TW-AF1`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5) ([`D-WO3`](#D-WO3)):** add `tillr-drain` auto-item filer using `--dedup-key`, enforce [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand) consumer-repo guard, link [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) `slow-check-<slug>` items, and stop settling alerts on filing. | `B1`–`B3` of [`alert-dedup-and-reminder-lifecycle.md`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#6-follow-on-build-slices), [OQ-WO1](#OQ-WO1) | Integration test shows an `auto-item` alert files one deduplicated item, stays quiet while the item moves in `in-queue`, immediately re-wakes on `blocked`/`stalled`/`closed`/post-landing recurrence, and auto-settles on landing when investigated. |
-| **`WO-B4`** | **Three-rung out-of-band escalation ladder ([`D-WO4`](#D-WO4)):** wire Rung 1 express fixer correlation, Rung 2 immediate `operator-session` structured wake (including fixer start/stall bounds), and Rung 3 owner escalation + `tillr notify` dispatch with per-rung idempotency. | `WO-B2`, [OQ-WO2](#OQ-WO2) | Tests verify trunk-red stages express Rung 1 fixer without waking whale while healthy, wakes whale at Rung 2 on stall/non-trunk meta-alarm, and escalates to Rung 3 `owner` once the ruled bound elapses with zero duplicate notices. |
-| **`WO-B5`** | **Unified whale briefing command ([`D-WO5`](#D-WO5)):** implement read-only `tillr operator brief [--json]` composing loop, trunk, fixers, capacity, workers, queue bottlenecks, correlated alerts, `authority_queue`, and `wasted_work_1h`, plus exit-`2` degraded mode on locked/unreadable store. | `WO-B1`, `WO-B2`, [OQ-WO3](#OQ-WO3) | Single command returns complete schema-validated JSON in `< 500ms` on a populated store and degrades cleanly with exit `2` + Git/process fields when `.tillr/state.db` is unreadable. |
+| **`WO-B3`** | **`auto-item` deduplicated filer wired to [`D-TW-AF1`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5) ([`D-WO3`](#D-WO3), [`OQ-WO1`](#OQ-WO1)):** add `tillr-drain` auto-item filer allowing deterministic rules with a structured template (including [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) drift items) to file directly via `--dedup-key` while reserving `SeatTriage` for diagnostic rules, enforce [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand) consumer-repo guard, and stop settling alerts on filing. | `B1`–`B3` of [`alert-dedup-and-reminder-lifecycle.md`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#6-follow-on-build-slices) | Integration test shows an `auto-item` alert files one deduplicated item, stays quiet while the item moves in `in-queue`, immediately re-wakes on `blocked`/`stalled`/`closed`/post-landing recurrence, and auto-settles on landing when investigated. |
+| **`WO-B4`** | **Three-rung out-of-band escalation ladder ([`D-WO4`](#D-WO4), [`OQ-WO2`](#OQ-WO2)):** wire Rung 1 express fixer correlation, Rung 2 immediate `operator-session` structured wake (including fixer start/stall bounds), and Rung 3 owner escalation + `tillr notify` dispatch on direct owner-only obstacles or when no whale is attached / state makes zero progress past `15m` loop down, `30m` unacknowledged meta-alarm, or `2h` stalled red trunk, with per-rung idempotency. | `WO-B2` | Tests verify trunk-red stages express Rung 1 fixer without waking whale while healthy, wakes whale at Rung 2 on stall/non-trunk meta-alarm, and escalates to Rung 3 `owner` once the ruled bound elapses with zero duplicate notices. |
+| **`WO-B5`** | **Unified whale briefing command ([`D-WO5`](#D-WO5), [`OQ-WO3`](#OQ-WO3)):** implement read-only `tillr operator brief [--json]` composing loop, trunk, fixers, capacity, workers, queue bottlenecks, correlated alerts, `authority_queue`, and `wasted_work_1h`, plus exit-`2` degraded mode on locked/unreadable store. | `WO-B1`, `WO-B2` | Single command returns complete schema-validated JSON in `< 500ms` on a populated store and degrades cleanly with exit `2` + Git/process fields when `.tillr/state.db` is unreadable. |
 | **`WO-B6`** | **Retire external `attended-drain` stopgap scripts:** move stuck-worker tool-call loop detection into `tillr-run`/`tillr-drain` and remove reliance on `sample.py`, `report.py`, `loop-watch.py`, and `run-keeper-pack.sh`. | `WO-B1`, `WO-B5` | Fresh whale session operates end-to-end using only `tillr operator contract`, `tillr operator brief --json`, and `tillr watch wait` with zero external helper scripts. |
 
 ---
 
 ## Open Questions
 
-Three policy and surface choices require an owner ruling before their dependent build slices proceed:
-
-1. 💬 **OQ-WO1: Should deterministic `auto-item` watch rules file a deduplicated queue item directly, or always run `SeatTriage` first?**
-
-   <!-- vantage: question id=OQ-WO1 leaning="Option A: allow deterministic auto-item rules with a structured filing template (including D-TB6 drift items) to file directly in tillr-drain, reserving SeatTriage for diagnostic rules." -->
-
-   Under [`R-AW1`](./tillr-watch-alert-workflow.md#R-AW1), every alert gets an investigation and an action. For deterministic rules where root cause and acceptance criteria are already known (such as `fast-gate-run-slow` under [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) or `land-squash-conflict`), running an AI triage seat before filing adds latency and spend without adding information.
-
-   - **Option A:** Allow deterministic `auto-item` rules to file one deduplicated item directly in `tillr-drain` (treating the worker's root-cause pass as the investigation), and reserve `SeatTriage` for diagnostic rules.
-   - **Option B:** Route every `auto-item` rule through `SeatTriage` first so an investigation record is always written before any item is filed.
-
-   _Leaning:_ Option A: allow deterministic `auto-item` rules with a structured filing template (including [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) drift items) to file directly in `tillr-drain`, reserving `SeatTriage` for diagnostic rules.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-WO2: When should a Rung 2 meta-alarm escalate out of band to the owner (Rung 3), and with what bounds?**
-
-   <!-- vantage: question id=OQ-WO2 leaning="Option A: escalate to Rung 3 on direct owner-only obstacles or when no whale is attached / state makes zero progress past 15m loop down, 30m unacknowledged meta-alarm, or 2h stalled red trunk." -->
-
-   Meta-alarms (`remediation = "escalate"`) wake the whale at Rung 2. Rung 3 interrupts the owner out of band when the drain or fixer cannot recover on its own.
-
-   - **Option A:** Escalate to Rung 3 immediately for owner-only obstacles ([`D-OD13`](./operator-decisions-inside-tillr.md#61-reporting-a-wait-on-access-outside-the-repository-d-od13), `OBSTACLE: owner`), and otherwise only when no whale is attached or state makes zero progress past `15m` (loop down), `30m` (unacknowledged Rung 2 alarm), or `2h` (red trunk with stalled fixer).
-   - **Option B:** Enforce hard wall-clock ceilings (`30m` loop down, `2h` red trunk) that wake the owner at Rung 3 even while a whale session is attached and actively working.
-
-   _Leaning:_ Option A: escalate to Rung 3 on direct owner-only obstacles or when no whale is attached / state makes zero progress past `15m` loop down, `30m` unacknowledged meta-alarm, or `2h` stalled red trunk.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-WO3: Should the whale briefing and operating contract live under a new `tillr operator` noun or under `tillr drain`?**
-
-   <!-- vantage: question id=OQ-WO3 leaning="Option A: introduce tillr operator brief [--json] and tillr operator contract [--json] because the surface composes drain, watch, view, and item state across binaries." -->
-
-   The unified briefing composes state owned by four existing binaries (`tillr-drain`, `tillr-watch`, `tillr-view`, `tillr-item`) plus the versioned whale contract.
-
-   - **Option A:** Add a dedicated `tillr operator` noun with `tillr operator brief [--json]` and `tillr operator contract [--json]`.
-   - **Option B:** Keep the existing noun list and add `tillr drain status --whale [--json]` and `tillr drain contract [--json]` under `tillr-drain`.
-
-   _Leaning:_ Option A: introduce `tillr operator brief [--json]` and `tillr operator contract [--json]` because the surface composes `drain`, `watch`, `view`, and `item` state across binaries.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
 
-Standing owner rulings [`R-AW1`](./tillr-watch-alert-workflow.md#R-AW1), [`R-AW2`](./tillr-watch-alert-workflow.md#R-AW2), [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling), [`OQ-TB3`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB3), [`OQ-TB4`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4), and [`authority-not-approval.md`](../reference/authority-not-approval.md) remain in force. Every `D-WO` row below is a designer decision answering the 2026-12-01 request, not an owner ruling, and the owner may overturn any of them.
+Standing owner rulings [`R-AW1`](./tillr-watch-alert-workflow.md#R-AW1), [`R-AW2`](./tillr-watch-alert-workflow.md#R-AW2), [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling), [`OQ-TB3`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB3), [`OQ-TB4`](./load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4), and [`authority-not-approval.md`](../reference/authority-not-approval.md) remain in force, along with owner rulings [`OQ-WO1`](#OQ-WO1) through [`OQ-WO3`](#OQ-WO3) below. Every `D-WO` row below is a designer decision answering the 2026-12-01 request, not an owner ruling, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-WO1"></a>[`OQ-WO1`](#OQ-WO1) | **Owner ruling (Option A).** Allow deterministic `auto-item` rules with a structured filing template (including [`D-TB6`](./load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) drift items) to file directly in `tillr-drain`, reserving `SeatTriage` for diagnostic rules. | 2026-12-01, owner | [§3.2](#32-auto-item-filing-and-quiet-re-wake-lifecycle-d-wo3), [§8](#8-follow-on-build-slices) | No |
+| <a id="OQ-WO2"></a>[`OQ-WO2`](#OQ-WO2) | **Owner ruling (Option A).** Escalate to Rung 3 on direct owner-only obstacles or when no whale is attached / state makes zero progress past `15m` loop down, `30m` unacknowledged meta-alarm, or `2h` stalled red trunk. | 2026-12-01, owner | [§4](#4-out-of-band-escalation-ladder-for-meta-alarms-d-wo4), [§8](#8-follow-on-build-slices) | No |
+| <a id="OQ-WO3"></a>[`OQ-WO3`](#OQ-WO3) | **Owner ruling (Option A).** Introduce `tillr operator brief [--json]` and `tillr operator contract [--json]` because the surface composes `drain`, `watch`, `view`, and `item` state across binaries. | 2026-12-01, owner | [§2](#2-versioned-repo-agnostic-whale-operating-contract-d-wo1), [§5](#5-unified-machine-readable-whale-briefing-surface-d-wo5), [§8](#8-follow-on-build-slices) | No |
 | <a id="D-WO1"></a>**D-WO1** | **Designer's decision from the 2026-12-01 request (not an owner ruling; the owner may overturn it).** Ship a versioned, repo-agnostic, language-agnostic whale operating contract (`contract_version = 1`) inside tillr via `tillr operator contract [--json]`, covering authority boundaries, six-step triage order, priority rules, direct-action vs. item-filing boundaries, owner escalation rules, and standing invariants, retiring the external `attended-drain` skill and its four helper scripts. | 2026-12-01, designer | [§2](#2-versioned-repo-agnostic-whale-operating-contract-d-wo1) | No |
 | <a id="D-WO2"></a>**D-WO2** | **Designer's decision from the 2026-12-01 request (not an owner ruling; the owner may overturn it).** Require every watch rule to declare binary `delivery.remediation = "auto-item" \| "escalate"`, enforce liveness-rule lint rejecting `auto-item` on loop/store/backend/trunk-proof failures, retire the drifted `foreground` default, and reclassify all 54 shipped rules into 28 `auto-item` and 26 `escalate` rules. | 2026-12-01, designer | [§3.1](#31-mandatory-binary-deliveryremediation-declaration-d-wo2) | No |
 | <a id="D-WO3"></a>**D-WO3** | **Designer's decision from the 2026-12-01 request, bounded by [OQ-WO1](#OQ-WO1) (not an owner ruling; the owner may overturn it).** Keep `tillr-watch` purely observational ([`R-AW2`](./tillr-watch-alert-workflow.md#R-AW2)) and make `tillr-drain` the sole writer filing one deduplicated queue item per `(rule_id, subject_key)` for `auto-item` rules (with [`D-OD8`](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand) consumer-repo safety), entering [`D-TW-AF2`](./tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF2)'s quiet period while the item moves and re-waking immediately on block, stall, close, or post-landing recurrence instead of settling on filing. | 2026-12-01, designer | [§3.2](#32-auto-item-filing-and-quiet-re-wake-lifecycle-d-wo3) | No |
