@@ -722,50 +722,55 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 		}
 	}
-	brief, err := renderBriefWithEnding(s.Template, recorded.ItemID, values, capability)
-	if err != nil {
-		return err
-	}
-	var ending string
-	if capability == run.EndingCallSuspends {
-		// Node instructions and carried context belong before the closing contract.
-		at := strings.LastIndex(brief, "\n## Finishing\n")
-		brief, ending = brief[:at], brief[at:]
-		if spec.Node != nil && plannedWritePiece(*spec.Node) {
-			ending = strings.Replace(ending, callEndingRequired, "If the piece needs no change, finish with the footer described above.\nOtherwise, this run ends with one tool call; a message without it is not an ending.", 1)
+	var brief, ending string
+	classifyOnly := isClassifyNode(spec)
+	if !classifyOnly {
+		brief, err = renderBriefWithEnding(s.Template, recorded.ItemID, values, capability)
+		if err != nil {
+			return err
 		}
-		if spec.AllowsNoChange {
-			ending = addNoChangeToFinishing(ending)
+		if capability == run.EndingCallSuspends {
+			// Node instructions and carried context belong before the closing contract.
+			at := strings.LastIndex(brief, "\n## Finishing\n")
+			brief, ending = brief[:at], brief[at:]
+			if spec.Node != nil && plannedWritePiece(*spec.Node) {
+				ending = strings.Replace(ending, callEndingRequired, "If the piece needs no change, finish with the footer described above.\nOtherwise, this run ends with one tool call; a message without it is not an ending.", 1)
+			}
+			if spec.AllowsNoChange {
+				ending = addNoChangeToFinishing(ending)
+			}
 		}
 	}
 	spec.EndingCapability = capability
-	if isFork {
-		method := "Commit the change in the named fork checkout, on its own branch."
-		if isForkRebaseItem(spec.ItemID) {
-			method = "This fork part is the exception to the brief's one-new-commit rule: rebase `main` in the named fork checkout and leave its exact, linear rebased head for the gate. Do not squash the patch commits into one or add a wrapper commit."
+	if !classifyOnly {
+		if isFork {
+			method := "Commit the change in the named fork checkout, on its own branch."
+			if isForkRebaseItem(spec.ItemID) {
+				method = "This fork part is the exception to the brief's one-new-commit rule: rebase `main` in the named fork checkout and leave its exact, linear rebased head for the gate. Do not squash the patch commits into one or add a wrapper commit."
+			}
+			brief = strings.Replace(brief, "## Method\n", "## Method\n\n"+method+" Do not run `bin/pi-forks export`: the lander alone moves the patch branch after the candidate build gate passes and refreshes the shared cache. Do not edit the shared cache or another lane's checkout.\n", 1)
 		}
-		brief = strings.Replace(brief, "## Method\n", "## Method\n\n"+method+" Do not run `bin/pi-forks export`: the lander alone moves the patch branch after the candidate build gate passes and refreshes the shared cache. Do not edit the shared cache or another lane's checkout.\n", 1)
-	}
-	if item.IsCommentItem(spec.ItemID) {
-		brief = strings.Replace(brief, "When the work is done, **commit it in the target worktree**", "For a reply-only answer, the task's no-commit exception overrides the ordinary commit requirement below.\n\nWhen the work is done, **commit it in the target worktree**", 1)
-	}
-	if c := spec.RetryCandidate; c != nil && c.Available && spec.preservedConflict != nil && !isFork {
-		brief += fmt.Sprintf("\n## Retried candidate\n\nPrevious run: %s. The kept candidate %s (original base %s) is available for inspection, but was not checked out because this run starts on the trunk to resolve the kept-work conflict.\n\nPrevious hold:\n\n%s\n", c.RunID, c.HeadSHA, c.BaseSHA, quoteBriefLines(c.Detail))
-	} else {
-		brief += retryCandidateBrief(spec.RetryCandidate)
-	}
-	if spec.Returned != nil {
-		previous := returnedBrief(*spec.Returned)
-		if evidenceDigest != "" {
-			previous = "\n## Evidence\n\n" + evidenceDigest + "\n" + previous
+		if item.IsCommentItem(spec.ItemID) {
+			brief = strings.Replace(brief, "When the work is done, **commit it in the target worktree**", "For a reply-only answer, the task's no-commit exception overrides the ordinary commit requirement below.\n\nWhen the work is done, **commit it in the target worktree**", 1)
 		}
-		if capability == run.EndingCallSuspends {
-			previous = strings.TrimSuffix(previous, "\n"+ObstacleContract+"\n")
+		if c := spec.RetryCandidate; c != nil && c.Available && spec.preservedConflict != nil && !isFork {
+			brief += fmt.Sprintf("\n## Retried candidate\n\nPrevious run: %s. The kept candidate %s (original base %s) is available for inspection, but was not checked out because this run starts on the trunk to resolve the kept-work conflict.\n\nPrevious hold:\n\n%s\n", c.RunID, c.HeadSHA, c.BaseSHA, quoteBriefLines(c.Detail))
+		} else {
+			brief += retryCandidateBrief(spec.RetryCandidate)
 		}
-		brief += previous
-	}
-	if spec.RepeatedCall != nil {
-		brief += repeatedCallBrief(*spec.RepeatedCall)
+		if spec.Returned != nil {
+			previous := returnedBrief(*spec.Returned)
+			if evidenceDigest != "" {
+				previous = "\n## Evidence\n\n" + evidenceDigest + "\n" + previous
+			}
+			if capability == run.EndingCallSuspends {
+				previous = strings.TrimSuffix(previous, "\n"+ObstacleContract+"\n")
+			}
+			brief += previous
+		}
+		if spec.RepeatedCall != nil {
+			brief += repeatedCallBrief(*spec.RepeatedCall)
+		}
 	}
 	endBrief()
 	if !spec.Continue {
@@ -794,57 +799,64 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			return err
 		}
 	}
-	guidance, err := itemGuidanceBrief(ctx, s.Store, spec.ItemID, worktree)
-	if err != nil {
-		return err
-	}
-	brief += guidance
 	fence := fenceText(recorded.AllowedPaths)
-	if conflictCheckNode(spec) {
-		if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
-			return err
-		}
-	}
-	brief, err = s.workflowNodeBrief(spec, brief, true, fence)
-	if err != nil {
-		return err
-	}
-	if spec.AllowsNoChange && spec.Node == nil && capability == run.EndingFooter {
-		brief += "\n## No-change ending\n\n" + noChangeMarkerLine + "\nIf reproductions establish that the repository needs no change, leave the worktree clean at base and end your report with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change.\n"
-	}
-	brief += ending
-	if s.Store != "" {
-		db, err := store.OpenRead(ctx, s.Store)
+	if classifyOnly {
+		brief, err = s.classifyBrief(spec, recorded, values, requestWords, ideaWords)
 		if err != nil {
 			return err
 		}
-		var gaps []item.RecordedSplitGap
-		var splitInfo *item.SplitPartInfo
-		err = db.ReadTx(ctx, func(r *store.Reader) error {
-			var err error
-			gaps, err = item.SplitGapsForSibling(r, spec.ItemID)
+	} else {
+		guidance, err := itemGuidanceBrief(ctx, s.Store, spec.ItemID, worktree)
+		if err != nil {
+			return err
+		}
+		brief += guidance
+		if conflictCheckNode(spec) {
+			if spec.checkInputs, err = s.conflictCheckInputs(ctx, spec, recorded, requestWords); err != nil {
+				return err
+			}
+		}
+		brief, err = s.workflowNodeBrief(spec, brief, true, fence)
+		if err != nil {
+			return err
+		}
+		if spec.AllowsNoChange && spec.Node == nil && capability == run.EndingFooter {
+			brief += "\n## No-change ending\n\n" + noChangeMarkerLine + "\nIf reproductions establish that the repository needs no change, leave the worktree clean at base and end your report with CAUSE:, EVIDENCE:, WHY_NO_CHANGE:, and RESULT: no_change.\n"
+		}
+		brief += ending
+		if s.Store != "" {
+			db, err := store.OpenRead(ctx, s.Store)
 			if err != nil {
 				return err
 			}
-			splitInfo, err = item.SplitPartContext(r, spec.ItemID)
-			return err
-		})
-		db.Close()
-		if err != nil {
-			return err
+			var gaps []item.RecordedSplitGap
+			var splitInfo *item.SplitPartInfo
+			err = db.ReadTx(ctx, func(r *store.Reader) error {
+				var err error
+				gaps, err = item.SplitGapsForSibling(r, spec.ItemID)
+				if err != nil {
+					return err
+				}
+				splitInfo, err = item.SplitPartContext(r, spec.ItemID)
+				return err
+			})
+			db.Close()
+			if err != nil {
+				return err
+			}
+			brief += splitPartCarvingBrief(splitInfo)
+			brief += splitGapsBrief(gaps)
 		}
-		brief += splitPartCarvingBrief(splitInfo)
-		brief += splitGapsBrief(gaps)
-	}
-	if ideaWords != nil {
-		// Append only after all node instructions and brief rewrites. Preflight
-		// excludes exactly these bytes through EOF from template checks, never
-		// any of the nine required sections or the node's instructions.
-		brief += fmt.Sprintf("\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
-	}
-	if requestWords != nil {
-		// The same byte-counted suffix as an idea's words, last, for the same reason.
-		brief += requestWordsSuffix(requestWords)
+		if ideaWords != nil {
+			// Append only after all node instructions and brief rewrites. Preflight
+			// excludes exactly these bytes through EOF from template checks, never
+			// any of the nine required sections or the node's instructions.
+			brief += fmt.Sprintf("\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
+		}
+		if requestWords != nil {
+			// The same byte-counted suffix as an idea's words, last, for the same reason.
+			brief += requestWordsSuffix(requestWords)
+		}
 	}
 	// The session id is resolved before the lane is written: it is the handle a killed run
 	// is resumed from, and a lane with no session id is a run whose transcript nothing can

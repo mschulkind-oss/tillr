@@ -37,7 +37,16 @@ const ConflictAnswerWorkflow = "conflict-answer@v1"
 
 const DeliveryShape = `{"kind": "repo", "write_paths": ["<file>"]}, {"kind": "fork", "fork": "<name>"}, or {"kind": "both", "fork": "<name>", "write_paths": ["<file>"]}`
 
-const DeliveryPrompt = `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from bin/pi-forks.list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+const DeliveryPrompt = `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. For fork or both, name exactly one fork from the valid fork list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+
+// DeliveryPromptFor returns the classify task prompt tailored to the repository's
+// declared forks. When known is empty, no forks exist and no fork catalog file is named.
+func DeliveryPromptFor(known map[string]bool) string {
+	if len(known) == 0 {
+		return `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): {"kind": "repo", "write_paths": ["<file>"]}. This repository declares no forks, so "kind" must be "repo" (omit "fork"). "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. Never infer the target from fence entries.`
+	}
+	return `Classify delivery from the item's words and repository. Write the required delivery JSON output as a JSON object (not a bare string): ` + DeliveryShape + `. Valid forks: ` + strings.Join(ForkNames(known), ", ") + `. For fork or both, name exactly one fork from that list in the "fork" field (omit "fork" for "repo"). For repo and both, "write_paths" lists every exact repository-relative file the repository work will create or modify: files only, no directories, no globs, no paths outside the repository. A both decision delivers the fork first. Never infer the target from fence entries. For fork or both, do not use do-it-now and do not propose repository pieces before fork delivery.`
+}
 
 type DeliveryParseError struct{ Err error }
 
@@ -133,7 +142,7 @@ func PlanDelivery(
 	}
 	if w == nil && selected == singleWorkerWorkflow && delivery.Kind == "" {
 		return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
-			{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPrompt, Outputs: map[string]string{DeliveryOutput: "json"}},
+			{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known), Outputs: map[string]string{DeliveryOutput: "json"}},
 			{ID: "work", Kind: "agent", Access: "write", Seat: seat},
 		}, Edges: []workflow.WorkflowEdge{{From: "classify", To: "work"}}}
 	}
@@ -142,7 +151,7 @@ func PlanDelivery(
 		// A blockless conflict-design dispatch names no static Markdown file: classify
 		// first, so its answer is claimed (or, with no write_paths, fenced off docs/).
 		copy := *w
-		copy.Stages = append([]workflow.WorkflowStage{{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPrompt + ` An answer that edits no repository file lists an empty "write_paths".`, Outputs: map[string]string{DeliveryOutput: "json"}}}, w.Stages...)
+		copy.Stages = append([]workflow.WorkflowStage{{ID: "classify", Kind: "agent", Access: "read_only", Seat: deliverySeat, Prompt: DeliveryPromptFor(known) + ` An answer that edits no repository file lists an empty "write_paths".`, Outputs: map[string]string{DeliveryOutput: "json"}}}, w.Stages...)
 		copy.Edges = append([]workflow.WorkflowEdge{{From: "classify", To: "answer"}}, w.Edges...)
 		return &copy
 	}
@@ -153,6 +162,7 @@ func PlanDelivery(
 			copy := *w
 			copy.Stages = append([]workflow.WorkflowStage(nil), w.Stages...)
 			stage := &copy.Stages[0]
+			stage.Prompt = strings.TrimPrefix(stage.Prompt, DeliveryPromptFor(known)+"\n\n")
 			stage.Prompt = strings.TrimPrefix(stage.Prompt, DeliveryPrompt+"\n\n")
 			outputs := map[string]string{}
 			for name, typ := range stage.Outputs {
@@ -180,7 +190,7 @@ func PlanDelivery(
 			outputs[k] = v
 		}
 		stage.Outputs = outputs
-		stage.Prompt = DeliveryPrompt + "\n\n" + stage.Prompt
+		stage.Prompt = DeliveryPromptFor(known) + "\n\n" + stage.Prompt
 		return &copy
 	}
 	return WorkflowForDelivery(w, delivery, evaluatorSlot)

@@ -3,11 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -185,4 +187,74 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 		brief += "\nPrevious node report:\n" + quoteBriefLines(spec.PreviousReportText) + "\n"
 	}
 	return brief, nil
+}
+
+func isClassifyNode(spec StageSpec) bool {
+	return spec.Node != nil && (spec.Node.Seat == "classify" || (spec.Node.ID == "classify" && classificationNode(*spec.Node)))
+}
+
+// classifyBrief renders a short, read-only brief for the classify node instead of the
+// full build brief, keeping the classify task, fork list (when present), and item words
+// while omitting build/commit instructions and carrying all ten sections preflight checks.
+func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values briefValues, requestWords, ideaWords []byte) (string, error) {
+	v := values.byName()
+	dir := nodeOutputsDir(s.Root, spec.RunID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	taskPrompt := spec.Node.Prompt
+	if taskPrompt == "" {
+		known, err := deliveryCatalog(s.Root)
+		if err != nil {
+			return "", err
+		}
+		taskPrompt = boundary.DeliveryPromptFor(known)
+	}
+	itemContext := v["TASK"]
+	if requestWords != nil {
+		itemContext = recorded.Title + "\n\nThe item's saved request words follow at the end of this brief."
+	} else if ideaWords != nil {
+		itemContext = recorded.Title + "\n\nThe item's saved idea words follow at the end of this brief."
+	}
+	facts := "None."
+	if spec.Returned != nil {
+		facts = returnedBrief(*spec.Returned)
+	}
+	if spec.RepeatedCall != nil {
+		if facts == "None." {
+			facts = ""
+		}
+		facts += repeatedCallBrief(*spec.RepeatedCall)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s — %s\n\n", v["ITEM_ID"], v["TITLE"])
+	b.WriteString("You are running unattended on the `classify` seat: nobody reads or answers your messages while you work. Classify delivery for this item, write the declared output file, and end with `RESULT: done`.\n\n")
+	fmt.Fprintf(&b, "## Header\n\n- **Item:** %s\n- **Run:** %s\n- **Backend:** %s\n- **Base sha:** %s\n- **Target:** %s (%s)\n- **Date:** %s\n- **Timeout:** %s\n\n",
+		v["ITEM_ID"], v["RUN_ID"], v["BACKEND"], v["BASE_SHA"], v["TARGET"], v["TARGET_KIND"], v["DATE"], v["TIMEOUT_SECONDS"])
+	fmt.Fprintf(&b, "## Task\n\nRun only node %s on the %s seat; access: %s.\n\n%s\n\n### Item\n\n%s\n\n",
+		spec.Node.ID, spec.Node.Seat, spec.Node.Access, taskPrompt, itemContext)
+	fmt.Fprintf(&b, "Write declared outputs only in your output directory: %s. These files are outside the target and are not part of the candidate.\n", dir)
+	for _, name := range sortedNames(spec.Node.Outputs) {
+		fmt.Fprintf(&b, "Output %s (%s): %s\n", name, spec.Node.Outputs[name], filepath.Join(dir, name))
+	}
+	for _, name := range sortedNames(spec.InputPaths) {
+		for _, input := range spec.InputPaths[name] {
+			fmt.Fprintf(&b, "Input %s from node %s: %s\n", name, input.Producer, input.Path)
+		}
+	}
+	b.WriteString("\n## Scope and boundaries\n\nRead only: do not modify files in the target, create commits, run tests, or search past sessions. Write only the declared output file in the output directory above.\n\n")
+	b.WriteString("## Seats\n\nThis step runs on the `classify` seat (read-only).\n\n")
+	b.WriteString("## Settled decisions\n\nNone.\n\n")
+	fmt.Fprintf(&b, "## Facts carried\n\n%s\n\n", strings.TrimSpace(facts))
+	b.WriteString("## Method\n\nRead the item's words (and inspect only the repository paths needed to list `write_paths`). Write the `delivery` JSON file and finish.\n\n")
+	b.WriteString("## Verification commands\n\nNone.\n\n")
+	b.WriteString("## Report shape\n\nState the classified delivery in your report and end your final message with `RESULT: done`.\n\n")
+	b.WriteString("## Stop conditions\n\nIf an obstacle prevents classifying delivery, end with `RESULT: blocked` and `OBSTACLE: <kind>` with its required fields.\n")
+	if ideaWords != nil {
+		fmt.Fprintf(&b, "\n## Saved idea words (verbatim; %d bytes)\n%s", len(ideaWords), ideaWords)
+	}
+	if requestWords != nil {
+		b.WriteString(requestWordsSuffix(requestWords))
+	}
+	return b.String(), nil
 }
