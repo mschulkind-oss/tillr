@@ -379,39 +379,6 @@ func TestSiteG8ChecksFaceSkipUsesClassifier(t *testing.T) {
 	}
 }
 
-func TestSiteG9ApplyInheritedFailuresUsesClassifier(t *testing.T) {
-	withClassifier(t, func(obs checkresult.Observation) checkresult.Result {
-		if obs.Word == ResultInherited || obs.Word == ResultPassInherited {
-			t.Fatalf("settlement %q must not be passed to classifyCheck", obs.Word)
-		}
-		if obs.Source == checkresult.ResultWord && obs.Word == "custom-red" {
-			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
-		}
-		return checkresult.Classify(obs)
-	})
-
-	alreadySettled := VerdictPayload{
-		Result: ResultPassInherited,
-		Checks: []VerdictCheck{{CheckID: "c1", Result: ResultInherited}},
-	}
-	if _, ok := ApplyInheritedFailures(alreadySettled, []InheritedFailure{{CheckID: "c1"}}); ok {
-		t.Fatal("expected already-settled verdict to remain unchanged without calling classifier")
-	}
-
-	verdict := VerdictPayload{
-		TreeSHA: "tree-g9",
-		Result:  "custom-red",
-		Checks: []VerdictCheck{
-			{CheckID: "c-inh", Result: ResultInherited},
-			{CheckID: "c-red", Result: "custom-red"},
-		},
-	}
-	got, promoted := ApplyInheritedFailures(verdict, []InheritedFailure{{CheckID: "c-red", TipSHA: "trunk"}})
-	if !promoted || got.Result != ResultPassInherited || got.Checks[1].Result != ResultInherited {
-		t.Fatalf("ApplyInheritedFailures ignored classifier: promoted=%v got=%+v", promoted, got)
-	}
-}
-
 func TestSiteG10ShadowUsesShadowOrderAggregate(t *testing.T) {
 	var sawShadowOrder bool
 	withAggregator(t, func(order checkresult.AggregateOrder, results []checkresult.Result) checkresult.RunResult {

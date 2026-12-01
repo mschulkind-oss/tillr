@@ -64,14 +64,20 @@ func TestADeclarationIDCarriesNoCountAndNoAbsolutePath(t *testing.T) {
 func TestPlanSelectsTheGoToolSteps(t *testing.T) {
 	reg := load(t)
 	root := filepath.Join("..", "..")
-	watch := reg.Plan([]string{"tools/tillr-watch/main.go"}, root)
+	watch, err := reg.Plan([]string{"tools/tillr-watch/main.go"}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !hasCheck(watch, "go-test-tillr-watch") {
 		t.Fatalf("a tillr-watch-only change did not select the watcher's suite: %v", ids(watch))
 	}
 	if hasCheck(watch, "go-test-tillr-cli") {
 		t.Fatalf("a tillr-watch-only change selected the CLI's suite: %v", ids(watch))
 	}
-	cli := reg.Plan([]string{"tools/tillr-cli/main.go"}, root)
+	cli, err := reg.Plan([]string{"tools/tillr-cli/main.go"}, root)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !hasCheck(cli, "go-test-tillr-cli") {
 		t.Fatalf("a tillr-cli-only change did not select the CLI's suite: %v", ids(cli))
 	}
@@ -87,7 +93,10 @@ func TestDocumentsDeclarationDelegatesTheCallerRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks := reg.Plan([]string{"AGENTS.md"}, filepath.Join("..", ".."))
+	checks, err := reg.Plan([]string{"AGENTS.md"}, filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, check := range checks {
 		if check.ID != "documents" {
 			continue
@@ -191,7 +200,10 @@ func TestTheFixtureRegistryLoads(t *testing.T) {
 	}
 	// `AGENTS.md` is a real tracked document, so the fixture's `must_exist` pattern selects
 	// it; the go-tool pattern is a directory prefix and needs no such file.
-	checks := reg.Plan([]string{"tools/first/main.go", "AGENTS.md"}, filepath.Join("..", ".."))
+	checks, err := reg.Plan([]string{"tools/first/main.go", "AGENTS.md"}, filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(checks) != 3 {
 		t.Fatalf("the fixture planned %d checks, want 3: %v", len(checks), ids(checks))
 	}
@@ -250,7 +262,10 @@ func TestAnInProcessCheckCarriesItsDeclaredTierIntoThePlan(t *testing.T) {
 			{ID: "unnamed", Kind: "unnamed", Label: "a check that names no tier"},
 		},
 	}
-	owed := owedInProcess(reg, nil, ".")
+	owed, err := owedInProcess(reg, nil, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := map[string]string{"file-size": "landing", "heavy": "rolling", "unnamed": ""}
 	if len(owed) != len(want) {
 		t.Fatalf("the plan owes %d in-process check(s), want %d", len(owed), len(want))
@@ -281,5 +296,33 @@ func TestAnUnnamedTierIsTheLandingTier(t *testing.T) {
 	}
 	if got := tierOf("landing"); got != TierLanding {
 		t.Fatalf("the landing tier reads as %q", got)
+	}
+}
+
+func TestPatternMatchesFailsPlanOnStatError(t *testing.T) {
+	root := t.TempDir()
+	// Create a regular file where a directory is expected so os.Stat returns ENOTDIR (not ErrNotExist).
+	if err := os.WriteFile(filepath.Join(root, "notadir"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &Registry{
+		Digest: "d-stat",
+		Declarations: []Declaration{
+			{
+				ID:      "docs",
+				Kind:    "script",
+				Label:   "docs",
+				Selects: []Pattern{{Regex: `\.md$`, MustExist: true, compiled: regexp.MustCompile(`\.md$`)}},
+				Command: []string{"true"},
+			},
+		},
+	}
+	// Missing file (ErrNotExist) is treated as absent without error.
+	if checks, err := reg.Plan([]string{"missing.md"}, root); err != nil || len(checks) != 0 {
+		t.Fatalf("missing.md: checks=%v err=%v, want empty nil", checks, err)
+	}
+	// Non-ErrNotExist stat error (ENOTDIR) fails the plan.
+	if _, err := Plan(reg, Change{ChangedPaths: []string{"notadir/doc.md"}, BaseSHA: "b", TreeSHA: "t"}, root); err == nil {
+		t.Fatal("Plan succeeded despite stat error on notadir/doc.md")
 	}
 }

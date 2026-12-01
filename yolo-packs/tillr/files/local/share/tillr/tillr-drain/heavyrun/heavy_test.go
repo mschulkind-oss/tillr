@@ -183,7 +183,7 @@ func TestHeavyOverrunIsReportedButGreen(t *testing.T) {
 	runner = heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
 		started := runner.Now()
 		measured := runner.Now().Sub(started).Milliseconds()
-		return []HeavyCheck{{CheckID: "unit", Result: "pass", DurationMS: measured, BudgetMS: 100}, {CheckID: "optional", Result: "unavailable"}}, nil
+		return []HeavyCheck{{CheckID: "unit", Result: "pass", DurationMS: measured, BudgetMS: 100}, {CheckID: "optional", Result: "not-owed"}}, nil
 	})
 	at := time.UnixMilli(0)
 	runner.Now = func() time.Time { at = at.Add(125 * time.Millisecond); return at }
@@ -275,5 +275,33 @@ func TestHeavyRunnerReplayWithoutNowOrLock(t *testing.T) {
 	}
 	if !called {
 		t.Fatal("Judge was not called")
+	}
+}
+
+func TestHeavyUnavailableFailsRedWithoutAdvancingGreen(t *testing.T) {
+	root, tip := heavyRepo(t)
+	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+		return []HeavyCheck{
+			{CheckID: "unit", Result: "pass"},
+			{CheckID: "landing-only", Result: "not-owed"},
+			{CheckID: "missing-tool", Result: "unavailable", Detail: "tool missing"},
+		}, nil
+	})
+	out, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].Result != "red" {
+		t.Fatalf("run result = %+v, want red", out.Runs)
+	}
+	if _, err := exec.Command("git", "-C", root, "rev-parse", "--verify", GreenRef).CombinedOutput(); err == nil {
+		t.Fatalf("%s advanced on unavailable check (tip=%s)", GreenRef, tip)
+	}
+	status, err := ReadHeavyStatus(context.Background(), root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.GreenCommit != "" || len(status.FailingChecks) != 1 || status.FailingChecks[0].CheckID != "missing-tool" || len(status.UnavailableChecks) != 1 || status.UnavailableChecks[0].CheckID != "landing-only" {
+		t.Fatalf("status = %+v", status)
 	}
 }

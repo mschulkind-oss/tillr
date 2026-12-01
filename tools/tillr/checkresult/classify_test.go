@@ -100,7 +100,8 @@ func TestClassifyRawResults(t *testing.T) {
 	}{
 		{HeavyCheckWord, "pass", Pass, "passed"},
 		{HeavyCheckWord, "fail", Fail, "failed"},
-		{HeavyCheckWord, "unavailable", Unavailable, "unavailable"},
+		{HeavyCheckWord, "not-owed", Unavailable, "not-owed"},
+		{HeavyCheckWord, "unavailable", Fail, "unavailable"},
 		{HeavyCheckWord, "stalled", Unknown, "stalled"},
 		{HeavyCheckWord, "error", Unknown, "error"},
 		{HeavyCheckWord, "PASS", Unknown, "unrecognized"},

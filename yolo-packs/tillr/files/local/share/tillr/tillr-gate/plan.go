@@ -108,7 +108,10 @@ type PlanPayload struct {
 // `root` is the worktree the change is against. A declaration's `must_exist` pattern reads
 // it, so a plan computed against the wrong root silently selects nothing.
 func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
-	checks := reg.Plan(change.ChangedPaths, root)
+	checks, err := reg.Plan(change.ChangedPaths, root)
+	if err != nil {
+		return record.Envelope{}, externalf("planning checks: %v", err)
+	}
 	planned := make([]PlanCheck, 0, len(checks))
 	for _, check := range checks {
 		if check.Scope == "change" {
@@ -141,13 +144,17 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 			Forced:          check.Forced,
 		})
 	}
+	inProcess, err := owedInProcess(reg, change.ChangedPaths, root)
+	if err != nil {
+		return record.Envelope{}, externalf("planning in-process checks: %v", err)
+	}
 	payload := PlanPayload{
 		PlanID:         planID(reg.Digest, change),
 		BaseSHA:        change.BaseSHA,
 		TreeSHA:        change.TreeSHA,
 		RegistryDigest: reg.Digest,
 		Checks:         planned,
-		InProcess:      owedInProcess(reg, change.ChangedPaths, root),
+		InProcess:      inProcess,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -170,15 +177,21 @@ func Plan(reg *Registry, change Change, root string) (record.Envelope, error) {
 // and every one a changed path selects. They are named in the plan because a plan that
 // dropped them would attest less than the gate it replaces while binding a digest, and
 // because `run` has no other way to know it cannot honour the plan.
-func owedInProcess(reg *Registry, changed []string, root string) []PlanInProcess {
+func owedInProcess(reg *Registry, changed []string, root string) ([]PlanInProcess, error) {
 	owed := make([]PlanInProcess, 0, len(reg.InProcess))
 	for _, check := range reg.InProcess {
-		if len(check.Selects) > 0 && len(selectedPaths(check.Selects, changed, root)) == 0 {
-			continue
+		if len(check.Selects) > 0 {
+			selected, err := selectedPaths(check.Selects, changed, root)
+			if err != nil {
+				return nil, err
+			}
+			if len(selected) == 0 {
+				continue
+			}
 		}
 		owed = append(owed, PlanInProcess{CheckID: check.ID, Kind: check.Kind, Label: check.Label, Tier: check.Tier})
 	}
-	return owed
+	return owed, nil
 }
 
 // planID is the plan's identity: a hash of the change and the registry digest, so two

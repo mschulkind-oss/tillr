@@ -50,7 +50,7 @@ func TestStatusPrintsGreenRangeAttributionUnavailableAndOverruns(t *testing.T) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := json.Marshal(map[string]any{"base_sha": green, "tip_sha": tip, "result": "red", "checks": []map[string]any{{"check_id": "unit", "result": "fail", "first_red_landing": red}, {"check_id": "slow", "result": "pass", "duration_ms": 125, "budget_ms": 100, "over_budget_ms": 25}, {"check_id": "external", "result": "unavailable"}}})
+	raw, err := json.Marshal(map[string]any{"base_sha": green, "tip_sha": tip, "result": "red", "checks": []map[string]any{{"check_id": "unit", "result": "fail", "first_red_landing": red}, {"check_id": "slow", "result": "pass", "duration_ms": 125, "budget_ms": 100, "over_budget_ms": 25}, {"check_id": "external", "result": "not-owed"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

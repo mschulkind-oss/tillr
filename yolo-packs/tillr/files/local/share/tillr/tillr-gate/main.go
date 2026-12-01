@@ -320,6 +320,9 @@ func writeRunSummary(w io.Writer, verdict VerdictPayload) {
 				writeDisabledSummaryLine(w, check)
 			default:
 				failed++
+				for _, need := range check.MissingNeeds {
+					fmt.Fprintf(w, "%s: fail; needs %s; provide with: %s\n", check.CheckID, need.Need, need.Command)
+				}
 				if check.Cause != "" {
 					fmt.Fprintf(w, "%s: %s\n", check.CheckID, check.Cause)
 				}

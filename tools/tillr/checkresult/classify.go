@@ -215,6 +215,7 @@ const (
 	DetailError              = "error"
 	DetailStalled            = "stalled"
 	DetailUnavailable        = "unavailable"
+	DetailNotOwed            = "not-owed"
 	DetailSkipped            = "skipped"
 	DetailDropped            = "dropped"
 	DetailAbsent             = "absent"
@@ -605,8 +606,10 @@ func classifyHeavyCheckWord(word string) (Outcome, string) {
 		return Pass, DetailPassed
 	case "fail":
 		return Fail, DetailFailed
+	case "not-owed":
+		return Unavailable, DetailNotOwed
 	case "unavailable":
-		return Unavailable, DetailUnavailable
+		return Fail, DetailUnavailable
 	case "stalled":
 		return Unknown, DetailStalled
 	case "error":

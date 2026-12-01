@@ -165,68 +165,6 @@ type VerdictPayload struct {
 	InheritedFailures []InheritedFailure `json:"inherited_failures,omitempty"`
 }
 
-// ApplyInheritedFailures promotes a failing verdict to ResultPassInherited when every
-// failing check in the verdict is accounted for by inherited, marking each matching check
-// as ResultInherited and recording the inherited failures with their outputs.
-func ApplyInheritedFailures(verdict VerdictPayload, inherited []InheritedFailure) (VerdictPayload, bool) {
-	if verdict.Result == ResultPassInherited || len(inherited) == 0 {
-		return verdict, false
-	}
-	runClass := classifyCheck(checkresult.Observation{
-		Commit: verdict.TreeSHA,
-		Source: checkresult.ResultWord,
-		Word:   verdict.Result,
-	})
-	if runClass.Outcome != checkresult.Fail {
-		return verdict, false
-	}
-	byID := make(map[string]InheritedFailure, len(inherited))
-	for _, f := range inherited {
-		if f.CheckID != "" {
-			byID[f.CheckID] = f
-		}
-	}
-	if len(byID) == 0 {
-		return verdict, false
-	}
-	failedCount := 0
-	checks := make([]VerdictCheck, len(verdict.Checks))
-	copy(checks, verdict.Checks)
-	var recorded []InheritedFailure
-	seen := make(map[string]bool, len(byID))
-	for i, c := range checks {
-		if c.Result == ResultInherited {
-			continue
-		}
-		checkClass := classifyCheck(checkresult.Observation{
-			Check:  c.CheckID,
-			Commit: verdict.TreeSHA,
-			Source: checkresult.ResultWord,
-			Word:   c.Result,
-		})
-		if checkClass.Outcome != checkresult.Fail {
-			continue
-		}
-		failedCount++
-		inf, ok := byID[c.CheckID]
-		if !ok {
-			return verdict, false
-		}
-		checks[i].Result = ResultInherited
-		if !seen[c.CheckID] {
-			seen[c.CheckID] = true
-			recorded = append(recorded, inf)
-		}
-	}
-	if failedCount == 0 {
-		return verdict, false
-	}
-	verdict.Result = ResultPassInherited
-	verdict.Checks = checks
-	verdict.InheritedFailures = recorded
-	return verdict, true
-}
-
 // Run executes a plan in a worktree and returns the verdict record.
 //
 // The verdict is returned even when the error is non-nil: a check that could not be run
@@ -329,7 +267,15 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 			}
 		case res.Outcome == checkresult.Fail:
 			if failDetail == nil {
-				failDetail = fmt.Errorf("the check %q failed; its log is %s", check.CheckID, outcome.LogRef)
+				if len(outcome.MissingNeeds) > 0 {
+					var parts []string
+					for _, need := range outcome.MissingNeeds {
+						parts = append(parts, fmt.Sprintf("needs %s; provide with: %s", need.Need, need.Command))
+					}
+					failDetail = fmt.Errorf("the check %q failed (%s)", check.CheckID, strings.Join(parts, "; "))
+				} else {
+					failDetail = fmt.Errorf("the check %q failed; its log is %s", check.CheckID, outcome.LogRef)
+				}
 			}
 		}
 	}

@@ -1,6 +1,7 @@
 package gatespans
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -85,5 +86,57 @@ func TestReadDisabledFailuresBoundsPerTestAndPerCheckOutput(t *testing.T) {
 
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("expected %s to be removed after reading, stat err = %v", path, err)
+	}
+}
+
+func TestRunHeavyLegacyNotOwedVsQuarantined(t *testing.T) {
+	dir := t.TempDir()
+	laneRoot := t.TempDir()
+	script := filepath.Join(dir, "legacy-gate.sh")
+	spansDir := filepath.Join(dir, ".tillr")
+	if err := os.MkdirAll(spansDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	spans := GateSpansFile{
+		CheckSpans: []GateSpan{
+			{CheckID: "unit", Kind: "script", Label: "unit", Status: "PASS", AttributesJSON: `{}`},
+			{CheckID: "quar", Kind: "script", Label: "quar", Status: "QUARANTINED", AttributesJSON: `{}`},
+		},
+		SkippedChecks: []GateSkip{
+			{CheckID: "landing-only", Owed: false, Reason: "landing tier"},
+		},
+	}
+	rawSpans, err := json.Marshal(spans)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(spansDir, "gate-spans.json"), rawSpans, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("#!/bin/sh\ncp %q \"$TILLR_GATE_SPANS_OUT\"\nexit 0\n", filepath.Join(spansDir, "gate-spans.json"))
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := HeavyJudgeConfig{
+		HeavyLegacyProgram: script,
+		LaneRoot:           laneRoot,
+	}
+	ctx := context.WithValue(t.Context(), HeavyUnownedKey{}, true)
+	checks, err := RunHeavyLegacy(ctx, cfg, dir, "")
+	if err != nil {
+		t.Fatalf("RunHeavyLegacy: %v", err)
+	}
+	byID := map[string]HeavyCheck{}
+	for _, c := range checks {
+		byID[c.CheckID] = c
+	}
+	if byID["unit"].Result != "pass" {
+		t.Fatalf("unit = %+v, want pass", byID["unit"])
+	}
+	if byID["quar"].Result != "fail" {
+		t.Fatalf("quar = %+v, want fail", byID["quar"])
+	}
+	if byID["landing-only"].Result != "not-owed" {
+		t.Fatalf("landing-only = %+v, want not-owed", byID["landing-only"])
 	}
 }

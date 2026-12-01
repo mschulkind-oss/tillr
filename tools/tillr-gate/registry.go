@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,33 +54,39 @@ type Pattern struct {
 
 // Matches reports whether one changed path is selected by this pattern. A `Paths`
 // placeholder selects nothing: it stands for the selected set, not for a rule.
-func (p Pattern) Matches(path, root string) bool {
+func (p Pattern) Matches(path, root string) (bool, error) {
 	if p.Paths {
-		return false
+		return false, nil
 	}
 	if p.compiled != nil {
 		if !p.compiled.MatchString(path) {
-			return false
+			return false, nil
 		}
 		for _, part := range strings.Split(path, "/") {
 			for _, excluded := range p.ExcludeDirs {
 				if part == excluded {
-					return false
+					return false, nil
 				}
 			}
 		}
 		if p.MustExist {
 			info, err := os.Stat(filepath.Join(root, path))
-			if err != nil || !info.Mode().IsRegular() {
-				return false
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return false, nil
+				}
+				return false, err
+			}
+			if !info.Mode().IsRegular() {
+				return false, nil
 			}
 		}
-		return true
+		return true, nil
 	}
 	if p.Path == "" || strings.HasPrefix(p.Path, "!") {
-		return false
+		return false, nil
 	}
-	return coversPath([]string{p.Path}, path)
+	return coversPath([]string{p.Path}, path), nil
 }
 
 // Declaration is one check as the gate declares it: what selects it, and the command and
@@ -162,10 +169,13 @@ type Check struct {
 // selected by a path. The selected paths are sorted, so two planners given the same change
 // compute the same argv. `root` is the worktree the change is against, which a pattern that
 // requires a file to still exist reads.
-func (r *Registry) Plan(changed []string, root string) []Check {
+func (r *Registry) Plan(changed []string, root string) ([]Check, error) {
 	checks := make([]Check, 0, len(r.Declarations))
 	for _, decl := range r.Declarations {
-		selected := selectedPaths(decl.Selects, changed, root)
+		selected, err := selectedPaths(decl.Selects, changed, root)
+		if err != nil {
+			return nil, err
+		}
 		if len(selected) == 0 && decl.Forced == "" {
 			continue
 		}
@@ -193,11 +203,11 @@ func (r *Registry) Plan(changed []string, root string) []Check {
 			ExclusiveReason: decl.ExclusiveReason,
 		})
 	}
-	return checks
+	return checks, nil
 }
 
 // selectedPaths is the changed paths a declaration's patterns select, sorted.
-func selectedPaths(selects []Pattern, changed []string, root string) []string {
+func selectedPaths(selects []Pattern, changed []string, root string) ([]string, error) {
 	var exclusions []string
 	for _, pattern := range selects {
 		if strings.HasPrefix(pattern.Path, "!") {
@@ -210,14 +220,18 @@ func selectedPaths(selects []Pattern, changed []string, root string) []string {
 			continue
 		}
 		for _, pattern := range selects {
-			if pattern.Matches(path, root) {
+			matched, err := pattern.Matches(path, root)
+			if err != nil {
+				return nil, err
+			}
+			if matched {
 				selected = append(selected, path)
 				break
 			}
 		}
 	}
 	sort.Strings(selected)
-	return selected
+	return selected, nil
 }
 
 // expand substitutes the selected paths for a `{paths}` element of a command.

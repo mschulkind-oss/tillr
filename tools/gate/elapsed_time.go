@@ -620,8 +620,9 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 		}
 		var baseDecls []timingDeclaration
 		if hasBaseDecl {
-			if parsed, err := parseTimingDeclarations(rawBase, timingDeclarationsPath); err == nil {
-				baseDecls = parsed
+			baseDecls, err = parseTimingDeclarations(rawBase, timingDeclarationsPath)
+			if err != nil {
+				return []string{fmt.Sprintf("base %s: %v", timingDeclarationsPath, err)}, nil
 			}
 		}
 		baseKeys := make(map[[2]string]bool, len(baseDecls))

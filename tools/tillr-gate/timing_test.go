@@ -18,7 +18,7 @@ func TestCheckWallTimeDistinguishesFreshReusedAndNotRun(t *testing.T) {
 		check PlanCheck
 		want  string
 		red   bool
-	}{{check, "ran", false}, {check, "reused", false}, {unavailable, "not-run", false}, {cannotStart, "not-run", true}} {
+	}{{check, "ran", false}, {check, "reused", false}, {unavailable, "not-run", true}, {cannotStart, "not-run", true}} {
 		want := test.want
 		record, runErr := RunWith(memoryPlan(t, tree, test.check), root, t.TempDir(), RunOptions{measureLanding: true})
 		if (runErr != nil) != test.red {

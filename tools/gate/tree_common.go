@@ -271,6 +271,7 @@ func designCitationFindings(root string) ([]string, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
+			findings = append(findings, fmt.Sprintf("%s: cannot read tracked Markdown file: %v", path, err))
 			continue
 		}
 		for _, c := range frontmatterCitations(frontmatterEntries(string(data))) {

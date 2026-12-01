@@ -181,6 +181,26 @@ func TestDesignCitationsSkipDeliveredPackDocsSnapshot(t *testing.T) {
 	}
 }
 
+func TestDesignCitationsReportsUnreadableMarkdownFile(t *testing.T) {
+	root := initTempRepo(t)
+	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/nonexistent/target.md", filepath.Join(root, "docs", "broken.md")); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "-C", root, "add", "docs/broken.md").CombinedOutput(); err != nil {
+		t.Fatalf("git add docs/broken.md: %v: %s", err, out)
+	}
+	findings, err := designCitationFindings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(findings) != 1 || !strings.Contains(findings[0], "docs/broken.md") || !strings.Contains(findings[0], "cannot read tracked Markdown file") {
+		t.Fatalf("expected 1 unreadable finding for docs/broken.md, got %v", findings)
+	}
+}
+
 func TestTrackedTillrRefusesTrackedPathUnderDotTillr(t *testing.T) {
 	root := initTempRepo(t)
 	findings, err := trackedTillrPaths(root)

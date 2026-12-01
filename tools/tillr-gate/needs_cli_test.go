@@ -35,12 +35,12 @@ func TestRunPrintsFourCountsAndFetchCommand(t *testing.T) {
 	absent["needs"] = []string{"ref:refs/heads/patch/missing"}
 	payload["checks"] = []any{warm, check("cold", "exit 0"), absent}
 	code, out := execute()
-	if code != 0 || !strings.Contains(out, "checks: 1 passed, 1 remembered, 1 unavailable, 0 failed") || !strings.Contains(out, "absent: unavailable; needs ref:refs/heads/patch/missing; provide with: git fetch origin 'refs/heads/patch/missing:refs/heads/patch/missing'") {
-		t.Fatalf("unavailable-only nonpass: exit %d: %s", code, out)
+	if code != 1 || !strings.Contains(out, "checks: 1 passed, 1 remembered, 0 unavailable, 1 failed") || !strings.Contains(out, "absent: fail; needs ref:refs/heads/patch/missing; provide with: git fetch origin 'refs/heads/patch/missing:refs/heads/patch/missing'") {
+		t.Fatalf("missing-ref nonpass: exit %d: %s", code, out)
 	}
 	payload["checks"] = []any{warm, check("new", "exit 0"), absent, check("red", "exit 1")}
 	code, out = execute()
-	if code != 1 || !strings.Contains(out, "checks: 1 passed, 1 remembered, 1 unavailable, 1 failed") {
+	if code != 1 || !strings.Contains(out, "checks: 1 passed, 1 remembered, 0 unavailable, 2 failed") {
 		t.Fatalf("failed count: exit %d: %s", code, out)
 	}
 }

@@ -313,7 +313,7 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 			}
 		}
 		if classified.Outcome == checkresult.Unavailable {
-			l.reportf("loop: heavy %s unavailable; %s\n", check.CheckID, check.Detail)
+			l.reportf("loop: heavy %s %s; %s\n", check.CheckID, classified.Detail, check.Detail)
 		}
 	}
 }

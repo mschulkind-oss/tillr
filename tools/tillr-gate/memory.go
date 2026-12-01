@@ -534,8 +534,8 @@ func (memory *treeMemory) run(check PlanCheck, root, logs string, index int) (Ve
 		return VerdictCheck{CheckID: check.CheckID, Result: verdictWord(failed)}, err
 	}
 	if len(missing) > 0 {
-		unavail := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: ResultUnavailable})
-		return VerdictCheck{CheckID: check.CheckID, Result: verdictWord(unavail), MissingNeeds: missing}, nil
+		failed := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.ResultWord, Word: ResultFail})
+		return VerdictCheck{CheckID: check.CheckID, Result: verdictWord(failed), MissingNeeds: missing}, nil
 	}
 	if check.CheckID == "go-build" && memory != nil {
 		_, reason, err := goBuildIdentity(check, root, memory.inputs)

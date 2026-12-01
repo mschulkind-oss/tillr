@@ -18,7 +18,7 @@ func TestHeavyProgressOnlyReusesPassOnExactTip(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(context.Background(), HeavyProgressKey{}, p)
-	for _, result := range []string{"pass", "fail", "unavailable", "stalled"} {
+	for _, result := range []string{"pass", "fail", "unavailable", "not-owed", "stalled"} {
 		if err := SaveHeavyCheck(ctx, HeavyCheck{CheckID: result, Result: result}); err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestHeavyProgressOnlyReusesPassOnExactTip(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx = context.WithValue(context.Background(), HeavyProgressKey{}, restarted)
-	for _, result := range []string{"pass", "fail", "unavailable", "stalled"} {
+	for _, result := range []string{"pass", "fail", "unavailable", "not-owed", "stalled"} {
 		_, ok := ReuseHeavyCheck(ctx, result)
 		if ok != (result == "pass") {
 			t.Fatalf("reused %s: %v", result, ok)

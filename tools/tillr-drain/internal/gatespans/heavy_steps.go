@@ -470,11 +470,17 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		}
 		spanClassified := drainmodel.ClassifyCheck(checkresult.Observation{Check: span.CheckID, Source: checkresult.LegacySpan, Word: span.Status})
 		verdict := "error"
+		detail := ""
 		switch spanClassified.Outcome {
 		case checkresult.Pass:
 			verdict = "pass"
 		case checkresult.Unavailable:
-			verdict = "unavailable"
+			if spanClassified.Detail == checkresult.DetailQuarantined {
+				verdict = "fail"
+				detail = checkresult.DetailQuarantined
+			} else {
+				verdict = "unavailable"
+			}
 		case checkresult.Fail:
 			verdict = "fail"
 		case checkresult.Unknown:
@@ -506,7 +512,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		}
 		failure := failures[span.CheckID]
 		kept, logRef := "", ""
-		if spanClassified.Outcome == checkresult.Fail || spanClassified.Outcome == checkresult.Unknown {
+		if verdict == "fail" || spanClassified.Outcome == checkresult.Fail || spanClassified.Outcome == checkresult.Unknown {
 			kept, logRef = failure.Log, failure.Log
 			if logRef == "" {
 				// Custom legacy programs need not use the observation adapter.
@@ -520,7 +526,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 				}
 			}
 		}
-		check := HeavyCheck{CheckID: span.CheckID, Result: verdict, DurationMS: (span.EndNS - span.StartNS) / 1000000, Reads: reads, LogPath: kept, LogRef: logRef}
+		check := HeavyCheck{CheckID: span.CheckID, Result: verdict, Detail: detail, DurationMS: (span.EndNS - span.StartNS) / 1000000, Reads: reads, LogPath: kept, LogRef: logRef}
 		if span.Kind == "go-tool" && spanClassified.Outcome == checkresult.Fail {
 			result = append(result, GoSuiteFailures(span.Label, failure, check)...)
 			continue
@@ -531,7 +537,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		if skip.Owed || skip.CheckID == "" {
 			continue
 		}
-		result = append(result, HeavyCheck{CheckID: skip.CheckID, Result: "unavailable", Detail: skip.Reason})
+		result = append(result, HeavyCheck{CheckID: skip.CheckID, Result: "not-owed", Detail: skip.Reason})
 	}
 	if exitClassified.Outcome != checkresult.Pass && exitClassified.Outcome != checkresult.Fail {
 		result = append(result, HeavyCheck{CheckID: "legacy-runner", Result: "error", Detail: fmt.Sprintf("exit %d: %s", exitNum, stderr.String()), LogPath: LegacyKeptLog(logPath, "error")})

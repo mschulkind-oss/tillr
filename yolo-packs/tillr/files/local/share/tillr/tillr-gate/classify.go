@@ -133,8 +133,8 @@ func planDeclarationForStore(decl Declaration) PlanCheck {
 			decl.Forced = "fast-tree"
 		}
 	}
-	planned := (&Registry{Declarations: []Declaration{decl}}).Plan(nil, "")
-	if len(planned) == 0 {
+	planned, err := (&Registry{Declarations: []Declaration{decl}}).Plan(nil, "")
+	if err != nil || len(planned) == 0 {
 		return PlanCheck{CheckID: decl.ID}
 	}
 	c := planned[0]

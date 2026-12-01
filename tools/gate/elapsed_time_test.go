@@ -491,3 +491,22 @@ func TestElapsedTimeRefusesShortPollingDeadlinesAndAllowsNonPollingWaits(t *test
 		t.Fatalf("stale polling timer: code=%d out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestElapsedTimeReportsMalformedBaseDeclarations(t *testing.T) {
+	f := newChangeFixture(t, true)
+	if err := os.MkdirAll(filepath.Join(f.repo, "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.repo, "tools", "gate-timing-declarations.json"), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	badBase := f.commit()
+	if err := os.WriteFile(filepath.Join(f.repo, "tools", "gate-timing-declarations.json"), []byte(`{"declarations":[]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	goodHead := f.commit()
+	code, out, errOut := f.check("elapsed-time", badBase, goodHead)
+	if code != 1 || !strings.Contains(out, "base tools/gate-timing-declarations.json:") {
+		t.Fatalf("malformed base declarations: code=%d out=%s err=%s", code, out, errOut)
+	}
+}

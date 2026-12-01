@@ -15,14 +15,14 @@ func TestMissingRefUnavailableBeforeMemoryOrCommand(t *testing.T) {
 	// A tool that does not exist must not be probed before the missing need.
 	check.Tools = []string{"missing-tool-for-unavailable-check"}
 	got, err := memoryRun(t, root, tree, check)
-	if err != nil || got.Result != "unavailable" {
+	if err == nil || got.Result != ResultFail || !strings.Contains(err.Error(), "git fetch origin 'refs/heads/patch/pi:refs/heads/patch/pi'") {
 		t.Fatalf("missing ref: %+v %v", got, err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("command ran: %v", err)
 	}
 	if len(memoryFiles(t, memoryStore(t, root))) != 0 {
-		t.Fatal("unavailable was remembered")
+		t.Fatal("failed missing-ref check was remembered")
 	}
 }
 
@@ -60,7 +60,7 @@ func TestRefNeedRejectsMalformedPatternAndExactPrefixMatch(t *testing.T) {
 	memoryGit(t, root, "update-ref", "refs/heads/patch/pi/other", "HEAD")
 	check.Needs = []string{"ref:refs/heads/patch/pi"}
 	got, err := memoryRun(t, root, tree, check)
-	if err != nil || got.Result != ResultUnavailable {
+	if err == nil || got.Result != ResultFail {
 		t.Fatalf("prefix matched exact ref: %+v %v", got, err)
 	}
 }
@@ -109,7 +109,7 @@ func TestNeededRefMovesInvalidateMemory(t *testing.T) {
 	}
 	memoryGit(t, root, "update-ref", "-d", ref)
 	missing, err := memoryRun(t, root, tree, check)
-	if err != nil || missing.Result != "unavailable" {
+	if err == nil || missing.Result != ResultFail {
 		t.Fatalf("removed ref reused memory: %+v %v", missing, err)
 	}
 }

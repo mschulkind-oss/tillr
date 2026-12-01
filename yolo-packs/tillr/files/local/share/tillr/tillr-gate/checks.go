@@ -37,13 +37,17 @@ func selectHeavyDeclarations(reg *Registry, only string) error {
 
 // readsChanged compares declared reads (not writes or selection triggers) to the
 // candidate. A dynamic read is the set of paths matched by the declaration's selects.
-func readsChanged(check Declaration, paths []string, root string) bool {
+func readsChanged(check Declaration, paths []string, root string) (bool, error) {
 	var reads []string
 	var patterns []Pattern
 	for _, read := range check.Watches {
 		if read.Paths {
-			if len(selectedPaths(check.Selects, paths, root)) != 0 {
-				return true
+			selected, err := selectedPaths(check.Selects, paths, root)
+			if err != nil {
+				return false, err
+			}
+			if len(selected) != 0 {
+				return true, nil
 			}
 			continue
 		}
@@ -55,15 +59,19 @@ func readsChanged(check Declaration, paths []string, root string) bool {
 	}
 	for _, path := range paths {
 		if len(reads) != 0 && coversPath(reads, path) {
-			return true
+			return true, nil
 		}
 		for _, pattern := range patterns {
-			if pattern.Matches(path, root) {
-				return true
+			matched, err := pattern.Matches(path, root)
+			if err != nil {
+				return false, err
+			}
+			if matched {
+				return true, nil
 			}
 		}
 	}
-	return false
+	return false, nil
 }
 
 // checksFace judges declaration-file change checks using only the caller's range.
@@ -161,9 +169,16 @@ func checksFace(args []string) int {
 						undeclared = append(undeclared, check.ID)
 						remember := false
 						check.Remember = &remember
-					} else if !readsChanged(check, change.ChangedPaths, *root) {
-						skipped = append(skipped, check.ID)
-						continue
+					} else {
+						changed, err := readsChanged(check, change.ChangedPaths, *root)
+						if err != nil {
+							fmt.Fprintln(os.Stderr, "tillr-gate checks: could not judge:", err)
+							return record.ExitExternal
+						}
+						if !changed {
+							skipped = append(skipped, check.ID)
+							continue
+						}
 					}
 				}
 				// The admitted set must not be filtered by the planner's selects.
