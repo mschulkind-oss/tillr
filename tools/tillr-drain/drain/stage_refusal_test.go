@@ -69,9 +69,14 @@ func TestConflictCodeWithBracePairsSurvivesBriefPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rendering conflict code: %v", err)
 	}
-	brief := filepath.Join(scratchUnderDurable(t), "brief.md")
+	briefDir := scratchUnderDurable(t)
+	brief := filepath.Join(briefDir, "brief.md")
+	briefBody := strings.Replace(refusalBrief("resolve the conflict"), "## Facts carried\n\nnone", "## Facts carried\n\n"+facts, 1)
 	// Use all required sections to exercise the real adapter's preflight as well.
-	if err := os.WriteFile(brief, []byte(strings.Replace(refusalBrief("resolve the conflict"), "## Facts carried\n\nnone", "## Facts carried\n\n"+facts, 1)), 0o644); err != nil {
+	if err := os.WriteFile(brief, []byte(briefBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(briefDir, braceLiteralsFile), []byte(fmt.Sprintf("%d\n", braceLiteralCount(briefBody))), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(rendered, markerPath) {
@@ -219,9 +224,13 @@ func TestTheAdaptersPreflightTellsATemplateFaultFromAnItemFault(t *testing.T) {
 		{"a literal brace pair from an item field", "a title with {{x}} in it", "the item's record is the thing to fix"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			brief := filepath.Join(t.TempDir(), "brief.md")
+			dir := t.TempDir()
+			brief := filepath.Join(dir, "brief.md")
 			if err := os.WriteFile(brief, []byte(refusalBrief(c.value)), 0o644); err != nil {
 				t.Fatalf("writing the brief failed: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, braceLiteralsFile), []byte("0\n"), 0o644); err != nil {
+				t.Fatalf("writing brace-literals failed: %v", err)
 			}
 			cmd := exec.Command("sh", "-c", `. "$1"; PROG=probe; preflight_brief "$2"`, "preflight", preflight, brief)
 			out, err := cmd.CombinedOutput()

@@ -444,6 +444,7 @@ func (w *backendWorkspace) newLane(brief string) string {
 		brief = w.filledBrief(lane)
 	}
 	_ = os.WriteFile(filepath.Join(lane, "brief.md"), []byte(brief), 0o644)
+	_ = os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "fence.txt"), []byte("tools/tillr-run/backends\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644)
 	_ = os.WriteFile(filepath.Join(lane, "session-id"), []byte("44444444-4444-7444-8444-444444444444\n"), 0o644)
@@ -643,7 +644,7 @@ func TestPreflightAndAdapterArgv(t *testing.T) {
 
 	bare := filepath.Join(w.root, "bare-bin")
 	_ = os.MkdirAll(bare, 0o755)
-	for _, tool := range []string{"awk", "dirname", "grep", "wc"} {
+	for _, tool := range []string{"awk", "dirname", "grep", "tr", "wc"} {
 		if p, err := exec.LookPath(tool); err == nil {
 			_ = os.Symlink(p, filepath.Join(bare, tool))
 		}
