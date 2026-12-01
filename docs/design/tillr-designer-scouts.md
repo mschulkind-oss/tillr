@@ -175,12 +175,18 @@ Four principles:
 ### 3.2 Applying the split to `conflict-design` (60% of `design` spend)
 
 `conflict-design` runs carried 60% of the seat's measured spend, made no scout calls, and ran
-484 of the seat's 501 test and gate commands. Under [`D-RD5`](#D-RD5), both single-turn
-`conflict-design` dispatches ([`blocked.go`](../../tools/tillr-drain/drain/blocked.go),
-[`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)) and the `answer` stage of
-[`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)
-([the conflict-answer check](./tillr-conflict-answer-check.md)) get the same Tier-1 scouts and
-a two-step triage:
+484 of the seat's 501 test and gate commands. Committing `conflict-design` answers run as the
+`answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)
+([the conflict-answer check](./tillr-conflict-answer-check.md)), pairing in-session `scout`
+subagents during drafting with a post-commit `check` on `review` against the live tree (whose
+passing `check` artifact on `head_sha` satisfies
+[OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review`
+twice, and whose `answer-contradiction` refusal returns to `answer`'s warm session under
+[`D-JL9`](./tillr-judge-and-lifecycle.md#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)).
+Under [`D-RD5`](#D-RD5), both single-turn `conflict-design` dispatches
+([`blocked.go`](../../tools/tillr-drain/drain/blocked.go),
+[`obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go)) and the `answer` stage of
+`conflict-answer@v1` get the same Tier-1 scouts and a two-step triage:
 
 1. Read the conflict brief, the item's design document and up to four named files in the
    session. If those settle the conflict, resolve it with no subagent.

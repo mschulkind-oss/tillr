@@ -100,6 +100,8 @@ Workflows reach an item from three places:
 
 On the item's first claim, `recordWorkflowSelection` inserts `(item_id, workflow, source, graph)` into `workflow_selections` with `ON CONFLICT(item_id) DO NOTHING`.
 
+For `conflict-design` dispatches (`decision.BlockConflict != nil`), `Plan` leaves `workflow_selections(item_id)` untouched and attaches [`conflict-answer@v1`](../../config/tillr/workflows/conflict-answer@v1.json) directly to the dispatch whenever `review` is mapped in `policy.Seats` (honoring `workflows.default["conflict-design"]`, where `"single-worker@v1"` opts out to single-turn `conflict-design`, and falling back to single-turn `conflict-design` when `review` is unmapped with no explicit override).
+
 ### Schema, stage kinds, and static expansion
 
 Each tracked workflow is a regular `.json` file (symlinks and non-`.json` paths fail `workflow-file`) decoded with unknown-field rejection (`workflowFields` and `decodeWorkflow` in `workflow_check.go` and `workflow.go`):
@@ -118,10 +120,11 @@ Each tracked workflow is a regular `.json` file (symlinks and non-`.json` paths 
 
 ### Shipped workflows and command registry
 
-Six workflows and one command ship in `config/tillr/`:
+Seven workflows and one command ship in `config/tillr/`:
 
 | File | Stages and behavior |
 | :--- | :--- |
+| [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) | `answer` (`design`, `write`) -> `check` (`review`, `read_only`, `outputs: {"verdict": "json"}`); attached to committing `conflict-design` dispatches without overwriting `workflow_selections`. |
 | [`scout-then-build@v1.json`](../../config/tillr/workflows/scout-then-build@v1.json) | `scout` (`scout`, `read_only`) -> `work` (`build`, `write`). |
 | [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) | `open` (`design`, `read_only`, `may_replace: {"write": ["design-from-scouts@v1"]}`) -> `write` (`design`, `write`); default for `design` requests. |
 | [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json) | Parameterized (`prompts`: `strings`, `most: 8`); repeats `scout` (`findings: markdown`) into `join` (`design`, `write`). |

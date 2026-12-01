@@ -514,6 +514,20 @@ block. The drain runs it like any other item, with these additions:
 `build` requests (and any seat other than `design`) run the built-in `single-worker@v1`, and `design`
 requests run [`scouted-design@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/scouted-design@v1.json).
 
+### Conflict answers
+
+[`conflict-answer@v1`](https://github.com/mschulkind-oss/tillr/blob/main/config/tillr/workflows/conflict-answer@v1.json) runs on
+`conflict-design` dispatches whenever `review` is mapped in `policy.Seats` (and
+`workflows.default["conflict-design"]` does not opt out with `single-worker@v1`). Its
+`answer` stage (`design`, `write`) drafts the conflict answer, and its `check` stage
+(`review`, `read_only`, `outputs: {"verdict": "json"}`) audits the committed diff against
+`conflict.json` and the live tree across five closed factual categories (`missing-path`,
+`wrong-symbol-or-type`, `wrong-schema-or-decoder`, `breaks-tracked-config`, and
+`ledger-or-conflict-mismatch`) without overwriting the blocked item's `workflow_selections`
+row. Non-committing `answer` objections and mechanical gate failures settle before `check`
+runs; a `"contradiction"` verdict withholds landing and returns to `answer`'s warm session
+under `answer-contradiction` (routing to `owner` on an identical repeat).
+
 ### Filing a design-seat split
 
 `tillr drain split --item <parent-id>` reads the design seat's statement on standard input.
@@ -874,6 +888,7 @@ A raised conflict gets one design-seat dispatch, and the claim marks the conflic
 | An objection, `NEXT-ACTOR: build` | The conflict is answered. |
 | An objection, `NEXT-ACTOR: owner`, with a question and alternatives | The [document question](#owner-decisions-in-documents) is published; the conflict is `question`. |
 | No commit and no named actor | A missing output: the design seat is dispatched again, never the owner by default. |
+| `conflict-answer@v1` `check` reports `answer-contradiction` | Landing is withheld; a first or changed `(category, checked, symbol_or_key)` tuple set returns to `answer`'s warm session at `head_sha`, and an identical repeat moves to `owner`. |
 | The same cause and evidence key as an earlier design ending (gate refusals excepted) | An owner conflict naming both runs and the command that moves it. |
 
 Each re-raise and repeat writes one `drain.design-unanswered` event. The owner's command for

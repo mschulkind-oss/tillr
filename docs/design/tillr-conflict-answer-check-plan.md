@@ -1,8 +1,8 @@
 ---
 title: "Conflict-answer check — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-11-28
+stage: BUILT
+updated: 2026-12-01
 planning-actions: none
 depends-on:
   - tillr-conflict-answer-check.md
@@ -12,7 +12,7 @@ summary: "Surveyed at commit 36b0afd6ac12: nothing from tillr-conflict-answer-ch
 # Conflict-answer check — implementation plan
 
 **Design:** [`tillr-conflict-answer-check.md`](./tillr-conflict-answer-check.md)
-**Design stamped at:** `a231d3983adaf5109b73728bee4faf08b6871fac`
+**Design stamped at:** `6a9ffac7d135fa4f485afbccc84b5b5c98a4d140`
 **Tree surveyed at:** `36b0afd6ac12` (2026-11-28)
 
 The task cuts, internal package placement, and store/settlement details below are engineering choices made for [`tillr-conflict-answer-check.md`](./tillr-conflict-answer-check.md) ([`D-CA1`](./tillr-conflict-answer-check.md#D-CA1) through [`D-CA6`](./tillr-conflict-answer-check.md#D-CA6), designer's decisions); the owner may overturn any of them, and zero open questions hold these tasks.

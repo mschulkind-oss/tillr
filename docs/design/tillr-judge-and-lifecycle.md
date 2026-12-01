@@ -166,7 +166,7 @@ A failed item is worked again under the id it has, keeping its run history and i
 
 ### 4.3 How a Design Run's Ending Moves Its Conflict (`D-JL9`)
 
-When a worker reports `RESULT: blocked`, the drain records a **design conflict** (the worker's report and who answers it) and dispatches one design run. **Owner ruling, 2026-11-17: no count applies to design runs, nothing is re-dispatched because an input changed, and an item reaches the owner only through an objection that names the owner.**
+When a worker reports `RESULT: blocked`, the drain records a **design conflict** (the worker's report and who answers it) and dispatches one design run (for `conflict-design`, running [`conflict-answer@v1`](./tillr-conflict-answer-check.md): `answer` on `design` followed by a read-only `check` stage on `review`, whose passing `check` artifact on `head_sha` satisfies [OQ-RJ4](./tillr-review-rules.md#decision-ledger)'s fact-and-ledger audit without running `review` twice). **Owner ruling, 2026-11-17: no count applies to design runs, nothing is re-dispatched because an input changed, and an item reaches the owner only through an objection that names the owner.**
 
 | Ending | What moves the conflict |
 | :--- | :--- |
@@ -177,8 +177,9 @@ When a worker reports `RESULT: blocked`, the drain records a **design conflict**
 | 5. The run committed nothing | An objection. Its report names the next actor with `NEXT-ACTOR: build` (build as written) or `NEXT-ACTOR: owner` (held for the owner, published as a numbered question in the item's design document). Naming no actor is a missing output and returns to the design seat. |
 | 6. The run "ran out of time" | There are no timeouts. A run labeled `timed-out` with end cause `lease-reclaimed` is a killed run (ending 3). |
 | 7. An identical repeat of an earlier design ending other than a gate refusal | The loop raises an objection naming the owner, with a question written from the two records. Two different endings are never a repeat. |
+| 8. `conflict-answer@v1` `check` reports `answer-contradiction` | Landing is withheld, `main` does not move, and `item.conflict` stays `raised` on `design` with `DesignRunID` naming the `answer` run (`<attempt-run>-n1`); a first or changed `(category, checked, symbol_or_key)` tuple set resumes `answer`'s warm session at its pinned `head_sha`, while an identical repeat on the same conflict chain routes to the owner under ending 7 (`ReasonConflictOwner`). |
 
-- **Identical** means the same cause and the same evidence: for a run naming no actor, the conflict and a digest of the block the next design run would be given; for a refusal, its normalized words. A killed run has no key.
+- **Identical** means the same cause and the same evidence: for a run naming no actor, the conflict and a digest of the block the next design run would be given; for a refusal, its normalized words; for `answer-contradiction`, the canonical sorted unique `(category, checked, symbol_or_key)` tuple set (`conflictcheck.ContradictionKey`), independent of `claim` or `actual` prose. A killed run has no key.
 - **No guessed change re-dispatches.** The drain compares neither the block, the document nor the trunk to raise a conflict. `tillr drain retry --item <id> --run <design run>` and the owner's recorded answer are the events that move it.
 - **Every design-seat brief states the provenance rule (`D-JL19`)**: a designer's or operator's decision is never presented as the owner's ruling; a decision is attributed to the owner only by quoting a dated ruling ([the provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
