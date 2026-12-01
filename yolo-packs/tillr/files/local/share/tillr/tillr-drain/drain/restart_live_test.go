@@ -431,6 +431,10 @@ func (s *rollScenario) waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard)
 	for !ok() {
+		if s.cmd != nil && s.cmd.Process != nil && procExited(s.cmd.Process.Pid) {
+			waitErr := s.cmd.Wait()
+			t.Fatalf("loop exited (%v) while waiting for %s\n%s", waitErr, what, s.output(t))
+		}
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s\n%s", what, s.output(t))
 		}

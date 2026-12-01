@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,25 @@ import (
 // something happened "quickly". It is kept below the suite's own timeout so that a hang
 // fails the one test with a message instead of killing the whole package.
 const hangGuard = 5 * time.Minute
+
+// procExited reports whether pid has already exited (missing from /proc or a zombie),
+// without reaping it so a caller can still call cmd.Wait() later.
+func procExited(pid int) bool {
+	if pid <= 0 {
+		return true
+	}
+	statRaw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return true
+	}
+	statStr := string(statRaw)
+	idx := strings.LastIndex(statStr, ") ")
+	if idx < 0 {
+		return false
+	}
+	fields := strings.Fields(statStr[idx+2:])
+	return len(fields) > 0 && fields[0] == "Z"
+}
 
 func passFixture(t *testing.T, ids ...string) (refusalLoopFixture, *Loop) {
 	t.Helper()

@@ -144,6 +144,8 @@ func startDrainStub(t *testing.T, root string, procName string, argv ...string) 
 	if err != nil {
 		t.Fatal(err)
 	}
+	outFile, outPath := createTestOutFile(t)
+	defer outFile.Close()
 	cmd := &exec.Cmd{
 		Path: self,
 		Args: append([]string{filepath.Join(root, ".stub", "tillr-drain")}, argv...),
@@ -152,6 +154,8 @@ func startDrainStub(t *testing.T, root string, procName string, argv ...string) 
 			"TILLR_KEEP_TEST_HELPER=drain-stub",
 			"TILLR_KEEP_TEST_PROC_NAME="+procName,
 		),
+		Stdout: outFile,
+		Stderr: outFile,
 	}
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start drain stub: %v", err)
@@ -162,17 +166,145 @@ func startDrainStub(t *testing.T, root string, procName string, argv ...string) 
 	}
 	deadline := time.Now().Add(hangGuard)
 	for {
-		if info, ok := Process(cmd.Process.Pid); ok && info.Comm == wantComm {
+		info, ok := Process(cmd.Process.Pid)
+		if ok && info.Comm == wantComm && info.State != "Z" {
 			break
+		}
+		if !ok || info.State == "Z" {
+			waitErr := cmd.Wait()
+			out, _ := os.ReadFile(outPath)
+			t.Fatalf("drain stub exited (%v) before renaming itself to %q\n%s", waitErr, wantComm, out)
 		}
 		if time.Now().After(deadline) {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
-			t.Fatalf("drain stub never renamed itself to %q", wantComm)
+			out, _ := os.ReadFile(outPath)
+			t.Fatalf("drain stub never renamed itself to %q\n%s", wantComm, out)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	return cmd
+}
+
+// createTestOutFile opens a regular file in t.TempDir() for child stdout/stderr.
+// A regular file (not a pipe) lets cmd.Wait() return immediately when a keeper
+// exits even if its detached loop child still holds the fd open.
+func createTestOutFile(t *testing.T) (*os.File, string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "child.out")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, p
+}
+
+func parseStartedKeeperLog(out string) string {
+	const prefix = "; log: "
+	idx := strings.Index(out, prefix)
+	if idx < 0 {
+		return ""
+	}
+	rest := out[idx+len(prefix):]
+	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+		rest = rest[:nl]
+	}
+	return strings.TrimSpace(rest)
+}
+
+func awaitKeeperPIDFile(timeout time.Duration, pidFile string, keeper *exec.Cmd, outPath string, resolve bool) (int, error) {
+	readOut := func() string {
+		if outPath != "" {
+			if raw, err := os.ReadFile(outPath); err == nil {
+				return string(raw)
+			}
+		}
+		return ""
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
+			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
+				if !resolve {
+					return reported, nil
+				}
+				if resolved := proctest.Resolve(reported); resolved != 0 {
+					return resolved, nil
+				}
+			}
+		}
+		if keeper != nil && keeper.Process != nil {
+			if info, ok := Process(keeper.Process.Pid); !ok || info.State == "Z" {
+				waitErr := keeper.Wait()
+				return 0, fmt.Errorf("keeper exited (%v) before %s appeared\noutput:\n%s", waitErr, pidFile, readOut())
+			}
+		}
+		if keeperOut := readOut(); strings.Contains(keeperOut, "keeper: loop exited") {
+			return 0, fmt.Errorf("keeper's loop child exited before %s appeared\noutput:\n%s", pidFile, keeperOut)
+		}
+		if time.Now().After(deadline) {
+			return 0, fmt.Errorf("timed out waiting for %s\noutput:\n%s", pidFile, readOut())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForKeeperPIDFile(t *testing.T, pidFile string, keeper *exec.Cmd, outPath string, resolve bool) int {
+	t.Helper()
+	pid, err := awaitKeeperPIDFile(hangGuard, pidFile, keeper, outPath, resolve)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pid
+}
+
+func awaitDetachedKeeperFile(timeout time.Duration, path string, justOut string, check func([]byte) error) ([]byte, error) {
+	keeperPID := parseStartedKeeperPID(justOut)
+	keeperLog := parseStartedKeeperLog(justOut)
+	readKeeperLog := func() string {
+		if keeperLog == "" {
+			return ""
+		}
+		raw, err := os.ReadFile(keeperLog)
+		if err != nil {
+			return ""
+		}
+		return string(raw)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if data, err := os.ReadFile(path); err == nil {
+			if check == nil {
+				return data, nil
+			}
+			if checkErr := check(data); checkErr == nil {
+				return data, nil
+			}
+		}
+		if keeperPID > 0 {
+			if info, ok := Process(keeperPID); !ok || info.State == "Z" {
+				return nil, fmt.Errorf("keeper pid %d exited before %s appeared\nkeeper log (%s):\n%s\njust output:\n%s", keeperPID, path, keeperLog, readKeeperLog(), justOut)
+			}
+		}
+		if keeperLog != "" && keeperLog != path {
+			if logText := readKeeperLog(); strings.Contains(logText, "keeper: loop exited") {
+				return nil, fmt.Errorf("keeper's loop child exited before %s appeared\nkeeper log (%s):\n%s\njust output:\n%s", path, keeperLog, logText, justOut)
+			}
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for %s\nkeeper log (%s):\n%s\njust output:\n%s", path, keeperLog, readKeeperLog(), justOut)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func waitForDetachedKeeperFile(t *testing.T, path string, justOut string, check func([]byte) error) []byte {
+	t.Helper()
+	data, err := awaitDetachedKeeperFile(hangGuard, path, justOut, check)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func stopAndWait(cmd *exec.Cmd) {
@@ -540,17 +672,7 @@ func TestStopLeavesLaunchedLoopRunning(t *testing.T) {
 		t.Fatalf("line2 = %q, want 'watching'", line2)
 	}
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		info, ok := Process(loopPID)
-		if ok && info.Comm == "tillr-drain-abc" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("loop %d never renamed to tillr-drain-abc (got %+v)", loopPID, info)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntilProcComm(t, loopPID, "tillr-drain-abc")
 
 	found, err := FindLoop(root)
 	if err != nil {
@@ -1098,19 +1220,10 @@ func TestRestartInConsumerUsesPathProgramsWithoutTillrBuild(t *testing.T) {
 		t.Errorf("consumer should not build from HEAD:\n%s", outStr)
 	}
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if data, err := os.ReadFile(logFile); err == nil {
-			s := string(data)
-			if !strings.Contains(s, "loop --root") || !strings.Contains(s, "--policy config/consumer.json --lanes 3") {
-				t.Fatalf("drain.log = %q", s)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", logFile)
-		}
-		time.Sleep(20 * time.Millisecond)
+	data := waitForDetachedKeeperFile(t, logFile, outStr, nil)
+	s := string(data)
+	if !strings.Contains(s, "loop --root") || !strings.Contains(s, "--policy config/consumer.json --lanes 3") {
+		t.Fatalf("drain.log = %q", s)
 	}
 }
 
@@ -1257,9 +1370,13 @@ esac
 		"YOLO_DURABLE_DIR="+work,
 		"PATH="+live+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
+	keeperOut, keeperOutPath := createTestOutFile(t)
+	defer keeperOut.Close()
 	keeper := exec.Command(drainBin, "keep", "--root", root, "--", "--policy", "config/custom-policy.json", "--lanes", "4")
 	keeper.Dir = root
 	keeper.Env = env
+	keeper.Stdout = keeperOut
+	keeper.Stderr = keeperOut
 	if err := keeper.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1271,20 +1388,7 @@ esac
 		_ = stopCmd.Run()
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	var oldLoopPID int
-	for {
-		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			oldLoopPID, err = strconv.Atoi(strings.TrimSpace(string(data)))
-			if err == nil {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", pidFile)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	oldLoopPID := waitForKeeperPIDFile(t, pidFile, keeper, keeperOutPath, false)
 
 	// Run `just tillr-restart --root <root>`.
 	restartCmd := exec.Command("just", "--justfile", filepath.Join(root, ".justfile"), "tillr-restart", "--root", root)
@@ -1323,16 +1427,7 @@ esac
 	if !reflect.DeepEqual(recorded, wantRec) {
 		t.Fatalf("recorded launch = %v, want %v", recorded, wantRec)
 	}
-	deadline = time.Now().Add(hangGuard)
-	for {
-		if _, err := os.Stat(filepath.Join(work, "keeper.log")); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for keeper.log")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitForDetachedKeeperFile(t, filepath.Join(work, "keeper.log"), outStr, nil)
 }
 
 func stopAndWaitPID(pid int) {
@@ -1498,9 +1593,13 @@ esac
 		"YOLO_DURABLE_DIR="+work,
 		"PATH="+shadow+string(os.PathListSeparator)+live+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
+	keeperOut, keeperOutPath := createTestOutFile(t)
+	defer keeperOut.Close()
 	keeper := exec.Command(drainBin, "keep", "--root", root, "--", "--policy", "config/p.json", "--lanes", "2")
 	keeper.Dir = root
 	keeper.Env = env
+	keeper.Stdout = keeperOut
+	keeper.Stderr = keeperOut
 	if err := keeper.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1512,20 +1611,7 @@ esac
 		}
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
-				if loopPID = proctest.Resolve(reported); loopPID != 0 {
-					break
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", pidFile)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	loopPID = waitForKeeperPIDFile(t, pidFile, keeper, keeperOutPath, true)
 
 	restartCmd := exec.Command("just", "--justfile", filepath.Join(root, ".justfile"), "tillr-restart", "--root", root)
 	restartCmd.Dir = root
@@ -1612,9 +1698,13 @@ esac
 		"YOLO_DURABLE_DIR="+work,
 		"PATH="+live+string(os.PathListSeparator)+os.Getenv("PATH"),
 	)
+	keeperOut, keeperOutPath := createTestOutFile(t)
+	defer keeperOut.Close()
 	keeper := exec.Command(drainBin, "keep", "--root", root, "--", "--policy", "config/custom.json", "--lanes", "2")
 	keeper.Dir = root
 	keeper.Env = env
+	keeper.Stdout = keeperOut
+	keeper.Stderr = keeperOut
 	if err := keeper.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -1637,20 +1727,7 @@ esac
 		}
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
-				if firstLoopPID = proctest.Resolve(reported); firstLoopPID != 0 {
-					break
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", pidFile)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	firstLoopPID = waitForKeeperPIDFile(t, pidFile, keeper, keeperOutPath, true)
 
 	// Start a second loop simulating the pack launcher's fast-path cached binary
 	// (`current-tillr-drain-<16-hex>`, whose Linux 15-byte comm is `current-tillr-d`).
@@ -1821,11 +1898,14 @@ func waitUntilProcComm(t *testing.T, pid int, wantComm string) {
 	t.Helper()
 	deadline := time.Now().Add(hangGuard)
 	for {
-		if info, ok := Process(pid); ok && info.Comm == wantComm {
+		info, ok := Process(pid)
+		if ok && info.Comm == wantComm && info.State != "Z" {
 			return
 		}
+		if !ok || info.State == "Z" {
+			t.Fatalf("pid %d exited before comm became %q (got ok=%v comm=%q state=%q)", pid, wantComm, ok, info.Comm, info.State)
+		}
 		if time.Now().After(deadline) {
-			info, ok := Process(pid)
 			t.Fatalf("timed out waiting for pid %d comm=%q (got ok=%v comm=%q)", pid, wantComm, ok, info.Comm)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1876,20 +1956,7 @@ func TestStoppedKeeperExitsCleanlyWhenSignaledAgainAfterReleasingLock(t *testing
 		stopAndWaitPID(loopPID)
 	}()
 
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			if reported, convErr := strconv.Atoi(strings.TrimSpace(string(data))); convErr == nil {
-				if loopPID = proctest.Resolve(reported); loopPID != 0 {
-					break
-				}
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", pidFile)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	loopPID = waitForKeeperPIDFile(t, pidFile, keeper, outPath, true)
 
 	if err := StopKeeper(filepath.Join(root, ".tillr", "keeper.lock"), io.Discard); err != nil {
 		t.Fatal(err)
@@ -1905,4 +1972,109 @@ func TestStoppedKeeperExitsCleanlyWhenSignaledAgainAfterReleasingLock(t *testing
 	if !strings.Contains(string(out), "keeper: stopped; loop left running") {
 		t.Fatalf("keeper did not report a clean stop:\n%s", out)
 	}
+}
+
+func TestWaitForKeeperPIDFileFailsFastOnImmediateExit(t *testing.T) {
+	t.Run("keeper_exits_immediately", func(t *testing.T) {
+		work := t.TempDir()
+		pidFile := filepath.Join(work, "stub.pid")
+		keeperOut, keeperOutPath := createTestOutFile(t)
+		defer keeperOut.Close()
+		keeper := exec.Command("sh", "-c", "echo 'boom on stderr' >&2; exit 7")
+		keeper.Stdout = keeperOut
+		keeper.Stderr = keeperOut
+		if err := keeper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stopAndWait(keeper) })
+
+		start := time.Now()
+		_, err := awaitKeeperPIDFile(hangGuard, pidFile, keeper, keeperOutPath, false)
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected awaitKeeperPIDFile to fail when keeper exited immediately")
+		}
+		if elapsed >= 5*time.Second {
+			t.Fatalf("awaitKeeperPIDFile took %s, want < 5s: %v", elapsed, err)
+		}
+		if !strings.Contains(err.Error(), "exit status 7") || !strings.Contains(err.Error(), "boom on stderr") {
+			t.Fatalf("error missing exit status or output: %v", err)
+		}
+	})
+
+	t.Run("loop_stub_exits_immediately_without_writing_pid", func(t *testing.T) {
+		drainBin := buildDrainBinary(t)
+		work := t.TempDir()
+		root := filepath.Join(work, "repo")
+		live := filepath.Join(work, "bin")
+		if err := os.MkdirAll(filepath.Join(root, ".tillr"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(live, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pidFile := filepath.Join(root, ".tillr", "stub.pid")
+		drainStub := filepath.Join(live, "tillr-drain")
+		if err := os.WriteFile(drainStub, []byte("#!/bin/sh\necho 'loop stub failed' >&2\nexit 3\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		keeperOut, keeperOutPath := createTestOutFile(t)
+		defer keeperOut.Close()
+		keeper := exec.Command(drainBin, "keep", "--root", root)
+		keeper.Dir = root
+		keeper.Env = append(os.Environ(),
+			"YOLO_DURABLE_DIR="+work,
+			"TILLR_LAUNCHER="+drainStub,
+			"PATH="+live+string(os.PathListSeparator)+os.Getenv("PATH"),
+		)
+		keeper.Stdout = keeperOut
+		keeper.Stderr = keeperOut
+		if err := keeper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { stopAndWait(keeper) })
+
+		start := time.Now()
+		_, err := awaitKeeperPIDFile(hangGuard, pidFile, keeper, keeperOutPath, false)
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected awaitKeeperPIDFile to fail when loop stub exited immediately")
+		}
+		if elapsed >= 5*time.Second {
+			t.Fatalf("awaitKeeperPIDFile took %s, want < 5s: %v", elapsed, err)
+		}
+		if !strings.Contains(err.Error(), "keeper: loop exited") {
+			t.Fatalf("error missing loop exit diagnosis: %v", err)
+		}
+	})
+
+	t.Run("detached_keeper_exits_immediately", func(t *testing.T) {
+		work := t.TempDir()
+		pidFile := filepath.Join(work, "stub.pid")
+		keeperLog := filepath.Join(work, "keeper.log")
+		if err := os.WriteFile(keeperLog, []byte("keeper: fatal startup error\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("sh", "-c", "exit 5")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pid := cmd.Process.Pid
+		_ = cmd.Wait()
+
+		justOut := fmt.Sprintf("restart: started keeper %d (policy=p.json, lanes=2); log: %s\n", pid, keeperLog)
+		start := time.Now()
+		_, err := awaitDetachedKeeperFile(hangGuard, pidFile, justOut, nil)
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("expected awaitDetachedKeeperFile to fail when keeper exited immediately")
+		}
+		if elapsed >= 5*time.Second {
+			t.Fatalf("awaitDetachedKeeperFile took %s, want < 5s: %v", elapsed, err)
+		}
+		if !strings.Contains(err.Error(), "fatal startup error") {
+			t.Fatalf("error missing keeper log output: %v", err)
+		}
+	})
 }

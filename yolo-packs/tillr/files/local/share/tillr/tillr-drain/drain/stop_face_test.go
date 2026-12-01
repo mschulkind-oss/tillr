@@ -113,8 +113,8 @@ printf 'RESULT: done\n'`)
 			fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"), itemRecordWithFence("item_b", "in-queue", "candidate.txt"))
 			t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
 			cmd, out := startStopFixture(t, f, 2)
-			waitForFile(t, filepath.Join(markers, "run-item_a-a1.started"), hangGuard)
-			waitForFile(t, filepath.Join(markers, "run-item_b-a1.started"), hangGuard)
+			waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1.started"), hangGuard, cmd, out.String)
+			waitForFileOrExit(t, filepath.Join(markers, "run-item_b-a1.started"), hangGuard, cmd, out.String)
 			stopFixture(t, f, cmd, out, end)
 			if !end {
 				if len(matchingPIDs(t, f.store)) != 2 {

@@ -18,7 +18,7 @@ func TestStopDuringGateReleasesExaminationLease(t *testing.T) {
 echo started > "`+marker+`"
 exec sleep 300`)
 	cmd, out := startStopFixture(t, f, 1, gate)
-	waitForFile(t, marker, hangGuard)
+	waitForFileOrExit(t, marker, hangGuard, cmd, out.String)
 	stopFixture(t, f, cmd, out, false)
 	for _, lane := range lanesIn(t, f.store) {
 		if lane.RunID != nil || lane.State != "idle" {
@@ -103,7 +103,7 @@ fi`)
 fi
 exec "`+sibling(t, "run")+`" "$@"`)
 			cmd, out := startStopFixtureWithRun(t, f, 1, shortRun)
-			waitForFile(t, filepath.Join(markers, "resumed"), hangGuard)
+			waitForFileOrExit(t, filepath.Join(markers, "resumed"), hangGuard, cmd, out.String)
 			if len(terminalRunRows(t, f.store)) != 1 {
 				t.Fatal("continuation test needs the previous terminal row")
 			}
@@ -135,8 +135,8 @@ while [ ! -f "$CRASH_STOP/release" ]; do sleep 0.02; done`)
 	f := newLoopFixture(t, adapter)
 	fixtureAt(t, f.store, itemRecordWithFence("item_a", "in-queue", "candidate.txt"))
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "release"), "finish") })
-	cmd, _ := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "started"), hangGuard)
+	cmd, out := startStopFixture(t, f, 1)
+	waitForFileOrExit(t, filepath.Join(markers, "started"), hangGuard, cmd, out.String)
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}

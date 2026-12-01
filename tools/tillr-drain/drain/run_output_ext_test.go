@@ -63,7 +63,7 @@ exit "$status"`)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = helper.Process.Kill(); writeFile(t, release, "release"); _ = helper.Wait() })
-	waitForFile(t, ready, hangGuard)
+	waitForFileOrExit(t, ready, hangGuard, helper, nil)
 	if got := strings.TrimSpace(readText(t, ready)); got != "files" {
 		t.Fatalf("run inherited %s, want regular files and no pipes", got)
 	}

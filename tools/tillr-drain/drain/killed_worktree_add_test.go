@@ -78,6 +78,11 @@ func TestAKilledWorktreeAddDoesNotStopTheItemStaging(t *testing.T) {
 		if _, err := os.Stat(started); err == nil {
 			break
 		}
+		if add.Process != nil && procExited(add.Process.Pid) {
+			killed = true
+			waitErr := add.Wait()
+			t.Fatalf("the held checkout exited (%v) before starting", waitErr)
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("the held checkout never started")
 		}

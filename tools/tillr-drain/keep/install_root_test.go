@@ -115,7 +115,11 @@ func TestKeeperWithTillrLauncherStartsDrainLoopNotTillr(t *testing.T) {
 		if _, err := os.Stat(drainArgsLog); err == nil {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case code := <-done:
+			t.Fatalf("keep.Run exited %d before %s appeared: stderr=%s stdout=%s", code, drainArgsLog, errBuf.String(), out.String())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 
 	var stopOut, stopErr bytes.Buffer
@@ -230,7 +234,11 @@ fi
 		if _, err := os.Stat(runnerLog); err == nil {
 			break
 		}
-		time.Sleep(50 * time.Millisecond)
+		select {
+		case code := <-done:
+			t.Fatalf("keep.Run exited %d before %s appeared: stderr=%s stdout=%s", code, runnerLog, errBuf.String(), out.String())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 
 	// Stop the keeper so Run exits cleanly.

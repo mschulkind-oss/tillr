@@ -335,16 +335,12 @@ esac
 	}()
 
 	// Wait for the keeper started by `just tillr-restart` to launch the loop stub.
-	deadline := time.Now().Add(hangGuard)
-	for {
-		if data, err := os.ReadFile(pidFile); err == nil && len(bytes.TrimSpace(data)) > 0 {
-			break
+	waitForDetachedKeeperFile(t, pidFile, string(out), func(data []byte) error {
+		if len(bytes.TrimSpace(data)) == 0 {
+			return fmt.Errorf("empty pid file")
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for restarted loop stub to start\njust output:\n%s", out)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return nil
+	})
 
 	reqs := readRestartRequests(t, dbPath)
 	if len(reqs) != 1 {

@@ -79,7 +79,7 @@ func storedSpendRun(t *testing.T, f loopFixture, id string) run.Record {
 func TestStoppedLoopLeavesSpendToFinishingWorkerAndReplacementCarry(t *testing.T) {
 	f, markers := spendStopFixture(t)
 	cmd, out := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "run-item_a-a1.ready"), hangGuard)
+	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1.ready"), hangGuard, cmd, out.String)
 	stopFixture(t, f, cmd, out, false)
 	if len(terminalRunRows(t, f.store)) != 0 || len(matchingPIDs(t, f.store)) != 1 {
 		t.Fatal("ordinary stop signaled the worker")
@@ -132,7 +132,7 @@ func TestTwoExplicitEndsRemainInNextLoopSpend(t *testing.T) {
 	for attempt := 1; attempt <= 2; attempt++ {
 		cmd, out := startStopFixture(t, f, 1)
 		id := "run-item_a-a" + fmtInt(attempt)
-		waitForFile(t, filepath.Join(markers, id+".ready"), hangGuard)
+		waitForFileOrExit(t, filepath.Join(markers, id+".ready"), hangGuard, cmd, out.String)
 		stopFixture(t, f, cmd, out, true)
 		waitForSpendRuns(t, f, attempt)
 		rec := storedSpendRun(t, f, id)
@@ -141,7 +141,7 @@ func TestTwoExplicitEndsRemainInNextLoopSpend(t *testing.T) {
 		}
 	}
 	cmd, out := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "run-item_a-a3.ready"), hangGuard)
+	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a3.ready"), hangGuard, cmd, out.String)
 	stopFixture(t, f, cmd, out, false)
 	if !strings.Contains(out.String(), "loop: spend, last 24h: $0.06 over 2 runs") {
 		t.Fatalf("startup spend hides ended runs: %s", out.String())
@@ -166,7 +166,7 @@ cp "$log" "$out"
 	t.Cleanup(func() { writeFile(t, filepath.Join(markers, "allow-record"), "finish") })
 
 	cmd, out := startStopFixture(t, f, 1)
-	waitForFile(t, filepath.Join(markers, "run-item_a-a1.ready"), hangGuard)
+	waitForFileOrExit(t, filepath.Join(markers, "run-item_a-a1.ready"), hangGuard, cmd, out.String)
 	stopFixture(t, f, cmd, out, true)
 	waitForFile(t, filepath.Join(markers, "extracting"), hangGuard)
 	if n := len(runsForItem(t, f.store, "item_a")); n != 0 {

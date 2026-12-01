@@ -94,6 +94,11 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 		t.Helper()
 		deadline := time.Now().Add(hangGuard)
 		for !ok() {
+			if cmd.Process != nil && procExited(cmd.Process.Pid) {
+				waitErr := cmd.Wait()
+				body, _ := os.ReadFile(out)
+				t.Fatalf("loop exited (%v) while waiting for %s:\n%s", waitErr, what, body)
+			}
 			if time.Now().After(deadline) {
 				body, _ := os.ReadFile(out)
 				t.Fatalf("timed out waiting for %s:\n%s", what, body)
@@ -192,6 +197,11 @@ exec "`+realItem+`" "$@"
 		t.Helper()
 		deadline := time.Now().Add(hangGuard)
 		for !ok() {
+			if cmd.Process != nil && procExited(cmd.Process.Pid) {
+				waitErr := cmd.Wait()
+				body, _ := os.ReadFile(out)
+				t.Fatalf("loop exited (%v) while waiting for %s:\n%s", waitErr, what, body)
+			}
 			if time.Now().After(deadline) {
 				body, _ := os.ReadFile(out)
 				t.Fatalf("timed out waiting for %s:\n%s", what, body)

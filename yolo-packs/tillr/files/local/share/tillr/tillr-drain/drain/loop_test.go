@@ -2055,7 +2055,7 @@ printf 'RESULT: done\n'
 	// A failure before cmd.Wait leaves the loop running; kill it so the case never leaves an
 	// orphan behind. A process that already exited answers an error this ignores.
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	waitForFile(t, marker, hangGuard)
+	waitForFileOrExit(t, marker, hangGuard, cmd, out.String)
 	// Like a terminal signal, this targets the supervisor's whole process group.
 	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM); err != nil {
 		cmd.Process.Kill()
@@ -2104,6 +2104,84 @@ printf 'RESULT: done\n'
 // something happened "quickly". Every readiness wait in this package uses it, so a deadlock
 // fails the one test with a message and no load can.
 const hangGuard = 5 * time.Minute
+
+// procExited reports whether pid has already exited (missing from /proc or a zombie),
+// without reaping it so a caller can still call cmd.Wait() later.
+func procExited(pid int) bool {
+	if pid <= 0 {
+		return true
+	}
+	statRaw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return true
+	}
+	statStr := string(statRaw)
+	idx := strings.LastIndex(statStr, ") ")
+	if idx < 0 {
+		return false
+	}
+	fields := strings.Fields(statStr[idx+2:])
+	return len(fields) > 0 && fields[0] == "Z"
+}
+
+func awaitFileOrExit(path string, timeout time.Duration, cmd *exec.Cmd, output func() string) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Stat(path); err == nil {
+			return nil
+		}
+		if cmd != nil && cmd.Process != nil && procExited(cmd.Process.Pid) {
+			waitErr := cmd.Wait()
+			var outStr string
+			if output != nil {
+				outStr = output()
+			}
+			return fmt.Errorf("%s did not appear: process %d exited (%v)\n%s", path, cmd.Process.Pid, waitErr, outStr)
+		}
+		if time.Now().After(deadline) {
+			var outStr string
+			if cmd != nil && cmd.Process != nil {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+				if output != nil {
+					outStr = output()
+				}
+			}
+			return fmt.Errorf("%s did not appear within %s\n%s", path, timeout, outStr)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitForFileOrExit(t *testing.T, path string, timeout time.Duration, cmd *exec.Cmd, output func() string) {
+	t.Helper()
+	if err := awaitFileOrExit(path, timeout, cmd, output); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitForFileOrExitFailsFastOnImmediateExit(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "stub.pid")
+	var out strings.Builder
+	cmd := exec.Command("sh", "-c", "echo 'child failed early' >&2; exit 6")
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err := awaitFileOrExit(missing, hangGuard, cmd, out.String)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected awaitFileOrExit to fail when child exited immediately")
+	}
+	if elapsed >= 5*time.Second {
+		t.Fatalf("awaitFileOrExit took %s, want < 5s: %v", elapsed, err)
+	}
+	if !strings.Contains(err.Error(), "exit status 6") || !strings.Contains(err.Error(), "child failed early") {
+		t.Fatalf("error missing exit status or output: %v", err)
+	}
+}
 
 // waitForFile waits until path exists, bounded by timeout. It is a readiness wait, not a
 // timing assertion: the case fails if the file never appears, never because it appeared
