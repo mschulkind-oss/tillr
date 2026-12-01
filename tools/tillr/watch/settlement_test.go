@@ -165,7 +165,7 @@ func TestSettleValidationItemVerificationAndIdempotency(t *testing.T) {
 		{"silence outcome", SettleOptions{By: "op", Outcome: "silence", ItemID: "item-open"}, "fix-rule or fix-fault"},
 		{"bad link kind", SettleOptions{By: "op", Outcome: "fix-rule", ItemID: "item-open", LinkKind: "other"}, "filed or linked"},
 		{"missing item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-missing"}, "not found"},
-		{"closed item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-closed"}, "closed"},
+		{"closed item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-closed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-closed --reason <text>"},
 		{"stale finished item", SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-stale-landed"}, "file a new item"},
 	} {
 		err := e.Settle(ctx, alertID, bad.opts)
@@ -455,4 +455,137 @@ func TestSettleLandedItemRelativeToAlertOpened(t *testing.T) {
 	if sst != "settled" || outcome != "fix-fault" || trkID != "item-after-open" {
 		t.Fatalf("settled episode = (%q, %q, %q), want (settled, fix-fault, item-after-open)", sst, outcome, trkID)
 	}
+}
+
+func TestSettleClosedItemRefusalAndExternalFixFallback(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0)
+
+	t.Run("store path", func(t *testing.T) {
+		s := watchStore(t)
+		seedItemsTable(t, s)
+		r := Rule{
+			ID:       "closed-item-store",
+			Scope:    "core",
+			Enabled:  true,
+			Severity: "warning",
+			Reads:    Reads{Events: []string{"watch-test.fact"}},
+			When:     When{Pattern: PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+			Delivery: Delivery{Receiver: "foreground"},
+		}
+		e := Evaluator{Store: s, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+		evaluateLifecycle(t, &e)
+
+		watchSQL(t, s, `INSERT INTO items(item_id, state, event_seq) VALUES ('item-false', 'in-queue', 0)`)
+		watchFact(t, s, now, `{"subject":"item-false"}`)
+		evaluateLifecycle(t, &e)
+
+		var alertID string
+		lifecycleRead(t, s, `SELECT alert_id FROM alert_episodes WHERE subject_key='item-false'`, &alertID)
+
+		// Closing the falsely filed item resolves the condition but leaves the episode unsettled.
+		watchSQL(t, s, `UPDATE items SET state='closed', event_seq=999999 WHERE item_id='item-false'`)
+		evaluateLifecycle(t, &e)
+
+		if err := e.Investigate(ctx, alertID, "op", "loop filed item-false falsely", "closed without landing"); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+
+		wantCmd := "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-false --reason <text>"
+		for _, outcome := range []string{"fix-fault", "fix-rule"} {
+			err := e.Settle(ctx, alertID, SettleOptions{By: "op", Outcome: outcome, ItemID: "item-false"})
+			if err == nil || !strings.Contains(err.Error(), "cannot settle fix-rule or fix-fault with a closed item") || !strings.Contains(err.Error(), wantCmd) {
+				t.Fatalf("Settle(%s, closed) err = %v, want closed refusal naming %q", outcome, err, wantCmd)
+			}
+		}
+
+		// Settling with --outcome external-fix --ref <closed-item-id> --reason <text> succeeds
+		// and names the closed item in settled_ref without linking it in tracking_item_id or alert_item_links.
+		if err := e.Settle(ctx, alertID, SettleOptions{
+			By:      "op",
+			Outcome: OutcomeExternalFix,
+			Ref:     "item-false",
+			Reason:  "closed falsely filed item without landing",
+		}); err != nil {
+			t.Fatalf("Settle(external-fix, ref=item-false): %v", err)
+		}
+
+		var sst, outcome, settledRef, settledReason string
+		var trkID sql.NullString
+		lifecycleRead(t, s, `SELECT settlement_state, outcome, tracking_item_id, settled_ref, settled_reason FROM alert_episodes WHERE alert_id='`+alertID+`'`,
+			&sst, &outcome, &trkID, &settledRef, &settledReason)
+		if sst != "settled" || outcome != OutcomeExternalFix || trkID.Valid || settledRef != "item-false" || settledReason != "closed falsely filed item without landing" {
+			t.Fatalf("settled episode = (sst=%q outcome=%q trk=%+v ref=%q reason=%q)", sst, outcome, trkID, settledRef, settledReason)
+		}
+		var linkCount int
+		lifecycleRead(t, s, `SELECT COUNT(*) FROM alert_item_links WHERE alert_id='`+alertID+`'`, &linkCount)
+		if linkCount != 0 {
+			t.Fatalf("alert_item_links count = %d, want 0", linkCount)
+		}
+	})
+
+	t.Run("source path", func(t *testing.T) {
+		items := map[string]any{
+			"item-false": map[string]any{"item.state": "in-queue"},
+		}
+		src := &memoryObservationSource{
+			projections: map[string]any{
+				"charter": map[string]any{
+					"closed":   "closed",
+					"finished": []string{"landed", "closed"},
+				},
+				"items": items,
+			},
+		}
+		r := Rule{
+			ID:       "closed-item-source",
+			Scope:    "*",
+			Enabled:  true,
+			Severity: "warning",
+			Reads:    Reads{Events: []string{"watch-test.fact"}},
+			When:     When{Pattern: PredicateMatch, GroupBy: "subject", Threshold: 1, Window: time.Hour},
+			Delivery: Delivery{Receiver: "foreground"},
+		}
+		e := Evaluator{Source: src, Rules: []Rule{r}, Clock: func() time.Time { return now }}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		now = now.Add(time.Minute)
+		src.append("watch-test.fact", now, map[string]any{"subject": "item-false"})
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("Pending = %+v (%v)", notices, err)
+		}
+		alertID := notices[0].AlertID
+
+		items["item-false"] = map[string]any{"item.state": "closed"}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Investigate(ctx, alertID, "op", "loop filed item-false falsely", "closed without landing"); err != nil {
+			t.Fatalf("Investigate: %v", err)
+		}
+
+		wantCmd := "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-false --reason <text>"
+		err = e.Settle(ctx, alertID, SettleOptions{By: "op", Outcome: "fix-fault", ItemID: "item-false"})
+		if err == nil || !strings.Contains(err.Error(), "cannot settle fix-rule or fix-fault with a closed item") || !strings.Contains(err.Error(), wantCmd) {
+			t.Fatalf("Source Settle(fix-fault, closed) err = %v, want closed refusal naming %q", err, wantCmd)
+		}
+		if err := e.Settle(ctx, alertID, SettleOptions{
+			By:      "op",
+			Outcome: OutcomeExternalFix,
+			Ref:     "item-false",
+			Reason:  "closed falsely filed item without landing",
+		}); err != nil {
+			t.Fatalf("Source Settle(external-fix, ref=item-false): %v", err)
+		}
+		ep := e.mem.findAlertLocked(alertID)
+		if ep.settlementState != "settled" || ep.outcome.String != OutcomeExternalFix || ep.trackingItemID.Valid || ep.settledRef.String != "item-false" {
+			t.Fatalf("source settled episode = (sst=%q outcome=%+v trk=%+v ref=%+v)", ep.settlementState, ep.outcome, ep.trackingItemID, ep.settledRef)
+		}
+	})
 }

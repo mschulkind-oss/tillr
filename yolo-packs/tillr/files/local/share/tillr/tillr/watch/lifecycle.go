@@ -194,6 +194,10 @@ func validateStoreSettleItem(rd StateQuerier, a episodeAction, id string, opts S
 	return validateStoreSettleItemWithItems(rd, a, id, itemID, rec.Parsed)
 }
 
+func closedSettleItemError(a episodeAction, id, itemID, state string) error {
+	return fmt.Errorf("%w: item %s is %s; cannot settle fix-rule or fix-fault with a closed item — file a new item, or if closing %s ended the condition run: tillr watch settle %s --by <actor> --outcome external-fix --ref %s --reason <text>", a.refuse(id), itemID, state, itemID, id, itemID)
+}
+
 func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, itemID string, d definition.Definition) error {
 	var hasEventSeq bool
 	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
@@ -214,7 +218,7 @@ func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, item
 		return err
 	}
 	if st.String == d.Closed {
-		return fmt.Errorf("%w: item %s is %s; cannot settle with a closed item", a.refuse(id), itemID, st.String)
+		return closedSettleItemError(a, id, itemID, st.String)
 	}
 	if slices.Contains(d.Finished, st.String) {
 		if itemSeq == 0 {

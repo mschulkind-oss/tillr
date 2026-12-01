@@ -772,7 +772,7 @@ func validateSourceSettleItem(ctx context.Context, src ObservationSource, a epis
 		return fmt.Errorf("%w: item %s not found", a.refuse(id), itemID)
 	}
 	if state == lookup.closedState {
-		return fmt.Errorf("%w: item %s is %s; cannot settle with a closed item", a.refuse(id), itemID, state)
+		return closedSettleItemError(a, id, itemID, state)
 	}
 	if lookup.isTerminal(state) {
 		itemSeq := lookup.terminalSeq(itemID)

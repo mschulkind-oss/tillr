@@ -91,15 +91,18 @@ func TestWatchCLISettleInvestigateAndNoticeFooter(t *testing.T) {
 	}
 
 	// Refuses expected outcome, missing, closed, stale-finished items.
-	for _, bad := range [][]string{
-		{"settle", alertID, "--by", "operator", "--outcome", "expected", "--item", "item-open"},
-		{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-missing"},
-		{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-closed"},
-		{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-stale"},
+	for _, bad := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"settle", alertID, "--by", "operator", "--outcome", "expected", "--item", "item-open"}, "fix-rule or fix-fault"},
+		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-missing"}, "not found"},
+		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-closed"}, "tillr watch settle " + alertID + " --by <actor> --outcome external-fix --ref item-closed --reason <text>"},
+		{[]string{"settle", alertID, "--by", "operator", "--outcome", "fix-fault", "--item", "item-stale"}, "file a new item"},
 	} {
-		c, _, e := invoke(bad...)
-		if c != record.ExitUsage || e == "" {
-			t.Fatalf("expected exit 1 for %v, got code=%d err=%q", bad, c, e)
+		c, _, e := invoke(bad.args...)
+		if c != record.ExitUsage || !strings.Contains(e, bad.want) {
+			t.Fatalf("expected exit 1 containing %q for %v, got code=%d err=%q", bad.want, bad.args, c, e)
 		}
 	}
 
