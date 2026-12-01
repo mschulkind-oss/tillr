@@ -27,6 +27,9 @@ func TestMain(m *testing.M) {
 }
 
 func runDrainTests(m *testing.M) int {
+	// Tests that exercise in-place restart must not inherit a live launcher from
+	// the surrounding session or proof runner.
+	_ = os.Unsetenv("TILLR_LAUNCHER")
 	// Many cases drive passes and their background actors on a Loop without calling Run. The
 	// suite stands for the running loop so those writes are accepted beside the unheld lock
 	// files a fixture repository grows; production authorizes only Run, Examine and SetAside,
