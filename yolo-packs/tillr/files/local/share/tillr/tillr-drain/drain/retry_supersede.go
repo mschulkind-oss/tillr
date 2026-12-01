@@ -239,10 +239,62 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 	}
 	defer st.Close()
 	at := l.cfg.Now().UTC()
-	applied := false
+	var proceed, willReset, claimedLane bool
+	var prevState string
+	var prevRunID *string
+	var prevUntil *int64
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
 		// Re-read under the writer: a fault cleared, a newer retry or a newer run since the
 		// read means this supersession no longer speaks.
+		current, err := supersedableCandidates(tx.Reader())
+		if err != nil {
+			return err
+		}
+		for _, other := range current {
+			if other.fault.RunID == runID && other.fault.Seq == s.fault.Seq && other.retry.RetryID == s.retry.RetryID {
+				proceed = true
+			}
+		}
+		if !proceed {
+			return nil
+		}
+		if s.work.LaneReleased || lane == "" {
+			record.LaneNote = "the candidate had already released its lane"
+			return nil
+		}
+		note, err := laneSupersedable(tx.Reader(), lane, runID)
+		if err != nil {
+			return err
+		}
+		if note != "" {
+			record.LaneNote = note
+			return nil
+		}
+		if err := tx.QueryRow(`SELECT state,run_id,leased_until FROM lanes WHERE lane_id=?`, lane).Scan(&prevState, &prevRunID, &prevUntil); err == nil {
+			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=NULL WHERE lane_id=? AND (run_id IS NULL OR run_id=?)`, run.LaneStateLeased, runID, lane, runID); err != nil {
+				return err
+			}
+			claimedLane = true
+		}
+		willReset = true
+		return nil
+	})
+	if err != nil || !proceed {
+		return err
+	}
+	if willReset {
+		if err := l.resetLaneTo(ctx, lane, trunk); err != nil {
+			if claimedLane {
+				_ = st.WriteTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+					_, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=? WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, prevState, prevRunID, prevUntil, lane, runID)
+					return err
+				})
+			}
+			return err
+		}
+	}
+	applied := false
+	err = st.WriteTx(ctx, func(tx *store.Tx) error {
 		current, err := supersedableCandidates(tx.Reader())
 		if err != nil {
 			return err
@@ -254,18 +306,12 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 			}
 		}
 		if !still {
+			if claimedLane {
+				_, _ = tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=? WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, prevState, prevRunID, prevUntil, lane, runID)
+			}
 			return nil
 		}
-		if s.work.LaneReleased || lane == "" {
-			record.LaneNote = "the candidate had already released its lane"
-		} else if note, err := laneSupersedable(tx.Reader(), lane, runID); err != nil {
-			return err
-		} else if note != "" {
-			record.LaneNote = note
-		} else {
-			if err := l.resetLaneToRegistryLocked(ctx, lane, trunk); err != nil {
-				return err
-			}
+		if willReset {
 			record.LaneReset = trunk
 			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND (run_id IS NULL OR run_id=?)`, run.LaneStateIdle, lane, runID); err != nil {
 				return err

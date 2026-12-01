@@ -483,6 +483,20 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 					return err
 				}
 			}
+			// Execute the destructive Git/worktree reset outside SQLite WriteTx
+			// while holding the lane claim (and registry/run-start locks) so
+			// store.CheckIO is respected and no operator can claim the checkout.
+			if released {
+				var resetErr error
+				if c.BaseRef != "" {
+					resetErr = l.resetHeldFork(ctx, c, resetSHA)
+				} else {
+					resetErr = l.resetLaneToRegistryLocked(ctx, c.LaneID, resetSHA)
+				}
+				if resetErr != nil {
+					released, kept = false, "lane reset failed: "+resetErr.Error()
+				}
+			}
 			return s.WriteTx(ctx, func(tx *store.Tx) error {
 				owned, err := candidateReleaseOwned(tx.Reader(), c, owner)
 				if err != nil {
@@ -490,19 +504,6 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 				}
 				if !owned {
 					return Externalf("candidate release lost its lane claim for %s", c.RunID)
-				}
-				// Keep the writer through the destructive Git operation and receipt:
-				// an operator cannot claim this checkout between validation and reset.
-				if released {
-					var resetErr error
-					if c.BaseRef != "" {
-						resetErr = l.resetHeldFork(ctx, c, resetSHA)
-					} else {
-						resetErr = l.resetLaneToRegistryLocked(ctx, c.LaneID, resetSHA)
-					}
-					if resetErr != nil {
-						released, kept = false, "lane reset failed: "+resetErr.Error()
-					}
 				}
 				now := l.cfg.Now().UTC()
 				if released || kept != work.LaneKeepReason || fence != work.HeldFence {
