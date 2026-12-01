@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -670,5 +671,201 @@ func TestSyncActorIgnoresConcurrentIdleTelemetryEvents(t *testing.T) {
 			ObjectID:   &id,
 			Payload:    []byte(`{}`),
 		}, true)
+	})
+}
+
+func TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange(t *testing.T) {
+	runWakeCase := func(t *testing.T, wake func(t *testing.T, f refusalLoopFixture, ids []string)) {
+		t.Helper()
+		t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+		const heldCount = 8
+		ids := make([]string, heldCount)
+		for i := range ids {
+			ids[i] = fmt.Sprintf("held-%02d", i)
+		}
+		f := newRefusalLoopFixture(t, ids...)
+		startInProcessRelay(t, f.storePath)
+
+		l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+		l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
+		l.cfg.ExitWhenDrained = false
+		l.cfg.NoNotify = false
+		l.cfg.StorePollInterval = DefaultFallbackPollInterval
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state = ?`, StateBlocked)
+			return err
+		})
+
+		base := time.Date(2026, 11, 29, 3, 4, 0, 0, time.UTC)
+		var offset atomic.Int64
+		l.cfg.Now = func() time.Time { return base.Add(time.Duration(offset.Load())) }
+
+		fakeProc := filepath.Join(t.TempDir(), "proc")
+		l.procRoot = fakeProc
+		l.selfPID = 500
+		writeFakeProcEntry(t, fakeProc, 500, "tillr-drain", "S", 10, 10, 1000, "tillr-drain", "loop")
+
+		l.triggerTimer = func(time.Duration) (<-chan time.Time, func()) {
+			return make(chan time.Time), func() {}
+		}
+		hbTicks := make(chan time.Time)
+		l.heartbeatClock = func() heartbeatTicker { return heartbeatTicker{C: hbTicks, Stop: func() {}} }
+
+		var releaseRead func()
+		var holdNextCheckpoint atomic.Bool
+		holdNextCheckpoint.Store(true)
+		checkpointDone := make(chan store.Checkpointed, 8)
+		l.beforeCheckpoint = func() {
+			if holdNextCheckpoint.CompareAndSwap(true, false) {
+				releaseRead = holdReadSnapshot(t, f.storePath)
+			}
+		}
+		l.checkpointed = func(c store.Checkpointed) {
+			if releaseRead != nil {
+				releaseRead()
+				releaseRead = nil
+			}
+			select {
+			case checkpointDone <- c:
+			default:
+			}
+		}
+
+		var framesMu sync.Mutex
+		var frames []notify.Frame
+		l.notifyFrameObs = func(fr notify.Frame) {
+			framesMu.Lock()
+			frames = append(frames, fr)
+			framesMu.Unlock()
+		}
+
+		sig := &idleWaitSignal{waiting: make(chan struct{})}
+		l.cfg.Report = sig
+
+		var planCalls atomic.Int64
+		planDefinitionCalls.Store(&planCalls)
+		t.Cleanup(func() { planDefinitionCalls.Store(nil) })
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := l.Run(ctx)
+			done <- err
+		}()
+
+		select {
+		case <-sig.waiting:
+		case err := <-done:
+			t.Fatalf("loop exited before reaching idle wait: %v", err)
+		case <-time.After(hangGuard):
+			t.Fatal("timed out waiting for loop to enter idle wait")
+		}
+
+		countEvents := func(kind string) int {
+			t.Helper()
+			s, err := store.OpenRead(ctx, f.storePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var n int
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, kind).Scan(&n)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+
+		// Wait briefly for the initial pass record to settle.
+		waitUntil(t, func() bool { return countEvents(LoopPassKind) >= 1 })
+		time.Sleep(50 * time.Millisecond)
+		settledPlans := planCalls.Load()
+		settledPasses := countEvents(LoopPassKind)
+		sig.mu.Lock()
+		settledReportLen := sig.buf.Len()
+		sig.mu.Unlock()
+		framesMu.Lock()
+		settledFrames := len(frames)
+		framesMu.Unlock()
+
+		// Drive heartbeat, process-CPU, and checkpoint cycles (including a missed
+		// checkpoint that records CheckpointNotRestartedKind, followed by a restart).
+		for step := 1; step <= 4; step++ {
+			d := time.Duration(step) * CheckpointInterval
+			offset.Store(int64(d))
+			writeFakeProcEntry(t, fakeProc, 500, "tillr-drain", "S", uint64(10+step*60), 10, 1000, "tillr-drain", "loop")
+			select {
+			case hbTicks <- base.Add(d):
+			case err := <-done:
+				t.Fatalf("loop exited early at step %d: %v", step, err)
+			case <-time.After(hangGuard):
+				t.Fatalf("timed out sending heartbeat tick at step %d", step)
+			}
+			// Give the heartbeat goroutine time to finish beat + checkpoint + process CPU.
+			select {
+			case <-checkpointDone:
+			case <-time.After(hangGuard):
+				t.Fatalf("timed out waiting for checkpoint at step %d", step)
+			}
+			waitUntil(t, func() bool { return countEvents(ProcessCPUKind) >= step })
+		}
+		// Let any spurious notify wakes settle.
+		time.Sleep(100 * time.Millisecond)
+
+		if got := countEvents(CheckpointNotRestartedKind); got == 0 {
+			t.Fatal("expected at least one CheckpointNotRestartedKind event in test setup")
+		}
+		if got := countEvents(ProcessCPUKind); got < 4 {
+			t.Fatalf("ProcessCPUKind events = %d, want >= 4", got)
+		}
+
+		framesMu.Lock()
+		gotFrames := append([]notify.Frame(nil), frames[settledFrames:]...)
+		framesMu.Unlock()
+		if got := countEvents(LoopPassKind); got != settledPasses {
+			t.Fatalf("idle loop recorded %d extra LoopPassKind events during heartbeat/CPU/checkpoint (frames=%+v)", got-settledPasses, gotFrames)
+		}
+		if got := planCalls.Load(); got != settledPlans {
+			t.Fatalf("idle loop ran %d extra plans during heartbeat/CPU/checkpoint (frames=%+v)", got-settledPlans, gotFrames)
+		}
+		sig.mu.Lock()
+		extraReport := sig.buf.String()[settledReportLen:]
+		sig.mu.Unlock()
+		if strings.Contains(extraReport, "waiting for a trigger") {
+			t.Fatalf("idle loop printed extra pass/trigger lines during heartbeat/CPU/checkpoint: %q", extraReport)
+		}
+
+		wake(t, f, ids)
+		waitUntil(t, func() bool { return planCalls.Load() > settledPlans })
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("Loop.Run returned error on cancel: %v", err)
+			}
+		case <-time.After(hangGuard):
+			t.Fatal("timed out waiting for Loop.Run to stop")
+		}
+	}
+
+	t.Run("wakes on store change", func(t *testing.T) {
+		runWakeCase(t, func(t *testing.T, f refusalLoopFixture, ids []string) {
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state = ? WHERE item_id = ?`, StateLanded, ids[0])
+				return err
+			})
+		})
+	})
+
+	t.Run("wakes on trunk change", func(t *testing.T) {
+		runWakeCase(t, func(t *testing.T, f refusalLoopFixture, _ []string) {
+			writeForkFile(t, filepath.Join(f.root, "idle-trunk-wake.txt"), "moved\n")
+			runGit(t, f.root, "add", "idle-trunk-wake.txt")
+			runGit(t, f.root, "commit", "-qm", "move trunk while idle")
+			_ = notify.Publish(f.storePath, notify.Frame{Topic: notify.TopicTrunkMoved})
+		})
 	})
 }

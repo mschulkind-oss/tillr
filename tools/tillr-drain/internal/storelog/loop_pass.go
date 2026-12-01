@@ -294,6 +294,7 @@ func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		_, err := tx.Append(event.Event{
 			Kind:       LoopPassKind,
 			ObjectType: "session",

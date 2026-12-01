@@ -210,6 +210,7 @@ func RecordCheckpointNotRestarted(ctx context.Context, storePath string, initial
 		return
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		_, err := tx.Append(event.Event{
 			Kind:       CheckpointNotRestartedKind,
 			ObjectType: "session",
