@@ -27,9 +27,15 @@ func TestBriefPolicySeatsAndPiIsolation(t *testing.T) {
 	}
 	base := t.TempDir()
 	bin := filepath.Join(base, "bin")
+	agentDir := filepath.Join(base, "agent")
 	lane := filepath.Join(base, "lane")
 	target := filepath.Join(lane, "worktree")
-	for _, d := range []string{bin, target} {
+	for _, d := range []string{
+		bin,
+		target,
+		filepath.Join(agentDir, "yolo-patched", "pi-subagents"),
+		filepath.Join(agentDir, "yolo-patched", "pi-background-tasks"),
+	} {
 		if err := os.MkdirAll(d, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -106,10 +112,16 @@ func TestBriefPolicySeatsAndPiIsolation(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(brief), 0644); err != nil {
 			t.Fatal(err)
 		}
+		if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
 		argsPath, envPath := filepath.Join(base, "args"), filepath.Join(base, "env")
 		cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 		cmd.Dir = target
-		cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + base, "CAPTURE_ARGS=" + argsPath, "CAPTURE_ENV=" + envPath, "TILLR_CHILD_SESSIONS_ROOT=" + filepath.Join(base, "children"), "TILLR_CHILD_SESSIONS_MARKER=" + filepath.Join(base, "marker"), "TILLR_PI_FEATURES=parked-tool-calls"}
+		cmd.Env = []string{"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + base, "PI_CODING_AGENT_DIR=" + agentDir, "CAPTURE_ARGS=" + argsPath, "CAPTURE_ENV=" + envPath, "TILLR_CHILD_SESSIONS_ROOT=" + filepath.Join(base, "children"), "TILLR_CHILD_SESSIONS_MARKER=" + filepath.Join(base, "marker"), "TILLR_PI_FEATURES=parked-tool-calls"}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			stderr, _ := os.ReadFile(filepath.Join(lane, "stream.err"))
 			t.Fatalf("adapter: %v %s %s", err, out, stderr)

@@ -30,6 +30,7 @@ func startUnflaggedFixture(t *testing.T, f loopFixture, extraArgs ...string) (*e
 		"loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot,
 		"--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"),
 		"--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		"--classify-unanchored=false",
 		"--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0),
 	}
 	args = append(args, extraArgs...)

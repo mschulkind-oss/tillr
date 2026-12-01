@@ -65,6 +65,11 @@ func testLandingRollLostWorker(t *testing.T, mode string) {
 			*binary = live
 		}
 	}
+	for _, name := range []string{"gate", "land", "store"} {
+		src := sibling(t, name)
+		copyFile(t, src, filepath.Join(dir, filepath.Base(src)), nil)
+	}
+	copyFile(t, filepath.Join(drainBinDir(t), "tillr"), filepath.Join(dir, "tillr"), nil)
 	t.Setenv("REAL_RUN_BIN", runBin)
 	wrapper := stub(t, "run-face", `if [ "$1" = exec ]; then echo "$$ $TILLR_RUN_ID" >> "$FACE_PIDS"; fi
 exec "$REAL_RUN_BIN" "$@"`)
@@ -143,7 +148,7 @@ printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"syst
 		t.Fatal(err)
 	}
 	defer out.Close()
-	s.cmd = exec.Command(s.exe, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "2", "--policy", policy, "--run-bin", wrapper, "--item-bin", itemBin, "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--rolling=", "--fallback-poll", "500ms", "--gate", always(t, "gate", 0), "--land", land, "--verdict", always(t, "verdict", 0))
+	s.cmd = exec.Command(s.exe, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "2", "--policy", policy, "--run-bin", wrapper, "--item-bin", itemBin, "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--classify-unanchored=false", "--rolling=", "--fallback-poll", "500ms", "--gate", always(t, "gate", 0), "--land", land, "--verdict", always(t, "verdict", 0))
 	s.cmd.Stdout, s.cmd.Stderr = out, out
 	if err := s.cmd.Start(); err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -63,7 +64,14 @@ var processEnvironment = os.Environ()
 // buildDrainBinary builds the program the command-line cases run. It builds in the
 // environment the process started with, so a case's stubbed tools never take part.
 func buildDrainBinary(target string) ([]byte, error) {
-	build := exec.Command("go", "build", "-o", target, "..")
+	return buildSiblingBinary("..", target)
+}
+
+// buildSiblingBinary builds one program into target in the environment the process started
+// with, so a case's stubbed tools never take part.
+func buildSiblingBinary(dir, target string) ([]byte, error) {
+	build := exec.Command("go", "build", "-o", target, ".")
+	build.Dir = dir
 	build.Env = processEnvironment
 	return build.CombinedOutput()
 }
@@ -71,6 +79,10 @@ func buildDrainBinary(target string) ([]byte, error) {
 func ensureDrainBinDir(t *testing.T) string {
 	t.Helper()
 	drainBinOnce.Do(func() {
+		if err := testinputs.Track(".."); err != nil {
+			drainBinErr = err
+			return
+		}
 		root := scratchRoot()
 		if err := os.MkdirAll(root, 0o755); err != nil {
 			drainBinErr = err
@@ -84,9 +96,24 @@ func ensureDrainBinDir(t *testing.T) string {
 		drain.RegisterTestCleanup(func() { _ = os.RemoveAll(dir) })
 		drainBinDirV = dir
 		drainBinPath = filepath.Join(dir, "tillr-drain")
-		if out, err := buildDrainBinary(drainBinPath); err != nil {
-			drainBinErr = os.ErrInvalid
-			t.Logf("building tillr-drain failed: %v\n%s", err, out)
+		bundle := []struct {
+			name string
+			dir  string
+		}{
+			{"tillr-drain", ".."},
+			{"tillr-gate", filepath.Join("..", "..", "tillr-gate")},
+			{"tillr-land", filepath.Join("..", "..", "tillr-land")},
+			{"tillr-run", filepath.Join("..", "..", "tillr-run")},
+			{"tillr-item", filepath.Join("..", "..", "tillr-item")},
+			{"tillr-store", filepath.Join("..", "..", "tillr-store")},
+			{"tillr", filepath.Join("..", "..", "tillr-cli")},
+		}
+		for _, prog := range bundle {
+			if out, err := buildSiblingBinary(prog.dir, filepath.Join(dir, prog.name)); err != nil {
+				drainBinErr = os.ErrInvalid
+				t.Logf("building %s failed: %v\n%s", prog.name, err, out)
+				return
+			}
 		}
 	})
 	if drainBinErr != nil {

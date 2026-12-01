@@ -121,6 +121,7 @@ func TestLoopUsesBriefTemplateFromSettings(t *testing.T) {
 
 	cmd := exec.Command(drainBin(t), "loop",
 		"--exit-when-drained",
+		"--classify-unanchored=false",
 		"--root", f.root,
 		"--store", f.store,
 		"--lane-root", f.laneRoot,

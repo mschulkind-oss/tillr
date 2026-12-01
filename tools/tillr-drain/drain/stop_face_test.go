@@ -68,7 +68,7 @@ func startStopFixtureWithRun(t *testing.T, f loopFixture, lanes int, runBin stri
 	if len(gateOverride) > 1 {
 		land = gateOverride[1]
 	}
-	cmd := exec.Command(drainBin(t), "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", fmtInt(lanes), "--policy", policy, "--run-bin", runBin, "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", gate, "--land", land, "--verdict", always(t, "verdict", 0))
+	cmd := exec.Command(drainBin(t), "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", fmtInt(lanes), "--policy", policy, "--run-bin", runBin, "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--classify-unanchored=false", "--gate", gate, "--land", land, "--verdict", always(t, "verdict", 0))
 	cmd.Env = append(os.Environ(), "PATH="+drainBinDir(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out := new(strings.Builder)
 	cmd.Stdout = out
