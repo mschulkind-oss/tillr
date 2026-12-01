@@ -11,7 +11,7 @@ tags:
   - parallelism
   - design
 summary: "Reconciles the live tools/tillr-drain/drain state at b7f6fe90 (190 production .go files, 682 test files, 2,622 Test* functions, 0 t.Parallel() calls, 40 internal/* packages) with the standing E01-E23 decomposition, specifies the remaining sub-package boundaries and strict layer DAG, isolates the 123 Setenv/Chdir and 15 package-global-blocked test files from the 544 immediately parallel-safe hermetic test files under D-GR47, and defines an eight-slice migration plan that keeps trunk green at every commit."
-next: "Owner rules OQ-DPT1, OQ-DPT2, and OQ-DPT3 (alongside OQ-DPD1 in tillr-drain-package-decomposition.md) and places this design on docs/tillr/roadmap.md; Slices S1 through S3 wait on no open question once placed."
+next: "Owner rules OQ-DPT3 (alongside OQ-DPD1 in tillr-drain-package-decomposition.md) and places this design on docs/tillr/roadmap.md; OQ-DPT1 and OQ-DPT2 are ruled, and Slices S1 through S3 wait on no open question once placed."
 depends-on:
   - tillr-drain-package-decomposition.md
   - ../reference/gate.md
@@ -22,7 +22,7 @@ vantage:
 
 # Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`
 
-**Status:** 2026-12-01. Nothing built from the `t.Parallel()` and process-global test isolation slices (`S1`–`S3`, `S8`); `10` of the `22` planned package extractions in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (`E01`–`E07`, `E09`, `E10`, `E12`) have landed and `E21` was superseded in `1827b94d`. Evidence verified at `b7f6fe90`. Every structural choice in this document ([`D-DPT1`](#7-decision-ledger) through [`D-DPT7`](#7-decision-ledger)) is **a designer's decision (shaped from an operator request) that the owner may overturn**; only [`R-DPD1`](./tillr-drain-package-decomposition.md#11-owner-direction-and-standing-rules) is an owner ruling.
+**Status:** 2026-12-01. Nothing built from the `t.Parallel()` and process-global test isolation slices (`S1`–`S3`, `S8`); `10` of the `22` planned package extractions in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (`E01`–`E07`, `E09`, `E10`, `E12`) have landed and `E21` was superseded in `1827b94d`. Evidence verified at `b7f6fe90`. Owner rulings [`OQ-DPT1`](#OQ-DPT1) and [`OQ-DPT2`](#OQ-DPT2) are recorded below; every `D-DPT*` entry ([`D-DPT1`](#7-decision-ledger) through [`D-DPT7`](#7-decision-ledger)) is **a designer's decision (shaped from an operator request) that the owner may overturn**.
 
 > **In short.** Splitting `tools/tillr-drain/drain` into single-job `internal/*` packages fixes `go-affected` cache invalidation, and separating the `123` process-global (`Setenv`/`Chdir`) files and `15` mutable-global-blocked files from the `544` hermetic test files unlocks native `t.Parallel()` under `go test ./...` without violating [`D-GR47`](../reference/gate.md#D-GR47) or dropping a single test.
 
@@ -34,7 +34,7 @@ vantage:
 
 **Start at [§2](#2-concrete-sub-package-boundaries-and-dependency-direction)** for the sub-package map and layer DAG, and **[§3](#3-process-global-test-isolation-and-native-tparallel-architecture)** for how the `123` process-global files separate cleanly from the `544` hermetic files.
 
-**Needs your ruling:** [`OQ-DPT1`](#OQ-DPT1), [`OQ-DPT2`](#OQ-DPT2), [`OQ-DPT3`](#OQ-DPT3) (plus [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) in the parent decomposition design).
+**Needs your ruling:** [`OQ-DPT3`](#OQ-DPT3) (plus [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) in the parent decomposition design).
 
 **Reads with:** [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (parent `E01`–`E23` extraction design and [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1)), [`tillr-drain-package-decomposition-plan.md`](./tillr-drain-package-decomposition-plan.md) (companion extraction plan), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR47`](../reference/gate.md#D-GR47), [`D-GR54`](../reference/gate.md#D-GR54)), and [`landing-principles.md`](./landing-principles.md).
 
@@ -159,8 +159,8 @@ Scanning all `682` `*_test.go` files in `tools/tillr-drain/drain/` partitions th
 | :--- | ---: | ---: | :--- | :--- |
 | **1. Hermetic, immediately parallel-safe** | **`544`** | **`79.8%`** | None — uses `t.TempDir()`, explicit store paths, thread-safe `sync.Once`/`sync.Map` caches | Ready to add `t.Parallel()` immediately once Bucket 2 is fixed |
 | **2. Non-`Setenv`/`Chdir`, blocked by package globals** | **`15`** | **`2.2%`** | `10` swapped package function hooks, `3` package timeout vars, `3` atomic counter delta assertions (1 overlap) | Unblocked in Slice `S1` by moving hooks/timeouts to instance config and scoping counters |
-| **3. Process-global (`Setenv` / `Unsetenv` / `Chdir`)** | **`123`** | **`18.0%`** | `119` `Setenv`/`Unsetenv`, `5` `Chdir` (`hook_completion_test.go` does both); includes all `4` `os.Stderr`-redirecting trace files | ~`8` genuinely process-global; ~`115` parameterizable (see [`OQ-DPT1`](#OQ-DPT1)) |
-| **Total** | **`682`** | **`100.0%`** | `0` uses of `t.Parallel()` today | **`559` (`82.0%`)** parallel-safe after `S1`; up to **`~674` (`98.8%`)** under [`OQ-DPT1`](#OQ-DPT1) Option A |
+| **3. Process-global (`Setenv` / `Unsetenv` / `Chdir`)** | **`123`** | **`18.0%`** | `119` `Setenv`/`Unsetenv`, `5` `Chdir` (`hook_completion_test.go` does both); includes all `4` `os.Stderr`-redirecting trace files | ~`8` genuinely process-global; ~`115` refactored to injected config under [`OQ-DPT1`](#OQ-DPT1) (phased after `S3` if needed) |
+| **Total** | **`682`** | **`100.0%`** | `0` uses of `t.Parallel()` today | **`559` (`82.0%`)** parallel-safe after `S1`/`S3`, reaching **`~674` (`98.8%`)** after [`OQ-DPT1`](#OQ-DPT1) |
 
 #### Breakdown of the `123` `Setenv`/`Chdir` files by mutation kind
 
@@ -213,7 +213,7 @@ Every extraction and test-isolation slice must satisfy four gate mechanics verif
 1. **Zero-dropped-test parity (`CheckDrainTestParity` in [`tools/tillr-gate/goaffected/parity.go`](../../tools/tillr-gate/goaffected/parity.go)):** Recursively AST-scans `tools/tillr-drain/` at `base` and `head` and enforces `headCounts[name] >= baseCounts[name]` for every top-level `Test*` function. Moving whole `*_test.go` files from `drain/` to `internal/<pkg>/` preserves counts with **zero entries** in [`tools/tillr-drain/retired-tests.json`](../../tools/tillr-drain/retired-tests.json). Renaming, deleting, or converting a top-level `Test*` into a `t.Run` subtest requires a `retired-tests.json` entry and is avoided during migration (`D-DPT5`).
 2. **Atomic edge updates ([`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json)):** `TestEdgesFileHonestAndEnvRead` verifies that every test named in `build_tests` or `read_tests` exists in its declared package and that each declared package reads `TILLR_GATE_EDGE_INPUTS`. Moving any edge-listed test into `internal/<pkg>` must update `go-test-edges.json` and include `TestEdgeInputs` in the same commit (`D-DPT5`).
 3. **Classification scan & pack mirror:** Any moved `.go` file listed in `classification_scan_test.go` updates all three copies (`tools/gate`, `tools/tillr-gate`, `tools/tillr-drain/drain`) in the same commit; every `tools/tillr*` slice finishes with `just format` and `just pack-sync`.
-4. **`DeferredProofPackages` and `shards -k 6`:** Pre-merge execution of extracted `internal/*` packages is governed by [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) (`DeferredProofPackages` in [`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)). After-merge proof (`go-test-tillr-drain`) runs `tools/tillr-gate/shards`, which treats any package with `< 100` tests (`ShardThreshold = 100`) as a single group and currently pins `-p 1 -parallel 1` and `GOMAXPROCS=1`. Whether `shards` relaxes `-parallel 1` as packages gain `t.Parallel()` is left to [`OQ-DPT2`](#OQ-DPT2).
+4. **`DeferredProofPackages` and `shards -k 6`:** Pre-merge execution of extracted `internal/*` packages is governed by [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) (`DeferredProofPackages` in [`tools/tillr-gate/goaffected/select.go`](../../tools/tillr-gate/goaffected/select.go)). After-merge proof (`go-test-tillr-drain`) runs `tools/tillr-gate/shards`, which treats any package with `< 100` tests (`ShardThreshold = 100`) as a single group. Per [`OQ-DPT2`](#OQ-DPT2), `shards` relaxes `-parallel 1` / `GOMAXPROCS=1` for `t.Parallel()`-enabled packages and retires custom sharding as packages shrink below `100` tests, unifying `go-test-tillr-drain` with native `go test ./...`.
 
 ---
 
@@ -230,7 +230,7 @@ Each slice lands as one or more small, independently verified commits that pass 
 | **S5: Wave 9–10 (`E13` `internal/stager`, `E14` `internal/flowgraph`)** | Extract `internal/stager` (`Layer 6`) and `internal/flowgraph` (`Layer 7`), moving loop-free tests with `t.Parallel()`. | `S4` | none | `TestArchitecture` + `go test -race ./internal/stager ./internal/flowgraph` |
 | **S6: Wave 11 (`E15` `internal/judgesettle` \|\| `E16` `internal/fixerloop`)** | Extract `internal/judgesettle` (incl. `Candidate` decoupling) and `internal/fixerloop` at `Layer 8` (disjoint file sets; concurrent-safe). | `S5` | none | `TestArchitecture` + `go test -race ./internal/judgesettle ./internal/fixerloop` |
 | **S7: Wave 12–16a (`E17`, `E18`, `E20`, `E19`, `E22`)** | Extract `internal/trunkland` (`L9`), `internal/heavyproof` (`L10`), `internal/planner` (`L11`), `internal/remotepush` (`L12`), `internal/whyview` (`L13`), and ratchet `TestArchitecture` to `<= 45` `drain` files, `<= 45` `Loop` fields, `<= 8` mutexes. | `S6` | [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) (`E18`, `E19`) | `TestArchitecture` + `go test -race ./internal/...` + `CheckDrainTestParity` |
-| **S8: Policy, `Setenv` tail, `shards`, and `TestArchitecture` guard** | Apply [`OQ-DPT1`](#OQ-DPT1) (optional refactoring of the ~`115` parameterizable `Setenv` files), [`OQ-DPT2`](#OQ-DPT2) (`shards` `-parallel` tuning), [`OQ-DPT3`](#OQ-DPT3) (`internal/*` `Setenv`/`Chdir` AST guard), and `E23` (`DeferredProofPackages` graduation). | `S3`, `S7` | [`OQ-DPT1`](#OQ-DPT1), [`OQ-DPT2`](#OQ-DPT2), [`OQ-DPT3`](#OQ-DPT3), [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) | `go -C tools/tillr-gate test ./goaffected ./shards` + `TestArchitecture` |
+| **S8: `Setenv` refactoring, `shards` relaxation, and `E23` graduation** | Refactor the ~`115` parameterizable `Setenv` test files to injected config ([`OQ-DPT1`](#OQ-DPT1), phased after `S3`), relax `-parallel 1` / `GOMAXPROCS=1` in `shards` and retire custom sharding below `100` tests ([`OQ-DPT2`](#OQ-DPT2)), apply the [`OQ-DPT3`](#OQ-DPT3) guard choice, and complete `E23` (`DeferredProofPackages` graduation). | `S3`, `S7` | [`OQ-DPT3`](#OQ-DPT3), [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) | `go -C tools/tillr-gate test ./goaffected ./shards` + `TestArchitecture` |
 
 **What done looks like (`D-DPT7`):**
 - Editing a file in any extracted `internal/<pkg>` triggers `go-affected` only on that package and its direct dependents (never recompiling or re-running unrelated `drain` subsystems).
@@ -242,44 +242,19 @@ Each slice lands as one or more small, independently verified commits that pass 
 
 ## 6. Open Questions
 
-1. 💬 **OQ-DPT1: Refactor the ~115 parameterizable `Setenv` test files now, or keep them in Phase 1 and parallelize the 559 hermetic files first?**
+1. 💬 **OQ-DPT3: Should we lint against raw `os.Setenv`/`os.Chdir` in `internal/*` tests, put an allowlist in `TestArchitecture`, or skip an extra check?**
 
-   The `123` process-global test files split into ~`8` genuinely process-global tests (`Chdir`, binary re-exec, signals) and ~`115` tests that call `t.Setenv` only to pass `PATH`, store paths, git env, or stub IPC to subprocesses.
+   Go's own test runner already panics if a parallel test calls `t.Setenv` or `t.Chdir`, so those are safe by default. The gap is raw `os.Setenv`, `os.Unsetenv`, or `os.Chdir`: Go does **not** detect them, so a helper that calls `os.Setenv` silently corrupts sibling parallel tests.
 
-   - **Option A:** Refactor the ~`115` files to inject config (`LoopConfig`, `ProcessSteps.ChildEnv`, `store.WithTraceWriter`, `git` `cmd.Env`) so ~`98%` of the suite runs with `t.Parallel()`.
-   - **Option B:** Keep all `123` files sequential in Phase 1, parallelize the `559` hermetic files (`82%`) first, and refactor only the slow tail if Phase 1 becomes a wall-clock bottleneck.
+   Putting an allowlist in `TestArchitecture` is easy to bypass (anyone with edit access can add their file to the allowlist, or put the call in a helper package) and mixes test hygiene into a package-dependency test. A regular lint rule — banning raw `os.Setenv`/`os.Unsetenv`/`os.Chdir` in `*_test.go` so tests must use `t.Setenv`/`t.Chdir` — is a more natural fit, and can still be opted out per line with a standard lint ignore comment if a genuine process-global test needs it.
 
-   <!-- vantage: question id=OQ-DPT1 leaning="Option B first, then selectively refactor only the slow tail of the 115 files — delivers 82% parallelism immediately with minimal production-API churn." -->
+   - **Option A — Standard lint rule (recommended):** Ban raw `os.Setenv`/`os.Unsetenv`/`os.Chdir` in `*_test.go` (via a gate lint check) so tests must use `t.Setenv`/`t.Chdir`, letting Go's runtime enforce parallel safety automatically.
+   - **Option B — AST allowlist in `TestArchitecture`:** Refuse `Setenv`/`Unsetenv`/`Chdir` in `internal/*` tests outside an explicit allowlist in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go).
+   - **Option C — No extra check:** Rely on Go's `t.Setenv` parallel panic, `-race`, and code review.
 
-   _Leaning:_ Option B first, then selectively refactor only the slow tail of the 115 files — delivers 82% parallelism immediately with minimal production-API churn.
+   <!-- vantage: question id=OQ-DPT3 leaning="Option A — banning raw os.Setenv/os.Chdir in tests via a regular lint check forces t.Setenv/t.Chdir (which Go already polices at runtime) without overloading TestArchitecture." -->
 
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-DPT2: Should `tools/tillr-gate/shards` relax `-parallel 1` / `GOMAXPROCS=1` as packages enable `t.Parallel()`, or keep `shards` sequential for `drain`?**
-
-   `tools/tillr-gate/shards` currently passes `-p 1 -parallel 1` and `GOMAXPROCS=1` per shard so concurrent lanes and trunk proof do not oversubscribe host CPUs.
-
-   - **Option A:** Relax `-parallel` for `t.Parallel()`-enabled packages inside `shards` and retire custom sharding as packages shrink below `100` tests, unifying `go-test-tillr-drain` with native `go test ./...`.
-   - **Option B:** Keep `shards -k 6` pinned at `-parallel 1` for `drain` while it exceeds `100` integration tests, and use native `t.Parallel()` for `internal/*` packages and local `go test ./...`.
-
-   <!-- vantage: question id=OQ-DPT2 leaning="Option B while drain exceeds 100 integration tests, moving to Option A once drain shrinks below ShardThreshold — avoids host CPU oversubscription during concurrent lane runs." -->
-
-   _Leaning:_ Option B while drain exceeds 100 integration tests, moving to Option A once drain shrinks below ShardThreshold — avoids host CPU oversubscription during concurrent lane runs.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-DPT3: Should `TestArchitecture` enforce an AST allowlist against new `Setenv`/`Chdir` calls in `internal/*` tests?**
-
-   Once `internal/*` packages run with `t.Parallel()`, a new `os.Setenv` or `os.Chdir` call in a helper could reintroduce cross-test contamination if it bypasses `t.Setenv`'s runtime panic.
-
-   - **Option A:** Add an AST check in [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go) refusing `Setenv`/`Unsetenv`/`Chdir` in `internal/*` tests outside an explicit allowlist, without requiring `t.Parallel()` on every tiny helper test.
-   - **Option B:** Rely on code review and Go's built-in `t.Setenv` parallel panic without adding a new allowlist to `TestArchitecture`.
-
-   <!-- vantage: question id=OQ-DPT3 leaning="Option A — a small allowlist in TestArchitecture prevents silent process-global re-contamination in extracted packages at near-zero runtime cost." -->
-
-   _Leaning:_ Option A — a small allowlist in TestArchitecture prevents silent process-global re-contamination in extracted packages at near-zero runtime cost.
+   _Leaning:_ Option A — banning raw `os.Setenv`/`os.Chdir` in tests via a regular lint check forces `t.Setenv`/`t.Chdir` (which Go already polices at runtime) without overloading `TestArchitecture`.
 
    **Answer:**
    > _(empty — fill in when decided)_
@@ -288,10 +263,12 @@ Each slice lands as one or more small, independently verified commits that pass 
 
 ## 7. Decision Ledger
 
-Every `D-DPT*` entry below is a **designer's decision (shaped from an operator request) that the owner may overturn** — none is an owner ruling.
+[`OQ-DPT1`](#OQ-DPT1) and [`OQ-DPT2`](#OQ-DPT2) are **owner rulings**. Every `D-DPT*` entry below is a **designer's decision (shaped from an operator request) that the owner may overturn**.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-DPT1"></a>[`OQ-DPT1`](#OQ-DPT1) | **Owner ruling.** Refactor the ~`115` parameterizable `Setenv` test files to injected config (`LoopConfig`, `ProcessSteps.ChildEnv`, `store.WithTraceWriter`, `git` `cmd.Env`) so ~`98.8%` of the suite runs with `t.Parallel()`, phasing `B` then `A` (`S3` hermetic parallelization first, then `S8` `Setenv` refactoring) if needed. | 2026-12-01, owner | [§3.1](#31-exact-classification-of-all-682-drain-test-files-at-b7f6fe90), [§5](#5-low-risk-slice-by-slice-migration-plan-trunk-green-at-every-slice) | No |
+| <a id="OQ-DPT2"></a>[`OQ-DPT2`](#OQ-DPT2) | **Owner ruling.** Relax `-parallel 1` / `GOMAXPROCS=1` for `t.Parallel()`-enabled packages inside `tools/tillr-gate/shards` and retire custom sharding as packages shrink below `100` tests, unifying `go-test-tillr-drain` with native `go test ./...` (do not throttle for host CPU oversubscription). | 2026-12-01, owner | [§4](#4-gate-parity-edge-and-sharding-alignment), [§5](#5-low-risk-slice-by-slice-migration-plan-trunk-green-at-every-slice) | No |
 | `D-DPT1` | *(Designer's decision, from operator request; owner may overturn.)* Align sub-package boundaries with the standing `E08`–`E22` `internal/*` packages (`Layer 4`–`Layer 13`) and keep `restart/roll` in the irreducible `drain` core (`Layer 14`, `<= 45` files, `<= 45` `Loop` fields, `<= 8` mutexes). | 2026-12-01 | [§2.1](#21-mapping-the-179-remaining-domain-files-to-concrete-sub-packages-d-dpt1) | Partial (`E01`–`E07`, `E09`, `E10`, `E12` landed) |
 | `D-DPT2` | *(Designer's decision; owner may overturn.)* Break the four intra-`drain` coupling hubs by passing `drainmodel.Env` and capability interfaces instead of `(l *Loop)` and moving `Candidate`, `Decision`, and `pendingWork` out of `drain`. | 2026-12-01 | [§2.2](#22-strict-integer-layer-dag-and-d-gr47-dependency-direction) | No |
 | `D-DPT3` | *(Designer's decision; owner may overturn.)* Do not create a `drain/proctest` sub-package importing `drain` (prohibited by [`D-GR47`](../reference/gate.md#D-GR47)); isolate process-global tests via `internal/*` OS-process boundaries plus Go's Phase 1 (sequential) / Phase 2 (`t.Parallel()`) contract. | 2026-12-01 | [§3.2](#32-why-a-drainproctest-sub-package-violates-d-gr47--and-the-two-mechanism-isolation-design-d-dpt3) | No |

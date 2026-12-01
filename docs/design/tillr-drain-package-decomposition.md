@@ -1,8 +1,8 @@
 ---
 title: "Breaking tools/tillr-drain/drain into single-job internal packages via conflict-free extractions"
-status: in-review
+status: accepted
 stage: DESIGN
-updated: 2026-11-30
+updated: 2026-12-01
 tags:
   - tillr
   - drain
@@ -11,7 +11,7 @@ tags:
   - gate
   - design
 summary: "Maps the 251-file baseline in tools/tillr-drain/drain at 0e57a73d and reconciles the remaining decomposition against e83b81e3 (197 production .go files — 189 domain + 8 bridge/alias files — and 657 *_test.go files in drain/, 159 Loop fields, 26 mutexes, and 30 packages under tools/tillr-drain/internal/). Waves 1–4 landed 7 core extractions — E01 (59c72862), E02 (ab7bf375), E03 (e60c543a), E04 (c7c6a8a1), E05 (a9e77e15), E06 (35abb81a), and E07 (2527c9ca) — alongside 22 feature-scoped internal/* packages and internal/testinputs; commit 1827b94d retired the shadow fast-start planner/watcher, superseding E21 (internal/startfast). Companion plan tillr-drain-package-decomposition-plan.md sequences the 14 remaining single-commit extractions (E08–E20, E22) and the OQ-DPD1 DeferredProofPackages policy task (E23) across conflict-free waves with strict integer layer=<N> headers, deterministic zero-dropped-test parity in tools/tillr-gate/goaffected, and an automated pre-merge architecture ratchet extending D-GR47."
-next: "The owner reviews the designer's structural decisions D-DPD1 through D-DPD14 and D-DPD16–D-DPD17 (plus operator-requested D-DPD15) in the Decision Ledger and rules on OQ-DPD1. Companion plan tillr-drain-package-decomposition-plan.md stamps E08–E20, E22, and E23 so fast question-independent extractions (starting with E09, E10, and E12) run now while E08, E18, E19, and E23 hold on OQ-DPD1."
+next: "OQ-DPD1 is ruled (Option A: run all extracted internal/* packages in pre-merge go-affected, measure impact, and adjust). Dispatch the remaining extractions in tillr-drain-package-decomposition-plan.md (E08, E11, E13–E20, E22, E23)."
 depends-on:
   - fast-gate-tillr-drain-options.md
   - landing-principles.md
@@ -38,7 +38,7 @@ vantage:
 - [§3](#3-extraction-sequence-22-single-commit-items-across-13-conflict-free-waves) for the extraction queue items (`E01`–`E07` built, `E21` superseded, `E08`–`E20` and `E22` remaining plus `E23` in [`tillr-drain-package-decomposition-plan.md`](./tillr-drain-package-decomposition-plan.md)), conflict-free wave dependencies, coexistence with ongoing `drain` changes and `just pack-sync`, zero-dropped-test check, and per-item caching and pre-merge gate impact.
 - [§4](#4-stopping-decay-structural-rule-and-automated-pre-merge-ratchet) for the structural anti-decay rule and automated check consistent with [`D-GR47`](../reference/gate.md#D-GR47).
 
-**Needs your ruling:** [`OQ-DPD1`](#OQ-DPD1) (how `DeferredProofPackages` in `tools/tillr-gate/goaffected/select.go` handles extracted `internal/*` packages now that [`OQ-DFG1`](./fast-gate-tillr-drain-options.md#OQ-DFG1) is settled as Option C).
+**Needs your ruling:** None — [`OQ-DPD1`](#OQ-DPD1) is settled as Option A (run all extracted `internal/*` packages in pre-merge `go-affected`, measure impact, and adjust).
 
 **Awaits your review:** the designer's structural decisions [`D-DPD1`](#D-DPD1) through [`D-DPD14`](#D-DPD14) and [`D-DPD16`](#D-DPD16) in the [Decision Ledger](#decision-ledger) (`D-DPD15` records an operator request). None is an owner ruling, and you may overturn any of them.
 
@@ -541,37 +541,18 @@ How test caching and pre-merge `go-affected` behave across every item below (mea
 
 ## Open Questions
 
-Earlier, you chose Option C in [`OQ-DFG1`](./fast-gate-tillr-drain-options.md#OQ-DFG1): keep the huge `drain` package out of the pre-merge gate and test it after merge instead, so landing stays fast. Now that we are splitting `drain` into smaller internal packages (`tools/tillr-drain/internal/*`), one policy choice needs your ruling:
-
-1. 💬 **OQ-DPD1: Should the new internal packages split out of `drain` run before merge, or wait until after merge?**
-
-   Today, when someone edits `drain`, none of its tests run before merge — only after merge in the full trunk proof. Splitting `drain` pulls its unit tests into 22 small internal packages that run much faster than the old monolith:
-
-   - **19 fast packages** run in under 1 to 18 seconds each when edited (under 90 seconds even if a shared base package changes).
-   - **3 heavier packages** (`steps`, `heavyproof`, and `remotepush`) spawn git or gate subprocesses and run in 17 to 30 seconds each (about 12 to 20 seconds when sharded).
-
-   By default, the change-scoped pre-merge gate (`go-affected`) tests any new internal package automatically unless we add it to the deferred list (`DeferredProofPackages`). The remaining extraction tasks for those three heavier packages — and the final cleanup task — wait on your choice here.
-
-   - **A — Run all 22 extracted internal packages before merge.** Keep only the remaining `drain` integration package deferred to after-merge. Any edit to an extracted package gets pre-merge test coverage in roughly 1 to 20 seconds, catching most bugs before they hit `main` without bringing back slow full-loop gates.
-   - **B — Run the 19 fast packages before merge, and defer the 3 subprocess-heavy packages (`steps`, `heavyproof`, `remotepush`) to after-merge.** Keeps pre-merge checks lighter under heavy concurrency (under ~25 seconds even on shared-base edits), while still caching those three packages separately after merge.
-   - **C — Defer all 22 extracted internal packages to after-merge.** Adds zero pre-merge test time to `tillr-drain` edits and uses the split only for faster compiles and after-merge caching, at the cost of catching unit-test regressions after they land on `main`.
-
-   <!-- vantage: question id=OQ-DPD1 leaning="A — Run all 22 extracted internal packages before merge so most drain changes get 1–20s pre-merge test coverage without bringing back slow full-loop gates." -->
-
-   _Leaning:_ A — all 19 fast packages run in seconds and the 3 heavier packages shard down to ~12–20 seconds when touched, restoring pre-merge test coverage to most of `tillr-drain` without slowing down landings.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
 
-**Who decided each row.** `R-DPD1` records the owner's verbatim 2026-11-25 statement. Every `D-DPD*` row below (`D-DPD1` through `D-DPD14` and `D-DPD16`–`D-DPD17`) is **the designer's decision, never an owner ruling, and the owner may overturn any of them**. `D-DPD15` records an operator request and the planning worker's choice of step; it is not an owner ruling either.
+**Who decided each row.** `R-DPD1` records the owner's verbatim 2026-11-25 statement, and [`OQ-DPD1`](#OQ-DPD1) records the owner's 2026-12-01 ruling. Every `D-DPD*` row below (`D-DPD1` through `D-DPD14` and `D-DPD16`–`D-DPD17`) is **the designer's decision, never an owner ruling, and the owner may overturn any of them**. `D-DPD15` records an operator request and the planning worker's choice of step; it is not an owner ruling either.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-DPD1"></a>`R-DPD1` | **Owner direction (verbatim).** *"Surely there's a better architecture here. This like interconnected mess of stuff is not good for development speed, it's not good for testing, it's not good for development in general, bugs"* | 2026-11-25, owner | [§1.1](#11-owner-direction-and-standing-rules) | — |
+| <a id="OQ-DPD1"></a>[`OQ-DPD1`](#OQ-DPD1) | **Owner ruling (Option A).** Run all extracted `tools/tillr-drain/internal/*` packages in pre-merge `go-affected` (`DeferredProofPackages` keeps only `github.com/mschulkind-oss/tillr-drain/drain`), then measure the impact and adjust if needed. | 2026-12-01, owner | [§3.3](#33-the-22-extraction-queue-items-e01e22) | No (`E08`, `E18`, `E19`, `E23` unblocked) |
 | <a id="D-DPD1"></a>`D-DPD1` | **Designer's decision; the owner may overturn it.** Place extracted single-job packages under `tools/tillr-drain/internal/<pkg>`, keep the existing non-`drain` leaf packages at Layer `-1`, and retain zero-cost Go type aliases (`type X = <pkg>.X`) and `<= 10`-line forwarding wrappers in `drain/<pkg>_bridge.go` (`drain/model_aliases.go` in `E01`) so external callers (`tillr-drain` root, `tillr-store`, `tillr-watch`) and `drain`'s integration tests keep stable public signatures. **Rejected:** public top-level `tools/tillr-drain/<pkg>` packages that widen cross-module API surface, or breaking `drain` callers mid-migration. | 2026-11-25, designer | [§2.1](#21-module-private-internal-namespace-and-stable-drain-bridge-d-dpd1) | Partial (`E01` in `59c72862`, `E02` in `ab7bf375`, `E03` in `e60c543a`, `E04` in `c7c6a8a1`, `E05` in `a9e77e15`, `E06` in `35abb81a`, `E07` in `2527c9ca`) |
 | <a id="D-DPD2"></a>`D-DPD2` | **Designer's decision; the owner may overturn it.** Decompose `drain`'s subsystem files and loop-free whole test files into single-job `internal/*` packages (`drainmodel`; `procguard`, `boundary`, `storelog`, `runhistory`; `policy`, `gatespans`, `steps`; `docintake`, `triage`, `desk`, `lanepool`, `stager`; `flowgraph`, `judgesettle`, `fixerloop`, `trunkland`, `heavyproof`, `remotepush`; `planner`, `whyview`, with `startfast` superseded by `1827b94d`), as amended in [`D-DPD9`](#D-DPD9)–[`D-DPD14`](#D-DPD14) and [`D-DPD16`](#D-DPD16)–[`D-DPD17`](#D-DPD17). **Rejected:** naive file-prefix splits that leave `pendingWork` and `Reason*`/`Action*` constants in `loop.go`/`plan.go`/`pass.go` (causing `91` mutual cycles), or coarse 3-package splits that preserve multi-job god-packages. | 2026-11-26, designer | [§1.5](#15-complete-23-domain-responsibility-map-251-production-files-585-test-files), [§2.2](#22-single-job-and-strict-6-layer-dependency-dag-d-dpd2) | Partial (`E01` in `59c72862`, `E02` in `ab7bf375`, `E03` in `e60c543a`, `E04` in `c7c6a8a1`, `E05` in `a9e77e15`, `E06` in `35abb81a`, `E07` in `2527c9ca`) |
 | <a id="D-DPD3"></a>`D-DPD3` | **Designer's decision; the owner may overturn it.** Replace ambient `(l *Loop)` receivers on subsystem functions with `drainmodel.Env` and narrow capability seams (`GitRunner`, `StoreTx`, `steps.Runner`, `stager.Stager`, `RestartBarrier`, `PostLandingNotifier`). **Rejected:** a 50-method `Loop` interface imported downward by leaf packages (rejected in [`D-GR47`](../reference/gate.md#D-GR47)). | 2026-11-25, designer | [§2.3](#23-seam-interfaces-replacing-loop-ambient-coupling-d-dpd3) | Partial (`E01` in `59c72862`, `E02` in `ab7bf375`, `E03` in `e60c543a`, `E04` in `c7c6a8a1`, `E05` in `a9e77e15`, `E06` in `35abb81a`, `E07` in `2527c9ca`) |
