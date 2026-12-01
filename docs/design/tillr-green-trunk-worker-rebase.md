@@ -62,7 +62,7 @@ Two provenance boundaries govern everything below:
 
 In the tree as it stands:
 
-1. **Lane start policy (`lane_base`).** [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json) sets `lane_base: "tip"` under [`D-GR55`](../reference/gate.md#D-GR55) (while `ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go) defaults an unset `lane_base` to `"green"` under [`D-GR24`](../reference/gate.md#D-GR24)), so `provedLaneBaseAt` in [`tools/tillr-drain/drain/lane_base.go`](../../tools/tillr-drain/drain/lane_base.go) cuts new lanes here from `refs/heads/main`. An ordinary worker routinely starts ahead of `refs/tillr/green` — and occasionally starts on a trunk commit whose after-merge proof is about to fail or already has an open `fixer-main-*` item.
+1. **Lane start policy (`lane_base`).** [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json) sets `lane_base: "tip"` under [`D-GR55`](../reference/gate.md#D-GR55) (while `ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go) defaults an unset `lane_base` to `"green"` under [`D-GR24`](../reference/gate.md#D-GR24)), so `provedLaneBaseAt` in [`tools/tillr-drain/internal/lanepool/lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go) cuts new lanes here from `refs/heads/main`. An ordinary worker routinely starts ahead of `refs/tillr/green` — and occasionally starts on a trunk commit whose after-merge proof is about to fail or already has an open `fixer-main-*` item.
 2. **Staging-only unproved and red notices.** `unprovedBaseNotice` in [`tools/tillr-drain/drain/stage.go`](../../tools/tillr-drain/drain/stage.go) warns in the brief *before* launch when a non-fixer lane starts ahead of `refs/tillr/green`, and `openTrunkRedNotice` in [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) appends a one-time notice *before* launch if an open `fixer-main-*` already exists at staging time. If the proof turns red two minutes *after* the worker starts, or if the fixer lands or `refs/tillr/green` catches up three minutes *into* the worker's run, the running worker hears nothing.
 3. **Post-exit rebase only.** `preRebaseRepairedTrunk` in [`tools/tillr-drain/drain/trunk_repair.go`](../../tools/tillr-drain/drain/trunk_repair.go) checks `RecordedTrunkRepair` in [`tools/tillr-drain/fixer/trunk_repair.go`](../../tools/tillr-drain/fixer/trunk_repair.go) only *after* the worker has finished its turn and offered a candidate. Similarly, `moveLaneOntoTip` in [`tools/tillr-drain/drain/trunk.go`](../../tools/tillr-drain/drain/trunk.go) rebases a lane only *after* a worker has already stopped on `OBSTACLE: trunk` (`obstacle_route.go`) or hit a conflict (`conflict.go`).
 
@@ -80,7 +80,7 @@ If every trunk landing or every green-pointer advance nudged every running worke
 
 - every active session would pay extra prompt tokens and tool calls proportional to sibling throughput;
 - rebasing a worktree mid-run touches file modification times and commit ancestry across unrelated packages, invalidating local test caches and recompiling packages the worker never touched;
-- a worker whose `base_sha` was **already proved green** (`containsCommit` in [`tools/tillr-drain/drain/lane_base.go`](../../tools/tillr-drain/drain/lane_base.go) reports `base_sha` reachable from `refs/tillr/green`, with no red check on `base_sha`) gains nothing before `Trunk.Squash` three-way merges `base_sha..head_sha` onto the tip at landing time.
+- a worker whose `base_sha` was **already proved green** (`containsCommit` in [`tools/tillr-drain/internal/lanepool/lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go) reports `base_sha` reachable from `refs/tillr/green`, with no red check on `base_sha`) gains nothing before `Trunk.Squash` three-way merges `base_sha..head_sha` onto the tip at landing time.
 
 Therefore, under the designer's proposal ([`D-WR1`](#D-WR1), subject to [OQ-WR1](#OQ-WR1)), a lane whose current `base_sha` was already proved green and carries no red check receives **no mid-run notification and no rebase offer** when later commits land or prove.
 
@@ -356,48 +356,48 @@ The companion plan [`tillr-green-trunk-worker-rebase-plan.md`](./tillr-green-tru
 
 ## Open Questions
 
-1. 💬 **OQ-WR1: Which trunk events should notify a running worker and offer a rebase?**
+1. 💬 **OQ-WR1: Which trunk updates should notify a running worker and offer a rebase?**
 
-   When a worker starts from `refs/heads/main` (`lane_base: "tip"`), its `base_sha` may simply be unproved (ahead of `refs/tillr/green`), or it may carry a broken check that an automatic revert or `fixer-main-*` landing repairs on `main` minutes before the heavy proof reaches that repair.
+   Because new workers start directly from the latest trunk commit, a worker can begin on a commit that has not yet passed the full test suite or that already carries a broken check. While that worker is busy, an automatic revert or a dedicated trunk-repair task can fix the broken check on the trunk minutes before the full test suite finishes proving the fix. Notifying too early risks moving a worker onto an unproved commit, while notifying on every normal landing would interrupt healthy workers every time a sibling task merges.
 
-   - **A: Notify on both proved repairs (`green-advanced`) and fast check repairs on the tip (`check-repaired-on-tip`), and stay silent on ordinary sibling landings and pure catch-up (`base-proved`).** A worker whose base was already green hears nothing; a worker whose unproved base simply gets proved with no intervening revert or fixer hears nothing; a worker whose base carried a fault gets a rebase offer as soon as `RecordedTrunkRepair` / `ReadCheckProofs` clears that fault on `main` or `refs/tillr/green` proves past a revert/fixer.
-   - **B: Notify and offer a rebase only when `refs/tillr/green` itself advances past a broken base (`green-advanced`), never on an unproved tip repair.** Guarantees a worker never rebases onto an unproved repair commit that might fail a different heavy check, at the cost of leaving a blocked worker waiting through the full heavy proof run.
-   - **C: Notify and offer a rebase whenever `refs/tillr/green` advances past `base_sha`, even when `base_sha` was already proved green.** Keeps long-running lanes closer to the green pointer even on healthy trunks, at the cost of turn-gap prompts and test-cache churn that rise with trunk velocity ([Landing Principle 3](./landing-principles.md#3-gate-what-will-be-the-tip-once)).
+   - **A — Notify on both proved repairs and fast check fixes.** Workers on a healthy or quietly proved base hear nothing. A worker whose starting commit had a broken check gets one rebase offer as soon as a revert or repair task fixes that check on the trunk, or once the full test suite proves a commit past the repair.
+   - **B — Notify only after the full test suite proves the repair.** A worker never rebases onto a repair commit that has not yet passed every heavy check, though a blocked worker must wait through the full proof run before receiving the offer.
+   - **C — Notify whenever the proved green pointer moves forward.** Long-running workers stay close to the latest proved commit even on a healthy trunk, at the cost of interrupting every active worker and invalidating local test caches as sibling tasks land.
 
-   <!-- vantage: question id=OQ-WR1 leaning="A — unblocks a worker stuck on a broken base as soon as auto_revert or fixer-gate clears the named check (matching preRebaseRepairedTrunk), while keeping healthy workers completely undisturbed as trunk throughput scales." -->
+   <!-- vantage: question id=OQ-WR1 leaning="A (Notify on both proved repairs and fast check fixes) — It unblocks a worker stuck on a broken base as soon as the failing check is fixed on the trunk, while leaving healthy workers undisturbed as trunk traffic grows." -->
 
-   _Leaning:_ A — unblocks a worker stuck on a broken base as soon as `auto_revert` or `fixer-gate` clears the named check (matching `preRebaseRepairedTrunk`), while keeping healthy workers completely undisturbed as trunk throughput scales.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-WR2: Should a running worker have an opt-in rebase tool while working, or should only the loop rebase between nodes and before the gate?**
-
-   Raw `git rebase` by an LLM leaves `Candidate.BaseSHA` stale ([Section 4.1](#41-why-raw-git-rebase-by-a-worker-is-unsafe-today)), so mid-run rebasing requires either a bounded runner helper or deferring all rebases to loop transitions.
-
-   - **A: Both, layered — expose a bounded opt-in `rebase_trunk` tool (`tillr-run lane-rebase`) while working, and have the loop automatically rebase between sequential nodes and before the gate if the worker did not.** Lets a `pi`, `claude`, or `native` worker rebase immediately when a broken base blocks its own compile or test loop (or right before final verification), while covering `muse`, `agy`, and unaffected runs automatically with zero mid-run interruptions.
-   - **B: Loop-only rebase between workflow nodes and before the gate; mid-run notification is informational only.** Tells `pi`, `claude`, and `native` workers which base checks were repaired on `main` so they skip debugging them and do not file `OBSTACLE: trunk`, without ever rewriting `HEAD` mid-run; single-node runs blocked from compiling or running package tests wait until `preRebaseRepairedTrunk` runs after `land`.
-   - **C: Loop pauses `stops-at-a-gap` workers (`pi` and `native`), rebases externally, and `--resume`s.** Keeps all git history rewrites inside `tillr-drain`, at the cost of killing `pi` background shell tasks, restarting the harness process, and leaving `claude` (`stops-where-it-stands`), `muse`, and `agy` without mid-run rebase.
-
-   <!-- vantage: question id=OQ-WR2 leaning="A — directly fulfills 'give the worker a chance to rebase while working before landing' through a safe single-command boundary, with automatic loop fallback for harnesses or runs that do not invoke it." -->
-
-   _Leaning:_ A — directly fulfills `"give the worker a chance to rebase while working before landing"` through a safe single-command boundary, with automatic loop fallback for harnesses or runs that do not invoke it.
+   _Leaning:_ A (Notify on both proved repairs and fast check fixes) — It unblocks a worker stuck on a broken base as soon as the failing check is fixed on the trunk, while leaving healthy workers undisturbed as trunk traffic grows.
 
    **Answer:**
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-WR3: Should taking in a repaired or newly green trunk rebase `base..HEAD` and advance `base_sha`, or merge the trunk commit (`D-GP8`)?**
+2. 💬 **OQ-WR2: Should a running worker be able to rebase mid-task, or should only the loop rebase between steps?**
 
-   [`tillr-graph-is-the-path.md` Section 3.7](./tillr-graph-is-the-path.md#37-the-item-branch-and-the-latest-trunk) (`D-GP8`, a designer decision) proposed merging the latest trunk into the item branch before every node, whereas `moveLaneOntoTip`, `preRebaseRepairedTrunk`, [`change_gate.go`](../../tools/gate/change_gate.go), and the 2026-11-25 prompt use linear rebase and advance `base_sha`.
+   If a worker runs a raw git rebase on its own today, the system's recorded starting commit falls out of sync, causing the landing gate to judge unrelated sibling changes and risk false merge conflicts. Moving a worker's branch safely therefore requires either a guarded rebase tool that updates the recorded starting commit, or waiting until the loop transitions between workflow steps and before the gate.
 
-   - **A: Linear rebase onto `target_sha`, advancing `base_sha` to `target_sha` (amending `D-GP8` to rebase only on green/repair transitions or explicit conflict resolution).** Keeps `base_sha..HEAD` linear and scoped strictly to the item's own commits so [`change_gate.go`](../../tools/gate/change_gate.go), `commit-identity`, `citations`, `go-affected`, and `Trunk.Squash` work unchanged without judging merged trunk history.
-   - **B: Merge `target_sha` into the lane branch (`D-GP8` style) without rewriting earlier lane commits.** Preserves pre-merge commit SHAs on multi-node branches, at the cost of teaching [`change_gate.go`](../../tools/gate/change_gate.go), `commit-identity`, `citations`, `fenceViolation`, and `Trunk.Squash` to exclude merged trunk ancestry from `old_base..HEAD`.
+   - **A — Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps.** An interactive worker can rebase right away when a broken starting commit blocks its own build or tests, while non-interactive workers and unaffected runs still catch up automatically before the gate.
+   - **B — Rebase only between workflow steps and before the gate.** Mid-task notices tell the worker which trunk failures were fixed so it stops debugging them, without rewriting its branch mid-run; a single-step worker whose own tests fail on the broken base must wait until after it offers its work.
+   - **C — Pause interactive workers, rebase from the loop, and resume them.** The loop owns every branch rewrite, at the cost of stopping background shell tasks, restarting the worker process, and leaving non-pausable harnesses without mid-task rebasing.
 
-   <!-- vantage: question id=OQ-WR3 leaning="A — matches the owner's rebase wording, the built moveLaneOntoTip and preRebaseRepairedTrunk helpers, and every change-scoped check's linear base..head contract." -->
+   <!-- vantage: question id=OQ-WR2 leaning="A (Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps) — It directly lets a worker rebase while working through a safe boundary, with automatic fallback for runs or harnesses that never call it." -->
 
-   _Leaning:_ A — matches the owner's rebase wording, the built `moveLaneOntoTip` and `preRebaseRepairedTrunk` helpers, and every change-scoped check's linear `base..head` contract.
+   _Leaning:_ A (Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps) — It directly lets a worker rebase while working through a safe boundary, with automatic fallback for runs or harnesses that never call it.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-WR3: Should taking in a repaired trunk commit use a linear rebase or a merge commit?**
+
+   An earlier graph design proposed merging the latest trunk into the item branch before every workflow step, whereas the existing repair helpers and landing gate expect a linear history starting from a single recorded base commit. Choosing between rebasing and merging determines whether every gate check and landing step can continue comparing one linear commit range or must learn to filter out merged trunk history.
+
+   - **A — Rebase linearly onto the repaired commit and advance the recorded base.** The branch stays linear and contains only the item's own commits, so every existing gate check and squash merge works unchanged without judging unrelated trunk history.
+   - **B — Merge the repaired trunk commit into the branch without rewriting earlier commits.** Existing commit hashes on multi-step branches stay intact, but every gate check, scope check, and squash merge must be updated to ignore merged trunk ancestry.
+
+   <!-- vantage: question id=OQ-WR3 leaning="A (Rebase linearly onto the repaired commit and advance the recorded base) — It matches the owner's rebase prompt, the existing repair helpers, and the linear commit range that every gate check expects." -->
+
+   _Leaning:_ A (Rebase linearly onto the repaired commit and advance the recorded base) — It matches the owner's rebase prompt, the existing repair helpers, and the linear commit range that every gate check expects.
 
    **Answer:**
 
