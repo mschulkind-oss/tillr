@@ -10,16 +10,19 @@ severity = "warning"
 [rule.reads]
 events = ["drain.process-cpu"]
 
+[rule.thresholds]
+cpu_percent = 50
+
 [rule.when]
 for_each = "processes"
 group_by = "process_key"
 pattern = "consecutive_count"
-match = 'event.role in ["tillr-watch-wait", "tillr-view-serve"] and event.cpu_percent > 50'
+match = 'event.role in ["tillr-watch-wait", "tillr-view-serve"] and event.cpu_percent > threshold.cpu_percent'
 threshold = 10
 window = "30m"
 
 [rule.guidance]
-summary = "Process {{event.role}} (PID {{event.pid}}, {{subject}}) used over 50% CPU for {{count}} consecutive 1-minute samples (latest {{event.cpu_percent}}%)."
+summary = "Process {{event.role}} (PID {{event.pid}}, {{subject}}) used over {{threshold.cpu_percent}}% CPU for {{count}} consecutive 1-minute samples (latest {{event.cpu_percent}}%)."
 check = [
   "Inspect /proc/{{event.pid}}/cmdline, /proc/{{event.pid}}/stat, /proc/{{event.pid}}/stack, and /proc/{{event.pid}}/fd to confirm PID {{event.pid}} is still live and check its kernel wait and open file descriptors.",
   "Capture a 30-second CPU profile before stopping or restarting the process: perf record -F 99 -p {{event.pid}} -g -- sleep 30 && perf report --stdio --no-children.",

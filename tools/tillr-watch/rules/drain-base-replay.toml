@@ -60,13 +60,13 @@ threshold_duration = "50m"
 window = "24h"
 
 [rule.guidance]
-summary = "Base replay {{subject}} (item {{event.item_id}}, checks: {{event.checks}}) has been running for {{elapsed}} without finishing (limit 50m)."
+summary = "Base replay {{subject}} (item {{event.item_id}}, checks: {{event.checks}}) has been running for {{elapsed}} without finishing (limit {{when.threshold_duration}})."
 check = [
   "Inspect the replay worktree under .tillr/items/.replay/ (or .tillr/lanes/.replay/ on legacy checkouts) for {{event.base_sha}}, running check subprocesses, and the drain loop log to see whether a replayed check is hung or contending on CPU or swap.",
   "Read recent drain.base-replay-started and drain.base-replay-ended events via tillr view events to check whether other base replays, candidate gates, or trunk proofs are overlapping.",
 ]
 do = [
-  "Diagnose why base replay {{subject}} on {{event.base_sha}} has exceeded 50m — whether a check is hung or repeated replays are saturating the machine — and fix or track the underlying fault.",
+  "Diagnose why base replay {{subject}} on {{event.base_sha}} has exceeded {{when.threshold_duration}} — whether a check is hung or repeated replays are saturating the machine — and fix or track the underlying fault.",
 ]
 
 [rule.delivery]

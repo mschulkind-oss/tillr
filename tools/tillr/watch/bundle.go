@@ -2,10 +2,12 @@ package watch
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const bundleBudget = 8192
@@ -147,6 +149,21 @@ func encodeConditionBundle(r Rule, key, id string, c *condition, summaryTemplate
 		}
 		base["var."+name] = val
 	}
+	for _, name := range slices.Sorted(maps.Keys(r.Thresholds)) {
+		base["threshold."+name] = strconv.FormatInt(r.Thresholds[name], 10)
+	}
+	if (r.When.Pattern == CountInWindow || r.When.Pattern == ConsecutiveCount || r.When.Pattern == AlternatingPair) && r.When.Threshold > 0 {
+		base["when.threshold"] = strconv.FormatInt(r.When.Threshold, 10)
+	}
+	if r.When.Pattern == LagBehind && r.When.ThresholdCommits > 0 {
+		base["when.threshold_commits"] = strconv.FormatInt(r.When.ThresholdCommits, 10)
+	}
+	if (r.When.Pattern == DurationWithoutEvent || r.When.Pattern == LagBehind) && r.When.ThresholdDuration > 0 {
+		base["when.threshold_duration"] = formatRuleDuration(r.When.ThresholdDuration)
+	}
+	if r.When.Window > 0 {
+		base["when.window"] = formatRuleDuration(r.When.Window)
+	}
 	render := func(lines []string) []string {
 		out := make([]string, len(lines))
 		for i, line := range lines {
@@ -156,6 +173,17 @@ func encodeConditionBundle(r Rule, key, id string, c *condition, summaryTemplate
 	}
 	b := Bundle{RuleID: r.ID, Subject: key, Severity: r.Severity, Events: events, Guidance: bundleGuidance{Summary: summaryPrefix + renderGuidanceLine(summaryTemplate, base, newestLookup), Check: render(r.Guidance.Check), Do: render(r.Guidance.Do)}}
 	return b.encode()
+}
+
+func formatRuleDuration(d time.Duration) string {
+	switch {
+	case d%time.Hour == 0:
+		return strconv.FormatInt(int64(d/time.Hour), 10) + "h"
+	case d%time.Minute == 0:
+		return strconv.FormatInt(int64(d/time.Minute), 10) + "m"
+	default:
+		return strconv.FormatInt(int64(d/time.Second), 10) + "s"
+	}
 }
 
 func renderGuidanceLine(line string, base map[string]string, newestLookup func(string) any) string {

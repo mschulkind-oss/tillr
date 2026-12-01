@@ -10,15 +10,18 @@ severity = "warning"
 [rule.reads]
 events = ["drain.ended-work-saved", "drain.ended-work-disposed", "drain.ended-work-pruned"]
 
+[rule.thresholds]
+kept_bytes = 1048576
+
 [rule.when]
 group_by = "ref"
 pattern = "predicate_match"
-match = 'event.kept_bytes > 1048576'
+match = 'event.kept_bytes > threshold.kept_bytes'
 clear_when = 'event.kind == "drain.ended-work-disposed" or event.kind == "drain.ended-work-pruned"'
 window = "24h"
 
 [rule.guidance]
-summary = "Ended-item save {{subject}} kept {{event.kept_files}} files ({{event.kept_bytes}} bytes), over the 1048576-byte limit (item {{event.item_id}} on {{event.lane_id}})."
+summary = "Ended-item save {{subject}} kept {{event.kept_files}} files ({{event.kept_bytes}} bytes), over the {{threshold.kept_bytes}}-byte limit (item {{event.item_id}} on {{event.lane_id}})."
 check = [
   "Inspect {{subject}} in {{event.repository}} with git show --stat {{subject}} to see what files were saved.",
   "Check whether untracked dependencies, build output, or generated files were left unignored in {{event.lane_id}}."

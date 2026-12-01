@@ -31,13 +31,13 @@ threshold_duration = "3650s"
 window = "24h"
 
 [rule.guidance]
-summary = "Landing gate for {{subject}} ({{event.item_id}} on {{event.lane_id}}) has run for {{elapsed}} with no gate.verdict."
+summary = "Landing gate for {{subject}} ({{event.item_id}} on {{event.lane_id}}) has run for {{elapsed}} with no gate.verdict (limit {{when.threshold_duration}})."
 check = [
   "Inspect .tillr/loop/{{subject}}/ (steps.jsonl, gate.stderr, gate.plan.json, and logs/) and live gate or check subprocesses to see which check is still running or hung.",
   "Run tillr drain why to inspect the candidate item and lane state for {{subject}}.",
 ]
 do = [
-  "Establish why the gate for {{subject}} has produced no gate.verdict past the 3,650 s 99th-percentile duration and address the hung check or blocker; this alert attaches no automatic remedy.",
+  "Establish why the gate for {{subject}} has produced no gate.verdict past {{when.threshold_duration}} and address the hung check or blocker; this alert attaches no automatic remedy.",
 ]
 
 [rule.delivery]

@@ -17,19 +17,20 @@ import (
 )
 
 const (
-	CodeWatchLintInput            = "watch-lint-input"
-	CodeWatchLintCharterSchema    = "watch-lint-charter-schema"
-	CodeWatchLintHookContract     = "watch-lint-hook-contract"
-	CodeWatchLintWorkflowSchema   = "watch-lint-workflow-schema"
-	CodeWatchLintCharterCandidate = "watch-lint-charter-candidate"
-	CodeWatchLintSeatUnmapped     = "watch-lint-seat-unmapped"
-	CodeWatchLintUnboundedReturn  = "watch-lint-unbounded-return"
-	CodeWatchLintUnknownSignal    = "watch-lint-unknown-signal"
-	CodeWatchLintUnknownStage     = "watch-lint-unknown-stage"
-	CodeWatchLintEmptyGuidance    = "watch-lint-empty-guidance"
-	CodeWatchLintForbiddenRemedy  = "watch-lint-forbidden-remedy"
-	CodeWatchLintLivenessReceiver = "watch-lint-liveness-receiver"
-	CodeWatchLintRuleSchema       = "watch-lint-rule-schema"
+	CodeWatchLintInput             = "watch-lint-input"
+	CodeWatchLintCharterSchema     = "watch-lint-charter-schema"
+	CodeWatchLintHookContract      = "watch-lint-hook-contract"
+	CodeWatchLintWorkflowSchema    = "watch-lint-workflow-schema"
+	CodeWatchLintCharterCandidate  = "watch-lint-charter-candidate"
+	CodeWatchLintSeatUnmapped      = "watch-lint-seat-unmapped"
+	CodeWatchLintUnboundedReturn   = "watch-lint-unbounded-return"
+	CodeWatchLintUnknownSignal     = "watch-lint-unknown-signal"
+	CodeWatchLintUnknownStage      = "watch-lint-unknown-stage"
+	CodeWatchLintEmptyGuidance     = "watch-lint-empty-guidance"
+	CodeWatchLintForbiddenRemedy   = "watch-lint-forbidden-remedy"
+	CodeWatchLintLivenessReceiver  = "watch-lint-liveness-receiver"
+	CodeWatchLintRuleSchema        = "watch-lint-rule-schema"
+	CodeWatchLintRepeatedThreshold = "watch-lint-repeated-threshold"
 )
 
 // LintOptions configures a read-only, store-free static lint pass over a

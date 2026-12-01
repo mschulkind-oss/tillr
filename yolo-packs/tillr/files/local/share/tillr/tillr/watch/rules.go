@@ -32,6 +32,7 @@ const (
 type Rule struct {
 	ID, Scope, Severity string
 	Enabled             bool
+	Thresholds          map[string]int64
 	Variables           map[string]string
 	Reads               Reads
 	When                When
@@ -436,7 +437,7 @@ func loadOverrideTable(source string, index int, table map[string]any, kinds map
 	}
 	for _, key := range slices.Sorted(maps.Keys(table)) {
 		switch key {
-		case "id", "enabled", "scope", "severity", "reads", "when", "guidance", "delivery":
+		case "id", "enabled", "scope", "severity", "thresholds", "reads", "when", "guidance", "delivery":
 		default:
 			return Rule{}, fmt.Errorf("%s: override %q: %s: unknown key", source, id, key)
 		}
@@ -466,10 +467,13 @@ func applyOverrideTable(source, id string, base, patch map[string]any) (map[stri
 		switch key {
 		case "enabled", "scope", "severity":
 			merged[key] = cloneTOMLValue(val)
-		case "reads", "when", "guidance", "delivery":
+		case "thresholds", "reads", "when", "guidance", "delivery":
 			subPatch, ok := val.(map[string]any)
 			if !ok {
 				return nil, fmt.Errorf("%s: override %q: %s: expected a table", source, id, key)
+			}
+			if key == "thresholds" && len(subPatch) == 0 {
+				return nil, fmt.Errorf("%s: override %q: thresholds: expected a non-empty table", source, id)
 			}
 			var subMerged map[string]any
 			if existing, ok := merged[key].(map[string]any); ok {
@@ -627,7 +631,7 @@ func (k keys) expression(key string, required bool) *Expression {
 func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, error) {
 	c.noRemedy(table, "")
 	root := keys{c, "", table}
-	root.only("id", "enabled", "scope", "severity", "variables", "source", "reads", "when", "guidance", "delivery")
+	root.only("id", "enabled", "scope", "severity", "thresholds", "variables", "source", "reads", "when", "guidance", "delivery")
 	r := Rule{ID: root.text("id"), Enabled: true, Scope: "*", Severity: root.text("severity"), table: cloneTable(table)}
 	if _, present := table["scope"]; present {
 		r.Scope = root.text("scope")
@@ -702,6 +706,9 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 			when.reject("fingerprint", "projection-only predicate_match must omit fingerprint")
 		}
 	}
+	if rawThresholds, present := table["thresholds"]; present {
+		r.Thresholds = loadThresholds(root, rawThresholds)
+	}
 	if rawVars, present := table["variables"]; present {
 		r.Variables = loadVariables(root, rawVars, r.When.Pattern)
 	}
@@ -728,6 +735,7 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 	}
 
 	checkProjectionOperands(when, r, refs, proofRefs)
+	bindAndValidateThresholds(root, when, r)
 	g := root.table("guidance")
 	g.only("summary", "reopen_summary", "check", "do")
 	var reopenSummary string
@@ -742,6 +750,16 @@ func (c *ruleCheck) load(table map[string]any, kinds map[string]bool) (Rule, err
 		}
 	}
 	r.Guidance = Guidance{Summary: g.text("summary"), ReopenSummary: reopenSummary, Check: g.strings("check", true), Do: g.strings("do", true)}
+	checkThresholdAndWhenPlaceholders(g, "summary", r.Guidance.Summary, r)
+	if r.Guidance.ReopenSummary != "" {
+		checkThresholdAndWhenPlaceholders(g, "reopen_summary", r.Guidance.ReopenSummary, r)
+	}
+	for i, line := range r.Guidance.Check {
+		checkThresholdAndWhenPlaceholders(g, fmt.Sprintf("check[%d]", i), line, r)
+	}
+	for i, line := range r.Guidance.Do {
+		checkThresholdAndWhenPlaceholders(g, fmt.Sprintf("do[%d]", i), line, r)
+	}
 	if projectionOnly {
 		checkNoEventPlaceholder := func(key, text string) {
 			tokens, err := extractGuidancePlaceholders(text)
@@ -800,6 +818,102 @@ func isValidReceiver(value string) bool {
 		return true
 	default:
 		return validRoleHandle(value)
+	}
+}
+
+func loadThresholds(root keys, raw any) map[string]int64 {
+	tbl, ok := raw.(map[string]any)
+	if !ok {
+		root.reject("thresholds", "expected a table")
+		return nil
+	}
+	if len(tbl) == 0 {
+		root.reject("thresholds", "expected a non-empty table")
+		return nil
+	}
+	out := make(map[string]int64, len(tbl))
+	for _, key := range slices.Sorted(maps.Keys(tbl)) {
+		if !validVarIdent(key) {
+			root.reject("thresholds."+key, "expected an ASCII identifier ([A-Za-z_][A-Za-z0-9_]*)")
+			continue
+		}
+		val, ok := tbl[key].(int64)
+		if !ok {
+			root.reject("thresholds."+key, "expected an integer")
+			continue
+		}
+		out[key] = val
+	}
+	return out
+}
+
+func bindAndValidateThresholds(root, when keys, r Rule) {
+	referenced := make(map[string]bool)
+	exprs := []struct {
+		key  string
+		expr *Expression
+	}{
+		{"match", r.When.Match},
+		{"reset", r.When.Reset},
+		{"clear_when", r.When.ClearWhen},
+		{"after", r.When.After},
+		{"reopen_when", r.When.ReopenWhen},
+	}
+	for _, item := range exprs {
+		if item.expr == nil {
+			continue
+		}
+		for _, tKey := range item.expr.thresholds {
+			referenced[tKey] = true
+			if _, ok := r.Thresholds[tKey]; !ok {
+				when.reject(item.key, "undeclared threshold %q (must be declared in [rule.thresholds])", tKey)
+			}
+		}
+		if len(item.expr.thresholds) > 0 && len(r.Thresholds) > 0 {
+			item.expr.bindThresholds(r.Thresholds)
+		}
+	}
+	for _, tKey := range slices.Sorted(maps.Keys(r.Thresholds)) {
+		if !referenced[tKey] {
+			root.reject("thresholds."+tKey, "declared threshold %q is not referenced in any [rule.when] expression", tKey)
+		}
+	}
+}
+
+func validThresholdOrWhenPlaceholder(tok string, when When, thresholds map[string]int64) bool {
+	if name, ok := strings.CutPrefix(tok, "threshold."); ok {
+		if !validVarIdent(name) {
+			return false
+		}
+		_, exists := thresholds[name]
+		return exists
+	}
+	switch tok {
+	case "when.threshold":
+		return (when.Pattern == CountInWindow || when.Pattern == ConsecutiveCount || when.Pattern == AlternatingPair) && when.Threshold > 0
+	case "when.threshold_commits":
+		return when.Pattern == LagBehind && when.ThresholdCommits > 0
+	case "when.threshold_duration":
+		return (when.Pattern == DurationWithoutEvent || when.Pattern == LagBehind) && when.ThresholdDuration > 0
+	case "when.window":
+		return when.Window > 0
+	default:
+		return false
+	}
+}
+
+func checkThresholdAndWhenPlaceholders(g keys, key, text string, r Rule) {
+	tokens, err := extractGuidancePlaceholders(text)
+	if err != nil {
+		return
+	}
+	for _, tok := range tokens {
+		if tok == "threshold" || strings.HasPrefix(tok, "threshold.") || tok == "when" || strings.HasPrefix(tok, "when.") {
+			if !validThresholdOrWhenPlaceholder(tok, r.When, r.Thresholds) {
+				g.reject(key, "invalid or unsupported placeholder {{%s}}", tok)
+				return
+			}
+		}
 	}
 }
 

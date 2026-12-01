@@ -22,6 +22,9 @@ type Expression struct {
 	usesEvent        bool
 	projections      []projectionOperand
 	eventComparisons []eventComparison
+	thresholds       []string
+	boundThresholds  map[string]int64
+	integerLiterals  []int64
 }
 
 type eventComparison struct {
@@ -49,24 +52,39 @@ type expressionValues struct {
 	event      func(string) any
 	projection func(projectionOperand) any
 	nowMillis  int64
+	thresholds map[string]int64
 }
 
 type operand func(expressionValues) any
 
 // Supported reports whether the event-only Eval helper can run the expression.
 func (e *Expression) Supported() bool {
-	return !e.unsupported && !e.usesAge && len(e.projections) == 0
+	return !e.unsupported && !e.usesAge && len(e.projections) == 0 && (len(e.thresholds) == 0 || e.boundThresholds != nil)
 }
 
 // Eval looks up event names (without the "event." prefix). A nil lookup result
 // means absent or null. Use int64 for integer columns and json.Decoder.UseNumber
 // for payloads so integers are not rounded. Unsupported expressions never match.
 func (e *Expression) Eval(lookup func(string) any) bool {
-	return e.Supported() && e.eval(expressionValues{event: lookup})
+	return e.Supported() && e.eval(expressionValues{event: lookup, thresholds: e.boundThresholds})
 }
 
 func (e *Expression) eval(values expressionValues) bool {
+	if values.thresholds == nil && e.boundThresholds != nil {
+		values.thresholds = e.boundThresholds
+	}
 	return !e.unsupported && truth(e.root(values))
+}
+
+func (e *Expression) bindThresholds(thresholds map[string]int64) {
+	if e == nil || len(e.thresholds) == 0 || len(thresholds) == 0 {
+		return
+	}
+	bound := make(map[string]int64, len(thresholds))
+	for k, v := range thresholds {
+		bound[k] = v
+	}
+	e.boundThresholds = bound
 }
 
 func truth(v any) bool      { b, _ := v.(bool); return b }
@@ -83,7 +101,7 @@ func ParseExpression(text string) (*Expression, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	return &Expression{source: text, root: root, unsupported: p.unsupported, usesAge: p.usesAge, usesNotIn: p.usesNotIn, usesEvent: p.usesEvent, projections: p.projections, eventComparisons: p.eventComparisons}, nil
+	return &Expression{source: text, root: root, unsupported: p.unsupported, usesAge: p.usesAge, usesNotIn: p.usesNotIn, usesEvent: p.usesEvent, projections: p.projections, eventComparisons: p.eventComparisons, thresholds: p.thresholds, integerLiterals: p.integerLiterals}, nil
 }
 
 type token struct {
@@ -102,6 +120,8 @@ type parser struct {
 	usesEvent        bool
 	projections      []projectionOperand
 	eventComparisons []eventComparison
+	thresholds       []string
+	integerLiterals  []int64
 }
 
 func (p *parser) fail(format string, args ...any) {
@@ -309,6 +329,8 @@ func (p *parser) value() (operand, termMeta) {
 		n, err := strconv.ParseInt(t.text, 10, 64)
 		if err != nil {
 			p.fail("invalid integer: %v", err)
+		} else {
+			p.integerLiterals = append(p.integerLiterals, n)
 		}
 		p.next()
 		return literal(n), termMeta{kind: "integer"}
@@ -397,6 +419,24 @@ func (p *parser) value() (operand, termMeta) {
 		}
 		if strings.HasPrefix(name, "item.") || strings.HasPrefix(name, "charter.") {
 			return p.project(projectionOperand{name: name}), termMeta{kind: "bare"}
+		}
+		if name == "threshold" || strings.HasPrefix(name, "threshold.") {
+			key, ok := strings.CutPrefix(name, "threshold.")
+			if !ok || !validVarIdent(key) {
+				p.fail("threshold reference %q requires threshold.<ident> ([A-Za-z_][A-Za-z0-9_]*)", name)
+				return nil, termMeta{}
+			}
+			p.thresholds = append(p.thresholds, key)
+			return func(v expressionValues) any {
+				if v.thresholds == nil {
+					return nil
+				}
+				val, exists := v.thresholds[key]
+				if !exists {
+					return nil
+				}
+				return val
+			}, termMeta{kind: "threshold"}
 		}
 		p.unsupported = true
 		return literal(nil), termMeta{kind: "bare"}

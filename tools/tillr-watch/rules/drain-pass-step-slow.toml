@@ -11,14 +11,17 @@ severity = "warning"
 [rule.reads]
 events = ["drain.loop-pass"]
 
+[rule.thresholds]
+wall_ms = 120000
+
 [rule.when]
 group_by = "slowest_step"
 pattern = "predicate_match"
-match = 'event.wall_ms > 120000'
+match = 'event.wall_ms > threshold.wall_ms'
 window = "1h"
 
 [rule.guidance]
-summary = "{{count}} loop passes in the last hour took over 120 seconds; the pass step that took the time was {{subject}} (latest pass {{event.wall_ms}} ms, that step {{event.slowest_step_ms}} ms)."
+summary = "{{count}} loop passes in the last hour took over {{threshold.wall_ms}} ms; the pass step that took the time was {{subject}} (latest pass {{event.wall_ms}} ms, that step {{event.slowest_step_ms}} ms)."
 check = [
   "Read the newest drain.loop-pass events: phases_ms and completion_steps_ms give every step's milliseconds, and slowest_step names the largest.",
   "Read drain.process-cpu for the same minutes: high CPU with a slow step means the step computes, low CPU means it waits on the store, git or a child process.",

@@ -8,14 +8,17 @@ severity = "warning"
 [rule.reads]
 events = ["drain.fast-gate-timing"]
 
+[rule.thresholds]
+wall_ms = 60000
+
 [rule.when]
 group_by = "slowest_check"
 pattern = "predicate_match"
-match = 'event.wall_ms > 60000'
+match = 'event.wall_ms > threshold.wall_ms'
 window = "1h"
 
 [rule.guidance]
-summary = "The fast gate took longer than 60 seconds in {{count}} runs in the last hour; the slowest check was {{subject}}."
+summary = "The fast gate took longer than {{threshold.wall_ms}} ms in {{count}} runs in the last hour; the slowest check was {{subject}} (latest {{event.wall_ms}} ms)."
 check = ["Read gate.timing.jsonl in the run's directory. If the subject is unmeasured, the record gives no check's time."]
 do = ["Establish which check grew and what change made it grow."]
 
@@ -32,15 +35,18 @@ severity = "warning"
 [rule.reads]
 events = ["drain.fast-gate-timing"]
 
+[rule.thresholds]
+median20_wall_ms = 90000
+
 [rule.when]
 group_by = "global"
 pattern = "predicate_match"
-match = 'event.median20_wall_ms > 90000'
-clear_when = 'event.median20_wall_ms <= 90000'
+match = 'event.median20_wall_ms > threshold.median20_wall_ms'
+clear_when = 'event.median20_wall_ms <= threshold.median20_wall_ms'
 window = "24h"
 
 [rule.guidance]
-summary = "The median fast-gate time over the last twenty runs exceeded 90 seconds."
+summary = "The median fast-gate time over the last twenty runs ({{event.median20_wall_ms}} ms) exceeded {{threshold.median20_wall_ms}} ms."
 check = ["Read the newest drain.fast-gate-timing events and the per-run alerts for the slowest checks, then check gate.timing.jsonl in the runs' directories."]
 do = ["Establish which checks grew and what changes made them grow."]
 

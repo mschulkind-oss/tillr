@@ -4,11 +4,13 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -151,6 +153,7 @@ func lintShippedRuleData(source string, data []byte, kinds map[string]bool, seen
 			if _, exists := byID[rule.ID]; !exists {
 				byID[rule.ID] = table
 			}
+			checkShippedRuleRepeatedThresholds(source, rule, fc)
 		}
 		out = append(out, lintedRule{source: source, rule: rule})
 	}
@@ -242,11 +245,14 @@ func lintOneOverrideTable(path string, index int, table map[string]any, kinds ma
 	badKey := false
 	for _, k := range slices.Sorted(maps.Keys(table)) {
 		switch k {
-		case "id", "enabled", "scope", "severity", "reads", "when", "guidance", "delivery", "remedy":
+		case "id", "enabled", "scope", "severity", "thresholds", "reads", "when", "guidance", "delivery", "remedy":
 		default:
 			emit(CodeWatchLintRuleSchema, fmt.Sprintf("%s: unknown key", k))
 			badKey = true
 		}
+	}
+	if rawThresh, present := table["thresholds"]; present {
+		lintRuleThresholds(rawThresh, emit)
 	}
 	if prev, dup := seenIDs[id]; dup {
 		emit(CodeWatchLintRuleSchema, fmt.Sprintf("id: duplicate rule ID (first in %s)", fc.formatSource(prev)))
@@ -361,7 +367,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 
 	for _, k := range slices.Sorted(maps.Keys(table)) {
 		switch k {
-		case "id", "enabled", "scope", "severity", "variables", "source", "reads", "when", "guidance", "delivery", "remedy":
+		case "id", "enabled", "scope", "severity", "thresholds", "variables", "source", "reads", "when", "guidance", "delivery", "remedy":
 		default:
 			emit(CodeWatchLintRuleSchema, fmt.Sprintf("%s: unknown key", k))
 		}
@@ -492,12 +498,20 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 		}
 	}
 
+	// [rule.thresholds]
+	if rawThresh, present := table["thresholds"]; present {
+		r.Thresholds = lintRuleThresholds(rawThresh, emit)
+	}
+
 	// [rule.when]
 	if !whenOK {
 		emit(CodeWatchLintRuleSchema, "when: expected a table")
 	} else {
 		r.When = lintRuleWhen(whenMap, r.Scope, r.Reads, refs, proofRefs, kinds, emit)
 	}
+
+	// Bijective check between [rule.thresholds] and [rule.when] expressions.
+	lintThresholdsCrossCheck(r.Thresholds, r.When, emit)
 
 	// [rule.variables]
 	if rawVars, present := table["variables"]; present {
@@ -516,7 +530,7 @@ func lintOneRuleTable(path string, index int, table map[string]any, kinds map[st
 	if !gOK {
 		emit(CodeWatchLintEmptyGuidance, "guidance: expected a table")
 	} else {
-		r.Guidance = lintRuleGuidance(guidanceMap, r.When, len(r.Reads.Events) > 0, r.VariableNames(), emit)
+		r.Guidance = lintRuleGuidance(guidanceMap, r.When, r.Thresholds, len(r.Reads.Events) > 0, r.VariableNames(), emit)
 	}
 
 	// [rule.delivery]
@@ -1114,7 +1128,62 @@ func lintRuleVariables(raw any, pattern string, emit func(string, string)) map[s
 	return vars
 }
 
-func lintRuleGuidance(gMap map[string]any, when When, hasEvents bool, varNames []string, emit func(string, string)) Guidance {
+func lintRuleThresholds(raw any, emit func(string, string)) map[string]int64 {
+	tbl, ok := raw.(map[string]any)
+	if !ok {
+		emit(CodeWatchLintRuleSchema, "thresholds: expected a table")
+		return nil
+	}
+	if len(tbl) == 0 {
+		emit(CodeWatchLintRuleSchema, "thresholds: expected a non-empty table")
+		return nil
+	}
+	out := make(map[string]int64, len(tbl))
+	for _, key := range slices.Sorted(maps.Keys(tbl)) {
+		if !validVarIdent(key) {
+			emit(CodeWatchLintRuleSchema, fmt.Sprintf("thresholds.%s: expected an ASCII identifier ([A-Za-z_][A-Za-z0-9_]*)", key))
+			continue
+		}
+		val, ok := tbl[key].(int64)
+		if !ok {
+			emit(CodeWatchLintRuleSchema, fmt.Sprintf("thresholds.%s: expected an integer", key))
+			continue
+		}
+		out[key] = val
+	}
+	return out
+}
+
+func lintThresholdsCrossCheck(thresholds map[string]int64, when When, emit func(string, string)) {
+	referenced := make(map[string]bool)
+	for _, item := range []struct {
+		key  string
+		expr *Expression
+	}{
+		{"match", when.Match},
+		{"reset", when.Reset},
+		{"clear_when", when.ClearWhen},
+		{"after", when.After},
+		{"reopen_when", when.ReopenWhen},
+	} {
+		if item.expr == nil {
+			continue
+		}
+		for _, tKey := range item.expr.thresholds {
+			referenced[tKey] = true
+			if _, ok := thresholds[tKey]; !ok {
+				emit(CodeWatchLintRuleSchema, fmt.Sprintf("when.%s: undeclared threshold %q (must be declared in [rule.thresholds])", item.key, tKey))
+			}
+		}
+	}
+	for _, tKey := range slices.Sorted(maps.Keys(thresholds)) {
+		if !referenced[tKey] {
+			emit(CodeWatchLintRuleSchema, fmt.Sprintf("thresholds.%s: declared threshold %q is not referenced in any [rule.when] expression", tKey, tKey))
+		}
+	}
+}
+
+func lintRuleGuidance(gMap map[string]any, when When, thresholds map[string]int64, hasEvents bool, varNames []string, emit func(string, string)) Guidance {
 	for _, k := range slices.Sorted(maps.Keys(gMap)) {
 		if k != "summary" && k != "reopen_summary" && k != "check" && k != "do" {
 			emit(CodeWatchLintEmptyGuidance, fmt.Sprintf("guidance.%s: unknown key", k))
@@ -1126,7 +1195,7 @@ func lintRuleGuidance(gMap map[string]any, when When, hasEvents bool, varNames [
 		emit(CodeWatchLintEmptyGuidance, "guidance.summary: expected a non-blank string")
 	} else {
 		g.Summary = summary
-		checkGuidanceText("guidance.summary", summary, when, varNames, allowEvent, emit)
+		checkGuidanceText("guidance.summary", summary, when, thresholds, varNames, allowEvent, emit)
 	}
 
 	if rawReopen, present := gMap["reopen_summary"]; present {
@@ -1136,7 +1205,7 @@ func lintRuleGuidance(gMap map[string]any, when When, hasEvents bool, varNames [
 			emit(CodeWatchLintEmptyGuidance, "guidance.reopen_summary: expected a non-blank string")
 		} else {
 			g.ReopenSummary = rs
-			checkGuidanceText("guidance.reopen_summary", rs, when, varNames, true, emit)
+			checkGuidanceText("guidance.reopen_summary", rs, when, thresholds, varNames, true, emit)
 		}
 	}
 
@@ -1155,20 +1224,20 @@ func lintRuleGuidance(gMap map[string]any, when When, hasEvents bool, varNames [
 				emit(CodeWatchLintEmptyGuidance, fmt.Sprintf("guidance.%s[%d]: expected a non-blank string", field.name, i))
 				continue
 			}
-			checkGuidanceText(fmt.Sprintf("guidance.%s[%d]", field.name, i), line, when, varNames, allowEvent, emit)
+			checkGuidanceText(fmt.Sprintf("guidance.%s[%d]", field.name, i), line, when, thresholds, varNames, allowEvent, emit)
 		}
 	}
 	return g
 }
 
-func checkGuidanceText(field, text string, when When, varNames []string, allowEvent bool, emit func(string, string)) {
+func checkGuidanceText(field, text string, when When, thresholds map[string]int64, varNames []string, allowEvent bool, emit func(string, string)) {
 	tokens, err := extractGuidancePlaceholders(text)
 	if err != nil {
 		emit(CodeWatchLintEmptyGuidance, fmt.Sprintf("%s: %v", field, err))
 		return
 	}
 	for _, tok := range tokens {
-		if !validGuidancePlaceholder(tok, when, varNames, allowEvent) {
+		if !validGuidancePlaceholder(tok, when, thresholds, varNames, allowEvent) {
 			emit(CodeWatchLintEmptyGuidance, fmt.Sprintf("%s: invalid or unsupported placeholder {{%s}} for pattern %q", field, tok, when.Pattern))
 		}
 	}
@@ -1201,7 +1270,7 @@ func extractGuidancePlaceholders(line string) ([]string, error) {
 	return tokens, nil
 }
 
-func validGuidancePlaceholder(tok string, when When, varNames []string, allowEvent bool) bool {
+func validGuidancePlaceholder(tok string, when When, thresholds map[string]int64, varNames []string, allowEvent bool) bool {
 	switch tok {
 	case "subject", "rule_id", "alert_id", "count", "elapsed":
 		return true
@@ -1211,6 +1280,9 @@ func validGuidancePlaceholder(tok string, when When, varNames []string, allowEve
 		return when.Pattern == AlternatingPair
 	case "distinct_values":
 		return (when.Pattern == CountInWindow || when.Pattern == ConsecutiveCount) && len(when.distinctByFields()) > 0
+	}
+	if validThresholdOrWhenPlaceholder(tok, when, thresholds) {
+		return true
 	}
 	if name, ok := strings.CutPrefix(tok, "var."); ok {
 		return name != "" && slices.Contains(varNames, name)
@@ -1225,6 +1297,207 @@ func validGuidancePlaceholder(tok string, when When, varNames []string, allowEve
 		return validEventPath(name)
 	}
 	return false
+}
+
+type proseNumber struct {
+	val     int64
+	hasUnit bool
+	multMS  int64
+}
+
+func isASCIIIdentByte(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func timeUnitMultiplierMS(unit string) (int64, bool) {
+	switch strings.ToLower(unit) {
+	case "ms", "millisecond", "milliseconds":
+		return 1, true
+	case "s", "sec", "secs", "second", "seconds":
+		return 1_000, true
+	case "m", "min", "mins", "minute", "minutes":
+		return 60_000, true
+	case "h", "hr", "hrs", "hour", "hours":
+		return 3_600_000, true
+	default:
+		return 0, false
+	}
+}
+
+func stripGuidancePlaceholders(s string) string {
+	var b strings.Builder
+	pos := 0
+	for pos < len(s) {
+		rel := strings.Index(s[pos:], "{{")
+		if rel < 0 {
+			b.WriteString(s[pos:])
+			break
+		}
+		start := pos + rel
+		endRel := strings.Index(s[start+2:], "}}")
+		if endRel < 0 {
+			b.WriteString(s[pos:])
+			break
+		}
+		b.WriteString(s[pos:start])
+		pos = start + 2 + endRel + 2
+	}
+	return b.String()
+}
+
+func scanProseNumbers(s string) []proseNumber {
+	var out []proseNumber
+	for i := 0; i < len(s); {
+		var start, numStart int
+		switch {
+		case s[i] == '-' && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' && (i == 0 || (!isASCIIIdentByte(s[i-1]) && s[i-1] != '-')):
+			start, numStart = i, i+1
+		case s[i] >= '0' && s[i] <= '9' && (i == 0 || !isASCIIIdentByte(s[i-1])):
+			start, numStart = i, i
+		default:
+			i++
+			continue
+		}
+		j := numStart
+		for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+			j++
+		}
+		for j+3 < len(s) && s[j] == ',' && s[j+1] >= '0' && s[j+1] <= '9' && s[j+2] >= '0' && s[j+2] <= '9' && s[j+3] >= '0' && s[j+3] <= '9' &&
+			(j+4 == len(s) || s[j+4] < '0' || s[j+4] > '9') {
+			j += 4
+		}
+		k := j
+		for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+			k++
+		}
+		w := k
+		for w < len(s) && isASCIIIdentByte(s[w]) {
+			w++
+		}
+		var hasUnit bool
+		var multMS int64
+		if w > k {
+			if mult, ok := timeUnitMultiplierMS(s[k:w]); ok {
+				hasUnit = true
+				multMS = mult
+				i = w
+			} else if k == j {
+				// Digits immediately followed by non-unit identifier characters (e.g. 64bit).
+				i = w
+				continue
+			} else {
+				i = j
+			}
+		} else {
+			i = j
+		}
+		cleaned := strings.ReplaceAll(s[start:j], ",", "")
+		val, err := strconv.ParseInt(cleaned, 10, 64)
+		if err != nil {
+			continue
+		}
+		out = append(out, proseNumber{val: val, hasUnit: hasUnit, multMS: multMS})
+	}
+	return out
+}
+
+func mulInt64Exact(a, b int64) (int64, bool) {
+	if a == 0 || b == 0 {
+		return 0, true
+	}
+	if a > 0 {
+		if b > 0 {
+			if a > math.MaxInt64/b {
+				return 0, false
+			}
+		} else {
+			if b < math.MinInt64/a {
+				return 0, false
+			}
+		}
+	} else {
+		if b > 0 {
+			if a < math.MinInt64/b {
+				return 0, false
+			}
+		} else {
+			if a < math.MaxInt64/b {
+				return 0, false
+			}
+		}
+	}
+	return a * b, true
+}
+
+func checkShippedRuleRepeatedThresholds(source string, r Rule, fc *findingCollector) {
+	limitInts := make(map[int64]bool)
+	for _, expr := range r.expressions() {
+		if expr == nil {
+			continue
+		}
+		for _, lit := range expr.integerLiterals {
+			limitInts[lit] = true
+		}
+	}
+	if (r.When.Pattern == CountInWindow || r.When.Pattern == ConsecutiveCount || r.When.Pattern == AlternatingPair) && r.When.Threshold > 0 {
+		limitInts[r.When.Threshold] = true
+	}
+	if r.When.Pattern == LagBehind && r.When.ThresholdCommits > 0 {
+		limitInts[r.When.ThresholdCommits] = true
+	}
+
+	checkSummaryField := func(field, text string) {
+		if text == "" || len(limitInts) == 0 {
+			return
+		}
+		stripped := stripGuidancePlaceholders(text)
+		for _, num := range scanProseNumbers(stripped) {
+			candidates := []int64{num.val}
+			if num.hasUnit {
+				if scaledMS, ok := mulInt64Exact(num.val, num.multMS); ok {
+					candidates = append(candidates, scaledMS)
+					if scaledMS%1000 == 0 {
+						candidates = append(candidates, scaledMS/1000)
+					}
+				}
+			}
+			for _, cand := range candidates {
+				if limitInts[cand] {
+					fc.add(source, CodeWatchLintRepeatedThreshold, fmt.Sprintf("rule %q: %s repeats threshold %d from [rule.when] instead of using [rule.thresholds] and {{threshold.<name>}}", r.ID, field, cand))
+					return
+				}
+			}
+		}
+	}
+	checkSummaryField("guidance.summary", r.Guidance.Summary)
+	checkSummaryField("guidance.reopen_summary", r.Guidance.ReopenSummary)
+
+	if r.When.ThresholdDuration > 0 {
+		tdMS := r.When.ThresholdDuration.Milliseconds()
+		checkDurationField := func(field, text string) {
+			if text == "" {
+				return
+			}
+			stripped := stripGuidancePlaceholders(text)
+			for _, num := range scanProseNumbers(stripped) {
+				if !num.hasUnit {
+					continue
+				}
+				if scaledMS, ok := mulInt64Exact(num.val, num.multMS); ok && scaledMS == tdMS {
+					fc.add(source, CodeWatchLintRepeatedThreshold, fmt.Sprintf("rule %q: %s repeats when.threshold_duration (%s) instead of using {{when.threshold_duration}}", r.ID, field, formatRuleDuration(r.When.ThresholdDuration)))
+					return
+				}
+			}
+		}
+		checkDurationField("guidance.summary", r.Guidance.Summary)
+		checkDurationField("guidance.reopen_summary", r.Guidance.ReopenSummary)
+		for i, line := range r.Guidance.Check {
+			checkDurationField(fmt.Sprintf("guidance.check[%d]", i), line)
+		}
+		for i, line := range r.Guidance.Do {
+			checkDurationField(fmt.Sprintf("guidance.do[%d]", i), line)
+		}
+	}
 }
 
 func lintRuleDelivery(dMap map[string]any, emit func(string, string)) Delivery {

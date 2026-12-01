@@ -4,13 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/mschulkind-oss/tillr-watch/internal/wire"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/watch"
@@ -112,7 +113,8 @@ func TestFastGateSlowRules(t *testing.T) {
 			t.Fatalf("expected named slowest check: %+v", notices)
 		}
 		guidance := notices[0].Bundle.Guidance
-		if !strings.Contains(guidance.Summary, "go-test:example") || !strings.Contains(guidance.Summary, "longer than 60 seconds") ||
+		if !strings.Contains(guidance.Summary, "go-test:example") || !strings.Contains(guidance.Summary, "longer than 60000 ms") ||
+			!strings.Contains(guidance.Summary, "latest 61000 ms") ||
 			!strings.Contains(strings.Join(guidance.Check, " "), "gate.timing.jsonl") ||
 			!strings.Contains(strings.Join(guidance.Check, " "), "unmeasured") {
 			t.Fatalf("missing rendered check or investigation guidance: %+v", guidance)
@@ -150,6 +152,9 @@ func TestFastGateSlowRules(t *testing.T) {
 			t.Fatalf("expected median alert: %+v", notices)
 		}
 		firstID := notices[0].AlertID
+		if !strings.Contains(notices[0].Bundle.Guidance.Summary, "90001 ms") || !strings.Contains(notices[0].Bundle.Guidance.Summary, "exceeded 90000 ms") {
+			t.Fatalf("median summary missing observed or threshold value: %q", notices[0].Bundle.Guidance.Summary)
+		}
 		check := strings.Join(notices[0].Bundle.Guidance.Check, " ")
 		if !strings.Contains(check, wire.FastGateTimingKind) || !strings.Contains(check, "per-run") {
 			t.Fatalf("median guidance does not point to timing events and per-run alerts: %s", check)
@@ -166,6 +171,176 @@ func TestFastGateSlowRules(t *testing.T) {
 		alerts := openAlerts()
 		if len(alerts) != 1 || alerts[0].ID == firstID {
 			t.Fatalf("subsequent rise should open a new episode: %+v", alerts)
+		}
+	})
+}
+
+func TestShippedRuleThresholdOverrides(t *testing.T) {
+	overrideDir := t.TempDir()
+	overrideTOML := `
+[[override]]
+id = "fast-gate-run-slow"
+[override.thresholds]
+wall_ms = 420000
+
+[[override]]
+id = "fast-gate-median-slow"
+[override.thresholds]
+median20_wall_ms = 450000
+
+[[override]]
+id = "drain-base-replay-slow"
+[override.when]
+threshold_duration = "90m"
+
+[[override]]
+id = "gate-verdict-overdue"
+[override.when]
+threshold_duration = "7205s"
+`
+	if err := os.WriteFile(filepath.Join(overrideDir, "overrides.toml"), []byte(overrideTOML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := watch.LoadRuleLayers(os.DirFS("rules"), overrideDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]watch.Rule, len(rules))
+	for _, r := range rules {
+		byID[r.ID] = r
+	}
+
+	t.Run("fast-gate-run-slow", func(t *testing.T) {
+		ctx := context.Background()
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		now := time.Date(2026, 11, 27, 1, 36, 0, 0, time.UTC)
+		e := watch.Evaluator{Store: s, Rules: []watch.Rule{byID["fast-gate-run-slow"]}, Clock: func() time.Time { return now }}
+		appendTiming := func(run string, wallMS int64) {
+			body, _ := json.Marshal(map[string]any{"wall_ms": wallMS, "slowest_check": "go-test:slow"})
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Append(event.Event{Kind: wire.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: now, Payload: body})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		appendTiming("run-under", 420000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if notices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(notices) != 0 {
+			t.Fatalf("420000ms at overridden threshold should not alert: notices=%+v err=%v", notices, err)
+		}
+		appendTiming("run-over", 435000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "tillr-triage")
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("expected 1 alert above overridden threshold: notices=%+v err=%v", notices, err)
+		}
+		summary := notices[0].Bundle.Guidance.Summary
+		if !strings.Contains(summary, "420000 ms") || !strings.Contains(summary, "435000 ms") {
+			t.Fatalf("expected overridden threshold 420000 ms and observed 435000 ms in summary: %q", summary)
+		}
+	})
+
+	t.Run("fast-gate-median-slow", func(t *testing.T) {
+		ctx := context.Background()
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		now := time.Date(2026, 11, 27, 1, 36, 0, 0, time.UTC)
+		e := watch.Evaluator{Store: s, Rules: []watch.Rule{byID["fast-gate-median-slow"]}, Clock: func() time.Time { return now }}
+		appendMedian := func(run string, medianMS int64) {
+			body, _ := json.Marshal(map[string]any{"wall_ms": 1000, "slowest_check": "x", "median20_wall_ms": medianMS})
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Append(event.Event{Kind: wire.FastGateTimingKind, ObjectType: "run", ObjectID: &run, At: now, Payload: body})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		appendMedian("run-under", 450000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if notices, err := e.Pending(ctx, "tillr-triage"); err != nil || len(notices) != 0 {
+			t.Fatalf("450000ms at overridden median threshold should not alert: notices=%+v err=%v", notices, err)
+		}
+		appendMedian("run-over", 460000)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "tillr-triage")
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("expected 1 median alert above overridden threshold: notices=%+v err=%v", notices, err)
+		}
+		summary := notices[0].Bundle.Guidance.Summary
+		if !strings.Contains(summary, "450000 ms") || !strings.Contains(summary, "460000 ms") {
+			t.Fatalf("expected overridden threshold 450000 ms and observed 460000 ms in summary: %q", summary)
+		}
+	})
+
+	t.Run("duration-without-event-overrides", func(t *testing.T) {
+		ctx := context.Background()
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		start := time.Date(2026, 11, 27, 1, 0, 0, 0, time.UTC)
+		now := start
+		e := watch.Evaluator{
+			Store: s,
+			Root:  t.TempDir(),
+			Rules: []watch.Rule{byID["drain-base-replay-slow"], byID["gate-verdict-overdue"]},
+			Clock: func() time.Time { return now },
+		}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			runID := "run-replay-1"
+			body1, _ := json.Marshal(map[string]any{"run_id": runID, "base_sha": "abc123", "item_id": "item-1", "checks": "go-test"})
+			if _, err := tx.Append(event.Event{Kind: "drain.base-replay-started", ObjectType: "run", ObjectID: &runID, At: start, Payload: body1}); err != nil {
+				return err
+			}
+			gateRun := "run-gate-1"
+			body2, _ := json.Marshal(map[string]any{"item_id": "item-2", "lane_id": "lane-2"})
+			_, err := tx.Append(event.Event{Kind: "gate.started", ObjectType: "run", ObjectID: &gateRun, At: start, Payload: body2})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		now = start.Add(125 * time.Minute)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "foreground")
+		if err != nil || len(notices) != 2 {
+			t.Fatalf("expected 2 foreground alerts: notices=%+v err=%v", notices, err)
+		}
+		var replaySummary, gateSummary string
+		for _, n := range notices {
+			switch n.Bundle.RuleID {
+			case "drain-base-replay-slow":
+				replaySummary = n.Bundle.Guidance.Summary
+			case "gate-verdict-overdue":
+				gateSummary = n.Bundle.Guidance.Summary
+			}
+		}
+		if !strings.Contains(replaySummary, "limit 90m") {
+			t.Fatalf("expected overridden limit 90m in drain-base-replay-slow summary: %q", replaySummary)
+		}
+		if !strings.Contains(gateSummary, "limit 7205s") {
+			t.Fatalf("expected overridden limit 7205s in gate-verdict-overdue summary: %q", gateSummary)
 		}
 	})
 }

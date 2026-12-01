@@ -213,6 +213,7 @@ type ruleBaseline struct {
 
 type ruleDefinitionDigestInput struct {
 	Scope              string            `json:"scope"`
+	Thresholds         map[string]int64  `json:"thresholds,omitempty"`
 	Variables          map[string]string `json:"variables,omitempty"`
 	Events             []string          `json:"events"`
 	Projections        []string          `json:"projections"`
@@ -265,6 +266,7 @@ func exprSource(e *Expression) string {
 func definitionHash(r Rule) string {
 	in := ruleDefinitionDigestInput{
 		Scope:              r.Scope,
+		Thresholds:         r.Thresholds,
 		Variables:          r.Variables,
 		Events:             normalizeStrings(r.Reads.Events),
 		Projections:        normalizeStrings(r.Reads.Projections),
@@ -392,6 +394,7 @@ func ruleEqual(a, b Rule) bool {
 	return a.ID == b.ID &&
 		a.Scope == b.Scope &&
 		a.Enabled == b.Enabled &&
+		maps.Equal(a.Thresholds, b.Thresholds) &&
 		maps.Equal(a.Variables, b.Variables) &&
 		slices.Equal(a.Reads.Events, b.Reads.Events) &&
 		slices.Equal(a.Reads.Projections, b.Reads.Projections) &&
@@ -407,14 +410,19 @@ func ruleEqual(a, b Rule) bool {
 		slices.Equal(a.When.BroadcastEvents, b.When.BroadcastEvents) &&
 		slices.Equal(a.When.Pairs, b.When.Pairs) &&
 		a.When.Threshold == b.When.Threshold &&
+		a.When.ThresholdCommits == b.When.ThresholdCommits &&
 		a.When.Window == b.When.Window &&
+		a.When.ThresholdDuration == b.When.ThresholdDuration &&
 		a.When.KeepOnTerminalItem == b.When.KeepOnTerminalItem &&
 		exprEqual(a.When.Match, b.When.Match) &&
 		exprEqual(a.When.Reset, b.When.Reset) &&
 		exprEqual(a.When.ClearWhen, b.When.ClearWhen) &&
 		exprEqual(a.When.After, b.When.After) &&
 		exprEqual(a.When.ReopenWhen, b.When.ReopenWhen) &&
-		a.Guidance.ReopenSummary == b.Guidance.ReopenSummary
+		a.Guidance.Summary == b.Guidance.Summary &&
+		a.Guidance.ReopenSummary == b.Guidance.ReopenSummary &&
+		slices.Equal(a.Guidance.Check, b.Guidance.Check) &&
+		slices.Equal(a.Guidance.Do, b.Guidance.Do)
 }
 
 func (c *evalCache) kindGens(kinds []string) []uint64 {
