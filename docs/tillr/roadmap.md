@@ -835,6 +835,23 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
   [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
 
+- **First-class whale operating model, binary alert remediation, and unified operator briefing**
+  ([design](../design/whale-operating-model-and-alert-escalation.md)). Listed here unplaced until
+  the owner sets its roadmap order above, and settled under designer's decisions
+  [`D-WO1`](../design/whale-operating-model-and-alert-escalation.md#D-WO1) through
+  [`D-WO6`](../design/whale-operating-model-and-alert-escalation.md#D-WO6) from the 2026-12-01
+  request (which the owner may overturn). Replaces the external `attended-drain` stopgap with a
+  versioned, language-agnostic whale operating contract (`tillr operator contract`), binary
+  `auto-item` vs. `escalate` watch remediation wired to
+  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
+  and [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
+  three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
+  (`tillr operator brief --json`). Build slices `WO-B1` and `WO-B2` wait on no open question once
+  placed; `WO-B3`, `WO-B4`, and `WO-B5` wait on
+  [`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1),
+  [`OQ-WO2`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO2), and
+  [`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
