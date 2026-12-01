@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
@@ -34,6 +35,21 @@ type ReplayConfig struct {
 	HeadSHA               string
 	CandidateChangedPaths []string
 	ReplayCheckLogs       map[string]string
+	OnCheckStarted        func(pid int)
+	OnCheckEnded          func()
+}
+
+func (cfg ReplayConfig) checkHooks(ctx context.Context) (func(int), func()) {
+	onStart, onEnd := cfg.OnCheckStarted, cfg.OnCheckEnded
+	if metaPath := storelog.ReplayMetaPathFromContext(ctx); metaPath != "" {
+		if onStart == nil {
+			onStart = func(pid int) { storelog.UpdateReplayMetaPGID(metaPath, pid) }
+		}
+		if onEnd == nil {
+			onEnd = func() { storelog.UpdateReplayMetaPGID(metaPath, 0) }
+		}
+	}
+	return onStart, onEnd
 }
 
 func (cfg ReplayConfig) baseEnv() []string {
@@ -407,7 +423,11 @@ func ReplayGoCheck(ctx context.Context, cfg ReplayConfig, dir, rev, check string
 	var combined bytes.Buffer
 	cmd.Stdout = &combined
 	cmd.Stderr = io.MultiWriter(&combined, &stderr)
-	runErr := RunCheckGroupStarted(cmd, nil)
+	onStart, onEnd := cfg.checkHooks(ctx)
+	runErr := RunCheckGroupStarted(cmd, onStart)
+	if onEnd != nil {
+		onEnd()
+	}
 	if ctx.Err() != nil {
 		return true, false, false, combined.String(), ctx.Err()
 	}
@@ -541,7 +561,11 @@ func RunNamedGoTestsInReplay(ctx context.Context, cfg ReplayConfig, dir, rev, ch
 			var stderr drainmodel.StderrTail
 			cmd.Stdout = &combined
 			cmd.Stderr = io.MultiWriter(&combined, &stderr)
-			runErr := RunCheckGroupStarted(cmd, nil)
+			onStart, onEnd := cfg.checkHooks(ctx)
+			runErr := RunCheckGroupStarted(cmd, onStart)
+			if onEnd != nil {
+				onEnd()
+			}
 			if ctx.Err() != nil {
 				return false, combined.String(), ctx.Err()
 			}

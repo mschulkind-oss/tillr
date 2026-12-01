@@ -1308,6 +1308,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	}
 	l.syncTriageReceiver()
 	l.recoverStaleTriageClaims(ctx)
+	l.reconcileOrphanedBaseReplays(ctx)
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1910,7 +1911,28 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 	if err != nil {
 		return ReplayOutcome{Rev: rev, Known: false}, err
 	}
-	defer cleanup()
+	rc, hasRC := replayRunContextFrom(ctx)
+	if hasRC && rc.onWorktreeCreated != nil {
+		rc.onWorktreeCreated(dir)
+	}
+	metaPath := storelog.ReplayMetaPath(dir)
+	_ = storelog.WriteReplayMeta(metaPath, storelog.ReplayWorktreeMeta{
+		Worktree:  dir,
+		OwnerPID:  os.Getpid(),
+		SessionID: rc.sessionID,
+		RunID:     candidate.RunID,
+		ItemID:    candidate.ItemID,
+		BaseSHA:   rev,
+		Checks:    append([]string{}, checks...),
+	})
+	ctx = storelog.WithReplayMetaPath(ctx, metaPath)
+	defer func() {
+		_ = os.Remove(metaPath)
+		cleanup()
+		if hasRC && rc.onWorktreeRemoved != nil {
+			rc.onWorktreeRemoved(dir)
+		}
+	}()
 	out := ReplayOutcome{Rev: rev, Known: true}
 	isDefault := strings.TrimSpace(s.ReplayProgram) == DefaultReplayProgram
 	// A grouped exit 1 says only that SOME check failed. Judge each id so a
@@ -1968,7 +1990,10 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		var combined bytes.Buffer
 		cmd.Stdout = io.MultiWriter(&combined, &stdout)
 		cmd.Stderr = io.MultiWriter(&combined, &stderr)
-		runErr := runCheckGroup(cmd)
+		runErr := runCheckGroupStarted(cmd, func(pid int) {
+			storelog.UpdateReplayMetaPGID(metaPath, pid)
+		})
+		storelog.UpdateReplayMetaPGID(metaPath, 0)
 		if ctx.Err() != nil {
 			return ReplayOutcome{Rev: rev, Known: false}, ctx.Err()
 		}

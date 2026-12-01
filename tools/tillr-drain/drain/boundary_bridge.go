@@ -248,3 +248,7 @@ func compareRunWorktrees(b, a *Boundary) ([]Violation, []Violation) {
 func releaseAbandonedUnder(ctx context.Context, repo, parent string) ([]string, error) {
 	return boundary.ReleaseAbandonedUnder(ctx, repo, parent)
 }
+
+func holdersOfWorktree(dir string) ([]int, error) {
+	return boundary.HoldersOfWorktree(dir)
+}

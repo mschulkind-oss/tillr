@@ -323,6 +323,19 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		}
 	})
 
+	t.Run("owner-loop-gone end event prevents drain-base-replay-slow", func(t *testing.T) {
+		ctx, st, now, pending := newHarness(t, []watch.Rule{slowRule}, t0)
+
+		appendStarted(ctx, t, st, "run-dead-loop", "item-1", "cccc3333", []string{"unit"}, 1, t0)
+		*now = t0.Add(5 * time.Minute)
+		appendEnded(ctx, t, st, "run-dead-loop", "item-1", "cccc3333", []string{"unit"}, "owner-loop-gone", int64((5*time.Minute)/time.Millisecond), 0, *now)
+
+		*now = t0.Add(90 * time.Minute)
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("expected no slow alert after owner-loop-gone end event, got %+v", notices)
+		}
+	})
+
 	t.Run("across all config rules on 87m overlapping replay", func(t *testing.T) {
 		ctx, st, now, pending := newHarness(t, allRules, t0)
 
