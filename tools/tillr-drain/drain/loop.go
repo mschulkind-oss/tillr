@@ -5224,6 +5224,9 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 		if detail, err := l.denyListViolation(ctx, candidate); err != nil || detail != "" {
 			return detail, nil, err
 		}
+		if detail, err := l.toolsBinaryViolation(ctx, candidate); err != nil || detail != "" {
+			return detail, nil, err
+		}
 		if IsRemoteSyncItem(candidate.ItemID) {
 			detail, err := l.checkRemoteSyncTree(ctx, candidate)
 			return detail, nil, err

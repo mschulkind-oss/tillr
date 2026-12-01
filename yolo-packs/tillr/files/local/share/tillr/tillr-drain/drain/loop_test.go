@@ -1336,6 +1336,42 @@ printf 'RESULT: done\n'`)
 	})
 }
 
+func TestACandidateAddingExecutableBinaryUnderToolsIsRefusedBeforeGate(t *testing.T) {
+	binAdapter := stub(t, "binary-adapter", counting+`mkdir -p tools/tillr-drain
+printf '\177ELF\002\001\001\000' > tools/tillr-drain/tillr-drain
+chmod 755 tools/tillr-drain/tillr-drain
+git add tools/tillr-drain/tillr-drain
+git -c user.name=stub -c user.email=stub@example.invalid commit -q -m "add binary"
+printf 'RESULT: done\n'`)
+	f := newLoopFixture(t, binAdapter)
+	installLoopTestDenyList(t, f.root)
+	fixtureAt(t, f.store, itemRecord("item_042", "in-queue"))
+	report := &strings.Builder{}
+	stage := passStager{laneRoot: f.laneRoot, fence: nil}
+	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
+
+	result, err := loop.Run(context.Background())
+	if err != nil {
+		t.Fatalf("the loop failed: %v", err)
+	}
+	if result.Stop != drain.StopQueueDrained {
+		t.Fatalf("the loop stopped %q (%s), want %q", result.Stop, result.Detail, drain.StopQueueDrained)
+	}
+	if result.Rejected < 1 || result.RefusedSteps[drain.RefusalFence] < 1 || result.Landed != 0 {
+		t.Fatalf("the loop rejected %d (fence=%d) and landed %d, want >= 1, >= 1 and 0", result.Rejected, result.RefusedSteps[drain.RefusalFence], result.Landed)
+	}
+	runs := lines(t, f.count)
+	if countMatching(runs, "gate --item") != 0 {
+		t.Fatalf("the gate judged a candidate that added an executable binary: %v", runs)
+	}
+	if countMatching(runs, "verdict") != 0 {
+		t.Fatalf("the pre-gate refusal recorded %d verdict(s), want none: %v", countMatching(runs, "verdict"), runs)
+	}
+	if !strings.Contains(report.String(), drain.ScopeEscape) || !strings.Contains(report.String(), "tools/tillr-drain/tillr-drain") {
+		t.Fatalf("the report does not name the escape and binary path: %s", report.String())
+	}
+}
+
 // refusalEvent is one `drain.refusal` the loop appended: the run it names and the step that
 // refused it.
 type refusalEvent struct {

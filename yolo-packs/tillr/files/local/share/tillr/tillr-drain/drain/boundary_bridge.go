@@ -100,6 +100,10 @@ func (l *Loop) denyListViolation(ctx context.Context, c Candidate) (string, erro
 	})
 }
 
+func (l *Loop) toolsBinaryViolation(ctx context.Context, c Candidate) (string, error) {
+	return boundary.ToolsBinaryViolation(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
+}
+
 func (l *Loop) measureCandidateSize(ctx context.Context, c Candidate) (candidateSize, error) {
 	return boundary.MeasureCandidateSize(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, c.BaseRef, l.candidateSizeLimitsSettings(), l.git)
 }

@@ -270,3 +270,58 @@ func defaultIdeaIntakeExists(ctx context.Context, storePath, itemID string) (boo
 	}
 	return count > 0, nil
 }
+
+// ToolsBinaryViolation refuses a candidate that adds or modifies an executable
+// binary file under tools/ (mode 100755 and classified as binary by Git).
+func ToolsBinaryViolation(
+	ctx context.Context,
+	worktree, baseSHA, headSHA string,
+	git func(ctx context.Context, dir string, args ...string) (string, error),
+) (string, error) {
+	if worktree == "" || baseSHA == "" || headSHA == "" || baseSHA == headSHA {
+		return "", nil
+	}
+	if git == nil {
+		git = BoundaryGit
+	}
+	raw, err := git(ctx, worktree, "diff", "--no-renames", "--raw", "-z", baseSHA, headSHA, "--", "tools/")
+	if err != nil {
+		return "", err
+	}
+	if raw == "" {
+		return "", nil
+	}
+	fields := strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
+	if len(fields)%2 != 0 {
+		return "", fmt.Errorf("unexpected Git raw diff output: %q", raw)
+	}
+	var execPaths []string
+	for i := 0; i < len(fields); i += 2 {
+		meta := strings.Fields(fields[i])
+		if len(meta) < 5 {
+			continue
+		}
+		newMode, status := meta[1], meta[4]
+		if status == "D" || newMode != "100755" {
+			continue
+		}
+		if p := fields[i+1]; p != "" {
+			execPaths = append(execPaths, p)
+		}
+	}
+	if len(execPaths) == 0 {
+		return "", nil
+	}
+	args := append([]string{"diff", "--no-renames", "--numstat", "-z", baseSHA, headSHA, "--"}, execPaths...)
+	numstat, err := git(ctx, worktree, args...)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range strings.Split(strings.TrimSuffix(numstat, "\x00"), "\x00") {
+		if strings.HasPrefix(entry, "-\t-\t") {
+			p := strings.TrimPrefix(entry, "-\t-\t")
+			return fmt.Sprintf("%s: %s is an executable binary under tools/", drainmodel.ReasonBoundaryScopeEscape, p), nil
+		}
+	}
+	return "", nil
+}

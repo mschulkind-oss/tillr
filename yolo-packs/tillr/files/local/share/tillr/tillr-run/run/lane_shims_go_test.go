@@ -2,6 +2,7 @@ package run
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -208,5 +209,68 @@ func TestGoShimRefusalNamesEvidenceReproduce(t *testing.T) {
 	}
 	if log := r.refusals(t); !strings.Contains(log, `"rule":"whole-suite"`) {
 		t.Errorf("refusal not logged to the pinned path: %q", log)
+	}
+}
+
+func TestGoShimRunsRealGoWhenMiseShimsFirstOnPATH(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		duplicateAfter bool
+	}{
+		{"mise first", false},
+		{"mise first and after lane shim", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLaneRig(t)
+			mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+			miseShims := filepath.Join(filepath.Dir(r.realBin), "miseshims")
+			// Simulate mise's shim fallback: `mise which go` exits 1 (inactive), and invoking
+			// the `go` symlink falls back to the next `go` on PATH while guarding against
+			// fallback recursion on the same tool in the same chain.
+			miseScript := `#!/bin/sh
+if [ "$1" = which ]; then
+    exit 1
+fi
+case "${__TEST_MISE_CHAIN:-}" in
+    *:go:*)
+        echo "mise ERROR shim fallback recursion detected for go" >&2
+        exit 1
+        ;;
+esac
+export __TEST_MISE_CHAIN="${__TEST_MISE_CHAIN:-}:go:"
+self_dir=$(cd "$(dirname "$0")" && pwd -P)
+seen_self=0
+IFS=:
+for d in $PATH; do
+    if [ "$d" = "$self_dir" ]; then
+        seen_self=1
+        continue
+    fi
+    [ "$seen_self" = 1 ] || continue
+    if [ -x "$d/go" ]; then
+        exec "$d/go" "$@"
+    fi
+done
+exit 1
+`
+			mustWrite(t, filepath.Join(miseShims, "mise"), miseScript, 0o755)
+			if err := os.Symlink("mise", filepath.Join(miseShims, "go")); err != nil {
+				t.Fatal(err)
+			}
+
+			shimBin := lookupEnvValue(r.env, "TILLR_SHIM_BIN")
+			pathValue := miseShims + ":" + shimBin
+			if tc.duplicateAfter {
+				pathValue += ":" + miseShims
+			}
+			pathValue += ":" + r.realBin + ":/usr/bin:/bin"
+
+			for _, shell := range []string{"/bin/sh", "bash"} {
+				out, errOut, code := r.run(t, []string{"PATH=" + pathValue}, shell, "-c", "go version")
+				if code != 0 || !strings.Contains(out, "real-go version") || strings.Contains(errOut, "shim fallback recursion detected") {
+					t.Errorf("%s %s: exit %d out %q err %q", tc.name, shell, code, out, errOut)
+				}
+			}
+		})
 	}
 }

@@ -154,3 +154,70 @@ func TestCandidateDenyListRefusesCommittedChangeToDeniedPath(t *testing.T) {
 		t.Fatalf("detail = %q, want boundary-scope-escape with entry and reason %q", detail, reason)
 	}
 }
+
+func TestToolsBinaryViolation(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		path     string
+		content  string
+		mode     os.FileMode
+		wantPath string
+	}{
+		{
+			name:     "executable binary under tools is refused",
+			path:     "tools/tillr-drain/tillr-drain",
+			content:  "\x7fELF\x02\x01\x01\x00binary",
+			mode:     0o755,
+			wantPath: "tools/tillr-drain/tillr-drain",
+		},
+		{
+			name:    "executable script under tools is allowed",
+			path:    "tools/gate/repo-gate",
+			content: "#!/bin/sh\necho ok\n",
+			mode:    0o755,
+		},
+		{
+			name:    "non-executable binary under tools is allowed",
+			path:    "tools/tillr-drain/testdata/blob.bin",
+			content: "\x7fELF\x02\x01\x01\x00binary",
+			mode:    0o644,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dir := scratchUnderDurable(t)
+			root := filepath.Join(dir, "repo")
+			if err := os.MkdirAll(root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, root, "init", "-q", "-b", "main")
+			runGit(t, root, "config", "user.name", "Fixture")
+			runGit(t, root, "config", "user.email", "fixture@example.invalid")
+			runGit(t, root, "commit", "--allow-empty", "-qm", "base")
+			base := runGit(t, root, "rev-parse", "HEAD")
+
+			full := filepath.Join(root, tc.path)
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(tc.content), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, root, "add", tc.path)
+			runGit(t, root, "commit", "-qm", "candidate")
+			head := runGit(t, root, "rev-parse", "HEAD")
+
+			detail, err := ToolsBinaryViolation(ctx, root, base, head, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantPath == "" {
+				if detail != "" {
+					t.Fatalf("unexpected violation: %q", detail)
+				}
+			} else if !strings.Contains(detail, tc.wantPath) || !strings.Contains(detail, drainmodel.ReasonBoundaryScopeEscape) {
+				t.Fatalf("detail = %q, want %q and %q", detail, drainmodel.ReasonBoundaryScopeEscape, tc.wantPath)
+			}
+		})
+	}
+}

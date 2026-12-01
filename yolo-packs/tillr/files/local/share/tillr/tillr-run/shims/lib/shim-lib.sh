@@ -47,11 +47,20 @@ shim__lane_dir() {
 # stops with "shim fallback recursion detected"; skipping it reaches the real program instead.
 shim__mise_inactive() {
     [ -L "$1" ] || return 1
-    case $(readlink "$1" 2>/dev/null) in
+    __m_link=$(readlink "$1" 2>/dev/null)
+    case $__m_link in
         mise | */mise) ;;
         *) return 1 ;;
     esac
-    __m_mise=$(command -v mise 2>/dev/null) || return 1
+    __m_mise=$(command -v mise 2>/dev/null) || {
+        case $__m_link in
+            /*) [ -x "$__m_link" ] && __m_mise=$__m_link || return 1 ;;
+            *)
+                __m_cand=$(dirname "$1")/$__m_link
+                [ -x "$__m_cand" ] && __m_mise=$__m_cand || return 1
+                ;;
+        esac
+    }
     "$__m_mise" which "$2" >/dev/null 2>&1 && return 1
     return 0
 }
