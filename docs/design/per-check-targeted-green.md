@@ -1,6 +1,6 @@
 ---
 title: "Per-check targeted green, scope-aware red_cap, and fail-fast targeted fixer re-proof"
-status: in-review
+status: accepted
 stage: DESIGN
 updated: 2026-12-01
 tags:
@@ -12,7 +12,7 @@ tags:
   - fixer
   - design
 summary: "Replaces global binary red/green trunk blocking with language-agnostic per-check green watermarks, scope-aware red_cap (disabled by default per owner direction), fail-fast targeted fixer verification, and a clean graduation path that preserves a global green summary without freezing unrelated work."
-next: "Rule OQ-TG1, OQ-TG2, OQ-TG3, and OQ-TG4 before enabling scope-aware red_cap or changing D-GR5 binary install; slices TG-B1, TG-B2, TG-B4, and TG-B5 can proceed once placed on the roadmap."
+next: "All four open questions (OQ-TG1 through OQ-TG4) are settled; build slices TG-B1 through TG-B6 are unblocked."
 depends-on:
   - ./landing-principles.md
   - ./trunk-repair-on-moving-trunk.md
@@ -46,7 +46,7 @@ vantage:
 
 **Start at** [Section 2](#2-per-check-targeted-green-watermarks-d-tg1-d-tg2) for per-check watermarks, [Section 3](#3-scope-aware-red_cap-d-tg3-d-tg4) for scope-aware `red_cap`, and [Section 4](#4-fail-fast-targeted-fixer-re-proof-d-tg5-d-tg6) for fail-fast fixer verification.
 
-**Needs your ruling:** [OQ-TG1](#OQ-TG1), [OQ-TG2](#OQ-TG2), [OQ-TG3](#OQ-TG3), [OQ-TG4](#OQ-TG4).
+**Needs your ruling:** None — [`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are settled.
 
 **Reads with:** [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (`D-TRM1`–`D-TRM4` and owner ruling [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) Option B), [`trunk-fixer-scoping-pre-dispatch-and-briefing.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing.md) (single-cause fixer scoping, pre-dispatch tip checks, and cross-fixer briefing), and [`docs/reference/gate.md`](../reference/gate.md) (`refs/tillr/green`, `D-GR2`, `D-GR5`, and the trunk fixer's gate).
 
@@ -254,67 +254,13 @@ By the designer's decision (`D-TG7`, which the owner may overturn), `refs/tillr/
 3. **Preserving after-merge landing velocity ([Landing Principles §2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch) and [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once)):**
    - Ordinary candidates whose actual scope overlaps no red check still run their fast pre-merge gate once, squash onto the moving trunk without waiting on other lanes or on the heavy proof, and land immediately.
    - Per-check watermark reads are local file reads outside `land.lock` (or a single atomic read inside `redcap.CheckScoped` when `red_cap.enabled == true`), adding negligible overhead and zero cross-lane lock contention at 10–20 lanes.
-4. **Binary deployment (`D-GR5`):** Remains bound to global `refs/tillr/green` unless the owner rules otherwise in [OQ-TG3](#OQ-TG3).
+4. **Binary deployment (`D-GR5`):** Remains bound to global `refs/tillr/green` per [`OQ-TG3`](#OQ-TG3).
 
 ---
 
 ## 6. Open questions
 
-1. 💬 **OQ-TG1: Should a failing repository-wide check block all landings, or only checks with a narrow scope?**
-
-   Some checks watch the entire repository instead of a specific directory, and any check can occasionally stall or error before producing a pass or fail result. If a repository-wide check is failing, treating it as overlapping every change prevents broken code from piling up, while ignoring stalled checks avoids freezing the queue when a runner has a transient hiccup. On the other hand, holding every change for one broad check brings back the global freeze we are trying to remove.
-
-   - **A — Block on failing repository-wide checks, never on stalled checks.** When a repository-wide check fails, hold all incoming changes under the landing cap until it passes; when any check stalls or errors without a result, let landings continue.
-   - **B — Exempt repository-wide checks from the landing cap.** Never hold landings for a check that watches the whole repository; require the check to declare or report a narrower directory scope before the landing cap applies to it.
-
-   <!-- vantage: question id=OQ-TG1 leaning="A (Block on failing repository-wide checks, never on stalled checks) — this keeps protection intact when a failure truly spans the repository without freezing work on runner errors." -->
-
-   _Leaning:_ A (Block on failing repository-wide checks, never on stalled checks) — this keeps protection intact when a failure truly spans the repository without freezing work on runner errors.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TG2: When the landing cap is enabled and a check stays red, should the loop only hold landings or also pause starting overlapping tasks?**
-
-   Once a failing check exceeds its landing limit, finished changes that touch its files must wait before merging. If the loop keeps starting new workers on overlapping tasks anyway, those tasks will be built and ready to land the moment the repair finishes, though they may need a rebase if the repair takes hours. Pausing new dispatches for overlapping tasks saves worker tokens while unrelated code and documentation tasks keep running.
-
-   - **A — Hold landings only.** Keep starting new workers for all tasks in parallel, and park finished overlapping changes at the landing step until the failing check turns green.
-   - **B — Also pause starting overlapping tasks.** Stop dispatching new workers for tasks whose planned directories overlap the capped failing check, while unrelated tasks keep running.
-
-   <!-- vantage: question id=OQ-TG2 leaning="A (Hold landings only) — keeping workers running avoids stalling the pipeline, and we can add dispatch pausing later if long-held branches waste noticeable tokens." -->
-
-   _Leaning:_ A (Hold landings only) — keeping workers running avoids stalling the pipeline, and we can add dispatch pausing later if long-held branches waste noticeable tokens.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-TG3: Should tool binary installs require the whole repository to be green, or allow per-binary check requirements?**
-
-   Today, building local tool binaries and automatically restarting the loop only happens from commits where every heavy check in the repository passed. Because all checks are bundled together, a failing documentation check blocks deploying a critical drain fix even when all drain tests pass on trunk. Allowing a smaller set of required checks per binary would let urgent tool fixes deploy sooner, at the cost of a slightly more complex release rule.
-
-   - **A — Keep requiring the whole repository to be green.** Install binaries and auto-restart the loop only from commits where every heavy check passes, with an optional override later if needed.
-   - **B — Allow per-binary required checks.** Let the repository declare which checks each binary depends on so a binary can install and restart as soon as its own checks pass.
-
-   <!-- vantage: question id=OQ-TG3 leaning="A (Keep requiring the whole repository to be green) — keeping one global bar for tool installs is simpler and safer by default, and we can add per-binary check lists if documentation failures frequently block drain fixes." -->
-
-   _Leaning:_ A (Keep requiring the whole repository to be green) — keeping one global bar for tool installs is simpler and safer by default, and we can add per-binary check lists if documentation failures frequently block drain fixes.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-TG4: While the landing cap is disabled by default, should the watcher alert you when one check stays red too long?**
-
-   Per your direction on December 1, the scope-aware landing cap starts disabled so we can observe how quickly the queue heals itself without holding work. While it is off, overlapping changes still run the failing check before landing and wait behind the active fixer if they fail. Without a cap, though, a chronically red check could linger unnoticed unless the monitoring watcher raises a per-check alert.
-
-   - **A — Keep the cap manual and add a watcher alert.** Leave the landing cap turned off unless enabled in policy, and emit a per-check alert when a single check stays red for more than 30 minutes or 5 overlapping landings.
-   - **B — Keep the cap manual with no extra alert.** Leave the landing cap turned off unless enabled in policy, and rely on existing trunk-lag alerts without adding a per-check warning.
-
-   <!-- vantage: question id=OQ-TG4 leaning="A (Keep the cap manual and add a watcher alert) — this gives clear visibility when one check is stuck without automatically blocking landings." -->
-
-   _Leaning:_ A (Keep the cap manual and add a watcher alert) — this gives clear visibility when one check is stuck without automatically blocking landings.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
@@ -323,20 +269,24 @@ By the designer's decision (`D-TG7`, which the owner may overturn), `refs/tillr/
 Each slice is scoped to one testable unit of work with targeted tests in the same commit (and `just pack-sync` for any `tools/tillr*` change):
 
 1. **`TG-B1` — Per-check watermark ledger (`D-TG1`, `D-TG2`):** Add `check-watermarks.json` schema, pure `AdvanceWatermark` / `ScopesOverlap` / carry-forward logic, migration from `refs/tillr/green` + `heavy-progress.json` + `heavy.json`, and single-writer updates in `HeavyRunner` on each check completion and fixer/revert proof. No open questions block this slice.
-2. **`TG-B2` — Derived global green summary and per-check `unprovedBaseNotice` / `tillr-view` (`D-TG7`):** Derive `refs/tillr/green` from `check-watermarks.json`, scope `unprovedBaseNotice` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) to predicted item scope, and add the per-check watermark table to `tillr-view`. No open questions block this slice (binary install stays on global `refs/tillr/green` until [OQ-TG3](#OQ-TG3) is ruled).
-3. **`TG-B3` — Scope-aware `red_cap` policy and `CheckScoped` (`D-TG3`, `D-TG4`):** Parse optional `red_cap` (`enabled: false` default) in [`redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go), implement `CheckScoped` in [`redcap/cap.go`](../../tools/tillr-drain/redcap/cap.go) counting only scope-overlapping landings, extend `redcap.Hold` with `OverlappingChecks`/`OverlappingPaths`/`FixerItems`, and wire per-check hold release in [`drain/red_cap.go`](../../tools/tillr-drain/drain/red_cap.go) and `tillr-view waiting`. Waits on [OQ-TG1](#OQ-TG1) and [OQ-TG2](#OQ-TG2) for whole-tree/dispatch edge policy.
+2. **`TG-B2` — Derived global green summary and per-check `unprovedBaseNotice` / `tillr-view` (`D-TG7`, [`OQ-TG3`](#OQ-TG3)):** Derive `refs/tillr/green` from `check-watermarks.json`, scope `unprovedBaseNotice` in [`stage.go`](../../tools/tillr-drain/drain/stage.go) to predicted item scope, keep binary install on global `refs/tillr/green`, and add the per-check watermark table to `tillr-view`. No open questions block this slice.
+3. **`TG-B3` — Scope-aware `red_cap` policy and `CheckScoped` (`D-TG3`, `D-TG4`, [`OQ-TG1`](#OQ-TG1), [`OQ-TG2`](#OQ-TG2)):** Parse optional `red_cap` (`enabled: false` default) in [`redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go), implement `CheckScoped` in [`redcap/cap.go`](../../tools/tillr-drain/redcap/cap.go) counting only scope-overlapping landings (treating whole-tree checks as overlapping all items only when `status == "red"`, never `"unknown"`, and holding landings only without pausing parallel worker dispatch), extend `redcap.Hold` with `OverlappingChecks`/`OverlappingPaths`/`FixerItems`, and wire per-check hold release in [`drain/red_cap.go`](../../tools/tillr-drain/drain/red_cap.go) and `tillr-view waiting`. No open questions block this slice.
 4. **`TG-B4` — Targeted-first, fail-fast fixer verification (`D-TG5`):** Reorder trunk fixer candidate verification in [`drain/fixer_gate.go`](../../tools/tillr-drain/drain/fixer_gate.go) to run Phase 1 (targeted checks, sorted narrowest/recently-failed first, stopping on first `Fail` or `Unavailable`) before Phase 2 (ordinary pre-merge gate). No open questions block this slice.
 5. **`TG-B5` — Language-agnostic runner hint protocol (`D-TG6`) and `tillr-gate shards` opt-in:** Export `TILLR_GATE_FAIL_FAST=1` and `TILLR_GATE_PRIORITY_UNITS` from fixer check execution in `tillr-drain` / `tillr-gate`, and opt [`tools/tillr-gate/shards`](../../tools/tillr-gate/shards/) into priority unit scheduling and fail-fast shard cancellation. No open questions block this slice.
-6. **`TG-B6` — Per-check lag watch rule and optional `red_cap` advisory:** Update [`trunk-proof-lag.toml`](../../tools/tillr-watch/rules/trunk-proof-lag.toml) for per-check lag visibility and optional advisory. Advisory behavior waits on [OQ-TG4](#OQ-TG4).
+6. **`TG-B6` — Per-check lag watch rule and `red_cap` advisory ([`OQ-TG4`](#OQ-TG4)):** Update [`trunk-proof-lag.toml`](../../tools/tillr-watch/rules/trunk-proof-lag.toml) for per-check lag visibility and emit a per-check alert when a single check stays red past 30 minutes or 5 overlapping landings while keeping `red_cap` manual. No open questions block this slice.
 
 ---
 
 ## Decision Ledger
 
-All `D-TG*` rows below are **the designer's decisions (from a 2026-12-01 request), not owner rulings**, and the owner may overturn any of them.
+Owner rulings [`OQ-TG1`](#OQ-TG1) through [`OQ-TG4`](#OQ-TG4) are recorded below. All `D-TG*` rows below are **the designer's decisions (from a 2026-12-01 request), not owner rulings**, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-TG1"></a>[`OQ-TG1`](#OQ-TG1) | **Owner ruling (Option A).** Treat whole-tree checks as overlapping all items only when status is `red` (never when `unknown`), and rely on declared `reads` plus `observed_reads` hints to keep scopes narrow. | 2026-12-01, owner | [Section 3.2](#32-per-check-cap-evaluation-and-scope-matching-d-tg4), [Section 7](#7-follow-on-build-slices) | No |
+| <a id="OQ-TG2"></a>[`OQ-TG2`](#OQ-TG2) | **Owner ruling (Option A).** Hold landings only and keep parallel worker execution running; revisit pre-dispatch pausing only if token waste on long-held overlapping lanes is measured. | 2026-12-01, owner | [Section 3.2](#32-per-check-cap-evaluation-and-scope-matching-d-tg4), [Section 7](#7-follow-on-build-slices) | No |
+| <a id="OQ-TG3"></a>[`OQ-TG3`](#OQ-TG3) | **Owner ruling (Option A).** Keep requiring the whole repository (`refs/tillr/green`) to be green for tool binary installs and loop auto-restarts; add per-binary check lists later only if documentation failures frequently block drain fixes. | 2026-12-01, owner | [Section 5](#5-clean-graduation-path-and-global-green-summary-d-tg7), [Section 7](#7-follow-on-build-slices) | No |
+| <a id="OQ-TG4"></a>[`OQ-TG4`](#OQ-TG4) | **Owner ruling (Option A).** Keep `red_cap` manual (disabled by default) and add a per-check watcher alert when one check stays red for more than 30 minutes or 5 overlapping landings. | 2026-12-01, owner | [Section 7](#7-follow-on-build-slices) | No |
 | `D-TG1` | `[designer]` Maintain an authoritative single-writer per-check watermark ledger (`<git-common-dir>/tillr-gate/check-watermarks.json`) updated by loop-lock-authorized `HeavyRunner` on each check completion, with carry-forward across disjoint landings and rewrite survival. | 2026-12-01 | [Section 2.1](#21-authoritative-per-check-watermark-ledger-d-tg1) | No |
 | `D-TG2` | `[designer]` Resolve check scopes strictly via language-agnostic declared `reads` and optional runner-emitted `observed_reads` path prefixes, with zero language-specific parsers in tillr core. | 2026-12-01 | [Section 2.2](#22-language-agnostic-file-scope-resolution-d-tg2) | No |
 | `D-TG3` | `[designer]` Add optional `red_cap` policy block to `config/tillr/gate-policy.json` defaulting to `enabled: false` and supporting only scope-aware per-check enforcement when enabled. | 2026-12-01 | [Section 3.1](#31-policy-configuration--disabled-by-default-d-tg3) | No |
