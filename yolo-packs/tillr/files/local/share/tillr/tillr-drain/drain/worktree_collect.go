@@ -217,6 +217,9 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					busyItems[w.Decision.ItemID] = true
 					inUse[w.Decision.ItemID] = true
 				}
+				if !w.Done && w.Decision.RunRequest.RunID != "" {
+					activeRunIDs[w.Decision.RunRequest.RunID] = true
+				}
 			}
 			if faults, fErr := ReadItemFaults(r); fErr != nil {
 				return fErr
@@ -233,18 +236,21 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 			}
 
-			roRows, err := queryEndedLaneRows(r, `SELECT item_id FROM read_only_runs WHERE settled = 0`)
+			roRows, err := queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
 			if err != nil {
 				return err
 			}
 			for roRows.Next() {
-				var id string
-				if err := roRows.Scan(&id); err != nil {
+				var id, runID string
+				if err := roRows.Scan(&id, &runID); err != nil {
 					roRows.Close()
 					return err
 				}
 				busyItems[id] = true
 				inUse[id] = true
+				if runID != "" {
+					activeRunIDs[runID] = true
+				}
 			}
 			if err := roRows.Err(); err != nil {
 				roRows.Close()
@@ -287,24 +293,19 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 				laneID := entry.Name()
 				if drainmodel.IsPoolLaneName(laneID) {
-					if inUse[laneID] {
-						continue
-					}
 					for _, ps := range l.scanPoolScratchEntries(laneID) {
-						if leasedRunIDs[ps.runID] || activeRunIDs[ps.runID] {
-							continue
-						}
 						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
 						if l.dirHasLiveChildProcess(runScratchPath) {
 							continue
 						}
-						var itemID, runState string
-						var finishedAt, startedAt int64
-						runErr := queryEndedLaneRow(r,
-							`SELECT COALESCE(item_id, ''), state, COALESCE(finished_at, 0), COALESCE(started_at, 0) FROM runs WHERE run_id = ?`,
-							ps.runID,
-						).Scan(&itemID, &runState, &finishedAt, &startedAt)
-						if runErr == sql.ErrNoRows {
+						collectable, orphaned, itemID, runState, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						if runErr != nil {
+							return runErr
+						}
+						if !collectable {
+							continue
+						}
+						if orphaned {
 							// Per docs/design/tillr-vocabulary.md §3.3 ("State that already exists"),
 							// per-run scratch under a pool lane with no run record is collectable.
 							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
@@ -315,16 +316,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 							})
 							continue
 						}
-						if runErr != nil {
-							return runErr
-						}
-						if runState != run.StateExited && runState != run.StateFailedToStart && runState != run.StateTimedOut {
-							continue
-						}
-						lastActive := finishedAt
-						if lastActive == 0 {
-							lastActive = startedAt
-						}
+						_ = runState
 						if itemID == "" {
 							poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 								laneID:       ps.lane,
@@ -370,21 +362,45 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 				if l.dirHasLiveChildProcess(l.laneDirPath(laneID)) {
 					inUse[laneID] = true
-					continue
-				}
-				if inUse[laneID] {
-					continue
 				}
 				itemID := laneID
-				if !busyItems[itemID] {
+				if !inUse[laneID] && !busyItems[itemID] {
 					live, err := itemHasLiveOrInterruptedNode(r, itemID, leasedRunIDs, activeRunIDs)
 					if err != nil {
 						return err
 					}
 					if live {
 						inUse[laneID] = true
-						continue
 					}
+				}
+				if inUse[laneID] {
+					var state string
+					itemErr := queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+					if itemErr != nil && itemErr != sql.ErrNoRows {
+						return itemErr
+					}
+					for _, ps := range l.scanItemScratchEntries(laneID) {
+						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
+						if l.dirHasLiveChildProcess(runScratchPath) {
+							continue
+						}
+						collectable, _, _, _, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						if runErr != nil {
+							return runErr
+						}
+						if !collectable {
+							continue
+						}
+						poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+							laneID:       ps.lane,
+							itemID:       itemID,
+							itemState:    state,
+							latestRunID:  ps.runID,
+							poolSub:      ps.sub,
+							lastActiveAt: lastActive,
+						})
+					}
+					continue
 				}
 				var state, waitingOn string
 				err = queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
@@ -421,6 +437,32 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					latestRunID:  latestRunID,
 					waitReason:   waitReason,
 					lastActiveAt: lastActive,
+				}
+				if waitReason == "" {
+					for _, ps := range l.scanItemScratchEntries(laneID) {
+						if ps.runID == latestRunID {
+							continue
+						}
+						runScratchPath := filepath.Join(l.laneDirPath(ps.lane), ps.sub, ps.runID)
+						if l.dirHasLiveChildProcess(runScratchPath) {
+							continue
+						}
+						collectable, _, _, _, psLastActive, psErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						if psErr != nil {
+							return psErr
+						}
+						if !collectable {
+							continue
+						}
+						poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
+							laneID:       ps.lane,
+							itemID:       itemID,
+							itemState:    state,
+							latestRunID:  ps.runID,
+							poolSub:      ps.sub,
+							lastActiveAt: psLastActive,
+						})
+					}
 				}
 			}
 			return nil
@@ -842,8 +884,76 @@ func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandi
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, err)
 		return false
 	}
-	l.recordIdleWorktreeCollected(ctx, c.itemID, c.laneID, c.waitReason, []string{c.poolSub + "/" + c.latestRunID}, c.bytes)
+	l.recordIdleWorktreeCollected(ctx, c.itemID, c.laneID, c.waitReason, []string{filepath.ToSlash(c.poolSub) + "/" + c.latestRunID}, c.bytes)
 	return true
+}
+
+func (l *Loop) scanItemScratchEntries(lane string) []poolScratchEntry {
+	out := l.scanPoolScratchEntries(lane)
+	dir := l.laneDirPath(lane)
+	nodeEntries, err := os.ReadDir(filepath.Join(dir, "nodes"))
+	if err != nil {
+		return out
+	}
+	for _, ne := range nodeEntries {
+		if !ne.IsDir() || strings.HasPrefix(ne.Name(), ".") {
+			continue
+		}
+		for _, sub := range []string{"scratch", "durable"} {
+			relSub := filepath.Join("nodes", ne.Name(), sub)
+			entries, err := os.ReadDir(filepath.Join(dir, relSub))
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+					continue
+				}
+				out = append(out, poolScratchEntry{lane: lane, sub: relSub, runID: e.Name()})
+			}
+		}
+	}
+	return out
+}
+
+func isEndedRunScratchCollectable(r *store.Reader, runID string, leasedRunIDs, activeRunIDs map[string]bool) (collectable, orphaned bool, itemID, runState string, lastActiveAt int64, err error) {
+	if leasedRunIDs[runID] || activeRunIDs[runID] {
+		return false, false, "", "", 0, nil
+	}
+	var finishedAt, startedAt int64
+	runErr := queryEndedLaneRow(r,
+		`SELECT COALESCE(item_id, ''), state, COALESCE(finished_at, 0), COALESCE(started_at, 0) FROM runs WHERE run_id = ?`,
+		runID,
+	).Scan(&itemID, &runState, &finishedAt, &startedAt)
+	if runErr == sql.ErrNoRows {
+		return true, true, "", "", 0, nil
+	}
+	if runErr != nil {
+		return false, false, "", "", 0, runErr
+	}
+	if runState != run.StateExited && runState != run.StateFailedToStart && runState != run.StateTimedOut {
+		return false, false, "", "", 0, nil
+	}
+	var liveNodeRuns int
+	if err := queryEndedLaneRow(r,
+		`SELECT COUNT(*) FROM node_runs WHERE run_id = ? AND (outcome = '' OR outcome = 'running' OR outcome = 'interrupted')`,
+		runID,
+	).Scan(&liveNodeRuns); err != nil {
+		return false, false, "", "", 0, err
+	}
+	if liveNodeRuns > 0 {
+		return false, false, "", "", 0, nil
+	}
+	if open, err := resumeUnfinished(r, runID); err != nil {
+		return false, false, "", "", 0, err
+	} else if open {
+		return false, false, "", "", 0, nil
+	}
+	lastActive := finishedAt
+	if lastActive == 0 {
+		lastActive = startedAt
+	}
+	return true, false, itemID, runState, lastActive, nil
 }
 
 func (l *Loop) recordIdleWorktreeCollected(ctx context.Context, itemID, laneID, reason string, deleted []string, freedBytes int64) {

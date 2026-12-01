@@ -457,3 +457,74 @@ func TestWorktreeCollectPoolLaneEndedRunScratch(t *testing.T) {
 		t.Errorf("expected %s to be preserved in RunDir: %v", landingOfferFile, err)
 	}
 }
+
+func TestWorktreeCollectInUseItemEndedRunScratchOverBudget(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t)
+	l, _ := newWorktreeCollectTestLoop(t, f)
+	l.cfg.WorktreeCountOverride = 10
+	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024 // 100 MiB: under budget initially
+
+	itemID := "item-running"
+	_, wtRunning, scAttempt3, _, _ := stageFixtureItemDir(t, f, itemID, "run-attempt-3")
+	itemDir := filepath.Dir(wtRunning)
+	scAttempt1 := filepath.Join(itemDir, "scratch", "run-attempt-1")
+	scAttempt2Paused := filepath.Join(itemDir, "durable", "run-attempt-2-paused")
+
+	writeCollectFile(t, filepath.Join(scAttempt1, "big.bin"), strings.Repeat("a", 64*1024))
+	writeCollectFile(t, filepath.Join(scAttempt1, landingOfferFile), `{"call_id":"call-1","result":"done"}`+"\n")
+	writeCollectFile(t, filepath.Join(scAttempt2Paused, "paused.bin"), strings.Repeat("b", 1024))
+	writeCollectFile(t, filepath.Join(scAttempt3, "live.bin"), strings.Repeat("c", 1024))
+
+	now := time.Now().UnixMilli()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-attempt-3' WHERE lane_id=?`, itemID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE runs SET state='running', finished_at=0 WHERE run_id='run-attempt-3'`); err != nil {
+			return err
+		}
+		for _, r := range []struct {
+			runID, state string
+			finishedAt   int64
+		}{
+			{"run-attempt-1", run.StateExited, now - 60_000},
+			{"run-attempt-2-paused", run.StatePaused, 0},
+		} {
+			if _, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,event_seq) VALUES(?,?,?,?,?,?,?,?)`,
+				r.runID, itemID, itemID, "fixture", r.state, now-120_000, r.finishedAt, 1); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+
+	// Under budget: ended run's scratch is retained.
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees (under budget): %v", err)
+	}
+	if _, err := os.Stat(scAttempt1); err != nil {
+		t.Fatalf("expected ended run scratch %s to remain under budget: %v", scAttempt1, err)
+	}
+
+	// Tighten disk budget so total lane size exceeds the budget.
+	l.cfg.WorktreeDiskBudgetOverride = 32 * 1024 // 32 KiB
+	snap, err := l.collectIdleWorktrees(ctx)
+	if err != nil {
+		t.Fatalf("collectIdleWorktrees (over budget): %v", err)
+	}
+	if _, err := os.Stat(scAttempt1); !os.IsNotExist(err) {
+		t.Errorf("expected ended run scratch %s to be collected when over budget, stat err=%v", scAttempt1, err)
+	}
+	for _, kept := range []string{wtRunning, scAttempt3, scAttempt2Paused} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Errorf("expected %s to remain: %v", kept, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(RunDir(f.root, "run-attempt-1"), landingOfferFile)); err != nil {
+		t.Errorf("expected %s to be preserved in RunDir: %v", landingOfferFile, err)
+	}
+	if snap.TotalBytes > l.cfg.WorktreeDiskBudgetOverride {
+		t.Errorf("expected TotalBytes <= %d after collecting ended scratch, got %d", l.cfg.WorktreeDiskBudgetOverride, snap.TotalBytes)
+	}
+}
