@@ -142,3 +142,68 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 		})
 	}
 }
+
+func TestLaneReleasedHeldCandidateDoesNotConsumeFreeLane(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b", "item-c")
+	plans := mustPlan(t, l)
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	dB := plans[0].decision
+	if ok, _, err := l.applyPlan(context.Background(), plans[0], base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("dispatch item-a: %v / %v", ok, err)
+	}
+	dir := l.laneDirPath(dB.LaneID)
+	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
+	path := l.lanePath(dB.LaneID)
+	writeForkFile(t, filepath.Join(path, "candidate.txt"), "candidate\n")
+	runGit(t, path, "add", "candidate.txt")
+	runGit(t, path, "commit", "-qm", "candidate")
+	head := runGit(t, path, "rev-parse", "HEAD")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET judge_mode = 'agent' WHERE item_id = ?`, dB.ItemID); err != nil {
+			return err
+		}
+		if err := applyTerminal(tx, run.Record{
+			RunID: dB.RunRequest.RunID, ItemID: dB.ItemID, LaneID: dB.LaneID, Backend: "fixture",
+			State: run.StateExited, ExitCode: countPtr(0),
+			StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		}); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, candidateReadyKind, dB.RunRequest.RunID, Candidate{
+			ItemID: dB.ItemID, LaneID: dB.LaneID, RunID: dB.RunRequest.RunID,
+			Worktree: path, BaseSHA: base, HeadSHA: head,
+		}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return applyTerminal(tx, run.Record{
+			RunID: judgeRunID(dB.RunRequest.RunID), ItemID: dB.ItemID, LaneID: dB.LaneID, Backend: "fixture",
+			State:     run.StatePaused,
+			StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339),
+			ArtifactRefs: []run.ArtifactRef{},
+		})
+	})
+	// Occupy lane-1 with item-b and take lane-1 out of rotation so item-a has
+	// laneOut=true, LaneBusyByOther=true, and pausedBlocked=true while lane-2 is free.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{RunID: "run-item-b-a1", ItemID: "item-b", Backend: "fixture"}, "lane-1", l.cfg.Now())
+		return err
+	})
+	l.cfg.Lanes = []string{"lane-2", "lane-3"}
+
+	plans = mustPlan(t, l)
+	byItem := map[string]Decision{}
+	for _, p := range plans {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem["item-a"]; d.Action != ActionHold || d.Reason != ReasonNoLane {
+		t.Fatalf("item-a = %+v, want ActionHold/%s", d, ReasonNoLane)
+	}
+	if d := byItem["item-b"]; d.Action != ActionDispatch || d.LaneID != "lane-2" {
+		t.Fatalf("item-b = %+v, want ActionDispatch on lane-2", d)
+	}
+	if d := byItem["item-c"]; d.Action != ActionDispatch || d.LaneID != "lane-3" {
+		t.Fatalf("item-c = %+v, want ActionDispatch on lane-3", d)
+	}
+}

@@ -1517,71 +1517,6 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				allowSelf := work.Ready || decision.WorkflowRestart || decision.Action == ActionJudge
 				forkHolder, _ = p.forkHeldByItem(fork, item.ItemID, allowSelf)
 			}
-			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" {
-				if detachedNode {
-					// A released first node has no staged state to resume. Keep the
-					// selected request, but stage it fresh on the newly assigned lane.
-					decision.WorkflowRestart = false
-				}
-				isCommand := isCommandDecision(decision) || (decision.Action == ActionJudge && item.JudgeMode != "agent")
-				runKey := ""
-				if decision.RunRequest != nil {
-					runKey = decision.RunRequest.RunID
-				}
-				exclReason, exclDeferred := "", ""
-				if isDispatch(decision) || decision.Action == ActionJudge {
-					exclReason, exclDeferred = p.exclusiveStartHold(item.ItemID, item.Exclusive)
-				}
-				var lane string
-				isMechanic := isMechanicDecision(decision, item)
-				slotOpen := exclReason == "" && p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
-				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.runningAgentLimit > 0)
-				wtBound, wtMover := false, ""
-				if slotOpen && !isCommand {
-					wtBound, wtMover = p.worktreeBoundReached(item.ItemID)
-				}
-				ok := slotOpen && !wtBound
-				if ok {
-					lane, ok = p.freeLaneForItem(item.ItemID, item.Express)
-					if !ok && decision.Action == ActionJudge {
-						if itemOrder == nil {
-							itemOrder = make(map[string]int, len(items))
-							for i, row := range items {
-								itemOrder[row.ItemID] = i
-							}
-						}
-						lane, ok = p.freeLaneOverLaterReservation(item.Express, itemOrder, idx)
-					}
-				}
-				if !ok {
-					if exclReason != "" {
-						decision.Action, decision.Reason, decision.To = ActionHold, exclReason, ""
-						decision.DeferredBy = exclDeferred
-					} else if wtBound {
-						decision.Action, decision.Reason, decision.To = ActionHold, ReasonWorktreeBound, ""
-						decision.DeferredBy = wtMover
-					} else if limitFull {
-						decision.Action, decision.Reason, decision.To = ActionHold, ReasonAgentLimit, ""
-						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
-					} else {
-						decision.Action, decision.Reason, decision.To = ActionHold, ReasonNoLane, ""
-					}
-				} else {
-					decision.LaneID = lane
-					req := *decision.RunRequest
-					req.LaneID = lane
-					decision.RunRequest = &req
-					if p.captureStart == nil {
-						if p.needsNewWorktree(item.ItemID) {
-							p.plannedNewWorktrees++
-						}
-						p.assigned[lane] = true
-						p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
-						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
-					}
-				}
-				identifyDecision(&decision)
-			}
 			if err == nil && work.Decision.Workflow != nil && !work.BoundaryFailed {
 				// Settle a completed node before holding the next one: its result is
 				// already work done, not a new dispatch. An unmet dependency holds the
@@ -1645,6 +1580,75 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				}
 				decision.From, decision.To = from, ""
 				decision.Action, decision.Reason = ActionHold, ReasonNoLane
+				identifyDecision(&decision)
+			}
+			// Assign a replacement lane only after every hold check (including
+			// candidatePathHolder and pausedBlocked) has settled: assigning first
+			// would leave the lane marked p.assigned when a later hold converts
+			// ActionJudge into ActionHold, starving later items of that free lane.
+			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && !decision.WorkflowRelease && forkHolder == "" {
+				if detachedNode {
+					// A released first node has no staged state to resume. Keep the
+					// selected request, but stage it fresh on the newly assigned lane.
+					decision.WorkflowRestart = false
+				}
+				isCommand := isCommandDecision(decision) || (decision.Action == ActionJudge && item.JudgeMode != "agent")
+				runKey := ""
+				if decision.RunRequest != nil {
+					runKey = decision.RunRequest.RunID
+				}
+				exclReason, exclDeferred := "", ""
+				if isDispatch(decision) || decision.Action == ActionJudge {
+					exclReason, exclDeferred = p.exclusiveStartHold(item.ItemID, item.Exclusive)
+				}
+				var lane string
+				isMechanic := isMechanicDecision(decision, item)
+				slotOpen := exclReason == "" && p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
+				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.runningAgentLimit > 0)
+				wtBound, wtMover := false, ""
+				if slotOpen && !isCommand {
+					wtBound, wtMover = p.worktreeBoundReached(item.ItemID)
+				}
+				ok := slotOpen && !wtBound
+				if ok {
+					lane, ok = p.freeLaneForItem(item.ItemID, item.Express)
+					if !ok && decision.Action == ActionJudge {
+						if itemOrder == nil {
+							itemOrder = make(map[string]int, len(items))
+							for i, row := range items {
+								itemOrder[row.ItemID] = i
+							}
+						}
+						lane, ok = p.freeLaneOverLaterReservation(item.Express, itemOrder, idx)
+					}
+				}
+				if !ok {
+					if exclReason != "" {
+						decision.Action, decision.Reason, decision.To = ActionHold, exclReason, ""
+						decision.DeferredBy = exclDeferred
+					} else if wtBound {
+						decision.Action, decision.Reason, decision.To = ActionHold, ReasonWorktreeBound, ""
+						decision.DeferredBy = wtMover
+					} else if limitFull {
+						decision.Action, decision.Reason, decision.To = ActionHold, ReasonAgentLimit, ""
+						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
+					} else {
+						decision.Action, decision.Reason, decision.To = ActionHold, ReasonNoLane, ""
+					}
+				} else {
+					decision.LaneID = lane
+					req := *decision.RunRequest
+					req.LaneID = lane
+					decision.RunRequest = &req
+					if p.captureStart == nil {
+						if p.needsNewWorktree(item.ItemID) {
+							p.plannedNewWorktrees++
+						}
+						p.assigned[lane] = true
+						p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
+						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
+					}
+				}
 				identifyDecision(&decision)
 			}
 			if !(work.LaneReleased || laneOut) && decision.Action == ActionJudge && item.JudgeMode == "agent" && !decision.WorkflowRelease && !item.Express && !isExpressLane(decision.LaneID) && !strings.HasPrefix(decision.LaneID, "desk-") && p.pausedReserved[item.ItemID] == "" {
