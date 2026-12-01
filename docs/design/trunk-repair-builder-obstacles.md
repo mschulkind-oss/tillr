@@ -38,7 +38,7 @@ vantage:
 
 **Needs your ruling:** [OQ-TRB1](#OQ-TRB1), [OQ-TRB2](#OQ-TRB2).
 
-**Reads with:** [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`conflictPathHolder`), and [drain suite trunk recovery](./drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
+**Reads with:** [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`conflictPathHolder`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
 
 ---
 
