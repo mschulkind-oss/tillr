@@ -1,0 +1,451 @@
+package drain
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+// S1: A failed designer resume holds as resume-failed carrying the harness's error
+// words and session ID while preserving the recorded designer session.
+func TestFailedDesignerResumeHoldsInsteadOfReplacing(t *testing.T) {
+	f, l, _ := commentFixture(t, "")
+	dir := t.TempDir()
+	transcript := filepath.Join(dir, "designer.jsonl")
+	writeForkFile(t, transcript, "designer-turn-1\n")
+	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	adapter := filepath.Join(dir, "run-fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(adapter, 0755); err != nil {
+		t.Fatal(err)
+	}
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter, Model: "fixture-model"}
+
+	const sessionID = "11111111-1111-4111-8111-111111111111"
+	lifetime := 3600
+	putDesigner(t, f, lastDesigner{
+		Document:             "docs/design/example.md",
+		SessionID:            sessionID,
+		Backend:              "fixture",
+		Model:                "fixture-model",
+		Transcript:           transcript,
+		LastRequest:          l.cfg.Now().Add(-time.Minute).Format(time.RFC3339Nano),
+		CacheLifetimeSeconds: &lifetime,
+	})
+	number := 1
+	server := stubReview(t, &number)
+	defer server.Close()
+	id := takeFixtureComment(t, f, server.URL)
+
+	var p plannedApplication
+	for _, cand := range mustPlan(t, l) {
+		if cand.decision.ItemID == id {
+			p = cand
+			break
+		}
+	}
+	if p.decision.DesignerSessionID != sessionID || !strings.HasPrefix(p.decision.DesignerReason, "resumed-") {
+		t.Fatalf("expected resumed designer plan, got %+v", p.decision)
+	}
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if ok, _, err := l.applyPlan(context.Background(), p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("applyPlan: ok=%v err=%v", ok, err)
+	}
+	logFile := filepath.Join(t.TempDir(), "resume.log")
+	writeForkFile(t, logFile, `{"type":"message_end","message":{"role":"assistant","stopReason":"error","content":[]}}`+"\n")
+	rec := run.Record{
+		RunID:        p.decision.RunRequest.RunID,
+		ItemID:       id,
+		LaneID:       p.decision.LaneID,
+		Backend:      "fixture",
+		State:        run.StateExited,
+		ExitCode:     countPtr(1),
+		StderrTail:   "Agent is already processing",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "log", Ref: logFile}},
+	}
+	outcome := l.settle(context.Background(), p.decision, rec, "", base, "tick", l.cfg.Now(), &LoopResult{}, nil, nil, false)
+	if outcome.err != nil || outcome.stop != "" {
+		t.Fatalf("settle failed resume: %+v", outcome)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		fault, ok := faults[id]
+		if !ok || fault.Reason != ReasonResumeFailed {
+			t.Fatalf("expected %s fault, got (%v, %+v)", ReasonResumeFailed, ok, fault)
+		}
+		if !strings.Contains(fault.Detail, sessionID) || !strings.Contains(fault.Detail, "Agent is already processing") {
+			t.Fatalf("fault detail missing session ID or harness error words: %q", fault.Detail)
+		}
+		d, err := readDesigner(r, "docs/design/example.md")
+		if err != nil || d == nil || d.SessionID != sessionID {
+			t.Fatalf("recorded designer session was not preserved: %+v %v", d, err)
+		}
+		return nil
+	})
+	rule := holdrules.For(ReasonResumeFailed)
+	if rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+		t.Fatalf("unexpected holdrule for %s: %+v", ReasonResumeFailed, rule)
+	}
+}
+
+// S3 & S5: Missing/unreadable designer transcript holds as session-lost naming the path,
+// and unreadable adapter pause-kind refuses the dispatch naming the file.
+func TestDesignerTranscriptLostAndPauseKindUnreadableHold(t *testing.T) {
+	for _, mode := range []string{"missing-transcript", "unreadable-transcript", "unreadable-pause-kind"} {
+		t.Run(mode, func(t *testing.T) {
+			f, l, _ := commentFixture(t, "")
+			dir := t.TempDir()
+			transcript := filepath.Join(dir, "designer.jsonl")
+			writeForkFile(t, transcript, "transcript\n")
+			pauseKind := filepath.Join(dir, "pause-kind")
+			writeForkFile(t, pauseKind, run.PauseAtGap+"\n")
+			adapter := filepath.Join(dir, "run-fixture")
+			writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
+			if err := os.Chmod(adapter, 0755); err != nil {
+				t.Fatal(err)
+			}
+			l.cfg.Policy.Backends["fixture"] = Backend{Adapter: adapter, Model: "fixture-model"}
+
+			switch mode {
+			case "missing-transcript":
+				if err := os.Remove(transcript); err != nil {
+					t.Fatal(err)
+				}
+			case "unreadable-transcript":
+				if err := os.Chmod(transcript, 0000); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(transcript, 0644) })
+			case "unreadable-pause-kind":
+				if err := os.Remove(pauseKind); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lifetime := 3600
+			putDesigner(t, f, lastDesigner{
+				Document:             "docs/design/example.md",
+				SessionID:            "11111111-1111-4111-8111-111111111111",
+				Backend:              "fixture",
+				Model:                "fixture-model",
+				Transcript:           transcript,
+				LastRequest:          l.cfg.Now().Add(-time.Minute).Format(time.RFC3339Nano),
+				CacheLifetimeSeconds: &lifetime,
+			})
+			number := 1
+			server := stubReview(t, &number)
+			defer server.Close()
+			id := takeFixtureComment(t, f, server.URL)
+
+			var got Decision
+			for _, cand := range mustPlan(t, l) {
+				if cand.decision.ItemID == id {
+					got = cand.decision
+					break
+				}
+			}
+			if got.Action != ActionHold || got.RunRequest != nil {
+				t.Fatalf("expected ActionHold without RunRequest, got %+v", got)
+			}
+			if mode == "unreadable-pause-kind" {
+				if !strings.HasPrefix(got.Reason, ReasonAdapterRefused) || !strings.Contains(got.Reason, pauseKind) {
+					t.Fatalf("expected %s naming %s, got %q", ReasonAdapterRefused, pauseKind, got.Reason)
+				}
+			} else {
+				if !strings.HasPrefix(got.Reason, ReasonSessionLost) || !strings.Contains(got.Reason, transcript) {
+					t.Fatalf("expected %s naming %s, got %q", ReasonSessionLost, transcript, got.Reason)
+				}
+				if rule := holdrules.For(got.Reason); rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+					t.Fatalf("unexpected holdrule for %q: %+v", got.Reason, rule)
+				}
+			}
+		})
+	}
+}
+
+// S6: Loop startup refuses an adapter that declares compaction without an executable compact program.
+func TestLoopStartupRefusesNonExecutableCompactDeclaration(t *testing.T) {
+	_, l := designSeatFixture(t)
+	dir := t.TempDir()
+	adapter := filepath.Join(dir, "run-fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(adapter, 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	compact := filepath.Join(dir, "compact")
+	writeForkFile(t, compact, "#!/bin/sh\nexit 0\n")
+	if err := os.Chmod(compact, 0644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := l.cfg
+	cfg.Policy = &Policy{
+		DefaultBackend: "fixture",
+		Backends:       map[string]Backend{"fixture": {Adapter: adapter, Model: "fixture-model"}},
+	}
+	if _, err := NewLoop(cfg); err == nil || !strings.Contains(err.Error(), compact) {
+		t.Fatalf("NewLoop accepted non-executable compact: err=%v", err)
+	}
+	if err := os.Chmod(compact, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewLoop(cfg); err != nil {
+		t.Fatalf("NewLoop rejected executable compact: %v", err)
+	}
+}
+
+// S7: workerSessionReason separates no-worker-session from session-lost.
+func TestWorkerSessionReasonSplitsNotOwedFromLost(t *testing.T) {
+	dir := t.TempDir()
+	adapter := filepath.Join(dir, "run-fixture")
+	writeForkFile(t, adapter, "#!/bin/sh\nexit 0\n")
+	writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
+	req := &run.Request{Backend: "fixture", Command: []string{adapter}}
+
+	if got := workerSessionReason(nil, req); got != "no-worker-session" {
+		t.Fatalf("nil WorkerSession = %q, want no-worker-session", got)
+	}
+	if got := workerSessionReason(&WorkerSession{LaneDir: dir}, req); got != "no-worker-session" {
+		t.Fatalf("empty SessionID = %q, want no-worker-session", got)
+	}
+
+	ws := &WorkerSession{SessionID: "11111111-1111-4111-8111-111111111111", LaneDir: dir, Backend: "fixture", Route: req.Route()}
+	if got := workerSessionReason(ws, req); got != ReasonSessionLost {
+		t.Fatalf("missing session-id = %q, want %s", got, ReasonSessionLost)
+	}
+	writeForkFile(t, filepath.Join(dir, SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
+	if got := workerSessionReason(ws, req); got != ReasonSessionLost {
+		t.Fatalf("mismatched session-id = %q, want %s", got, ReasonSessionLost)
+	}
+	if err := os.Chmod(filepath.Join(dir, SessionIDFile), 0000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, SessionIDFile), 0644) })
+	if got := workerSessionReason(ws, req); got != ReasonSessionLost {
+		t.Fatalf("unreadable session-id = %q, want %s", got, ReasonSessionLost)
+	}
+}
+
+// S10: captureWorkerSession and captureLandedWorkerSession read each fact from one
+// authoritative source and hold candidate-record-incomplete when any is missing.
+func TestCaptureWorkerSessionRequiresSingleAuthoritativeSources(t *testing.T) {
+	for _, missing := range []string{"session-id", "item-base", "worker-head"} {
+		t.Run("captureWorkerSession/"+missing, func(t *testing.T) {
+			f, l, first, base := returnedSessionFixture(t, RefusalGate)
+			runID := first.decision.RunRequest.RunID
+			lane := first.decision.LaneID
+			target := l.laneTarget(lane)
+			head := runGit(t, target, "rev-parse", "HEAD")
+
+			// Clear any item fault recorded during fixture setup if needed; here we call captureWorkerSession directly.
+			switch missing {
+			case "session-id":
+				// Even though laneDir still has SessionIDFile, RunDir is the single source.
+				if err := os.Remove(filepath.Join(RunDir(f.root, runID), SessionIDFile)); err != nil {
+					t.Fatal(err)
+				}
+			case "item-base":
+				// Even though laneDir still has BaseSHAFile, ItemBaseSHAFile is the single source.
+				if err := os.Remove(filepath.Join(l.laneDirPath(lane), ItemBaseSHAFile)); err != nil {
+					t.Fatal(err)
+				}
+			case "worker-head":
+				head = ""
+			}
+			c := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head, Request: first.decision.RunRequest}
+			got, err := l.captureWorkerSession(context.Background(), c)
+			if !errors.Is(err, errItemFaultHeld) || got != nil {
+				t.Fatalf("captureWorkerSession(%s) = (%+v, %v), want errItemFaultHeld", missing, got, err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				fault, ok := faults["item-a"]
+				if !ok || fault.Reason != ReasonCandidateRecordIncomplete {
+					t.Fatalf("expected %s fault, got (%v, %+v)", ReasonCandidateRecordIncomplete, ok, fault)
+				}
+				return nil
+			})
+		})
+
+		t.Run("captureLandedWorkerSession/"+missing, func(t *testing.T) {
+			f, l, first, base := returnedSessionFixture(t, RefusalGate)
+			runID := first.decision.RunRequest.RunID
+			lane := first.decision.LaneID
+			target := l.laneTarget(lane)
+			head := runGit(t, target, "rev-parse", "HEAD")
+			runDir := RunDir(f.root, runID)
+			writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+			writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+
+			switch missing {
+			case "session-id":
+				if err := os.Remove(filepath.Join(runDir, SessionIDFile)); err != nil {
+					t.Fatal(err)
+				}
+			case "item-base":
+				if err := os.Remove(filepath.Join(runDir, ItemBaseSHAFile)); err != nil {
+					t.Fatal(err)
+				}
+			case "worker-head":
+				head = ""
+			}
+			c := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head, Request: first.decision.RunRequest}
+			got, err := l.captureLandedWorkerSession(context.Background(), c)
+			if !errors.Is(err, errItemFaultHeld) || got != nil {
+				t.Fatalf("captureLandedWorkerSession(%s) = (%+v, %v), want errItemFaultHeld", missing, got, err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				fault, ok := faults["item-a"]
+				if !ok || fault.Reason != ReasonCandidateRecordIncomplete {
+					t.Fatalf("expected %s fault, got (%v, %+v)", ReasonCandidateRecordIncomplete, ok, fault)
+				}
+				return nil
+			})
+		})
+	}
+	rule := holdrules.For(ReasonCandidateRecordIncomplete)
+	if rule.Class != "needs you" || !strings.Contains(rule.Mover, "operator") {
+		t.Fatalf("unexpected holdrule for %s: %+v", ReasonCandidateRecordIncomplete, rule)
+	}
+}
+
+func TestPlannedBuildVerifyNamedCandidateLandsWithoutVerifySessionID(t *testing.T) {
+	f, l, base := plannedFixture(t)
+	steps := &quickWaySteps{workflowSteps: base, mode: "normal"}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 8; i++ {
+		graphPass(t, l, result)
+	}
+	if base.gates != 1 || result.Landed != 1 {
+		t.Fatalf("gates=%d landed=%d result=%+v", base.gates, result.Landed, result)
+	}
+	var workRunID, verifyRunID string
+	var landingCount int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT run_id FROM node_runs WHERE item_id='item-a' AND node_id='work' ORDER BY attempt DESC LIMIT 1`).Scan(&workRunID); err != nil {
+			return err
+		}
+		if err := r.QueryRow(`SELECT run_id FROM node_runs WHERE item_id='item-a' AND node_id='verify' ORDER BY attempt DESC LIMIT 1`).Scan(&verifyRunID); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT COUNT(*) FROM landings WHERE item_id='item-a' AND run_id=?`, verifyRunID).Scan(&landingCount)
+	})
+	if landingCount != 1 {
+		t.Fatalf("landings for verify run %s = %d, want 1", verifyRunID, landingCount)
+	}
+	if _, err := os.Stat(filepath.Join(RunDir(f.root, verifyRunID), SessionIDFile)); !os.IsNotExist(err) {
+		t.Fatalf("verify run dir %s unexpectedly has %s (err=%v)", verifyRunID, SessionIDFile, err)
+	}
+	if id, err := ReadSessionID(RunDir(f.root, workRunID)); err != nil || id == "" {
+		t.Fatalf("work run dir %s missing %s: id=%q err=%v", workRunID, SessionIDFile, id, err)
+	}
+}
+
+func TestCaptureLandedWorkerSessionVerifyNamedCandidate(t *testing.T) {
+	newVerifyCandidate := func(t *testing.T) (refusalLoopFixture, *Loop, Candidate, string, string) {
+		t.Helper()
+		f, l, first, base := returnedSessionFixture(t, RefusalGate)
+		writerRunID := first.decision.RunRequest.RunID
+		lane := first.decision.LaneID
+		target := l.laneTarget(lane)
+		head := runGit(t, target, "rev-parse", "HEAD")
+		writerDir := RunDir(f.root, writerRunID)
+		writeForkFile(t, filepath.Join(writerDir, BaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(writerDir, ItemBaseSHAFile), base+"\n")
+		writerSession, err := ReadSessionID(writerDir)
+		if err != nil || writerSession == "" {
+			t.Fatalf("ReadSessionID(%s): %q %v", writerDir, writerSession, err)
+		}
+		verifyRunID := writerRunID + "-verify"
+		c := Candidate{
+			ItemID:  "item-a",
+			LaneID:  lane,
+			RunID:   verifyRunID,
+			BaseSHA: base,
+			HeadSHA: head,
+			Writers: []JudgeWriter{{NodeID: "work", RunID: writerRunID, SessionID: writerSession, Backend: first.decision.RunRequest.Backend, Route: first.decision.RunRequest.Route()}},
+		}
+		return f, l, c, writerRunID, writerSession
+	}
+
+	t.Run("lands-reading-writer-run", func(t *testing.T) {
+		_, l, c, writerRunID, writerSession := newVerifyCandidate(t)
+		got, err := l.captureLandedWorkerSession(context.Background(), c)
+		if err != nil {
+			t.Fatalf("captureLandedWorkerSession: %v", err)
+		}
+		if got == nil || got.RunID != writerRunID || got.SessionID != writerSession {
+			t.Fatalf("got = %+v, want RunID=%s SessionID=%s", got, writerRunID, writerSession)
+		}
+	})
+
+	for _, missing := range []string{"session-id", "item-base", "dispatch-record", "worker-head"} {
+		t.Run("missing/"+missing, func(t *testing.T) {
+			f, l, c, writerRunID, _ := newVerifyCandidate(t)
+			writerDir := RunDir(f.root, writerRunID)
+			var wantDetail string
+			switch missing {
+			case "session-id":
+				if err := os.Remove(filepath.Join(writerDir, SessionIDFile)); err != nil {
+					t.Fatal(err)
+				}
+				wantDetail = "missing worker session ID"
+			case "item-base":
+				if err := os.Remove(filepath.Join(writerDir, ItemBaseSHAFile)); err != nil {
+					t.Fatal(err)
+				}
+				wantDetail = "missing whole-item base"
+			case "dispatch-record":
+				missingDispatchRunID := writerRunID + "-no-dispatch"
+				missingDispatchDir := RunDir(f.root, missingDispatchRunID)
+				if err := os.MkdirAll(missingDispatchDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				writeForkFile(t, filepath.Join(missingDispatchDir, SessionIDFile), c.Writers[0].SessionID+"\n")
+				writeForkFile(t, filepath.Join(missingDispatchDir, ItemBaseSHAFile), c.BaseSHA+"\n")
+				c.Writers[0].RunID = missingDispatchRunID
+				wantDetail = "missing dispatch record"
+			case "worker-head":
+				c.HeadSHA = ""
+				c.WorkerHeadSHA = ""
+				wantDetail = "missing worker head"
+			}
+			got, err := l.captureLandedWorkerSession(context.Background(), c)
+			if !errors.Is(err, errItemFaultHeld) || got != nil {
+				t.Fatalf("captureLandedWorkerSession(%s) = (%+v, %v), want errItemFaultHeld", missing, got, err)
+			}
+			fixtureRead(t, f, func(r *store.Reader) error {
+				faults, err := ReadItemFaults(r)
+				if err != nil {
+					return err
+				}
+				fault, ok := faults["item-a"]
+				if !ok || fault.Reason != ReasonCandidateRecordIncomplete {
+					t.Fatalf("expected %s fault, got (%v, %+v)", ReasonCandidateRecordIncomplete, ok, fault)
+				}
+				if !strings.Contains(fault.Detail, wantDetail) {
+					t.Fatalf("fault detail = %q, want substring %q", fault.Detail, wantDetail)
+				}
+				return nil
+			})
+		})
+	}
+}

@@ -103,6 +103,7 @@ func revertedItemFixture(t *testing.T) (*Loop, refusalLoopFixture, string, strin
 	}
 	writeForkFile(t, filepath.Join(RunDir(f.root, id), SessionIDFile), session+"\n")
 	writeForkFile(t, filepath.Join(RunDir(f.root, id), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(RunDir(f.root, id), ItemBaseSHAFile), base+"\n")
 	stamp := l.cfg.Now().Format(time.RFC3339)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return applyTerminal(tx, run.Record{

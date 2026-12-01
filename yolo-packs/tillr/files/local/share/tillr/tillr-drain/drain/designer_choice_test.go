@@ -16,11 +16,12 @@ import (
 
 func TestDesignerDispatchChoices(t *testing.T) {
 	at := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
-	for _, reason := range []string{"no-designer", "cannot-resume", "seat-changed", "transcript-missing", "resumed-warm", "resumed-expired", "resumed-compacted"} {
+	for _, reason := range []string{"no-designer", "cannot-resume", "pause-kind-unreadable", "seat-changed", "session-lost", "resumed-warm", "resumed-expired", "resumed-compacted"} {
 		t.Run(reason, func(t *testing.T) {
 			dir := t.TempDir()
 			transcript := filepath.Join(dir, "session.jsonl")
 			writeForkFile(t, transcript, "transcript")
+			writeForkFile(t, filepath.Join(dir, "pause-kind"), run.PauseAtGap+"\n")
 			writeForkFile(t, filepath.Join(dir, "compact"), "#!/bin/sh\n")
 			if err := os.Chmod(filepath.Join(dir, "compact"), 0755); err != nil {
 				t.Fatal(err)
@@ -36,19 +37,29 @@ func TestDesignerDispatchChoices(t *testing.T) {
 				d.Backend = "old-pi"
 				d.Model = "other"
 				d.Transcript = "missing"
+			case "pause-kind-unreadable":
+				if err := os.Remove(filepath.Join(dir, "pause-kind")); err != nil {
+					t.Fatal(err)
+				}
 			case "seat-changed":
 				d.Model = "other"
 				d.Transcript = "missing"
-			case "transcript-missing":
+			case "session-lost":
 				d.Transcript = "missing"
 			case "resumed-warm":
 				d.LastRequest = at.Add(-time.Minute).Format(time.RFC3339Nano)
 			case "resumed-expired":
 				tokens = 40000
 			}
-			session, got := chooseDesigner(d, &req, at, req.Command[0])
+			session, got, holdReason := chooseDesignerChecked(d, &req, at, req.Command[0])
 			if got != reason || (session == "old-session") != (reason == "resumed-warm" || reason == "resumed-expired" || reason == "resumed-compacted") {
-				t.Fatalf("%s %s", session, got)
+				t.Fatalf("%s %s (hold=%q)", session, got, holdReason)
+			}
+			if reason == "session-lost" && !strings.Contains(holdReason, "missing") {
+				t.Fatalf("session-lost hold = %q, want transcript path", holdReason)
+			}
+			if reason == "pause-kind-unreadable" && !strings.Contains(holdReason, filepath.Join(dir, "pause-kind")) {
+				t.Fatalf("pause-kind-unreadable hold = %q, want pause-kind path", holdReason)
 			}
 		})
 	}
@@ -61,8 +72,10 @@ func TestDesignerLifetimeAndNoCompactAdapter(t *testing.T) {
 			tokens := 50000
 			file := filepath.Join(t.TempDir(), "session")
 			writeForkFile(t, file, "old")
+			adapterDir := t.TempDir()
+			writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
 			d := &lastDesigner{SessionID: "old", Backend: "fixture", Model: "model", Transcript: file, LastRequest: at.Format(time.RFC3339Nano), CacheLifetimeSeconds: &lifetime, ContextTokens: &tokens}
-			req := run.Request{Backend: "fixture", Command: []string{filepath.Join(t.TempDir(), "adapter"), "--model", "model"}}
+			req := run.Request{Backend: "fixture", Command: []string{filepath.Join(adapterDir, "adapter"), "--model", "model"}}
 			_, reason := chooseDesigner(d, &req, at.Add(time.Duration(delta)*time.Second), req.Command[0])
 			want := "resumed-expired"
 			if delta < lifetime {

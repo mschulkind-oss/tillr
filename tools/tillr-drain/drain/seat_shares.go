@@ -55,9 +55,13 @@ func selectSeatDispatch(tx *store.Tx, d *Decision, p *Policy, shut map[string]bo
 	if d.Designer != nil {
 		adapter := ""
 		if d.Designer.Backend != "" {
-			adapter = p.Backends[d.Designer.Backend].Adapter
+			adapter = resolveAdapterPath(p.Root, p.Backends[d.Designer.Backend].Adapter)
 		}
-		d.DesignerSessionID, d.DesignerReason = chooseDesigner(d.Designer, d.RunRequest, at, adapter)
+		var holdReason string
+		d.DesignerSessionID, d.DesignerReason, holdReason = chooseDesignerChecked(d.Designer, d.RunRequest, at, adapter)
+		if holdReason != "" {
+			return false, Usagef("%s", holdReason)
+		}
 	}
 	if _, err := tx.Exec(`DELETE FROM seat_waiting_choices WHERE run_id=?`, old.RunID); err != nil {
 		return false, err

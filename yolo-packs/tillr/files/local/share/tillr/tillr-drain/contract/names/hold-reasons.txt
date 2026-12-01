@@ -12,6 +12,7 @@ blocked
 blocker-landing-not-on-trunk
 boundary-scope-escape
 candidate-no-op
+candidate-record-incomplete
 candidate-record-mismatch
 capacity
 command-fault
@@ -94,6 +95,7 @@ repeating-call
 report-missing
 restaged: the earlier run's base lacked what made the item ready
 restarted in a fresh session: the earlier session repeated one identical call
+resume-failed
 retry-judged
 retry-stale
 retry-unjudged
@@ -106,6 +108,7 @@ run-processes-live
 run-unjudged
 seat-degraded
 seat-unmapped
+session-lost
 settle-failed
 shared-path-held
 split-call-design

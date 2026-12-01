@@ -2,7 +2,6 @@ package drain
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,7 @@ import (
 func TestReturnedWorkerGoneHarnessSession(t *testing.T) {
 	f, l, _, base := returnedSessionFixture(t, RefusalGate)
 	p := mustPlan(t, l)[0]
-	p.decision.RunRequest.Command = []string{continuationShell(t), "-c", `if [ "$TILLR_SESSION_MODE" = resume ]; then echo 'session not found'; exit 1; fi
+	p.decision.RunRequest.Command = []string{continuationShell(t), "-c", `if [ "$TILLR_SESSION_MODE" = resume ]; then echo 'session not found' >&2; exit 1; fi
 case "$(cat ../brief.md)" in *"fixture refusal"*"documents.log"*) ;; *) exit 72 ;; esac
 printf 'second\n' > candidate.txt
 git add candidate.txt
@@ -29,35 +28,23 @@ git commit -qm replacement
 	}
 	outcome := l.settle(context.Background(), d, rec, log, base, "tick", l.cfg.Now(), &LoopResult{}, nil, nil, false)
 	if outcome.err != nil || outcome.stop != "" {
-		t.Fatalf("replacement: %+v", outcome)
+		t.Fatalf("hold resume-failed: %+v", outcome)
 	}
-	if steps.gates != 1 || steps.lands != 1 {
-		t.Fatalf("replacement not settled: gates=%d lands=%d", steps.gates, steps.lands)
+	if steps.gates != 0 || steps.lands != 0 {
+		t.Fatalf("failed resume replaced instead of held: gates=%d lands=%d", steps.gates, steps.lands)
+	}
+	session, err := ReadSessionID(l.laneDirPath("lane-1"))
+	if err != nil || session != "11111111-1111-4111-8111-111111111111" {
+		t.Fatalf("session was not preserved: %q %v", session, err)
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
-		events, err := r.Events(0)
+		faults, err := ReadItemFaults(r)
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, e := range events {
-			if e.Kind != dispatchStartedKind {
-				continue
-			}
-			var w pendingWork
-			if err := json.Unmarshal(e.Payload, &w); err != nil {
-				return err
-			}
-			if w.Decision.WorkerSessionReason != "resume-failed" {
-				continue
-			}
-			found = true
-			if w.Decision.RunRequest.SessionTurn || w.Decision.Returned == nil || w.Decision.Returned.Cause != RefusalGate {
-				t.Errorf("fallback lost evidence: %+v", w)
-			}
-		}
-		if !found {
-			t.Error("replacement decision did not record resume-failed")
+		fault, ok := faults["item-a"]
+		if !ok || fault.Reason != ReasonResumeFailed || !strings.Contains(fault.Detail, "11111111-1111-4111-8111-111111111111") || !strings.Contains(fault.Detail, "session not found") {
+			t.Fatalf("expected resume-failed fault with session and error words, got (%v, %+v)", ok, fault)
 		}
 		return nil
 	})
