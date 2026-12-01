@@ -2,6 +2,8 @@ package drain
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -144,4 +146,173 @@ func TestSerialNodeUnreadTwiceIsRestartedOnceThenRefused(t *testing.T) {
 	if after := pendingForTest(t, f, d.ItemID).Decision; after.RunRequest.RunID != second.RunID {
 		t.Fatalf("a third run was dispatched: %s", after.RunRequest.RunID)
 	}
+}
+
+func classifyFixture(t *testing.T) (refusalLoopFixture, *Loop) {
+	t.Helper()
+	f, l, _ := workflowLoopFixture(t, "")
+	l.cfg.Policy.Seats["classify"] = "fixture"
+	if err := os.Mkdir(filepath.Join(f.root, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "bin/pi-forks.list"), "upstream/pi patch/pi\n")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1',seat='build' WHERE item_id='item-a'`)
+		return err
+	})
+	return f, l
+}
+
+func TestClassifyStepWithValidDeliveryAndNoResultLineAdvances(t *testing.T) {
+	f, l := classifyFixture(t)
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlanItem(t, l, "item-a")
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{p.decision}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage: len=%d err=%v", len(staged), err)
+	}
+	d := staged[0]
+	outDir := nodeOutputsDir(f.root, d.RunRequest.RunID)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(outDir, deliveryOutput), `{"kind":"repo","write_paths":["briefs/item-a.md"]}`)
+
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(0),
+		StartedAt: "2026-12-01T00:00:00Z", FinishedAt: "2026-12-01T00:00:26Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+	if handled, err := l.settleNode(ctx, d, rec, "Classified as repo with one write path.\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+	next := pendingForTest(t, f, d.ItemID).Decision
+	if next.WorkflowRestart || next.UnreadReportRestart {
+		t.Fatalf("unexpected restart after valid delivery output: %+v", next)
+	}
+	if next.NodeIndex != 1 || next.Workflow.Stages[next.NodeIndex].ID != "work" {
+		t.Fatalf("next node = %d (%s), want index 1 (work)", next.NodeIndex, next.Workflow.Stages[next.NodeIndex].ID)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		deliveries, err := readDeliveries(r)
+		if err != nil {
+			return err
+		}
+		got := deliveries[d.ItemID]
+		if got.Kind != "repo" || len(got.WritePaths) != 1 || got.WritePaths[0] != "briefs/item-a.md" {
+			t.Errorf("recorded delivery = %+v, want kind=repo write_paths=[briefs/item-a.md]", got)
+		}
+		return nil
+	})
+}
+
+func TestReadOnlyStepUnreadRestartStartsNewSessionWithStepBrief(t *testing.T) {
+	f, l := classifyFixture(t)
+	transcript := filepath.Join(t.TempDir(), "session.jsonl")
+	writeForkFile(t, transcript, "{}\n")
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlanItem(t, l, "item-a")
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{p.decision}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage first run: len=%d err=%v", len(staged), err)
+	}
+	d := staged[0]
+	firstSession, err := ReadSessionID(RunDir(f.root, d.RunRequest.RunID))
+	if err != nil || firstSession == "" {
+		t.Fatalf("first session = %q, err=%v", firstSession, err)
+	}
+
+	reportPath := filepath.Join(t.TempDir(), "report.md")
+	writeForkFile(t, reportPath, "Incomplete answer without result line.\n")
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
+		Route: d.RunRequest.Route(), State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(0),
+		StartedAt: "2026-12-01T00:00:00Z", FinishedAt: "2026-12-01T00:00:26Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}, {Kind: "transcript", Ref: transcript}},
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+	if handled, err := l.settleNode(ctx, d, rec, "Incomplete answer without result line.\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+	restarted := pendingForTest(t, f, d.ItemID).Decision
+	if !restarted.WorkflowRestart || !restarted.UnreadReportRestart {
+		t.Fatalf("expected unread-report restart, got %+v", restarted)
+	}
+	stagedRestart, err := l.stageDispatches(ctx, []Decision{restarted}, base, &LoopResult{})
+	if err != nil || len(stagedRestart) != 1 {
+		t.Fatalf("stage restarted run: len=%d err=%v", len(stagedRestart), err)
+	}
+	nextReq := stagedRestart[0].RunRequest
+	if nextReq.SessionTurn || nextReq.Resume || nextReq.ResumePrompt != "" {
+		t.Fatalf("restarted read-only step resumed earlier session: SessionTurn=%v Resume=%v ResumePrompt=%q", nextReq.SessionTurn, nextReq.Resume, nextReq.ResumePrompt)
+	}
+	nextSession, err := ReadSessionID(RunDir(f.root, nextReq.RunID))
+	if err != nil || nextSession == "" {
+		t.Fatalf("next session = %q, err=%v", nextSession, err)
+	}
+	if nextSession == firstSession {
+		t.Fatalf("restarted read-only step reused session %q, want a new session", nextSession)
+	}
+	briefBytes, err := os.ReadFile(filepath.Join(RunDir(f.root, nextReq.RunID), BriefFile))
+	if err != nil {
+		t.Fatalf("read restarted brief: %v", err)
+	}
+	brief := string(briefBytes)
+	if !strings.Contains(brief, "Classify delivery from the item's words and repository.") {
+		t.Fatalf("restarted brief missing step task: %s", brief)
+	}
+}
+
+func TestClassifyStepWithoutDeliveryOrResultLineIsUnreadReport(t *testing.T) {
+	f, l := classifyFixture(t)
+	ctx := context.Background()
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	p := mustPlanItem(t, l, "item-a")
+	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	staged, err := l.stageDispatches(ctx, []Decision{p.decision}, base, &LoopResult{})
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("stage: len=%d err=%v", len(staged), err)
+	}
+	d := staged[0]
+	rec := run.Record{
+		RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture",
+		State: run.StateExited, EndCause: run.EndNormalExit, ExitCode: code(0),
+		StartedAt: "2026-12-01T00:00:00Z", FinishedAt: "2026-12-01T00:00:26Z",
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+
+	if handled, err := l.settleNode(ctx, d, rec, "Thinking out loud without a result line.\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("settleNode = (%v, %v), want (true, nil)", handled, err)
+	}
+	restarted := pendingForTest(t, f, d.ItemID).Decision
+	if !restarted.WorkflowRestart || !restarted.UnreadReportRestart || restarted.NodeIndex != 0 {
+		t.Fatalf("expected unread-report restart at classify node, got %+v", restarted)
+	}
+}
+
+func mustPlanItem(t *testing.T, l *Loop, itemID string) plannedApplication {
+	t.Helper()
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID == itemID {
+			if p.decision.Action != ActionDispatch || p.decision.Workflow == nil {
+				t.Fatalf("plan for %s = action=%s reason=%s workflow=%v, want dispatch with workflow", itemID, p.decision.Action, p.decision.Reason, p.decision.Workflow != nil)
+			}
+			return p
+		}
+	}
+	t.Fatalf("missing plan for %s", itemID)
+	return plannedApplication{}
 }

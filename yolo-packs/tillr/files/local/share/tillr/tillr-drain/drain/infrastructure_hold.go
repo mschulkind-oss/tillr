@@ -126,6 +126,9 @@ func (l *Loop) stageInfrastructureSession(ctx context.Context, d *Decision, spec
 	if d.InfrastructureFrom == "" || d.RunRequest.SessionTurn {
 		return nil
 	}
+	if d.UnreadReportRestart && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "read_only" {
+		return nil
+	}
 	var rec *run.Record
 	if err := l.readStore(ctx, func(r *store.Reader) error {
 		var err error

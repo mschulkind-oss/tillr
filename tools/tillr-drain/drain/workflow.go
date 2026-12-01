@@ -802,7 +802,18 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	noChangeAllowed := footer == "no_change" && l.allowsNoChangeDecision(d)
-	if stage.Kind == "agent" && !offered && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
+	classificationValid := false
+	if stage.Kind == "agent" && !offered && classificationNode(stage) && !readableFooter(footer) && !noChangeAllowed &&
+		rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 0 &&
+		rec.EndCause != run.EndRepeatingCall && classifyDecisionAttempt(d, rec, log) == AttemptAnswered {
+		if arts, outErr := checkNodeOutputs(l.cfg.Root, d); outErr == nil {
+			if _, delErr := classifyDelivery(l.cfg.Root, arts, quickWay); delErr == nil {
+				classificationValid = true
+				footer = "done"
+			}
+		}
+	}
+	if stage.Kind == "agent" && !offered && !classificationValid && (agentReportMissing(rec) || (effectiveAccess == "write" && !l.nonLanding && rec.Backend != "command" && l.bareRetryOverKeptWork(ctx, d, head, nodeBase, base))) {
 		// An exit-zero agent run with no report is a refusal to its builder, never a read
 		// of the raw log and never a settle-failed fault (D-JL38).
 		if classifyDecisionAttempt(d, rec, log) != AttemptInfrastructure {
