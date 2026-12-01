@@ -181,3 +181,66 @@ func TestWatchWaitUnsettledReminderAndFooter(t *testing.T) {
 		t.Fatalf("settled alert must not remind: code=%d out=%q err=%q", code, &out, &stderr)
 	}
 }
+
+func TestWatchStatusReopenedShowsOpenedAndUnsettledAt(t *testing.T) {
+	s, rules := fixture(t, false)
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	openedAt := now.Add(-5 * time.Hour)
+	reopenedAt := now.Add(-10 * time.Minute)
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(
+			alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+			opened_seq, opened_at, unsettled_at, last_observed_seq, last_observed_at, bundle_json, variables_json,
+			settlement_state
+		) VALUES (
+			'alrt-reopened', 'refusals', 'item-r', 1, 'open', 'warning', 'fp-r',
+			1, ?, ?, 2, ?, '{}', '{"item_id":"item-r"}', 'uninvestigated'
+		)`,
+			openedAt.UnixMilli(), reopenedAt.UnixMilli(), reopenedAt.UnixMilli(),
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"status", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status: code=%d stderr=%q", code, &stderr)
+	}
+	text := out.String()
+	wantOpened := "opened=" + openedAt.Format(time.RFC3339Nano)
+	wantUnsettledAt := "unsettled_at=" + reopenedAt.Format(time.RFC3339Nano)
+	if !strings.Contains(text, wantOpened) {
+		t.Fatalf("status missing first opening time %q:\n%s", wantOpened, text)
+	}
+	if !strings.Contains(text, wantUnsettledAt) {
+		t.Fatalf("status missing unsettled_at %q:\n%s", wantUnsettledAt, text)
+	}
+	if !strings.Contains(text, "unsettled_for=10m") {
+		t.Fatalf("status should count unsettled_for from reopening (10m):\n%s", text)
+	}
+
+	out.Reset()
+	if code := run(ctx, []string{"status", "--json", "--store", s.Path(), "--rules", rules, "--no-shipped-rules"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --json: code=%d stderr=%q", code, &stderr)
+	}
+	var report struct {
+		Alerts []struct {
+			ID           string `json:"alert_id"`
+			Opened       string `json:"opened"`
+			UnsettledAt  string `json:"unsettled_at"`
+			UnsettledFor string `json:"unsettled_for"`
+		} `json:"alerts"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal status JSON: %v\n%s", err, &out)
+	}
+	if len(report.Alerts) != 1 ||
+		report.Alerts[0].Opened != openedAt.Format(time.RFC3339Nano) ||
+		report.Alerts[0].UnsettledAt != reopenedAt.Format(time.RFC3339Nano) ||
+		report.Alerts[0].UnsettledFor != "10m" {
+		t.Fatalf("unexpected JSON alerts: %+v", report.Alerts)
+	}
+}

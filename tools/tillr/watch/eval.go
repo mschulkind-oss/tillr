@@ -57,6 +57,7 @@ func init() {
 		{"silence_id", "TEXT"},
 		{"escalated_to", "TEXT"},
 		{"last_reminded_at", "INTEGER"},
+		{"unsettled_at", "INTEGER"},
 		{"triage_state", "TEXT NOT NULL DEFAULT 'untriaged'"},
 		{"triage_outcome", "TEXT"},
 		{"triage_outcome_kind", "TEXT"},
@@ -101,6 +102,7 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
  condition_fingerprint TEXT NOT NULL,
  opened_seq INTEGER NOT NULL,
  opened_at INTEGER NOT NULL,
+ unsettled_at INTEGER,
  last_observed_seq INTEGER NOT NULL,
  last_observed_at INTEGER NOT NULL,
  observation_count INTEGER NOT NULL DEFAULT 1,
@@ -2003,6 +2005,10 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
 		cols := []string{"alert_id", "rule_id", "subject_key", "episode_num", "state", "severity", "condition_fingerprint", "opened_seq", "opened_at", "last_observed_seq", "last_observed_at"}
 		epState := "open"
 		if sil != nil {
@@ -2010,6 +2016,11 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 		}
 		vals := []any{id, r.ID, key, previous + 1, epState, r.Severity, newest.fingerprint, newest.Seq, now.UnixMilli(), newest.Seq, now.UnixMilli()}
 		placeholders := []string{"?", "?", "?", "?", "?", "?", "?", "?", "?", "?", "?"}
+		if hasUnsettledAt && sil == nil {
+			cols = append(cols, "unsettled_at")
+			vals = append(vals, now.UnixMilli())
+			placeholders = append(placeholders, "?")
+		}
 		if hasLagCol {
 			cols = append(cols, "tracked_lag_pair")
 			vals = append(vals, lagPair)
@@ -2084,6 +2095,14 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"silence_until_ms=NULL",
@@ -2092,6 +2111,7 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 			"acked_note=NULL",
 			"acked_at=NULL",
 		}
+		var args []any
 		if clearTracking {
 			sets = append(sets, "tracking_item_id=NULL")
 		}
@@ -2100,6 +2120,17 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 		}
 		if hasAck {
 			sets = append(sets, "acked_seq=NULL", "acked_fingerprint=NULL", "acked_lag_pair=NULL")
+		}
+		if hasUnsettledAt {
+			if hasSettle {
+				sets = append(sets, "unsettled_at=CASE WHEN settlement_state='settled' THEN ? ELSE COALESCE(unsettled_at, opened_at) END")
+				args = append(args, now.UnixMilli())
+			} else {
+				sets = append(sets, "unsettled_at=COALESCE(unsettled_at, opened_at)")
+			}
+		}
+		if hasReminded && hasSettle {
+			sets = append(sets, "last_reminded_at=CASE WHEN settlement_state='settled' THEN NULL ELSE last_reminded_at END")
 		}
 		if hasSettle {
 			sets = append(sets,
@@ -2122,7 +2153,7 @@ func (changes *episodeChanges) reopen(r Rule, key, id string, c *condition, fing
 			return err
 		}
 		sets = append(sets, "condition_fingerprint=?", "bundle_json=?")
-		args := []any{fingerprint, string(bundle)}
+		args = append(args, fingerprint, string(bundle))
 		if hasVars {
 			sets = append(sets, "variables_json=?")
 			args = append(args, varsJSON)
@@ -2153,6 +2184,14 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"silence_until_ms=NULL",
@@ -2161,8 +2200,16 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 			"acked_note=NULL",
 			"acked_at=NULL",
 		}
+		var args []any
 		if hasAck {
 			sets = append(sets, "acked_seq=NULL", "acked_fingerprint=NULL", "acked_lag_pair=NULL")
+		}
+		if hasUnsettledAt {
+			sets = append(sets, "unsettled_at=?")
+			args = append(args, now.UnixMilli())
+		}
+		if hasReminded {
+			sets = append(sets, "last_reminded_at=NULL")
 		}
 		if hasSettle {
 			sets = append(sets,
@@ -2186,7 +2233,7 @@ func (changes *episodeChanges) reopenSettledOpenItem(r Rule, key, id string, c *
 			return err
 		}
 		sets = append(sets, "condition_fingerprint=?", "bundle_json=?")
-		args := []any{fingerprint, string(bundle)}
+		args = append(args, fingerprint, string(bundle))
 		if hasVars {
 			sets = append(sets, "variables_json=?")
 			args = append(args, varsJSON)
@@ -2225,6 +2272,14 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"tracking_item_id=NULL",
@@ -2245,6 +2300,13 @@ func (changes *episodeChanges) reopenSettledTerminal(r Rule, key, id string, c *
 		}
 		if hasAck {
 			sets = append(sets, "acked_seq=NULL", "acked_fingerprint=NULL", "acked_lag_pair=NULL")
+		}
+		if hasUnsettledAt {
+			sets = append(sets, "unsettled_at=?")
+			args = append(args, now.UnixMilli())
+		}
+		if hasReminded {
+			sets = append(sets, "last_reminded_at=NULL")
 		}
 		if hasSettle {
 			sets = append(sets,
@@ -2302,6 +2364,14 @@ func (changes *episodeChanges) reopenLagWhenSettledOpenItem(r Rule, key, id stri
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"silence_until_ms=NULL",
@@ -2315,6 +2385,13 @@ func (changes *episodeChanges) reopenLagWhenSettledOpenItem(r Rule, key, id stri
 			"bundle_json=?",
 		}
 		args := []any{nextSeq, now.UnixMilli(), string(bundle)}
+		if hasUnsettledAt {
+			sets = append(sets, "unsettled_at=?")
+			args = append(args, now.UnixMilli())
+		}
+		if hasReminded {
+			sets = append(sets, "last_reminded_at=NULL")
+		}
 		if hasLagPair {
 			sets = append(sets, "tracked_lag_pair=?")
 			args = append(args, lagPair)
@@ -2384,6 +2461,14 @@ func (changes *episodeChanges) reopenLagWhen(r Rule, key, id string, c *conditio
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		sets := []string{
 			"state='open'",
 			"silence_until_ms=NULL",
@@ -2397,6 +2482,17 @@ func (changes *episodeChanges) reopenLagWhen(r Rule, key, id string, c *conditio
 			"bundle_json=?",
 		}
 		args := []any{nextSeq, now.UnixMilli(), string(bundle)}
+		if hasUnsettledAt {
+			if hasSettle {
+				sets = append(sets, "unsettled_at=CASE WHEN settlement_state='settled' THEN ? ELSE COALESCE(unsettled_at, opened_at) END")
+				args = append(args, now.UnixMilli())
+			} else {
+				sets = append(sets, "unsettled_at=COALESCE(unsettled_at, opened_at)")
+			}
+		}
+		if hasReminded && hasSettle {
+			sets = append(sets, "last_reminded_at=CASE WHEN settlement_state='settled' THEN NULL ELSE last_reminded_at END")
+		}
 		if hasTracking {
 			sets = append(sets, "tracking_item_id=NULL")
 		}

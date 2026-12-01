@@ -810,17 +810,33 @@ func (e Evaluator) LiftSilence(ctx context.Context, silenceID, by, reason string
 		}
 		rows.Close()
 
+		hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+		if err != nil {
+			return err
+		}
+		hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+		if err != nil {
+			return err
+		}
 		for _, ep := range eps {
-			if _, err := tx.Exec(`UPDATE alert_episodes SET
-				state='open',
+			sets := `state='open',
 				silence_id=NULL,
 				silence_until_ms=NULL,
 				silence_on_fingerprint=NULL,
 				tracking_item_id=NULL,
 				acked_by=NULL, acked_note=NULL, acked_at=NULL, acked_seq=NULL, acked_fingerprint=NULL, acked_lag_pair=NULL,
 				settlement_state='uninvestigated',
-				outcome=NULL, item_link_kind=NULL, settled_by=NULL, settled_at=NULL, settled_seq=NULL, settled_fingerprint=NULL, settled_lag_pair=NULL
-				WHERE alert_id = ?`, ep.id); err != nil {
+				outcome=NULL, item_link_kind=NULL, settled_by=NULL, settled_at=NULL, settled_seq=NULL, settled_fingerprint=NULL, settled_lag_pair=NULL`
+			var args []any
+			if hasUnsettledAt {
+				sets += `, unsettled_at=?`
+				args = append(args, now.UnixMilli())
+			}
+			if hasReminded {
+				sets += `, last_reminded_at=NULL`
+			}
+			args = append(args, ep.id)
+			if _, err := tx.Exec(`UPDATE alert_episodes SET `+sets+` WHERE alert_id = ?`, args...); err != nil {
 				return err
 			}
 			if err := clearExternalSettle(tx, ep.id); err != nil {

@@ -89,6 +89,7 @@ type AlertStatus struct {
 	State         string             `json:"state"`
 	Severity      string             `json:"severity"`
 	Opened        string             `json:"opened"`
+	UnsettledAt   string             `json:"unsettled_at,omitempty"`
 	Observed      int64              `json:"observed"`
 	Vars          map[string]string  `json:"vars"`
 	Settlement    string             `json:"settlement,omitempty"`
@@ -497,7 +498,14 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if opts.Recent > 0 && !hasTriage {
 		return nil
 	}
+	hasUnsettledAt, err := alertEpisodesHasColumn(rd, "unsettled_at")
+	if err != nil {
+		return err
+	}
 	cols := "alert_id, rule_id, subject_key, state, severity, opened_at, observation_count, acked_by, silence_until_ms"
+	if hasUnsettledAt {
+		cols += ", COALESCE(unsettled_at, opened_at)"
+	}
 	if hasTracking {
 		cols += ", tracking_item_id"
 	}
@@ -540,13 +548,16 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	defer rows.Close()
 	for rows.Next() {
 		var alert AlertStatus
-		var opened int64
+		var opened, unsettled int64
 		var until sql.NullInt64
 		var by, itemID *string
 		var rawVars sql.NullString
 		var settlement, escalated string
 		var triageState, triageOutcome, triageOutcomeKind, triageRunID, triageFinding string
 		dest := []any{&alert.ID, &alert.RuleID, &alert.Subject, &alert.State, &alert.Severity, &opened, &alert.Observed, &by, &until}
+		if hasUnsettledAt {
+			dest = append(dest, &unsettled)
+		}
 		if hasTracking {
 			dest = append(dest, &itemID)
 		}
@@ -587,7 +598,12 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 			alert.SettledRepo, alert.SettledCommit, alert.SettledRef, alert.SettledReason = ext.repo, ext.commit, ext.ref, ext.reason
 		}
 		if alert.Settlement != "settled" {
-			alert.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(opened)))
+			unsettledAt := opened
+			if hasUnsettledAt {
+				unsettledAt = unsettled
+			}
+			alert.UnsettledAt = statusTime(unsettledAt)
+			alert.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(unsettledAt)))
 		}
 		if hasEscalated && escalated != "" {
 			alert.EscalatedTo = escalated

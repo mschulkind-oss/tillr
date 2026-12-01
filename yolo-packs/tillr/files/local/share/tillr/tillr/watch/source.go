@@ -147,6 +147,7 @@ type memEpisode struct {
 	conditionFingerprint  string
 	openedSeq             int64
 	openedAt              int64
+	unsettledAt           sql.NullInt64
 	lastObservedSeq       int64
 	lastObservedAt        int64
 	observationCount      int64
@@ -646,6 +647,13 @@ func (m *memoryState) readStatusInto(s *Status, rules []Rule, opts StatusOptions
 			Observed: ep.observationCount,
 			Vars:     decodeVariablesJSON(ep.variablesJSON),
 		}
+		if ep.settlementState != "settled" {
+			unsettledAt := ep.openedAt
+			if ep.unsettledAt.Valid {
+				unsettledAt = ep.unsettledAt.Int64
+			}
+			alert.UnsettledAt = statusTime(unsettledAt)
+		}
 		switch ep.state {
 		case "acknowledged":
 			if ep.ackedBy.Valid {
@@ -1087,6 +1095,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				conditionFingerprint: newest.fingerprint,
 				openedSeq:            newest.Seq,
 				openedAt:             now.UnixMilli(),
+				unsettledAt:          sql.NullInt64{Int64: now.UnixMilli(), Valid: true},
 				lastObservedSeq:      newest.Seq,
 				lastObservedAt:       now.UnixMilli(),
 				observationCount:     1,
@@ -1102,6 +1111,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			}
 			if sil != nil {
 				memEp.state = "silenced"
+				memEp.unsettledAt = sql.NullInt64{}
 				memEp.silenceID = sql.NullString{String: sil.SilenceID, Valid: true}
 				if sil.SilenceUntilMS != nil {
 					memEp.silenceUntilMS = sql.NullInt64{Int64: *sil.SilenceUntilMS, Valid: true}
@@ -1335,6 +1345,9 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			memEp.ackedSeq = sql.NullInt64{}
 			memEp.ackedFingerprint = sql.NullString{}
 			memEp.ackedLagPair = sql.NullString{}
+			if memEp.settlementState == "settled" {
+				memEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
+			}
 			clearMemSettlement(memEp)
 			memEp.conditionFingerprint = newest.fingerprint
 			memEp.bundleJSON = string(bundle)
@@ -1388,6 +1401,7 @@ func (m *memoryState) reopenSettledOpenItemLocked(memEp *memEpisode, r Rule, key
 	memEp.ackedSeq = sql.NullInt64{}
 	memEp.ackedFingerprint = sql.NullString{}
 	memEp.ackedLagPair = sql.NullString{}
+	memEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 	clearMemSettlement(memEp)
 	memEp.reopenCountForItem++
 	memEp.conditionFingerprint = fingerprint
@@ -1419,6 +1433,7 @@ func (m *memoryState) reopenSettledTerminalLocked(memEp *memEpisode, r Rule, key
 	memEp.ackedSeq = sql.NullInt64{}
 	memEp.ackedFingerprint = sql.NullString{}
 	memEp.ackedLagPair = sql.NullString{}
+	memEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 	clearMemSettlement(memEp)
 	if nextSeq > 0 {
 		memEp.lastObservedSeq = nextSeq
@@ -1450,6 +1465,7 @@ func (m *memoryState) reopenLagWhenSettledOpenItemLocked(memEp *memEpisode, r Ru
 	memEp.ackedSeq = sql.NullInt64{}
 	memEp.ackedFingerprint = sql.NullString{}
 	memEp.ackedLagPair = sql.NullString{}
+	memEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 	clearMemSettlement(memEp)
 	memEp.reopenCountForItem++
 	memEp.lastObservedSeq = nextSeq
@@ -1480,6 +1496,9 @@ func (m *memoryState) reopenLagWhenLocked(memEp *memEpisode, r Rule, key string,
 	memEp.ackedSeq = sql.NullInt64{}
 	memEp.ackedFingerprint = sql.NullString{}
 	memEp.ackedLagPair = sql.NullString{}
+	if memEp.settlementState == "settled" {
+		memEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
+	}
 	clearMemSettlement(memEp)
 	memEp.lastObservedSeq = nextSeq
 	memEp.lastObservedAt = now.UnixMilli()
@@ -2017,6 +2036,7 @@ func (m *memoryState) liftSilence(silenceID, by, reason string, now time.Time) e
 			ep.ackedSeq = sql.NullInt64{}
 			ep.ackedFingerprint = sql.NullString{}
 			ep.ackedLagPair = sql.NullString{}
+			ep.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
 			clearMemSettlement(ep)
 			if err := m.appendEventLocked(reopenedKind, ep.alertID, now, map[string]any{
 				"alert_id":    ep.alertID,

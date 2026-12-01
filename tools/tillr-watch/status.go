@@ -104,6 +104,9 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 		if a.UnsettledFor != "" {
 			suffix += " unsettled_for=" + a.UnsettledFor
 		}
+		if a.UnsettledAt != "" {
+			suffix += " unsettled_at=" + a.UnsettledAt
+		}
 		if a.EscalatedTo != "" {
 			suffix += " escalated_to=" + a.EscalatedTo
 		}

@@ -40,8 +40,16 @@ func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
 	if err != nil {
 		return unsettledWatchSummary{}, err
 	}
+	hasUnsettledAt, err := hasCol("unsettled_at")
+	if err != nil {
+		return unsettledWatchSummary{}, err
+	}
 
-	query := `SELECT alert_id, opened_at FROM alert_episodes
+	sinceExpr := "opened_at"
+	if hasUnsettledAt {
+		sinceExpr = "COALESCE(unsettled_at, opened_at)"
+	}
+	query := `SELECT alert_id, ` + sinceExpr + ` FROM alert_episodes
 		WHERE COALESCE(NULLIF(settlement_state, ''), 'uninvestigated') <> 'settled'`
 	if hasTriage {
 		query += ` AND COALESCE(active_triage_run_id, '') = ''`
@@ -49,7 +57,7 @@ func readUnsettledWatchAlerts(r *store.Reader) (unsettledWatchSummary, error) {
 	if hasEscalated {
 		query += ` AND COALESCE(escalated_to, '') <> 'owner'`
 	}
-	query += ` ORDER BY opened_at, alert_id`
+	query += ` ORDER BY ` + sinceExpr + `, alert_id`
 
 	rows, err := r.Query(query)
 	if err != nil {

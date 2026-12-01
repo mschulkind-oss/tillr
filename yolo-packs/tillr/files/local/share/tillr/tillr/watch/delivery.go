@@ -312,6 +312,10 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if err != nil {
 			return err
 		}
+		hasUnsettledAt, err := alertEpisodesHasColumn(rd, "unsettled_at")
+		if err != nil {
+			return err
+		}
 		rules, err := ReadEffectiveRules(rd, e.Rules)
 		if err != nil {
 			return err
@@ -332,10 +336,14 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		if hasTriage {
 			triageExpr = "COALESCE(a.active_triage_run_id, '')"
 		}
+		unsettledExpr := "a.opened_at"
+		if hasUnsettledAt {
+			unsettledExpr = "COALESCE(a.unsettled_at, a.opened_at)"
+		}
 
 		query := `SELECT a.alert_id, a.rule_id, a.subject_key, a.state, a.severity,
 			COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated'),
-			a.opened_at, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, a.bundle_json
+			` + unsettledExpr + `, ` + remindedExpr + `, ` + escalatedExpr + `, ` + triageExpr + `, a.bundle_json
 			FROM alert_episodes a
 			WHERE COALESCE(NULLIF(a.settlement_state, ''), 'uninvestigated') <> 'settled'`
 		var args []any
@@ -354,7 +362,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 			)`
 			args = append(args, openedKind, reopenedKind, owner, escalatedKind, owner)
 		}
-		query += ` ORDER BY a.opened_at, a.alert_id`
+		query += ` ORDER BY ` + unsettledExpr + `, a.alert_id`
 
 		rows, err := rd.Query(query, args...)
 		if err != nil {
@@ -363,12 +371,12 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 		defer rows.Close()
 		for rows.Next() {
 			var r UnsettledReminder
-			var openedAt int64
+			var unsettledAt int64
 			var lastReminded sql.NullInt64
 			var escalatedTo, triageRunID string
 			var bundle []byte
 			if err := rows.Scan(&r.AlertID, &r.RuleID, &r.Subject, &r.State, &r.Severity, &r.Settlement,
-				&openedAt, &lastReminded, &escalatedTo, &triageRunID, &bundle); err != nil {
+				&unsettledAt, &lastReminded, &escalatedTo, &triageRunID, &bundle); err != nil {
 				return err
 			}
 			if escalatedTo == "owner" {
@@ -388,8 +396,8 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					continue
 				}
 			}
-			anchor := openedAt
-			if lastReminded.Valid {
+			anchor := unsettledAt
+			if lastReminded.Valid && lastReminded.Int64 > anchor {
 				anchor = lastReminded.Int64
 			}
 			if now.Sub(time.UnixMilli(anchor)) < remindAfter {
@@ -400,7 +408,7 @@ func (e Evaluator) UnsettledReminders(ctx context.Context, owner string, remindA
 					return err
 				}
 			}
-			r.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(openedAt)))
+			r.UnsettledFor = formatDurationCompact(now.Sub(time.UnixMilli(unsettledAt)))
 			reminders = append(reminders, r)
 		}
 		return rows.Err()

@@ -1848,3 +1848,141 @@ func TestWatchWaitEvaluatesDrainLoopNoPassWhenStoreUnchanged(t *testing.T) {
 		t.Fatalf("wait at 5m: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
 }
+
+func TestWatchWaitExitsWithNoticeOnReopenRoutedToOwner(t *testing.T) {
+	s, _ := fixture(t, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	rulesDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rulesDir, "owner-reopen.toml"), []byte(`
+[[rule]]
+id = "owner-reopen"
+scope = "*"
+severity = "warning"
+enabled = true
+
+[rule.reads]
+events = ["drain.loop-pass"]
+
+[rule.when]
+pattern = "predicate_match"
+group_by = "object_id"
+window = "1h"
+match = "true"
+
+[rule.guidance]
+summary = "{{subject}} fired for owner"
+check = ["check {{subject}}"]
+do = ["fix {{subject}}"]
+
+[rule.delivery]
+receiver = "operator-session"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+
+	// Initialize rule baseline.
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"eval", "--once", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--root", root}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("init eval: code=%d out=%q err=%q", code, &out, &stderr)
+	}
+
+	appendPass := func(at time.Time, sess string) int64 {
+		t.Helper()
+		var seq int64
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			seq, err = tx.Append(event.Event{
+				Kind:       "drain.loop-pass",
+				ObjectType: "session",
+				ObjectID:   &sess,
+				At:         at,
+				Payload:    []byte(`{"session_id":"` + sess + `","dispatched":0}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+
+	// Open alert and receive initial notice via wait (which records shown_seq).
+	t0 := time.Now().UTC().Add(-10 * time.Minute)
+	appendPass(t0, "sess-reopen")
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"wait", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--root", root, "--owner", "operator-session", "--timeout", "10ms", "--no-notify"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("initial wait: code=%d out=%q err=%q", code, &out, &stderr)
+	}
+	var alertID string
+	var headSeq int64
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		if err := rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id='owner-reopen'`).Scan(&alertID); err != nil {
+			return err
+		}
+		return rd.QueryRow(`SELECT shown_seq FROM foreground_delivery WHERE owner_handle='operator-session'`).Scan(&headSeq)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Investigate and settle the alert.
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"investigate", alertID, "--store", s.Path(), "--by", "operator-session", "--cause", "known", "--evidence", "ev"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("investigate: code=%d out=%q err=%q", code, &out, &stderr)
+	}
+	out.Reset()
+	stderr.Reset()
+	if code := run(ctx, []string{"settle", alertID, "--store", s.Path(), "--outcome", "external-fix", "--by", "operator-session", "--ref", "upstream@abc", "--reason", "fixed"}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("settle: code=%d out=%q err=%q", code, &out, &stderr)
+	}
+
+	// Start waiting watcher for operator-session with initial notice confirmed.
+	ticks := make(chan time.Time, 2)
+	deadline := make(chan time.Time)
+	idle := make(chan struct{}, 4)
+	hooks := &waitTestHooks{
+		deadline: deadline,
+		onIdle: func(bool) {
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		},
+	}
+	var waitCode int
+	var waitOut, waitErr bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		waitCode = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--root", root, "--owner", "operator-session", "--seen-through", fmt.Sprint(headSeq), "--no-notify"}, &waitOut, &waitErr, ticks, hooks)
+	}()
+
+	select {
+	case <-idle:
+	case <-done:
+		t.Fatalf("wait exited before reopen: code=%d out=%q err=%q", waitCode, waitOut.String(), waitErr.String())
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not reach idle")
+	}
+
+	// Append a new matching event and trigger evaluation; wait must exit with the reopened notice.
+	appendPass(time.Now().UTC(), "sess-reopen")
+	select {
+	case ticks <- time.Now().UTC():
+	case <-done:
+	}
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not exit with notice on reopening evaluation")
+	}
+	if waitCode != 0 || waitErr.Len() != 0 {
+		t.Fatalf("wait failed: code=%d out=%q err=%q", waitCode, waitOut.String(), waitErr.String())
+	}
+	if !strings.Contains(waitOut.String(), alertID) || !strings.Contains(waitOut.String(), "sess-reopen fired for owner") {
+		t.Fatalf("wait output missing reopened notice for %s:\n%s", alertID, waitOut.String())
+	}
+}

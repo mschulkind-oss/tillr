@@ -1,10 +1,13 @@
 package watch
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -202,5 +205,176 @@ receiver = "subscribers"
 	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id=?`, bgID)
 	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
 		t.Fatalf("settled alert must not remind: %+v, %v", rem, err)
+	}
+}
+
+func TestWatchReopenedAgeInStatusAndReminders(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := t.Context()
+	s := watchStore(t)
+
+	t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+	now := t0
+	rulesDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rulesDir, "reopen.toml"), []byte(`
+[[rule]]
+id = "reopen-age"
+scope = "*"
+severity = "warning"
+enabled = true
+
+[rule.reads]
+events = ["watch-test.fact"]
+
+[rule.when]
+pattern = "predicate_match"
+group_by = "object_id"
+window = "1h"
+match = "true"
+
+[rule.guidance]
+summary = "{{subject}} fired"
+check = ["check {{subject}}"]
+do = ["fix {{subject}}"]
+
+[rule.delivery]
+receiver = "foreground"
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := LoadRules(rulesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := Evaluator{
+		Store: s,
+		Rules: rules,
+		Root:  t.TempDir(),
+		Clock: func() time.Time { return now },
+	}
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	appendFact := func(at time.Time, subj string) int64 {
+		t.Helper()
+		var seq int64
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			seq, err = tx.Append(event.Event{
+				Kind:       "watch-test.fact",
+				ObjectType: "item",
+				ObjectID:   &subj,
+				At:         at,
+				Payload:    []byte(`{}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return seq
+	}
+
+	// 1. Open alert at t0.
+	openSeq := appendFact(t0, "s1")
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var alertID string
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT alert_id FROM alert_episodes WHERE rule_id='reopen-age'`).Scan(&alertID)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Shown(ctx, "foreground", openSeq+10); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Seen(ctx, "foreground", openSeq+10); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate an earlier reminder at t0+15m, then investigate and settle at t0+20m.
+	now = t0.Add(15 * time.Minute)
+	if err := e.MarkReminded(ctx, []string{alertID}); err != nil {
+		t.Fatal(err)
+	}
+	now = t0.Add(20 * time.Minute)
+	if err := e.Investigate(ctx, alertID, "operator-session", "known cause", "ev"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Settle(ctx, alertID, SettleOptions{
+		Outcome: OutcomeExternalFix,
+		By:      "operator-session",
+		Ref:     "upstream@abc123",
+		Reason:  "fixed upstream",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Reopen at t1 = t0 + 5h.
+	t1 := t0.Add(5 * time.Hour)
+	now = t1
+	reopenSeq := appendFact(t1, "s1")
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Confirm delivery of the reopen notice so reminders are eligible after remindAfter.
+	if err := e.Shown(ctx, "foreground", reopenSeq+10); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Seen(ctx, "foreground", reopenSeq+10); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. At t1 + 10m: status shows both first opening (t0) and unsettled_at (t1), age is 10m, no reminder yet.
+	now = t1.Add(10 * time.Minute)
+	st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Alerts) != 1 {
+		t.Fatalf("alerts = %d, want 1", len(st.Alerts))
+	}
+	al := st.Alerts[0]
+	if al.Opened != statusTime(t0.UnixMilli()) {
+		t.Fatalf("Opened = %q, want %q", al.Opened, statusTime(t0.UnixMilli()))
+	}
+	if al.UnsettledAt != statusTime(t1.UnixMilli()) {
+		t.Fatalf("UnsettledAt = %q, want %q", al.UnsettledAt, statusTime(t1.UnixMilli()))
+	}
+	if al.UnsettledFor != "10m" {
+		t.Fatalf("UnsettledFor = %q, want 10m", al.UnsettledFor)
+	}
+	if rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute); err != nil || len(rem) != 0 {
+		t.Fatalf("expected no reminder at t1+10m, got %+v, %v", rem, err)
+	}
+
+	// 4. At t1 + 15m: reminder fires with UnsettledFor == "15m".
+	now = t1.Add(15 * time.Minute)
+	rem, err := e.UnsettledReminders(ctx, "foreground", 15*time.Minute)
+	if err != nil || len(rem) != 1 {
+		t.Fatalf("expected 1 reminder at t1+15m, got %+v, %v", rem, err)
+	}
+	if rem[0].AlertID != alertID || rem[0].UnsettledFor != "15m" {
+		t.Fatalf("unexpected reminder: %+v", rem[0])
+	}
+
+	// 5. Acknowledging and reopening an already-unsettled episode keeps unsettled_at at t1.
+	note := "investigating"
+	if err := e.Ack(ctx, alertID, "operator-session", &note); err != nil {
+		t.Fatal(err)
+	}
+	now = t1.Add(20 * time.Minute)
+	appendFact(now, "s1")
+	if _, err := e.Evaluate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err = e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Alerts[0].UnsettledAt != statusTime(t1.UnixMilli()) || st.Alerts[0].UnsettledFor != "20m" {
+		t.Fatalf("ack+reopen should keep unsettled_at=%q (got %q) and unsettled_for=20m (got %q)",
+			statusTime(t1.UnixMilli()), st.Alerts[0].UnsettledAt, st.Alerts[0].UnsettledFor)
 	}
 }
