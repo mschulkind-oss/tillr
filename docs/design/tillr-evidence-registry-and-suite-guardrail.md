@@ -275,16 +275,16 @@ Even on a cross-cutting change, most breakage is a compile or type error, which 
 
 ## 8. Open Questions
 
-1. 💬 **OQ-ER1: May a check run inside a worker run (such as a verify command or a granted lane suite run) record a reusable pass in the registry, or only loop-owned runners outside a worker run?**
+1. 💬 **OQ-ER1: Should passing checks from inside a worker's lane count as reusable gate proof?**
 
-   The gate, the fixer gate, the trunk proof and the clean base replay run outside a worker run, in environments the loop scrubs, so a pass from one is safe for the others on the same fingerprint. Reusing a pass from a granted in-lane run would save one re-run, at the cost of trusting a process started inside an agent's environment. Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)), Phases 1 to 5 build now with registry writes skipped whenever `TILLR_RUN_ID` is set (`D-ER10`), and only Phase 6 waits on this ruling.
+   A task can occasionally run a read-only verification step or a specially granted full-suite check inside a worker's lane after committing its change. Today, only loop-owned runners outside any worker's lane can save passing results to the shared evidence store (the registry that lets the landing gate skip re-running checks on unchanged inputs), so the landing gate runs those in-lane checks a second time. Saving passes from those in-lane checks would skip that duplicate gate run, but it requires trusting a test process started inside an agent's environment rather than a clean runner the loop starts on its own.
 
-   - **A — Only loop-owned runners outside a worker run may write reusable passes.** Nothing executed inside an agent's process tree can mark a gate check passed. Workers leave whole suites to the gate, so a suite still runs once.
-   - **B — Also allow a loop-invoked read-only verify hook or a granted suite run to write a reusable pass when the tree is clean and committed.** Saves one re-run on granted runs, trusting the runner's environment scrubbing.
+   - **A — Only allow runners outside worker lanes to record reusable passes.** Read-only verification steps and granted in-lane suite runs still check the worker's code, but their passes stay local and never skip a gate check. Because normal workers leave full suites to the gate anyway, most changes still run each suite only once, and no agent process can ever mark a gate check as passed.
+   - **B — Also allow read-only verification and granted suite runs in a lane to record reusable passes.** When the lane's worktree is clean and committed, the runner scrubs the environment and saves the pass so the landing gate skips re-running that check. This saves one duplicate run on granted changes, at the cost of relying on environment scrubbing to isolate the check from the agent's session.
 
-   <!-- vantage: question id=OQ-ER1 leaning="A — once workers leave whole suites to the gate, suites already run once in the normal case, and keeping write authority outside agent runs leaves no environment-spoofing surface." -->
+   <!-- vantage: question id=OQ-ER1 leaning="A (Only runners outside worker lanes) — normal workers already leave full suites to the gate, so keeping write access outside agent sessions avoids trusting an agent environment while still running most suites only once." -->
 
-   _Leaning:_ A — once workers leave whole suites to the gate, suites already run once in the normal case, and keeping write authority outside agent runs leaves no environment-spoofing surface.
+   _Leaning:_ A (Only runners outside worker lanes) — normal workers already leave full suites to the gate, so keeping write access outside agent sessions avoids trusting an agent environment while still running most suites only once.
 
    **Answer:**
 
