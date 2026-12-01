@@ -14,6 +14,42 @@
       "first_line": "trunk_ext_test.go:290: expected re-gate onto 764d05c605ff before refusing:"
     },
     {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestJustTillrRestartEndToEndRecordsRequestAndQuietsAlert",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "restart_request_test.go:344: timed out waiting for restarted loop stub to start"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestRestartInConsumerUsesPathProgramsWithoutTillrBuild",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "keep_test.go:1108: timed out waiting for /workspace/.yolo/durable/.go-affected-scratch/ad52618c3aa3/slot-0/gotmp/TestRestartInConsumerUsesPathProgramsWithoutTillrBuild1418802430/001/drain.log"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "keep_test.go:1281: timed out waiting for /workspace/.yolo/durable/.go-affected-scratch/ad52618c3aa3/slot-0/gotmp/TestRestartRebuildsFromHeadAndPreservesPolicyAndLanes3083057550/001/repo/.tillr/stub.pid"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinaries",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "keep_test.go:1522: timed out waiting for /workspace/.yolo/durable/.go-affected-scratch/ad52618c3aa3/slot-0/gotmp/TestRestartRefusesBeforeStoppingWhenPathDoesNotResolveBuiltBinar2240965696/001/repo/.tillr/stub.pid"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBinary",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "keep_test.go:1647: timed out waiting for /workspace/.yolo/durable/.go-affected-scratch/ad52618c3aa3/slot-0/gotmp/TestRestartStopsSecondLoopFromAnotherBinaryPathAndPackCachedBina881685894/001/repo/.tillr/stub.pid"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/keep:TestStopLeavesLaunchedLoopRunning",
+      "source": "trunk-proof",
+      "failed_on": "eb30676ea41d996946bd8fa002dc3e4b5fad4558",
+      "first_line": "keep_test.go:547: loop 835175 never renamed to tillr-drain-abc (got {Comm: Start: State:})"
+    },
+    {
       "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestViewRestartKeepsServingWhenTheExecFailsAfterTheCheck",
       "source": "trunk-proof",
       "failed_on": "3ee189fa63f7df67815065e1ba1873b609c957dc",
