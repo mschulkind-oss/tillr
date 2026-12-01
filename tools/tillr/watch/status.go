@@ -136,12 +136,16 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 		if e.Source == nil {
 			return Status{}, fmt.Errorf("watch: Evaluator requires Store or Source")
 		}
-		if err := requireRoot(e.Root, e.Rules); err != nil {
-			return Status{}, err
-		}
-		results, err := e.RuleResults(ctx)
-		if err != nil {
-			return Status{}, err
+		var results []RuleResult
+		if !opts.OnlyUnsettled && opts.Recent == 0 {
+			if err := requireRoot(e.Root, e.Rules); err != nil {
+				return Status{}, err
+			}
+			var err error
+			results, err = e.RuleResults(ctx)
+			if err != nil {
+				return Status{}, err
+			}
 		}
 		s := Status{Rules: results, Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source)}
 		s.triageAccepting = e.triageAccepting()
@@ -149,6 +153,7 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 		s.markNextTaker(e.Rules)
 		for i := range s.Owners {
 			owner := &s.Owners[i]
+			var err error
 			owner.Attached, err = attached(owner.Owner)
 			if err != nil {
 				return Status{}, err
@@ -158,6 +163,19 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 			}
 		}
 		return s, nil
+	}
+	if opts.OnlyUnsettled || opts.Recent > 0 {
+		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, triageAccepting: e.triageAccepting()}
+		if err := e.Store.ReadTx(ctx, func(rd *store.Reader) error {
+			rules, _, err := readEffectiveRules(rd, e.Rules)
+			if err != nil {
+				return err
+			}
+			return s.readRows(rd, rules, now, opts)
+		}); err != nil {
+			return Status{}, err
+		}
+		return s.markAttached(attached)
 	}
 	var rules []Rule
 	var charterName string
@@ -185,6 +203,19 @@ func (e Evaluator) ReadStatusWithOptions(ctx context.Context, attached func(stri
 // readStateStatus reads a standalone state's status: rule results derived
 // from the source over one snapshot, then the state's rows. It never writes.
 func (e Evaluator) readStateStatus(ctx context.Context, attached func(string) (bool, error), opts StatusOptions, now time.Time) (Status, error) {
+	if opts.OnlyUnsettled || opts.Recent > 0 {
+		s := Status{Alerts: []AlertStatus{}, Silences: []SilenceStatus{}, Owners: []OwnerStatus{}, SourceNotes: sourceNotes(e.Source), triageAccepting: e.triageAccepting()}
+		if err := e.State.ReadState(ctx, func(rd StateReader) error {
+			rules, _, err := readEffectiveRules(rd, e.Rules)
+			if err != nil {
+				return err
+			}
+			return s.readRows(rd, rules, now, opts)
+		}); err != nil {
+			return Status{}, err
+		}
+		return s.markAttached(attached)
+	}
 	var rules []Rule
 	if err := e.State.ReadState(ctx, func(rd StateReader) error {
 		var err error

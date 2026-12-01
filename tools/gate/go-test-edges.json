@@ -2,8 +2,14 @@
   "github.com/mschulkind-oss/tillr-drain": {
     "builds": [
       "github.com/mschulkind-oss/tillr-item",
-      "github.com/mschulkind-oss/tillr-run"
+      "github.com/mschulkind-oss/tillr-run",
+      "github.com/mschulkind-oss/tillr-watch"
     ],
+    "build_tests": {
+      "github.com/mschulkind-oss/tillr-watch": [
+        "TestUnsettledWatchAlertsCommandRunsWithoutRoot"
+      ]
+    },
     "reads": [
       "config/tillr/backend-policy.json",
       "config/tillr/brief-template.md",

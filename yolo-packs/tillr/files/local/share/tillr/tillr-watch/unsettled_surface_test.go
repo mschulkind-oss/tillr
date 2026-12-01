@@ -244,3 +244,47 @@ func TestWatchStatusReopenedShowsOpenedAndUnsettledAt(t *testing.T) {
 		t.Fatalf("unexpected JSON alerts: %+v", report.Alerts)
 	}
 }
+
+func TestWatchStatusUnsettledWithoutRootWithShippedGitRefRules(t *testing.T) {
+	s, _ := fixture(t, false)
+	ctx := t.Context()
+
+	// Confirm the shipped rules include one that reads Git refs.
+	shipped, err := loadRuntimeCLIRules("", "", s.Path(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hasGitRefRule := false
+	for _, r := range shipped {
+		if r.ID == "drain-trunk-fixer-proved-queued" && r.Enabled && len(r.Reads.Projections) > 0 {
+			hasGitRefRule = true
+			break
+		}
+	}
+	if !hasGitRefRule {
+		t.Fatalf("expected shipped rules to include drain-trunk-fixer-proved-queued reading Git refs")
+	}
+
+	openedAt := time.Now().UTC().Add(-15 * time.Minute)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(
+			alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+			opened_seq, opened_at, last_observed_seq, last_observed_at, bundle_json, variables_json,
+			settlement_state
+		) VALUES (
+			'alrt-unsettled', 'drain-trunk-fixer-proved-queued', 'fixer-main-1', 1, 'open', 'warning', 'fp-1',
+			1, ?, 1, ?, '{}', '{}', 'uninvestigated'
+		)`, openedAt.UnixMilli(), openedAt.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, stderr bytes.Buffer
+	if code := run(ctx, []string{"status", "--unsettled", "--store", s.Path()}, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled without --root: code=%d stderr=%q", code, &stderr)
+	}
+	if !strings.Contains(out.String(), "alert alrt-unsettled ") {
+		t.Fatalf("status --unsettled output missing stored unsettled alert:\n%s", out.String())
+	}
+}
