@@ -87,6 +87,40 @@ func TestStopAtGapParkedExit(t *testing.T) {
 			t.Fatalf("after = %q, want %q", ev.After, "parked")
 		}
 	})
+
+	t.Run("parked batch finishes without waiting for background command at default bound", func(t *testing.T) {
+		dir := t.TempDir()
+		pausePath := filepath.Join(dir, "pause")
+		bgPIDFile := filepath.Join(dir, "bg.pid")
+		bgDoneFile := filepath.Join(dir, "bg.done")
+		t.Cleanup(func() {
+			if raw, err := os.ReadFile(bgPIDFile); err == nil {
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+		})
+		script := fmt.Sprintf(`(sleep 60; : > %q) & echo $! > %q; printf '{"type":"parked"}\n'; printf '{"type":"agent_end"}\n'; wait`, bgDoneFile, bgPIDFile)
+		var out, errBuf bytes.Buffer
+		env := append(os.Environ(), "TILLR_HARNESS_EXIT_BOUND_SECONDS=60")
+		code := RunStopAtGap([]string{pausePath, "sh", "-c", script}, env, &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%q)", code, errBuf.String())
+		}
+		if _, err := os.Stat(bgDoneFile); !os.IsNotExist(err) {
+			t.Fatalf("RunStopAtGap waited for background command to finish (done file err=%v)", err)
+		}
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		var ev struct {
+			After string `json:"after"`
+		}
+		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &ev); err != nil {
+			t.Fatalf("invalid JSON last line %q: %v", lines[len(lines)-1], err)
+		}
+		if ev.After != "parked" {
+			t.Fatalf("after = %q, want %q", ev.After, "parked")
+		}
+	})
 }
 
 func TestStopAtGapDrainsFinalOutput(t *testing.T) {

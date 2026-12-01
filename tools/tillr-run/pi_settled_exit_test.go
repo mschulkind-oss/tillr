@@ -3,9 +3,12 @@ package main_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -176,5 +179,111 @@ func TestPiSettledHarnessThatNeverExitsIsEndedByTheAdapter(t *testing.T) {
 				t.Fatalf("report did not settle: %v %s", err, report)
 			}
 		})
+	}
+}
+
+func TestPiAcceptedLandFinishesWithoutWaitingForBackgroundCommand(t *testing.T) {
+	dir := scratch(t, "pi-land-bg")
+	root := filepath.Join(dir, "lanes")
+	lane := filepath.Join(root, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "session-id"), []byte("12345678-1234-1234-1234-123456789abc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bgPIDFile := filepath.Join(dir, "bg.pid")
+	bgDoneFile := filepath.Join(dir, "bg.done")
+	t.Cleanup(func() {
+		if raw, err := os.ReadFile(bgPIDFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	fakePi := `#!/bin/sh
+cat >/dev/null
+(sleep 60; : > "$BG_DONE_FILE") &
+echo $! > "$BG_PID_FILE"
+printf '{"call_id":"call-1","commit":"%s","base":"%s","transcript":""}\n' "$(printf '1%.0s' $(seq 1 40))" "$(printf '0%.0s' $(seq 1 40))" > "$YOLO_DURABLE_DIR/landing-offer.json"
+printf '{"type":"session","version":3,"id":"12345678-1234-1234-1234-123456789abc"}\n'
+printf '{"type":"parked","toolCallIds":["call-1"]}\n'
+printf '{"type":"agent_end","messages":[]}\n'
+wait
+`
+	binDir := filepath.Join(dir, "bin")
+	writeExecutable(t, filepath.Join(binDir, "pi"), fakePi)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("BG_PID_FILE", bgPIDFile)
+	t.Setenv("BG_DONE_FILE", bgDoneFile)
+	t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
+	t.Setenv("TILLR_SESSION_MODE", "new")
+	t.Setenv("TILLR_TRACE_DIR", filepath.Join(dir, "trace"))
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	adapter, err := filepath.Abs("backends/pi/run-pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backends, err := filepath.Abs("backends")
+	if err != nil {
+		t.Fatal(err)
+	}
+	never := make(chan time.Time)
+	req := runner.Request{RunID: "run", LaneID: "lane", Backend: "pi", WorkingDir: "worktree", Command: []string{adapter, "--backend", "pi", "--model", "fixture", "--effort", "low"}}
+	opts := runner.ExecOptions{LaneRoot: root, BackendsDir: backends, Now: time.Now(), SettledAfter: func(time.Duration) <-chan time.Time { return never }}
+	env, err := runner.Exec(context.Background(), s, req, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(bgDoneFile); !os.IsNotExist(err) {
+		t.Fatalf("runner.Exec waited for background command to finish (done file err=%v)", err)
+	}
+	var rec runner.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != runner.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 || rec.EndCause != runner.EndNormalExit {
+		t.Fatalf("record = %s/%v/%s, want exited/0/normal-exit", rec.State, rec.ExitCode, rec.EndCause)
+	}
+	if !strings.Contains(rec.EndingException, "ended at parked") {
+		t.Fatalf("ending_exception = %q, want ended at parked", rec.EndingException)
+	}
+	if _, err := os.Stat(filepath.Join(lane, "scratch", "run", "landing-offer.json")); err != nil {
+		t.Fatalf("landing-offer.json missing: %v", err)
+	}
+	rawPID, err := os.ReadFile(bgPIDFile)
+	if err != nil {
+		t.Fatalf("reading bg pid: %v", err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(rawPID)))
+	if err != nil || pid <= 0 {
+		t.Fatalf("invalid bg pid %q: %v", rawPID, err)
+	}
+	if err := syscall.Kill(pid, 0); err == nil {
+		// A killed child whose parent exited can briefly remain a zombie until reaped.
+		if stat, statErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)); statErr == nil {
+			if idx := strings.LastIndex(string(stat), ") "); idx >= 0 && len(stat) > idx+2 {
+				state := stat[idx+2]
+				if state != 'Z' && state != 'X' {
+					t.Fatalf("background command %d is still alive (state=%c) after run finished", pid, state)
+				}
+			} else {
+				t.Fatalf("background command %d is still alive after run finished", pid)
+			}
+		}
 	}
 }

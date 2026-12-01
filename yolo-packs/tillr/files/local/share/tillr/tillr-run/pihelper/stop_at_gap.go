@@ -23,6 +23,7 @@ import (
 const (
 	endedEvent          = "tillr_harness_ended"
 	defaultExitBound    = 120.0
+	defaultParkedGrace  = 2.0
 	owedRecheckInterval = 1 * time.Second
 	defaultSettledGrace = 30.0
 	journalEnv          = "PI_BACKGROUND_TASK_JOURNAL"
@@ -397,11 +398,28 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
 		return 2
 	}
+	parkedGrace, err := secondsFromEnv(envMap, "TILLR_PARKED_EXIT_GRACE_SECONDS", defaultParkedGrace)
+	if err != nil {
+		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
+		return 2
+	}
 
 	r, w, err := os.Pipe()
 	if err != nil {
 		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
 		return 1
+	}
+
+	var errR, errW *os.File
+	var errCh chan []byte
+	if _, isFile := stderr.(*os.File); !isFile && stderr != nil {
+		errR, errW, err = os.Pipe()
+		if err != nil {
+			_ = r.Close()
+			_ = w.Close()
+			fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
+			return 1
+		}
 	}
 
 	cmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
@@ -410,15 +428,42 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = w
-	cmd.Stderr = stderr
+	if errW != nil {
+		cmd.Stderr = errW
+	} else {
+		cmd.Stderr = stderr
+	}
 
 	if err := cmd.Start(); err != nil {
 		_ = r.Close()
 		_ = w.Close()
+		if errR != nil {
+			_ = errR.Close()
+			_ = errW.Close()
+		}
 		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
 		return 1
 	}
 	_ = w.Close()
+	if errW != nil {
+		_ = errW.Close()
+		errCh = make(chan []byte, 32)
+		go func() {
+			defer close(errCh)
+			buf := make([]byte, 65536)
+			for {
+				n, readErr := errR.Read(buf)
+				if n > 0 {
+					chunk := make([]byte, n)
+					copy(chunk, buf[:n])
+					errCh <- chunk
+				}
+				if readErr != nil {
+					return
+				}
+			}
+		}()
+	}
 
 	waitCh := make(chan error, 1)
 	go func() {
@@ -451,6 +496,7 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	settled := false
 	var parkedAt time.Time
 	parkedBatchDone := false
+	var parkedBatchDoneAt time.Time
 	var nextCheck time.Time
 	var ended []string
 	didEnd := false
@@ -477,6 +523,9 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 					}
 				} else if !parkedAt.IsZero() && bytes.HasPrefix(head, []byte(`{"type":"agent_end"`)) {
 					parkedBatchDone = true
+					if parkedBatchDoneAt.IsZero() {
+						parkedBatchDoneAt = time.Now()
+					}
 				} else if parkedAt.IsZero() && bytes.HasPrefix(head, []byte(`{"type":"agent_settled"`)) {
 					settled = true
 					nextCheck = time.Now().Add(grace)
@@ -571,16 +620,25 @@ loop:
 				sent = true
 			}
 		}
-		if !parkedAt.IsZero() && !exited && !time.Now().Before(parkedAt.Add(bound)) {
-			ended = EndParked(cmd.Process, waitCh)
-			didEnd = true
+		if !parkedAt.IsZero() && !exited {
+			parkedDeadline := parkedAt.Add(bound)
 			if parkedBatchDone {
-				endedAfter = "parked"
-			} else {
-				endedAfter = "parked-batch-incomplete"
+				graceDeadline := parkedBatchDoneAt.Add(parkedGrace)
+				if graceDeadline.Before(parkedDeadline) {
+					parkedDeadline = graceDeadline
+				}
 			}
-			exited = true
-			break loop
+			if !time.Now().Before(parkedDeadline) {
+				ended = EndParked(cmd.Process, waitCh)
+				didEnd = true
+				if parkedBatchDone {
+					endedAfter = "parked"
+				} else {
+					endedAfter = "parked-batch-incomplete"
+				}
+				exited = true
+				break loop
+			}
 		}
 		if settled && !sent && !exited && !time.Now().Before(nextCheck) {
 			nextCheck = time.Now().Add(owedRecheckInterval)
@@ -623,6 +681,23 @@ loop:
 	}
 
 	_ = r.Close()
+	if errCh != nil {
+		errDrain := time.NewTimer(10 * time.Millisecond)
+	drainErr:
+		for {
+			select {
+			case chunk, ok := <-errCh:
+				if !ok {
+					break drainErr
+				}
+				_, _ = stderr.Write(chunk)
+			case <-errDrain.C:
+				break drainErr
+			}
+		}
+		errDrain.Stop()
+		_ = errR.Close()
+	}
 	if !exited {
 		waitErr = <-waitCh
 	}

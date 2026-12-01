@@ -107,7 +107,11 @@ test('session opened with no answer yet: land parks again', (t) => {
   change();
   assert.equal(land().park, true);
   assert.equal(land('call', forbidden).park, true);
-  assert.throws(() => land('other'), /open: call/);
+  const second = land('other');
+  assert.equal(second.isError, false);
+  assert.equal(second.details.already_accepted, true);
+  assert.equal(second.details.call_id, 'call');
+  assert.match(second.content[0].text, /already accepted/);
 });
 
 test('process dies before saving the result: replay returns the same answer', (t) => {
@@ -156,6 +160,30 @@ test('registered land and obstacle settle through pi as promises, parking and re
   assert.equal(settled.kind, 'failed');
 });
 
+test('a second land call after an accepted one is answered as already accepted', async (t) => {
+  const { cwd, base, change, offer } = landFixture(t);
+  const dir = join(cwd, '..');
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  writeFileSync(join(dir, 'tillr-run'), '#!/bin/sh\nprintf "[]\\n"\n', { mode: 0o700 });
+  Object.assign(process.env, { YOLO_DURABLE_DIR: dir, TILLR_GOAL_BASE: base, BOARD_DRAIN_BRIEF: join(dir, 'brief.md'), TILLR_RUN_BIN: join(dir, 'tillr-run') });
+  const ctx = { cwd, sessionManager: { getSessionFile: () => '', getBranch: () => [] } };
+  const tools = {};
+  landTool({ on() {}, registerTool: value => { tools.land = value; } });
+  const commit = change();
+  const first = await settle(tools.land.execute('call-1', {}, undefined, undefined, ctx));
+  assert.equal(first.kind, 'result');
+  assert.equal(first.result.park, true);
+  const second = await settle(tools.land.execute('call-2', {}, undefined, undefined, ctx));
+  assert.equal(second.kind, 'result');
+  assert.equal(second.result.park, undefined);
+  assert.equal(second.result.isError, false);
+  assert.deepEqual(second.result.details, { already_accepted: true, call_id: 'call-1' });
+  assert.match(second.result.content[0].text, /call-1.*already accepted/);
+  assert.equal(JSON.parse(readFileSync(offer)).call_id, 'call-1');
+  assert.equal(JSON.parse(readFileSync(offer)).commit, commit);
+});
+
 test('a retired fence obstacle is not offered', (t) => {
   const { cwd, base, refuses, forbidden } = landFixture(t);
   const paths = 'tests/new.go, refs/heads/patch/pi, .forks/lanes/<fork-lane>/pi/';
@@ -169,7 +197,11 @@ test('an offer whose call already has a result is stale and does not strand the 
   const dir = join(offer, '..');
   const stale = { call_id: 'failed', commit: head, base: 'base', summary: 'summary', transcript: '' };
   put('landing-offer.json', JSON.stringify(stale));
-  assert.throws(() => land('next', () => [], () => false), /open: failed/);
+  const second = land('next', () => [], () => false);
+  assert.equal(second.isError, false);
+  assert.equal(second.details.already_accepted, true);
+  assert.equal(second.details.call_id, 'failed');
+  assert.match(second.content[0].text, /already accepted/);
   assert.equal(land('next', () => [], id => id === 'failed').park, true);
   assert.equal(JSON.parse(readFileSync(offer)).call_id, 'next');
   put('landing-offer.json', JSON.stringify(stale));

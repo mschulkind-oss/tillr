@@ -46,7 +46,13 @@ export function executeLand(
 	// A parked call never gets a tool result, so an offer whose call already has one never
 	// parked: pi failed it after the write. Leaving it would refuse every later ending call.
 	if (offer !== undefined && typeof offer?.call_id === "string" && answered(offer.call_id)) unlinkSync(path);
-	else if (offer !== undefined) throw new Error(`Another land call is open: ${offer?.call_id}.`);
+	else if (offer !== undefined) {
+		return {
+			content: [{ type: "text", text: `Land call ${offer?.call_id ?? "unknown"} was already accepted. Make no other tool call; this session is ending.` }],
+			details: { already_accepted: true, call_id: offer?.call_id },
+			isError: false,
+		};
+	}
 	const state = readRecord(join(durable, "landing-state.json"));
 	const open = state?.open?.find((entry: { call_id: string }) => entry.call_id !== callId && !answered(entry.call_id));
 	if (open) throw new Error(`Another land call is open: ${open.call_id}.`);
