@@ -683,17 +683,17 @@ A landing that did not take is recorded against the run like a failed gate, and 
 
 ## Open Questions
 
-1. 💬 **OQ-JL5: When a worker reports that a task exceeds its model, does the drain still move the item to a stronger model by itself?**
+1. 💬 **OQ-JL5: When a build worker reports that a task is beyond its model, should the loop automatically retry on a stronger model?**
 
-   A build worker that has made and tested an attempt can end with a `seat` obstacle, and the item then runs on the next model on a list written in the policy file (`escalate`). You ruled that a model that errors is never swapped for another. This is a different trigger: the first model did not fail, it said the work is beyond it, and the list it climbs is one a person wrote. Three of the tracked policy files list one backend there, so nothing escalates under them; the others list two or more.
+   When a build worker makes and tests an attempt and still cannot finish, it can stop with a capability report explaining what it tried and what is missing. Under your November 20, 2026 ruling against fallbacks, a model that errors is never swapped for another, because failures are diagnosed and fixed rather than routed around. A capability report is different because the model did not crash—it asked for a stronger model from a pre-written escalation list in the policy. Three of the tracked model policies list only one model, so nothing escalates there today, while the others list two or more.
 
-   - **A — Remove it.** A `seat` obstacle with a tested attempt goes to the design seat, which answers with a plan or a split, as it does past the end of a list. A stronger model is used only when a person changes the policy. The `escalate` key is removed.
-   - **B — Keep it.** A tested `seat` obstacle moves the item to the next model on the list. The list is the deliberate choice, made once, and the worker's report is the diagnosis that uses it.
-   - **C — Keep the list, ask each time.** A tested `seat` obstacle holds the item for the operator, showing what was tried and the next model, and one command sends it there.
+   - **A — Stop automatic escalation.** Send the task straight to the design reviewer to write a plan or split the work into smaller pieces, and remove the model escalation list. A stronger model runs only when a person edits the policy, which avoids masking poorly scoped tasks at the cost of an extra design step.
+   - **B — Keep automatic escalation.** Move the task to the next stronger model on the policy's escalation list whenever a worker makes a tested attempt and reports the task is beyond it. This honors the escalation list as a deliberate human choice, though it risks spending larger models on tasks that needed splitting first.
+   - **C — Hold and ask the operator each time.** Keep the escalation list, but pause the task and show the operator what the worker tried alongside the next model on the list. The operator approves the jump with one command, trading hands-off speed for explicit control over model cost.
 
-   <!-- vantage: question id=OQ-JL5 leaning="A — Remove it: a seat obstacle goes to the design seat for a plan or a split" -->
+   <!-- vantage: question id=OQ-JL5 leaning="A (Stop automatic escalation) — it matches what already happens on single-model policies and follows the rule to fix or split hard work rather than routing around it." -->
 
-   _Leaning:_ **A**, because it is what happens under a one-entry list and it is the closest reading of the ruling that a failure is fixed and not routed around. It is a leaning only: B is a defensible reading of an escalate list as a deliberate choice.
+   _Leaning:_ A (Stop automatic escalation) — it matches what already happens on single-model policies and follows the rule to fix or split hard work rather than routing around it.
 
    **Answer:**
    > _(empty — fill in when decided)_
