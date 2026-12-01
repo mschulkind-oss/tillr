@@ -1134,23 +1134,52 @@ func checkRequest(req Request) error {
 	return nil
 }
 
+// waitBusy retries op while the store is locked (SQLITE_BUSY / SQLITE_PROTOCOL),
+// with no fixed number of tries, until op succeeds, returns a non-busy error, or ctx
+// is cancelled.
+func waitBusy(ctx context.Context, op func() error) error {
+	wait := 50 * time.Millisecond
+	const maxWait = 500 * time.Millisecond
+	for {
+		err := op()
+		if err == nil || !store.IsBusy(err) || ctx.Err() != nil {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+		if wait < maxWait {
+			wait *= 2
+			if wait > maxWait {
+				wait = maxWait
+			}
+		}
+	}
+}
+
 // claimLane takes the lane for this run in one transaction, before the process exists.
 //
 // The transaction is the point: the lease and the record of the run's start commit
 // together, so a lane is never leased by a run whose start nobody can read, and a
 // refused claim leaves neither.
 func claimLane(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time) error {
-	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := ClaimLease(ctx, tx, req, laneID, startedAt); err != nil {
-			return err
-		}
-		if !req.Resume {
-			return nil
-		}
-		if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, req.RunID); err != nil {
-			return err
-		}
-		return appendResume(ctx, tx, req, laneID, sessionID, startedAt)
+	return waitBusy(ctx, func() error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := ClaimLease(ctx, tx, req, laneID, startedAt); err != nil {
+				return err
+			}
+			if !req.Resume {
+				return nil
+			}
+			if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, req.RunID); err != nil {
+				return err
+			}
+			return appendResume(ctx, tx, req, laneID, sessionID, startedAt)
+		})
 	})
 }
 
@@ -1221,27 +1250,29 @@ func writeTerminal(ctx context.Context, s *store.Store, payload Record, at time.
 		Payload:       body,
 	}
 	var stored record.Envelope
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		// The usage event is appended first, so the row's event_seq still names the event
-		// that last wrote it: Apply's finish event is the final write.
-		if usageNote != "" {
-			body, err := json.Marshal(map[string]string{"run_id": payload.RunID, "backend": payload.Backend, "error": usageNote})
-			if err != nil {
-				return Internalf("encoding the usage note for %q: %v", payload.RunID, err)
+	err = waitBusy(ctx, func() error {
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			// The usage event is appended first, so the row's event_seq still names the event
+			// that last wrote it: Apply's finish event is the final write.
+			if usageNote != "" {
+				body, err := json.Marshal(map[string]string{"run_id": payload.RunID, "backend": payload.Backend, "error": usageNote})
+				if err != nil {
+					return Internalf("encoding the usage note for %q: %v", payload.RunID, err)
+				}
+				if _, err := tx.Append(event.Event{
+					Kind:       UsageKind,
+					ObjectType: "run",
+					ObjectID:   &payload.RunID,
+					Payload:    body,
+					At:         at.UTC(),
+				}); err != nil {
+					return Internalf("appending the %s event: %v", UsageKind, err)
+				}
 			}
-			if _, err := tx.Append(event.Event{
-				Kind:       UsageKind,
-				ObjectType: "run",
-				ObjectID:   &payload.RunID,
-				Payload:    body,
-				At:         at.UTC(),
-			}); err != nil {
-				return Internalf("appending the %s event: %v", UsageKind, err)
-			}
-		}
-		var err error
-		stored, err = Apply(ctx, tx, env)
-		return err
+			var err error
+			stored, err = Apply(ctx, tx, env)
+			return err
+		})
 	})
 	if err != nil {
 		return record.Envelope{}, err

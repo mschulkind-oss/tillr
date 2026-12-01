@@ -2062,7 +2062,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		// operator is the mover (holdrules "repeating-call").
 		decision.Action, decision.Reason = ActionHold, ReasonRepeatingCall
 		decision.SupersedesRunID = repeated.RunID
-	case retry == nil && !interrupted && repeated == nil && !attempt.infrastructureFailure && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.latest[item.ItemID]) && holdEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
+	case retry == nil && (!interrupted || p.retryHoldReason(item.ItemID) == ReasonJudgeUnreadable) && repeated == nil && (!attempt.infrastructureFailure || p.retryHoldReason(item.ItemID) == ReasonJudgeUnreadable) && returned == nil && p.mayBeARetry(item.ItemID) && decision.ConflictID == "" && !(item.Delivery.ForkRun != "" && item.Delivery.ForkRun == p.latest[item.ItemID]) && holdEnabled(p.rules(), p.retryHoldReason(item.ItemID)):
 		decision.Action, decision.Reason = ActionHold, p.retryHoldReason(item.ItemID)
 		decision.SupersedesRunID = p.latest[item.ItemID]
 		if p.latestFinished[item.ItemID] != "" {

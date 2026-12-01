@@ -246,58 +246,60 @@ func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log
 		merged:   map[string]childSession{},
 		sessions: map[string]*sessionObservation{},
 	}
-	err := s.ReadTx(ctx, func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout') ORDER BY seq`, req.RunID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var kind, body string
-			if err := rows.Scan(&kind, &body); err != nil {
+	err := waitBusy(ctx, func() error {
+		return s.ReadTx(ctx, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout') ORDER BY seq`, req.RunID)
+			if err != nil {
 				return err
 			}
-			switch kind {
-			case "run.progress":
-				var p struct {
-					Line int `json:"source_line"`
-				}
-				if err := json.Unmarshal([]byte(body), &p); err != nil {
+			defer rows.Close()
+			for rows.Next() {
+				var kind, body string
+				if err := rows.Scan(&kind, &body); err != nil {
 					return err
 				}
-				if p.Line > w.line {
-					w.line = p.Line
-				}
-			case "run.children-recorded":
-				w.recorded = true
-			case "run.child-session":
-				var c childSession
-				if err := json.Unmarshal([]byte(body), &c); err != nil {
-					return err
-				}
-				c.closeObserved = c.EndClock == "observed"
-				if _, seen := w.merged[c.Transcript]; !seen {
-					w.childOrder = append(w.childOrder, c.Transcript)
-				}
-				w.merged[c.Transcript] = c
-				norm, err := json.Marshal(c)
-				if err != nil {
-					return err
-				}
-				w.children[c.Transcript] = string(norm)
-			case ModelTimeoutKind:
-				var mt struct {
-					Count int `json:"count"`
-				}
-				if err := json.Unmarshal([]byte(body), &mt); err != nil {
-					return err
-				}
-				if mt.Count > w.modelTimeouts {
-					w.modelTimeouts = mt.Count
+				switch kind {
+				case "run.progress":
+					var p struct {
+						Line int `json:"source_line"`
+					}
+					if err := json.Unmarshal([]byte(body), &p); err != nil {
+						return err
+					}
+					if p.Line > w.line {
+						w.line = p.Line
+					}
+				case "run.children-recorded":
+					w.recorded = true
+				case "run.child-session":
+					var c childSession
+					if err := json.Unmarshal([]byte(body), &c); err != nil {
+						return err
+					}
+					c.closeObserved = c.EndClock == "observed"
+					if _, seen := w.merged[c.Transcript]; !seen {
+						w.childOrder = append(w.childOrder, c.Transcript)
+					}
+					w.merged[c.Transcript] = c
+					norm, err := json.Marshal(c)
+					if err != nil {
+						return err
+					}
+					w.children[c.Transcript] = string(norm)
+				case ModelTimeoutKind:
+					var mt struct {
+						Count int `json:"count"`
+					}
+					if err := json.Unmarshal([]byte(body), &mt); err != nil {
+						return err
+					}
+					if mt.Count > w.modelTimeouts {
+						w.modelTimeouts = mt.Count
+					}
 				}
 			}
-		}
-		return rows.Err()
+			return rows.Err()
+		})
 	})
 	return w, err
 }

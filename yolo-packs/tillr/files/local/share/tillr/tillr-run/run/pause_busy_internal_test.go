@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -51,5 +52,56 @@ func TestABusyStoreNeverEndsALiveWorker(t *testing.T) {
 	}
 	if _, err := os.Stat(mark); err != nil {
 		t.Fatalf("the worker was ended before its own exit: %v", err)
+	}
+}
+
+func TestWaitBusyWaitsOutLockedStoreWithNoFixedTries(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "state.db")
+	st, err := store.Open(context.Background(), dbPath, true, store.WithBusyTimeout(5*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	locker, err := store.Open(context.Background(), dbPath, false, store.WithBusyTimeout(5*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer locker.Close()
+
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- locker.WriteTx(context.Background(), func(tx *store.Tx) error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+
+	req := Request{
+		RunID:      "run-locked-start",
+		ItemID:     "item-locked",
+		LaneID:     "lane-1",
+		Backend:    "fixture",
+		Command:    []string{"true"},
+		WorkingDir: ".",
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- claimLane(context.Background(), st, req, "lane-1", "", time.Now())
+	}()
+
+	// Hold the lock across multiple busy_timeout cycles (> 50ms + 100ms + 200ms) so any fixed
+	// small retry count would fail, then release it.
+	time.Sleep(350 * time.Millisecond)
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("claimLane failed instead of waiting out locked store: %v", err)
 	}
 }

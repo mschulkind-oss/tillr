@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -559,7 +560,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
 			}
-			if err := appendJudgment(ctx, l.cfg.Store, judgeRequestKind, "run", req.RunID, map[string]any{"item_id": c.ItemID, "writer_run_id": judgeWriterRun(c), "seat": "review", "request": req}, l.cfg.Now()); err != nil {
+			if err := waitJudgeStoreBusy(ctx, func() error {
+				return appendJudgment(ctx, l.cfg.Store, judgeRequestKind, "run", req.RunID, map[string]any{"item_id": c.ItemID, "writer_run_id": judgeWriterRun(c), "seat": "review", "request": req}, l.cfg.Now())
+			}); err != nil {
 				return c, false, err
 			}
 			rec, log, runErr := l.runRestartable(ctx, *req)
@@ -588,7 +591,9 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				l.countSpend(result, rec)
 			}
 		}
-		if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
+		if err := waitJudgeStoreBusy(ctx, func() error {
+			return RecordBackendOutcomes(ctx, l.cfg.Store)
+		}); err != nil {
 			return c, false, err
 		}
 		if len(receipt.Raw) == 0 {
@@ -680,6 +685,21 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 		}
 		if executionError != nil {
+			if ctx.Err() == nil && isStoreBusyError(executionError) {
+				timer := time.NewTimer(50 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return c, false, ctx.Err()
+				case <-timer.C:
+				}
+				req := receipt.Request
+				req.RunID = markRunID(req.RunID, "interrupted")
+				req = l.refreshJudgeRequest(req)
+				replacementRequest = &req
+				receipt = nil
+				continue
+			}
 			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, executionError.Error(), result)
 		}
 		workerHead := c.HeadSHA
@@ -722,8 +742,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, err.Error(), result)
 			}
 		}
-		db, err = store.OpenRead(ctx, l.cfg.Store)
-		if err != nil {
+		if err := waitJudgeStoreBusy(ctx, func() error {
+			var openErr error
+			db, openErr = store.OpenRead(ctx, l.cfg.Store)
+			return openErr
+		}); err != nil {
 			return c, false, err
 		}
 		var checked item.JudgeResult
@@ -1422,6 +1445,46 @@ func judgeQuotaRefusal(rec run.Record) bool {
 // process footer. A failed start has no possible verdict and closes the backend.
 func judgeBackendFailure(c Candidate, rec run.Record, log string) bool {
 	return rec.Backend != "command" && (c.Evaluator == nil || rec.State == run.StateFailedToStart) && isBackendFailure(rec, log)
+}
+
+func isStoreBusyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if store.IsBusy(err) {
+		return true
+	}
+	msg := err.Error()
+	for _, words := range []string{"locking protocol", "database is locked", "SQLITE_BUSY"} {
+		if strings.Contains(msg, words) {
+			return true
+		}
+	}
+	return false
+}
+
+func waitJudgeStoreBusy(ctx context.Context, op func() error) error {
+	wait := 50 * time.Millisecond
+	const maxWait = 500 * time.Millisecond
+	for {
+		err := op()
+		if err == nil || !isStoreBusyError(err) || ctx.Err() != nil {
+			return err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return err
+		case <-timer.C:
+		}
+		if wait < maxWait {
+			wait *= 2
+			if wait > maxWait {
+				wait = maxWait
+			}
+		}
+	}
 }
 
 func (l *Loop) holdJudgeInfrastructure(ctx context.Context, c Candidate, receipt *JudgeReceipt, rec run.Record, log string) error {

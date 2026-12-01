@@ -180,7 +180,7 @@ func execFace(args []string) int {
 	// the run's worker outlived the loop and its lane stayed leased.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := store.Open(ctx, *path, true)
+	s, err := openStoreWaiting(ctx, *path, true)
 	if err != nil {
 		return fail(openFailure(err))
 	}
@@ -502,6 +502,30 @@ const faceList = "exec, wall, pause, request, lanes, status, release, mark-copie
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer
 // and not a usage error: fail turns it into exit 0 and prints nothing.
 var errHelp = errors.New("help requested")
+
+func openStoreWaiting(ctx context.Context, path string, create bool) (*store.Store, error) {
+	wait := 50 * time.Millisecond
+	const maxWait = 500 * time.Millisecond
+	for {
+		s, err := store.Open(ctx, path, create)
+		if err == nil || !store.IsBusy(err) || ctx.Err() != nil {
+			return s, err
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+		if wait < maxWait {
+			wait *= 2
+			if wait > maxWait {
+				wait = maxWait
+			}
+		}
+	}
+}
 
 func newFlagSet(face string) *flag.FlagSet {
 	fs := flag.NewFlagSet("tillr-run "+face, flag.ContinueOnError)

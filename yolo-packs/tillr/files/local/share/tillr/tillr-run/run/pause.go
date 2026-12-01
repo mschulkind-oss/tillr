@@ -246,26 +246,28 @@ func continuationSessionID(ctx context.Context, s *store.Store, req Request, lan
 		return staged, err
 	}
 	var claimed *resume
-	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		var body []byte
-		err := r.QueryRow(`SELECT payload FROM events WHERE object_type='run' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`, req.RunID, ResumeKind).Scan(&body)
-		if err == sql.ErrNoRows {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		var segment resume
-		if err := json.Unmarshal(body, &segment); err != nil {
-			return err
-		}
-		if segment.RunID == req.RunID && segment.ItemID == req.ItemID && segment.LaneID == req.LaneID && segment.Backend == req.Backend {
-			if !IsSessionID(segment.SessionID) {
-				return Internalf("run %s has an invalid claimed session id", req.RunID)
+	err = waitBusy(ctx, func() error {
+		return s.ReadTx(ctx, func(r *store.Reader) error {
+			var body []byte
+			err := r.QueryRow(`SELECT payload FROM events WHERE object_type='run' AND object_id=? AND kind=? ORDER BY seq DESC LIMIT 1`, req.RunID, ResumeKind).Scan(&body)
+			if err == sql.ErrNoRows {
+				return nil
 			}
-			claimed = &segment
-		}
-		return nil
+			if err != nil {
+				return err
+			}
+			var segment resume
+			if err := json.Unmarshal(body, &segment); err != nil {
+				return err
+			}
+			if segment.RunID == req.RunID && segment.ItemID == req.ItemID && segment.LaneID == req.LaneID && segment.Backend == req.Backend {
+				if !IsSessionID(segment.SessionID) {
+					return Internalf("run %s has an invalid claimed session id", req.RunID)
+				}
+				claimed = &segment
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return "", err

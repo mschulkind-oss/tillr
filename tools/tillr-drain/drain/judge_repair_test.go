@@ -3,14 +3,17 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -295,5 +298,101 @@ func TestJudgeDiffArtifactKeepsLiteralBraces(t *testing.T) {
 	}
 	if string(raw) != diff {
 		t.Fatal("candidate diff artifact changed")
+	}
+}
+
+type busyThenPassSteps struct {
+	*judgeRouteSteps
+	busyCount atomic.Int32
+	failTimes int32
+}
+
+func (b *busyThenPassSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if b.busyCount.Add(1) <= b.failTimes {
+		return run.Record{}, "", errors.New("tillr-run: store: beginning the write transaction: database is locked (5) (SQLITE_BUSY)")
+	}
+	return b.judgeRouteSteps.Run(ctx, req)
+}
+
+func TestVerifyRunWithLockedStoreWaitsAndJudges(t *testing.T) {
+	f, l, s, c := prepareJudgeCandidate(t, "pass")
+	_ = f
+	steps := &busyThenPassSteps{judgeRouteSteps: s, failTimes: 3}
+	l.cfg.Steps = steps
+
+	result := &LoopResult{}
+	checked, ok, err := l.judgeCandidate(context.Background(), c, result)
+	if err != nil || !ok {
+		t.Fatalf("judgeCandidate = ok=%v err=%v refused=%v, want wait and judge", ok, err, result.RefusedSteps)
+	}
+	if checked.Judge == nil {
+		t.Fatalf("expected judge receipt after waiting out locked store")
+	}
+	if result.RefusedSteps[ReasonJudgeUnreadable] != 0 {
+		t.Fatalf("RefusedSteps[%s] = %d, want 0", ReasonJudgeUnreadable, result.RefusedSteps[ReasonJudgeUnreadable])
+	}
+	if got := steps.busyCount.Load(); got != 4 {
+		t.Fatalf("verify attempts = %d, want 4 (3 SQLITE_BUSY + 1 pass)", got)
+	}
+}
+
+func TestJudgeUnreadableWithInterruptedVerifyIsHeldNotReplanned(t *testing.T) {
+	f, l, _ := judgeRouteFixture(t, "missing")
+	workflowBody := `{
+  "name": "test-wf",
+  "version": 1,
+  "evaluator_slot": "verify",
+  "stages": [
+    {"id": "plan", "kind": "agent", "seat": "plan", "access": "write"},
+    {"id": "build", "kind": "agent", "seat": "build", "access": "write"},
+    {"id": "verify", "kind": "agent", "seat": "review", "access": "read_only"}
+  ]
+}`
+	now := l.cfg.Now()
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO workflow_selections(item_id, workflow, source, graph) VALUES('item-a', 'test-wf', 'test', ?) ON CONFLICT(item_id) DO UPDATE SET workflow=excluded.workflow, source=excluded.source, graph=excluded.graph`, workflowBody); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES('lane-1', 'idle') ON CONFLICT(lane_id) DO NOTHING`); err != nil {
+			return err
+		}
+		// Record a committed build run followed by an interrupted verify run whose refusal is judge-unreadable.
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at) VALUES('run-build-1', 'item-a', 'lane-1', 'fixture', 'exited', 0, ?, ?)`, now.Add(-2*time.Minute).UnixMilli(), now.Add(-time.Minute).UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, end_cause, started_at, finished_at) VALUES('run-verify-1', 'item-a', 'lane-1', 'fixture', 'interrupted', 5, 'interrupted', ?, ?)`, now.Add(-30*time.Second).UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		refPayload, err := json.Marshal(map[string]any{
+			"item_id":       "item-a",
+			"lane_id":       "lane-1",
+			"step":          ReasonJudgeUnreadable,
+			"detail":        "database is locked (SQLITE_BUSY)",
+			"writer_run_id": "run-build-1",
+		})
+		if err != nil {
+			return err
+		}
+		verifyID := "run-verify-1"
+		_, err = tx.Append(event.Event{
+			Kind:       RefusalKind,
+			ObjectType: "run",
+			ObjectID:   &verifyID,
+			Payload:    refPayload,
+			At:         now,
+		})
+		return err
+	})
+
+	for _, p := range mustPlan(t, l) {
+		if p.decision.ItemID != "item-a" {
+			continue
+		}
+		if p.decision.Action != ActionHold || p.decision.Reason != ReasonJudgeUnreadable {
+			t.Fatalf("decision = %+v, want ActionHold/%s (must not send back to plan)", p.decision, ReasonJudgeUnreadable)
+		}
+		if p.decision.RunRequest != nil {
+			t.Fatalf("held item unexpectedly has a RunRequest: %+v", p.decision)
+		}
 	}
 }
