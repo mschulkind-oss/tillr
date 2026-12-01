@@ -780,6 +780,21 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   (or its standalone default-switch slice) once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)
   is ruled.
 
+- **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
+  ([design](../design/shortening-verify-rounds.md)). Listed here unplaced until the owner sets its
+  roadmap order above, and settled under designer's decisions
+  [`D-VRS1`](../design/shortening-verify-rounds.md#D-VRS1) through
+  [`D-VRS3`](../design/shortening-verify-rounds.md#D-VRS3) from the 2026-12-01 request (which the
+  owner may overturn). Seven follow-on build items (`B1` through `B7`: `tillr-gate checks --offer`
+  selecting `tier: "fast"` checks, in-session `tillr-run offer-check` plus pre-verify drain
+  backstop, `joinmerge.RebasePreservesTree` and `JudgeReceipt` carry-over across clean loop
+  rebases including `rebaseCandidateOntoTip`, automatic `design` escalation on twice-refused
+  unfixed criteria retiring operator `verify-triage` holds, pre-verify and refusal-time `S1`
+  split calls across all item kinds, and the post-settlement `mechanic`/`design` router for
+  `distinct_failing_causes` and `non_converging_refusals`) wait on no new open question once
+  placed; the optional per-check `"offer"` manifest override remains owned by
+  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
