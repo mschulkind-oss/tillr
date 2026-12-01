@@ -189,6 +189,28 @@ longer exists. Both are removed, and the first needs a seam to move behind.
 
 Third by rule 2: each of these is a place where a red check costs more than the fault behind it.
 
+- [Load-invariant test-budget targets and machine-readable slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md):
+  prioritized at the front of section 3 per the owner's 2026-12-01 direction. All four open
+  questions ([`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1)
+  through [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4)) are
+  settled as Option A; all six slices (`TB-B1` through `TB-B6`) are unblocked to give tillr its
+  first live test of language-agnostic CPU accounting, `gate.slowness-profile.json`,
+  `tillr-trace slow`, and auto-filed `slow-check-<slug>` maintenance items.
+
+- [Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`](../design/drain-subpackages-and-parallel-tests.md):
+  prioritized alongside test budgets per the owner's 2026-12-01 direction. All open questions
+  ([`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
+  [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) and parent
+  [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1)) are settled; all eight
+  trunk-green slices (`S1` through `S8`) are unblocked to shrink `go-test-tillr-drain` below two
+  minutes.
+
+- [Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof](../design/per-check-targeted-green.md):
+  prioritized at the front of section 3 per the owner's 2026-12-01 direction. Slices `TG-B1`,
+  `TG-B2`, `TG-B4`, and `TG-B5` wait on no open question; `TG-B3` and `TG-B6` wait on
+  [`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
+  [`OQ-TG4`](../design/per-check-targeted-green.md#OQ-TG4).
+
 7. **Attribute a red Go suite to its failing tests.** A declared Go suite (the `go-test-*.json`
    files under [`tools/gate/checks/`](../../tools/gate/checks/)) reports one verdict for a whole
    module.
@@ -460,6 +482,14 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
 
 Eighth: these report what sections 3 and 4 repair.
 
+- [Preventing alert fatigue in `tillr-watch`: episode deduplication, fix-linked quiet periods, and resolved-history wake suppression](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md):
+  prioritized at the front of section 8 per the owner's 2026-12-01 direction. Slices `B1` (episode
+  deduplication) and `B3` (resolved-history wake suppression and coalesced reminder batching) wait
+  on no open question; slice `B2` (item-linked quiet periods) waits on
+  [`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1), and archival
+  in slice `B4` waits on
+  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
+
 65. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
     [the alert triage seat](../design/tillr-alert-triage-seat.md): every alert gets an
     investigation and one recorded outcome, and triage runs in a seat inside tillr. The triage
@@ -701,22 +731,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   `change-checks-test.json`; and refreshing `tools/go-test-durations.json` across all `14` Go
   modules with duration-based shard sizing) wait on no open question once placed.
 
-- **Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`**
-  ([design](../design/drain-subpackages-and-parallel-tests.md)). Listed here unplaced until the
-  owner sets its roadmap order above. Reconciles the live `b7f6fe90` state (`190` non-test `.go`
-  files, `682` test files, `2,622` `Test*` functions, `0` `t.Parallel()` calls, `40` `internal/*`
-  packages) with the standing `E08`–`E23` decomposition, separates the `123` `Setenv`/`Chdir` and
-  `15` mutable-global-blocked test files from the `544` hermetic test files under `D-GR47`, and
-  sequences eight trunk-green slices (`S1`–`S8`). Slices `S1` through `S3` (removing mutable-global
-  blockers and enabling `t.Parallel()` across `internal/*` and the `559` hermetic `drain` test
-  files) wait on no open question once placed; refactoring the ~`115` parameterizable `Setenv`
-  files, relaxing `tools/tillr-gate/shards` `-parallel 1`, and adding an `internal/*`
-  `Setenv`/`Chdir` allowlist in `TestArchitecture` wait on
-  [`OQ-DPT1`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT1) through
-  [`OQ-DPT3`](../design/drain-subpackages-and-parallel-tests.md#OQ-DPT3) (alongside
-  [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1) for `E08`, `E18`, `E19`, and
-  `E23`).
-
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
   ([design](../design/trunk-repair-builder-obstacles.md)). Listed here unplaced until the owner sets
   its roadmap order above. Slices `trb1` through `trb4` (`trunk_repair` item metadata and brief
@@ -820,52 +834,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and optional slice `S4`
   (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
   [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
-
-- **Preventing alert fatigue in `tillr-watch`: episode deduplication, fix-linked quiet periods, and resolved-history wake suppression**
-  ([design](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md)). Listed here unplaced
-  until the owner sets its roadmap order above, and settled under designer's decisions
-  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1) through
-  [`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5) from a
-  2026-12-01 operator request (which the owner may overturn). Slices `B1` (reusing the latest
-  resolved unsettled episode per `(rule_id, subject_key)` in place with `occurrence_count`) and
-  `B3` (excluding `state = 'resolved'` from `UnsettledReminders`, coalescing live reminders per
-  owner via `last_reminder_batch_at`, and splitting `live_unsettled` from `historical_unsettled`
-  in `status` and `tillr drain why`) wait on no open question once placed; slice `B2` (item-linked
-  quiet periods with immediate re-wake on block, stall, close, or post-landing recurrence) waits on
-  [`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1), and archival
-  in slice `B4` waits on
-  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
-
-- **Load-invariant test-budget targets and machine-readable slowness profiling**
-  ([design](../design/load-invariant-test-budgets-and-slowness-profiling.md)). Listed here unplaced
-  until the owner sets its roadmap order above, and settled under designer's decisions
-  [`D-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB1) through
-  [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) from a
-  2026-12-01 operator request (which the owner may overturn). Evaluates kernel process-tree CPU
-  accounting (`perf_event_open`, cgroup v2 `cpu.stat`, `/proc` fallback) and structural proxies
-  (explicit sleeps, redundant `go build` subprocesses, serial vs. parallel tests), specifies
-  repo-configurable `test_budgets` in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json),
-  defines `gate.slowness-profile.json` and `tillr-trace slow` (with `tillr-view` as a thin view),
-  and separates load-invariant candidate gate pressure from deduplicated `slow-check-<slug>` drift
-  maintenance filing. Slices `TB-B1` through `TB-B3` (CPU timing propagation, cgroup v2 `cpu.stat`,
-  `gate.slowness-profile.json`, `tillr-trace slow`, and `tillr-view` projection) wait on no open
-  question once placed; `TB-B4` (policy parsing and pre-merge checks), `TB-B5` (drift maintenance
-  filing), and `TB-B6` (repo baseline and initial targets) wait on
-  [`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1) through
-  [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4).
-
-- **Per-check targeted green, scope-aware `red_cap`, and fail-fast targeted fixer re-proof**
-  ([design](../design/per-check-targeted-green.md)). Listed here unplaced until the owner sets its
-  roadmap order above, and settled under designer's decisions `D-TG1` through `D-TG7` (which the
-  owner may overturn) alongside verbatim 2026-12-01 owner direction to scope red/green to predicted
-  or actual file scope and keep `red_cap` disabled by default for now. Replaces global binary
-  red/green blocking with a language-agnostic per-check watermark ledger (`check-watermarks.json`),
-  scopes optional `red_cap` to overlapping check scopes, reorders trunk fixer verification to run
-  targeted checks first and fail fast with a language-agnostic runner hint protocol, and keeps
-  `refs/tillr/green` as a derived global summary. Slices `TG-B1`, `TG-B2`, `TG-B4`, and `TG-B5`
-  wait on no open question once placed; `TG-B3`, `TG-B6`, and any change to `D-GR5` binary builds
-  wait on [`OQ-TG1`](../design/per-check-targeted-green.md#OQ-TG1) through
-  [`OQ-TG4`](../design/per-check-targeted-green.md#OQ-TG4).
 
 ## What this page does not cover
 
