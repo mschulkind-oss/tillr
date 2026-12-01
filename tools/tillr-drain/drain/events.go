@@ -250,7 +250,8 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 		RefusalDeliveryOrder,
 		RefusalWordsMissing,
 		RefusalWordsAltered,
-		RefusalIdeaNoOutcome:
+		RefusalIdeaNoOutcome,
+		RefusalDesignZeroOQStageMismatch:
 		return []RefusalCause{{Cause: p.Step}}
 	case RefusalTrunkAlreadyRed,
 		RefusalToolingDefect,

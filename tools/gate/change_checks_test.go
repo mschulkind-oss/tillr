@@ -2477,3 +2477,67 @@ func TestProvenanceCheckPreExistingNeedsLineIsNotJudged(t *testing.T) {
 		t.Fatalf("code=%d out=%s err=%s", code, out, errOut)
 	}
 }
+
+func TestDocumentsProseHoldInDecidedDocs(t *testing.T) {
+	const remedy = "convert the proposal to a question directive and set stage: DESIGN"
+	const docPath = "docs/design/sample.md"
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{
+			name: "decided needs ruling non-none fails",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n**Needs your ruling:** OQ-1.\n",
+			want: 1,
+		},
+		{
+			name: "decided ledger for the owner to rule on fails",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n## Decision Ledger\n\n| ID | Ruling |\n| :--- | :--- |\n| D-1 | Proposal for the owner to rule on. |\n",
+			want: 1,
+		},
+		{
+			name: "decided answered directive still fails prose hold",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n**Needs your ruling:** OQ-1.\n\n1. **OQ-1: Pick?**\n\n   <!-- vantage: question id=OQ-1 -->\n\n   **Answer:** A.\n",
+			want: 1,
+		},
+		{
+			name: "decided needs ruling none passes",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n**Needs your ruling:** None in this document.\n",
+			want: 0,
+		},
+		{
+			name: "decided with unanswered question directive passes prose hold",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n**Needs your ruling:** OQ-1.\n\n1. **OQ-1: Pick?**\n\n   <!-- vantage: question id=OQ-1 -->\n\n   **Answer:** _(empty until ruled)_\n",
+			want: 0,
+		},
+		{
+			name: "decided fenced specimen passes",
+			body: "---\ntitle: \"Sample\"\nstatus: accepted\nstage: DECIDED\n---\n\n# Sample\n\n```markdown\n**Needs your ruling:** OQ-1.\n```\n",
+			want: 0,
+		},
+		{
+			name: "design stage passes",
+			body: "---\ntitle: \"Sample\"\nstatus: in-review\nstage: DESIGN\n---\n\n# Sample\n\n**Needs your ruling:** OQ-1.\n",
+			want: 0,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChangeFixture(t, true)
+			base := f.git("rev-parse", "HEAD")
+			writeFixtureFile(t, f.repo, docPath, tc.body)
+			f.git("add", docPath)
+			f.git("commit", "-m", "add doc")
+			code, out, errOut := f.check("documents", base, "")
+			if code != tc.want {
+				t.Fatalf("code=%d want %d out=%s err=%s", code, tc.want, out, errOut)
+			}
+			if tc.want == 1 {
+				if !strings.Contains(out, docPath+":") || !strings.Contains(out, remedy) {
+					t.Fatalf("finding %q missing path:line or remedy %q", out, remedy)
+				}
+			}
+		})
+	}
+}

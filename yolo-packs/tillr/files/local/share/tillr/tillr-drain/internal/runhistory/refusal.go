@@ -43,9 +43,10 @@ const (
 	// could not be rendered into a brief.
 	RefusalStaging = "staging"
 	// RefusalWordsMissing, RefusalWordsAltered, and RefusalIdeaNoOutcome are idea-intake refusals.
-	RefusalWordsMissing  = "words-missing"
-	RefusalWordsAltered  = "words-altered"
-	RefusalIdeaNoOutcome = "idea-no-outcome"
+	RefusalWordsMissing              = "words-missing"
+	RefusalWordsAltered              = "words-altered"
+	RefusalIdeaNoOutcome             = "idea-no-outcome"
+	RefusalDesignZeroOQStageMismatch = "design-zero-oq-stage-mismatch"
 	// RefusalReverted is the ending a reverted landing's run is given.
 	RefusalReverted = "reverted"
 	// ReasonLandingReverted is the planner's hold spelling of that ending.
@@ -86,7 +87,7 @@ func FormatRepeatedRefusalLine(report *RepeatedRefusal) string {
 
 // RefusalStepsWords is the steps breakdown as one phrase: `fence=2`, `gate=1, fence=1`.
 func RefusalStepsWords(steps map[string]int) string {
-	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome}
+	order := []string{RefusalNoOp, RefusalFence, RefusalGate, RefusalVerifyNotDone, RefusalPlanWrong, RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalConflict, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput, RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome, RefusalDesignZeroOQStageMismatch}
 	parts := make([]string, 0, len(order))
 	for _, step := range order {
 		if steps[step] > 0 {
@@ -100,7 +101,7 @@ func RefusalStepsWords(steps map[string]int) string {
 }
 
 // ConcludingRefusals are the refusal steps that end their run's examination.
-var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput}
+var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput, RefusalDesignZeroOQStageMismatch}
 
 // GateRefusalCauses derives the countable cross-item cause keys for a gate refusal's
 // failing checks (D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). A named failing case keys on check,

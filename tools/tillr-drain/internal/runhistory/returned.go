@@ -23,17 +23,18 @@ type EndingCheck struct {
 
 // ReturnedCauses are the refusal steps whose ending goes back to the item's worker.
 var ReturnedCauses = map[string]bool{
-	RefusalGate:                     true,
-	RefusalVerifyNotDone:            true,
-	RefusalPlanWrong:                true,
-	RefusalPlanOutput:               true,
-	RefusalReportMissing:            true,
-	RefusalNoOp:                     true,
-	RefusalFence:                    true,
-	RefusalLand:                     true,
-	drainmodel.RefusalDeliveryOrder: true,
-	RefusalConflict:                 true,
-	RefusalReverted:                 true,
+	RefusalGate:                      true,
+	RefusalVerifyNotDone:             true,
+	RefusalPlanWrong:                 true,
+	RefusalPlanOutput:                true,
+	RefusalReportMissing:             true,
+	RefusalNoOp:                      true,
+	RefusalFence:                     true,
+	RefusalLand:                      true,
+	drainmodel.RefusalDeliveryOrder:  true,
+	RefusalConflict:                  true,
+	RefusalReverted:                  true,
+	RefusalDesignZeroOQStageMismatch: true,
 }
 
 // ReturnedReasons are the hold reasons retryHoldReason answers for those causes, the
@@ -51,6 +52,7 @@ var ReturnedReasons = map[string]string{
 	drainmodel.RefusalDeliveryOrder:      drainmodel.RefusalDeliveryOrder,
 	drainmodel.ReasonConflictExhausted:   RefusalConflict,
 	ReasonLandingReverted:                RefusalReverted,
+	RefusalDesignZeroOQStageMismatch:     RefusalDesignZeroOQStageMismatch,
 }
 
 var (

@@ -70,25 +70,26 @@ const (
 
 	inputRecordedKind = runhistory.InputRecordedKind
 
-	RepeatedRefusalThreshold = runhistory.RepeatedRefusalThreshold
-	RefusalNoOp              = runhistory.RefusalNoOp
-	RefusalFence             = runhistory.RefusalFence
-	RefusalGate              = runhistory.RefusalGate
-	RefusalVerifyNotDone     = runhistory.RefusalVerifyNotDone
-	RefusalVerifyNoVerdict   = runhistory.RefusalVerifyNoVerdict
-	RefusalPlanWrong         = runhistory.RefusalPlanWrong
-	RefusalLand              = runhistory.RefusalLand
-	RefusalConflict          = runhistory.RefusalConflict
-	RefusalNodeOutput        = runhistory.RefusalNodeOutput
-	RefusalReportMissing     = runhistory.RefusalReportMissing
-	RefusalPlanOutput        = runhistory.RefusalPlanOutput
-	RefusalStaging           = runhistory.RefusalStaging
-	RefusalWordsMissing      = runhistory.RefusalWordsMissing
-	RefusalWordsAltered      = runhistory.RefusalWordsAltered
-	RefusalIdeaNoOutcome     = runhistory.RefusalIdeaNoOutcome
-	RefusalReverted          = runhistory.RefusalReverted
-	ReasonLandingReverted    = runhistory.ReasonLandingReverted
-	ReasonEvalFailed         = runhistory.ReasonEvalFailed
+	RepeatedRefusalThreshold         = runhistory.RepeatedRefusalThreshold
+	RefusalNoOp                      = runhistory.RefusalNoOp
+	RefusalFence                     = runhistory.RefusalFence
+	RefusalGate                      = runhistory.RefusalGate
+	RefusalVerifyNotDone             = runhistory.RefusalVerifyNotDone
+	RefusalVerifyNoVerdict           = runhistory.RefusalVerifyNoVerdict
+	RefusalPlanWrong                 = runhistory.RefusalPlanWrong
+	RefusalLand                      = runhistory.RefusalLand
+	RefusalConflict                  = runhistory.RefusalConflict
+	RefusalNodeOutput                = runhistory.RefusalNodeOutput
+	RefusalReportMissing             = runhistory.RefusalReportMissing
+	RefusalPlanOutput                = runhistory.RefusalPlanOutput
+	RefusalStaging                   = runhistory.RefusalStaging
+	RefusalWordsMissing              = runhistory.RefusalWordsMissing
+	RefusalWordsAltered              = runhistory.RefusalWordsAltered
+	RefusalIdeaNoOutcome             = runhistory.RefusalIdeaNoOutcome
+	RefusalDesignZeroOQStageMismatch = runhistory.RefusalDesignZeroOQStageMismatch
+	RefusalReverted                  = runhistory.RefusalReverted
+	ReasonLandingReverted            = runhistory.ReasonLandingReverted
+	ReasonEvalFailed                 = runhistory.ReasonEvalFailed
 
 	IdenticalRepeatPrefix      = runhistory.IdenticalRepeatPrefix
 	conflictAfterRestartPrefix = runhistory.ConflictAfterRestartPrefix

@@ -1412,6 +1412,87 @@ func watchDecisionRecordFindings(root, base, head string) ([]string, error) {
 	return findings, nil
 }
 
+var proseHoldNoneRe = regexp.MustCompile(`(?i)^none(?:$|[^a-z0-9_])`)
+
+func frontmatterStage(text string) string {
+	for _, entry := range frontmatterEntries(text) {
+		trimmed := strings.TrimSpace(entry.line)
+		if strings.HasPrefix(trimmed, "stage:") {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, "stage:"))
+			return stripYAMLComment(val)
+		}
+	}
+	return ""
+}
+
+func proseHoldFindings(root, base, head string, documents []string) ([]string, error) {
+	if base == "" || len(documents) == 0 {
+		return nil, nil
+	}
+	var decided []string
+	headTexts := make(map[string]string, len(documents))
+	for _, p := range documents {
+		headText, err := gitRun(root, false, "show", head+":"+p)
+		if err != nil || headText == "" {
+			continue
+		}
+		if !strings.EqualFold(frontmatterStage(headText), "DECIDED") {
+			continue
+		}
+		hasUnanswered := false
+		for _, st := range parseQuestions(headText) {
+			if !st.answered {
+				hasUnanswered = true
+				break
+			}
+		}
+		if hasUnanswered {
+			continue
+		}
+		decided = append(decided, p)
+		headTexts[p] = headText
+	}
+	if len(decided) == 0 {
+		return nil, nil
+	}
+	sort.Strings(decided)
+	added, err := addedMarkdownLines(root, base, head, decided)
+	if err != nil {
+		return nil, err
+	}
+	var findings []string
+	for _, p := range decided {
+		lines := splitLines(headTexts[p])
+		inside := fencedMask(lines)
+		ledgerLineSet := make(map[int]bool)
+		for _, row := range ledgerRows(lines) {
+			ledgerLineSet[row.number] = true
+		}
+		for _, number := range added[p] {
+			if number < 1 || number > len(lines) || inside[number-1] {
+				continue
+			}
+			line := lines[number-1]
+			if m := provenanceNeedsRe.FindStringSubmatch(line); m != nil {
+				rest := strings.TrimSpace(m[1])
+				if !proseHoldNoneRe.MatchString(rest) {
+					findings = append(findings, fmt.Sprintf(
+						"%s:%d: DECIDED document has **Needs your ruling:** naming %q with zero unanswered question directives; convert the proposal to a question directive and set stage: DESIGN -- %s",
+						p, number, rest, strings.TrimSpace(line),
+					))
+				}
+			}
+			if ledgerLineSet[number] && strings.Contains(strings.ToLower(line), "for the owner to rule on") {
+				findings = append(findings, fmt.Sprintf(
+					"%s:%d: DECIDED document has Decision Ledger row containing \"for the owner to rule on\" with zero unanswered question directives; convert the proposal to a question directive and set stage: DESIGN -- %s",
+					p, number, strings.TrimSpace(line),
+				))
+			}
+		}
+	}
+	return findings, nil
+}
+
 func runChangeCheck(kind string, args []string) int {
 	failJudge := func(err error) int {
 		fmt.Fprintf(os.Stderr, "%s: could not judge: %v\n", kind, err)
@@ -1543,6 +1624,14 @@ func runChangeCheck(kind string, args []string) int {
 		}
 		if len(findings) > 0 {
 			fmt.Println(strings.Join(findings, "\n"))
+			return 1
+		}
+		proseFindings, err := proseHoldFindings(root, base, head, documents)
+		if err != nil {
+			return failJudge(err)
+		}
+		if len(proseFindings) > 0 {
+			fmt.Println(strings.Join(proseFindings, "\n"))
 			return 1
 		}
 		code, err := judgeDocuments(root, base, head, documents)

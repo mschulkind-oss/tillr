@@ -1538,6 +1538,8 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", "gate", "inspect the verdict; tillr drain retry --help"
 	case RefusalWordsMissing, RefusalWordsAltered, RefusalIdeaNoOutcome:
 		return "needs a cause", "fence", "inspect the idea outcome and authorize a retry"
+	case RefusalDesignZeroOQStageMismatch:
+		return "waits on work", "design", "add an unanswered question directive or set status: accepted and stage: DECIDED"
 	case ReasonBoundaryScopeEscape, StopHostBoundaryViolation:
 		return "needs a cause", "fence", "inspect the boundary report"
 	case ReasonInfraExhausted:
