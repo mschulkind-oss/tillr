@@ -258,6 +258,7 @@ func TestConflictReturnsToWorkerThreeTimesOnItsBranch(t *testing.T) {
 				t.Fatalf("claim: %v %v", ok, err)
 			}
 			d = p.decision
+			seedRunRecordFiles(t, f.root, l.laneDirPath(lane), d.RunRequest.RunID, "", base)
 		} else {
 			d = applyReturnedTurn(t, l, p, base)
 		}

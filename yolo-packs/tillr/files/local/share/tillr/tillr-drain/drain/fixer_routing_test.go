@@ -249,7 +249,7 @@ func TestHeavyGreenProofNamesItsPassedChecks(t *testing.T) {
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	tip := heavyCommit(t, root, "next")
 	runner := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
-		return []HeavyCheck{{CheckID: "unit", Result: "pass"}, {CheckID: "web", Result: "unavailable"}}, nil
+		return []HeavyCheck{{CheckID: "unit", Result: "pass"}, {CheckID: "web", Result: "not-owed"}}, nil
 	})
 	if _, err := runner.Run(context.Background()); err != nil {
 		t.Fatal(err)

@@ -512,7 +512,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		}
 		failure := failures[span.CheckID]
 		kept, logRef := "", ""
-		if verdict == "fail" || spanClassified.Outcome == checkresult.Fail || spanClassified.Outcome == checkresult.Unknown {
+		if (spanClassified.Outcome == checkresult.Unavailable && spanClassified.Detail == checkresult.DetailQuarantined) || spanClassified.Outcome == checkresult.Fail || spanClassified.Outcome == checkresult.Unknown {
 			kept, logRef = failure.Log, failure.Log
 			if logRef == "" {
 				// Custom legacy programs need not use the observation adapter.

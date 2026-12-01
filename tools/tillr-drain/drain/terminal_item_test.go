@@ -85,6 +85,7 @@ func newPendingTerminalFixture(t *testing.T, candidate bool, report string) pend
 	lane := l.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "base.txt\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile), base+"\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), plan.decision.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "candidate\n")
 	runGit(t, lane, "add", "base.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")

@@ -91,6 +91,9 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota, classify bool) {
 	writeForkFile(t, notes, "accepted scout output\n")
 	finishRefused(t, f, l, first, RefusalGate, "fixture refusal", "documents", "dead anchor")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ''`); err != nil {
+			return err
+		}
 		if classify {
 			return nil
 		}
@@ -183,6 +186,23 @@ echo 'RESULT: done'
 		if outcome.err != nil || outcome.stop != "" {
 			t.Fatalf("successor: %+v", outcome)
 		}
+	}
+	if gone {
+		if steps.gates != 0 || steps.lands != 0 {
+			t.Fatalf("failed resume replaced instead of held: gates=%d lands=%d", steps.gates, steps.lands)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			faults, err := ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			fault, ok := faults["item-a"]
+			if !ok || fault.Reason != ReasonResumeFailed {
+				t.Fatalf("expected resume-failed fault, got (%v, %+v)", ok, fault)
+			}
+			return nil
+		})
+		return
 	}
 	if steps.gates != 1 || steps.lands != 1 {
 		t.Fatalf("returned writer not landed: gates=%d lands=%d", steps.gates, steps.lands)

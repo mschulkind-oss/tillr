@@ -115,7 +115,7 @@ func setupMixedForkFixture(t *testing.T) (refusalLoopFixture, *Loop, *partialFau
 		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-b'`); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1',allowed_paths='["tools/item-a/"]' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET workflow='single-worker@v1',allowed_paths='["tools/item-a/"]',body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
 	for _, lane := range l.cfg.Lanes {
@@ -194,6 +194,9 @@ func TestRetryOnPassedGateNeedsNoGateFailedAckAndDispatches(t *testing.T) {
 	at := time.Date(2026, 11, 15, 0, 2, 0, 0, time.UTC)
 	runID := "run-item-a-a1-n2"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ''`); err != nil {
+			return err
+		}
 		rec := run.Record{
 			RunID: runID, ItemID: "item-a", LaneID: "lane-1", Backend: "fixture",
 			State: run.StateExited, ExitCode: countPtr(0),

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -208,6 +209,14 @@ func TestVariants(t *testing.T) {
 				GateProgram: "tillr-loop gate", LandProgram: "tillr-loop land", FixerGateProgram: DefaultFixerGateProgram}
 			l.cfg.Steps = &fixerGateFixtureSteps{ProcessSteps: steps}
 			c := Candidate{ItemID: id, RunID: "run-fixer", LaneID: "lane-1", BaseSHA: base, HeadSHA: head, Worktree: lane}
+			seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", base)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				req := run.Request{RunID: c.RunID, ItemID: id, LaneID: "lane-1", Backend: "fixture"}
+				return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+					Decision: Decision{ItemID: id, LaneID: "lane-1", RunRequest: &req},
+					BaseSHA:  base,
+				}, l.cfg.Now())
+			})
 			var result LoopResult
 			_, landed, err := l.Verify(ctx, c, &result, nil)
 			if err != nil && !(tc.want == "error" && errors.Is(err, errItemFaultHeld)) {

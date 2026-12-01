@@ -56,7 +56,7 @@ func readLatestDrainBuildFields(t *testing.T, storePath string) recordedBuildFie
 
 func TestDrainBuildStartedRecordsCarriedRestartRequest(t *testing.T) {
 	ctx := context.Background()
-	h := newRestartHarness(t, []byte("drain build"), nil)
+	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 	t.Setenv(restart.RequestEnv, "")
 	adopt := func() recordedBuildFields {
 		t.Helper()
@@ -93,7 +93,7 @@ func TestDrainBuildStartedRecordsCarriedRestartRequest(t *testing.T) {
 
 func TestDrainBuildStartedStopProvenanceLifecycle(t *testing.T) {
 	ctx := context.Background()
-	h := newRestartHarness(t, []byte("drain build"), nil)
+	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 	t.Setenv(restart.RequestEnv, "")
 
 	publishView := func() {
@@ -225,7 +225,7 @@ func TestDrainBuildStartedPreEventSessionFallback(t *testing.T) {
 		{"unstopped pre-event session", 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newRestartHarness(t, []byte("drain build"), nil)
+			h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 			fixtureWrite(t, h.f, func(tx *store.Tx) error {
 				_, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, stop_requested, ended_at) VALUES ('legacy', 10, 20, 30, ?, 40)`, tc.stopFlag)
 				return err
@@ -250,7 +250,7 @@ func TestDrainBuildStartedPreEventSessionFallback(t *testing.T) {
 
 func TestDrainBuildStartedRecordsSessionIDAndLoopOwnerBeforeRefresh(t *testing.T) {
 	ctx := context.Background()
-	h := newRestartHarness(t, []byte("drain build"), nil)
+	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 	t.Setenv(restart.RequestEnv, "")
 
 	if err := h.l.adoptRestart(ctx); err != nil {
@@ -310,7 +310,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	}
 
 	t.Run("dead foreign domain with unwritten presence file", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		prev := foreignOwner(t)
 		identity, err := processStoreIdentity(h.f.storePath)
 		if err != nil {
@@ -335,7 +335,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	})
 
 	t.Run("dead foreign domain with pending restart request", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		prev := foreignOwner(t)
 		identity, err := processStoreIdentity(h.f.storePath)
 		if err != nil {
@@ -370,7 +370,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	})
 
 	t.Run("dead foreign domain across reboot", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		prev := foreignOwner(t)
 		prev.Domain = "other-boot:pid:[1]"
 		publishPrior(t, h.f, "prior-reboot", &prev)
@@ -385,7 +385,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	})
 
 	t.Run("dead foreign domain with ended_at set", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		prev := foreignOwner(t)
 		publishPrior(t, h.f, "prior-ended", &prev)
 		insertSession(t, h.f, "prior-ended", prev, stopClock.Add(time.Minute))
@@ -410,7 +410,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 				name = "pre-loop_owner build event"
 			}
 			t.Run(name, func(t *testing.T) {
-				h := newRestartHarness(t, []byte("drain build"), nil)
+				h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 				h.l.cfg.Now = func() time.Time { return stopClock }
 				prev := foreignOwner(t)
 				if withBuildEvent {
@@ -431,7 +431,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	})
 
 	t.Run("same domain unstopped restart stays unrequested", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		here, err := currentLoopOwner()
 		if err != nil {
 			t.Fatal(err)
@@ -448,7 +448,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 	})
 
 	t.Run("prior fault in dead foreign domain stays unrequested", func(t *testing.T) {
-		h := newRestartHarness(t, []byte("drain build"), nil)
+		h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 		prev := foreignOwner(t)
 		identity, err := processStoreIdentity(h.f.storePath)
 		if err != nil {
@@ -475,7 +475,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 
 	t.Run("live foreign loop collision stays unrequested", func(t *testing.T) {
 		t.Run("streamWritten", func(t *testing.T) {
-			h := newRestartHarness(t, []byte("drain build"), nil)
+			h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 			prev := foreignOwner(t)
 			identity, err := processStoreIdentity(h.f.storePath)
 			if err != nil {
@@ -498,7 +498,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 		})
 
 		t.Run("streamAbsent with current heartbeat", func(t *testing.T) {
-			h := newRestartHarness(t, []byte("drain build"), nil)
+			h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 			h.l.cfg.Now = func() time.Time { return stopClock }
 			prev := foreignOwner(t)
 			publishPrior(t, h.f, "prior-live-heartbeat", &prev)
@@ -517,7 +517,7 @@ func TestDrainBuildStartedSessionRelaunchProvenance(t *testing.T) {
 
 func TestDrainBuildStartedPendingRestartRequest(t *testing.T) {
 	ctx := context.Background()
-	h := newRestartHarness(t, []byte("drain build"), nil)
+	h := newRestartHarness(t, []byte("drain build"), func(context.Context, string) error { return nil })
 	t.Setenv(restart.RequestEnv, "")
 
 	adopt := func() recordedBuildFields {

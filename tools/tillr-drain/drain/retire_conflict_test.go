@@ -53,7 +53,7 @@ esac
 [ "$(git log -1 --format=%s)" = 'chore: retire landed document block' ]
 ! git show HEAD:docs/work.md | grep -q 'id="item-repair"'
 `)
-	stage := &replayRetirementStager{recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt", "docs/work.md"}}}}
+	stage := &replayRetirementStager{recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt", "docs/work.md"}}}}
 	result, err := routeLoop(t, f, f.steps(t, gate, land, always(t, "verdict", 0)), stage, os.Stderr).Run(context.Background())
 	if err != nil || result.Landed != 1 || result.ConflictFixes != 0 || result.Rejected != 0 {
 		t.Fatalf("result %+v / %v", result, err)

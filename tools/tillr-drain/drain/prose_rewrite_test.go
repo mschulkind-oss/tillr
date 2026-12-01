@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -176,6 +177,16 @@ func TestProseRewriteContractRefusedBeforeGate(t *testing.T) {
 			runGit(t, target, "add", "docs")
 			runGit(t, target, "commit", "--allow-empty", "-qm", "rewrite contract")
 			writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), "docs/request.md\n")
+			seedRunRecordFiles(t, f.root, l.laneDirPath(p.decision.LaneID), p.decision.RunRequest.RunID, "", base)
+			if change == "valid" {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					req := run.Request{RunID: p.decision.RunRequest.RunID, ItemID: "rewrite-item-declared", LaneID: p.decision.LaneID, Backend: "fixture"}
+					return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+						Decision: Decision{ItemID: "rewrite-item-declared", LaneID: p.decision.LaneID, RunRequest: &req},
+						BaseSHA:  base,
+					}, l.cfg.Now())
+				})
+			}
 			c := Candidate{ItemID: "rewrite-item-declared", RunID: p.decision.RunRequest.RunID, LaneID: p.decision.LaneID, Worktree: target, BaseSHA: base, HeadSHA: runGit(t, target, "rev-parse", "HEAD")}
 			spy := &triageGateSpy{}
 			l.cfg.Steps = spy

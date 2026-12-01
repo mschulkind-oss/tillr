@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,10 @@ func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *
  git add candidate.txt; git commit -qm candidate
  echo 'RESULT: done'`
 	f, l, first, d := continuationDispatchFixture(t, command, false)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	adapter := d.RunRequest.Command[0]
 	writeForkFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseCannotResume+"\n")
 	steps := &quotaContinuationSteps{continuationSteps: continuationSteps{t: t, store: first.store, laneRoot: first.laneRoot, at: first.at}, backends: filepath.Dir(adapter)}
@@ -26,7 +31,7 @@ func TestBuildRestartContinuesCannotResumeBackendInFreshSessionAndJudgesOnce(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.cfg.Restart = &RestartConfig{Executable: exe}
+	l.cfg.Restart = &RestartConfig{Executable: exe, Check: func(context.Context, string) error { return nil }}
 	l.build.Revision = "new-build"
 	lane := l.laneDirPath(d.LaneID)
 	before, err := ReadSessionID(lane)

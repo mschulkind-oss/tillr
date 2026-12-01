@@ -61,6 +61,7 @@ func prepareCapCandidate(t *testing.T, f refusalLoopFixture, l *Loop, p plannedA
 	}
 	runGit(t, lane, "reset", "--hard", base)
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), path+"\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath(p.decision.LaneID), p.decision.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, path), "candidate\n")
 	runGit(t, lane, "add", path)
 	runGit(t, lane, "commit", "-qm", "candidate")

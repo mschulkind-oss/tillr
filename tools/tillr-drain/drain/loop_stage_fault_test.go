@@ -83,6 +83,57 @@ func (s settlingStartStager) Stage(_ context.Context, spec StageSpec) error {
 			return err
 		}
 	}
+	sessionID := spec.SessionID
+	if sessionID == "" {
+		var err error
+		sessionID, err = NewSessionID()
+		if err != nil {
+			return err
+		}
+	}
+	baseSHA := spec.BaseSHA
+	itemBaseSHA := baseSHA
+	if spec.KeptItemBaseSHA != "" {
+		baseSHA, itemBaseSHA = spec.KeptItemBaseSHA, spec.KeptItemBaseSHA
+	} else if spec.Node != nil && spec.Continue {
+		itemBaseSHA = spec.ItemBaseSHA
+	}
+	laneDir := filepath.Join(s.root, spec.LaneID)
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(sessionID+"\n"), 0644); err != nil {
+		return err
+	}
+	if baseSHA != "" {
+		if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(baseSHA+"\n"), 0644); err != nil {
+			return err
+		}
+	}
+	if itemBaseSHA != "" {
+		if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0644); err != nil {
+			return err
+		}
+	}
+	repoRoot := filepath.Join(filepath.Dir(s.root), "repo")
+	if spec.RunID != "" {
+		if _, err := os.Stat(repoRoot); err == nil {
+			runDir := RunDir(repoRoot, spec.RunID)
+			if err := os.MkdirAll(runDir, 0755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(filepath.Join(runDir, SessionIDFile), []byte(sessionID+"\n"), 0644); err != nil {
+				return err
+			}
+			if baseSHA != "" {
+				if err := os.WriteFile(filepath.Join(runDir, BaseSHAFile), []byte(baseSHA+"\n"), 0644); err != nil {
+					return err
+				}
+			}
+			if itemBaseSHA != "" {
+				if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0644); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return nil
 }
 

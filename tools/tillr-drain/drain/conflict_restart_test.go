@@ -29,6 +29,7 @@ func conflictTestCommit(t *testing.T, dir, path, content, msg string) string {
 func conflictTestFinishRun(t *testing.T, f refusalLoopFixture, l *Loop, d Decision, baseSHA, headSHA string) Candidate {
 	t.Helper()
 	id := d.RunRequest.RunID
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), id, "", baseSHA)
 	now := l.cfg.Now().UTC().Format("2006-01-02T15:04:05Z07:00")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if err := applyTerminal(tx, run.Record{

@@ -2514,7 +2514,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, retry.supersedesRunID)
 			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {
 				decision.Action = ActionHold
-				decision.Reason = fmt.Sprintf("%s: candidate commits unreadable (head %s, base %s)", ReasonCandidateLost, decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
+				decision.Reason = ReasonCandidateLost + ": " + candidateLostDetail(decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
 				decision.From = "held"
 				decision.To = ""
 				decision.SelectSeat = false
@@ -2560,7 +2560,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			}
 			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {
 				decision.Action = ActionHold
-				decision.Reason = fmt.Sprintf("%s: candidate commits unreadable (head %s, base %s)", ReasonCandidateLost, decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
+				decision.Reason = ReasonCandidateLost + ": " + candidateLostDetail(decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
 				decision.From = "held"
 				decision.To = ""
 				decision.SelectSeat = false
@@ -5477,6 +5477,10 @@ func (p *planner) publishedForOthers(row itemRow) []string {
 		}
 	}
 	return ids
+}
+
+func candidateLostDetail(head, base string) string {
+	return fmt.Sprintf("candidate commits unreadable (head %s, base %s)", head, base)
 }
 
 // pickDesigner answers the saved designer whose backend and route match the request,

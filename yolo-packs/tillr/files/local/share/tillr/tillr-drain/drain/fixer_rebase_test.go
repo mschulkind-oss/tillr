@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -30,6 +31,24 @@ func conflictingFixer(t *testing.T) (refusalLoopFixture, *Loop, Candidate, strin
 	writeForkFile(t, filepath.Join(f.root, "base.txt"), "the trunk's repair\n")
 	runGit(t, f.root, "commit", "-qam", "repair lands")
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	laneDir := l.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), red+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), red+"\n")
+	runDir := RunDir(f.root, "run-fixer-1")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), red+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), red+"\n")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		req := run.Request{RunID: "run-fixer-1", ItemID: fixer, LaneID: "lane-1", Backend: "fixture"}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+			Decision: Decision{ItemID: fixer, LaneID: "lane-1", RunRequest: &req},
+			BaseSHA:  red,
+		}, l.cfg.Now())
+	})
 	c := Candidate{ItemID: fixer, LaneID: "lane-1", RunID: "run-fixer-1", Worktree: lane, BaseSHA: red, HeadSHA: head}
 	return f, l, c, tip, report
 }

@@ -149,6 +149,7 @@ func stageCandidateForRecoveryTest(t *testing.T, f refusalLoopFixture, l *Loop, 
 		HeadSHA:  head,
 		Request:  planned.decision.RunRequest,
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath(lane), c.RunID, "", base)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		rec := run.Record{
 			RunID:        c.RunID,
@@ -249,6 +250,10 @@ func TestDirectGateChecksRespectsChecksDirScopeAndReads(t *testing.T) {
 func TestGateHealthyPathUsesInstalledBinaryWithoutRecovery(t *testing.T) {
 	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\nexit 0\n")
 	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	steps := &gateRecoveryTestSteps{}
 	l.cfg.Steps = steps
 

@@ -223,6 +223,10 @@ func TestPlannedVerifyReturnsThenHoldsForRepeatedFinding(t *testing.T) {
 
 func TestPlannedBlockedRoutesDesign(t *testing.T) {
 	f, l, base := plannedFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/item-a.md' WHERE item_id = 'item-a'`)
+		return err
+	})
 	writeForkFile(t, filepath.Join(f.root, "config/tillr/plan-guidance.md"), "cheap models")
 	steps := &plannedVerifySteps{workflowSteps: base, blocked: true}
 	l.cfg.Steps = steps

@@ -119,7 +119,7 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 	steps := &scaleSteps{db: db, root: f.root, trees: map[string]string{}}
 	var report bytes.Buffer
 	l, err := NewLoop(LoopConfig{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
-		Lanes: lanes, Steps: steps, Stage: &itemContentStager{}, Report: &report,
+		Lanes: lanes, Steps: steps, Stage: &itemContentStager{root: f.root, laneRoot: f.laneRoot}, Report: &report,
 		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
 		Now:    func() time.Time { return time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC) },
 	})
@@ -157,11 +157,20 @@ func testLanesLandWithoutWaitingOnEachOther(t *testing.T, n int) {
 			runGit(t, wt, "add", path)
 			runGit(t, wt, "commit", "-qm", "test: add "+id)
 			runID := "run-" + id
+			seedRunRecordFiles(t, f.root, l.laneDirPath(lane), runID, "", base)
 			candidate := &Candidate{ItemID: id, RunID: runID, LaneID: lane, Worktree: wt,
 				BaseSHA: base, HeadSHA: runGit(t, wt, "rev-parse", "HEAD")}
 			steps.trees[runID] = runGit(t, wt, "rev-parse", "HEAD^{tree}")
 			works[i] = pendingWork{Decision: Decision{Action: ActionJudge, ItemID: id, LaneID: lane,
 				RunRequest: &run.Request{RunID: runID, ItemID: id, LaneID: lane, Backend: "fixture"}}, Candidate: candidate, BaseSHA: base}
+			if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+				return appendEffect(tx, dispatchStartedKind, runID, pendingWork{
+					Decision: Decision{ItemID: id, LaneID: lane, RunRequest: works[i].Decision.RunRequest},
+					BaseSHA:  base,
+				}, l.cfg.Now())
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		steps.entered, steps.release = make(chan string, n), make(map[string]chan struct{}, n)
 		for _, w := range works {

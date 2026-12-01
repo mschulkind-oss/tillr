@@ -91,7 +91,7 @@ func newWalledFixture(t *testing.T, harness string) walledFixture {
 	f.policy.Backends["pi"] = drain.Backend{
 		Adapter: adapter, Model: "fixture-model", Effort: "low", TimeoutSeconds: 0,
 	}
-	fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "candidate.txt"))
+	fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_041", "in-queue", "candidate.txt"), "briefs/item_041.md", ""))
 	return walledFixture{
 		loop: f, item: "item_041",
 		laneDir:  filepath.Join(f.laneRoot, "lane-1"),

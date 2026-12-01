@@ -43,6 +43,9 @@ with open(`+quote(log)+`, 'a') as stream:
     stream.write(json.dumps(args) + '\n')
 if args == ['describe']:
     print(`+quote(string(description))+`)
+elif len(args) > 0 and args[0] == 'land':
+    run_id = args[args.index('--run') + 1] if '--run' in args else 'run-1'
+    print(json.dumps({"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed","lock_observation":{"run_id":run_id,"events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}))
 `)
 	return &definition.Hooks{Argv: []string{"python3", path}, Names: names}, log
 }

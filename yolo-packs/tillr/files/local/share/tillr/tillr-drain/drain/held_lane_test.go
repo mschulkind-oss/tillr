@@ -45,6 +45,16 @@ func heldCandidateFixtureInLane(t *testing.T, lane string) (refusalLoopFixture, 
 	runGit(t, path, "add", "candidate.txt")
 	runGit(t, path, "commit", "-qm", "candidate")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	runDir := RunDir(f.root, p.decision.RunRequest.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
 	c := Candidate{ItemID: "item-a", LaneID: p.decision.LaneID, RunID: p.decision.RunRequest.RunID, Worktree: path, BaseSHA: base, HeadSHA: runGit(t, path, "rev-parse", "HEAD")}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		rec := run.Record{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}

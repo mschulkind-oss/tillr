@@ -356,7 +356,7 @@ func TestOnlyTheNewestRequestIsActedOn(t *testing.T) {
 }
 
 func TestARequestWrittenOfflineIsAnsweredByTheNextLoop(t *testing.T) {
-	h := newRestartHarness(t, nil, nil)
+	h := newRestartHarness(t, nil, func(context.Context, string) error { return nil })
 	req := h.request(t, 1)[0]
 	// A fresh loop over the same store, as after a process start, answers at its first pass.
 	if _, err := h.l.pass(context.Background(), &LoopResult{}); err != nil {
@@ -455,7 +455,7 @@ func TestALauncherBackedProcessRestartsOntoTheLaunchersCurrentBinary(t *testing.
 
 // The roll an earlier process of this build accepted is still owed after that process died.
 func TestTheRunningBuildIsPublishedAtStart(t *testing.T) {
-	h := newRestartHarness(t, nil, nil, "")
+	h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 	if err := h.l.adoptRestart(context.Background()); err != nil {
 		t.Fatal(err)
 	}

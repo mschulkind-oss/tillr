@@ -34,6 +34,10 @@ func landingEnvelope(t *testing.T, result string, conflicts []string) string {
 		"result":         result,
 		"reason":         "",
 		"conflict_paths": conflicts,
+		"lock_observation": map[string]any{
+			"run_id": "__RUN_ID__",
+			"events": []map[string]any{{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("encoding the landing payload failed: %v", err)
@@ -60,15 +64,21 @@ func conflictLandScript(t *testing.T, root, first, second string, secondCode int
 	path := filepath.Join(t.TempDir(), "land")
 	script := fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+run_id='run-1'
+prev=''
+for arg in "$@"; do
+  if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+  prev=$arg
+done
 if [ ! -f %[1]q/land-once ]; then
   touch %[1]q/land-once
   echo trunk > %[1]q/base.txt
   git -C %[1]q add base.txt
   git -C %[1]q commit -q -m "trunk move"
-  printf '%%s\n' '%[2]s'
+  printf '%%s\n' '%[2]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 1
 fi
-printf '%%s\n' '%[3]s'
+printf '%%s\n' '%[3]s' | sed "s/__RUN_ID__/$run_id/g"
 exit %[4]d
 `, root, first, second, secondCode)
 	if err := writeForkSafe(path, []byte(script), 0o755); err != nil {
@@ -112,7 +122,7 @@ func TestASquashConflictStagesOneConflictFixRunWithTheMarkersInItsBrief(t *testi
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 	landed := landingEnvelope(t, "landed", nil)
 	land := conflictLandScript(t, f.root, conflict, landed, 0)
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0)), stage, os.Stderr)
 
 	result, err := loop.Run(context.Background())
@@ -160,7 +170,7 @@ func TestARepeatedSquashConflictGoesToItsMoverInsteadOfAnotherRun(t *testing.T) 
 	land := conflictLandScript(t, f.root, conflict, conflict, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}, limit: 6, stop: cancel}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}, limit: 6, stop: cancel}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0)), stage, os.Stderr)
 
 	result, err := loop.Run(ctx)
@@ -252,7 +262,7 @@ printf 'RESULT: done\n'`)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 	land := conflictLandScript(t, f.root, conflict, landingEnvelope(t, "landed", nil), 0)
-	stage := &sessionConflictStager{root: f.root, recordingStager: recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}}}
+	stage := &sessionConflictStager{root: f.root, recordingStager: recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0)), stage, os.Stderr)
 	result, err := loop.Run(context.Background())
 	if err != nil || result.Landed != 1 {

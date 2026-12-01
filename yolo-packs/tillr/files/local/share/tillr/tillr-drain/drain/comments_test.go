@@ -190,7 +190,12 @@ func commentFixture(t *testing.T, mode string) (refusalLoopFixture, *Loop, *comm
 	l.cfg.Report = os.Stdout
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+	adapterDir := filepath.Join(scratchUnderDurable(t), "comment-adapter")
+	if err := os.MkdirAll(adapterDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), run.PauseAtGap+"\n")
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "fixture"), Model: "fixture-model"}
 	holdWALKeeper(t, f.storePath)
 	return f, l, steps
 }
@@ -342,12 +347,13 @@ func TestCommentPathTwice(t *testing.T) {
 		}
 		os.Remove(files[0])
 		// Build a fresh supervisor to prove no process-local state supplies continuity.
+		fixtureBackend := l.cfg.Policy.Backends["fixture"]
 		stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 		l = f.loop(t, steps, stage)
 		l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/example.md","stage":"DESIGN","questions":[]}]}}'`}
 		l.cfg.Lanes = []string{"lane-1"}
 		l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-		l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+		l.cfg.Policy.Backends["fixture"] = fixtureBackend
 	}
 	if steps.sessions[0] != steps.sessions[1] {
 		t.Fatalf("session changed %v", steps.sessions)

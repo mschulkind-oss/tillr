@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -242,6 +243,14 @@ func TestForkDriftLandsWithInheritedVerdict(t *testing.T) {
 	for k, v := range map[string]string{FenceFile: "docs/", ItemFenceFile: "docs/", BaseSHAFile: base} {
 		writeForkFile(t, filepath.Join(l.laneDirPath(c.LaneID), k), v+"\n")
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath(c.LaneID), c.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		req := run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+			Decision: Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: &req},
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
 	verdict := filepath.Join(RunDir(f.root, c.RunID), GateVerdictRecord)
 	if err := os.MkdirAll(filepath.Dir(verdict), 0755); err != nil {
 		t.Fatal(err)

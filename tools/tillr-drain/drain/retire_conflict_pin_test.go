@@ -25,6 +25,13 @@ func retiredConflictFixture(t *testing.T, repair string) (drain.LoopResult, *rec
   git -c user.name=stub -c user.email=stub@example.invalid commit -qm repaired
   printf 'RESULT: done\n'
   exit 0 ;;
+ *-a3)
+  git checkout "$(cat ../base_sha)" -- docs/work.md
+  echo candidate > base.txt
+  git add base.txt docs/work.md
+  git -c user.name=stub -c user.email=stub@example.invalid commit -qm candidate
+  printf 'RESULT: done\n'
+  exit 0 ;;
 esac
 ` + strings.TrimPrefix(conflictAdapter, counting)
 	f := newLoopFixture(t, stub(t, "adapter", adapter))
@@ -44,7 +51,7 @@ esac
 	gate := stub(t, "gate", counting+`set -eu
 ! git show HEAD:docs/work.md | grep -q 'id="item-repair"'
 `)
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt", "docs/work.md"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt", "docs/work.md"}}}
 	result, err := routeLoop(t, f, f.steps(t, gate, land, always(t, "verdict", 0)), stage, os.Stderr).Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)

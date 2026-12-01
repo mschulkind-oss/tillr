@@ -2796,10 +2796,11 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				continue
 			} else if p != nil && p.Ref != "" {
 				skipSameDirty := false
-				if p.LaneID == decision.LaneID && spec.Continue {
-					if status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"); err == nil && strings.TrimSpace(status) != "" {
-						skipSameDirty = true
-					}
+				if p.LaneID == decision.LaneID && (decision.WorkflowRestart || (spec.Continue && func() bool {
+					status, err := l.git(ctx, l.laneTarget(decision.LaneID), "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
+					return err == nil && strings.TrimSpace(status) != ""
+				}())) {
+					skipSameDirty = true
 				}
 				if !skipSameDirty {
 					stager, isLaneStager := l.cfg.Stage.(*LaneStager)
@@ -5571,7 +5572,7 @@ func (l *Loop) abandonFromBase(ctx context.Context, lane, runID, headSHA, base s
 			}
 		}
 	}
-	if runID != "" || headSHA != "" {
+	if headSHA != "" {
 		if err := l.pinLane(ctx, lane, itemID, runID, headSHA); err != nil {
 			return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
 		}

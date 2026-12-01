@@ -459,11 +459,69 @@ func TestABrokenTemplateStillFailsTheWholeStageAndBacksOff(t *testing.T) {
 }
 
 // itemContentStager refuses one item as its own record's fault and stages the rest.
-type itemContentStager struct{ refusing string }
+type itemContentStager struct {
+	refusing string
+	root     string
+	laneRoot string
+}
 
 func (s *itemContentStager) Stage(_ context.Context, spec StageSpec) error {
 	if spec.ItemID == s.refusing {
 		return ItemContentf(spec.ItemID, "criteria", "item %s: its criteria field carries a literal '{{', which a brief cannot carry. The template is fine, so the record is the thing to fix", spec.ItemID)
+	}
+	if s.root == "" || s.laneRoot == "" || spec.LaneID == "" {
+		return nil
+	}
+	sessionID := spec.SessionID
+	if sessionID == "" {
+		var err error
+		sessionID, err = NewSessionID()
+		if err != nil {
+			return err
+		}
+	}
+	baseSHA := spec.BaseSHA
+	itemBaseSHA := baseSHA
+	if spec.KeptItemBaseSHA != "" {
+		baseSHA, itemBaseSHA = spec.KeptItemBaseSHA, spec.KeptItemBaseSHA
+	} else if spec.ItemBaseSHA != "" {
+		itemBaseSHA = spec.ItemBaseSHA
+	}
+	laneDir := filepath.Join(s.laneRoot, spec.LaneID)
+	if err := os.MkdirAll(laneDir, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(sessionID+"\n"), 0o644); err != nil {
+		return err
+	}
+	if baseSHA != "" {
+		if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(baseSHA+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if itemBaseSHA != "" {
+		if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+			return err
+		}
+	}
+	if spec.RunID != "" {
+		runDir := RunDir(s.root, spec.RunID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(runDir, SessionIDFile), []byte(sessionID+"\n"), 0o644); err != nil {
+			return err
+		}
+		if baseSHA != "" {
+			if err := os.WriteFile(filepath.Join(runDir, BaseSHAFile), []byte(baseSHA+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
+		if itemBaseSHA != "" {
+			if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -798,6 +856,10 @@ func (f refusalLoopFixture) decisions() []Decision {
 
 func (f refusalLoopFixture) loop(t *testing.T, steps Steps, stage Stager) *Loop {
 	t.Helper()
+	if st, ok := stage.(*itemContentStager); ok && st.root == "" && st.laneRoot == "" {
+		st.root = f.root
+		st.laneRoot = f.laneRoot
+	}
 	now := func() time.Time { return time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC) }
 	loop, err := NewLoop(LoopConfig{
 		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, ExitWhenDrained: true,
@@ -822,10 +884,15 @@ func seedRefusalItem(t *testing.T, s *store.Store, itemID string) {
 // `updated_at`: the value the hold is compared against.
 func seedRefusalItemAt(t *testing.T, s *store.Store, itemID string, at time.Time) {
 	t.Helper()
+	seedRefusalItemWithBodyRef(t, s, itemID, at, "")
+}
+
+func seedRefusalItemWithBodyRef(t *testing.T, s *store.Store, itemID string, at time.Time, bodyRef string) {
+	t.Helper()
 	body, err := json.Marshal(map[string]any{
 		"item_id":       itemID,
 		"title":         "the item " + itemID,
-		"body_ref":      "briefs/" + itemID + ".md",
+		"body_ref":      bodyRef,
 		"state":         StateInQueue,
 		"blocked_by":    []string{},
 		"allowed_paths": []string{"tools/" + itemID + "/"},

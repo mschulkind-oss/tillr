@@ -66,7 +66,7 @@ func TestGateRefusalUsesExactTrunkProof(t *testing.T) {
 			}
 			steps.ReplayProgram = stub(t, "replay", replayBody) + " {only}"
 			var report strings.Builder
-			result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
+			result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +244,7 @@ func TestGoAffectedCoveredByGreenTrunkProof(t *testing.T) {
 			}
 			steps.ReplayProgram = stub(t, "replay", replayBody) + " {only}"
 			var report strings.Builder
-			result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
+			result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
 			if err != nil {
 				t.Fatal(err)
 			}

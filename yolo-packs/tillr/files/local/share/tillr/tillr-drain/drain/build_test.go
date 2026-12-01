@@ -27,7 +27,7 @@ func TestTheLoopStampsItsOwnBuildInTheStartupLineAndTheRecord(t *testing.T) {
 	verdict := always(t, "verdict", 0)
 	var report strings.Builder
 	loop := f.newLoopWith(t, 1, f.steps(t, gate, land, verdict),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 
 	result, err := loop.Run(context.Background())
 	if err != nil {

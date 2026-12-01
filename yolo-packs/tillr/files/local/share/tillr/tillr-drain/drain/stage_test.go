@@ -488,18 +488,18 @@ func TestATickStagesBeforeItDispatches(t *testing.T) {
 // that: the shape of a harness that is broken and comes back, which is the case the ruling
 // answers with a backoff rather than a stop.
 type recoveringStager struct {
+	passStager
 	failures int
 	calls    int
 	count    string
-	laneRoot string
 }
 
-func (s *recoveringStager) Stage(_ context.Context, spec drain.StageSpec) error {
+func (s *recoveringStager) Stage(ctx context.Context, spec drain.StageSpec) error {
 	s.calls++
 	if s.calls <= s.failures {
 		return fmt.Errorf("the brief could not be rendered (attempt %d)", s.calls)
 	}
-	if err := writeFence(s.laneRoot, spec.LaneID, []string{"candidate.txt"}); err != nil {
+	if err := s.passStager.Stage(ctx, spec); err != nil {
 		return err
 	}
 	f, err := os.OpenFile(s.count, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -532,7 +532,7 @@ func TestAStagingFailureBacksOffAndTheLoopKeepsTrying(t *testing.T) {
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
 		Policy: f.policy, Steps: &evidenceProcessSteps{steps},
-		Stage:       &recoveringStager{failures: 2, count: os.Getenv("STUB_COUNT"), laneRoot: f.laneRoot},
+		Stage:       &recoveringStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, failures: 2, count: os.Getenv("STUB_COUNT")},
 		BackoffBase: time.Millisecond,
 		Now:         steps.Now, Report: &report,
 	})

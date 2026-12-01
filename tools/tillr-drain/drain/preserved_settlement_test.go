@@ -25,6 +25,7 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 		t.Fatalf("apply: %v / %v", ok, err)
 	}
 	d := plan.decision
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
 	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), ArtifactRefs: []run.ArtifactRef{}}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	writeForkFile(t, filepath.Join(l.laneTarget(d.LaneID), "base.txt"), "earlier work\n")

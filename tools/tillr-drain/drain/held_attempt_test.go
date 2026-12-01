@@ -24,7 +24,7 @@ func TestHeldPassesDoNotSpendAttemptsOnUnlaunchedClaims(t *testing.T) {
 		return err
 	})
 	first := pendingForTest(t, f, "item-a").Decision
-	if err := l.recordRefusal(ctx, Candidate{ItemID: first.ItemID, RunID: first.RunRequest.RunID, LaneID: first.LaneID}, RefusalFence); err != nil {
+	if err := l.recordRefusal(ctx, Candidate{ItemID: first.ItemID, RunID: first.RunRequest.RunID, LaneID: first.LaneID, HeadSHA: runGit(t, l.lanePath(first.LaneID), "rev-parse", "HEAD")}, RefusalFence); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.markExamined(ctx, first); err != nil {

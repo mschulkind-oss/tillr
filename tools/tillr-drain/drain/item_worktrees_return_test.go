@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -496,8 +497,8 @@ func stageRevertedItem(t *testing.T, evict, dropSession bool) (*Loop, Decision, 
 	}
 	d := next[0].decision
 	if dropSession {
-		if d.WorkerSessionReason == "resumed-worker" || d.RunRequest.SessionTurn {
-			t.Fatalf("missing transcript resumed the worker: reason %q", d.WorkerSessionReason)
+		if d.Action != ActionHold || d.WorkerSessionReason != ReasonSessionLost || !strings.HasPrefix(d.Reason, ReasonSessionLost) {
+			t.Fatalf("missing transcript should hold session-lost, got %+v", d)
 		}
 		return l, d, head, landing, tip, lane
 	}

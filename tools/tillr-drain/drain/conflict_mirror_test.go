@@ -89,10 +89,14 @@ printf 'RESULT: done\n'
 	landScript := fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 head_sha=""
+run_id="run-1"
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--head" ]; then
     head_sha="$arg"
+  fi
+  if [ "$prev" = "--run-id" ] || [ "$prev" = "--run" ]; then
+    run_id="$arg"
   fi
   prev="$arg"
 done
@@ -102,19 +106,19 @@ if [ ! -f %[1]q/land-once ]; then
   printf 'package drain\n// trunk-move\n' > %[1]q/%[3]s
   git -C %[1]q add %[2]q %[3]q
   git -C %[1]q commit -q -m "trunk move on shared and mirror"
-  printf '%%s\n' '%[4]s'
+  printf '%%s\n' '%[4]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 1
 fi
 git -C %[1]q show "$head_sha:%[2]s" > %[6]q
 git -C %[1]q show "$head_sha:%[3]s" > %[7]q
-printf '%%s\n' '%[5]s'
+printf '%%s\n' '%[5]s' | sed "s/__RUN_ID__/$run_id/g"
 exit 0
 `, f.root, sourcePath, mirrorPath, conflict, landed, capturedSource, capturedMirror)
 	if err := writeForkSafe(landPath, []byte(landScript), 0o755); err != nil {
 		t.Fatalf("writing land script: %v", err)
 	}
 
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"tools/tillr-drain/", "yolo-packs/tillr/"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"tools/tillr-drain/", "yolo-packs/tillr/"}}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), landPath, always(t, "verdict", 0)), stage, os.Stderr)
 
 	result, err := loop.Run(context.Background())
@@ -201,10 +205,14 @@ printf 'RESULT: done\n'
 	landScript := fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 head_sha=""
+run_id="run-1"
 prev=""
 for arg in "$@"; do
   if [ "$prev" = "--head" ]; then
     head_sha="$arg"
+  fi
+  if [ "$prev" = "--run-id" ] || [ "$prev" = "--run" ]; then
+    run_id="$arg"
   fi
   prev="$arg"
 done
@@ -215,19 +223,19 @@ if [ ! -f %[1]q/land-once ]; then
   printf 'package drain\n// trunk-mirror-conflict\n' > %[1]q/%[3]s
   git -C %[1]q add %[2]q %[3]q
   git -C %[1]q commit -q -m "trunk move on bottom and mirror"
-  printf '%%s\n' '%[4]s'
+  printf '%%s\n' '%[4]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 1
 fi
 git -C %[1]q show "$head_sha:%[2]s" > %[6]q
 git -C %[1]q show "$head_sha:%[3]s" > %[7]q
-printf '%%s\n' '%[5]s'
+printf '%%s\n' '%[5]s' | sed "s/__RUN_ID__/$run_id/g"
 exit 0
 `, f.root, sourcePath, mirrorPath, conflict, landed, capturedSource, capturedMirror, trunkSource)
 	if err := writeForkSafe(landPath, []byte(landScript), 0o755); err != nil {
 		t.Fatalf("writing land script: %v", err)
 	}
 
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"tools/tillr-drain/", "yolo-packs/tillr/"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"tools/tillr-drain/", "yolo-packs/tillr/"}}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), landPath, always(t, "verdict", 0)), stage, os.Stderr)
 
 	result, err := loop.Run(context.Background())

@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 type restartHeldSteps struct {
@@ -576,6 +577,10 @@ func TestRestartMechanicalNotHeldDuringGateOrLandExecution(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			t.Setenv("TILLR_LOOP_STORE", "")
 			f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			holdWALKeeper(t, f.storePath)
 
 			steps := &restartWhileSettlingSteps{

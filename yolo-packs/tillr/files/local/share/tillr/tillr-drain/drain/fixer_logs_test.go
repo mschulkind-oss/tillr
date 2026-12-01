@@ -297,6 +297,9 @@ EOF
 cat > "` + runDir + `/gate.verdict.json" <<'EOF'
 {"record_version":1,"kind":"gate.verdict","id":"verdict-1","producer":{"system":"tillr","utility":"tillr-gate","version":"0.1.0"},"created_at":"2026-11-20T00:00:00Z","payload":{"verdict":"fail","checks":[{"check_id":"gate:python3","result":"fail","log_ref":"` + runDir + `/logs/00-gate.triage.log"}]}}
 EOF
+cat > "` + runDir + `/gate.plan.json" <<'EOF'
+{"record_version":1,"kind":"gate.plan","id":"plan-1","producer":{"system":"tillr","utility":"tillr-gate","version":"0.1.0"},"created_at":"2026-11-20T00:00:00Z","payload":{"checks":[]}}
+EOF
 cat > "` + runDir + `/gate.spans.json" <<'EOF'
 {"check_spans":[
   {"check_id":"go-tool/tools-cand","kind":"go-tool","label":"tools cand","status":"FAIL","attributes_json":"{\"reads\":[\"cand.txt\"]}"},

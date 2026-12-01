@@ -48,7 +48,7 @@ func routeLoop(t *testing.T, f loopFixture, steps *drain.ProcessSteps, stage dra
 // reaches the owner (the owner's ruling of 2026-11-17).
 func TestBlockedReportRoutesOnceToDesignThenOwner(t *testing.T) {
 	f := blockedRouteFixture(t, counting+"printf 'Conflict: c1 contradicts the API\nOBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: c1 contradicts the API\nRESULT: blocked\n'", counting+"printf 'Conflict: c1 requires an owner ruling\nNEXT-ACTOR: owner\nRESULT: blocked\n'")
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	// The route is two runs. A third staging means the loop is spinning on the design seat,
 	// so it is ended by that count and reported with what it staged.
@@ -118,7 +118,7 @@ git add docs/work.md
 git -c user.name=stub -c user.email=stub@example.invalid commit -qm rewrite
 printf 'RESULT: done\n'
 `, counting+"printf 'OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: c1 contradicts the API\nRESULT: blocked\n'")
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	var report strings.Builder
 	_, err := routeLoop(t, f, steps, stage, &report).Run(context.Background())

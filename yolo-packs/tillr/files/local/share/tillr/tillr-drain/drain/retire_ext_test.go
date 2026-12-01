@@ -2,7 +2,10 @@ package drain_test
 
 import (
 	"context"
+	"encoding/json"
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,11 +38,13 @@ git show HEAD:docs/other.md | grep -q 'blocked_by=""'
 [ "$(git diff --name-only HEAD~2 HEAD~1)" = "candidate.txt" ]
 `)
 	land := stub(t, "land", counting+`set -eu
+run_id=''
 while [ "$#" -gt 0 ]; do
- case "$1" in --head) head=$2;; --root) root=$2;; esac
+ case "$1" in --head) head=$2;; --root) root=$2;; --run|--run-id) run_id=$2;; esac
  shift 2
 done
 git -C "$root" merge --ff-only "$head" >/dev/null
+printf '{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed","lock_observation":{"run_id":"%s","events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}\n' "$run_id"
 `)
 	report := &strings.Builder{}
 	loop := retirementLoop(t, f, f.steps(t, gate, land, always(t, "verdict", 0)), []string{"candidate.txt"}, report)
@@ -123,7 +128,7 @@ func retirementLoopWithSteps(t *testing.T, f loopFixture, steps drain.Steps, now
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-		Policy: f.policy, Steps: steps, Stage: passStager{laneRoot: f.laneRoot, fence: fence},
+		Policy: f.policy, Steps: steps, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: fence},
 		Now: now, Report: report, QuestionsCmd: strings.Fields(index),
 	})
 	if err != nil {
@@ -171,12 +176,14 @@ func TestRestartGatesAndLandsTheRetiredHead(t *testing.T) {
 [ "$(git show HEAD:docs/fixture.md)" = '# Fixture' ]
 `)
 	land := stub(t, "land", counting+`set -eu
+run_id=''
 while [ "$#" -gt 0 ]; do
- case "$1" in --head) head=$2;; --root) root=$2;; esac
+ case "$1" in --head) head=$2;; --root) root=$2;; --run|--run-id) run_id=$2;; esac
  shift 2
 done
 [ "$(git -C "$root" show "$head:docs/fixture.md")" = '# Fixture' ]
 git -C "$root" merge --ff-only "$head" >/dev/null
+printf '{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed","lock_observation":{"run_id":"%s","events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}\n' "$run_id"
 `)
 	processSteps := f.steps(t, gate, land, always(t, "verdict", 0))
 	firstSteps := &retirementGateSteps{ProcessSteps: processSteps, fail: true}
@@ -237,6 +244,40 @@ func TestPatchBranchRetirementDoesNotChangeTheExportedForkHead(t *testing.T) {
 	drainDir := filepath.Dir(drainBin(t))
 	t.Setenv("PATH", gateDir+string(os.PathListSeparator)+drainDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
+	runDir := drain.RunDir(f.root, "run-fork")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(runDir, drain.SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeFile(t, filepath.Join(runDir, drain.BaseSHAFile), base+"\n")
+	writeFile(t, filepath.Join(runDir, drain.ItemBaseSHAFile), base+"\n")
+	if st, err := store.Open(context.Background(), f.store, true); err != nil {
+		t.Fatal(err)
+	} else {
+		raw, err := json.Marshal(map[string]any{
+			"decision": map[string]any{
+				"item_id": "item-target",
+				"lane_id": "lane-1",
+				"run_request": run.Request{
+					RunID:   "run-fork",
+					ItemID:  "item-target",
+					LaneID:  "lane-1",
+					Backend: "fixture",
+				},
+			},
+			"base_sha": base,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (0,'drain.started','run','run-fork',?)`, string(raw))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		st.Close()
+	}
 	candidate := drain.Candidate{ItemID: "item-target", LaneID: "lane-1", RunID: "run-fork", Worktree: fork, BaseRef: "refs/heads/patch/fixture", BaseSHA: base, HeadSHA: head}
 	_, landed, err := loop.Verify(context.Background(), candidate, &drain.LoopResult{}, nil)
 	if err != nil || !landed {

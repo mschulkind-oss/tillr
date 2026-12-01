@@ -80,6 +80,10 @@ func TestGateFailedReplayReleasesLaneToWaitingWork(t *testing.T) {
 			} else {
 				f, l, c = heldCandidateFixture(t)
 			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			// Advance trunk so base != tip (repaired-at-tip path, matching 2026-11-22).
 			writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "repaired\n")
 			runGit(t, f.root, "add", "trunk.txt")
@@ -238,6 +242,10 @@ func TestGateFailedReplayReleasesLaneToWaitingWork(t *testing.T) {
 
 func TestGateFailedReplayPassInheritedRestagesAndLands(t *testing.T) {
 	f, l, c := heldCandidateFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	steps := &blockingReplayGateSteps{
 		gateOutcome: GateOutcome{
 			Outcome:               GateFailed,
@@ -296,7 +304,7 @@ func TestGateFailedReplayPassInheritedRestagesAndLands(t *testing.T) {
 }
 
 func TestGateFailedReplayDoesNotBlockInPlaceRestart(t *testing.T) {
-	h := newRestartHarness(t, []byte("new-build"), nil, "item-a")
+	h := newRestartHarness(t, []byte("new-build"), func(context.Context, string) error { return nil }, "item-a")
 	steps := &blockingReplayGateSteps{
 		gateOutcome: GateOutcome{
 			Outcome:       GateFailed,
@@ -359,6 +367,10 @@ func TestGateFailedReplayRecordsRefusalAndRedispatchesInSamePass(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l, c := heldCandidateFixture(t)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			l.cfg.Lanes = []string{"lane-1", "lane-2"}
 			if err := l.stageLanes(context.Background()); err != nil {
 				t.Fatalf("stageLanes: %v", err)
@@ -515,7 +527,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 		l.cfg.Lanes = []string{"lane-1"}
 		l.sessionID = "ended-worker-session"
 		fixtureWrite(t, f, func(tx *store.Tx) error {
-			if _, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]'`); err != nil {
+			if _, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]',body_ref=''`); err != nil {
 				return err
 			}
 			_, err := tx.Exec(`INSERT INTO drain_sessions(session_id, started_at, refreshed_at, next_pass_at, ended_at) VALUES (?, 10, 20, 30, ?)`,
@@ -533,6 +545,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 		runGit(t, path, "add", "candidate.txt")
 		runGit(t, path, "commit", "-qm", "candidate")
 		writeForkFile(t, filepath.Join(l.laneDirPath(p0.decision.LaneID), FenceFile), "candidate.txt\n")
+		seedRunRecordFiles(t, f.root, l.laneDirPath(p0.decision.LaneID), p0.decision.RunRequest.RunID, "", base)
 		c := Candidate{ItemID: "item-a", LaneID: p0.decision.LaneID, RunID: p0.decision.RunRequest.RunID, Worktree: path, BaseSHA: base, HeadSHA: runGit(t, path, "rev-parse", "HEAD")}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			rec := run.Record{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}

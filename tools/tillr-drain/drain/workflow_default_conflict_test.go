@@ -43,7 +43,7 @@ func TestSeatDefaultConflictFixRunsOneNode(t *testing.T) {
 	}
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 	land := conflictLandScript(t, f.root, conflict, landingEnvelope(t, "landed", nil), 0)
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true, Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"}, Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: stage, Now: steps.Now, Report: os.Stderr, WorkflowDefaults: map[string]string{"build": "two@v1"}})
 	if err != nil {

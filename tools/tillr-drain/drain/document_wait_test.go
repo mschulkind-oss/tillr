@@ -149,7 +149,7 @@ func TestDefaultLoopDispatchesADocumentCommittedDuringTriggerWait(t *testing.T) 
 		StorePollInterval: pollInterval,
 		Root:              f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
 		Policy: f.policy, Steps: steps,
-		Stage:        passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Stage:        passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		QuestionsCmd: strings.Fields(indexStub(t, map[string]any{"path": "docs/plan.md", "questions": []map[string]any{}})),
 		Now:          steps.Now, Report: report,
 	})

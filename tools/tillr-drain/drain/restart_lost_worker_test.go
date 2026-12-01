@@ -89,17 +89,27 @@ while [ ! -s "$WORKER_PIDS" ]; do sleep 0.02; done
 	if mode == "live" || mode == "schema" {
 		writeFile(t, filepath.Join(filepath.Dir(adapter), "pause-kind"), run.PauseAtGap+"\n")
 	}
-	land := stub(t, "land", `while [ "$#" -gt 1 ] && [ "$1" != --head ]; do shift; done
-[ "$1" = --head ] || exit 0
+	land := stub(t, "land", `head=''
+run_id=''
+prev=''
+for arg in "$@"; do
+  if [ "$prev" = --head ]; then head=$arg; fi
+  if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+  prev=$arg
+done
+[ -n "$head" ] || exit 0
 cd "$FIXTURE_ROOT" || exit 5
-if ! git cherry-pick "$2" >&2; then exit 5; fi
-printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"system":"tillr","utility":"land","version":"0.1.0"},"created_at":"2026-11-21T00:00:00Z","payload":{"trunk_after":"%s"}}\n' "$(git rev-parse HEAD)"`)
+if ! git cherry-pick "$head" >&2; then exit 5; fi
+printf '{"record_version":1,"kind":"land.record","id":"land-1","producer":{"system":"tillr","utility":"land","version":"0.1.0"},"created_at":"2026-11-21T00:00:00Z","payload":{"trunk_after":"%s","lock_observation":{"run_id":"%s","events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}\n' "$(git rev-parse HEAD)" "$run_id"`)
 	f := newLoopFixture(t, adapter)
 	if schemaRoll {
 		f.store = filepath.Join(f.root, ".tillr", "state.db")
 	}
 	t.Setenv("FIXTURE_ROOT", f.root)
-	fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "other.txt"), fencedItemRecord("item_042", "in-queue", "candidate.txt"))
+	fixtureAt(t, f.store,
+		strings.ReplaceAll(fencedItemRecord("item_041", "in-queue", "other.txt"), "briefs/item_041.md", ""),
+		strings.ReplaceAll(fencedItemRecord("item_042", "in-queue", "candidate.txt"), "briefs/item_042.md", ""),
+	)
 	fixtureTerminalEvidence(t, f.store, "item_042")
 	if blockedSchema {
 		blockSchemaMigration(t, f.store, mode == "schema-unlogged")

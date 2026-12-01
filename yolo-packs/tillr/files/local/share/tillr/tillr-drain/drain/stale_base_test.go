@@ -88,6 +88,10 @@ func TestLaneBaseCutsALaneFromTheCommitCarryingItsBlock(t *testing.T) {
 	for _, mode := range []string{"amended", "added"} {
 		t.Run(mode, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/' || item_id || '.md'`)
+				return err
+			})
 			green := runGit(t, f.root, "rev-parse", TrunkRef)
 			if mode == "amended" {
 				green = commitBlock(t, f.root, "item-a", "- **c1:** the first version")
@@ -175,6 +179,12 @@ func settleBlocked(t *testing.T, f refusalLoopFixture, l *Loop, d Decision, base
 // not the item: no design or owner conflict, and the next dispatch restages it.
 func TestStaleBaseBlockedReportRestagesWithoutAConflict(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+		s.Close()
+	}
 	work, amended := staleDispatch(t, f, l, "item-a")
 	settleBlocked(t, f, l, work.Decision, work.BaseSHA)
 	if c, ok := conflictOf(t, f, "item-a"); ok {
@@ -198,6 +208,10 @@ func TestStaleBaseBlockedReportRestagesWithoutAConflict(t *testing.T) {
 // A report on a base that carried the block is the worker's real question.
 func TestBlockedReportOnASufficientBaseStillRaisesAConflict(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/' || item_id || '.md'`)
+		return err
+	})
 	base := commitBlock(t, f.root, "item-a", "- **c1:** the only version")
 	runGit(t, f.root, "update-ref", GreenRef, base)
 	p := decisionFor(t, l, "item-a")
@@ -219,6 +233,13 @@ func TestBlockedReportOnASufficientBaseStillRaisesAConflict(t *testing.T) {
 // next pass; a conflict raised on a base that carried the block is left to the owner.
 func TestStaleBaseReleasesAnExistingOwnerConflict(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
+	if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+		seedRefusalItemWithBodyRef(t, s, "item-b", l.cfg.Now(), "briefs/item-b.md")
+		s.Close()
+	}
 	// item-b's block is in the proved commit staleDispatch records.
 	commitBlock(t, f.root, "item-b", "- **c1:** item-b's only version")
 	staleWork, amended := staleDispatch(t, f, l, "item-a")
@@ -280,6 +301,12 @@ func TestStaleBaseReleasesAnExistingOwnerConflict(t *testing.T) {
 // design run reported, rather than handing it to the owner.
 func TestStaleBaseDesignRunReportDoesNotReachTheOwner(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+		s.Close()
+	}
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}}
 	work, amended := staleDispatch(t, f, l, "item-a")

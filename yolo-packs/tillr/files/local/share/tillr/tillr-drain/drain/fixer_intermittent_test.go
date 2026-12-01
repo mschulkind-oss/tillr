@@ -401,6 +401,7 @@ func TestUnprovedFixerIsGatedAndLandedAsToday(t *testing.T) {
 	l.cfg.Steps = steps
 
 	claimFixerLease(t, f, runID, fixer, "lane-1", "fixture", now)
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), runID, "", tip)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return appendEffect(tx, dispatchStartedKind, runID, pendingWork{
 			Decision: Decision{ItemID: fixer, LaneID: "lane-1", Seat: "build", RunRequest: &run.Request{RunID: runID, ItemID: fixer, LaneID: "lane-1", Backend: "fixture"}},

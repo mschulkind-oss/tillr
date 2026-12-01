@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -147,6 +148,21 @@ VALUES('item-broke','external-review@v1','block',json_remove(?, '$.compatibility
 		t.Fatal(err)
 	}
 	c := Candidate{ItemID: "item-broke", RunID: runID, LaneID: "rework", BaseSHA: base, HeadSHA: head, Worktree: worktree}
+	seedRunRecordFiles(t, h.root, h.loop.laneDirPath("rework"), runID, "", base)
+	if s, err := store.Open(ctx, h.path, true); err != nil {
+		t.Fatal(err)
+	} else {
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, dispatchStartedKind, runID, pendingWork{
+				Decision: Decision{ItemID: "item-broke", LaneID: "rework", RunRequest: &run.Request{RunID: runID, ItemID: "item-broke", LaneID: "rework", Backend: "fixture"}},
+				BaseSHA:  base,
+			}, h.loop.cfg.Now())
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+	}
 	bin := scratchUnderDurable(t)
 	config := filepath.Join(bin, "gitconfig")
 	writeForkFile(t, config, "[user]\n name = Fixture\n email = fixture@example.invalid\n")

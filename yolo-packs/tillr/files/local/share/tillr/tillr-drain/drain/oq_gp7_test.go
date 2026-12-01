@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -246,6 +247,13 @@ func TestOQGP7DisjointCandidateGetsPassInheritedAndLands(t *testing.T) {
 	}
 	verdictJSON := `{"record_version":1,"kind":"gate.verdict","id":"v1","producer":{"system":"tillr","utility":"gate","version":"0.1.0"},"created_at":"2026-11-19T00:00:00Z","payload":{"verdict_id":"v1","plan_id":"p1","registry_digest":"d1","base_sha":"` + base + `","tree_sha":"t1","result":"fail","checks":[{"check_id":"pack-render","result":"fail"}]}}`
 	writeForkFile(t, filepath.Join(runDir, GateVerdictRecord), verdictJSON)
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), cand.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, cand.RunID, pendingWork{
+			Decision: Decision{ItemID: cand.ItemID, LaneID: cand.LaneID, RunRequest: &run.Request{RunID: cand.RunID, ItemID: cand.ItemID, LaneID: cand.LaneID, Backend: "fixture"}},
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE item_criteria SET state='done' WHERE item_id='item-doc'`)
@@ -383,6 +391,13 @@ func TestOQGP7CandidateThatFixesRedCheckLands(t *testing.T) {
 		},
 	}
 	l.cfg.Steps = steps
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), cand.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, cand.RunID, pendingWork{
+			Decision: Decision{ItemID: cand.ItemID, LaneID: cand.LaneID, RunRequest: &run.Request{RunID: cand.RunID, ItemID: cand.ItemID, LaneID: cand.LaneID, Backend: "fixture"}},
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
 	var result LoopResult
 	_, landed, err := l.verify(ctx, &cand, &result, nil)
 	if err != nil {

@@ -34,7 +34,7 @@ func TestRollingWithoutAVerdictStillDispatches(t *testing.T) {
 				steps.RollingProgram += "-missing"
 			}
 			var report bytes.Buffer
-			result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
+			result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
 			if err != nil || result.Dispatched == 0 {
 				t.Fatalf("no dispatch after unknown rolling run: %+v, %v\n%s", result, err, report.String())
 			}
@@ -61,7 +61,7 @@ func TestARefusedRollingFixerStillDispatches(t *testing.T) {
 exit 1
 `)
 	var report bytes.Buffer
-	result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
+	result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
 	if err != nil || result.Dispatched == 0 {
 		t.Fatalf("no dispatch after refused fixer: %+v, %v\n%s", result, err, report.String())
 	}

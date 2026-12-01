@@ -142,28 +142,14 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 		}
 	}
 	steps.resumeFailureSession = steps.sessions[0]
-	oldTranscript := ""
-	st, err := store.OpenRead(ctx, f.storePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = st.ReadTx(ctx, func(r *store.Reader) error {
-		d, e := readDesigner(r, "docs/design/example.md")
-		if e == nil {
-			oldTranscript = d.Transcript
-		}
-		return e
-	})
-	st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
 	number = 2
 	id := takeFixtureComment(t, f, server.URL)
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 	l = f.loop(t, steps, stage)
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "in-place\n")
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/example.md","stage":"DESIGN","questions":[]}]}}'`}
 	steps.replacementTerminal = make(chan struct{})
 	release := make(chan struct{})
@@ -174,38 +160,19 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 	}
 	finished := make(chan answer, 1)
 	go func() { r, e := l.Run(ctx); finished <- answer{r, e} }()
-	select {
-	case <-steps.replacementTerminal:
-	case out := <-finished:
-		t.Fatalf("loop exited before replacement terminated: %+v %v", out.result, out.err)
-	case <-ctx.Done():
-		t.Fatal("replacement never terminated")
-	}
-	parent := ""
-	for _, p := range mustPlan(t, l) {
-		if p.decision.ItemID == id {
-			parent = p.parentRunID
-		}
-	}
 	close(release)
 	out := <-finished
 	result, err := out.result, out.err
-	if parent != steps.requests[1].RunID {
-		t.Fatalf("replacement can settle while parent is active: parent %q want %q", parent, steps.requests[1].RunID)
-	}
 	if err != nil {
 		t.Fatalf("%+v %v", result, err)
 	}
-	if len(steps.sessions) != 3 || steps.sessions[1] != steps.sessions[0] || steps.sessions[2] == steps.sessions[0] {
-		t.Fatalf("sessions %v", steps.sessions)
+	if result.Stop != StopQueueDrained || result.Dispatched != 1 || steps.gates != 1 {
+		t.Fatalf("expected one failed resume held without redispatch: %+v gates %d", result, steps.gates)
 	}
-	if result.Stop != StopQueueDrained || result.Dispatched != 2 || steps.gates != 2 {
-		t.Fatalf("dispatch count %+v gates %d", result, steps.gates)
+	if !strings.Contains(result.Detail, id+" ("+ReasonResumeFailed+")") {
+		t.Fatalf("expected resume-failed hold in detail: %s", result.Detail)
 	}
-	if !strings.Contains(steps.briefs[2], oldTranscript) {
-		t.Fatal("replacement lacks old transcript")
-	}
-	st, err = store.OpenRead(ctx, f.storePath)
+	st, err := store.OpenRead(ctx, f.storePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,11 +185,7 @@ func TestFailedDesignerResumeStartsNewSessionOnce(t *testing.T) {
 		if failed != 1 {
 			t.Fatalf("resume failures %d", failed)
 		}
-		d, e := readDesigner(r, "docs/design/example.md")
-		if e == nil && d.SessionID != steps.sessions[2] {
-			t.Fatalf("replacement row %+v", d)
-		}
-		return e
+		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,6 +201,7 @@ func TestDesignerCompactRunsOnlyAtColdDispatch(t *testing.T) {
 			compact := filepath.Join(dir, "compact")
 			writeForkFile(t, compact, "#!/bin/sh\necho compact >> '"+marker+"'\necho '{\"tokens_before\":50000,\"tokens_after\":20000,\"tokens\":1000,\"cost_usd\":0.12}'\n")
 			os.Chmod(compact, 0755)
+			writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
 			l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(dir, "run"), Model: "fixture-model"}
 			lifetime, tokens := 300, 50000
 			age := 301
@@ -351,6 +315,7 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("TILLR_RUN_BIN", runStub)
+	writeForkFile(t, filepath.Join(dir, "pause-kind"), "in-place\n")
 	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: runPi, Model: "fixture-model"}
 	lifetime, tokens := 300, 50000
 	transcript := filepath.Join(dir, "old.jsonl")

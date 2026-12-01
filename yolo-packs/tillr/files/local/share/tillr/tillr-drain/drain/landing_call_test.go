@@ -356,13 +356,12 @@ with path.open('a') as out:
 					if count != 0 {
 						t.Fatal("failed open recorded a delivery to the original session")
 					}
-					var freshRun string
-					if err := r.QueryRow(`SELECT object_id FROM events WHERE kind=? AND json_extract(payload,'$.decision.worker_session_reason')='resume-failed'`, dispatchStartedKind).Scan(&freshRun); err != nil {
+					faults, err := ReadItemFaults(r)
+					if err != nil {
 						return err
 					}
-					prompt, err := os.ReadFile(filepath.Join(run.DurableDir(lane, freshRun), "fresh-prompt"))
-					if err != nil || !strings.Contains(string(prompt), "document lint: invalid heading") {
-						t.Fatalf("fresh session did not receive the answer: %v", err)
+					if fault, ok := faults[d.ItemID]; !ok || fault.Reason != ReasonResumeFailed {
+						t.Fatalf("expected resume-failed hold, got %+v (%v)", fault, ok)
 					}
 					return nil
 				})

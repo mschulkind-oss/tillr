@@ -36,7 +36,7 @@ func TestUnstartedRunIsOfferedAgainAfterRepairAndClearFault(t *testing.T) {
 	firstCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	report := &stoppingReport{cancelOn: "loop: " + itemID + " mover:", cancel: stop}
-	first, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot}, report).Run(firstCtx)
+	first, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot}, report).Run(firstCtx)
 	if err != nil || first.Stop != drain.StopOperatorStop || first.Dispatched != 1 {
 		t.Fatalf("first loop did not stop after recording the fault: %+v (%v)\n%s", first, err, report)
 	}

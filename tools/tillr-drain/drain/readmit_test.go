@@ -18,6 +18,8 @@ func finishHeldPass(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplic
 		t.Fatalf("apply: %v %v", ok, err)
 	}
 	d := p.decision
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if err := applyTerminal(tx, run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), ArtifactRefs: []run.ArtifactRef{}, EndCause: cause}); err != nil {
 			return err
@@ -28,7 +30,11 @@ func finishHeldPass(t *testing.T, f refusalLoopFixture, l *Loop, p plannedApplic
 		_, err := tx.Exec(`UPDATE lanes SET state = 'idle', run_id = NULL, leased_until = NULL WHERE lane_id = ?`, d.LaneID)
 		return err
 	})
-	if err := l.refuse(context.Background(), Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}, &LoopResult{}, RefusalNoOp); err != nil {
+	head := base
+	if _, statErr := os.Stat(l.lanePath(d.LaneID)); statErr == nil {
+		head = runGit(t, l.lanePath(d.LaneID), "rev-parse", "HEAD")
+	}
+	if err := l.refuse(context.Background(), Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID, HeadSHA: head}, &LoopResult{}, RefusalNoOp); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -162,10 +162,19 @@ func TestOwnerQuestionDoesNotAnswerConflictBeforeGatePasses(t *testing.T) {
 }
 
 func TestOwnerQuestionMigrationPublishesOnceAndSkipsStagingReports(t *testing.T) {
-	f, l, _, _ := designAnswerFixture(t)
+	f, l, d, _ := designAnswerFixture(t)
 	c, _ := conflictOf(t, f, "item-a")
 	c.Status, c.WaitingOn, c.Text = "owner", "owner", ownerChoiceReport
-	fixtureWrite(t, f, func(tx *store.Tx) error { return item.RecordConflict(tx, c, l.cfg.Now()) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+		if err := applyTerminal(tx, rec); err != nil {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, d.RunRequest.RunID, struct{}{}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, c, l.cfg.Now())
+	})
 	steps := &ownerQuestionSteps{t: t, f: f, l: l}
 	l.cfg.Steps = steps
 	if e := l.migrateOwnerQuestions(context.Background(), &LoopResult{}); e != nil {
@@ -300,6 +309,10 @@ func TestOwnerQuestionUsesTheDocumentAndBlockTriageJustCreated(t *testing.T) {
 	writeForkFile(t, filepath.Join(target, "docs/request.md"), triageBlock+strings.ReplaceAll(triageBlock, "item-declared", "item-request"))
 	steps := &ownerQuestionSteps{t: t, f: f, l: l, document: "docs/request.md"}
 	l.cfg.Steps = steps
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: base}, l.cfg.Now())
+	})
 	c := settleDesignReport(t, f, l, d, base, ownerChoiceReport)
 	file, id, _ := strings.Cut(c.QuestionRef, "#")
 	if c.Status != "question" || file != "docs/request.md" || id == "" || c.AnswerHead != "" || steps.gates != 1 || steps.lands != 1 {

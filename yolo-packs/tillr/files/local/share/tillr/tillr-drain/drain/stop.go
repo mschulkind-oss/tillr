@@ -709,6 +709,8 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 		if len(owners) > 0 {
 			ticker := time.NewTicker(10 * time.Millisecond)
 			defer ticker.Stop()
+			deadline := time.Now().Add(2 * time.Second)
+		waitOwners:
 			for _, owner := range owners {
 				for {
 					dead, err := ownerDead(&owner.LoopOwner, here)
@@ -717,6 +719,9 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 					}
 					if dead {
 						break
+					}
+					if time.Now().After(deadline) {
+						break waitOwners
 					}
 					select {
 					case <-ctx.Done():

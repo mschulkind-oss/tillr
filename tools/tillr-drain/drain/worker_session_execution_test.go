@@ -24,7 +24,7 @@ func returnedSessionFixtureWith(t *testing.T, cause, gateOutput string) (refusal
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Lanes = []string{"lane-1"}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]', body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
 	first := mustPlan(t, l)[0]
@@ -34,6 +34,7 @@ func returnedSessionFixtureWith(t *testing.T, cause, gateOutput string) (refusal
 	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+	seedRunRecordFiles(t, f.root, dir, first.decision.RunRequest.RunID, "", base)
 	target := l.laneTarget(first.decision.LaneID)
 	if cause != RefusalNoOp {
 		writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")
@@ -194,6 +195,10 @@ func TestReturnedWorkerFreshFallback(t *testing.T) {
 
 func TestReturnedSessionIdenticalRepeat(t *testing.T) {
 	f, l, _, base := returnedSessionFixture(t, RefusalGate)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref='docs/work.md#work' WHERE item_id='item-a'`)
+		return err
+	})
 	steps := &continuationSteps{t: t, store: f.storePath, laneRoot: f.laneRoot, at: l.cfg.Now()}
 	l.cfg.Steps = steps
 	previous := ""

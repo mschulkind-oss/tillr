@@ -162,6 +162,10 @@ func testDetachedGateSurvivesLoopFaultExit(t *testing.T, finishBeforeNextLoop bo
 	t.Setenv("TILLR_LOOP_STORE", "")
 
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	work := scratchUnderDurable(t)
 	counterFile := filepath.Join(work, "gate-count")
 	enteredFile := filepath.Join(work, "gate-entered")

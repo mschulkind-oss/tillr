@@ -10,6 +10,13 @@ import (
 
 func TestFirstPassDispatchAcrossSiblingHistoryAfterRestart(t *testing.T) {
 	f, old := passFixture(t, "item-a", "item-b")
+	if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", old.cfg.Now(), "briefs/item-a.md")
+		seedRefusalItemWithBodyRef(t, s, "item-b", old.cfg.Now(), "briefs/item-b.md")
+		s.Close()
+	}
 	plans := mustPlan(t, old)
 	a, b := plans[0], plans[1]
 	if a.decision.ItemID != "item-a" || b.decision.ItemID != "item-b" || a.decision.LaneID == b.decision.LaneID {

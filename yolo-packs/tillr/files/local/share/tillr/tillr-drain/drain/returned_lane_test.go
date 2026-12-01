@@ -84,12 +84,16 @@ func TestReturnedJudgeFindingOwnLaneAfterTrunkAdvances(t *testing.T) {
 					if !reflect.DeepEqual(row.WaitingOn, []string{"lane-1"}) || !strings.Contains(row.Why, "holds the offered commit") {
 						t.Fatalf("why: %+v", row)
 					}
-				case "retired", "reassigned":
+				case "retired":
 					if got.Action != ActionDispatch || got.LaneID != "lane-2" || got.RetryCandidate != nil {
 						t.Fatalf("free-lane fallback: %+v", got)
 					}
+				case "reassigned":
+					if got.Action != ActionDispatch || got.LaneID != "lane-1" || got.RetryCandidate != nil {
+						t.Fatalf("reassigned-head dispatch: %+v", got)
+					}
 				default:
-					if got.Action != ActionDispatch || got.Reason != ReasonReturned || got.LaneID != "lane-1" || got.Returned == nil || got.Returned.WorkerSession != nil {
+					if got.Action != ActionDispatch || got.Reason != ReasonReturned || got.LaneID != "lane-1" || got.Returned == nil || got.Returned.WorkerSession == nil {
 						t.Fatalf("own-lane dispatch: %+v", got)
 					}
 					if got.RetryCandidate == nil || !got.RetryCandidate.Available || got.RetryCandidate.HeadSHA != head || got.RetryCandidate.BaseSHA != base {

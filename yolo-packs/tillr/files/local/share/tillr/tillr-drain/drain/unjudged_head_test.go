@@ -22,7 +22,7 @@ printf 'RESULT: done\n'
 	f := newLoopFixture(t, adapter)
 	t.Cleanup(func() { cleanupStoreRuns(t, f.store) })
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, limit: 3}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, limit: 3}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	stage.stop = cancel

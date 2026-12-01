@@ -116,7 +116,7 @@ func TestTrunkStagerProvisionsNewFixerDesk(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
 	base := git(t, f.root, "rev-parse", "main")
 	target := filepath.Join(f.laneRoot, "desk-trunk-fixer", "worktree")
-	stager := trunkStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root}
+	stager := trunkStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root}
 	if err := stager.Stage(context.Background(), drain.StageSpec{LaneID: "desk-trunk-fixer", WorkingDir: "worktree", BaseSHA: base}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,7 +132,7 @@ func runTrunkLoop(t *testing.T, f loopFixture, steps *trunkSteps, report io.Writ
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
 		Policy: f.policy, Steps: steps,
-		Stage: trunkStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root},
+		Stage: trunkStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root},
 		Now:   steps.Now, Report: report,
 	})
 	if err != nil {

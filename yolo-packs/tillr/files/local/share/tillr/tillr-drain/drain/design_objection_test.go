@@ -18,7 +18,10 @@ func settleDesignReport(t *testing.T, f refusalLoopFixture, l *Loop, d Decision,
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	outcome := l.settle(context.Background(), d, rec, report, base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
 	if outcome.err != nil {
-		t.Fatalf("settle: %+v", outcome)
+		t.Fatalf("settle: %+v (err=%v)", outcome, outcome.err)
+	}
+	if err := l.markExamined(context.Background(), d); err != nil {
+		t.Fatalf("markExamined: %v", err)
 	}
 	c, _ := conflictOf(t, f, d.ItemID)
 	return c

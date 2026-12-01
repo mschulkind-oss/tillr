@@ -160,6 +160,9 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 	t.Run("signal", func(t *testing.T) {
 		f, l, restart := restartGraphFixture(t)
 		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET body_ref = ''`); err != nil {
+				return err
+			}
 			_, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`)
 			return err
 		})
@@ -216,7 +219,7 @@ func TestRepeatingAndSignaledWorkflowNodesWithDirtyWorktreePreserveAndContinue(t
 			if _, err := tx.Exec(`UPDATE items SET state='closed' WHERE item_id='item-b'`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`UPDATE items SET workflow='' WHERE item_id='item-a'`)
+			_, err := tx.Exec(`UPDATE items SET workflow='',body_ref='' WHERE item_id='item-a'`)
 			return err
 		})
 		l.cfg.Policy.Backends["alternate"] = Backend{Adapter: "fixture"}

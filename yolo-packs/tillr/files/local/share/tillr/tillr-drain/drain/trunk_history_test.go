@@ -23,6 +23,7 @@ func historyCandidate(t *testing.T, f refusalLoopFixture, l *Loop, base string) 
 	}
 	lane := l.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "candidate.txt\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), plan.decision.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")

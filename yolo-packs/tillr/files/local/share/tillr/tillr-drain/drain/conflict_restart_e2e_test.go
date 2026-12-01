@@ -67,8 +67,8 @@ func TestWorkflowSecondIdenticalConflictRestartsFromFirstStageAndThirdParksForOw
 esac
 `)
 	f := newLoopFixture(t, adapter)
-	fixtureAt(t, f.store, envelope("item.record", "item-item_041", map[string]any{
-		"item_id": "item_041", "title": "the item item_041", "state": "in-queue",
+	fixtureAt(t, f.store, envelope("item.record", "item-item-041", map[string]any{
+		"item_id": "item-041", "title": "the item item-041", "state": "in-queue",
 		"allowed_paths": []string{"base.txt"},
 		"criteria":      []any{map[string]any{"criterion_id": "c1", "text": "Update base.txt."}},
 		"body_ref":      "docs/work.md#work",
@@ -82,7 +82,7 @@ esac
 	if err := os.MkdirAll(filepath.Join(f.root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(f.root, "docs/work.md"), "# Work\n\nBody.\n")
+	writeFile(t, filepath.Join(f.root, "docs/work.md"), "# Work\n\n## work\n\n<!-- tillr: item id=\"item-041\" paths=\"base.txt\" workflow=\"plan-then-build@v1\" -->\n- **c1:** Update base.txt.\n")
 	git(t, f.root, "add", ".")
 	git(t, f.root, "commit", "-qm", "workflow and document")
 
@@ -92,7 +92,7 @@ esac
 		t.Fatal(err)
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET seat='plan', workflow='plan-then-build@v1', body_ref='docs/work.md#work' WHERE item_id='item_041'`)
+		_, err := tx.Exec(`UPDATE items SET seat='plan', workflow='plan-then-build@v1', body_ref='docs/work.md#work' WHERE item_id='item-041'`)
 		return err
 	})
 	s.Close()
@@ -122,6 +122,7 @@ esac
 		Root:            f.root,
 		Store:           f.store,
 		LaneRoot:        f.laneRoot,
+		QuestionsCmd:    []string{"sh", "-c", `printf '%s' '{"index":{"documents":[]}}'`},
 		Lanes:           []string{"lane-1"},
 		Policy:          f.policy,
 		Steps:           steps,
@@ -181,7 +182,7 @@ esac
 			t.Fatalf("restarted brief contains forbidden conflict-fix text %q:\n%s", forbidden, restartBrief)
 		}
 	}
-	if !strings.Contains(result.Detail, fmt.Sprintf("item_041 (%s)", drain.ReasonConflictOwner)) {
+	if !strings.Contains(result.Detail, fmt.Sprintf("item-041 (%s)", drain.ReasonConflictOwner)) {
 		t.Fatalf("fresh attempt conflict did not park for owner: %s", result.Detail)
 	}
 }

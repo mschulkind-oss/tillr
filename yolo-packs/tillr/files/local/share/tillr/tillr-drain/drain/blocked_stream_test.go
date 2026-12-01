@@ -29,7 +29,7 @@ func TestPiStructuredBlockedReportsReachDesignAndOwner(t *testing.T) {
 	}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	steps.BackendsDir = f.root
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}}
 	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
 	if err != nil {
 		t.Fatal(err)

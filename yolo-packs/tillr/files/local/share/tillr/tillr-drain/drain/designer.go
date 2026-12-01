@@ -355,6 +355,9 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 	if err := l.readStore(ctx, checkWait); err != nil || held {
 		return laneOutcome{err: err}
 	}
+	if rec.Resumed && old.DesignerSessionID == "" && (old.RunRequest == nil || !old.RunRequest.SessionTurn) && old.RunRequest != nil {
+		return l.replaceQuotaMissingConversation(ctx, old, rec, mainSHA, tick, at, result, timing, watched, deferJudge, checkWait, &held)
+	}
 	sessionID := old.DesignerSessionID
 	if sessionID == "" && old.Returned != nil && old.Returned.WorkerSession != nil {
 		sessionID = old.Returned.WorkerSession.SessionID
@@ -411,4 +414,81 @@ func (l *Loop) replaceFailedDesigner(ctx context.Context, old Decision, rec run.
 	}
 	l.reportf("loop: resume-failed %s (%s) on %s\n", rec.RunID, sessionID, old.LaneID)
 	return laneOutcome{stop: l.abandon(ctx, old.LaneID, rec.RunID, l.headOf(ctx, old.LaneID), "resume failed")}
+}
+
+func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision, rec run.Record, mainSHA, tick string, at time.Time, result *LoopResult, timing *PassTiming, watched []string, deferJudge bool, checkWait func(*store.Reader) error, held *bool) laneOutcome {
+	next := old
+	next.Action = ActionDispatch
+	next.Attempt++
+	next.Reason = "resume-failed"
+	next.DesignerReason = "resume-failed"
+	next.DesignerSessionID = ""
+	next.InfrastructureFrom = ""
+	req := *old.RunRequest
+	req.RunID = attemptRunID(old.ItemID, next.Attempt)
+	req.Resume = false
+	req.SessionTurn = false
+	req.ResumePrompt = ""
+	stampDecisionRequest(next, &req)
+	next.RunRequest = &req
+	identifyDecision(&next)
+	spec := StageSpec{Policy: l.currentPolicy(), Continue: true, LaneID: next.LaneID, ItemID: next.ItemID, RunID: req.RunID, Backend: req.Backend, BaseSHA: l.laneBase(next.LaneID), WorkingDir: req.WorkingDir, TimeoutMS: req.TimeoutMS, Returned: old.Returned}
+	if err := l.stageLane(ctx, spec); err != nil {
+		return laneOutcome{err: err}
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := checkWait(tx.Reader()); err != nil || *held {
+			return err
+		}
+		if err := appendEffect(tx, examinationDoneKind, rec.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		owner, err := currentLoopOwner()
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec("UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?", run.LaneStateIdle, next.LaneID, rec.RunID); err != nil {
+			return err
+		}
+		if _, err = run.ClaimLease(ctx, tx, req, next.LaneID, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		if err := carryReturnedNodeInputs(tx, next); err != nil {
+			return err
+		}
+		if err := startNode(tx, next); err != nil {
+			return err
+		}
+		if err = recordPassDecision(tx, next, l.cfg.Now().UTC()); err != nil {
+			return err
+		}
+		l.mu.Lock()
+		l.stageLaunch.MarkLaunched(req.RunID)
+		l.mu.Unlock()
+		return appendEffect(tx, dispatchStartedKind, req.RunID, &pendingWork{Decision: next, BaseSHA: spec.BaseSHA, Owner: owner, ParentRunID: rec.RunID, LoopID: l.sessionID, Staged: true}, l.cfg.Now().UTC())
+	})
+	s.Close()
+	if err != nil || *held {
+		return laneOutcome{err: err}
+	}
+	before, err := l.snapshot(ctx, []string{l.lanePath(next.LaneID)}, watched)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	l.addDispatched(result)
+	l.reportf("loop: resume-failed %s -> new session on %s\n", rec.RunID, next.LaneID)
+	replacement, log, err := l.runRestartable(ctx, req)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	l.countSpend(result, replacement)
+	stop, err := l.closeRunBracket(ctx, l.lanePath(next.LaneID), req, tick, at, before, result, watched)
+	if err != nil || stop != "" {
+		return laneOutcome{stop: stop, err: err}
+	}
+	return l.settle(ctx, next, replacement, log, mainSHA, tick, at, result, timing, watched, deferJudge)
 }

@@ -30,11 +30,20 @@ func TestRollHelperProcess(t *testing.T) {
 
 	var steps []string
 	deps := &roll.Deps{
+		CleanCheckout: func(rootDir, tip, dest, shared string) error {
+			for _, module := range roll.Modules {
+				if err := os.MkdirAll(filepath.Join(dest, "tools", "tillr-"+module), 0o755); err != nil {
+					return err
+				}
+			}
+			viewDist := filepath.Join(dest, "tools", "tillr-view", "web", "dist")
+			if err := os.MkdirAll(viewDist, 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(viewDist, "index.html"), []byte("<!doctype html>\n"), 0o644)
+		},
 		Stepped: func(step string, fn func() error) error {
 			steps = append(steps, step)
-			if step == "checkout" {
-				return nil
-			}
 			return fn()
 		},
 		TestCommit: func(root, source, work, tip, store string, old map[string]roll.BuildFact, buildEnv []string) error {

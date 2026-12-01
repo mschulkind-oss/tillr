@@ -257,7 +257,7 @@ func TestTheGateReclaimsItsLaneUntilItAnswers(t *testing.T) {
 	steps := &persistentSteps{store: f.storePath, gated: make(chan struct{}), gateRelease: make(chan struct{})}
 	l.cfg.Steps = steps
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]'`)
+		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]', body_ref = ''`)
 		return err
 	})
 	plan := mustPlan(t, l)[0]
@@ -268,7 +268,7 @@ func TestTheGateReclaimsItsLaneUntilItAnswers(t *testing.T) {
 	}
 	lane := l.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "candidate.txt\n")
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile), base+"\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), plan.decision.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")
@@ -345,13 +345,23 @@ func TestAReplacementLoopSettlesTheStoredOutcomeWithoutRedispatch(t *testing.T) 
 	// Keep the candidate inside the fixture's fence and supply the base artifact
 	// a production stager pins. Its candidate must survive the first Loop's disposal.
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]'`)
+		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt"]', body_ref = ''`)
 		return err
 	})
 	lane := l.lanePath("lane-1")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "candidate.txt\n")
-	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile), runGit(t, f.root, "rev-parse", TrunkRef)+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 	plan := mustPlan(t, l)[0]
+	runDir := RunDir(f.root, plan.decision.RunRequest.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 	plan.decision.RunRequest.WorkingDir = lane
 	ok, _, err := l.applyPlan(context.Background(), plan, runGit(t, f.root, "rev-parse", TrunkRef), l.cfg.Now())
 	if err != nil || !ok {
@@ -386,6 +396,34 @@ func TestAReplacementLoopSettlesTheStoredOutcomeWithoutRedispatch(t *testing.T) 
 
 // Called only at the existing timeout, before its assertion. This is diagnostic
 // evidence of the actual blocked stage, not a longer completion deadline.
+func seedRunRecordFiles(t *testing.T, root, laneDir, runID, sessionID, baseSHA string) {
+	t.Helper()
+	if sessionID == "" {
+		sessionID = "11111111-1111-4111-8111-111111111111"
+	}
+	if laneDir != "" {
+		if err := os.MkdirAll(laneDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), sessionID+"\n")
+		if baseSHA != "" {
+			writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), baseSHA+"\n")
+			writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), baseSHA+"\n")
+		}
+	}
+	if root != "" && runID != "" {
+		runDir := RunDir(root, runID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(runDir, SessionIDFile), sessionID+"\n")
+		if baseSHA != "" {
+			writeForkFile(t, filepath.Join(runDir, BaseSHAFile), baseSHA+"\n")
+			writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), baseSHA+"\n")
+		}
+	}
+}
+
 func ownedTransitionTimeoutDiagnostic() string {
 	return procguard.OwnedTransitionTimeoutDiagnostic()
 }

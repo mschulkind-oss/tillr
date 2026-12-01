@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -89,10 +90,18 @@ func continuationDispatchFixture(t *testing.T, command string, orphaned bool) (r
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	dir := l.laneDirPath("lane-1")
 	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
 	writeForkFile(t, filepath.Join(dir, BriefFile), "continue this attempt\n")
 	writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
 	plan := mustPlan(t, l)[0]
+	runDir := RunDir(f.root, plan.decision.RunRequest.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
 	plan.decision.RunRequest.Command = []string{continuationShell(t), "-c", command}
 	ok, _, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now())
 	if err != nil || !ok {

@@ -60,6 +60,10 @@ case "$prompt" in *candidate.txt*"one requested commit"*) ;; *) exit 71 ;; esac
 				command += "exit 0\n"
 			}
 			f, l, original, d := continuationDispatchFixture(t, command, false)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			// A run already staged before retirement may still carry the old file.
 			writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "unrelated.txt\n")
 			steps := &commitContinuationSteps{continuationSteps: original}

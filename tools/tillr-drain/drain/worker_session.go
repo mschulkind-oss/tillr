@@ -263,7 +263,7 @@ func (l *Loop) candidateRecordIncomplete(ctx context.Context, c Candidate, detai
 }
 
 func (l *Loop) captureSession(ctx context.Context, c Candidate, allowClassification bool) (*WorkerSession, error) {
-	if c.laneReleasedForReplay() {
+	if c.laneReleasedForReplay() || l.nonLanding {
 		return nil, nil
 	}
 	writerID := c.RunID

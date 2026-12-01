@@ -50,6 +50,10 @@ func (s *obstacleSteps) Replay(_ context.Context, _ Candidate, rev string, _ []s
 func obstacleFixture(t *testing.T, steps *obstacleSteps, ids ...string) (refusalLoopFixture, *Loop, *pendingWork) {
 	t.Helper()
 	f := newRefusalLoopFixture(t, ids...)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/' || item_id || '.md'`)
+		return err
+	})
 	steps.recordingSteps = &recordingSteps{}
 	l := f.loop(t, steps, &itemContentStager{})
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
@@ -64,6 +68,7 @@ func obstacleFixture(t *testing.T, steps *obstacleSteps, ids ...string) (refusal
 	if err != nil || !ok {
 		t.Fatalf("claim: %v %v", err, ok)
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath(work.Decision.LaneID), work.Decision.RunRequest.RunID, "", base)
 	return f, l, work
 }
 
@@ -352,12 +357,7 @@ func TestObstacleCallRoutesEqualToFooterAndDeliversReplies(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(RunDir(f.root, d.RunRequest.RunID), endingCapabilityFile), []byte(run.EndingCallSuspends+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(lane, SessionIDFile), []byte("22222222-2222-4222-8222-222222222222\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(lane, BaseSHAFile), []byte(work.BaseSHA+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		seedRunRecordFiles(t, f.root, lane, d.RunRequest.RunID, "22222222-2222-4222-8222-222222222222", work.BaseSHA)
 		dir := run.DurableDir(lane, d.RunRequest.RunID)
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal(err)

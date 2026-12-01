@@ -161,6 +161,7 @@ func TestSiteD2FailureContextAndSpansUseClassifier(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runDir, GateSpansFile), spansRaw, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeVerdictRecord(t, filepath.Join(runDir, GatePlanRecord), map[string]any{"checks": []any{}})
 
 	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
 		switch o.Check {

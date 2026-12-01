@@ -75,7 +75,7 @@ printf 'RESULT: done\n'
 			steps.QuestionsCmd = questions
 			loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 				Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-				Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{laneRoot: f.laneRoot, fence: fence},
+				Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: fence},
 				Now: steps.Now, Report: report,
 				QuestionsCmd: questions,
 			})

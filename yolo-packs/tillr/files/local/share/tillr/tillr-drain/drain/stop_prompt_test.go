@@ -49,6 +49,7 @@ func prepareReadyCandidate(t *testing.T, f refusalLoopFixture, l *Loop, itemID s
 	runGit(t, path, "commit", "-qm", "candidate "+itemID)
 	head := runGit(t, path, "rev-parse", "HEAD")
 	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "candidate.txt\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
 	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: path, BaseSHA: base, HeadSHA: head}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		rec := run.Record{

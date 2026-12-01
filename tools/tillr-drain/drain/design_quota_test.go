@@ -166,8 +166,14 @@ func TestADesignCommitThatLeavesTheBlockUnchangedIsGatedAsTheAnswer(t *testing.T
 	runGit(t, target, "commit", "-qm", "unrelated answer")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "tools/item-a/\n")
 	d := mustPlan(t, l)[0].decision
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), d.RunRequest.RunID, "", base)
 	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{Decision: d, BaseSHA: base}, l.cfg.Now()); err != nil {
+			return err
+		}
+		return applyTerminal(tx, rec)
+	})
 	outcome := l.settle(context.Background(), d, rec, "RESULT: done\n", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
 	if outcome.err != nil || outcome.stop != "" {
 		t.Fatalf("settle normal design answer: %v %q", outcome.err, outcome.stop)

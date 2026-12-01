@@ -26,7 +26,7 @@ git -c user.name=stub -c user.email=stub@example.invalid commit -qm erase
 printf 'RESULT: done\n'
 `
 			f := blockedRouteFixture(t, counting+"printf 'Conflict: c1 is impossible\nRESULT: blocked\n'", designer)
-			stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}
+			stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "docs/work.md"}}
 			steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 			result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
 			if err != nil {

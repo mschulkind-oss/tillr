@@ -27,12 +27,7 @@ func staleLaneFixture(t *testing.T, steps *obstacleSteps) (refusalLoopFixture, *
 	base := work.BaseSHA
 	lane := work.Decision.LaneID
 	runGit(t, l.laneTarget(lane), "reset", "-q", "--hard", base)
-	files := map[string]string{BaseSHAFile: base, ItemBaseSHAFile: base, SessionIDFile: "0b5d7a8e-6c1f-4f7e-9a51-3d2c1b0a9e8f"}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(l.laneDirPath(lane), name), []byte(body+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath(lane), work.Decision.RunRequest.RunID, "0b5d7a8e-6c1f-4f7e-9a51-3d2c1b0a9e8f", base)
 	if err := os.WriteFile(filepath.Join(f.root, "repair.txt"), []byte("the trunk's repair\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

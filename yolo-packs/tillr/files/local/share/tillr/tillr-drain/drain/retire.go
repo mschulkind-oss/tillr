@@ -135,6 +135,7 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 		if l.cfg.Store != "" {
 			var bodyRef string
 			var isRequest bool
+			var alreadyRetired bool
 			r, openErr := store.OpenRead(ctx, l.cfg.Store)
 			if openErr != nil {
 				return false, openErr
@@ -149,13 +150,16 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 				}
 				var reqErr error
 				isRequest, reqErr = isFiledRequest(tx, candidate.ItemID)
-				return reqErr
+				if reqErr != nil {
+					return reqErr
+				}
+				return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ?)`, candidateRetirementKind, candidate.ItemID).Scan(&alreadyRetired)
 			})
 			r.Close()
 			if readErr != nil {
 				return false, readErr
 			}
-			if !isRequest && bodyRef != "" {
+			if !isRequest && !alreadyRetired && !strings.HasPrefix(candidate.ItemID, "item-design-") && bodyRef != "" {
 				c := item.Conflict{
 					ConflictID:      "conflict-" + candidate.RunID,
 					ItemID:          candidate.ItemID,
@@ -167,6 +171,9 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 					BlockedCriteria: []string{},
 				}
 				if err := l.saveBlockConflict(ctx, c); err != nil {
+					return false, err
+				}
+				if err := l.holdItemFault(ctx, candidate, ReasonSettleFailed, c.Text); err != nil {
 					return false, err
 				}
 				return false, errItemFaultHeld

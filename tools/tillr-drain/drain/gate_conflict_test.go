@@ -159,6 +159,10 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 	items := []string{"item-winner", "item-loser", "item-disjoint"}
 	lanes := []string{"lane-1", "lane-2", "lane-3"}
 	f := newRefusalLoopFixtureWithLanes(t, len(lanes), items...)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	writeForkFile(t, filepath.Join(f.root, ".git", "info", "exclude"), ".tillr/\n")
 	writeForkFile(t, filepath.Join(f.root, "shared.txt"), "initial\n")
 	writeForkFile(t, filepath.Join(f.root, "other.txt"), "initial\n")
@@ -237,11 +241,22 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 		wt := l.lanePath(s.lane)
 		runGit(t, wt, "reset", "--hard", base)
 		writeForkFile(t, filepath.Join(wt, s.file), s.content)
-		writeForkFile(t, filepath.Join(l.laneDirPath(s.lane), FenceFile), s.file+"\n")
+		laneDir := l.laneDirPath(s.lane)
+		writeForkFile(t, filepath.Join(laneDir, FenceFile), s.file+"\n")
+		writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 		runGit(t, wt, "add", s.file)
 		runGit(t, wt, "commit", "-qm", "test: "+s.item)
 		head := runGit(t, wt, "rev-parse", "HEAD")
 		runID := "run-" + s.item
+		runDir := RunDir(f.root, runID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
 		req := &run.Request{RunID: runID, ItemID: s.item, LaneID: s.lane, Backend: "fixture"}
 		cand := &Candidate{ItemID: s.item, RunID: runID, LaneID: s.lane, Worktree: wt, BaseSHA: base, HeadSHA: head, Request: req}
 		steps.trees[runID] = runGit(t, wt, "rev-parse", "HEAD^{tree}")
@@ -250,6 +265,12 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 			Candidate: cand,
 			BaseSHA:   base,
 		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return appendEffect(tx, dispatchStartedKind, runID, pendingWork{
+				Decision: Decision{ItemID: s.item, LaneID: s.lane, RunRequest: req},
+				BaseSHA:  base,
+			}, l.cfg.Now())
+		})
 	}
 
 	// Start loser and disjoint gates first and wait until both are running.
@@ -318,6 +339,18 @@ func TestRunningGateStopsImmediatelyWhenTrunkLandingConflicts(t *testing.T) {
 // its candidate's squash.
 func TestDetachedGateStopsWhenTrunkLandingConflicts(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, false)
+	if s, err := store.Open(context.Background(), l.cfg.Store, true); err != nil {
+		t.Fatal(err)
+	} else {
+		if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+			return err
+		}); err != nil {
+			s.Close()
+			t.Fatal(err)
+		}
+		s.Close()
+	}
 	// conflictBaseFixture(false) moved trunk on other.txt, so c still applies before gate.
 	gateScript := filepath.Join(t.TempDir(), "slow-gate.sh")
 	startedFile := filepath.Join(t.TempDir(), "gate-started")

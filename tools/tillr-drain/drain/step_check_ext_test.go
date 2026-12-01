@@ -77,7 +77,7 @@ func TestUncheckedStepWarnsOnceAndStillStarts(t *testing.T) {
 	if code != 0 || !strings.Contains(string(out), "queue-drained") {
 		t.Fatalf("loop did not start: %d %s", code, out)
 	}
-	if strings.Count(string(out), "unchecked") != 1 || !strings.Contains(string(out), legacy) {
+	if strings.Count(string(out), legacy+"\" unchecked") != 1 {
 		t.Fatalf("want one unchecked warning naming program: %s", out)
 	}
 }
@@ -88,7 +88,7 @@ func TestRuntimeStepUsageStopsAsConfigurationFault(t *testing.T) {
 			f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 			fixtureAt(t, f.store, itemRecord("item-a", "in-queue"))
 			bad := stub(t, "bad-"+step, "echo 'unrecognized arguments: --new-flag' >&2\nexit 2")
-			gate, land, verdict := "/bin/true", "/bin/true", "/bin/true"
+			gate, land, verdict := "/bin/true", always(t, "land", 0), "/bin/true"
 			switch step {
 			case "gate":
 				gate = bad

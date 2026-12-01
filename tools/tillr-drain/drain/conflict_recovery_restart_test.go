@@ -39,7 +39,7 @@ esac
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	conflict := landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"})
 	land := conflictLandScript(t, f.root, conflict, landingEnvelope(t, "landed", nil), 0)
-	stage := &failingRepairStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}, signals: signals}
+	stage := &failingRepairStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}, signals: signals}
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
 	first, err := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
 	if err != nil || first.ConflictFixes != 0 || stage.calls < 1 || !strings.Contains(first.Detail, drain.ReasonStageFailed) {

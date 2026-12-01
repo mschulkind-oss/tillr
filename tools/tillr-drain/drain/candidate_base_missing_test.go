@@ -29,7 +29,7 @@ func TestACandidateWhoseBaseIsNotInItsCheckoutHoldsTheItem(t *testing.T) {
 // checkout does not hold is replaced by the lane's own recorded base.
 func TestPreservingWorkFromABaseTheCheckoutLacksUsesTheLaneBase(t *testing.T) {
 	_, l, c := heldCandidateFixture(t)
-	if err := l.preserveWorkFromBase(context.Background(), c.LaneID, "run-item-a-a9", "a89b3767732c5642733b81e1b872dd4e6a2ed9c8", "orphaned workflow released"); err != nil {
+	if err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, "a89b3767732c5642733b81e1b872dd4e6a2ed9c8", "orphaned workflow released"); err != nil {
 		t.Fatalf("preserveWorkFromBase = %v, want the lane's work preserved", err)
 	}
 }

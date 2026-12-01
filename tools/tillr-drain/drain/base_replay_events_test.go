@@ -124,7 +124,7 @@ func TestBaseReplayEventsAreRegisteredAndRecordedThroughDrain(t *testing.T) {
 				Lanes:           []string{laneName(1)},
 				Policy:          f.policy,
 				Steps:           steps,
-				Stage:           trunkStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root},
+				Stage:           trunkStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root},
 				Now:             steps.Now,
 				Report:          io.Discard,
 			})

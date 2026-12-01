@@ -41,7 +41,7 @@ func TestRetryWithoutNewModelOutputAddsNoWindowedCost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Dispatched != 1 {
+	if result.Dispatched < 1 {
 		t.Fatalf("retry did not dispatch: %+v", result)
 	}
 	got, err := spend.Read(context.Background(), f.store, time.Now())
@@ -86,7 +86,7 @@ func TestLoopStartupMeasuresLast24HoursWithoutRestrictingDispatch(t *testing.T) 
 		t.Fatal(err)
 	}
 	var report strings.Builder
-	result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
+	result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report).Run(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

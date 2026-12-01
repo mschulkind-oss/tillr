@@ -132,6 +132,7 @@ func TestDesignConflictCandidateGatedAndRecordedByCoordinators(t *testing.T) {
 	ctx := context.Background()
 	var result LoopResult
 	// Pass 1 settles the finished design run into drain.candidate and releases examination.
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), designRunID, "", base)
 	if stop, err := l.pass(ctx, &result); err != nil || stop != "" {
 		t.Fatalf("settle pass: stop=%q err=%v", stop, err)
 	}
@@ -315,6 +316,7 @@ func TestConflictAnswerCandidateGatedAndLandedWhileBlocked(t *testing.T) {
 	}
 	d := work.Decision
 	answerRunID := d.RunRequest.RunID
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), answerRunID, "", base)
 
 	// The design seat commits the answer and exits 0.
 	lane := l.lanePath(d.LaneID)
@@ -503,6 +505,7 @@ func TestRestartedLoopPicksUpStoredConflictAnswerCandidate(t *testing.T) {
 	if err := os.WriteFile(verdictPath, []byte(`{"verdict":"pass","read_paths":["briefs/item-a.md"],"contradictions":[]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), runID, "", base)
 
 	// Record a pre-existing conflict-answer@v1 candidate in the store while item-a is blocked.
 	fixtureWrite(t, f, func(tx *store.Tx) error {

@@ -188,6 +188,10 @@ func (s *startErrorSteps) Gate(ctx context.Context, c Candidate) (GateOutcome, e
 // again only when an operator clears the hold or the candidate's commit changes.
 func TestGateStartFailureHoldsOnceUntilClearedOrCommitChanges(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	c := prepareReadyCandidate(t, f, l, "item-a")
 	missingPath := filepath.Join(c.Worktree, "tools", "gate", "change-gate.py")
 	detail := gateStartErrorDetail("", "python3: can't open file '"+missingPath+"': [Errno 2] No such file or directory\n")

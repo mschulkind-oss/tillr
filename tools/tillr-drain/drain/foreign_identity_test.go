@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func foreignCommit(t *testing.T, root, parent string) string {
@@ -23,6 +25,10 @@ func foreignCommit(t *testing.T, root, parent string) string {
 
 func TestForeignTrunkCommitDoesNotHoldGatedCandidate(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	steps := &dirtyPathSteps{t: t, root: f.root, store: f.storePath}
 	l.cfg.Steps = steps
 	base := runGit(t, f.root, "rev-parse", "HEAD")

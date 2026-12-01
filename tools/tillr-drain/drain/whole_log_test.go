@@ -568,6 +568,12 @@ func TestAnApplicationSkipsStalePendingHistory(t *testing.T) {
 	for _, phase := range []string{"fold", "gathered-fetch"} {
 		t.Run(phase, func(t *testing.T) {
 			f, l := passFixture(t, "item-a")
+			if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+				t.Fatal(err)
+			} else {
+				seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+				s.Close()
+			}
 			p := mustPlan(t, l)[0]
 			base := runGit(t, f.root, "rev-parse", TrunkRef)
 			changed := false

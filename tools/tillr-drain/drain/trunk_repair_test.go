@@ -54,6 +54,14 @@ func ordinaryCandidateFixture(t *testing.T) (refusalLoopFixture, *Loop, *gateBas
 		BaseSHA:  oldBase,
 		HeadSHA:  head,
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", oldBase)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		req := run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+			Decision: Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: &req},
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
 	return f, l, steps, c, oldBase, report
 }
 
@@ -657,6 +665,7 @@ func TestPreRebaseResumedPieceNotRefusedForTrunkChanges(t *testing.T) {
 	}
 
 	// Verify pre-rebases the candidate onto the repaired trunk, then the gate fails.
+	seedRunRecordFiles(t, f.root, l.laneDirPath(laneID), first.decision.RunRequest.RunID, "", oldBase)
 	cand := Candidate{
 		ItemID:   "item-a",
 		LaneID:   laneID,
@@ -973,6 +982,13 @@ func TestRepairedAtTipRebasesAndReGatesWithoutWorkerRun(t *testing.T) {
 	runGit(t, lane, "add", "request.txt")
 	runGit(t, lane, "commit", "-qm", "feat: candidate change")
 	head := runGit(t, lane, "rev-parse", "HEAD")
+	seedRunRecordFiles(t, f.root, laneDir, "run-rebased-regate-1", "", oldBase)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, "run-rebased-regate-1", pendingWork{
+			Decision: Decision{ItemID: candID, LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-rebased-regate-1", ItemID: candID, LaneID: "lane-1", Backend: "fixture"}},
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
 
 	c := Candidate{
 		ItemID:   candID,
@@ -1156,6 +1172,13 @@ func TestRepairedAtTipRebaseConflictTakesConflictPath(t *testing.T) {
 		BaseSHA:  oldBase,
 		HeadSHA:  head,
 	}
+	seedRunRecordFiles(t, f.root, laneDir, c.RunID, "", oldBase)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, c.RunID, pendingWork{
+			Decision: Decision{ItemID: candID, LaneID: "lane-1", RunRequest: &run.Request{RunID: c.RunID, ItemID: candID, LaneID: "lane-1", Backend: "fixture"}},
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
 
 	var result LoopResult
 	_, landed, err := l.Verify(ctx, c, &result, nil)

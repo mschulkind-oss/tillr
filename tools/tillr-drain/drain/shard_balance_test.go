@@ -384,6 +384,7 @@ func TestPassingAfterFailure(t *testing.T) {}
 	}
 	// Stub loop --check by making tillr-drain accept loop --check and exit 0.
 	writeFixture("tools/tillr-drain/main.go", "package main\nfunc main() {}\n", 0o644)
+	writeFixture("tools/tillr-view/web/dist/index.html", "<!doctype html>\n", 0o644)
 	runGit(t, repo, "commit", "-qam", "ready drain")
 	third := runGit(t, repo, "rev-parse", "HEAD")
 	rc, err := roll.Roll(repo, live, true, false, third, nil)

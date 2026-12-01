@@ -188,6 +188,7 @@ func TestClearSettleFailedFaultOnPinnedVerifiedCandidateSettlesWithoutNewAttempt
 		if err := appendEffect(tx, examinationDoneKind, verifyRunID, struct{}{}, at); err != nil {
 			return err
 		}
+		seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), verifyRunID, "", itemBase)
 		fault := ItemFault{
 			ItemID:  "item-a",
 			RunID:   verifyRunID,

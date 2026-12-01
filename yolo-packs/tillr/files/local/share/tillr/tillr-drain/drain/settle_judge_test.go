@@ -81,6 +81,15 @@ func stageFinishedCandidateOnLane(t *testing.T, f refusalLoopFixture, l *Loop, i
 	lane := l.lanePath(laneID)
 	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), FenceFile), "candidate.txt\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), ItemBaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(laneID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	runDir := RunDir(f.root, target.decision.RunRequest.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate "+itemID+"\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate "+itemID)

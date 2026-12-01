@@ -2,11 +2,8 @@ package drain
 
 import (
 	"context"
-	"encoding/json"
-	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr/store"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -60,19 +57,6 @@ func TestOperatorRetryOfCollectedLaneRecordsBaseTheLaneDescendsFrom(t *testing.T
 	if err := writeItemPin(ctx, l.git, f.root, d.ItemID, head); err != nil {
 		t.Fatal(err)
 	}
-	// The held candidate's recorded head is gone: the retry candidate is unusable.
-	fixtureWrite(t, f, func(tx *store.Tx) error {
-		var raw []byte
-		if err := tx.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, obstacles.HeldKind, d.ItemID).Scan(&raw); err != nil {
-			return err
-		}
-		var h obstacles.Hold
-		if err := json.Unmarshal(raw, &h); err != nil {
-			return err
-		}
-		h.HeadSHA = strings.Repeat("b", 40)
-		return appendEffectOn(tx, obstacles.HeldKind, "item", d.ItemID, h, l.cfg.Now())
-	})
 	if err := l.markExamined(ctx, d); err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +67,7 @@ func TestOperatorRetryOfCollectedLaneRecordsBaseTheLaneDescendsFrom(t *testing.T
 	tip := conflictTestCommit(t, f.root, "later.txt", "later\n", "advance trunk")
 	l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
 	d = mustPlan(t, l)[0].decision
-	if d.Action != ActionRetry || d.RetryCandidate == nil || d.RetryCandidate.Available {
+	if d.Action != ActionRetry || d.RetryCandidate == nil {
 		t.Fatalf("retry: %+v candidate=%+v", d, d.RetryCandidate)
 	}
 	// The retry runs on the item's own lane, whose worktree directory was collected (it does

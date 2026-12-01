@@ -183,7 +183,7 @@ func TestRetainedJudgeWaitAnswersAnotherRestart(t *testing.T) {
 func TestStagedJudgeReceiptWithoutAHandoffCanStartOnTheSameBuild(t *testing.T) {
 	f, l, s := judgeRouteFixture(t, "pass")
 	persistFixtureJudgeSelection(t, f)
-	l.cfg.Restart = &RestartConfig{}
+	l.cfg.Restart = &RestartConfig{Check: func(context.Context, string) error { return nil }}
 	lane := l.laneDirPath("lane-1")
 	session, err := NewSessionID()
 	if err != nil {
@@ -228,7 +228,7 @@ func TestStagedJudgeReceiptWithoutAHandoffCanStartOnTheSameBuild(t *testing.T) {
 func TestJudgeCandidateAdoptsActiveResumedSegmentInsteadOfResumingAgain(t *testing.T) {
 	f, l, s := judgeRouteFixture(t, "pass")
 	persistFixtureJudgeSelection(t, f)
-	l.cfg.Restart = &RestartConfig{}
+	l.cfg.Restart = &RestartConfig{Check: func(context.Context, string) error { return nil }}
 	lane := l.laneDirPath("lane-1")
 	session, err := NewSessionID()
 	if err != nil {

@@ -28,8 +28,14 @@ func TestMain(m *testing.M) {
 
 func runDrainTests(m *testing.M) int {
 	// Tests that exercise in-place restart must not inherit a live launcher from
-	// the surrounding session or proof runner.
+	// the surrounding session or proof runner, and must not read the host's
+	// installed tillr support-revision when running freshly built binaries.
 	_ = os.Unsetenv("TILLR_LAUNCHER")
+	_ = os.Setenv("TILLR_INSTALL_ROOT", "")
+	if dataDir, err := os.MkdirTemp("", "tillr-xdg-data-"); err == nil {
+		defer os.RemoveAll(dataDir)
+		_ = os.Setenv("XDG_DATA_HOME", dataDir)
+	}
 	// Many cases drive passes and their background actors on a Loop without calling Run. The
 	// suite stands for the running loop so those writes are accepted beside the unheld lock
 	// files a fixture repository grows; production authorizes only Run, Examine and SetAside,

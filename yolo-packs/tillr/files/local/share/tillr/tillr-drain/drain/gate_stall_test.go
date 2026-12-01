@@ -47,6 +47,7 @@ func stalledFixture(t *testing.T, twice bool) (refusalLoopFixture, *Loop, *stall
 	}
 	lane := l.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "base.txt\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), p.decision.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "candidate\n")
 	runGit(t, lane, "add", "base.txt")
 	runGit(t, lane, "commit", "-qm", "candidate")
@@ -265,12 +266,11 @@ func TestGateStalledRetrySupersedesAndRebuildsOnCurrentTrunk(t *testing.T) {
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		var err error
 		retry, err = AuthorizeRetry(ctx, tx, RetryRequest{
-			ItemID:      c.ItemID,
-			RunID:       c.RunID,
-			By:          "operator",
-			Why:         "rebuild on trunk after gate script fix",
-			At:          l.cfg.Now(),
-			Acknowledge: RetryAckGateFailed,
+			ItemID: c.ItemID,
+			RunID:  c.RunID,
+			By:     "operator",
+			Why:    "rebuild on trunk after gate script fix",
+			At:     l.cfg.Now(),
 		})
 		return err
 	})
@@ -309,6 +309,7 @@ func TestGateStalledRetrySupersedesAndRebuildsOnCurrentTrunk(t *testing.T) {
 	// Attempt 2 builds on newTrunk (so its tree contains trunk-fix.txt).
 	lane := replacement.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(replacement.laneDirPath("lane-1"), FenceFile), "base.txt\n")
+	seedRunRecordFiles(t, f.root, replacement.laneDirPath("lane-1"), p.decision.RunRequest.RunID, "", newTrunk)
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "rebuilt candidate\n")
 	runGit(t, lane, "add", "base.txt")
 	runGit(t, lane, "commit", "-qm", "rebuilt candidate")

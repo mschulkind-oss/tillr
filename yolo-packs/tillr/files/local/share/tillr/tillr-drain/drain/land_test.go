@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -24,6 +25,10 @@ func landRecord(t *testing.T, result string, conflicts []string) string {
 		"result":         result,
 		"reason":         "",
 		"conflict_paths": conflicts,
+		"lock_observation": map[string]any{
+			"run_id": "run-1",
+			"events": []map[string]any{{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}},
+		},
 	})
 	if err != nil {
 		t.Fatalf("encoding the landing payload failed: %v", err)
@@ -46,7 +51,7 @@ func landRecord(t *testing.T, result string, conflicts []string) string {
 func landStub(t *testing.T, body string, code int) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "land")
-	script := "#!/bin/sh\nprintf '%s\\n' '" + body + "'\nexit " + strconv.Itoa(code) + "\n"
+	script := "#!/bin/sh\nrun_id='run-1'\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = --run-id ] || [ \"$prev\" = --run ]; then run_id=$arg; fi\n  prev=$arg\ndone\nprintf '%s\\n' '" + body + "' | sed \"s/\\\"run-1\\\"/\\\"$run_id\\\"/g\"\nexit " + strconv.Itoa(code) + "\n"
 	if err := writeForkSafe(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the land stub failed: %v", err)
 	}
@@ -65,7 +70,7 @@ func TestLandForwardsOnlyAnExplicitWorkerHead(t *testing.T) {
 			}
 			steps := &ProcessSteps{LandProgram: stub, Root: root}
 			_, err := steps.Land(context.Background(), Candidate{ItemID: "item", RunID: "run", BaseSHA: "base", HeadSHA: "retired", WorkerHeadSHA: worker})
-			if err != nil {
+			if err != nil && !errors.Is(err, errLandRecordMissing) {
 				t.Fatal(err)
 			}
 			raw, err := os.ReadFile(argsPath)
@@ -132,15 +137,12 @@ func TestLandReadsALandedRecord(t *testing.T) {
 // of what it said. Removing the record read leaves the conflict test above reading refused.
 func TestLandWithoutARecordFallsBackToTheExitCode(t *testing.T) {
 	step := &ProcessSteps{LandProgram: landStub(t, "", 1), Root: t.TempDir()}
-	outcome, err := step.Land(context.Background(), Candidate{
+	_, err := step.Land(context.Background(), Candidate{
 		ItemID: "item_041", LaneID: "lane-1", RunID: "run-1",
 		Worktree: t.TempDir(), BaseSHA: "base", HeadSHA: "head",
 	})
-	if err != nil {
-		t.Fatalf("Land failed: %v", err)
-	}
-	if outcome.Result != LandRefused {
-		t.Fatalf("the land answered %q, want %q", outcome.Result, LandRefused)
+	if !errors.Is(err, errLandRecordMissing) {
+		t.Fatalf("Land error = %v, want errLandRecordMissing", err)
 	}
 }
 

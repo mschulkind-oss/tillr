@@ -61,6 +61,7 @@ func TestWorkerEndStartsGateWithoutPassOrSiblingLanding(t *testing.T) {
 	plans := mustPlan(t, l)
 	var result LoopResult
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), "run-item-a-a1", "", base)
 	for _, p := range plans {
 		if p.decision.ItemID == "item-a" {
 			timing := &PassTiming{AtMS: at.UnixMilli(), DecisionCounts: map[string]int{ActionSettle: 1}}
@@ -100,6 +101,7 @@ func TestWorkerEndStartsGateWithoutPassOrSiblingLanding(t *testing.T) {
 	}
 	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "candidate.txt\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), BaseSHAFile), base+"\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
 	writeForkFile(t, filepath.Join(lane, "candidate.txt"), "candidate\n")
 	runGit(t, lane, "add", "candidate.txt")
 	runGit(t, lane, "commit", "-qm", "candidate B")

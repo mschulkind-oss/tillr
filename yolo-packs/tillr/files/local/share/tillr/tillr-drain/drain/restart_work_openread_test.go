@@ -17,7 +17,7 @@ import (
 func TestRestartWorkDoesNotOpenReadPerTickOrDuplicateStopCheck(t *testing.T) {
 	t.Setenv("TILLR_SQLITE_TRACE", "")
 	t.Run("no_duplicate_stop_check_in_settle", func(t *testing.T) {
-		h := newRestartHarness(t, nil, nil, "")
+		h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 		ctx := context.Background()
 		if err := h.l.refreshSession(ctx, h.l.cfg.Now().Add(PassInterval)); err != nil {
 			t.Fatal(err)
@@ -69,7 +69,7 @@ func TestRestartWorkDoesNotOpenReadPerTickOrDuplicateStopCheck(t *testing.T) {
 	})
 
 	t.Run("single_reader_across_multiple_ticks", func(t *testing.T) {
-		h := newRestartHarness(t, nil, nil, "")
+		h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 		ctx := context.Background()
 		if err := h.l.refreshSession(ctx, h.l.cfg.Now().Add(PassInterval)); err != nil {
 			t.Fatal(err)
@@ -123,7 +123,7 @@ func TestRestartWorkDoesNotOpenReadPerTickOrDuplicateStopCheck(t *testing.T) {
 
 func TestRestartWorkConcurrentGoroutinesCoalesceTicks(t *testing.T) {
 	t.Setenv("TILLR_SQLITE_TRACE", "")
-	h := newRestartHarness(t, nil, nil, "")
+	h := newRestartHarness(t, nil, func(context.Context, string) error { return nil }, "")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	if err := h.l.refreshSession(ctx, h.l.cfg.Now().Add(PassInterval)); err != nil {

@@ -22,7 +22,7 @@ func doneFencedWorkflowItemRecord(itemID, state, workflow string, paths ...strin
 	return envelope("item.record", "item-"+itemID, map[string]any{
 		"item_id":       itemID,
 		"title":         "the item " + itemID,
-		"body_ref":      "briefs/" + itemID + ".md",
+		"body_ref":      "",
 		"state":         state,
 		"seat":          "build",
 		"workflow":      workflow,
@@ -97,15 +97,21 @@ esac
 	writeFile(t, land, fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 [ "${1:-}" = "--help" ] && exit 1
+run_id='run-1'
+prev=''
+for arg in "$@"; do
+  if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+  prev=$arg
+done
 if [ ! -f %[1]q/land-once ]; then
   touch %[1]q/land-once
   echo trunk > %[1]q/base.txt
   git -C %[1]q add base.txt
   git -C %[1]q commit -q -m "trunk move"
-  printf '%%s\n' '%[2]s'
+  printf '%%s\n' '%[2]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 1
 fi
-printf '%%s\n' '%[3]s'
+printf '%%s\n' '%[3]s' | sed "s/__RUN_ID__/$run_id/g"
 exit 0
 `, f.root, conflict, landed))
 	if err := os.Chmod(land, 0o755); err != nil {
@@ -275,9 +281,15 @@ esac
 	writeFile(t, land, fmt.Sprintf(`#!/bin/sh
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 [ "${1:-}" = "--help" ] && exit 1
+run_id='run-1'
+prev=''
+for arg in "$@"; do
+  if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+  prev=$arg
+done
 case "$*" in
  *run-item_042-a2-n2*)
-  printf '%%s\n' '%[3]s'
+  printf '%%s\n' '%[3]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 0 ;;
  *)
   if [ ! -f %[1]q/land-once ]; then
@@ -286,7 +298,7 @@ case "$*" in
     git -C %[1]q add base.txt
     git -C %[1]q commit -q -m "trunk move"
   fi
-  printf '%%s\n' '%[2]s'
+  printf '%%s\n' '%[2]s' | sed "s/__RUN_ID__/$run_id/g"
   exit 1 ;;
 esac
 `, f.root, conflict, landed))

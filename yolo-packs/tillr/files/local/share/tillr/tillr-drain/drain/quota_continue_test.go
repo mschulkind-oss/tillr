@@ -82,6 +82,7 @@ func quotaContinuationFixture(t *testing.T, work bool) (refusalLoopFixture, *Loo
 		writeForkFile(t, filepath.Join(dir, name), body)
 	}
 	plan := mustPlan(t, l)[0]
+	seedRunRecordFiles(t, f.root, dir, plan.decision.RunRequest.RunID, "33b5f2d2-0cd4-4a49-b293-c58f5635561f", base)
 	ok, _, err := l.applyPlan(context.Background(), plan, base, steps.at)
 	if err != nil || !ok {
 		t.Fatalf("dispatch: %v %v", ok, err)

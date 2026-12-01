@@ -33,6 +33,7 @@ func TestARefusedRunExaminedAgainAfterItsLaneWasRecutIsNotConvicted(t *testing.T
 	if ok, _, err := l.applyPlan(ctx, p, base, l.cfg.Now()); err != nil || !ok {
 		t.Fatalf("dispatch: %v %v", ok, err)
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), p.decision.RunRequest.RunID, "", base)
 	lane := l.lanePath("lane-1")
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "base.txt\n")
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "candidate\n")

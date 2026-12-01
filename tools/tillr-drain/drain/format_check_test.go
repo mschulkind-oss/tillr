@@ -71,12 +71,10 @@ grep -q 'tools/item-a/new_file.go' "$TILLR_RESUME_PROMPT_FILE" || exit 72
 				return err
 			})
 			dir := l.laneDirPath("lane-1")
-			writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
 			writeForkFile(t, filepath.Join(dir, FenceFile), "tools/item-a/\n")
 			writeForkFile(t, filepath.Join(dir, BriefFile), "continue this attempt\n")
-			writeForkFile(t, filepath.Join(dir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
-
 			plan := mustPlan(t, l)[0]
+			seedRunRecordFiles(t, f.root, dir, plan.decision.RunRequest.RunID, "33b5f2d2-0cd4-4a49-b293-c58f5635561f", base)
 			plan.decision.RunRequest.Command = []string{continuationShell(t), "-c", command}
 			ok, _, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now())
 			if err != nil || !ok {

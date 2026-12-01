@@ -37,6 +37,10 @@ func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	seedRefusalItem(t, s, id)
 	s.Close()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id='item-placeholder'; UPDATE items SET allowed_paths='["candidate.txt"]' WHERE item_id=?`, id)
 		return err
 	})
@@ -57,6 +61,7 @@ func TestClearedGateFaultRejudgesTheLoopRebasedFixer(t *testing.T) {
 	runGit(t, path, "commit", "-qm", "fixer")
 	head := runGit(t, path, "rev-parse", "HEAD")
 	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "candidate.txt\n")
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
 	c := Candidate{ItemID: id, RunID: d.RunRequest.RunID, LaneID: d.LaneID, Worktree: path, BaseSHA: base, HeadSHA: head}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if err := applyTerminal(tx, run.Record{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), ArtifactRefs: []run.ArtifactRef{}}); err != nil {

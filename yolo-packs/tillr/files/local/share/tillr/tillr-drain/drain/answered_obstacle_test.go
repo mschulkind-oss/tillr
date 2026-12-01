@@ -354,6 +354,13 @@ func TestLandedDesignRecordLogLineDoesNotSayItemLanded(t *testing.T) {
 
 	var report bytes.Buffer
 	l.cfg.Report = &report
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), "run-design-1", "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, "run-design-1", pendingWork{
+			Decision: Decision{ItemID: "item-a", LaneID: "lane-1", Seat: "design", RunRequest: &run.Request{RunID: "run-design-1", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture"}},
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
 	cand := Candidate{
 		ItemID:        "item-a",
 		LaneID:        "lane-1",

@@ -18,6 +18,10 @@ func TestOperatorRetryRestoresJudgeCandidate(t *testing.T) {
 			missing := state == "missing"
 			ctx := context.Background()
 			f, l := passFixture(t, "item-a")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
 			target := l.laneTarget(d.LaneID)
 			base := l.laneBase(d.LaneID)
@@ -46,6 +50,13 @@ func TestOperatorRetryRestoresJudgeCandidate(t *testing.T) {
 			}
 			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
 			p := mustPlan(t, l)[0]
+			if state == "missing" {
+				missingHead := strings.Repeat("a", 40)
+				if p.decision.Action != ActionHold || !strings.HasPrefix(p.decision.Reason, ReasonCandidateLost+": ") || !strings.Contains(p.decision.Reason, missingHead) || !strings.Contains(p.decision.Reason, base) {
+					t.Fatalf("missing candidate decision = %+v, want hold %s naming %s and %s", p.decision, ReasonCandidateLost, missingHead, base)
+				}
+				return
+			}
 			if p.decision.Action != ActionRetry {
 				t.Fatalf("retry plan: %+v", p.decision)
 			}
@@ -107,7 +118,7 @@ func TestJudgeRetryUsesOnlyItsRecordedLatestWriter(t *testing.T) {
 		p := planner{
 			latest:  map[string]string{"item": "writer"},
 			retries: map[string]retryRow{"item": {RetryID: "retry", SupersedesRunID: "judge"}},
-			history: runHistory{endings: map[string]refusalPayload{"judge": {ItemID: "item", Step: ReasonEvalFailed}}, judgeWriters: map[string]string{"judge": "writer"}, judged: map[string]bool{"judge": true}},
+			history: runHistory{endings: map[string]refusalPayload{"judge": {ItemID: "item", Step: ReasonEvalFailed}}, judgeWriters: map[string]string{"judge": "writer"}, judged: map[string]bool{"judge": true}, gateResults: map[string]string{"judge": "fail"}},
 		}
 		p.latest["item"] = latest
 		got := p.retryFor("item")

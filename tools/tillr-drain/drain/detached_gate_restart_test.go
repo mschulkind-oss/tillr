@@ -282,7 +282,7 @@ func testDetachedGateSurvivesLoopRestart(t *testing.T, releaseBeforeSuccessor bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	l2.cfg.Restart = &RestartConfig{Executable: selfExe}
+	l2.cfg.Restart = &RestartConfig{Executable: selfExe, Check: func(context.Context, string) error { return nil }}
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel2()
@@ -696,7 +696,7 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 		if _, err := tx.Exec(`UPDATE workflow_selections SET graph=? WHERE item_id='item-a'`, store.CompatibilityJudgeGraph(singleWorkerWorkflow, "")); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`UPDATE items SET judge_mode='agent' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET judge_mode='agent', body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
 
@@ -860,7 +860,7 @@ func TestDetachedGateSurvivesLoopRestartForAgentJudgedCandidate(t *testing.T) {
 
 	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
 	steps2.VerdictProgram = executable(t, "exit 1\n")
-	landedRecord := landRecord(t, LandLanded, nil)
+	landedRecord := strings.ReplaceAll(landRecord(t, LandLanded, nil), `"run-1"`, `"`+c.RunID+`"`)
 	steps2.LandProgram = executable(t, fmt.Sprintf(`exec python3 - <<'PY'
 import sqlite3
 conn = sqlite3.connect(%q)
@@ -879,7 +879,7 @@ PY
 	if err != nil {
 		t.Fatal(err)
 	}
-	l2.cfg.Restart = &RestartConfig{Executable: selfExe}
+	l2.cfg.Restart = &RestartConfig{Executable: selfExe, Check: func(context.Context, string) error { return nil }}
 
 	ctx2, cancel2 := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel2()
@@ -1088,6 +1088,10 @@ PY
 func TestReadyCandidateGateWaitsWhileRestartPendingUntilLoopReplaces(t *testing.T) {
 	t.Setenv("TILLR_LOOP_STORE", "")
 	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	holdWALKeeper(t, f.storePath)
 
 	work := scratchUnderDurable(t)

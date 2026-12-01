@@ -107,7 +107,7 @@ func TestFailedRunReportsFileOutput(t *testing.T) {
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
-	loop := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
+	loop := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
 	if _, err := loop.Run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ status=$?
 rm -f "`+path+`"
 exit "$status"`)
 	report := &strings.Builder{}
-	loop := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
+	loop := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
 	result, err := loop.Run(context.Background())
 	if err != nil || result.Landed != 1 {
 		t.Fatalf("legacy run failed: %+v / %v\n%s", result, err, report)

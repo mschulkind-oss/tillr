@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -143,6 +144,16 @@ func TestIdeaCandidateChecksBeforeGate(t *testing.T) {
 			runGit(t, target, "commit", "-qm", "idea outcome")
 			writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", FenceFile), "docs/\n")
 			c := Candidate{ItemID: "item-request", RunID: "run-idea-1", LaneID: "lane-1", Worktree: target, BaseSHA: base, HeadSHA: runGit(t, target, "rev-parse", "HEAD")}
+			seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", base)
+			if change == "valid" {
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					req := run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}
+					return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+						Decision: Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: &req},
+						BaseSHA:  base,
+					}, l.cfg.Now())
+				})
+			}
 			spy := &triageGateSpy{}
 			l.cfg.Steps = spy
 			_, landed, err := l.verify(context.Background(), &c, &LoopResult{}, nil)
@@ -248,9 +259,20 @@ func TestIdeaLandingImportsOutcomesAtItsPlace(t *testing.T) {
 			steps := &ideaLandingSteps{t: t, f: f, l: l}
 			l.cfg.Steps = steps
 			c := Candidate{ItemID: "item-request", RunID: "run-idea-1", LaneID: "lane-1", Worktree: target, BaseSHA: base, HeadSHA: runGit(t, target, "rev-parse", "HEAD")}
+			seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), c.RunID, "", base)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				req := run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID, Backend: "fixture"}
+				return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+					Decision: Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: &req},
+					BaseSHA:  base,
+				}, l.cfg.Now())
+			})
 			_, landed, err := l.verify(context.Background(), &c, &LoopResult{}, nil)
 			if err != nil || !landed || steps.gates != 1 {
 				t.Fatalf("landing: %v %v gates=%d", landed, err, steps.gates)
+			}
+			if err := l.markExamined(context.Background(), Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: &run.Request{RunID: c.RunID, ItemID: c.ItemID, LaneID: c.LaneID}}); err != nil {
+				t.Fatal(err)
 			}
 			if question {
 				l.questions = &VantageQuestions{Root: f.root, Command: []string{"sh", "-c", `printf '%s' '{"index":{"documents":[{"path":"docs/outcome.md","questions":[{"id":"OQ-1","state":"open","title":"Which behavior?"}]}]}}'`}}

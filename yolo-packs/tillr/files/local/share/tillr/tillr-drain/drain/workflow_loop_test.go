@@ -154,7 +154,7 @@ func workflowLoopFixtureWithLanes(t *testing.T, laneCount int, mode string) (ref
 	runGit(t, f.root, "add", ".")
 	runGit(t, f.root, "commit", "-qm", "workflow fixture")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET workflow='scout-then-build@v1', body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
 	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}

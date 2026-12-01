@@ -31,6 +31,13 @@ func prepareJudgeCandidate(t *testing.T, mode string) (refusalLoopFixture, *Loop
 	writeForkFile(t, filepath.Join(lane, FenceFile), "tools/item-a/\n")
 	base := runGit(t, l.lanePath("lane-1"), "rev-parse", "HEAD")
 	req := run.Request{RunID: "run-item-a-a1", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture"}
+	seedRunRecordFiles(t, f.root, lane, req.RunID, session, base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+			Decision: Decision{ItemID: req.ItemID, LaneID: req.LaneID, RunRequest: &req},
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
 	if _, _, err := s.Run(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
@@ -95,6 +102,10 @@ func TestReplacementRestoresJudgeCommitBeforeHeadGuard(t *testing.T) {
 
 func TestLegacyCheckedJudgeRecoversPublicationOnce(t *testing.T) {
 	f, l, s, c := prepareJudgeCandidate(t, "pass")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+		return err
+	})
 	ctx := context.Background()
 	checked, accepted, err := l.judgeCandidate(ctx, c, &LoopResult{})
 	if err != nil || !accepted {

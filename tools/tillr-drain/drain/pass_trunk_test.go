@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,6 +97,13 @@ func (s *midPassLandingSteps) Run(ctx context.Context, req run.Request) (run.Rec
 
 func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
+	if s, err := store.Open(context.Background(), f.storePath, true); err != nil {
+		t.Fatal(err)
+	} else {
+		seedRefusalItemWithBodyRef(t, s, "item-a", l.cfg.Now(), "briefs/item-a.md")
+		seedRefusalItemWithBodyRef(t, s, "item-b", l.cfg.Now(), "briefs/item-b.md")
+		s.Close()
+	}
 	ctx := context.Background()
 	writeRepoFile(t, f.root, "briefs/item-a.md", "# item-a\n\ndo item-a\n")
 	writeRepoFile(t, f.root, "briefs/item-b.md", "# item-b\n\ndo item-b\n")
@@ -138,11 +146,17 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 
 	// Finish item-a's run bracket while item-b's claim gathers Git/file inputs
 	// with the writer unlocked, after it has already folded pending history.
+	var hookMu sync.Mutex
+	hookStarted := false
 	finishedDuringClaim := false
 	writeGatheredHooks.Record = func(string) {
-		if siblingTrunk == "" || finishedDuringClaim {
+		hookMu.Lock()
+		if siblingTrunk == "" || hookStarted {
+			hookMu.Unlock()
 			return
 		}
+		hookStarted = true
+		hookMu.Unlock()
 		close(finishFirst)
 		select {
 		case c := <-l.completions:
@@ -322,6 +336,10 @@ func TestMidPassLandingTouchingInputsOrFenceKeepsDecidedStart(t *testing.T) {
 
 func TestDecidedStartKeepsBlockBaseAcrossTrunkAndGreenAdvance(t *testing.T) {
 	f, l := passFixture(t, "item-a", "item-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/' || item_id || '.md'`)
+		return err
+	})
 	ctx := context.Background()
 	l.gatePolicy.LaneBase = "green"
 	commit := func(body string) string {
@@ -358,6 +376,10 @@ func TestDecidedStartKeepsBlockBaseAcrossTrunkAndGreenAdvance(t *testing.T) {
 
 func TestUncommittedBodyEditStillCancelsStart(t *testing.T) {
 	f, l := passFixture(t, "item-a")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/item-a.md'`)
+		return err
+	})
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	plan := mustPlan(t, l)[0]
 	writeRepoFile(t, f.root, "briefs/item-a.md", "# item-a\n\nedited after planning\n")

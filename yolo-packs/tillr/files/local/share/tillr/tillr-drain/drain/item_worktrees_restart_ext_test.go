@@ -306,19 +306,26 @@ esac
 	git(t, f.root, "reset", "--hard", base)
 	git(t, f.root, "checkout", "-b", "operator")
 	landFirst := stub(t, "land-conflict", fmt.Sprintf(`unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+run_id='run-1'
+prev=''
+for arg in "$@"; do
+ if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+ prev=$arg
+done
 if [ ! -f %q/land-once ]; then
  touch %q/land-once
  git -C %q update-ref refs/heads/main %q
- printf '%%s\n' '%s'
+ printf '%%s\n' '%s' | sed "s/__RUN_ID__/$run_id/g"
  exit 1
 fi
-printf '%%s\n' '%s'
+printf '%%s\n' '%s' | sed "s/__RUN_ID__/$run_id/g"
 `, signals, signals, f.root, moved, conflict, landingEnvelope(t, "landed", nil)))
+	landSibling := always(t, "land", 0)
 	land := stub(t, "land-select", fmt.Sprintf(`case " $* " in
  *" --item item_041 "*) exec %q "$@" ;;
- *) exit 0 ;;
+ *) exec %q "$@" ;;
 esac
-`, landFirst))
+`, landFirst, landSibling))
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
 	stage := &failingItemWorktreeRepairStager{
 		LaneStager: &drain.LaneStager{
@@ -400,7 +407,7 @@ exec "`+adapter+`" "$@"`)
 		Lanes:           []string{"lane-1", "lane-2", "lane-3"},
 		Policy:          f.policy,
 		Steps:           faultWithSiblings{steps, markers},
-		Stage:           passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Stage:           passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		Now:             steps.Now,
 		ExitWhenDrained: true,
 	})

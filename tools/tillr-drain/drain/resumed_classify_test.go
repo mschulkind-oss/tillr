@@ -119,7 +119,7 @@ func TestResumedBuilderRepairsGateRefusalAndCallsLandGoesToGateWithoutClassify(t
 	declareWorkerResumeFixture(t, l)
 	l.cfg.Policy.Seats["classify"] = "fixture"
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]' WHERE item_id='item-a'`)
+		_, err := tx.Exec(`UPDATE items SET allowed_paths='["candidate.txt"]', body_ref='' WHERE item_id='item-a'`)
 		return err
 	})
 	first := mustPlan(t, l)[0]

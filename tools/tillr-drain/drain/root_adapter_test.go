@@ -56,7 +56,7 @@ printf 'RESULT: done\n'
 	git(t, f.root, "add", relAdapter)
 	git(t, f.root, "commit", "-m", "v2 adapter")
 
-	fixtureAt(t, f.store, fencedItemRecord("item_001", "in-queue", "candidate.txt"))
+	fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_001", "in-queue", "candidate.txt"), "briefs/item_001.md", ""))
 	fixtureTerminalEvidence(t, f.store, "item_001")
 
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
@@ -122,7 +122,7 @@ printf 'RESULT: done\n'
 		t.Fatalf("expected consumer root without tools/, stat err = %v", err)
 	}
 
-	fixtureAt(t, f.store, fencedItemRecord("item_001", "in-queue", "candidate.txt"))
+	fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_001", "in-queue", "candidate.txt"), "briefs/item_001.md", ""))
 	fixtureTerminalEvidence(t, f.store, "item_001")
 
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))

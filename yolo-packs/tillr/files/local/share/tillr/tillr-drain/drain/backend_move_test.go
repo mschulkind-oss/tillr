@@ -137,6 +137,10 @@ func TestQuotaPausedRunContinuesOnCurrentBackendAfterProfileChange(t *testing.T)
 		}
 		t.Run(name, func(t *testing.T) {
 			f, l, steps, d, rec := quotaContinuationFixture(t, true)
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+				return err
+			})
 			var result LoopResult
 			// Record the quota hold on alpha first while alpha is still active.
 			out := l.settle(context.Background(), d, rec, logTail(rec.ArtifactRefs), l.laneBase(d.LaneID), "tick", steps.at, &result, &PassTiming{}, nil, false)

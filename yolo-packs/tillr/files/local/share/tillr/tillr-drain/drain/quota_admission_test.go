@@ -117,11 +117,12 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	steps.resumeFailureSession = steps.sessions[0]
 	number = 2
 	id := takeFixtureComment(t, f, server.URL)
+	fixtureBackend := l.cfg.Policy.Backends["fixture"]
 	newLoop := func() *Loop {
 		stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
 		next := f.loop(t, &quotaDesignerSteps{steps}, stage)
 		next.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-		next.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+		next.cfg.Policy.Backends["fixture"] = fixtureBackend
 		next.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/example.md","stage":"DESIGN","questions":[]}]}}'`}
 		enableFixtureQuota(next, "fixture")
 		return next
@@ -137,8 +138,8 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	for _, p := range mustPlan(t, l) {
 		if p.decision.ItemID == id {
 			found = true
-			if p.decision.Reason != ReasonBackendWindow {
-				t.Fatalf("replacement not durably held: %+v", p.decision)
+			if p.decision.Reason != ReasonResumeFailed {
+				t.Fatalf("failed designer resume not held as resume-failed: %+v", p.decision)
 			}
 		}
 	}
@@ -153,7 +154,7 @@ func TestFailedDesignerReplacementWaitsForQuotaAcrossRestart(t *testing.T) {
 	if _, err := l.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if len(steps.sessions) != 3 || steps.sessions[2] == steps.sessions[0] {
-		t.Fatalf("reopening lost fresh replacement: %v", steps.sessions)
+	if len(steps.sessions) != 2 {
+		t.Fatalf("failed designer resume should remain held without replacement: %v", steps.sessions)
 	}
 }

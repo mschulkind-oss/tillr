@@ -439,6 +439,14 @@ func TestConflictFixCoordinatorReturnRefreshesTrunkCacheAndSignalsTrunkProofWake
 		BaseSHA:  oldBase,
 		HeadSHA:  headSHA,
 	}
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), cand.RunID, "", oldBase)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		req := run.Request{RunID: cand.RunID, ItemID: cand.ItemID, LaneID: cand.LaneID, Backend: "fixture"}
+		return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+			Decision: Decision{ItemID: cand.ItemID, LaneID: cand.LaneID, RunRequest: &req},
+			BaseSHA:  oldBase,
+		}, l.cfg.Now())
+	})
 	if _, _, err := l.conflictFix(ctx, cand, LandOutcome{
 		Result:        LandSquashConflict,
 		ConflictPaths: []string{"CONFLICT (content): Merge conflict in base.txt"},

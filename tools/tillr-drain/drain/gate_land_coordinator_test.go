@@ -234,6 +234,7 @@ func TestConcurrentCandidatesGateAndSquashBackToBackWithoutSecondGate(t *testing
 		head := runGit(t, wt, "rev-parse", "HEAD")
 
 		runID := "run-" + itemID + "-a1"
+		seedRunRecordFiles(t, f.root, l.laneDirPath(laneID), runID, "", base)
 		now := l.cfg.Now().UTC()
 		c := Candidate{
 			ItemID:   itemID,

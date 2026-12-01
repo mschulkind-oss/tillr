@@ -15,7 +15,8 @@ import (
 
 type commandSteps struct {
 	workflowSteps
-	repairThird bool
+	repairThird  bool
+	escapeCommit bool
 }
 
 func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
@@ -30,6 +31,14 @@ func (s *commandSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 	}
 	defer st.Close()
 	if req.Backend == "command" {
+		if s.escapeCommit {
+			writeForkFile(s.t, filepath.Join(target, "tools/item-a/generated.txt"), "generated\n")
+			runGit(s.t, target, "add", ".")
+			runGit(s.t, target, "commit", "-qm", "regenerate")
+			rec := run.Record{RunID: req.RunID, ItemID: req.ItemID, LaneID: req.LaneID, Backend: "command", State: run.StateExited, ExitCode: countPtr(0), StartedAt: "2026-11-15T00:00:00Z", FinishedAt: "2026-11-15T00:00:00Z", EndCause: run.EndNormalExit}
+			err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+			return rec, "", err
+		}
 		env, execErr := run.Exec(ctx, st, req, run.ExecOptions{LaneRoot: s.f.laneRoot, BackendsDir: filepath.Join(s.f.root, "absent-backends"), Now: time.Now()})
 		if len(env.Payload) == 0 {
 			return run.Record{}, "", execErr
@@ -104,7 +113,7 @@ sys.exit(1 if mode in ('fail','report-fail') else 2 if mode=='fault' else 0)
 		_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
 		return err
 	})
-	steps := &commandSteps{workflowSteps: workflowSteps{t: t, f: f}}
+	steps := &commandSteps{workflowSteps: workflowSteps{t: t, f: f}, escapeCommit: mode == "escape-commit"}
 	l.cfg.Steps = steps
 	return f, l, steps
 }

@@ -259,6 +259,7 @@ func (f loopFixture) steps(t *testing.T, gate, land, verdict string) *drain.Proc
 // repair staged after stagePinnedCandidate would keep the held candidate's stale base. The
 // real stager has its own cases (stage_test.go).
 type passStager struct {
+	root     string
 	laneRoot string
 	fence    []string
 }
@@ -274,7 +275,22 @@ func (s passStager) Stage(_ context.Context, spec drain.StageSpec) error {
 	} else if spec.Node != nil && spec.Continue {
 		itemBaseSHA = spec.ItemBaseSHA
 	}
+	sessionID := spec.SessionID
+	if sessionID == "" {
+		var err error
+		sessionID, err = drain.NewSessionID()
+		if err != nil {
+			return err
+		}
+	}
 	dir := filepath.Join(s.laneRoot, spec.LaneID)
+	brief := "# " + spec.ItemID + "\n"
+	if err := os.WriteFile(filepath.Join(dir, drain.BriefFile), []byte(brief), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(dir, drain.SessionIDFile), []byte(sessionID+"\n"), 0o644); err != nil {
+		return err
+	}
 	if baseSHA != "" {
 		if err := os.WriteFile(filepath.Join(dir, drain.BaseSHAFile), []byte(baseSHA+"\n"), 0o644); err != nil {
 			return err
@@ -283,6 +299,48 @@ func (s passStager) Stage(_ context.Context, spec drain.StageSpec) error {
 	if itemBaseSHA != "" {
 		if err := os.WriteFile(filepath.Join(dir, drain.ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
 			return err
+		}
+	}
+	if !spec.Continue && !spec.WorktreePrepared && baseSHA != "" {
+		worktree := filepath.Join(s.laneRoot, spec.LaneID, drain.WorktreeDir)
+		if _, err := os.Stat(filepath.Join(worktree, ".git")); err == nil {
+			targetRev := baseSHA
+			if spec.KeptHeadSHA != "" {
+				targetRev = spec.KeptHeadSHA
+			}
+			cmd := exec.Command("git", "-C", worktree, "reset", "-q", "--hard", targetRev)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("passStager reset %s to %s: %v\n%s", worktree, targetRev, err, out)
+			}
+			clean := exec.Command("git", "-C", worktree, "clean", "-fdq")
+			if out, err := clean.CombinedOutput(); err != nil {
+				return fmt.Errorf("passStager clean %s: %v\n%s", worktree, err, out)
+			}
+		}
+	}
+	if s.root != "" && spec.RunID != "" {
+		runDir := drain.RunDir(s.root, spec.RunID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(runDir, drain.BriefFile), []byte(brief), 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(runDir, drain.SessionIDFile), []byte(sessionID+"\n"), 0o644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(runDir, drain.FenceFile), []byte(strings.Join(s.fence, "\n")+"\n"), 0o644); err != nil {
+			return err
+		}
+		if baseSHA != "" {
+			if err := os.WriteFile(filepath.Join(runDir, drain.BaseSHAFile), []byte(baseSHA+"\n"), 0o644); err != nil {
+				return err
+			}
+		}
+		if itemBaseSHA != "" {
+			if err := os.WriteFile(filepath.Join(runDir, drain.ItemBaseSHAFile), []byte(itemBaseSHA+"\n"), 0o644); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -302,7 +360,7 @@ func writeFence(laneRoot, lane string, entries []string) error {
 // committed file needs and reporting to stderr.
 func (f loopFixture) newLoop(t *testing.T, lanes int, steps *drain.ProcessSteps) *drain.Loop {
 	t.Helper()
-	return f.newLoopWith(t, lanes, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, os.Stderr)
+	return f.newLoopWith(t, lanes, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, os.Stderr)
 }
 
 // newLoopWith is newLoop with the stager and the report writer named, so a case can read the
@@ -380,7 +438,7 @@ func always(t *testing.T, name string, code int) string {
 			result = "refused"
 		}
 		body := "[ \"$1\" = --help ] && exit 0\n" + counting +
-			"run_id=''\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = --run-id ]; then run_id=$arg; fi\n  prev=$arg\ndone\n" +
+			"run_id=''\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = --run-id ] || [ \"$prev\" = --run ]; then run_id=$arg; fi\n  prev=$arg\ndone\n" +
 			fmt.Sprintf("printf '{\"record_version\":1,\"kind\":\"land\",\"id\":\"1\",\"producer\":{\"system\":\"tillr\",\"utility\":\"tillr-land\",\"version\":\"test\"},\"created_at\":\"2026-11-15T00:00:00Z\",\"payload\":{\"result\":%q,\"lock_observation\":{\"run_id\":\"%%s\",\"events\":[{\"kind\":\"acquired\",\"at_ns\":1},{\"kind\":\"released\",\"at_ns\":2}]}}}\\n' \"$run_id\"\nexit %d", result, code)
 		return stub(t, name, body)
 	}
@@ -524,7 +582,7 @@ func TestTheLoopMeasuresWhatEveryRunSpentAndRunsOn(t *testing.T) {
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		Now: steps.Now, Report: io.Discard,
 	})
 	if err != nil {
@@ -570,7 +628,7 @@ func TestTheLoopPrintsOneSpendLinePerRunAndComparesNoCeiling(t *testing.T) {
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		Now: steps.Now, Report: &report,
 	})
 	if err != nil {
@@ -627,7 +685,7 @@ func TestACostTheBackendNeverReportedIsMeasuredAsUnknownNotZero(t *testing.T) {
 
 	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 		Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		Now: steps.Now, Report: io.Discard,
 	})
 	if err != nil {
@@ -767,7 +825,7 @@ func TestConsecutiveInfrastructureFailuresDoNotStopTheLoop(t *testing.T) {
 	var report strings.Builder
 
 	loop := f.newLoopWith(t, 1, f.steps(t, gate, land, verdict),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)
@@ -792,7 +850,7 @@ func TestConsecutiveInfrastructureFailuresDoNotStopTheLoop(t *testing.T) {
 	}
 	// Starting another loop and moving its clock cannot reopen the backend.
 	closed := f.newLoopWith(t, 1, f.steps(t, gate, land, verdict),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	again, err := closed.Run(context.Background())
 	if err != nil || again.Dispatched != 0 {
 		t.Fatalf("closed backend retried: %+v / %v", again, err)
@@ -801,7 +859,7 @@ func TestConsecutiveInfrastructureFailuresDoNotStopTheLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := f.newLoopWith(t, 1, f.steps(t, gate, land, verdict),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	afterProbe, err := reopened.Run(context.Background())
 	if err != nil || afterProbe.Dispatched != 1 {
 		t.Fatalf("reopened backend did not run once: %+v / %v", afterProbe, err)
@@ -1189,7 +1247,7 @@ printf 'RESULT: done\n'
 	t.Setenv("STUB_MARKER", marker)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
-	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
+	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
 	stopWriter := make(chan struct{})
 	writerErr := make(chan error, 1)
 	go func() {
@@ -1254,7 +1312,7 @@ func TestACandidateTouchingDeniedPathIsRefusedWithoutTheGateAndOldFenceExcludedP
 		// Even when the stored item record still carries an old allowed_paths list ("docs/")
 		// that excludes candidate.txt, the candidate stages, runs, gates, and lands.
 		installLoopTestDenyList(t, f.root)
-		fixtureAt(t, f.store, fencedItemRecord("item_041", "in-queue", "docs/"))
+		fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_041", "in-queue", "docs/"), "briefs/item_041.md", ""))
 		templatePath, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 		if err != nil {
 			t.Fatal(err)
@@ -1277,7 +1335,7 @@ func TestACandidateTouchingDeniedPathIsRefusedWithoutTheGateAndOldFenceExcludedP
 
 	t.Run("item with no list stages runs gates and lands", func(t *testing.T) {
 		f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
-		fixtureAt(t, f.store, fencedItemRecord("item_042", "in-queue"))
+		fixtureAt(t, f.store, strings.ReplaceAll(fencedItemRecord("item_042", "in-queue"), "briefs/item_042.md", ""))
 		templatePath, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
 		if err != nil {
 			t.Fatal(err)
@@ -1310,7 +1368,7 @@ printf 'RESULT: done\n'`)
 		installLoopTestDenyList(t, f.root)
 		fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 		report := &strings.Builder{}
-		stage := passStager{laneRoot: f.laneRoot, fence: nil}
+		stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: nil}
 		loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 		result, err := loop.Run(context.Background())
@@ -1549,7 +1607,7 @@ func TestACandidateInsideItsFenceIsGated(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -1575,7 +1633,7 @@ func TestADirtyCandidateWorktreeIsRefused(t *testing.T) {
 `))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -1731,7 +1789,7 @@ printf 'RESULT: done\n'
 		itemRecord("item_042", "in-queue"),
 	)
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: nil}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: nil}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -1798,7 +1856,7 @@ printf 'RESULT: done\n'
 	installLoopTestDenyList(t, f.root)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: nil}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: nil}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -1825,7 +1883,7 @@ func TestALandedDrainIsNotARepeatedRefusal(t *testing.T) {
 		itemRecord("item_042", "in-queue"),
 	)
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -1853,7 +1911,7 @@ func TestARepeatedRefusalNamesTheGateWhenTheGateRefused(t *testing.T) {
 		itemRecord("item_042", "in-queue"),
 	)
 	report := &strings.Builder{}
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 1), always(t, "land", 0), always(t, "verdict", 0)), stage, report)
 
 	result, err := loop.Run(context.Background())
@@ -2008,7 +2066,7 @@ func TestALaneHeldByAFiniteLeaseIsWaitedOnNotStopped(t *testing.T) {
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		ExitWhenDrained: true, Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},
-		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		Policy: f.policy, Steps: &evidenceProcessSteps{steps}, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 		Now: now, Report: report, StorePollInterval: time.Millisecond,
 	})
 	if err != nil {
@@ -2359,7 +2417,7 @@ func TestTheLoopDispatchesAnAuthorizedRetry(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	const failedRun = "run-item_041-20260909T000000Z"
 	fixtureAt(t, f.store,
-		fencedItemRecord("item_041", "in-queue", "candidate.txt"),
+		itemRecordFenced("item_041", "in-queue", "", []string{"candidate.txt"}),
 		runRecord(failedRun, "item_041", "lane-1", "fixture", run.StateExited, exitCode(2), ""),
 	)
 	if code, output := authorizeRetry(t, f.store, "item_041", failedRun,
@@ -2482,7 +2540,7 @@ exec "$STUB_ITEM_REAL" "$@"
 		return at
 	}
 
-	first := f.newLoopAt(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+	first := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
 	got, err := first.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the first loop failed: %v", err)
@@ -2561,7 +2619,7 @@ exec "$STUB_ITEM_REAL" "$@"
 	// The next pass dispatches and lands all four. The adapter answers `done` for every
 	// item once STUB_RECOVER is set.
 	t.Setenv("STUB_RECOVER", "1")
-	second := f.newLoopAt(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
+	second := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard, now)
 	again, err := second.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the second loop failed: %v", err)
@@ -2665,7 +2723,7 @@ func TestAnAdapterRefusalHoldsTheItemWithTheAdaptersWords(t *testing.T) {
 	var report strings.Builder
 
 	loop := f.newLoopWith(t, 1, f.steps(t, gate, land, verdict),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)

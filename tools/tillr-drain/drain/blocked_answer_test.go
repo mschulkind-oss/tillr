@@ -49,13 +49,16 @@ printf 'RESULT: done\n'
 	f := blockedRouteFixture(t, worker, designer)
 	land := stub(t, "land", counting+fmt.Sprintf(`unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 root=%q
+run_id=''
 while [ "$#" -gt 0 ]; do
  if [ "$1" = --head ]; then shift; head=$1; fi
+ if [ "$1" = --run ] || [ "$1" = --run-id ]; then shift; run_id=$1; fi
  shift
 done
 # The real lander normalizes both identities when publishing a worker's change.
 git -C %q cherry-pick --no-commit "$head"
 git -C "$root" commit -qm "$(git -C "$root" log -1 --format=%%B "$head")"
+printf '{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed","lock_observation":{"run_id":"%%s","events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}\n' "$run_id"
 `, f.root, f.root))
 	gate := stub(t, "gate", counting+`set -eu
 if [ "$(git log -1 --format=%s)" = 'amend contract' ]; then
@@ -147,7 +150,7 @@ git add docs/work.md
 git -c user.name=stub -c user.email=stub@example.invalid commit -qm other
 printf 'RESULT: done\n'
 `, "exit 2")
-	stage := passStager{laneRoot: f.laneRoot, fence: []string{"docs/work.md"}}
+	stage := passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"docs/work.md"}}
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
 	_, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
 	if err != nil {

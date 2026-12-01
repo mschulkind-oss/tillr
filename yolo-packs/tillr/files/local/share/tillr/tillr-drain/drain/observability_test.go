@@ -168,7 +168,7 @@ func TestTheLoopRecordsOnlyAppliedTransitionsInTheDispatchesTable(t *testing.T) 
 		itemRecord("item_042", "in-queue"),
 	)
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
-	loop := f.newLoopAt(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard,
+	loop := f.newLoopAt(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard,
 		tickingClock(time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)))
 
 	result, err := loop.Run(context.Background())
@@ -341,7 +341,9 @@ func stepSpans(t *testing.T, root, runID string) []stepSpan {
 func TestTheLoopRecordsAStepSpanForEveryStepItRuns(t *testing.T) {
 	const marker = "gate: read the candidate check registry"
 	gate := stub(t, "gate", "echo '"+marker+"' >&2\n"+counting+"exit 0\n")
-	land := stub(t, "land", "echo 'land: trunk carried' >&2\n"+counting+"exit 0\n")
+	land := stub(t, "land", "echo 'land: trunk carried' >&2\n"+counting+
+		"run_id=''\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = --run-id ] || [ \"$prev\" = --run ]; then run_id=$arg; fi\n  prev=$arg\ndone\n"+
+		"printf '{\"record_version\":1,\"kind\":\"land\",\"id\":\"1\",\"producer\":{\"system\":\"tillr\",\"utility\":\"tillr-land\",\"version\":\"test\"},\"created_at\":\"2026-11-15T00:00:00Z\",\"payload\":{\"result\":\"landed\",\"lock_observation\":{\"run_id\":\"%s\",\"events\":[{\"kind\":\"acquired\",\"at_ns\":1},{\"kind\":\"released\",\"at_ns\":2}]}}}\\n' \"$run_id\"\nexit 0\n")
 	verdict := stub(t, "verdict", "echo 'verdict: two criteria retired' >&2\n"+counting+"exit 0\n")
 
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))

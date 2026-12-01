@@ -18,6 +18,7 @@ func TestNamedRollWatchInstallation(t *testing.T) {
 	root := t.TempDir()
 	runGit(t, root, "init", "-q")
 	writePackFixture(t, root, "revision", "pre-watch\n")
+	writePackFixture(t, root, "tools/tillr-view/web/dist/index.html", "<!doctype html>\n")
 	runGit(t, root, "add", ".")
 	runGit(t, root, "commit", "-m", "pre-watch")
 	old := runGit(t, root, "rev-parse", "HEAD")

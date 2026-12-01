@@ -104,7 +104,7 @@ func TestNonLandingPreservesCriteriaAndAllowsSync(t *testing.T) {
 				land = conflictLandScript(t, f.root, envelope, envelope, 1)
 				step, reason = drain.RefusalConflict, drain.ReasonConflictOwner
 			}
-			stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt", "base.txt"}}}
+			stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt", "base.txt"}}}
 			steps := f.steps(t, always(t, "gate", 0), land, verdict)
 			loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true,
 				Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{"lane-1"},

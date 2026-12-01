@@ -298,8 +298,7 @@ func TestExpressReservedLaneQueueOrderAheadOfReturnedSession(t *testing.T) {
 	}
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	dir := l.laneDirPath("express-1")
-	writeForkFile(t, filepath.Join(dir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
-	writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
+	seedRunRecordFiles(t, f.root, dir, firstBack.decision.RunRequest.RunID, "11111111-1111-4111-8111-111111111111", base)
 	writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
 	target := l.laneTarget("express-1")
 	writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")

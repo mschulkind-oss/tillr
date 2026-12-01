@@ -20,13 +20,16 @@ echo "$n" > "$CONFLICT_ATTEMPT_COUNT"
 if [ "$n" -eq 2 ]; then exit 2; fi
 `+conflictAdapter)
 	f := newLoopFixture(t, adapter)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(adapter), "pause-kind"), []byte("cannot-resume\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f.policy = &drain.Policy{DefaultBackend: "first", Backends: map[string]drain.Backend{
 		"first": {Adapter: adapter, Model: "first"}, "second": {Adapter: stub(t, "second", noOpAdapter), Model: "second"},
 	}}
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	land := conflictLandScript(t, f.root, landingEnvelope(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"}), landingEnvelope(t, "landed", nil), 0)
 	steps := f.steps(t, always(t, "gate", 0), land, always(t, "verdict", 0))
-	stage := &recordingStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
+	stage := &recordingStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"base.txt"}}}
 	result, err := f.newLoopWith(t, 1, steps, stage, os.Stderr).Run(context.Background())
 	if err != nil {
 		t.Fatal(err)

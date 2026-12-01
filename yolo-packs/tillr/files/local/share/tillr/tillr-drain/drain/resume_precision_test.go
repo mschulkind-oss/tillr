@@ -190,7 +190,9 @@ func TestResumeSecondFailureHonorsContinuedHistory(t *testing.T) {
 			}
 			second.decision.RunRequest.Command = []string{continuationShell(t), "-c", "kill -TERM $$"}
 			steps.at = steps.at.Add(100 * time.Millisecond)
-			ok, _, err := l.applyPlan(context.Background(), second, readContinuationWork(t, f).BaseSHA, steps.at)
+			base := readContinuationWork(t, f).BaseSHA
+			seedRunRecordFiles(t, f.root, l.laneDirPath(second.decision.LaneID), second.decision.RunRequest.RunID, "", base)
+			ok, _, err := l.applyPlan(context.Background(), second, base, steps.at)
 			if err != nil || !ok {
 				t.Fatalf("dispatch second: %v / %v", ok, err)
 			}

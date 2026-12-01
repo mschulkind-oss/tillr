@@ -20,6 +20,10 @@ import (
 func designAnswerFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, string) {
 	t.Helper()
 	f, l := designQuotaFixture(t)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/item-a.md' WHERE item_id = 'item-a'`)
+		return err
+	})
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
 	if err := os.MkdirAll(filepath.Join(f.root, "briefs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -30,7 +34,15 @@ func designAnswerFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, str
 	base := runGit(t, f.root, "rev-parse", "HEAD")
 	runGit(t, l.laneTarget("lane-1"), "reset", "--hard", base)
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "briefs/item-a.md\n")
-	return f, l, mustPlan(t, l)[0].decision, base
+	d := mustPlan(t, l)[0].decision
+	seedRunRecordFiles(t, f.root, l.laneDirPath("lane-1"), d.RunRequest.RunID, "", base)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		return appendEffect(tx, dispatchStartedKind, d.RunRequest.RunID, pendingWork{
+			Decision: d,
+			BaseSHA:  base,
+		}, l.cfg.Now())
+	})
+	return f, l, d, base
 }
 
 func landedAnswer(t *testing.T, base, itemID string) Candidate {

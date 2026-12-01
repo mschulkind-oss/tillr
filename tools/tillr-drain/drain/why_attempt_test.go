@@ -83,7 +83,8 @@ func TestWhyShowsTheSameAttemptForAnInterruptedNodeRestart(t *testing.T) {
 		return applyTerminal(tx, run.Record{RunID: replacement, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend,
 			State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339Nano), FinishedAt: l.cfg.Now().Format(time.RFC3339Nano), ArtifactRefs: []run.ArtifactRef{}})
 	})
-	if err := l.recordRefusal(ctx, Candidate{ItemID: d.ItemID, RunID: replacement, LaneID: d.LaneID}, RefusalFence); err != nil {
+	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), replacement, "", runGit(t, f.root, "rev-parse", TrunkRef))
+	if err := l.recordRefusal(ctx, Candidate{ItemID: d.ItemID, RunID: replacement, LaneID: d.LaneID, HeadSHA: runGit(t, l.lanePath(d.LaneID), "rev-parse", "HEAD")}, RefusalFence); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.markExamined(ctx, d); err != nil {

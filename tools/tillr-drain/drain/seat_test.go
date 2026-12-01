@@ -148,7 +148,7 @@ func TestLoopHoldsAnUnmappedSeatWhileMappedWorkLandsAndPolicyRepairDispatches(t 
 
 	var report bytes.Buffer
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("an unmapped seat must not stop the mixed queue: %v", err)
@@ -292,7 +292,7 @@ func seatedFencedItemRecord(itemID, state, seat string, paths ...string) string 
 	return envelope("item.record", "item-"+itemID, map[string]any{
 		"item_id":       itemID,
 		"title":         "the item " + itemID,
-		"body_ref":      "briefs/" + itemID + ".md",
+		"body_ref":      "",
 		"state":         state,
 		"blocked_by":    []string{},
 		"allowed_paths": paths,
@@ -321,7 +321,7 @@ func TestLoopHoldsASingleBackendSeatWithoutFailover(t *testing.T) {
 
 	var report bytes.Buffer
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)),
-		passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
+		passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, &report)
 	result, err := loop.Run(context.Background())
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)

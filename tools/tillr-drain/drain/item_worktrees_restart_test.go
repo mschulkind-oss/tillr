@@ -384,6 +384,10 @@ func TestItemWorktreesSweepLeavesItemDirectoryInPlace(t *testing.T) {
 func TestItemWorktreesExamineAndResumeFindItemDirectoryRun(t *testing.T) {
 	t.Run("examine", func(t *testing.T) {
 		f, l := passFixture(t, "item-a")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = ''`)
+			return err
+		})
 		stager := &LaneStager{
 			Root:     f.root,
 			LaneRoot: f.laneRoot,

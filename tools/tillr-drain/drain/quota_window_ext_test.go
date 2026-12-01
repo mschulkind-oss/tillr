@@ -51,7 +51,7 @@ func TestLoopHoldsSpentWindowAcrossRestartAndReopens(t *testing.T) {
 	runLoop := func() drain.LoopResult {
 		t.Helper()
 		steps.Now = func() time.Time { return now }
-		result, err := f.newLoopWith(t, 1, steps, passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard).Run(context.Background())
+		result, err := f.newLoopWith(t, 1, steps, passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, io.Discard).Run(context.Background())
 		if err != nil || result.Stop != drain.StopQueueDrained {
 			t.Fatalf("loop: %+v / %v", result, err)
 		}

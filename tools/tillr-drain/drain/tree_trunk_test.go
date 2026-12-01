@@ -239,7 +239,7 @@ func TestRedTreeRollingProgramKeepsWatermarkAndDeduplicatesFixer(t *testing.T) {
 exit 1
 `)
 	// A red rolling proof can dispatch its fixer on a desk outside the configured lanes.
-	stage := trunkStager{passStager: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root}
+	stage := trunkStager{passStager: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, t: t, root: f.root}
 	for i := 0; i < 2; i++ {
 		_, err := f.newLoopWith(t, 1, steps, stage, io.Discard).Run(context.Background())
 		if err != nil {
@@ -291,7 +291,7 @@ func TestTreeCheckRedOnlyOnNewerTrunkStillChargesTheCandidate(t *testing.T) {
 	base := git(t, f.root, "rev-parse", "main")
 	body := fmt.Sprintf("git -C %q commit --allow-empty -qm 'unrelated trunk move'\n", f.root) + failingTreeGateBody
 	steps := &laterRedReplaySteps{trunkSteps: &trunkSteps{ProcessSteps: f.steps(t, stub(t, "gate", body), always(t, "land", 0), always(t, "verdict", 0))}, base: base}
-	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true, Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)}, Policy: f.policy, Steps: steps, Stage: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, Now: steps.Now, Report: io.Discard})
+	loop, err := drain.NewLoop(drain.LoopConfig{ExitWhenDrained: true, Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Lanes: []string{laneName(1)}, Policy: f.policy, Steps: steps, Stage: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, Now: steps.Now, Report: io.Discard})
 	if err != nil {
 		t.Fatal(err)
 	}

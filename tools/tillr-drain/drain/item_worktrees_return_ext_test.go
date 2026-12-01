@@ -63,7 +63,7 @@ func TestItemWorktreesGateRefusalAndNewerTrunkTreeCheckReturnToItemDirectory(t *
 	stage := &itemDirPassStager{
 		t:    t,
 		root: f.root,
-		pass: passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
+		pass: passStager{root: f.root, laneRoot: f.laneRoot, fence: []string{"candidate.txt"}},
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		ExitWhenDrained: true,

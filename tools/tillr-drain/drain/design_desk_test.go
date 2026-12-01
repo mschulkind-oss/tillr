@@ -209,7 +209,9 @@ func TestWritingSessionAnswersFirstComment(t *testing.T) {
 	l = f.loop(t, steps, stage)
 	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[{"path":"docs/design/example.md","stage":"DESIGN","questions":[]}]}}'`}
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
-	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: "fixture", Model: "fixture-model"}
+	adapterDir := t.TempDir()
+	writeForkFile(t, filepath.Join(adapterDir, "pause-kind"), "in-place\n")
+	l.cfg.Policy.Backends["fixture"] = Backend{Adapter: filepath.Join(adapterDir, "run"), Model: "fixture-model"}
 	for _, p := range mustPlan(t, l) {
 		if p.decision.ItemID == id && p.decision.DesignerSessionID != writingSession {
 			t.Fatalf("comment did not choose writer: %+v", p.decision)
