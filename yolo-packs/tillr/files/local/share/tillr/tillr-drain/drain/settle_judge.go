@@ -357,9 +357,9 @@ func pendingEligibility(work *pendingWork) gateland.Eligibility {
 
 // pendingWorkStateEligible reports whether an already-dispatched pending work item
 // may advance through direct settlement, gating, or landing in itemState.
-// Finished items settle as terminal in the planner; non-ready workflow items are
-// invalidated by the planner; non-workflow work (including design runs answering a
-// blocked item's conflict) advances in any non-finished state.
+// Finished items settle as terminal in the planner; ready items advance; blocked
+// items advance only when the pending work carries a block conflict (such as a
+// design answer or conflict-answer@v1 run).
 func pendingWorkStateEligible(d definition.Definition, work *pendingWork, itemState string) bool {
 	if itemState == "" || finishedState(d, itemState) {
 		return false
@@ -367,7 +367,10 @@ func pendingWorkStateEligible(d definition.Definition, work *pendingWork, itemSt
 	if itemState == d.Ready {
 		return true
 	}
-	return work != nil && work.Decision.Workflow == nil
+	if itemState != d.Blocked || work == nil {
+		return false
+	}
+	return work.Decision.BlockConflict != nil || (work.Candidate != nil && work.Candidate.BlockConflict != nil)
 }
 
 func isCandidateGateEligible(work *pendingWork, runID string) bool {
