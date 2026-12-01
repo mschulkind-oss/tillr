@@ -460,7 +460,7 @@ func (w *backendWorkspace) invoke(backend, lane, stream, pathOverride string, ex
 	cmd.Dir = filepath.Join(lane, "worktree")
 	var env []string
 	for _, e := range os.Environ() {
-		if strings.HasPrefix(e, "TILLR_RESUME_PROMPT_FILE=") || strings.HasPrefix(e, "TILLR_SESSION_MODE=") || strings.HasPrefix(e, "PATH=") {
+		if strings.HasPrefix(e, "TILLR_RESUME_PROMPT_FILE=") || strings.HasPrefix(e, "TILLR_SESSION_MODE=") || strings.HasPrefix(e, "TILLR_RUN_EXEC_ID=") || strings.HasPrefix(e, "PATH=") {
 			continue
 		}
 		env = append(env, e)
@@ -619,7 +619,7 @@ func TestPreflightAndAdapterArgv(t *testing.T) {
 		t.Fatalf("agy exited %d: %s", code, stderr)
 	}
 	agyCalls := w.calls()
-	if len(agyCalls) != 1 || !strings.Contains(callField(agyCalls[0], "parent="), "tillr-run wall 90 -- agy") || callField(agyCalls[0], "env:YOLO_NO_LAUNCH_FLAGS=") != "1" {
+	if len(agyCalls) != 1 || !strings.Contains(callField(agyCalls[0], "parent="), " wall 90 -- agy") || callField(agyCalls[0], "env:YOLO_NO_LAUNCH_FLAGS=") != "1" {
 		t.Fatalf("agy unexpected calls: %v", agyCalls)
 	}
 

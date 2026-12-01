@@ -48,6 +48,21 @@ exit 4
 	if err := os.WriteFile(filepath.Join(stubBin, "go"), []byte(goStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	uvxStub := `#!/bin/sh
+if [ "$1" = "vantage-check" ] && [ "$2" = "version" ]; then
+    echo "vantage-check 0.0.0"
+    exit 0
+fi
+if [ "$1" = "vantage-check" ] && [ "$2" = "check" ]; then
+    echo '{"tool":"vantage-check","version":"0.0.0","findings":[],"failures":[]}'
+    exit 0
+fi
+echo "unexpected uvx call: $*" >&2
+exit 4
+`
+	if err := os.WriteFile(filepath.Join(stubBin, "uvx"), []byte(uvxStub), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	gitconfig := filepath.Join(root, "gitconfig")
 	if err := os.WriteFile(gitconfig, []byte("[user]\n name = fixture\n email = fixture@example.invalid\n[init]\n defaultBranch = main\n"), 0o644); err != nil {
 		t.Fatal(err)
