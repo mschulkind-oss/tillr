@@ -6,6 +6,30 @@
       "source": "trunk-proof",
       "failed_on": "dc2713f88d31dee0b76697bfa8c52f39d6f7a093",
       "first_line": "tree_checks_test.go:456: go-test-tillr-roll.json: missing Go dependencies in reads: map[tools/tillr-gate/:[tools/tillr/]]"
+    },
+    {
+      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer",
+      "source": "trunk-proof",
+      "failed_on": "3ee189fa63f7df67815065e1ba1873b609c957dc",
+      "first_line": "trunk_ext_test.go:290: expected re-gate onto 764d05c605ff before refusing:"
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestViewRestartKeepsServingWhenTheExecFailsAfterTheCheck",
+      "source": "trunk-proof",
+      "failed_on": "3ee189fa63f7df67815065e1ba1873b609c957dc",
+      "first_line": "restart_test.go:202: restart --wait = 1 \"restart-view-1796125599802-7ca55a86\\nrestart-view-1796125599802-7ca55a86: refused from 3ee189fa63f7 (2026-12-01T10:39:54Z) front-end none exe /workspace/.yolo/durable/.go-affected-scratch/e07a0afbbc75/slot-0/view-restart-2179319376/tillr-view to digest 69e89980967c: tillr-gate: \\\"serve\\\" is not a face; name one of: change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, plan, run, shadow, shards, tree-check\\n\""
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestViewRestartRefusesABinaryThatFailsItsCheck",
+      "source": "trunk-proof",
+      "failed_on": "3ee189fa63f7df67815065e1ba1873b609c957dc",
+      "first_line": "restart_test.go:180: restart --wait = 1 \"restart-view-1796125598496-53a720c8\\nrestart-view-1796125598496-53a720c8: refused from 3ee189fa63f7 (2026-12-01T10:39:54Z) front-end none exe /workspace/.yolo/durable/.go-affected-scratch/e07673b41fb5/slot-0/view-restart-2759299346/tillr-view to digest 69e89980967c: tillr-gate: \\\"serve\\\" is not a face; name one of: change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, plan, run, shadow, shards, tree-check\\n\""
+    },
+    {
+      "selector": "go-test:tools/tillr-view:github.com/mschulkind-oss/tillr-view:TestViewRestartReplacesTheServerInPlaceAndTheHeaderReportsIt",
+      "source": "trunk-proof",
+      "failed_on": "3ee189fa63f7df67815065e1ba1873b609c957dc",
+      "first_line": "restart_test.go:149: restart --wait = 1 \"restart-view-1796125598029-352787dc\\nrestart-view-1796125598029-352787dc: refused from 3ee189fa63f7 (2026-12-01T10:39:54Z) front-end none exe /workspace/.yolo/durable/.go-affected-scratch/8e07a2f9a780/slot-0/view-restart-3342625558/tillr-view to digest 69e89980967c: tillr-gate: \\\"serve\\\" is not a face; name one of: change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, plan, run, shadow, shards, tree-check\\n\""
     }
   ]
 }
