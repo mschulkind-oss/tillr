@@ -105,11 +105,6 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 			d.Seat, d.DeferredBy = "design", backend
 			break
 		}
-		// The files the design run answers are held before any lane is allocated.
-		if holder, contended := p.conflictPathHolder(row, c); holder != "" {
-			d.Reason, d.DeferredBy, d.ContendedPaths = ReasonPathHeld, holder, contended
-			break
-		}
 		origin := designContinuationWork(c, p.designHistory[c.DesignRunID])
 		interrupted := false
 		if origin != nil {
@@ -173,16 +168,6 @@ func (p *planner) conflictDecision(row itemRow, c item.Conflict) Decision {
 	}
 	identifyDecision(&d)
 	return d
-}
-
-// conflictPathHolder answers the item holding a file this conflict's design run would
-// write, and the files in contention.
-func (p *planner) conflictPathHolder(row itemRow, c item.Conflict) (string, []string) {
-	order := slices.IndexFunc(p.items, func(it itemRow) bool { return it.ItemID == row.ItemID })
-	if order < 0 || p.livePaths == nil {
-		return "", nil
-	}
-	return p.livePaths.Contended(row.ItemID, order, p.staticClaims(row, Decision{BlockConflict: &c}))
 }
 
 func (p *planner) awaitingTransportFailure(itemID string, c item.Conflict) bool {

@@ -1,14 +1,17 @@
 package drain
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
-	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // commitFiles writes files in a fresh repository and answers the base and head shas.
@@ -107,20 +110,57 @@ func TestPathHeldDecisionNamesHolderAndPaths(t *testing.T) {
 	}
 }
 
-func TestConflictDesignClaimHoldsSecondItemBeforeLane(t *testing.T) {
-	root := t.TempDir()
-	ready := defaultDefinition().Ready
-	items := []itemRow{{ItemID: "item-a", State: ready, DesignDoc: "docs/x.md"}, {ItemID: "item-b", State: ready, DesignDoc: "docs/x.md"}}
-	p := pathHeldPlanner(map[string]*pendingWork{}, map[string]string{})
-	p.items = items
-	p.seedLivePaths(items, map[string]*pendingWork{}, nil, root)
-	p.livePaths.Add(pathclaims.Holder{Item: "item-a", Live: true, Order: 0}, []string{"docs/x.md"})
-	holder, contended := p.conflictPathHolder(items[1], item.Conflict{BodyRef: "docs/y.md#b", Text: "see docs/x.md"})
-	if holder != "item-a" || !slices.Equal(contended, []string{"docs/x.md"}) {
-		t.Fatalf("holder, contended = %q, %v", holder, contended)
-	}
-	if holder, _ := p.conflictPathHolder(items[0], item.Conflict{BodyRef: "docs/y.md#b"}); holder != "" {
-		t.Fatalf("an item never waits on itself: %q", holder)
+func TestConflictDesignItemsDispatchInParallel(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`
+			UPDATE items SET state='blocked', design_doc='docs/x.md', body_ref='docs/x.md#a' WHERE item_id='item-a';
+			UPDATE items SET state='blocked', design_doc='docs/x.md', body_ref='docs/x.md#b' WHERE item_id='item-b';
+			INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle'), ('lane-2','idle');
+		`); err != nil {
+			return err
+		}
+		for _, id := range []string{"item-a", "item-b"} {
+			if err := appendEffect(tx, "item.conflict", id, map[string]any{
+				"item_id":     id,
+				"conflict_id": "c-" + id,
+				"status":      "raised",
+				"waiting_on":  "design",
+				"body_ref":    "docs/x.md#" + id,
+				"text":        "see docs/x.md",
+			}, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		lanes := []string{"lane-1", "lane-2"}
+		envs, err := Plan(r, Pass{AvailableLanes: &lanes, ItemWorktrees: true}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		decisions := map[string]Decision{}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		for _, id := range []string{"item-a", "item-b"} {
+			if got := decisions[id]; got.Action != ActionDispatch || got.Seat != "design" {
+				t.Fatalf("%s planned %s (%s, seat=%s), want parallel design dispatch", id, got.Action, got.Reason, got.Seat)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -166,24 +206,51 @@ func TestPieceWriteScopeClaimHoldsSecondItem(t *testing.T) {
 	}
 }
 
-func TestHeldPieceLaneReleaseOnlyAfterACommittedStage(t *testing.T) {
-	multi := &Workflow{Stages: []WorkflowStage{{ID: "a", Access: "write"}, {ID: "b", Access: "write"}}}
-	row := itemRow{ItemID: "item-a"}
-	ready := func(index int, nodeBase, base string) *pendingWork {
-		return &pendingWork{Ready: true, BaseSHA: base, Decision: Decision{Workflow: multi, NodeIndex: index, NodeBaseSHA: nodeBase}}
-	}
-	if !heldAfterCommit(row, ready(1, "head", "base")) {
-		t.Fatal("a held second piece after a committed first piece releases its lane")
-	}
-	if heldAfterCommit(row, ready(1, "base", "base")) || heldAfterCommit(row, ready(0, "head", "base")) {
-		t.Fatal("nothing committed: the lane holds nothing worth pinning")
-	}
-	single := &pendingWork{Ready: true, BaseSHA: "base", Decision: Decision{Workflow: &Workflow{Stages: []WorkflowStage{{ID: "p", Access: "read_only"}, {ID: "w", Access: "write"}}}, NodeIndex: 1, NodeBaseSHA: "head"}}
-	if heldAfterCommit(row, single) {
-		t.Fatal("a single write node is not a multi-write workflow")
-	}
-	if !heldAfterCommit(itemRow{ItemID: "item-b", Delivery: deliveryDecision{Kind: "both", Fork: "pi"}}, single) {
-		t.Fatal("a both delivery is multi-write")
+func TestOverlappingItemsDispatchInParallel(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle'), ('lane-2','idle')`); err != nil {
+			return err
+		}
+		for _, id := range []string{"item-a", "item-b"} {
+			if err := appendEffectOn(tx, deliveryDecisionKind, "item", id, deliveryDecision{
+				Kind:       "repo",
+				WritePaths: []string{"tools/tillr-drain/drain/plan.go"},
+			}, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		lanes := []string{"lane-1", "lane-2"}
+		envs, err := Plan(r, Pass{AvailableLanes: &lanes, ItemWorktrees: true}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		decisions := map[string]Decision{}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		for _, id := range []string{"item-a", "item-b"} {
+			if got := decisions[id]; got.Action != ActionDispatch {
+				t.Fatalf("%s planned %s (%s), want parallel dispatch", id, got.Action, got.Reason)
+			}
+		}
+		if decisions["item-a"].LaneID == decisions["item-b"].LaneID {
+			t.Fatalf("overlapping items shared a lane: %q", decisions["item-a"].LaneID)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -205,66 +272,84 @@ func TestPathHeldLiveContendedRanksLiveThenOrderPerHolder(t *testing.T) {
 	}
 }
 
-func TestPathHeldWaitingCandidateIsNotLiveAndYieldsToHigherPlacedMover(t *testing.T) {
-	root, base, head := pathHeldRepo(t, map[string]string{"tools/tillr/foo.go": "package x"})
-	ready := defaultDefinition().Ready
-	// order: mover (0), waiting candidate (1), examined candidate (2), later item (3).
-	items := []itemRow{{ItemID: "item-h", State: ready}, {ItemID: "item-c", State: ready}, {ItemID: "item-e", State: ready}, {ItemID: "item-l", State: ready}}
-	works := map[string]*pendingWork{
-		"item-c": {Gated: true, Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
-		"item-e": {Examining: true, Candidate: &Candidate{ItemID: "item-e", BaseSHA: base, HeadSHA: head}},
+func TestWaitingCandidateJudgesAlongsideActiveOverlappingWriter(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-c")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/tillr"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	p := pathHeldPlanner(works, map[string]string{"item-h": ready, "item-c": ready, "item-e": ready, "item-l": ready})
-	p.seedLivePaths(items, works, nil, root)
-	file := "tools/tillr/foo.go"
-	if h := p.livePaths[file]; h.Item != "item-e" || !h.Live {
-		t.Fatalf("the examined candidate is the live holder, got %+v", h)
+	if err := os.WriteFile(filepath.Join(f.root, "tools/tillr/foo.go"), []byte("package tillr\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if h := p.livePaths["yolo-packs/tillr/files/local/share/tillr/tillr/foo.go"]; !h.Live {
-		t.Fatalf("mirror claim must follow: %+v", h)
-	}
+	runGit(t, f.root, "add", "tools/tillr/foo.go")
+	runGit(t, f.root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "foo")
+	head := runGit(t, f.root, "rev-parse", "HEAD")
 
-	// Without the examined candidate, the waiting one is idle and a higher-placed item passes it.
-	delete(works, "item-e")
-	p.seedLivePaths(items, works, nil, root)
-	if h := p.livePaths[file]; h.Item != "item-c" || h.Live || h.Order != 1 {
-		t.Fatalf("a waiting candidate holds idle at its order, got %+v", h)
-	}
-	if holder, _ := p.livePaths.Contended("item-h", 0, []string{file}); holder != "" {
-		t.Fatalf("a higher-placed item must pass a waiting candidate, held by %q", holder)
-	}
-	if holder, _ := p.livePaths.Contended("item-l", 3, []string{file}); holder != "item-c" {
-		t.Fatalf("a lower-placed item stays behind the waiting candidate, held by %q", holder)
-	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','busy'), ('lane-2','busy')`); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, deliveryDecisionKind, "item", "item-a", deliveryDecision{
+			Kind:       "repo",
+			WritePaths: []string{"tools/tillr/foo.go"},
+		}, time.Now().UTC()); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, "drain.started", "run", "run-a1", map[string]any{"decision": Decision{
+			ItemID:     "item-a",
+			Attempt:    1,
+			From:       "queued",
+			Action:     ActionDispatch,
+			To:         "running",
+			LaneID:     "lane-1",
+			Seat:       "build",
+			RunRequest: l.cfg.Policy.Request("item-a", "lane-1", "run-a1", "fixture"),
+		}}, time.Now().UTC()); err != nil {
+			return err
+		}
+		if err := appendEffectOn(tx, "drain.started", "run", "run-c1", map[string]any{"decision": Decision{
+			ItemID:     "item-c",
+			Attempt:    1,
+			From:       "queued",
+			Action:     ActionDispatch,
+			To:         "running",
+			LaneID:     "lane-2",
+			Seat:       "build",
+			RunRequest: l.cfg.Policy.Request("item-c", "lane-2", "run-c1", "fixture"),
+		}}, time.Now().UTC()); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, candidateReadyKind, "run", "run-c1", Candidate{
+			ItemID:  "item-c",
+			LaneID:  "lane-2",
+			RunID:   "run-c1",
+			BaseSHA: base,
+			HeadSHA: head,
+		}, time.Now().UTC())
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
 
-	// The higher-placed item dispatches and goes live: the candidate's judgment holds.
-	p.livePaths.Add(pathclaims.Holder{Item: "item-h", Live: true, Order: 0}, []string{file})
-	holder, contended := p.candidatePathHolder(items[1], works["item-c"])
-	if holder != "item-h" || !slices.Equal(contended, []string{file}) {
-		t.Fatalf("holder, contended = %q, %v", holder, contended)
-	}
-	// It resumes once the mover no longer holds.
-	p.seedLivePaths(items, works, nil, root)
-	if holder, _ := p.candidatePathHolder(items[1], works["item-c"]); holder != "" {
-		t.Fatalf("a candidate with no live holder judges: %q", holder)
-	}
-}
-
-func TestPathHeldOpenFixerPassesWaitingCandidates(t *testing.T) {
-	root, base, head := pathHeldRepo(t, map[string]string{"tools/tillr/foo.go": "package x"})
-	ready := defaultDefinition().Ready
-	items := []itemRow{{ItemID: "item-c", State: ready}, {ItemID: "fixer-main-aaaa", State: ready}}
-	works := map[string]*pendingWork{
-		"item-c": {Candidate: &Candidate{ItemID: "item-c", BaseSHA: base, HeadSHA: head}},
-	}
-	p := pathHeldPlanner(works, map[string]string{"item-c": ready, "fixer-main-aaaa": ready})
-	p.fixerOpen = "fixer-main-aaaa"
-	p.seedLivePaths(items, works, nil, root)
-	if _, ok := p.livePaths["tools/tillr/foo.go"]; ok {
-		t.Fatalf("an open fixer passes a waiting non-fixer candidate: %+v", p.livePaths)
-	}
-	p.livePaths.Add(pathclaims.Holder{Item: "fixer-main-aaaa", Live: true, Order: 1}, []string{"tools/tillr/foo.go"})
-	if holder, _ := p.candidatePathHolder(items[0], works["item-c"]); holder != "fixer-main-aaaa" {
-		t.Fatalf("the candidate's judgment holds behind the live fixer: %q", holder)
+	err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		lanes := []string{"lane-1", "lane-2"}
+		envs, err := Plan(r, Pass{Root: f.root, AvailableLanes: &lanes, ItemWorktrees: true}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		decisions := map[string]Decision{}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			decisions[d.ItemID] = d
+		}
+		if got := decisions["item-c"]; got.Action != ActionJudge {
+			t.Fatalf("item-c planned %s (%s), want ActionJudge alongside active writer", got.Action, got.Reason)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

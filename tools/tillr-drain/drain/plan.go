@@ -1438,23 +1438,12 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// run without owning its fork. Check before it can take a free lane,
 			// just as for a fresh dispatch. Running work and settlement still proceed.
 			var fork, forkHolder string
-			pathHolder, contended, claim := "", []string(nil), []string(nil)
-			if err == nil && !depHold && !waiting && !ownerNextNode && isDispatch(decision) && p.writesRepo(decision) {
-				claim = pathclaims.Union(p.ownPaths[item.ItemID], p.staticClaims(item, decision))
-				if base := p.committedBase[item.ItemID]; !base {
-					claim = pathclaims.Union(claim, p.declaredClaims(item, decision))
-				}
-				pathHolder, contended = p.livePaths.Contended(item.ItemID, idx, claim)
-				if pathHolder != "" && p.ignoredCycleHolders[item.ItemID][pathHolder] {
-					pathHolder, contended = "", nil
-				}
-			}
 			if err == nil && !depHold && p.lands() && (isDispatch(decision) || decision.Action == ActionJudge) {
 				fork = item.Delivery.ActiveFork()
 				allowSelf := work.Ready || decision.WorkflowRestart || decision.Action == ActionJudge
 				forkHolder, _ = p.forkHeldByItem(fork, item.ItemID, allowSelf)
 			}
-			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" && pathHolder == "" {
+			if err == nil && (work.LaneReleased || laneOut || migratePoolLane) && !waiting && !ownerNextNode && !depHold && decision.Action != ActionHold && forkHolder == "" {
 				if detachedNode {
 					// A released first node has no staged state to resume. Keep the
 					// selected request, but stage it fresh on the newly assigned lane.
@@ -1525,8 +1514,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				// An answer-and-check workflow runs while its item is blocked on the conflict
 				// it answers; that is not a reason to release it.
 				conflictLive := work.Decision.BlockConflict != nil && item.State == def.Blocked && p.conflicts[item.ItemID].WaitingOn == "design"
-				invalid := ownerNextNode || (item.State != def.Ready && !conflictLive) || p.questionState(item).reason != "" ||
-					(pathHolder != "" && work.Ready && heldAfterCommit(item, work))
+				invalid := ownerNextNode || (item.State != def.Ready && !conflictLive) || p.questionState(item).reason != ""
 				// The persisted graph, including source digests, owns this attempt.
 				// Editing its source does not invalidate or replace an in-flight node, and
 				// neither does an edit to the item's block or fence: the owner ruled on
@@ -1561,11 +1549,6 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 							decision = work.Decision
 							decision.From = "running"
 							decision.Action, decision.Reason, decision.To = ActionSettle, "workflow-invalidated", "held"
-							if pathHolder != "" && work.Ready && heldAfterCommit(item, work) {
-								// The earlier stage's commit is pinned and its lane released, so
-								// the held item occupies no idle lane while it waits on the path.
-								decision.Reason = "workflow-path-held"
-							}
 							decision.WorkflowRelease = true
 							identifyDecision(&decision)
 						}
@@ -1579,13 +1562,6 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			}
 			if err != nil {
 				return nil, nil, readFailure(err)
-			}
-			if holder, paths := p.candidatePathHolder(item, work); holder != "" && decision.Action == ActionJudge && !decision.WorkflowRelease {
-				// A higher-placed or open-fixer mover took a file this waiting candidate
-				// holds: the judgment waits, and resumes once the mover stops.
-				decision.From, decision.To = "candidate", ""
-				decision.Action, decision.Reason, decision.DeferredBy, decision.ContendedPaths = ActionHold, ReasonPathHeld, holder, paths
-				identifyDecision(&decision)
 			}
 			if p.pausedBlocked[item.ItemID] && (decision.Action == ActionSettle || decision.Action == ActionJudge) && !decision.WorkflowRelease {
 				from := "running"
@@ -1623,10 +1599,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonForkHeld, DeferredBy: forkHolder}
 				identifyDecision(&decision)
 			}
-			if pathHolder != "" && isDispatch(decision) {
-				decision = Decision{ItemID: item.ItemID, Attempt: decision.Attempt, From: "held", Action: ActionHold, Reason: ReasonPathHeld, DeferredBy: pathHolder, ContendedPaths: contended}
-				identifyDecision(&decision)
-			} else if !(work.LaneReleased || laneOut || migratePoolLane) && (isDispatch(decision) || decision.Action == ActionJudge) && !decision.WorkflowRelease {
+			if !(work.LaneReleased || laneOut || migratePoolLane) && (isDispatch(decision) || decision.Action == ActionJudge) && !decision.WorkflowRelease {
 				if exclReason, exclDeferred := p.exclusiveStartHold(item.ItemID, item.Exclusive); exclReason != "" {
 					from := "running"
 					if decision.Action == ActionJudge {
@@ -1641,13 +1614,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						runKey = decision.RunRequest.RunID
 					}
 					p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
-					if isDispatch(decision) && p.writesRepo(decision) && len(claim) > 0 {
-						p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, claim)
-					}
 				}
-			} else if isDispatch(decision) && p.writesRepo(decision) && len(claim) > 0 {
-				// A dispatch that kept its lane and backend claims every path at once.
-				p.livePaths.Add(pathclaims.Holder{Item: item.ItemID, Live: true, Order: idx}, claim)
 			}
 			if detachedNode && decision.Action == ActionHold {
 				// The recorded lane is historical, not a reservation for the waiting node.
@@ -3126,20 +3093,6 @@ func (p *planner) movingWork(itemID string, work *pendingWork, waiting bool) boo
 	return !work.Ready && !work.Orphaned && !waiting && !p.pausedBlocked[itemID] && p.pausedReserved[itemID] == ""
 }
 
-// candidatePathHolder answers the live item that holds a file a waiting candidate's
-// judgment would land, with the overlapping files, or "" when none does.
-func (p *planner) candidatePathHolder(it itemRow, work *pendingWork) (string, []string) {
-	if work == nil || work.Candidate == nil || work.Done || work.Examining || work.Examiner != nil || p.livePaths == nil {
-		return "", nil
-	}
-	claim := p.ownPaths[it.ItemID]
-	if len(claim) == 0 {
-		c := work.Candidate
-		claim = pathclaims.CandidatePaths(p.root, c.BaseSHA, c.HeadSHA, work.ConflictPaths)
-	}
-	return p.livePaths.Contended(it.ItemID, -1, claim)
-}
-
 // staticClaims is Sources 2 and 3 for one dispatch: the Markdown files a conflict-design
 // run answers, or the document a comment, mirrored design or design/docs dispatch edits,
 // known from the item before any lane is allocated. A build dispatch claims none.
@@ -3174,32 +3127,6 @@ func (p *planner) declaredClaims(it itemRow, d Decision) []string {
 // conflict-design target) names a file the item's work edits, so only its classifier can.
 func (p *planner) unanchored(it itemRow) bool {
 	return p.tick.ClassifyUnanchored && len(p.ownPaths[it.ItemID]) == 0 && len(p.staticClaims(it, Decision{})) == 0
-}
-
-// heldAfterCommit answers whether a path hold on this ready node of a multi-write
-// workflow (several write nodes, or a both delivery) follows a stage that already
-// committed: its lane then holds work and must be pinned and released, not occupied.
-func heldAfterCommit(it itemRow, work *pendingWork) bool {
-	d := work.Decision
-	if d.Workflow == nil || d.NodeIndex <= 0 || d.NodeBaseSHA == "" || d.NodeBaseSHA == work.BaseSHA {
-		return false
-	}
-	writes := 0
-	for _, s := range d.Workflow.Stages {
-		if s.Access == "write" {
-			writes++
-		}
-	}
-	return writes > 1 || it.Delivery.Kind == "both"
-}
-
-// writesRepo answers whether the dispatch is a writing run: a workflow stage with write
-// access, or a run outside a workflow.
-func (p *planner) writesRepo(d Decision) bool {
-	if d.Workflow == nil {
-		return true
-	}
-	return d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) && d.Workflow.Stages[d.NodeIndex].Access == "write"
 }
 
 // forkHeldBy finds the live or planned holder. A continuing node may reuse its
