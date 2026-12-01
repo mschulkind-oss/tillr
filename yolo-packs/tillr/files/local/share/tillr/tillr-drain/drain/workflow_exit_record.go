@@ -457,13 +457,31 @@ func (l *Loop) stampMirroredDesignBuiltOnNoChange(ctx context.Context, d Decisio
 		return false, Candidate{}, err
 	}
 	updated, changed := stampDesignStageBuilt(raw)
+	planPath := strings.TrimSuffix(docPath, ".md") + "-plan.md"
+	planFullPath := filepath.Join(c.Worktree, filepath.FromSlash(planPath))
+	planUpdated, planChanged := []byte(nil), false
+	if planRaw, planErr := os.ReadFile(planFullPath); planErr == nil {
+		planUpdated, planChanged = stampDesignStageBuilt(planRaw)
+	} else if !os.IsNotExist(planErr) {
+		return false, Candidate{}, planErr
+	}
 	var stampHead string
-	if changed {
-		if err := os.WriteFile(fullPath, updated, 0o644); err != nil {
-			return false, Candidate{}, err
+	if changed || planChanged {
+		if changed {
+			if err := os.WriteFile(fullPath, updated, 0o644); err != nil {
+				return false, Candidate{}, err
+			}
+			if _, err := l.git(ctx, c.Worktree, "add", "--", docPath); err != nil {
+				return false, Candidate{}, err
+			}
 		}
-		if _, err := l.git(ctx, c.Worktree, "add", "--", docPath); err != nil {
-			return false, Candidate{}, err
+		if planChanged {
+			if err := os.WriteFile(planFullPath, planUpdated, 0o644); err != nil {
+				return false, Candidate{}, err
+			}
+			if _, err := l.git(ctx, c.Worktree, "add", "--", planPath); err != nil {
+				return false, Candidate{}, err
+			}
 		}
 		if _, err := l.git(ctx, c.Worktree, "commit", "-m", "docs: mark "+docPath+" built"); err != nil {
 			return false, Candidate{}, err

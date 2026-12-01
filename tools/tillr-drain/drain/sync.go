@@ -652,3 +652,119 @@ func (l *Loop) recordSyncRefused(ctx context.Context, tip string, err error) {
 	}
 	l.recordSettingsEvent(ctx, alarms.SyncRefusedKind, tip, map[string]any{"detail": detail})
 }
+
+// syncPostLanding synchronously updates item-design-<slug> and companion-plan items
+// before the next planner pass when a trunk landing touches a design document, a
+// companion plan, or a configured roadmap.
+func (l *Loop) syncPostLanding(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) {
+	if l.nonLanding || candidate.BaseRef != "" || l.cfg.Root == "" || l.cfg.Store == "" {
+		return
+	}
+	changedPaths := l.landedChangedPaths(ctx, candidate, trunkAfter)
+	if len(changedPaths) == 0 {
+		return
+	}
+	roadmaps := map[string]bool{
+		"docs/roadmap.md":       true,
+		"docs/tillr/roadmap.md": true,
+	}
+	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
+		for _, r := range ps.syncRoadmaps() {
+			roadmaps[filepath.ToSlash(filepath.Clean(r))] = true
+		}
+	}
+	var itemSeat string
+	knownDocs := map[string]bool{}
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		_ = r.QueryRow(`SELECT COALESCE(seat, '') FROM items WHERE item_id = ?`, candidate.ItemID).Scan(&itemSeat)
+		rows, err := r.Query(`SELECT DISTINCT design_doc FROM items WHERE design_doc != ''`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var doc string
+			if err := rows.Scan(&doc); err != nil {
+				return err
+			}
+			docPath, _, _ := strings.Cut(doc, "#")
+			docPath = filepath.ToSlash(filepath.Clean(docPath))
+			if docPath != "" && docPath != "." {
+				knownDocs[docPath] = true
+			}
+		}
+		return rows.Err()
+	})
+	var relevant bool
+	var designDocs []string
+	for _, p := range changedPaths {
+		clean := filepath.ToSlash(filepath.Clean(p))
+		if !strings.HasSuffix(clean, ".md") {
+			continue
+		}
+		isDesign := strings.HasPrefix(clean, "docs/design/") && !strings.HasSuffix(clean, "-plan.md") && !roadmaps[clean]
+		if isDesign || strings.HasSuffix(clean, "-plan.md") || roadmaps[clean] || knownDocs[clean] {
+			relevant = true
+		}
+		if isDesign {
+			designDocs = append(designDocs, clean)
+		}
+	}
+	if !relevant {
+		return
+	}
+
+	l.actors.SyncMu.Lock()
+	defer l.actors.SyncMu.Unlock()
+
+	if itemSeat == "design" && !strings.HasPrefix(candidate.ItemID, "item-design-") && !item.IsCommentItem(candidate.ItemID) && len(designDocs) > 0 {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			l.reportf("loop: post-landing design sync open store: %v\n", err)
+		} else {
+			for _, docPath := range designDocs {
+				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+					_, err := item.SyncDesignLanding(ctx, tx, item.SyncDesignLandingInput{
+						Root:         l.cfg.Root,
+						DocPath:      docPath,
+						OriginItemID: candidate.ItemID,
+						At:           l.cfg.Now().UTC(),
+						QuestionsCmd: l.cfg.QuestionsCmd,
+					})
+					return err
+				}); err != nil {
+					l.reportf("loop: post-landing design sync for %s (%s): %v\n", candidate.ItemID, docPath, err)
+				}
+			}
+			_ = s.Close()
+		}
+	}
+
+	if _, err := l.refreshDocuments(ctx, result); err != nil {
+		l.reportf("loop: post-landing document sync: %v\n", err)
+	} else {
+		_, _ = l.refreshSyncPlannerCaches(ctx)
+	}
+	l.actors.DocsGen.Add(1)
+	l.signalPassWake()
+}
+
+func (l *Loop) landedChangedPaths(ctx context.Context, candidate Candidate, trunkAfter string) []string {
+	var out string
+	var err error
+	if trunkAfter != "" {
+		out, err = l.git(ctx, l.cfg.Root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", trunkAfter)
+	} else if candidate.Worktree != "" && candidate.BaseSHA != "" && candidate.HeadSHA != "" {
+		out, err = l.git(ctx, candidate.Worktree, "diff", "--name-only", candidate.BaseSHA, candidate.HeadSHA)
+	}
+	if err != nil || strings.TrimSpace(out) == "" {
+		return nil
+	}
+	var paths []string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			paths = append(paths, line)
+		}
+	}
+	return paths
+}

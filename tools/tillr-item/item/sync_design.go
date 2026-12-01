@@ -266,7 +266,10 @@ func companionCandidates(rd routedDesigns, held map[string]storedState, finished
 		add(target)
 	}
 	for id, st := range held {
-		if !isDesignItemID(id) || finished(st.state) || st.designDoc == "" {
+		if !isDesignItemID(id) || st.designDoc == "" {
+			continue
+		}
+		if finished(st.state) && !(st.filedBy == DesignLandingFiler && st.state == "landed") {
 			continue
 		}
 		target, _, _ := strings.Cut(st.designDoc, "#")
@@ -317,9 +320,21 @@ func designIndexNeeded(rd routedDesigns, held map[string]storedState, finished f
 
 	hasUnfinishedDesignItem := false
 	for id, st := range held {
-		if isDesignItemID(id) && !finished(st.state) {
+		if !isDesignItemID(id) {
+			continue
+		}
+		if !finished(st.state) {
 			hasUnfinishedDesignItem = true
 			break
+		}
+		if st.filedBy == DesignLandingFiler && st.state == "landed" && st.designDoc != "" {
+			target, _, _ := strings.Cut(st.designDoc, "#")
+			if doc, ok := rd.byPath[path.Clean(target)]; ok {
+				if stage := designStage(doc.Content); stage != "BUILT" && stage != "CURRENT" {
+					hasUnfinishedDesignItem = true
+					break
+				}
+			}
 		}
 	}
 
@@ -453,17 +468,22 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 	var unroutedIDs []string
 	var standaloneTargets []string
 	for id, st := range held {
-		if !isDesignItemID(id) || finished(st.state) {
+		if !isDesignItemID(id) {
 			continue
 		}
 		target, _, _ := strings.Cut(st.designDoc, "#")
 		target = path.Clean(target)
 		if !routed[target] {
 			if _, onDisk := byPath[target]; onDisk && st.filedBy == DesignLandingFiler {
-				standaloneTargets = append(standaloneTargets, target)
+				if !finished(st.state) || st.state == "landed" {
+					standaloneTargets = append(standaloneTargets, target)
+				}
 				continue
 			}
-			unroutedIDs = append(unroutedIDs, id)
+			if !finished(st.state) {
+				unroutedIDs = append(unroutedIDs, id)
+			}
+			continue
 		}
 	}
 	sort.Strings(unroutedIDs)
@@ -484,16 +504,29 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if err != nil {
 			return out, Externalf("index-unreadable: %v", err)
 		}
+		stored, found, err := storedItem(r, id)
+		if err != nil {
+			return out, err
+		}
+		if !found {
+			continue
+		}
 		if role == vantage.StageRoleBuilt || role == vantage.StageRoleDone {
-			out.resolves = append(out.resolves, designMirrorTransition{
-				id:      id,
-				toState: "resolved-elsewhere",
-				receipt: MoveReceipt{
-					ResolvesVia: "doc:" + target,
-					By:          "tillr-item/sync",
-					Reason:      "design stage reached " + role,
-				},
-			})
+			if !finished(stored.State) {
+				out.resolves = append(out.resolves, designMirrorTransition{
+					id:      id,
+					toState: "resolved-elsewhere",
+					receipt: MoveReceipt{
+						ResolvesVia: "doc:" + target,
+						By:          "tillr-item/sync",
+						Reason:      "design stage reached " + role,
+					},
+				})
+			}
+			continue
+		}
+		if frozenStates[stored.State] {
+			out.unchanged = append(out.unchanged, id)
 			continue
 		}
 		unanswered, err := index.DesignUnansweredQuestions(target)
@@ -504,11 +537,26 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		if role == vantage.StageRoleReady && len(unanswered) == 0 {
 			seat = "plan"
 		}
-		stored, found, err := storedItem(r, id)
-		if err != nil {
-			return out, err
-		}
-		if !found {
+		if d.IsFinished(stored.State) {
+			desired := stored
+			desired.Seat = seat
+			desired.State = d.Ready
+			desired.Criteria = append([]criterion(nil), stored.Criteria...)
+			for i := range desired.Criteria {
+				desired.Criteria[i].State = ""
+			}
+			out.updates = append(out.updates, designMirrorTransition{
+				id:          id,
+				toState:     d.Ready,
+				isReopen:    true,
+				applyUpdate: true,
+				payload:     desired,
+				receipt: MoveReceipt{
+					By:             "tillr-item/sync",
+					Reason:         fmt.Sprintf("design %s has outstanding stage %q", target, role),
+					reopenFinished: true,
+				},
+			})
 			continue
 		}
 		if judgedCriterion(stored) == "" && stored.Seat != seat {

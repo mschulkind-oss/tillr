@@ -5223,6 +5223,7 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		l.reportf("loop: landed %s (%s)\n", candidate.ItemID, candidate.HeadSHA)
 	}
 	l.reportInheritedDrift(ctx, candidate)
+	l.syncPostLanding(ctx, candidate, landed.TrunkAfter, result)
 	return "", true, nil
 }
 

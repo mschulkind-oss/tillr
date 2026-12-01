@@ -159,7 +159,9 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 			if readErr != nil {
 				return false, readErr
 			}
-			if !isRequest && !alreadyRetired && !strings.HasPrefix(candidate.ItemID, "item-design-") && bodyRef != "" {
+			bodyDoc, _, _ := strings.Cut(bodyRef, "#")
+			isCompanionPlanTask := strings.HasSuffix(filepath.ToSlash(filepath.Clean(bodyDoc)), "-plan.md")
+			if !isRequest && !alreadyRetired && !strings.HasPrefix(candidate.ItemID, "item-design-") && !isCompanionPlanTask && bodyRef != "" {
 				c := item.Conflict{
 					ConflictID:      "conflict-" + candidate.RunID,
 					ItemID:          candidate.ItemID,

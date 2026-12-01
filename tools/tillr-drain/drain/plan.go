@@ -2779,11 +2779,36 @@ func (p *planner) questionState(item itemRow) questionState {
 			if question, ok := firstUnanswered(withoutQuestions(designUnanswered, p.publishedForOthers(item))); ok {
 				return p.openDesignState(item, question)
 			}
-			return questionState{}
+			return p.decidedDesignState(item)
 		}
 	}
 	if question, ok := firstUnanswered(withoutQuestions(answer.Questions, p.publishedForOthers(item))); checkQuestions && ok {
 		return questionState{reason: ReasonQuestionOpen, questionID: question.ID}
+	}
+	if checkQuestions && strings.HasPrefix(item.ItemID, "item-design-") {
+		return p.decidedDesignState(item)
+	}
+	return questionState{}
+}
+
+// decidedDesignState holds a zero-question DECIDED design on `waits-on-pieces` while its
+// companion plan is current and at least one companion task `item-<slug>-*` is unfinished.
+// Once all companion tasks finish, the hold clears so the design item dispatches its
+// completion `plan` pass.
+func (p *planner) decidedDesignState(item itemRow) questionState {
+	if !p.companionPlanCurrent(item.DesignDoc) {
+		return questionState{}
+	}
+	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
+	finished := p.rules().Finished
+	for _, row := range p.items {
+		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
+			continue
+		}
+		if slices.Contains(finished, row.State) {
+			continue
+		}
+		return questionState{reason: ReasonWaitsOnPieces}
 	}
 	return questionState{}
 }
@@ -3326,6 +3351,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 		return false
 	}
 	if p.answeredRewriteRuns[p.latest[itemID]] {
+		return false
+	}
+	if p.history.reopenedAfterRun[itemID] {
 		return false
 	}
 	return len(p.priors[itemID]) > 0 || !p.history.known[itemID] || p.history.ranBefore[itemID]
@@ -5027,6 +5055,10 @@ func activeLeasesExcept(r *store.Reader, now time.Time, lanes []string, exceptLa
 type runHistory struct {
 	known     map[string]bool
 	ranBefore map[string]bool
+	// verdictsWithdrawnSeq tracks the latest VerdictsWithdrawnKind event seq per item.
+	verdictsWithdrawnSeq map[string]int64
+	// reopenedAfterRun is true when an item's verdicts were withdrawn (reopened) after its last in-progress seq.
+	reopenedAfterRun map[string]bool
 	// waitReleases binds the last fulfilled named wait to the run it answered.
 	waitReleases map[string]string
 	// judged is every run the gate answered a `gate.verdict` for. It is the evidence a
@@ -5062,7 +5094,7 @@ type runHistory struct {
 // Item-object state writes are recognized by the state in their payload, regardless of
 // kind. Other evidence (including a wait release without a state) is folded by kind.
 func readRunHistory(r *store.Reader) (runHistory, error) {
-	events, err := r.EventsOfKind(0, GateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind, missingWorktreeSettledKind, workflowReleasedKind)
+	events, err := r.EventsOfKind(0, GateVerdictKind, RefusalKind, callOffered, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -5080,7 +5112,7 @@ func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHisto
 	objectIDs := make([]string, 0, len(itemIDs)+len(runIDs))
 	objectIDs = append(objectIDs, itemIDs...)
 	objectIDs = append(objectIDs, runIDs...)
-	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind, missingWorktreeSettledKind, workflowReleasedKind)
+	events, err := r.EventsForObjects(0, objectIDs, GateVerdictKind, RefusalKind, obstacles.HeldKind, item.WaitReleasedKind, item.VerdictsWithdrawnKind, missingWorktreeSettledKind, workflowReleasedKind)
 	if err != nil {
 		return runHistory{}, readFailure(err)
 	}
@@ -5155,6 +5187,7 @@ func readRunHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (runHisto
 func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, error) {
 	history := runHistory{
 		known: map[string]bool{}, ranBefore: map[string]bool{}, judged: map[string]bool{}, waitReleases: map[string]string{},
+		verdictsWithdrawnSeq: map[string]int64{}, reopenedAfterRun: map[string]bool{},
 		refusals: map[string]string{}, judgeHolds: map[string]string{}, gateResults: map[string]string{},
 		endings: map[string]refusalPayload{}, obstacleCalls: map[string]*WorkerSession{}, judgeWriters: map[string]string{}, obstacleEndings: map[string]obstacles.Hold{},
 		missingWorktreeSettled: map[string]bool{},
@@ -5239,6 +5272,10 @@ func foldRunHistoryEvents(r *store.Reader, events []event.Event) (runHistory, er
 			history.waitReleases[*e.ObjectID] = release.RunID
 			continue
 		}
+		if e.Kind == item.VerdictsWithdrawnKind {
+			history.verdictsWithdrawnSeq[*e.ObjectID] = e.Seq
+			continue
+		}
 	}
 	if len(obstacleRunIDs) > 0 {
 		if err := populateObstacleCallBackends(r, obstacleRunIDs, history.obstacleCalls); err != nil {
@@ -5295,7 +5332,7 @@ func populateObstacleCallBackends(r *store.Reader, runIDs []string, calls map[st
 
 func readItemStateHistory(r *store.Reader, history *runHistory) error {
 	rows, err := r.Query(`SELECT object_id,
- MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN 1 ELSE 0 END)
+ MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN seq ELSE 0 END)
  FROM events
  WHERE object_id IN (SELECT item_id FROM items)
   AND object_type = 'item'
@@ -5309,6 +5346,7 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 			if selErr != nil {
 				return selErr
 			}
+			ranSeqs := map[string]int64{}
 			for _, e := range events {
 				if e.ObjectType != "item" || e.ObjectID == nil {
 					continue
@@ -5322,6 +5360,14 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 				history.known[*e.ObjectID] = true
 				if payload.State == StateInProgress {
 					history.ranBefore[*e.ObjectID] = true
+					if e.Seq > ranSeqs[*e.ObjectID] {
+						ranSeqs[*e.ObjectID] = e.Seq
+					}
+				}
+			}
+			for id, wSeq := range history.verdictsWithdrawnSeq {
+				if wSeq > ranSeqs[id] {
+					history.reopenedAfterRun[id] = true
 				}
 			}
 			return nil
@@ -5331,13 +5377,16 @@ func readItemStateHistory(r *store.Reader, history *runHistory) error {
 	defer rows.Close()
 	for rows.Next() {
 		var itemID string
-		var ran int
-		if err := rows.Scan(&itemID, &ran); err != nil {
+		var ranSeq int64
+		if err := rows.Scan(&itemID, &ranSeq); err != nil {
 			return err
 		}
 		history.known[itemID] = true
-		if ran != 0 {
+		if ranSeq != 0 {
 			history.ranBefore[itemID] = true
+		}
+		if history.verdictsWithdrawnSeq[itemID] > ranSeq {
+			history.reopenedAfterRun[itemID] = true
 		}
 	}
 	return rows.Err()
@@ -5361,7 +5410,7 @@ func readItemStateHistoryForItems(r *store.Reader, itemIDs []string, history *ru
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
 		rows, err := r.Query(`SELECT object_id,
- MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN 1 ELSE 0 END)
+ MAX(CASE WHEN json_extract(payload, '$.state') = ? THEN seq ELSE 0 END)
  FROM events
  WHERE object_id IN (`+placeholders+`)
   AND object_type = 'item'
@@ -5374,14 +5423,17 @@ func readItemStateHistoryForItems(r *store.Reader, itemIDs []string, history *ru
 		}
 		for rows.Next() {
 			var id string
-			var ran bool
-			if err := rows.Scan(&id, &ran); err != nil {
+			var ranSeq int64
+			if err := rows.Scan(&id, &ranSeq); err != nil {
 				rows.Close()
 				return err
 			}
 			history.known[id] = true
-			if ran {
+			if ranSeq != 0 {
 				history.ranBefore[id] = true
+			}
+			if history.verdictsWithdrawnSeq[id] > ranSeq {
+				history.reopenedAfterRun[id] = true
 			}
 		}
 		if err := rows.Err(); err != nil {
