@@ -836,6 +836,24 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   in slice `B4` waits on
   [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
 
+- **Load-invariant test-budget targets and machine-readable slowness profiling**
+  ([design](../design/load-invariant-test-budgets-and-slowness-profiling.md)). Listed here unplaced
+  until the owner sets its roadmap order above, and settled under designer's decisions
+  [`D-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB1) through
+  [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6) from a
+  2026-12-01 operator request (which the owner may overturn). Evaluates kernel process-tree CPU
+  accounting (`perf_event_open`, cgroup v2 `cpu.stat`, `/proc` fallback) and structural proxies
+  (explicit sleeps, redundant `go build` subprocesses, serial vs. parallel tests), specifies
+  repo-configurable `test_budgets` in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json),
+  defines `gate.slowness-profile.json` and `tillr-trace slow` (with `tillr-view` as a thin view),
+  and separates load-invariant candidate gate pressure from deduplicated `slow-check-<slug>` drift
+  maintenance filing. Slices `TB-B1` through `TB-B3` (CPU timing propagation, cgroup v2 `cpu.stat`,
+  `gate.slowness-profile.json`, `tillr-trace slow`, and `tillr-view` projection) wait on no open
+  question once placed; `TB-B4` (policy parsing and pre-merge checks), `TB-B5` (drift maintenance
+  filing), and `TB-B6` (repo baseline and initial targets) wait on
+  [`OQ-TB1`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB1) through
+  [`OQ-TB4`](../design/load-invariant-test-budgets-and-slowness-profiling.md#OQ-TB4).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
