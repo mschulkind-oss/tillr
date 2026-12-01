@@ -1115,3 +1115,63 @@ func (s *verifyPreflightSteps) Run(ctx context.Context, req run.Request) (run.Re
 	}
 	return s.noSplitReportSteps.Run(ctx, req)
 }
+
+func TestShippedWorkflowsBoundTestRuns(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	load := func(name string) Workflow {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, "config/tillr/workflows", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var w Workflow
+		if err := json.Unmarshal(raw, &w); err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	stageByID := func(w Workflow, id string) WorkflowStage {
+		t.Helper()
+		for _, s := range w.Stages {
+			if s.ID == id {
+				return s
+			}
+		}
+		t.Fatalf("%s: missing stage %q", w.Name, id)
+		return WorkflowStage{}
+	}
+
+	planned := load("planned-build@v1.json")
+	work := stageByID(planned, "work")
+	verify := stageByID(planned, "verify")
+	scoutBuild := load("scout-then-build@v1.json")
+	scoutWork := stageByID(scoutBuild, "work")
+
+	for _, tc := range []struct {
+		name   string
+		prompt string
+		wants  []string
+	}{
+		{
+			name:   "planned-build work",
+			prompt: work.Prompt,
+			wants:  []string{"go test", "-timeout", "small batches"},
+		},
+		{
+			name:   "planned-build verify",
+			prompt: verify.Prompt,
+			wants:  []string{"go test", "-timeout", "small batches", "tests the criteria name", "already red on the base commit"},
+		},
+		{
+			name:   "scout-then-build work",
+			prompt: scoutWork.Prompt,
+			wants:  []string{"go test", "-timeout", "small batches"},
+		},
+	} {
+		for _, want := range tc.wants {
+			if !strings.Contains(tc.prompt, want) {
+				t.Errorf("%s prompt missing %q:\n%s", tc.name, want, tc.prompt)
+			}
+		}
+	}
+}
