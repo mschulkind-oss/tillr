@@ -271,9 +271,13 @@ func requestFace(args []string) int {
 	seat := fs.String("seat", "", "the seat that runs the request")
 	workflow := fs.String("workflow", "", "the workflow the run belongs to")
 	node := fs.String("node", "", "the workflow node the run executes")
+	attempt := fs.Int("attempt", 0, "the 1-based item attempt number (0 omits attempt)")
 	now := fs.String("now", "", "the injected clock, RFC 3339")
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if *attempt < 0 {
+		return fail(run.Usagef("--attempt %d must be zero or a positive integer", *attempt))
 	}
 	if *policyPath == "" || *itemID == "" || *laneID == "" || *runID == "" {
 		return fail(run.Usagef("request needs --policy <policy.json>, --item <id>, --lane <lane-id> and --run <id>"))
@@ -309,6 +313,7 @@ func requestFace(args []string) int {
 	req.Seat = *seat
 	req.Workflow = *workflow
 	req.Node = *node
+	req.Attempt = *attempt
 	env, err := run.RequestRecord(
 		req,
 		record.Producer{System: record.System, Utility: run.Utility, Version: run.Version}, at)

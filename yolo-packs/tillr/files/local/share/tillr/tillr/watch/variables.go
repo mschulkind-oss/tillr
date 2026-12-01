@@ -154,7 +154,7 @@ func extractVariables(r Rule, subjectKey string, c *condition) map[string]string
 			continue
 		}
 		if newestLookup != nil {
-			if s, ok := newestLookup(v.path).(string); ok && s != "" {
+			if s, ok := formatEventScalar(newestLookup(v.path)); ok && s != "" {
 				out[v.name] = s
 			}
 		}

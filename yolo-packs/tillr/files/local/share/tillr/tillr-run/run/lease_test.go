@@ -542,3 +542,64 @@ func TestReleaseRefusesTheShapesTheDesignRefuses(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimLeaseRecordsAttemptAndOmitsZeroAndRefusesNegative(t *testing.T) {
+	s, _ := leaseFixture(t)
+	start := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{
+			RunID: "run_att_5", ItemID: "item_042", Attempt: 5,
+			LaneID: "lane_001", Backend: "muse", Command: []string{"/bin/true"}, WorkingDir: ".",
+		}, "lane_001", start)
+		return err
+	}); err != nil {
+		t.Fatalf("ClaimLease attempt=5 failed: %v", err)
+	}
+
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{
+			RunID: "run_att_0", ItemID: "", Attempt: 0,
+			LaneID: "lane_002", Backend: "muse", Command: []string{"/bin/true"}, WorkingDir: ".",
+		}, "lane_002", start)
+		return err
+	}); err != nil {
+		t.Fatalf("ClaimLease attempt=0 failed: %v", err)
+	}
+
+	err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{
+			RunID: "run_att_neg", ItemID: "item_042", Attempt: -2,
+			LaneID: "lane_003", Backend: "muse", Command: []string{"/bin/true"}, WorkingDir: ".",
+		}, "lane_003", start)
+		return err
+	})
+	if code := run.ExitCode(err); code != 2 {
+		t.Fatalf("ClaimLease attempt=-2 exit code = %d, want 2: %v", code, err)
+	}
+
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		readPayload := func(laneID string) map[string]any {
+			var raw []byte
+			if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='lane' AND object_id=? ORDER BY seq DESC LIMIT 1`, run.AllocateKind, laneID).Scan(&raw); err != nil {
+				t.Fatalf("reading run.allocate for %s: %v", laneID, err)
+			}
+			var m map[string]any
+			if err := json.Unmarshal(raw, &m); err != nil {
+				t.Fatalf("unmarshaling payload for %s: %v", laneID, err)
+			}
+			return m
+		}
+		p5 := readPayload("lane_001")
+		if got, ok := p5["attempt"].(float64); !ok || got != 5 {
+			t.Fatalf("lane_001 run.allocate attempt = %v, want 5", p5["attempt"])
+		}
+		p0 := readPayload("lane_002")
+		if _, present := p0["attempt"]; present {
+			t.Fatalf("lane_002 run.allocate attempt unexpectedly present: %v", p0["attempt"])
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

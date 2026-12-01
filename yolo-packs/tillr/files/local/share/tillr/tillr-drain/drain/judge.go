@@ -482,6 +482,11 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					req.Workflow = binding.Workflow
 					req.NodeID = binding.EvaluatorNode
 					req.Node = "judge"
+					if c.Request != nil && c.Request.Attempt > 0 {
+						req.Attempt = c.Request.Attempt
+					} else if attempt := attemptFromRunID(c.ItemID, c.RunID); attempt > 0 {
+						req.Attempt = attempt
+					}
 				}
 			}
 			if req == nil {

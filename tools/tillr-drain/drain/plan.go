@@ -2480,6 +2480,9 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 	if req == nil {
 		return
 	}
+	if d.Attempt > 0 {
+		req.Attempt = d.Attempt
+	}
 	if wf := d.workflowRef(); wf != "" {
 		req.Workflow = wf
 	}

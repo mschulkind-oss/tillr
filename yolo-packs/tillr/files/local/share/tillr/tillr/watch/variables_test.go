@@ -157,14 +157,30 @@ receiver = "foreground"
 			t.Fatalf("updated sqlite variables_json = %v, want %v", got, want)
 		}
 
-		// Non-string node field omits node from variables_json.
+		// Numeric scalar node field formats via formatEventScalar in variables_json.
 		now = now.Add(10 * time.Second)
 		watchFact(t, s, now, `{"detail":{"item-id":"it-1","node":42}}`)
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := readVarsJSON("it-1"), map[string]string{"item": "it-1"}; !maps.Equal(got, want) {
-			t.Fatalf("non-string field sqlite variables_json = %v, want %v", got, want)
+		if got, want := readVarsJSON("it-1"), map[string]string{"item": "it-1", "node": "42"}; !maps.Equal(got, want) {
+			t.Fatalf("scalar number field sqlite variables_json = %v, want %v", got, want)
+		}
+
+		// Non-scalar node field omits node from variables_json.
+		for _, body := range []string{
+			`{"detail":{"item-id":"it-1","node":["a"]}}`,
+			`{"detail":{"item-id":"it-1","node":{"k":"v"}}}`,
+			`{"detail":{"item-id":"it-1","node":null}}`,
+		} {
+			now = now.Add(10 * time.Second)
+			watchFact(t, s, now, body)
+			if _, err := e.EvaluateRules(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := readVarsJSON("it-1"), map[string]string{"item": "it-1"}; !maps.Equal(got, want) {
+				t.Fatalf("non-scalar field (%s) sqlite variables_json = %v, want %v", body, got, want)
+			}
 		}
 
 		// Missing node field on new subject omits node and expands {{var.node}} to "unknown".
@@ -214,7 +230,7 @@ receiver = "foreground"
 			t.Fatalf("updated memEpisode vars = %+v", st.Alerts)
 		}
 
-		// Non-string / missing field omits node.
+		// Boolean scalar node field formats via formatEventScalar.
 		t0 = t0.Add(10 * time.Second)
 		src.append("watch-test.fact", t0, map[string]any{"detail": map[string]any{"item-id": "mem-1", "node": true}})
 		if _, err := e.EvaluateRules(ctx); err != nil {
@@ -224,8 +240,22 @@ receiver = "foreground"
 		if err != nil {
 			t.Fatal(err)
 		}
+		if len(st.Alerts) != 1 || !maps.Equal(st.Alerts[0].Vars, map[string]string{"item": "mem-1", "node": "true"}) {
+			t.Fatalf("boolean scalar field memEpisode vars = %+v", st.Alerts)
+		}
+
+		// Non-scalar / missing field omits node.
+		t0 = t0.Add(10 * time.Second)
+		src.append("watch-test.fact", t0, map[string]any{"detail": map[string]any{"item-id": "mem-1", "node": []any{"a"}}})
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		st, err = e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(st.Alerts) != 1 || !maps.Equal(st.Alerts[0].Vars, map[string]string{"item": "mem-1"}) {
-			t.Fatalf("non-string field memEpisode vars = %+v", st.Alerts)
+			t.Fatalf("non-scalar field memEpisode vars = %+v", st.Alerts)
 		}
 	})
 }

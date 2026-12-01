@@ -1029,6 +1029,9 @@ func (ep episode) reopenCause(r Rule, now time.Time, newest observation, lagPair
 			}
 			return ""
 		}
+		if len(r.When.Fingerprint) > 0 && newest.hasFingerprintScalar {
+			return ""
+		}
 		settledSeq := ep.last
 		if ep.settledSeq.Valid {
 			settledSeq = ep.settledSeq.Int64

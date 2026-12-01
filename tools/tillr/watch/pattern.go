@@ -21,28 +21,56 @@ type observation struct {
 	Kind  string `json:"kind"`
 	Value *any   `json:"value,omitempty"`
 
-	fingerprint string           // internal cause facts; not part of the timeline bundle
-	distinct    string           // internal distinct_by value; not part of the timeline bundle
-	lookup      func(string) any // internal event field lookup; not part of the timeline bundle
+	fingerprint          string           // internal cause facts; not part of the timeline bundle
+	hasFingerprintScalar bool             // true when at least one fingerprinted field resolved to a supported non-nil scalar
+	distinct             string           // internal distinct_by value; not part of the timeline bundle
+	lookup               func(string) any // internal event field lookup; not part of the timeline bundle
 }
 
 func fingerprint(names []string, lookup func(string) any) string {
+	fp, _ := fingerprintWithScalar(names, lookup)
+	return fp
+}
+
+func fingerprintWithScalar(names []string, lookup func(string) any) (string, bool) {
 	if len(names) == 0 {
-		return ""
+		return "", false
 	}
 	h := sha256.New()
+	hasScalar := false
 	for _, name := range names {
-		if s, ok := lookup(name).(string); ok {
+		v := lookup(name)
+		switch x := v.(type) {
+		case string:
 			var header [9]byte
 			header[0] = 1
-			binary.BigEndian.PutUint64(header[1:], uint64(len(s)))
+			binary.BigEndian.PutUint64(header[1:], uint64(len(x)))
 			h.Write(header[:])
-			h.Write([]byte(s))
-		} else {
-			h.Write([]byte{0})
+			h.Write([]byte(x))
+			hasScalar = true
+		case bool:
+			if x {
+				h.Write([]byte{3, 1})
+			} else {
+				h.Write([]byte{3, 0})
+			}
+			hasScalar = true
+		default:
+			if text := numberText(v); text != "" {
+				digits, exp := decimalParts(text)
+				canon := digits + "e" + exp.String()
+				var header [9]byte
+				header[0] = 2
+				binary.BigEndian.PutUint64(header[1:], uint64(len(canon)))
+				h.Write(header[:])
+				h.Write([]byte(canon))
+				hasScalar = true
+			} else {
+				h.Write([]byte{0})
+			}
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), hasScalar
 }
 
 type condition struct {
@@ -566,12 +594,14 @@ type activeCompositeFunc func(ruleID string, n int) (map[string][]string, []stri
 
 func toBundleObs(rec Observation, fpNames []string) observation {
 	lookup := rec.Lookup
+	fp, hasScalar := fingerprintWithScalar(fpNames, lookup)
 	return observation{
-		Seq:         rec.Seq,
-		TS:          rec.TS,
-		Kind:        rec.Kind,
-		fingerprint: fingerprint(fpNames, lookup),
-		lookup:      lookup,
+		Seq:                  rec.Seq,
+		TS:                   rec.TS,
+		Kind:                 rec.Kind,
+		fingerprint:          fp,
+		hasFingerprintScalar: hasScalar,
+		lookup:               lookup,
 	}
 }
 

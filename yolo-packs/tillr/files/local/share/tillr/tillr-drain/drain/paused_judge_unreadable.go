@@ -564,9 +564,18 @@ func synthesizePausedJudgeWork(r *store.Reader, def definition.Definition, itemI
 			itemSeat = s.String
 		}
 	}
+	parsedAttempt := attemptFromRunID(itemID, info.runID)
+	if parsedAttempt <= 0 && info.writerRunID != "" {
+		parsedAttempt = attemptFromRunID(itemID, info.writerRunID)
+	}
+	decisionAttempt := 1
+	if parsedAttempt > 0 {
+		decisionAttempt = parsedAttempt
+	}
 	req := run.Request{
 		RunID:    info.runID,
 		ItemID:   itemID,
+		Attempt:  parsedAttempt,
 		LaneID:   info.laneID,
 		Backend:  info.backend,
 		Seat:     itemSeat,
@@ -578,7 +587,7 @@ func synthesizePausedJudgeWork(r *store.Reader, def definition.Definition, itemI
 		ItemID:      itemID,
 		LaneID:      info.laneID,
 		Seat:        itemSeat,
-		Attempt:     1,
+		Attempt:     decisionAttempt,
 		NodeBaseSHA: info.headSHA,
 		RunRequest:  &req,
 	}
@@ -619,6 +628,7 @@ func synthesizePausedJudgeWork(r *store.Reader, def definition.Definition, itemI
 		writerReq := run.Request{
 			RunID:   writerID,
 			ItemID:  itemID,
+			Attempt: parsedAttempt,
 			LaneID:  info.laneID,
 			Backend: info.backend,
 			Seat:    itemSeat,

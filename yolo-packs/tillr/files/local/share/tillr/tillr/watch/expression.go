@@ -3,6 +3,7 @@ package watch
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -39,6 +40,8 @@ type termMeta struct {
 	strVal     string
 	hasStr     bool
 	strList    []string
+	intVal     int64
+	hasInt     bool
 }
 
 // A projection reference is kept separate from event lookups; an event's
@@ -174,7 +177,7 @@ func (p *parser) next() {
 		n++
 	case strings.ContainsRune("=!<>", first) && len(s) > 1 && s[1] == '=':
 		kind, n = s[:2], 2
-	case strings.ContainsRune("<>()[].,", first):
+	case strings.ContainsRune("<>()[].,%", first):
 		kind = s[:1]
 	default:
 		p.fail("unexpected character %q", first)
@@ -233,8 +236,33 @@ func (p *parser) term() (operand, termMeta) {
 	return p.value()
 }
 
+func (p *parser) multiplicative() (operand, termMeta) {
+	left, meta := p.term()
+	for p.take("%") {
+		right, rightMeta := p.term()
+		if rightMeta.hasInt && rightMeta.intVal == 0 {
+			p.fail("modulo by zero")
+			return literal(nil), termMeta{}
+		}
+		a, b := left, right
+		left = func(v expressionValues) any {
+			x, xi := integer(a(v))
+			y, yi := integer(b(v))
+			if !xi || !yi || y == 0 {
+				return nil
+			}
+			if x == math.MinInt64 && y == -1 {
+				return int64(0)
+			}
+			return x % y
+		}
+		meta = termMeta{kind: "call"}
+	}
+	return left, meta
+}
+
 func (p *parser) comparison() operand {
-	left, leftMeta := p.term()
+	left, leftMeta := p.multiplicative()
 	op := p.tok.text
 	switch op {
 	case "in", "not":
@@ -291,7 +319,7 @@ func (p *parser) comparison() operand {
 		}
 	case "==", "!=", "<", "<=", ">", ">=", "contains":
 		p.next()
-		right, rightMeta := p.term()
+		right, rightMeta := p.multiplicative()
 		if (op == "==" || op == "!=") && leftMeta.eventField != "" && rightMeta.hasStr {
 			p.eventComparisons = append(p.eventComparisons, eventComparison{
 				field:  leftMeta.eventField,
@@ -333,7 +361,7 @@ func (p *parser) value() (operand, termMeta) {
 			p.integerLiterals = append(p.integerLiterals, n)
 		}
 		p.next()
-		return literal(n), termMeta{kind: "integer"}
+		return literal(n), termMeta{kind: "integer", intVal: n, hasInt: true}
 	case "string":
 		s := p.stringValue()
 		return literal(s), termMeta{kind: "string", strVal: s, hasStr: true}

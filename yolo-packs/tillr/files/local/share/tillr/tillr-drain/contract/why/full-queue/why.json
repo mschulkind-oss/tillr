@@ -43,6 +43,7 @@
         "run_request": {
           "run_id": "run-ready-a1",
           "item_id": "ready",
+          "attempt": 1,
           "workflow": "single-worker@v1",
           "node": "worker",
           "lane_id": "ready",

@@ -40,6 +40,9 @@ type Request struct {
 	ReadOnlyGroup string `json:"read_only_group,omitempty"`
 	RunID         string `json:"run_id"`
 	ItemID        string `json:"item_id"`
+	// Attempt is the 1-based item attempt ordinal when the run executes an item
+	// attempt; 0 omits it from run.request and run.allocate payloads.
+	Attempt int `json:"attempt,omitempty"`
 	// NodeID optionally identifies the node whose program this run executes.
 	NodeID     string   `json:"node_id,omitempty"`
 	Seat       string   `json:"seat,omitempty"`
@@ -1135,6 +1138,9 @@ func checkRequest(req Request) error {
 		// A wall of zero is a choice — the run is unbounded and its lane lease carries no
 		// expiry (design D-RW1) — but a negative wall is only ever a mistake in staging.
 		return Usagef("a run.request names timeout_ms %d: a wall is zero or more milliseconds, and 0 is an unbounded run", req.TimeoutMS)
+	}
+	if req.Attempt < 0 {
+		return Usagef("a run.request names attempt %d: attempt must be zero (omitted) or a positive integer", req.Attempt)
 	}
 	if len(req.EnvRefs) > 0 {
 		return Usagef("env_refs %v cannot be resolved: the substrate config loader that resolves them is SUB-2 (tools/tillr/config) and has not landed, and resolving them from this process's environment would be a silent divergence from design §5.6", req.EnvRefs)

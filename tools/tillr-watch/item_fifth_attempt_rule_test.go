@@ -59,7 +59,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	appendAllocateTo := func(st *store.Store, runID, itemID, node, laneID string, at time.Time) {
+	appendAllocateTo := func(st *store.Store, runID, itemID, node, laneID string, attempt int, at time.Time) {
 		t.Helper()
 		payload := map[string]any{
 			"run_id":     runID,
@@ -67,6 +67,9 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 			"backend":    "pi-plan",
 			"lane_id":    laneID,
 			"started_at": at.UTC().Format(time.RFC3339),
+		}
+		if attempt > 0 {
+			payload["attempt"] = attempt
 		}
 		if node != "" {
 			payload["seat"] = "plan"
@@ -91,9 +94,9 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	appendAllocate := func(runID, itemID, node, laneID string, at time.Time) {
+	appendAllocate := func(runID, itemID, node, laneID string, attempt int, at time.Time) {
 		t.Helper()
-		appendAllocateTo(s, runID, itemID, node, laneID, at)
+		appendAllocateTo(s, runID, itemID, node, laneID, attempt, at)
 	}
 	appendLandedTo := func(st *store.Store, itemID, runID string, at time.Time) {
 		t.Helper()
@@ -165,15 +168,15 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		if attempt > 1 {
 			now = now.Add(4 * time.Hour)
 		}
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", incidentItem, attempt), incidentItem, "plan", "lane-3", now)
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", now.Add(5*time.Minute))
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd-restart", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", now.Add(10*time.Minute))
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd-002-failover", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", now.Add(11*time.Minute))
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n3-judge", incidentItem, attempt), incidentItem, "verify", "lane-3", now.Add(15*time.Minute))
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n3-cfix", incidentItem, attempt), incidentItem, "verify", "lane-3", now.Add(20*time.Minute))
-		appendAllocate(fmt.Sprintf("run-item-plain-a%d", attempt), "item-plain", "", "lane-2", now.Add(25*time.Minute))
-		appendAllocate(fmt.Sprintf("run-item-a5-a%d-n1", attempt), "item-a5", "plan", "lane-4", now.Add(30*time.Minute))
-		appendAllocate(fmt.Sprintf("run-item-a5-fix-a%d-n1", attempt), "item-a5-fix", "plan", "lane-4", now.Add(35*time.Minute))
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", incidentItem, attempt), incidentItem, "plan", "lane-3", attempt, now)
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", attempt, now.Add(5*time.Minute))
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd-restart", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", attempt, now.Add(10*time.Minute))
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n2-g1-0123abcd-002-failover", incidentItem, attempt), incidentItem, "work/piece-1", "lane-3", attempt, now.Add(11*time.Minute))
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n3-judge", incidentItem, attempt), incidentItem, "verify", "lane-3", attempt, now.Add(15*time.Minute))
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n3-cfix", incidentItem, attempt), incidentItem, "verify", "lane-3", attempt, now.Add(20*time.Minute))
+		appendAllocate(fmt.Sprintf("run-item-plain-a%d", attempt), "item-plain", "", "lane-2", attempt, now.Add(25*time.Minute))
+		appendAllocate(fmt.Sprintf("run-item-a5-a%d-n1", attempt), "item-a5", "plan", "lane-4", attempt, now.Add(30*time.Minute))
+		appendAllocate(fmt.Sprintf("run-item-a5-fix-a%d-n1", attempt), "item-a5-fix", "plan", "lane-4", attempt, now.Add(35*time.Minute))
 		now = now.Add(40 * time.Minute)
 		if notices := pending(); len(notices) != 0 {
 			t.Fatalf("attempt %d (< 5) should stay quiet, got %+v", attempt, notices)
@@ -184,7 +187,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	// alert naming the item, run ID, lane, and guidance to read why each previous attempt ended.
 	now = now.Add(18 * time.Hour)
 	fifthRun := fmt.Sprintf("run-%s-a5-n1", incidentItem)
-	appendAllocate(fifthRun, incidentItem, "plan", "lane-5", now)
+	appendAllocate(fifthRun, incidentItem, "plan", "lane-5", 5, now)
 	first := pending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != incidentItem || first[0].Bundle.Severity != "warning" {
 		t.Fatalf("want one warning notice for %s on 5th attempt, got %+v", incidentItem, first)
@@ -193,7 +196,7 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	checkText := strings.Join(guidance.Check, " ")
 	doText := strings.Join(guidance.Do, " ")
 	allGuidanceLower := strings.ToLower(guidance.Summary + "\n" + checkText + "\n" + doText)
-	for _, want := range []string{incidentItem, fifthRun, "lane-5"} {
+	for _, want := range []string{incidentItem, "attempt 5", fifthRun} {
 		if !strings.Contains(guidance.Summary, want) {
 			t.Fatalf("summary %q does not name %q", guidance.Summary, want)
 		}
@@ -207,10 +210,10 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	// 3. Later nodes within attempt 5 and further attempts up to attempt 26 (even >24h later)
 	// keep the single open episode without opening duplicate notices.
 	now = now.Add(10 * time.Minute)
-	appendAllocate(fmt.Sprintf("run-%s-a5-n2", incidentItem), incidentItem, "work", "lane-5", now)
+	appendAllocate(fmt.Sprintf("run-%s-a5-n2", incidentItem), incidentItem, "work", "lane-5", 5, now)
 	for attempt := 6; attempt <= 26; attempt++ {
 		now = now.Add(2 * time.Hour)
-		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", incidentItem, attempt), incidentItem, "plan", "lane-5", now)
+		appendAllocate(fmt.Sprintf("run-%s-a%d-n1", incidentItem, attempt), incidentItem, "plan", "lane-5", attempt, now)
 	}
 	continued := pending()
 	if len(continued) != 1 || continued[0].AlertID != first[0].AlertID {
@@ -230,10 +233,10 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 	setItemState(s, "item-already-closed", "closed")
 
 	now = now.Add(time.Minute)
-	appendAllocate("run-item-plain-a5", "item-plain", "", "lane-2", now)
-	appendAllocate("run-item-reused-a5-n2", "item-reused", "work", "lane-6", now)
-	appendAllocate("run-"+longSlug+"-a5-n1", longItem, "plan", "lane-7", now)
-	appendAllocate("run-item-already-closed-a5-n1", "item-already-closed", "plan", "lane-8", now)
+	appendAllocate("run-item-plain-a5", "item-plain", "", "lane-2", 5, now)
+	appendAllocate("run-item-reused-a5-n2", "item-reused", "work", "lane-6", 5, now)
+	appendAllocate("run-"+longSlug+"-a5-n1", longItem, "plan", "lane-7", 5, now)
+	appendAllocate("run-item-already-closed-a5-n1", "item-already-closed", "plan", "lane-8", 5, now)
 
 	multi := pending()
 	gotSubjects := make([]string, 0, len(multi))
@@ -281,13 +284,13 @@ func TestDrainItemFifthAttemptRule(t *testing.T) {
 		"run-item-rapid-a1-n3-004-failover",
 	}
 	for i, rid := range rapidIDs {
-		appendAllocateTo(allStore, rid, "item-rapid", "verify", "express-1", allNow.Add(-time.Duration(5-i)*time.Minute))
+		appendAllocateTo(allStore, rid, "item-rapid", "verify", "express-1", 1, allNow.Add(-time.Duration(5-i)*time.Minute))
 	}
 	for attempt := 1; attempt <= 5; attempt++ {
 		if attempt > 1 {
 			allNow = allNow.Add(3 * time.Hour)
 		}
-		appendAllocateTo(allStore, fmt.Sprintf("run-item-spread-a%d-n1", attempt), "item-spread", "plan", "lane-1", allNow)
+		appendAllocateTo(allStore, fmt.Sprintf("run-item-spread-a%d-n1", attempt), "item-spread", "plan", "lane-1", attempt, allNow)
 	}
 	// At allNow (+12h), item-rapid's 10m window has aged out while item-spread's 5th attempt just started.
 	skipped, err := allEval.Evaluate(ctx)
@@ -367,11 +370,12 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 		t.Fatal(err)
 	}
 
-	appendAllocate := func(runID, seat, node, laneID string, at time.Time) {
+	appendAllocate := func(runID, seat, node, laneID string, attempt int, at time.Time) {
 		t.Helper()
 		payload := map[string]any{
 			"run_id":     runID,
 			"item_id":    itemID,
+			"attempt":    attempt,
 			"backend":    "pi-" + seat,
 			"lane_id":    laneID,
 			"seat":       seat,
@@ -427,9 +431,9 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 		return episodes, reopened
 	}
 
-	// Attempt 5 opens one warning alert.
+	// Attempt 5 opens one warning alert (even when starting on -n2 or a hashed run ID).
 	now = now.Add(5 * time.Minute)
-	appendAllocate(fmt.Sprintf("run-%s-a5-n1", itemID), "plan", "plan", "lane-1", now)
+	appendAllocate(fmt.Sprintf("run-%s-a5-n2", itemID), "plan", "plan", "lane-1", 5, now)
 	first := evalAndPending()
 	if len(first) != 1 || first[0].Bundle.RuleID != ruleID || first[0].Bundle.Subject != itemID {
 		t.Fatalf("attempt 5: want 1 notice for %s, got %+v", itemID, first)
@@ -448,28 +452,31 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 		t.Fatal(err)
 	}
 
-	// Same-attempt retries/judge/cfix and attempts 6 through 9 (plan, design, work)
+	// Same-attempt nodes (-n2, -n3, -n4), retries/judge/cfix, and attempts 6 through 9
 	// must neither open a new alert nor reopen the settled episode.
 	quietRuns := []struct {
-		runID string
-		seat  string
-		node  string
+		runID   string
+		seat    string
+		node    string
+		attempt int
 	}{
-		{fmt.Sprintf("run-%s-a5-n1-restart", itemID), "plan", "plan"},
-		{fmt.Sprintf("run-%s-a5-n1-002-failover", itemID), "plan", "plan"},
-		{fmt.Sprintf("run-%s-a5-n3-judge", itemID), "verify", "verify"},
-		{fmt.Sprintf("run-%s-a5-n3-cfix", itemID), "verify", "verify"},
-		{fmt.Sprintf("run-%s-a6-n1", itemID), "design", "design"},
-		{fmt.Sprintf("run-%s-a6-n2", itemID), "build", "work"},
-		{fmt.Sprintf("run-%s-a7-n1", itemID), "plan", "plan"},
-		{fmt.Sprintf("run-%s-a7-n2", itemID), "build", "work"},
-		{fmt.Sprintf("run-%s-a8-n1", itemID), "plan", "plan"},
-		{fmt.Sprintf("run-%s-a8-n2", itemID), "build", "work"},
-		{fmt.Sprintf("run-%s-a9-n1", itemID), "plan", "plan"},
+		{fmt.Sprintf("run-%s-a5-n3", itemID), "build", "work", 5},
+		{fmt.Sprintf("run-%s-a5-n4", itemID), "verify", "verify", 5},
+		{fmt.Sprintf("run-%s-a5-n1-restart", itemID), "plan", "plan", 5},
+		{fmt.Sprintf("run-%s-a5-n1-002-failover", itemID), "plan", "plan", 5},
+		{fmt.Sprintf("run-%s-a5-n3-judge", itemID), "verify", "verify", 5},
+		{fmt.Sprintf("run-%s-a5-n3-cfix", itemID), "verify", "verify", 5},
+		{fmt.Sprintf("run-%s-a6-n1", itemID), "design", "design", 6},
+		{fmt.Sprintf("run-%s-a6-n2", itemID), "build", "work", 6},
+		{fmt.Sprintf("run-%s-a7-n1", itemID), "plan", "plan", 7},
+		{fmt.Sprintf("run-%s-a7-n2", itemID), "build", "work", 7},
+		{fmt.Sprintf("run-%s-a8-n1", itemID), "plan", "plan", 8},
+		{fmt.Sprintf("run-%s-a8-n2", itemID), "build", "work", 8},
+		{fmt.Sprintf("run-%s-a9-n1", itemID), "plan", "plan", 9},
 	}
 	for _, qr := range quietRuns {
 		now = now.Add(4 * time.Minute)
-		appendAllocate(qr.runID, qr.seat, qr.node, "lane-1", now)
+		appendAllocate(qr.runID, qr.seat, qr.node, "lane-1", qr.attempt, now)
 		if notices := evalAndPending(); len(notices) != 0 {
 			t.Fatalf("after settlement on attempt 5, %s unexpectedly opened/reopened notice: %+v", qr.runID, notices)
 		}
@@ -482,7 +489,7 @@ func TestDrainItemFifthAttemptRuleSettleSuppressesUntilNextMilestone(t *testing.
 	// materially new and reopens the episode with a foreground notice.
 	now = now.Add(4 * time.Minute)
 	tenthRun := fmt.Sprintf("run-%s-a10-n1", itemID)
-	appendAllocate(tenthRun, "plan", "plan", "lane-1", now)
+	appendAllocate(tenthRun, "plan", "plan", "lane-1", 10, now)
 	reopenedNotices := evalAndPending()
 	if len(reopenedNotices) != 1 || reopenedNotices[0].AlertID != alertID {
 		t.Fatalf("attempt 10 should reopen settled alert %s, got %+v", alertID, reopenedNotices)

@@ -95,6 +95,9 @@ func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, s
 	if req.TimeoutMS < 0 {
 		return 0, Usagef("run %q names timeout_ms %d: a lane is leased for the run's timeout plus %d ms of grace, and 0 is an unbounded run whose lease carries no expiry", req.RunID, req.TimeoutMS, LeaseGraceMS)
 	}
+	if req.Attempt < 0 {
+		return 0, Usagef("run %q names attempt %d: attempt must be zero (omitted) or a positive integer", req.RunID, req.Attempt)
+	}
 	// A nil expiry is SQL NULL: the lane is leased and no clock reaches it, and the
 	// reaper's `leased_until IS NOT NULL` is what tells the two shapes apart.
 	var leasedUntil *int64
@@ -182,6 +185,7 @@ func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, s
 	body, err := json.Marshal(claim{
 		RunID:         req.RunID,
 		ItemID:        req.ItemID,
+		Attempt:       req.Attempt,
 		Backend:       req.Backend,
 		Seat:          req.Seat,
 		Workflow:      req.Workflow,
@@ -216,6 +220,7 @@ func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, s
 type claim struct {
 	RunID     string `json:"run_id"`
 	ItemID    string `json:"item_id,omitempty"`
+	Attempt   int    `json:"attempt,omitempty"`
 	Backend   string `json:"backend"`
 	Seat      string `json:"seat,omitempty"`
 	Workflow  string `json:"workflow,omitempty"`

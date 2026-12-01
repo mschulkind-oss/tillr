@@ -222,3 +222,31 @@ func TestAdapterRefusalInRawLogOverridesEmptyExtractedReport(t *testing.T) {
 		t.Fatalf("RecordAdapterRefusal = (%q, %v), want (%q, true)", words, ok, want)
 	}
 }
+
+func TestStampDecisionRequestCarriesAttemptAndOmitsZero(t *testing.T) {
+	wf := &Workflow{
+		Name:    "planned-build",
+		Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "plan", Seat: "plan"},
+			{ID: "build", Seat: "build"},
+		},
+	}
+	reqWF := &run.Request{RunID: "run-item-a-a5-n2", ItemID: "item-a"}
+	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 5, Workflow: wf, NodeIndex: 1}, reqWF)
+	if reqWF.Attempt != 5 {
+		t.Fatalf("workflow req.Attempt = %d, want 5", reqWF.Attempt)
+	}
+
+	reqSingle := &run.Request{RunID: "run-item-a-a7", ItemID: "item-a"}
+	stampDecisionRequest(Decision{ItemID: "item-a", Attempt: 7}, reqSingle)
+	if reqSingle.Attempt != 7 {
+		t.Fatalf("single-worker req.Attempt = %d, want 7", reqSingle.Attempt)
+	}
+
+	reqTriage := &run.Request{RunID: "run-triage-1"}
+	stampDecisionRequest(Decision{Attempt: 0}, reqTriage)
+	if reqTriage.Attempt != 0 {
+		t.Fatalf("triage req.Attempt = %d, want 0", reqTriage.Attempt)
+	}
+}
