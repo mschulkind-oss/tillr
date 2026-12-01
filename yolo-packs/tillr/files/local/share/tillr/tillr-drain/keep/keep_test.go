@@ -42,6 +42,9 @@ func TestMain(m *testing.M) {
 	case "keeper-then-term":
 		os.Exit(runKeeperThenTermHelper())
 	}
+	if os.Getenv("TILLR_KEEP_TEST_HELPER") == "" {
+		_ = os.Unsetenv("TILLR_LAUNCHER")
+	}
 	code := m.Run()
 	if builtDrainDir != "" {
 		_ = os.RemoveAll(builtDrainDir)

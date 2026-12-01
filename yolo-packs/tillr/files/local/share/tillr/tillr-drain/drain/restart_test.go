@@ -26,6 +26,7 @@ type restartHarness struct {
 
 func newRestartHarness(t *testing.T, onDisk []byte, check func(context.Context, string) error, items ...string) *restartHarness {
 	t.Helper()
+	t.Setenv(restart.LauncherEnv, "")
 	if len(items) == 0 {
 		items = []string{"item-a"}
 	} else if items[0] == "" {
@@ -435,11 +436,11 @@ func TestALauncherBackedProcessRestartsOntoTheLaunchersCurrentBinary(t *testing.
 	if err := writeForkSafe(launcher, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(restart.LauncherEnv, launcher)
 	var checked string
 	// The immutable file this process "runs from" is identical to itself: only the launcher
 	// can tell that a newer build exists.
 	h := newRestartHarness(t, selfBytes, func(_ context.Context, path string) error { checked = path; return nil })
+	t.Setenv(restart.LauncherEnv, launcher)
 	req := h.request(t, 1)[0]
 	var execed string
 	h.l.cfg.Restart.Exec = func(path string, argv, env []string) error { execed = path; h.env = env; return nil }
