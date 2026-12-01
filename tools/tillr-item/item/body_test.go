@@ -31,3 +31,56 @@ func TestDefinitionBodySelectsOnlyItsSection(t *testing.T) {
 		t.Fatalf("anchor %q %v", missing, err)
 	}
 }
+
+func TestDefinitionBlockExistsRecognizesCompanionPlanTasks(t *testing.T) {
+	plan := `---
+title: Foo plan
+stage: DECIDED
+planning-actions: none
+depends-on:
+  - foo.md
+---
+
+## Overview
+
+` + "```md\n## Tasks\n### Task fenced: Should be ignored\n```" + `
+
+### Task outside: Outside tasks section
+
+## Tasks
+
+### Task t1: Build it
+
+- **Seat:** build
+- **Criteria:**
+  - **c1:** done
+
+### Task t2: Custom ID task
+
+- **ID:** item-custom-t2
+- **Seat:** build
+- **Criteria:**
+  - **c1:** done
+`
+	if !item.DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-t1", []byte(plan)) {
+		t.Fatal("expected item-foo-t1 to exist in companion plan")
+	}
+	if !item.DefinitionBlockExists("docs/design/foo-plan.md", "item-custom-t2", []byte(plan)) {
+		t.Fatal("expected explicit ID item-custom-t2 to exist in companion plan")
+	}
+	if item.DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-t2", []byte(plan)) {
+		t.Fatal("expected overridden default ID item-foo-t2 not to match")
+	}
+	if item.DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-fenced", []byte(plan)) {
+		t.Fatal("expected fenced task heading not to match")
+	}
+	if item.DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-outside", []byte(plan)) {
+		t.Fatal("expected task heading outside ## Tasks not to match")
+	}
+	if item.DefinitionBlockExists("docs/design/foo-plan.md", "item-foo-missing", []byte(plan)) {
+		t.Fatal("expected absent task not to match")
+	}
+	if item.DefinitionBlockExists("docs/design/foo.md", "item-foo-t1", []byte(plan)) {
+		t.Fatal("expected non-plan document not to match task headings")
+	}
+}

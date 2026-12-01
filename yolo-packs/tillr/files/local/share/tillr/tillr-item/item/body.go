@@ -8,7 +8,8 @@ import (
 )
 
 // DefinitionBlockExists reports whether the document still declares the same item.
-// It uses sync's directive parser, including its code-fence exclusions.
+// It uses sync's directive parser, including its code-fence exclusions, and also
+// recognizes `### Task <local_id>: <Title>` blocks in companion plan documents.
 func DefinitionBlockExists(file, itemID string, raw []byte) bool {
 	blocks, _ := parseItemBlocks(file, raw)
 	for _, block := range blocks {
@@ -16,7 +17,7 @@ func DefinitionBlockExists(file, itemID string, raw []byte) bool {
 			return true
 		}
 	}
-	return false
+	return companionPlanHasTask(file, itemID, raw)
 }
 
 // DefinitionBlockIDs reads declared identities, even when another field needs

@@ -153,3 +153,110 @@ func TestADesignRunThatTrulyDidNotAmendIsRaisedAgainToo(t *testing.T) {
 		t.Fatalf("a second pass wrote %d event(s)", got-before)
 	}
 }
+
+func companionPlanDesignAnswerFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, string) {
+	t.Helper()
+	f, l := passFixture(t, "item-foo-t1")
+	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
+	l.cfg.QuestionsCmd = []string{"sh", "-c", `printf '%s\n' '{"index":{"documents":[]}}'`}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET body_ref = ? WHERE item_id = ?`, "docs/design/foo-plan.md#task-t1-build-it", "item-foo-t1"); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:      "conflict-foo-t1",
+			ItemID:          "item-foo-t1",
+			RunID:           "blocked-run",
+			BodyRef:         "docs/design/foo-plan.md#task-t1-build-it",
+			Text:            "requires design",
+			Status:          "raised",
+			WaitingOn:       "design",
+			BlockedCriteria: []string{"c1"},
+		}, l.cfg.Now())
+	})
+	if err := os.MkdirAll(filepath.Join(f.root, "docs/design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** the first criterion\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "companion plan")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, l.laneTarget("lane-1"), "reset", "--hard", base)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "docs/design/foo-plan.md\n")
+	return f, l, mustPlan(t, l)[0].decision, base
+}
+
+func TestACompanionPlanTaskDesignAnswerWithIntactHeadingIsAccepted(t *testing.T) {
+	f, l, _, base := companionPlanDesignAnswerFixture(t)
+	plan := mustPlan(t, l)[0]
+	ok, work, err := l.applyPlan(context.Background(), plan, base, l.cfg.Now())
+	if err != nil || !ok {
+		t.Fatalf("design claim: %v %v", err, ok)
+	}
+	d := work.Decision
+	target := l.laneTarget("lane-1")
+	writeForkFile(t, filepath.Join(target, "docs/design/foo-plan.md"), "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1: Build it\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** the amended criterion\n")
+	runGit(t, target, "add", ".")
+	runGit(t, target, "commit", "-qm", "amend task t1")
+	head := runGit(t, target, "rev-parse", "HEAD")
+
+	exists, changed, err := l.designBlockAnswer(context.Background(), Candidate{
+		ItemID:   d.ItemID,
+		RunID:    d.RunRequest.RunID,
+		BaseSHA:  base,
+		HeadSHA:  head,
+		Worktree: target,
+	}, "docs/design/foo-plan.md#task-t1-build-it")
+	if err != nil || !exists || !changed {
+		t.Fatalf("companion plan task amendment was read as exists=%v changed=%v (%v)", exists, changed, err)
+	}
+
+	if err := os.MkdirAll(RunDir(l.cfg.Root, d.RunRequest.RunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(RunDir(l.cfg.Root, d.RunRequest.RunID), ItemBaseSHAFile), base+"\n")
+	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: d.RunRequest.Backend, State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
+	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	outcome := l.settle(context.Background(), d, rec, "RESULT: done\n", base, "tick", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, false)
+	if outcome.err != nil {
+		t.Fatalf("settle: %v", outcome.err)
+	}
+	c, _ := conflictOf(t, f, d.ItemID)
+	if strings.Contains(c.Text, "removed or renamed its item block") {
+		t.Fatalf("intact companion plan task was refused as removed/renamed: %+v", c)
+	}
+	if c.Status != "awaiting" || c.WaitingOn != "design" || c.DesignRunID != d.RunRequest.RunID {
+		t.Fatalf("expected conflict to await gate after intact task answer, got: %+v", c)
+	}
+}
+
+func TestACompanionPlanTaskDesignAnswerThatRemovesOrRenamesTaskIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "removed",
+			body: "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t2: Other task\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** other\n",
+		},
+		{
+			name: "renamed_id",
+			body: "---\ntitle: Foo plan\nstage: DECIDED\nplanning-actions: none\ndepends-on:\n  - foo.md\n---\n\n## Tasks\n\n### Task t1-renamed: Build it\n\n- **Seat:** build\n- **Criteria:**\n  - **c1:** the first criterion\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, d, base := companionPlanDesignAnswerFixture(t)
+			target := l.laneTarget("lane-1")
+			writeForkFile(t, filepath.Join(target, "docs/design/foo-plan.md"), tc.body)
+			runGit(t, target, "add", ".")
+			runGit(t, target, "commit", "-qm", "remove or rename task t1")
+			head := runGit(t, target, "rev-parse", "HEAD")
+
+			c := settleDesignReport(t, f, l, d, base, "RESULT: done\n")
+			if c.Status != "raised" || c.WaitingOn != "design" || c.DesignRunID != "" || !strings.Contains(c.Text, "removed or renamed its item block") || !strings.Contains(c.Text, shortSHA(head)) {
+				t.Fatalf("removed/renamed companion plan task was not refused as expected: %+v", c)
+			}
+		})
+	}
+}

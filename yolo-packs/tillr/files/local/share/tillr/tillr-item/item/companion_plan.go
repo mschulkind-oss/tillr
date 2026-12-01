@@ -76,6 +76,82 @@ func companionParentPath(plan string) string {
 	return strings.TrimSuffix(plan, "-plan.md") + ".md"
 }
 
+// companionPlanHasTask reports whether a companion plan (`*-plan.md`) declares a task
+// block under `## Tasks` whose derived or explicit `ID` matches itemID.
+func companionPlanHasTask(file, itemID string, raw []byte) bool {
+	parent := companionParentPath(file)
+	if parent == "" || itemID == "" {
+		return false
+	}
+	lines := splitLines(raw)
+	fenced := make([]bool, len(lines))
+	fence := fenceState{}
+	for i, line := range lines {
+		fenced[i] = fence.step(line)
+	}
+	heading := func(i int) (int, string, bool) {
+		if fenced[i] {
+			return 0, "", false
+		}
+		m := headingLine.FindStringSubmatch(lines[i])
+		if m == nil {
+			return 0, "", false
+		}
+		return len(m[1]), strings.TrimSpace(strings.TrimRight(m[2], "#")), true
+	}
+	start, end := -1, len(lines)
+	for i := range lines {
+		level, title, ok := heading(i)
+		switch {
+		case !ok:
+		case start < 0 && level == 2 && title == "Tasks":
+			start = i + 1
+		case start >= 0 && level <= 2:
+			end = i
+		}
+		if end != len(lines) {
+			break
+		}
+	}
+	if start < 0 {
+		return false
+	}
+	slug := companionSlug(parent)
+	for i := start; i < end; i++ {
+		level, _, ok := heading(i)
+		if !ok || level != 3 || !taskHeadingStart.MatchString(lines[i]) {
+			continue
+		}
+		bodyEnd := end
+		for j := i + 1; j < end; j++ {
+			if l, _, ok := heading(j); ok && l <= 3 {
+				bodyEnd = j
+				break
+			}
+		}
+		m := taskHeading.FindStringSubmatch(strings.TrimSpace(lines[i]))
+		if m != nil && localTaskID.MatchString(m[1]) && strings.TrimSpace(m[2]) != "" {
+			taskItemID := "item-" + slug + "-" + m[1]
+			for j := i + 1; j < bodyEnd; j++ {
+				if fenced[j] {
+					continue
+				}
+				if mm := metaBullet.FindStringSubmatch(lines[j]); mm != nil && strings.TrimSpace(mm[1]) == "ID" {
+					explicit := strings.Trim(strings.TrimSpace(mm[2]), "`")
+					if itemIDShape.MatchString(explicit) {
+						taskItemID = explicit
+					}
+				}
+			}
+			if taskItemID == itemID {
+				return true
+			}
+		}
+		i = bodyEnd - 1
+	}
+	return false
+}
+
 // companionSlug is the plan's id stem: its design's path without docs/, design/ or .md.
 func companionSlug(parent string) string {
 	slug := strings.TrimPrefix(path.Clean(parent), "docs/")
