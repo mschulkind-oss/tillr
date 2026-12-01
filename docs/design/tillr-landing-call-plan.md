@@ -2,34 +2,33 @@
 title: "A landing is a suspended tool call — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-11-28
+updated: 2026-11-30
 planning-actions: none
 depends-on:
   - tillr-landing-call.md
-summary: "Companion implementation plan for tillr-landing-call.md against HEAD 0bb381f0: four ready single-commit tasks covering conflict tool-result delivery on the worker's branch (D-LC3), revert return on the worker's branch (D-LC5, D-LC11), the session-compaction guard for open or answered calls (D-LC10), and open-call surfaces in tillr-view (Section 10.1), plus one task held on OQ-LC1."
+summary: "Companion implementation plan for tillr-landing-call.md against HEAD 3d2b1dbcba41: all four code tasks landed (6079c019, c9455679, 10302089, 2bd05bd3), and post-landing-worktree-retention is cancelled by the owner's 2026-11-30 Option A ruling on OQ-LC1."
 ---
 
 # A landing is a suspended tool call — implementation plan
 
 **Design:** [`tillr-landing-call.md`](./tillr-landing-call.md)
-**Design stamped at:** `3449f8c792b29a0b6130f97c06353222c42b3c58`
-**Tree stamped at:** `0bb381f00981cedd2f7b970dddd87df7f53bb287`
+**Design stamped at:** `7f09a28518e0b73887e7766ff5f189a2ac5f4405`
+**Tree stamped at:** `3d2b1dbcba41d33d48f566814a148b3fd76ce929`
 
 ## Ground truth on the tree
 
-Surveyed against `0bb381f00981cedd2f7b970dddd87df7f53bb287`:
+Surveyed against `3d2b1dbcba41d33d48f566814a148b3fd76ce929` (originally cut at `0bb381f00981cedd2f7b970dddd87df7f53bb287`):
 
 - **Already built on `HEAD`:**
   - `D-LC1`, `D-LC2`, `D-LC4`, `D-LC7`, `D-LC8`, `D-LC9`, `D-LC12`, `D-LC13` ([`tillr-landing-call.md`](./tillr-landing-call.md#decision-ledger)): `land`, `obstacle` and `no_change` tools, immediate pre-park validation, promptless replay, and `call.delivered` transcript reconciliation across `pi` (`tools/tillr-run/backends/pi/{land.ts,obstacle.ts,no_change.ts}`), Claude Code (`tools/tillr-run/claude/landing.go`), and `native` (`tools/tillr-run/native/{ending.go,keep_going.go}`).
   - `D-LC5`, `D-LC6` ([Section 4](./tillr-landing-call.md#4-landed-and-proven-one-call-two-events), [Section 5](./tillr-landing-call.md#5-the-record)): `recordLandingCallLanded` (`tools/tillr-drain/drain/loop.go`) records `call.landed` and keeps the call open across merge; `reconcileLandingCalls` (`tools/tillr-drain/drain/landing_call_lifecycle.go`, called from `heavy_loop.go`) closes open landed calls silently with `reason: "proven"` once `refs/tillr/green` contains the landing (and `superseded` / `withdrawn` on terminal items); `appendRevert` (`tools/tillr-drain/drain/heavy_revert.go`) records `call.answered` (`Kind: "reverted"`) and `stageLandingAnswer` (`tools/tillr-drain/drain/landing_call.go`) delivers `ANSWER: reverted` as the call's `tool_result`.
-  - Item-owned worktrees and bounded idle collection ([`tillr-vocabulary.md`](./tillr-vocabulary.md#3-what-a-lane-was-and-the-worktree-as-a-resource)): `collectEndedItemDir` (`tools/tillr-drain/drain/ended_item_lane.go`) and `collectIdleWorktrees` (`tools/tillr-drain/drain/worktree_collect.go`) stage `<lane-root>/<item-id>/worktree` per item and retain landed item directories idle until `landingProven` subject to the count/disk budget.
-- **Ready to build in this plan (`Waits on questions: none`):**
-  - `conflict-tool-result`: deliver `ANSWER: conflict` via `stageLandingAnswer` as the `land` call's `tool_result` with the item's worktree left on the worker's own candidate branch (`D-LC3`, [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
-  - `revert-worker-branch`: keep the worker's candidate branch checked out (or restore it from `refs/tillr/items/<item-id>` if budget-evicted) when `RefusalReverted` resumes a worker session (`D-LC5`, `D-LC11`, [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
-  - `compaction-call-guard`: skip drain-driven session compaction whenever a session holds an open or answered (undelivered) `call.*` record (`D-LC10`, [Section 6.3](./tillr-landing-call.md#63-failure-cases)).
-  - `view-landing-calls`: surface per-item landing-call state (`"landed, proof pending"`, parked-session status) and queue-wide open-call counts in `tools/tillr-view/` ([Section 4](./tillr-landing-call.md#4-landed-and-proven-one-call-two-events), [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
-- **Held on [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1):**
-  - `post-landing-worktree-retention`: implement Option B (immediate worktree and scratch deletion at merge with restoration from `refs/tillr/items/<item-id>` on revert) if ruled, or cancel during reconciliation if Option A (keep idle until proven subject to the count/disk cap) is chosen.
+  - Item-owned worktrees and bounded idle collection ([`tillr-vocabulary.md`](./tillr-vocabulary.md#3-what-a-lane-was-and-the-worktree-as-a-resource), [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1)): `collectEndedItemDir` (`tools/tillr-drain/drain/ended_item_lane.go`) and `collectIdleWorktrees` (`tools/tillr-drain/drain/worktree_collect.go`) stage `<lane-root>/<item-id>/worktree` per item and retain landed item directories and scratch idle until `landingProven`, deleting earlier only at the count or disk cap.
+  - `conflict-tool-result` (landed in `6079c019`): delivers `ANSWER: conflict` via `stageLandingAnswer` as the `land` call's `tool_result` with the item's worktree left on the worker's own candidate branch (`D-LC3`, [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
+  - `revert-worker-branch` (landed in `c9455679`): keeps the worker's candidate branch checked out (or restores it from `refs/tillr/items/<item-id>` if budget-evicted) when `RefusalReverted` resumes a worker session (`D-LC5`, `D-LC11`, [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
+  - `compaction-call-guard` (landed in `10302089`): skips drain-driven session compaction whenever a session holds an open or answered (undelivered) `call.*` record (`D-LC10`, [Section 6.3](./tillr-landing-call.md#63-failure-cases)).
+  - `view-landing-calls` (landed in `2bd05bd3`): surfaces per-item landing-call state (`"landed, proof pending"`, parked-session status) and queue-wide open-call counts in `tools/tillr-view/` ([Section 4](./tillr-landing-call.md#4-landed-and-proven-one-call-two-events), [Section 10.1](./tillr-landing-call.md#101-what-remains-to-build)).
+- **Cancelled by [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1) (`2026-11-30`):**
+  - `post-landing-worktree-retention`: on `2026-11-30`, the owner ruled Option **A** on [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1) (keep an item's directory and scratch idle until the full suite passes, deleting earlier only at the count or disk cap), keeping the existing `ended_item_lane.go` and `worktree_collect.go` behavior and cancelling this task so `tillr item sync` closes `item-tillr-landing-call-post-landing-worktree-retention`.
 
 ## Map and traps
 
@@ -93,12 +92,12 @@ Compacting a session transcript while it holds an unanswered or undelivered endi
 
 ### Task post-landing-worktree-retention: Apply the ruled post-landing worktree retention policy
 
-`collectEndedItemDir` (`tools/tillr-drain/drain/ended_item_lane.go`) currently keeps a landed item's `<lane-root>/<item-id>/worktree` and scratch idle until `landingProven` (`refs/tillr/green` contains the merge), relying on `collectIdleWorktrees` to evict oldest-idle directories earlier only when the count or disk cap is exceeded. [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1) asks the owner whether to keep that idle-until-proven policy (Option A, cancelling this task during reconciliation) or delete a landed item's working directory and scratch immediately at merge and restore the checkout from `refs/tillr/items/<item-id>` only when a revert wakes the item (Option B).
+`collectEndedItemDir` (`tools/tillr-drain/drain/ended_item_lane.go`) and `collectIdleWorktrees` (`tools/tillr-drain/drain/worktree_collect.go`) already keep a landed item's `<lane-root>/<item-id>/worktree` and scratch idle until `landingProven` (`refs/tillr/green` contains the merge), evicting oldest-idle directories earlier only when the count or disk cap is exceeded. On `2026-11-30`, the owner ruled Option **A** on [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1), keeping that idle-until-proven policy with no retention code change.
 
 - **Seat:** `build`
 - **After:** `revert-worker-branch`
-- **Waits on questions:**
-  - [`docs/design/tillr-landing-call.md#OQ-LC1`](./tillr-landing-call.md#OQ-LC1) — chooses whether a landed item's working directory and scratch stay idle until the full suite proves the merge (Option A) or are deleted at merge and recreated from the pinned ref on revert (Option B)
+- **Cancelled by ruling:** [`docs/design/tillr-landing-call.md#OQ-LC1`](./tillr-landing-call.md#OQ-LC1) — owner ruled Option A on 2026-11-30 (keep an item's directory and scratch idle until the full suite passes, deleting earlier only at the count or disk cap)
+- **Waits on questions:** none
 - **Verify:** `go test -C tools/tillr-drain . -run '^TestArchitecture$' && go test -C tools/tillr-drain ./drain -run 'TestEndedItem|TestWorktreeCollect|TestRevert'`
 - **Criteria:**
-  - **c1:** `tools/tillr-drain/drain/ended_item_lane.go` and `worktree_collect.go` implement the option ruled in [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1) (deleting `<lane-root>/<item-id>/worktree` and `scratch` on merge while preserving `<lane-root>/<item-id>/session-id`, logs and `refs/tillr/items/<item-id>` if Option B is ruled, or marking this task `Cancelled by ruling` during reconciliation if Option A is ruled), `TestArchitecture` passes, and `just format` plus `just pack-sync` leave zero drift.
+  - **c1:** `tools/tillr-drain/drain/ended_item_lane.go` and `worktree_collect.go` keep a landed item's directory and scratch idle until `refs/tillr/green` proves the merge, deleting earlier only at the count or disk cap per Option A of [`OQ-LC1`](./tillr-landing-call.md#OQ-LC1).
