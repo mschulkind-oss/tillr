@@ -173,15 +173,18 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 		request.CorrelationID = generation
 		d.RunRequest = &request
 		result.FirstGeneration, result.LastGeneration = generation, generation
-		var state string
-		var leasedRun *string
-		if err := tx.QueryRow(`SELECT state,run_id FROM lanes WHERE lane_id=?`, d.LaneID).Scan(&state, &leasedRun); err != nil && err != sql.ErrNoRows {
-			return err
-		} else if err == nil && (state != run.LaneStateIdle || leasedRun != nil) {
-			return Usagef("lane %q is held; stop its loop before recovery", d.LaneID)
-		}
-		if err := l.assignPinnedCandidate(tx, w, &d, at); err != nil {
-			return err
+		releasedUnstaged := w.LaneReleased && w.Candidate == nil
+		if !releasedUnstaged {
+			var state string
+			var leasedRun *string
+			if err := tx.QueryRow(`SELECT state,run_id FROM lanes WHERE lane_id=?`, d.LaneID).Scan(&state, &leasedRun); err != nil && err != sql.ErrNoRows {
+				return err
+			} else if err == nil && (state != run.LaneStateIdle || leasedRun != nil) {
+				return Usagef("lane %q is held; stop its loop before recovery", d.LaneID)
+			}
+			if err := l.assignPinnedCandidate(tx, w, &d, at); err != nil {
+				return err
+			}
 		}
 		kind := examinationOwnerKind
 		if d.Workflow != nil {
@@ -190,8 +193,10 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 		if err := appendEffect(tx, kind, runID, owner, at); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, runID); err != nil {
-			return err
+		if !releasedUnstaged {
+			if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, runID); err != nil {
+				return err
+			}
 		}
 		return recordPassDecision(tx, d, at)
 	})

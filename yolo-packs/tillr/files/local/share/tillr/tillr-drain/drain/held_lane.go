@@ -22,6 +22,7 @@ const candidateLaneKind = "drain.candidate-lane"
 const candidateReleaseStartedKind = "drain.candidate-release-started"
 const candidateAssignedKind = "drain.candidate-assigned"
 const candidateStagedKind = "drain.candidate-staged"
+const workflowReleasedKind = "drain.workflow-released"
 
 // laneKeptKind records a lane kept for a finished candidate instead of released:
 // its object is the lane, and its payload is laneKept.
@@ -53,7 +54,7 @@ type heldLaneStage struct {
 }
 
 func init() {
-	for _, kind := range []string{candidateReleaseStartedKind, candidateLaneKind, candidateAssignedKind, candidateStagedKind, laneKeptKind} {
+	for _, kind := range []string{candidateReleaseStartedKind, candidateLaneKind, candidateAssignedKind, candidateStagedKind, laneKeptKind, workflowReleasedKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -667,7 +668,7 @@ func (l *Loop) finishReleaseIntent(ctx context.Context, runID string) error {
 // with the same restartable staging protocol. The caller holds the store writer
 // and has verified that the selected lane is free.
 func (l *Loop) assignPinnedCandidate(tx *store.Tx, work *pendingWork, d *Decision, at time.Time) error {
-	if !work.LaneReleased {
+	if !work.LaneReleased || work.Candidate == nil {
 		return nil
 	}
 	c := *work.Candidate

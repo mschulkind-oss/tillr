@@ -184,6 +184,7 @@
         "drain.verify-triage.reset",
         "drain.work-preserved",
         "drain.work-pruned",
+        "drain.workflow-released",
         "drain.worktree-budget-overshoot",
         "drain.worktree-collected",
         "gate.plan",

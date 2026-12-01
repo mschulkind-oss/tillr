@@ -2688,17 +2688,20 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			if work == nil || work.Done {
 				return nil
 			}
-			leases, err := activeLeases(tx.Reader(), at, []string{d.LaneID})
-			if err != nil {
-				return err
-			}
-			if len(leases) > 0 && !isRetainedPreservationLease(work, d, leases) {
-				return nil
-			}
-			if work.LaneReleased || work.ReopenedPausedJudge {
-				for _, other := range works {
-					if other != work && !other.Done && !other.LaneReleased && !other.LaneBusyByOther && other.Decision.LaneID == d.LaneID {
-						return nil
+			releasedUnstaged := work.LaneReleased && work.Candidate == nil
+			if !releasedUnstaged {
+				leases, err := activeLeases(tx.Reader(), at, []string{d.LaneID})
+				if err != nil {
+					return err
+				}
+				if len(leases) > 0 && !isRetainedPreservationLease(work, d, leases) {
+					return nil
+				}
+				if work.LaneReleased || work.ReopenedPausedJudge {
+					for _, other := range works {
+						if other != work && !other.Done && !other.LaneReleased && !other.LaneBusyByOther && other.Decision.LaneID == d.LaneID {
+							return nil
+						}
 					}
 				}
 			}
@@ -2710,8 +2713,10 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			reopened := work.ReopenedPausedJudge
 			copy := *work
 			work = &copy
-			if err := l.assignPinnedCandidate(tx, work, &d, at); err != nil {
-				return err
+			if !releasedUnstaged {
+				if err := l.assignPinnedCandidate(tx, work, &d, at); err != nil {
+					return err
+				}
 			}
 			if reopened {
 				reopenKind := dispatchStartedKind
@@ -2736,8 +2741,10 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			}
 			// Settlement must retain the candidate's worktree too. A terminal record
 			// released the run's lease, so reclaim it before inspecting or gating it.
-			if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, d.RunRequest.RunID); err != nil {
-				return err
+			if !releasedUnstaged {
+				if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, d.RunRequest.RunID); err != nil {
+					return err
+				}
 			}
 		}
 		if err := recordPassDecision(tx, d, at); err != nil {
@@ -2912,6 +2919,19 @@ func processIsRunFace(pid int) (bool, error) {
 		return false, nil
 	}
 	return err == nil && isRunFaceArgv(argv), err
+}
+
+func (l *Loop) recordWorkflowReleased(ctx context.Context, runID, reason string) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendEffect(tx, workflowReleasedKind, runID, struct {
+			Reason string `json:"reason,omitempty"`
+		}{Reason: reason}, l.cfg.Now().UTC())
+	})
 }
 
 func (l *Loop) markExamined(ctx context.Context, d Decision) error {
@@ -3936,43 +3956,50 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		endTerminal()
 	} else if d.WorkflowRelease {
 		endRelease := timeHandoffPhase(ctx, "workflow_release")
-		owned, err := l.stagedNodeRun(work.Decision)
-		if err == nil && (owned != "" || work.Decision.NodeIndex > 0) {
-			// The run pin is the release's retained head. A crash after
-			// reset but before markExamined must never replace it with
-			// the reset trunk head on replay.
-			pinned, pinErr := l.git(ctx, l.lanePinRepository(d.LaneID), "for-each-ref", "--format=%(objectname)", pinRef(d.RunRequest.RunID))
-			err = pinErr
-			if err == nil && strings.TrimSpace(pinned) == "" && !l.laneWorktreeMissing(d.LaneID) {
-				head, headErr := l.revParse(ctx, l.laneTarget(d.LaneID), "HEAD")
-				err = headErr
-				if err == nil {
-					err = l.pinLane(ctx, d.LaneID, d.ItemID, d.RunRequest.RunID, head)
-				}
-			}
-			if err == nil {
-				base := d.NodeBaseSHA
-				if base == "" {
-					base = work.BaseSHA
-				}
-				if state, ended, stateErr := l.terminalItemState(ctx, d.ItemID); stateErr != nil {
-					err = stateErr
-				} else if ended {
-					saveRunID := d.RunRequest.RunID
-					if owned == "" && work.ParentRunID != "" {
-						saveRunID = work.ParentRunID
+		var err error
+		if !(work.LaneReleased && work.Candidate == nil) {
+			var owned string
+			owned, err = l.stagedNodeRun(work.Decision)
+			if err == nil && (owned != "" || work.Decision.NodeIndex > 0) {
+				// The run pin is the release's retained head. A crash after
+				// reset but before markExamined must never replace it with
+				// the reset trunk head on replay.
+				pinned, pinErr := l.git(ctx, l.lanePinRepository(d.LaneID), "for-each-ref", "--format=%(objectname)", pinRef(d.RunRequest.RunID))
+				err = pinErr
+				if err == nil && strings.TrimSpace(pinned) == "" && !l.laneWorktreeMissing(d.LaneID) {
+					head, headErr := l.revParse(ctx, l.laneTarget(d.LaneID), "HEAD")
+					err = headErr
+					if err == nil {
+						err = l.pinLane(ctx, d.LaneID, d.ItemID, d.RunRequest.RunID, head)
 					}
-					_, err = l.saveEndedItemWork(ctx, d.LaneID, saveRunID, d.ItemID, state, "workflow released after item ended ("+state+")")
-				} else {
-					err = l.preserveWorkFromBase(ctx, d.LaneID, d.RunRequest.RunID, base, "orphaned workflow released")
 				}
 				if err == nil {
-					err = l.restoreForkDelivery(ctx, d.LaneID, d.RunRequest.RunID)
-				}
-				if err == nil {
-					err = l.resetLane(ctx, d.LaneID)
+					base := d.NodeBaseSHA
+					if base == "" {
+						base = work.BaseSHA
+					}
+					if state, ended, stateErr := l.terminalItemState(ctx, d.ItemID); stateErr != nil {
+						err = stateErr
+					} else if ended {
+						saveRunID := d.RunRequest.RunID
+						if owned == "" && work.ParentRunID != "" {
+							saveRunID = work.ParentRunID
+						}
+						_, err = l.saveEndedItemWork(ctx, d.LaneID, saveRunID, d.ItemID, state, "workflow released after item ended ("+state+")")
+					} else {
+						err = l.preserveWorkFromBase(ctx, d.LaneID, d.RunRequest.RunID, base, "orphaned workflow released")
+					}
+					if err == nil {
+						err = l.restoreForkDelivery(ctx, d.LaneID, d.RunRequest.RunID)
+					}
+					if err == nil {
+						err = l.resetLane(ctx, d.LaneID)
+					}
 				}
 			}
+		}
+		if err == nil && work.LaneReleased && work.Candidate == nil && work.ParentRunID != "" {
+			err = l.recordWorkflowReleased(ctx, work.ParentRunID, d.Reason)
 		}
 		if err == nil {
 			err = l.markExamined(ctx, work.Decision)
@@ -4067,7 +4094,7 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 		endHold()
 		completion.outcome = retainedOutcome(completion.outcome)
 	}
-	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" {
+	if !l.nonLanding && !l.keepsDetachedGateOnCancel() && d.LaneID != "" && !(work.LaneReleased && work.Candidate == nil) {
 		checkout := l.laneForkTarget(d.LaneID)
 		ref := l.lanePatchRef(d.LaneID)
 		if checkout == "" {
