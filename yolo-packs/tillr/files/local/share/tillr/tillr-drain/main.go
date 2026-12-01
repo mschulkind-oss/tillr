@@ -1229,7 +1229,8 @@ func loopFace(args []string) int {
 		fmt.Fprintln(os.Stderr, gatePolicy.StartupLine(absent))
 	}
 
-	resolvedPolicyRef, resolvedProfileNames, resolvedProfileRefs, policySrc, policyDetail, policySkipped, err := resolvePolicyAndProfileOptions(*root, explicitSteps, *policyPath, *profileName, *profileList, repositorySettings)
+	inPlaceRestart := os.Getenv(restart.RequestEnv) != ""
+	resolvedPolicyRef, resolvedProfileNames, resolvedProfileRefs, policySrc, policyDetail, policySkipped, err := resolvePolicyAndProfileOptionsWithStore(*root, *path, inPlaceRestart, explicitSteps, *policyPath, *profileName, *profileList, repositorySettings)
 	if err != nil {
 		return failStartup(err)
 	}

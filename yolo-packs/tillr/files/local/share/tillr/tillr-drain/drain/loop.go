@@ -1288,6 +1288,13 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		return faultResult(result, err)
 	}
+	if err := l.resolveStartupSeatProfile(ctx, inPlaceRestart); err != nil {
+		if stoppedByOperator(ctx, err) {
+			result.Stop, result.Detail = StopOperatorStop, "the loop was asked to stop"
+			return result, nil
+		}
+		return faultResult(result, err)
+	}
 	if len(l.policyState.StartOptions) > 0 {
 		l.reportf("%s\n", FormatStartOptionsLine(l.policyState.StartOptions))
 	}

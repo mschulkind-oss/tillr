@@ -57,6 +57,7 @@ var (
 	fromOtherDomain            = procguard.FromOtherDomain
 	endedSessionOwners         = procguard.EndedSessionOwners
 	foreignOwnerGone           = procguard.ForeignOwnerGone
+	sessionOwnerGone           = procguard.SessionOwnerGone
 	processClassOrder          = procguard.ProcessClassOrder
 	processClassNiceOffsets    = procguard.ProcessClassNiceOffsets
 	InitProcessPriority        = procguard.InitProcessPriority

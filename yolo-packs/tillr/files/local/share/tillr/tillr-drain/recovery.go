@@ -94,7 +94,7 @@ func recoveryFace(face string, args []string) int {
 		}
 		explicit := map[string]bool{}
 		fs.Visit(func(set *flag.Flag) { explicit[set.Name] = true })
-		ref, names, refs, src, detail, skipped, err := resolvePolicyAndProfileOptions(*root, explicit, *policyPath, "", "", repositorySettings)
+		ref, names, refs, src, detail, skipped, err := resolvePolicyAndProfileOptionsWithStore(*root, *path, false, explicit, *policyPath, "", "", repositorySettings)
 		if err != nil {
 			return fail(err)
 		}

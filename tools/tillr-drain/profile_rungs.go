@@ -15,15 +15,17 @@ import (
 // Sources the two per-user fallback rungs report (D-DSP15), between the environment and
 // <root>/config/tillr/backend-policy.json.
 const (
+	sourceOperator     = "operator"
 	sourceUserDefault  = "user-default"
 	sourceSoleProfile  = "sole-profile"
 	userDefaultFile    = "drain.json"
-	rungCountForReport = 6
+	rungCountForReport = 7
 )
 
 // rungNames lists the lookup rungs from highest to lowest, indexed by rungIndex.
 var rungNames = [rungCountForReport]string{
 	"command line (--policy, --profiles, --profile)",
+	"stored selection (seat_profile in drain_runtime_config)",
 	".tillr.toml ([drain] policy, profiles, profile)",
 	"environment (TILLR_DRAIN_POLICY, TILLR_DRAIN_PROFILES, TILLR_DRAIN_PROFILE)",
 	"<config-dir>/" + userDefaultFile,
@@ -35,16 +37,18 @@ func rungIndex(source string) int {
 	switch source {
 	case sourceOption:
 		return 0
-	case sourceSettings:
+	case sourceOperator:
 		return 1
-	case sourceEnv:
+	case sourceSettings:
 		return 2
-	case sourceUserDefault:
+	case sourceEnv:
 		return 3
-	case sourceSoleProfile:
+	case sourceUserDefault:
 		return 4
+	case sourceSoleProfile:
+		return 5
 	}
-	return 5
+	return 6
 }
 
 // skippedRungs names the rungs above the one that chose the policy: each named nothing.
@@ -83,9 +87,9 @@ func activeUpperRung(explicit map[string]bool, s settings.Settings) int {
 		return 0
 	}
 	if s.Drain.PolicySet || s.Drain.ProfilesSet || s.Drain.Profile != "" {
-		return 1
+		return 2
 	}
-	return 2
+	return 3
 }
 
 // refuseHeldOrExample loads each chosen policy and refuses a held or example one. A policy
@@ -208,23 +212,23 @@ func resolveFallbackRungs() (ref string, names, refs []string, source string, ha
 	found = map[int]string{}
 	configDir, cdErr := drain.ResolveConfigDir()
 	if cdErr != nil {
-		found[3] = cdErr.Error()
 		found[4] = cdErr.Error()
+		found[5] = cdErr.Error()
 		return "", nil, nil, "", false, found, nil
 	}
 	names, refs, ok, err := resolveUserDefaultRung(configDir)
 	if err != nil {
-		found[3] = err.Error()
+		found[4] = err.Error()
 		return "", nil, nil, "", false, found, err
 	}
 	if ok {
 		return refs[0], names, refs, sourceUserDefault, true, found, nil
 	}
-	found[3] = filepath.Join(configDir, userDefaultFile) + " is absent"
+	found[4] = filepath.Join(configDir, userDefaultFile) + " is absent"
 	name, soleRef, what, ok := resolveSoleProfileRung(configDir)
 	if ok {
 		return soleRef, []string{name}, []string{soleRef}, sourceSoleProfile, true, found, nil
 	}
-	found[4] = what
+	found[5] = what
 	return "", nil, nil, "", false, found, nil
 }

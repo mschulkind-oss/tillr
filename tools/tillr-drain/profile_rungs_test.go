@@ -43,8 +43,8 @@ func TestResolveSoleProfileRung(t *testing.T) {
 	if src != sourceSoleProfile || len(names) != 1 || names[0] != "mine" || filepath.Base(ref) != "backend-policy.mine.json" {
 		t.Fatalf("got ref=%q names=%v src=%q", ref, names, src)
 	}
-	if len(skipped) != 4 {
-		t.Fatalf("skipped = %v, want the four rungs above sole-profile", skipped)
+	if len(skipped) != 5 {
+		t.Fatalf("skipped = %v, want the five rungs above sole-profile", skipped)
 	}
 	line := policyStartLine(ref, src, "", skipped)
 	if !strings.Contains(line, "chosen by sole-profile") || !strings.Contains(line, "skipped rungs:") {
@@ -133,7 +133,7 @@ func TestResolveBuiltInDefaultWhenNoProfiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref, _, _, src, _, skipped, err := resolvePolicyAndProfileOptions(root, map[string]bool{}, "", "", "", settings.Settings{})
-	if err != nil || ref != def || src != sourceBuiltinDefault || len(skipped) != 5 {
+	if err != nil || ref != def || src != sourceBuiltinDefault || len(skipped) != 6 {
 		t.Fatalf("ref=%q src=%q skipped=%v err=%v", ref, src, skipped, err)
 	}
 }
@@ -174,7 +174,7 @@ func TestRefusalsCarryTheRungReport(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, _, _, _, _, err := resolvePolicyAndProfileOptions(root, map[string]bool{}, "", "", "", settings.Settings{})
-		if err == nil || !strings.Contains(err.Error(), "example policy") || !strings.Contains(err.Error(), "6. <root>/config/tillr/backend-policy.json: refused") {
+		if err == nil || !strings.Contains(err.Error(), "example policy") || !strings.Contains(err.Error(), "7. <root>/config/tillr/backend-policy.json: refused") {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -183,7 +183,7 @@ func TestRefusalsCarryTheRungReport(t *testing.T) {
 		writeCfg(t, cfg, "backend-policy.h.json", profileDoc(`"hold":{"reason":"waits"},`))
 		t.Setenv("TILLR_DRAIN_PROFILES", "h")
 		_, _, _, _, _, _, err := resolvePolicyAndProfileOptions(root, map[string]bool{}, "", "", "", settings.Settings{})
-		if err == nil || !strings.Contains(err.Error(), "waits") || !strings.Contains(err.Error(), "3. environment (TILLR_DRAIN_POLICY") || !strings.Contains(err.Error(), "refused") || !strings.Contains(err.Error(), "4. <config-dir>/drain.json: not consulted") {
+		if err == nil || !strings.Contains(err.Error(), "waits") || !strings.Contains(err.Error(), "4. environment (TILLR_DRAIN_POLICY") || !strings.Contains(err.Error(), "refused") || !strings.Contains(err.Error(), "5. <config-dir>/drain.json: not consulted") {
 			t.Fatalf("err = %v", err)
 		}
 	})

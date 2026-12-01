@@ -3,14 +3,19 @@ package drain
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/policy"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -273,4 +278,173 @@ func (l *Loop) refreshLaneCount(ctx context.Context, startup bool) error {
 	}
 	l.reportf("loop: ordinary lane target is now %d\n", count)
 	return nil
+}
+
+// SaveSeatProfile persists seat_profile in drain_runtime_config and appends a
+// drain.config-changed event in one write transaction, returning the previous
+// selection (if any) and whether a live loop was detected via presence.
+func SaveSeatProfile(ctx context.Context, path string, sel SeatProfileSelection) (*SeatProfileSelection, bool, error) {
+	if sel.IsZero() {
+		return nil, false, Usagef("seat_profile selection must not be empty")
+	}
+	operator, err := user.Current()
+	if err != nil {
+		return nil, false, err
+	}
+	encoded, err := json.Marshal(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, false, err
+	}
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		return nil, false, err
+	}
+	defer s.Close()
+	at := time.Now().UTC()
+	var previous *SeatProfileSelection
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(runtimeConfigSchema); err != nil {
+			return err
+		}
+		var prevRaw string
+		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key='seat_profile'`).Scan(&prevRaw); err == nil {
+			if decoded, decErr := policy.DecodeSeatProfile([]byte(prevRaw)); decErr == nil {
+				previous = &decoded
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+VALUES('seat_profile',?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
+value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, string(encoded), at.Format(time.RFC3339Nano), operator.Username); err != nil {
+			return err
+		}
+		var prevEvent any
+		if previous != nil {
+			prevEvent = previous
+		}
+		return appendEffectOn(tx, configChangedKind, "drain-config", "seat_profile", map[string]any{
+			"key": "seat_profile", "previous": prevEvent, "value": sel, "source": "operator", "updated_by": operator.Username,
+		}, at)
+	}); err != nil {
+		return nil, false, err
+	}
+	live, _ := HasLiveLoop(ctx, path, at)
+	return previous, live, nil
+}
+
+// HasLiveLoop reports whether an active loop session is currently alive
+// according to drain_sessions and presence.
+func HasLiveLoop(ctx context.Context, storePath string, now time.Time) (bool, error) {
+	if storePath == "" {
+		return false, nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer s.Close()
+	here, _ := currentLoopOwner()
+	var live bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_sessions')`).Scan(&exists); err != nil || !exists {
+			return err
+		}
+		rows, err := r.Query(`SELECT loop_owner, next_pass_at FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			var nextPassAt int64
+			if err := rows.Scan(&raw, &nextPassAt); err != nil {
+				return err
+			}
+			var owner LoopOwner
+			if err := json.Unmarshal(raw, &owner); err != nil {
+				continue
+			}
+			if here != nil && (owner.Domain != here.Domain || owner.UID != here.UID) {
+				if now.UnixMilli() <= nextPassAt+SessionGrace.Milliseconds() {
+					live = true
+					return nil
+				}
+				continue
+			}
+			if !sessionOwnerGone(r, storePath, owner) {
+				live = true
+				return nil
+			}
+		}
+		return rows.Err()
+	})
+	return live, err
+}
+
+func (l *Loop) resolveStartupSeatProfile(ctx context.Context, inPlaceRestart bool) error {
+	if l.cfg.Store == "" || l.cfg.PolicySource != "option" || inPlaceRestart {
+		return nil
+	}
+	var sel SeatProfileSelection
+	switch {
+	case len(l.cfg.PolicyProfiles) > 1:
+		sel.Profiles = append([]string(nil), l.cfg.PolicyProfiles...)
+	case l.cfg.PolicyProfile != "":
+		sel.Profile = l.cfg.PolicyProfile
+	case l.cfg.PolicyRef != "":
+		abs, err := filepath.Abs(l.cfg.PolicyRef)
+		if err != nil {
+			return err
+		}
+		sel.Path = filepath.Clean(abs)
+	default:
+		return nil
+	}
+	operator, err := user.Current()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(sel)
+	if err != nil {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(runtimeConfigSchema); err != nil {
+			return err
+		}
+		var previous *SeatProfileSelection
+		var prevRaw string
+		if err := tx.QueryRow(`SELECT value_json FROM drain_runtime_config WHERE key='seat_profile'`).Scan(&prevRaw); err == nil {
+			if decoded, decErr := policy.DecodeSeatProfile([]byte(prevRaw)); decErr == nil {
+				previous = &decoded
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by)
+VALUES('seat_profile',?,'operator',?,?) ON CONFLICT(key) DO UPDATE SET
+value_json=excluded.value_json,source=excluded.source,updated_at=excluded.updated_at,updated_by=excluded.updated_by`, string(encoded), at.Format(time.RFC3339Nano), operator.Username); err != nil {
+			return err
+		}
+		if previous != nil && !previous.Equal(sel) {
+			return appendEffectOn(tx, configChangedKind, "drain-config", "seat_profile", map[string]any{
+				"key": "seat_profile", "previous": previous, "value": sel, "source": "operator", "updated_by": operator.Username,
+			}, at)
+		}
+		return nil
+	})
 }

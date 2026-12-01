@@ -3412,10 +3412,8 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		if stop != "" || err != nil {
 			return stop, err
 		}
-		if !purePass {
-			if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
-				return "", err
-			}
+		if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
+			return "", err
 		}
 		if drained == 0 && l.idleUnchanged(ctx, l.cfg.Now().UTC()) {
 			return l.waitForTrigger(ctx, nil, l.cfg.Now().UTC(), result)
@@ -3430,6 +3428,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		// Pure scheduling pass (D-SN1): housekeeping, document sync, trunk proof,
 		// and GC run in their own background actors without holding the pass lock.
 		if err := l.timePassPhase("refresh_lane_count", func() error { return l.refreshLaneCount(ctx, false) }); err != nil {
+			return "", err
+		}
+		if err := l.timePassPhase("refresh_policy", func() error { return l.refreshPolicy() }); err != nil {
 			return "", err
 		}
 		endDrain := l.startPassPhase("drain_completions")

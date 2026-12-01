@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -191,9 +192,50 @@ func resolveLaneLimitOptions(explicit map[string]bool, cliMaxAgents, cliLanes in
 // above the chosen one that named nothing. An active rung that fails, or a lookup that
 // finds no usable policy, refuses with the per-rung report (D-DSP16).
 func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, skipped []string, err error) {
-	ref, names, refs, src, det, handled, err := resolveUpperRungs(root, explicit, cliPolicy, cliProfile, cliProfiles, s)
+	return resolvePolicyAndProfileOptionsWithStore(root, "", false, explicit, cliPolicy, cliProfile, cliProfiles, s)
+}
+
+func resolvePolicyAndProfileOptionsWithStore(root, storePath string, inPlaceRestart bool, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, skipped []string, err error) {
+	hasCLI := explicit["policy"] || explicit["profile"] || explicit["profiles"]
+	if !inPlaceRestart && hasCLI {
+		ref, names, refs, src, det, err := resolveCLIRung(explicit, cliPolicy, cliProfile, cliProfiles)
+		if err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
+		}
+		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
+		}
+		return ref, names, refs, src, det, skippedRungs(src), nil
+	}
+	if storePath != "" {
+		ref, names, refs, handled, err := resolveSeatProfileRung(storePath)
+		if err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 1, nil)
+		}
+		if handled {
+			if err := refuseHeldOrExample(ref, names, refs); err != nil {
+				return "", nil, nil, "", "", nil, withRungReport(err, 1, nil)
+			}
+			return ref, names, refs, sourceOperator, "seat_profile", skippedRungs(sourceOperator), nil
+		}
+	}
+	if inPlaceRestart && hasCLI {
+		ref, names, refs, src, det, err := resolveCLIRung(explicit, cliPolicy, cliProfile, cliProfiles)
+		if err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
+		}
+		if err := refuseHeldOrExample(ref, names, refs); err != nil {
+			return "", nil, nil, "", "", nil, withRungReport(err, 0, nil)
+		}
+		return ref, names, refs, src, det, skippedRungs(src), nil
+	}
+	ref, names, refs, src, det, handled, err := resolveSettingsAndEnvRungs(root, s)
 	if err != nil {
-		return "", nil, nil, "", "", nil, withRungReport(err, activeUpperRung(explicit, s), nil)
+		stop := 3
+		if s.Drain.PolicySet || s.Drain.ProfilesSet || s.Drain.Profile != "" {
+			stop = 2
+		}
+		return "", nil, nil, "", "", nil, withRungReport(err, stop, nil)
 	}
 	if handled {
 		if err := refuseHeldOrExample(ref, names, refs); err != nil {
@@ -203,7 +245,7 @@ func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPo
 	}
 	ref, names, refs, src, handled, found, err := resolveFallbackRungs()
 	if err != nil {
-		return "", nil, nil, "", "", nil, withRungReport(err, 3, found)
+		return "", nil, nil, "", "", nil, withRungReport(err, 4, found)
 	}
 	if handled {
 		return ref, names, refs, src, "", skippedRungs(src), nil
@@ -211,52 +253,77 @@ func resolvePolicyAndProfileOptions(root string, explicit map[string]bool, cliPo
 	defaultPolicy := filepath.Join(root, "config", "tillr", "backend-policy.json")
 	if _, statErr := os.Stat(defaultPolicy); statErr == nil {
 		if err := refuseHeldOrExample(defaultPolicy, nil, nil); err != nil {
-			return "", nil, nil, "", "", nil, withRungReport(err, 5, found)
+			return "", nil, nil, "", "", nil, withRungReport(err, 6, found)
 		}
 		return defaultPolicy, nil, nil, sourceBuiltinDefault, "", skippedRungs(sourceBuiltinDefault), nil
 	}
 	if drain.CommandOnlyWorkflows(root) {
 		return "", nil, nil, sourceBuiltinDefault, "", skippedRungs(sourceBuiltinDefault), nil
 	}
-	found[5] = defaultPolicy + " does not exist"
+	found[6] = defaultPolicy + " does not exist"
 	return "", nil, nil, "", "", nil, withRungReport(drain.Usagef("no usable backend policy: no rung names one"), -1, found)
 }
 
-// resolveUpperRungs walks the rungs down to the environment. handled is false when none
-// of them names a policy.
-func resolveUpperRungs(root string, explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, handled bool, err error) {
-	// 1. Command-line option (--policy wins over --profile / --profiles; --profile and --profiles together are refused).
+func resolveSeatProfileRung(storePath string) (policyRef string, profileNames, profileRefs []string, handled bool, err error) {
+	sel, found, err := drain.ReadSeatProfile(context.Background(), storePath)
+	if err != nil {
+		return "", nil, nil, false, err
+	}
+	if !found {
+		return "", nil, nil, false, nil
+	}
+	if sel.Path != "" {
+		return sel.Path, nil, nil, true, nil
+	}
+	configDir, err := drain.ResolveConfigDir()
+	if err != nil {
+		return "", nil, nil, false, err
+	}
+	ref, names, refs, err := drain.ResolveSeatProfileSelection(configDir, sel)
+	if err != nil {
+		return "", nil, nil, false, err
+	}
+	return ref, names, refs, true, nil
+}
+
+func resolveCLIRung(explicit map[string]bool, cliPolicy, cliProfile, cliProfiles string) (policyRef string, profileNames, profileRefs []string, source, detail string, err error) {
 	if explicit["profile"] && explicit["profiles"] {
-		return "", nil, nil, "", "", false, drain.Usagef("--profile and --profiles cannot both be set; set one")
+		return "", nil, nil, "", "", drain.Usagef("--profile and --profiles cannot both be set; set one")
 	}
 	if explicit["policy"] {
 		if strings.TrimSpace(cliPolicy) == "" {
-			return "", nil, nil, "", "", false, drain.Usagef("loop needs nonempty --policy")
+			return "", nil, nil, "", "", drain.Usagef("loop needs nonempty --policy")
 		}
-		return cliPolicy, nil, nil, sourceOption, "--policy", true, nil
+		return cliPolicy, nil, nil, sourceOption, "--policy", nil
 	}
 	if explicit["profiles"] {
 		names, err := drain.ParseProfileList(cliProfiles)
 		if err != nil {
-			return "", nil, nil, "", "", false, drain.Usagef("--profiles %q: %v", cliProfiles, err)
+			return "", nil, nil, "", "", drain.Usagef("--profiles %q: %v", cliProfiles, err)
 		}
 		refs, err := drain.ResolveProfilePaths(names)
 		if err != nil {
-			return "", nil, nil, "", "", false, drain.Usagef("--profiles %q: %v", cliProfiles, err)
+			return "", nil, nil, "", "", drain.Usagef("--profiles %q: %v", cliProfiles, err)
 		}
-		return refs[0], names, refs, sourceOption, "--profiles", true, nil
+		return refs[0], names, refs, sourceOption, "--profiles", nil
 	}
 	if explicit["profile"] {
 		if !settings.ValidProfileName(cliProfile) {
-			return "", nil, nil, "", "", false, drain.Usagef("--profile %q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", cliProfile)
+			return "", nil, nil, "", "", drain.Usagef("--profile %q: expected a valid profile name matching [a-z0-9][a-z0-9_-]*", cliProfile)
 		}
 		resolved, err := drain.ResolveProfilePath(cliProfile)
 		if err != nil {
-			return "", nil, nil, "", "", false, err
+			return "", nil, nil, "", "", err
 		}
-		return resolved, []string{cliProfile}, []string{resolved}, sourceOption, "--profile", true, nil
+		return resolved, []string{cliProfile}, []string{resolved}, sourceOption, "--profile", nil
 	}
-	// 2. Workspace .tillr.toml ([drain] policy wins over [drain] profile / [drain] profiles).
+	return "", nil, nil, "", "", nil
+}
+
+// resolveSettingsAndEnvRungs walks .tillr.toml and TILLR_DRAIN_*. handled is false when
+// neither names a policy.
+func resolveSettingsAndEnvRungs(root string, s settings.Settings) (policyRef string, profileNames, profileRefs []string, source, detail string, handled bool, err error) {
+	// 3. Workspace .tillr.toml ([drain] policy wins over [drain] profile / [drain] profiles).
 	if s.Drain.PolicySet {
 		return filepath.Join(root, filepath.FromSlash(s.Drain.Policy)), nil, nil, sourceSettings, "drain.policy", true, nil
 	}

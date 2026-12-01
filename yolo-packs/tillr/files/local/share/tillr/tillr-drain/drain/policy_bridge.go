@@ -15,6 +15,7 @@ type (
 	Backend                   = policy.Backend
 	Policy                    = policy.Policy
 	PolicyState               = policy.PolicyState
+	SeatProfileSelection      = policy.SeatProfileSelection
 	SkippedProfileQuota       = policy.SkippedProfileQuota
 	StartOption               = policy.StartOption
 	policyChange              = policy.PolicyChange
@@ -84,6 +85,12 @@ func readPolicyContent(ref string) (*Policy, []byte, string, error) {
 	return policy.ReadPolicyContent(ref)
 }
 func EffectivePolicy(root, ref string) (*Policy, error) { return policy.EffectivePolicy(root, ref) }
+func ReadSeatProfile(ctx context.Context, storePath string) (SeatProfileSelection, bool, error) {
+	return policy.ReadSeatProfile(ctx, storePath)
+}
+func ResolveSeatProfileSelection(configDir string, sel SeatProfileSelection) (string, []string, []string, error) {
+	return policy.ResolveSeatProfileSelection(configDir, sel)
+}
 
 func (l *Loop) currentPolicy() *Policy {
 	l.policyMu.RLock()
@@ -102,7 +109,8 @@ func CheckQuotaGroups(policies ...*Policy) error {
 }
 
 func (l *Loop) refreshPolicy() error {
-	return policy.RefreshPolicy(l.cfg.Root, policy.ActivePolicyRef(&l.policyMu, &l.policyState, l.cfg.PolicyRef), l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
+	target := policy.ReloadTarget{PolicyRef: &l.cfg.PolicyRef, Profile: &l.cfg.PolicyProfile, Profiles: &l.cfg.PolicyProfiles, ProfileRefs: &l.cfg.PolicyProfileRefs, Loaded: &l.profilePolicies}
+	return policy.RefreshPolicyWithStore(context.Background(), l.cfg.Root, l.cfg.Store, target, l.cfg.Now, &l.policyMu, &l.cfg.Policy, &l.policyState, &l.policyRecorded, l.reportf)
 }
 
 // Forwarding wrappers for seat_escalation.go.

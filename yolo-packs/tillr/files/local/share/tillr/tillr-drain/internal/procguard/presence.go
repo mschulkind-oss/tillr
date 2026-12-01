@@ -20,6 +20,7 @@ var (
 	FromOtherDomain    = presence.FromOtherDomain
 	EndedSessionOwners = presence.EndedSessionOwners
 	ForeignOwnerGone   = presence.ForeignOwnerGone
+	SessionOwnerGone   = presence.SessionOwnerGone
 )
 
 // ForeignRunLive answers whether a run started from another process domain may still be

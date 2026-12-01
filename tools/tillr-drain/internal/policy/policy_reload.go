@@ -1,11 +1,13 @@
 package policy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -130,19 +132,249 @@ func EffectivePolicy(root, ref string) (*Policy, error) {
 	return withRoot(DecodePolicy(state.Ref, []byte(state.Content)))
 }
 
+// ReloadTarget holds pointers to Loop's policy configuration fields updated
+// when seat_profile changes at a pass boundary.
+type ReloadTarget struct {
+	PolicyRef   *string
+	Profile     *string
+	Profiles    *[]string
+	ProfileRefs *[]string
+	Loaded      *[]*Policy
+}
+
 // RefreshPolicy reloads policyRef on the pass goroutine. A request already handed
 // to a worker is immutable; replacing the policy pointer cannot rewrite that request.
 func RefreshPolicy(root, policyRef string, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+	return refreshPolicyFile(root, policyRef, now, mu, active, state, recorded, reportf)
+}
+
+// RefreshPolicyWithStore checks seat_profile in drain_runtime_config first; when a
+// new selection is present it resolves and validates it, replacing the active
+// policy/profile list on success or recording PolicyState.Refusal while keeping the
+// last accepted policy running on failure. When seat_profile is absent or unchanged,
+// it reloads the active policy file on disk if modified.
+func RefreshPolicyWithStore(ctx context.Context, root, storePath string, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+	if storePath != "" {
+		sel, found, readErr := ReadSeatProfile(ctx, storePath)
+		if readErr != nil {
+			diskHash := ContentHash([]byte("seat_profile_err:" + readErr.Error()))
+			return recordPolicyRefusal(root, state.Ref, diskHash, readErr.Error(), now, mu, active, state, recorded, reportf)
+		}
+		if found {
+			mu.RLock()
+			matches := selMatchesState(sel, *state)
+			mu.RUnlock()
+			if !matches {
+				return refreshFromSeatProfile(root, sel, target, now, mu, active, state, recorded, reportf)
+			}
+		}
+	}
+	fallback := ""
+	if target.PolicyRef != nil {
+		fallback = *target.PolicyRef
+	}
+	ref := ActivePolicyRef(mu, state, fallback)
+	if ref == "" {
+		return nil
+	}
+	return refreshPolicyFile(root, ref, now, mu, active, state, recorded, reportf)
+}
+
+func selMatchesState(sel SeatProfileSelection, state PolicyState) bool {
+	if sel.Path != "" {
+		if state.Profile != "" || len(state.Profiles) > 0 || state.Ref == "" {
+			return false
+		}
+		a, errA := filepath.Abs(state.Ref)
+		b, errB := filepath.Abs(sel.Path)
+		if errA != nil || errB != nil {
+			return filepath.Clean(state.Ref) == filepath.Clean(sel.Path)
+		}
+		return a == b
+	}
+	names := sel.Names()
+	if len(names) == 0 {
+		return false
+	}
+	if len(names) == 1 {
+		if state.Profile != names[0] {
+			return false
+		}
+		return len(state.Profiles) == 0 || (len(state.Profiles) == 1 && state.Profiles[0] == names[0])
+	}
+	return slices.Equal(state.Profiles, names)
+}
+
+func refreshFromSeatProfile(root string, sel SeatProfileSelection, target ReloadTarget, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+	var configDir string
+	if sel.Path == "" {
+		var err error
+		configDir, err = ResolveConfigDir()
+		if err != nil {
+			diskHash := ContentHash([]byte("seat_profile:" + sel.Display()))
+			return recordPolicyRefusal(root, state.Ref, diskHash, err.Error(), now, mu, active, state, recorded, reportf)
+		}
+	}
+	newRef, names, refs, err := ResolveSeatProfileSelection(configDir, sel)
+	if err != nil {
+		diskHash := ContentHash([]byte("seat_profile:" + sel.Display()))
+		return recordPolicyRefusal(root, state.Ref, diskHash, err.Error(), now, mu, active, state, recorded, reportf)
+	}
+	var loaded []*Policy
+	var firstRaw []byte
+	var firstHash string
+	if len(refs) > 0 {
+		loaded = make([]*Policy, 0, len(refs))
+		for i, r := range refs {
+			p, raw, h, readErr := ReadPolicyContent(r)
+			if i == 0 {
+				firstRaw, firstHash = raw, h
+			}
+			if readErr != nil {
+				diskHash := h
+				if diskHash == "" {
+					diskHash = ContentHash([]byte("seat_profile:" + sel.Display() + ":" + r))
+				}
+				return recordPolicyRefusal(root, state.Ref, diskHash, fmt.Sprintf("profile %q: %v", names[i], readErr), now, mu, active, state, recorded, reportf)
+			}
+			if refErr := p.RefuseDispatch(fmt.Sprintf("profile %q", names[i])); refErr != nil {
+				return recordPolicyRefusal(root, state.Ref, h, refErr.Error(), now, mu, active, state, recorded, reportf)
+			}
+			p.Root = root
+			p.Profile = names[i]
+			loaded = append(loaded, p)
+		}
+		if qErr := CheckQuotaGroups(loaded...); qErr != nil {
+			return recordPolicyRefusal(root, state.Ref, firstHash, qErr.Error(), now, mu, active, state, recorded, reportf)
+		}
+	} else {
+		p, raw, h, readErr := ReadPolicyContent(newRef)
+		firstRaw, firstHash = raw, h
+		if readErr != nil {
+			diskHash := h
+			if diskHash == "" {
+				diskHash = ContentHash([]byte("seat_profile:" + newRef))
+			}
+			return recordPolicyRefusal(root, state.Ref, diskHash, readErr.Error(), now, mu, active, state, recorded, reportf)
+		}
+		if refErr := p.RefuseDispatch("policy " + newRef); refErr != nil {
+			return recordPolicyRefusal(root, state.Ref, h, refErr.Error(), now, mu, active, state, recorded, reportf)
+		}
+		p.Root = root
+		p.Profile = ""
+		loaded = []*Policy{p}
+	}
+
+	at := now().UTC()
+	mu.Lock()
+	old := *state
+	newProfile := ""
+	if len(names) > 0 {
+		newProfile = names[0]
+	}
+	why := "switched via seat_profile"
+	if len(names) > 1 {
+		why = fmt.Sprintf("preferred profile (1/%d); switched via seat_profile", len(names))
+	}
+	next := old
+	next.Ref = newRef
+	next.Source = "operator"
+	next.Profile = newProfile
+	next.Profiles = append([]string(nil), names...)
+	next.ProfileIndex = 0
+	if old.Profile != "" {
+		next.SwitchedFrom = old.Profile
+	} else {
+		next.SwitchedFrom = old.Ref
+	}
+	next.SwitchedAt = &at
+	next.Why = why
+	next.SkippedProfiles = nil
+	next.Hash = firstHash
+	next.DiskHash = firstHash
+	next.Content = string(firstRaw)
+	next.Refusal = ""
+	next.At = at
+
+	*active = loaded[0]
+	if target.PolicyRef != nil {
+		*target.PolicyRef = newRef
+	}
+	if target.Profile != nil {
+		*target.Profile = newProfile
+	}
+	if target.Profiles != nil {
+		*target.Profiles = append([]string(nil), names...)
+	}
+	if target.ProfileRefs != nil {
+		*target.ProfileRefs = append([]string(nil), refs...)
+	}
+	if target.Loaded != nil {
+		*target.Loaded = loaded
+	}
+	*state, *recorded = next, true
+	mu.Unlock()
+
+	change := PolicyChange{At: at, OldHash: old.DiskHash, NewHash: firstHash, InForceHash: next.Hash}
+	if err := WritePolicyState(root, next, change); err != nil {
+		return err
+	}
+	reportf("loop: policy change %s -> %s accepted (seat_profile=%s)\n", old.DiskHash, firstHash, sel.Display())
+	reportf("loop: policy in force %s: %s\n", next.Hash, loaded[0].MappingLine())
+	return nil
+}
+
+func recordPolicyRefusal(root, ref, diskHash, refusal string, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
+	mu.Lock()
+	old := *state
+	if *recorded && old.DiskHash == diskHash && old.Refusal == refusal {
+		mu.Unlock()
+		return nil
+	}
+	at := now().UTC()
+	next := old
+	if ref != "" {
+		next.Ref = ref
+	}
+	next.DiskHash, next.Refusal, next.At = diskHash, refusal, at
+	*state, *recorded = next, true
+	cur := *active
+	mu.Unlock()
+
+	change := PolicyChange{At: at, OldHash: old.DiskHash, NewHash: diskHash, InForceHash: next.Hash, Refusal: refusal}
+	if err := WritePolicyState(root, next, change); err != nil {
+		return err
+	}
+	reportf("loop: policy change %s -> %s refused: %s\n", old.DiskHash, diskHash, refusal)
+	if cur != nil {
+		reportf("loop: policy in force %s: %s\n", next.Hash, cur.MappingLine())
+	}
+	return nil
+}
+
+func refreshPolicyFile(root, policyRef string, now func() time.Time, mu *sync.RWMutex, active **Policy, state *PolicyState, recorded *bool, reportf func(string, ...any)) error {
 	if policyRef == "" {
 		return nil
 	}
 	p, raw, hash, err := ReadPolicyContent(policyRef)
+	if err == nil {
+		targetName := "policy " + policyRef
+		mu.RLock()
+		prof := state.Profile
+		mu.RUnlock()
+		if prof != "" {
+			targetName = fmt.Sprintf("profile %q", prof)
+		}
+		err = p.RefuseDispatch(targetName)
+	}
 	refusal := ""
 	if err != nil {
 		refusal = err.Error()
 	}
+	mu.Lock()
 	old := *state
 	if *recorded && old.DiskHash == hash && old.Refusal == refusal {
+		mu.Unlock()
 		return nil
 	}
 	next := old
@@ -152,7 +384,12 @@ func RefreshPolicy(root, policyRef string, now func() time.Time, mu *sync.RWMute
 		p.Root = root
 		p.Profile = old.Profile
 		next.Hash, next.Content = hash, string(raw)
+		*active = p
 	}
+	*state, *recorded = next, true
+	cur := *active
+	mu.Unlock()
+
 	change := PolicyChange{At: next.At, OldHash: old.DiskHash, NewHash: hash, InForceHash: next.Hash, Refusal: refusal}
 	if err := os.MkdirAll(drainmodel.LoopDir(root), 0o755); err != nil {
 		return drainmodel.Externalf("recording policy: %v", err)
@@ -180,19 +417,14 @@ func RefreshPolicy(root, policyRef string, now func() time.Time, mu *sync.RWMute
 	if err := os.Rename(path+".new", path); err != nil {
 		return drainmodel.Externalf("recording policy in force: %v", err)
 	}
-	*state, *recorded = next, true
 	if refusal != "" {
 		reportf("loop: policy change %s -> %s refused: %s\n", old.DiskHash, hash, refusal)
 	} else {
-		mu.Lock()
-		*active = p
-		mu.Unlock()
 		reportf("loop: policy change %s -> %s accepted\n", old.DiskHash, hash)
 	}
-	mu.RLock()
-	cur := *active
-	mu.RUnlock()
-	reportf("loop: policy in force %s: %s\n", next.Hash, cur.MappingLine())
+	if cur != nil {
+		reportf("loop: policy in force %s: %s\n", next.Hash, cur.MappingLine())
+	}
 	return nil
 }
 
