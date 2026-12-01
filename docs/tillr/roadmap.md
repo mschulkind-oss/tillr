@@ -795,6 +795,18 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   placed; the optional per-check `"offer"` manifest override remains owned by
   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
 
+- **When the plan step is skipped, and what a split proposal with overlapping write pieces does**
+  ([design](../design/plan-step-skip-and-overlapping-pieces.md)). Listed here unplaced until the
+  owner sets its roadmap order above, and settled under designer's decisions
+  [`D-PS1`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS1) through
+  [`D-PS3`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS3) from a 2026-12-01 operator
+  request (which the owner may overturn). Three slices (pinning `item-part-*` to `single-worker@v1`
+  with exact-file static path claims, retiring `needs-companion-plan-slice` while extending
+  `companionPlanCurrent` to hold zero-question `DECIDED` designs on `waits-on-pieces` once planned,
+  and refusing overlapping `build-pieces@v1` proposals in `settleProposal` as
+  `proposal-overlapping-write-scope` so `planned-build@v1` runs `work` as one `build`) wait on no
+  open question once placed.
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
