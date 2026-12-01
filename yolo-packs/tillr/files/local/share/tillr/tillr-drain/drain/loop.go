@@ -1386,6 +1386,8 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 }
 
 func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
+	const maxIdleSettlePasses = 2
+	idleSettlePasses := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			result.Stop = StopOperatorStop
@@ -1436,24 +1438,28 @@ func (l *Loop) runPasses(ctx context.Context, result *LoopResult) error {
 		l.recordLoopPass(ctx, pt)
 		if done != "" {
 			if done == StopQueueDrained && l.actorsActive() && l.cfg.ExitWhenDrained {
-				changed, settleErr := l.settleActorsBeforeDrained(ctx, result)
-				if settleErr != nil {
-					if stoppedByOperator(ctx, settleErr) {
-						result.Stop = StopOperatorStop
-						result.Detail = "the loop was asked to stop"
-						return nil
+				idleSettlePasses++
+				if idleSettlePasses <= maxIdleSettlePasses {
+					changed, settleErr := l.settleActorsBeforeDrained(ctx, result)
+					if settleErr != nil {
+						if stoppedByOperator(ctx, settleErr) {
+							result.Stop = StopOperatorStop
+							result.Detail = "the loop was asked to stop"
+							return nil
+						}
+						if !store.IsBusy(settleErr) {
+							return settleErr
+						}
 					}
-					if !store.IsBusy(settleErr) {
-						return settleErr
+					if changed {
+						continue
 					}
-				}
-				if changed {
-					continue
 				}
 			}
 			result.Stop = done
 			return nil
 		}
+		idleSettlePasses = 0
 		// The backoff applies when a tick dispatched nothing and the reason is the loop's
 		// own machinery: the same plan will be attempted again, and asking a broken harness
 		// faster does not make it work. It is deliberately conditional on the dispatch
@@ -4583,17 +4589,24 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 		if outcome == gateRebasedRepaired {
-			if err := gate.finishJudgment(); err != nil {
-				return "", false, err
-			}
 			if candidate.laneReleasedForReplay() {
-				return "", false, l.holdGateNoVerdict(ctx, candidate)
-			}
-			if !rebasedRepaired {
-				candidate.RefusalDetail = ""
-				candidate.InheritedDrift = nil
-				candidate.replayCheckLogs = nil
-				return "", false, errGateRebasedRepaired
+				tip := l.cachedTrunkTip()
+				if l.cfg.Root != "" {
+					if rev, revErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); revErr == nil && rev != "" {
+						tip = rev
+					}
+				}
+				candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + repairedAtTipReleasedDetail(gate.FailingChecks, candidate.BaseSHA, tip))
+			} else {
+				if err := gate.finishJudgment(); err != nil {
+					return "", false, err
+				}
+				if !rebasedRepaired {
+					candidate.RefusalDetail = ""
+					candidate.InheritedDrift = nil
+					candidate.replayCheckLogs = nil
+					return "", false, errGateRebasedRepaired
+				}
 			}
 		}
 		if outcome == GatePassedInherited {
@@ -6039,10 +6052,52 @@ func (l *Loop) settleActorsBeforeDrained(ctx context.Context, result *LoopResult
 	if err != nil {
 		return false, err
 	}
-	if afterSeq != beforeSeq || l.rollingRuns(result) != beforeRolling || l.heavyInFlight() || l.activeTriageCount() > 0 || l.hasSplitClosingWork() {
+	if l.rollingRuns(result) != beforeRolling || l.heavyInFlight() || l.activeTriageCount() > 0 || l.hasSplitClosingWork() {
 		return true, nil
 	}
+	if afterSeq != beforeSeq {
+		return l.hasActionableEventsSince(ctx, beforeSeq, afterSeq)
+	}
 	return false, nil
+}
+
+func (l *Loop) hasActionableEventsSince(ctx context.Context, beforeSeq, afterSeq int64) (bool, error) {
+	if l.cfg.Store == "" || afterSeq <= beforeSeq {
+		return false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return false, err
+	}
+	defer s.Close()
+	actionable := false
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT kind, payload FROM events WHERE seq > ? AND seq <= ?`, beforeSeq, afterSeq)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var kind string
+			var raw []byte
+			if err := rows.Scan(&kind, &raw); err != nil {
+				return err
+			}
+			switch kind {
+			case laneKeptKind, examinationOwnerKind:
+				continue
+			case candidateLaneKind:
+				var cl candidateLane
+				if json.Unmarshal(raw, &cl) == nil && !cl.Released {
+					continue
+				}
+			}
+			actionable = true
+			return nil
+		}
+		return rows.Err()
+	})
+	return actionable, err
 }
 
 func (l *Loop) readEventHeadSeq(ctx context.Context) (int64, error) {

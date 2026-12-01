@@ -284,3 +284,19 @@ func TestPinnedCandidateRefusedByItsLaneLeavesTheLoopRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAssignPinnedCandidateIgnoresReleasedWorkWithoutCandidate(t *testing.T) {
+	_, l, _ := heldCandidateFixture(t)
+	s, err := store.Open(context.Background(), l.cfg.Store, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		w := &pendingWork{LaneReleased: true, Candidate: nil}
+		d := Decision{Action: ActionSettle, ItemID: "item-a", LaneID: "lane-2"}
+		return l.assignPinnedCandidate(tx, w, &d, l.cfg.Now())
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
