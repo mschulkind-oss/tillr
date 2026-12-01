@@ -36,7 +36,7 @@ func noRetryCommand(mover string) string {
 }
 
 // acceptedAck is the acknowledgment a run's record demands: gate-failed for a run whose
-// gate did not pass, unjudged for a wall-cut run with no verdict, and none otherwise.
+// gate failed, unjudged for a wall-cut run with no verdict, and none otherwise.
 func acceptedAck(judged, gateFailed bool, class AttemptClass) string {
 	switch {
 	case gateFailed:

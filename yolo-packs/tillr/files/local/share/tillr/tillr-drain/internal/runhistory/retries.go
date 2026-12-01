@@ -366,10 +366,17 @@ func GateResultPassed(result string) bool {
 	}).Outcome == checkresult.Pass
 }
 
+func GateResultFailed(result string) bool {
+	return drainmodel.ClassifyCheck(checkresult.Observation{
+		Source: checkresult.ResultWord,
+		Word:   result,
+	}).Outcome == checkresult.Fail
+}
+
 func RunNeedsGateFailedAck(r *store.Reader, runID string) (judged, gateFailed bool, err error) {
 	judged, result, err := RunGateResult(r, runID)
 	if err != nil {
 		return false, false, err
 	}
-	return judged, judged && !GateResultPassed(result), nil
+	return judged, judged && GateResultFailed(result), nil
 }

@@ -139,10 +139,12 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, Internalf("reading the artifact refs of run %q: %v", req.RunID, err)
 	}
 
-	judged, gateFailed, err := runNeedsGateFailedAck(tx.Reader(), req.RunID)
+	judged, result, err := runGateResult(tx.Reader(), req.RunID)
 	if err != nil {
 		return Retry{}, err
 	}
+	gateFailed := judged && gateResultFailed(result)
+	gatePassed := judged && gateResultPassed(result)
 	class := ClassifyAttempt(rec, logTail(artifactRefs))
 	// The acknowledgment is validated against the store's own record before the row is
 	// written: an operator who acknowledges the wrong outcome learns here, where the face
@@ -150,7 +152,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	switch req.Acknowledge {
 	case "":
 	case RetryAckGateFailed:
-		if !judged {
+		if !judged || (!gateFailed && !gatePassed) {
 			return Retry{}, Usagef("--acknowledge %s names a run the gate did not judge: %q. The accepted command: %s", RetryAckGateFailed, req.RunID, retryCommand(req.ItemID, req.RunID, acceptedAck(judged, gateFailed, class)))
 		}
 		if !gateFailed {

@@ -220,6 +220,7 @@ func runGateResult(r *store.Reader, runID string) (bool, string, error) {
 	return runhistory.RunGateResult(r, runID)
 }
 func gateResultPassed(result string) bool { return runhistory.GateResultPassed(result) }
+func gateResultFailed(result string) bool { return runhistory.GateResultFailed(result) }
 func runNeedsGateFailedAck(r *store.Reader, runID string) (bool, bool, error) {
 	return runhistory.RunNeedsGateFailedAck(r, runID)
 }

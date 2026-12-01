@@ -3212,10 +3212,10 @@ func (p *planner) retryFor(itemID string) *retry {
 	}
 	// The acknowledgment a retry carries is what makes a failed-gate or unjudged run retryable:
 	// the operator has named the outcome, and the plan honours that acknowledgment only
-	// when it matches the store's own record of the run. A run whose gate passed does not
-	// need a gate-failed acknowledgment.
+	// when it matches the store's own record of the run. Only a run whose gate failed needs
+	// a gate-failed acknowledgment.
 	judged := p.history.judged[row.SupersedesRunID]
-	gateFailed := judged && !gateResultPassed(p.history.gateResults[row.SupersedesRunID])
+	gateFailed := judged && gateResultFailed(p.history.gateResults[row.SupersedesRunID])
 	if gateFailed && row.Acknowledge != RetryAckGateFailed {
 		r.refusal = ReasonRetryJudged
 		return r
