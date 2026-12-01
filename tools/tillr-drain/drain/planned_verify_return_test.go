@@ -569,3 +569,34 @@ func TestVerifyReturnForkSeriesColdSecondLane(t *testing.T) {
 		t.Errorf("lane-2 fork checkout is dirty: %s", status)
 	}
 }
+
+func TestVerifyAndNotDoneRefusalPromptLines(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))
+	if err != nil {
+		t.Fatalf("read planned-build@v1.json: %v", err)
+	}
+	var wf Workflow
+	if err := json.Unmarshal(raw, &wf); err != nil {
+		t.Fatalf("unmarshal planned-build@v1.json: %v", err)
+	}
+	var verifyPrompt string
+	for _, st := range wf.Stages {
+		if st.ID == "verify" {
+			verifyPrompt = st.Prompt
+			break
+		}
+	}
+	if !strings.Contains(verifyPrompt, "Check every criterion and report all findings together in one pass; do not stop at the first finding.") {
+		t.Fatalf("verify prompt missing all-findings-in-one-pass instruction: %q", verifyPrompt)
+	}
+
+	brief := returnedBrief(ReturnedEnding{
+		RunID:         "run-prev",
+		Cause:         RefusalVerifyNotDone,
+		Detail:        "c1: run go test ./pkg -run TestFoo",
+		WorkerSession: &WorkerSession{Workflow: &wf},
+	})
+	if !strings.Contains(brief, "run the command the verifier named, and show the output, before calling land again") {
+		t.Fatalf("verify-not-done returnedBrief missing command/output/land instruction:\n%s", brief)
+	}
+}

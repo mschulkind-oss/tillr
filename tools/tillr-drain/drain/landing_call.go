@@ -784,6 +784,9 @@ func (l *Loop) answerLandingRefusal(tx *store.Tx, candidate Candidate, refusal r
 				fmt.Fprintf(&text, "Criterion %s (content): %s\n", verdict.CriterionID, strings.TrimSpace(verdict.Reason))
 				answer.Evidence = append(answer.Evidence, verdict.Evidence...)
 			}
+			if len(answer.Findings) > 0 {
+				text.WriteString("Fix the findings, run the command the verifier named, and show the output, before calling `land` again.\n")
+			}
 		}
 	}
 	for _, check := range refusal.Checks {

@@ -72,7 +72,7 @@ func returnedBrief(e ReturnedEnding) string {
 	case RefusalVerifyNotDone:
 		switch {
 		case verifyBuildReturn(&e):
-			b.WriteString("The workflow verifier read the candidate commit this run starts from and found the criteria below not done. Fix the findings on this candidate commit and keep the commit clean; if they cannot be met within the plan, end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <reason>.")
+			b.WriteString("The workflow verifier read the candidate commit this run starts from and found the criteria below not done. Fix the findings on this candidate commit and keep the commit clean; run the command the verifier named, and show the output, before calling land again. If the findings cannot be met within the plan, end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <reason>.")
 		case e.Replan:
 			b.WriteString("The workflow verifier found criteria not done and said the plan was wrong; revise the plan to cover them.")
 		case e.WorkerSession != nil:
