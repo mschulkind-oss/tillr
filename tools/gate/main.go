@@ -57,6 +57,8 @@ func run(args []string) int {
 		return cmdTreeCheck(rest)
 	case "done":
 		return cmdDone(rest)
+	case "fast-checks":
+		return cmdFastChecks(rest)
 	case "benchmark-fast-checks":
 		return cmdBenchmarkFastChecks(rest)
 	default:

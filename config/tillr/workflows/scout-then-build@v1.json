@@ -3,7 +3,7 @@
   "version": 1,
   "stages": [
     { "id": "scout", "kind": "agent", "seat": "scout", "access": "read_only" },
-    { "id": "work", "kind": "agent", "seat": "build", "access": "write" }
+    { "id": "work", "kind": "agent", "seat": "build", "access": "write", "prompt": "Before calling land, commit your change and run `just fast-checks` to verify the fast change checks (elapsed-time, documents, pack-sync, format) on the candidate. When you changed Go code, also run the repository-wide guard tests: `go -C tools/tillr-drain test . -run '^TestArchitecture$'` (when `tools/tillr-drain` changed), `go -C tools/tillr-gate test . -run '^TestClassificationScanGoSites$'`, `go -C tools/tillr-gate test ./goaffected -run '^TestEdgesFileHonestAndEnvRead$'`, `go -C tools/tillr test ./definition -run '^TestNameOnlyInOneConstantAndOnlyLifecycleConsumers$'`, and `go -C tools/tillr test ./store -run '^TestEveryStoreProgramFlushesTheSQLiteTraceOnExit$'`." }
   ],
   "edges": [{ "from_node": "scout", "to_node": "work" }]
 }

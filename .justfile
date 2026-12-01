@@ -323,6 +323,11 @@ observatory-perf *args:
 observatory-dev port="4318" *args:
     @exec bash "{{justfile_directory()}}/tools/observatory/run.sh" dev "{{port}}" {{args}}
 
+# Run the fast change checks (elapsed-time, documents, pack-sync, format) on the committed
+# candidate. Safe to run in a lane: uses TILLR_GOAL_BASE or ../base_sha as the base.
+fast-checks *args:
+    @tools/gate/repo-gate fast-checks {{args}}
+
 # End of task: judge the committed tree with every declared check
 # (tools/gate/checks/, one JSON file each), using tillr-gate built from this checkout.
 # First the change checks and the fast whole-tree checks over BASE..HEAD, then the
