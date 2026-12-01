@@ -48,6 +48,7 @@ func heavyFixture(t *testing.T, root string, judge func(context.Context, string,
 	}
 }
 func TestHeavyFirstRedFindsUnrecordedCommitWithoutAutoRevert(t *testing.T) {
+	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	if err := os.WriteFile(filepath.Join(h.root, "a"), []byte("broken\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -58,19 +59,38 @@ func TestHeavyFirstRedFindsUnrecordedCommitWithoutAutoRevert(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(h.root, "docs"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	h.land("item-docs", "docs/queue-order.txt", "unrelated\n")
-	h.proof()
-	if r := h.reverts(); len(r) != 0 {
-		t.Fatalf("unrecorded commit triggered revert: %+v", r)
+	tip := h.land("item-docs", "docs/queue-order.txt", "unrelated\n")
+
+	runner := heavyFixture(t, h.root, h.steps.judge)
+	runner.Progress = func(line string) { h.loop.reportf("%s", line) }
+	check := HeavyCheck{CheckID: "unit", Result: "fail", Reads: []string{"a"}}
+	firstRed, fault, reason, err := runner.FindFirstRed(ctx, HeavyRun{BaseSHA: h.base, TipSHA: tip, Result: "red", Checks: []HeavyCheck{check}}, check)
+	if err != nil || fault || reason != "" || firstRed != manual {
+		t.Fatalf("FindFirstRed = (%q, %v, %q, %v), want (%q, false, \"\", nil)", firstRed, fault, reason, err, manual)
+	}
+	check.FirstRedLanding = firstRed
+	out, err := h.loop.revertLanding(ctx, tip, firstRed, []HeavyCheck{check}, nil)
+	if err != nil {
+		t.Fatalf("revertLanding: %v", err)
+	}
+	if out.Reverted != "" {
+		t.Fatalf("unrecorded commit triggered revert: %+v", out)
+	}
+	check.RevertRefused = out.Refused
+	if err := h.loop.fixHeavyChecks(ctx, firstRed, []HeavyCheck{check}); err != nil {
+		t.Fatalf("fixHeavyChecks: %v", err)
+	}
+	if r := h.reverts(); len(r) != 1 || r[0].Result != "not-possible" {
+		t.Fatalf("unrecorded commit reverts = %+v, want one not-possible", r)
 	}
 	fixers := h.fixers()
 	if len(fixers) != 1 || fixers[0] != TrunkFixerID(manual) {
 		t.Fatalf("fixers=%v, want one against unrecorded commit %s (%s)", fixers, TrunkFixerID(manual), shortSHA(manual))
 	}
-	if text := h.fixerText(fixers[0]); !strings.Contains(text, shortSHA(manual)) {
+	if text := h.fixerText(fixers[0]); !strings.Contains(text, shortSHA(manual)) || !strings.Contains(text, "no landing record names commit "+manual) {
 		t.Fatalf("fixer brief does not name unrecorded commit %s: %s", shortSHA(manual), text)
 	}
-	if !strings.Contains(h.report.String(), "has no landing record; not reverting automatically") {
+	if !strings.Contains(h.report.String(), "no landing record names commit "+manual) {
 		t.Fatalf("log does not say unrecorded commit is not reverted automatically:\n%s", h.report.String())
 	}
 }

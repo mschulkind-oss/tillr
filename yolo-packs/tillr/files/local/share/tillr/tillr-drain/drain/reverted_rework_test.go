@@ -47,7 +47,9 @@ func testRevertedItemRework(t *testing.T, path string, wantLand bool) {
 	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
-	h.proof()
+	if _, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay()); err != nil {
+		t.Fatal(err)
+	}
 	if got := h.reverts(); len(got) != 1 || got[0].Result != "reverted" || got[0].Landing != culprit {
 		t.Fatalf("reverts=%+v", got)
 	}

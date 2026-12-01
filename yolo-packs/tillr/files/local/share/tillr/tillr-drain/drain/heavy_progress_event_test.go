@@ -162,7 +162,7 @@ func TestHeavyProgressEventsEmitStartedProgressAndEnded(t *testing.T) {
 		}
 	}
 
-	// Red proof with culprit attribution replay emits replay progress before ended(red).
+	// Red proof emits started, judge progress, and ended(red).
 	badA := heavyCommit(t, root, "bad-a")
 	tipRed := heavyCommit(t, root, "bad-b")
 	redRunner := heavyFixture(t, root, func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
@@ -184,24 +184,18 @@ func TestHeavyProgressEventsEmitStartedProgressAndEnded(t *testing.T) {
 		t.Fatalf("red Run result = %+v", out.Runs)
 	}
 	redEvents := readHeavyProgressEvents(t, redStore)
-	if len(redEvents) < 4 {
-		t.Fatalf("want started, judge progress, replay progress, and ended on red run; got %+v", redEvents)
+	wantRed := []HeavyProgressFact{
+		{TipSHA: tipRed, Phase: "started"},
+		{TipSHA: tipRed, Phase: "progress", CheckID: "unit", Outcome: "fail"},
+		{TipSHA: tipRed, Phase: "ended", Outcome: "red", FailingChecks: "unit"},
 	}
-	if first := redEvents[0].Fact; first != (HeavyProgressFact{TipSHA: tipRed, Phase: "started"}) {
-		t.Fatalf("red first = %+v", first)
+	if len(redEvents) != len(wantRed) {
+		t.Fatalf("red events count = %d, want %d: %+v", len(redEvents), len(wantRed), redEvents)
 	}
-	if last := redEvents[len(redEvents)-1].Fact; last != (HeavyProgressFact{TipSHA: tipRed, Phase: "ended", Outcome: "red", FailingChecks: "unit"}) {
-		t.Fatalf("red last = %+v", last)
-	}
-	replayProgress := 0
-	for _, ev := range redEvents[1 : len(redEvents)-1] {
-		if ev.Fact.TipSHA != tipRed || ev.Fact.Phase != "progress" || ev.Fact.CheckID != "unit" {
-			t.Fatalf("unexpected intermediate red event %+v", ev.Fact)
+	for i := range wantRed {
+		if redEvents[i].Fact != wantRed[i] {
+			t.Fatalf("red event[%d] = %+v, want %+v", i, redEvents[i].Fact, wantRed[i])
 		}
-		replayProgress++
-	}
-	if replayProgress < 2 {
-		t.Fatalf("want whole-judge and attribution replay progress events, got %d", replayProgress)
 	}
 }
 

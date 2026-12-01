@@ -684,9 +684,9 @@ func TestDetachedHeavyProofSurvivesExecDuringSearchFirstRed(t *testing.T) {
 	recordFixtureLandings(t, s.Path(), tip1, tip2)
 
 	callsLog := filepath.Join(work, "gate-calls.log")
-	replayEntered := filepath.Join(work, "replay-entered")
-	replayRelease := filepath.Join(work, "replay-release")
-	defer os.WriteFile(replayRelease, []byte("ok"), 0o644)
+	proofEntered := filepath.Join(work, "proof-entered")
+	proofRelease := filepath.Join(work, "proof-release")
+	defer os.WriteFile(proofRelease, []byte("ok"), 0o644)
 
 	gate := executable(t, fmt.Sprintf(`echo "ARGS: $@" >> %s
 only=""
@@ -696,15 +696,13 @@ while [ "$#" -gt 0 ]; do
 done
 sha=$(git rev-parse HEAD)
 echo "SHA=$sha ONLY=$only" >> %s
-if [ -n "$only" ] && [ "$sha" = %s ]; then
+if [ "$sha" = %s ]; then
   touch %s
   while [ ! -e %s ]; do sleep 0.02; done
-fi
-if [ "$sha" = %s ]; then
   printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"fail","reads":["value"],"detail":"broken"}]}}\n'
 else
   printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":"pass","reads":["value"]}]}}\n'
-fi`, callsLog, callsLog, tip1, replayEntered, replayRelease, tip2))
+fi`, callsLog, callsLog, tip2, proofEntered, proofRelease))
 
 	binPath := filepath.Join(work, "tillr-drain.bin")
 	if err := os.WriteFile(binPath, []byte("build-1"), 0o755); err != nil {
@@ -731,26 +729,26 @@ fi`, callsLog, callsLog, tip1, replayEntered, replayRelease, tip2))
 		t.Fatalf("startHeavy(tip2): %v", err)
 	}
 
-	// Wait until SearchFirstRed enters the replay on tip1.
+	// Wait until the detached judgeTip proof enters the check on tip2.
 	for {
-		if _, err := os.Stat(replayEntered); err == nil {
+		if _, err := os.Stat(proofEntered); err == nil {
 			break
 		}
 		select {
 		case <-ctx.Done():
 			raw, _ := os.ReadFile(callsLog)
-			t.Fatalf("detached heavy proof did not enter SearchFirstRed replay (%v); calls:\n%s", ctx.Err(), string(raw))
+			t.Fatalf("detached heavy proof did not enter judgeTip (%v); calls:\n%s", ctx.Err(), string(raw))
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
 
-	// Replace l1 mid-SearchFirstRed.
+	// Replace l1 mid-proof.
 	if _, err := restart.File(ctx, s.Path(), restart.RoleDrain, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	handled, stop, err := l1.gateRestart(ctx, &LoopResult{})
 	if !handled || stop != StopRestarted || err != nil {
-		t.Fatalf("gateRestart during SearchFirstRed = %v, %q, %v; want replaced", handled, stop, err)
+		t.Fatalf("gateRestart during detached proof = %v, %q, %v; want replaced", handled, stop, err)
 	}
 	l1.heavyWG.Wait()
 
@@ -759,10 +757,10 @@ fi`, callsLog, callsLog, tip1, replayEntered, replayRelease, tip2))
 		t.Fatalf("post-exec gateRestart = %v, %q, %v; want false, \"\", nil", handled, stop, err)
 	}
 	if !l2.heavyInFlight() {
-		t.Fatal("post-exec loop did not re-attach to detached SearchFirstRed")
+		t.Fatal("post-exec loop did not re-attach to detached heavy proof")
 	}
 
-	if err := os.WriteFile(replayRelease, []byte("done"), 0o644); err != nil {
+	if err := os.WriteFile(proofRelease, []byte("done"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	l2.heavyWG.Wait()
@@ -778,7 +776,14 @@ fi`, callsLog, callsLog, tip1, replayEntered, replayRelease, tip2))
 	if status.Result != "red" {
 		t.Fatalf("heavy status result = %q, want red (dir=%s)", status.Result, gateDir)
 	}
-	if len(status.FailingChecks) != 1 || status.FailingChecks[0].FirstRedLanding != tip2 {
-		t.Fatalf("failing checks = %+v, want FirstRedLanding=%s", status.FailingChecks, tip2)
+	if len(status.FailingChecks) != 1 || status.FailingChecks[0].CheckID != "unit" || status.FailingChecks[0].Result != "fail" {
+		t.Fatalf("failing checks = %+v, want unit fail", status.FailingChecks)
+	}
+	var text string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil {
+		t.Fatalf("no fixer filed after detached red proof: %v", err)
+	}
+	if !strings.Contains(text, tip2[:7]) || !strings.Contains(text, base[:7]) || !strings.Contains(text, "are the suspects:") {
+		t.Fatalf("fixer criteria = %q, want LandingsNote with base %s and tip %s", text, base[:7], tip2[:7])
 	}
 }

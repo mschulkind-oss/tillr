@@ -157,15 +157,21 @@ func TestHeavyUnattributableRangeFilesFixerWithBothEndpoints(t *testing.T) {
 				t.Fatal(err)
 			}
 			l.heavyWG.Wait()
-			if kind == "multiple-last-green" && (len(replayed) != 2 || replayed[0] != base || replayed[1] != tip) {
-				t.Fatalf("last candidate was not checked before narrowing: %v", replayed)
-			}
 			var text string
 			if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil {
 				t.Fatalf("no fixer: %v; %s", err, log.String())
 			}
-			if !strings.Contains(text, base) || !strings.Contains(text, tip) || !strings.Contains(text, "attribution unavailable") || strings.Contains(log.String(), "runner fault") {
+			if !strings.Contains(text, base[:7]) || !strings.Contains(text, tip[:7]) || !strings.Contains(text, "are the suspects:") || strings.Contains(log.String(), "runner fault") {
 				t.Fatalf("text=%s log=%s", text, log.String())
+			}
+			r := heavyFixture(t, root, steps.judge)
+			r.Store = s.Path()
+			red, fault, reason, err := r.FindFirstRed(context.Background(), HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: "unit", Result: "fail", Reads: reads})
+			if err != nil || !fault || red != "" || reason == "" {
+				t.Fatalf("FindFirstRed = (%q, %v, %q, %v); want (\"\", true, non-empty, nil)", red, fault, reason, err)
+			}
+			if kind == "multiple-last-green" && (len(replayed) != 2 || replayed[0] != base || replayed[1] != tip) {
+				t.Fatalf("last candidate was not checked before narrowing: %v", replayed)
 			}
 		})
 	}
@@ -303,32 +309,54 @@ func TestHeavyRestartMidBisectionReusesFinishedReplays(t *testing.T) {
 		}
 		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}}}, nil
 	}}
-	var log strings.Builder
-	newLoop := func() *Loop {
-		return &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: &log}}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	l := newLoop()
-	if err := l.startHeavy(ctx, tip); err != nil {
+	dir, err := heavyDirectory(context.Background(), root)
+	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	newRunner := func() HeavyRunner {
+		r := heavyFixture(t, root, steps.judge)
+		r.Store = s.Path()
+		r.Progress = func(line string) { log.WriteString(line) }
+		return r
+	}
+	check := HeavyCheck{CheckID: "unit", Result: "fail", Reads: []string{"value"}}
+	run := HeavyRun{BaseSHA: base, TipSHA: tip}
+	ctx, cancel := context.WithCancel(context.Background())
+	findDone := make(chan error, 1)
+	r1 := newRunner()
+	go func() {
+		_, _, _, err := r1.FindFirstRed(ctx, run, check)
+		findDone <- err
+	}()
 	select {
 	case <-entered:
 	case <-time.After(hangGuard):
 		cancel()
-		l.heavyWG.Wait()
+		<-findDone
 		t.Fatal("bisection did not reach its third replay")
 	}
 	cancel()
-	l.heavyWG.Wait()
+	if err := <-findDone; err == nil {
+		t.Fatal("cancelled FindFirstRed returned nil error")
+	}
+	if r1.Lock != nil {
+		r1.Lock.Close()
+	}
 	mu.Lock()
 	blockAt = ""
 	mu.Unlock()
-	l = newLoop()
-	if err := l.startHeavy(context.Background(), tip); err != nil {
-		t.Fatal(err)
+	r2 := newRunner()
+	firstRed, fault, reason, err := r2.FindFirstRed(context.Background(), run, check)
+	if r2.Lock != nil {
+		r2.Lock.Close()
 	}
-	l.heavyWG.Wait()
+	if err != nil || fault || firstRed != c3 {
+		t.Fatalf("FindFirstRed after restart = (%q, %v, %q, %v); want (%s, false, \"\", nil)", firstRed, fault, reason, err, c3)
+	}
 	count := map[string]int{}
 	for _, sha := range replayed {
 		count[sha]++
@@ -339,8 +367,13 @@ func TestHeavyRestartMidBisectionReusesFinishedReplays(t *testing.T) {
 	if !strings.Contains(log.String(), "reused replay") {
 		t.Fatalf("log=%s", log.String())
 	}
+	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: &log}}
+	if err := l.startHeavy(context.Background(), tip); err != nil {
+		t.Fatal(err)
+	}
+	l.heavyWG.Wait()
 	var text string
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil || !strings.Contains(text, shortSHA(c3)) {
-		t.Fatalf("no fixer against %s: %v; text=%s log=%s", c3, err, text, log.String())
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error { return r.QueryRow(`SELECT text FROM item_criteria`).Scan(&text) }); err != nil || !strings.Contains(text, tip[:7]) || !strings.Contains(text, base[:7]) {
+		t.Fatalf("no fixer against %s: %v; text=%s log=%s", tip, err, text, log.String())
 	}
 }

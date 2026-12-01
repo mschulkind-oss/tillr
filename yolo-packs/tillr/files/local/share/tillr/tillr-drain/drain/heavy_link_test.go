@@ -338,10 +338,9 @@ func TestHeavyProofSingleRedCommitStillFilesFixer(t *testing.T) {
 		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
-	if err := l.startHeavy(ctx, red); err != nil {
+	if err := l.fixHeavyChecks(ctx, red, []HeavyCheck{{CheckID: "unit", Result: "fail", FirstRedLanding: red, Reads: []string{"value"}}}); err != nil {
 		t.Fatal(err)
 	}
-	l.heavyWG.Wait()
 
 	fixers := readFixerItems(t, s)
 	if len(fixers) != 1 || fixers[0] != TrunkFixerID(red) {
@@ -424,8 +423,8 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	l.heavyWG.Wait()
 
 	fixers := readFixerItems(t, s)
-	if len(fixers) != 1 || fixers[0] != TrunkFixerID(first) {
-		t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(first))
+	if len(fixers) != 1 || fixers[0] != TrunkFixerID(second) {
+		t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(second))
 	}
 	var criteria string
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {

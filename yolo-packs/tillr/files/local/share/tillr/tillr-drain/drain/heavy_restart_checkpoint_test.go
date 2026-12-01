@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -21,10 +22,10 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			tip := heavyCommit(t, root, "red")
 			entered, release := make(chan struct{}), make(chan struct{})
 			var calls []string
-			h.l.cfg.Steps = heavyTestSteps{judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+			judge := func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				sha := heavyGit(t, dir, "rev-parse", "HEAD")
 				calls = append(calls, only+":"+sha)
-				if (hold == "proof" && only == "") || (hold == "replay" && sha == base) {
+				if (hold == "proof" && only == "") || (hold == "replay" && only != "" && sha == tip) {
 					close(entered)
 					select {
 					case <-release:
@@ -37,10 +38,74 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 					result = "pass"
 				}
 				return []HeavyCheck{{CheckID: "unit", Result: result}}, nil
-			}}
-			if err := h.l.startHeavy(ctx, tip); err != nil {
+			}
+			h.l.cfg.Steps = heavyTestSteps{judge: judge}
+
+			dir, err := heavyDirectory(ctx, root)
+			if err != nil {
 				t.Fatal(err)
 			}
+			if hold == "proof" {
+				if err := h.l.startHeavy(ctx, tip); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				r := heavyFixture(t, root, judge)
+				r.Store = h.l.cfg.Store
+				findDone := make(chan error, 1)
+				go func() {
+					_, _, _, ferr := r.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: "unit", Result: "fail"})
+					findDone <- ferr
+				}()
+				defer func() {
+					if r.Lock != nil {
+						r.Lock.Close()
+					}
+				}()
+				awaitRestartTest(t, entered, "live "+hold)
+				request := h.request(t, 1)[0]
+				handled, stop, err := h.l.gateRestart(ctx, &LoopResult{})
+				if err != nil || !handled || stop != StopRestarted || h.execed == nil {
+					t.Fatalf("replacement during live %s = %v, %q, %v (execed=%v); want immediate replacement", hold, handled, stop, err, h.execed)
+				}
+				close(release)
+				if ferr := <-findDone; ferr != nil {
+					t.Fatalf("FindFirstRed: %v", ferr)
+				}
+				wantOld := []string{"unit:" + base, "unit:" + tip}
+				if !reflect.DeepEqual(calls, wantOld) {
+					t.Fatalf("old image calls=%v want=%v", calls, wantOld)
+				}
+				if red, ok := readHeavyReplay(dir, base, "unit"); red || !ok {
+					t.Fatal("finished replay was not recorded")
+				}
+				r2 := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
+					t.Error("replacement reran the completed replay")
+					return []HeavyCheck{{CheckID: "unit", Result: "pass"}}, nil
+				})
+				if r2.Lock != nil {
+					defer r2.Lock.Close()
+				}
+				r2.Store = h.l.cfg.Store
+				next := &Loop{cfg: h.l.cfg}
+				t.Setenv(restart.RequestEnv, request.ID)
+				t.Setenv(restart.FromEnv, "old-build")
+				if err := next.adoptRestart(ctx); err != nil {
+					t.Fatal(err)
+				}
+				if ans := h.answer(t, request.ID); ans.Answer != restart.AnswerRestarted {
+					t.Fatalf("restart answer = %+v, want %q", ans, restart.AnswerRestarted)
+				}
+				firstRed, fault, reason, err := r2.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: "unit", Result: "fail"})
+				if err != nil || fault || firstRed != tip {
+					t.Fatalf("FindFirstRed after restart = (%q, %v, %q, %v); want (%s, false, \"\", nil)", firstRed, fault, reason, err, tip)
+				}
+				return
+			}
+
 			awaitRestartTest(t, entered, "live "+hold)
 			request := h.request(t, 1)[0]
 			handled, stop, err := h.l.gateRestart(ctx, &LoopResult{})
@@ -49,23 +114,16 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			}
 			close(release)
 			h.l.heavyWG.Wait()
-			wantOld := []string{":" + tip, "unit:" + base, "unit:" + tip}
+			wantOld := []string{":" + tip}
 			if !reflect.DeepEqual(calls, wantOld) {
 				t.Fatalf("old image calls=%v want=%v", calls, wantOld)
-			}
-			dir, err := heavyDirectory(ctx, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if red, ok := readHeavyReplay(dir, base, "unit"); red || !ok {
-				t.Fatal("finished replay was not recorded")
 			}
 			completed, ok := completedHeavyRed(dir, base, tip)
 			if !ok {
 				t.Fatal("red proof did not publish completed red before restart")
 			}
-			if len(completed.Checks) != 1 || completed.Checks[0].FirstRedLanding != tip {
-				t.Fatalf("completed checks = %+v, want first red landing %s", completed.Checks, tip)
+			if len(completed.Checks) != 1 || completed.Checks[0].CheckID != "unit" || completed.Checks[0].Result != "fail" {
+				t.Fatalf("completed checks = %+v, want unit fail", completed.Checks)
 			}
 			events := readHeavyProgressEvents(t, h.l.cfg.Store)
 			if len(events) == 0 {
@@ -112,16 +170,16 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 		return sha == base || sha == c1
 	}
 
-	enteredBaseReplay := make(chan struct{})
-	releaseBaseReplay := make(chan struct{})
+	enteredProof := make(chan struct{})
+	releaseProof := make(chan struct{})
 	var oldCalls []string
-	h.l.cfg.Steps = heavyTestSteps{judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+	oldJudge := func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 		sha := heavyGit(t, dir, "rev-parse", "HEAD")
 		oldCalls = append(oldCalls, only+":"+sha)
-		if only == "unit" && sha == base {
-			close(enteredBaseReplay)
+		if only == "" && sha == c3 {
+			close(enteredProof)
 			select {
-			case <-releaseBaseReplay:
+			case <-releaseProof:
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -131,19 +189,20 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 			result = "pass"
 		}
 		return []HeavyCheck{{CheckID: "unit", Result: result, Detail: "first failure"}}, nil
-	}}
+	}
+	h.l.cfg.Steps = heavyTestSteps{judge: oldJudge}
 
 	if err := h.l.startHeavy(ctx, c3); err != nil {
 		t.Fatal(err)
 	}
-	awaitRestartTest(t, enteredBaseReplay, "first replay at green base")
+	awaitRestartTest(t, enteredProof, "live judgeTip proof at c3")
 
 	req := h.request(t, 1)[0]
 	if handled, stop, err := h.l.gateRestart(ctx, &LoopResult{}); !handled || stop != StopRestarted || err != nil || h.execed == nil {
-		t.Fatalf("gateRestart during live replay = %v, %q, %v (execed=%v); want immediate replacement", handled, stop, err, h.execed)
+		t.Fatalf("gateRestart during live proof = %v, %q, %v (execed=%v); want immediate replacement", handled, stop, err, h.execed)
 	}
 
-	close(releaseBaseReplay)
+	close(releaseProof)
 	h.l.heavyWG.Wait()
 
 	dir, err := heavyDirectory(ctx, root)
@@ -154,8 +213,8 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 	if !ok {
 		t.Fatal("red proof did not finish and publish before pending restart")
 	}
-	if len(completed.Checks) != 1 || completed.Checks[0].FirstRedLanding != c2 {
-		t.Fatalf("completed checks = %+v, want first red landing %s", completed.Checks, c2)
+	if len(completed.Checks) != 1 || completed.Checks[0].CheckID != "unit" || completed.Checks[0].Result != "fail" {
+		t.Fatalf("completed checks = %+v, want unit fail", completed.Checks)
 	}
 	events := readHeavyProgressEvents(t, h.l.cfg.Store)
 	if len(events) == 0 {
@@ -166,13 +225,22 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 		t.Fatalf("ended progress event = %+v, want %+v", last, wantEnded)
 	}
 
+	r1 := heavyFixture(t, root, oldJudge)
+	r1.Store = h.l.cfg.Store
+	firstRed, fault, reason, err := r1.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: c3}, HeavyCheck{CheckID: "unit", Result: "fail", Detail: "first failure"})
+	if r1.Lock != nil {
+		r1.Lock.Close()
+	}
+	if err != nil || fault || firstRed != c2 {
+		t.Fatalf("FindFirstRed(c3) = (%q, %v, %q, %v); want (%s, false, \"\", nil)", firstRed, fault, reason, err, c2)
+	}
+
 	// A new commit lands and the replacement loop proves it with a different failure detail
-	// so attribution cannot short-circuit on heavy-attributions.json; it must still reuse
-	// the replays recorded before the restart instead of searching from the beginning.
+	// so attribution cannot short-circuit on heavy-attributions.json; FindFirstRed must still
+	// reuse the replays recorded before the restart instead of searching from the beginning.
 	c4 := heavyCommit(t, root, "red-after-restart")
 	var nextCalls []string
-	next := &Loop{cfg: h.l.cfg}
-	next.cfg.Steps = heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
+	nextJudge := func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		sha := heavyGit(t, dir, "rev-parse", "HEAD")
 		nextCalls = append(nextCalls, only+":"+sha)
 		result := "fail"
@@ -180,7 +248,9 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 			result = "pass"
 		}
 		return []HeavyCheck{{CheckID: "unit", Result: result, Detail: "second failure"}}, nil
-	}}
+	}
+	next := &Loop{cfg: h.l.cfg}
+	next.cfg.Steps = heavyTestSteps{judge: nextJudge}
 	t.Setenv(restart.RequestEnv, req.ID)
 	t.Setenv(restart.FromEnv, "old-build")
 	if err := next.adoptRestart(ctx); err != nil {
@@ -195,16 +265,26 @@ func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays
 	}
 	next.heavyWG.Wait()
 
-	for _, alreadyJudged := range []string{base, c1, c2} {
-		if slices.Contains(nextCalls, "unit:"+alreadyJudged) {
-			t.Fatalf("replacement repeated already-judged replay at %s: calls=%v (old calls=%v)", alreadyJudged, nextCalls, oldCalls)
-		}
-	}
 	completedNext, ok := completedHeavyRed(dir, base, c4)
 	if !ok {
 		t.Fatal("replacement did not complete the red proof at new tip")
 	}
-	if len(completedNext.Checks) != 1 || completedNext.Checks[0].FirstRedLanding != c2 {
-		t.Fatalf("replacement completed checks = %+v, want first red landing %s", completedNext.Checks, c2)
+	if len(completedNext.Checks) != 1 || completedNext.Checks[0].CheckID != "unit" || completedNext.Checks[0].Result != "fail" {
+		t.Fatalf("replacement completed checks = %+v, want unit fail", completedNext.Checks)
+	}
+
+	r2 := heavyFixture(t, root, nextJudge)
+	r2.Store = h.l.cfg.Store
+	firstRedNext, faultNext, reasonNext, err := r2.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: c4}, HeavyCheck{CheckID: "unit", Result: "fail", Detail: "second failure"})
+	if r2.Lock != nil {
+		r2.Lock.Close()
+	}
+	if err != nil || faultNext || firstRedNext != c2 {
+		t.Fatalf("FindFirstRed(c4) = (%q, %v, %q, %v); want (%s, false, \"\", nil)", firstRedNext, faultNext, reasonNext, err, c2)
+	}
+	for _, alreadyJudged := range []string{base, c1, c2} {
+		if slices.Contains(nextCalls, "unit:"+alreadyJudged) {
+			t.Fatalf("replacement repeated already-judged replay at %s: calls=%v (old calls=%v)", alreadyJudged, nextCalls, oldCalls)
+		}
 	}
 }

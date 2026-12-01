@@ -42,8 +42,18 @@ func TestHeavyFailureEventsKeepMatchingCheckOutput(t *testing.T) {
 			})
 			writeForkFile(t, filepath.Join(source, "alpha.log"), bodies["unit/TestAlpha"])
 			h.loop.gatePolicy.AutoRevert = autoRevert
-			h.land("item-broke", "a", "broken\n")
-			h.proof()
+			culprit := h.land("item-broke", "a", "broken\n")
+			if autoRevert {
+				checks, err := h.steps.JudgeHeavy(context.Background(), h.root, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := h.loop.revertLanding(context.Background(), culprit, culprit, checks, h.replay()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				h.proof()
+			}
 			if err := os.RemoveAll(source); err != nil {
 				t.Fatal(err)
 			}

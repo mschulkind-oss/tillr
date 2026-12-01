@@ -51,6 +51,7 @@ func (h *revertHarness) itemState(itemID string) string {
 // land, the reverted item stays landed, no fixer is filed, and a drain.revert event
 // records that the tip already passes.
 func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.T) {
+	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	var repair string
@@ -65,7 +66,14 @@ func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.
 			return GateOutcome{Outcome: GatePassed}, nil
 		}
 	}
-	h.proof()
+	replay := func(ctx context.Context, sha, _ string) (bool, error) {
+		_, err := heavyGitOutput(ctx, h.root, "cat-file", "-e", sha+":a")
+		return err == nil, nil
+	}
+	out, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}}}, replay)
+	if err != nil || out.Dropped == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want dropped", out, err)
+	}
 	if repair == "" {
 		t.Fatal("repair landing never ran during the revert gate")
 	}
@@ -86,6 +94,7 @@ func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.
 		!strings.Contains(reverts[0].Reason, shortSHA(repair)) || !strings.Contains(reverts[0].Reason, "unit") || !strings.Contains(reverts[0].Reason, "already passes") {
 		t.Fatalf("reverts = %+v, want one dropped event naming tip %s and unit", reverts, shortSHA(repair))
 	}
+	h.proof()
 	if f := h.fixers(); len(f) != 0 {
 		t.Fatalf("dropped revert filed fixers %v, want none", f)
 	}
@@ -97,6 +106,7 @@ func TestHeavyRevertDroppedAndGateCancelledWhenRepairLandsDuringGate(t *testing.
 // Even if a repair lands right as the revert's gate finishes (before the watcher ticks),
 // the pre-landing check sees the moved tip already passes and drops the revert.
 func TestHeavyRevertDroppedBeforeLandWhenRepairLandsAtGateEnd(t *testing.T) {
+	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	var repair string
@@ -105,7 +115,14 @@ func TestHeavyRevertDroppedBeforeLandWhenRepairLandsAtGateEnd(t *testing.T) {
 			repair = h.landRemoval("item-repair", "a")
 		}
 	}
-	h.proof()
+	replay := func(ctx context.Context, sha, _ string) (bool, error) {
+		_, err := heavyGitOutput(ctx, h.root, "cat-file", "-e", sha+":a")
+		return err == nil, nil
+	}
+	out, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}}}, replay)
+	if err != nil || out.Dropped == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want dropped", out, err)
+	}
 	if repair == "" {
 		t.Fatal("repair landing never ran during the revert gate")
 	}
@@ -198,7 +215,14 @@ func TestHeavyRevertContinuesWhenPartialRepairLeavesOneCheckRed(t *testing.T) {
 			return GateOutcome{Outcome: GatePassed}, nil
 		}
 	}
-	h.proof()
+	r := heavyFixture(t, h.root, judge)
+	replay := func(ctx context.Context, sha, id string) (bool, error) {
+		return r.Replay(ctx, sha, id, "revert")
+	}
+	out, err := h.loop.revertLanding(context.Background(), culprit, culprit, []HeavyCheck{{CheckID: "unit-a", Result: "fail", Reads: []string{"a"}}, {CheckID: "unit-b", Result: "fail", Reads: []string{"b"}}}, replay)
+	if err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want reverted", out, err)
+	}
 	if partial == "" {
 		t.Fatal("partial repair never ran during the revert gate")
 	}
@@ -329,8 +353,15 @@ exec %q "$@"
 		return GateOutcome{Outcome: GatePassed}, nil
 	}
 
-	h.proof()
+	r := heavyFixture(t, h.root, judge)
+	replay := func(ctx context.Context, sha, id string) (bool, error) {
+		return r.Replay(ctx, sha, id, "revert")
+	}
+	out, err := h.loop.revertLanding(context.Background(), culprit, culprit, []HeavyCheck{{CheckID: "unit-a", Result: "fail", Reads: []string{"a"}}, {CheckID: "unit-b", Result: "fail", Reads: []string{"b"}}}, replay)
 	awaitPipeDriver(t, driverDone, once, inFIFO, outFIFO)
+	if err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want reverted", out, err)
+	}
 	reverts := h.reverts()
 	if len(reverts) != 1 || reverts[0].Result != "reverted" || reverts[0].Landing != culprit {
 		t.Fatalf("reverts = %+v, want one reverted event", reverts)
@@ -342,6 +373,7 @@ exec %q "$@"
 // before the slow check ends, leaving the item landed and filing no fixer.
 func TestHeavyEarlyRevertDroppedWhileProofContinues(t *testing.T) {
 	var h *revertHarness
+	var culprit string
 	first, seenDropped := true, false
 	h = newRevertHarness(t, func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 		quick := HeavyCheck{CheckID: "quick", Result: "pass", Reads: []string{"a"}}
@@ -355,21 +387,36 @@ func TestHeavyEarlyRevertDroppedWhileProofContinues(t *testing.T) {
 		case "slow":
 			return []HeavyCheck{slow}, nil
 		}
-		heavyCheckEnded(ctx, quick)
 		if first {
 			first = false
-			for until := time.Now().Add(hangGuard); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+			replay := func(ctx context.Context, sha, _ string) (bool, error) {
+				_, err := heavyGitOutput(ctx, h.root, "cat-file", "-e", sha+":a")
+				return err == nil, nil
+			}
+			revertDone := make(chan error, 1)
+			go func() {
+				out, err := h.loop.revertLanding(context.Background(), culprit, culprit, []HeavyCheck{quick}, replay)
+				if err == nil && out.Dropped == "" {
+					err = fmt.Errorf("revertLanding = %+v, want dropped", out)
+				}
+				revertDone <- err
+			}()
+			select {
+			case err := <-revertDone:
+				if err != nil {
+					return nil, err
+				}
 				if rows := h.reverts(); len(rows) == 1 && rows[0].Result == "dropped" {
 					seenDropped = true
-					break
 				}
+			case <-time.After(hangGuard):
+				return nil, errors.New("timed out waiting for concurrent revertLanding to drop")
 			}
 		}
-		heavyCheckEnded(ctx, slow)
 		return []HeavyCheck{quick, slow}, nil
 	})
 	h.loop.revertTipPoll = 10 * time.Millisecond
-	culprit := h.land("item-broke", "a", "broken\n")
+	culprit = h.land("item-broke", "a", "broken\n")
 	var repair string
 	gateCancelled := false
 	h.steps.onGateCtx = func(ctx context.Context, _ Candidate) (GateOutcome, error) {
@@ -382,6 +429,7 @@ func TestHeavyEarlyRevertDroppedWhileProofContinues(t *testing.T) {
 			return GateOutcome{Outcome: GatePassed}, nil
 		}
 	}
+	h.proof()
 	h.proof()
 	if !seenDropped {
 		t.Fatal("early revert was not dropped before the slow check finished")
@@ -485,7 +533,14 @@ func TestHeavyRevertDroppedDuringProcessGateRecordsGateStopped(t *testing.T) {
 		return out, err
 	}
 
-	h.proof()
+	replay := func(ctx context.Context, sha, _ string) (bool, error) {
+		_, err := heavyGitOutput(ctx, h.root, "cat-file", "-e", sha+":a")
+		return err == nil, nil
+	}
+	out, err := h.loop.revertLanding(context.Background(), culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}}}, replay)
+	if err != nil || out.Dropped == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want dropped", out, err)
+	}
 	if runID == "" || repair == "" {
 		t.Fatalf("revert gate or repair did not run: runID=%q repair=%q", runID, repair)
 	}

@@ -215,6 +215,22 @@ func (h *revertHarness) fixers() []string {
 	return h.query(`SELECT item_id FROM items WHERE item_id LIKE 'fixer-main-%' ORDER BY item_id`)
 }
 
+func (h *revertHarness) replay() HeavyReplay {
+	runner := HeavyRunner{
+		Root:  h.root,
+		Work:  filepath.Join(h.loop.cfg.LaneRoot, ".rolling", "worktree-revert-replay"),
+		Trunk: TrunkRef,
+		Judge: func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
+			return h.steps.JudgeHeavy(ctx, dir, only)
+		},
+		WithWorktreeRegistryLock: withWorktreeRegistryLock,
+		UnlockRegisteredWorktree: unlockRegisteredWorktree,
+	}
+	return func(ctx context.Context, sha, id string) (bool, error) {
+		return runner.Replay(ctx, sha, id, "revert-check")
+	}
+}
+
 // A red the bisection names one landing for is reverted on the tip: the revert applies
 // cleanly, passes the fast gate, and the failing check passes with it, so it lands with
 // no fixer. The landing's item is back with its worker, carrying the check's output and
@@ -224,6 +240,9 @@ func TestHeavyRedRevertsTheLandingAndTheTrunkIsGreenAgain(t *testing.T) {
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	tip := h.land("item-later", "c", "unrelated\n")
+	if out, err := h.loop.revertLanding(context.Background(), tip, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay()); err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding=%+v err=%v", out, err)
+	}
 	h.proof()
 	reverts := h.reverts()
 	if len(reverts) != 1 || reverts[0].Result != "reverted" || reverts[0].Landing != culprit || reverts[0].ItemID != "item-broke" || reverts[0].Tip != tip {
@@ -284,7 +303,9 @@ func TestHeavyRedRevertsTheLandingAndTheTrunkIsGreenAgain(t *testing.T) {
 	// Nothing is counted: a second red from another landing is reverted the same way.
 	second := h.land("item-broke-again", "b", "broken\n")
 	h.steps.judge = fileRed("a", "b")
-	h.proof()
+	if out, err := h.loop.revertLanding(context.Background(), second, second, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay()); err != nil || out.Reverted == "" {
+		t.Fatalf("second revertLanding=%+v err=%v", out, err)
+	}
 	if r := h.reverts(); len(r) != 2 || r[1].Landing != second || r[1].Result != "reverted" {
 		t.Fatalf("second red: %+v", r)
 	}
@@ -365,7 +386,23 @@ func TestHeavyRevertNotPossibleFilesTheFixer(t *testing.T) {
 			h := newRevertHarness(t, fileRed("a", "b"))
 			culprit, against := tc.setup(h)
 			before := heavyGit(t, h.root, "rev-parse", TrunkRef)
-			h.proof()
+			out, err := h.loop.revertLanding(context.Background(), before, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay())
+			if err != nil {
+				t.Fatalf("revertLanding: %v", err)
+			}
+			if out.Refused == "" {
+				t.Fatalf("expected revertLanding refusal, got %+v", out)
+			}
+			if err := h.loop.fixHeavyChecks(context.Background(), against, []HeavyCheck{{
+				CheckID:         "unit",
+				Result:          "fail",
+				Detail:          "unit output: fail",
+				Reads:           []string{"a", "b"},
+				FirstRedLanding: culprit,
+				RevertRefused:   out.Refused,
+			}}); err != nil {
+				t.Fatalf("fixHeavyChecks: %v", err)
+			}
 			if after := heavyGit(t, h.root, "rev-parse", TrunkRef); after != before {
 				t.Fatalf("a refused revert moved the trunk %s -> %s", before, after)
 			}
@@ -417,9 +454,11 @@ func TestHeavyUnattributedRedIsNotReverted(t *testing.T) {
 // again: a candidate that still fails it is refused back to its worker with the output.
 func TestRevertedItemsGateRunsTheFailingCheck(t *testing.T) {
 	h := newRevertHarness(t, fileRed("a"))
-	h.land("item-broke", "a", "broken\n")
-	h.land("item-later", "c", "unrelated\n")
-	h.proof()
+	culprit := h.land("item-broke", "a", "broken\n")
+	tip := h.land("item-later", "c", "unrelated\n")
+	if out, err := h.loop.revertLanding(context.Background(), tip, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay()); err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding=%+v err=%v", out, err)
+	}
 	h.steps.required = map[string]string{"unit": "fail"}
 	h.loop.cfg.Steps = h.steps
 	// The fast gate passed, but the required replay found two failing cases. Its
@@ -570,8 +609,10 @@ func TestARevertWithdrawsItsLandingsVerdictsAndADesignAnswerAfterItSyncs(t *test
 	h := newRevertHarness(t, fileRed("a"))
 	h.judgedLanded()
 	culprit := h.land("item-broke", "a", "broken\n")
-	h.land("item-later", "c", "unrelated\n")
-	h.proof()
+	tip := h.land("item-later", "c", "unrelated\n")
+	if out, err := h.loop.revertLanding(context.Background(), tip, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}}}, h.replay()); err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding=%+v err=%v", out, err)
+	}
 	reverts := h.reverts()
 	if len(reverts) != 1 || reverts[0].Result != "reverted" {
 		t.Fatalf("reverts=%+v", reverts)

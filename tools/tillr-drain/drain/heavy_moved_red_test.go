@@ -1,9 +1,9 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +14,7 @@ import (
 )
 
 func TestHeavyRevertsOntoAdvancedTrunkWhenClean(t *testing.T) {
+	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	culprit := h.land("item-broke", "a", "broken\n")
 	var other string
@@ -22,7 +23,15 @@ func TestHeavyRevertsOntoAdvancedTrunkWhenClean(t *testing.T) {
 			other = h.land("item-next", "c", "unrelated landing while checking the revert\n")
 		}
 	}
-	h.proof()
+	r := heavyFixture(t, h.root, h.steps.judge)
+	replay := func(ctx context.Context, sha, id string) (bool, error) {
+		return r.Replay(ctx, sha, id, "revert")
+	}
+	out, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}}}, replay)
+	r.Lock.Close()
+	if err != nil || out.Reverted == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want reverted", out, err)
+	}
 	if other == "" {
 		t.Fatal("the concurrent landing never ran during the revert gate")
 	}
@@ -48,6 +57,7 @@ func TestHeavyRevertsOntoAdvancedTrunkWhenClean(t *testing.T) {
 	if len(parts) != 5 || parts[0] != culprit || parts[1] != other || parts[2] != trunk || parts[3] == "" || parts[4] == "" || parts[3] == parts[4] {
 		t.Fatalf("revert landing row did not record squash onto moved trunk: %q", rows[0])
 	}
+	h.proof()
 	if f := h.fixers(); len(f) != 0 {
 		t.Fatalf("a landed revert filed fixers %v", f)
 	}
@@ -57,6 +67,7 @@ func TestHeavyRevertsOntoAdvancedTrunkWhenClean(t *testing.T) {
 }
 
 func TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer(t *testing.T) {
+	ctx := context.Background()
 	h := newRevertHarness(t, fileRed("a"))
 	if err := os.WriteFile(filepath.Join(h.root, "shared"), []byte("from culprit\n"), 0644); err != nil {
 		t.Fatal(err)
@@ -68,7 +79,17 @@ func TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer(t *testing.T) {
 			other = h.land("item-next", "shared", "modified while checking the revert\n")
 		}
 	}
-	h.proof()
+	r := heavyFixture(t, h.root, h.steps.judge)
+	replay := func(ctx context.Context, sha, id string) (bool, error) {
+		return r.Replay(ctx, sha, id, "revert")
+	}
+	out, err := h.loop.revertLanding(ctx, culprit, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}}}, replay)
+	if err != nil || out.Refused == "" {
+		t.Fatalf("revertLanding = (%+v, %v), want refused", out, err)
+	}
+	if err := h.loop.fixHeavyChecks(ctx, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}, FirstRedLanding: culprit, RevertRefused: out.Refused}}); err != nil {
+		t.Fatalf("fixHeavyChecks: %v", err)
+	}
 	if other == "" {
 		t.Fatal("the concurrent landing never ran during the revert gate")
 	}
@@ -152,7 +173,7 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 		}
 		return "pass"
 	}
-	var secondRed, secondTip, thirdTip, lastTip string
+	var secondTip, thirdTip, lastTip string
 	var judgeErr error
 	steps := heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		sha := heavyGit(t, dir, "rev-parse", "HEAD")
@@ -167,7 +188,7 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 		}
 		switch sha {
 		case first:
-			secondRed = commit("input-b", "red")
+			commit("input-b", "red")
 			secondTip = commit("notes", "one")
 			return failures[:1], nil
 		case secondTip:
@@ -178,7 +199,7 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 			thirdTip = commit("notes", "three")
 			return failures, nil
 		case thirdTip:
-			if judgeErr = fixerNames(secondRed, failures[1].CheckID); judgeErr != nil {
+			if judgeErr = fixerNames(first, failures[1].CheckID); judgeErr != nil {
 				return nil, judgeErr
 			}
 			commit("input-a", "fixed")
@@ -191,13 +212,14 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 			return nil, judgeErr
 		}
 	}}
-	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard}}
+	var report bytes.Buffer
+	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: &report}}
 	if err := l.startHeavy(ctx, first); err != nil {
 		t.Fatal(err)
 	}
 	l.heavyWG.Wait()
 	if judgeErr != nil {
-		t.Fatal(judgeErr)
+		t.Fatalf("%v\n%s", judgeErr, report.String())
 	}
 	if lastTip == "" || heavyGit(t, root, "rev-parse", GreenRef) != lastTip {
 		t.Fatal("newest tip was not proved green")
@@ -210,8 +232,8 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE state=?`, StateResolvedElsewhere).Scan(&count); err != nil {
 			return err
 		}
-		if count != 2 {
-			return fmt.Errorf("newest proof should withdraw both named-test repairs, withdrew %d", count)
+		if count != 1 {
+			return fmt.Errorf("newest proof should withdraw the named-test repair, withdrew %d", count)
 		}
 		return nil
 	}); err != nil {

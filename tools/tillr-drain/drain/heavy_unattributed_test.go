@@ -45,6 +45,7 @@ func heavyRev(dir string) (string, error) {
 // failed. Before, the attribution error aborted the run as "unknown" and filed nothing,
 // so every candidate was held "waiting on no open fixer recorded" with no mover.
 func TestHeavyAttributionErrorStillFilesAFixerAgainstTheTip(t *testing.T) {
+	ctx := context.Background()
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	heavyCommit(t, root, "bad")
@@ -57,7 +58,7 @@ func TestHeavyAttributionErrorStillFilesAFixerAgainstTheTip(t *testing.T) {
 		fixedChecks = append(fixedChecks, checks...)
 		return nil
 	}
-	out, err := runner.Run(context.Background())
+	out, err := runner.Run(ctx)
 	if err != nil {
 		t.Fatalf("an attribution failure is not a runner fault: %v", err)
 	}
@@ -69,38 +70,50 @@ func TestHeavyAttributionErrorStillFilesAFixerAgainstTheTip(t *testing.T) {
 	if check.FirstRedLanding != "" || check.GateFault {
 		t.Fatalf("no landing may be accused without a verdict: %+v", check)
 	}
-	if !strings.Contains(check.Detail, "attribution failed") || !strings.Contains(check.Detail, replayNoMatch) {
-		t.Fatalf("detail does not say attribution failed and why: %q", check.Detail)
-	}
 	if len(fixed) != 1 || fixed[0] != tip || len(fixedChecks) != 1 || fixedChecks[0].CheckID != "unit" {
 		t.Fatalf("fixers=%v checks=%+v, want one against tip %s", fixed, fixedChecks, tip)
 	}
 	if green := heavyGit(t, root, "rev-parse", GreenRef); green != base {
 		t.Fatalf("red moved the pointer to %s", green)
 	}
+	// Live FindFirstRed returns the replay error without accusing any landing.
+	firstRed, fault, _, attrErr := runner.FindFirstRed(ctx, run, check)
+	if firstRed != "" || fault || attrErr == nil || !strings.Contains(attrErr.Error(), replayNoMatch) {
+		t.Fatalf("FindFirstRed = (%q, %v, %v), want (\"\", false, %q)", firstRed, fault, attrErr, replayNoMatch)
+	}
 }
 
-// A loop stop during attribution is not an attribution failure: nothing is filed, and
+// A loop stop during attribution or proof is not a red verdict: nothing is filed, and
 // the run reports the cancellation rather than a red it did not finish judging.
 func TestHeavyCancelledAttributionFilesNothing(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
-	heavyCommit(t, root, "bad")
+	tip := heavyCommit(t, root, "bad")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runner := heavyFixture(t, root, func(c context.Context, dir, only string) ([]HeavyCheck, error) {
+		cancel()
+		return nil, c.Err()
+	})
+	runner.Fix = func(context.Context, string, []HeavyCheck) error {
+		t.Error("a cancelled run filed a fixer")
+		return nil
+	}
+	if _, err := runner.Run(ctx); err == nil {
+		t.Fatal("a cancelled run reported success")
+	}
+
+	attrCtx, attrCancel := context.WithCancel(context.Background())
+	defer attrCancel()
+	attrRunner := heavyFixture(t, root, func(c context.Context, dir, only string) ([]HeavyCheck, error) {
 		if only != "" {
-			cancel()
+			attrCancel()
 			return nil, c.Err()
 		}
 		return []HeavyCheck{{CheckID: "unit", Result: "fail"}}, nil
 	})
-	runner.Fix = func(context.Context, string, []HeavyCheck) error {
-		t.Error("a cancelled attribution filed a fixer")
-		return nil
-	}
-	if _, err := runner.Run(ctx); err == nil {
-		t.Fatal("a cancelled attribution reported success")
+	if firstRed, fault, _, err := attrRunner.FindFirstRed(attrCtx, HeavyRun{BaseSHA: base, TipSHA: tip, Result: "red"}, HeavyCheck{CheckID: "unit", Result: "fail", Reads: []string{"value"}}); err == nil || firstRed != "" || fault {
+		t.Fatalf("cancelled FindFirstRed = (%q, %v, %v), want error", firstRed, fault, err)
 	}
 }
 
@@ -152,7 +165,7 @@ func TestHeavyUnattributedRedGivesTheHoldAMover(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("no fixer was filed for the unattributed red: %v", err)
 	}
-	if id != TrunkFixerID(tip) || !strings.Contains(text, "unit") || !strings.Contains(text, "attribution failed") || !strings.Contains(text, replayNoMatch) {
+	if id != TrunkFixerID(tip) || !strings.Contains(text, "unit") || !strings.Contains(text, "refs/tillr/green") || !strings.Contains(text, shortSHA(tip)) {
 		t.Fatalf("fixer=%s criteria=%s", id, text)
 	}
 	if hold := holdAt(tip); hold != nil {
@@ -198,24 +211,21 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 	if err := os.WriteFile(logSecond, []byte("--- FAIL: TestFlaky (0.02s)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var second, third string
+	var second string
 	steps := heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		head, err := heavyRev(dir)
 		if err != nil {
 			return nil, err
 		}
 		if only != "" {
-			return []HeavyCheck{{CheckID: only, Result: "pass"}}, nil
+			return []HeavyCheck{{CheckID: only, Result: "fail", LogPath: logSecond, LogRef: logSecond}}, nil
 		}
 		switch head {
 		case first:
 			second = heavyCommit(t, root, "second")
 			return []HeavyCheck{{CheckID: checkID, Result: "fail", LogPath: logFirst, LogRef: logFirst}}, nil
 		case second:
-			third = heavyCommit(t, root, "third")
 			return []HeavyCheck{{CheckID: checkID, Result: "fail", LogPath: logSecond, LogRef: logSecond}}, nil
-		case third:
-			return []HeavyCheck{{CheckID: checkID, Result: "pass"}}, nil
 		default:
 			t.Fatalf("unexpected tip %s", head)
 			return nil, nil
@@ -239,10 +249,10 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reading filed fixer: %v", err)
 	}
-	if count != 1 || id != TrunkFixerID(second) {
-		t.Fatalf("fixers count=%d id=%q, want 1 item %q", count, id, TrunkFixerID(second))
+	if count != 1 || id != TrunkFixerID(first) {
+		t.Fatalf("fixers count=%d id=%q, want 1 item %q", count, id, TrunkFixerID(first))
 	}
-	if !strings.Contains(text, checkID) || !strings.Contains(text, logSecond) {
+	if !strings.Contains(text, checkID) || !strings.Contains(text, logFirst) {
 		t.Fatalf("fixer %s criteria missing check or log: %q", id, text)
 	}
 }

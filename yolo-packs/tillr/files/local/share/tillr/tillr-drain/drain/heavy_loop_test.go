@@ -135,11 +135,11 @@ func TestHeavyFilesOneFixerAgainstTheFirstRedLanding(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || id != TrunkFixerID(red) || !strings.Contains(text, "refs/tillr/green") {
+	if count != 1 || id != TrunkFixerID(tip) || !strings.Contains(text, "refs/tillr/green") || !strings.Contains(text, red[:7]) || !strings.Contains(text, shortSHA(tip)) {
 		t.Fatalf("fixer=%s count=%d criteria=%s", id, count, text)
 	}
 	status, err := ReadHeavyStatus(context.Background(), root, s.Path())
-	if err != nil || status.LandingsSince != 2 || status.FailingChecks[0].FirstRedLanding != red {
+	if err != nil || status.LandingsSince != 2 || status.Result != "red" || len(status.FailingChecks) != 1 || status.FailingChecks[0].CheckID != "unit" {
 		t.Fatalf("status=%+v %v", status, err)
 	}
 }
