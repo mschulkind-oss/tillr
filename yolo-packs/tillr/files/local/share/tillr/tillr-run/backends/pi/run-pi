@@ -285,6 +285,19 @@ try {
             if [ -r "$landing_dir/landing-transcript" ]; then
                 transcript=$(cat "$landing_dir/landing-transcript")
             fi
+            if [ -n "$transcript" ] && [ ! -e "$transcript" ] && [ -n "${PI_CODING_AGENT_DIR:-}" ]; then
+                resolved_transcript=
+                case $transcript in
+                    */sessions/*) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/${transcript##*/sessions/} ;;
+                    /*) ;;
+                    *) resolved_transcript=$PI_CODING_AGENT_DIR/sessions/$transcript ;;
+                esac
+                if [ -n "$resolved_transcript" ] && [ -e "$resolved_transcript" ]; then
+                    transcript=$resolved_transcript
+                    printf '%s\n' "$transcript" > "$landing_dir/landing-transcript"
+                fi
+                unset resolved_transcript
+            fi
             if [ -n "$transcript" ] && [ ! -e "$transcript" ]; then
                 printf 'Pi landing transcript not found: %s\n' "$transcript" >&2
                 exit 1

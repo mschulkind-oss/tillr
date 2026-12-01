@@ -336,6 +336,19 @@ test('recorded transcript is gone: refuse the resume before launching Pi', (t) =
   assert.equal(existsSync(join(dir, 'landing-delivery')), false);
 });
 
+test('stored transcript with old session-root prefix resolves under current session root', (t) => {
+  const { dir, put, call, run } = answerLaunchFixture(t);
+  const rel = join('--workspace-old--', 'session.jsonl');
+  mkdirSync(join(dir, 'sessions', '--workspace-old--'), { recursive: true });
+  put(join('sessions', rel), [JSON.stringify({ type: 'session', id: 's' }), JSON.stringify(call)].join('\n') + '\n');
+  put('landing-transcript', join('/old-session-root/agent/sessions', rel) + '\n');
+  const r = run(null);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(readFileSync(join(dir, 'launches'), 'utf8'), 'tool-result\n\n');
+  assert.equal(readFileSync(join(dir, 'landing-delivery'), 'utf8').trim(), 'tool-result');
+  assert.equal(readFileSync(join(dir, 'landing-transcript'), 'utf8').trim(), join(dir, 'sessions', rel));
+});
+
 test('harness refuses promptless continuation: run-pi retries with a message', (t) => {
   const { dir, put, call, run } = answerLaunchFixture(t);
   let r = run([call], 'refusal'); assert.equal(r.status, 0, r.stderr);
