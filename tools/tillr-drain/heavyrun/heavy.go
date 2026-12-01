@@ -305,6 +305,15 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		if e != nil {
 			return out, e
 		}
+		wmState.Trunk = r.Trunk
+		wmState.DeferSettlement = r.DeferSettlement
+		if !r.DeferSettlement {
+			if derived, derr := DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, wmState.Watermarks, r.Now()); derr != nil {
+				return out, derr
+			} else if derived != "" {
+				wmState.LastDerivedGreen = derived
+			}
+		}
 		if err = ctx.Err(); err != nil {
 			return out, context.Cause(ctx)
 		}
@@ -355,29 +364,41 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 				e = Externalf("proved tip %s left the trunk (trunk is now %s); %s stays", tip, current, GreenRef)
 				run.Result = "unknown"
 			} else if !r.DeferSettlement {
-				old := base
-				if old == "" {
-					old = strings.Repeat("0", len(tip))
-				}
-				// Publish evidence by commit before moving the pointer. Cancellation or
-				// a refused compare-and-swap cannot replace the old pointer's time.
-				passed := []string{}
-				for _, check := range run.Checks {
-					if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
-						passed = append(passed, check.CheckID)
+				if wmState != nil && wmState.LastDerivedGreen == tip {
+					// Already advanced refs/tillr/green and green.json via check-watermarks.json.
+				} else {
+					old := base
+					if wmState != nil && wmState.LastDerivedGreen != "" {
+						old = wmState.LastDerivedGreen
 					}
-				}
-				var treeSHA string
-				treeSHA, e = heavy.GitOutput(ctx, r.Root, "rev-parse", tip+"^{tree}")
-				if e == nil {
-					e = PublishHeavyJSON(dir, "green-"+tip+".json", heavy.GreenProof{Commit: tip, ProvedAt: r.Now().UTC(), Passed: passed, TreeSHA: strings.TrimSpace(treeSHA)})
-				}
-				if e == nil {
-					_, e = heavy.GitOutput(ctx, r.Root, "update-ref", GreenRef, tip, old)
-				}
-				if e != nil {
-					e = Externalf("green compare-and-swap refused: %v", e)
-					run.Result = "unknown"
+					if old == "" {
+						old = strings.Repeat("0", len(tip))
+					}
+					// Publish evidence by commit before moving the pointer. Cancellation or
+					// a refused compare-and-swap cannot replace the old pointer's time.
+					passed := []string{}
+					for _, check := range run.Checks {
+						if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
+							passed = append(passed, check.CheckID)
+						}
+					}
+					var treeSHA string
+					var proof heavy.GreenProof
+					treeSHA, e = heavy.GitOutput(ctx, r.Root, "rev-parse", tip+"^{tree}")
+					if e == nil {
+						proof = heavy.GreenProof{Commit: tip, ProvedAt: r.Now().UTC(), Passed: passed, TreeSHA: strings.TrimSpace(treeSHA)}
+						e = PublishHeavyJSON(dir, "green-"+tip+".json", proof)
+					}
+					if e == nil {
+						_, e = heavy.GitOutput(ctx, r.Root, "update-ref", GreenRef, tip, old)
+					}
+					if e == nil {
+						e = PublishHeavyJSON(dir, "green.json", proof)
+					}
+					if e != nil {
+						e = Externalf("green compare-and-swap refused: %v", e)
+						run.Result = "unknown"
+					}
 				}
 			}
 		}

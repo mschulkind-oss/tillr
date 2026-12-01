@@ -5,24 +5,29 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/settings"
 )
 
 // WatermarkState holds the in-flight per-check watermark ledger for a
 // loop-lock-authorized HeavyRunner attempt.
 type WatermarkState struct {
-	Dir        string
-	Root       string
-	TipSHA     string
-	TipTreeSHA string
-	Store      string
-	Now        func() time.Time
-	Watermarks heavy.CheckWatermarks
+	Dir              string
+	Root             string
+	Trunk            string
+	TipSHA           string
+	TipTreeSHA       string
+	Store            string
+	DeferSettlement  bool
+	LastDerivedGreen string
+	Now              func() time.Time
+	Watermarks       heavy.CheckWatermarks
 }
 
 // WatermarkStateKey is the context key carrying *WatermarkState during HeavyRunner.RunAttempt.
@@ -135,7 +140,19 @@ func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
 	}, now)
 	ws.Watermarks.Checks[check.CheckID] = next
 	ws.Watermarks.UpdatedAt = now.UTC()
-	return PublishHeavyJSON(ws.Dir, heavy.CheckWatermarksFile, ws.Watermarks)
+	if err := PublishHeavyJSON(ws.Dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
+		return err
+	}
+	if !ws.DeferSettlement {
+		derived, err := DeriveGlobalGreen(ctx, ws.Root, ws.Dir, ws.Trunk, ws.Watermarks, now)
+		if err != nil {
+			return err
+		}
+		if derived != "" {
+			ws.LastDerivedGreen = derived
+		}
+	}
+	return nil
 }
 
 // RecordCheckProof advances check-watermarks.json for checks proved on commit (such as
@@ -183,7 +200,120 @@ func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks
 		}, now)
 	}
 	ws.Watermarks.UpdatedAt = now.UTC()
-	return PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks)
+	if err := PublishHeavyJSON(dir, heavy.CheckWatermarksFile, ws.Watermarks); err != nil {
+		return err
+	}
+	_, err = DeriveGlobalGreen(ctx, r.Root, dir, r.Trunk, ws.Watermarks, now)
+	return err
+}
+
+// DeriveGlobalGreen computes the oldest green_commit along trunk's first-parent history
+// across active required heavy checks and advances refs/tillr/green, green-<commit>.json,
+// and green.json only when strictly newer and no active required check has an empty green_commit.
+func DeriveGlobalGreen(ctx context.Context, root, dir, trunk string, wm heavy.CheckWatermarks, now time.Time) (string, error) {
+	if root == "" {
+		return "", nil
+	}
+	activeChecks, err := heavy.ReadActiveHeavyDeclarations(root)
+	if err != nil {
+		return "", err
+	}
+	if len(activeChecks) == 0 {
+		return "", nil
+	}
+	requiredIDs := make([]string, 0, len(activeChecks))
+	for id := range activeChecks {
+		requiredIDs = append(requiredIDs, id)
+	}
+	slices.Sort(requiredIDs)
+
+	needed := make(map[string]struct{}, len(requiredIDs))
+	for _, id := range requiredIDs {
+		c, ok := wm.Checks[id]
+		if !ok || c.GreenCommit == "" {
+			return "", nil
+		}
+		needed[c.GreenCommit] = struct{}{}
+	}
+
+	trunkRef := trunk
+	if trunkRef == "" {
+		if cfg, cfgErr := settings.Read(root); cfgErr == nil {
+			trunkRef = cfg.TrunkRef()
+		}
+	}
+	if trunkRef == "" {
+		trunkRef = "refs/heads/" + settings.DefaultTrunkBranch
+	} else if !strings.HasPrefix(trunkRef, "refs/") {
+		trunkRef = "refs/heads/" + trunkRef
+	}
+
+	raw, err := heavy.GitOutput(ctx, root, "rev-list", "--first-parent", trunkRef)
+	if err != nil {
+		return "", err
+	}
+	commits := strings.Fields(raw)
+	indexOf := make(map[string]int, len(commits))
+	for i, sha := range commits {
+		indexOf[sha] = i
+	}
+	oldestIdx := -1
+	oldestSHA := ""
+	for sha := range needed {
+		idx, ok := indexOf[sha]
+		if !ok {
+			return "", nil
+		}
+		if idx > oldestIdx {
+			oldestIdx = idx
+			oldestSHA = sha
+		}
+	}
+	if oldestSHA == "" {
+		return "", nil
+	}
+
+	old, err := heavy.Green(ctx, root)
+	if err != nil {
+		return "", err
+	}
+	if old == oldestSHA {
+		return "", nil
+	}
+	if old != "" {
+		anc, ancErr := fixer.TrunkAncestor(ctx, root, old, oldestSHA)
+		if ancErr != nil || !anc {
+			return "", nil
+		}
+	}
+
+	treeSHA, err := heavy.GitOutput(ctx, root, "rev-parse", oldestSHA+"^{tree}")
+	if err != nil {
+		return "", err
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	proof := heavy.GreenProof{
+		Commit:   oldestSHA,
+		ProvedAt: now.UTC(),
+		Passed:   requiredIDs,
+		TreeSHA:  strings.TrimSpace(treeSHA),
+	}
+	if err := PublishHeavyJSON(dir, "green-"+oldestSHA+".json", proof); err != nil {
+		return "", err
+	}
+	casOld := old
+	if casOld == "" {
+		casOld = strings.Repeat("0", len(oldestSHA))
+	}
+	if _, err := heavy.GitOutput(ctx, root, "update-ref", GreenRef, oldestSHA, casOld); err != nil {
+		return "", err
+	}
+	if err := PublishHeavyJSON(dir, "green.json", proof); err != nil {
+		return "", err
+	}
+	return oldestSHA, nil
 }
 
 // RecordFixerItems records the active fixer item ID on matching red checks in

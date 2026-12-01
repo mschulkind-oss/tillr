@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -131,17 +132,30 @@ type HeavyOutcome struct {
 	Busy bool       `json:"busy,omitempty"`
 	Runs []HeavyRun `json:"runs"`
 }
+
+// CheckWatermarkSummary is one row of the per-check watermark table exposed in HeavyStatus.
+type CheckWatermarkSummary struct {
+	CheckID             string    `json:"check_id"`
+	Status              string    `json:"status"`
+	GreenCommit         string    `json:"green_commit,omitempty"`
+	LandingsSince       int       `json:"landings_since"`
+	RedSinceAt          time.Time `json:"red_since_at,omitempty"`
+	EffectiveReadsCount int       `json:"effective_reads_count"`
+	FixerItem           string    `json:"fixer_item,omitempty"`
+}
+
 type HeavyStatus struct {
-	GreenProvedAt     time.Time    `json:"green_proved_at"`
-	GreenCommit       string       `json:"green_commit"`
-	TipCommit         string       `json:"tip_commit"`
-	LandingsSince     int          `json:"landings_since"`
-	AtGreen           bool         `json:"at_green"`
-	FailingChecks     []HeavyCheck `json:"failing_checks"`
-	UnavailableChecks []HeavyCheck `json:"unavailable_checks"`
-	Overruns          []HeavyCheck `json:"overruns"`
-	Result            string       `json:"result"`
-	Detail            string       `json:"detail,omitempty"`
+	GreenProvedAt     time.Time               `json:"green_proved_at"`
+	GreenCommit       string                  `json:"green_commit"`
+	TipCommit         string                  `json:"tip_commit"`
+	LandingsSince     int                     `json:"landings_since"`
+	AtGreen           bool                    `json:"at_green"`
+	FailingChecks     []HeavyCheck            `json:"failing_checks"`
+	UnavailableChecks []HeavyCheck            `json:"unavailable_checks"`
+	Overruns          []HeavyCheck            `json:"overruns"`
+	Watermarks        []CheckWatermarkSummary `json:"watermarks,omitempty"`
+	Result            string                  `json:"result"`
+	Detail            string                  `json:"detail,omitempty"`
 	// Rewrite says in one line that the drain absorbed a rewrite of the trunk (a pull that
 	// rebased main), when, and how many commits it mapped. Empty when none was recorded.
 	Rewrite string `json:"rewrite,omitempty"`
@@ -365,6 +379,56 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 	if active {
 		status.Result = "running"
 		status.Detail = runningDetail(running, rewriteDetail)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, CheckWatermarksFile)); statErr == nil {
+		activeChecks, _ := ReadActiveHeavyDeclarations(root)
+		wm, wmErr := ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
+		if wmErr != nil && len(wm.Checks) == 0 {
+			return status, wmErr
+		}
+		if len(wm.Checks) > 0 {
+			ids := make([]string, 0, len(wm.Checks))
+			for id := range wm.Checks {
+				ids = append(ids, id)
+			}
+			slices.Sort(ids)
+			landingsCache := make(map[string]int)
+			summaries := make([]CheckWatermarkSummary, 0, len(ids))
+			for _, id := range ids {
+				c := wm.Checks[id]
+				landingsSince := 0
+				from := c.GreenCommit
+				if from == "" {
+					from = c.RedSinceCommit
+				}
+				if from != "" && status.TipCommit != "" && from != status.TipCommit {
+					if cached, ok := landingsCache[from]; ok {
+						landingsSince = cached
+					} else {
+						if _, ancErr := GitOutput(ctx, root, "merge-base", "--is-ancestor", from, status.TipCommit); ancErr == nil {
+							if landings, lErr := Landings(ctx, root, storePath, from, status.TipCommit); lErr == nil {
+								landingsSince = len(landings)
+							}
+						}
+						landingsCache[from] = landingsSince
+					}
+				}
+				effCount := len(c.EffectiveReads)
+				if effCount == 0 {
+					effCount = len(EffectiveCheckReads(c.Status, c.Reads, c.ObservedReads))
+				}
+				summaries = append(summaries, CheckWatermarkSummary{
+					CheckID:             c.CheckID,
+					Status:              c.Status,
+					GreenCommit:         c.GreenCommit,
+					LandingsSince:       landingsSince,
+					RedSinceAt:          c.RedSinceAt,
+					EffectiveReadsCount: effCount,
+					FixerItem:           c.FixerItem,
+				})
+			}
+			status.Watermarks = summaries
+		}
 	}
 	return status, nil
 }

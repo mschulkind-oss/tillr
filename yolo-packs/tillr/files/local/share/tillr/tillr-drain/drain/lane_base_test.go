@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -746,5 +748,108 @@ func TestUnprovedBlockersBatchWorksWithGather(t *testing.T) {
 	}
 	if got := len(readGitLog(t, logPath)); got != 1 {
 		t.Fatalf("after writeGatheredFrom git invocations = %d, want 1", got)
+	}
+}
+
+func TestUnprovedBaseNoticeScopedToPredictedPaths(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-docs", "item-drain")
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		LaneRoot: f.laneRoot,
+		Store:    f.storePath,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+	green := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "second")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, green)
+
+	// Set allowed_paths on each item.
+	docsAllowed, _ := json.Marshal([]string{"docs/"})
+	drainAllowed, _ := json.Marshal([]string{"tools/tillr-drain/"})
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET allowed_paths = ? WHERE item_id = 'item-docs'`, string(docsAllowed)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE items SET allowed_paths = ? WHERE item_id = 'item-drain'`, string(drainAllowed))
+		return err
+	})
+
+	dir, err := heavy.Directory(ctx, f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wm := heavy.CheckWatermarks{
+		Version: heavy.CheckWatermarksVersion,
+		Checks: map[string]heavy.CheckWatermark{
+			"chk-docs": {
+				CheckID:        "chk-docs",
+				Status:         "green",
+				GreenCommit:    tip,
+				Reads:          []string{"docs/"},
+				EffectiveReads: []string{"docs/"},
+			},
+			"chk-drain": {
+				CheckID:        "chk-drain",
+				Status:         "red",
+				GreenCommit:    green,
+				RedSinceCommit: tip,
+				Reads:          []string{"tools/tillr-drain/"},
+				EffectiveReads: []string{"tools/tillr-drain/"},
+				FixerItem:      "fixer-main-abc123",
+			},
+			"chk-unk": {
+				CheckID:        "chk-unk",
+				Status:         "unknown",
+				Reads:          []string{"tools/"},
+				EffectiveReads: []string{"tools/"},
+			},
+		},
+	}
+	rawWM, err := json.Marshal(wm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, heavy.CheckWatermarksFile), rawWM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stageAndRead := func(t *testing.T, lane, itemID, runID string) string {
+		t.Helper()
+		if err := l.cfg.Stage.Stage(ctx, StageSpec{
+			LaneID:     lane,
+			ItemID:     itemID,
+			RunID:      runID,
+			Backend:    "fixture",
+			BaseSHA:    tip,
+			WorkingDir: WorktreeDir,
+		}); err != nil {
+			t.Fatalf("Stage(%s): %v", itemID, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(f.laneRoot, lane, BriefFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+
+	// 1. item-docs only overlaps chk-docs (green at tip): warning omitted even though chk-drain is red.
+	docsBrief := stageAndRead(t, "lane-docs", "item-docs", "run-item-docs-a1")
+	if strings.Contains(docsBrief, "Unproved base warning:") {
+		fenceRaw, _ := os.ReadFile(filepath.Join(f.laneRoot, "lane-docs", FenceFile))
+		t.Fatalf("docs brief unexpectedly contains unproved-base warning (fence=%q):\n%s", string(fenceRaw), docsBrief)
+	}
+
+	// 2. item-drain overlaps chk-drain (red, fixer-main-abc123) and chk-unk (unknown): both named.
+	drainBrief := stageAndRead(t, "lane-drain", "item-drain", "run-item-drain-a1")
+	for _, want := range []string{"Unproved base warning:", "chk-drain", "fixer-main-abc123", "chk-unk", "unknown"} {
+		if !strings.Contains(drainBrief, want) {
+			t.Fatalf("drain brief missing %q:\n%s", want, drainBrief)
+		}
 	}
 }

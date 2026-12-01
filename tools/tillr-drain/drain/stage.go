@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -409,6 +411,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if spec.BlockConflict != nil {
 		recorded.AllowedPaths = blockConflictPaths(recorded, *spec.BlockConflict)
 	}
+	predictedAllowed := append([]string(nil), recorded.AllowedPaths...)
 	delivery := recorded.Delivery
 	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 || (spec.Node != nil && classificationNode(*spec.Node)) {
 		delivery = deliveryDecision{}
@@ -811,12 +814,18 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		capability = run.EndingCallSuspends
 	}
 	if !isFork && !IsTrunkFixer(spec.ItemID) && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
-		if green, greenErr := heavyGreen(ctx, s.Root); greenErr == nil && (green == "" || green != itemBaseSHA) {
-			notice := unprovedBaseNotice(itemBaseSHA, green, capability)
-			if earlier != "" {
-				earlier += "\n\n" + notice
-			} else {
-				earlier = notice
+		green, greenErr := heavyGreen(ctx, s.Root)
+		if greenErr == nil {
+			predicted := fencePaths(predictedAllowed)
+			if len(recorded.AllowedPaths) > 0 {
+				predicted = fencePaths(recorded.AllowedPaths)
+			}
+			if notice, warn := scopedUnprovedBaseNotice(ctx, s.Root, s.Store, itemBaseSHA, green, capability, predicted); warn {
+				if earlier != "" {
+					earlier += "\n\n" + notice
+				} else {
+					earlier = notice
+				}
 			}
 		}
 	}
@@ -1888,10 +1897,59 @@ func renderBriefWithEnding(templatePath, itemID string, values briefValues, capa
 	return rendered, nil
 }
 
+func scopedUnprovedBaseNotice(ctx context.Context, root, storePath, baseSHA, greenSHA, capability string, predicted []string) (string, bool) {
+	dir, dirErr := heavy.Directory(ctx, root)
+	if dirErr != nil {
+		if greenSHA == "" || greenSHA != baseSHA {
+			return unprovedBaseNotice(baseSHA, greenSHA, capability), true
+		}
+		return "", false
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, heavy.CheckWatermarksFile)); os.IsNotExist(statErr) {
+		if greenSHA == "" || greenSHA != baseSHA {
+			return unprovedBaseNotice(baseSHA, greenSHA, capability), true
+		}
+		return "", false
+	}
+	activeChecks, _ := heavy.ReadActiveHeavyDeclarations(root)
+	wm, wmErr := heavy.ReadCheckWatermarks(ctx, root, dir, storePath, activeChecks)
+	if wmErr != nil && len(wm.Checks) == 0 {
+		return unprovedBaseNotice(baseSHA, greenSHA, capability), true
+	}
+	ids := make([]string, 0, len(wm.Checks))
+	for id := range wm.Checks {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var overlapping []heavy.CheckWatermark
+	for _, id := range ids {
+		c := wm.Checks[id]
+		if len(predicted) > 0 {
+			overlap, _ := heavy.WatermarkScopesOverlap(predicted, c)
+			if !overlap {
+				continue
+			}
+		}
+		if c.Status == "green" && c.GreenCommit != "" {
+			if c.GreenCommit == baseSHA {
+				continue
+			}
+			if anc, err := fixer.TrunkAncestor(ctx, root, baseSHA, c.GreenCommit); err == nil && anc {
+				continue
+			}
+		}
+		overlapping = append(overlapping, c)
+	}
+	if len(overlapping) == 0 {
+		return "", false
+	}
+	return unprovedBaseNotice(baseSHA, greenSHA, capability, overlapping...), true
+}
+
 // unprovedBaseNotice warns a worker when its lane starts from a commit other than
 // refs/tillr/green so unrelated trunk failures are reported as a trunk obstacle rather
 // than fixed inside the item.
-func unprovedBaseNotice(baseSHA, greenSHA, capability string) string {
+func unprovedBaseNotice(baseSHA, greenSHA, capability string, overlapping ...heavy.CheckWatermark) string {
 	where := "no proved green commit is recorded yet"
 	if greenSHA != "" {
 		where = "the proved green commit is " + shortSHA(greenSHA)
@@ -1900,11 +1958,30 @@ func unprovedBaseNotice(baseSHA, greenSHA, capability string) string {
 	if capability == run.EndingCallSuspends {
 		report = "calling `obstacle` with `kind: \"trunk\"`, the failing checks in `checks`, and this base in `base`"
 	}
+	detail := ""
+	if len(overlapping) > 0 {
+		parts := make([]string, 0, len(overlapping))
+		for _, c := range overlapping {
+			status := c.Status
+			if status == "" {
+				status = "unknown"
+			}
+			if status == "green" && c.GreenCommit != "" {
+				status = "green at " + shortSHA(c.GreenCommit)
+			}
+			if c.FixerItem != "" {
+				parts = append(parts, fmt.Sprintf("%s (%s, fixer: %s)", c.CheckID, status, c.FixerItem))
+			} else {
+				parts = append(parts, fmt.Sprintf("%s (%s)", c.CheckID, status))
+			}
+		}
+		detail = " Overlapping checks not green at this base: " + strings.Join(parts, ", ") + "."
+	}
 	return fmt.Sprintf(
-		"Unproved base warning: this lane's base (%s) is unproved (%s). "+
+		"Unproved base warning: this lane's base (%s) is unproved (%s).%s "+
 			"A failing test that your change did not touch may already be red on the trunk. "+
 			"Do not fix unrelated trunk failures inside this item; report them as a `trunk` obstacle (%s).",
-		shortSHA(baseSHA), where, report,
+		shortSHA(baseSHA), where, detail, report,
 	)
 }
 

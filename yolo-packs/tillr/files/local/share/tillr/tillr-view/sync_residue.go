@@ -102,6 +102,38 @@ func statusText(p statusPayload) string {
 	if p.HeavyFault != "" {
 		fmt.Fprintf(&b, "heavy status unavailable: %s\n", p.HeavyFault)
 	}
+	if p.Heavy != nil {
+		green := p.Heavy.GreenCommit
+		if len(green) > 12 {
+			green = green[:12]
+		}
+		if green == "" {
+			green = "(none)"
+		}
+		fmt.Fprintf(&b, "refs/tillr/green: %s (result=%s, landings_since=%d)\n", green, p.Heavy.Result, p.Heavy.LandingsSince)
+		if len(p.Heavy.Watermarks) > 0 {
+			fmt.Fprintln(&b, "check\tstatus\tgreen_commit\tlandings_since\tred_since_at\teffective_reads\tfixer_item")
+			for _, w := range p.Heavy.Watermarks {
+				gc := w.GreenCommit
+				if len(gc) > 12 {
+					gc = gc[:12]
+				}
+				if gc == "" {
+					gc = "-"
+				}
+				redAt := "-"
+				if !w.RedSinceAt.IsZero() {
+					redAt = w.RedSinceAt.UTC().Format(time.RFC3339)
+				}
+				fixer := w.FixerItem
+				if fixer == "" {
+					fixer = "-"
+				}
+				fmt.Fprintf(&b, "%s\t%s\t%s\t%d\t%s\t%d\t%s\n",
+					w.CheckID, w.Status, gc, w.LandingsSince, redAt, w.EffectiveReadsCount, fixer)
+			}
+		}
+	}
 	if p.UnsharedOpen == nil || p.StaleDocBlocks == nil || p.SyncedAt == "" {
 		b.WriteString("no sync has been recorded\n")
 	} else {
