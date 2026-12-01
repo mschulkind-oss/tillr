@@ -402,63 +402,63 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 ## Open Questions
 
-1. 💬 **OQ-OW1: What bounds should the owner's outside-work limit enforce when `[outside_work]` is not overridden in `.tillr.toml`?**
+1. 💬 **OQ-OW1: What default limit should stop worker-filed reports from flooding the queue?**
 
-   Every net-new item filed automatically from a worker report can spend future worker, verifier, and gate runs, while reports past the limit are saved as `held-at-limit` and shown on Observatory and `tillr item outside-work list --held`. Deduplicated matches never consume a slot.
+   When a lane worker spots broken work outside its own task and reports it, each new queue item it files can trigger future build, verification, and landing runs. Without a default ceiling, a noisy run or an unattended loop could fill the queue with unasked work. Reports that arrive after the limit is reached are still saved for you to review and promote later, and reports that match an already-open item never count against the limit.
 
-   - **A — Both a per-run cap (`max_per_run = 3`) and a store-wide open cap (`max_open = 10` open worker-filed items at once).** Bounds both a single noisy run and cumulative unattended queue growth; slots reopen automatically as items land or close.
-   - **B — Per-run cap only (`max_per_run = 3`, unlimited `max_open` unless configured).**
-   - **C — Record-and-hold by default (`max_open = 0` until `.tillr.toml` sets a positive limit).**
+   - **A — Cap both a single run and the whole queue (3 new items per run, 10 open worker-filed items at once).** A single noisy run cannot flood the queue, and total unattended spend stays bounded, while slots reopen automatically as worker-filed items land or close.
+   - **B — Cap only each run (3 new items per run, no store-wide cap unless you configure one).** One run cannot spam the queue, but many runs over an unattended night can still accumulate an unbounded backlog of worker-filed work.
+   - **C — Hold every new report for review until you set a limit (0 automatic filings by default).** You spend zero unattended runs on worker-filed reports out of the box, at the cost of having to promote every new discovery by hand until you configure a higher limit.
 
-   <!-- vantage: question id=OQ-OW1 leaning="A (max_per_run = 3 and max_open = 10 open worker-filed items) — bounds both a single runaway run and cumulative unattended queue growth while letting ordinary discoveries drain without hand promotion." -->
+   <!-- vantage: question id=OQ-OW1 leaning="A (Cap both a single run and the whole queue) — it bounds both a single noisy run and cumulative unattended queue growth while letting ordinary discoveries drain without manual promotion." -->
 
-   _Leaning:_ **A** (`max_per_run = 3` and `max_open = 10` open worker-filed items) — bounds both a single runaway run and cumulative unattended queue growth without any timer, while letting ordinary discoveries drain without hand promotion.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-OW2: Where in the queue should a newly filed outside-work item land, and should it run unattended at once?**
-
-   When `RecordOutsideWork` files a net-new item, it is always `Ordinary: true` (never `express` on the stored item; for `surface-and-block-self`, `promoteBlockers` already promotes an `in-queue` blocker ahead of its waiters).
-
-   - **A — Back of the ordinary queue (`in-queue`, `--to last`), ready to run after existing queued work.** Discovered defects drain unattended behind ranked work without jumping ahead of owner-ordered items.
-   - **B — Routed through the read-only `triage` seat before `build`.** Adds one cheap `triage` run per distinct filing to verify novelty before full build spend.
-   - **C — Parked on `owner` (`blocked` with `waiting_on = owner`) until placed.** Zero unattended build spend until you unpark it.
-
-   <!-- vantage: question id=OQ-OW2 leaning="A (in-queue at --to last, Ordinary: true) — placing at the back of the ordinary queue behind ranked work avoids spending a triage run on every report while letting surfaced blockers promote ahead of their waiters." -->
-
-   _Leaning:_ **A** (`in-queue` at `--to last`, `Ordinary: true`) — placing at the back of the ordinary queue behind ranked work avoids spending an extra `triage` run on every report while letting `surface-and-block-self` blockers promote ahead of their waiters automatically.
+   _Leaning:_ A (Cap both a single run and the whole queue) — it bounds both a single noisy run and cumulative unattended queue growth while letting ordinary discoveries drain without manual promotion.
 
    **Answer:**
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-OW3: When `[outside_work]` automatic filing limits are full, should `surface-and-block-self` bypass the cap or park the worker on `owner`?**
+2. 💬 **OQ-OW2: Where should a newly filed worker report enter the queue, and should it run automatically?**
 
-   Deduplicating onto an existing open item always succeeds even at the limit. When a worker hits a *brand-new* broken prerequisite while `max_open` or `max_per_run` is full, auto-resume cannot wait on a `held-at-limit` row with no item ID.
+   When a worker files a brand-new issue, the system has to decide whether to run it unattended right away, check it first, or wait for you to schedule it. Running new items automatically clears discovered defects without waiting on you, but it also spends build runs on issues you have not personally reviewed yet. Items that a worker marks as blocking its own task still move ahead of the waiting task automatically once they are in the queue.
 
-   - **A — Bypass `[outside_work]` caps for `surface-and-block-self`.** A genuinely blocked lane always gets a runnable prerequisite item and auto-resumes when it lands, bounded instead by transitive cycle detection and `max_block_chain_depth`.
-   - **B — Enforce `[outside_work]` caps uniformly.** Save the prerequisite as `held-at-limit` and park the reporting item on `waiting_on = owner` naming the `followup_link_id` until you promote or dismiss it.
+   - **A — Place it at the back of the regular queue, ready to run after existing work.** Discovered defects drain automatically behind the items you already ranked, without jumping ahead of your priorities or spending an extra screening run.
+   - **B — Send it through a quick read-only triage pass before building.** A lightweight review checks whether the report is genuinely new and actionable before committing a full build run, at the cost of one extra small run per report.
+   - **C — Park it in a waiting-on-owner state until you place it.** Nothing runs unattended until you review and move the item into the queue, which keeps full control over spend but stalls automatic progress on discovered issues.
 
-   <!-- vantage: question id=OQ-OW3 leaning="A (bypass automatic filing caps for surface-and-block-self, bounded by cycle detection and max_block_chain_depth) — keeps a genuinely blocked lane from stalling on the owner when unrelated surface-and-continue reports have filled max_open." -->
+   <!-- vantage: question id=OQ-OW2 leaning="A (Back of the regular queue, ready to run) — it lets discovered defects drain behind your ranked work without spending an extra triage run on every report." -->
 
-   _Leaning:_ **A** (bypass automatic filing caps for `surface-and-block-self`, bounded by cycle detection and `max_block_chain_depth`) — keeps a genuinely blocked lane from stalling on the owner just because unrelated `surface-and-continue` reports filled `max_open`.
+   _Leaning:_ A (Back of the regular queue, ready to run) — it lets discovered defects drain behind your ranked work without spending an extra triage run on every report.
 
    **Answer:**
 
    > _(empty — fill in when decided)_
 
-4. 💬 **OQ-OW4: When a self-blocked item auto-resumes after its prerequisite lands, how should preserved partial progress (`refs/tillr/ended/<run-id>`) be handed back?**
+3. 💬 **OQ-OW3: Should a worker that blocks itself on a broken prerequisite bypass the automatic filing cap?**
 
-   Before parking a self-blocked lane, `tillr-drain` snapshots any uncommitted or unlanded partial progress to `refs/tillr/ended/<run-id>`. Once the prerequisite lands, the trunk has moved forward.
+   If a worker spots a prerequisite that already has an open item in the queue, it always attaches to that item even when the automatic filing limit is full. The hard case happens when the worker hits a brand-new broken prerequisite after earlier, unrelated reports have already used up the limit: a task cannot auto-resume unless its prerequisite exists as a real queue item. You can either let self-blocking reports file that prerequisite anyway, or park the blocked task until you approve the held report.
 
-   - **A — Fresh worktree on the new trunk, naming `saved_ref` in the resumed brief.** The resumed worker starts clean on the fixed trunk and inspects or cherry-picks whatever still applies, avoiding blind merge conflicts.
-   - **B — Auto-apply the saved snapshot onto the new trunk worktree before launch.** Falls back to naming `saved_ref` in the brief only if the three-way apply conflicts.
+   - **A — Bypass the automatic filing cap when a worker blocks itself on a prerequisite.** A genuinely blocked task always gets a runnable prerequisite item and resumes automatically once that fix lands, while cycle detection and a maximum chain depth still stop runaway chains.
+   - **B — Enforce the automatic filing cap on self-blocking reports too.** The prerequisite is held for review and the blocked task parks waiting on you until you promote or dismiss the held report, which guarantees the cap is never exceeded at the cost of stalling the blocked task.
 
-   <!-- vantage: question id=OQ-OW4 leaning="A (fresh worktree on the new trunk with saved_ref named in the resumed brief) — avoids stale-diff merge conflicts after the prerequisite changes the underlying code while keeping all partial work one git command away." -->
+   <!-- vantage: question id=OQ-OW3 leaning="A (Bypass the cap for self-blocking prerequisites) — it keeps a genuinely blocked task from stalling on you just because unrelated reports filled the queue cap." -->
 
-   _Leaning:_ **A** (fresh worktree on the new trunk with `saved_ref` named in the resumed brief) — avoids stale-diff merge conflicts after the prerequisite changes the underlying code while keeping all partial work one `git` command away.
+   _Leaning:_ A (Bypass the cap for self-blocking prerequisites) — it keeps a genuinely blocked task from stalling on you just because unrelated reports filled the queue cap.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+4. 💬 **OQ-OW4: How should a resumed task receive its saved partial work after its prerequisite lands?**
+
+   Before parking a lane that blocked itself on a prerequisite, the drain saves any uncommitted or unlanded partial progress as a snapshot. When the prerequisite later lands, the main branch has moved forward and the code around that partial work may have changed. The resumed run needs a clean way to pick up where the first worker left off without tripping over stale conflicts.
+
+   - **A — Start from a clean checkout of the updated main branch and point the worker to the saved snapshot.** The resumed worker inspects the snapshot and pulls in only what still fits the fixed code, avoiding automatic merge conflicts.
+   - **B — Apply the saved snapshot onto the updated checkout before starting the worker.** The worker starts with its earlier edits already in place when they apply cleanly, falling back to pointing at the snapshot in the brief if the merge conflicts.
+
+   <!-- vantage: question id=OQ-OW4 leaning="A (Clean checkout pointing to the saved snapshot) — it avoids stale merge conflicts after the prerequisite changes the underlying code while keeping all partial work easy to inspect and reuse." -->
+
+   _Leaning:_ A (Clean checkout pointing to the saved snapshot) — it avoids stale merge conflicts after the prerequisite changes the underlying code while keeping all partial work easy to inspect and reuse.
 
    **Answer:**
 
