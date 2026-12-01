@@ -86,6 +86,7 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota, classify bool) {
 	writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")
 	runGit(t, target, "add", "candidate.txt")
 	runGit(t, target, "commit", "-qm", "first")
+	firstHead := runGit(t, target, "rev-parse", "HEAD")
 	notes := filepath.Join(scratchUnderDurable(t), "notes")
 	writeForkFile(t, notes, "accepted scout output\n")
 	finishRefused(t, f, l, first, RefusalGate, "fixture refusal", "documents", "dead anchor")
@@ -143,6 +144,9 @@ git commit -qm second
 echo 'RESULT: done'
 `}
 	d := applyReturnedTurn(t, l, p, base)
+	if got := runGit(t, target, "rev-parse", "HEAD"); got != firstHead {
+		t.Fatalf("resumed worker branch reset before resume: head=%s, want=%s", got, firstHead)
+	}
 	brief, err := os.ReadFile(filepath.Join(dir, BriefFile))
 	if err != nil || (!classify && (!strings.Contains(string(brief), notes) || !strings.Contains(string(brief), "node builder"))) {
 		t.Fatalf("node input or scope missing: %v %s", err, brief)
