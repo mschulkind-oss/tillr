@@ -71,6 +71,9 @@ func TestParallelWritersClaimPinAndJoin(t *testing.T) {
 	if len(d.Parallel) != 1 || d.Parallel[0].RunRequest.NodeID != "work/p2" {
 		t.Fatalf("expected work/p2 in d.Parallel, got %+v", d.Parallel)
 	}
+	if d.RunRequest.Access != run.AccessWrite || d.Parallel[0].RunRequest.Access != run.AccessWrite {
+		t.Fatalf("expected write access on parallel writers, got primary=%q sibling=%q", d.RunRequest.Access, d.Parallel[0].RunRequest.Access)
+	}
 
 	// Stage both writers into their isolated node checkouts.
 	ctx := context.Background()

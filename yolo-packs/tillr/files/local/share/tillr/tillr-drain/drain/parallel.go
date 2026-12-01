@@ -200,6 +200,9 @@ func (l *Loop) claimParallelWithWorks(tx *store.Tx, d *Decision, works, byRun ma
 		node.RunRequest.NodeID = stage.ID
 		node.RunRequest.TimeoutMS = stage.TimeoutMS
 		node.RunRequest.ReadOnlyGroup = group
+		if stage.Access == run.AccessReadOnly || stage.Access == run.AccessWrite {
+			node.RunRequest.Access = stage.Access
+		}
 		node.RunRequest.CorrelationID = d.RunRequest.CorrelationID
 		stampDecisionRequest(node, node.RunRequest)
 		if i == d.NodeIndex {

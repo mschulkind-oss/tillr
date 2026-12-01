@@ -712,3 +712,80 @@ func TestBedrockMockURLAndNativeMockURLTogetherAreRefused(t *testing.T) {
 		t.Fatalf("exit %d, stderr:\n%s", code, stderr.String())
 	}
 }
+
+func TestRunCLIAccessWriteOverridesReadOnlyGroup(t *testing.T) {
+	dir := t.TempDir()
+	workDir := filepath.Join(dir, "worktree")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sid := "77777777-7777-4777-8777-777777777777"
+	if err := os.WriteFile(filepath.Join(dir, "session-id"), []byte(sid+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var turn int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req native.TurnRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		turn++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if turn == 1 {
+			writeSSEEvent(w, map[string]any{
+				"type": "response",
+				"response": native.TurnResponse{
+					ID:         "msg-1",
+					Model:      req.Model,
+					StopReason: native.StopToolUse,
+					Content: []native.ContentBlock{{
+						Type:  native.BlockToolUse,
+						ID:    "c1",
+						Name:  "write_file",
+						Input: json.RawMessage(`{"path":"out.txt","content":"ok\n"}`),
+					}},
+				},
+			})
+			return
+		}
+		writeSSEEvent(w, map[string]any{
+			"type": "response",
+			"response": native.TurnResponse{
+				ID:         "msg-2",
+				Model:      req.Model,
+				StopReason: native.StopEndTurn,
+				Content:    []native.ContentBlock{{Type: native.BlockText, Text: "RESULT: done"}},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	t.Setenv("TILLR_NATIVE_MOCK_URL", srv.URL)
+	t.Setenv("TILLR_ACCESS", "write")
+	t.Setenv("TILLR_READ_ONLY_GROUP", "group-writers")
+	t.Setenv("TILLR_SEAT", "build")
+	t.Setenv("TILLR_NON_LANDING", "1")
+	t.Setenv("YOLO_DURABLE_DIR", filepath.Join(dir, "scratch"))
+
+	var stdout, stderr bytes.Buffer
+	code := native.RunCLI([]string{
+		"--backend", "native",
+		"--model", "mock/m",
+		"--brief", filepath.Join(dir, "brief.md"),
+		"--target", workDir,
+	}, &stdout, &stderr)
+	if code != native.ExitOK {
+		t.Fatalf("RunCLI exited %d, want 0; stderr:\n%s\nstdout:\n%s", code, stderr.String(), stdout.String())
+	}
+	got, err := os.ReadFile(filepath.Join(workDir, "out.txt"))
+	if err != nil {
+		t.Fatalf("expected worktree file written: %v", err)
+	}
+	if string(got) != "ok\n" {
+		t.Fatalf("out.txt = %q, want %q", string(got), "ok\n")
+	}
+}

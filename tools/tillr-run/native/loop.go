@@ -682,7 +682,7 @@ func RunCLI(args []string, stdout, stderr io.Writer) int {
 
 	seat := strings.TrimSpace(os.Getenv("TILLR_SEAT"))
 	access := strings.TrimSpace(os.Getenv("TILLR_ACCESS"))
-	readOnly := access == "read_only" || strings.TrimSpace(os.Getenv("TILLR_READ_ONLY_GROUP")) != "" || seat == "triage"
+	readOnly := seat == "triage" || access == "read_only" || (access == "" && strings.TrimSpace(os.Getenv("TILLR_READ_ONLY_GROUP")) != "")
 	nonLanding := strings.TrimSpace(os.Getenv("TILLR_NON_LANDING")) == "1"
 	durableDir := strings.TrimSpace(os.Getenv("YOLO_DURABLE_DIR"))
 	artifactsDir := strings.TrimSpace(os.Getenv("TILLR_OUTPUTS_DIR"))

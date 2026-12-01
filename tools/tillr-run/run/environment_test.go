@@ -182,6 +182,20 @@ func TestExecAccessPropagation(t *testing.T) {
 			wantAccess: run.AccessReadOnly,
 		},
 		{
+			name:         "staged write overrides read_only_group",
+			stagedAccess: run.AccessWrite,
+			group:        "group-writers",
+			seat:         "build",
+			wantAccess:   run.AccessWrite,
+		},
+		{
+			name:       "explicit request access overrides read_only_group",
+			reqAccess:  run.AccessWrite,
+			group:      "group-writers",
+			seat:       "build",
+			wantAccess: run.AccessWrite,
+		},
+		{
 			name:       "explicit request access overrides default",
 			reqAccess:  run.AccessReadOnly,
 			seat:       "review",
@@ -244,6 +258,11 @@ func TestExecAccessPropagation(t *testing.T) {
 			}
 			if env["TILLR_ACCESS"] != tc.wantAccess {
 				t.Errorf("TILLR_ACCESS = %q, want %q", env["TILLR_ACCESS"], tc.wantAccess)
+			}
+			if tc.wantAccess == run.AccessWrite {
+				if v, exists := env["TILLR_READ_ONLY_GROUP"]; exists {
+					t.Errorf("TILLR_READ_ONLY_GROUP leaked on write run: %q", v)
+				}
 			}
 			if tc.seat == "" {
 				if v, exists := env["TILLR_SEAT"]; exists {

@@ -476,18 +476,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.NodeID != "" {
 		env = append(env, "TILLR_NODE_ID="+req.NodeID)
 	}
-	// A read-only node is told it is one, so an adapter that keeps a writer going until it
-	// has committed (backends/pi/keep-going.ts) leaves a reader to end when it is done.
-	if req.ReadOnlyGroup != "" {
-		env = append(env, "TILLR_READ_ONLY_GROUP="+req.ReadOnlyGroup)
-	}
 	access := strings.TrimSpace(req.Access)
 	if access != "" && access != AccessReadOnly && access != AccessWrite {
 		logFile.Close()
 		return record.Envelope{}, Usagef("run %q has invalid access %q: want %q or %q", req.RunID, access, AccessReadOnly, AccessWrite)
 	}
 	if access == "" {
-		if req.ReadOnlyGroup != "" || req.Seat == triageSeatName {
+		if req.Seat == triageSeatName {
 			access = AccessReadOnly
 		} else {
 			stagedAccess, err := ReadAccess(artifactDir)
@@ -497,10 +492,17 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			}
 			if stagedAccess != "" {
 				access = stagedAccess
+			} else if req.ReadOnlyGroup != "" {
+				access = AccessReadOnly
 			} else {
 				access = AccessWrite
 			}
 		}
+	}
+	// A read-only node is told it is one, so an adapter that keeps a writer going until it
+	// has committed (backends/pi/keep-going.ts) leaves a reader to end when it is done.
+	if req.ReadOnlyGroup != "" && access == AccessReadOnly {
+		env = append(env, "TILLR_READ_ONLY_GROUP="+req.ReadOnlyGroup)
 	}
 	env = append(env, "TILLR_ACCESS="+access)
 	if req.Seat != "" {
