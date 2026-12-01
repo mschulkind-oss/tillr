@@ -409,7 +409,149 @@ shim__git_dest_live() {
     return 1
 }
 
+shim__git_step_label() {
+    if [ -n "${TILLR_NODE_ID:-}" ]; then
+        printf 'step %s' "$TILLR_NODE_ID"
+    elif [ -n "${TILLR_SEAT:-}" ]; then
+        printf 'read-only step (seat %s)' "$TILLR_SEAT"
+    else
+        printf 'read-only step'
+    fi
+}
+
+shim__git_ro_deny() {
+    SHIM_RULE=read-only
+    SHIM_WHY="$(shim__git_step_label) has read_only access (git $__gsub is forbidden in the lane worktree)"
+    SHIM_REMEDY="write outputs only under \$TILLR_OUTPUTS_DIR or \$TILLR_SCRATCH_DIR and answer without editing or committing in the lane worktree"
+    SHIM_HIT=${1:-$__gsub}
+    return 1
+}
+
+shim__git_judge_read_only() {
+    case $__gsub in
+        status | log | show | diff | rev-parse | rev-list | cat-file | ls-files | ls-tree | merge-base | describe | shortlog | blame | grep | for-each-ref | show-ref | name-rev | check-ignore | check-attr | count-objects | fsck | verify-commit | verify-tag | version | help)
+            return 0
+            ;;
+        config)
+            __gr_ro=0
+            for __gr_a in "$@"; do
+                case $__gr_a in
+                    -h | --help) return 0 ;;
+                    --add | --replace-all | --unset | --unset-all | --rename-section | --remove-section | --edit | -e)
+                        shim__git_ro_deny "config $1"
+                        return
+                        ;;
+                    -l | --list | --get | --get-all | --get-regexp) __gr_ro=1 ;;
+                esac
+            done
+            [ "$__gr_ro" = 1 ] && return 0
+            shim__git_ro_deny "config"
+            return
+            ;;
+        branch)
+            __gb_ro=0 __gb_pos=0
+            for __gb_a in "$@"; do
+                case $__gb_a in
+                    -h | --help) return 0 ;;
+                    -d | -D | -m | -M | -c | -C | --delete | --move | --copy | --set-upstream-to | --set-upstream-to=* | --unset-upstream | --edit-description | -f | --force | -u)
+                        shim__git_ro_deny "branch"
+                        return
+                        ;;
+                    -l | --list | --show-current | --contains | --no-contains | --merged | --no-merged | -a | --all | -r | --remotes)
+                        __gb_ro=1
+                        ;;
+                    -*) ;;
+                    *) __gb_pos=$((__gb_pos + 1)) ;;
+                esac
+            done
+            if [ "$__gb_pos" -gt 0 ] && [ "$__gb_ro" != 1 ]; then
+                shim__git_ro_deny "branch"
+                return
+            fi
+            return 0
+            ;;
+        tag)
+            for __gt_a in "$@"; do
+                case $__gt_a in
+                    -h | --help | -l | --list | -v | --verify | -n*) ;;
+                    *) shim__git_ro_deny "tag"; return ;;
+                esac
+            done
+            return 0
+            ;;
+        worktree)
+            __gwt_sub=
+            for __gwt_a in "$@"; do
+                case $__gwt_a in
+                    -h | --help) return 0 ;;
+                    -*) ;;
+                    *) __gwt_sub=$__gwt_a; break ;;
+                esac
+            done
+            [ "$__gwt_sub" = list ] && return 0
+            shim__git_ro_deny "worktree"
+            return
+            ;;
+        remote)
+            __grm_sub=
+            for __grm_a in "$@"; do
+                case $__grm_a in
+                    -h | --help | -v | --verbose) ;;
+                    -*) ;;
+                    *) __grm_sub=$__grm_a; break ;;
+                esac
+            done
+            case $__grm_sub in
+                '' | show | get-url) return 0 ;;
+                *) shim__git_ro_deny "remote"; return ;;
+            esac
+            ;;
+        *)
+            shim__git_ro_deny "$__gsub"
+            return
+            ;;
+    esac
+}
+
+shim__git_init_outside() {
+    __gi_dir= __gi_skip=0
+    for __gi_a in "$@"; do
+        if [ "$__gi_skip" = 1 ]; then
+            __gi_skip=0
+            continue
+        fi
+        case $__gi_a in
+            -b | --initial-branch | --template | --separate-git-dir | --object-format | --ref-format)
+                __gi_skip=1
+                ;;
+            -*) ;;
+            *) __gi_dir=$__gi_a ;;
+        esac
+    done
+    [ -n "$__gi_dir" ] || return 1
+    __gi_phys=$(shim_phys "$__gi_dir")
+    ! shim_within "$__gi_phys" "${TILLR_TARGET_DIR:-}" && ! shim_within "$__gi_phys" "${TILLR_REPO_ROOT:-}"
+}
+
 shim_main_git() {
+    if [ "${TILLR_ACCESS:-}" = read_only ]; then
+        [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || shim_forward git "$@"
+        shim__git_scan "$@"
+        [ -n "$__gsub" ] || shim_forward git "$@"
+        __greal=$(shim_resolve git) || shim_forward git "$@"
+        __glive=0
+        __gcommon=$(shim__git_common_of "") || __gcommon=
+        [ -n "$__gcommon" ] && [ "$__gcommon" = "$TILLR_REPO_COMMON_DIR" ] && __glive=1
+        if [ "$__gsub" = init ] && eval "shim__git_init_outside $__grest"; then
+            __glive=0
+        fi
+        if [ "$__glive" = 0 ] && { [ "$__gsub" = push ] || [ "$__gsub" = receive-pack ]; }; then
+            eval "shim__git_dest_live $__grest" && __glive=1
+        fi
+        [ "$__glive" = 1 ] || shim_forward git "$@"
+        eval "shim__git_judge_read_only $__grest" && shim_forward git "$@"
+        shim_refuse git "$SHIM_RULE" "$SHIM_WHY" "$SHIM_REMEDY" "$SHIM_HIT" "$@"
+    fi
     if [ "${TILLR_GIT_LANDING:-}" != 1 ] || [ -z "${TILLR_REPO_COMMON_DIR:-}" ]; then
         shim_forward git "$@"
     fi

@@ -25,6 +25,7 @@ type LaneConfinement struct {
 	OutputDir   string
 	TraceDir    string
 	ShimLogDir  string
+	ReadOnly    bool
 }
 
 type laneStatusPipe interface {
@@ -43,6 +44,8 @@ func laneMountOps(c LaneConfinement) []MountOp {
 	if exists(tillrDir) {
 		mounts = append(mounts, MountOp{Src: tillrDir, Dst: tillrDir, ReadOnly: true})
 	}
+	targetCanon := canonicalPath(c.TargetDir)
+	artifactCanon := canonicalPath(c.ArtifactDir)
 	seen := map[string]bool{}
 	for _, dir := range []string{c.ArtifactDir, c.BriefDir, c.TargetDir, c.ScratchDir, c.OutputDir, c.TraceDir, c.ShimLogDir} {
 		if dir == "" {
@@ -54,7 +57,13 @@ func laneMountOps(c LaneConfinement) []MountOp {
 		}
 		seen[dir] = true
 		_ = os.MkdirAll(dir, 0o755)
-		mounts = append(mounts, MountOp{Src: dir, Dst: dir})
+		ro := c.ReadOnly && dir == targetCanon && targetCanon != artifactCanon
+		mounts = append(mounts, MountOp{Src: dir, Dst: dir, ReadOnly: ro})
+	}
+	if c.ReadOnly && targetCanon != "" && targetCanon != artifactCanon && !seen[targetCanon] {
+		if exists(targetCanon) {
+			mounts = append(mounts, MountOp{Src: targetCanon, Dst: targetCanon, ReadOnly: true})
+		}
 	}
 	if c.CommonDir != "" {
 		common := canonicalPath(c.CommonDir)
@@ -144,6 +153,7 @@ func confineLaneRun(cmd *exec.Cmd, laneRoot, artifactDir, briefDir, workDir, dur
 		OutputDir:   lookupEnvValue(env, "TILLR_OUTPUTS_DIR"),
 		TraceDir:    lookupEnvValue(env, "TILLR_TRACE_DIR"),
 		ShimLogDir:  shimLogDir,
+		ReadOnly:    lookupEnvValue(env, "TILLR_ACCESS") == AccessReadOnly,
 	}
 	reason, err := prepareLaneConfinementCmd(cmd, c)
 	if err != nil {

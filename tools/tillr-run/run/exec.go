@@ -566,6 +566,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if s != nil && s.Path() != "" {
 		shimStore = filepath.Dir(s.Path())
 	}
+	if access == AccessReadOnly && req.Seat != triageSeatName {
+		env = append(withoutEnv(env, "GIT_OPTIONAL_LOCKS"), "GIT_OPTIONAL_LOCKS=0")
+	}
 	env, err = InstallLaneShims(LaneShimSpec{
 		DurableDir:     durableDir,
 		RepoRoot:       repoRoot,
@@ -578,6 +581,9 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		LogDir:         filepath.Join(filepath.Dir(root), "loop", req.RunID),
 		GitLanding:     !nonLanding,
 		ProtectedPaths: protectedPaths,
+		Access:         access,
+		NodeID:         req.effectiveNode(),
+		Seat:           req.Seat,
 	}, env)
 	if err != nil {
 		logFile.Close()

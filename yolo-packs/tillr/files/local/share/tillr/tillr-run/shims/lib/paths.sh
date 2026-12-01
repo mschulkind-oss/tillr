@@ -74,11 +74,11 @@ shim_phys() {
     printf '%s\n' "$__ph_out"
 }
 
-# shim__in_allowed <phys>: the run's own scratch, output and (inside a lane) target directories.
+# shim__in_allowed <phys>: the run's own scratch, output and (inside a writable lane) target directories.
 shim__in_allowed() {
     shim_within "$1" "${TILLR_SCRATCH_DIR:-}" && return 0
     shim_within "$1" "${TILLR_OUTPUT_DIR:-}" && return 0
-    if [ -n "${TILLR_TARGET_DIR:-}" ] && [ "${TILLR_TARGET_DIR}" != "${TILLR_REPO_ROOT:-}" ]; then
+    if [ "${TILLR_ACCESS:-}" != read_only ] && [ -n "${TILLR_TARGET_DIR:-}" ] && [ "${TILLR_TARGET_DIR}" != "${TILLR_REPO_ROOT:-}" ]; then
         shim_within "$1" "$TILLR_TARGET_DIR" && return 0
     fi
     return 1
@@ -124,6 +124,16 @@ shim_protected_path() {
 
     if shim__in_allowed "$__pp"; then
         return 1
+    fi
+
+    if [ "${TILLR_ACCESS:-}" = read_only ] && [ -n "$__pp_target" ] && shim_within "$__pp" "$__pp_target"; then
+        if [ -n "${TILLR_NODE_ID:-}" ]; then
+            SHIM_WHY="$__pp is in the lane worktree ($__pp_target), which is read_only for step $TILLR_NODE_ID"
+        else
+            SHIM_WHY="$__pp is in the lane worktree ($__pp_target), which is read_only"
+        fi
+        SHIM_REMEDY="write outputs only under \$TILLR_OUTPUTS_DIR or \$TILLR_SCRATCH_DIR and answer without editing the lane worktree"
+        return 0
     fi
 
     if [ -n "$__pp_repo" ]; then
@@ -297,6 +307,10 @@ shim__paths_refuse() {
     # shim__paths_refuse <tool> "$@": called after a hit, with the original arguments.
     __pr_tool=$1
     shift
+    if [ "${TILLR_ACCESS:-}" = read_only ] && [ -n "${TILLR_TARGET_DIR:-}" ] && shim_within "${SHIM_HIT:-}" "$TILLR_TARGET_DIR"; then
+        __pr_remedy=${SHIM_REMEDY:-"write outputs only under \$TILLR_OUTPUTS_DIR or \$TILLR_SCRATCH_DIR and answer without editing the lane worktree"}
+        shim_refuse "$__pr_tool" read-only "$SHIM_WHY" "$__pr_remedy" "$SHIM_HIT" "$@"
+    fi
     __pr_remedy=${SHIM_REMEDY:-"work only inside \$TILLR_TARGET_DIR, \$TILLR_SCRATCH_DIR or \$TILLR_OUTPUT_DIR; shared repository, store and lane state belongs to the loop. Ask the whale to act, or set TILLR_SHIM_BYPASS_$(shim__upper "$__pr_tool")_PROTECTED_PATH to a one-sentence reason after this refusal."}
     shim_guard "$__pr_tool" protected-path "$SHIM_WHY" "$__pr_remedy" "$SHIM_HIT" "$@"
 }

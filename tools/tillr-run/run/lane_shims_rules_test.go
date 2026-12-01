@@ -1059,3 +1059,70 @@ func TestGitShimRebase(t *testing.T) {
 		}
 	})
 }
+
+func TestLaneShimsReadOnlyAccess(t *testing.T) {
+	r := newLaneRig(t)
+	env, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: r.scratch,
+		RepoRoot:   r.root,
+		LaneRoot:   filepath.Join(r.root, ".tillr", "lanes"),
+		TargetDir:  r.lane1,
+		OutputDir:  r.outputs,
+		StoreDir:   filepath.Dir(r.store),
+		LaneBranch: "tillr/lane-01",
+		ExecID:     "exec-ro",
+		WorkDir:    r.lane1,
+		GitLanding: true,
+		Access:     AccessReadOnly,
+		NodeID:     "classify",
+		Seat:       "scout",
+	}, append(withoutEnv(r.env, "PATH"),
+		"PATH="+filepath.Join(r.scratch, "base-bin")+":"+os.Getenv("PATH"),
+		"TILLR_RUN_ID=run-ro",
+		"TILLR_LANE_ID=lane-01",
+		"TILLR_ITEM_ID=item-ro",
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mustWrite(t, filepath.Join(r.scratch, "src.txt"), "data\n", 0o644)
+
+	for _, tc := range []struct {
+		name   string
+		script string
+		refuse bool
+		extra  []string
+	}{
+		{"git status allowed", "git status --porcelain", false, nil},
+		{"git log allowed", "git log -n 1 --oneline", false, nil},
+		{"git branch --show-current allowed", "git branch --show-current", false, nil},
+		{"git worktree list allowed", "git worktree list", false, nil},
+		{"git commit refused", "git commit --allow-empty -m nope", true, nil},
+		{"git commit non-bypassable", "git commit --allow-empty -m nope", true, []string{"TILLR_SHIM_BYPASS_GIT_READ_ONLY=trying to bypass"}},
+		{"git add refused", "git add README.md", true, nil},
+		{"git reset refused", "git reset --hard HEAD", true, nil},
+		{"git checkout refused", "git checkout -- README.md", true, nil},
+		{"git branch create refused", "git branch rogue", true, nil},
+		{"git tag create refused", "git tag v-rogue", true, nil},
+		{"git config write refused", "git config user.name rogue", true, nil},
+		{"fixture git init+commit allowed", `rm -rf "$TMPDIR/ro-fx" && git init -q -b main "$TMPDIR/ro-fx" && git -C "$TMPDIR/ro-fx" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m ok`, false, nil},
+		{"cp into worktree refused", "cp " + filepath.Join(r.scratch, "src.txt") + " " + filepath.Join(r.lane1, "copied.txt"), true, nil},
+		{"cp from worktree to scratch allowed", "cp " + filepath.Join(r.lane1, "README.md") + " " + filepath.Join(r.scratch, "copied.md"), false, nil},
+		{"rm in worktree refused", "rm " + filepath.Join(r.lane1, "README.md"), true, nil},
+		{"mv out of worktree refused", "mv " + filepath.Join(r.lane1, "README.md") + " " + filepath.Join(r.scratch, "moved.md"), true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errOut, code := runIn(t, env, tc.extra, "/bin/sh", "-c", "cd "+r.lane1+" && "+tc.script)
+			if !tc.refuse {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, errOut)
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(errOut, "read-only") || !strings.Contains(errOut, "classify") {
+				t.Fatalf("expected refusal naming read-only step classify, got exit %d stderr %q", code, errOut)
+			}
+		})
+	}
+}

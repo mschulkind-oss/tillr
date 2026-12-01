@@ -37,6 +37,9 @@ type LaneShimSpec struct {
 	LogDir         string   // where shim-refusals.jsonl goes when TraceDir is empty
 	GitLanding     bool     // the run delivers by landing on a git trunk: the git shim's refusals apply
 	ProtectedPaths []string // additional protected paths from .tillr.toml [lanes] protected_paths (D-SIP1)
+	Access         string   // "read_only" or "write"; read_only refuses git/worktree mutations
+	NodeID         string   // workflow node id for refusal diagnostics
+	Seat           string   // seat name for refusal diagnostics
 }
 
 // InstallLaneShims stages <DurableDir>/shims (bin 0555, lane-bash-env.sh, lib, and a
@@ -75,6 +78,18 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	if lookupEnvValue(env, "TILLR_SEAT") == triageSeatName {
 		triageBin = canonicalPath(filepath.Join(durable, triageBinDirName))
 	}
+	access := spec.Access
+	if access == "" {
+		access = lookupEnvValue(env, "TILLR_ACCESS")
+	}
+	nodeID := spec.NodeID
+	if nodeID == "" {
+		nodeID = lookupEnvValue(env, "TILLR_NODE_ID")
+	}
+	seat := spec.Seat
+	if seat == "" {
+		seat = lookupEnvValue(env, "TILLR_SEAT")
+	}
 	resolvedProtected := ResolveProtectedPaths(spec.RepoRoot, spec.ProtectedPaths, env)
 	pins := []struct{ key, val string }{
 		{"TILLR_SHIM_DIR", shimDir},
@@ -94,6 +109,9 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 		{"TILLR_RUN_ID", lookupEnvValue(env, "TILLR_RUN_ID")},
 		{"TILLR_LANE_ID", lookupEnvValue(env, "TILLR_LANE_ID")},
 		{"TILLR_ITEM_ID", lookupEnvValue(env, "TILLR_ITEM_ID")},
+		{"TILLR_ACCESS", access},
+		{"TILLR_NODE_ID", nodeID},
+		{"TILLR_SEAT", seat},
 		{"TILLR_TRIAGE_GUARD_BIN", triageBin},
 		{"TILLR_PROTECTED_PATHS", strings.Join(resolvedProtected, "\n")},
 	}
