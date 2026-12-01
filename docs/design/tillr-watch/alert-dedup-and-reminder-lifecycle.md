@@ -2,12 +2,12 @@
 title: "Collapse repeat watch episodes, pause reminders during active fixes, and keep resolved history off the live wake channel"
 author: "Agent"
 date: 2026-12-01
-status: in-review
+status: accepted
 stage: DESIGN
 stage-since: 2026-12-01
 tags: [tillr, watch, alerting, deduplication, reminders, lifecycle, design]
-summary: "Deduplicate repeat episodes per (rule_id, subject_key) by reopening the existing unsettled episode in place, pause unsettled-alert reminders while a linked fix item is actively progressing with immediate re-wake on block, stall, close, or post-landing recurrence, and exclude resolved historical episodes from live wait reminders while coalescing live wakes into a single owner-level batch."
-next: "Rule OQ-TWAF1 and OQ-TWAF2; build slices B1 (episode deduplication) and B3 (resolved-episode wake suppression and coalesced reminder batching) wait on no open question once placed on the roadmap."
+summary: "Deduplicate repeat episodes per (rule_id, subject_key) by reopening the existing unsettled episode in place, pause unsettled-alert reminders while a linked fix item is actively progressing with immediate re-wake on block, stall, close, or post-landing recurrence, and route resolved uninvestigated episodes into auto-filed queue items so every alert is investigated while coalescing live wakes into a single owner-level batch."
+next: "Both OQ-TWAF1 and OQ-TWAF2 are settled; all four build slices (B1 through B4) are unblocked."
 depends-on:
   - ../tillr-watch.md
   - ../tillr-watch.md#D-TW5
@@ -49,7 +49,7 @@ vantage:
 
 **Start at [§2](#2-episode-deduplication-per-rule_id-subject_key-d-tw-af1)** for deduplication, [§3](#3-item-linked-quiet-period-and-exact-re-wake-triggers-d-tw-af2-oq-twaf1) for fix-linked quiet periods and re-wake triggers, and [§4](#4-lifecycle-transitions-for-resolved-historical-alerts-and-coalesced-reminders-d-tw-af3d-tw-af5-oq-twaf2) for resolved-episode lifecycle transitions.
 
-**Needs your ruling:** [OQ-TWAF1](#OQ-TWAF1), [OQ-TWAF2](#OQ-TWAF2).
+**Needs your ruling:** None — [`OQ-TWAF1`](#OQ-TWAF1) and [`OQ-TWAF2`](#OQ-TWAF2) are settled.
 
 **Reads with:** [`../tillr-watch.md`](../tillr-watch.md) (baseline episode state machine [`D-TW5`](../tillr-watch.md#D-TW5)), [`../tillr-watch-alert-workflow.md`](../tillr-watch-alert-workflow.md) (owner rulings [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1)–[`R-AW6`](../tillr-watch-alert-workflow.md#R-AW6), [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1), [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2), and [`D-AW15`](../tillr-watch-alert-workflow.md#D-AW15)), [`./windowed-ack-reopen.md`](./windowed-ack-reopen.md) (`ack` reopen on rolling windows), [`./settled-fingerprint-reopen.md`](./settled-fingerprint-reopen.md) (fingerprinted `settle` reopen), and [`../../reference/tillr-item-states.md`](../../reference/tillr-item-states.md) (the six stored item states under `git-landing`).
 
@@ -231,52 +231,26 @@ Per [`landing-principles.md` §15](../landing-principles.md#15-land-the-smallest
 | Slice | Scope | Waits on | Observable done criteria |
 | :--- | :--- | :--- | :--- |
 | **`B1`** | **Episode deduplication (`D-TW-AF1`):** add `occurrence_count` column on `alert_episodes`; update `(episodeChanges).open` (`tools/tillr/watch/eval.go`) and `openEpisode` (`tools/tillr/watch/source.go`) to reuse the latest resolved unsettled episode in place with `cause = "recurred-after-clear"`; preserve `investigation_*` and `alert_item_links`; surface `occurrence_count` in `status` and Observatory (`tillr-view/alerts.go`). | None | Tests show a rule clearing and re-firing 10 times while unsettled keeps **one** `alert_id` with `occurrence_count = 10` and full `resolved` / `reopened` event history; settling then re-firing opens `episode_num + 1`. |
-| **`B2`** | **Item-linked quiet period and re-wake triggers (`D-TW-AF2`):** add `quiet_wake_cause` column; implement pure `evaluateItemQuietState` reading `items`, active run leases, and latest item event timestamp (`fix_stall_after = 2h`, `unqueued_grace = 10m`); pause `UnsettledReminders` and `reopenSettledOpenItem` while active; emit immediate `watch.alert.reopened` wakes on `linked-item-blocked`, `linked-item-stalled`, `linked-item-not-started`, `linked-item-closed`, `linked-item-missing`, and post-landing recurrence; enforce [OQ-TWAF1](#OQ-TWAF1) bound if ruled. | [OQ-TWAF1](#OQ-TWAF1) | Tests verify zero reminders while linked fix is actively `in-queue`, immediate wake when fix transitions to `blocked`, `closed`, `not-started` past grace, `in-queue` idle past `fix_stall_after`, or `landed` with post-landing firing, and no quiet activation in standalone `--state` mode. |
+| **`B2`** | **Item-linked quiet period and re-wake triggers (`D-TW-AF2`, [`OQ-TWAF1`](#OQ-TWAF1)):** add `quiet_wake_cause` column; implement pure `evaluateItemQuietState` reading `items`, active run leases, and latest item event timestamp (`fix_stall_after = 2h`, `unqueued_grace = 10m`) with no separate wall-clock ceiling; pause `UnsettledReminders` and `reopenSettledOpenItem` while active; emit immediate `watch.alert.reopened` wakes on `linked-item-blocked`, `linked-item-stalled`, `linked-item-not-started`, `linked-item-closed`, `linked-item-missing`, and post-landing recurrence. | None | Tests verify zero reminders while linked fix is actively `in-queue`, immediate wake when fix transitions to `blocked`, `closed`, `not-started` past grace, `in-queue` idle past `fix_stall_after`, or `landed` with post-landing firing, and no quiet activation in standalone `--state` mode. |
 | **`B3`** | **Resolved-episode wake suppression and coalesced reminder batching (`D-TW-AF3`, `D-TW-AF4`):** exclude `state = 'resolved'` from `UnsettledReminders`; add `last_reminder_batch_at` on `foreground_delivery` for single-batch owner reminders; split `live_unsettled` vs `historical_unsettled` in `tillr watch status` (`--include-resolved`) and restrict `unsettled-watch-alerts` in `tools/tillr-drain/alarms/unsettled_watch_alerts.go` to live actionable alerts. | None | Tests verify 50 resolved unsettled alerts produce zero `wait` reminders and zero `unsettled-watch-alerts` alarms while remaining visible in `status --unsettled --include-resolved` and Observatory; 5 staggered live open alerts emit in one coalesced batch per `unsettled_remind_after` interval. |
-| **`B4`** | **Resolved-episode auto-settlement on fix landing and historical archival (`D-TW-AF5`, [`OQ-TWAF2`](#OQ-TWAF2)):** auto-settle `resolved + investigated` episodes when their governing linked fix item reaches `landed` or `resolved-elsewhere`; implement archival policy if [OQ-TWAF2](#OQ-TWAF2) chooses Option A. | [OQ-TWAF2](#OQ-TWAF2) (for archival; `D-TW-AF5` alone waits on none) | Tests verify `resolved + investigated` episode linked to a `landed` item transitions to `settled` with `watch.alert.settled` (`by = "evaluator"`), while uninvestigated or closed-item episodes remain unsettled. |
+| **`B4`** | **Resolved-episode forced investigation via auto-filed items and auto-settlement on fix landing (`D-TW-AF5`, [`OQ-TWAF2`](#OQ-TWAF2)):** never auto-archive uninvestigated resolved episodes into a dead dumping ground; ensure every uninvestigated resolved episode is linked to an auto-filed deduplicated investigation/fix item on the active queue so investigation is forced, and auto-settle `resolved + investigated` episodes when their governing linked fix item reaches `landed` or `resolved-elsewhere`. | None | Tests verify `resolved + investigated` episode linked to a `landed` item transitions to `settled` with `watch.alert.settled` (`by = "evaluator"`), while uninvestigated resolved episodes without a linked item route onto the active queue rather than silently accumulating in a dead ledger. |
 
 ---
 
 ## Open Questions
 
-Two policy choices touch standing owner rulings ([`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1) and [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2)) and require an owner ruling:
-
-1. 💬 **OQ-TWAF1: Should an item-linked reminder quiet period carry a hard wall-clock ceiling in addition to item liveness?**
-
-   <!-- vantage: question id=OQ-TWAF1 leaning="Option A: rely on item liveness (fix_stall_after = 2h plus immediate re-wake on block, close, or post-landing recurrence) without a separate wall-clock ceiling, keeping explicit --until bounds on watch_silences." -->
-
-   Standing ruling [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1) requires every `watch_silences` row to carry an explicit `--until` or `--until-change` bound so no silence stands forever. Under [`D-TW-AF2`](#D-TW-AF2), pausing reminders while a linked fix item is actively `in-queue` already wakes immediately if the item blocks, stalls past `2h`, closes, or lands without clearing the condition.
-
-   - **Option A:** Bound the quiet period by item liveness alone (`in-queue` with active run lease or activity within `2h`, plus immediate re-wake on block/close/post-landing recurrence).
-   - **Option B:** Also enforce a hard wall-clock ceiling (e.g., `24h` default) after which the whale wakes even while the fix item is actively running.
-
-   _Leaning:_ Option A: rely on item liveness (`fix_stall_after = 2h` plus immediate re-wake on block, close, or post-landing recurrence) without a separate wall-clock ceiling, keeping explicit `--until` bounds on `watch_silences`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TWAF2: Should long-cleared resolved episodes stay unsettled in audit history indefinitely, or auto-archive after a quiet window?**
-
-   <!-- vantage: question id=OQ-TWAF2 leaning="Option B: keep OQ-AW2 intact so resolved episodes stay unsettled in the historical audit ledger until settled (or auto-settled on fix landing via D-TW-AF5), since D-TW-AF3 already removes them from live wait wakes." -->
-
-   Under [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2), an episode that resolves on its own stays unsettled until investigated and given an outcome. With [`D-TW-AF3`](#D-TW-AF3), resolved episodes no longer wake `tillr watch wait` or raise `unsettled-watch-alerts`, so they cannot cause reminder storms, though uninvestigated resolved rows accumulate in `historical_unsettled` until settled.
-
-   - **Option A (narrow [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2)):** Auto-transition resolved episodes with no recurrence for `7d` to a terminal `archived` settlement state (preserving full audit events).
-   - **Option B (preserve [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2)):** Keep resolved episodes unsettled in the non-waking audit ledger indefinitely until manually settled or auto-settled when their linked fix lands ([`D-TW-AF5`](#D-TW-AF5)).
-
-   _Leaning:_ Option B: keep [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) intact so resolved episodes stay unsettled in the historical audit ledger until settled (or auto-settled on fix landing via `D-TW-AF5`), since `D-TW-AF3` already removes them from live `wait` wakes.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
 
-Standing owner rulings [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1)–[`R-AW6`](../tillr-watch-alert-workflow.md#R-AW6), [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1), [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2), [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1), and [`R-TW-DR2`](./decision-record-files.md#R-TW-DR2) remain in force. Every `D-TW-AF` row below is a designer decision answering the 2026-12-01 operator request, not an owner ruling, and the owner may overturn any of them.
+Standing owner rulings [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1)–[`R-AW6`](../tillr-watch-alert-workflow.md#R-AW6), [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1), [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2), [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1), and [`R-TW-DR2`](./decision-record-files.md#R-TW-DR2) remain in force, along with owner rulings [`OQ-TWAF1`](#OQ-TWAF1) and [`OQ-TWAF2`](#OQ-TWAF2) below. Every `D-TW-AF` row below is a designer decision answering the 2026-12-01 operator request, not an owner ruling, and the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-TWAF1"></a>[`OQ-TWAF1`](#OQ-TWAF1) | **Owner ruling (Option A).** Rely on item liveness (`fix_stall_after = 2h` plus immediate re-wake on block, close, or post-landing recurrence) without a separate wall-clock ceiling, keeping explicit `--until` bounds on `watch_silences`. | 2026-12-01, owner | [§3](#3-item-linked-quiet-period-and-exact-re-wake-triggers-d-tw-af2-oq-twaf1), [§6](#6-follow-on-build-slices) | No |
+| <a id="OQ-TWAF2"></a>[`OQ-TWAF2`](#OQ-TWAF2) | **Owner ruling.** Never auto-archive uninvestigated resolved episodes and do not park them in a dead dumping ground; every raised alert must still be investigated by routing it into an auto-filed deduplicated queue item (forcing investigation on the active queue) and settling when that item completes. | 2026-12-01, owner | [§4.4](#44-auto-settling-resolved-investigated-episodes-when-their-linked-fix-lands-d-tw-af5), [§6](#6-follow-on-build-slices) | No |
 | <a id="D-TW-AF1"></a>**D-TW-AF1** | **Designer's decision from a 2026-12-01 operator request (not an owner ruling; the owner may overturn it).** Deduplicate repeat episodes per `(rule_id, subject_key)` by reusing the latest `resolved` unsettled episode in place (`state = 'open'` or `'silenced'`, `occurrence_count++`, `watch.alert.reopened` with `cause = "recurred-after-clear"`, preserving `alert_id`, `investigation_*`, `tracking_item_id`, and `alert_item_links`, while resetting `investigating` / `acked_*` per [`R-AW4`](../tillr-watch-alert-workflow.md#R-AW4)), opening `episode_num + 1` only when no prior episode exists or the prior episode is `settled`. | 2026-12-01, designer | [§2](#2-episode-deduplication-per-rule_id-subject_key-d-tw-af1) | No |
 | <a id="D-TW-AF2"></a>**D-TW-AF2** | **Designer's decision from a 2026-12-01 operator request, bounded by [OQ-TWAF1](#OQ-TWAF1) (not an owner ruling; the owner may overturn it).** Pause `UnsettledReminders` and `reopenSettledOpenItem` while an alert's governing linked fix item is actively `in-queue` (live run lease or activity within `fix_stall_after = 2h`), and emit an immediate `watch.alert.reopened` wake on `linked-item-blocked`, `linked-item-stalled`, `linked-item-not-started` (past `10m` grace), `linked-item-closed`, `linked-item-missing`, or post-landing recurrence (`recurred-after-item-<state>`), disabled in standalone `--state` mode where item liveness is unobservable. | 2026-12-01, designer | [§3](#3-item-linked-quiet-period-and-exact-re-wake-triggers-d-tw-af2-oq-twaf1) | No |
 | <a id="D-TW-AF3"></a>**D-TW-AF3** | **Designer's decision from a 2026-12-01 operator request, within [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) (not an owner ruling; the owner may overturn it).** Exclude `state = 'resolved'` episodes from `UnsettledReminders` so resolved historical alerts never wake `tillr watch wait`, split `live_unsettled` from `historical_unsettled` in `tillr watch status` (`--include-resolved` to list historical rows), and restrict `unsettled-watch-alerts` in `tillr drain why` to live actionable alerts while preserving full audit history in `alert_episodes` and Observatory. | 2026-12-01, designer | [§4.2](#42-resolved-historical-episodes-never-wake-tillr-watch-wait-d-tw-af3) | No |
