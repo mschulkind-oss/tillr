@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,8 +37,18 @@ func (o Observation) Lookup(name string) any {
 	}
 	var v any = o.Fields
 	for _, key := range strings.Split(name, ".") {
-		m, _ := v.(map[string]any)
-		v = m[key]
+		switch cur := v.(type) {
+		case map[string]any:
+			v = cur[key]
+		case []any:
+			idx, err := strconv.Atoi(key)
+			if err != nil || idx < 0 || idx >= len(cur) {
+				return nil
+			}
+			v = cur[idx]
+		default:
+			return nil
+		}
 	}
 	return v
 }

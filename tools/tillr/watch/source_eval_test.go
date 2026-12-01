@@ -927,3 +927,25 @@ func TestSourceEvalUpdatesOpenEpisodeBundle(t *testing.T) {
 		t.Fatalf("updated check = %v, want current cause", second[0].Bundle.Guidance.Check)
 	}
 }
+
+func TestObservationLookupSliceIndex(t *testing.T) {
+	obs := Observation{
+		Fields: map[string]any{
+			"largest_scratch": []any{
+				map[string]any{"path": "/tmp/scratch/run-1", "bytes": 4096},
+			},
+		},
+	}
+	if got := obs.Lookup("largest_scratch.0.path"); got != "/tmp/scratch/run-1" {
+		t.Fatalf("Lookup(largest_scratch.0.path) = %v, want /tmp/scratch/run-1", got)
+	}
+	if got := obs.Lookup("largest_scratch.0.bytes"); got != 4096 {
+		t.Fatalf("Lookup(largest_scratch.0.bytes) = %v, want 4096", got)
+	}
+	if got := obs.Lookup("largest_scratch.1.path"); got != nil {
+		t.Fatalf("Lookup(largest_scratch.1.path) = %v, want nil", got)
+	}
+	if got := obs.Lookup("largest_scratch.bad.path"); got != nil {
+		t.Fatalf("Lookup(largest_scratch.bad.path) = %v, want nil", got)
+	}
+}

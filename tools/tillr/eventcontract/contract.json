@@ -197,6 +197,7 @@
         "drain.work-pruned",
         "drain.workflow-released",
         "drain.worktree-budget-overshoot",
+        "drain.worktree-budget-overshoot-cleared",
         "drain.worktree-collected",
         "gate.plan",
         "gate.started",

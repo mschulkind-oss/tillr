@@ -23,12 +23,13 @@ import (
 )
 
 const (
-	worktreeCollectedKind       = "drain.worktree-collected"
-	worktreeBudgetOvershootKind = "drain.worktree-budget-overshoot"
+	worktreeCollectedKind              = "drain.worktree-collected"
+	worktreeBudgetOvershootKind        = "drain.worktree-budget-overshoot"
+	worktreeBudgetOvershootClearedKind = "drain.worktree-budget-overshoot-cleared"
 )
 
 func init() {
-	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind} {
+	for _, kind := range []string{worktreeCollectedKind, worktreeBudgetOvershootKind, worktreeBudgetOvershootClearedKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -49,6 +50,12 @@ type WorktreeBudgetOvershoot struct {
 	TotalBytes      int64                     `json:"total_bytes"`
 	DiskBudgetBytes int64                     `json:"disk_budget_bytes"`
 	LargestScratch  []worktreebudget.DirBytes `json:"largest_scratch,omitempty"`
+}
+
+// WorktreeBudgetOvershootCleared is drain.worktree-budget-overshoot-cleared's payload.
+type WorktreeBudgetOvershootCleared struct {
+	TotalBytes      int64 `json:"total_bytes"`
+	DiskBudgetBytes int64 `json:"disk_budget_bytes"`
 }
 
 func (l *Loop) effectiveWorktreeBounds() (countLimit int, diskBudgetBytes int64) {
@@ -593,8 +600,8 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 	if diskBudgetBytes > 0 && snap.TotalBytes > diskBudgetBytes {
 		l.reportOvershoot(ctx, snap)
-	} else {
-		l.endedLanes.lastOvershoot = ""
+	} else if l.endedLanes.lastOvershoot != "" {
+		l.clearOvershoot(ctx, snap)
 	}
 	return snap, nil
 }
@@ -1048,6 +1055,38 @@ func (l *Loop) reportOvershoot(ctx context.Context, snap worktreebudget.Snapshot
 	l.endedLanes.lastOvershoot = key
 	l.reportf("loop: worktree disk budget overshoot: %s used > %s budget; largest scratch: %s\n",
 		worktreebudget.FormatBytes(snap.TotalBytes), worktreebudget.FormatBytes(snap.DiskBudgetBytes), detail)
+}
+
+func (l *Loop) clearOvershoot(ctx context.Context, snap worktreebudget.Snapshot) {
+	l.endedLanes.lastOvershoot = ""
+	if l.cfg.Store == "" {
+		return
+	}
+	raw, err := json.Marshal(WorktreeBudgetOvershootCleared{
+		TotalBytes:      snap.TotalBytes,
+		DiskBudgetBytes: snap.DiskBudgetBytes,
+	})
+	if err != nil {
+		return
+	}
+	now := time.Now().UTC()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now().UTC()
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{
+			Kind:       worktreeBudgetOvershootClearedKind,
+			ObjectType: "loop",
+			Payload:    raw,
+			At:         now,
+		})
+		return err
+	})
 }
 
 // startGCActor runs the lease, ref, and worktree collection background actor

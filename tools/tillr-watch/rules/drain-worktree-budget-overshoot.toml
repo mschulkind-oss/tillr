@@ -1,0 +1,25 @@
+# Observed on 2026-11-27 in a consumer repository: the loop printed its
+# disk-budget overshoot line on every pass for hours without raising an alert.
+# Open one alert while usage exceeds the worktree disk budget and resolve it
+# when the collector brings usage back under the budget.
+[[rule]]
+id = "drain-worktree-budget-overshoot"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.worktree-budget-overshoot", "drain.worktree-budget-overshoot-cleared"]
+
+[rule.when]
+group_by = "global"
+pattern = "predicate_match"
+match = 'event.kind == "drain.worktree-budget-overshoot"'
+clear_when = 'event.kind == "drain.worktree-budget-overshoot-cleared"'
+
+[rule.guidance]
+summary = "Worktree disk usage ({{event.total_bytes}} bytes) exceeds the {{event.disk_budget_bytes}} byte budget; largest scratch: {{event.largest_scratch.0.path}} ({{event.largest_scratch.0.bytes}} bytes)."
+check = ["Run tillr drain why to inspect worktree and scratch usage and see which running or held items hold the space."]
+do = ["Wait for running items to finish or free space in {{event.largest_scratch.0.path}}, or adjust [worktrees] disk_budget_bytes if the budget is too small for the active workload."]
+
+[rule.delivery]
+receiver = "foreground"

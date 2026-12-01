@@ -340,6 +340,15 @@ func TestWorktreeOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
 		return n
 	}
 
+	overshootClearedCount := func() int {
+		t.Helper()
+		var n int
+		fixtureRead(t, f, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT count(*) FROM events WHERE kind = ?`, worktreeBudgetOvershootClearedKind).Scan(&n)
+		})
+		return n
+	}
+
 	// Three passes with unchanged overshoot facts record exactly one event and one report line.
 	for pass := 1; pass <= 3; pass++ {
 		if _, err := l.collectIdleWorktrees(ctx); err != nil {
@@ -364,13 +373,23 @@ func TestWorktreeOvershootDedupesUnchangedAndRecordsChange(t *testing.T) {
 		t.Fatalf("overshoot events after changed overshoot = %d, want 2", got)
 	}
 
-	// Clearing the overshoot resets dedupe so a later recurrence is recorded again.
+	// Clearing the overshoot records one cleared event and resets dedupe so a later recurrence is recorded again.
 	l.cfg.WorktreeDiskBudgetOverride = 100 * 1024 * 1024
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
 		t.Fatalf("collectIdleWorktrees cleared: %v", err)
 	}
 	if got := overshootEventCount(); got != 2 {
 		t.Fatalf("overshoot events after clearing = %d, want 2", got)
+	}
+	if got := overshootClearedCount(); got != 1 {
+		t.Fatalf("overshoot cleared events after clearing = %d, want 1", got)
+	}
+	// A second pass while still under budget records no duplicate cleared event.
+	if _, err := l.collectIdleWorktrees(ctx); err != nil {
+		t.Fatalf("collectIdleWorktrees cleared second pass: %v", err)
+	}
+	if got := overshootClearedCount(); got != 1 {
+		t.Fatalf("overshoot cleared events after second under-budget pass = %d, want 1", got)
 	}
 	l.cfg.WorktreeDiskBudgetOverride = 100
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
