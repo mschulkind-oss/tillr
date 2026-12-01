@@ -1,3 +1,4 @@
+// Architecture and invariants: docs/reference/changed-package-gate-fast-return.md
 package gatespans
 
 import (

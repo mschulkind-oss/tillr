@@ -686,16 +686,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   question once placed; whether `RecordAmendment` may replace or defer an unjudged
   checklist-derived criterion waits on [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1).
 
-- **A candidate failing only in packages it changed returns to its builder without waiting for a base replay**
-  ([design](../design/changed-package-gate-fast-return.md)). Built under designer's decisions
-  [`D-GCFR1`](../design/changed-package-gate-fast-return.md#D-GCFR1)–[`D-GCFR3`](../design/changed-package-gate-fast-return.md#D-GCFR3)
-  (which the owner may overturn) and listed here without setting roadmap order: when an ordinary
-  candidate's red gate names every concrete failing test and each belongs to a Go package, an
-  adapted check's test suite ([`test-runner-adapters.md`](../design/test-runner-adapters.md)), or
-  an explicit narrow `reads` path set touched by `base_sha..head_sha`, `tillr-drain` skips
-  `Steps.Replay` and returns `RefusalGate` to the builder immediately while keeping the lane
-  worktree and preserving open-fixer holds and `OBSTACLE: trunk` clean-base replay.
-
 - **A repository declares once the environment variables every lane run receives**
   ([design](../design/tillr-lane-env.md)). Listed here unplaced until the owner sets its roadmap
   order above, and settled under designer's decisions
