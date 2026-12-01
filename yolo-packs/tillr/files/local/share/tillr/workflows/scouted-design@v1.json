@@ -16,7 +16,7 @@
       "kind": "agent",
       "seat": "design",
       "access": "write",
-      "prompt": "Write the item's design — change what the work needs, and nothing else. Use sub-agents of your own when their work need not be planned, fenced, or judged apart. Do not run test suites or shard scripts, and do not edit Go code; instead, state any measurement or code change needed as a build item in the design. When adding a design or leaving open questions, add a link to the design from a tracked roadmap in the same change — at the end of the roadmap's unordered or Icebox section, without setting priority, because order on the roadmap is the owner's to set. Verify the document and commit the finished deliverable."
+      "prompt": "Write the item's design — change what the work needs, and nothing else. Use sub-agents of your own when their work need not be planned, fenced, or judged apart. Do not run test suites or shard scripts, and do not edit Go code; instead, state any measurement or code change needed as a build item in the design. When adding a design or leaving open questions, add a link to the design from the appropriate active section of a tracked roadmap in the same change. Never place a design in the roadmap's Icebox section — the Icebox is reserved exclusively for items the owner explicitly parks there. Verify the document and commit the finished deliverable."
     }
   ],
   "edges": [{ "from_node": "open", "to_node": "write" }],
