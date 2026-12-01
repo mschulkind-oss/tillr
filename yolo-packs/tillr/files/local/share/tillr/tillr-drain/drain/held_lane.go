@@ -346,6 +346,24 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 		return false, err
 	}
 	c := *work.Candidate
+	if !examining {
+		l.mu.Lock()
+		if l.examiningRuns == nil {
+			l.examiningRuns = map[string]bool{}
+		}
+		addedActive := !l.examiningRuns[c.RunID]
+		if addedActive {
+			l.examiningRuns[c.RunID] = true
+		}
+		l.mu.Unlock()
+		if addedActive {
+			defer func() {
+				l.mu.Lock()
+				delete(l.examiningRuns, c.RunID)
+				l.mu.Unlock()
+			}()
+		}
+	}
 	// An early operational failure must release only our new claim. An
 	// inherited examination still owns its cleanup in launchExamination.
 	defer func() {
@@ -438,6 +456,7 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 		return false, err
 	}
 	defer s.Close()
+	claimLost := false
 	writeRelease := func() error {
 		return withRunStartLock(ctx, l.cfg.Store, func() error {
 			var live map[string]bool
@@ -464,8 +483,12 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 				// liveness check and the reset, and the lane remains examiner-owned.
 				if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 					owned, err := candidateReleaseOwned(tx.Reader(), c, owner)
-					if err != nil || !owned {
-						return errors.Join(err, Externalf("candidate release lost its lane claim for %s", c.RunID))
+					if err != nil {
+						return err
+					}
+					if !owned {
+						claimLost, released, claimed = true, false, false
+						return nil
 					}
 					why, err := l.candidateResetBlocked(tx.Reader(), c, owner, live)
 					if err != nil {
@@ -498,13 +521,32 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 					released, kept = false, "lane reset failed: "+resetErr.Error()
 				}
 			}
+			if claimLost {
+				return nil
+			}
 			return s.WriteTx(ctx, func(tx *store.Tx) error {
 				owned, err := candidateReleaseOwned(tx.Reader(), c, owner)
 				if err != nil {
 					return err
 				}
 				if !owned {
-					return Externalf("candidate release lost its lane claim for %s", c.RunID)
+					// The claim was lost (for example, the item became done or the
+					// lane was already released) after validation. If we already
+					// reset the lane, still record candidateLaneKind so ReleasePending
+					// is cleared, and avoid faulting the loop.
+					claimLost, claimed = true, false
+					if released {
+						now := l.cfg.Now().UTC()
+						if err := appendEffect(tx, candidateLaneKind, c.RunID, candidateLane{Candidate: c, Released: true, Reason: kept, Fence: fence, Stage: stage}, now); err != nil {
+							return err
+						}
+						if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, c.LaneID, c.RunID); err != nil {
+							return err
+						}
+					} else {
+						released = false
+					}
+					return nil
 				}
 				now := l.cfg.Now().UTC()
 				if released || kept != work.LaneKeepReason || fence != work.HeldFence {
@@ -545,7 +587,7 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 	if err == nil && (released || !examining) {
 		claimed = false
 	}
-	if err == nil {
+	if err == nil && !claimLost {
 		if released {
 			l.signalPassWake()
 		} else if kept != work.LaneKeepReason {
