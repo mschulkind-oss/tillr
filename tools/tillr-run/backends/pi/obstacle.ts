@@ -153,10 +153,11 @@ export default function obstacle(pi: any) {
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: ObstacleArgs, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: ObstacleArgs, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "reporting an obstacle"),
+			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
+			return executeObstacle(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "reporting an obstacle", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry) =>
 					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},

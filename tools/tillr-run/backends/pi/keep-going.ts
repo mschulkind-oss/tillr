@@ -31,10 +31,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-export function queryOwedWakes(since: number, verb = "offering"): string[] {
+export function queryOwedWakes(since: number, verb = "offering", sessionId = ""): string[] {
+	const args = ["pi-stop-at-gap", "--owed-wakes"];
+	if (sessionId) args.push("--session", sessionId);
+	args.push(String(process.pid), String(since));
 	const result = spawnSync(
 		process.env.TILLR_RUN_BIN || "tillr-run",
-		["pi-stop-at-gap", "--owed-wakes", String(process.pid), String(since)],
+		args,
 		{ encoding: "utf8" },
 	);
 	if (result.error) {

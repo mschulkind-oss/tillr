@@ -26,13 +26,24 @@ CREATE TABLE delivery_events (event_id INTEGER PRIMARY KEY, delivery_key TEXT NO
 // fallback path leaked its session hold. Its journal says so. SIGTERM is honoured the
 // way pi's print mode does (dispose, then exit 143), after IGNORE_TERMS of them.
 const fakeSettledPi = `#!/usr/bin/env python3
-import os, signal, sqlite3, sys, time
+import json, os, signal, sqlite3, sys, time
 from pathlib import Path
 sys.stdin.read()
+with open(os.environ["FAKE_STREAM"], "rb") as f:
+    stream = f.read()
+session_id = "session"
+for line in stream.splitlines():
+    try:
+        hdr = json.loads(line)
+        if hdr.get("type") == "session" and hdr.get("id"):
+            session_id = hdr["id"]
+        break
+    except Exception:
+        break
 db = sqlite3.connect(os.environ["PI_BACKGROUND_TASK_JOURNAL"])
 db.executescript(os.environ["FAKE_JOURNAL_SCHEMA"])
 now = int(time.time() * 1000)
-db.execute("INSERT INTO instances VALUES ('inst', ?, ?, NULL, 'session')", (now, os.getpid()))
+db.execute("INSERT INTO instances VALUES ('inst', ?, ?, NULL, ?)", (now, os.getpid(), session_id))
 db.execute("INSERT INTO tasks VALUES ('t1', 'inst', 'wake', 'completed', ?)", (now,))
 db.execute("INSERT INTO deliveries VALUES ('d1', 't1', 1)")
 db.execute("INSERT INTO delivery_events (delivery_key, event, via) VALUES ('d1', 'fallback-injected', NULL), ('d1', 'observed', 'fallback')")
@@ -45,8 +56,7 @@ def term(*_):
         os.write(1, b'{"type":"session_shutdown_flushed"}\n')
         os._exit(143)
 signal.signal(signal.SIGTERM, term)
-with open(os.environ["FAKE_STREAM"], "rb") as f:
-    os.write(1, f.read())
+os.write(1, stream)
 os.write(1, b'{"type":"agent_settled","aborted":false}\n')
 os.write(1, b'{"type":"session_info_changed","name":"settled"}\n')
 while True:

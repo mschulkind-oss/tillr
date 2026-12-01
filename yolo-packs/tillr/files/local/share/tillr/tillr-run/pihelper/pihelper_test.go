@@ -227,6 +227,64 @@ INSERT INTO delivery_events VALUES ('d2', 'observed');
 	}
 }
 
+func TestOwedWakesSelectsBySessionIDWhenPidCollides(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "journal.sqlite")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	schema := `
+CREATE TABLE instances (instance_id TEXT, pi_session_id TEXT, process_id INTEGER, started_at INTEGER, disabled_at TEXT);
+CREATE TABLE tasks (task_key TEXT, started_by_instance TEXT, completion_policy TEXT, ended_at INTEGER);
+CREATE TABLE deliveries (delivery_key TEXT, task_key TEXT, wake_requested INTEGER);
+CREATE TABLE delivery_events (delivery_key TEXT, event TEXT);
+INSERT INTO instances VALUES ('i1', 's1', 4242, 1000, NULL);
+INSERT INTO instances VALUES ('i2', 's2', 4242, 1001, NULL);
+INSERT INTO tasks VALUES ('t1', 'i1', 'wake', NULL);
+`
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	db.Close()
+
+	var out, errBuf bytes.Buffer
+	code := RunStopAtGap([]string{"--owed-wakes", "--session", "s1", "4242", "500"}, []string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != `["t1"]` {
+		t.Fatalf("expected [\"t1\"] for s1, got code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = RunStopAtGap([]string{"--owed-wakes", "--session", "s2", "4242", "500"}, []string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != `[]` {
+		t.Fatalf("expected [] for s2, got code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = RunStopAtGap([]string{"--owed-wakes", "4242", "500"}, []string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != "null" {
+		t.Fatalf("expected null when session is omitted and pid is ambiguous, got code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	code = RunStopAtGap([]string{"--owed-wakes", "--session", "s1", "9999", "500"}, []string{"PI_BACKGROUND_TASK_JOURNAL=" + dbPath}, &out, &errBuf)
+	if code != 0 || strings.TrimSpace(out.String()) != "null" {
+		t.Fatalf("expected null when pid does not match session row, got code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	wakes, ok := OwedWakesForSession(dbPath, 4242, 500, "s1")
+	if !ok || len(wakes) != 1 || wakes[0] != "t1" {
+		t.Fatalf("OwedWakesForSession(s1) = %v, %v; want [t1], true", wakes, ok)
+	}
+	if ow := OwedWorkForSession(dbPath, 4242, 500, "s2"); ow == nil || *ow {
+		t.Fatalf("OwedWorkForSession(s2) = %v; want false", ow)
+	}
+}
+
 func TestBuildAgentDirHelpers(t *testing.T) {
 	in := "{\n  // line comment\n  \"url\": \"https://a//b/*c*/\",\n  /* block\n  comment */\n  \"k\": 1\n}"
 	stripped := stripJSONC(in)

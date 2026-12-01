@@ -95,7 +95,8 @@ export default function noChange(pi: any) {
 		async execute(callId: string, args: NoChangeArgs, _signal: unknown, _update: unknown, ctx: any) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
-			return executeNoChange(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "calling no_change"),
+			const sessionId = typeof ctx.sessionManager?.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
+			return executeNoChange(callId, args, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "calling no_change", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry: any) =>
 					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
 		},

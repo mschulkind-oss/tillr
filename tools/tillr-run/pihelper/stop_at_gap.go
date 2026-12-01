@@ -65,13 +65,26 @@ func JournalPath(env map[string]string) string {
 // The second return value is false when it cannot tell (missing/disabled/unreadable
 // journal, missing or ambiguous instance row).
 func OwedWakes(path string, pid int, sinceMS int64) ([]string, bool) {
-	wakes, reason := OwedWakesReason(path, pid, sinceMS)
+	return OwedWakesForSession(path, pid, sinceMS, "")
+}
+
+// OwedWakesForSession reports whether sessionID in process pid still owes a wake turn.
+// When sessionID is non-empty, it selects the instance row by pi_session_id with pid
+// and started_at as secondary checks.
+func OwedWakesForSession(path string, pid int, sinceMS int64, sessionID string) ([]string, bool) {
+	wakes, reason := OwedWakesReasonForSession(path, pid, sinceMS, sessionID)
 	return wakes, reason == ""
 }
 
 // OwedWakesReason reports whether the session in process pid still owes a wake turn,
 // returning a non-empty reason naming the journal path when it cannot tell.
 func OwedWakesReason(path string, pid int, sinceMS int64) ([]string, string) {
+	return OwedWakesReasonForSession(path, pid, sinceMS, "")
+}
+
+// OwedWakesReasonForSession reports whether sessionID in process pid still owes a wake turn,
+// returning a non-empty reason naming the journal path when it cannot tell.
+func OwedWakesReasonForSession(path string, pid int, sinceMS int64, sessionID string) ([]string, string) {
 	if path == "" {
 		return nil, "background task journal is disabled or unset"
 	}
@@ -85,10 +98,18 @@ func OwedWakesReason(path string, pid int, sinceMS int64) ([]string, string) {
 	}
 	defer db.Close()
 
-	rows, err := db.Query(
-		"SELECT instance_id, pi_session_id, disabled_at FROM instances WHERE process_id=? AND started_at>=?",
-		pid, sinceMS,
-	)
+	var rows *sql.Rows
+	if sessionID != "" {
+		rows, err = db.Query(
+			"SELECT instance_id, pi_session_id, disabled_at FROM instances WHERE pi_session_id=? AND process_id=? AND started_at>=?",
+			sessionID, pid, sinceMS,
+		)
+	} else {
+		rows, err = db.Query(
+			"SELECT instance_id, pi_session_id, disabled_at FROM instances WHERE process_id=? AND started_at>=?",
+			pid, sinceMS,
+		)
+	}
 	if err != nil {
 		return nil, fmt.Sprintf("cannot query instances in journal %s: %v", path, err)
 	}
@@ -117,6 +138,9 @@ func OwedWakesReason(path string, pid int, sinceMS int64) ([]string, string) {
 	rows.Close()
 
 	if len(currentIDs) == 0 {
+		if sessionID != "" {
+			return nil, fmt.Sprintf("no instance row for session %s pid %d since %d in journal %s", sessionID, pid, sinceMS, path)
+		}
 		return nil, fmt.Sprintf("no instance row for pid %d since %d in journal %s", pid, sinceMS, path)
 	}
 	if hasInvalid {
@@ -196,7 +220,12 @@ func placeholders(n int) string {
 
 // OwedWork returns nil if OwedWakes cannot tell, or a pointer to len(wakes) > 0.
 func OwedWork(path string, pid int, sinceMS int64) *bool {
-	wakes, ok := OwedWakes(path, pid, sinceMS)
+	return OwedWorkForSession(path, pid, sinceMS, "")
+}
+
+// OwedWorkForSession returns nil if OwedWakesForSession cannot tell, or a pointer to len(wakes) > 0.
+func OwedWorkForSession(path string, pid int, sinceMS int64, sessionID string) *bool {
+	wakes, ok := OwedWakesForSession(path, pid, sinceMS, sessionID)
 	if !ok {
 		return nil
 	}
@@ -302,26 +331,44 @@ func secondsFromEnv(env map[string]string, name string, def float64) (time.Durat
 // RunStopAtGap implements the pi-stop-at-gap face.
 func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, "usage: tillr-run pi-stop-at-gap [--owed-wakes <pid> <since_ms> | <pause-request-path> <cmd> [args...]]")
+		fmt.Fprintln(stdout, "usage: tillr-run pi-stop-at-gap [--owed-wakes [--session <session_id>] <pid> <since_ms> | <pause-request-path> <cmd> [args...]]")
 		return 0
 	}
 	envMap := parseEnvSlice(env)
 	if len(args) >= 1 && args[0] == "--owed-wakes" {
-		if len(args) < 3 {
+		var sessionID string
+		var pos []string
+		for i := 1; i < len(args); i++ {
+			if args[i] == "--session" {
+				if i+1 >= len(args) {
+					fmt.Fprintln(stderr, "stop-at-gap: --session requires <session_id>")
+					return 2
+				}
+				sessionID = args[i+1]
+				i++
+				continue
+			}
+			if strings.HasPrefix(args[i], "--session=") {
+				sessionID = strings.TrimPrefix(args[i], "--session=")
+				continue
+			}
+			pos = append(pos, args[i])
+		}
+		if len(pos) < 2 {
 			fmt.Fprintln(stderr, "stop-at-gap: --owed-wakes requires <pid> <since_ms>")
 			return 2
 		}
-		pid, err := strconv.Atoi(args[1])
+		pid, err := strconv.Atoi(pos[0])
 		if err != nil {
-			fmt.Fprintf(stderr, "stop-at-gap: invalid pid %q: %v\n", args[1], err)
+			fmt.Fprintf(stderr, "stop-at-gap: invalid pid %q: %v\n", pos[0], err)
 			return 2
 		}
-		sinceMS, err := strconv.ParseInt(args[2], 10, 64)
+		sinceMS, err := strconv.ParseInt(pos[1], 10, 64)
 		if err != nil {
-			fmt.Fprintf(stderr, "stop-at-gap: invalid since_ms %q: %v\n", args[2], err)
+			fmt.Fprintf(stderr, "stop-at-gap: invalid since_ms %q: %v\n", pos[1], err)
 			return 2
 		}
-		wakes, reason := OwedWakesReason(JournalPath(envMap), pid, sinceMS)
+		wakes, reason := OwedWakesReasonForSession(JournalPath(envMap), pid, sinceMS, sessionID)
 		if reason != "" {
 			fmt.Fprintln(stderr, reason)
 			_, _ = fmt.Fprintln(stdout, "null")
@@ -396,6 +443,7 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	}()
 
 	ready := false
+	sessionID := ""
 	sent := false
 	var pending []byte
 	oversized := false
@@ -453,6 +501,9 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 						if json.Unmarshal(pending, &header) == nil {
 							if typ, _ := header["type"].(string); typ == "session" {
 								ready = true
+								if id, _ := header["id"].(string); id != "" {
+									sessionID = id
+								}
 							}
 						}
 					}
@@ -533,7 +584,7 @@ loop:
 		}
 		if settled && !sent && !exited && !time.Now().Before(nextCheck) {
 			nextCheck = time.Now().Add(owedRecheckInterval)
-			if ow := OwedWork(journal, cmd.Process.Pid, launchedMS); ow != nil && !*ow {
+			if ow := OwedWorkForSession(journal, cmd.Process.Pid, launchedMS, sessionID); ow != nil && !*ow {
 				ended = EndSettled(cmd.Process, waitCh, bound)
 				didEnd = true
 				settled = false

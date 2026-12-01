@@ -351,6 +351,59 @@ with sqlite3.connect(sys.argv[1]) as db:
   assert.equal(wakes('124'), null);
 });
 
+test('land and obstacle succeed when another container registered the same process id', async (t) => {
+  const { cwd, base, change, offer } = landFixture(t);
+  const dir = join(cwd, '..');
+  const old = { ...process.env };
+  t.after(() => { process.env = old; });
+  change();
+  const journal = join(dir, 'journal.sqlite');
+  const now = Date.now();
+  execFileSync('python3', ['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executescript('''
+        CREATE TABLE instances(instance_id, process_id, started_at, disabled_at, pi_session_id);
+        CREATE TABLE tasks(task_key, started_by_instance, completion_policy, ended_at);
+        CREATE TABLE deliveries(delivery_key, task_key, wake_requested);
+        CREATE TABLE delivery_events(delivery_key, event);
+    ''')
+    db.execute("INSERT INTO instances VALUES ('this-inst', ?, ?, NULL, 'sess-this')", (int(sys.argv[2]), int(sys.argv[3])))
+    db.execute("INSERT INTO instances VALUES ('other-inst', ?, ?, NULL, 'sess-other')", (int(sys.argv[2]), int(sys.argv[3]) + 1))
+    db.execute("INSERT INTO tasks VALUES ('other-wake', 'other-inst', 'wake', NULL)")
+`, journal, String(process.pid), String(now)]);
+
+  Object.assign(process.env, {
+    YOLO_DURABLE_DIR: dir,
+    TILLR_GOAL_BASE: base,
+    PI_BACKGROUND_TASK_JOURNAL: journal,
+  });
+  const ctx = { cwd, sessionManager: { getSessionId: () => 'sess-this', getSessionFile: () => '', getBranch: () => [] } };
+  const tools = {};
+  landTool({ on() {}, registerTool: value => { tools.land = value; } });
+  obstacleTool({ on() {}, registerTool: value => { tools.obstacle = value; } });
+
+  let settled = await settle(tools.land.execute('call-land', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  rmSync(offer);
+
+  settled = await settle(tools.obstacle.execute('call-obstacle', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'result', settled.error?.message);
+  assert.equal(settled.result.park, true);
+  rmSync(offer);
+
+  execFileSync('python3', ['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO tasks VALUES ('this-wake', 'this-inst', 'wake', NULL)")
+`, journal]);
+  settled = await settle(tools.land.execute('call-land-2', {}, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.match(settled.error.message, /this-wake/);
+  settled = await settle(tools.obstacle.execute('call-obstacle-2', { kind: 'owner', question: 'which?' }, undefined, undefined, ctx));
+  assert.equal(settled.kind, 'failed');
+  assert.match(settled.error.message, /this-wake/);
+});
+
 test('resumed session is not held by a finished wake task from a dead process, but still held by running or live-process wakes', async (t) => {
   const { cwd, base, change, offer } = landFixture(t);
   const dir = join(cwd, '..');
