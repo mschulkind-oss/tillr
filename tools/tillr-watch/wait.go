@@ -185,6 +185,9 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 				return waitStoreFailure(ctx, err)
 			}
 			changed = currentVersion != lastVersion
+			if tick && hasTimeTriggeredRule(e.Rules) {
+				changed = true
+			}
 			if accepting := watch.TriageReceiverAccepting(e.Store.Path()); accepting != lastAccepting {
 				lastAccepting = accepting
 				changed = true
@@ -295,6 +298,19 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		}
 		printed, tick = current, reason == timerWake
 	}
+}
+
+func hasTimeTriggeredRule(rules []watch.Rule) bool {
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		if r.When.Pattern == watch.DurationWithoutEvent ||
+			(r.When.Pattern == watch.LagBehind && r.When.ThresholdDuration > 0) {
+			return true
+		}
+	}
+	return false
 }
 
 func storeDataVersion(ctx context.Context, st *store.Store) (int64, error) {

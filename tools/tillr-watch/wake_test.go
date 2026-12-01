@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -1723,5 +1725,126 @@ func TestWatchWaitWaitsForWriteLockAndDeliversNextAlert(t *testing.T) {
 	}
 	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "item-locked has 2 refusals") {
 		t.Fatalf("wait after write lock: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+}
+
+func TestWatchWaitEvaluatesDrainLoopNoPassWhenStoreUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.db")
+	ctx, cancel := context.WithCancel(t.Context())
+	s, err := store.Open(ctx, path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	now := t0
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	setClock := func(at time.Time) {
+		clockMu.Lock()
+		now = at
+		clockMu.Unlock()
+	}
+
+	ticks := make(chan time.Time)
+	deadline := make(chan time.Time)
+	idle := make(chan struct{}, 8)
+	hooks := &waitTestHooks{
+		deadline: deadline,
+		clock:    clock,
+		onIdle: func(bool) {
+			select {
+			case idle <- struct{}{}:
+			default:
+			}
+		},
+	}
+
+	ruleBytes, err := os.ReadFile(filepath.Join("rules", "drain-loop-no-pass.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rulesDir := filepath.Join(dir, "rules")
+	if err := os.MkdirAll(rulesDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rulesDir, "drain-loop-no-pass.toml"), ruleBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	var code int
+	var out, stderr bytes.Buffer
+	go func() {
+		defer close(done)
+		code = runWithWaitHooks(ctx, []string{"wait", "--store", s.Path(), "--rules", rulesDir, "--no-shipped-rules", "--owner", "operator-session", "--no-notify"}, &out, &stderr, ticks, hooks)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	select {
+	case <-idle:
+	case <-done:
+		t.Fatalf("wait exited before becoming idle: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not reach initial idle")
+	}
+
+	// Record a drain.loop-pass event after wait has started, then stop writing (simulating a dead loop/container).
+	sessionID := "sess-1"
+	body, err := json.Marshal(wire.LoopPassFact{SessionID: sessionID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{
+			Kind:       wire.LoopPassKind,
+			ObjectType: "session",
+			ObjectID:   &sessionID,
+			At:         t0,
+			Payload:    body,
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Quiet case: at t0 + 4m with no further store writes, a timer tick must not fire drain-loop-no-pass.
+	setClock(t0.Add(4 * time.Minute))
+	select {
+	case ticks <- t0.Add(4 * time.Minute):
+	case <-done:
+		t.Fatalf("wait exited at 4m: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	}
+	select {
+	case <-idle:
+	case <-done:
+		t.Fatalf("wait exited unexpectedly at 4m: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not return to idle after 4m tick")
+	}
+
+	// Firing case: at t0 + 5m with no store writes (dead loop/container), a timer tick evaluates
+	// drain-loop-no-pass and delivers the alert.
+	setClock(t0.Add(5 * time.Minute))
+	select {
+	case ticks <- t0.Add(5 * time.Minute):
+	case <-done:
+	}
+	select {
+	case <-done:
+	case <-time.After(hangGuard):
+		t.Fatal("wait did not deliver drain-loop-no-pass alert on timer tick when store was unchanged")
+	}
+	if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "drain-loop-no-pass") {
+		t.Fatalf("wait at 5m: code=%d out=%q stderr=%q", code, out.String(), stderr.String())
 	}
 }

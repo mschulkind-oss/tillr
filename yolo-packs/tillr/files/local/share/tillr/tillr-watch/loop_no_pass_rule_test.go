@@ -104,8 +104,10 @@ func TestDrainLoopNoPassRule(t *testing.T) {
 		t.Fatalf("summary lacks 5m elapsed: %q", first.Bundle.Guidance.Summary)
 	}
 	checkText := strings.ToLower(strings.Join(first.Bundle.Guidance.Check, " "))
-	if !strings.Contains(checkText, "alive") || !strings.Contains(checkText, "log") {
-		t.Fatalf("guidance.check lacks process liveness or log instruction: %+v", first.Bundle.Guidance.Check)
+	for _, want := range []string{"alive", "keeper", "container", "log"} {
+		if !strings.Contains(checkText, want) {
+			t.Fatalf("guidance.check lacks %q instruction: %+v", want, first.Bundle.Guidance.Check)
+		}
 	}
 	if len(first.Bundle.Guidance.Do) == 0 {
 		t.Fatalf("expected non-empty guidance.do")
