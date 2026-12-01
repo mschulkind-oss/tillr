@@ -609,3 +609,94 @@ func TestCandidateReturnedByGateTakesPlaceInCountWhenBuilderResumes(t *testing.T
 		t.Fatalf("item-b after builder resume = %+v, want hold/%s deferred by %s", got2["item-b"], ReasonAgentLimit, reqA.RunID)
 	}
 }
+
+func TestCountedRunWithNoProcessStopsCountingAgainstRunningAgentLimitInNextPass(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	l.cfg.Steps = &ProcessSteps{Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot, Now: l.cfg.Now}
+	at := l.cfg.Now().UTC()
+	l.cfg.Lanes = []string{"lane-1"}
+	l.cfg.ItemWorktrees = true
+
+	here, err := currentLoopOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reqA := &run.Request{RunID: "run-item-a-a1", ItemID: "item-a", LaneID: "item-a", Backend: "fixture"}
+	decA := Decision{ItemID: "item-a", LaneID: "item-a", Action: ActionDispatch, Attempt: 1, RunRequest: reqA}
+	runDir := RunDir(f.root, reqA.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	recFile, err := os.OpenFile(filepath.Join(runDir, RunRecordFile), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := false
+	t.Cleanup(func() {
+		if !closed {
+			recFile.Close()
+		}
+	})
+	if err := os.WriteFile(filepath.Join(runDir, RunStderrFile), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, *reqA, "item-a", at); err != nil {
+			return err
+		}
+		return appendEffect(tx, dispatchStartedKind, reqA.RunID, &pendingWork{Decision: decA, Owner: here}, at)
+	})
+
+	plans1, _, err := l.passPlans(context.Background(), at)
+	if err != nil {
+		t.Fatalf("passPlans while stream open: %v", err)
+	}
+	var itemB1 *Decision
+	for i := range plans1 {
+		if plans1[i].decision.ItemID == "item-b" {
+			itemB1 = &plans1[i].decision
+			break
+		}
+	}
+	if itemB1 == nil || itemB1.Action != ActionHold || itemB1.Reason != ReasonAgentLimit || itemB1.DeferredBy != reqA.RunID {
+		t.Fatalf("item-b while stream open = %+v, want hold/%s deferred by %s", itemB1, ReasonAgentLimit, reqA.RunID)
+	}
+
+	// Simulate the run's process disappearing: nothing holds the output stream open.
+	if err := recFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	closed = true
+
+	plans2, _, err := l.passPlans(context.Background(), at.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("passPlans after process gone: %v", err)
+	}
+	var itemB2 *Decision
+	for i := range plans2 {
+		if plans2[i].decision.ItemID == "item-b" {
+			itemB2 = &plans2[i].decision
+			break
+		}
+	}
+	if itemB2 == nil || itemB2.Action != ActionDispatch || itemB2.LaneID != "item-b" {
+		t.Fatalf("item-b after process gone = %+v, want dispatch on item-b", itemB2)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		active, err := collectActiveOrdinaryAgents(r, at.Add(time.Minute), works, byRun, nil)
+		if err != nil {
+			return err
+		}
+		if len(active) != 0 {
+			t.Fatalf("collectActiveOrdinaryAgents after process gone = %v, want empty", active)
+		}
+		return nil
+	})
+}

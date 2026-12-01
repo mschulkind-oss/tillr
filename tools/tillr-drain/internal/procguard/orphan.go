@@ -636,7 +636,8 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 					protected = true
 					break
 				}
-				if !w.Done && (w.Ready || w.Examining || w.Examiner != nil || w.Owner != nil || resumed[w.RunID].RunID != "") {
+				ownerLiveInFlight := w.Owner != nil && (w.HasParallel || w.RunID != cand.runID || here == nil || *w.Owner != *here || MissingRunStreams(h.RunOutputFiles, cand.runID))
+				if !w.Done && (w.Ready || w.Examining || w.Examiner != nil || ownerLiveInFlight || resumed[w.RunID].RunID != "") {
 					protected = true
 					break
 				}
