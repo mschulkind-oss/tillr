@@ -6,6 +6,18 @@
       "source": "trunk-proof",
       "failed_on": "dc2713f88d31dee0b76697bfa8c52f39d6f7a093",
       "first_line": "tree_checks_test.go:456: go-test-tillr-roll.json: missing Go dependencies in reads: map[tools/tillr-gate/:[tools/tillr/]]"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/claude",
+      "source": "trunk-proof",
+      "failed_on": "05f0fdda3e7b7c33e3c3758f0795df1325b9deff",
+      "first_line": "scenario_test.go:64: RunScenario(claude) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1492713997): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done; missing expected event \"run.allocate\" (matched 1/6 of [item.add run.allocate run.finish gate.verdict land.landing item.verdict] in [store.definition.set item.add drain.build-started drain.ending-capabilities item.update drain.quota-updated drain.quota-updated drain.quota-updated drain.quota-updated drain.heavy-progress drain.loop-pass drain.heavy-progress drain.heavy-progress drain.heavy-progress]); trunk commits_added = 0, want 1; main:greet/greet.go does not contain \"\\\"salutations\\\"\""
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/mixed",
+      "source": "trunk-proof",
+      "failed_on": "05f0fdda3e7b7c33e3c3758f0795df1325b9deff",
+      "first_line": "scenario_test.go:64: RunScenario(mixed) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-2128008460): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done; missing expected event \"gate.verdict\" (matched 3/6 of [item.add run.allocate run.finish gate.verdict land.landing item.verdict] in [store.definition.set item.add drain.build-started drain.ending-capabilities drain.pi-features item.update drain.quota-updated drain.quota-updated drain.quota-updated drain.heavy-progress run.allocate drain.started drain.inputs drain.loop-pass drain.started drain.staged run.children-recorded run.finish boundary.check drain.examination-claimed drain.backend-outcome drain.node-output-accepted drain.delivery-decision drain.node-advanced drain.examination-released run.allocate drain.started drain.inputs drain.started drain.staged drain.heavy-progress drain.heavy-progress run.progress run.finish boundary.check drain.examination-claimed call.offered drain.backend-outcome drain.node-advanced drain.examination-released]); trunk commits_added = 0, want 1; main:greet/greet.go does not contain \"\\\"salutations\\\"\""
     }
   ]
 }
