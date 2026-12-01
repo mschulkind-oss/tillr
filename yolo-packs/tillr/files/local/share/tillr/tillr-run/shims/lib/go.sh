@@ -76,11 +76,16 @@ shim__go_repo_module() {
     return 1
 }
 
-# shim__go_grant <rel module>: spend the loop's suite grant for this run and module, if any.
-shim__go_grant() {
+# shim__go_has_grant <rel module>: is a loop suite grant present for this run and module?
+shim__go_has_grant() {
     [ -n "${TILLR_LOOP_STORE:-}" ] && [ -n "${TILLR_RUN_ID:-}" ] || return 1
     __gg=$TILLR_LOOP_STORE/suite-grants/$TILLR_RUN_ID/$(printf '%s' "$1" | sed 's|/|__|g').json
-    [ -f "$__gg" ] || return 1
+    [ -f "$__gg" ]
+}
+
+# shim__go_grant <rel module>: spend the loop's suite grant for this run and module, if any.
+shim__go_grant() {
+    shim__go_has_grant "$1" || return 1
     __gv=$(shim_resolve mv) || return 1
     "$__gv" "$__gg" "$__gg.used" 2>/dev/null
 }
@@ -125,6 +130,133 @@ shim__go_reproduce() {
         sort -u | sed 's/^/         /'
 }
 
+# shim__go_is_tillr_gate <dir> <pkg>: does <pkg> (resolved from <dir>) name tools/tillr-gate?
+shim__go_is_tillr_gate() {
+    case $2 in
+        github.com/mschulkind-oss/tillr-gate | github.com/mschulkind-oss/tillr-gate/ | tools/tillr-gate | tools/tillr-gate/) return 0 ;;
+        /*) __gt_pd=$2 ;;
+        . | ./* | ../*) __gt_pd=$1/$2 ;;
+        *) return 1 ;;
+    esac
+    __gt_pd=$(shim_phys "$__gt_pd" 1)
+    if __gt_rel=$(shim__go_repo_module "$__gt_pd") && [ "$__gt_rel" = tools/tillr-gate ]; then
+        return 0
+    fi
+    if __gt_mod=$(shim__go_module "$__gt_pd"); then
+        __gt_mod=$(shim_phys "$__gt_mod" 1)
+        if __gt_rel=$(shim__go_repo_module "$__gt_mod") && [ "$__gt_rel" = tools/tillr-gate ]; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+# shim__go_judge_run <dir> args...: 0 passes `go run ...` through; 1 refuses `tillr-gate shards`
+# without a suite grant, setting SHIM_HIT, SHIM_WHY and SHIM_EDITED.
+shim__go_judge_run() {
+    __gr_dir=$1
+    shift
+    while [ $# -gt 0 ]; do
+        __gr_a=$1
+        case $__gr_a in
+            -C | --C)
+                shift
+                [ $# -gt 0 ] || return 0
+                __gr_dir=$1
+                case $__gr_dir in /*) ;; *) __gr_dir=$(pwd -P)/$__gr_dir ;; esac
+                shift
+                ;;
+            -C=* | --C=*)
+                __gr_dir=${__gr_a#*=}
+                case $__gr_dir in /*) ;; *) __gr_dir=$(pwd -P)/$__gr_dir ;; esac
+                shift
+                ;;
+            -h | -help | --help) return 0 ;;
+            -*=*) shift ;;
+            -*)
+                __gr_f=${__gr_a#-}
+                __gr_f=${__gr_f#-}
+                shift
+                case $__gr_f in
+                    p | covermode | coverpkg | asmflags | buildmode | compiler | gccgoflags | gcflags | installsuffix | ldflags | mod | modfile | overlay | pkgdir | tags | toolexec | exec | pgo)
+                        [ $# -gt 0 ] && shift
+                        ;;
+                esac
+                ;;
+            *) break ;;
+        esac
+    done
+    [ $# -ge 2 ] || return 0
+    __gr_pkg=$1
+    shift
+    [ "${1:-}" = shards ] || return 0
+    shift
+    [ "${TILLR_GIT_LANDING:-}" = 1 ] || return 0
+    shim__go_is_tillr_gate "$__gr_dir" "$__gr_pkg" || return 0
+    __gr_mod_arg= __gr_slot= __gr_end=0
+    while [ $# -gt 0 ]; do
+        __gr_a=$1
+        shift
+        if [ "$__gr_end" = 0 ]; then
+            case $__gr_a in
+                --) __gr_end=1; continue ;;
+                -h | --help) return 0 ;;
+                --cache) continue ;;
+                --edge-digest | --edge-digest=*) return 0 ;;
+                --slot-class)
+                    __gr_slot=${1:-}
+                    [ $# -gt 0 ] && shift
+                    continue
+                    ;;
+                --slot-class=*)
+                    __gr_slot=${__gr_a#*=}
+                    continue
+                    ;;
+                -k | --shards | --durations | --record | --events | --scratch | --timeout | --shard-timeout | --prove-disabled | --progress-file | --progress-interval)
+                    [ $# -gt 0 ] && shift
+                    continue
+                    ;;
+                -k* | -*=*) continue ;;
+                -*) continue ;;
+            esac
+        fi
+        if [ -z "$__gr_mod_arg" ]; then
+            __gr_mod_arg=$__gr_a
+        fi
+    done
+    if [ -z "$__gr_mod_arg" ]; then
+        SHIM_HIT=tools/tillr-gate
+        SHIM_WHY="running \`go run ... shards\` in a lane worker bypasses the gate; the gate runs the affected suites once and returns any failing case to this session"
+        SHIM_EDITED=
+        return 1
+    fi
+    case $__gr_mod_arg in
+        /*) __gr_td=$__gr_mod_arg ;;
+        *)
+            if [ -e "$__gr_dir/$__gr_mod_arg" ]; then
+                __gr_td=$__gr_dir/$__gr_mod_arg
+            elif [ -n "${TILLR_TARGET_DIR:-}" ] && [ -e "$TILLR_TARGET_DIR/$__gr_mod_arg" ]; then
+                __gr_td=$TILLR_TARGET_DIR/$__gr_mod_arg
+            elif [ -n "${TILLR_REPO_ROOT:-}" ] && [ -e "$TILLR_REPO_ROOT/$__gr_mod_arg" ]; then
+                __gr_td=$TILLR_REPO_ROOT/$__gr_mod_arg
+            else
+                __gr_td=$__gr_dir/$__gr_mod_arg
+            fi
+            ;;
+    esac
+    __gj_mod=$(shim__go_module "$__gr_td") || return 0
+    __gj_mod=$(shim_phys "$__gj_mod" 1)
+    __ge_rel=$(shim__go_repo_module "$__gj_mod") || return 0
+    # Leave the grant file unspent so `tillr-gate shards` itself spends it once it starts.
+    if [ "$__gr_slot" != proof ]; then
+        shim__go_has_grant "$__ge_rel" && return 0
+    fi
+    SHIM_HIT=$__ge_rel
+    SHIM_WHY="ungranted \`go run ... shards $__gr_mod_arg\` in \`$__ge_rel\` bypasses the gate; the gate runs the affected suites once and returns any failing case to this session"
+    SHIM_EDITED=$(shim__go_edited "$__gj_mod")
+    return 1
+}
+
 # shim__go_judge args...: 0 passes the command through; 1 refuses with SHIM_WHY and SHIM_HIT.
 shim__go_judge() {
     __gj_all=$*
@@ -138,6 +270,11 @@ shim__go_judge() {
         esac
         case $__gj_dir in /*) ;; *) __gj_dir=$(pwd -P)/$__gj_dir ;; esac
     done
+    if [ "${1:-}" = run ]; then
+        shift
+        shim__go_judge_run "$__gj_dir" "$@"
+        return $?
+    fi
     [ "${1:-}" = test ] || return 0
     shift
     __gj_run= __gj_pkgs= __gj_pass=0

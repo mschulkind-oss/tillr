@@ -109,6 +109,75 @@ func TestGoShimWholeSuite(t *testing.T) {
 	}
 }
 
+func TestGoShimShards(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	gateMod := filepath.Join(r.lane1, "tools", "tillr-gate")
+	mustWrite(t, filepath.Join(gateMod, "go.mod"), "module github.com/mschulkind-oss/tillr-gate\n\ngo 1.21\n", 0o644)
+	mod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(mod, "go.mod"), "module mod\n\ngo 1.21\n", 0o644)
+	mustWrite(t, filepath.Join(mod, "edited", "edited_test.go"), "package mod\n\nimport \"testing\"\n\nfunc TestEditedOne(t *testing.T) {}\n", 0o644)
+	fx := filepath.Join(filepath.Dir(r.realBin), "tmp", "fx")
+	mustWrite(t, filepath.Join(fx, "go.mod"), "module fx\n\ngo 1.21\n", 0o644)
+
+	refused := []struct {
+		cmd     string
+		wantMod string
+	}{
+		{"go run -C tools/tillr-gate . shards tools/mod -k 6", "tools/mod"},
+		{"go run -C=tools/tillr-gate . shards -k 6 tools/mod", "tools/mod"},
+		{"cd tools/tillr-gate && go run . shards ../mod -k 6", "tools/mod"},
+		{"go run ./tools/tillr-gate shards tools/mod", "tools/mod"},
+		{"go run -C tools/tillr-gate . shards", "tools/tillr-gate"},
+		{"TILLR_SHIM_BYPASS_GO_WHOLE_SUITE='needed' go run -C tools/tillr-gate . shards tools/mod -k 6", "tools/mod"},
+	}
+	passed := []string{
+		"go run -C tools/tillr-gate . shards -h",
+		"go run -C tools/tillr-gate . shards --edge-digest mod/pkg",
+		"go run -C tools/tillr-gate . shards " + fx + " -k 6",
+		"go run -C tools/tillr-gate . gate --help",
+		"go run -C tools/mod . shards tools/mod",
+	}
+	for _, shell := range []string{"/bin/sh", "bash"} {
+		for _, tc := range refused {
+			cmd := "cd " + r.lane1 + " && " + tc.cmd
+			out, errOut, code := r.run(t, nil, shell, "-c", cmd)
+			if code != 1 || strings.Contains(out, "real-go") || !strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
+				!strings.Contains(errOut, "go test -exec true ./...") || !strings.Contains(errOut, "shards "+tc.wantMod+" -k 6") {
+				t.Errorf("%s %q: exit %d out %q err %q", shell, tc.cmd, code, out, errOut)
+			}
+			if strings.Contains(errOut, "TILLR_SHIM_BYPASS") {
+				t.Errorf("the refusal advertises a bypass variable: %q", errOut)
+			}
+		}
+		for _, cmd := range passed {
+			out, errOut, code := r.run(t, nil, shell, "-c", "cd "+r.lane1+" && "+cmd)
+			if code != 0 || !strings.Contains(out, "real-go") {
+				t.Errorf("%s %q: exit %d out %q err %q", shell, cmd, code, out, errOut)
+			}
+		}
+	}
+	// The diff-derived command names edited tests.
+	_, errOut, _ := r.sh(t, "cd "+r.lane1+" && go run -C tools/tillr-gate . shards tools/mod -k 6")
+	if !strings.Contains(errOut, "go test ./edited -run '^(TestEditedOne)$'") {
+		t.Errorf("no diff-derived -run command: %q", errOut)
+	}
+	// A loop-written grant lets `go run -C tools/tillr-gate . shards` through without spending it
+	// (tillr-gate shards itself spends it), except on the reserved proof slot class.
+	grant := filepath.Join(r.store, "suite-grants", "run-1", "tools__mod.json")
+	mustWrite(t, grant, `{"module":"tools/mod","reason":"broad change","granted_by":"drain"}`, 0o644)
+	if _, _, code := r.sh(t, "cd "+r.lane1+" && go run -C tools/tillr-gate . shards tools/mod --slot-class proof"); code != 1 {
+		t.Errorf("proof slot class should be refused even with a grant: exit %d", code)
+	}
+	out, errOut, code := r.sh(t, "cd "+r.lane1+" && go run -C tools/tillr-gate . shards tools/mod -k 6")
+	if code != 0 || !strings.Contains(out, "real-go") {
+		t.Errorf("granted shards run: exit %d out %q err %q", code, out, errOut)
+	}
+	if !exists(grant) {
+		t.Errorf("go shim spent the grant before tillr-gate shards could")
+	}
+}
+
 func TestGoShimOffForARunThatDoesNotLand(t *testing.T) {
 	r := newLaneRigWith(t, false)
 	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
