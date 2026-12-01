@@ -106,6 +106,10 @@ func (l *Loop) routeObstacle(ctx context.Context, d Decision, req run.Request, l
 			held, err := l.acquitRedWithPaths(ctx, &c, gate, reading.RedSHA, reading.Red, nil, result)
 			return held, c.HeadSHA, c.RefusalDetail, err
 		},
+		HoldForOpenTestFix: func(ctx context.Context, checks []string, reading triage.TrunkRedReading) (bool, error) {
+			c := candidate
+			return l.holdForObstacleOpenTestFix(ctx, &c, checks, reading.CheckLogs)
+		},
 		RecordTrunkRepair: func(ctx context.Context, repairedAt, note string) error {
 			return recordTrunkRepair(ctx, l.cfg.Root, repairedAt, note)
 		},

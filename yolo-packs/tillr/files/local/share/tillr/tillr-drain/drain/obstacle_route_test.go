@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/triage"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -656,4 +657,62 @@ func TestRaisingItemDispatchedAgainInPassAfterDefectLands(t *testing.T) {
 	if !redispatched {
 		t.Fatalf("raising item %s was not dispatched in the pass after %s landed; new runs=%v", id, defectID, steps.runs[runsBeforePass:])
 	}
+}
+
+func TestTrunkObstacleWithProseReplayedAndUnknownFirstWordRejected(t *testing.T) {
+	t.Run("known-id-followed-by-prose-replayed", func(t *testing.T) {
+		steps := &obstacleSteps{red: []string{"go-tool/unit"}, known: true}
+		f, l, work := obstacleFixture(t, steps, "item-a")
+		putTrunkObstacleChecks(t, f.root)
+		d := work.Decision
+		var replayedChecks []string
+		steps.revs = nil
+		// Capture the checks passed to Replay via a wrapper step.
+		origSteps := l.cfg.Steps
+		l.cfg.Steps = &captureReplayChecksSteps{
+			Steps: origSteps,
+			onReplay: func(checks []string) {
+				replayedChecks = append([]string(nil), checks...)
+			},
+		}
+		report := "OBSTACLE: trunk\nCHECKS: go-tool/unit passes when run alone\nBASE: " + work.BaseSHA + "\nRESULT: blocked\n"
+		outcome, handled := l.routeObstacle(context.Background(), d, *d.RunRequest, d.LaneID, "tick", work.BaseSHA, parseObstacle(report), &LoopResult{})
+		if !handled || outcome.err != nil {
+			t.Fatalf("routeObstacle = (%+v, handled=%v), want handled with no err", outcome, handled)
+		}
+		if len(replayedChecks) != 1 || replayedChecks[0] != "go-tool/unit" {
+			t.Fatalf("replayed checks = %v, want [go-tool/unit]", replayedChecks)
+		}
+		p := refusalOf(t, f, d.RunRequest.RunID)
+		if p.Step == RefusalNoOp {
+			t.Fatalf("unexpected no-op refusal: %+v", p)
+		}
+		if p.Step != RefusalTrunkAlreadyRed || !IsTrunkFixer(p.FixerItem) {
+			t.Fatalf("refusal = %+v, want %s behind fixer", p, RefusalTrunkAlreadyRed)
+		}
+	})
+
+	t.Run("unknown-first-word-rejected-with-existing-detail", func(t *testing.T) {
+		obs := parseObstacle("OBSTACLE: trunk\nCHECKS: no-such-check passes when run alone\nBASE: 0123\nRESULT: blocked\n")
+		classified := triage.ClassifyTrunkObstacle(obs, map[string]bool{"go-tool/unit": true}, map[string]string{})
+		if classified.Kind != triage.TrunkObstacleInvalid {
+			t.Fatalf("kind = %v, want TrunkObstacleInvalid", classified.Kind)
+		}
+		detail := triage.InvalidTrunkObstacleDetail(obs, classified.Rejected...)
+		if !strings.Contains(detail, "not a check id or command") {
+			t.Fatalf("detail = %q, want 'not a check id or command'", detail)
+		}
+	})
+}
+
+type captureReplayChecksSteps struct {
+	Steps
+	onReplay func(checks []string)
+}
+
+func (s *captureReplayChecksSteps) Replay(ctx context.Context, c Candidate, rev string, checks []string) (ReplayOutcome, error) {
+	if s.onReplay != nil {
+		s.onReplay(checks)
+	}
+	return s.Steps.(ReplayStep).Replay(ctx, c, rev, checks)
 }

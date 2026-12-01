@@ -982,3 +982,135 @@ func TestHeldCandidateReleasedWhenFixerClosedWithLandedFixReason(t *testing.T) {
 		})
 	}
 }
+
+// TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding verifies that when
+// a worker reports OBSTACLE: trunk on a check whose failing test (from its prior
+// gate failure) is named by an open item as the test it fixes, and base replay
+// does not confirm the claim on the base, the item is held behind that open item
+// with no no-op refusal and released when the open item lands.
+func TestTrunkObstacleHeldBehindOpenTestFixAndReleasedOnLanding(t *testing.T) {
+	ctx := context.Background()
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	putTrunkObstacleChecks(t, f.root)
+	base := commitBlock(t, f.root, "item-a", "- **c1:** do work")
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	// Re-open item-a (a document-block item, not a filed request) and file fixerID.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='in-queue', rank='a', workflow=? WHERE item_id='item-a'`, item.SingleWorkerWorkflow); err != nil {
+			return err
+		}
+		return nil
+	})
+	fixerID := fileFixtureRequestWith(t, f,
+		"TestOneAppliedPassSharesItsGenerationAcrossRequests fails under load; fix the race.\n",
+		"build", item.SingleWorkerWorkflow, []string{"fixer.txt"}, true)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET title=?, rank='b' WHERE item_id=?`,
+			"Fix TestOneAppliedPassSharesItsGenerationAcrossRequests", fixerID); err != nil {
+			return err
+		}
+		// Record a prior gate refusal for item-a with its gate.verdict.json log.
+		return appendEffect(tx, RefusalKind, "run-item-a-prev", refusalPayload{
+			Step:   RefusalGate,
+			ItemID: "item-a",
+			LaneID: "lane-1",
+		}, l.cfg.Now().UTC())
+	})
+	failLog := writeGateLog(t, t.TempDir(), "go-tool-unit.log",
+		"=== RUN   TestOneAppliedPassSharesItsGenerationAcrossRequests\n"+
+			"--- FAIL: TestOneAppliedPassSharesItsGenerationAcrossRequests (0.04s)\n"+
+			"FAIL\n")
+	if err := os.MkdirAll(RunDir(f.root, "run-item-a-prev"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(RunDir(f.root, "run-item-a-prev"), "gate.verdict.json"), mustJSON(map[string]any{
+		"record_version": 1,
+		"kind":           "gate.verdict",
+		"payload": map[string]any{
+			"result": "fail",
+			"checks": []map[string]any{
+				{"check_id": "go-tool/unit", "result": "fail", "log_ref": failLog},
+			},
+		},
+	}))
+
+	var fixerLanded bool
+	steps := &testFixSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				if req.ItemID == "item-a" && !fixerLanded {
+					// Reset the commit testFixSteps.Run made so item-a ends with an
+					// obstacle rather than a candidate commit.
+					target := filepath.Join(f.laneRoot, req.LaneID, WorktreeDir)
+					runGit(t, target, "reset", "-q", "--hard", base)
+					return wrapExtractedReport(req.RunID,
+						"OBSTACLE: trunk\nCHECKS: go-tool/unit passes when run alone\nBASE: "+base+"\nRESULT: blocked\n"), nil
+				}
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+		replays: map[string]ReplayOutcome{
+			base: {Rev: base, Red: nil, Known: true},
+		},
+		gateFn: func(c Candidate) (GateOutcome, error) {
+			return GateOutcome{Outcome: GatePassed}, nil
+		},
+	}
+	l.cfg.Steps = steps
+
+	var report strings.Builder
+	l.cfg.Report = &report
+
+	// Pass 1: item-a reports OBSTACLE: trunk, replay does not confirm on base,
+	// and item-a is held behind fixerID with no no-op refusal.
+	res1 := &LoopResult{}
+	if _, err := l.pass(ctx, res1); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, res1)
+
+	if got := fixerState(t, f, "item-a"); got != StateBlocked {
+		t.Fatalf("after pass 1: item-a state = %s, want %s (runs=%v, report=%s)", got, StateBlocked, steps.runIDs, report.String())
+	}
+	var wait *item.WaitingOn
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var err error
+		wait, _, err = item.ReadWaitingOn(r, "item-a")
+		return err
+	})
+	if wait == nil || wait.Waiter != "item:"+fixerID || !strings.HasPrefix(wait.Reason, TestFixWaitPrefix) {
+		t.Fatalf("item-a waiting_on = %+v, want Waiter=item:%s with prefix %q", wait, fixerID, TestFixWaitPrefix)
+	}
+	if hasRefusalStep(t, f, "item-a", RefusalNoOp) {
+		t.Fatalf("unexpected no-op refusal recorded for item-a")
+	}
+
+	// Pass 2: fixerID runs on the released lane, gates, and lands.
+	res2 := &LoopResult{}
+	if _, err := l.pass(ctx, res2); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, res2)
+
+	if got := fixerState(t, f, fixerID); got != StateLanded {
+		t.Fatalf("after pass 2: fixer state = %s, want %s", got, StateLanded)
+	}
+	fixerLanded = true
+
+	// Pass 3: item-a is released once fixerID lands, dispatched, and lands.
+	res3 := &LoopResult{}
+	if _, err := l.pass(ctx, res3); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, res3)
+
+	if got := fixerState(t, f, "item-a"); got != StateLanded {
+		t.Fatalf("after pass 3: item-a state = %s, want %s", got, StateLanded)
+	}
+}

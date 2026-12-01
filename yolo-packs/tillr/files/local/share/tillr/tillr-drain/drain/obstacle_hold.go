@@ -193,6 +193,7 @@ func (l *Loop) recordObstacleHold(ctx context.Context, d Decision, obs Obstacle)
 		switch classified.Kind {
 		case trunkObstacleProofChecks:
 			checks = classified.ProofChecks
+			obs = obs.WithEvidence(classified.Evidence)
 		case trunkObstaclePlainCommand:
 			// Plain command outside the gate's checks: record an operator-held
 			// obstacle (checks == nil -> Mover == "operator") so it alerts the

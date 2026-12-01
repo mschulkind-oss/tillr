@@ -47,11 +47,32 @@ type TrunkObstacleCheck struct {
 	Kind        TrunkObstacleKind
 	Entries     []string
 	ProofChecks []string
+	Evidence    string
 	Rejected    []RejectedTrunkCheck
 }
 
+// splitTrunkCheckEntry checks whether entry begins with a known check ID from
+// proof or other. If so, it returns (id, trailingWords, true); otherwise ("", "", false).
+func splitTrunkCheckEntry(entry string, proof map[string]bool, other map[string]string) (id, rest string, known bool) {
+	fields := strings.Fields(entry)
+	if len(fields) == 0 {
+		return "", "", false
+	}
+	first := fields[0]
+	cand := strings.Trim(first, "`")
+	if proof[cand] || other[cand] != "" {
+		return cand, strings.TrimSpace(entry[len(first):]), true
+	}
+	trimmed := strings.TrimRight(cand, ":;")
+	if trimmed != "" && (proof[trimmed] || other[trimmed] != "") {
+		return trimmed, strings.TrimSpace(entry[len(first):]), true
+	}
+	return "", "", false
+}
+
 // ClassifyTrunkObstacle classifies the entries in a trunk obstacle's CHECKS field:
-//   - TrunkObstacleProofChecks: every entry is a check the trunk proof runs;
+//   - TrunkObstacleProofChecks: every entry begins with a check the trunk proof runs
+//     (keeping any trailing prose as Evidence);
 //   - TrunkObstaclePlainCommand: at least one entry is a plain command outside the
 //     gate's checks, and no entry is an unknown check id, non-proof gate check, or prose;
 //   - TrunkObstacleInvalid: empty CHECKS or at least one rejected entry, each with its reason.
@@ -70,17 +91,24 @@ func ClassifyTrunkObstacle(obs Obstacle, proof map[string]bool, other map[string
 	for id := range other {
 		allGate[id] = true
 	}
-	var proofChecks, plainCommands []string
+	var proofChecks, plainCommands, evidence []string
 	var rejected []RejectedTrunkCheck
 	for _, entry := range entries {
+		if id, rest, known := splitTrunkCheckEntry(entry, proof, other); known {
+			if proof[id] {
+				proofChecks = append(proofChecks, id)
+				if rest != "" {
+					evidence = append(evidence, rest)
+				}
+			} else {
+				rejected = append(rejected, RejectedTrunkCheck{
+					Entry:  entry,
+					Reason: "gate check (" + other[id] + "), not a trunk proof check",
+				})
+			}
+			continue
+		}
 		switch {
-		case proof[entry]:
-			proofChecks = append(proofChecks, entry)
-		case other[entry] != "":
-			rejected = append(rejected, RejectedTrunkCheck{
-				Entry:  entry,
-				Reason: "gate check (" + other[entry] + "), not a trunk proof check",
-			})
 		case ObstacleCheckID.MatchString(entry):
 			rejected = append(rejected, RejectedTrunkCheck{
 				Entry:  entry,
@@ -112,6 +140,7 @@ func ClassifyTrunkObstacle(obs Obstacle, proof map[string]bool, other map[string
 		Kind:        TrunkObstacleProofChecks,
 		Entries:     entries,
 		ProofChecks: proofChecks,
+		Evidence:    strings.Join(evidence, "\n"),
 	}
 }
 

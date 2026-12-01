@@ -52,6 +52,7 @@ type RouteDeps struct {
 	RecordObstacleHold    func(ctx context.Context, o Obstacle) error
 	ReplayTrunkChecks     func(ctx context.Context, checks []string) (TrunkRedReading, error)
 	AcquitRedWithPaths    func(ctx context.Context, checks []string, reading TrunkRedReading) (held bool, newHead, refusalDetail string, err error)
+	HoldForOpenTestFix    func(ctx context.Context, checks []string, reading TrunkRedReading) (bool, error)
 	RecordTrunkRepair     func(ctx context.Context, repairedAt, note string) error
 	MoveLaneOntoTip       func(ctx context.Context, laneID, headSHA, repairedAt string) (string, error)
 	RepairedAtTipDetail   func(checks []string, oldBase, repairedAt, moved string) string
@@ -108,14 +109,19 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			if err != nil {
 				return RouteOutcome{Err: err, Handled: true}
 			}
-			if classified.Kind == TrunkObstaclePlainCommand {
+			switch classified.Kind {
+			case TrunkObstaclePlainCommand:
 				if err := deps.RecordObstacleHold(ctx, o); err != nil {
 					return RouteOutcome{Err: err, Handled: true}
 				}
 				return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "trunk obstacle outside gate checks: held for operator"), Handled: true}
+			case TrunkObstacleProofChecks:
+				checks = classified.ProofChecks
+				o = o.WithEvidence(classified.Evidence)
+			default:
+				deps.Reportf("loop: %s named an invalid trunk obstacle (%s): returned to its worker\n", in.ItemID, FormatInvalidTrunkObstacle(classified.Entries, classified.Rejected))
+				return returnToWorker(InvalidTrunkObstacleDetail(o, classified.Rejected...), "")
 			}
-			deps.Reportf("loop: %s named an invalid trunk obstacle (%s): returned to its worker\n", in.ItemID, FormatInvalidTrunkObstacle(classified.Entries, classified.Rejected))
-			return returnToWorker(InvalidTrunkObstacleDetail(o, classified.Rejected...), "")
 		}
 		// The replay runs in a scratch worktree of its own and holds no store transaction;
 		// it holds this lane only because a refuted claim continues this lane's session.
@@ -150,6 +156,16 @@ func RouteObstacle(ctx context.Context, in RouteInput, deps RouteDeps) RouteOutc
 			}
 			deps.Reportf("loop: %s named a trunk obstacle red only on its base %s; the trunk is repaired at %s: returned to its worker\n", in.ItemID, boundary.ShortSHA(oldBase), boundary.ShortSHA(reading.RepairedAt))
 			return returnToWorker(deps.RepairedAtTipDetail(checks, oldBase, reading.RepairedAt, moved)+" "+ObstacleContract, "")
+		}
+		if err == nil && !reading.Confirmed && reading.RepairedAt == "" && in.HasReplayStep && deps.HoldForOpenTestFix != nil {
+			held, holdErr := deps.HoldForOpenTestFix(ctx, checks, reading)
+			if holdErr != nil {
+				return RouteOutcome{Err: holdErr, Handled: true}
+			}
+			if held {
+				deps.ForgetSegment(in.RunID)
+				return RouteOutcome{Stop: deps.AbandonFromBase(ctx, in.LaneID, in.RunID, head, in.BaseSHA, "trunk obstacle held behind open test fix"), Handled: true}
+			}
 		}
 		saw := "red: " + strings.Join(red, ", ")
 		if len(red) == 0 {

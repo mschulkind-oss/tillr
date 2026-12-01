@@ -990,3 +990,91 @@ func TestAccessObstacleRejectsRepoPathAndGateCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestTrunkObstacleGateCheckWithProseKeptAsEvidence(t *testing.T) {
+	ctx := context.Background()
+
+	runCase := func(t *testing.T, checksField string) (refusalLoopFixture, *Loop, string, string) {
+		t.Helper()
+		f, l, _ := workflowLoopFixture(t, "")
+		var logBuf bytes.Buffer
+		l.cfg.Report = &logBuf
+		putTrunkObstacleChecks(t, f.root)
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='closed'`)
+			return err
+		})
+		id := fileFixtureRequestWith(t, f, "Run criterion check\n", "build", "scout-then-build@v1", requestFence, false)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		var reported bool
+		steps := &obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				if req.NodeID == "work" {
+					reported = true
+					return wrapExtractedReport(req.RunID, "OBSTACLE: trunk\nCHECKS: "+checksField+"\nBASE: "+base+"\nRESULT: blocked\n"), nil
+				}
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		}
+		l.cfg.Steps = steps
+		result := &LoopResult{}
+		for i := 0; i < 6 && !reported; i++ {
+			if _, err := l.pass(ctx, result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+		}
+		if !reported {
+			t.Fatalf("work node did not report: runs=%v", steps.runs)
+		}
+		return f, l, id, logBuf.String()
+	}
+
+	t.Run("known-id-followed-by-prose", func(t *testing.T) {
+		const prose = "passes when run alone"
+		f, l, id, logs := runCase(t, "go-tool/unit "+prose)
+		if strings.Contains(logs, "named an invalid trunk obstacle") {
+			t.Fatalf("known check id with prose was rejected as invalid:\n%s", logs)
+		}
+		if d := planFor(t, l, id); d.Action != ActionHold || d.Reason != ReasonObstacleTrunk {
+			t.Fatalf("expected trunk obstacle hold, got %+v", d)
+		}
+		fixtureRead(t, f, func(r *store.Reader) error {
+			active, _, err := obstacles.Read(r)
+			if err != nil {
+				return err
+			}
+			h, ok := active[id]
+			if !ok {
+				t.Fatalf("missing obstacle hold for %s", id)
+			}
+			if h.Mover != "drain" || len(h.Checks) != 1 || h.Checks[0] != "go-tool/unit" {
+				t.Fatalf("hold = %+v, want mover=drain and checks=[go-tool/unit]", h)
+			}
+			if !strings.Contains(h.Fields["EVIDENCE"], prose) {
+				t.Fatalf("hold.Fields[EVIDENCE] = %q, want %q", h.Fields["EVIDENCE"], prose)
+			}
+			var noOps int
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.step') = ?`,
+				RefusalKind, id, RefusalNoOp).Scan(&noOps); err != nil {
+				return err
+			}
+			if noOps != 0 {
+				t.Fatalf("recorded %d no-op refusals, want 0", noOps)
+			}
+			return nil
+		})
+	})
+
+	t.Run("unknown-first-word-still-rejected", func(t *testing.T) {
+		_, l, id, logs := runCase(t, "no-such-check passes when run alone")
+		d := planFor(t, l, id)
+		if d.Action != ActionDispatch || d.Reason != ReasonReturned || d.Returned == nil {
+			t.Fatalf("expected worker return for unknown first word, got %+v", d)
+		}
+		if !strings.Contains(logs, "named an invalid trunk obstacle") || !strings.Contains(d.Returned.Detail, "not a check id or command") {
+			t.Fatalf("expected existing invalid trunk obstacle detail, logs=%q detail=%q", logs, d.Returned.Detail)
+		}
+	})
+}

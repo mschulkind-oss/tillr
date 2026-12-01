@@ -54,6 +54,10 @@ func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gat
 	if err != nil || fixerID == "" {
 		return false, err
 	}
+	return l.recordOpenTestFixHold(ctx, candidate, fixerID, matchedTests, evidence)
+}
+
+func (l *Loop) recordOpenTestFixHold(ctx context.Context, candidate *Candidate, fixerID string, matchedTests []string, evidence string) (bool, error) {
 	matchedDesc := strings.Join(matchedTests, ", ")
 	reason := TestFixWaitPrefix + matchedDesc + " (fixed by " + fixerID + ")"
 	if err := l.cfg.Steps.ItemState(ctx, candidate.ItemID, candidate.RunID, StateBlocked, item.WaitingOn{
@@ -66,6 +70,53 @@ func (l *Loop) holdForOpenTestFix(ctx context.Context, candidate *Candidate, gat
 		candidate.ItemID, fixerID, matchedDesc, fixerID, evidence)
 	candidate.trunkAcquitted = true
 	return true, nil
+}
+
+// holdForObstacleOpenTestFix checks whether the failing tests for checks (from the
+// current run's gate verdict or the item's latest RefusalGate run) are all fixed by
+// a single open item. If so, it holds the item behind that open item (same as
+// holdForOpenTestFix) and returns true.
+func (l *Loop) holdForObstacleOpenTestFix(ctx context.Context, candidate *Candidate, checks []string, replayLogs map[string]string) (bool, error) {
+	gate := GateOutcome{
+		FailingChecks: checks,
+		CheckLogs:     preferReplayCheckLogs(nil, replayLogs),
+	}
+	if len(failingTestsForGate(l.cfg.Root, *candidate, gate)) > 0 {
+		return l.holdForOpenTestFix(ctx, candidate, gate, "trunk obstacle replay")
+	}
+	prevRunID, err := l.latestGateRefusalRunID(ctx, candidate.ItemID)
+	if err != nil || prevRunID == "" || prevRunID == candidate.RunID {
+		return false, err
+	}
+	prev := *candidate
+	prev.RunID = prevRunID
+	groups := failingTestGroups(l.cfg.Root, prev, GateOutcome{FailingChecks: checks})
+	if len(groups) == 0 {
+		return false, nil
+	}
+	fixerID, matchedTests, err := l.findOpenTestFixer(ctx, candidate.ItemID, groups)
+	if err != nil || fixerID == "" {
+		return false, err
+	}
+	return l.recordOpenTestFixHold(ctx, candidate, fixerID, matchedTests, "trunk obstacle replay")
+}
+
+func (l *Loop) latestGateRefusalRunID(ctx context.Context, itemID string) (string, error) {
+	if l.cfg.Store == "" || itemID == "" {
+		return "", nil
+	}
+	var runID string
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		err := r.QueryRow(
+			`SELECT COALESCE(NULLIF(json_extract(payload, '$.run_id'), ''), object_id, '') FROM events WHERE kind = ? AND json_extract(payload, '$.item_id') = ? AND json_extract(payload, '$.step') = ? ORDER BY seq DESC LIMIT 1`,
+			RefusalKind, itemID, RefusalGate,
+		).Scan(&runID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	return runID, err
 }
 
 type failingTestGroup struct {

@@ -136,6 +136,26 @@ var proseWords = map[string]bool{
 	"with": true,
 }
 
+// WithEvidence returns a copy of o with evidence appended to its EVIDENCE field
+// when evidence is non-empty and not already present.
+func (o Obstacle) WithEvidence(evidence string) Obstacle {
+	evidence = strings.TrimSpace(evidence)
+	if evidence == "" {
+		return o
+	}
+	fields := make(map[string]string, len(o.Fields)+1)
+	for k, v := range o.Fields {
+		fields[k] = v
+	}
+	if existing := strings.TrimSpace(fields["EVIDENCE"]); existing == "" {
+		fields["EVIDENCE"] = evidence
+	} else if !strings.Contains(existing, evidence) {
+		fields["EVIDENCE"] = existing + "\n" + evidence
+	}
+	o.Fields = fields
+	return o
+}
+
 // TrunkCheckEntries splits CHECKS on commas and newlines, trimming whitespace and backticks.
 func (o Obstacle) TrunkCheckEntries() []string {
 	var out []string
