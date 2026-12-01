@@ -1,6 +1,6 @@
 ---
 title: "Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self"
-status: in-review
+status: accepted
 stage: DESIGN
 updated: 2026-12-01
 tags:
@@ -11,8 +11,8 @@ tags:
   - request
   - intake
   - design
-summary: "Gives lane workers a first-class, repo- and language-agnostic out mid-run and at run end with two choices: surface-and-continue (file or attach to a deduplicated open item and keep working or finish) and surface-and-block-self (file or attach to a deduplicated open prerequisite item, preserve partial progress, park the current item cleanly as blocked_by that item without charging a fault, and auto-resume once it lands). `tillr-drain` settles every report in one `store.WriteTx` via `item.RecordOutsideWork` and a dedicated `item_followups` table (kept separate from `request_amendment_deferrals`), prevents transitive cycles and unbounded chains, and surfaces every relationship on `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory."
-next: "Rule OQ-OW1 (default outside-work limit shape and ceiling), OQ-OW2 (initial queue placement and readiness of worker-filed items), OQ-OW3 (whether surface-and-block-self bypasses automatic filing caps when full), and OQ-OW4 (how preserved partial progress is handed back on auto-resume); companion build plan tasks ow1 through ow3 can build with explicit `[outside_work]` configuration under OQ-PR8 while ow4 waits on OQ-OW1 through OQ-OW4."
+summary: "Gives lane workers a first-class, repo- and language-agnostic out mid-run and at run end with two choices: surface-and-continue (capture outside-work reports without a numeric cap and batch them to a triage agent after the originating item finishes to deduplicate and file into the triage queue) and surface-and-block-self (file or attach to a deduplicated open prerequisite item, preserve partial progress as a saved snapshot, park cleanly as blocked_by that item without charging a fault, and auto-resume from a clean checkout pointing to the saved snapshot once it lands). `tillr-drain` settles every report in one `store.WriteTx` via `item.RecordOutsideWork` and a dedicated `item_followups` table (kept separate from `request_amendment_deferrals`), prevents transitive cycles and unbounded chains, and surfaces every relationship on `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory."
+next: "All four open questions (OQ-OW1 through OQ-OW4) are settled; update D-OW5 and companion build plan ow4 to replace numeric caps with batched post-completion triage routing, then build ow1 through ow4."
 depends-on:
   - ./landing-principles.md
   - ./landing-principles.md#5-only-verdicts-charge
@@ -42,7 +42,7 @@ vantage:
 
 # Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self
 
-**Status:** 2026-12-01. Proposed; nothing of worker outside-work surfacing is built at `875ca24d0313` (`rg -n 'outside_work|OutsideWork|OUTSIDE-WORK|item_followups|request_followups' tools/` returns nothing on 2026-12-01; [`request.go`](../../tools/tillr-item/item/request.go) already stores `filed_by` and `dedup_key` on `request_words`, [`defect.go`](../../tools/tillr-drain/drain/defect.go) already files `OBSTACLE: tooling` defects, [`plan.go`](../../tools/tillr-drain/drain/plan.go) already promotes `blocked_by` and `item:<id>` blockers in `promoteBlockers`, [`ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) already snapshots uncommitted work to `refs/tillr/ended/<run>`, [`amendment_left_undone.go`](../../tools/tillr-item/item/amendment_left_undone.go) stores worker `left_undone` entries in `request_left_undone`, and [`amendment_deferral.go`](../../tools/tillr-item/item/amendment_deferral.go) stores amendment deferrals in `request_amendment_deferrals`, `request_amendment_gaps`, and `request_deferred_releases`). On 2026-12-01 the owner directed the two-choice requirement quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today); every mechanism, tool schema, deduplication rule, cycle/depth guard, limit disposition, visibility projection, and test contract below ([`D-OW1`](#D-OW1) through [`D-OW8`](#D-OW8) in the [Decision Ledger](#decision-ledger)) is recorded as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) await the owner's ruling.
+**Status:** 2026-12-01. Accepted; nothing of worker outside-work surfacing is built at `875ca24d0313` (`rg -n 'outside_work|OutsideWork|OUTSIDE-WORK|item_followups|request_followups' tools/` returns nothing on 2026-12-01; [`request.go`](../../tools/tillr-item/item/request.go) already stores `filed_by` and `dedup_key` on `request_words`, [`defect.go`](../../tools/tillr-drain/drain/defect.go) already files `OBSTACLE: tooling` defects, [`plan.go`](../../tools/tillr-drain/drain/plan.go) already promotes `blocked_by` and `item:<id>` blockers in `promoteBlockers`, [`ended_item_lane.go`](../../tools/tillr-drain/drain/ended_item_lane.go) already snapshots uncommitted work to `refs/tillr/ended/<run>`, [`amendment_left_undone.go`](../../tools/tillr-item/item/amendment_left_undone.go) stores worker `left_undone` entries in `request_left_undone`, and [`amendment_deferral.go`](../../tools/tillr-item/item/amendment_deferral.go) stores amendment deferrals in `request_amendment_deferrals`, `request_amendment_gaps`, and `request_deferred_releases`). On 2026-12-01 the owner directed the two-choice requirement quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today) and ruled [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) in the [Decision Ledger](#decision-ledger) below; every mechanism row [`D-OW1`](#D-OW1) through [`D-OW8`](#D-OW8) is recorded as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Note that [`OQ-OW1`](#OQ-OW1) and [`OQ-OW2`](#OQ-OW2) supersede the numeric cap in [`D-OW5`](#D-OW5) in favor of uncapped worker reporting batched to a triage agent after the originating item finishes.
 
 > **In short.** A lane worker that discovers broken work outside its item has an immediate, repo- and language-agnostic out — mid-run via `surface_work` or at run end — with two explicit choices: **surface-and-continue** (file or attach to a deduplicated open item and keep working or finish) or **surface-and-block-self** (file or attach to a deduplicated open prerequisite item, preserve partial progress, park cleanly as `blocked_by` that item without charging a fault, and auto-resume once it lands). `tillr-drain` settles every call atomically in one `store.WriteTx` through an `item_followups` provenance table, enforces transitive cycle and chain-depth bounds, and projects every surfaced item and self-blocked relationship directly onto `tillr drain why`, `tillr item show`, `tillr view run`, and Observatory.
 
@@ -402,76 +402,20 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 ## Open Questions
 
-1. 💬 **OQ-OW1: What default limit should stop worker-filed reports from flooding the queue?**
-
-   When a lane worker spots broken work outside its own task and reports it, each new queue item it files can trigger future build, verification, and landing runs. Without a default ceiling, a noisy run or an unattended loop could fill the queue with unasked work. Reports that arrive after the limit is reached are still saved for you to review and promote later, and reports that match an already-open item never count against the limit.
-
-   - **A — Cap both a single run and the whole queue (3 new items per run, 10 open worker-filed items at once).** A single noisy run cannot flood the queue, and total unattended spend stays bounded, while slots reopen automatically as worker-filed items land or close.
-   - **B — Cap only each run (3 new items per run, no store-wide cap unless you configure one).** One run cannot spam the queue, but many runs over an unattended night can still accumulate an unbounded backlog of worker-filed work.
-   - **C — Hold every new report for review until you set a limit (0 automatic filings by default).** You spend zero unattended runs on worker-filed reports out of the box, at the cost of having to promote every new discovery by hand until you configure a higher limit.
-
-   <!-- vantage: question id=OQ-OW1 leaning="A (Cap both a single run and the whole queue) — it bounds both a single noisy run and cumulative unattended queue growth while letting ordinary discoveries drain without manual promotion." -->
-
-   _Leaning:_ A (Cap both a single run and the whole queue) — it bounds both a single noisy run and cumulative unattended queue growth while letting ordinary discoveries drain without manual promotion.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-OW2: Where should a newly filed worker report enter the queue, and should it run automatically?**
-
-   When a worker files a brand-new issue, the system has to decide whether to run it unattended right away, check it first, or wait for you to schedule it. Running new items automatically clears discovered defects without waiting on you, but it also spends build runs on issues you have not personally reviewed yet. Items that a worker marks as blocking its own task still move ahead of the waiting task automatically once they are in the queue.
-
-   - **A — Place it at the back of the regular queue, ready to run after existing work.** Discovered defects drain automatically behind the items you already ranked, without jumping ahead of your priorities or spending an extra screening run.
-   - **B — Send it through a quick read-only triage pass before building.** A lightweight review checks whether the report is genuinely new and actionable before committing a full build run, at the cost of one extra small run per report.
-   - **C — Park it in a waiting-on-owner state until you place it.** Nothing runs unattended until you review and move the item into the queue, which keeps full control over spend but stalls automatic progress on discovered issues.
-
-   <!-- vantage: question id=OQ-OW2 leaning="A (Back of the regular queue, ready to run) — it lets discovered defects drain behind your ranked work without spending an extra triage run on every report." -->
-
-   _Leaning:_ A (Back of the regular queue, ready to run) — it lets discovered defects drain behind your ranked work without spending an extra triage run on every report.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-OW3: Should a worker that blocks itself on a broken prerequisite bypass the automatic filing cap?**
-
-   If a worker spots a prerequisite that already has an open item in the queue, it always attaches to that item even when the automatic filing limit is full. The hard case happens when the worker hits a brand-new broken prerequisite after earlier, unrelated reports have already used up the limit: a task cannot auto-resume unless its prerequisite exists as a real queue item. You can either let self-blocking reports file that prerequisite anyway, or park the blocked task until you approve the held report.
-
-   - **A — Bypass the automatic filing cap when a worker blocks itself on a prerequisite.** A genuinely blocked task always gets a runnable prerequisite item and resumes automatically once that fix lands, while cycle detection and a maximum chain depth still stop runaway chains.
-   - **B — Enforce the automatic filing cap on self-blocking reports too.** The prerequisite is held for review and the blocked task parks waiting on you until you promote or dismiss the held report, which guarantees the cap is never exceeded at the cost of stalling the blocked task.
-
-   <!-- vantage: question id=OQ-OW3 leaning="A (Bypass the cap for self-blocking prerequisites) — it keeps a genuinely blocked task from stalling on you just because unrelated reports filled the queue cap." -->
-
-   _Leaning:_ A (Bypass the cap for self-blocking prerequisites) — it keeps a genuinely blocked task from stalling on you just because unrelated reports filled the queue cap.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-OW4: How should a resumed task receive its saved partial work after its prerequisite lands?**
-
-   Before parking a lane that blocked itself on a prerequisite, the drain saves any uncommitted or unlanded partial progress as a snapshot. When the prerequisite later lands, the main branch has moved forward and the code around that partial work may have changed. The resumed run needs a clean way to pick up where the first worker left off without tripping over stale conflicts.
-
-   - **A — Start from a clean checkout of the updated main branch and point the worker to the saved snapshot.** The resumed worker inspects the snapshot and pulls in only what still fits the fixed code, avoiding automatic merge conflicts.
-   - **B — Apply the saved snapshot onto the updated checkout before starting the worker.** The worker starts with its earlier edits already in place when they apply cleanly, falling back to pointing at the snapshot in the brief if the merge conflicts.
-
-   <!-- vantage: question id=OQ-OW4 leaning="A (Clean checkout pointing to the saved snapshot) — it avoids stale merge conflicts after the prerequisite changes the underlying code while keeping all partial work easy to inspect and reuse." -->
-
-   _Leaning:_ A (Clean checkout pointing to the saved snapshot) — it avoids stale merge conflicts after the prerequisite changes the underlying code while keeping all partial work easy to inspect and reuse.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), the owner's 2026-12-01 direction (quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today)) established the two-choice requirement (`surface-and-continue` and `surface-and-block-self`), while every mechanism row `D-OW1` through `D-OW8` below is **the designer's decision, not an owner ruling**, which the owner may overturn. [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) enter this ledger only when closed with the owner's dated words verbatim.
+Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), the owner's 2026-12-01 direction (quoted verbatim in [§1](#1-why-workers-need-a-two-choice-out-and-what-exists-today)) established the two-choice requirement (`surface-and-continue` and `surface-and-block-self`), and owner rulings [`OQ-OW1`](#OQ-OW1) through [`OQ-OW4`](#OQ-OW4) are recorded below. Every mechanism row `D-OW1` through `D-OW8` below is **the designer's decision, not an owner ruling**, which the owner may overturn (`OQ-OW1` and `OQ-OW2` supersede the numeric filing cap in `D-OW5`).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-OW1"></a>[`OQ-OW1`](#OQ-OW1) | **Owner ruling.** No per-run or queue-wide numeric filing cap: *"let them file as many as they need to, but batch them up somehow and send them to a triage agent to dedupe and file the appropriate number. probably should wait until after the item is done to triage ones that were filed without blocking on their completion."* Supersedes the numeric cap in [`D-OW5`](#D-OW5). | 2026-12-01, owner | [§4.2](#42-owner-set-limit-and-behavior-at-or-past-the-limit-d-ow5) | No |
+| <a id="OQ-OW2"></a>[`OQ-OW2`](#OQ-OW2) | **Owner ruling.** Route worker-surfaced reports *"to the triage queue, and let the triage prioritize or the whale or both"* rather than directly to the back of the regular build queue. | 2026-12-01, owner | [§4.2](#42-owner-set-limit-and-behavior-at-or-past-the-limit-d-ow5) | No |
+| <a id="OQ-OW3"></a>[`OQ-OW3`](#OQ-OW3) | **Owner ruling (moot under [`OQ-OW1`](#OQ-OW1)).** *"no cap, so no answer."* Because [`OQ-OW1`](#OQ-OW1) removes numeric filing caps, no cap-bypass rule is needed for self-blocking prerequisites (cycle detection and chain-depth bounds still apply, and self-blocking prerequisites proceed without waiting for the blocked item to finish). | 2026-12-01, owner | [§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7) | No |
+| <a id="OQ-OW4"></a>[`OQ-OW4`](#OQ-OW4) | **Owner ruling (Option A).** Resume from a clean checkout of the updated main branch and point the worker to the saved snapshot (`refs/tillr/ended/<run-id>`) so the worker avoids stale merge conflicts while keeping all partial work easy to inspect and reuse. | 2026-12-01, owner | [§3.3](#33-self-blocking-partial-progress-preservation-and-automatic-resume-d-ow7) | No |
 | <a id="D-OW1"></a>[`D-OW1`](#D-OW1) | **Designer's decision (implementing the 2026-12-01 owner direction); the owner may overturn this.** Expose a repo- and language-agnostic `OutsideWorkEntry` contract both mid-run (`surface_work` suspending tool with `mode: "continue" \| "block"` over `landing-offer.json` / `landing-answer.json`) and at run end (`outside_work` on `land` and `no_change`, plus `OUTSIDE-WORK:` above `RESULT: done` and `SURFACE-BLOCK:` above `RESULT: blocked` on footer harnesses), never on `obstacle`, with zero fault/failure penalty. **Rejected:** run-end-only surfacing, overloading `left_undone`, or overloading `OBSTACLE: tooling`. | 2026-12-01, designer | [§2](#2-how-a-running-worker-surfaces-outside-work) | No |
 | <a id="D-OW2"></a>[`D-OW2`](#D-OW2) | **Designer's decision (from an operator request); the owner may overturn this.** `tillr-drain` (`tools/tillr-drain/internal/outsidework/`, `// tillr-arch: layer=0`, zero new `Loop` fields/mutexes) is the sole writer for worker reports, running `RequestWorkflowCheck` before `store.WriteTx` and settling entries via `item.RecordOutsideWork` -> `item.FileRequest` (`FiledBy = "worker:<item>/<run>"`, `intake_source = "request"`, `Ordinary = true`); lane workers never call `tillr item` against `.tillr/`. **Rejected:** lane-side shell helpers or shimmed store writes from workers. | 2026-11-30, designer, from an operator request | [§3.1](#31-single-writer-tillr-drain-files-via-itemrecordoutsidework-d-ow2) | No |
 | <a id="D-OW3"></a>[`D-OW3`](#D-OW3) | **Designer's decision (updated 2026-12-01); the owner may overturn this.** Register one dedicated `item_followups` provenance table in `tools/tillr-item/item/` (`followups.go`, including `mode`, `block_reason`, and `saved_ref`) for `origin_kind = 'worker-outside-work'`, projecting outbound `followups` and many-to-one inbound `followup_origins` on `tillr item show` and Observatory while leaving built amendment deferrals (`request_amendment_deferrals` in `5a40e136`) and their `release-deferred`, `"K of N deferred cases landed"`, and `item.amendment-gap` rules untouched. **Rejected:** migrating `request_amendment_deferrals` or applying owner-release holds to unasked outside work. | 2026-12-01, designer | [§3.2](#32-item_followups-provenance-table-and-separation-from-amendment-deferrals-d-ow3) | No |
