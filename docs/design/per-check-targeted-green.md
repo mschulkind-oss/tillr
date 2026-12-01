@@ -260,46 +260,58 @@ By the designer's decision (`D-TG7`, which the owner may overturn), `refs/tillr/
 
 ## 6. Open questions
 
-1. 💬 **OQ-TG1: How should a check with empty/whole-tree `reads` (`"."`) or `status: "unknown"` behave under scope-aware `red_cap` and targeted green?**
+1. 💬 **OQ-TG1: Should a failing repository-wide check block all landings, or only checks with a narrow scope?**
 
-   A repository may declare a check with no `reads` (defaulting to whole-tree `"."`) or a check may end `status: "unknown"` (errored or stalled, not a failing verdict). Treating a red whole-tree check as overlapping every item preserves soundness when scope is truly repository-wide, whereas treating `"unknown"` as blocking would violate [Landing Principle §8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which). Should whole-tree `"."` checks overlap all items only when `status == "red"`, or should whole-tree checks be exempt from `red_cap` until narrowed?
+   Some checks watch the entire repository instead of a specific directory, and any check can occasionally stall or error before producing a pass or fail result. If a repository-wide check is failing, treating it as overlapping every change prevents broken code from piling up, while ignoring stalled checks avoids freezing the queue when a runner has a transient hiccup. On the other hand, holding every change for one broad check brings back the global freeze we are trying to remove.
 
-   <!-- vantage: question id=OQ-TG1 leaning="Treat whole-tree checks as overlapping all items only when status is red (never when unknown), and rely on declared reads plus observed_reads hints to keep scopes narrow." -->
+   - **A — Block on failing repository-wide checks, never on stalled checks.** When a repository-wide check fails, hold all incoming changes under the landing cap until it passes; when any check stalls or errors without a result, let landings continue.
+   - **B — Exempt repository-wide checks from the landing cap.** Never hold landings for a check that watches the whole repository; require the check to declare or report a narrower directory scope before the landing cap applies to it.
 
-   _Leaning:_ Treat whole-tree checks as overlapping all items only when status is red (never when unknown), and rely on declared reads plus observed_reads hints to keep scopes narrow.
+   <!-- vantage: question id=OQ-TG1 leaning="A (Block on failing repository-wide checks, never on stalled checks) — this keeps protection intact when a failure truly spans the repository without freezing work on runner errors." -->
 
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TG2: When scope-aware `red_cap` is enabled, should it hold only landings or also pause dispatching new workers whose predicted scope overlaps the red-capped check?**
-
-   Holding only landings lets parallel workers keep building overlapping items so they land immediately once the red check clears, at the cost of potential rebases if repair takes hours. Pausing dispatch for overlapping items saves worker tokens while unrelated items, docs, and designs still dispatch in parallel. Which behavior do you want when `red_cap.enabled` is turned on?
-
-   <!-- vantage: question id=OQ-TG2 leaning="Hold landings only and keep parallel worker execution running; revisit pre-dispatch pausing only if token waste on long-held overlapping lanes is measured." -->
-
-   _Leaning:_ Hold landings only and keep parallel worker execution running; revisit pre-dispatch pausing only if token waste on long-held overlapping lanes is measured.
+   _Leaning:_ A (Block on failing repository-wide checks, never on stalled checks) — this keeps protection intact when a failure truly spans the repository without freezing work on runner errors.
 
    **Answer:**
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-TG3: Should binary build and loop self-restart (`D-GR5`) stay on global `refs/tillr/green`, or allow per-binary check watermarks?**
+2. 💬 **OQ-TG2: When the landing cap is enabled and a check stays red, should the loop only hold landings or also pause starting overlapping tasks?**
 
-   Under [`D-GR5`](../reference/gate.md#D-GR5), `just tillr-build` and automatic drain restarts install binaries only from global `refs/tillr/green`. That means a red `tillr-docs` check blocks deploying a `tillr-drain` fix even when `go-test-tillr-drain` is green on `main`. Should binary installation stay strictly on global `refs/tillr/green`, or allow a repository to declare a smaller required check set for binary builds?
+   Once a failing check exceeds its landing limit, finished changes that touch its files must wait before merging. If the loop keeps starting new workers on overlapping tasks anyway, those tasks will be built and ready to land the moment the repair finishes, though they may need a rebase if the repair takes hours. Pausing new dispatches for overlapping tasks saves worker tokens while unrelated code and documentation tasks keep running.
 
-   <!-- vantage: question id=OQ-TG3 leaning="Keep global refs/tillr/green as the default for D-GR5 binary builds, with an optional per-binary required-check set if we want drain fixes to deploy while docs are red." -->
+   - **A — Hold landings only.** Keep starting new workers for all tasks in parallel, and park finished overlapping changes at the landing step until the failing check turns green.
+   - **B — Also pause starting overlapping tasks.** Stop dispatching new workers for tasks whose planned directories overlap the capped failing check, while unrelated tasks keep running.
 
-   _Leaning:_ Keep global refs/tillr/green as the default for D-GR5 binary builds, with an optional per-binary required-check set if we want drain fixes to deploy while docs are red.
+   <!-- vantage: question id=OQ-TG2 leaning="A (Hold landings only) — keeping workers running avoids stalling the pipeline, and we can add dispatch pausing later if long-held branches waste noticeable tokens." -->
+
+   _Leaning:_ A (Hold landings only) — keeping workers running avoids stalling the pipeline, and we can add dispatch pausing later if long-held branches waste noticeable tokens.
 
    **Answer:**
    > _(empty — fill in when decided)_
 
-4. 💬 **OQ-TG4: After observing self-healing with `red_cap` disabled, should `red_cap` stay manual opt-in or add a watch advisory?**
+3. 💬 **OQ-TG3: Should tool binary installs require the whole repository to be green, or allow per-binary check requirements?**
 
-   Per your direction, `red_cap` ships disabled by default (`enabled: false`). While disabled, [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) Option B still gates overlapping candidates on the red check and holds them behind `fixer-main-<sha>` on failure. Should `red_cap` remain strictly a manual `gate-policy.json` switch, or should `tillr-watch` also emit a per-check advisory when one check stays red past 30 minutes or 5 overlapping landings?
+   Today, building local tool binaries and automatically restarting the loop only happens from commits where every heavy check in the repository passed. Because all checks are bundled together, a failing documentation check blocks deploying a critical drain fix even when all drain tests pass on trunk. Allowing a smaller set of required checks per binary would let urgent tool fixes deploy sooner, at the cost of a slightly more complex release rule.
 
-   <!-- vantage: question id=OQ-TG4 leaning="Keep red_cap.enabled false as a manual opt-in in gate-policy.json and add a per-check tillr-watch advisory when one check stays red past 30 minutes or 5 overlapping landings." -->
+   - **A — Keep requiring the whole repository to be green.** Install binaries and auto-restart the loop only from commits where every heavy check passes, with an optional override later if needed.
+   - **B — Allow per-binary required checks.** Let the repository declare which checks each binary depends on so a binary can install and restart as soon as its own checks pass.
 
-   _Leaning:_ Keep red_cap.enabled false as a manual opt-in in gate-policy.json and add a per-check tillr-watch advisory when one check stays red past 30 minutes or 5 overlapping landings.
+   <!-- vantage: question id=OQ-TG3 leaning="A (Keep requiring the whole repository to be green) — keeping one global bar for tool installs is simpler and safer by default, and we can add per-binary check lists if documentation failures frequently block drain fixes." -->
+
+   _Leaning:_ A (Keep requiring the whole repository to be green) — keeping one global bar for tool installs is simpler and safer by default, and we can add per-binary check lists if documentation failures frequently block drain fixes.
+
+   **Answer:**
+   > _(empty — fill in when decided)_
+
+4. 💬 **OQ-TG4: While the landing cap is disabled by default, should the watcher alert you when one check stays red too long?**
+
+   Per your direction on December 1, the scope-aware landing cap starts disabled so we can observe how quickly the queue heals itself without holding work. While it is off, overlapping changes still run the failing check before landing and wait behind the active fixer if they fail. Without a cap, though, a chronically red check could linger unnoticed unless the monitoring watcher raises a per-check alert.
+
+   - **A — Keep the cap manual and add a watcher alert.** Leave the landing cap turned off unless enabled in policy, and emit a per-check alert when a single check stays red for more than 30 minutes or 5 overlapping landings.
+   - **B — Keep the cap manual with no extra alert.** Leave the landing cap turned off unless enabled in policy, and rely on existing trunk-lag alerts without adding a per-check warning.
+
+   <!-- vantage: question id=OQ-TG4 leaning="A (Keep the cap manual and add a watcher alert) — this gives clear visibility when one check is stuck without automatically blocking landings." -->
+
+   _Leaning:_ A (Keep the cap manual and add a watcher alert) — this gives clear visibility when one check is stuck without automatically blocking landings.
 
    **Answer:**
    > _(empty — fill in when decided)_
