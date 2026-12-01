@@ -57,6 +57,10 @@ First by rule 3: every other entry is built and verified by someone who starts f
        failed once on 2026-11-24 with `database is locked (5) (SQLITE_BUSY)` in its
        `store_event` case while other suites ran beside it, and passed four times run alone
        (`go test ./drain -run TestLandingRollWithFailedStoreMigration -count=4`).
+   - **Active recovery:** [Drain suite trunk recovery](../design/drain-suite-trunk-recovery.md)
+     measures all 3,055 `tools/tillr-drain` tests at `e3335506f272`, separates the 215
+     deterministic failures from the 12 contention-only and shard-order-dependent proof failures,
+     and routes 10 parallelizable build tasks through its companion plan.
    - **Depends on:** nothing.
 
 ## 2. A core that carries only its own code
