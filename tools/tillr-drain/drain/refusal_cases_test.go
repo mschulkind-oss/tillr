@@ -196,6 +196,69 @@ fork-check: triage -- 1 failed check(s), diagnosed from this run's own output an
 	})
 }
 
+func TestFailureSummaryNamesDocumentsFindingsFromLog(t *testing.T) {
+	t.Run("vantage-check finding carries file, line, finding, and omits no-case-recorded", func(t *testing.T) {
+		whole := strings.Join([]string{
+			"documents: README.md: remembered pass at 2026-12-01T10:00:00Z",
+			"documents: 2 document(s): 1 rendered, 1 remembered",
+			"docs/design/foo.md:50:1: warning style/heading Heading skips a level",
+			"docs/design/foo.md:42:1: error planning/unrouted Question Q1 is unrouted",
+		}, "\n") + "\n"
+		_, ref := writeTriageRun(t, whole)
+		summary := failureSummary([]EndingCheck{{CheckID: "documents", LogRef: ref}})
+		for _, want := range []string{
+			"check documents",
+			"docs/design/foo.md:42:1",
+			"error planning/unrouted Question Q1 is unrouted",
+			"uvx vantage-check docs/design/foo.md",
+		} {
+			if !strings.Contains(summary, want) {
+				t.Errorf("summary lacks %q:\n%s", want, summary)
+			}
+		}
+		if strings.Contains(summary, noCaseRecorded) {
+			t.Errorf("unexpected %q in summary:\n%s", noCaseRecorded, summary)
+		}
+		if strings.Contains(summary, "warning style/heading") {
+			t.Errorf("warning should be filtered when error finding is present:\n%s", summary)
+		}
+	})
+
+	t.Run("could not check failure carries file and finding", func(t *testing.T) {
+		whole := `could not check: {"file":"docs/design/broken.md","message":"invalid yaml frontmatter"}` + "\n"
+		_, ref := writeTriageRun(t, whole)
+		summary := failureSummary([]EndingCheck{{CheckID: "documents", LogRef: ref}})
+		for _, want := range []string{
+			"docs/design/broken.md",
+			"invalid yaml frontmatter",
+		} {
+			if !strings.Contains(summary, want) {
+				t.Errorf("summary lacks %q:\n%s", want, summary)
+			}
+		}
+		if strings.Contains(summary, noCaseRecorded) {
+			t.Errorf("unexpected %q in summary:\n%s", noCaseRecorded, summary)
+		}
+	})
+
+	t.Run("watch record finding carries file and finding", func(t *testing.T) {
+		whole := "docs/design/tillr-watch.md: introduces new D-TW anchor D-TW99 inline (clause 1)\n"
+		_, ref := writeTriageRun(t, whole)
+		summary := failureSummary([]EndingCheck{{CheckID: "documents", LogRef: ref}})
+		for _, want := range []string{
+			"docs/design/tillr-watch.md",
+			"introduces new D-TW anchor D-TW99 inline (clause 1)",
+		} {
+			if !strings.Contains(summary, want) {
+				t.Errorf("summary lacks %q:\n%s", want, summary)
+			}
+		}
+		if strings.Contains(summary, noCaseRecorded) {
+			t.Errorf("unexpected %q in summary:\n%s", noCaseRecorded, summary)
+		}
+	})
+}
+
 func TestFailureSummaryIsCutBetweenChecks(t *testing.T) {
 	var failing []FailingCheck
 	for i := 0; i < 200; i++ {
@@ -227,9 +290,11 @@ func TestReturnedSessionTurnOpensWithTheGateAnswer(t *testing.T) {
 	for name, tc := range map[string]struct {
 		output string
 		want   []string
+		absent []string
 	}{
-		"packet":    {triageFixtureBlock, []string{"check go-drain", "case: TestGatheredWriteFairness", "reproduce only this case: " + triageFixtureOneCase}},
-		"no packet": {"dead anchor\n", []string{"check documents: " + noCaseRecorded, "documents.log"}},
+		"packet":    {triageFixtureBlock, []string{"check go-drain", "case: TestGatheredWriteFairness", "reproduce only this case: " + triageFixtureOneCase}, nil},
+		"documents": {"documents: README.md: remembered pass at 2026-12-01T10:00:00Z\ndocs/design/foo.md:42:1: error planning/unrouted Question Q1 is unrouted\n", []string{"check documents", "docs/design/foo.md:42:1", "error planning/unrouted Question Q1 is unrouted"}, []string{noCaseRecorded}},
+		"no packet": {"dead anchor\n", []string{"check documents: " + noCaseRecorded, "documents.log"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, l, _, base := returnedSessionFixtureWith(t, RefusalGate, tc.output)
@@ -242,6 +307,11 @@ func TestReturnedSessionTurnOpensWithTheGateAnswer(t *testing.T) {
 			for _, want := range tc.want {
 				if !strings.Contains(prompt, want) {
 					t.Errorf("resumed turn lacks %q:\n%s", want, prompt)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(prompt, absent) {
+					t.Errorf("resumed turn unexpectedly contains %q:\n%s", absent, prompt)
 				}
 			}
 		})

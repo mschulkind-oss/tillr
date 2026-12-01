@@ -302,6 +302,159 @@ func ReadGoTestFailures(logRef string) GoTestLogResult {
 	return res
 }
 
+type DocumentFailure struct {
+	File     string
+	Line     string
+	Column   string
+	Severity string
+	Finding  string
+}
+
+// ReadDocumentFailures scans a documents check's log (following `.triage.log` to its
+// whole `.log` sibling) for document findings when no triage packet recorded cases.
+func ReadDocumentFailures(logRef string) []DocumentFailure {
+	f, err := openCheckLog(logRef)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	var (
+		all     []DocumentFailure
+		errors  []DocumentFailure
+		seen    = map[DocumentFailure]bool{}
+		scanner = bufio.NewScanner(f)
+	)
+	scanner.Buffer(make([]byte, 64<<10), TriageScanMax)
+	for scanner.Scan() {
+		df, ok := parseDocumentFailureLine(strings.TrimSpace(scanner.Text()))
+		if !ok || seen[df] {
+			continue
+		}
+		seen[df] = true
+		all = append(all, df)
+		if df.Severity == "error" {
+			errors = append(errors, df)
+		}
+	}
+	if scanner.Err() != nil {
+		return nil
+	}
+	if len(errors) > 0 {
+		return errors
+	}
+	return all
+}
+
+func parseDocumentFailureLine(trimmed string) (DocumentFailure, bool) {
+	if trimmed == "" {
+		return DocumentFailure{}, false
+	}
+	if strings.HasPrefix(trimmed, "could not check: ") {
+		raw := strings.TrimPrefix(trimmed, "could not check: ")
+		var fail struct {
+			File    string `json:"file"`
+			Message string `json:"message"`
+			Error   string `json:"error"`
+		}
+		if json.Unmarshal([]byte(raw), &fail) == nil && fail.File != "" {
+			msg := fail.Message
+			if msg == "" {
+				msg = fail.Error
+			}
+			if msg == "" {
+				msg = raw
+			}
+			return DocumentFailure{File: fail.File, Severity: "error", Finding: msg}, true
+		}
+		return DocumentFailure{}, false
+	}
+	loc, rest, ok := strings.Cut(trimmed, ": ")
+	if !ok || loc == "" || rest == "" {
+		return DocumentFailure{}, false
+	}
+	var file, line, col string
+	if i := strings.LastIndexByte(loc, ':'); i > 0 {
+		part1 := loc[i+1:]
+		prefix1 := loc[:i]
+		if isDocNumOrNil(part1) {
+			if j := strings.LastIndexByte(prefix1, ':'); j > 0 && isDocNumOrNil(prefix1[j+1:]) {
+				file = prefix1[:j]
+				line = cleanDocNum(prefix1[j+1:])
+				col = cleanDocNum(part1)
+			} else {
+				file = prefix1
+				line = cleanDocNum(part1)
+			}
+		}
+	}
+	if file == "" {
+		if (strings.HasSuffix(loc, ".md") || strings.HasSuffix(loc, ".json")) && !strings.ContainsAny(loc, " \t") {
+			file = loc
+		} else {
+			return DocumentFailure{}, false
+		}
+	}
+	if strings.ContainsAny(file, " \t") {
+		return DocumentFailure{}, false
+	}
+	sev := ""
+	if fields := strings.Fields(rest); len(fields) > 0 {
+		switch fields[0] {
+		case "error", "warning", "info":
+			sev = fields[0]
+		}
+	}
+	return DocumentFailure{
+		File:     file,
+		Line:     line,
+		Column:   col,
+		Severity: sev,
+		Finding:  rest,
+	}, true
+}
+
+func isDocNumOrNil(s string) bool {
+	if s == "<nil>" {
+		return true
+	}
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func cleanDocNum(s string) string {
+	if s == "<nil>" {
+		return ""
+	}
+	return s
+}
+
+func formatDocumentFailure(df DocumentFailure) string {
+	var b strings.Builder
+	loc := df.File
+	if df.Line != "" {
+		loc += ":" + df.Line
+		if df.Column != "" {
+			loc += ":" + df.Column
+		}
+	}
+	fmt.Fprintf(&b, "  file: %s\n", loc)
+	if df.Finding != "" {
+		fmt.Fprintf(&b, "    finding: %s\n", df.Finding)
+	}
+	if df.File != "" {
+		fmt.Fprintf(&b, "    reproduce: uvx vantage-check %s\n", df.File)
+	}
+	return b.String()
+}
+
 // FailureSummary is the answer's opening: each failing check, each failing case's test
 // name, file and line, assertion and reproduce command, then the instruction to run that
 // named test. A check with no recorded case says "no failing case was recorded" and keeps
@@ -316,6 +469,25 @@ func FailureSummary(checks []EndingCheck) string {
 	ran := false
 	for _, c := range checks {
 		if len(c.Failing) == 0 {
+			if c.CheckID == "documents" {
+				if docRes := ReadDocumentFailures(c.LogRef); len(docRes) > 0 {
+					head := fmt.Sprintf("check %s\n", c.CheckID)
+					if b.Len()+len(head) > FailureSummaryMax {
+						b.WriteString("(more failing checks omitted; the gate's log has them)\n")
+						goto done
+					}
+					b.WriteString(head)
+					for _, df := range docRes {
+						entry := formatDocumentFailure(df)
+						if b.Len()+len(entry) > FailureSummaryMax {
+							b.WriteString("(more failing findings omitted; the gate's log has them)\n")
+							goto done
+						}
+						b.WriteString(entry)
+					}
+					continue
+				}
+			}
 			goRes := ReadGoTestFailures(c.LogRef)
 			if len(goRes.Failures) > 0 {
 				var part strings.Builder
