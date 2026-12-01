@@ -316,6 +316,8 @@ func CreateWorld(ctx context.Context, opts WorldOptions) (*World, error) {
 		filepath.Join(w.FakeStateDir, "pi-builds"),
 		filepath.Join(w.FakeStateDir, "pi-agent-dirs"),
 		filepath.Join(w.FakeStateDir, "pi-agent"),
+		filepath.Join(w.FakeStateDir, "pi-agent", "yolo-patched", "pi-subagents"),
+		filepath.Join(w.FakeStateDir, "pi-agent", "yolo-patched", "pi-background-tasks"),
 		filepath.Join(w.FakeStateDir, "claude"),
 		filepath.Join(w.FakeStateDir, "scripts"),
 	} {

@@ -104,9 +104,10 @@ func (sp *ScenarioProvider) serveQuota(w http.ResponseWriter) {
 		_, _ = w.Write(raw)
 		return
 	}
+	now := time.Now().UTC()
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"five_hour": map[string]any{"utilization": 0.0, "resets_at": "2026-12-01T00:00:00Z"},
-		"seven_day": map[string]any{"utilization": 0.0, "resets_at": "2026-12-07T00:00:00Z"},
+		"five_hour": map[string]any{"utilization": 0.0, "resets_at": now.Add(5 * time.Hour).Format(time.RFC3339)},
+		"seven_day": map[string]any{"utilization": 0.0, "resets_at": now.Add(7 * 24 * time.Hour).Format(time.RFC3339)},
 	})
 }
 
