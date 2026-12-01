@@ -91,6 +91,7 @@ type itemPayload struct {
 	Exclusive    bool           `json:"exclusive"`
 	UpdatedAt    string         `json:"updated_at,omitempty"`
 	EventSeq     int64          `json:"event_seq,omitempty"`
+	Warning      string         `json:"warning,omitempty"`
 	// Questions and QuestionsSource are show's read-through of the design document
 	// the item points at. They are never stored: the document is the only copy.
 	Questions       []Question `json:"questions,omitempty"`

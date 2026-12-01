@@ -1,6 +1,7 @@
 package main_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -336,5 +337,179 @@ func TestShowToApplyRoundTripPreservesPlaceAndRank(t *testing.T) {
 	}
 	if code, out := apply(t, db, string(shownLanded)); code != 0 {
 		t.Fatalf("round-trip apply on landed ranked item failed: %d: %s", code, out)
+	}
+}
+
+func runDepStreams(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	cmd := exec.Command(bin, append([]string{"dep"}, args...)...)
+	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if exit, ok := err.(*exec.ExitError); ok {
+		return exit.ExitCode(), stdout.String(), stderr.String()
+	}
+	if err != nil {
+		t.Fatalf("running dep %v failed: %v", args, err)
+	}
+	return 0, stdout.String(), stderr.String()
+}
+
+func TestDepAddWarnsOnLiveRun(t *testing.T) {
+	db := filepath.Join(scratch(t, "dep-live-run"), "board.sqlite3")
+	for _, id := range []string{"blocker", "target"} {
+		it := base(id, "item "+id)
+		if code, out := apply(t, db, envelope(t, "item.record", "setup-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d: %s", id, code, out)
+		}
+	}
+
+	conn, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`
+		CREATE TABLE IF NOT EXISTS lanes (
+			lane_id TEXT PRIMARY KEY,
+			state TEXT NOT NULL,
+			run_id TEXT,
+			leased_until INTEGER
+		);
+		INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-1', 'leased', 'run-live-1', 9999999999999);
+		INSERT INTO events (ts, kind, object_type, object_id, payload)
+		VALUES (1000, 'run.allocate', 'lane', 'lane-1', '{"run_id":"run-live-1","item_id":"target"}');
+	`); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	code, stdout, stderr := runDepStreams(t, "--store", db, "--item", "target", "--add", "blocker", "--now", "2026-12-01T10:00:00Z")
+	if code != 0 {
+		t.Fatalf("dep --add on live run: %d: stdout=%s stderr=%s", code, stdout, stderr)
+	}
+
+	var got struct {
+		Payload struct {
+			BlockedBy []string `json:"blocked_by"`
+			Warning   string   `json:"warning"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("decode stdout: %v\n%s", err, stdout)
+	}
+	if !slices.Equal(got.Payload.BlockedBy, []string{"blocker"}) {
+		t.Fatalf("blocked_by = %v, want [blocker]", got.Payload.BlockedBy)
+	}
+	for _, want := range []string{"live run", "run-live-1", "will not be gated or landed until the blocker finishes"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q missing %q", stderr, want)
+		}
+		if !strings.Contains(got.Payload.Warning, want) {
+			t.Errorf("payload.warning %q missing %q", got.Payload.Warning, want)
+		}
+	}
+	if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) != 1 {
+		t.Errorf("stderr lines = %d, want 1: %q", len(lines), stderr)
+	}
+}
+
+func TestDepAddWarnsOnPendingCandidateAndClearsAfterExamined(t *testing.T) {
+	db := filepath.Join(scratch(t, "dep-candidate"), "board.sqlite3")
+	for _, id := range []string{"blocker-1", "blocker-2", "target"} {
+		it := base(id, "item "+id)
+		if code, out := apply(t, db, envelope(t, "item.record", "setup-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d: %s", id, code, out)
+		}
+	}
+
+	conn, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO events (ts, kind, object_type, object_id, payload)
+		VALUES (1000, 'drain.candidate', 'run', 'run-cand-1', '{"run_id":"run-cand-1","item_id":"target"}');
+	`); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	code, stdout, stderr := runDepStreams(t, "--store", db, "--item", "target", "--add", "blocker-1", "--now", "2026-12-01T10:00:00Z")
+	if code != 0 {
+		t.Fatalf("dep --add on pending candidate: %d: stdout=%s stderr=%s", code, stdout, stderr)
+	}
+
+	var got struct {
+		Payload struct {
+			BlockedBy []string `json:"blocked_by"`
+			Warning   string   `json:"warning"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("decode stdout: %v\n%s", err, stdout)
+	}
+	if !slices.Equal(got.Payload.BlockedBy, []string{"blocker-1"}) {
+		t.Fatalf("blocked_by = %v, want [blocker-1]", got.Payload.BlockedBy)
+	}
+	for _, want := range []string{"recorded candidate", "run-cand-1", "will not be gated or landed until the blocker finishes"} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr %q missing %q", stderr, want)
+		}
+		if !strings.Contains(got.Payload.Warning, want) {
+			t.Errorf("payload.warning %q missing %q", got.Payload.Warning, want)
+		}
+	}
+
+	// Once drain.examined ends the candidate, adding another blocker prints no warning.
+	conn, err = sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(`
+		INSERT INTO events (ts, kind, object_type, object_id, payload)
+		VALUES (2000, 'drain.examined', 'run', 'run-cand-1', '{}');
+	`); err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	code, stdout, stderr = runDepStreams(t, "--store", db, "--item", "target", "--add", "blocker-2", "--now", "2026-12-01T10:01:00Z")
+	if code != 0 {
+		t.Fatalf("dep --add after examined: %d: stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("expected empty stderr after drain.examined, got %q", stderr)
+	}
+	if strings.Contains(stdout, `"warning"`) {
+		t.Errorf("expected no warning field after drain.examined, got %s", stdout)
+	}
+}
+
+func TestDepAddNoWarningOnQueuedItem(t *testing.T) {
+	db := filepath.Join(scratch(t, "dep-queued"), "board.sqlite3")
+	for _, id := range []string{"blocker", "target"} {
+		it := base(id, "item "+id)
+		if code, out := apply(t, db, envelope(t, "item.record", "setup-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d: %s", id, code, out)
+		}
+	}
+
+	code, stdout, stderr := runDepStreams(t, "--store", db, "--item", "target", "--add", "blocker", "--now", "2026-12-01T10:00:00Z")
+	if code != 0 {
+		t.Fatalf("dep --add on queued item: %d: stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("expected empty stderr on queued item, got %q", stderr)
+	}
+	if strings.Contains(stdout, `"warning"`) {
+		t.Errorf("expected no warning field on queued item, got %s", stdout)
+	}
+	got := decode(t, []byte(stdout))
+	if !slices.Equal(got.Payload.BlockedBy, []string{"blocker"}) {
+		t.Fatalf("blocked_by = %v, want [blocker]", got.Payload.BlockedBy)
 	}
 }

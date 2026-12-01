@@ -105,7 +105,11 @@ It refuses an unknown item (`not-found`), a blank or unknown dependency target
 (`edge-target-missing`), a self-dependency (`edge-self`), naming the same target in both
 `--add` and `--add-after` (`edge-overlap`), and any addition that would form a cycle
 across the combined scheduling DAG (`edge-cycle`), and prints the resulting `item.record`
-envelope. Run `tillr-item dep --help` for all flags.
+envelope. When `--add` adds a `blocked_by` edge to an item that already has a live run
+or a recorded candidate awaiting its gate or landing, `dep` still writes the edge, sets
+the `warning` field on the returned `item.record` payload, and prints one warning line
+naming which of the two is true, the run id, and that the candidate will not be gated or
+landed until the blocker finishes. Run `tillr-item dep --help` for all flags.
 
 ## Saving an idea
 

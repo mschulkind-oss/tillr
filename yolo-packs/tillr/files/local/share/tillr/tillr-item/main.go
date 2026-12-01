@@ -236,9 +236,18 @@ func depFace(args []string) (record.Envelope, int) {
 		}
 		at = parsed.UTC()
 	}
-	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+	env, code := writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		return item.SetTypedDeps(ctx, tx, *id, add, addAfter, remove, at)
 	})
+	if code == record.ExitOK && env.Kind != "" {
+		var p struct {
+			Warning string `json:"warning"`
+		}
+		if err := json.Unmarshal(env.Payload, &p); err == nil && p.Warning != "" {
+			fmt.Fprintln(os.Stderr, p.Warning)
+		}
+	}
+	return env, code
 }
 
 // syncFace reads the item blocks of every tracked Markdown file under <root>/docs/ and writes
