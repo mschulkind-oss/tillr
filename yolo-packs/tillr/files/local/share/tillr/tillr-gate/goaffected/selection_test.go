@@ -242,6 +242,7 @@ func TestBuildEnvStripsOuterGateVars(t *testing.T) {
 		"TILLR_GO_VERDICTS_OUT":       "/workspace/verdicts-out.json",
 		"TILLR_SELF_SUITE_TIMING_OUT": "/workspace/self-suite.json",
 		"GO_TEST_SHARDS_HOLDER":       "gate:run-outer-1",
+		"TILLR_LAUNCHER":              "/home/agent/.local/share/tillr/bin/tillr-drain",
 		"GIT_DIR":                     "/workspace/.git",
 		"GIT_WORK_TREE":               "/workspace",
 	}

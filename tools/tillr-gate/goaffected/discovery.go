@@ -54,6 +54,7 @@ var strippedOuterEnv = []string{
 	"TILLR_NODE_ID",
 	"TILLR_PROGRESS_FILE",
 	"TILLR_GATE_EDGE_INPUTS",
+	"TILLR_LAUNCHER",
 	"GIT_DIR",
 	"GIT_WORK_TREE",
 	"GIT_INDEX_FILE",

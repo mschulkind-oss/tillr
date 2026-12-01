@@ -402,3 +402,21 @@ func TestPrivateEnvironmentUserSpaceContract(t *testing.T) {
 		}
 	}
 }
+
+func TestChildEnvironmentsStripTillrLauncher(t *testing.T) {
+	t.Setenv("TILLR_LAUNCHER", "/home/agent/.local/share/tillr/bin/tillr-drain")
+
+	scratch := t.TempDir()
+	privEnv, err := PrivateEnvironment("test", scratch, [][2]string{{"user.name", "Fixture"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := privEnv["TILLR_LAUNCHER"]; ok {
+		t.Fatalf("PrivateEnvironment leaked TILLR_LAUNCHER=%q", v)
+	}
+
+	buildEnv := BuildEnv()
+	if v, ok := buildEnv["TILLR_LAUNCHER"]; ok {
+		t.Fatalf("BuildEnv leaked TILLR_LAUNCHER=%q", v)
+	}
+}

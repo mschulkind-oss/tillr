@@ -315,6 +315,7 @@ func PrivateEnvironment(label, scratch string, gitValues [][2]string) (map[strin
 		return nil, &ShardError{Message: fmt.Sprintf("%s cannot prepare private git config: %v", label, err)}
 	}
 	base := EnvSliceToMap(os.Environ())
+	delete(base, "TILLR_LAUNCHER")
 	userenv.Apply(base, scratch)
 	env := BypassGitShimEnv(base, SharedCacheDir(base), scratch)
 	env["PATH"] = pathenv.StripExecutableFromPath(env["PATH"], "uvx", SharedCacheDir(base), scratch, os.TempDir())
