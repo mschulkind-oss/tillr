@@ -807,6 +807,20 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   `proposal-overlapping-write-scope` so `planned-build@v1` runs `work` as one `build`) wait on no
   open question once placed.
 
+- **Started-item step dispatch order and pass-over recording**
+  ([design](../design/started-item-step-dispatch-order.md)). Listed here unplaced until the owner
+  sets its roadmap order above. Explains from the planner code and 2026-11-29 to 2026-11-30 store
+  forensics why ready `work` steps waited 188 to 342 minutes while other items started first steps;
+  proposes dispatching dispatchable ready later steps ahead of unstarted first steps within the
+  same priority class ([`D-SSD1`](../design/started-item-step-dispatch-order.md#D-SSD1)) alongside
+  transition-only pass-over recording ([`D-SSD2`](../design/started-item-step-dispatch-order.md#D-SSD2),
+  [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). Slices `S1` and `S2`
+  (transition-only `drain.ready-step-held` recording and `tillr-view why` surfacing) wait on no
+  open question once placed; slice `S3` (started-item precedence across owner rank) waits on
+  [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and optional slice `S4`
+  (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
+  [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
