@@ -530,7 +530,10 @@ func (l *Loop) recordEndingCapabilities(ctx context.Context) error {
 		return nil
 	}
 	for _, backend := range l.cfg.Policy.Backends {
-		adapter := resolveAdapterPath(l.cfg.Root, backend.Adapter)
+		adapter, err := resolveAdapterPath(l.cfg.Root, backend.Adapter)
+		if err != nil {
+			return err
+		}
 		if _, ok := capabilities[adapter]; ok {
 			continue
 		}

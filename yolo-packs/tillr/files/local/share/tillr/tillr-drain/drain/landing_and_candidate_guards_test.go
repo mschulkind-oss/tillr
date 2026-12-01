@@ -1,0 +1,259 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func writeGuardScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readGuardItemFaultReason(t *testing.T, f refusalLoopFixture, itemID string) (string, string, bool) {
+	t.Helper()
+	var reason, detail string
+	var found bool
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var raw []byte
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_id = ? ORDER BY seq DESC LIMIT 1`, itemFaultKind, itemID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		if rows.Next() {
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			var fault ItemFault
+			if err := json.Unmarshal(raw, &fault); err != nil {
+				return err
+			}
+			reason, detail = fault.Reason, fault.Detail
+			found = true
+		}
+		return rows.Err()
+	})
+	return reason, detail, found
+}
+
+func TestLandRecordMissingHoldsItem(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		stdout string
+	}{
+		{
+			name:   "empty stdout",
+			stdout: "",
+		},
+		{
+			name:   "missing lock observation",
+			stdout: `{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed"}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f, l := passFixture(t, "item-a")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET body_ref = '' WHERE item_id = 'item-a'`)
+				return err
+			})
+			d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+			runDir := RunDir(f.root, d.RunRequest.RunID)
+			if err := os.MkdirAll(runDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(runDir, SessionIDFile), "33b5f2d2-0cd4-4a49-b293-c58f5635561f\n")
+			base := l.laneBase(d.LaneID)
+			writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), base+"\n")
+			target := l.laneTarget(d.LaneID)
+			head := runGit(t, target, "rev-parse", "HEAD")
+
+			binDir := t.TempDir()
+			okScript := writeGuardScript(t, binDir, "ok.sh", "exit 0\n")
+			landScript := writeGuardScript(t, binDir, "land.sh", "printf '%s' '"+tc.stdout+"'\nexit 0\n")
+			l.cfg.Steps = &ProcessSteps{
+				Root:           f.root,
+				LaneRoot:       f.laneRoot,
+				Store:          l.cfg.Store,
+				GateProgram:    okScript,
+				LandProgram:    landScript,
+				VerdictProgram: okScript,
+				Now:            l.cfg.Now,
+			}
+
+			req := *d.RunRequest
+			req.Backend = "command"
+			c := Candidate{
+				ItemID:   "item-a",
+				LaneID:   d.LaneID,
+				RunID:    d.RunRequest.RunID,
+				Worktree: target,
+				BaseSHA:  base,
+				HeadSHA:  head,
+				Request:  &req,
+			}
+			_, landed, err := l.verify(ctx, &c, &LoopResult{}, nil)
+			if !errors.Is(err, errItemFaultHeld) || landed {
+				t.Fatalf("verify = (landed=%v, err=%v), want errItemFaultHeld", landed, err)
+			}
+			reason, detail, ok := readGuardItemFaultReason(t, f, "item-a")
+			if !ok || reason != ReasonLandRecordMissing {
+				t.Fatalf("item fault = (%q, %q, ok=%v), want %s", reason, detail, ok, ReasonLandRecordMissing)
+			}
+		})
+	}
+}
+
+func TestPinLaneEmptyHeadAndUnreadableHeadHoldItem(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+
+	pinErr := l.pinLane(ctx, d.LaneID, "item-a", d.RunRequest.RunID, "")
+	var rpe *runPinError
+	if !errors.As(pinErr, &rpe) {
+		t.Fatalf("pinLane empty sha err = %v, want *runPinError", pinErr)
+	}
+
+	result := &LoopResult{}
+	stop, err := l.takeCompletion(runCompletion{
+		id:      d.RunRequest.RunID,
+		itemID:  "item-a",
+		laneID:  d.LaneID,
+		step:    "settle",
+		outcome: laneOutcome{err: pinErr},
+	}, result)
+	if err != nil || stop != "" {
+		t.Fatalf("takeCompletion = (%q, %v), want item held without stopping loop", stop, err)
+	}
+	reason, detail, ok := readGuardItemFaultReason(t, f, "item-a")
+	if !ok || reason != ReasonSettleFailed {
+		t.Fatalf("item-a fault = (%q, %q, ok=%v), want %s", reason, detail, ok, ReasonSettleFailed)
+	}
+
+	// Unreadable lane HEAD also returns error from headOfErr.
+	target := l.laneTarget(d.LaneID)
+	gitDir := runGit(t, target, "rev-parse", "--git-dir")
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(target, gitDir)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("not-a-ref\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.headOfErr(ctx, d.LaneID); err == nil {
+		t.Fatal("headOfErr succeeded on corrupt HEAD, want error")
+	}
+}
+
+func TestRetireDocumentBlockMissingHoldsDeclaredItemAndAllowsRequest(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("block-declared item holds for design", func(t *testing.T) {
+		f, l := passFixture(t, "item-a")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = 'docs/work.md#item-a' WHERE item_id = 'item-a'`)
+			return err
+		})
+		d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+		target := l.laneTarget(d.LaneID)
+		head := runGit(t, target, "rev-parse", "HEAD")
+
+		retired, err := l.retireDocumentBlock(ctx, Candidate{
+			ItemID:   "item-a",
+			RunID:    d.RunRequest.RunID,
+			Worktree: target,
+			HeadSHA:  head,
+		})
+		if !errors.Is(err, errItemFaultHeld) || retired {
+			t.Fatalf("retireDocumentBlock = (%v, %v), want (false, errItemFaultHeld)", retired, err)
+		}
+		var conflicts map[string]item.Conflict
+		fixtureRead(t, f, func(r *store.Reader) error {
+			var err error
+			conflicts, err = item.ReadConflicts(r)
+			return err
+		})
+		conflict, found := conflicts["item-a"]
+		if !found || conflict.WaitingOn != "design" || conflict.Status != "raised" {
+			t.Fatalf("conflict = %+v (found=%v), want raised waiting on design", conflict, found)
+		}
+	})
+
+	t.Run("filed request remains blockless", func(t *testing.T) {
+		f, l := passFixture(t, "item-request-abc")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET body_ref = '' WHERE item_id = 'item-request-abc'`)
+			return err
+		})
+		d := stageFinishedCandidateOnLane(t, f, l, "item-request-abc", "lane-1")
+		target := l.laneTarget(d.LaneID)
+		head := runGit(t, target, "rev-parse", "HEAD")
+
+		retired, err := l.retireDocumentBlock(ctx, Candidate{
+			ItemID:   "item-request-abc",
+			RunID:    d.RunRequest.RunID,
+			Worktree: target,
+			HeadSHA:  head,
+		})
+		if err != nil || retired {
+			t.Fatalf("retireDocumentBlock = (%v, %v), want (false, nil)", retired, err)
+		}
+	})
+}
+
+func TestStagePinnedCandidateReturnsRevParseHeadError(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a")
+	d := stageFinishedCandidateOnLane(t, f, l, "item-a", "lane-1")
+	target := l.laneTarget(d.LaneID)
+	base := l.laneBase(d.LaneID)
+	head := runGit(t, target, "rev-parse", "HEAD")
+	if err := l.pinLane(ctx, d.LaneID, "item-a", d.RunRequest.RunID, head); err != nil {
+		t.Fatal(err)
+	}
+
+	gitDir := runGit(t, target, "rev-parse", "--git-dir")
+	if !filepath.IsAbs(gitDir) {
+		gitDir = filepath.Join(target, gitDir)
+	}
+	if err := os.WriteFile(filepath.Join(gitDir, "HEAD"), []byte("ref: refs/heads/nonexistent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	work := &pendingWork{
+		Candidate: &Candidate{
+			ItemID:   "item-a",
+			LaneID:   d.LaneID,
+			RunID:    d.RunRequest.RunID,
+			Worktree: target,
+			BaseSHA:  base,
+			HeadSHA:  head,
+		},
+		HeldFence:  "candidate.txt\n",
+		NeedsStage: true,
+	}
+	err := l.stagePinnedCandidate(ctx, work)
+	if err == nil {
+		t.Fatal("stagePinnedCandidate succeeded with unreadable HEAD, want error")
+	}
+	if !strings.Contains(err.Error(), "HEAD") && !strings.Contains(err.Error(), "rev-parse") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	rawHead, readErr := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+	if readErr != nil || string(rawHead) != "ref: refs/heads/nonexistent\n" {
+		t.Fatalf("stagePinnedCandidate overwrote HEAD (%q, %v)", string(rawHead), readErr)
+	}
+}

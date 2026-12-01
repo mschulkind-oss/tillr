@@ -571,7 +571,10 @@ func InstallCommit(root, live, tip string, noRequest bool, store string, retirem
 		target := filepath.Join(stage, name)
 		moduleDir := filepath.Join(source, "tools", "tillr-"+module)
 		buildArgs := []string{"go", "build", "-buildvcs=true"}
-		if module == "view" && (webBuilt || isFile(filepath.Join(moduleDir, "web/dist/index.html"))) {
+		if module == "view" {
+			if !webBuilt && !isFile(filepath.Join(moduleDir, "web/dist/index.html")) {
+				return 1, &RollFailedError{Step: "build " + name, Detail: "web/dist/index.html is absent from the checkout"}
+			}
 			buildArgs = append(buildArgs, "-tags", "observatory")
 		}
 		buildArgs = append(buildArgs, "-o", target, ".")

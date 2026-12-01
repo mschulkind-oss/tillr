@@ -2,12 +2,15 @@ package drain
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 )
+
+var errLandRecordMissing = errors.New("land record missing")
 
 // LandObservationFile is the lander's measured events, saved outside the lane's
 // gate worktree. Its hold starts at acquisition (not process start or lock wait)
@@ -32,8 +35,8 @@ func (o *LandObservation) holdNS() (int64, bool) {
 }
 func (s *ProcessSteps) saveLandObservation(runID string, o *LandObservation) error {
 	if o == nil {
-		return nil
-	} // Older landers explicitly have no measurement.
+		return fmt.Errorf("%w: land observation for %s is missing", errLandRecordMissing, runID)
+	}
 	if o.RunID != runID {
 		return Internalf("land observation for %s names %s", runID, o.RunID)
 	}

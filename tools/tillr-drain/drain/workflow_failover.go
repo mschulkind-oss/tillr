@@ -80,7 +80,10 @@ func (l *Loop) restartWorkflowNode(ctx context.Context, d Decision, base string,
 
 func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base string, rec run.Record, reason, preserveReason string, released bool) error {
 	if !l.nonLanding && !released {
-		head := l.headOf(ctx, d.LaneID)
+		head, err := l.headOfErr(ctx, d.LaneID)
+		if err != nil {
+			return &runPinError{Ref: pinRef(rec.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", d.LaneID, err)}
+		}
 		if err := l.preserveWork(ctx, d.LaneID, rec.RunID, preserveReason); err != nil {
 			if stop := l.retainUnpreserved(ctx, d.LaneID, rec.RunID, head, err); stop != "" {
 				return retainedAfter(d.LaneID, stop)

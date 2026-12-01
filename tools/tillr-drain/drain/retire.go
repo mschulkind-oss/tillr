@@ -3,7 +3,10 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -129,6 +132,46 @@ func (l *Loop) retireDocumentBlock(ctx context.Context, candidate Candidate) (bo
 		changes = append(changes, change{path: doc.Path, text: text, mode: info.Mode().Perm()})
 	}
 	if !found {
+		if l.cfg.Store != "" {
+			var bodyRef string
+			var isRequest bool
+			r, openErr := store.OpenRead(ctx, l.cfg.Store)
+			if openErr != nil {
+				return false, openErr
+			}
+			readErr := r.ReadTx(ctx, func(tx *store.Reader) error {
+				err := tx.QueryRow(`SELECT COALESCE(body_ref, '') FROM items WHERE item_id = ?`, candidate.ItemID).Scan(&bodyRef)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				var reqErr error
+				isRequest, reqErr = isFiledRequest(tx, candidate.ItemID)
+				return reqErr
+			})
+			r.Close()
+			if readErr != nil {
+				return false, readErr
+			}
+			if !isRequest && bodyRef != "" {
+				c := item.Conflict{
+					ConflictID:      "conflict-" + candidate.RunID,
+					ItemID:          candidate.ItemID,
+					RunID:           candidate.RunID,
+					BodyRef:         bodyRef,
+					Text:            fmt.Sprintf("Document block for %s (%s) was not found in candidate %s for retirement.", candidate.ItemID, bodyRef, shortSHA(candidate.HeadSHA)),
+					Status:          "raised",
+					WaitingOn:       "design",
+					BlockedCriteria: []string{},
+				}
+				if err := l.saveBlockConflict(ctx, c); err != nil {
+					return false, err
+				}
+				return false, errItemFaultHeld
+			}
+		}
 		l.reportf("loop: %s document block not found; continuing candidate\n", candidate.ItemID)
 	}
 	if len(changes) == 0 {

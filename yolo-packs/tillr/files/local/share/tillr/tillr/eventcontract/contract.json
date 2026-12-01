@@ -190,6 +190,8 @@
         "drain.trunk-replay-unknown",
         "drain.trunk-rewrite-absorbed",
         "drain.trunk-rewrite-accepted",
+        "drain.unknown-backend-state",
+        "drain.unknown-backend-state-cleared",
         "drain.unrecorded-trunk-cleared",
         "drain.unrecorded-trunk-commit",
         "drain.verify-triage.reset",

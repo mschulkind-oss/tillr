@@ -757,8 +757,13 @@ func (l *Loop) stagePinnedCandidate(ctx context.Context, work *pendingWork) erro
 	spec := StageSpec{LaneID: c.LaneID, ItemID: c.ItemID, RunID: c.RunID, BaseSHA: trunk}
 	stager := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Store: l.cfg.Store, Now: l.cfg.Now}
 	// A crash can leave the checkout materialized before the staged event.
-	head, _ := l.revParse(ctx, c.Worktree, "HEAD")
+	var head string
 	if _, statErr := os.Stat(c.Worktree); statErr == nil {
+		var headErr error
+		head, headErr = l.revParse(ctx, c.Worktree, "HEAD")
+		if headErr != nil {
+			return headErr
+		}
 		paths, err := l.uncommittedPaths(ctx, c.Worktree)
 		if err != nil {
 			return err
@@ -776,6 +781,8 @@ func (l *Loop) stagePinnedCandidate(ctx context.Context, work *pendingWork) erro
 				"commit or remove the files, or reset the lane deliberately (tillr-drain README, \"Resetting a lane\")",
 				"lane %s has uncommitted work (%s); pinned candidate %s was not staged", c.LaneID, strings.Join(shown, ", "), c.RunID)
 		}
+	} else if !os.IsNotExist(statErr) {
+		return statErr
 	}
 	if head != c.HeadSHA {
 		if err := stager.ensureWorktree(ctx, spec, l.laneDirPath(c.LaneID), c.Worktree); err != nil {

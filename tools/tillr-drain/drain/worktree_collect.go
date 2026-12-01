@@ -861,17 +861,20 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, err)
 			return false
 		}
-		if head, err := l.revParse(ctx, target, "HEAD"); err == nil && head != "" {
-			repo := l.lanePinRepository(c.laneID)
-			if err := writeItemPin(ctx, l.git, repo, c.itemID, head); err != nil {
-				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning item branch head: %w", err))
+		head, err := l.revParse(ctx, target, "HEAD")
+		if err != nil || head == "" {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("reading lane head: %v", err))
+			return false
+		}
+		repo := l.lanePinRepository(c.laneID)
+		if err := writeItemPin(ctx, l.git, repo, c.itemID, head); err != nil {
+			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning item branch head: %w", err))
+			return false
+		}
+		if saved && c.latestRunID != "" {
+			if err := l.pinLane(ctx, c.laneID, c.itemID, c.latestRunID, head); err != nil {
+				l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning lane head: %w", err))
 				return false
-			}
-			if saved && c.latestRunID != "" {
-				if err := l.pinLane(ctx, c.laneID, c.itemID, c.latestRunID, head); err != nil {
-					l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, target, fmt.Errorf("pinning lane head: %w", err))
-					return false
-				}
 			}
 		}
 		l.noteLaneWrite(c.laneID)

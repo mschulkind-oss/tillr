@@ -103,6 +103,16 @@ fi
 `
 		}
 		body += "printf '%s\\n' \"" + name + " $*\" >> " + log + "\n"
+		if name == "tillr-land" {
+			body += `run_id=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = --run-id ] || [ "$prev" = --run ]; then run_id=$arg; fi
+  prev=$arg
+done
+printf '{"record_version":1,"kind":"land","id":"1","producer":{"system":"tillr","utility":"tillr-land","version":"test"},"created_at":"2026-11-15T00:00:00Z","payload":{"result":"landed","lock_observation":{"run_id":"%s","events":[{"kind":"acquired","at_ns":1},{"kind":"released","at_ns":2}]}}}\n' "$run_id"
+`
+		}
 		if name == "tillr-item" {
 			body += "[ \"$1\" = show ] && cat " + show + "\n"
 		}

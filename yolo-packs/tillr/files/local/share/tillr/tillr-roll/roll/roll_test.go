@@ -547,6 +547,13 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 		mainSrc := "package main\nfunc main() {}\n"
 		if module == "view" {
 			mainSrc = "broken view source\n"
+			distDir := filepath.Join(source, "web", "dist")
+			if err := os.MkdirAll(distDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<html>"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if err := os.WriteFile(filepath.Join(source, "main.go"), []byte(mainSrc), 0o644); err != nil {
 			t.Fatal(err)
@@ -626,6 +633,27 @@ func TestLateBuildFailurePreservesEveryLiveBinary(t *testing.T) {
 func TestRollOfACommitInstallsThatCommitWhileTheSharedCheckoutAdvances(t *testing.T) {
 	work := t.TempDir()
 	root, live, git := setupRollFixture(t, work, "")
+	distDir := filepath.Join(root, "tools", "tillr-view", "web", "dist")
+	if err := os.MkdirAll(distDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(distDir, "index.html"), []byte("<html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "tools/tillr-view/web/dist/index.html")
+	git("commit", "-qm", "add view web dist")
+	baseRev := git("rev-parse", "HEAD")
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(root, ".tillr", "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []string{"drain", "view"} {
+		payload, _ := json.Marshal(map[string]string{"role": role, "revision": baseRev})
+		if _, err := db.Exec(`UPDATE events SET payload = ? WHERE kind = 'drain.build-started' AND json_extract(payload, '$.role') = ?`, string(payload), role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
 	if err := os.WriteFile(filepath.Join(root, "tools", "tillr-drain", "main.go"), []byte("package main\nfunc main() { _ = 1 }\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}

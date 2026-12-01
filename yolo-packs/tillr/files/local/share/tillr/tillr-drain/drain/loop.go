@@ -3598,7 +3598,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	baseRef := l.lanePatchRef(lane)
 	headSHA, err := l.revParse(ctx, target, "HEAD")
 	if err != nil {
-		return laneOutcome{err: err}
+		return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 	}
 	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead
 	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput {
@@ -4934,6 +4934,12 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		if ctx.Err() != nil {
 			return "", false, err
 		}
+		if errors.Is(err, errLandRecordMissing) {
+			if holdErr := l.holdItemFault(ctx, candidate, ReasonLandRecordMissing, err.Error()); holdErr != nil {
+				return "", false, holdErr
+			}
+			return "", false, errItemFaultHeld
+		}
 		if ExitCode(err) == record.ExitExternal {
 			return "", false, l.landFault(ctx, candidate, err.Error())
 		}
@@ -5133,11 +5139,12 @@ func (l *Loop) priorSquashConflict(ctx context.Context, candidate Candidate, tru
 // headOf reads the worker checkout, not the boundary worktree of a fork lane.
 // A pin that cannot name a head is skipped rather than failing bookkeeping.
 func (l *Loop) headOf(ctx context.Context, lane string) string {
-	head, err := l.revParse(ctx, l.laneTarget(lane), "HEAD")
-	if err != nil {
-		return ""
-	}
+	head, _ := l.headOfErr(ctx, lane)
 	return head
+}
+
+func (l *Loop) headOfErr(ctx context.Context, lane string) (string, error) {
+	return l.revParse(ctx, l.laneTarget(lane), "HEAD")
 }
 
 // pin keeps a root commit reachable after lane reset and garbage collection.
@@ -5154,6 +5161,9 @@ func (l *Loop) lanePinRepository(lane string) string {
 
 // pinLane also handles fork lanes, whose candidates live in a separate repository.
 func (l *Loop) pinLane(ctx context.Context, lane, itemID, runID, sha string) error {
+	if sha == "" {
+		return &runPinError{Ref: pinRef(runID), Err: fmt.Errorf("cannot pin lane %s: head SHA is empty", lane)}
+	}
 	repo := l.lanePinRepository(lane)
 	if err := writeRunPin(ctx, l.git, repo, runID, sha, false); err != nil {
 		return err
@@ -5451,8 +5461,10 @@ func (l *Loop) abandonFromBase(ctx context.Context, lane, runID, headSHA, base s
 			}
 		}
 	}
-	if err := l.pinLane(ctx, lane, itemID, runID, headSHA); err != nil {
-		return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
+	if runID != "" || headSHA != "" {
+		if err := l.pinLane(ctx, lane, itemID, runID, headSHA); err != nil {
+			return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
+		}
 	}
 	if runID != "" && !itemEnded {
 		retained, err := l.retainedWorkerSession(ctx, runID)

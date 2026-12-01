@@ -20,6 +20,7 @@ type RetryCandidate struct {
 	BaseSHA       string         `json:"base_sha,omitempty"`
 	HeadSHA       string         `json:"head_sha,omitempty"`
 	Available     bool           `json:"available"`
+	CommitsLost   bool           `json:"commits_lost,omitempty"`
 	WorkerSession *WorkerSession `json:"worker_session,omitempty"`
 	// ReplayedFrom is the kept head and KeptBaseSHA its recorded item base when the kept
 	// work was replayed onto the moved trunk; HeadSHA and BaseSHA are then the replay.
@@ -170,6 +171,7 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 		baseErr := exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", c.BaseSHA+"^{commit}").Run()
 		headErr := exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", c.HeadSHA+"^{commit}").Run()
 		c.Available = baseErr == nil && headErr == nil
+		c.CommitsLost = !c.Available
 	}
 	return c
 }
@@ -193,6 +195,8 @@ func retryCandidateBrief(c *RetryCandidate) string {
 	}
 	if c.Available {
 		fmt.Fprintf(&b, "This retry starts from candidate %s with original item base %s. Recheck or repair this work; a new code commit is not required when the recorded findings can be answered by evidence.\n", c.HeadSHA, c.BaseSHA)
+	} else if c.CommitsLost {
+		fmt.Fprintf(&b, "The previous candidate commits are unreadable (recorded head: %s; original base: %s).\n", c.HeadSHA, c.BaseSHA)
 	} else if c.HeadSHA != "" && c.HeadSHA == c.BaseSHA {
 		b.WriteString("The previous run left no candidate commit. This retry starts fresh from the current trunk with the recorded hold and the operator's retry reason.\n")
 	} else {

@@ -88,6 +88,8 @@ const (
 	ReasonConflictExhausted         = "conflict-exhausted"
 	ReasonItemUnstagleable          = "item-unstagleable"
 	ReasonStagingFailed             = "staging-failed"
+	ReasonLandRecordMissing         = "land-record-missing"
+	ReasonCandidateLost             = "candidate-lost"
 )
 
 // Item and lane states read by drain.

@@ -48,6 +48,8 @@ var Rules = map[string]Rule{
 	// what it answered, an Externalf from Steps.Gate), and holds recorded before 2026-11-18.
 	"gate-harness-error":          {"needs you", "gate", "diagnose the gate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"},
 	"land-harness-error":          {"needs you", "land", "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"},
+	"land-record-missing":         {"needs you", "land", "repair the land program so it writes its record and lock observation, then tillr drain clear-fault; or tillr drain retry naming the held run, which supersedes its candidate"},
+	"candidate-lost":              {"needs you", "lane", "restore the missing commits or start fresh with tillr drain retry"},
 	"pack-sync-failed":            {"needs you", "lane", "supersede the candidate with tillr drain retry naming the held run, or fix the mirror regeneration error, then tillr drain clear-fault"},
 	"host-boundary-violation":     {"needs you", "fence", "inspect the recorded violation and clear the fault"},
 	"candidate-record-mismatch":   {"needs you", "lane", "restore the recorded candidate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"},

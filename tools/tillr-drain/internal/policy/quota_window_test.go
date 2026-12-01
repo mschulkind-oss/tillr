@@ -1,13 +1,16 @@
 package policy
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestRefusedWindowRequiresPinnedHeaderAndRefusal(t *testing.T) {
@@ -55,5 +58,63 @@ func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 	kind, fraction, reset, ok := RefusedWindow(rec)
 	if !ok || kind != "five_hour" || fraction != 1.02 || !reset.Equal(time.Unix(1795128600, 0).UTC()) {
 		t.Fatalf("RefusedWindow = (%q, %v, %v, %v), want (five_hour, 1.02, %v, true)", kind, fraction, reset, ok, time.Unix(1795128600, 0).UTC())
+	}
+}
+
+func TestRecordBackendWindowRaisesUnknownBackendStateAlarm(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		write bool
+		body  string
+	}{
+		{name: "unreadable", write: false},
+		{name: "headerless", write: true, body: "rate limit kind: five_hour\nstatus: rejected\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			storePath := filepath.Join(dir, "store.db")
+			s, err := store.Open(ctx, storePath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reportPath := filepath.Join(dir, "report.md")
+			if tc.write {
+				if err := os.WriteFile(reportPath, []byte(tc.body), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exit := 1
+			rec := run.Record{
+				RunID:        "run-1",
+				Backend:      "pi",
+				State:        run.StateExited,
+				ExitCode:     &exit,
+				ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+			}
+			if err := RecordBackendWindow(ctx, storePath, func() time.Time { return now }, rec, nil, nil); err != nil {
+				t.Fatalf("RecordBackendWindow: %v", err)
+			}
+			r, err := store.OpenRead(ctx, storePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			var active []alarms.Alarm
+			if err := r.ReadTx(ctx, func(rd *store.Reader) error {
+				var err error
+				active, err = alarms.Read(rd, now, nil)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if len(active) != 1 || active[0].Kind != alarms.UnknownBackendState || active[0].Backend != "pi" {
+				t.Fatalf("alarms = %+v, want one %s alarm for pi", active, alarms.UnknownBackendState)
+			}
+		})
 	}
 }

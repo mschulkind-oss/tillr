@@ -146,7 +146,7 @@ func writeFaceLandStub(t *testing.T, dir, root, storePath string) string {
 	t.Helper()
 	return writeExecScript(t, dir, "land.sh", fmt.Sprintf(`
 python3 - %q %q "$@" <<'PY'
-import sqlite3, subprocess, sys
+import json, sqlite3, subprocess, sys
 root, db = sys.argv[1], sys.argv[2]
 args = sys.argv[3:]
 def flag(name):
@@ -168,6 +168,21 @@ cur.execute(
 )
 con.commit()
 con.close()
+print(json.dumps({
+    "record_version": 1,
+    "kind": "land",
+    "id": "1",
+    "producer": {"system": "tillr", "utility": "tillr-land", "version": "test"},
+    "created_at": "2026-11-15T00:00:00Z",
+    "payload": {
+        "result": "landed",
+        "trunk_after": trunk,
+        "lock_observation": {
+            "run_id": run_id,
+            "events": [{"kind": "acquired", "at_ns": 1}, {"kind": "released", "at_ns": 2}],
+        },
+    },
+}))
 PY
 `, root, storePath))
 }

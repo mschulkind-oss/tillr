@@ -55,7 +55,11 @@ func selectSeatDispatch(tx *store.Tx, d *Decision, p *Policy, shut map[string]bo
 	if d.Designer != nil {
 		adapter := ""
 		if d.Designer.Backend != "" {
-			adapter = resolveAdapterPath(p.Root, p.Backends[d.Designer.Backend].Adapter)
+			var err error
+			adapter, err = resolveAdapterPath(p.Root, p.Backends[d.Designer.Backend].Adapter)
+			if err != nil {
+				return false, Usagef("%v", err)
+			}
 		}
 		var holdReason string
 		d.DesignerSessionID, d.DesignerReason, holdReason = chooseDesignerChecked(d.Designer, d.RunRequest, at, adapter)

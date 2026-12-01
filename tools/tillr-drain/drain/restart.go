@@ -49,10 +49,14 @@ func (l *Loop) restarter() *restart.Restarter {
 			return err
 		}
 	}
-	return &restart.Restarter{Store: l.cfg.Store, Role: restart.RoleDrain,
+	rs, err := restart.NewRestarter(restart.Restarter{Store: l.cfg.Store, Role: restart.RoleDrain,
 		Running:    restart.Build{Line: l.build.String(), Digest: l.build.Digest},
 		Executable: rc.Executable, Disk: DiskDigest, Check: check,
-		Candidate: restart.LauncherCandidate(rc.Executable), Now: l.cfg.Now}
+		Candidate: restart.LauncherCandidate(rc.Executable), Now: l.cfg.Now})
+	if err != nil {
+		panic(err)
+	}
+	return rs
 }
 
 func (l *Loop) publishDrainBuild(ctx context.Context) error {

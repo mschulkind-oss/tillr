@@ -257,3 +257,23 @@ func TestFrontEndBuildFailureRefusesAndLeavesLiveUntouched(t *testing.T) {
 		t.Fatal("rolled stamp written after failure")
 	}
 }
+
+func TestRollCommitFailsWhenWebDistIndexIsAbsent(t *testing.T) {
+	root, live, _, _, git := webFixture(t)
+	if err := os.RemoveAll(filepath.Join(root, WebDir)); err != nil {
+		t.Fatal(err)
+	}
+	git("commit", "-qam", "remove web package")
+	tip := git("rev-parse", "HEAD")
+	rec := &webRun{}
+	status, err := RollCommit(root, live, tip, true, filepath.Join(root, ".tillr", "state.db"), webDeps(rec, false))
+	if status == 0 || err == nil {
+		t.Fatalf("RollCommit = (%d, %v), want failure when web/dist/index.html is absent", status, err)
+	}
+	if !strings.Contains(err.Error(), "web/dist/index.html") {
+		t.Fatalf("error = %v, want mention of web/dist/index.html", err)
+	}
+	if rec.viewBuilt {
+		t.Fatal("tillr-view build ran despite missing web/dist/index.html")
+	}
+}

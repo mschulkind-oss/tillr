@@ -429,7 +429,10 @@ func CheckAdapterCompaction(root, adapter string) error {
 	if adapter == "" {
 		return nil
 	}
-	resolved := ResolveAdapterPath(root, adapter)
+	resolved, err := ResolveAdapterPath(root, adapter)
+	if err != nil {
+		return drainmodel.Usagef("resolving adapter path %s: %v", adapter, err)
+	}
 	if resolved == adapter && !filepath.IsAbs(adapter) && !strings.ContainsRune(adapter, filepath.Separator) {
 		if found, err := setupcheck.CheckAdapter(root, adapter); err == nil {
 			resolved = found
@@ -496,30 +499,32 @@ const relBackendsPrefix = "tools/tillr-run/backends/"
 // with no tools/tillr-run finds the installed adapter and its side files. Bare
 // command names (no path separator) are left for PATH lookup, and absolute
 // paths are returned unchanged.
-func ResolveAdapterPath(root, adapter string) string {
+func ResolveAdapterPath(root, adapter string) (string, error) {
 	if root == "" || adapter == "" || filepath.IsAbs(adapter) || !strings.ContainsRune(adapter, filepath.Separator) {
-		return adapter
+		return adapter, nil
 	}
-	base := root
-	if absRoot, err := filepath.Abs(root); err == nil {
-		base = absRoot
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolving working directory for root %q: %w", root, err)
 	}
-	rootPath := filepath.Join(base, adapter)
+	rootPath := filepath.Join(absRoot, adapter)
 	if _, err := os.Stat(rootPath); err == nil {
-		return rootPath
+		return rootPath, nil
 	}
 	clean := filepath.ToSlash(filepath.Clean(adapter))
 	if rest, ok := strings.CutPrefix(clean, relBackendsPrefix); ok && rest != "" {
 		if backendsDir, err := run.ResolveBackendsDir(); err == nil {
-			return filepath.Join(backendsDir, filepath.FromSlash(rest))
+			return filepath.Join(backendsDir, filepath.FromSlash(rest)), nil
 		}
 	}
-	return rootPath
+	return rootPath, nil
 }
 
 func (p Policy) Request(itemID, laneID, runID, backendName string) *run.Request {
 	backend := p.Backends[backendName]
-	backend.Adapter = ResolveAdapterPath(p.Root, backend.Adapter)
+	if resolved, err := ResolveAdapterPath(p.Root, backend.Adapter); err == nil {
+		backend.Adapter = resolved
+	}
 	request := backend.Request(itemID, laneID, runID, backendName)
 	return &request
 }

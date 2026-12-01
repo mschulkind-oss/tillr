@@ -168,7 +168,10 @@ func (s *ProcessSteps) Run(ctx context.Context, req run.Request) (run.Record, st
 		return run.Record{}, "", Usagef("ProcessSteps.Run requires LaneRoot")
 	}
 	if len(req.Command) > 0 && req.Backend != "command" && s.Root != "" {
-		resolved := resolveAdapterPath(s.Root, req.Command[0])
+		resolved, err := resolveAdapterPath(s.Root, req.Command[0])
+		if err != nil {
+			return run.Record{}, "", err
+		}
 		if resolved != req.Command[0] {
 			req.Command = append([]string{resolved}, req.Command[1:]...)
 		}
@@ -1322,7 +1325,7 @@ func (s *ProcessSteps) Land(ctx context.Context, candidate Candidate) (LandOutco
 		return LandOutcome{}, Externalf("the land program answered exit %d for %s%s", code, candidate.ItemID, stderrReason(span))
 	}
 	if strings.TrimSpace(out) == "" {
-		return outcome, nil
+		return LandOutcome{}, fmt.Errorf("%w: the land program wrote no record for %s", errLandRecordMissing, candidate.ItemID)
 	}
 	env, err := record.Decode([]byte(out))
 	if err != nil {

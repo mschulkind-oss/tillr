@@ -78,6 +78,12 @@
     "mover": "inspect the named node and escaped path, then authorize a retry"
   },
   {
+    "reason": "candidate-lost",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "restore the missing commits or start fresh with tillr drain retry"
+  },
+  {
     "reason": "candidate-no-op",
     "class": "needs a cause",
     "where": "lane",
@@ -358,6 +364,12 @@
     "class": "needs you",
     "where": "land",
     "mover": "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"
+  },
+  {
+    "reason": "land-record-missing",
+    "class": "needs you",
+    "where": "land",
+    "mover": "repair the land program so it writes its record and lock observation, then tillr drain clear-fault; or tillr drain retry naming the held run, which supersedes its candidate"
   },
   {
     "reason": "land-refused",

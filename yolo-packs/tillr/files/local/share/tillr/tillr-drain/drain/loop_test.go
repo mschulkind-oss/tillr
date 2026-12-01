@@ -374,6 +374,16 @@ func fixtureAt(t *testing.T, path string, records ...string) {
 // always records real step calls, not startup help discovery. It models a legacy
 // step with harmless help but no parse-only support.
 func always(t *testing.T, name string, code int) string {
+	if name == "land" && (code == 0 || code == 1) {
+		result := "landed"
+		if code == 1 {
+			result = "refused"
+		}
+		body := "[ \"$1\" = --help ] && exit 0\n" + counting +
+			"run_id=''\nprev=''\nfor arg in \"$@\"; do\n  if [ \"$prev\" = --run-id ]; then run_id=$arg; fi\n  prev=$arg\ndone\n" +
+			fmt.Sprintf("printf '{\"record_version\":1,\"kind\":\"land\",\"id\":\"1\",\"producer\":{\"system\":\"tillr\",\"utility\":\"tillr-land\",\"version\":\"test\"},\"created_at\":\"2026-11-15T00:00:00Z\",\"payload\":{\"result\":%q,\"lock_observation\":{\"run_id\":\"%%s\",\"events\":[{\"kind\":\"acquired\",\"at_ns\":1},{\"kind\":\"released\",\"at_ns\":2}]}}}\\n' \"$run_id\"\nexit %d", result, code)
+		return stub(t, name, body)
+	}
 	return stub(t, name, "[ \"$1\" = --help ] && exit 0\n"+counting+"exit "+strconv.Itoa(code))
 }
 

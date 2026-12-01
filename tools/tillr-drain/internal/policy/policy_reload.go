@@ -98,6 +98,11 @@ func ReadPolicyContent(ref string) (*Policy, []byte, string, error) {
 func EffectivePolicy(root, ref string) (*Policy, error) {
 	withRoot := func(p *Policy, err error) (*Policy, error) {
 		if err == nil && p != nil && root != "" {
+			for _, name := range BackendNames(p.Backends) {
+				if _, resErr := ResolveAdapterPath(root, p.Backends[name].Adapter); resErr != nil {
+					return nil, drainmodel.Usagef("the policy's backend %q: %v", name, resErr)
+				}
+			}
 			p.Root = root
 		}
 		return p, err

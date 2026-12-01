@@ -370,6 +370,15 @@ type Restarter struct {
 	Now   func() time.Time
 }
 
+// NewRestarter constructs a Restarter, refusing to build one without a Check callback.
+func NewRestarter(rs Restarter) (*Restarter, error) {
+	if rs.Check == nil {
+		return nil, errors.New("restarter requires a Check callback")
+	}
+	copy := rs
+	return &copy, nil
+}
+
 func (rs *Restarter) now() time.Time {
 	if rs.Now != nil {
 		return rs.Now().UTC()
@@ -422,6 +431,9 @@ func (rs *Restarter) record(ctx context.Context, answer Answer) error {
 // and the replacement answers `restarted` (Adopt), so a failed exec leaves nothing wrongly
 // answered.
 func (rs *Restarter) Settle(ctx context.Context) (request Request, replace bool, err error) {
+	if rs.Check == nil {
+		return Request{}, false, errors.New("restarter requires a Check callback")
+	}
 	for {
 		state, err := rs.state(ctx)
 		if err != nil || len(state.Pending) == 0 {
@@ -455,7 +467,7 @@ func (rs *Restarter) Settle(ctx context.Context) (request Request, replace bool,
 			answer = &Answer{RequestID: newest.ID, Answer: AnswerRefused, FromBuild: from, ToBuild: "unreadable", Detail: "cannot read the binary at " + candidate}
 		case disk == rs.Running.Digest:
 			answer = &Answer{RequestID: newest.ID, Answer: AnswerAlreadyCurrent, FromBuild: from, ToBuild: from}
-		case rs.Check != nil:
+		default:
 			if checkErr := rs.Check(ctx, candidate); checkErr != nil {
 				answer = &Answer{RequestID: newest.ID, Answer: AnswerRefused, FromBuild: from, ToBuild: "digest " + shortDigest(disk), Detail: oneLine(checkErr.Error())}
 			}
@@ -549,6 +561,9 @@ func (rs *Restarter) pinnedPath() string {
 // Replace execs the pinned binary over this process: the same process id and arguments.
 // It refuses with ErrSuperseded when a newer request has arrived since Settle chose.
 func (rs *Restarter) Replace(ctx context.Context, request Request, argv []string, exec func(string, []string, []string) error) error {
+	if rs.Check == nil {
+		return errors.New("restarter requires a Check callback")
+	}
 	if exec == nil {
 		exec = syscall.Exec
 	}
@@ -563,10 +578,8 @@ func (rs *Restarter) Replace(ctx context.Context, request Request, argv []string
 		if rs.checkedDigest == "" {
 			return fmt.Errorf("cannot read the binary at %s", rs.pinnedPath())
 		}
-		if rs.Check != nil {
-			if err := rs.Check(ctx, rs.pinnedPath()); err != nil {
-				return err
-			}
+		if err := rs.Check(ctx, rs.pinnedPath()); err != nil {
+			return err
 		}
 		if latest, err := rs.newest(ctx); err != nil {
 			return err

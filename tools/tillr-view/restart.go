@@ -199,7 +199,7 @@ func (sv *serving) watch(ctx context.Context) {
 	exe = strings.TrimSuffix(exe, " (deleted)")
 	exe = restart.InvokedExecutable(os.Args[0], exe, exec.LookPath)
 	build := srv.build
-	rs := &restart.Restarter{
+	rs, err := restart.NewRestarter(restart.Restarter{
 		Store: srv.storePath, Role: restart.RoleView,
 		Running:    restart.Build{Line: build.String(), Digest: build.Digest},
 		Executable: exe, Disk: restart.FileDigest, Candidate: restart.LauncherCandidate(exe),
@@ -214,6 +214,10 @@ func (sv *serving) watch(ctx context.Context) {
 			}
 			return errors.New(strings.TrimSpace(string(out)))
 		},
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-view serve: %v\n", err)
+		return
 	}
 	if adopted, err := rs.Adopt(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "tillr-view serve: recording the restart answer: %v\n", err)

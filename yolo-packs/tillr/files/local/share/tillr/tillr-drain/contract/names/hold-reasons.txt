@@ -11,6 +11,7 @@ backend-window
 blocked
 blocker-landing-not-on-trunk
 boundary-scope-escape
+candidate-lost
 candidate-no-op
 candidate-record-incomplete
 candidate-record-mismatch
@@ -58,6 +59,7 @@ judge-defective-close-refused
 judge-defective-evidence-mismatch
 judge-unreadable
 land-harness-error
+land-record-missing
 land-refused
 landing-reverted
 lane-branch-held

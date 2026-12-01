@@ -65,6 +65,13 @@ func TestOperatorRetryRestoresObstacleCandidate(t *testing.T) {
 			runGit(t, target, "reset", "--hard", tip)
 			l.cfg.Stage = &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: l.cfg.Now}
 			d = mustPlan(t, l)[0].decision
+			if state == "missing" {
+				missingHead := strings.Repeat("b", 40)
+				if d.Action != ActionHold || !strings.HasPrefix(d.Reason, ReasonCandidateLost+": ") || !strings.Contains(d.Reason, missingHead) || !strings.Contains(d.Reason, base) {
+					t.Fatalf("missing candidate decision = %+v, want hold %s naming %s and %s", d, ReasonCandidateLost, missingHead, base)
+				}
+				return
+			}
 			available := state == "recorded head" || state == "legacy pin"
 			if d.Action != ActionRetry || d.RetryCandidate == nil || d.RetryCandidate.Available != available {
 				t.Fatalf("retry: %+v candidate=%+v", d, d.RetryCandidate)

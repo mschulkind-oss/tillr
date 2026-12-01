@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -20,19 +22,31 @@ import (
 // Only the pinned report's header supplies window facts. In particular the footer
 // tail can exclude the header, and the model's body cannot invent a window.
 func RefusedWindow(rec run.Record) (kind string, fraction float64, reset time.Time, ok bool) {
+	kind, fraction, reset, ok, _ = readRefusedWindow(rec)
+	return kind, fraction, reset, ok
+}
+
+func readRefusedWindow(rec run.Record) (kind string, fraction float64, reset time.Time, ok bool, err error) {
 	if rec.State != run.StateExited || rec.ExitCode == nil || *rec.ExitCode == 0 || *rec.ExitCode == AdapterWallExit {
-		return
+		return "", 0, time.Time{}, false, nil
 	}
-	var body []byte
+	var reportRef string
 	for _, ref := range rec.ArtifactRefs {
 		if ref.Kind == "report" {
-			body, _ = os.ReadFile(ref.Ref)
+			reportRef = ref.Ref
 			break
 		}
 	}
+	if reportRef == "" {
+		return "", 0, time.Time{}, false, nil
+	}
+	body, readErr := os.ReadFile(reportRef)
+	if readErr != nil {
+		return "", 0, time.Time{}, false, fmt.Errorf("reading refused-run report %s: %w", reportRef, readErr)
+	}
 	headerText, _, delimited := strings.Cut(string(body), "\n---\n")
 	if !delimited || !strings.HasPrefix(headerText, "# run report\n") {
-		return
+		return "", 0, time.Time{}, false, fmt.Errorf("refused-run report %s lacks a run report header", reportRef)
 	}
 	header := map[string]string{}
 	for _, line := range strings.Split(headerText, "\n") {
@@ -43,24 +57,39 @@ func RefusedWindow(rec run.Record) (kind string, fraction float64, reset time.Ti
 	}
 	kind = header["rate limit kind"]
 	if kind == "" || kind == "unknown" || header["status"] != "rejected" {
-		return
+		return kind, 0, time.Time{}, false, nil
 	}
-	fraction, err := strconv.ParseFloat(header["fraction"], 64)
-	if err != nil || math.IsNaN(fraction) || math.IsInf(fraction, 0) || fraction < 0 {
-		return kind, 0, time.Time{}, false
+	fraction, parseErr := strconv.ParseFloat(header["fraction"], 64)
+	if parseErr != nil || math.IsNaN(fraction) || math.IsInf(fraction, 0) || fraction < 0 {
+		return kind, 0, time.Time{}, false, nil
 	}
-	seconds, err := strconv.ParseInt(header["reset"], 10, 64)
-	if err != nil || seconds <= 0 || seconds > math.MaxInt64/1000 {
-		return kind, fraction, time.Time{}, false
+	seconds, parseErr := strconv.ParseInt(header["reset"], 10, 64)
+	if parseErr != nil || seconds <= 0 || seconds > math.MaxInt64/1000 {
+		return kind, fraction, time.Time{}, false, nil
 	}
-	return kind, fraction, time.Unix(seconds, 0).UTC(), true
+	return kind, fraction, time.Unix(seconds, 0).UTC(), true, nil
 }
 
 func RecordBackendWindow(ctx context.Context, storePath string, now func() time.Time, rec run.Record, policies []*Policy, pausePeers func(*store.Tx, string, string) error) error {
 	if rec.Backend == "command" {
 		return nil
 	}
-	kind, fraction, reset, ok := RefusedWindow(rec)
+	kind, fraction, reset, ok, reportErr := readRefusedWindow(rec)
+	if reportErr != nil {
+		s, err := store.Open(ctx, storePath, true)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		payload := struct {
+			Backend string `json:"backend"`
+			RunID   string `json:"run_id"`
+			Detail  string `json:"detail"`
+		}{Backend: rec.Backend, RunID: rec.RunID, Detail: reportErr.Error()}
+		return s.WriteTx(ctx, func(tx *store.Tx) error {
+			return runhistory.AppendEffectOn(tx, alarms.UnknownBackendStateKind, "backend", rec.Backend, payload, now())
+		})
+	}
 	if !ok || !reset.After(now()) {
 		return nil
 	}

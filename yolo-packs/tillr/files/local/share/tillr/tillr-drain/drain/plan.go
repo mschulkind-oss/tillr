@@ -2367,6 +2367,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			decision.SupersedesRunID = retry.supersedesRunID
 			decision.RunRequest = p.requestForItem(item, lane, attempt.backend)
 			decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, retry.supersedesRunID)
+			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {
+				decision.Action = ActionHold
+				decision.Reason = fmt.Sprintf("%s: candidate commits unreadable (head %s, base %s)", ReasonCandidateLost, decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
+				decision.From = "held"
+				decision.To = ""
+				decision.SelectSeat = false
+				decision.RunRequest = nil
+				decision.RetryCandidate = nil
+				return decision
+			}
 			if retriedVerify != nil {
 				// The build step runs with the findings, and the nodes before it are
 				// carried rather than planned again.
@@ -2402,6 +2412,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 				if prior := p.inputDecision(returned.RunID); prior.SupersedesRunID != "" {
 					decision.RetryCandidate = p.operatorRetryCandidate(item.ItemID, prior.SupersedesRunID)
 				}
+			}
+			if decision.RetryCandidate != nil && decision.RetryCandidate.CommitsLost {
+				decision.Action = ActionHold
+				decision.Reason = fmt.Sprintf("%s: candidate commits unreadable (head %s, base %s)", ReasonCandidateLost, decision.RetryCandidate.HeadSHA, decision.RetryCandidate.BaseSHA)
+				decision.From = "held"
+				decision.To = ""
+				decision.SelectSeat = false
+				decision.RunRequest = nil
+				decision.RetryCandidate = nil
+				return decision
 			}
 			decision.Returned = returned
 			decision.Reason = ReasonReturned
@@ -2442,7 +2462,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		chosen := pickDesigner(item.Designer, item.Designers, decision.RunRequest)
 		previousAdapter := ""
 		if chosen != nil && p.policy != nil {
-			previousAdapter = resolveAdapterPath(p.policy.Root, p.policy.Backends[chosen.Backend].Adapter)
+			resolved, err := resolveAdapterPath(p.policy.Root, p.policy.Backends[chosen.Backend].Adapter)
+			if err != nil {
+				decision.Action = ActionHold
+				decision.Reason = ReasonSettleFailed + ": " + err.Error()
+				decision.To = ""
+				decision.SelectSeat = false
+				decision.RunRequest = nil
+				return decision
+			}
+			previousAdapter = resolved
 		}
 		decision.Designer = chosen
 		var holdReason string

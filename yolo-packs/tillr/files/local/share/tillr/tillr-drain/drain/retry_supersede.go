@@ -43,6 +43,7 @@ var supersededByRetry = map[string]bool{
 	ReasonGateStalled:       true,
 	ReasonCandidateMismatch: true,
 	ReasonLandHarnessError:  true,
+	ReasonLandRecordMissing: true,
 }
 
 type candidateSuperseded struct {

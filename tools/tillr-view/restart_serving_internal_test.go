@@ -35,7 +35,18 @@ func fixtureRestarter(t *testing.T) (*restart.Restarter, restart.Request) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &restart.Restarter{Store: store, Role: restart.RoleView, Running: restart.Build{Line: "old", Digest: "old"}, Executable: "/x", Disk: func(string) string { return "new" }}, request
+	rs, err := restart.NewRestarter(restart.Restarter{
+		Store:      store,
+		Role:       restart.RoleView,
+		Running:    restart.Build{Line: "old", Digest: "old"},
+		Executable: "/x",
+		Disk:       func(string) string { return "new" },
+		Check:      func(context.Context, string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rs, request
 }
 
 func get(addr string) error {

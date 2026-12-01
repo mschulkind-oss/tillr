@@ -59,7 +59,11 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 	rc := newRepeatedCall(d, rec)
 	var head string
 	if !l.nonLanding {
-		head = l.headOf(ctx, d.LaneID)
+		var err error
+		head, err = l.headOfErr(ctx, d.LaneID)
+		if err != nil {
+			return &runPinError{Ref: pinRef(rec.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", d.LaneID, err)}
+		}
 		if err := l.preserveWork(ctx, d.LaneID, rec.RunID, rc.Describe()); err != nil {
 			if stop := l.retainUnpreserved(ctx, d.LaneID, rec.RunID, head, err); stop != "" {
 				return retainedAfter(d.LaneID, stop)
