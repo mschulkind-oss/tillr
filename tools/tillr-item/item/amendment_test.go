@@ -243,10 +243,10 @@ func TestRecordAmendmentRefusals(t *testing.T) {
 		{"quote not in words", "quote-mismatch", func(m map[string]any) {
 			m["readings"] = []map[string]string{{"quote": "Every gate run", "reading": "x"}}
 		}},
-		{"defers a case", "deferral-not-built", func(m map[string]any) {
+		{"defers without remaining_followup", "remaining-followup-required", func(m map[string]any) {
 			m["deferred_cases"] = []map[string]string{{"label": "a", "case_text": "x"}}
 		}},
-		{"moves a criterion", "deferral-not-built", func(m map[string]any) {
+		{"moves a criterion to unknown followup", "criterion-followup", func(m map[string]any) {
 			m["criteria"] = map[string]any{"c5": map[string]string{"action": "move", "followup": "a"}}
 		}},
 		{"changes a standard criterion", "criterion-standard", func(m map[string]any) {

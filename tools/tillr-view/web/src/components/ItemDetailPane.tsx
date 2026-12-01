@@ -554,7 +554,15 @@ export function ItemDetailPane({
                     <ul>
                       {am.replaced_criteria.map((rc) => (
                         <li key={rc.criterion_id}>
-                          <strong>{rc.criterion_id}</strong> <em>*replaced*</em> — Old: <span>{rc.old_text}</span> · New: <span>{rc.new_text}</span> · Reason: {rc.reason}
+                          {rc.action === "move" ? (
+                            <>
+                              <strong>{rc.criterion_id}</strong> <em>*moved*</em> → <code>{rc.followup_id}</code> — {rc.old_text} · Reason: {rc.reason}
+                            </>
+                          ) : (
+                            <>
+                              <strong>{rc.criterion_id}</strong> <em>*replaced*</em> — Old: <span>{rc.old_text}</span> · New: <span>{rc.new_text}</span> · Reason: {rc.reason}
+                            </>
+                          )}
                         </li>
                       ))}
                     </ul>
@@ -569,6 +577,61 @@ export function ItemDetailPane({
                   {nc.no_change_reason ? <>: {nc.no_change_reason}</> : null}
                 </article>
               ))}
+            </section>
+          ) : null}
+          {item.deferral_summary ? (
+            <section className="section" aria-label="Deferred cases">
+              <div className="section__head">
+                <h2 className="section__title">Deferred cases</h2>
+                {item.deferral_summary.summary ? (
+                  <span className="section__note chip">{item.deferral_summary.summary}</span>
+                ) : null}
+              </div>
+              {item.deferral_summary.needs_owner ? (
+                <p className="blocked-reason">
+                  <strong>Needs owner</strong>: one or more deferred follow-ups were closed without an owner release.
+                </p>
+              ) : null}
+              <ul>
+                {item.deferral_summary.cases.map((dc) => (
+                  <li key={dc.label}>
+                    <strong>{dc.label}</strong> ({dc.followup_id}, {dc.state || "unknown"})
+                    {dc.is_remaining ? " [remaining]" : ""}: {dc.case_text}
+                    {dc.needs_owner ? <> · <strong>needs owner (closed without owner release)</strong></> : null}
+                    {dc.released ? <> · released by owner: {dc.owner_words}</> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {item.deferred_from ? (
+            <section className="section" aria-label="Deferred from">
+              <div className="section__head">
+                <h2 className="section__title">Deferred from</h2>
+                <span className="section__note chip">{item.deferred_from.origin_item_id}</span>
+              </div>
+              <p>
+                Origin request: <strong>{item.deferred_from.origin_item_id}</strong>
+                {item.deferred_from.origin_title ? <> ({item.deferred_from.origin_title})</> : null}
+                {" · "}case <code>{item.deferred_from.label}</code>: {item.deferred_from.case_text}
+              </p>
+              {item.deferred_from.needs_owner ? (
+                <p className="blocked-reason">
+                  <strong>Needs owner</strong>: closed without an owner release (<code>tillr item release-deferred {detail.item_id} --owner-words ...</code>).
+                </p>
+              ) : null}
+              {item.deferred_from.released ? (
+                <p>Released by owner: {item.deferred_from.owner_words}</p>
+              ) : null}
+              {item.amendment_gaps?.length ? (
+                <ul>
+                  {item.amendment_gaps.map((g) => (
+                    <li key={g.gap_id}>
+                      Gap from {g.item_id} ({g.followup_label}): {g.case} ({g.evidence.join(", ")})
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
             </section>
           ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}

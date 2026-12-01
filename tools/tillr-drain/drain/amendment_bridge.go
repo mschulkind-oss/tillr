@@ -44,6 +44,9 @@ var (
 	rewriteBriefCriteria        = amendment.BriefCriteria
 	rewriteBriefFacts           = amendment.BriefFacts
 	rewriteBriefSettled         = amendment.BriefSettled
+	readDeferralSummaries       = amendment.ReadDeferralSummariesForItems
+	readDeferralOrigins         = amendment.ReadDeferralOriginsForItems
+	formatAmendmentGapsBrief    = amendment.FormatAmendmentGapsBrief
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {

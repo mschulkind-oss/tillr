@@ -382,6 +382,9 @@ A filed request whose words are hard to deliver as written is not edited. `tillr
 records an operator's call for an amendment (flaws are listed in `config/tillr/request-flaws.json`);
 the design seat answers it, the saved words stay byte for byte, and `tillr item show` lists each
 `amendment` (newest first, with replaced criteria's old and new text) and every `rewrite_call`.
+A deferred follow-up closed without an owner release surfaces as needing the owner until
+`tillr item release-deferred <followup-id> --owner-words <dated-verbatim-quote> --store <path>`
+records the owner's release.
 
 ### Take a review batch by hand
 

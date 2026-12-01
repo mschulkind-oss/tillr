@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -869,18 +870,20 @@ func summarizeRun(r storeRun) runSummary {
 // carried beside the order it produced: a client told the order and not the token could
 // not say where the next item goes.
 type itemView struct {
-	Kind           string         `json:"kind,omitempty"`
-	ItemID         string         `json:"item_id"`
-	Title          string         `json:"title"`
-	Place          int            `json:"place,omitempty"`
-	Projected      itemProjection `json:"projected_state"`
-	UpdatedAtMS    int64          `json:"updated_at_ms"`
-	CostUSD        *float64       `json:"cost_usd"`
-	LatestDecision *dispatchView  `json:"latest_decision"`
-	LatestRun      *runSummary    `json:"latest_run"`
-	BlockedBy      []string       `json:"blocked_by"`
-	SplitProgress  string         `json:"split_progress,omitempty"`
-	SplitPart      *whySplitPart  `json:"split_part,omitempty"`
+	Kind            string               `json:"kind,omitempty"`
+	ItemID          string               `json:"item_id"`
+	Title           string               `json:"title"`
+	Place           int                  `json:"place,omitempty"`
+	Projected       itemProjection       `json:"projected_state"`
+	UpdatedAtMS     int64                `json:"updated_at_ms"`
+	CostUSD         *float64             `json:"cost_usd"`
+	LatestDecision  *dispatchView        `json:"latest_decision"`
+	LatestRun       *runSummary          `json:"latest_run"`
+	BlockedBy       []string             `json:"blocked_by"`
+	SplitProgress   string               `json:"split_progress,omitempty"`
+	SplitPart       *whySplitPart        `json:"split_part,omitempty"`
+	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
+	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
 }
 
 // snapshotData is the two-item drain view: every item projected, with its runs and the
@@ -1311,6 +1314,10 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		if sp, ok := splitParts[it.ItemID]; ok {
 			view.SplitPart = sp
 		}
+		if sum, orig, derr := readItemDeferrals(r, it.ItemID); derr == nil {
+			view.DeferralSummary = sum
+			view.DeferredFrom = orig
+		}
 		out.Items = append(out.Items, view)
 	}
 	out.Counts = counts
@@ -1623,10 +1630,13 @@ type itemData struct {
 	Split          *itemSplitView      `json:"split,omitempty"`
 	// RequestWords and FiledBy are a filed request's own words and who filed it; a
 	// document-backed item carries neither.
-	RequestWords string            `json:"request_words,omitempty"`
-	FiledBy      string            `json:"filed_by,omitempty"`
-	Amendments   []amendmentView   `json:"amendments,omitempty"`
-	RewriteCalls []rewriteCallView `json:"rewrite_calls,omitempty"`
+	RequestWords    string               `json:"request_words,omitempty"`
+	FiledBy         string               `json:"filed_by,omitempty"`
+	Amendments      []amendmentView      `json:"amendments,omitempty"`
+	RewriteCalls    []rewriteCallView    `json:"rewrite_calls,omitempty"`
+	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
+	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
+	AmendmentGaps   []amendmentGapView   `json:"amendment_gaps,omitempty"`
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
@@ -1750,6 +1760,14 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.Amendments, out.RewriteCalls, err = readItemAmendmentsAndCalls(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.DeferralSummary, out.DeferredFrom, err = readItemDeferrals(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.AmendmentGaps, err = readItemAmendmentGaps(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2595,12 +2613,27 @@ type amendmentCriterionView struct {
 	Followup string `json:"followup,omitempty"`
 }
 
+type amendmentDeferredCaseView struct {
+	Label          string `json:"label"`
+	Title          string `json:"title,omitempty"`
+	CaseText       string `json:"case_text"`
+	ExistingItemID string `json:"existing_item_id,omitempty"`
+}
+
+type amendmentRemainingView struct {
+	Label    string `json:"label"`
+	Title    string `json:"title"`
+	CaseText string `json:"case_text"`
+}
+
 type amendmentStatementView struct {
-	Reasons        []amendmentReasonView             `json:"reasons"`
-	Readings       []amendmentReadingView            `json:"readings,omitempty"`
-	Scope          []string                          `json:"scope,omitempty"`
-	Criteria       map[string]amendmentCriterionView `json:"criteria,omitempty"`
-	DesignSections []string                          `json:"design_sections,omitempty"`
+	Reasons           []amendmentReasonView             `json:"reasons"`
+	Readings          []amendmentReadingView            `json:"readings,omitempty"`
+	Scope             []string                          `json:"scope,omitempty"`
+	Criteria          map[string]amendmentCriterionView `json:"criteria,omitempty"`
+	DesignSections    []string                          `json:"design_sections,omitempty"`
+	DeferredCases     []amendmentDeferredCaseView       `json:"deferred_cases,omitempty"`
+	RemainingFollowup *amendmentRemainingView           `json:"remaining_followup,omitempty"`
 }
 
 type criterionReplacementView struct {
@@ -2608,7 +2641,62 @@ type criterionReplacementView struct {
 	Action      string `json:"action"`
 	OldText     string `json:"old_text"`
 	NewText     string `json:"new_text"`
+	FollowupID  string `json:"followup_id,omitempty"`
 	Reason      string `json:"reason"`
+}
+
+type deferredCaseStatusView struct {
+	AmendmentID string `json:"amendment_id"`
+	Label       string `json:"label"`
+	IsRemaining bool   `json:"is_remaining,omitempty"`
+	CaseText    string `json:"case_text"`
+	FollowupID  string `json:"followup_id"`
+	Existing    bool   `json:"existing,omitempty"`
+	State       string `json:"state"`
+	Landed      bool   `json:"landed,omitempty"`
+	Closed      bool   `json:"closed,omitempty"`
+	Released    bool   `json:"released,omitempty"`
+	OwnerWords  string `json:"owner_words,omitempty"`
+	ReleasedBy  string `json:"released_by,omitempty"`
+	ReleasedAt  string `json:"released_at,omitempty"`
+	NeedsOwner  bool   `json:"needs_owner,omitempty"`
+}
+
+type deferralSummaryView struct {
+	Total      int                      `json:"total"`
+	Landed     int                      `json:"landed"`
+	Released   int                      `json:"released"`
+	NeedsOwner bool                     `json:"needs_owner,omitempty"`
+	Summary    string                   `json:"summary,omitempty"`
+	Cases      []deferredCaseStatusView `json:"cases"`
+}
+
+type deferralOriginView struct {
+	OriginItemID string `json:"origin_item_id"`
+	OriginTitle  string `json:"origin_title"`
+	AmendmentID  string `json:"amendment_id"`
+	Label        string `json:"label"`
+	IsRemaining  bool   `json:"is_remaining,omitempty"`
+	CaseText     string `json:"case_text"`
+	State        string `json:"state"`
+	Released     bool   `json:"released,omitempty"`
+	OwnerWords   string `json:"owner_words,omitempty"`
+	ReleasedBy   string `json:"released_by,omitempty"`
+	ReleasedAt   string `json:"released_at,omitempty"`
+	NeedsOwner   bool   `json:"needs_owner,omitempty"`
+}
+
+type amendmentGapView struct {
+	GapID         string   `json:"gap_id"`
+	AmendmentID   string   `json:"amendment_id"`
+	ItemID        string   `json:"item_id"`
+	FollowupID    string   `json:"followup_id"`
+	FollowupLabel string   `json:"followup_label"`
+	Case          string   `json:"case"`
+	Evidence      []string `json:"evidence"`
+	EvaluatedHead string   `json:"evaluated_head"`
+	Actor         string   `json:"actor"`
+	RecordedAt    int64    `json:"recorded_at"`
 }
 
 type amendmentView struct {
@@ -2682,7 +2770,7 @@ func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView
 	repsByAmendment := map[string][]criterionReplacementView{}
 	if hasReplacements {
 		rows, err := r.Query(
-			`SELECT amendment_id, criterion_id, action, old_text, new_text, reason
+			`SELECT amendment_id, criterion_id, action, old_text, new_text, followup_id, reason
 			 FROM request_criterion_replacements WHERE item_id=? ORDER BY criterion_id`, itemID,
 		)
 		if err != nil {
@@ -2691,7 +2779,7 @@ func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView
 		for rows.Next() {
 			var aid string
 			var cr criterionReplacementView
-			if err := rows.Scan(&aid, &cr.CriterionID, &cr.Action, &cr.OldText, &cr.NewText, &cr.Reason); err != nil {
+			if err := rows.Scan(&aid, &cr.CriterionID, &cr.Action, &cr.OldText, &cr.NewText, &cr.FollowupID, &cr.Reason); err != nil {
 				rows.Close()
 				return nil, nil, err
 			}
@@ -2735,4 +2823,156 @@ func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView
 		amendments = append(amendments, a)
 	}
 	return amendments, calls, rows.Err()
+}
+
+func readItemDeferrals(r *store.Reader, itemID string) (*deferralSummaryView, *deferralOriginView, error) {
+	var hasDeferrals, hasAmendments, hasReleases bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendment_deferrals')`).Scan(&hasDeferrals); err != nil {
+		return nil, nil, err
+	}
+	if !hasDeferrals {
+		return nil, nil, nil
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendments')`).Scan(&hasAmendments); err != nil {
+		return nil, nil, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_deferred_releases')`).Scan(&hasReleases); err != nil {
+		return nil, nil, err
+	}
+
+	var sum *deferralSummaryView
+	if hasAmendments {
+		var latestID string
+		err := r.QueryRow(`SELECT amendment_id FROM request_amendments WHERE item_id=? ORDER BY seq DESC LIMIT 1`, itemID).Scan(&latestID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, nil, err
+		}
+		if latestID != "" {
+			var itemState string
+			_ = r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&itemState)
+			rows, err := r.Query(
+				`SELECT d.amendment_id, d.label, d.is_remaining, d.case_text, d.followup_id, d.existing, COALESCE(i.state, '')
+				 FROM request_amendment_deferrals d
+				 LEFT JOIN items i ON i.item_id = d.followup_id
+				 WHERE d.amendment_id=?
+				 ORDER BY d.is_remaining, d.label`, latestID,
+			)
+			if err != nil {
+				return nil, nil, err
+			}
+			var cases []deferredCaseStatusView
+			for rows.Next() {
+				var cs deferredCaseStatusView
+				var isRem, ex int
+				if err := rows.Scan(&cs.AmendmentID, &cs.Label, &isRem, &cs.CaseText, &cs.FollowupID, &ex, &cs.State); err != nil {
+					rows.Close()
+					return nil, nil, err
+				}
+				cs.IsRemaining = isRem != 0
+				cs.Existing = ex != 0
+				cs.Landed = cs.State == "landed"
+				cs.Closed = cs.State == "closed"
+				cases = append(cases, cs)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			rows.Close()
+			if len(cases) > 0 {
+				sum = &deferralSummaryView{Total: len(cases)}
+				for i := range cases {
+					c := &cases[i]
+					if hasReleases {
+						var ow, rb, ra string
+						if err := r.QueryRow(`SELECT owner_words, released_by, released_at FROM request_deferred_releases WHERE followup_id=?`, c.FollowupID).Scan(&ow, &rb, &ra); err == nil {
+							c.Released = true
+							c.OwnerWords = ow
+							c.ReleasedBy = rb
+							c.ReleasedAt = ra
+						} else if !errors.Is(err, sql.ErrNoRows) {
+							return nil, nil, err
+						}
+					}
+					if c.Landed {
+						sum.Landed++
+					} else if c.Closed {
+						if c.Released {
+							sum.Released++
+						} else {
+							c.NeedsOwner = true
+							sum.NeedsOwner = true
+						}
+					}
+				}
+				sum.Cases = cases
+				if itemState == "landed" && sum.Total > 0 && sum.Landed+sum.Released < sum.Total {
+					sum.Summary = fmt.Sprintf("landed; %d of %d deferred cases landed", sum.Landed, sum.Total)
+				}
+			}
+		}
+	}
+
+	var origin *deferralOriginView
+	var o deferralOriginView
+	var isRem int
+	err := r.QueryRow(
+		`SELECT d.item_id, COALESCE(orig.title, ''), d.amendment_id, d.label, d.is_remaining, d.case_text, COALESCE(f.state, '')
+		 FROM request_amendment_deferrals d
+		 LEFT JOIN items orig ON orig.item_id = d.item_id
+		 LEFT JOIN items f ON f.item_id = d.followup_id
+		 WHERE d.followup_id=?
+		 ORDER BY d.amendment_id DESC LIMIT 1`, itemID,
+	).Scan(&o.OriginItemID, &o.OriginTitle, &o.AmendmentID, &o.Label, &isRem, &o.CaseText, &o.State)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, err
+	}
+	if err == nil {
+		o.IsRemaining = isRem != 0
+		if hasReleases {
+			var ow, rb, ra string
+			if rerr := r.QueryRow(`SELECT owner_words, released_by, released_at FROM request_deferred_releases WHERE followup_id=?`, itemID).Scan(&ow, &rb, &ra); rerr == nil {
+				o.Released = true
+				o.OwnerWords = ow
+				o.ReleasedBy = rb
+				o.ReleasedAt = ra
+			} else if !errors.Is(rerr, sql.ErrNoRows) {
+				return nil, nil, rerr
+			}
+		}
+		if o.State == "closed" && !o.Released {
+			o.NeedsOwner = true
+		}
+		origin = &o
+	}
+	return sum, origin, nil
+}
+
+func readItemAmendmentGaps(r *store.Reader, followupID string) ([]amendmentGapView, error) {
+	var hasGaps bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendment_gaps')`).Scan(&hasGaps); err != nil {
+		return nil, err
+	}
+	if !hasGaps {
+		return nil, nil
+	}
+	rows, err := r.Query(
+		`SELECT gap_id, amendment_id, item_id, followup_id, followup_label, case_text, evidence, evaluated_head, actor, recorded_at
+		 FROM request_amendment_gaps WHERE followup_id=? ORDER BY recorded_at, gap_id`, followupID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []amendmentGapView
+	for rows.Next() {
+		var g amendmentGapView
+		var evRaw string
+		if err := rows.Scan(&g.GapID, &g.AmendmentID, &g.ItemID, &g.FollowupID, &g.FollowupLabel, &g.Case, &evRaw, &g.EvaluatedHead, &g.Actor, &g.RecordedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(evRaw), &g.Evidence)
+		out = append(out, g)
+	}
+	return out, rows.Err()
 }

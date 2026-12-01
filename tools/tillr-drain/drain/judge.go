@@ -1125,6 +1125,7 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 	var history string
 	var splitInfo *item.SplitPartInfo
 	var recordedGaps []item.RecordedSplitGap
+	var amendmentGaps []item.RecordedAmendmentGap
 	db, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -1154,6 +1155,10 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 			return err
 		}
 		recordedGaps, err = item.SplitGapsForSibling(r, c.ItemID)
+		if err != nil {
+			return err
+		}
+		amendmentGaps, err = item.AmendmentGapsForFollowup(r, c.ItemID)
 		return err
 	})
 	db.Close()
@@ -1323,6 +1328,7 @@ Never change the worker's candidate.
 		brief += splitPartJudgeBrief(splitInfo)
 	}
 	brief += splitGapsBrief(recordedGaps)
+	brief += formatAmendmentGapsBrief(amendmentGaps)
 	// A filed request's criteria judge the work against its words, so the judge reads them
 	// too, in the same byte-counted suffix the worker's brief ends with.
 	words, err := requestWordsFor(ctx, l.cfg.Store, c.ItemID)

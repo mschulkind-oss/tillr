@@ -459,9 +459,9 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 		}
 		return Amendment{}, err
 	}
-	// Deferral waits for slice s5.
-	if len(st.DeferredCases) > 0 || st.RemainingFollowup != nil {
-		return Amendment{}, Rejectionf("deferral-not-built", id, "an amendment cannot defer a case yet: deferred_cases and remaining_followup are refused until deferral is built; state the narrower scope without deferring, or write a split statement")
+	deferPlan, err := planDeferrals(r, id, st)
+	if err != nil {
+		return Amendment{}, err
 	}
 	if len(st.Reasons) == 0 {
 		return Amendment{}, Rejectionf("reason-required", id, "an amendment names at least one flaw it settles, with the evidence")
@@ -508,6 +508,7 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 		cid, oldText, newText, reason string
 	}
 	var replaced []replacement
+	var moved []movedCriterion
 	for i := range stored {
 		c := stored[i]
 		var num int
@@ -526,7 +527,11 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 		switch ac.Action {
 		case AmendActionKeep:
 		case AmendActionMove:
-			return Amendment{}, Rejectionf("deferral-not-built", id, "criterion %s cannot be moved to a follow-up yet: \"move\" is refused until deferral is built", c.CriterionID)
+			mc, err := validateMovedCriterion(id, c, ac, deferPlan)
+			if err != nil {
+				return Amendment{}, err
+			}
+			moved = append(moved, mc)
 		case AmendActionReplace:
 			if c.State != "" {
 				return Amendment{}, Rejectionf("criterion-frozen", id, "criterion %s has a recorded verdict (%s) and is frozen: criterion supersession owns that change", c.CriterionID, c.State)
@@ -606,6 +611,9 @@ func RecordAmendment(ctx context.Context, tx *store.Tx, in AmendmentInput) (Amen
 		if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id=?`, rp.newText, id, rp.cid); err != nil {
 			return Amendment{}, Internalf("replacing criterion %s: %v", rp.cid, err)
 		}
+	}
+	if err := recordDeferrals(ctx, tx, id, am.AmendmentID, words, deferPlan, moved, at); err != nil {
+		return Amendment{}, err
 	}
 	for _, cid := range callIDs {
 		if _, err := answerRewrite(ctx, tx, cid, RewriteStatusAmended, in.DesignRunID, am.AmendmentID, "", at); err != nil {
@@ -692,12 +700,13 @@ func LatestAmendmentID(r *store.Reader, itemID string) (string, error) {
 	return id, nil
 }
 
-// CriterionReplacement is a replaced criterion with both texts, as shown to a reader.
+// CriterionReplacement is a replaced or moved criterion with both texts, as shown to a reader.
 type CriterionReplacement struct {
 	CriterionID string `json:"criterion_id"`
 	Action      string `json:"action"`
 	OldText     string `json:"old_text"`
 	NewText     string `json:"new_text"`
+	FollowupID  string `json:"followup_id,omitempty"`
 	Reason      string `json:"reason"`
 }
 
@@ -725,13 +734,13 @@ func amendmentView(r *store.Reader, itemID string) ([]map[string]any, []RewriteC
 	var views []map[string]any
 	for _, a := range ams {
 		reps := []CriterionReplacement{}
-		rows, err := r.Query(`SELECT criterion_id, action, old_text, new_text, reason FROM request_criterion_replacements WHERE amendment_id=? ORDER BY criterion_id`, a.AmendmentID)
+		rows, err := r.Query(`SELECT criterion_id, action, old_text, new_text, followup_id, reason FROM request_criterion_replacements WHERE amendment_id=? ORDER BY criterion_id`, a.AmendmentID)
 		if err != nil {
 			return nil, nil, Internalf("reading replacements of %s: %v", a.AmendmentID, err)
 		}
 		for rows.Next() {
 			var c CriterionReplacement
-			if err := rows.Scan(&c.CriterionID, &c.Action, &c.OldText, &c.NewText, &c.Reason); err != nil {
+			if err := rows.Scan(&c.CriterionID, &c.Action, &c.OldText, &c.NewText, &c.FollowupID, &c.Reason); err != nil {
 				rows.Close()
 				return nil, nil, Internalf("reading a replacement of %s: %v", a.AmendmentID, err)
 			}
@@ -764,7 +773,7 @@ func addAmendmentFields(r *store.Reader, id string, fields map[string]json.RawMe
 			return err
 		}
 	}
-	return nil
+	return addDeferralFields(r, id, fields)
 }
 
 // RewriteCallEnvelope wraps a call for a face to print.

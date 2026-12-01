@@ -271,10 +271,19 @@ The design seat's amendment is written by `RecordAmendment` in one transaction i
 statement's content hash, and appends `item.request-amended`; the answer to a call appends
 `item.rewrite-answer`. It refuses a statement with no amendable reason (`F5` is a split),
 a quote not found byte for byte in the saved words, a change to a standard criterion, a
-filer criterion left out, a criterion with a recorded verdict (`criterion-frozen`) and any
-deferral (`deferred_cases`, `remaining_followup`, a `move` action), which is not built yet.
+filer criterion left out, or a criterion with a recorded verdict (`criterion-frozen`).
+An amendment may also defer named cases (`deferred_cases`, with a mandatory
+`remaining_followup` for unnamed cases) and `move` unjudged filer criteria in the same
+transaction (`request_amendment_deferrals`), filing each follow-up with the original's
+saved words followed by the deferred case (or linking an existing open item). `judge`
+accepts `deferred_gaps` recorded idempotently via `item.amendment-gap` against the
+owning follow-up. `release-deferred <followup-id> --owner-words <dated-verbatim-quote>`
+records the owner's release of a deferred follow-up (`item.deferred-released`); a
+follow-up closed without an owner release surfaces as needing the owner on both its own
+and the original item's `show` output.
 `show` then carries `amendments` (newest first, each replaced criterion with its `old_text`,
-`new_text` and `reason`) and `rewrite_calls` (including `no-change` answers). The `judge`
+`new_text` and `reason`), `rewrite_calls` (including `no-change` answers), `deferral_summary`,
+`deferred_from`, and `amendment_gaps`. The `judge`
 face's `--amendment <id>` names the amendment the verifier judged under; a verdict under any
 earlier one is refused as `amendment-stale`.
 

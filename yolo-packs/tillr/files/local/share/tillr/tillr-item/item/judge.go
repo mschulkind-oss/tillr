@@ -41,6 +41,7 @@ type JudgeOutput struct {
 	EarlierFindingFates EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
 	Examined            *VerdictExamined    `json:"examined,omitempty"`
 	SiblingGaps         SiblingGaps         `json:"sibling_gaps,omitempty"`
+	DeferredGaps        DeferredGaps        `json:"deferred_gaps,omitempty"`
 	// Findings are the landing review's diff findings (tillr-diff-review.md Section 5.2).
 	Findings []DiffFinding `json:"findings,omitempty"`
 }
@@ -270,6 +271,11 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 			}
 		}
 	}
+	if len(output.DeferredGaps) > 0 {
+		if err := validateDeferredGaps(r, o.ItemID, output.DeferredGaps); err != nil {
+			return JudgeResult{}, err
+		}
+	}
 	return result, nil
 }
 
@@ -289,6 +295,11 @@ func RecordJudge(ctx context.Context, tx *store.Tx, raw []byte, o JudgeOptions) 
 	}
 	if len(result.Output.SiblingGaps) > 0 {
 		if err := RecordSplitGaps(ctx, tx, o.ItemID, result.Output.SiblingGaps, o.Head, o.Actor, o.At); err != nil {
+			return JudgeResult{}, err
+		}
+	}
+	if len(result.Output.DeferredGaps) > 0 {
+		if err := RecordAmendmentGaps(ctx, tx, o.ItemID, result.Output.DeferredGaps, o.Head, o.Actor, o.At); err != nil {
 			return JudgeResult{}, err
 		}
 	}

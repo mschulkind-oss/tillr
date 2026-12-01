@@ -76,3 +76,55 @@ func TestItemRouteCarriesAmendmentsNewestFirstAndNoChangeCalls(t *testing.T) {
 		t.Fatalf("unexpected no-change call: %v", nc)
 	}
 }
+
+func TestItemRouteCarriesDeferralsOriginNeedsOwnerAndGaps(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-orig','Origin','landed',0),('item-f1','Followup 1','landed',0),('item-f2','Followup 2','closed',0)`)
+	h.exec(`CREATE TABLE request_amendments (
+		amendment_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, seq INTEGER NOT NULL, design_run_id TEXT NOT NULL,
+		call_ids_json TEXT NOT NULL, statement_json TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL
+	)`)
+	h.exec(`CREATE TABLE request_amendment_deferrals (
+		amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, label TEXT NOT NULL,
+		is_remaining INTEGER NOT NULL DEFAULT 0, case_text TEXT NOT NULL, followup_id TEXT NOT NULL,
+		existing INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (amendment_id, label)
+	)`)
+	h.exec(`CREATE TABLE request_deferred_releases (
+		followup_id TEXT PRIMARY KEY, owner_words TEXT NOT NULL, released_by TEXT NOT NULL, released_at TEXT NOT NULL
+	)`)
+	h.exec(`CREATE TABLE request_amendment_gaps (
+		gap_id TEXT PRIMARY KEY, amendment_id TEXT NOT NULL, item_id TEXT NOT NULL,
+		followup_id TEXT NOT NULL, followup_label TEXT NOT NULL, case_text TEXT NOT NULL,
+		evidence TEXT NOT NULL, evaluated_head TEXT NOT NULL, actor TEXT NOT NULL, recorded_at INTEGER NOT NULL
+	)`)
+	h.exec(`INSERT INTO request_amendments(amendment_id, item_id, seq, design_run_id, call_ids_json, statement_json, content_hash, created_at)
+		VALUES ('amend-1','item-orig',1,'run-1','[]','{"reasons":[{"flaw":"F4","evidence":"ev"}]}','h1','2026-12-01T10:00:00Z')`)
+	h.exec(`INSERT INTO request_amendment_deferrals(amendment_id, item_id, label, is_remaining, case_text, followup_id, existing)
+		VALUES ('amend-1','item-orig','edge-a',0,'Handle edge A','item-f1',0),('amend-1','item-orig','remaining',1,'Handle remaining','item-f2',0)`)
+	h.exec(`INSERT INTO request_amendment_gaps(gap_id, amendment_id, item_id, followup_id, followup_label, case_text, evidence, evaluated_head, actor, recorded_at)
+		VALUES ('agap-1','amend-1','item-orig','item-f2','remaining','Remaining gap','["diff:candidate.diff"]','deadbeef','eval-1',100)`)
+
+	status, body, raw := h.get("/api/v1/items/item-orig")
+	if status != http.StatusOK {
+		t.Fatalf("status=%d raw=%s", status, raw)
+	}
+	data := body["data"].(map[string]any)
+	sum := data["deferral_summary"].(map[string]any)
+	if sum["summary"] != "landed; 1 of 2 deferred cases landed" || sum["needs_owner"] != true {
+		t.Fatalf("deferral_summary = %v", sum)
+	}
+
+	status, body, raw = h.get("/api/v1/items/item-f2")
+	if status != http.StatusOK {
+		t.Fatalf("status=%d raw=%s", status, raw)
+	}
+	f2 := body["data"].(map[string]any)
+	orig := f2["deferred_from"].(map[string]any)
+	if orig["origin_item_id"] != "item-orig" || orig["case_text"] != "Handle remaining" || orig["needs_owner"] != true {
+		t.Fatalf("deferred_from = %v", orig)
+	}
+	gaps := f2["amendment_gaps"].([]any)
+	if len(gaps) != 1 {
+		t.Fatalf("amendment_gaps = %v", gaps)
+	}
+}

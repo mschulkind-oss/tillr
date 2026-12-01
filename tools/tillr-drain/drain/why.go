@@ -72,28 +72,30 @@ type WhySplitPart struct {
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
 type WhyRow struct {
-	Place        int                      `json:"place,omitempty"`
-	ItemID       string                   `json:"item_id"`
-	Title        string                   `json:"title"`
-	FiledBy      string                   `json:"filed_by,omitempty"`
-	State        string                   `json:"state"`
-	Position     string                   `json:"position"`
-	Reason       string                   `json:"reason"`
-	Why          string                   `json:"why"`
-	Class        string                   `json:"class"`
-	Where        string                   `json:"where"`
-	Mover        string                   `json:"mover"`
-	Since        string                   `json:"since"`
-	ClassSource  string                   `json:"class_source"`
-	WaitingOn    []string                 `json:"waiting_on"`
-	Decision     Decision                 `json:"decision"`
-	LaneStatus   string                   `json:"lane_status,omitempty"`
-	LaneReason   string                   `json:"lane_reason,omitempty"`
-	Refusals     map[string]int           `json:"refusals,omitempty"`
-	Landing      *item.LandingReference   `json:"landing,omitempty"`
-	LinkedAlerts []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
-	SplitParent  *WhySplitParent          `json:"split_parent,omitempty"`
-	SplitPart    *WhySplitPart            `json:"split_part,omitempty"`
+	Place           int                      `json:"place,omitempty"`
+	ItemID          string                   `json:"item_id"`
+	Title           string                   `json:"title"`
+	FiledBy         string                   `json:"filed_by,omitempty"`
+	State           string                   `json:"state"`
+	Position        string                   `json:"position"`
+	Reason          string                   `json:"reason"`
+	Why             string                   `json:"why"`
+	Class           string                   `json:"class"`
+	Where           string                   `json:"where"`
+	Mover           string                   `json:"mover"`
+	Since           string                   `json:"since"`
+	ClassSource     string                   `json:"class_source"`
+	WaitingOn       []string                 `json:"waiting_on"`
+	Decision        Decision                 `json:"decision"`
+	LaneStatus      string                   `json:"lane_status,omitempty"`
+	LaneReason      string                   `json:"lane_reason,omitempty"`
+	Refusals        map[string]int           `json:"refusals,omitempty"`
+	Landing         *item.LandingReference   `json:"landing,omitempty"`
+	LinkedAlerts    []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
+	SplitParent     *WhySplitParent          `json:"split_parent,omitempty"`
+	SplitPart       *WhySplitPart            `json:"split_part,omitempty"`
+	DeferralSummary *item.DeferralSummary    `json:"deferral_summary,omitempty"`
+	DeferredOrigin  *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
 	// QuestionHolds names every open question a held task waits on, with each question's
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
 	QuestionHolds []rollup.Question `json:"question_holds,omitempty"`
@@ -237,6 +239,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		return answer, readFailure(err)
 	}
 	pendingRewriteCalls, _, err := readRewriteCallsForItems(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	deferralSummaries, err := readDeferralSummaries(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	deferralOrigins, err := readDeferralOrigins(r, openItemIDs)
 	if err != nil {
 		return answer, readFailure(err)
 	}
@@ -1367,6 +1377,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		answer.Rows = append(answer.Rows, row)
 	}
 	decorateSplitParents(&answer, splits, states, closeReasons, splitStates, def)
+	decorateDeferrals(&answer, deferralSummaries, deferralOrigins)
 	decorateForkHolds(&answer, items, works)
 	decoratePathHolds(&answer)
 	current := make([]alarms.Hold, 0, len(answer.Rows))
@@ -2415,4 +2426,40 @@ func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d
 		}
 	}
 	return nil
+}
+
+func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSummary, origins map[string]*item.DeferralOrigin) {
+	if len(summaries) == 0 && len(origins) == 0 {
+		return
+	}
+	for i := range answer.Rows {
+		row := &answer.Rows[i]
+		if orig, ok := origins[row.ItemID]; ok {
+			row.DeferredOrigin = orig
+			if orig.NeedsOwner {
+				row.Class = "needs you"
+				row.Mover = "owner; deferred follow-up closed without owner release"
+				row.Why = fmt.Sprintf("deferred follow-up closed without owner release (from %s: %s)", orig.OriginItemID, orig.CaseText)
+				row.tableReason = row.Why
+			}
+		}
+		if sum, ok := summaries[row.ItemID]; ok {
+			row.DeferralSummary = sum
+			if sum.NeedsOwner {
+				var ids []string
+				for _, c := range sum.Cases {
+					if c.NeedsOwner {
+						ids = append(ids, c.FollowupID)
+					}
+				}
+				row.Class = "needs you"
+				row.Mover = "owner; deferred follow-up closed without owner release: " + strings.Join(ids, ", ")
+				row.Why = "deferred follow-up closed without owner release: " + strings.Join(ids, ", ")
+				row.tableReason = row.Why
+			} else if row.State == StateLanded && sum.Summary != "" {
+				row.Why = sum.Summary
+				row.tableReason = sum.Summary
+			}
+		}
+	}
 }

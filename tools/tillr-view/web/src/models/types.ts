@@ -977,12 +977,27 @@ export interface AmendmentCriterion {
   followup?: string;
 }
 
+export interface AmendmentDeferredCase {
+  label: string;
+  title?: string;
+  case_text: string;
+  existing_item_id?: string;
+}
+
+export interface AmendmentRemaining {
+  label: string;
+  title: string;
+  case_text: string;
+}
+
 export interface AmendmentStatement {
   reasons: AmendmentReason[];
   readings?: AmendmentReading[];
   scope?: string[];
   criteria?: Record<string, AmendmentCriterion>;
   design_sections?: string[];
+  deferred_cases?: AmendmentDeferredCase[];
+  remaining_followup?: AmendmentRemaining;
 }
 
 export interface CriterionReplacement {
@@ -990,7 +1005,62 @@ export interface CriterionReplacement {
   action: string;
   old_text: string;
   new_text: string;
+  followup_id?: string;
   reason: string;
+}
+
+export interface DeferredCaseStatus {
+  amendment_id: string;
+  label: string;
+  is_remaining?: boolean;
+  case_text: string;
+  followup_id: string;
+  existing?: boolean;
+  state: string;
+  landed?: boolean;
+  closed?: boolean;
+  released?: boolean;
+  owner_words?: string;
+  released_by?: string;
+  released_at?: string;
+  needs_owner?: boolean;
+}
+
+export interface DeferralSummary {
+  total: number;
+  landed: number;
+  released: number;
+  needs_owner?: boolean;
+  summary?: string;
+  cases: DeferredCaseStatus[];
+}
+
+export interface DeferralOrigin {
+  origin_item_id: string;
+  origin_title: string;
+  amendment_id: string;
+  label: string;
+  is_remaining?: boolean;
+  case_text: string;
+  state: string;
+  released?: boolean;
+  owner_words?: string;
+  released_by?: string;
+  released_at?: string;
+  needs_owner?: boolean;
+}
+
+export interface AmendmentGap {
+  gap_id: string;
+  amendment_id: string;
+  item_id: string;
+  followup_id: string;
+  followup_label: string;
+  case: string;
+  evidence: string[];
+  evaluated_head: string;
+  actor: string;
+  recorded_at: number;
 }
 
 export interface AmendmentView {
@@ -1025,6 +1095,9 @@ export interface ItemData {
   filed_by?: string;
   amendments?: AmendmentView[];
   rewrite_calls?: RewriteCallView[];
+  deferral_summary?: DeferralSummary;
+  deferred_from?: DeferralOrigin;
+  amendment_gaps?: AmendmentGap[];
   idea?: { words: string; words_path: string; in_tree: boolean; outcomes?: { item_id: string; title: string; state: string }[] };
   graph_revisions?: GraphRevisionView[];
   usage?: UsageSum;

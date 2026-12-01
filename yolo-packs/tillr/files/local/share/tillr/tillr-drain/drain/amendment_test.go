@@ -518,3 +518,121 @@ func TestJudgeCandidatePassesAmendmentIDAndRejudgesOnAmendmentStale(t *testing.T
 		t.Fatalf("expected final JudgeOptions.AmendmentID = %q, got %+v", am2.AmendmentID, cand.Judge)
 	}
 }
+
+func TestWhyDeferralSummaryOriginAndNeedsOwner(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "item.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	var origID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Handle all cases."),
+			Title:       "Origin request",
+			Destination: item.Destination{To: "last"},
+			At:          t0,
+		})
+		if err != nil {
+			return err
+		}
+		origID = env.ID
+		rawStmt, _ := json.Marshal(map[string]any{
+			"reasons": []map[string]string{{"flaw": "F4", "evidence": "Deferring."}},
+			"scope":   []string{"Core only."},
+			"deferred_cases": []map[string]string{
+				{"label": "edge-a", "title": "Edge A", "case_text": "Handle edge A."},
+			},
+			"remaining_followup": map[string]string{
+				"label": "remaining", "title": "Remaining", "case_text": "Handle remaining.",
+			},
+		})
+		_, err = item.RecordAmendment(ctx, tx, item.AmendmentInput{
+			ItemID: origID, DesignRunID: "run-1", Statement: rawStmt, At: t0.Add(time.Minute),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var edgeAID, remID string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		sum, err := item.ReadDeferralSummary(r, origID)
+		if err != nil {
+			return err
+		}
+		for _, c := range sum.Cases {
+			if c.Label == "edge-a" {
+				edgeAID = c.FollowupID
+			} else {
+				remID = c.FollowupID
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Land origID and edgeAID -> origID shows "landed; 1 of 2 deferred cases landed", remID shows origin.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state='landed' WHERE item_id IN (?,?)`, origID, edgeAID); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		ans, err := WhyForItem(r, Pass{}, nil, nil, origID)
+		if err != nil {
+			return err
+		}
+		byID := map[string]WhyRow{}
+		for _, row := range ans.Rows {
+			byID[row.ItemID] = row
+		}
+		if byID[origID].Why != "landed; 1 of 2 deferred cases landed" {
+			t.Fatalf("origID Why = %q, want 'landed; 1 of 2 deferred cases landed'", byID[origID].Why)
+		}
+		if byID[remID].DeferredOrigin == nil || byID[remID].DeferredOrigin.OriginItemID != origID {
+			t.Fatalf("remID DeferredOrigin = %+v", byID[remID].DeferredOrigin)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Close remID without owner release -> both remID and origID surface as needing owner.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := item.Close(ctx, tx, remID, "dropped", "operator", t0.Add(3*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		ans, err := WhyForItem(r, Pass{}, nil, nil, remID)
+		if err != nil {
+			return err
+		}
+		for _, row := range ans.Rows {
+			if row.ItemID == remID && row.Class != "needs you" {
+				t.Fatalf("closed follow-up without release Class = %q, want 'needs you'", row.Class)
+			}
+		}
+		ansOrig, err := WhyForItem(r, Pass{}, nil, nil, origID)
+		if err != nil {
+			return err
+		}
+		for _, row := range ansOrig.Rows {
+			if row.ItemID == origID && row.Class != "needs you" {
+				t.Fatalf("origID with closed follow-up without release Class = %q, want 'needs you'", row.Class)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

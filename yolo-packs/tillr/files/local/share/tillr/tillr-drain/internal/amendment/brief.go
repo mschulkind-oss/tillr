@@ -40,7 +40,7 @@ func BriefTask(ctx BriefContext) string {
 // BriefCriteria formats the item's criteria for the design seat, marking any frozen ones.
 func BriefCriteria(criteria []Criterion) string {
 	var b strings.Builder
-	b.WriteString("Account for every non-standard criterion (c5+) in `criteria` (`keep` or `replace`); leave c1–c4 unchanged:")
+	b.WriteString("Account for every non-standard criterion (c5+) in `criteria` (`keep`, `replace`, or `move` to a deferred follow-up); leave c1–c4 unchanged:")
 	for _, c := range criteria {
 		if c.State != "" {
 			fmt.Fprintf(&b, "\n- %s [frozen: %s]: %s", c.CriterionID, c.State, c.Text)
@@ -95,7 +95,7 @@ func BriefSettled(durableDir string) string {
 	return fmt.Sprintf(
 		"Rules for this amendment run:\n"+
 			"- P1: Saved request words never change; every `readings[].quote` must match the saved words byte for byte.\n"+
-			"- P3: Nothing is dropped and nothing is added; every non-standard criterion (c5+) must be `keep` or `replace`.\n"+
+			"- P3: Nothing is dropped and nothing is added; every non-standard criterion (c5+) must be `keep`, `replace`, or `move` (when deferring cases with `deferred_cases` and mandatory `remaining_followup`).\n"+
 			"- Standard criteria (c1–c4) and verdict-frozen criteria may not be replaced.\n"+
 			"- Write `amendment-statement.json` to `%s`, `split-statement.json` to `%s`, or end with `NO-AMENDMENT: <reason>` or `OBSTACLE: owner`.",
 		OutputPath(durableDir), SplitOutputPath(durableDir),
@@ -160,18 +160,42 @@ func formatAmendmentBody(am item.Amendment, replaced []item.CriterionReplacement
 			fmt.Fprintf(&b, "  - %s\n", s)
 		}
 	}
+	if len(am.Statement.DeferredCases) > 0 {
+		b.WriteString("- Deferred cases:\n")
+		for _, dc := range am.Statement.DeferredCases {
+			if dc.ExistingItemID != "" {
+				fmt.Fprintf(&b, "  - %s (existing item %s): %s\n", dc.Label, dc.ExistingItemID, dc.CaseText)
+			} else {
+				fmt.Fprintf(&b, "  - %s: %s\n", dc.Label, dc.CaseText)
+			}
+		}
+	}
+	if am.Statement.RemainingFollowup != nil {
+		rf := am.Statement.RemainingFollowup
+		fmt.Fprintf(&b, "- Remaining followup: %s (%s): %s\n", rf.Label, rf.Title, rf.CaseText)
+	}
 	if len(am.Statement.DesignSections) > 0 {
 		fmt.Fprintf(&b, "- Design sections: %s\n", strings.Join(am.Statement.DesignSections, ", "))
 	}
 	if len(replaced) > 0 {
-		b.WriteString("- Replaced criteria:\n")
+		b.WriteString("- Replaced/moved criteria:\n")
 		for _, rc := range replaced {
-			if includeOld {
+			if rc.Action == item.AmendActionMove {
+				fmt.Fprintf(&b, "  - %s (*moved* to %s): %s (reason: %s)\n", rc.CriterionID, rc.FollowupID, rc.OldText, rc.Reason)
+			} else if includeOld {
 				fmt.Fprintf(&b, "  - %s (*replaced*):\n    - Old text: %s\n    - New text: %s\n    - Reason: %s\n", rc.CriterionID, rc.OldText, rc.NewText, rc.Reason)
 			} else {
 				fmt.Fprintf(&b, "  - %s (*replaced*): %s (reason: %s)\n", rc.CriterionID, rc.NewText, rc.Reason)
 			}
 		}
+	}
+	if includeOld && (len(am.Statement.DeferredCases) > 0 || am.Statement.RemainingFollowup != nil) {
+		b.WriteString("\n### Deferred-case gap routing\n")
+		b.WriteString("Do not refuse this item for a deferred case or an unnamed case outside `scope` when trunk behavior with the candidate matches trunk behavior without it.\n")
+		b.WriteString("Record any such gap in the top-level \"deferred_gaps\" array (omit when none):\n")
+		b.WriteString("  \"deferred_gaps\": [{\"followup\": \"<label-or-item-id>\", \"case\": \"<one sentence>\", \"evidence\": [\"diff:candidate.diff\"]}]\n")
+		b.WriteString("against the owning follow-up (or the remaining_followup for unnamed cases outside `scope`), and mark the criteria done if the stated `scope` is met.\n")
+		b.WriteString("DO refuse (not-done) for any regression, unasked-change, missing test, or unmet stated `scope`.\n")
 	}
 	return b.String()
 }
