@@ -136,10 +136,10 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Finish item-a's run bracket while item-b's claim has released the writer
-	// to gather Git inputs, after it has already folded pending history.
+	// Finish item-a's run bracket while item-b's claim gathers Git/file inputs
+	// with the writer unlocked, after it has already folded pending history.
 	finishedDuringClaim := false
-	writeGatheredHooks.Fetch = func(string) {
+	writeGatheredHooks.Record = func(string) {
 		if siblingTrunk == "" || finishedDuringClaim {
 			return
 		}
@@ -164,7 +164,7 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 			t.Fatal("item-a did not finish while item-b gathered its claim")
 		}
 	}
-	t.Cleanup(func() { writeGatheredHooks.Fetch = nil })
+	t.Cleanup(func() { writeGatheredHooks.Record = nil })
 
 	var result LoopResult
 	stop, err := l.pass(ctx, &result)
@@ -174,7 +174,7 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 	if siblingTrunk == "" || siblingTrunk == initialTrunk {
 		t.Fatalf("sibling landing did not advance trunk: initial=%s sibling=%s", initialTrunk, siblingTrunk)
 	}
-	writeGatheredHooks.Fetch = nil
+	writeGatheredHooks.Record = nil
 	drainOwned(t, l, &result)
 	if !finishedDuringClaim {
 		t.Fatal("item-a's bracket did not finish during item-b's claim")
