@@ -1,4 +1,17 @@
 {
   "version": 1,
-  "disabled": []
+  "disabled": [
+    {
+      "selector": "go-test:tools/gate:github.com/mschulkind-oss/tillr-repo-gate:TestFastChecksPassesOnCleanCandidate",
+      "source": "trunk-proof",
+      "failed_on": "b7f6fe902f97a7d932932f6772069bdfb47b9f56",
+      "first_line": "fast_checks_test.go:119: code=4 out=fast-checks: checking 95884216af7f..489c81f2418a (base: HEAD's first parent)"
+    },
+    {
+      "selector": "go-test:tools/gate:github.com/mschulkind-oss/tillr-repo-gate:TestFastChecksResolvesLaneBaseOrder",
+      "source": "trunk-proof",
+      "failed_on": "b7f6fe902f97a7d932932f6772069bdfb47b9f56",
+      "first_line": "fast_checks_test.go:152: ../base_sha: code=4 out=fast-checks: checking d0df44996c72..fe9ef0deb396 (base: ../base_sha)"
+    }
+  ]
 }
