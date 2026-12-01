@@ -753,6 +753,20 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
   [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
 
+- **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
+  ([design](../design/tillr-trunk-conflict-cost.md)). Listed here unplaced until the owner sets
+  its roadmap order above, and settled under designer's decisions
+  [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
+  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
+  owner may overturn). Slices `TCC-B1` through `TCC-B3` (in-place workflow conflict repair via
+  `conflictBuildReturn` plus non-`-cfix` Go package verdict inheritance, pre-verify `merge-tree`
+  checks and detached-gate `activeGates` re-registration, and interim shared-document `livePaths`
+  claim coverage) wait on no open question once placed; structural splits of
+  [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
+  (`TCC-B4`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
+  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
+  [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
