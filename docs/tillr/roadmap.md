@@ -717,6 +717,18 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-DPD1`](../design/tillr-drain-package-decomposition.md#OQ-DPD1) for `E08`, `E18`, `E19`, and
   `E23`).
 
+- **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
+  ([design](../design/trunk-repair-builder-obstacles.md)). Listed here unplaced until the owner sets
+  its roadmap order above. Slices `trb1` through `trb4` (`trunk_repair` item metadata and brief
+  suppression of `unprovedBaseNotice`, routing workflow and parallel `RESULT: blocked` reports
+  through `routeObstacle` so `OBSTACLE: trunk` returns to the builder rather than `design`,
+  forbidding pre-obstacle worktree resets while preserving uncommitted work on every park path, and
+  accepting partial-pass trunk-repair commits with `REMAINING-TESTS:`) wait on no open question once
+  placed; mechanical symbol-name corrections in `conflict-answer@v1` and disjoint-block concurrency
+  for `conflict-design` answers wait on
+  [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
+  [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
