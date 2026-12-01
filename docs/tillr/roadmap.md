@@ -741,6 +741,18 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   placed; non-converging disjoint-set candidate splits (`S11`) remain governed by existing
   [`OQ-SP2`](../design/tillr-item-split.md#OQ-SP2).
 
+- **Acting on document dependencies and question blockers without holding on whole documents**
+  ([design](../design/tillr-document-dependencies-and-question-blockers.md),
+  [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Listed here
+  unplaced until the owner sets its roadmap order above. Tasks `ddq1` and `ddq3` (structured
+  `vantage.Blocker`, `AnchorIDs`, prefix-agnostic question-fragment matching, and whole-document
+  `document_dependencies` / `document_change_notices` store projection) wait on no open question
+  once placed; waking resting or `DECIDED` dependents on whole-document changes, whether answering
+  a `blockedOn` target lifts the hold immediately, whether external blockers gain a store-level
+  clearance command, and whether missing targets route to `design` or hold for the owner wait on
+  [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
+  [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
