@@ -1,7 +1,7 @@
 ---
 title: "Drain Suite Trunk Recovery"
 status: accepted
-stage: DECIDED
+stage: BUILT
 tags: [tillr, drain, gate, testing, recovery]
 summary: "Uncached full-suite measurement of all 3,055 tests in tools/tillr-drain at trunk tip e3335506f272, separation of the 215 deterministic failures from the 12 contention-only and shard-order-dependent proof failures, mechanistic diagnosis of proof timeouts and stalled repair, and 10 parallelizable recovery build items."
 ---
