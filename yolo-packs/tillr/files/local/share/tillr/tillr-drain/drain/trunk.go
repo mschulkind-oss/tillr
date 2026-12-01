@@ -1088,7 +1088,7 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 		oldBase := candidate.BaseSHA
 		if candidate.laneReleasedForReplay() {
 			candidate.RestartOnTip = true
-			l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt))
+			l.reportf("loop: %s's gate failure is red only on its base %s; the trunk is repaired at %s, so no fixer is filed (rebased onto %s for re-gate)\n", candidate.ItemID, shortSHA(oldBase), shortSHA(reading.RepairedAt), shortSHA(reading.RepairedAt))
 			return gateRebasedRepaired, false, nil
 		}
 		if l.cfg.Root != "" && candidate.Worktree != "" && l.laneBasedOnTrunk(candidate.LaneID) {

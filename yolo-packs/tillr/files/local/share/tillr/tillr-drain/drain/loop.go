@@ -5260,24 +5260,17 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			return "", false, err
 		}
 		if outcome == gateRebasedRepaired {
+			if err := gate.finishJudgment(); err != nil {
+				return "", false, err
+			}
 			if candidate.laneReleasedForReplay() {
-				tip := l.cachedTrunkTip()
-				if l.cfg.Root != "" {
-					if rev, revErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); revErr == nil && rev != "" {
-						tip = rev
-					}
-				}
-				candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + repairedAtTipReleasedDetail(gate.FailingChecks, candidate.BaseSHA, tip))
-			} else {
-				if err := gate.finishJudgment(); err != nil {
-					return "", false, err
-				}
-				if !rebasedRepaired {
-					candidate.RefusalDetail = ""
-					candidate.InheritedDrift = nil
-					candidate.replayCheckLogs = nil
-					return "", false, errGateRebasedRepaired
-				}
+				return "", false, errCandidateLaneReleased
+			}
+			if !rebasedRepaired {
+				candidate.RefusalDetail = ""
+				candidate.InheritedDrift = nil
+				candidate.replayCheckLogs = nil
+				return "", false, errGateRebasedRepaired
 			}
 		}
 		if outcome == GatePassedInherited {

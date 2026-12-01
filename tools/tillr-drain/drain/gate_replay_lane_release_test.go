@@ -214,16 +214,18 @@ func TestGateFailedReplayReleasesLaneToWaitingWork(t *testing.T) {
 				t.Fatal("item-a examination did not finish")
 			}
 
-			// item-a's refusal must be recorded and its examination done.
-			if got := pendingForTest(t, f, "item-a"); got == nil || !got.Done {
-				t.Fatalf("item-a pending after replay = %+v, want Done=true", got)
+			// item-a must remain pending with LaneReleased=true (awaiting a free lane to
+			// rebase onto the repaired tip and re-gate before refusing), with no refusal
+			// recorded yet.
+			if got := pendingForTest(t, f, "item-a"); got == nil || got.Done || !got.LaneReleased || got.Gated || got.Examiner != nil {
+				t.Fatalf("item-a pending after replay = %+v, want Done=false LaneReleased=true Gated=false Examiner=nil", got)
 			}
-			var refusalDetail string
+			var refusalCount int
 			fixtureRead(t, f, func(r *store.Reader) error {
-				return r.QueryRow(`SELECT json_extract(payload, '$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, c.RunID).Scan(&refusalDetail)
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, RefusalKind, c.RunID).Scan(&refusalCount)
 			})
-			if !strings.Contains(refusalDetail, shortSHA(tip)) || !strings.Contains(refusalDetail, "lane was released") {
-				t.Fatalf("item-a refusal detail = %q, want repaired tip %s and lane-released note", refusalDetail, shortSHA(tip))
+			if refusalCount != 0 {
+				t.Fatalf("item-a refusal count before re-gate = %d, want 0", refusalCount)
 			}
 
 			// lane-1 must still belong to item-b with its commit untouched.
@@ -454,25 +456,59 @@ func TestGateFailedReplayRecordsRefusalAndRedispatchesInSamePass(t *testing.T) {
 				t.Fatal("item-a examination did not finish")
 			}
 
-			// Verify drain.refusal (step=gate) and drain.run-examined were recorded.
+			// When base was green, drain.refusal (step=gate) and drain.run-examined are
+			// recorded immediately. When the trunk repaired the failing check at tip,
+			// item-a must first restage on lane-2, rebase onto tip, and re-gate before
+			// recording the refusal.
 			var refusalCount int
 			var refusalStep, refusalDetail string
 			var examinedCount int
-			fixtureRead(t, f, func(r *store.Reader) error {
-				if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, RefusalKind, c.RunID).Scan(&refusalCount); err != nil {
-					return err
+			readCounts := func() {
+				refusalCount, refusalStep, refusalDetail, examinedCount = 0, "", "", 0
+				fixtureRead(t, f, func(r *store.Reader) error {
+					if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, RefusalKind, c.RunID).Scan(&refusalCount); err != nil {
+						return err
+					}
+					if refusalCount > 0 {
+						if err := r.QueryRow(`SELECT json_extract(payload, '$.step'), json_extract(payload, '$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, c.RunID).Scan(&refusalStep, &refusalDetail); err != nil {
+							return err
+						}
+					}
+					return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, examinationDoneKind, c.RunID).Scan(&examinedCount)
+				})
+			}
+			readCounts()
+			if tc.repairedOnTip {
+				if refusalCount != 0 || examinedCount != 0 {
+					t.Fatalf("before tip re-gate: refusalCount=%d examinedCount=%d, want 0/0", refusalCount, examinedCount)
 				}
-				if err := r.QueryRow(`SELECT json_extract(payload, '$.step'), json_extract(payload, '$.detail') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, c.RunID).Scan(&refusalStep, &refusalDetail); err != nil {
-					return err
+				if got := pendingForTest(t, f, "item-a"); got == nil || got.Done || !got.LaneReleased || got.Gated {
+					t.Fatalf("item-a pending before tip re-gate = %+v, want Done=false LaneReleased=true Gated=false", got)
 				}
-				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, examinationDoneKind, c.RunID).Scan(&examinedCount)
-			})
+				regateRes := &LoopResult{}
+				stop, err := l.pass(context.Background(), regateRes)
+				if err != nil {
+					t.Fatalf("l.pass for tip re-gate: %v", err)
+				}
+				if regateRes.Dispatched != 0 {
+					t.Fatalf("re-gate pass Dispatched = %d (stop=%q), want 0 (no worker run before re-gate)", regateRes.Dispatched, stop)
+				}
+				select {
+				case done := <-l.completions:
+					if stop, err := l.takeCompletion(done, regateRes); err != nil || stop != "" {
+						t.Fatalf("item-a tip re-gate finished with error: stop=%q err=%v", stop, err)
+					}
+				case <-time.After(hangGuard):
+					t.Fatal("item-a tip re-gate did not finish")
+				}
+				if steps.gateCalls != 2 {
+					t.Fatalf("gateCalls after tip re-gate = %d, want 2", steps.gateCalls)
+				}
+				readCounts()
+			}
 			if refusalCount != 1 || refusalStep != RefusalGate {
 				t.Fatalf("refusal = (count=%d step=%q detail=%q), want count=1 step=%q",
 					refusalCount, refusalStep, refusalDetail, RefusalGate)
-			}
-			if tc.repairedOnTip && !strings.Contains(refusalDetail, "lane was released") {
-				t.Fatalf("repaired-at-tip refusal detail = %q, want lane-released note", refusalDetail)
 			}
 			if examinedCount != 1 {
 				t.Fatalf("drain.run-examined count = %d, want 1", examinedCount)
