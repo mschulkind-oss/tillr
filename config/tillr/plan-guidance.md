@@ -13,3 +13,9 @@ edits, and a piece that changes `tools/tillr*` includes `yolo-packs/tillr/` in i
 `pack-sync` piece or a writing piece that only runs a suite or verifies; send suite and
 verification-only checks to `read_only` `test-run` pieces, never to a standalone writing
 piece, `verify`, `review`, or `plan`.
+
+On a filed request, if the request's words or criteria have a flaw from
+`config/tillr/request-flaws.json` (F1–F7), write `flaw-call.json`
+(`{flaws: [{flaw, quote, evidence}]}`) in the node output directory either alongside
+`proposal.json` (planning the rest of the work) or alone when `F5` or a whole-request
+flaw prevents cutting pieces; no write piece starts until the design seat answers.

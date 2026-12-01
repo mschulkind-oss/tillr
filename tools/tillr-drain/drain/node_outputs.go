@@ -352,6 +352,10 @@ func (l *Loop) acceptNodeSettlement(ctx context.Context, decision *Decision, art
 }
 
 func (l *Loop) acceptNodeSettlementWithDelivery(ctx context.Context, decision *Decision, artifacts []nodeArtifact, delivery *deliveryDecision) error {
+	return l.acceptNodeSettlementWithExtras(ctx, decision, artifacts, delivery, nil)
+}
+
+func (l *Loop) acceptNodeSettlementWithExtras(ctx context.Context, decision *Decision, artifacts []nodeArtifact, delivery *deliveryDecision, plannerFlaw *plannerFlawCall) error {
 	d := *decision
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -406,6 +410,11 @@ func (l *Loop) acceptNodeSettlementWithDelivery(ctx context.Context, decision *D
 					return fmt.Errorf("delivery for %s is already recorded", d.ItemID)
 				}
 			} else if err := appendEffectOn(tx, deliveryDecisionKind, "item", d.ItemID, *delivery, l.cfg.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		if plannerFlaw != nil {
+			if _, _, err := recordPlannerFlawCall(ctx, tx, d.ItemID, *plannerFlaw, l.cfg.Now().UTC()); err != nil {
 				return err
 			}
 		}

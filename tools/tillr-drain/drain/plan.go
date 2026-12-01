@@ -155,27 +155,34 @@ type Decision struct {
 	UnreadFooter      string        `json:"unread_footer,omitempty"`
 	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
 	// report: a second unreadable ending takes the report-missing refusal, not a restart.
-	UnreadReportRestart bool                   `json:"unread_report_restart,omitempty"`
-	NodeInfraFailures   int                    `json:"node_infra_failures,omitempty"`
-	WorkflowRelease     bool                   `json:"workflow_release,omitempty"`
-	FreshNodeStage      bool                   `json:"fresh_node_stage,omitempty"`
-	Workflow            *Workflow              `json:"workflow,omitempty"`
-	SelectedWorkflow    string                 `json:"selected_workflow,omitempty"`
-	WorkflowSource      string                 `json:"workflow_source,omitempty"`
-	NodeIndex           int                    `json:"node_index,omitempty"`
-	NodeBaseSHA         string                 `json:"node_base_sha,omitempty"`
-	PreviousReport      string                 `json:"previous_report,omitempty"`
-	ConflictID          string                 `json:"conflict_id,omitempty"`
-	BlockConflict       *item.Conflict         `json:"block_conflict,omitempty"`
-	SplitCall           *item.SplitCall        `json:"split_call,omitempty"`
-	RewriteCall         *item.RewriteCall      `json:"rewrite_call,omitempty"`
-	LeftUndone          []item.LeftUndoneEntry `json:"left_undone,omitempty"`
-	LeftUndoneCandidate *Candidate             `json:"left_undone_candidate,omitempty"`
-	LeftUndoneWorkflow  *Workflow              `json:"left_undone_workflow,omitempty"`
-	LeftUndoneNodeIndex int                    `json:"left_undone_node_index,omitempty"`
-	LeftUndoneNodeBase  string                 `json:"left_undone_node_base,omitempty"`
-	SplitDonor          *item.SplitDonor       `json:"split_donor,omitempty"`
-	Inputs              *RunInputs             `json:"inputs,omitempty"`
+	UnreadReportRestart   bool                   `json:"unread_report_restart,omitempty"`
+	NodeInfraFailures     int                    `json:"node_infra_failures,omitempty"`
+	WorkflowRelease       bool                   `json:"workflow_release,omitempty"`
+	FreshNodeStage        bool                   `json:"fresh_node_stage,omitempty"`
+	Workflow              *Workflow              `json:"workflow,omitempty"`
+	SelectedWorkflow      string                 `json:"selected_workflow,omitempty"`
+	WorkflowSource        string                 `json:"workflow_source,omitempty"`
+	NodeIndex             int                    `json:"node_index,omitempty"`
+	NodeBaseSHA           string                 `json:"node_base_sha,omitempty"`
+	PreviousReport        string                 `json:"previous_report,omitempty"`
+	ConflictID            string                 `json:"conflict_id,omitempty"`
+	BlockConflict         *item.Conflict         `json:"block_conflict,omitempty"`
+	SplitCall             *item.SplitCall        `json:"split_call,omitempty"`
+	RewriteCall           *item.RewriteCall      `json:"rewrite_call,omitempty"`
+	RewriteWorkflow       *Workflow              `json:"rewrite_workflow,omitempty"`
+	RewriteNodeIndex      int                    `json:"rewrite_node_index,omitempty"`
+	RewriteNodeBase       string                 `json:"rewrite_node_base,omitempty"`
+	RewriteAttempt        int                    `json:"rewrite_attempt,omitempty"`
+	RewritePreviousReport string                 `json:"rewrite_previous_report,omitempty"`
+	RewriteProposal       bool                   `json:"rewrite_proposal,omitempty"`
+	RewriteCandidate      *Candidate             `json:"rewrite_candidate,omitempty"`
+	LeftUndone            []item.LeftUndoneEntry `json:"left_undone,omitempty"`
+	LeftUndoneCandidate   *Candidate             `json:"left_undone_candidate,omitempty"`
+	LeftUndoneWorkflow    *Workflow              `json:"left_undone_workflow,omitempty"`
+	LeftUndoneNodeIndex   int                    `json:"left_undone_node_index,omitempty"`
+	LeftUndoneNodeBase    string                 `json:"left_undone_node_base,omitempty"`
+	SplitDonor            *item.SplitDonor       `json:"split_donor,omitempty"`
+	Inputs                *RunInputs             `json:"inputs,omitempty"`
 
 	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
 	// passed there, no write node had run, so the new attempt starts at the first node not
@@ -378,6 +385,7 @@ type planDetails struct {
 	noSplitCalls        map[string]item.SplitCall
 	amendedSplitCalls   map[string]amendedSplitCall
 	pendingRewriteCalls map[string]item.RewriteCall
+	answeredRewriteRuns map[string]bool
 	pendingLeftUndone   map[string][]item.LeftUndoneEntry
 }
 
@@ -702,6 +710,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var splitCalls, noSplitCalls map[string]item.SplitCall
 	var amendedSplitCalls map[string]amendedSplitCall
 	var rewriteCalls map[string]item.RewriteCall
+	var answeredRewriteRuns map[string]bool
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var splits map[string]item.SplitStatement
 	if err := readTx(func(r *store.Reader) error {
@@ -750,6 +759,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			rewriteCalls = details.pendingRewriteCalls
 		} else {
 			rewriteCalls, _, err = readRewriteCallsForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.answeredRewriteRuns != nil {
+			answeredRewriteRuns = details.answeredRewriteRuns
+		} else {
+			answeredRewriteRuns, err = readAnsweredRewriteRuns(r, openItemIDs)
 			if err != nil {
 				return readFailure(err)
 			}
@@ -967,18 +984,19 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		p := &planner{
 			definition:   &def,
 			commentHolds: commentHolds, documentRoot: root,
-			conflicts:         conflicts,
-			splitCalls:        splitCalls,
-			noSplitCalls:      noSplitCalls,
-			amendedSplitCalls: amendedSplitCalls,
-			rewriteCalls:      rewriteCalls,
-			pendingLeftUndone: pendingLeftUndone,
-			splitStatements:   splits,
-			splitParts:        splitParts,
-			shut:              shut,
-			quotaShut:         quotaShut,
-			forks:             append([]plannedFork(nil), forks...),
-			tick:              tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, history: history,
+			conflicts:           conflicts,
+			splitCalls:          splitCalls,
+			noSplitCalls:        noSplitCalls,
+			amendedSplitCalls:   amendedSplitCalls,
+			rewriteCalls:        rewriteCalls,
+			answeredRewriteRuns: answeredRewriteRuns,
+			pendingLeftUndone:   pendingLeftUndone,
+			splitStatements:     splits,
+			splitParts:          splitParts,
+			shut:                shut,
+			quotaShut:           quotaShut,
+			forks:               append([]plannedFork(nil), forks...),
+			tick:                tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, history: history,
 			priors: attemptPriors, retries: retries, classes: classes, latest: latest, latestFinished: latestFinished,
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
 			waits: waits, escalated: escalated, maskedWorkers: maskedWorkers,
@@ -1386,6 +1404,10 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						return err
 					}); err != nil {
 						return nil, nil, readFailure(err)
+					}
+					if rc, ok := p.rewriteCalls[item.ItemID]; ok && !waiting && p.lands() && work.Ready {
+						decision = p.rewriteCallDecision(item, rc, work)
+						goto decisionReady
 					}
 					if entries := p.pendingLeftUndone[item.ItemID]; len(entries) > 0 && !waiting && p.lands() && (decision.Action == ActionJudge || (isDispatch(decision) && evaluatorNode(decision))) {
 						decision = p.leftUndoneDecision(item, work, entries)
@@ -1933,8 +1955,13 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					request := *decision.RunRequest
 					request.RunID += "-n" + strconv.Itoa(resumeNode+1)
 					if request.SessionTurn && decision.Returned != nil && decision.Returned.Cause == RefusalPlanOutput && p.documentRoot != "" {
-						outPath := filepath.Join(nodeOutputsDir(p.documentRoot, request.RunID), deliveryOutput)
-						request.ResumePrompt += "\nWrite the corrected `" + deliveryOutput + "` file at: " + outPath + " (any other outputs from your previous turn, such as `" + quickWayFile + "` or `proposal`, and any commit on this lane are already preserved). End with RESULT: done.\n"
+						if strings.Contains(decision.Returned.Detail, flawCallFile) {
+							outPath := filepath.Join(nodeOutputsDir(p.documentRoot, request.RunID), flawCallFile)
+							request.ResumePrompt += "\nWrite a valid `" + flawCallFile + "` file naming flaws from `config/tillr/request-flaws.json` at: " + outPath + " (or omit it if no flaw applies; any other outputs from your previous turn are already preserved). End with RESULT: done.\n"
+						} else {
+							outPath := filepath.Join(nodeOutputsDir(p.documentRoot, request.RunID), deliveryOutput)
+							request.ResumePrompt += "\nWrite the corrected `" + deliveryOutput + "` file at: " + outPath + " (any other outputs from your previous turn, such as `" + quickWayFile + "` or `proposal`, and any commit on this lane are already preserved). End with RESULT: done.\n"
+						}
 					}
 					decision.RunRequest = &request
 					if routed.Command != nil {
@@ -2038,6 +2065,7 @@ type planner struct {
 	noSplitCalls         map[string]item.SplitCall
 	amendedSplitCalls    map[string]amendedSplitCall
 	rewriteCalls         map[string]item.RewriteCall
+	answeredRewriteRuns  map[string]bool
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	splitStatements      map[string]item.SplitStatement
 	splitParts           map[string]item.SplitPartMembership
@@ -2216,7 +2244,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		return p.splitCallDecision(item, sc)
 	}
 	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == p.rules().Ready && !p.dependencyBlocked(edges) {
-		return p.rewriteCallDecision(item, rc)
+		return p.rewriteCallDecision(item, rc, nil)
 	}
 	// Resolve the last run's disposition and any operator retry before testing resources.
 	attempt := p.attempt(item)
@@ -3368,6 +3396,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 		return false
 	}
 	if ac, ok := p.amendedSplitCalls[itemID]; ok && !ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && p.latest[itemID] == ac.Call.DesignRunID {
+		return false
+	}
+	if p.answeredRewriteRuns[p.latest[itemID]] {
 		return false
 	}
 	return len(p.priors[itemID]) > 0 || !p.history.known[itemID] || p.history.ranBefore[itemID]

@@ -77,6 +77,42 @@ func ReadRewriteCallsForItems(r *store.Reader, itemIDs []string) (pending map[st
 	return pending, noChange, rows.Err()
 }
 
+// ReadAnsweredRewriteRunsForItems returns the set of design_run_id values for rewrite calls
+// settled as amended or no-change so retryHoldReason does not treat them as unlinked runs.
+func ReadAnsweredRewriteRunsForItems(r *store.Reader, itemIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(itemIDs) == 0 {
+		return out, nil
+	}
+	ok, err := tableExists(r, "request_rewrite_calls")
+	if err != nil || !ok {
+		return out, err
+	}
+	placeholders := strings.Repeat("?,", len(itemIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, 0, len(itemIDs)+2)
+	args = append(args, item.RewriteStatusAmended, item.RewriteStatusNoChange)
+	for _, id := range itemIDs {
+		args = append(args, id)
+	}
+	rows, err := r.Query(
+		`SELECT design_run_id FROM request_rewrite_calls WHERE status IN (?,?) AND design_run_id != '' AND item_id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var runID string
+		if err := rows.Scan(&runID); err != nil {
+			return nil, err
+		}
+		out[runID] = true
+	}
+	return out, rows.Err()
+}
+
 // RewriteCallWhyText formats the queue reason for a pending rewrite call.
 func RewriteCallWhyText(rc *item.RewriteCall) string {
 	if rc == nil {

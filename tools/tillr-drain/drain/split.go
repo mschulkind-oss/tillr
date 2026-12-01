@@ -731,7 +731,7 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 	return adv.Worked, err
 }
 
-func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall) Decision {
+func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall, work *pendingWork) Decision {
 	d := Decision{
 		ItemID:      row.ItemID,
 		Seat:        "design",
@@ -740,6 +740,15 @@ func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall) Decision
 		Action:      ActionHold,
 		Reason:      ReasonRewriteCallDesign,
 		RewriteCall: &rc,
+	}
+	if work != nil && work.Decision.Workflow != nil {
+		d.RewriteWorkflow = work.Decision.Workflow
+		d.RewriteNodeIndex = work.Decision.NodeIndex
+		d.RewriteNodeBase = work.Decision.NodeBaseSHA
+		d.RewriteAttempt = work.Decision.Attempt
+		d.RewritePreviousReport = work.Decision.PreviousReport
+		d.RewriteProposal = work.Decision.Workflow.Revision > 0
+		d.RewriteCandidate = work.Candidate
 	}
 	switch {
 	case p.policy == nil:
@@ -866,8 +875,10 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 		if err != nil {
 			return laneOutcome{err: err}
 		}
+		var am item.Amendment
 		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+			var err error
+			am, err = item.RecordAmendment(ctx, tx, item.AmendmentInput{
 				ItemID:      request.ItemID,
 				DesignRunID: request.RunID,
 				CallIDs:     []string{rc.CallID},
@@ -882,6 +893,9 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 				return laneOutcome{err: recErr}
 			}
 			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed amendment statement")}
+		}
+		if decision.RewriteWorkflow != nil && decision.RewriteProposal && !amendmentAltersPlan(am.Statement) {
+			return l.restoreRewriteWorkflow(ctx, decision, request, lane, "amendment recorded", at)
 		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "amendment recorded")}
 	case amendmentSettleSplit:
@@ -923,6 +937,9 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 		if writeErr != nil {
 			return laneOutcome{err: writeErr}
 		}
+		if decision.RewriteWorkflow != nil {
+			return l.restoreRewriteWorkflow(ctx, decision, request, lane, "rewrite call answered no-change", at)
+		}
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "rewrite call answered no-change")}
 	case amendmentSettleOwner:
 		s, err := store.Open(ctx, l.cfg.Store, true)
@@ -945,6 +962,63 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 	default:
 		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, ans.ErrorReason, at)
 	}
+}
+
+func (l *Loop) restoreRewriteWorkflow(ctx context.Context, decision Decision, request run.Request, lane, reason string, at time.Time) laneOutcome {
+	if stop := l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), reason); stop != "" {
+		return laneOutcome{stop: stop}
+	}
+	stage := decision.RewriteWorkflow.Stages[decision.RewriteNodeIndex]
+	restored := pendingWork{
+		Decision: Decision{
+			ItemID:         request.ItemID,
+			LaneID:         lane,
+			Seat:           stage.Seat,
+			Attempt:        decision.RewriteAttempt,
+			Action:         ActionDispatch,
+			Reason:         "workflow-next-node",
+			From:           "running",
+			To:             "running",
+			Workflow:       decision.RewriteWorkflow,
+			NodeIndex:      decision.RewriteNodeIndex,
+			NodeBaseSHA:    decision.RewriteNodeBase,
+			PreviousReport: decision.RewritePreviousReport,
+			FreshNodeStage: true,
+		},
+		Ready:        true,
+		LaneReleased: true,
+		Candidate:    decision.RewriteCandidate,
+	}
+	runID := workflowNodeRunID(restored.Decision, restored.Decision.NodeIndex)
+	if stage.Kind == "command" || stage.Kind == "join" {
+		restored.Decision.RunRequest = commandRequest(stage, request.ItemID, lane, runID)
+	} else if l.cfg.Policy != nil {
+		backend := l.cfg.Policy.FirstBackend(request.ItemID, stage.Seat)
+		restored.Decision.RunRequest = l.cfg.Policy.Request(request.ItemID, lane, runID, backend)
+		restored.Decision.RunRequest.TimeoutMS = stage.TimeoutMS
+	} else {
+		restored.Decision.RunRequest = &run.Request{
+			ItemID:  request.ItemID,
+			RunID:   runID,
+			LaneID:  lane,
+			Backend: request.Backend,
+		}
+	}
+	restored.Decision.RunRequest.NodeID = stage.ID
+	stampDecisionRequest(restored.Decision, restored.Decision.RunRequest)
+	identifyDecision(&restored.Decision)
+
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendEffect(tx, nodeAdvancedKind, restored.Decision.RunRequest.RunID, restored, at)
+	}); err != nil {
+		return laneOutcome{err: err}
+	}
+	return laneOutcome{}
 }
 
 func (p *planner) leftUndoneDecision(row itemRow, work *pendingWork, entries []item.LeftUndoneEntry) Decision {

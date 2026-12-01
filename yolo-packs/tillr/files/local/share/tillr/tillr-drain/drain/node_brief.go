@@ -152,6 +152,9 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 			brief += "This output is optional. To request replacement, write one JSON object with target, workflow, and args. Allowed target/workflow pairs: " + string(allowed) + ". No file means no graph change. A refused proposal leaves the graph unchanged.\n"
 		}
 	}
+	if spec.Node.Seat == "plan" {
+		brief += formatPlannerFlawCallNote(filepath.Join(dir, flawCallFile))
+	}
 	if len(spec.InputPaths) > 0 {
 		inputsDir := RunDir(s.Root, spec.RunID)
 		if err := os.MkdirAll(inputsDir, 0o755); err != nil {

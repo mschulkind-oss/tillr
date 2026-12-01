@@ -1187,13 +1187,32 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 		}
 	}
+	var plannerFlaw *plannerFlawCall
+	if outputErr == nil && stage.Seat == "plan" && d.RunRequest != nil {
+		flawPath := filepath.Join(nodeOutputsDir(l.cfg.Root, d.RunRequest.RunID), flawCallFile)
+		if raw, err := os.ReadFile(flawPath); err == nil {
+			if quickWay {
+				outputErr = plannerFlawCallError{Err: fmt.Errorf("plan-quick-conflict: %s cannot both record quick way and report flaws in %s", stage.ID, flawCallFile)}
+			} else {
+				parsed, flawErr := parsePlannerFlawCall(raw)
+				if flawErr != nil {
+					outputErr = flawErr
+				} else {
+					plannerFlaw = &parsed
+				}
+			}
+		} else if !os.IsNotExist(err) {
+			outputErr = plannerFlawCallError{Err: err}
+		}
+	}
 	if outputErr != nil {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
 		}
 		refusalStep := RefusalNodeOutput
 		var parseErr deliveryParseError
-		if errors.As(outputErr, &parseErr) && classificationNode(stage) {
+		var flawErr plannerFlawCallError
+		if (errors.As(outputErr, &parseErr) && classificationNode(stage)) || errors.As(outputErr, &flawErr) {
 			refusalStep = RefusalPlanOutput
 		}
 		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: outputErr.Error()}
@@ -1235,7 +1254,21 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, l.markExamined(ctx, d)
 		}
 	}
-	if err := l.acceptNodeSettlementWithDelivery(ctx, &d, artifacts, delivery); err != nil {
+	if err := l.acceptNodeSettlementWithExtras(ctx, &d, artifacts, delivery, plannerFlaw); err != nil {
+		var flawErr plannerFlawCallError
+		if errors.As(err, &flawErr) {
+			if oErr := l.nodeOutcome(ctx, d, "failed"); oErr != nil {
+				return true, oErr
+			}
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: err.Error()}
+			if rErr := l.refuse(ctx, c, result, RefusalPlanOutput); rErr != nil {
+				return true, rErr
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, err.Error()); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
 		return true, err
 	}
 	if !l.nonLanding && effectiveAccess == "write" && head != "" && head != nodeBase {

@@ -15,6 +15,7 @@ const (
 	amendmentStatementFile  = amendment.AmendmentStatementFile
 	rewriteSplitFile        = amendment.SplitStatementFile
 	leftUndoneAnswerFile    = amendment.LeftUndoneAnswerFile
+	flawCallFile            = amendment.FlawCallFile
 )
 
 type (
@@ -24,6 +25,8 @@ type (
 	amendmentAnswer        = amendment.Answer
 	leftUndoneDesignResult = amendment.LeftUndoneDesignResult
 	amendedSplitCall       = amendment.AmendedSplitCall
+	plannerFlawCall        = amendment.PlannerFlawCall
+	plannerFlawCallError   = amendment.PlannerFlawCallError
 )
 
 const (
@@ -43,6 +46,7 @@ const (
 
 var (
 	readRewriteCallsForItems      = amendment.ReadRewriteCallsForItems
+	readAnsweredRewriteRuns       = amendment.ReadAnsweredRewriteRunsForItems
 	readPendingLeftUndoneForItems = amendment.ReadPendingLeftUndoneForItems
 	rewriteCallWhyText            = amendment.RewriteCallWhyText
 	leftUndoneWhyText             = amendment.LeftUndoneWhyText
@@ -74,6 +78,9 @@ var (
 	splitCallAmendmentFacts       = amendment.SplitCallBriefFactsAddendum
 	splitCallAmendmentSettled     = amendment.SplitCallBriefSettledAddendum
 	parseSplitCallAmendment       = amendment.ParseSplitCallAmendment
+	parsePlannerFlawCall          = amendment.ParsePlannerFlawCall
+	amendmentAltersPlan           = amendment.AmendmentAltersPlan
+	formatPlannerFlawCallNote     = amendment.FormatPlannerFlawCallInstruction
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {
@@ -90,4 +97,8 @@ func markRewriteCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCa
 
 func markLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, runID string, entries []item.LeftUndoneEntry, answers []item.LeftUndoneEntryAnswer, question string, at time.Time) error {
 	return amendment.MarkLeftUndoneOwner(ctx, tx, itemID, runID, entries, answers, question, at)
+}
+
+func recordPlannerFlawCall(ctx context.Context, tx *store.Tx, itemID string, call plannerFlawCall, at time.Time) (item.RewriteCall, bool, error) {
+	return amendment.RecordPlannerFlawCall(ctx, tx, itemID, call, at)
 }

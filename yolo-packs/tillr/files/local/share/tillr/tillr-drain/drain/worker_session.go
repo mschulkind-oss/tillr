@@ -670,16 +670,20 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 		}
 	}
 	if d.Returned.Cause == RefusalPlanOutput && d.Returned.RunID != "" && d.RunRequest != nil {
-		if err := copyPreservedPlanOutputs(nodeOutputsDir(l.cfg.Root, d.Returned.RunID), nodeOutputsDir(l.cfg.Root, d.RunRequest.RunID)); err != nil {
+		skipFile := deliveryOutput
+		if strings.Contains(d.Returned.Detail, flawCallFile) {
+			skipFile = flawCallFile
+		}
+		if err := copyPreservedPlanOutputs(nodeOutputsDir(l.cfg.Root, d.Returned.RunID), nodeOutputsDir(l.cfg.Root, d.RunRequest.RunID), skipFile); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// copyPreservedPlanOutputs carries regular non-delivery files (such as do-it-now or
+// copyPreservedPlanOutputs carries regular non-invalid files (such as do-it-now or
 // proposal) into a resumed planner turn's output directory so finished work is kept.
-func copyPreservedPlanOutputs(srcDir, dstDir string) error {
+func copyPreservedPlanOutputs(srcDir, dstDir, skipFile string) error {
 	entries, err := os.ReadDir(srcDir)
 	if os.IsNotExist(err) {
 		return nil
@@ -689,7 +693,7 @@ func copyPreservedPlanOutputs(srcDir, dstDir string) error {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == deliveryOutput {
+		if name == skipFile {
 			continue
 		}
 		src := filepath.Join(srcDir, name)

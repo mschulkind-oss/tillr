@@ -913,3 +913,293 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		}
 	})
 }
+
+type plannerFlawSteps struct {
+	*workflowSteps
+	onRun func(req run.Request, laneDir, outDir, brief string) (report string)
+	runs  []run.Request
+}
+
+func (s *plannerFlawSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	s.runs = append(s.runs, req)
+	laneDir := filepath.Join(s.f.laneRoot, req.LaneID)
+	outDir := nodeOutputsDir(s.f.root, req.RunID)
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return run.Record{}, "", err
+	}
+	briefBytes, _ := os.ReadFile(filepath.Join(laneDir, BriefFile))
+	report := "RESULT: done\n"
+	if s.onRun != nil {
+		report = s.onRun(req, laneDir, outDir, string(briefBytes))
+	}
+	reportPath := filepath.Join(laneDir, "report.md")
+	writeForkFile(s.t, reportPath, report)
+	rec := run.Record{
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       req.LaneID,
+		Backend:      req.Backend,
+		State:        run.StateExited,
+		ExitCode:     intPtr(0),
+		StartedAt:    "2026-12-01T10:00:00Z",
+		FinishedAt:   "2026-12-01T10:00:05Z",
+		ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+	}
+	fixtureWrite(s.t, s.f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+	return rec, report, nil
+}
+
+func plannerFlawFixture(t *testing.T, onRun func(req run.Request, laneDir, outDir, brief string) string) (refusalLoopFixture, *Loop, string, *plannerFlawSteps) {
+	t.Helper()
+	f, l, itemID := splitFixture(t)
+	l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+	for _, rel := range []string{
+		"config/tillr/workflows/planned-build@v1.json",
+		"config/tillr/workflows/build-pieces@v1.json",
+		"config/tillr/plan-guidance.md",
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", rel))
+		if err != nil {
+			t.Fatalf("read %s: %v", rel, err)
+		}
+		writeForkFile(t, filepath.Join(f.root, rel), string(raw))
+	}
+	runGit(t, f.root, "add", "config/tillr/workflows/planned-build@v1.json", "config/tillr/workflows/build-pieces@v1.json", "config/tillr/plan-guidance.md")
+	runGit(t, f.root, "commit", "-qm", "add workflows and plan guidance")
+	trunk := strings.TrimSpace(runGit(t, f.root, "rev-parse", TrunkRef))
+	for _, lane := range l.cfg.Lanes {
+		runGit(t, l.lanePath(lane), "reset", "--hard", trunk)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET workflow='planned-build@v1', state='blocked' WHERE item_id='queue-before'`)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE items SET workflow='planned-build@v1' WHERE item_id=?`, itemID)
+		return err
+	})
+	baseSteps := &workflowSteps{t: t, f: f}
+	steps := &plannerFlawSteps{workflowSteps: baseSteps, onRun: onRun}
+	l.cfg.Steps = steps
+	return f, l, itemID, steps
+}
+
+const testValidProposalJSON = `{"target":"work","workflow":"build-pieces@v1","args":{"pieces":[{"id":"piece-1","seat":"build","access":"write","write_scope":["pkg/a.go"],"prompt":"Implement part A."}]}}`
+
+func TestPlannerFlawCallLifecycle(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("invalid-flaw-refused-back-to-plan", func(t *testing.T) {
+		var turn int
+		_, l, itemID, steps := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			turn++
+			if turn == 1 {
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F99","quote":"x","evidence":"unknown flaw"}]}`)
+			}
+			return "RESULT: done\n"
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan -> RefusalPlanOutput
+		if res.RefusedSteps[RefusalPlanOutput] != 1 {
+			t.Fatalf("expected 1 RefusalPlanOutput, got %+v", res.RefusedSteps)
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			rc, err := item.PendingRewriteCall(r, itemID)
+			if err != nil {
+				return err
+			}
+			if rc != nil {
+				t.Fatalf("expected no rewrite call on invalid flaw-call.json, got %+v", rc)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		next := decisionFor(t, l, itemID).decision
+		if next.Action != ActionDispatch || next.Seat != "plan" || next.Reason != ReasonReturned || next.Returned == nil || next.Returned.Cause != RefusalPlanOutput {
+			t.Fatalf("expected immediate return to plan with RefusalPlanOutput, got %+v", next)
+		}
+		if len(steps.runs) != 1 {
+			t.Fatalf("expected 1 run so far, got %d", len(steps.runs))
+		}
+	})
+
+	t.Run("with-proposal-no-amendment-proceeds-to-work", func(t *testing.T) {
+		var sawBuildPiece bool
+		_, l, itemID, steps := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			switch req.NodeID {
+			case "plan":
+				writeForkFile(t, filepath.Join(outDir, "proposal"), testValidProposalJSON)
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F3","quote":"Parent request","evidence":"minor wording concern"}]}`)
+				return "RESULT: done\n"
+			case "work/piece-piece-1":
+				sawBuildPiece = true
+				return "RESULT: done\n"
+			default:
+				return "NO-AMENDMENT: request is clear as written\nRESULT: done\n"
+			}
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan -> records rewrite call + advances to work.piece-1
+		// Next decision must hold work and dispatch design (ReasonRewriteCallDesign).
+		designDec := decisionFor(t, l, itemID).decision
+		if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteCall == nil || designDec.RewriteCall.Caller != item.RewriteCallerPlanner {
+			t.Fatalf("expected planner ReasonRewriteCallDesign on design seat, got %+v", designDec)
+		}
+		if !designDec.RewriteProposal || designDec.RewriteWorkflow == nil {
+			t.Fatalf("expected saved expanded workflow on design decision, got %+v", designDec)
+		}
+		if sawBuildPiece {
+			t.Fatal("work.piece-1 must not start before design answers")
+		}
+		graphPass(t, l, &res) // dispatch design
+		graphPass(t, l, &res) // settle design NO-AMENDMENT -> restores work.piece-1
+		graphPass(t, l, &res) // dispatch work.piece-1
+		if !sawBuildPiece {
+			t.Fatal("expected work.piece-1 to run after design answered NO-AMENDMENT")
+		}
+		if len(steps.runs) != 3 || steps.runs[1].Backend != "designer" || steps.runs[2].NodeID != "work/piece-piece-1" {
+			t.Fatalf("expected plan -> design -> work/piece-piece-1 runs, got %+v", steps.runs)
+		}
+	})
+
+	t.Run("with-proposal-readings-only-amendment-proceeds-to-work-with-brief", func(t *testing.T) {
+		_, l, itemID, steps := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			switch req.NodeID {
+			case "plan":
+				writeForkFile(t, filepath.Join(outDir, "proposal"), testValidProposalJSON)
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F3","quote":"Owner's words","evidence":"clarify reading"}]}`)
+				return "RESULT: done\n"
+			case "work/piece-piece-1":
+				return "RESULT: done\n"
+			default:
+				durableDir := run.DurableDir(laneDir, req.RunID)
+				writeForkFile(t, filepath.Join(durableDir, amendmentStatementFile), `{"reasons":[{"flaw":"F3","evidence":"clarify reading"}],"readings":[{"quote":"Owner's words","reading":"Treat as single component"}],"criteria":{"c5":{"action":"keep"},"c6":{"action":"keep"}}}`)
+				return "RESULT: done\n"
+			}
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan
+		graphPass(t, l, &res) // dispatch design
+		graphPass(t, l, &res) // settle design (readings-only amendment) -> restores work/piece-piece-1
+		workDec := decisionFor(t, l, itemID).decision
+		if workDec.Seat != "build" || workDec.Workflow == nil || workDec.Workflow.Stages[workDec.NodeIndex].ID != "work/piece-piece-1" {
+			t.Fatalf("expected work/piece-piece-1 on build seat, got %+v", workDec)
+		}
+		tmpl := filepath.Join(t.TempDir(), "brief-template.md")
+		writeForkFile(t, tmpl, "# {{ITEM_ID}} {{TITLE}}\n## Task\n{{TASK}}\n## Criteria\n{{CRITERION_1}}\n## Facts\n{{FACTS}}\n## Settled\n{{SETTLED}}\n")
+		stager := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Store: l.cfg.Store, Template: tmpl, Now: l.cfg.Now}
+		if err := stager.Stage(ctx, StageSpec{
+			ItemID:     itemID,
+			LaneID:     workDec.LaneID,
+			RunID:      workDec.RunRequest.RunID,
+			WorkingDir: WorktreeDir,
+			BaseSHA:    l.headOf(ctx, workDec.LaneID),
+			Node:       &workDec.Workflow.Stages[workDec.NodeIndex],
+		}); err != nil {
+			t.Fatalf("stage work/piece-piece-1: %v", err)
+		}
+		brief, err := os.ReadFile(filepath.Join(l.laneDirPath(workDec.LaneID), BriefFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(brief), "Treat as single component") {
+			t.Fatalf("expected amendment reading in piece brief, got:\n%s", brief)
+		}
+		if len(steps.runs) != 3 || steps.runs[2].NodeID != "work/piece-piece-1" {
+			t.Fatalf("expected work/piece-piece-1 to run, got %+v", steps.runs)
+		}
+	})
+
+	t.Run("with-proposal-scope-amendment-reruns-plan", func(t *testing.T) {
+		_, l, itemID, _ := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			switch req.NodeID {
+			case "plan":
+				writeForkFile(t, filepath.Join(outDir, "proposal"), testValidProposalJSON)
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F2","quote":"A works； B works.","evidence":"scope changed"}]}`)
+				return "RESULT: done\n"
+			default:
+				durableDir := run.DurableDir(laneDir, req.RunID)
+				writeForkFile(t, filepath.Join(durableDir, amendmentStatementFile), `{"reasons":[{"flaw":"F2","evidence":"scope changed"}],"scope":["Deliver only what the tree establishes."],"criteria":{"c5":{"action":"replace","new_text":"A works as established","reason":"F2"},"c6":{"action":"keep"}}}`)
+				return "RESULT: done\n"
+			}
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan
+		graphPass(t, l, &res) // dispatch design
+		graphPass(t, l, &res) // settle design (scope+criteria amendment) -> dispatches plan again
+		replanDec := decisionFor(t, l, itemID).decision
+		if replanDec.Seat != "plan" || replanDec.NodeIndex != 0 {
+			t.Fatalf("expected re-plan at node 0 on plan seat, got action=%s seat=%s nodeIndex=%d", replanDec.Action, replanDec.Seat, replanDec.NodeIndex)
+		}
+	})
+
+	t.Run("without-proposal-amendment-reruns-plan", func(t *testing.T) {
+		_, l, itemID, _ := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			switch req.NodeID {
+			case "plan":
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F3","quote":"Parent request","evidence":"whole-request flaw prevents cutting pieces"}]}`)
+				return "RESULT: done\n"
+			default:
+				durableDir := run.DurableDir(laneDir, req.RunID)
+				writeForkFile(t, filepath.Join(durableDir, amendmentStatementFile), `{"reasons":[{"flaw":"F3","evidence":"clarify"}],"readings":[{"quote":"Owner's words","reading":"Clarified"}],"criteria":{"c5":{"action":"keep"},"c6":{"action":"keep"}}}`)
+				return "RESULT: done\n"
+			}
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan
+		designDec := decisionFor(t, l, itemID).decision
+		if designDec.Action != ActionDispatch || designDec.Seat != "design" || designDec.Reason != ReasonRewriteCallDesign || designDec.RewriteProposal {
+			t.Fatalf("expected ReasonRewriteCallDesign with RewriteProposal=false, got %+v", designDec)
+		}
+		graphPass(t, l, &res) // dispatch design
+		graphPass(t, l, &res) // settle design -> dispatches plan again
+		replanDec := decisionFor(t, l, itemID).decision
+		if replanDec.Seat != "plan" || replanDec.NodeIndex != 0 {
+			t.Fatalf("expected re-plan at node 0 after amendment without proposal, got action=%s seat=%s nodeIndex=%d", replanDec.Action, replanDec.Seat, replanDec.NodeIndex)
+		}
+	})
+
+	t.Run("without-proposal-split-statement-splits-item", func(t *testing.T) {
+		_, l, itemID, _ := plannerFlawFixture(t, func(req run.Request, laneDir, outDir, brief string) string {
+			switch req.NodeID {
+			case "plan":
+				writeForkFile(t, filepath.Join(outDir, flawCallFile), `{"flaws":[{"flaw":"F5","quote":"A works； B works.","evidence":"two independent behaviors"}]}`)
+				return "RESULT: done\n"
+			default:
+				durableDir := run.DurableDir(laneDir, req.RunID)
+				writeForkFile(t, filepath.Join(durableDir, rewriteSplitFile), splitExample)
+				return "RESULT: done\n"
+			}
+		})
+		var res LoopResult
+		graphPass(t, l, &res) // dispatch plan
+		graphPass(t, l, &res) // settle plan
+		graphPass(t, l, &res) // dispatch design
+		graphPass(t, l, &res) // settle design (split-statement.json)
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var callStatus string
+			if err := r.QueryRow(`SELECT status FROM request_rewrite_calls WHERE item_id=?`, itemID).Scan(&callStatus); err != nil {
+				return err
+			}
+			if callStatus != item.RewriteStatusSplit {
+				t.Fatalf("expected rewrite call status %q, got %q", item.RewriteStatusSplit, callStatus)
+			}
+			var children int
+			if err := r.QueryRow(`SELECT count(*) FROM item_edges WHERE item_id=?`, itemID).Scan(&children); err != nil {
+				return err
+			}
+			if children != 2 {
+				t.Fatalf("expected 2 split child edges on parent, got %d", children)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
