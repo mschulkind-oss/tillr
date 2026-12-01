@@ -20,7 +20,7 @@ Every face answers with the record exit codes. `wait` uses them as follows:
 | `0` | Notices were printed. |
 | `1` | `--timeout` elapsed with nothing pending (quiet). |
 | `2` | Usage error. |
-| `3` | Incompatible schema, or a store failure. |
+| `3` | Incompatible schema, store failure, or running build older than the installed one (prints `re-arm:` to attach again). |
 | `4` | Rules or paths unreadable, or other external I/O failed. |
 | `5` | A bug. |
 

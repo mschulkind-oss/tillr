@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -100,6 +104,8 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		wake = w
 	}
 	defer wake.close()
+	bw := startBuildWatcher(ctx)
+	defer bw.close()
 	deadline := opts.deadline
 	if deadline == nil {
 		if opts.hooks != nil && opts.hooks.deadline != nil {
@@ -168,6 +174,9 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	checkedDelivery := false
 	var lastNotices []watch.Notice
 	for {
+		if bw.stale() {
+			return staleBuildWait(out, opts)
+		}
 		wake.beginPass()
 		if opts.hooks != nil && opts.hooks.onPass != nil {
 			opts.hooks.onPass()
@@ -289,7 +298,10 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		if opts.hooks != nil && opts.hooks.onIdle != nil {
 			opts.hooks.onIdle(wake.coalesceArmed())
 		}
-		reason, err := wake.next(ctx, deadline)
+		reason, err := wake.next(bw.waitCtx, deadline)
+		if bw.stale() {
+			return staleBuildWait(out, opts)
+		}
 		if err != nil {
 			return waitStoreFailure(ctx, err)
 		}
@@ -376,6 +388,111 @@ func waitBusyRetry(ctx context.Context, deadline <-chan time.Time, delay time.Du
 func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
 	_, err := fmt.Fprintf(out, "tillr watch: timed out with no pending notices\nre-arm: %s\n", opts.rearm(0))
 	return record.ExitNegative, err
+}
+
+func staleBuildWait(out io.Writer, opts waitOptions) (int, error) {
+	_, err := fmt.Fprintf(out, "tillr watch: running build is older than the installed build; attach again\nre-arm: %s\n", opts.rearm(0))
+	return record.ExitIncompatible, err
+}
+
+type buildWatcher struct {
+	installedPath string
+	runningInfo   os.FileInfo
+	watcher       *fsnotify.Watcher
+	waitCtx       context.Context
+	cancelWait    context.CancelFunc
+	detected      atomic.Bool
+	done          chan struct{}
+}
+
+func startBuildWatcher(ctx context.Context) *buildWatcher {
+	waitCtx, cancelWait := context.WithCancel(ctx)
+	bw := &buildWatcher{
+		waitCtx:    waitCtx,
+		cancelWait: cancelWait,
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return bw
+	}
+	installedPath := filepath.Clean(strings.TrimSuffix(exe, " (deleted)"))
+	runningInfo, err := os.Stat("/proc/self/exe")
+	if err != nil {
+		runningInfo, err = os.Stat(exe)
+	}
+	if err != nil {
+		return bw
+	}
+	bw.installedPath = installedPath
+	bw.runningInfo = runningInfo
+
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		return bw
+	}
+	if err := w.Add(filepath.Dir(installedPath)); err != nil {
+		w.Close()
+		return bw
+	}
+	bw.watcher = w
+	bw.done = make(chan struct{})
+	go bw.watch()
+	return bw
+}
+
+func (bw *buildWatcher) watch() {
+	defer close(bw.done)
+	for {
+		select {
+		case <-bw.waitCtx.Done():
+			return
+		case ev, ok := <-bw.watcher.Events:
+			if !ok {
+				return
+			}
+			if filepath.Clean(ev.Name) != bw.installedPath {
+				continue
+			}
+			if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Rename) != 0 {
+				if bw.stale() {
+					bw.cancelWait()
+					return
+				}
+			}
+		case _, ok := <-bw.watcher.Errors:
+			if !ok {
+				return
+			}
+		}
+	}
+}
+
+func (bw *buildWatcher) stale() bool {
+	if bw.detected.Load() {
+		return true
+	}
+	if bw.runningInfo == nil || bw.installedPath == "" {
+		return false
+	}
+	installedInfo, err := os.Stat(bw.installedPath)
+	if err != nil {
+		return false
+	}
+	if !os.SameFile(bw.runningInfo, installedInfo) {
+		bw.detected.Store(true)
+		return true
+	}
+	return false
+}
+
+func (bw *buildWatcher) close() {
+	bw.cancelWait()
+	if bw.watcher != nil {
+		bw.watcher.Close()
+	}
+	if bw.done != nil {
+		<-bw.done
+	}
 }
 
 func printAlertActions(buf *bytes.Buffer, opts waitOptions, alertID string) {

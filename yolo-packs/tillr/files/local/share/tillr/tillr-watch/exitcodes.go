@@ -19,9 +19,9 @@ import (
 
 // The exit-code contract of every tillr watch face, in both --store and --state
 // modes, is the record package's: 0 success (or wait emitted notices); 1 a negative
-// decision (quiet wait --timeout, lint findings); 2 usage; 3 incompatible schema or a
-// store failure that stopped wait; 4 an external dependency (unreadable rules or
-// paths, SQLite or file I/O, git); 5 a bug. An error carries its code as an
+// decision (quiet wait --timeout, lint findings); 2 usage; 3 incompatible schema, a
+// store failure, or a running build older than the installed one that stopped wait; 4
+// an external dependency (unreadable rules or paths, SQLite or file I/O, git); 5 a bug. An error carries its code as an
 // exitError, or is classified by errors.Is/As against typed errors — never by its text.
 
 // exitError is an error whose exit code was fixed where it was made.
