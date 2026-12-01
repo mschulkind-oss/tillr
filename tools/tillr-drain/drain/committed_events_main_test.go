@@ -22,6 +22,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv("TILLR_DRAIN_OUTSIDE_WRITER_PROBE") != "" {
 		os.Exit(outsideWriterProbe(os.Getenv("TILLR_DRAIN_OUTSIDE_WRITER_PROBE")))
 	}
+	_ = os.Unsetenv("TILLR_LAUNCHER")
 	os.Exit(runDrainTests(m))
 }
 
@@ -76,4 +77,18 @@ func runDrainTests(m *testing.M) int {
 	store.CacheSelectedEvents()
 	defer runTestCleanups()
 	return m.Run()
+}
+
+func TestTestMainStripsInheritedLauncher(t *testing.T) {
+	if os.Getenv("TILLR_DRAIN_TEST_LAUNCHER_PROBE") == "1" {
+		if v, ok := os.LookupEnv("TILLR_LAUNCHER"); ok {
+			t.Fatalf("TILLR_LAUNCHER inherited from parent environment: %q", v)
+		}
+		return
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTestMainStripsInheritedLauncher$")
+	cmd.Env = append(os.Environ(), "TILLR_DRAIN_TEST_LAUNCHER_PROBE=1", "TILLR_LAUNCHER=/bogus/tillr-drain")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("probe failed: %v\n%s", err, out)
+	}
 }
