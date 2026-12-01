@@ -731,9 +731,9 @@ func (s *Store) migrate(ctx context.Context, digest string) (result error) {
 // program checkpoints, and so which writer pays that flush.
 func dsn(path string, readOnly bool, wait time.Duration) string {
 	busy := fmt.Sprintf("_pragma=busy_timeout(%d)", wait.Milliseconds())
-	params := "?" + busy + "&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_txlock=immediate"
+	params := "?" + busy + "&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_pragma=wal_autocheckpoint(0)&_pragma=temp_store(MEMORY)&_txlock=immediate"
 	if readOnly {
-		params = "?mode=ro&" + busy
+		params = "?mode=ro&" + busy + "&_pragma=temp_store(MEMORY)"
 	}
 	return "file:" + path + params
 }

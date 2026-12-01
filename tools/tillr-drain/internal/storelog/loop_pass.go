@@ -28,9 +28,10 @@ func init() {
 
 // LoopPassFact is the payload of a LoopPassKind event.
 type LoopPassFact struct {
-	SessionID string           `json:"session_id"`
-	WallMS    int64            `json:"wall_ms"`
-	PhasesMS  map[string]int64 `json:"phases_ms"`
+	SessionID  string           `json:"session_id"`
+	WallMS     int64            `json:"wall_ms"`
+	PhasesMS   map[string]int64 `json:"phases_ms"`
+	WriteBytes int64            `json:"write_bytes"`
 	// CompletionStepsMS names the steps inside the drain_completions phase. It is
 	// separate from PhasesMS and is not part of the sum invariant: the steps
 	// subdivide a phase, and a step run outside the pass goroutine may overlap.
@@ -71,23 +72,51 @@ const LoopPassInterval = time.Minute
 
 // LoopPassTimer records wall time for one drain loop pass and each of its named phases.
 type LoopPassTimer struct {
-	now    func() time.Time
-	start  time.Time
-	phases map[string]time.Duration
-	mu     sync.Mutex // guards steps; a step may end on another goroutine
-	steps  map[string]time.Duration
+	now        func() time.Time
+	start      time.Time
+	phases     map[string]time.Duration
+	mu         sync.Mutex // guards steps; a step may end on another goroutine
+	steps      map[string]time.Duration
+	writeBytes func() int64
+	startBytes int64
 }
 
 // NewLoopPassTimer constructs a LoopPassTimer anchored at now().
 func NewLoopPassTimer(now func() time.Time) *LoopPassTimer {
+	return newLoopPassTimer(now, selfWriteBytes)
+}
+
+func newLoopPassTimer(now func() time.Time, writeBytes func() int64) *LoopPassTimer {
 	if now == nil {
 		now = time.Now
 	}
-	return &LoopPassTimer{
-		now:    now,
-		start:  now(),
-		phases: map[string]time.Duration{},
+	if writeBytes == nil {
+		writeBytes = selfWriteBytes
 	}
+	return &LoopPassTimer{
+		now:        now,
+		start:      now(),
+		phases:     map[string]time.Duration{},
+		writeBytes: writeBytes,
+		startBytes: writeBytes(),
+	}
+}
+
+// WriteBytesDelta returns the own-process bytes written since NewLoopPassTimer,
+// clamped to zero, or 0 when t is nil.
+func (t *LoopPassTimer) WriteBytesDelta() int64 {
+	if t == nil {
+		return 0
+	}
+	read := t.writeBytes
+	if read == nil {
+		read = selfWriteBytes
+	}
+	delta := read() - t.startBytes
+	if delta < 0 {
+		return 0
+	}
+	return delta
 }
 
 // StartPhase begins timing a named phase and returns a closure that ends it.
@@ -213,12 +242,14 @@ func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	var (
-		at       time.Time
-		wallMS   int64
-		phasesMS map[string]int64
+		at         time.Time
+		wallMS     int64
+		phasesMS   map[string]int64
+		writeBytes int64
 	)
 	if p.Timer != nil {
 		at, wallMS, phasesMS = p.Timer.Finish()
+		writeBytes = p.Timer.WriteBytesDelta()
 	} else {
 		now := p.Now
 		if now == nil {
@@ -237,9 +268,10 @@ func RecordLoopPass(ctx context.Context, p LoopPassParams) (time.Time, bool) {
 	steps := p.Timer.Steps()
 	slowest, slowestMS := SlowestStep(phasesMS, steps)
 	body, err := json.Marshal(LoopPassFact{
-		SessionID: id,
-		WallMS:    wallMS,
-		PhasesMS:  phasesMS,
+		SessionID:  id,
+		WallMS:     wallMS,
+		PhasesMS:   phasesMS,
+		WriteBytes: writeBytes,
 
 		CompletionStepsMS: steps,
 		SlowestStep:       slowest,

@@ -85,9 +85,10 @@ type StoreBusyFact struct {
 	At        string `json:"at"`
 }
 type LoopPassFact struct {
-	SessionID string           `json:"session_id"`
-	WallMS    int64            `json:"wall_ms"`
-	PhasesMS  map[string]int64 `json:"phases_ms"`
+	SessionID  string           `json:"session_id"`
+	WallMS     int64            `json:"wall_ms"`
+	PhasesMS   map[string]int64 `json:"phases_ms"`
+	WriteBytes int64            `json:"write_bytes"`
 	// CompletionStepsMS names the steps inside the drain_completions phase. It is
 	// separate from PhasesMS and is not part of the sum invariant: the steps
 	// subdivide a phase, and a step run outside the pass goroutine may overlap.

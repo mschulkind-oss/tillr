@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
+	"strings"
+	"testing"
 
 	"github.com/mschulkind-oss/tillr-watch/internal/wire"
 	"github.com/mschulkind-oss/tillr/event"
@@ -34,5 +37,28 @@ func init() {
 	}
 	if err := store.RegisterDDL("item-fixture", wire.ItemsDDL); err != nil {
 		panic(err)
+	}
+}
+
+func TestLoopPassFactWireRoundTripWriteBytes(t *testing.T) {
+	zeroBody, err := json.Marshal(wire.LoopPassFact{
+		SessionID: "sess",
+		WallMS:    10,
+		PhasesMS:  map[string]int64{"other": 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(zeroBody), `"write_bytes":0`) {
+		t.Fatalf("wire.LoopPassFact omitted zero write_bytes: %s", zeroBody)
+	}
+
+	raw := `{"session_id":"sess","wall_ms":42,"phases_ms":{"other":42},"write_bytes":8192}`
+	var decoded wire.LoopPassFact
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.WriteBytes != 8192 {
+		t.Fatalf("decoded WriteBytes = %d, want 8192", decoded.WriteBytes)
 	}
 }

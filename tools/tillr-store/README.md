@@ -186,6 +186,18 @@ page cache. SQLite's default, `FULL`, flushes the disk inside every commit while
 SQLite's single write lock, so one slow flush becomes a wait for every other writer,
 against its five-second busy timeout.
 
+**Temporary tables and query sorts stay in memory.** Both writable and read-only store
+handles open with `PRAGMA temp_store=MEMORY` (`_pragma=temp_store(MEMORY)` in
+`tools/tillr/store/open.go`), keeping transient `TEMP` tables, indices, and `ORDER BY`
+/ `GROUP BY` sorter spills in process memory instead of unlinked `/var/tmp` files.
+Measured on `2026-11-30` (`18:54:17Z..18:55:17Z`) over a `60.00 s` window of the live
+ten-lane `tillr-drain loop` (`PID 6588`), the loop's own threads wrote `474,099,712`
+block bytes (`474.10 MB`, `~28.45 GB/h`) while opening `104` short-lived unlinked
+`/var/tmp` SQLite temporary files up to `9,239,479` bytes each (`481,437,945` bytes
+summed peak `st_size`), showing SQLite temporary files accounted for essentially all
+of the loop process's own disk writes; transient structures never survive connection
+close, so durability and WAL recovery are unchanged.
+
 **No program's own writes checkpoint.** A *checkpoint* copies the log's frames back into
 the database file. After a checkpoint that copied every frame, the next writer *restarts*
 the log at the top of the file. Before writing any frame there, it must flush the new log

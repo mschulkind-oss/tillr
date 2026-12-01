@@ -1,8 +1,15 @@
 package storelog
 
 import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestLoopPassTimerStepsAreSeparateFromPhases(t *testing.T) {
@@ -56,5 +63,105 @@ func TestSlowestStepNamesTheStepInsideDrainCompletions(t *testing.T) {
 	}
 	if name, ms := SlowestStep(map[string]int64{"plan": 0}, nil); name != "" || ms != 0 {
 		t.Fatalf("SlowestStep of an idle pass = %q, %d; want none", name, ms)
+	}
+}
+
+func TestLoopPassFactSerializesWriteBytesIncludingZero(t *testing.T) {
+	zeroBody, err := json.Marshal(LoopPassFact{
+		SessionID: "sess",
+		WallMS:    1,
+		PhasesMS:  map[string]int64{LoopPassRemainderPhase: 1},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(zeroBody), `"write_bytes":0`) {
+		t.Fatalf("zero WriteBytes omitted from JSON: %s", zeroBody)
+	}
+
+	nonZeroBody, err := json.Marshal(LoopPassFact{
+		SessionID:  "sess",
+		WallMS:     1,
+		PhasesMS:   map[string]int64{LoopPassRemainderPhase: 1},
+		WriteBytes: 4096,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(nonZeroBody), `"write_bytes":4096`) {
+		t.Fatalf("WriteBytes missing from JSON: %s", nonZeroBody)
+	}
+}
+
+func TestLoopPassTimerWriteBytesDelta(t *testing.T) {
+	var nilTimer *LoopPassTimer
+	if got := nilTimer.WriteBytesDelta(); got != 0 {
+		t.Fatalf("nil timer WriteBytesDelta = %d, want 0", got)
+	}
+
+	reading := int64(1024)
+	pt := newLoopPassTimer(nil, func() int64 { return reading })
+	reading = 5120
+	if got := pt.WriteBytesDelta(); got != 4096 {
+		t.Fatalf("WriteBytesDelta = %d, want 4096", got)
+	}
+	reading = 512 // clamped to zero on negative delta
+	if got := pt.WriteBytesDelta(); got != 0 {
+		t.Fatalf("clamped WriteBytesDelta = %d, want 0", got)
+	}
+}
+
+func TestRecordLoopPassRecordsWriteBytesAndZeroWithoutTimer(t *testing.T) {
+	ctx := context.Background()
+	storePath := filepath.Join(t.TempDir(), "state.db")
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	if _, ok := RecordLoopPass(ctx, LoopPassParams{
+		StorePath: storePath,
+		SessionID: "sess-bytes",
+		Now:       func() time.Time { return t0 },
+	}); !ok {
+		t.Fatal("first RecordLoopPass returned false")
+	}
+
+	reading := int64(1000)
+	now := t0.Add(LoopPassInterval)
+	pt := newLoopPassTimer(func() time.Time { return now }, func() int64 { return reading })
+	reading = 9192
+	if _, ok := RecordLoopPass(ctx, LoopPassParams{
+		StorePath:      storePath,
+		SessionID:      "sess-bytes",
+		Initialized:    true,
+		LastLoopPassAt: t0,
+		Timer:          pt,
+	}); !ok {
+		t.Fatal("second RecordLoopPass returned false")
+	}
+
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var events []event.Event
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		events, err = r.EventsOfKind(0, LoopPassKind)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want 2", len(events))
+	}
+	if !strings.Contains(string(events[0].Payload), `"write_bytes":0`) {
+		t.Fatalf("first event payload = %s, want write_bytes:0", events[0].Payload)
+	}
+	var second LoopPassFact
+	if err := json.Unmarshal(events[1].Payload, &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.WriteBytes != 8192 {
+		t.Fatalf("second event WriteBytes = %d, want 8192", second.WriteBytes)
 	}
 }
