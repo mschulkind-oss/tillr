@@ -189,12 +189,13 @@ func clonePendingHistoryForDelta(prev *pendingHistoryState, delta []event.Event)
 		}
 	}
 	next := &pendingHistoryState{
-		works:     maps.Clone(prev.works),
-		byRun:     maps.Clone(prev.byRun),
-		byParent:  byParent,
-		judged:    maps.Clone(prev.judged),
-		segments:  maps.Clone(prev.segments),
-		discarded: maps.Clone(prev.discarded),
+		works:              maps.Clone(prev.works),
+		byRun:              maps.Clone(prev.byRun),
+		byParent:           byParent,
+		judged:             maps.Clone(prev.judged),
+		segments:           maps.Clone(prev.segments),
+		discarded:          maps.Clone(prev.discarded),
+		clearedSettleFault: maps.Clone(prev.clearedSettleFault),
 	}
 	cloned := map[*pendingWork]*pendingWork{}
 	cloneWork := func(w *pendingWork) {
@@ -278,6 +279,7 @@ func (s *pendingHistoryState) clone() *pendingHistoryState {
 		works: make(map[string]*pendingWork, len(s.works)), byRun: make(map[string]*pendingWork, len(s.byRun)),
 		byParent: map[string][]*pendingWork{},
 		judged:   maps.Clone(s.judged), segments: maps.Clone(s.segments), discarded: maps.Clone(s.discarded),
+		clearedSettleFault: maps.Clone(s.clearedSettleFault),
 	}
 	seen := make(map[*pendingWork]*pendingWork, len(s.byRun))
 	clone := func(w *pendingWork) *pendingWork {

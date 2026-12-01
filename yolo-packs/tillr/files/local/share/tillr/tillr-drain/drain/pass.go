@@ -177,6 +177,7 @@ type pendingHistoryState struct {
 	works, byRun                map[string]*pendingWork
 	byParent                    map[string][]*pendingWork
 	judged, segments, discarded map[string]bool
+	clearedSettleFault          map[string]bool
 }
 
 func newPendingHistoryState() *pendingHistoryState {
@@ -184,6 +185,7 @@ func newPendingHistoryState() *pendingHistoryState {
 		works: map[string]*pendingWork{}, byRun: map[string]*pendingWork{},
 		byParent: map[string][]*pendingWork{},
 		judged:   map[string]bool{}, segments: map[string]bool{}, discarded: map[string]bool{},
+		clearedSettleFault: map[string]bool{},
 	}
 }
 
@@ -237,7 +239,10 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 		}
 	}
 	pendingEventsFolded.Add(int64(len(events)))
-	works, byRun, byParent, judged, segments, discarded := s.works, s.byRun, s.byParent, s.judged, s.segments, s.discarded
+	if s.clearedSettleFault == nil {
+		s.clearedSettleFault = map[string]bool{}
+	}
+	works, byRun, byParent, judged, segments, discarded, clearedSettleFault := s.works, s.byRun, s.byParent, s.judged, s.segments, s.discarded, s.clearedSettleFault
 	for _, e := range events {
 		if e.ObjectID == nil {
 			continue
@@ -422,6 +427,13 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				c.Request = work.Decision.RunRequest
 				c.Seat = work.Decision.Seat
 				work.Candidate = &c
+				if clearedSettleFault[*e.ObjectID] {
+					work.Done = false
+					work.Gated = false
+					work.Examining = false
+					work.Examiner = nil
+					work.examinationStartedAt = time.Time{}
+				}
 			}
 		case candidateCarriedKind:
 			// A carried candidate is the same work on a rewritten trunk: its bindings are
@@ -531,6 +543,19 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 			if work := byRun[fault.RunID]; work != nil && fault.Reason == ReasonGateStalled {
 				work.GateStall = nil
 			}
+			if fault.Reason == ReasonSettleFailed && fault.RunID != "" {
+				clearedSettleFault[fault.RunID] = true
+				if work := byRun[fault.RunID]; work != nil && work.Candidate != nil {
+					work.Examining = false
+					work.Examiner = nil
+					work.examinationStartedAt = time.Time{}
+					work.Gated = false
+					if work.Done {
+						work.Done = false
+						work.LaneReleased = true
+					}
+				}
+			}
 		case examinationOwnerKind:
 			if work := byRun[*e.ObjectID]; work != nil {
 				if err := json.Unmarshal(e.Payload, &work.Examiner); err != nil {
@@ -555,6 +580,13 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 					work.ReleasePending = lane.ResetSHA
 				} else if lane.Released {
 					work.ReleasePending = ""
+				}
+				if clearedSettleFault[*e.ObjectID] {
+					work.Done = false
+					work.Gated = false
+					work.Examining = false
+					work.Examiner = nil
+					work.examinationStartedAt = time.Time{}
 				}
 			}
 		case candidateAssignedKind:
@@ -617,6 +649,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				work.Done = true
 				work.examinationStartedAt = time.Time{}
 			}
+			delete(clearedSettleFault, *e.ObjectID)
 		}
 	}
 	if meta != nil {
@@ -3256,6 +3289,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		return "", err
 	}
 	if err := l.timePassPhase("clear_item_faults", func() error { return l.clearLandedItemFaults(ctx) }); err != nil {
+		return "", err
+	}
+	if err := l.timePassPhase("recover_cleared_settle_faults", func() error { return l.recoverClearedSettleFaultCandidates(ctx) }); err != nil {
 		return "", err
 	}
 	// An alert observer never stops the pass: its failure is reported and the pass goes on.

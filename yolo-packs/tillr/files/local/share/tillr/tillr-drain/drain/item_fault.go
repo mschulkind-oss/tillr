@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
@@ -455,4 +456,225 @@ func (l *Loop) clearStageInfraLine(itemID, lane string) {
 	l.mu.Lock()
 	delete(l.infraLines, itemID+"\x00"+lane)
 	l.mu.Unlock()
+}
+
+// recoverClearedSettleFaultCandidates restores a cleared settle-failed fault's
+// pinned, verified candidate for settlement when its candidate record was not
+// yet published or its examination had been marked done.
+func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
+	if l.cfg.Store == "" || l.nonLanding {
+		return nil
+	}
+	type clearedCandidate struct {
+		itemID string
+		fault  ItemFault
+		work   *pendingWork
+	}
+	var candidates []clearedCandidate
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(
+			`SELECT e.object_id, e.seq, e.payload FROM events e
+			 WHERE e.kind = ? AND e.object_type = 'item'
+			   AND json_extract(e.payload, '$.reason') = ?
+			   AND e.seq = (
+			     SELECT MAX(e2.seq) FROM events e2
+			     WHERE e2.kind = ? AND e2.object_type = 'item' AND e2.object_id = e.object_id
+			   )`,
+			itemFaultClearedKind, ReasonSettleFailed, itemFaultClearedKind,
+		)
+		if err != nil {
+			return err
+		}
+		type rawCleared struct {
+			itemID string
+			seq    int64
+			fault  ItemFault
+		}
+		var cleared []rawCleared
+		for rows.Next() {
+			var itemID string
+			var seq int64
+			var payload []byte
+			if err := rows.Scan(&itemID, &seq, &payload); err != nil {
+				rows.Close()
+				return err
+			}
+			var fault ItemFault
+			if err := json.Unmarshal(payload, &fault); err != nil {
+				rows.Close()
+				return err
+			}
+			if fault.RunID != "" {
+				cleared = append(cleared, rawCleared{itemID: itemID, seq: seq, fault: fault})
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+		if len(cleared) == 0 {
+			return nil
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		works, byRun, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		items, err := readItems(r)
+		if err != nil {
+			return err
+		}
+		stateByID := make(map[string]string, len(items))
+		for _, it := range items {
+			stateByID[it.ItemID] = it.State
+		}
+		def, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		hasNodes, err := tableExists(r, "node_runs")
+		if err != nil {
+			return err
+		}
+		for _, cl := range cleared {
+			if _, held := faults[cl.itemID]; held {
+				continue
+			}
+			state := stateByID[cl.itemID]
+			if state != def.Parsed.Ready || finishedState(def.Parsed, state) {
+				continue
+			}
+			work := byRun[cl.fault.RunID]
+			if work == nil || (works[cl.itemID] != nil && works[cl.itemID] != work) {
+				continue
+			}
+			if !work.Done && work.Candidate != nil {
+				continue
+			}
+			var superseded bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`, candidateSupersededKind, cl.fault.RunID).Scan(&superseded); err != nil {
+				return err
+			}
+			if superseded {
+				continue
+			}
+			var settledAfter bool
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind IN (?, ?) AND object_id = ? AND seq > ?)`, examinationDoneKind, RefusalKind, cl.fault.RunID, cl.seq).Scan(&settledAfter); err != nil {
+				return err
+			}
+			if settledAfter {
+				continue
+			}
+			verified := work.Candidate != nil
+			if !verified && hasNodes {
+				var passed bool
+				if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE run_id = ? AND outcome = 'passed')`, cl.fault.RunID).Scan(&passed); err != nil {
+					return err
+				}
+				if !passed && work.Decision.Workflow != nil {
+					if slot := evaluatorSlot(work.Decision.Workflow); slot != "" {
+						if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM node_runs WHERE item_id = ? AND attempt = ? AND node_id = ? AND outcome = 'passed')`, cl.itemID, work.Decision.Attempt, slot).Scan(&passed); err != nil {
+							return err
+						}
+					}
+				}
+				verified = passed
+			}
+			if !verified {
+				continue
+			}
+			candidates = append(candidates, clearedCandidate{itemID: cl.itemID, fault: cl.fault, work: work})
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	for _, cand := range candidates {
+		laneID := cand.work.Decision.LaneID
+		if laneID == "" {
+			laneID = cand.fault.LaneID
+		}
+		pinRepo := l.cfg.Root
+		if laneID != "" {
+			if repo := l.lanePinRepository(laneID); repo != "" {
+				pinRepo = repo
+			}
+		}
+		pinnedSHA, err := l.revParse(ctx, pinRepo, pinRef(cand.fault.RunID)+"^{commit}")
+		if err != nil || strings.TrimSpace(pinnedSHA) == "" {
+			continue
+		}
+		baseSHA := cand.work.BaseSHA
+		if baseSHA == "" {
+			baseSHA = cand.work.Decision.NodeBaseSHA
+		}
+		c := Candidate{
+			ItemID:        cand.itemID,
+			LaneID:        laneID,
+			RunID:         cand.fault.RunID,
+			Worktree:      l.lanePath(laneID),
+			BaseSHA:       baseSHA,
+			HeadSHA:       strings.TrimSpace(pinnedSHA),
+			Request:       cand.work.Decision.RunRequest,
+			Seat:          cand.work.Decision.Seat,
+			Workflow:      cand.work.Decision.workflowRef(),
+			BlockConflict: cand.work.Decision.BlockConflict,
+			SplitCall:     cand.work.Decision.SplitCall,
+		}
+		if err := l.attachWorkflowJudge(ctx, cand.work.Decision, &c); err != nil {
+			return err
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return err
+		}
+		at := l.cfg.Now().UTC()
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			faults, err := ReadItemFaults(tx.Reader())
+			if err != nil {
+				return err
+			}
+			if _, held := faults[cand.itemID]; held {
+				return nil
+			}
+			works, byRun, err := readPendingHistory(tx.Reader())
+			if err != nil {
+				return err
+			}
+			work := byRun[cand.fault.RunID]
+			if work == nil || (works[cand.itemID] != nil && works[cand.itemID] != work) {
+				return nil
+			}
+			if work.Candidate == nil {
+				if err := appendEffect(tx, candidateReadyKind, cand.fault.RunID, c, at); err != nil {
+					return err
+				}
+			}
+			if work.Done || !work.LaneReleased {
+				lane := candidateLane{
+					Candidate: c,
+					Released:  true,
+					Reason:    cand.work.LaneKeepReason,
+					Fence:     cand.work.HeldFence,
+					Stage:     cand.work.HeldStage,
+				}
+				if err := appendEffect(tx, candidateLaneKind, cand.fault.RunID, lane, at); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		s.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
