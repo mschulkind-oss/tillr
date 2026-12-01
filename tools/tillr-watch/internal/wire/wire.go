@@ -30,6 +30,7 @@ const (
 	LandingKind                = "land.landing"
 	AllocateKind               = "run.allocate"
 	BuildStartedKind           = "drain.build-started"
+	StopRequestedKind          = "drain.stop-requested"
 	ObstacleHeldKind           = "drain.obstacle-hold"
 	ObstacleClearedKind        = "drain.obstacle-hold-cleared"
 	OperatorHeldKind           = "drain.operator-hold"

@@ -312,3 +312,113 @@ func TestDrainHostDeathRelaunchQuietsBothRules(t *testing.T) {
 		}
 	})
 }
+
+func TestDrainLoopNoPassStopRequested(t *testing.T) {
+	const ruleID = "drain-loop-no-pass"
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == ruleID })
+	if idx < 0 {
+		t.Fatalf("missing %s rule", ruleID)
+	}
+
+	ctx := context.Background()
+	t0 := time.Date(2026, 11, 24, 16, 0, 0, 0, time.UTC)
+
+	appendPass := func(t *testing.T, s *store.Store, sessionID string, at time.Time) {
+		t.Helper()
+		body, err := json.Marshal(wire.LoopPassFact{SessionID: sessionID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       wire.LoopPassKind,
+				ObjectType: "session",
+				ObjectID:   &sessionID,
+				At:         at,
+				Payload:    body,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	appendStopRequested := func(t *testing.T, s *store.Store, stopID string, at time.Time) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       wire.StopRequestedKind,
+				ObjectType: "session",
+				ObjectID:   &stopID,
+				At:         at,
+				Payload:    []byte(`{}`),
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("stop-requested after last loop pass ends wait and suppresses alert", func(t *testing.T) {
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+
+		now := t0
+		e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		appendPass(t, s, "sess-1", t0)
+		appendStopRequested(t, s, "stop-drain-1", t0.Add(time.Minute))
+
+		for _, elapsed := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+			now = t0.Add(elapsed)
+			if _, err := e.EvaluateRules(ctx); err != nil {
+				t.Fatal(err)
+			}
+			notices, err := e.Pending(ctx, "operator-session")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(notices) != 0 {
+				t.Fatalf("at %s after pass with stop-requested: expected 0 notices, got %+v", elapsed, notices)
+			}
+		}
+	})
+
+	t.Run("passes stop with no stop-requested still fires alert", func(t *testing.T) {
+		s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+
+		now := t0
+		e := watch.Evaluator{Store: s, Rules: rules[idx : idx+1], Clock: func() time.Time { return now }}
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		appendPass(t, s, "sess-1", t0)
+
+		now = t0.Add(5 * time.Minute)
+		if _, err := e.EvaluateRules(ctx); err != nil {
+			t.Fatal(err)
+		}
+		notices, err := e.Pending(ctx, "operator-session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(notices) != 1 || notices[0].Bundle.RuleID != ruleID {
+			t.Fatalf("expected 1 %s notice without stop-requested, got %+v", ruleID, notices)
+		}
+	})
+}
