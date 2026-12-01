@@ -286,8 +286,8 @@ func TestAGateFailureRedOnlyOnAnOldBaseFilesNoFixer(t *testing.T) {
 	if !strings.Contains(detail, "failing checks: unit") {
 		t.Fatalf("the refusal does not carry the second gate's evidence: %q\n%s", detail, report.String())
 	}
-	if !strings.Contains(report.String(), "rebased onto "+tip[:12]+" for re-gate") {
-		t.Fatalf("expected re-gate onto %s before refusing:\n%s", tip[:12], report.String())
+	if !strings.Contains(report.String(), "the trunk is repaired at "+tip[:12]+", so no fixer is filed") {
+		t.Fatalf("expected repaired-trunk notice at %s before refusing:\n%s", tip[:12], report.String())
 	}
 	session, _ := refusal["worker_session"].(map[string]any)
 	if session != nil && session["base_sha"] != tip {

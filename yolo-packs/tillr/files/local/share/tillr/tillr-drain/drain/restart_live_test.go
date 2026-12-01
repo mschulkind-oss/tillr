@@ -472,6 +472,7 @@ func TestRestartReplacesTheLoopInPlaceWithoutSignalingARun(t *testing.T) {
 	// waitForSuccessorPass counts SQLite trace lines. Enable tracing before
 	// launch so the loop carries it through the exec regardless of the runner.
 	t.Setenv("TILLR_SQLITE_TRACE", "1")
+	t.Setenv("TILLR_LAUNCHER", "")
 	s := startRoll(t, 1, "")
 	s.inFlight(t, 1)
 	const id = "run-item_041-a1-n1"

@@ -71,7 +71,13 @@ func startServedViewEnv(t *testing.T, env []string) *servedView {
 		t.Fatalf("building the planner: %v: %s", err, out)
 	}
 	v.cmd = exec.Command(v.exe, "serve", "--store", v.store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
-	v.cmd.Env = append(os.Environ(), env...)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "TILLR_LAUNCHER=") {
+			continue
+		}
+		v.cmd.Env = append(v.cmd.Env, kv)
+	}
+	v.cmd.Env = append(v.cmd.Env, env...)
 	v.cmd.Stdout, v.cmd.Stderr = out, out
 	if err := v.cmd.Start(); err != nil {
 		t.Fatal(err)
