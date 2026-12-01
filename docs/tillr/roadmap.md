@@ -821,6 +821,21 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
   [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
 
+- **Preventing alert fatigue in `tillr-watch`: episode deduplication, fix-linked quiet periods, and resolved-history wake suppression**
+  ([design](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md)). Listed here unplaced
+  until the owner sets its roadmap order above, and settled under designer's decisions
+  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1) through
+  [`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5) from a
+  2026-12-01 operator request (which the owner may overturn). Slices `B1` (reusing the latest
+  resolved unsettled episode per `(rule_id, subject_key)` in place with `occurrence_count`) and
+  `B3` (excluding `state = 'resolved'` from `UnsettledReminders`, coalescing live reminders per
+  owner via `last_reminder_batch_at`, and splitting `live_unsettled` from `historical_unsettled`
+  in `status` and `tillr drain why`) wait on no open question once placed; slice `B2` (item-linked
+  quiet periods with immediate re-wake on block, stall, close, or post-landing recurrence) waits on
+  [`OQ-TWAF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF1), and archival
+  in slice `B4` waits on
+  [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
+
 ## What this page does not cover
 
 - **What is built.** The references under [`docs/reference/`](../reference/) and each module's
