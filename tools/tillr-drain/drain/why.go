@@ -236,6 +236,10 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	if err != nil {
 		return answer, readFailure(err)
 	}
+	pendingRewriteCalls, _, err := readRewriteCallsForItems(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
 	edges, err := readEdgesForItems(r, openItemIDs)
 	if err != nil {
 		return answer, err
@@ -380,17 +384,18 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	answer.Lanes = offered
 	answer.Draining = drainingLanes(works, configured)
 	details := planDetails{
-		maskedWorkers:     make(map[string]Decision),
-		works:             works,
-		designHistory:     designHistory,
-		conflicts:         conflicts,
-		items:             items,
-		itemIDs:           openItemIDs,
-		runIDs:            openRunIDs,
-		edges:             edges,
-		splits:            splits,
-		pendingSplitCalls: pendingSplitCalls,
-		noSplitCalls:      noSplitCalls,
+		maskedWorkers:       make(map[string]Decision),
+		works:               works,
+		designHistory:       designHistory,
+		conflicts:           conflicts,
+		items:               items,
+		itemIDs:             openItemIDs,
+		runIDs:              openRunIDs,
+		edges:               edges,
+		splits:              splits,
+		pendingSplitCalls:   pendingSplitCalls,
+		noSplitCalls:        noSplitCalls,
+		pendingRewriteCalls: pendingRewriteCalls,
 	}
 	envs, err := planWithDetails(r, tick, policy, questions, def, &details)
 	if err != nil {
@@ -612,6 +617,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			if d.Action != ActionHold && d.From != "running" && d.From != "candidate" {
 				row.Mover = "the design seat"
 			}
+		}
+		if d.Reason == ReasonRewriteCallDesign {
+			row.Why = rewriteCallWhyText(d.RewriteCall)
+			row.tableReason = row.Why
+			row.Mover = "design"
 		}
 		if d.Reason == ReasonGateReplay && examinerDead {
 			row.Class = "waits on the loop"
@@ -1174,7 +1184,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				// Planning waits still use their existing design-seat action below.
 			} else {
 				actor := "drain"
-				if d.Reason == ReasonConflictDesign || d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonSplitCallDesign {
+				if d.Reason == ReasonConflictDesign || d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonSplitCallDesign || d.Reason == ReasonRewriteCallDesign {
 					actor = "design seat"
 				}
 				if row.Mover == "plan" || row.Mover == "design" || strings.Contains(row.Mover, "design seat") {
@@ -1263,7 +1273,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					}
 					row.Mover = moverAction
 				}
-				if d.Reason == ReasonQuestionRemoved {
+				if d.Reason == ReasonRewriteCallDesign {
+					row.Mover = "design"
+				} else if d.Reason == ReasonQuestionRemoved {
 					row.Mover = actor + "; " + row.Mover
 				} else if !details.retryLaneWait[it.ItemID] || d.Reason != ReasonNoLane {
 					row.Mover = actor + "; " + nextActorAction(row.Mover)
@@ -1535,7 +1547,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", where, "the owner"
 	case ReasonConflictDesign:
 		return "waits on work", where, "design"
-	case ReasonSplitCallDesign:
+	case ReasonSplitCallDesign, ReasonRewriteCallDesign:
 		return "waits on work", where, "design"
 	default:
 		// A reason with a recorded rule and no case above is shown by that rule. Only a

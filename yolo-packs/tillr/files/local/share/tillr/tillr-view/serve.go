@@ -1623,8 +1623,10 @@ type itemData struct {
 	Split          *itemSplitView      `json:"split,omitempty"`
 	// RequestWords and FiledBy are a filed request's own words and who filed it; a
 	// document-backed item carries neither.
-	RequestWords string `json:"request_words,omitempty"`
-	FiledBy      string `json:"filed_by,omitempty"`
+	RequestWords string            `json:"request_words,omitempty"`
+	FiledBy      string            `json:"filed_by,omitempty"`
+	Amendments   []amendmentView   `json:"amendments,omitempty"`
+	RewriteCalls []rewriteCallView `json:"rewrite_calls,omitempty"`
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
@@ -1744,6 +1746,10 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.Comments, err = readCommentItem(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.Amendments, out.RewriteCalls, err = readItemAmendmentsAndCalls(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2569,4 +2575,164 @@ func (s *server) loopDir() string {
 		return ""
 	}
 	return s.obs.loopDir
+}
+
+type amendmentReasonView struct {
+	Flaw     string `json:"flaw"`
+	Evidence string `json:"evidence"`
+}
+
+type amendmentReadingView struct {
+	Quote     string `json:"quote"`
+	Reading   string `json:"reading"`
+	ShareSeat string `json:"share_seat,omitempty"`
+}
+
+type amendmentCriterionView struct {
+	Action   string `json:"action"`
+	NewText  string `json:"new_text,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Followup string `json:"followup,omitempty"`
+}
+
+type amendmentStatementView struct {
+	Reasons        []amendmentReasonView             `json:"reasons"`
+	Readings       []amendmentReadingView            `json:"readings,omitempty"`
+	Scope          []string                          `json:"scope,omitempty"`
+	Criteria       map[string]amendmentCriterionView `json:"criteria,omitempty"`
+	DesignSections []string                          `json:"design_sections,omitempty"`
+}
+
+type criterionReplacementView struct {
+	CriterionID string `json:"criterion_id"`
+	Action      string `json:"action"`
+	OldText     string `json:"old_text"`
+	NewText     string `json:"new_text"`
+	Reason      string `json:"reason"`
+}
+
+type amendmentView struct {
+	AmendmentID      string                     `json:"amendment_id"`
+	Seq              int                        `json:"seq"`
+	DesignRunID      string                     `json:"design_run_id"`
+	CallIDs          []string                   `json:"call_ids"`
+	Callers          []string                   `json:"callers,omitempty"`
+	CreatedAt        string                     `json:"created_at"`
+	Statement        amendmentStatementView     `json:"statement"`
+	ReplacedCriteria []criterionReplacementView `json:"replaced_criteria"`
+}
+
+type rewriteCallView struct {
+	CallID         string   `json:"call_id"`
+	ItemID         string   `json:"item_id"`
+	Caller         string   `json:"caller"`
+	Flaws          []string `json:"flaws"`
+	Evidence       string   `json:"evidence"`
+	Status         string   `json:"status"`
+	DesignRunID    string   `json:"design_run_id,omitempty"`
+	AmendmentID    string   `json:"amendment_id,omitempty"`
+	NoChangeReason string   `json:"no_change_reason,omitempty"`
+	CreatedAt      string   `json:"created_at"`
+	AnsweredAt     string   `json:"answered_at,omitempty"`
+}
+
+func readItemAmendmentsAndCalls(r *store.Reader, itemID string) ([]amendmentView, []rewriteCallView, error) {
+	var hasCalls, hasAmendments, hasReplacements bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_rewrite_calls')`).Scan(&hasCalls); err != nil {
+		return nil, nil, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_amendments')`).Scan(&hasAmendments); err != nil {
+		return nil, nil, err
+	}
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_criterion_replacements')`).Scan(&hasReplacements); err != nil {
+		return nil, nil, err
+	}
+
+	var calls []rewriteCallView
+	callerByCallID := map[string]string{}
+	if hasCalls {
+		rows, err := r.Query(
+			`SELECT call_id, item_id, caller, flaws_json, evidence, status, design_run_id, amendment_id, no_change_reason, created_at, answered_at
+			 FROM request_rewrite_calls WHERE item_id=? ORDER BY created_at, call_id`, itemID,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var c rewriteCallView
+			var rawFlaws string
+			if err := rows.Scan(&c.CallID, &c.ItemID, &c.Caller, &rawFlaws, &c.Evidence, &c.Status, &c.DesignRunID, &c.AmendmentID, &c.NoChangeReason, &c.CreatedAt, &c.AnsweredAt); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			_ = json.Unmarshal([]byte(rawFlaws), &c.Flaws)
+			callerByCallID[c.CallID] = c.Caller
+			calls = append(calls, c)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		rows.Close()
+	}
+
+	if !hasAmendments {
+		return nil, calls, nil
+	}
+	repsByAmendment := map[string][]criterionReplacementView{}
+	if hasReplacements {
+		rows, err := r.Query(
+			`SELECT amendment_id, criterion_id, action, old_text, new_text, reason
+			 FROM request_criterion_replacements WHERE item_id=? ORDER BY criterion_id`, itemID,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var aid string
+			var cr criterionReplacementView
+			if err := rows.Scan(&aid, &cr.CriterionID, &cr.Action, &cr.OldText, &cr.NewText, &cr.Reason); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			repsByAmendment[aid] = append(repsByAmendment[aid], cr)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, nil, err
+		}
+		rows.Close()
+	}
+
+	rows, err := r.Query(
+		`SELECT amendment_id, seq, design_run_id, call_ids_json, statement_json, created_at
+		 FROM request_amendments WHERE item_id=? ORDER BY seq DESC`, itemID,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var amendments []amendmentView
+	for rows.Next() {
+		var a amendmentView
+		var rawCalls, rawStatement string
+		if err := rows.Scan(&a.AmendmentID, &a.Seq, &a.DesignRunID, &rawCalls, &rawStatement, &a.CreatedAt); err != nil {
+			return nil, nil, err
+		}
+		_ = json.Unmarshal([]byte(rawCalls), &a.CallIDs)
+		_ = json.Unmarshal([]byte(rawStatement), &a.Statement)
+		a.ReplacedCriteria = repsByAmendment[a.AmendmentID]
+		if a.ReplacedCriteria == nil {
+			a.ReplacedCriteria = []criterionReplacementView{}
+		}
+		seenCallers := map[string]bool{}
+		for _, cid := range a.CallIDs {
+			if caller := callerByCallID[cid]; caller != "" && !seenCallers[caller] {
+				seenCallers[caller] = true
+				a.Callers = append(a.Callers, caller)
+			}
+		}
+		amendments = append(amendments, a)
+	}
+	return amendments, calls, rows.Err()
 }

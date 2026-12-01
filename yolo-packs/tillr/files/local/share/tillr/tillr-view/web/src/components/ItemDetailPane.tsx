@@ -513,6 +513,64 @@ export function ItemDetailPane({
               <pre className="request-words">{item.request_words}</pre>
             </section>
           ) : null}
+          {item.amendments?.length || item.rewrite_calls?.some((c) => c.status === "no-change") ? (
+            <section className="section" aria-label="Amendments">
+              <div className="section__head">
+                <h2 className="section__title">Amendments</h2>
+              </div>
+              {item.amendments?.map((am) => (
+                <article key={am.amendment_id} className="amendment-entry">
+                  <div className="amendment-entry__meta">
+                    <strong>{am.amendment_id}</strong> (seq {am.seq}) ·{" "}
+                    <span>{am.created_at}</span> ·{" "}
+                    <span>design run {am.design_run_id}</span>
+                    {am.callers?.length ? <> · <span>called by {am.callers.join(", ")}</span></> : null}
+                  </div>
+                  {am.statement.reasons?.length ? (
+                    <ul>
+                      {am.statement.reasons.map((r, idx) => (
+                        <li key={idx}><strong>{r.flaw}</strong>: {r.evidence}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {am.statement.readings?.length ? (
+                    <ul>
+                      {am.statement.readings.map((rd, idx) => (
+                        <li key={idx}>
+                          <code>{rd.quote}</code> → {rd.reading}
+                          {rd.share_seat ? <> (share: {rd.share_seat})</> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {am.statement.scope?.length ? (
+                    <ul>
+                      {am.statement.scope.map((s, idx) => (
+                        <li key={idx}>Scope: {s}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {am.replaced_criteria?.length ? (
+                    <ul>
+                      {am.replaced_criteria.map((rc) => (
+                        <li key={rc.criterion_id}>
+                          <strong>{rc.criterion_id}</strong> <em>*replaced*</em> — Old: <span>{rc.old_text}</span> · New: <span>{rc.new_text}</span> · Reason: {rc.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </article>
+              ))}
+              {item.rewrite_calls?.filter((c) => c.status === "no-change").map((nc) => (
+                <article key={nc.call_id} className="amendment-no-change">
+                  <strong>no change</strong> ({nc.call_id}, called by {nc.caller} for {nc.flaws.join(", ")})
+                  {nc.design_run_id ? <> · design run {nc.design_run_id}</> : null}
+                  {nc.answered_at ? <> · {nc.answered_at}</> : null}
+                  {nc.no_change_reason ? <>: {nc.no_change_reason}</> : null}
+                </article>
+              ))}
+            </section>
+          ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}
           <ItemQuestionsSection item={item} baseUrl={doc.baseUrl} />
           <Section title="Design document" note={detail.design_doc || "none named"}>

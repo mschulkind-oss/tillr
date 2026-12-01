@@ -39,3 +39,67 @@ test("item page omits the saved-words section on a document-backed item", () => 
   pane(blockedItemData);
   expect(screen.queryByRole("region", { name: "Saved request words" })).toBeNull();
 });
+
+test("item page renders amendments newest-first with replaced criteria and no-change calls", () => {
+  pane({
+    ...blockedItemData,
+    request_words: "Saved words here.",
+    amendments: [
+      {
+        amendment_id: "amend-2",
+        seq: 2,
+        design_run_id: "run-design-2",
+        call_ids: ["call-2"],
+        callers: ["operator"],
+        created_at: "2026-12-01T10:03:00Z",
+        statement: {
+          reasons: [{ flaw: "F3", evidence: "tree has 1 file" }],
+          readings: [{ quote: "Saved words", reading: "Read as 1 file" }],
+          scope: ["Only touch cache.go"],
+        },
+        replaced_criteria: [
+          {
+            criterion_id: "c5",
+            action: "replace",
+            old_text: "Old c5 text",
+            new_text: "New c5 text",
+            reason: "F3: tree differs",
+          },
+        ],
+      },
+      {
+        amendment_id: "amend-1",
+        seq: 1,
+        design_run_id: "run-design-1",
+        call_ids: ["call-1"],
+        callers: ["worker"],
+        created_at: "2026-12-01T10:01:00Z",
+        statement: { reasons: [{ flaw: "F2", evidence: "cause unrecorded" }] },
+        replaced_criteria: [],
+      },
+    ],
+    rewrite_calls: [
+      {
+        call_id: "call-3",
+        item_id: blockedItemData.item.item_id,
+        caller: "verifier",
+        flaws: ["F2"],
+        evidence: "ev3",
+        status: "no-change",
+        design_run_id: "run-design-3",
+        no_change_reason: "request is clear as written",
+        created_at: "2026-12-01T10:04:00Z",
+        answered_at: "2026-12-01T10:05:00Z",
+      },
+    ],
+  });
+  const region = screen.getByRole("region", { name: "Amendments" });
+  expect(region.textContent).toContain("amend-2");
+  expect(region.textContent).toContain("run-design-2");
+  expect(region.textContent).toContain("called by operator");
+  expect(region.textContent).toContain("*replaced*");
+  expect(region.textContent).toContain("Old c5 text");
+  expect(region.textContent).toContain("New c5 text");
+  expect(region.textContent).toContain("no change");
+  expect(region.textContent).toContain("request is clear as written");
+});

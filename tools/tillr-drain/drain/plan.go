@@ -155,21 +155,22 @@ type Decision struct {
 	UnreadFooter      string        `json:"unread_footer,omitempty"`
 	// UnreadReportRestart says this run is the one restart a node gets for an unreadable
 	// report: a second unreadable ending takes the report-missing refusal, not a restart.
-	UnreadReportRestart bool             `json:"unread_report_restart,omitempty"`
-	NodeInfraFailures   int              `json:"node_infra_failures,omitempty"`
-	WorkflowRelease     bool             `json:"workflow_release,omitempty"`
-	FreshNodeStage      bool             `json:"fresh_node_stage,omitempty"`
-	Workflow            *Workflow        `json:"workflow,omitempty"`
-	SelectedWorkflow    string           `json:"selected_workflow,omitempty"`
-	WorkflowSource      string           `json:"workflow_source,omitempty"`
-	NodeIndex           int              `json:"node_index,omitempty"`
-	NodeBaseSHA         string           `json:"node_base_sha,omitempty"`
-	PreviousReport      string           `json:"previous_report,omitempty"`
-	ConflictID          string           `json:"conflict_id,omitempty"`
-	BlockConflict       *item.Conflict   `json:"block_conflict,omitempty"`
-	SplitCall           *item.SplitCall  `json:"split_call,omitempty"`
-	SplitDonor          *item.SplitDonor `json:"split_donor,omitempty"`
-	Inputs              *RunInputs       `json:"inputs,omitempty"`
+	UnreadReportRestart bool              `json:"unread_report_restart,omitempty"`
+	NodeInfraFailures   int               `json:"node_infra_failures,omitempty"`
+	WorkflowRelease     bool              `json:"workflow_release,omitempty"`
+	FreshNodeStage      bool              `json:"fresh_node_stage,omitempty"`
+	Workflow            *Workflow         `json:"workflow,omitempty"`
+	SelectedWorkflow    string            `json:"selected_workflow,omitempty"`
+	WorkflowSource      string            `json:"workflow_source,omitempty"`
+	NodeIndex           int               `json:"node_index,omitempty"`
+	NodeBaseSHA         string            `json:"node_base_sha,omitempty"`
+	PreviousReport      string            `json:"previous_report,omitempty"`
+	ConflictID          string            `json:"conflict_id,omitempty"`
+	BlockConflict       *item.Conflict    `json:"block_conflict,omitempty"`
+	SplitCall           *item.SplitCall   `json:"split_call,omitempty"`
+	RewriteCall         *item.RewriteCall `json:"rewrite_call,omitempty"`
+	SplitDonor          *item.SplitDonor  `json:"split_donor,omitempty"`
+	Inputs              *RunInputs        `json:"inputs,omitempty"`
 
 	// ReusedNodes are the read-only nodes a retry keeps from attempt ReusedAttempt: they
 	// passed there, no write node had run, so the new attempt starts at the first node not
@@ -354,22 +355,23 @@ func (t Pass) plansItem(id string, work *pendingWork) bool {
 // A no-lane decision alone does not say whether it is an unspent retry waiting
 // for capacity, a continuation waiting for its own lane, or a dispatch cap.
 type planDetails struct {
-	nextOrdinals      map[string]int
-	retryLaneWait     map[string]bool
-	workerLanes       map[string]string
-	maskedWorkers     map[string]Decision
-	works             map[string]*pendingWork
-	designHistory     map[string]*pendingWork
-	conflicts         map[string]item.Conflict
-	faults            map[string]ItemFault
-	obstacleHolds     map[string]obstacles.Hold
-	items             []itemRow
-	itemIDs           []string
-	runIDs            []string
-	edges             map[string][]itemEdge
-	splits            map[string]item.SplitStatement
-	pendingSplitCalls map[string]item.SplitCall
-	noSplitCalls      map[string]item.SplitCall
+	nextOrdinals        map[string]int
+	retryLaneWait       map[string]bool
+	workerLanes         map[string]string
+	maskedWorkers       map[string]Decision
+	works               map[string]*pendingWork
+	designHistory       map[string]*pendingWork
+	conflicts           map[string]item.Conflict
+	faults              map[string]ItemFault
+	obstacleHolds       map[string]obstacles.Hold
+	items               []itemRow
+	itemIDs             []string
+	runIDs              []string
+	edges               map[string][]itemEdge
+	splits              map[string]item.SplitStatement
+	pendingSplitCalls   map[string]item.SplitCall
+	noSplitCalls        map[string]item.SplitCall
+	pendingRewriteCalls map[string]item.RewriteCall
 }
 
 func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
@@ -691,6 +693,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var deskOwners map[string]string
 	var conflicts map[string]item.Conflict
 	var splitCalls, noSplitCalls map[string]item.SplitCall
+	var rewriteCalls map[string]item.RewriteCall
 	var splits map[string]item.SplitStatement
 	if err := readTx(func(r *store.Reader) error {
 		var err error
@@ -722,6 +725,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			splitCalls, noSplitCalls = details.pendingSplitCalls, details.noSplitCalls
 		} else {
 			splitCalls, noSplitCalls, err = readSplitCallsForPlannerForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.pendingRewriteCalls != nil {
+			rewriteCalls = details.pendingRewriteCalls
+		} else {
+			rewriteCalls, _, err = readRewriteCallsForItems(r, openItemIDs)
 			if err != nil {
 				return readFailure(err)
 			}
@@ -929,6 +940,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			conflicts:       conflicts,
 			splitCalls:      splitCalls,
 			noSplitCalls:    noSplitCalls,
+			rewriteCalls:    rewriteCalls,
 			splitStatements: splits,
 			splitParts:      splitParts,
 			shut:            shut,
@@ -997,6 +1009,9 @@ func (p *planner) reserveWorkerLanes(items []itemRow, released map[string]bool) 
 			continue
 		}
 		if _, ok := p.splitCalls[row.ItemID]; ok {
+			continue
+		}
+		if _, ok := p.rewriteCalls[row.ItemID]; ok {
 			continue
 		}
 		if lane := p.returnedJudgeLane(row.ItemID, p.returnedEnding(row.ItemID)); lane != "" && !released[lane] && (row.Express || !isExpressLane(lane)) {
@@ -1626,7 +1641,8 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			}
 		} else {
 			_, hasSplit := p.splitCalls[item.ItemID]
-			if hold, ok := unmappedSeatHold(policy, item, p.nextAttempt(item.ItemID)); !hasSplit && ok && !p.finished(item.State) {
+			_, hasRewrite := p.rewriteCalls[item.ItemID]
+			if hold, ok := unmappedSeatHold(policy, item, p.nextAttempt(item.ItemID)); !hasSplit && !hasRewrite && ok && !p.finished(item.State) {
 				decision = hold
 				goto decisionReady
 			}
@@ -1636,7 +1652,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				loadErr          error
 			)
 			_, hasSplit = p.splitCalls[item.ItemID]
-			if !hasSplit || !p.lands() || item.State != def.Ready {
+			if (!hasSplit && !hasRewrite) || !p.lands() || item.State != def.Ready {
 				_ = p.withReader(func(r *store.Reader) error {
 					w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
 					return nil
@@ -1808,7 +1824,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						decision.WorkerSessionReason = "workflow-restarted"
 					}
 				}
-				if decision.BlockConflict == nil && decision.SplitCall == nil {
+				if decision.BlockConflict == nil && decision.SplitCall == nil && decision.RewriteCall == nil {
 					decision.SelectedWorkflow, decision.WorkflowSource = selected, source
 				}
 				if len(reused) > 0 && decision.Action == ActionRetry {
@@ -1816,7 +1832,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				} else if len(reused) > 0 {
 					resumeNode = 0
 				}
-				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil {
+				if w != nil && decision.RunRequest != nil && (decision.BlockConflict == nil || conflictWorkflow) && decision.SplitCall == nil && decision.RewriteCall == nil {
 					decision.Workflow = w
 					decision.NodeIndex = resumeNode
 					if useSplitDonor {
@@ -1950,6 +1966,7 @@ type planner struct {
 	conflicts            map[string]item.Conflict
 	splitCalls           map[string]item.SplitCall
 	noSplitCalls         map[string]item.SplitCall
+	rewriteCalls         map[string]item.RewriteCall
 	splitStatements      map[string]item.SplitStatement
 	splitParts           map[string]item.SplitPartMembership
 	inputs               map[string]*RunInputs
@@ -2100,6 +2117,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	}
 	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == p.rules().Ready && !p.dependencyBlocked(edges) {
 		return p.splitCallDecision(item, sc)
+	}
+	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == p.rules().Ready && !p.dependencyBlocked(edges) {
+		return p.rewriteCallDecision(item, rc)
 	}
 	// Resolve the last run's disposition and any operator retry before testing resources.
 	attempt := p.attempt(item)

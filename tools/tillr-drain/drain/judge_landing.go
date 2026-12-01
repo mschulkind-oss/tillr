@@ -84,7 +84,17 @@ func (l *Loop) checkJudgeForLanding(ctx context.Context, c Candidate) (*JudgeRec
 		if err == nil && binding != receipt.Options.EvaluatorBinding {
 			return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment does not match workflow %q evaluator %q", binding.Workflow, binding.EvaluatorNode)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		latest, err := item.LatestAmendmentID(r, c.ItemID)
+		if err != nil {
+			return err
+		}
+		if receipt.Options.AmendmentID != latest {
+			return item.Rejectionf("amendment-stale", c.ItemID, "saved judgment was judged under amendment %q, but latest is %q", receipt.Options.AmendmentID, latest)
+		}
+		return nil
 	})
 	return &receipt, err
 }

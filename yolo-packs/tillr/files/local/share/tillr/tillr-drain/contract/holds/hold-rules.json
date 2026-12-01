@@ -624,6 +624,12 @@
     "mover": "the next pass"
   },
   {
+    "reason": "rewrite-call-design",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
+  },
+  {
     "reason": "run-infra-exhausted",
     "class": "waits on work",
     "where": "backend",

@@ -1,0 +1,377 @@
+package amendment
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func tableExists(r *store.Reader, name string) (bool, error) {
+	var n int
+	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// ReadRewriteCallsForItems returns pending calls (keyed by item_id) and prior
+// no-change calls (keyed by item_id) for the given items.
+func ReadRewriteCallsForItems(r *store.Reader, itemIDs []string) (pending map[string]item.RewriteCall, noChange map[string][]item.RewriteCall, err error) {
+	pending = map[string]item.RewriteCall{}
+	noChange = map[string][]item.RewriteCall{}
+	if len(itemIDs) == 0 {
+		return pending, noChange, nil
+	}
+	ok, err := tableExists(r, "request_rewrite_calls")
+	if err != nil || !ok {
+		return pending, noChange, err
+	}
+	placeholders := strings.Repeat("?,", len(itemIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, 0, len(itemIDs)+2)
+	args = append(args, item.RewriteStatusPending, item.RewriteStatusNoChange)
+	for _, id := range itemIDs {
+		args = append(args, id)
+	}
+	rows, err := r.Query(
+		`SELECT call_id, item_id, caller, flaws_json, evidence, status, design_run_id, amendment_id, no_change_reason, created_at, answered_at
+		 FROM request_rewrite_calls
+		 WHERE status IN (?,?) AND item_id IN (`+placeholders+`)
+		 ORDER BY created_at, call_id`, args...,
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c item.RewriteCall
+		var rawFlaws, created, answered string
+		if err := rows.Scan(&c.CallID, &c.ItemID, &c.Caller, &rawFlaws, &c.Evidence, &c.Status, &c.DesignRunID, &c.AmendmentID, &c.NoChangeReason, &created, &answered); err != nil {
+			return nil, nil, err
+		}
+		if err := json.Unmarshal([]byte(rawFlaws), &c.Flaws); err != nil {
+			return nil, nil, err
+		}
+		c.CreatedAt, _ = time.Parse(time.RFC3339Nano, created)
+		if answered != "" {
+			if t, err := time.Parse(time.RFC3339Nano, answered); err == nil {
+				c.AnsweredAt = &t
+			}
+		}
+		switch c.Status {
+		case item.RewriteStatusPending:
+			pending[c.ItemID] = c
+		case item.RewriteStatusNoChange:
+			noChange[c.ItemID] = append(noChange[c.ItemID], c)
+		}
+	}
+	return pending, noChange, rows.Err()
+}
+
+// RewriteCallWhyText formats the queue reason for a pending rewrite call.
+func RewriteCallWhyText(rc *item.RewriteCall) string {
+	if rc == nil {
+		return "waiting on the design seat: amendment called"
+	}
+	return fmt.Sprintf("waiting on the design seat: amendment called by %s for %s", rc.Caller, strings.Join(rc.Flaws, ", "))
+}
+
+// CriterionReplacementsForItem reads all criterion replacements for an item, keyed by amendment_id.
+func CriterionReplacementsForItem(r *store.Reader, itemID string) (map[string][]item.CriterionReplacement, error) {
+	out := map[string][]item.CriterionReplacement{}
+	ok, err := tableExists(r, "request_criterion_replacements")
+	if err != nil || !ok {
+		return out, err
+	}
+	rows, err := r.Query(`SELECT amendment_id, criterion_id, action, old_text, new_text, reason FROM request_criterion_replacements WHERE item_id=? ORDER BY criterion_id`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var aid string
+		var c item.CriterionReplacement
+		if err := rows.Scan(&aid, &c.CriterionID, &c.Action, &c.OldText, &c.NewText, &c.Reason); err != nil {
+			return nil, err
+		}
+		out[aid] = append(out[aid], c)
+	}
+	return out, rows.Err()
+}
+
+// ReadCriteria reads an item's criteria in order.
+func ReadCriteria(r *store.Reader, itemID string) ([]Criterion, error) {
+	rows, err := r.Query(`SELECT criterion_id, text, state FROM item_criteria WHERE item_id=? ORDER BY position, criterion_id`, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Criterion
+	for rows.Next() {
+		var c Criterion
+		if err := rows.Scan(&c.CriterionID, &c.Text, &c.State); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ReadLastRejectionReason returns the latest malformed-statement rejection reason recorded for callID.
+func ReadLastRejectionReason(r *store.Reader, callID string) (string, error) {
+	if callID == "" {
+		return "", nil
+	}
+	var raw []byte
+	err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='item' ORDER BY seq DESC LIMIT 20`, RewriteCallRejectedKind).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	// Scan matching call_id from recent rejection events.
+	rows, err := r.Query(`SELECT payload FROM events WHERE kind=? ORDER BY seq DESC LIMIT 50`, RewriteCallRejectedKind)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p []byte
+		if err := rows.Scan(&p); err != nil {
+			return "", err
+		}
+		var rec struct {
+			CallID string `json:"call_id"`
+			Reason string `json:"reason"`
+		}
+		if json.Unmarshal(p, &rec) == nil && rec.CallID == callID {
+			return rec.Reason, nil
+		}
+	}
+	return "", rows.Err()
+}
+
+// ShouldSuppressRepeatCall reports whether a new call for (flaws, evidence) duplicates an
+// earlier no-change answer without any new evidence (section 7.3).
+func ShouldSuppressRepeatCall(priorNoChange []item.RewriteCall, flaws []string, evidence string) bool {
+	ev := strings.TrimSpace(evidence)
+	if ev == "" || len(priorNoChange) == 0 {
+		return false
+	}
+	for _, prev := range priorNoChange {
+		allCovered := true
+		for _, f := range flaws {
+			if !slices.Contains(prev.Flaws, f) {
+				allCovered = false
+				break
+			}
+		}
+		if allCovered && strings.Contains(strings.TrimSpace(prev.Evidence), ev) {
+			return true
+		}
+	}
+	return false
+}
+
+// RecordRewriteCallIfNew records a rewrite call unless an earlier no-change answer
+// already rejected the exact same flaws without new evidence.
+func RecordRewriteCallIfNew(ctx context.Context, tx *store.Tx, in item.RewriteCallInput) (item.RewriteCall, bool, error) {
+	calls, err := item.RewriteCalls(tx.Reader(), in.ItemID)
+	if err != nil {
+		return item.RewriteCall{}, false, err
+	}
+	var noChanges []item.RewriteCall
+	for _, c := range calls {
+		if c.Status == item.RewriteStatusNoChange {
+			noChanges = append(noChanges, c)
+		}
+	}
+	if ShouldSuppressRepeatCall(noChanges, in.Flaws, in.Evidence) {
+		return item.RewriteCall{}, true, nil
+	}
+	c, err := item.RecordRewriteCall(ctx, tx, in)
+	return c, false, err
+}
+
+// ParseDesignAnswer parses the design seat's output into one of the four answers of §7.3.
+func ParseDesignAnswer(amendRaw, splitRaw []byte, log string) Answer {
+	if len(amendRaw) > 0 {
+		return Answer{Kind: SettleAmended, Raw: amendRaw}
+	}
+	if len(splitRaw) > 0 {
+		return Answer{Kind: SettleSplit, Raw: splitRaw}
+	}
+	if found, reason := parseNoAmendmentReport(log); found {
+		if strings.TrimSpace(reason) == "" {
+			return Answer{Kind: SettleMalformed, ErrorReason: "NO-AMENDMENT requires a non-empty reason"}
+		}
+		return Answer{Kind: SettleNoChange, NoChangeReason: strings.TrimSpace(reason)}
+	}
+	if found, detail := parseOwnerEscalation(log); found {
+		return Answer{Kind: SettleOwner, OwnerObstacle: detail}
+	}
+	if fenced, ok := extractFencedJSON(log); ok {
+		var probe map[string]json.RawMessage
+		if json.Unmarshal(fenced, &probe) == nil {
+			if _, hasParts := probe["parts"]; hasParts {
+				return Answer{Kind: SettleSplit, Raw: fenced}
+			}
+			if _, hasReasons := probe["reasons"]; hasReasons {
+				return Answer{Kind: SettleAmended, Raw: fenced}
+			}
+		}
+	}
+	return Answer{Kind: SettleUnanswered, ErrorReason: "design run ended without amendment-statement.json, split-statement.json, NO-AMENDMENT, or OBSTACLE: owner"}
+}
+
+func stripMarkdownEmphasis(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "**")
+	s = strings.TrimSuffix(s, "**")
+	return strings.TrimSpace(s)
+}
+
+func parseNoAmendmentReport(log string) (bool, string) {
+	for _, line := range strings.Split(log, "\n") {
+		trimmed := stripMarkdownEmphasis(line)
+		for _, prefix := range []string{"NO-AMENDMENT:", "no-amendment:"} {
+			if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+				return true, strings.TrimSpace(trimmed[len(prefix):])
+			}
+		}
+	}
+	return false, ""
+}
+
+func parseOwnerEscalation(log string) (bool, string) {
+	var isOwner bool
+	var question string
+	for _, line := range strings.Split(log, "\n") {
+		trimmed := stripMarkdownEmphasis(line)
+		if val, ok := cutFoldPrefix(trimmed, "OBSTACLE:"); ok && strings.EqualFold(strings.TrimSpace(val), "owner") {
+			isOwner = true
+		} else if val, ok := cutFoldPrefix(trimmed, "NEXT-ACTOR:"); ok && strings.EqualFold(strings.TrimSpace(val), "owner") {
+			isOwner = true
+		} else if val, ok := cutFoldPrefix(trimmed, "QUESTION:"); ok && question == "" {
+			question = strings.TrimSpace(val)
+		}
+	}
+	return isOwner, question
+}
+
+func cutFoldPrefix(s, prefix string) (string, bool) {
+	if len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix) {
+		return s[len(prefix):], true
+	}
+	return "", false
+}
+
+func extractFencedJSON(log string) ([]byte, bool) {
+	start := strings.Index(log, "```json")
+	if start < 0 {
+		return nil, false
+	}
+	rest := log[start+len("```json"):]
+	end := strings.Index(rest, "```")
+	if end < 0 {
+		return nil, false
+	}
+	return []byte(strings.TrimSpace(rest[:end])), true
+}
+
+// RecordCallRejection appends a rejection event for callID so the next design run sees it.
+func RecordCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, designRunID, reason string, at time.Time) error {
+	payload, err := json.Marshal(struct {
+		CallID      string `json:"call_id"`
+		DesignRunID string `json:"design_run_id"`
+		Reason      string `json:"reason"`
+	}{CallID: callID, DesignRunID: designRunID, Reason: reason})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Append(event.Event{
+		Kind:       RewriteCallRejectedKind,
+		ObjectType: "item",
+		ObjectID:   &itemID,
+		Payload:    payload,
+		At:         at.UTC(),
+	})
+	return err
+}
+
+// MarkCallSplit settles a pending rewrite call as "split" in the same transaction as FileSplit.
+func MarkCallSplit(ctx context.Context, tx *store.Tx, callID, designRunID string, at time.Time) error {
+	at = at.UTC()
+	var itemID, caller, flawsJSON, evidence, created string
+	err := tx.QueryRow(`SELECT item_id, caller, flaws_json, evidence, created_at FROM request_rewrite_calls WHERE call_id=?`, callID).
+		Scan(&itemID, &caller, &flawsJSON, &evidence, &created)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE request_rewrite_calls SET status=?, design_run_id=?, answered_at=? WHERE call_id=?`,
+		item.RewriteStatusSplit, designRunID, at.Format(time.RFC3339Nano), callID); err != nil {
+		return err
+	}
+	var flaws []string
+	_ = json.Unmarshal([]byte(flawsJSON), &flaws)
+	createdAt, _ := time.Parse(time.RFC3339Nano, created)
+	c := item.RewriteCall{
+		CallID: callID, ItemID: itemID, Caller: caller, Flaws: flaws, Evidence: evidence,
+		Status: item.RewriteStatusSplit, DesignRunID: designRunID, CreatedAt: createdAt, AnsweredAt: &at,
+	}
+	body, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Append(event.Event{Kind: item.RewriteAnswerKind, ObjectType: "item", ObjectID: &itemID, Payload: body, At: at})
+	return err
+}
+
+// MarkCallOwner settles a pending rewrite call as "owner" and records an owner conflict.
+func MarkCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, designRunID, question string, at time.Time) error {
+	at = at.UTC()
+	if _, err := tx.Exec(`UPDATE request_rewrite_calls SET status=?, design_run_id=?, answered_at=? WHERE call_id=?`,
+		item.RewriteStatusOwner, designRunID, at.Format(time.RFC3339Nano), call.CallID); err != nil {
+		return err
+	}
+	c := call
+	c.Status = item.RewriteStatusOwner
+	c.DesignRunID = designRunID
+	c.AnsweredAt = &at
+	body, err := json.Marshal(c)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Append(event.Event{Kind: item.RewriteAnswerKind, ObjectType: "item", ObjectID: &call.ItemID, Payload: body, At: at}); err != nil {
+		return err
+	}
+	text := fmt.Sprintf("Amendment call %s (%s) escalated to owner by design run %s.", call.CallID, strings.Join(call.Flaws, ", "), designRunID)
+	if strings.TrimSpace(question) != "" {
+		text += " Question: " + strings.TrimSpace(question)
+	}
+	return item.RecordConflict(tx, item.Conflict{
+		ConflictID:      "rewrite-call-" + call.CallID,
+		ItemID:          call.ItemID,
+		RunID:           designRunID,
+		Text:            text,
+		Status:          "raised",
+		WaitingOn:       "owner",
+		BlockedCriteria: []string{},
+	}, at)
+}
+
+func init() {
+	if err := event.Register(RewriteCallRejectedKind, "tillr-drain"); err != nil {
+		panic(err)
+	}
+}

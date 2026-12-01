@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -693,4 +695,220 @@ func (l *Loop) advanceSplitClosingChecks(ctx context.Context, mainSHA string, re
 	l.splitClosing.inheritedPending = adv.Pending && len(l.splitClosing.active) == 0
 	l.mu.Unlock()
 	return adv.Worked, err
+}
+
+func (p *planner) rewriteCallDecision(row itemRow, rc item.RewriteCall) Decision {
+	d := Decision{
+		ItemID:      row.ItemID,
+		Seat:        "design",
+		Attempt:     p.nextAttempt(row.ItemID),
+		From:        "held",
+		Action:      ActionHold,
+		Reason:      ReasonRewriteCallDesign,
+		RewriteCall: &rc,
+	}
+	switch {
+	case p.policy == nil:
+	case len(p.policy.SeatList("design")) == 0:
+	default:
+		backend := p.policy.SeatList("design")[0]
+		if !policyHasBackend(p.policy, backend) {
+			d.DeferredBy = backend
+			break
+		}
+		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+			d.DeferredBy = backend
+			break
+		}
+		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+			break
+		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
+		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+			break
+		}
+		lane, ok := p.freeLaneForItem(row.ItemID, row.Express)
+		if !ok {
+			break
+		}
+		p.assignLane(lane)
+		d.Action, d.From, d.To, d.LaneID = ActionDispatch, "queued", "running", lane
+		d.SelectSeat = true
+		d.RunRequest = p.request(row.ItemID, lane, backend)
+		stampDecisionRequest(d, d.RunRequest)
+		if p.tick.ItemWorktrees {
+			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		}
+		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+	}
+	identifyDecision(&d)
+	return d
+}
+
+func (l *Loop) recordRewriteRejection(ctx context.Context, itemID, callID, designRunID, reason string, at time.Time) error {
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		return recordRewriteCallRejection(ctx, tx, itemID, callID, designRunID, reason, at)
+	})
+}
+
+func (l *Loop) readRewriteAnswerFiles(lane, runID string) (amendRaw, splitRaw []byte) {
+	dirs := []string{run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)}
+	if l.cfg.Root != "" {
+		dirs = append(dirs, nodeOutputsDir(l.cfg.Root, runID))
+	}
+	for _, dir := range dirs {
+		if len(amendRaw) == 0 {
+			if b, err := os.ReadFile(filepath.Join(dir, amendmentStatementFile)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+				amendRaw = b
+			}
+		}
+		if len(splitRaw) == 0 {
+			if b, err := os.ReadFile(filepath.Join(dir, rewriteSplitFile)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+				splitRaw = b
+			}
+		}
+	}
+	return amendRaw, splitRaw
+}
+
+func (l *Loop) settleRewriteCallUnanswered(ctx context.Context, decision Decision, request run.Request, lane, outcome string, at time.Time) laneOutcome {
+	rc := *decision.RewriteCall
+	conflictID := "rewrite-call-" + rc.CallID
+	block := evidenceDigest(rc.Evidence, "")
+	mark := designUnanswered{ConflictID: conflictID, ItemID: rc.ItemID, RunID: request.RunID, Outcome: outcome, Changes: []string{}, Reraised: true}
+	mark.Cause, mark.Key = designEndingKey(designEndingFacts{Step: designCauseMissingActor, ConflictID: conflictID, Block: block, RunID: request.RunID})
+	marks, err := l.readItemDesignMarks(ctx, rc.ItemID)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	if earlier, repeat := designRepeatOf(marks, mark); repeat {
+		c := item.Conflict{
+			ConflictID:      conflictID,
+			ItemID:          rc.ItemID,
+			RunID:           request.RunID,
+			Text:            fmt.Sprintf("Rewrite call %s (%s) unanswered by design run %s.", rc.CallID, strings.Join(rc.Flaws, ", "), request.RunID),
+			Status:          "raised",
+			WaitingOn:       "design",
+			BlockedCriteria: []string{},
+		}
+		l.routeDesignRepeat(&c, &mark, earlier)
+		if err := l.saveDesignEnding(ctx, c, mark); err != nil {
+			return laneOutcome{err: err}
+		}
+	} else {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, designUnansweredKind, mark.RunID, mark, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+	}
+	return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), outcome)}
+}
+
+func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time) laneOutcome {
+	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
+		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, "design run failed", at)
+	}
+	rc := *decision.RewriteCall
+	amendRaw, splitRaw := l.readRewriteAnswerFiles(lane, request.RunID)
+	ans := parseRewriteDesignAnswer(amendRaw, splitRaw, log)
+	switch ans.Kind {
+	case amendmentSettleAmended:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				CallIDs:     []string{rc.CallID},
+				Statement:   ans.Raw,
+				At:          at,
+			})
+			return err
+		})
+		s.Close()
+		if writeErr != nil {
+			if recErr := l.recordRewriteRejection(ctx, request.ItemID, rc.CallID, request.RunID, writeErr.Error(), at); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed amendment statement")}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "amendment recorded")}
+	case amendmentSettleSplit:
+		statement, err := parseSplitStatement(ans.Raw)
+		if err != nil {
+			if recErr := l.recordRewriteRejection(ctx, request.ItemID, rc.CallID, request.RunID, err.Error(), at); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed split statement")}
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := item.FileSplit(ctx, tx, request.ItemID, statement, at); err != nil {
+				return err
+			}
+			return markRewriteCallSplit(ctx, tx, rc.CallID, request.RunID, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			if recErr := l.recordRewriteRejection(ctx, request.ItemID, rc.CallID, request.RunID, writeErr.Error(), at); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "rejected split statement")}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "split statement filed")}
+	case amendmentSettleNoChange:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.AnswerRewriteNoChange(ctx, tx, rc.CallID, request.RunID, ans.NoChangeReason, at)
+			return err
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "rewrite call answered no-change")}
+	case amendmentSettleOwner:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return markRewriteCallOwner(ctx, tx, rc, request.RunID, ans.OwnerObstacle, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "rewrite call escalated to owner")}
+	case amendmentSettleMalformed:
+		if recErr := l.recordRewriteRejection(ctx, request.ItemID, rc.CallID, request.RunID, ans.ErrorReason, at); recErr != nil {
+			return laneOutcome{err: recErr}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed rewrite answer")}
+	default:
+		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, ans.ErrorReason, at)
+	}
 }

@@ -959,11 +959,72 @@ export interface ItemSplitView {
   part?: SplitPartDetailView;
 }
 
+export interface AmendmentReason {
+  flaw: string;
+  evidence: string;
+}
+
+export interface AmendmentReading {
+  quote: string;
+  reading: string;
+  share_seat?: string;
+}
+
+export interface AmendmentCriterion {
+  action: string;
+  new_text?: string;
+  reason?: string;
+  followup?: string;
+}
+
+export interface AmendmentStatement {
+  reasons: AmendmentReason[];
+  readings?: AmendmentReading[];
+  scope?: string[];
+  criteria?: Record<string, AmendmentCriterion>;
+  design_sections?: string[];
+}
+
+export interface CriterionReplacement {
+  criterion_id: string;
+  action: string;
+  old_text: string;
+  new_text: string;
+  reason: string;
+}
+
+export interface AmendmentView {
+  amendment_id: string;
+  seq: number;
+  design_run_id: string;
+  call_ids: string[];
+  callers?: string[];
+  created_at: string;
+  statement: AmendmentStatement;
+  replaced_criteria: CriterionReplacement[];
+}
+
+export interface RewriteCallView {
+  call_id: string;
+  item_id: string;
+  caller: string;
+  flaws: string[];
+  evidence: string;
+  status: string;
+  design_run_id?: string;
+  amendment_id?: string;
+  no_change_reason?: string;
+  created_at: string;
+  answered_at?: string;
+}
+
 export interface ItemData {
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
   request_words?: string;
   filed_by?: string;
+  amendments?: AmendmentView[];
+  rewrite_calls?: RewriteCallView[];
   idea?: { words: string; words_path: string; in_tree: boolean; outcomes?: { item_id: string; title: string; state: string }[] };
   graph_revisions?: GraphRevisionView[];
   usage?: UsageSum;

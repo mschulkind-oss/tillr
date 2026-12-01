@@ -627,6 +627,7 @@ func (l *Loop) recoverClearedSettleFaultCandidates(ctx context.Context) error {
 			Workflow:      cand.work.Decision.workflowRef(),
 			BlockConflict: cand.work.Decision.BlockConflict,
 			SplitCall:     cand.work.Decision.SplitCall,
+			RewriteCall:   cand.work.Decision.RewriteCall,
 		}
 		if err := l.attachWorkflowJudge(ctx, cand.work.Decision, &c); err != nil {
 			return err

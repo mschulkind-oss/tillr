@@ -542,7 +542,17 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				}
 				req = &selected
 			}
-			receipt = &JudgeReceipt{Build: buildHash, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: item.JudgeOptions{ItemID: c.ItemID, Head: head, Tree: tree, Actor: "run=" + req.RunID + ";session=" + judgeSession + ";route=" + req.Route(), JudgedActor: "run=" + c.RunID + ";session=" + strings.TrimSpace(string(session)), EvaluatorBinding: binding, At: l.cfg.Now()}}
+			var amendmentID string
+			if l.cfg.Store != "" {
+				if aerr := l.readStore(ctx, func(r *store.Reader) error {
+					var rerr error
+					amendmentID, rerr = item.LatestAmendmentID(r, c.ItemID)
+					return rerr
+				}); aerr != nil {
+					return c, false, aerr
+				}
+			}
+			receipt = &JudgeReceipt{Build: buildHash, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: item.JudgeOptions{ItemID: c.ItemID, Head: head, Tree: tree, Actor: "run=" + req.RunID + ";session=" + judgeSession + ";route=" + req.Route(), JudgedActor: "run=" + c.RunID + ";session=" + strings.TrimSpace(string(session)), EvaluatorBinding: binding, AmendmentID: amendmentID, At: l.cfg.Now()}}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
 			judged := c.Writers
@@ -788,6 +798,21 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			c.Judge = receipt
 			c.RebasedFromHead = ""
 			return c, true, nil
+		}
+		if isAmendmentStaleError(err) {
+			l.reportf("loop: %s judge verdict stale under new amendment (%s); re-judging\n", c.ItemID, err.Error())
+			_ = os.Remove(receiptPath)
+			prevReq := receipt.Request
+			prevReq.RunID = markRunID(prevReq.RunID, "amended")
+			prevReq.Resume = false
+			prevReq.ResumePrompt = ""
+			prevReq.SessionTurn = false
+			prevReq.FreshSession = true
+			replacementRequest = &prevReq
+			receipt = nil
+			c.Judge = nil
+			resumedRequest = nil
+			continue
 		}
 		if !isJudgeFormRejection(err) || seenErrors[err.Error()] {
 			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, err.Error(), result)
@@ -1305,6 +1330,22 @@ Never change the worker's candidate.
 		return err
 	}
 	if words != nil {
+		var ams []item.Amendment
+		var reps map[string][]item.CriterionReplacement
+		if l.cfg.Store != "" {
+			if aerr := l.readStore(ctx, func(r *store.Reader) error {
+				var rerr error
+				ams, rerr = item.Amendments(r, c.ItemID)
+				if rerr != nil {
+					return rerr
+				}
+				reps, rerr = criterionReplacementsFor(r, c.ItemID)
+				return rerr
+			}); aerr != nil {
+				return aerr
+			}
+		}
+		brief += formatVerifierAmendmentBody(ams, reps)
 		brief += requestWordsSuffix(words)
 	}
 	braceCount := strconv.Itoa(braceLiteralCount(brief)) + "\n"
@@ -1622,6 +1663,11 @@ func (l *Loop) checkJudgeScope(c Candidate, entries []item.JudgeEntry) error {
 		}
 	}
 	return nil
+}
+
+func isAmendmentStaleError(err error) bool {
+	rej, ok := item.RejectionOf(err)
+	return ok && rej.Rule == "amendment-stale"
 }
 
 func isJudgeFormRejection(err error) bool {

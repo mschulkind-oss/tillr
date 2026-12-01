@@ -1,0 +1,210 @@
+package amendment
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func openTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	s, err := store.Open(context.Background(), t.TempDir()+"/store.sqlite", true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func TestBriefBuildersIncludeSavedWordsFlawsCriteriaEarlierAndDiff(t *testing.T) {
+	ctx := BriefContext{
+		Call: item.RewriteCall{
+			CallID:   "call-item-1-1",
+			ItemID:   "item-1",
+			Caller:   item.RewriteCallerOperator,
+			Flaws:    []string{"F2", "F3"},
+			Evidence: "c5 asks for unrecorded cause",
+		},
+		RequestWords: "Fix the cache.\nState what interrupted the first run.",
+		Criteria: []Criterion{
+			{CriterionID: "c1", Text: "Standard 1"},
+			{CriterionID: "c5", Text: "State what interrupted the first run", State: ""},
+			{CriterionID: "c6", Text: "Frozen criterion", State: "fail"},
+		},
+		EarlierAmendments: []item.Amendment{
+			{
+				AmendmentID: "amend-item-1-1",
+				Seq:         1,
+				DesignRunID: "run-design-0",
+				Statement: item.AmendmentStatement{
+					Reasons: []item.AmendmentReason{{Flaw: "F3", Evidence: "tree has 1 file"}},
+					Scope:   []string{"Only touch cache.go"},
+				},
+			},
+		},
+		Flaws:               item.RequestFlaws(),
+		CandidateDiff:       "diff --git a/cache.go b/cache.go\n+ok",
+		LastRejectionReason: "quote mismatch",
+		DurableDir:          "/tmp/durable",
+	}
+	task := BriefTask(ctx)
+	for _, want := range []string{"call-item-1-1", "operator", "F2, F3", "amendment-statement.json", "split-statement.json", "NO-AMENDMENT:", "OBSTACLE: owner"} {
+		if !strings.Contains(task, want) {
+			t.Errorf("BriefTask missing %q:\n%s", want, task)
+		}
+	}
+	crit := BriefCriteria(ctx.Criteria)
+	if !strings.Contains(crit, "c5: State what interrupted") || !strings.Contains(crit, "c6 [frozen: fail]") {
+		t.Errorf("BriefCriteria unexpected:\n%s", crit)
+	}
+	facts := BriefFacts(ctx)
+	for _, want := range []string{"c5 asks for unrecorded cause", "quote mismatch", "F1", "F7", "amend-item-1-1", "diff --git a/cache.go", "Fix the cache."} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("BriefFacts missing %q:\n%s", want, facts)
+		}
+	}
+	settled := BriefSettled("/tmp/durable")
+	if !strings.Contains(settled, "P1:") || !strings.Contains(settled, "P3:") {
+		t.Errorf("BriefSettled unexpected:\n%s", settled)
+	}
+}
+
+func TestFormatWorkerAndVerifierAmendmentSections(t *testing.T) {
+	ams := []item.Amendment{
+		{
+			AmendmentID: "amend-item-1-2",
+			Seq:         2,
+			DesignRunID: "run-design-2",
+			CallIDs:     []string{"call-item-1-2"},
+			Statement: item.AmendmentStatement{
+				Reasons:  []item.AmendmentReason{{Flaw: "F2", Evidence: "cannot know cause"}},
+				Readings: []item.AmendmentReading{{Quote: "Fix it.", Reading: "Fix cache.go"}},
+				Scope:    []string{"Update cache.go"},
+			},
+		},
+	}
+	reps := map[string][]item.CriterionReplacement{
+		"amend-item-1-2": {
+			{
+				CriterionID: "c5",
+				Action:      "replace",
+				OldText:     "State why it failed",
+				NewText:     "State what the code establishes",
+				Reason:      "F2: tree does not hold cause",
+			},
+		},
+	}
+	worker := FormatWorkerAmendmentSection(ams, reps)
+	if !strings.Contains(worker, "## Current amendment (amend-item-1-2, seq 2)") || !strings.Contains(worker, "State what the code establishes") {
+		t.Fatalf("FormatWorkerAmendmentSection unexpected:\n%s", worker)
+	}
+	verifier := FormatVerifierAmendmentSection(ams, reps)
+	for _, want := range []string{"*replaced*", "Old text: State why it failed", "New text: State what the code establishes", "Reason: F2: tree does not hold cause"} {
+		if !strings.Contains(verifier, want) {
+			t.Errorf("FormatVerifierAmendmentSection missing %q:\n%s", want, verifier)
+		}
+	}
+}
+
+func TestParseDesignAnswerCoversAllFourAnswers(t *testing.T) {
+	if a := ParseDesignAnswer([]byte(`{"reasons":[{"flaw":"F2","evidence":"ev"}]}`), nil, ""); a.Kind != SettleAmended {
+		t.Fatalf("expected SettleAmended, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, []byte(`{"parts":[]}`), ""); a.Kind != SettleSplit {
+		t.Fatalf("expected SettleSplit, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, nil, "Done.\nNO-AMENDMENT: request is clear as written\nRESULT: done\n"); a.Kind != SettleNoChange || a.NoChangeReason != "request is clear as written" {
+		t.Fatalf("expected SettleNoChange, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, nil, "NO-AMENDMENT:\n"); a.Kind != SettleMalformed {
+		t.Fatalf("expected SettleMalformed for empty NO-AMENDMENT, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, nil, "RESULT: blocked\nOBSTACLE: owner\nQUESTION: Which option?\n"); a.Kind != SettleOwner || a.OwnerObstacle != "Which option?" {
+		t.Fatalf("expected SettleOwner, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, nil, "NEXT-ACTOR: owner\n"); a.Kind != SettleOwner {
+		t.Fatalf("expected SettleOwner on NEXT-ACTOR: owner, got %+v", a)
+	}
+	if a := ParseDesignAnswer(nil, nil, "nothing useful"); a.Kind != SettleUnanswered {
+		t.Fatalf("expected SettleUnanswered, got %+v", a)
+	}
+}
+
+func TestShouldSuppressRepeatCallAfterNoChange(t *testing.T) {
+	s := openTestStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	var itemID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		res, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Update cache.go cleanly."),
+			Title:       "Update cache",
+			Criteria:    []string{"cache.go is updated"},
+			Paths:       []string{"cache.go"},
+			Workflow:    "build@v1",
+			Seat:        "build",
+			FiledBy:     "operator",
+			Destination: item.Destination{To: "last"},
+			At:          now,
+		})
+		if err != nil {
+			return err
+		}
+		itemID = res.ID
+		call, err := item.RecordRewriteCall(ctx, tx, item.RewriteCallInput{
+			ItemID: itemID, Caller: item.RewriteCallerOperator, Flaws: []string{"F2"}, Evidence: "same evidence", At: now,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = item.AnswerRewriteNoChange(ctx, tx, call.CallID, "run-design-1", "request is clear", now.Add(time.Minute))
+		return err
+	}); err != nil {
+		t.Fatalf("setup WriteTx: %v", err)
+	}
+
+	// Same flaw + same evidence is suppressed.
+	var suppressed bool
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		_, suppressed, err = RecordRewriteCallIfNew(ctx, tx, item.RewriteCallInput{
+			ItemID: itemID, Caller: item.RewriteCallerOperator, Flaws: []string{"F2"}, Evidence: "same evidence", At: now.Add(2 * time.Minute),
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("repeat WriteTx: %v", err)
+	}
+	if !suppressed {
+		t.Fatal("expected identical repeat call after no-change to be suppressed")
+	}
+
+	// New evidence is NOT suppressed.
+	var call2 item.RewriteCall
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		call2, suppressed, err = RecordRewriteCallIfNew(ctx, tx, item.RewriteCallInput{
+			ItemID: itemID, Caller: item.RewriteCallerOperator, Flaws: []string{"F2"}, Evidence: "brand new evidence", At: now.Add(3 * time.Minute),
+		})
+		return err
+	}); err != nil {
+		t.Fatalf("new evidence WriteTx: %v", err)
+	}
+	if suppressed || call2.CallID == "" {
+		t.Fatalf("expected call with new evidence not to be suppressed; suppressed=%v call=%+v", suppressed, call2)
+	}
+	_ = json.RawMessage{}
+}
+
+func TestRewriteCallWhyText(t *testing.T) {
+	got := RewriteCallWhyText(&item.RewriteCall{Caller: "worker", Flaws: []string{"F2", "F3"}})
+	want := "waiting on the design seat: amendment called by worker for F2, F3"
+	if got != want {
+		t.Fatalf("RewriteCallWhyText = %q, want %q", got, want)
+	}
+}

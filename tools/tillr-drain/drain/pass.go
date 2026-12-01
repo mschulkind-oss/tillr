@@ -2696,6 +2696,10 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				sc := *d.SplitCall
 				sc.DesignRunID = d.RunRequest.RunID
 				d.SplitCall = &sc
+			} else if d.RewriteCall != nil && d.RunRequest != nil {
+				rc := *d.RewriteCall
+				rc.DesignRunID = d.RunRequest.RunID
+				d.RewriteCall = &rc
 			} else if d.ConflictID != "" {
 				conflicts, err := item.ReadConflicts(tx.Reader())
 				if err != nil {
