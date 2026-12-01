@@ -28,7 +28,22 @@ func buildUtility(t *testing.T, dir, name string) string {
 func invokeUtility(t *testing.T, binary string, want int, args ...string) []byte {
 	t.Helper()
 	cmd := exec.Command(binary, args...)
-	cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+t.TempDir())
+	env := make([]string, 0, len(os.Environ())+4)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "BOARD_DB=") ||
+			strings.HasPrefix(kv, "XDG_STATE_HOME=") ||
+			strings.HasPrefix(kv, "XDG_DATA_HOME=") ||
+			strings.HasPrefix(kv, "TILLR_INSTALL_ROOT=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	cmd.Env = append(env,
+		"BOARD_DB=",
+		"XDG_STATE_HOME="+t.TempDir(),
+		"XDG_DATA_HOME="+t.TempDir(),
+		"TILLR_INSTALL_ROOT=",
+	)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
