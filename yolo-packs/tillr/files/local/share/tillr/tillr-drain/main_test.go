@@ -550,3 +550,34 @@ func TestLoopCheckCommandOnlyWithoutBackendPolicy(t *testing.T) {
 		t.Fatalf("loop --check with agent stage and no policy: code=%d out=%s", code, out)
 	}
 }
+
+func TestRetryRegateCLIFace(t *testing.T) {
+	code, out := invoke(t, "retry", "--help")
+	if code != 0 || !strings.Contains(string(out), "--re-gate") {
+		t.Fatalf("retry --help: code=%d out=%s", code, out)
+	}
+
+	root := t.TempDir()
+	storePath := filepath.Join(root, ".tillr", "state.db")
+	if err := os.MkdirAll(filepath.Dir(storePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	code, out = invoke(t, "retry", "--re-gate", "--root", root, "--store", storePath,
+		"--item", "item-missing", "--run", "run-1", "--by", "owner", "--why", "test",
+		"--acknowledge", "unjudged")
+	if code != 2 || !strings.Contains(string(out), "--re-gate does not accept --acknowledge") {
+		t.Fatalf("retry --re-gate --acknowledge unjudged: code=%d out=%s", code, out)
+	}
+
+	code, out = invoke(t, "retry", "--re-gate", "--root", root, "--store", storePath,
+		"--item", "item-missing", "--run", "run-1", "--by", "owner", "--why", "test")
+	if code != 2 || !strings.Contains(string(out), "holds no item") {
+		t.Fatalf("retry --re-gate missing item: code=%d out=%s", code, out)
+	}
+}

@@ -534,9 +534,9 @@ func onceFace(args []string) int {
 // names an item and a run in a store that already exists, and creating one to hold a claim
 // about nothing is the shape this refusal removes.
 // retryHelp is the retry face's own help, ahead of its flags.
-const retryHelp = `Usage: tillr drain retry --store <path> --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged]
+const retryHelp = `Usage: tillr drain retry --store <path> --item <id> --run <id> --by <who> --why <reason> [--now <RFC3339>] [--acknowledge gate-failed|unjudged] [--re-gate] [--root <repository>] [--lane-root <path>]
 
-Records one operator's authorization, with who asked and why. Two forms, chosen by the run:
+Records one operator's authorization, with who asked and why. Three forms, chosen by the run or --re-gate:
 
   A build retry names the item's latest finished run. The plan re-dispatches the item,
   superseding that run. A run the gate judged needs --acknowledge gate-failed, and a run
@@ -547,6 +547,10 @@ Records one operator's authorization, with who asked and why. Two forms, chosen 
   and records a drain.retry.design event; it writes no build retry. That design run is
   settled like any other: the conflict returns to the owner only if it objects naming
   the owner. A design run the conflict no longer names is refused, naming the current one.
+
+  With --re-gate, the command gates a gate-refused candidate's same head again without a
+  worker run, keeping the earlier failing verdict and refusing when the lane no longer
+  holds that head.
 
 Every refusal names the exact command it would accept, or says that none exists and who
 moves instead.
@@ -562,6 +566,9 @@ func retryFace(args []string) int {
 	why := fs.String("why", "", "why the retry is authorized")
 	handAction := fs.String("hand-action", "", "the operator hand-action kind, 1 to 7, recorded when --by is operator (default: inferred)")
 	acknowledge := fs.String("acknowledge", "", "the outcome the retry acknowledges: gate-failed or unjudged (default: neither)")
+	reGate := fs.Bool("re-gate", false, "gate the refused candidate's same head again without a worker run")
+	root := fs.String("root", ".", "the repository holding the lane (used with --re-gate)")
+	laneRoot := fs.String("lane-root", "", "the lanes directory (used with --re-gate; default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)")
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current time)")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), retryHelp)
@@ -569,6 +576,9 @@ func retryFace(args []string) int {
 	}
 	if err := parseFlags(fs, args); err != nil {
 		return fail(err)
+	}
+	if *reGate && *path == "" && *root != "" {
+		*path = filepath.Join(*root, ".tillr", "state.db")
 	}
 	if *path == "" || *itemID == "" || *runID == "" || *by == "" || *why == "" {
 		return fail(drain.Usagef("retry needs --store <path>, --item <id>, --run <id>, --by <who> and --why <reason>"))
@@ -594,6 +604,34 @@ func retryFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if *reGate {
+		if *acknowledge != "" && *acknowledge != drain.RetryAckGateFailed {
+			return fail(drain.Usagef("--re-gate does not accept --acknowledge %q", *acknowledge))
+		}
+		resolvedLaneRoot, _ := resolveLaneRoot(*root, *laneRoot)
+		var regate drain.Regate
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var err error
+			regate, err = drain.AuthorizeRegate(ctx, tx, drain.RegateRequest{
+				StorePath: *path, Root: *root, LaneRoot: resolvedLaneRoot,
+				ItemID: *itemID, RunID: *runID, By: *by, Why: *why, At: at.UTC(),
+				HandAction: int(kind),
+			})
+			return err
+		}); err != nil {
+			return fail(err)
+		}
+		env, err := drain.RegateEnvelope(regate)
+		if err != nil {
+			return fail(err)
+		}
+		raw, err := record.Encode(env)
+		if err != nil {
+			return fail(drain.Internalf("encoding the re-gate record: %v", err))
+		}
+		fmt.Println(string(raw))
+		return record.ExitOK
+	}
 	var retry drain.Retry
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		var err error

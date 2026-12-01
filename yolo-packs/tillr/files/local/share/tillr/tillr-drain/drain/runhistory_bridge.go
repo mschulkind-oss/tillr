@@ -238,7 +238,7 @@ func GateRefusalCauses(checks []EndingCheck) []RefusalCause {
 	return runhistory.GateRefusalCauses(checks)
 }
 func (l *Loop) concludedByRefusal(ctx context.Context, runID string) (bool, error) {
-	return runhistory.ConcludedByRefusal(ctx, l.cfg.Store, runID, candidateAssignedKind)
+	return runhistory.ConcludedByRefusal(ctx, l.cfg.Store, runID, candidateAssignedKind, CandidateRegateKind)
 }
 
 func normalizeEvidence(output, runID string) string {

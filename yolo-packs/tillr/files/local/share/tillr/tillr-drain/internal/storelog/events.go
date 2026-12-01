@@ -43,6 +43,9 @@ const (
 	HeavyFaultKind = "drain.heavy-fault"
 	// FastGateTimingKind records one measured ordinary fast-gate invocation.
 	FastGateTimingKind = "drain.fast-gate-timing"
+	// CandidateRegateKind records an operator's authorization to gate a refused
+	// candidate's same head again without a worker run.
+	CandidateRegateKind = "drain.candidate-regate"
 )
 
 const (
@@ -85,6 +88,7 @@ func init() {
 		TrunkFailureLinkedKind,
 		HeavyFaultKind,
 		FastGateTimingKind,
+		CandidateRegateKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
 			panic(err)
@@ -370,6 +374,12 @@ func JudgmentSeen(tx *store.Tx, kind, objectType, id string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+	} else if kind == RefusalKind && objectType == "run" {
+		if err := tx.QueryRow(`SELECT COALESCE(MAX(seq),0) FROM events WHERE kind=? AND object_type='run' AND object_id=?`,
+			CandidateRegateKind, id,
+		).Scan(&after); err != nil {
+			return 0, err
+		}
 	}
 	var seen int
 	err := tx.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_type=? AND object_id=? AND seq>?`, kind, objectType, id, after).Scan(&seen)
@@ -396,11 +406,13 @@ func GateJudgmentEpoch(r *store.Reader, runID string) (int64, error) {
  (kind=? AND object_id=?) OR
  (kind=? AND json_extract(payload,'$.run_id')=? AND json_extract(payload,'$.reason') IN (?,?)) OR
  (kind=? AND object_id=? AND json_extract(payload,'$.kept_candidate')=1) OR
- (kind=? AND object_id=? AND json_extract(payload,'$.step')=?)`,
+ (kind=? AND object_id=? AND json_extract(payload,'$.step')=?) OR
+ (kind=? AND object_type='run' AND object_id=?)`,
 		gateStallHeldKind, runID,
 		faults.ClearedKind, runID, stopGateHarnessError, reasonGateStalled,
 		FixerAttachedKind, runID,
 		RefusalKind, runID, refusalTrunkAlreadyRed,
+		CandidateRegateKind, runID,
 	).Scan(&seq)
 	return seq, err
 }

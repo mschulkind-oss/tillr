@@ -54,6 +54,7 @@
         "drain.candidate-carried",
         "drain.candidate-discarded",
         "drain.candidate-lane",
+        "drain.candidate-regate",
         "drain.candidate-release-started",
         "drain.candidate-staged",
         "drain.candidate-superseded",

@@ -121,6 +121,7 @@ var pendingHistoryKinds = []string{
 	designQuotaRefusedKind,
 	examinationDoneKind,
 	candidateDiscardedKind,
+	CandidateRegateKind,
 }
 
 // pendingFolds counts full pending-history folds in this process: observation
@@ -650,6 +651,23 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				work.examinationStartedAt = time.Time{}
 			}
 			delete(clearedSettleFault, *e.ObjectID)
+		case CandidateRegateKind:
+			if work := byRun[*e.ObjectID]; work != nil && work.Candidate != nil {
+				work.Done = false
+				work.Gated = false
+				work.JudgeLanded = false
+				work.Examining = false
+				work.Examiner = nil
+				work.Orphaned = false
+				work.examinationStartedAt = time.Time{}
+				work.GateStall = nil
+				work.DirtyHold = nil
+				work.RedCapHold = nil
+				work.RepairHold = nil
+				if work.Decision.ItemID != "" {
+					works[work.Decision.ItemID] = work
+				}
+			}
 		}
 	}
 	if meta != nil {

@@ -1044,7 +1044,10 @@ itself is what fails, the release is a retry naming the held run,
 `tillr drain retry --item <id> --run <run> --by <who> --why <reason>`, with
 `--acknowledge gate-failed` when a `gate.verdict` was recorded. The loop then pins the
 candidate, resets the lane, records `drain.candidate-superseded`, and dispatches the item
-fresh ([`drain/retry_supersede.go`](./drain/retry_supersede.go)).
+fresh ([`drain/retry_supersede.go`](./drain/retry_supersede.go)). Passing `--re-gate` to
+`tillr drain retry` instead gates the refused candidate's same head again without a
+worker run when the lane still holds that head, recording `drain.candidate-regate` and
+keeping the earlier failing `gate.verdict` beside the new one.
 
 `tillr drain examine` settles and judges one named run with the loop's own step programs.
 `tillr drain set-aside` pins an item's committed candidate, releases its lane, and holds the

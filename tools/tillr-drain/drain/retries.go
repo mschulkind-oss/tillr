@@ -5,12 +5,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"github.com/mschulkind-oss/tillr/handaction"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/handaction"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -304,4 +309,220 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	}
 	return retry, nil
+}
+
+// RegateRequest describes an operator's request to gate a refused candidate's
+// unchanged head again without dispatching a worker run.
+type RegateRequest struct {
+	StorePath  string
+	Root       string
+	LaneRoot   string
+	ItemID     string
+	RunID      string
+	By         string
+	Why        string
+	At         time.Time
+	HandAction int
+}
+
+// Regate records an operator's authorization to gate a refused candidate's
+// same head again without a worker run.
+type Regate struct {
+	ItemID      string    `json:"item_id"`
+	RunID       string    `json:"run_id"`
+	LaneID      string    `json:"lane_id"`
+	HeadSHA     string    `json:"head_sha"`
+	RequestedBy string    `json:"requested_by"`
+	Reason      string    `json:"reason"`
+	RequestedAt time.Time `json:"requested_at"`
+	HandAction  int       `json:"hand_action,omitempty"`
+}
+
+// RegateEnvelope encodes a Regate authorization as a record.Envelope for CLI output.
+func RegateEnvelope(regate Regate) (record.Envelope, error) {
+	payload, err := json.Marshal(regate)
+	if err != nil {
+		return record.Envelope{}, Internalf("encoding the re-gate payload: %v", err)
+	}
+	return record.Envelope{
+		RecordVersion: record.SupportedVersion,
+		Kind:          CandidateRegateKind,
+		ID:            regate.RunID,
+		Producer:      record.Producer{System: record.System, Utility: Utility},
+		CreatedAt:     regate.RequestedAt.UTC(),
+		Payload:       payload,
+	}, nil
+}
+
+// AuthorizeRegate records an operator's authorization to gate a refused candidate's
+// unchanged head again without a worker run. It keeps any earlier gate.verdict in the
+// store and refuses when the lane no longer holds that head.
+func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Regate, error) {
+	if req.ItemID == "" {
+		return Regate{}, Usagef("a re-gate needs an item: --item <id>")
+	}
+	if req.RunID == "" {
+		return Regate{}, Usagef("a re-gate needs the refused run: --run <id>")
+	}
+	if req.By == "" {
+		return Regate{}, Usagef("a re-gate needs who asked for it: --by <who>")
+	}
+	if req.Why == "" {
+		return Regate{}, Usagef("a re-gate needs a reason: --why <reason>")
+	}
+	if req.At.IsZero() {
+		return Regate{}, Usagef("a re-gate needs the injected clock: --now <RFC 3339>")
+	}
+	at := req.At.UTC()
+
+	var state string
+	if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, req.ItemID).Scan(&state); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Regate{}, Usagef("the store holds no item %q", req.ItemID)
+		}
+		return Regate{}, readFailure(err)
+	}
+	declared, err := definition.ForReader(tx.Reader())
+	if err != nil {
+		return Regate{}, readFailure(err)
+	}
+	if finishedState(declared.Parsed, state) {
+		return Regate{}, Usagef("item %q is %q: a re-gate does not re-open a terminal item", req.ItemID, state)
+	}
+
+	var (
+		runItemID sql.NullString
+		runState  string
+	)
+	if err := tx.QueryRow(`SELECT item_id, state FROM runs WHERE run_id = ?`, req.RunID).Scan(&runItemID, &runState); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Regate{}, Usagef("the store holds no run %q", req.RunID)
+		}
+		return Regate{}, readFailure(err)
+	}
+	if !runItemID.Valid || runItemID.String != req.ItemID {
+		if runItemID.Valid {
+			return Regate{}, Usagef("run %q belongs to item %q, not %q", req.RunID, runItemID.String, req.ItemID)
+		}
+		return Regate{}, Usagef("run %q belongs to no item at all, not %q", req.RunID, req.ItemID)
+	}
+	if !terminalRunStates[runState] {
+		return Regate{}, Usagef("run %q is %q: a re-gate names a finished run", req.RunID, runState)
+	}
+
+	judged, result, err := runGateResult(tx.Reader(), req.RunID)
+	if err != nil {
+		return Regate{}, err
+	}
+	if !judged {
+		return Regate{}, Usagef("run %q has no gate.verdict; re-gate only applies to a candidate refused at the gate", req.RunID)
+	}
+	if !gateResultFailed(result) {
+		return Regate{}, Usagef("run %q's gate.verdict is %q, not failing", req.RunID, result)
+	}
+
+	works, byRun, err := readPendingHistory(tx.Reader())
+	if err != nil {
+		return Regate{}, readFailure(err)
+	}
+	w := byRun[req.RunID]
+	if w == nil || w.Candidate == nil || w.Candidate.HeadSHA == "" {
+		return Regate{}, Usagef("run %q has no recorded candidate commit to re-gate", req.RunID)
+	}
+	if !w.Done {
+		return Regate{}, Usagef("run %q is already pending examination", req.RunID)
+	}
+	if latestWork := works[req.ItemID]; latestWork != nil && latestWork != w {
+		latestRun := ""
+		if latestWork.Decision.RunRequest != nil {
+			latestRun = latestWork.Decision.RunRequest.RunID
+		}
+		if !latestWork.Done {
+			return Regate{}, Usagef("item %q has a live or pending run %q; wait for it to finish before re-gating %q", req.ItemID, latestRun, req.RunID)
+		}
+		if latestWork.Candidate != nil {
+			return Regate{}, Usagef("run %q is not item %q's latest candidate run (latest is %q)", req.RunID, req.ItemID, latestRun)
+		}
+	}
+	if w.BoundaryFailed {
+		return Regate{}, Usagef("run %q has a boundary conviction; acquit it first", req.RunID)
+	}
+	faults, err := ReadItemFaults(tx.Reader())
+	if err != nil {
+		return Regate{}, readFailure(err)
+	}
+	triage := faults[req.ItemID]
+	if triage.Reason != "" && triage.Reason != reasonVerifyTriage {
+		return Regate{}, Usagef("item %q is held by fault %d: %s; diagnose and clear or acquit first", triage.ItemID, triage.Seq, triage.Detail)
+	}
+
+	laneID := w.Decision.LaneID
+	if w.LaneReleased {
+		return Regate{}, Usagef("lane %q was released and no longer holds candidate head %s", laneID, w.Candidate.HeadSHA)
+	}
+	if laneID != "" {
+		var laneState string
+		var leasedRun *string
+		err := tx.QueryRow(`SELECT state, run_id FROM lanes WHERE lane_id = ?`, laneID).Scan(&laneState, &leasedRun)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return Regate{}, readFailure(err)
+		}
+		if err == nil && (laneState != run.LaneStateIdle || leasedRun != nil) {
+			return Regate{}, Usagef("lane %q is held (%s); stop its loop before re-gating", laneID, laneState)
+		}
+	}
+
+	worktree := w.Candidate.Worktree
+	if req.LaneRoot != "" && laneID != "" {
+		worktree = filepath.Join(req.LaneRoot, laneID, WorktreeDir)
+	}
+	if worktree == "" {
+		return Regate{}, Usagef("run %q has no lane worktree path", req.RunID)
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", worktree, "rev-parse", "HEAD").Output()
+	if err != nil {
+		return Regate{}, Usagef("lane %q worktree %s cannot be read: %v", laneID, worktree, err)
+	}
+	head := strings.TrimSpace(string(out))
+	if head != w.Candidate.HeadSHA {
+		return Regate{}, Usagef("lane %q no longer holds candidate head %s (HEAD is %s)", laneID, w.Candidate.HeadSHA, head)
+	}
+
+	handKind := int(handaction.For(req.By, handaction.Kind(req.HandAction), handaction.Answer))
+	regate := Regate{
+		ItemID:      req.ItemID,
+		RunID:       req.RunID,
+		LaneID:      laneID,
+		HeadSHA:     w.Candidate.HeadSHA,
+		RequestedBy: req.By,
+		Reason:      req.Why,
+		RequestedAt: at,
+		HandAction:  handKind,
+	}
+	body, err := json.Marshal(regate)
+	if err != nil {
+		return Regate{}, Internalf("encoding the re-gate for %q: %v", req.ItemID, err)
+	}
+	runID := req.RunID
+	if _, err := tx.Append(event.Event{
+		Kind:       CandidateRegateKind,
+		ObjectType: "run",
+		ObjectID:   &runID,
+		Payload:    body,
+		At:         at,
+	}); err != nil {
+		return Regate{}, Internalf("recording the re-gate for %q: %v", req.ItemID, err)
+	}
+
+	if triage.Reason == reasonVerifyTriage {
+		if err := clearItemFault(tx, triage, at); err != nil {
+			return Regate{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
+		}
+	}
+	if state == declared.Parsed.Blocked {
+		if _, err := item.SetState(ctx, tx, req.ItemID, declared.Parsed.Ready, at); err != nil {
+			return Regate{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
+		}
+	}
+	return regate, nil
 }
