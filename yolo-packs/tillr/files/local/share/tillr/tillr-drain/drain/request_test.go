@@ -310,6 +310,18 @@ func TestTheJudgeOfARequestReadsItsWords(t *testing.T) {
 		!strings.Contains(string(raw), "Run the checks you need yourself") {
 		t.Fatalf("judge brief does not isolate independent verification:\n%s", raw)
 	}
+	normalizedBrief := strings.Join(strings.Fields(string(raw)), " ")
+	for _, want := range []string{
+		"named tests",
+		"Do not run a whole module suite in a lane",
+		"go test ./...",
+		"Do not start a test in the background and wait on it.",
+		"Give your verdict from the commands you ran",
+	} {
+		if !strings.Contains(normalizedBrief, want) {
+			t.Fatalf("judge brief missing %q:\n%s", want, raw)
+		}
+	}
 	if err := probePreflight(t, brief); err != nil {
 		t.Fatalf("the adapter refused the judge's brief: %v", err)
 	}
@@ -1267,6 +1279,47 @@ func TestRequestPlannedVerifyCallSuspendsEndToEnd(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+func TestVerifyPromptBansWholeSuiteAndBackgroundWait(t *testing.T) {
+	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "workflows", "*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) == 0 {
+		t.Fatal("no shipped workflow files found")
+	}
+	checked := 0
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wf Workflow
+		if err := json.Unmarshal(raw, &wf); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, stage := range wf.Stages {
+			if stage.Seat != "verify" {
+				continue
+			}
+			checked++
+			for _, want := range []string{
+				"named tests",
+				"Do not run a whole module suite in a lane",
+				"go test ./...",
+				"Do not start a test in the background and wait on it",
+				"give your verdict from the commands you ran",
+			} {
+				if !strings.Contains(stage.Prompt, want) {
+					t.Errorf("%s stage %q verify prompt missing %q:\n%s", filepath.Base(path), stage.ID, want, stage.Prompt)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one verify stage in shipped workflows")
+	}
 }
 
 func TestClassifyBriefFramesRequestWordsAsMaterialToClassify(t *testing.T) {

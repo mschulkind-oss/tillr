@@ -51,7 +51,7 @@ func Brief(c Claim) string {
 	if strings.TrimSpace(c.Words) != "" {
 		fmt.Fprintf(&b, "\n### The item's words\n%s\n", strings.TrimSpace(c.Words))
 	}
-	fmt.Fprintf(&b, "\n## Verification commands\nRun the checks you need yourself against the trunk tip (%s). A criterion the claim's commits do not satisfy is not-done, with a reason naming what is missing.\n\n", c.Head)
+	fmt.Fprintf(&b, "\n## Verification commands\nRun the checks you need yourself against the trunk tip (%s) using named tests (the specific package and targeted `-run` pattern) that cover the claim. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran; a criterion the claim's commits do not satisfy is not-done, with a reason naming what is missing.\n\n", c.Head)
 	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n", c.Output)
 	return b.String()
 }

@@ -1244,8 +1244,12 @@ that criterion's checks directly; do not assess the inventory.
 %s
 
 ## Verification commands
-Run the checks you need yourself against the candidate. For each check you use as
-evidence, record your own command and result in the verdict.
+Run the checks you need yourself against the candidate using named tests (the specific
+package and targeted -run pattern) that cover the change. Do not run a whole module
+suite in a lane or call go test ./... on a whole suite directly; leave whole-suite
+runs to the landing gate. Do not start a test in the background and wait on it. Give
+your verdict from the commands you ran, and for each check you use as evidence, record
+your own command and result in the verdict.
 
 ## Report shape
 Write the verdict file, then report RESULT: done.
@@ -1560,7 +1564,7 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 	defer db.Close()
 	options := receipt.Options
 	options.At = l.cfg.Now()
-	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+	return db.WriteTx(ctx, func(tx *store.Tx) error {
 		if err := bindSavedJudge(tx.Reader(), c, receipt, &options); err != nil {
 			return err
 		}
@@ -1571,11 +1575,7 @@ func (l *Loop) recordLandedJudge(ctx context.Context, c Candidate) error {
 			return err
 		}
 		return endItemUnfinishedRunsInTx(ctx, tx, c.ItemID, c.RunID, l.cfg.Now().UTC())
-	}); err != nil {
-		return err
-	}
-	l.signalTrunkProofWake()
-	return nil
+	})
 }
 
 // Reject the old report-only finding protocol and report citations as verifier-form

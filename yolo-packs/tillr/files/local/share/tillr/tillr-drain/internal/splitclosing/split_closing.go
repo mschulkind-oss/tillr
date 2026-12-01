@@ -462,7 +462,7 @@ func FormatClosingBrief(parent, runID, target, head, tree, evalOut, seats string
 	}
 	fmt.Fprintf(&b, "\n## Method\nJudge every parent criterion against the trunk (evaluated_head=%s, evaluated_tree=%s) and the landed parts' commits.\n", head, tree)
 	fmt.Fprintf(&b, "Pass requires every criterion done; each not-done entry must include non-empty findings.\n\n")
-	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s). Record your own command and result as evidence in the verdict.\n\n", head)
+	fmt.Fprintf(&b, "## Verification commands\nRun the checks you need yourself against the trunk (%s) using named tests (the specific package and targeted `-run` pattern) that cover the parent criteria. Do not run a whole module suite in a lane or call `go test ./...` on a whole suite directly; leave whole-suite runs to the landing gate. Do not start a test in the background and wait on it. Give your verdict from the commands you ran, and record your own command and result as evidence in the verdict.\n\n", head)
 	fmt.Fprintf(&b, "## Report shape\nWrite the verdict JSON to %s, then report RESULT: done.\n\n", evalOut)
 	fmt.Fprintf(&b, "## Stop conditions\nDo not edit the repository, commit, or write the store. If a criterion cannot be settled without an owner decision, mark it blocked with waiting_on.waiter = \"owner\".\n")
 	if len(words) > 0 && wordsSuffix != nil {
