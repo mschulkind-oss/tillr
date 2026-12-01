@@ -46,7 +46,7 @@ printf 'RESULT: done\n'
 		"--verdict", passStub,
 		"--replay", "",
 		"--rolling", "",
-		"--fixer-gate", "",
+		"--fixer-gate", passStub,
 		"--lanes", "1",
 		"--no-notify",
 		"--fallback-poll", "50ms",

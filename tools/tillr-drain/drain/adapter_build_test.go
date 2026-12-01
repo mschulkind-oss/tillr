@@ -99,7 +99,7 @@ func TestStandardStepsKeepTheirBuildAfterAnAdapterLanding(t *testing.T) {
 	if err != nil || code != 0 || !strings.Contains(out, "digest") {
 		t.Fatalf("custom program/build handoff: %d %q %v", code, out, err)
 	}
-	steps.GateProgram, steps.LandProgram, steps.VerdictProgram, steps.FixerGateProgram = "python3 "+custom, "python3 "+custom, "python3 "+custom, ""
+	steps.GateProgram, steps.LandProgram, steps.VerdictProgram, steps.FixerGateProgram = "python3 "+custom, "python3 "+custom, "python3 "+custom, "python3 "+custom
 	report.Reset()
 	if err := steps.CheckPrograms(context.Background(), &report); err != nil {
 		t.Fatal(err)

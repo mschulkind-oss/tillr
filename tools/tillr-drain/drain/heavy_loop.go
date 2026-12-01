@@ -138,10 +138,12 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 					}
 				} else {
 					l.reportf("loop: heavy runner fault: %v\n", err)
-					if out.PendingTip != "" {
-						if eventErr := l.recordHeavyFault(heavyCtx, out.PendingTip, err); eventErr != nil {
-							l.reportf("loop: recording heavy runner fault: %v\n", eventErr)
-						}
+					faultTip := out.PendingTip
+					if faultTip == "" {
+						faultTip = "unknown"
+					}
+					if eventErr := l.recordHeavyFault(heavyCtx, faultTip, err); eventErr != nil {
+						l.reportf("loop: recording heavy runner fault: %v\n", eventErr)
 					}
 				}
 			}
@@ -614,10 +616,11 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 				if done.Attempt.PendingTip != "" {
 					pendingTip = done.Attempt.PendingTip
 				}
-				if pendingTip != "" {
-					if eventErr := l.recordHeavyFault(heavyCtx, pendingTip, err); eventErr != nil {
-						l.reportf("loop: recording heavy runner fault: %v\n", eventErr)
-					}
+				if pendingTip == "" {
+					pendingTip = "unknown"
+				}
+				if eventErr := l.recordHeavyFault(heavyCtx, pendingTip, err); eventErr != nil {
+					l.reportf("loop: recording heavy runner fault: %v\n", eventErr)
 				}
 			}
 		}

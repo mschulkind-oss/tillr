@@ -100,6 +100,8 @@ func (b BuildStamp) String() string {
 // ReadBuildStamp reads the running program's stamp. It never fails: a build with no module
 // or VCS information answers an empty revision, because a loop that refuses to say what it
 // is running answers the question by not answering at all.
+var readBuildDigest = fileDigest
+
 func ReadBuildStamp() BuildStamp {
 	stamp := BuildStamp{Revision: greenRevision, GreenCommit: greenRevision}
 	stamp.SupportRevision = supportRevision
@@ -110,9 +112,9 @@ func ReadBuildStamp() BuildStamp {
 		// running image is hashed through /proc so the digest is the code in memory.
 		stamp.Executable = strings.TrimSuffix(exe, " (deleted)")
 		if runtime.GOOS == "linux" {
-			stamp.Digest = fileDigest("/proc/self/exe")
+			stamp.Digest = readBuildDigest("/proc/self/exe")
 		} else {
-			stamp.Digest = buildDigest(exe)
+			stamp.Digest = readBuildDigest(exe)
 		}
 	}
 	info, ok := debug.ReadBuildInfo()

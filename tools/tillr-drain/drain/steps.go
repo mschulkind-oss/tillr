@@ -949,11 +949,14 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 			return GateOutcome{}, err
 		}
 	case classified.Outcome == checkresult.Fail:
+		var failErr error
+		outcome.FailingChecks, outcome.SuspectPaths, outcome.CheckWatches, failErr = s.gateFailureContextChecked(candidate, s.standardAdapterArg(span.Argv) >= 0)
+		if failErr != nil {
+			outcome.Outcome = GateErrored
+			outcome.ErrorDetail = failErr.Error()
+			break
+		}
 		outcome.Outcome = GateFailed
-		// A red gate carries the facts the trunk replay and the fixer need. Reading them
-		// here, from the records the gate just wrote, keeps the loop from re-parsing a
-		// program's stdout to find out what it judged.
-		outcome.FailingChecks, outcome.SuspectPaths, outcome.CheckWatches = s.gateFailureContext(candidate)
 		outcome.CandidateChangedPaths = outcome.SuspectPaths
 		outcome.CheckReads = s.gateCheckReads(candidate, outcome.CheckWatches)
 		if s.Root != "" {
@@ -986,7 +989,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 			}
 		}
 	}
-	if outcome.Outcome == GateErrored {
+	if outcome.Outcome == GateErrored && outcome.ErrorDetail == "" {
 		if detail := gateStartErrorDetail(span.StderrTail, s.gateErrorTriage(candidate)); detail != "" {
 			outcome.ErrorDetail = detail
 			outcome.StartError = true
@@ -1718,39 +1721,50 @@ func (s *ProcessSteps) String() string {
 // gateFailureContext reads the verdict and plan the gate just wrote and answers the three
 // facts a fixer needs: the failing check ids, the candidate's changed paths, and each
 // check's watched paths.
-//
-// A missing or unreadable record is not an error here: the gate's exit is already the
-// judgment, and a verdict that carried no check ids simply cannot be replayed or fenced.
-// The answer is empty, and the caller's ordinary gate refusal stands.
 func (s *ProcessSteps) gateFailureContext(candidate Candidate) ([]string, []string, map[string][]string) {
+	checks, suspect, watches, _ := s.gateFailureContextChecked(candidate, false)
+	return checks, suspect, watches
+}
+
+func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRecords bool) ([]string, []string, map[string][]string, error) {
 	checks := []string{}
 	watches := map[string][]string{}
-	if s.Root != "" {
-		if payload, ok := readRecordPayload(filepath.Join(RunDir(s.Root, candidate.RunID), GateVerdictRecord)); ok {
+	if s.Root != "" && candidate.RunID != "" {
+		runDir := RunDir(s.Root, candidate.RunID)
+		verdictPath := filepath.Join(runDir, GateVerdictRecord)
+		verdictExists := false
+		if payload, err := readRecordPayloadErr(verdictPath); err == nil {
+			verdictExists = true
 			var verdict struct {
 				Checks []struct {
 					CheckID string `json:"check_id"`
 					Result  string `json:"result"`
 				} `json:"checks"`
 			}
-			if err := json.Unmarshal(payload, &verdict); err == nil {
-				for _, check := range verdict.Checks {
-					if check.CheckID == "" {
-						continue
-					}
-					if classifyCheck(checkresult.Observation{
-						Check:    check.CheckID,
-						Commit:   candidate.HeadSHA,
-						Worktree: candidate.Worktree,
-						Source:   checkresult.ResultWord,
-						Word:     check.Result,
-					}).Outcome == checkresult.Fail {
-						checks = append(checks, check.CheckID)
-					}
+			if err := json.Unmarshal(payload, &verdict); err != nil {
+				return nil, nil, nil, Externalf("malformed gate verdict %s: %v", verdictPath, err)
+			}
+			for _, check := range verdict.Checks {
+				if check.CheckID == "" {
+					continue
+				}
+				if classifyCheck(checkresult.Observation{
+					Check:    check.CheckID,
+					Commit:   candidate.HeadSHA,
+					Worktree: candidate.Worktree,
+					Source:   checkresult.ResultWord,
+					Word:     check.Result,
+				}).Outcome == checkresult.Fail {
+					checks = append(checks, check.CheckID)
 				}
 			}
+		} else if !os.IsNotExist(err) {
+			return nil, nil, nil, Externalf("unreadable gate verdict %s: %v", verdictPath, err)
+		} else if requireRecords {
+			return nil, nil, nil, Externalf("missing gate verdict %s: %v", verdictPath, err)
 		}
-		if payload, ok := readRecordPayload(filepath.Join(RunDir(s.Root, candidate.RunID), GatePlanRecord)); ok {
+		planPath := filepath.Join(runDir, GatePlanRecord)
+		if payload, err := readRecordPayloadErr(planPath); err == nil {
 			var plan struct {
 				Checks []struct {
 					CheckID string   `json:"check_id"`
@@ -1758,18 +1772,28 @@ func (s *ProcessSteps) gateFailureContext(candidate Candidate) ([]string, []stri
 					Writes  []string `json:"writes"`
 				} `json:"checks"`
 			}
-			if err := json.Unmarshal(payload, &plan); err == nil {
-				for _, check := range plan.Checks {
-					watched := append(append([]string{}, check.Reads...), check.Writes...)
-					watches[check.CheckID] = watched
-				}
+			if err := json.Unmarshal(payload, &plan); err != nil {
+				return nil, nil, nil, Externalf("malformed gate plan %s: %v", planPath, err)
 			}
+			for _, check := range plan.Checks {
+				watched := append(append([]string{}, check.Reads...), check.Writes...)
+				watches[check.CheckID] = watched
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, nil, nil, Externalf("unreadable gate plan %s: %v", planPath, err)
+		} else if requireRecords || verdictExists {
+			return nil, nil, nil, Externalf("missing gate plan %s: %v", planPath, err)
 		}
 	}
 	// The outer verdict judges the wrapper. Its fast verdict and remaining spans
 	// name the checks that actually failed, which are the ids replay understands.
-	if s.Root != "" {
-		fast, state := readFastGateSpans(filepath.Join(RunDir(s.Root, candidate.RunID), GateFastVerdictFile))
+	if s.Root != "" && candidate.RunID != "" {
+		runDir := RunDir(s.Root, candidate.RunID)
+		fastPath := filepath.Join(runDir, GateFastVerdictFile)
+		fast, state := readFastGateSpans(fastPath)
+		if state != GateSpansRead && state != GateSpansAbsent {
+			return nil, nil, nil, Externalf("unreadable fast gate verdict %s (%s)", fastPath, state)
+		}
 		actual := []string{}
 		if state == GateSpansRead {
 			for _, check := range fast {
@@ -1787,7 +1811,16 @@ func (s *ProcessSteps) gateFailureContext(candidate Candidate) ([]string, []stri
 				}
 			}
 		}
-		remaining, remainingWatches := readFailingSpans(filepath.Join(RunDir(s.Root, candidate.RunID), GateSpansFile))
+		spansPath := filepath.Join(runDir, GateSpansFile)
+		remaining, remainingWatches, err := readMatchingSpans(spansPath, checkresult.Fail, "", nil)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				return nil, nil, nil, Externalf("unreadable gate spans %s: %v", spansPath, err)
+			}
+			if requireRecords {
+				return nil, nil, nil, Externalf("missing gate spans %s: %v", spansPath, err)
+			}
+		}
 		actual = append(actual, remaining...)
 		for id, paths := range remainingWatches {
 			watches[id] = paths
@@ -1795,6 +1828,8 @@ func (s *ProcessSteps) gateFailureContext(candidate Candidate) ([]string, []stri
 		if len(actual) > 0 {
 			checks = actual
 		}
+	}
+	if s.Root != "" {
 		// Fast tree declarations own their read sets. A wrapper's generated plan
 		// need not hold their raw ids, so use that same declaration directory.
 		var declarations []string
@@ -1813,7 +1848,7 @@ func (s *ProcessSteps) gateFailureContext(candidate Candidate) ([]string, []stri
 			}
 		}
 	}
-	return checks, s.changedPaths(candidate), watches
+	return checks, s.changedPaths(candidate), watches, nil
 }
 
 // gateCheckReads resolves declared `reads` per check for OQ-GP7 path intersection.
@@ -1870,15 +1905,20 @@ func (s *ProcessSteps) gateCheckReads(candidate Candidate, watches map[string][]
 
 // readRecordPayload decodes one record file and answers its payload.
 func readRecordPayload(path string) (json.RawMessage, bool) {
+	payload, err := readRecordPayloadErr(path)
+	return payload, err == nil
+}
+
+func readRecordPayloadErr(path string) (json.RawMessage, error) {
 	body, err := os.ReadFile(path)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
 	env, err := record.Decode(body)
 	if err != nil {
-		return nil, false
+		return nil, err
 	}
-	return env.Payload, true
+	return env.Payload, nil
 }
 
 // changedPaths answers the candidate's changed paths, base..head, for a fixer's fence.
@@ -1905,7 +1945,7 @@ func (s *ProcessSteps) changedPaths(candidate Candidate) []string {
 // never the candidate, so it takes no candidate verdict and writes no record.
 func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev string, checks []string) (ReplayOutcome, error) {
 	if s.ReplayProgram == "" || len(checks) == 0 {
-		return ReplayOutcome{Rev: rev, Known: false}, nil
+		return ReplayOutcome{Rev: rev, Known: false, Detail: "no replay program configured"}, nil
 	}
 	dir, cleanup, err := s.replayWorktree(ctx, rev)
 	if err != nil {
@@ -1945,7 +1985,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 			}
 			if handled {
 				if !known {
-					return ReplayOutcome{Rev: rev, Known: false}, nil
+					return ReplayOutcome{Rev: rev, Known: false, Detail: strings.TrimSpace(output)}, nil
 				}
 				if red {
 					out.Red = append(out.Red, check)
@@ -1968,7 +2008,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 		program := strings.ReplaceAll(s.ReplayProgram, "{only}", check)
 		argv := s.commandArgv(program)
 		if len(argv) == 0 {
-			return ReplayOutcome{Rev: rev, Known: false}, nil
+			return ReplayOutcome{Rev: rev, Known: false, Detail: "replay program has empty argv"}, nil
 		}
 		cmd := s.stepCommand(ctx, argv, nil)
 		cmd.Dir = dir
@@ -2038,7 +2078,11 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 			}
 		default:
 			// Unknown is never evidence for acquittal.
-			return ReplayOutcome{Rev: rev, Known: false}, nil
+			detail := fmt.Sprintf("replay of %s on %s exited %d", check, shortSHA(rev), code)
+			if tail := strings.TrimSpace(stderr.String()); tail != "" {
+				detail += ": " + tail
+			}
+			return ReplayOutcome{Rev: rev, Known: false, Detail: detail}, nil
 		}
 	}
 	return out, nil
@@ -2113,8 +2157,12 @@ func (s *ProcessSteps) detachedWorktreeAt(ctx context.Context, rev string, pickD
 			return Externalf("unlocking stale worktree %s: %v", dir, err)
 		}
 		_ = exec.Command("git", "-C", s.Root, "worktree", "remove", "--force", dir).Run()
-		_ = os.RemoveAll(dir)
-		_ = exec.Command("git", "-C", s.Root, "worktree", "prune").Run()
+		if err := os.RemoveAll(dir); err != nil {
+			return Externalf("removing stale worktree %s: %v", dir, err)
+		}
+		if out, err := exec.Command("git", "-C", s.Root, "worktree", "prune").CombinedOutput(); err != nil {
+			return Externalf("pruning stale worktree %s: %v: %s", dir, err, strings.TrimSpace(string(out)))
+		}
 		cmd := exec.CommandContext(ctx, "git", "-C", s.Root, "worktree", "add", "--detach", "--force", dir, rev)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 		cmd.Cancel = func() error {
@@ -2240,7 +2288,9 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	defer cleanup()
 	spans := filepath.Join(s.LaneRoot, ".rolling", GateSpansFile)
-	_ = os.Remove(spans)
+	if err := os.Remove(spans); err != nil && !os.IsNotExist(err) {
+		return RollingOutcome{Known: false}, Externalf("removing stale rolling spans %s: %v", spans, err)
+	}
 	cmd := s.stepCommand(ctx, argv, nil)
 	cmd.Dir = dir
 	env := s.checkProcessEnv(os.Environ(), "TILLR_GATE_SPANS_OUT="+spans)

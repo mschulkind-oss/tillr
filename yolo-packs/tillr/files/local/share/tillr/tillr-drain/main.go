@@ -1293,7 +1293,7 @@ func loopFace(args []string) int {
 
 	fixerGateVal, fixerGateSrc, fixerGateDetail, err := resolveStringOption(
 		"fixer-gate", explicitSteps, *fixerGate,
-		repositorySettings.Drain.FixerGateSet, repositorySettings.Drain.FixerGate, drain.DefaultFixerGateProgram, "drain.fixer_gate", true,
+		repositorySettings.Drain.FixerGateSet, repositorySettings.Drain.FixerGate, drain.DefaultFixerGateProgram, "drain.fixer_gate", false,
 	)
 	if err != nil {
 		return failStartup(err)

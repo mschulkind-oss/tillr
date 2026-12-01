@@ -1297,7 +1297,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	for _, work := range reapedSingle {
 		d := work.Decision
 		id := d.RunRequest.RunID
-		_ = pipelineCloseGraph(l.cfg.Root, id)
+		if err := pipelineCloseGraph(l.cfg.Root, id); err != nil {
+			return reapedAny, err
+		}
 		if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
 			return reapedAny, err
 		}

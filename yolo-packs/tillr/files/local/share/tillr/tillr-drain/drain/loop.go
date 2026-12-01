@@ -996,11 +996,15 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	if err := CheckTrunkBranchStore(context.Background(), cfg.Store, cfg.TrunkBranch); err != nil {
 		return nil, err
 	}
+	buildStamp := ReadBuildStamp()
+	if buildStamp.Digest == "" {
+		return nil, Externalf("loop startup refused: executable digest is unavailable")
+	}
 	l := &Loop{
 		gatePolicy:       gatePolicy,
 		cfg:              cfg,
 		gateBudget:       budget,
-		build:            ReadBuildStamp(),
+		build:            buildStamp,
 		held:             map[string]heldItem{},
 		active:           map[string]bool{},
 		activeCancels:    map[string]context.CancelFunc{},

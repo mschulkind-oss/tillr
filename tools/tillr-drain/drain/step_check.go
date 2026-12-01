@@ -63,22 +63,18 @@ func (s *ProcessSteps) CheckPrograms(ctx context.Context, report io.Writer) erro
 		candidate     Candidate
 		extra         []string
 	}
+	fixerCandidate := c
+	fixerCandidate.ItemID = TrunkFixerID(sha)
 	checks := []programCheck{
 		{"gate", s.GateProgram, c, nil},
 		{"land", s.LandProgram, c, landArgs(c)},
 		{"verdict", s.VerdictProgram, c, s.verdictArgs("pass")},
 		{"verdict", s.VerdictProgram, c, s.verdictArgs("fail")},
-	}
-	if s.FixerGateProgram != "" {
-		c.ItemID = TrunkFixerID(sha)
-		checks = append(checks, programCheck{"fixer gate", s.FixerGateProgram, c, []string{"--only", "fixture/check"}})
+		{"fixer gate", s.FixerGateProgram, fixerCandidate, []string{"--only", "fixture/check"}},
 	}
 	if report != nil {
-		for _, check := range []programCheck{checks[0], checks[1], checks[2]} {
+		for _, check := range []programCheck{checks[0], checks[1], checks[2], checks[4]} {
 			s.reportStepSource(report, check.name, check.program)
-		}
-		if s.FixerGateProgram != "" {
-			s.reportStepSource(report, "fixer gate", s.FixerGateProgram)
 		}
 	}
 	// Support is cached by configured command, not executable: an adapter's faces can

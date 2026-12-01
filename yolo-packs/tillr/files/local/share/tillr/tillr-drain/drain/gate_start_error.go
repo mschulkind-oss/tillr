@@ -309,3 +309,76 @@ WHERE kind = ?
 		return err
 	})
 }
+
+func (l *Loop) recordAlarmEvent(ctx context.Context, alarmKind, objectType, objectID, failedKind, clearedKind, detail string, extra map[string]any) {
+	if l.cfg.Store == "" {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		l.reportf("loop: could not record %s alarm: %v\n", alarmKind, err)
+		return
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var activeDetail string
+		err := tx.Reader().QueryRow(`SELECT coalesce(json_extract(payload,'$.detail'), '')
+FROM events
+WHERE kind = ?
+ AND seq > COALESCE((SELECT seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1), 0)
+ORDER BY seq DESC LIMIT 1`, failedKind, clearedKind).Scan(&activeDetail)
+		if err == nil && activeDetail == detail {
+			return nil
+		}
+		fields := map[string]any{"detail": detail}
+		for k, v := range extra {
+			fields[k] = v
+		}
+		payload, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		id := objectID
+		_, err = tx.Append(event.Event{
+			Kind:       failedKind,
+			ObjectType: objectType,
+			ObjectID:   &id,
+			At:         l.cfg.Now().UTC(),
+			Payload:    payload,
+		})
+		return err
+	}); err != nil {
+		l.reportf("loop: could not record %s alarm: %v\n", alarmKind, err)
+	}
+}
+
+func (l *Loop) clearAlarmEvent(ctx context.Context, objectType, objectID, failedKind, clearedKind string) {
+	if l.cfg.Store == "" {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		var active int
+		err := tx.Reader().QueryRow(`SELECT COUNT(*)
+FROM events
+WHERE kind = ?
+ AND seq > COALESCE((SELECT seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1), 0)`,
+			failedKind, clearedKind).Scan(&active)
+		if err != nil || active == 0 {
+			return err
+		}
+		id := objectID
+		_, err = tx.Append(event.Event{
+			Kind:       clearedKind,
+			ObjectType: objectType,
+			ObjectID:   &id,
+			At:         l.cfg.Now().UTC(),
+			Payload:    []byte("{}"),
+		})
+		return err
+	})
+}

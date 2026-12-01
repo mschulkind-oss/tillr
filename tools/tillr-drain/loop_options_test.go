@@ -84,7 +84,7 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -130,7 +130,7 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		t.Setenv("TILLR_DRAIN_LANES", "3")
 		t.Setenv("TILLR_DRAIN_REPLAY", "")
 		t.Setenv("TILLR_DRAIN_ROLLING", "")
-		t.Setenv("TILLR_DRAIN_FIXER_GATE", "")
+		t.Setenv("TILLR_DRAIN_FIXER_GATE", passStub)
 		t.Setenv("TILLR_DRAIN_NO_NOTIFY", "true")
 		t.Setenv("TILLR_DRAIN_EXIT_WHEN_DRAINED", "true")
 
@@ -191,7 +191,7 @@ lanes = 4
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -246,7 +246,7 @@ lanes = 4
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -290,7 +290,7 @@ lanes = 4
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -337,7 +337,7 @@ profile = "tomlprof"
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -484,7 +484,7 @@ func TestProfileListPrecedenceRefusalsAndValidation(t *testing.T) {
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -529,7 +529,7 @@ func TestProfileListPrecedenceRefusalsAndValidation(t *testing.T) {
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -564,7 +564,7 @@ func TestProfileListPrecedenceRefusalsAndValidation(t *testing.T) {
 			"--verdict", passStub,
 			"--replay", "",
 			"--rolling", "",
-			"--fixer-gate", "",
+			"--fixer-gate", passStub,
 			"--no-notify",
 			"--fallback-poll", "50ms",
 			"--exit-when-drained",
@@ -730,7 +730,7 @@ func TestProfileListPrecedenceRefusalsAndValidation(t *testing.T) {
 						"--verdict", passStub,
 						"--replay", "",
 						"--rolling", "",
-						"--fixer-gate", "",
+						"--fixer-gate", passStub,
 						"--no-notify",
 						"--fallback-poll", "50ms",
 						"--exit-when-drained",

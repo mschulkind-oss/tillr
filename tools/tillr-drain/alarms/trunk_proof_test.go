@@ -1,0 +1,137 @@
+package alarms
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestTrunkProofAlarmsLifecycle(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+
+	appendEv := func(kind, objType, objID string, at time.Time, payload any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			id := objID
+			_, err := tx.Append(event.Event{
+				Kind:       kind,
+				ObjectType: objType,
+				ObjectID:   &id,
+				At:         at,
+				Payload:    raw,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Raise all event-based and table-based trunk proof alarms.
+	appendEv(RevertMachineryFailedKind, "landing", "deadbeef", t0, map[string]any{"detail": "git commit failed"})
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-fault', 'trunk', 'tip1', '{"tip":"tip1","error":"supervisor exited 1"}')`, t0.Add(time.Second).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendEv(BumpLandingsFailedKind, "rolling", "rolling", t0.Add(2*time.Second), map[string]any{"detail": "database is locked"})
+	appendEv(TrunkReplayUnknownKind, "replay", "replay", t0.Add(3*time.Second), map[string]any{"detail": "trunk replay could not judge: replay exited 2"})
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS rolling_runs (run_id TEXT PRIMARY KEY, base_sha TEXT NOT NULL, tip_sha TEXT NOT NULL, outcome TEXT NOT NULL, failing_checks TEXT NOT NULL, at INTEGER NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS rolling_state (id INTEGER PRIMARY KEY, watermark_sha TEXT NOT NULL DEFAULT '', landings_since INTEGER NOT NULL DEFAULT 0, last_run_at INTEGER NOT NULL DEFAULT 0, last_tip_sha TEXT NOT NULL DEFAULT '', last_outcome TEXT NOT NULL DEFAULT '')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO rolling_runs (run_id, base_sha, tip_sha, outcome, failing_checks, at) VALUES (?, ?, ?, ?, ?, ?)`,
+			"rolling-1", "base123", "tip123", "unknown", "[]", t0.Add(4*time.Second).UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR REPLACE INTO rolling_state (id, watermark_sha, landings_since, last_run_at, last_tip_sha, last_outcome) VALUES (1, ?, ?, ?, ?, ?)`,
+			"base123", 1, t0.Add(5*time.Second).UnixMilli(), "tip123", "red-unfiled")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var active []Alarm
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		active, err = Read(r, t0.Add(time.Minute), nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantKinds := map[string]string{
+		RevertMachineryFailed: "git commit failed",
+		RollingUnknown:        "rolling run rolling-1",
+		RollingRedUnfiled:     "filing the trunk fixer failed",
+		HeavyFault:            "supervisor exited 1",
+		BumpLandingsFailed:    "database is locked",
+		TrunkReplayUnknown:    "trunk replay could not judge: replay exited 2",
+	}
+	got := map[string]Alarm{}
+	for _, a := range active {
+		got[a.Kind] = a
+	}
+	for kind, wantSub := range wantKinds {
+		a, ok := got[kind]
+		if !ok {
+			t.Fatalf("missing alarm %q in %+v", kind, active)
+		}
+		if !strings.Contains(a.Cause, wantSub) {
+			t.Errorf("alarm %q cause = %q, want substring %q", kind, a.Cause, wantSub)
+		}
+	}
+
+	// Clear each alarm and verify none remain.
+	appendEv(RevertMachineryClearedKind, "landing", "deadbeef", t0.Add(10*time.Second), map[string]any{})
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO events (ts, kind, object_type, object_id, payload) VALUES (?, 'drain.heavy-progress', 'trunk', 'tip1', '{"phase":"run","outcome":"green"}')`, t0.Add(11*time.Second).UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendEv(BumpLandingsClearedKind, "rolling", "rolling", t0.Add(12*time.Second), map[string]any{})
+	appendEv(TrunkReplayClearedKind, "replay", "replay", t0.Add(13*time.Second), map[string]any{})
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO rolling_runs (run_id, base_sha, tip_sha, outcome, failing_checks, at) VALUES (?, ?, ?, ?, ?, ?)`,
+			"rolling-2", "base123", "tip456", "green", "[]", t0.Add(14*time.Second).UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT OR REPLACE INTO rolling_state (id, watermark_sha, landings_since, last_run_at, last_tip_sha, last_outcome) VALUES (1, ?, ?, ?, ?, ?)`,
+			"tip456", 0, t0.Add(14*time.Second).UnixMilli(), "tip456", "green")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		active, err = Read(r, t0.Add(2*time.Minute), nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(active) != 0 {
+		t.Fatalf("alarms after clear = %+v, want none", active)
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -75,6 +76,19 @@ type landingOf struct{ itemID, runID string }
 func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []HeavyCheck, replay HeavyReplay) (out RevertOutcome, err error) {
 	l.revertMu.Lock()
 	defer l.revertMu.Unlock()
+	defer func() {
+		if err != nil {
+			if ctx.Err() == nil && !cleanupLost(err) {
+				l.recordAlarmEvent(ctx, alarms.RevertMachineryFailed, "landing", landing,
+					alarms.RevertMachineryFailedKind, alarms.RevertMachineryClearedKind,
+					err.Error(), map[string]any{"landing": landing, "tip": tip})
+			}
+			return
+		}
+		if out.Reverted != "" || out.Dropped != "" {
+			l.clearAlarmEvent(ctx, "landing", landing, alarms.RevertMachineryFailedKind, alarms.RevertMachineryClearedKind)
+		}
+	}()
 	if prior, err := revertedBy(ctx, l.cfg.Store, landing); err != nil {
 		return RevertOutcome{}, err
 	} else if prior != "" {
@@ -348,8 +362,7 @@ func (l *Loop) openFixerForLanding(ctx context.Context, landing string) (string,
 }
 
 // revertFromGateReplay applies HeavyRunner's revert-before-fixer rule on the gate-replay
-// path: it offers an attributed landing to revertLanding using the replay step, and turns
-// a non-cancellation attempt error into a refusal so the caller falls back to a fixer.
+// path: it offers an attributed landing to revertLanding using the replay step.
 func (l *Loop) revertFromGateReplay(ctx context.Context, candidate Candidate, replay ReplayStep, tip, landing string, redChecks []string, gate GateOutcome) (RevertOutcome, error) {
 	if prior, err := revertedBy(ctx, l.cfg.Store, landing); err != nil {
 		return RevertOutcome{}, err
@@ -376,10 +389,7 @@ func (l *Loop) revertFromGateReplay(ctx context.Context, candidate Candidate, re
 	}
 	out, err := l.revertLanding(ctx, tip, landing, checks, replayOne)
 	if err != nil {
-		if ctx.Err() != nil || cleanupLost(err) {
-			return out, err
-		}
-		out = RevertOutcome{Refused: "the revert could not be attempted: " + err.Error()}
+		return out, err
 	}
 	if out.Reverted == "" && out.Dropped == "" && out.Refused == "" {
 		out.Refused = "the revert answered neither a landing nor a reason"
@@ -413,7 +423,9 @@ func tipChecksPass(ctx context.Context, sha string, ids []string, replay HeavyRe
 // A reason is answered, not an error, when the revert does not apply cleanly or there
 // is nothing left to revert.
 func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string, of landingOf, ids []string) (string, string, error) {
-	l.removeRevertTree(work)
+	if err := l.removeRevertTree(work); err != nil {
+		return "", "", err
+	}
 	if err := os.MkdirAll(filepath.Dir(work), 0755); err != nil {
 		return "", "", err
 	}
@@ -428,14 +440,17 @@ func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string,
 		revertArgs = append(revertArgs, "-m", "1")
 	}
 	if _, err := heavyGitOutput(ctx, work, append(revertArgs, landing)...); err != nil {
-		conflicts, _ := heavyGitOutput(ctx, work, "diff", "--name-only", "--diff-filter=U")
+		conflicts, cerr := heavyGitOutput(ctx, work, "diff", "--name-only", "--diff-filter=U")
 		_, _ = heavyGitOutput(ctx, work, "revert", "--abort")
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
+		if cerr != nil {
+			return "", "", Externalf("inspecting revert conflicts for %s on tip %s: %v (revert error: %v)", shortSHA(landing), shortSHA(base), cerr, err)
+		}
 		paths := strings.Join(strings.Fields(conflicts), ", ")
 		if paths == "" {
-			return "", "the revert of " + shortSHA(landing) + " does not apply on tip " + shortSHA(base) + ": " + heavyBrief(err.Error()), nil
+			return "", "", Externalf("reverting %s on tip %s: %v", shortSHA(landing), shortSHA(base), err)
 		}
 		return "", "the revert of " + shortSHA(landing) + " does not apply cleanly on tip " + shortSHA(base) + ": later landings changed " + paths, nil
 	}
@@ -454,12 +469,14 @@ func (l *Loop) buildRevert(ctx context.Context, work, base, tip, landing string,
 	return revert, "", err
 }
 
-func (l *Loop) removeRevertTree(work string) {
-	_ = withWorktreeRegistryLock(context.Background(), l.cfg.Root, func() error {
+func (l *Loop) removeRevertTree(work string) error {
+	return withWorktreeRegistryLock(context.Background(), l.cfg.Root, func() error {
 		_, _ = heavyGitOutput(context.Background(), l.cfg.Root, "worktree", "remove", "--force", work)
+		if err := os.RemoveAll(work); err != nil {
+			return Externalf("removing revert worktree %s: %v", work, err)
+		}
 		return nil
 	})
-	_ = os.RemoveAll(work)
 }
 
 // landingRecord reads the landing row that made trunk commit sha.
@@ -958,8 +975,10 @@ func (l *Loop) landDisabledTests(ctx context.Context, run HeavyRun) error {
 		return fail("reading %s: %v", l.trunkRef(), err)
 	}
 	work := filepath.Join(l.cfg.LaneRoot, ".disable", "worktree")
-	defer l.removeRevertTree(work)
-	l.removeRevertTree(work)
+	defer func() { _ = l.removeRevertTree(work) }()
+	if err := l.removeRevertTree(work); err != nil {
+		return fail("%v", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(work), 0o755); err != nil {
 		return fail("%v", err)
 	}

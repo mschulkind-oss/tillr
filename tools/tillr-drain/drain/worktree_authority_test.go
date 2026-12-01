@@ -151,7 +151,7 @@ func TestWorkerCannotRegisterWorktreesOrBranchesInDrainRepository(t *testing.T) 
 			"--land", "/bin/true",
 			"--verdict", "/bin/true",
 			"--rolling=",
-			"--fixer-gate=",
+			"--fixer-gate=/bin/true",
 		)
 		if code != 2 {
 			t.Fatalf("CLI loop on drain root under worker env exited %d (%s); want exit 2", code, out)

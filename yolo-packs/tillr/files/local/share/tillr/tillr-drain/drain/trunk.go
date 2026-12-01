@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -232,6 +233,7 @@ type ReplayOutcome struct {
 	Known bool
 	// CheckLogs maps a red check id to the output captured during replay.
 	CheckLogs     map[string]string
+	Detail        string
 	forkConflicts map[string]forkObservation
 }
 
@@ -427,7 +429,16 @@ func (l *Loop) rollingUnknownStreak(ctx context.Context) int {
 // lane's goroutine, and a read transaction there would hold a shared lock against the
 // other lane's gate verdict in the store's rollback-journal mode. One short write keeps
 // the concurrency the two-lane case exists to prove.
-func (l *Loop) bumpLandings(ctx context.Context) error {
+func (l *Loop) bumpLandings(ctx context.Context) (err error) {
+	defer func() {
+		if err != nil {
+			l.recordAlarmEvent(ctx, alarms.BumpLandingsFailed, "rolling", "rolling",
+				alarms.BumpLandingsFailedKind, alarms.BumpLandingsClearedKind,
+				err.Error(), nil)
+			return
+		}
+		l.clearAlarmEvent(ctx, "rolling", "rolling", alarms.BumpLandingsFailedKind, alarms.BumpLandingsClearedKind)
+	}()
 	if l.gatePolicy.LandingStrategy == "after-merge" {
 		tip, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
 		if err != nil {
@@ -471,12 +482,13 @@ func (l *Loop) rollingRuns(result *LoopResult) int {
 //
 // Red is the replay's red subset, so a caller can say what it saw.
 type trunkReading struct {
-	RedSHA     string
-	Red        []string
-	Confirmed  bool
-	RepairedAt string
-	CheckLogs  map[string]string
-	Evidence   string // How the base (and tip, if needed) were judged.
+	RedSHA         string
+	Red            []string
+	Confirmed      bool
+	RepairedAt     string
+	CheckLogs      map[string]string
+	Evidence       string // How the base (and tip, if needed) were judged.
+	ReplayUnjudged string
 }
 
 // trunkAlreadyRed judges the failing checks on the candidate's own base, and then on
@@ -539,8 +551,37 @@ func (l *Loop) trunkAlreadyRed(ctx context.Context, candidate Candidate, gate Ga
 	}
 	out, source, err := l.judgeTrunkChecks(ctx, replay, baseCandidate, base, gate.FailingChecks, useBaseProof)
 	reading := trunkReading{Evidence: "base " + source}
-	if err != nil || !out.Known {
-		return reading, err
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, errRestartPending) || cleanupLost(err) {
+			return reading, err
+		}
+		cause := out.Detail
+		if cause == "" {
+			cause = err.Error()
+		}
+		l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+			alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+			"trunk replay could not judge: "+cause, map[string]any{"rev": base})
+		reading.ReplayUnjudged = cause
+		reading.Evidence = "trunk replay could not judge: " + cause
+		return reading, nil
+	}
+	if !out.Known {
+		if source != "changed-package fast return" {
+			cause := out.Detail
+			if cause == "" {
+				cause = fmt.Sprintf("replay on %s gave no verdict", shortSHA(base))
+			}
+			l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+				alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+				"trunk replay could not judge: "+cause, map[string]any{"rev": base})
+			reading.ReplayUnjudged = cause
+			reading.Evidence = "trunk replay could not judge: " + cause
+		}
+		return reading, nil
+	}
+	if source != "proof record" {
+		l.clearAlarmEvent(ctx, "replay", "replay", alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind)
 	}
 	reading.Red, reading.CheckLogs = out.Red, out.CheckLogs
 	if IsTrunkFixer(candidate.ItemID) {
@@ -686,8 +727,15 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 		return l.runReplay(child, replay, candidate, rev, rest)
 	})
 	l.sweepDisabledMarkers(ctx)
-	if err != nil || !out.Known || out.Rev != "" && out.Rev != rev {
-		return ReplayOutcome{}, source, err
+	if err != nil {
+		return out, source, err
+	}
+	if !out.Known || out.Rev != "" && out.Rev != rev {
+		if out.Detail == "" {
+			out.Detail = fmt.Sprintf("replay of %s on %s gave no verdict", strings.Join(rest, ", "), shortSHA(rev))
+		}
+		out.Known = false
+		return out, source, nil
 	}
 	return out, source, nil
 }
@@ -1068,6 +1116,12 @@ func (l *Loop) settleTrunkAlreadyRed(ctx context.Context, candidate *Candidate, 
 			if held {
 				return "", true, nil
 			}
+		}
+		if reading.ReplayUnjudged != "" {
+			msg := "trunk replay could not judge: " + reading.ReplayUnjudged
+			candidate.RefusalDetail = strings.TrimSpace(candidate.RefusalDetail + " " + msg)
+			l.reportf("loop: gate failed %s: recording a refusal, not a verdict (%s)\n", candidate.ItemID, msg)
+			return "", false, nil
 		}
 		l.reportf("loop: gate failed %s: recording a refusal, not a verdict (trunk evidence: %s)\n", candidate.ItemID, evidence)
 		return "", false, nil
@@ -1985,6 +2039,10 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 		}
 		l.reportf("loop: the rolling run over %s could not judge (exit %d); %s; %s; continuing dispatch. %s\n",
 			span, out.ExitCode, where, out.Coverage.Line(), strings.TrimSpace(out.Detail))
+		alarmDetail := fmt.Sprintf("rolling run over %s could not judge (exit %d): %s", span, out.ExitCode, strings.TrimSpace(out.Detail))
+		l.recordAlarmEvent(ctx, alarms.RollingUnknown, "rolling", "rolling",
+			alarms.RollingUnknownKind, alarms.RollingUnknownClearedKind,
+			alarmDetail, map[string]any{"base": base, "tip": mainSHA, "exit_code": out.ExitCode})
 		if streak > 1 || (streak == 1 && base == "") {
 			noun := "runs have"
 			if streak == 1 {
@@ -1994,7 +2052,9 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 		}
 		return l.saveRollingState(ctx, state)
 	}
+	l.clearAlarmEvent(ctx, "rolling", "rolling", alarms.RollingUnknownKind, alarms.RollingUnknownClearedKind)
 	if out.Green {
+		l.clearAlarmEvent(ctx, "rolling", "rolling", alarms.RollingRedUnfiledKind, alarms.RollingRedFiledKind)
 		state.WatermarkSHA = mainSHA
 		state.LandingsSince = 0
 		state.LastOutcome = "green"
@@ -2025,6 +2085,12 @@ func (l *Loop) maybeRolling(ctx context.Context, mainSHA string, force bool, res
 		// There is no fixer holding the queue. Remember the red judgment and the
 		// refused filing separately so the report never claims an item holds it.
 		state.LastOutcome = "red-unfiled"
+		l.recordAlarmEvent(ctx, alarms.RollingRedUnfiled, "rolling", "rolling",
+			alarms.RollingRedUnfiledKind, alarms.RollingRedFiledKind,
+			fmt.Sprintf("could not file %s: %v", TrunkFixerID(mainSHA), fixerErr),
+			map[string]any{"tip": mainSHA, "fixer_id": TrunkFixerID(mainSHA)})
+	} else {
+		l.clearAlarmEvent(ctx, "rolling", "rolling", alarms.RollingRedUnfiledKind, alarms.RollingRedFiledKind)
 	}
 	if err := l.recordRollingRun(ctx, base, mainSHA, out); err != nil {
 		return err
