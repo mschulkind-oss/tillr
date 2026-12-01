@@ -82,6 +82,7 @@ type VerdictCheck struct {
 	UnboundPath string `json:"unbound_path,omitempty"`
 	CheckID     string `json:"check_id"`
 	Result      string `json:"result"`
+	Cause       string `json:"cause,omitempty"`
 	DurationMS  int64  `json:"duration_ms"`
 	Execution   string `json:"execution,omitempty"`
 	// WallMS measures this invocation's check step, including the lookup on a
@@ -320,7 +321,11 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 			stallDetail = stallNote(outcome)
 		case res.Outcome == checkresult.Unknown && res.Detail == checkresult.DetailError:
 			if errorDetail == nil {
-				errorDetail = fmt.Errorf("the check %q could not be run; its log is %s", check.CheckID, outcome.LogRef)
+				if outcome.Cause != "" {
+					errorDetail = fmt.Errorf("the check %q could not be run (%s); its log is %s", check.CheckID, outcome.Cause, outcome.LogRef)
+				} else {
+					errorDetail = fmt.Errorf("the check %q could not be run; its log is %s", check.CheckID, outcome.LogRef)
+				}
 			}
 		case res.Outcome == checkresult.Fail:
 			if failDetail == nil {
@@ -588,9 +593,16 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		return outcome
 	}
 	sources := sourcesFor(check)
+	env, stripped := checkEnvWithStripped(check)
+	if tool := commandStrippedTool(check.Command, stripped); tool != "" {
+		cause := toolNotDeclaredCause(tool)
+		fmt.Fprintf(logFile, "check %q %s\n", check.CheckID, cause)
+		outcome.Cause = cause
+		return outcome
+	}
 	cmd := sources.Command(check.Command)
 	cmd.Dir = root
-	cmd.Env = checkEnv(check)
+	cmd.Env = env
 	if tmp := makeCheckTmp(); tmp != "" {
 		defer os.RemoveAll(tmp)
 		cmd.Env = withCheckTmp(cmd.Env, check, tmp)
@@ -635,6 +647,12 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 		defer cpu.Close()
 	}
 	if err != nil {
+		if tool := missingStrippedToolFromError(err, stripped); tool != "" {
+			cause := toolNotDeclaredCause(tool)
+			fmt.Fprintf(logFile, "check %q %s: %v\n", check.CheckID, cause, err)
+			outcome.Cause = cause
+			return outcome
+		}
 		fmt.Fprintf(logFile, "check %q could not start: %v\n", check.CheckID, err)
 		return outcome
 	}
@@ -704,9 +722,19 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 			appendCheckTiming(logDir, check.CheckID, started.UnixMilli(), &fin)
 		}
 	}
+	if waitErr != nil && len(stripped) > 0 && classified.Detail != checkresult.DetailStalled {
+		if logBytes, readErr := os.ReadFile(logPath); readErr == nil {
+			if tool := missingStrippedToolFromOutput(string(logBytes), stripped); tool != "" {
+				cause := toolNotDeclaredCause(tool)
+				fmt.Fprintf(logFile, "check %q %s\n", check.CheckID, cause)
+				outcome.Result = ResultError
+				outcome.Cause = cause
+			}
+		}
+	}
 	if classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled {
 		fmt.Fprintln(logFile, stallNote(outcome))
-	} else if processErr {
+	} else if processErr || outcome.Cause != "" {
 		return outcome
 	}
 	outcome.BudgetMS = checkTargetMS(check)
@@ -778,9 +806,109 @@ func privateCheckEnv(name string) bool {
 	return false
 }
 
+// strippedTools are executables removed from PATH unless declared under "tools".
+var strippedTools = []string{"uvx"}
+
+func toolNotDeclaredCause(tool string) string {
+	return fmt.Sprintf("tool not declared: %q was stripped from PATH; add %q to \"tools\" in its check file", tool, tool)
+}
+
+func commandStrippedTool(command, stripped []string) string {
+	if len(command) == 0 || len(stripped) == 0 {
+		return ""
+	}
+	exe := command[0]
+	if exe == "env" || filepath.Base(exe) == "env" {
+		for _, arg := range command[1:] {
+			if arg == "--" {
+				continue
+			}
+			if strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") {
+				continue
+			}
+			exe = arg
+			break
+		}
+	}
+	if strings.ContainsRune(exe, os.PathSeparator) || strings.ContainsRune(exe, '/') {
+		return ""
+	}
+	if slices.Contains(stripped, exe) {
+		return exe
+	}
+	return ""
+}
+
+func missingStrippedToolFromError(err error, stripped []string) string {
+	if err == nil || len(stripped) == 0 {
+		return ""
+	}
+	if !errors.Is(err, exec.ErrNotFound) && !os.IsNotExist(err) && !lineReportsMissingExecutable(err.Error()) {
+		return ""
+	}
+	for _, tool := range stripped {
+		if lineNamesToken(err.Error(), tool) {
+			return tool
+		}
+	}
+	return ""
+}
+
+func missingStrippedToolFromOutput(output string, stripped []string) string {
+	for _, line := range strings.Split(output, "\n") {
+		if !lineReportsMissingExecutable(line) {
+			continue
+		}
+		for _, tool := range stripped {
+			if lineNamesToken(line, tool) {
+				return tool
+			}
+		}
+	}
+	return ""
+}
+
+func lineReportsMissingExecutable(line string) bool {
+	lower := strings.ToLower(line)
+	return strings.Contains(lower, "no such file or directory") ||
+		strings.Contains(lower, "not found") ||
+		strings.Contains(lower, "cannot find the file") ||
+		strings.Contains(lower, "enoent")
+}
+
+func lineNamesToken(line, token string) bool {
+	if token == "" {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(line[start:], token)
+		if idx < 0 {
+			return false
+		}
+		pos := start + idx
+		beforeOK := pos == 0 || !isTokenChar(line[pos-1])
+		afterPos := pos + len(token)
+		afterOK := afterPos == len(line) || !isTokenChar(line[afterPos])
+		if beforeOK && afterOK {
+			return true
+		}
+		start = pos + len(token)
+	}
+}
+
+func isTokenChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-'
+}
+
 // checkEnv is the environment a check runs with: this process's, minus private
 // variables and the names the plan drops, plus the non-private names it sets.
 func checkEnv(check PlanCheck) []string {
+	env, _ := checkEnvWithStripped(check)
+	return env
+}
+
+func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 	dropped := make(map[string]bool, len(check.Drop)+1)
 	dropped["TILLR_SQLITE_TRACE"] = true
 	for _, name := range check.Drop {
@@ -807,21 +935,30 @@ func checkEnv(check PlanCheck) []string {
 	for _, name := range names {
 		env = append(env, name+"="+check.Env[name])
 	}
-	if !slices.Contains(check.Tools, "uvx") {
-		envMap := shards.EnvSliceToMap(env)
-		if pathVal, ok := envMap["PATH"]; ok {
-			stripped := pathenv.StripExecutableFromPath(pathVal, "uvx", shards.SharedCacheDir(envMap), envMap["YOLO_DURABLE_DIR"], envMap["TMPDIR"], os.TempDir())
-			if stripped != pathVal {
-				for i, entry := range env {
-					if strings.HasPrefix(entry, "PATH=") {
-						env[i] = "PATH=" + stripped
-						break
-					}
+	var stripped []string
+	envMap := shards.EnvSliceToMap(env)
+	if pathVal, ok := envMap["PATH"]; ok {
+		currentPath := pathVal
+		for _, tool := range strippedTools {
+			if slices.Contains(check.Tools, tool) {
+				continue
+			}
+			nextPath := pathenv.StripExecutableFromPath(currentPath, tool, shards.SharedCacheDir(envMap), envMap["YOLO_DURABLE_DIR"], envMap["TMPDIR"], os.TempDir())
+			if nextPath != currentPath {
+				stripped = append(stripped, tool)
+				currentPath = nextPath
+			}
+		}
+		if currentPath != pathVal {
+			for i, entry := range env {
+				if strings.HasPrefix(entry, "PATH=") {
+					env[i] = "PATH=" + currentPath
+					break
 				}
 			}
 		}
 	}
-	return env
+	return env, stripped
 }
 
 var checkTmpSeq atomic.Uint64

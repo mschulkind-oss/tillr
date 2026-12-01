@@ -71,6 +71,11 @@ commit. A tree check is selected by its declared read paths (directory paths end
 with omitted or empty `reads` selecting the whole tree. A heavy `timeout_ms` is a
 measured target, not a kill deadline. Generated declarations follow the same rule.
 
+`checkEnv` strips `uvx` from a check's `PATH` unless `"uvx"` is declared in `"tools"`
+in the check's declaration file. When a check's command names an undeclared stripped tool,
+or fails to start or exits reporting that executable missing, the runner reports
+`tool not declared` (exit 4, `error`), naming the tool and the `"tools"` key to add it to.
+
 [The budget declaration](../../tools/gate/checks/gate-budget.json) runs arithmetic admission:
 fast budgets may total at most 9,000 milliseconds. Its
 [fixture test declaration](../../tools/gate/checks/gate-budget-test.json) reads only the check

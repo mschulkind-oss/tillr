@@ -320,6 +320,9 @@ func writeRunSummary(w io.Writer, verdict VerdictPayload) {
 				writeDisabledSummaryLine(w, check)
 			default:
 				failed++
+				if check.Cause != "" {
+					fmt.Fprintf(w, "%s: %s\n", check.CheckID, check.Cause)
+				}
 			}
 		}
 		switch {

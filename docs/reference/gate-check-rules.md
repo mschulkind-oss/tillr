@@ -146,6 +146,14 @@ check reported with the word `QUARANTINED` as `unavailable`, never as a pass.
 
 A check whose result depends on what runs beside it is repaired at its cause, not isolated.
 
+## A check declares the stripped tools it runs
+
+`checkEnv` in `tools/tillr-gate/run.go` removes `uvx` from a check's `PATH` unless `"uvx"`
+is listed in the `"tools"` array of its check declaration file. When a check's command
+names a stripped tool it did not declare, or fails to start or exits reporting that
+executable missing, the gate reports `tool not declared` (exit 4, `error`), naming the
+missing tool and the `"tools"` key.
+
 ## A cited commit is reachable, or marked
 
 The `citations` check holds a fourth rule, for documents instead of test code: a commit a
@@ -198,6 +206,7 @@ it does not exercise every accepted ref prefix.
 | A deadline's bound is far past expectation; a missing observable is recorded in the product | Not enforced by code. These are review rules |
 | A check is disabled only on a contradicted fingerprint, per episode | `Classify` and `classifyContradiction` in `tools/tillr/checkresult/classify.go`; the marker is written by `tools/tillr-gate/enable.go` |
 | A disabled check names its repair item | `sweepDisabledMarkers` in `tools/tillr-drain/drain/flaky_repair.go` |
+| A check declares stripped tools (`uvx`) under `"tools"` | `checkEnvWithStripped` and `runCheckWithPriorFail` in `tools/tillr-gate/run.go` |
 | A commit cited on an added Markdown line is reachable, an upstream pin, or marked `[unlanded]` | `unreachableCitations` in `tools/gate/change_common.go`, declared by `tools/gate/checks/citations.json` |
 | An added Decision Ledger row that credits the owner carries a quotation and an ISO date; a question closed or answered carries the same; "Needs your ruling: None" discloses designer's decisions | `provenanceFindings` in `tools/gate/provenance.go`, declared by `tools/gate/checks/provenance.json` and held by the `TestProvenanceCheck*` tests |
 | A disabled check is reported and counted apart from passes | `writeRunSummary` in `tools/tillr-gate`, held by `TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled` |

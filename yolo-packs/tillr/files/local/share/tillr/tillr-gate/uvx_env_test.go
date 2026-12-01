@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/shards"
+	"github.com/mschulkind-oss/tillr/record"
 )
 
 func TestCheckEnvStripsUvxUnlessDeclaredInTools(t *testing.T) {
@@ -41,6 +45,125 @@ func TestCheckEnvStripsUvxUnlessDeclaredInTools(t *testing.T) {
 		t.Setenv("PATH", env["PATH"])
 		if _, err := exec.LookPath("uvx"); err != nil {
 			t.Fatalf("expected uvx kept when declared in Tools: %v", err)
+		}
+	})
+}
+
+func TestRunReportsToolNotDeclaredWhenStrippedToolOmittedAndRunsWhenDeclared(t *testing.T) {
+	binDir := t.TempDir()
+	uvxPath := filepath.Join(binDir, "uvx")
+	if err := os.WriteFile(uvxPath, []byte("#!/bin/sh\necho uvx-ran\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GOCACHE", t.TempDir())
+
+	makePlan := func(check PlanCheck) record.Envelope {
+		payload, err := json.Marshal(PlanPayload{
+			PlanID:         "p-uvx",
+			BaseSHA:        "1111111111",
+			TreeSHA:        "1111111111",
+			RegistryDigest: "d-uvx",
+			Checks:         []PlanCheck{check},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record.Envelope{
+			RecordVersion: record.SupportedVersion,
+			Kind:          PlanKind,
+			ID:            "p-uvx",
+			Producer:      record.Producer{System: record.System, Utility: "gate", Version: Version},
+			CreatedAt:     time.Unix(1700000000, 0).UTC(),
+			Payload:       payload,
+		}
+	}
+
+	assertToolNotDeclared := func(t *testing.T, command []string) {
+		t.Helper()
+		worktree := t.TempDir()
+		logs := filepath.Join(t.TempDir(), "logs")
+		env, err := Run(makePlan(PlanCheck{
+			CheckID:   "documents",
+			Command:   command,
+			TimeoutMS: 5000,
+		}), worktree, logs)
+		if err == nil {
+			t.Fatalf("expected error when uvx is not declared in Tools")
+		}
+		if got := exitCode(err); got != record.ExitExternal {
+			t.Fatalf("exitCode(err) = %d, want %d: %v", got, record.ExitExternal, err)
+		}
+		for _, want := range []string{"tool not declared", "uvx", `"tools"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("expected error %q to contain %q", err.Error(), want)
+			}
+		}
+		var verdict VerdictPayload
+		if err := json.Unmarshal(env.Payload, &verdict); err != nil {
+			t.Fatal(err)
+		}
+		if len(verdict.Checks) != 1 {
+			t.Fatalf("got %d checks, want 1", len(verdict.Checks))
+		}
+		gotCheck := verdict.Checks[0]
+		if gotCheck.Result != ResultError {
+			t.Fatalf("check result = %q, want %q", gotCheck.Result, ResultError)
+		}
+		for _, want := range []string{"tool not declared", "uvx", `"tools"`} {
+			if !strings.Contains(gotCheck.Cause, want) {
+				t.Fatalf("expected verdict check cause %q to contain %q", gotCheck.Cause, want)
+			}
+		}
+		logBytes, readErr := os.ReadFile(gotCheck.LogRef)
+		if readErr != nil {
+			t.Fatalf("reading check log %q: %v", gotCheck.LogRef, readErr)
+		}
+		for _, want := range []string{"tool not declared", "uvx", `"tools"`} {
+			if !strings.Contains(string(logBytes), want) {
+				t.Fatalf("expected check log %q to contain %q", string(logBytes), want)
+			}
+		}
+	}
+
+	t.Run("direct command naming stripped tool is caught before running", func(t *testing.T) {
+		assertToolNotDeclared(t, []string{"uvx", "--version"})
+	})
+
+	t.Run("child command exiting with missing stripped tool is caught", func(t *testing.T) {
+		assertToolNotDeclared(t, []string{"sh", "-c", "uvx --version"})
+	})
+
+	t.Run("same checks run with uvx on PATH when declared in tools", func(t *testing.T) {
+		for _, command := range [][]string{
+			{"uvx", "--version"},
+			{"sh", "-c", "uvx --version"},
+		} {
+			worktree := t.TempDir()
+			logs := filepath.Join(t.TempDir(), "logs")
+			env, err := Run(makePlan(PlanCheck{
+				CheckID:   "documents",
+				Command:   command,
+				Tools:     []string{"uvx"},
+				TimeoutMS: 5000,
+			}), worktree, logs)
+			if err != nil {
+				t.Fatalf("command %v failed when uvx declared in Tools: %v", command, err)
+			}
+			var verdict VerdictPayload
+			if err := json.Unmarshal(env.Payload, &verdict); err != nil {
+				t.Fatal(err)
+			}
+			if verdict.Result != ResultPass || len(verdict.Checks) != 1 || verdict.Checks[0].Result != ResultPass {
+				t.Fatalf("unexpected verdict when uvx declared: %+v", verdict)
+			}
+			logBytes, readErr := os.ReadFile(verdict.Checks[0].LogRef)
+			if readErr != nil {
+				t.Fatalf("reading check log: %v", readErr)
+			}
+			if !strings.Contains(string(logBytes), "uvx-ran") {
+				t.Fatalf("expected uvx-ran in log, got %q", string(logBytes))
+			}
 		}
 	})
 }
