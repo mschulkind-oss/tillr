@@ -223,6 +223,41 @@ func (l *Loop) forkRebaseDelivery(ctx context.Context, o forkObservation) (deliv
 	return deliveryDecision{Kind: "both", Fork: o.Fork}, nil
 }
 
+func readForkRebaseState(r *store.Reader, o forkObservation) (open string, last forkObservation, seenRef string, foundRef bool, err error) {
+	events, err := r.EventsOfKind(0, forkRebaseKind)
+	if err != nil {
+		return "", forkObservation{}, "", false, err
+	}
+	for _, e := range events {
+		if e.Kind != forkRebaseKind {
+			continue
+		}
+		var prev forkObservation
+		if err := json.Unmarshal(e.Payload, &prev); err != nil {
+			return "", forkObservation{}, "", false, err
+		}
+		if prev.Fork != o.Fork {
+			continue
+		}
+		seen := *e.ObjectID
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, seen).Scan(&state); err != nil {
+			return "", forkObservation{}, "", false, err
+		}
+		active := state != StateLanded && state != "resolved-elsewhere" && state != "closed"
+		if active {
+			open, last = seen, prev
+		}
+		if prev.Ref == o.Ref {
+			if active {
+				seenRef = seen
+			}
+			return open, last, seenRef, true, nil
+		}
+	}
+	return open, last, "", false, nil
+}
+
 func (l *Loop) fileForkRebase(ctx context.Context, o forkObservation) (string, error) {
 	if !o.Valid() || !o.Requestable() {
 		return "", nil
@@ -244,59 +279,47 @@ func (l *Loop) fileForkRebase(ctx context.Context, o forkObservation) (string, e
 		return "", err
 	}
 	defer db.Close()
+	var open string
+	var last forkObservation
+	var seenRef string
+	var foundRef bool
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		open, last, seenRef, foundRef, err = readForkRebaseState(r, o)
+		return err
+	}); err != nil {
+		return "", classifyWrite(err)
+	}
+	if foundRef {
+		return seenRef, nil
+	}
+	if open != "" && last.Commit != o.Commit {
+		// A late gate of an older base must not roll an open request back.
+		// The fork input cache has both release objects when both were observed.
+		cache := filepath.Join(l.cfg.Root, ".forks", "inputs", o.Fork)
+		for _, repo := range []string{l.cfg.Root, cache} {
+			if _, err := l.git(ctx, repo, "merge-base", "--is-ancestor", o.Commit, last.Commit); err == nil {
+				return open, nil
+			}
+		}
+	}
+	delivery, err := l.forkRebaseDelivery(ctx, o)
+	if err != nil {
+		return "", err
+	}
 	at := l.cfg.Now().UTC()
 	var id string
 	filed := false
 	err = db.WriteTx(ctx, func(tx *store.Tx) error {
-		events, err := tx.Reader().EventsOfKind(0, forkRebaseKind)
+		curOpen, _, curSeenRef, curFoundRef, err := readForkRebaseState(tx.Reader(), o)
 		if err != nil {
 			return err
 		}
-		var open string
-		var last forkObservation
-		for _, e := range events {
-			if e.Kind != forkRebaseKind {
-				continue
-			}
-			var prev forkObservation
-			if err := json.Unmarshal(e.Payload, &prev); err != nil {
-				return err
-			}
-			if prev.Fork != o.Fork {
-				continue
-			}
-			seen := *e.ObjectID
-			var state string
-			if err := tx.QueryRow(`SELECT state FROM items WHERE item_id=?`, seen).Scan(&state); err != nil {
-				return err
-			}
-			active := state != StateLanded && state != "resolved-elsewhere" && state != "closed"
-			if active {
-				open, last = seen, prev
-			}
-			if prev.Ref == o.Ref {
-				if active {
-					id = seen
-				}
-				return nil
-			}
+		if curFoundRef {
+			id = curSeenRef
+			return nil
 		}
-		if open != "" && last.Commit != o.Commit {
-			// A late gate of an older base must not roll an open request back.
-			// The fork input cache has both release objects when both were observed.
-			cache := filepath.Join(l.cfg.Root, ".forks", "inputs", o.Fork)
-			for _, repo := range []string{l.cfg.Root, cache} {
-				if _, err := l.git(ctx, repo, "merge-base", "--is-ancestor", o.Commit, last.Commit); err == nil {
-					id = open
-					return nil
-				}
-			}
-		}
-		delivery, err := l.forkRebaseDelivery(ctx, o)
-		if err != nil {
-			return err
-		}
-		id = open
+		id = curOpen
 		repoWork := fmt.Sprintf("Set the three lines of %s to the current %s commit, the unchanged remote, and %s. Confirm the release commit is an ancestor of the delivered head before committing the one-file pin change. The ordinary gate must pass %s.", o.Pin(), o.PatchRef(), o.Commit, o.CheckID)
 		text := fmt.Sprintf("Fork %s: %s conflicts with release %s (%s). ", o.Fork, o.CheckID, o.Ref, o.Commit)
 		if delivery.Kind == "both" {

@@ -53,10 +53,11 @@ func TestWorkflowExitMachineryFailureRetriesNodeNotRepair(t *testing.T) {
 func TestWorkflowExitWaitingLegacyStore(t *testing.T) {
 	f, l, _ := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`DROP TABLE node_runs`); err != nil {
-			return err
-		}
-		answer, err := Why(tx.Reader(), Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		_, err := tx.Exec(`DROP TABLE node_runs`)
+		return err
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		answer, err := Why(r, Pass{Build: &l.build, AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
 		if err == nil && len(answer.Rows) == 0 {
 			t.Error("legacy waiting empty")
 		}

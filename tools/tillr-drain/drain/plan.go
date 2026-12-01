@@ -524,13 +524,20 @@ func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions Quest
 	if err != nil {
 		return nil, err
 	}
+	planCtx := context.Background()
+	if vq, ok := questions.(*VantageQuestions); ok && vq != nil && vq.Context != nil {
+		planCtx = vq.Context
+	}
 	inputs := map[string]*RunInputs{}
 	for _, row := range items {
 		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != def.Ready || unshared[row.ItemID] {
 			continue
 		}
-		inputs[row.ItemID], err = currentRunInputs(context.Background(), r, row, policy, root, build)
+		inputs[row.ItemID], err = currentRunInputs(planCtx, r, row, policy, root, build)
 		if err != nil {
+			if isGatherMiss(err) {
+				return nil, err
+			}
 			return nil, readFailure(err)
 		}
 	}

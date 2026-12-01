@@ -109,7 +109,9 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 	var w *pendingWork
 	var d Decision
 	at := l.cfg.Now().UTC()
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+	err = writeGathered(ctx, s, func(txCtx context.Context, tx *store.Tx) error {
+		w, d = nil, Decision{}
+		result.FirstGeneration, result.LastGeneration = "", ""
 		var err error
 		w, err = recoveryWork(tx.Reader(), runID)
 		if err != nil {
@@ -141,7 +143,7 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 		if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 			tick.BriefTemplate = &stager.Template
 		}
-		questions := &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: ctx}
+		questions := &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: txCtx}
 		plans, err := Plan(tx.Reader(), tick, l.cfg.Policy, questions)
 		if err != nil {
 			return err
@@ -261,14 +263,106 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 	}
 	defer s.Close()
 	var ref, head, worktree string
+	var c Candidate
+	var laneReleased bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		w := works[itemID]
+		if w == nil || w.Decision.RunRequest == nil {
+			return Usagef("item %q has no pending candidate", itemID)
+		}
+		w, err = recoveryWork(r, w.Decision.RunRequest.RunID)
+		if err != nil {
+			return err
+		}
+		if err := refuseTerminalItem(r, itemID, "set-aside"); err != nil {
+			return err
+		}
+		if w.Candidate == nil {
+			return Usagef("item %q has no recorded candidate to set aside; examine its terminal run first", itemID)
+		}
+		c = *w.Candidate
+		if c.BaseRef != "" {
+			return Usagef("set-aside does not release patch-branch candidates")
+		}
+		laneReleased = w.LaneReleased
+		ref = "refs/tillr/runs/" + c.RunID
+		if !laneReleased && c.Worktree != l.laneTarget(c.LaneID) {
+			return Usagef("candidate %q is not in its assigned lane", c.RunID)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
 	moved := false
+	if laneReleased {
+		if err := l.pinnedCandidate(ctx, c); err != nil {
+			return "", err
+		}
+	} else {
+		worktree = c.Worktree
+		head = c.HeadSHA
+		status, err := l.git(ctx, worktree, "status", "--porcelain")
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(status) != "" {
+			return "", Usagef("lane %q has uncommitted work; commit it before set-aside", c.LaneID)
+		}
+		current, err := l.revParse(ctx, worktree, "HEAD")
+		if err != nil {
+			return "", err
+		}
+		base, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil {
+			return "", err
+		}
+		pinned, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", ref)
+		if err != nil {
+			return "", err
+		}
+		// Preserve the reset destination independently of trunk movement. This
+		// intent survives rollback or process death before SQLite's commit.
+		resetRef := "refs/tillr/runs/" + c.RunID + "-set-aside-base"
+		resetHead, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", resetRef)
+		if err != nil {
+			return "", err
+		}
+		resetHead = strings.TrimSpace(resetHead)
+		if current != head && !(resetHead != "" && current == resetHead && strings.TrimSpace(pinned) == head) {
+			return "", Usagef("lane HEAD differs from recorded candidate %s", head)
+		}
+		if strings.TrimSpace(pinned) != "" && strings.TrimSpace(pinned) != head {
+			return "", Usagef("retention ref %s already names another candidate", ref)
+		}
+		if resetHead == "" {
+			if _, err := l.git(ctx, l.cfg.Root, "update-ref", resetRef, base, strings.Repeat("0", 40)); err != nil {
+				return "", err
+			}
+			resetHead = base
+		}
+		if err := l.pin(ctx, c.RunID, head); err != nil {
+			return "", err
+		}
+		if err := writeItemPin(ctx, l.git, l.cfg.Root, c.ItemID, head); err != nil {
+			return "", err
+		}
+		if _, err := l.git(ctx, worktree, "reset", "--hard", resetHead); err != nil {
+			return "", err
+		}
+		moved = true
+	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
 		works, err := readPending(tx.Reader())
 		if err != nil {
 			return err
 		}
 		w := works[itemID]
-		if w == nil || w.Decision.RunRequest == nil {
+		if w == nil || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID != c.RunID {
 			return Usagef("item %q has no pending candidate", itemID)
 		}
 		w, err = recoveryWork(tx.Reader(), w.Decision.RunRequest.RunID)
@@ -278,80 +372,16 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 		if err := refuseTerminalItem(tx.Reader(), itemID, "set-aside"); err != nil {
 			return err
 		}
-		if w.Candidate == nil {
-			return Usagef("item %q has no recorded candidate to set aside; examine its terminal run first", itemID)
+		if w.Candidate == nil || w.Candidate.HeadSHA != c.HeadSHA || w.LaneReleased != laneReleased {
+			return Usagef("item %q candidate changed during set-aside", itemID)
 		}
-		c := *w.Candidate
-		if c.BaseRef != "" {
-			return Usagef("set-aside does not release patch-branch candidates")
-		}
-		if w.LaneReleased {
-			ref = "refs/tillr/runs/" + c.RunID
-			if err := l.pinnedCandidate(ctx, c); err != nil {
-				return err
-			}
-			return recordSetAside(tx, c, ref, why, l.cfg.Now().UTC())
-		}
-		worktree = c.Worktree
-		head = c.HeadSHA
-		ref = "refs/tillr/runs/" + c.RunID
-		if worktree != l.laneTarget(c.LaneID) {
-			return Usagef("candidate %q is not in its assigned lane", c.RunID)
-		}
-		status, err := l.git(ctx, worktree, "status", "--porcelain")
-		if err != nil {
-			return err
-		}
-		if strings.TrimSpace(status) != "" {
-			return Usagef("lane %q has uncommitted work; commit it before set-aside", c.LaneID)
-		}
-		current, err := l.revParse(ctx, worktree, "HEAD")
-		if err != nil {
-			return err
-		}
-		base, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
-		if err != nil {
-			return err
-		}
-		pinned, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", ref)
-		if err != nil {
-			return err
-		}
-		// Preserve the reset destination independently of trunk movement. This
-		// intent survives rollback or process death before SQLite's commit.
-		resetRef := "refs/tillr/runs/" + c.RunID + "-set-aside-base"
-		resetHead, err := l.git(ctx, l.cfg.Root, "for-each-ref", "--format=%(objectname)", resetRef)
-		if err != nil {
-			return err
-		}
-		resetHead = strings.TrimSpace(resetHead)
-		if current != head && !(resetHead != "" && current == resetHead && strings.TrimSpace(pinned) == head) {
-			return Usagef("lane HEAD differs from recorded candidate %s", head)
-		}
-		if strings.TrimSpace(pinned) != "" && strings.TrimSpace(pinned) != head {
-			return Usagef("retention ref %s already names another candidate", ref)
-		}
-		if resetHead == "" {
-			if _, err := l.git(ctx, l.cfg.Root, "update-ref", resetRef, base, strings.Repeat("0", 40)); err != nil {
-				return err
-			}
-			resetHead = base
-		}
-		if err := l.pin(ctx, c.RunID, head); err != nil {
-			return err
-		}
-		if err := writeItemPin(ctx, l.git, l.cfg.Root, c.ItemID, head); err != nil {
-			return err
-		}
-		if _, err := l.git(ctx, worktree, "reset", "--hard", resetHead); err != nil {
-			return err
-		}
-		moved = true
 		at := l.cfg.Now().UTC()
 		if err := recordSetAside(tx, c, ref, why, at); err != nil {
 			return err
 		}
-		_, err = tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=?`, run.LaneStateIdle, c.LaneID)
+		if !laneReleased {
+			_, err = tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=?`, run.LaneStateIdle, c.LaneID)
+		}
 		return err
 	})
 	if err != nil && moved {
