@@ -319,6 +319,7 @@ func TestDirtyWaitReopensWhenTheEditStopsConflictingWhileStillDirty(t *testing.T
 		t.Fatalf("dispatch: %v / %v", ok, err)
 	}
 	lane := l.lanePath("lane-1")
+	runGit(t, lane, "reset", "-q", "--hard", base) // the lane starts from the trunk the candidate was cut from
 	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "base.txt\n")
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "L1\n"+strings.TrimPrefix(body, "l1\n"))
 	runGit(t, lane, "add", "base.txt")
