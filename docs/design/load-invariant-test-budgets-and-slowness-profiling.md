@@ -1,6 +1,6 @@
 ---
 title: "Load-invariant test-budget targets and machine-readable slowness profiling"
-status: in-review
+status: accepted
 stage: DESIGN
 updated: 2026-12-01
 tags:
@@ -13,7 +13,7 @@ tags:
   - observability
   - design
 summary: "Specifies repo-configurable test-budget targets in gate-policy.json, evaluates load-invariant measurements (kernel process-tree CPU time and static structural proxies) alongside non-CPU slow waits, defines a machine-readable slowness profile emitted by tillr-gate and summarized by tillr-trace slow for the whale and builders, separates load-invariant pre-merge gate pressure from deduplicated asynchronous drift maintenance filing, and surfaces four owner policy questions (OQ-TB1 through OQ-TB4)."
-next: "Rule OQ-TB1 through OQ-TB4; profiling and trace slices (TB-B1 through TB-B3) wait on no open question once placed on the roadmap, while pre-merge refusal policy (TB-B4) and drift maintenance filing (TB-B5) wait on OQ-TB1 through OQ-TB4."
+next: "All four open questions (OQ-TB1 through OQ-TB4) are ruled Option A. Author the companion implementation plan and prioritize TB-B1 through TB-B6 so this repository runs the first live test of the load-invariant profiling, budgets, and auto-filed drift maintenance loop."
 depends-on:
   - ./landing-principles.md
   - ./gate-test-capacity.md
@@ -31,12 +31,12 @@ vantage:
 # Load-invariant test-budget targets and machine-readable slowness profiling
 
 **Date:** 2026-12-01
-**Status:** In Review (`DESIGN`). Nothing specified here is built at `976db6b910ba`. Decisions
-[`D-TB1`](#D-TB1) through [`D-TB6`](#D-TB6) in the [Decision Ledger](#decision-ledger) are
+**Status:** Accepted (`DESIGN`). Nothing specified here is built at `976db6b910ba`. Owner rulings
+[`OQ-TB1`](#OQ-TB1) through [`OQ-TB4`](#OQ-TB4) are recorded in the
+[Decision Ledger](#decision-ledger); decisions [`D-TB1`](#D-TB1) through [`D-TB6`](#D-TB6) are
 **the designer's decisions from a 2026-12-01 operator request, not owner rulings**, and the owner
 may overturn any of them
 ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
-Four policy boundaries remain open for the owner in [`OQ-TB1`](#OQ-TB1) through [`OQ-TB4`](#OQ-TB4).
 
 <!-- vantage: block emphasis=strong tone=note -->
 > **In short.** Keeping test suites fast on a busy multi-lane host requires separating two planes:
@@ -63,8 +63,8 @@ check-level JSON summaries consumed by the whale and `tillr-view`), and `tillr-d
 measurement boundary. Everything else follows from what can and cannot convict a candidate under
 host load.
 
-**Needs your ruling:** [`OQ-TB1`](#OQ-TB1), [`OQ-TB2`](#OQ-TB2), [`OQ-TB3`](#OQ-TB3),
-[`OQ-TB4`](#OQ-TB4).
+**Needs your ruling:** None — [`OQ-TB1`](#OQ-TB1), [`OQ-TB2`](#OQ-TB2), [`OQ-TB3`](#OQ-TB3), and
+[`OQ-TB4`](#OQ-TB4) are all settled as Option A.
 
 **Reads with:** [landing principles](./landing-principles.md) (convicting only on candidate fault),
 [fast-gate runtime](./fast-gate-runtime.md) (baseline runqueue-wait measurements), and
@@ -507,101 +507,20 @@ When an existing check drifts over its declared `cpu_budget_ms` or `wall_target_
 
 ## Open Questions
 
-Four policy boundaries require an owner ruling before the affected build slices proceed:
-
-1. 💬 **OQ-TB1: May kernel-backed process-tree CPU time (`perf_event_open` or cgroup `cpu.stat`) block a candidate gate, or should CPU budgets stay advisory and drift-only?**
-
-   <!-- vantage: question id=OQ-TB1 leaning="Option A: keep CPU budgets advisory at candidate gate (driving profiles and drift maintenance items), and restrict hard pre-merge refusals to 100% deterministic structural checks." -->
-
-   Kernel task-clock and cgroup `cpu.stat` exclude runqueue wait, but shared L3 cache contention
-   and CPU frequency scaling can still shift CPU time by ~5–10% under heavy load, and unprivileged
-   containers without `CAP_PERFMON` or cgroup delegation fall back to `/proc`.
-
-   - **Option A (Recommended):** Keep `cpu_budget_ms` advisory at candidate gate (driving profiles
-     and drift items) and restrict pre-merge refusals to 100% deterministic structural checks.
-   - **Option B:** Allow opt-in pre-merge CPU blocking via `cpu_block_multiplier` when `cpu_source`
-     is kernel task-clock or cgroup `cpu.stat`, degrading to advisory on `/proc` or non-Linux.
-
-   _Leaning:_ Option A: keep CPU budgets advisory at candidate gate (driving profiles and drift
-   maintenance items), and restrict hard pre-merge refusals to 100% deterministic structural checks.
-
-   _Blocks:_ Optional CPU-blocking branch in Slice `TB-B4`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TB2: Should missing `t.Parallel()` block new Go tests before merge while sharded runners enforce `-parallel 1`?**
-
-   <!-- vantage: question id=OQ-TB2 leaning="Option A: default require_parallel_tests to profile mode (reporting serial vs. parallel counts in the slowness profile) and let repos opt into block mode per package once intra-package parallelism is enabled." -->
-
-   Today `shards/runner.go`, `shards/cached.go`, and `goaffected/runner.go` enforce `-parallel 1`
-   and `GOMAXPROCS=1` per shard, so adding `t.Parallel()` does not speed up sharded runs yet, and
-   tests using `t.Setenv` or `os.Chdir` legitimately cannot be parallel.
-
-   - **Option A (Recommended):** Default `require_parallel_tests` to `mode: "profile"` in this
-     repo's policy, letting packages opt into `mode: "block"` once intra-package parallelism is
-     enabled.
-   - **Option B:** Set `require_parallel_tests` to `mode: "block"` immediately for new/modified
-     tests, requiring `// tillr:serial <reason>` on inherently serial tests.
-
-   _Leaning:_ Option A: default `require_parallel_tests` to `profile` mode (reporting serial vs.
-   parallel counts in the slowness profile) and let repos opt into `block` mode per package once
-   intra-package parallelism is enabled.
-
-   _Blocks:_ Default `require_parallel_tests` setting in `config/tillr/gate-policy.json` (Slice `TB-B6`).
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-TB3: Should sustained rolling wall-clock drift trigger deduplicated maintenance items to catch non-CPU slow waits?**
-
-   <!-- vantage: question id=OQ-TB3 leaning="Option A: trigger drift maintenance filing on either CPU-budget drift or sustained rolling wall-clock drift (window_runs=10, min_over_target_runs=3), while keeping candidate gates strictly non-blocking on wall time." -->
-
-   Slow I/O, lock contention, and waits consume near-zero CPU, so CPU-only drift detection misses
-   them. Rolling wall-clock drift catches them without ever blocking a candidate, at a small risk
-   of filing one deduplicated item during a prolonged multi-hour host-load spike.
-
-   - **Option A (Recommended):** Trigger drift filing when either `cpu_time_ms` exceeds
-     `cpu_budget_ms` or rolling `wall_ms` exceeds `wall_target_ms` for `min_over_target_runs` of
-     `window_runs`.
-   - **Option B:** Trigger automatic drift filing on `cpu_time_ms` only; leave wall-clock /
-     non-CPU wait drift to `tillr-watch` triage alerts (`fast-gate-median-slow`).
-
-   _Leaning:_ Option A: trigger drift maintenance filing on either CPU-budget drift or sustained
-   rolling wall-clock drift (`window_runs=10`, `min_over_target_runs=3`), while keeping candidate
-   gates strictly non-blocking on wall time.
-
-   _Blocks:_ Wall-clock drift trigger in Slice `TB-B5`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-TB4: Should `tillr-drain` auto-file deduplicated `slow-check-<slug>` maintenance items, or only emit a drift event for the whale to file?**
-
-   <!-- vantage: question id=OQ-TB4 leaning="Option A: auto-file one deduplicated slow-check-<slug> item in tillr-drain (non-blocking, ordinary rank, profile attached) when drift.file_maintenance_item is true in gate-policy.json." -->
-
-   Auto-filing in `tillr-drain` mirrors `flaky-<slug>` and `defect-*` and closes the loop without
-   waiting for a whale turn; emitting an event only keeps queue creation under coordinating-session
-   judgment.
-
-   - **Option A (Recommended):** Auto-file one deduplicated `slow-check-<slug>` item in
-     `tillr-drain` (ordinary rank, non-blocking, slowness profile attached) when enabled in
-     `gate-policy.json`.
-   - **Option B:** Emit `drain.check-budget-drift` with the profile path and let the whale decide
-     whether to file a maintenance item.
-
-   _Leaning:_ Option A: auto-file one deduplicated `slow-check-<slug>` item in `tillr-drain`
-   (non-blocking, ordinary rank, profile attached) when `drift.file_maintenance_item` is `true` in
-   `gate-policy.json`.
-
-   _Blocks:_ Auto-filing writer in Slice `TB-B5`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+None — all open questions are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
+
+### Owner rulings in this document
+
+| ID | Ruling / Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-TB1"></a>[`OQ-TB1`](#OQ-TB1) | **Owner ruling (Option A).** Keep `cpu_budget_ms` advisory at candidate gate (driving profiles and drift maintenance items), and restrict hard pre-merge refusals to 100% deterministic structural checks. | 2026-12-01, owner | [Section 2.1](#21-process-tree-cpu-time), [Section 5.1](#51-active-pre-merge-gate-pressure-candidate-diff-only) | No |
+| <a id="OQ-TB2"></a>[`OQ-TB2`](#OQ-TB2) | **Owner ruling (Option A).** Default `require_parallel_tests` to `mode: "profile"` (reporting serial vs. parallel counts in the slowness profile) and let repos opt into `mode: "block"` per package once intra-package parallelism is enabled. | 2026-12-01, owner | [Section 2.2](#22-structural-proxies-100-load-invariant), [Section 3](#3-repo-configurable-test-budget-targets-in-gate-policyjson-d-tb2) | No |
+| <a id="OQ-TB3"></a>[`OQ-TB3`](#OQ-TB3) | **Owner ruling (Option A).** Trigger drift maintenance filing on either `cpu_time_ms` exceeding `cpu_budget_ms` or sustained rolling `wall_ms` exceeding `wall_target_ms` (`window_runs=10`, `min_over_target_runs=3`), while keeping candidate gates strictly non-blocking on wall time. | 2026-12-01, owner | [Section 2.3](#23-handling-non-cpu-slow-waits-the-two-plane-split-d-tb1), [Section 5.2](#52-deduplicated-drift-maintenance-filing-d-tb6) | No |
+| <a id="OQ-TB4"></a>[`OQ-TB4`](#OQ-TB4) | **Owner ruling (Option A).** Auto-file one deduplicated `slow-check-<slug>` item in `tillr-drain` (non-blocking, ordinary rank, slowness profile attached) when `drift.file_maintenance_item` is `true` in `gate-policy.json`. | 2026-12-01, owner | [Section 5.2](#52-deduplicated-drift-maintenance-filing-d-tb6) | No |
 
 ### Standing owner rulings rested on
 
@@ -635,6 +554,6 @@ ruling**, and the owner may overturn any of them.
 | `TB-B1` | Preserve CPU accounting in timing logs and add cgroup v2 `cpu.stat` source | Carry `cpu_time_ms`, `cpu_source`, `budget_ms`, and `over_budget_ms` into `GateCheckMeasurement` (`gate.timing.jsonl`) and `FastGateTimingPayload` (`drain.fast-gate-timing`) in [`tools/tillr-drain/internal/gatespans/gate_timing.go`](../../tools/tillr-drain/internal/gatespans/gate_timing.go); add delegated cgroup v2 `cpu.stat` accounting between `perf_event_open` and `/proc` in [`tools/tillr-gate/cpu_linux.go`](../../tools/tillr-gate/cpu_linux.go), with unit tests. | Nothing (once placed on roadmap) |
 | `TB-B2` | Emit machine-readable `gate.slowness-profile.json` from `tillr-gate` | Parse `pause`/`cont` events and subtest durations in [`tools/tillr-gate/shards/`](../../tools/tillr-gate/shards/) and [`tools/tillr-gate/goaffected/`](../../tools/tillr-gate/goaffected/), count subprocess `go build` invocations, and write `gate.slowness-profile.json` (`record_version: 1`) from [`tools/tillr-gate/run.go`](../../tools/tillr-gate/run.go) with tests covering Go, non-Go, and reused checks. | `TB-B1` |
 | `TB-B3` | Add `tillr-trace slow` CLI and wire `tillr-view` thin view | Implement `tillr-trace slow [--runs N] [--check CHECK_ID] [--json] [run_id]` in [`tools/tillr-trace/`](../../tools/tillr-trace/) joining `steps.jsonl`, `gate.timing.jsonl`, `gate.verdict.json`, `gate.slowness-profile.json`, and `proc-exec.jsonl` (read-only, no index, default `--runs 100`), and expose `/api/v1/runs/{id}/slow` in [`tools/tillr-view/serveread.go`](../../tools/tillr-view/serveread.go) via `traceReader`. | `TB-B2` |
-| `TB-B4` | Add `test_budgets` policy parsing and diff-scoped structural gate checks | Extend `ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go) and `cmdGateBudget` in [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go) for `test_budgets`; extend [`tools/gate/elapsed_time.go`](../../tools/gate/elapsed_time.go) and gate checks with diff-scoped `forbid_explicit_sleep`, `forbid_redundant_builds`, and `require_parallel_tests` rules (plus optional kernel-CPU blocking if [`OQ-TB1`](#OQ-TB1) selects Option B). | [`OQ-TB1`](#OQ-TB1), [`OQ-TB2`](#OQ-TB2) |
-| `TB-B5` | Implement deduplicated drift detection and `slow-check-<slug>` maintenance filing | Add rolling drift evaluation in `tools/tillr-drain/`, profile attachment at `.tillr/profiles/<item_id>.json`, `slow-check-*` deduplication and `IsGeneratedItem` registration (or `drain.check-budget-drift` event only if [`OQ-TB4`](#OQ-TB4) selects Option B), and update [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) guidance to reference `tillr-trace slow --json`. | `TB-B2`, [`OQ-TB3`](#OQ-TB3), [`OQ-TB4`](#OQ-TB4) |
+| `TB-B4` | Add `test_budgets` policy parsing and diff-scoped structural gate checks | Extend `ReadGatePolicy` in [`tools/tillr-drain/redcap/policy.go`](../../tools/tillr-drain/redcap/policy.go) and `cmdGateBudget` in [`tools/gate/gate_budget.go`](../../tools/gate/gate_budget.go) for `test_budgets`; extend [`tools/gate/elapsed_time.go`](../../tools/gate/elapsed_time.go) and gate checks with diff-scoped `forbid_explicit_sleep`, `forbid_redundant_builds`, and `require_parallel_tests` rules (advisory CPU budgets per [`OQ-TB1`](#OQ-TB1); `require_parallel_tests` defaulting to `profile` mode per [`OQ-TB2`](#OQ-TB2)). | Nothing (rulings settled) |
+| `TB-B5` | Implement deduplicated drift detection and `slow-check-<slug>` maintenance filing | Add rolling CPU and wall-clock drift evaluation ([`OQ-TB3`](#OQ-TB3)) in `tools/tillr-drain/`, profile attachment at `.tillr/profiles/<item_id>.json`, automatic `slow-check-*` deduplicated filing and `IsGeneratedItem` registration ([`OQ-TB4`](#OQ-TB4)), and update [`tools/tillr-watch/rules/fast-gate-slow.toml`](../../tools/tillr-watch/rules/fast-gate-slow.toml) guidance to reference `tillr-trace slow --json`. | `TB-B2` |
 | `TB-B6` | Measure repository baseline and configure initial `test_budgets` targets | Measure per-check `cpu_time_ms`, `cpu_source`, and structural counts across this repository's checks after `TB-B2` lands, and populate initial `test_budgets` targets in [`config/tillr/gate-policy.json`](../../config/tillr/gate-policy.json). | `TB-B2`, `TB-B4` |
