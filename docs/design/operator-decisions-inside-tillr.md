@@ -395,45 +395,45 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 
 ## Open Questions
 
-1. 💬 **OQ-OD1: May a tillr program repair its own stuck state when it starts?**
+1. 💬 **OQ-OD1: Should the drain clear its own dead worktree locks on startup?**
 
-   The drain starts and finds a proof worktree that Git still lists as locked, though its directory is gone and the process that locked it is dead. Today the operator removes the registration by hand. Under any answer the drain files a defect item for how the state arose.
+   When the drain (the background loop that runs tasks) starts up, it sometimes finds a Git worktree (an isolated checkout directory) that it created and locked earlier, even though the directory is gone and the process holding the lock is dead. Today, the drain leaves that stale lock in place and alerts the operator to clear it by hand. Either way, the drain files a defect task to fix whatever bug left the lock behind, so the choice is whether it may clear its own dead locks on startup.
 
-   - **A — It repairs what it owns.** The drain removes the dead registration, records what it found and did, and carries on. You see the defect item and a running drain.
-   - **B — It stops and says so.** The drain files the defect, raises an alarm and does not use that worktree until a landed fix removes the cause. You see the proof stopped until then.
+   - **A — Clear dead locks it owns on startup.** The drain unlocks and removes any missing worktree registration that it created when the owning process is dead, logs what it cleared, and keeps running; locks owned by other tools still alert a person.
+   - **B — Leave the lock and wait for a fix.** The drain files the defect task, raises an alert, and refuses to use that worktree until a person clears the lock or a fix lands.
 
-   <!-- vantage: question id=OQ-OD1 leaning="A, it repairs what it owns: a lock whose holder is provably dead is a state with an exit the program should own, and the defect is still filed, so nothing is covered." -->
+   <!-- vantage: question id=OQ-OD1 leaning="A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed." -->
 
-   _Leaning:_ A, it repairs what it owns: a lock whose holder is provably dead is a state with an exit the program should own, and the defect is still filed, so nothing is covered.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-OD2: What does tillr do when no work you ordered remains?**
-
-   Every lane is idle. Every decided design has its build filed, no defect is open, and the remaining roadmap entries wait on your rulings. Today the operator chooses something and files it.
-
-   - **A — It idles and says why.** The status reads "no ordered work: N entries wait on your rulings", with links to them. Nothing is spent.
-   - **B — The design seat prepares the next entry.** It writes or tightens the design for the next roadmap entry, up to its open questions. You find more designs waiting for you, and design runs spent.
-   - **C — It takes from a list you keep.** Lanes take items from a standing list of approved filler work.
-
-   <!-- vantage: question id=OQ-OD2 leaning="A, it idles and says why: what is worth doing next is yours to choose, and an idle drain that names the rulings it waits on is an honest report." -->
-
-   _Leaning:_ A, it idles and says why: what is worth doing next is yours to choose, and an idle drain that names the rulings it waits on is an honest report.
+   _Leaning:_ A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed.
 
    **Answer:**
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-OD3: Which seat takes the judgments the operator made?**
+2. 💬 **OQ-OD2: What should the drain do when no ordered work remains?**
 
-   A worker on a filed request stops and asks whether SQLite's sidecar files count as a write to the store. Today the hold waits for the operator.
+   When all ready tasks have landed, all known defects are fixed, and the remaining items on the roadmap are waiting on your decisions, every worker lane sits idle. Today, the operator steps in to pick or invent new work to keep the lanes busy. This choice decides whether the system should stay quiet when your queue is empty or spend tokens preparing future work on its own.
 
-   - **A — The design seat.** The same seat that answers obstacles on document-backed items and writes splits. You pay for more design runs on that seat's model.
-   - **B — A new seat for these decisions.** You name a model for it. Design runs stay for designs, and one more seat can be wrong about the bar.
+   - **A — Stay idle and report what it is waiting on.** The status view reports that no ordered work remains and links directly to the open questions blocking the next roadmap items, spending no tokens until you act.
+   - **B — Draft the next roadmap design automatically.** A design agent picks up the next unstarted roadmap entry and drafts a design document up to its open questions, giving you new drafts to review at the cost of extra design runs.
+   - **C — Pull from a standing list of approved filler tasks.** Idle lanes take low-priority maintenance or cleanup tasks from a pre-approved list you maintain, keeping lanes busy while you control what counts as worth doing.
 
-   <!-- vantage: question id=OQ-OD3 leaning="A, the design seat: three accepted designs send these decisions there, and an answer that changes how a request is read is writing the bar, which is that seat's work." -->
+   <!-- vantage: question id=OQ-OD2 leaning="A (Stay idle and report what it is waiting on) — Choosing what work is worth doing belongs to you, and an idle queue that points straight to the blocking decisions is the clearest signal." -->
 
-   _Leaning:_ A, the design seat: three accepted designs send these decisions there, and an answer that changes how a request is read is writing the bar, which is that seat's work.
+   _Leaning:_ A (Stay idle and report what it is waiting on) — Choosing what work is worth doing belongs to you, and an idle queue that points straight to the blocking decisions is the clearest signal.
+
+   **Answer:**
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-OD3: Should the design seat answer technical holds on requests, or should a separate seat do it?**
+
+   When a worker stops on an ambiguity in a request—such as whether touching a database's temporary helper files counts as modifying the store—the task is held waiting for a technical judgment. Today, the operator makes that call by hand. Moving those holds inside tillr means choosing whether to route them to the existing design seat (the role that already interprets requirements and splits work) or to create a dedicated seat with its own model.
+
+   - **A — Use the existing design seat.** The same role that handles design-backed questions and work splits also answers technical holds on filed requests, costing more runs on the design model while keeping one consistent standard for what requests require.
+   - **B — Create a new seat for technical holds.** You configure a separate role and model for answering worker holds and diagnosing faults, keeping design runs for design work at the cost of extra setup and a second place where standards can drift.
+
+   <!-- vantage: question id=OQ-OD3 leaning="A (Use the existing design seat) — Answering a technical hold often clarifies what a request requires, which is already the design seat's job and keeps one consistent standard." -->
+
+   _Leaning:_ A (Use the existing design seat) — Answering a technical hold often clarifies what a request requires, which is already the design seat's job and keeps one consistent standard.
 
    **Answer:**
    > _(empty — fill in when decided)_
