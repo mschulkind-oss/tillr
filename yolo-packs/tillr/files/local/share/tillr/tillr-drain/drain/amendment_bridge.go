@@ -23,6 +23,7 @@ type (
 	amendmentCriterion     = amendment.Criterion
 	amendmentAnswer        = amendment.Answer
 	leftUndoneDesignResult = amendment.LeftUndoneDesignResult
+	amendedSplitCall       = amendment.AmendedSplitCall
 )
 
 const (
@@ -68,6 +69,11 @@ var (
 	readDeferralSummaries         = amendment.ReadDeferralSummariesForItems
 	readDeferralOrigins           = amendment.ReadDeferralOriginsForItems
 	formatAmendmentGapsBrief      = amendment.FormatAmendmentGapsBrief
+	readAmendedSplitCalls         = amendment.ReadAmendedSplitCallsForPlanner
+	splitCallAmendmentTask        = amendment.SplitCallBriefTaskAddendum
+	splitCallAmendmentFacts       = amendment.SplitCallBriefFactsAddendum
+	splitCallAmendmentSettled     = amendment.SplitCallBriefSettledAddendum
+	parseSplitCallAmendment       = amendment.ParseSplitCallAmendment
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {

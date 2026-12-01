@@ -376,6 +376,7 @@ type planDetails struct {
 	splits              map[string]item.SplitStatement
 	pendingSplitCalls   map[string]item.SplitCall
 	noSplitCalls        map[string]item.SplitCall
+	amendedSplitCalls   map[string]amendedSplitCall
 	pendingRewriteCalls map[string]item.RewriteCall
 	pendingLeftUndone   map[string][]item.LeftUndoneEntry
 }
@@ -699,6 +700,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var deskOwners map[string]string
 	var conflicts map[string]item.Conflict
 	var splitCalls, noSplitCalls map[string]item.SplitCall
+	var amendedSplitCalls map[string]amendedSplitCall
 	var rewriteCalls map[string]item.RewriteCall
 	var pendingLeftUndone map[string][]item.LeftUndoneEntry
 	var splits map[string]item.SplitStatement
@@ -732,6 +734,14 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			splitCalls, noSplitCalls = details.pendingSplitCalls, details.noSplitCalls
 		} else {
 			splitCalls, noSplitCalls, err = readSplitCallsForPlannerForItems(r, openItemIDs)
+			if err != nil {
+				return readFailure(err)
+			}
+		}
+		if details != nil && details.amendedSplitCalls != nil {
+			amendedSplitCalls = details.amendedSplitCalls
+		} else {
+			amendedSplitCalls, err = readAmendedSplitCalls(r, openItemIDs)
 			if err != nil {
 				return readFailure(err)
 			}
@@ -777,6 +787,11 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	for itemID, call := range noSplitCalls {
 		if call.DesignRunID != "" && latest[itemID] == call.DesignRunID && call.RunID != "" {
 			latest[itemID] = call.RunID
+		}
+	}
+	for itemID, ac := range amendedSplitCalls {
+		if ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && latest[itemID] == ac.Call.DesignRunID && ac.Call.RunID != "" {
+			latest[itemID] = ac.Call.RunID
 		}
 	}
 	waits := map[string]item.WaitingOn{}
@@ -955,6 +970,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			conflicts:         conflicts,
 			splitCalls:        splitCalls,
 			noSplitCalls:      noSplitCalls,
+			amendedSplitCalls: amendedSplitCalls,
 			rewriteCalls:      rewriteCalls,
 			pendingLeftUndone: pendingLeftUndone,
 			splitStatements:   splits,
@@ -1763,11 +1779,36 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					}
 				}
 			}
+			if !useSplitDonor {
+				if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && !ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && p.latest[item.ItemID] == ac.Call.DesignRunID && e == nil && !retainedGraph {
+					var workBase string
+					_ = p.withReader(func(r *store.Reader) error {
+						if rw, _, wb := reconstructSplitCallWorkflow(r, ac.Call); rw != nil {
+							w, loadErr, workBase = rw, nil, wb
+						}
+						return nil
+					})
+					if w != nil && loadErr == nil {
+						if d, idx, ok := amendedSplitDonor(ac.Call, workBase, w); ok {
+							resumeNode = idx
+							donor = d
+							useSplitDonor = true
+						}
+					}
+				}
+			}
 			if e != nil && e.Cause == RefusalVerifyNotDone && e.Replan {
 				if w == nil {
 					if call, ok := p.noSplitCalls[item.ItemID]; ok && call.RunID == e.RunID {
 						_ = p.withReader(func(r *store.Reader) error {
 							if rw, _, _ := reconstructSplitCallWorkflow(r, call); rw != nil {
+								w, loadErr = rw, nil
+							}
+							return nil
+						})
+					} else if ac, ok := p.amendedSplitCalls[item.ItemID]; ok && ac.RequiresCandidateChange && ac.Call.RunID == e.RunID {
+						_ = p.withReader(func(r *store.Reader) error {
+							if rw, _, _ := reconstructSplitCallWorkflow(r, ac.Call); rw != nil {
 								w, loadErr = rw, nil
 							}
 							return nil
@@ -1986,6 +2027,7 @@ type planner struct {
 	conflicts            map[string]item.Conflict
 	splitCalls           map[string]item.SplitCall
 	noSplitCalls         map[string]item.SplitCall
+	amendedSplitCalls    map[string]amendedSplitCall
 	rewriteCalls         map[string]item.RewriteCall
 	pendingLeftUndone    map[string][]item.LeftUndoneEntry
 	splitStatements      map[string]item.SplitStatement
@@ -2104,6 +2146,31 @@ func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 	}
 	identifyDecision(&d)
 	return d
+}
+
+func amendedSplitDonor(call item.SplitCall, workBase string, w *Workflow) (*item.SplitDonor, int, bool) {
+	baseSHA := call.BaseSHA
+	if baseSHA == "" {
+		baseSHA = workBase
+	}
+	if w == nil || call.DonorSHA == "" || baseSHA == "" {
+		return nil, 0, false
+	}
+	slot := evaluatorSlot(w)
+	if slot == "" {
+		return nil, 0, false
+	}
+	for idx, stage := range w.Stages {
+		if stage.ID == slot {
+			return &item.SplitDonor{
+				RunID:   call.RunID,
+				Ref:     call.DonorRef,
+				SHA:     call.DonorSHA,
+				BaseSHA: baseSHA,
+			}, idx, true
+		}
+	}
+	return nil, 0, false
 }
 
 func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
@@ -3291,6 +3358,9 @@ func (p *planner) mayBeARetry(itemID string) bool {
 	if p.latest[itemID] != "" && p.releasedObstacles[itemID] == p.latest[itemID] {
 		return false
 	}
+	if ac, ok := p.amendedSplitCalls[itemID]; ok && !ac.RequiresCandidateChange && ac.Call.DesignRunID != "" && p.latest[itemID] == ac.Call.DesignRunID {
+		return false
+	}
 	return len(p.priors[itemID]) > 0 || !p.history.known[itemID] || p.history.ranBefore[itemID]
 }
 
@@ -3415,6 +3485,11 @@ func (p *planner) returnedEnding(itemID string) *ReturnedEnding {
 		if call, ok := p.noSplitCalls[itemID]; ok && call.RunID == latest {
 			_ = p.withReader(func(r *store.Reader) error {
 				ws = reconstructSplitCallWorkerSession(r, call)
+				return nil
+			})
+		} else if ac, ok := p.amendedSplitCalls[itemID]; ok && ac.RequiresCandidateChange && ac.Call.RunID == latest {
+			_ = p.withReader(func(r *store.Reader) error {
+				ws = reconstructSplitCallWorkerSession(r, ac.Call)
 				return nil
 			})
 		}

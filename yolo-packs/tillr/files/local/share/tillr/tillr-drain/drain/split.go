@@ -476,7 +476,41 @@ func (l *Loop) settleSplitCallRun(ctx context.Context, decision Decision, reques
 	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
 		return l.settleSplitCallUnanswered(ctx, decision, request, lane, "design run failed", at)
 	}
+	amendRaw, splitFileRaw := l.readRewriteAnswerFiles(lane, request.RunID)
 	raw, _, noSplit, noSplitReason := l.readSplitAnswerRaw(lane, request.RunID, log)
+	if isAmend, amendBytes, conflictErr := parseSplitCallAmendment(amendRaw, splitFileRaw, noSplit, log); isAmend {
+		if conflictErr != "" {
+			if recErr := l.recordSplitCallRejection(ctx, request.ItemID, request.RunID, conflictErr); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "ambiguous split-call answer")}
+		}
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			am, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				Statement:   amendBytes,
+				At:          at,
+			})
+			if err != nil {
+				return err
+			}
+			_, err = item.MarkSplitCallAmended(ctx, tx, request.ItemID, request.RunID, am.AmendmentID, at)
+			return err
+		})
+		s.Close()
+		if writeErr != nil {
+			if recErr := l.recordSplitCallRejection(ctx, request.ItemID, request.RunID, writeErr.Error()); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "malformed amendment statement")}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "split call answered with amendment")}
+	}
 	if noSplit {
 		if strings.TrimSpace(noSplitReason) == "" {
 			if err := l.recordSplitCallRejection(ctx, request.ItemID, request.RunID, "no-split answer requires a non-empty reason"); err != nil {

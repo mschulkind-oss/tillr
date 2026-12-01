@@ -379,13 +379,14 @@ type AmendmentRemaining struct {
 
 // AmendmentStatement is the design seat's output (amendment-statement.json).
 type AmendmentStatement struct {
-	Reasons           []AmendmentReason             `json:"reasons"`
-	Readings          []AmendmentReading            `json:"readings,omitempty"`
-	Scope             []string                      `json:"scope,omitempty"`
-	Criteria          map[string]AmendmentCriterion `json:"criteria,omitempty"`
-	DesignSections    []string                      `json:"design_sections,omitempty"`
-	DeferredCases     []AmendmentDeferredCase       `json:"deferred_cases,omitempty"`
-	RemainingFollowup *AmendmentRemaining           `json:"remaining_followup,omitempty"`
+	Reasons                 []AmendmentReason             `json:"reasons"`
+	Readings                []AmendmentReading            `json:"readings,omitempty"`
+	Scope                   []string                      `json:"scope,omitempty"`
+	Criteria                map[string]AmendmentCriterion `json:"criteria,omitempty"`
+	DesignSections          []string                      `json:"design_sections,omitempty"`
+	DeferredCases           []AmendmentDeferredCase       `json:"deferred_cases,omitempty"`
+	RemainingFollowup       *AmendmentRemaining           `json:"remaining_followup,omitempty"`
+	RequiresCandidateChange bool                          `json:"requires_candidate_change,omitempty"`
 }
 
 // Amendment is a recorded amendment.

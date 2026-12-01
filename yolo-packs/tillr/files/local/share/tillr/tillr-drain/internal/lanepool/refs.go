@@ -458,7 +458,7 @@ func PlanRefSweep(ctx context.Context, r *store.Reader, refs []RefDisposition, o
 	}
 	for _, dr := range donorRefs {
 		protect := dr.Status == item.SplitCallStatusPending ||
-			(dr.Status == item.SplitCallStatusSplit && states[dr.ItemID] != "" && !docintake.FinishedState(declared.Parsed, states[dr.ItemID]))
+			((dr.Status == item.SplitCallStatusSplit || dr.Status == item.SplitCallStatusAmended) && states[dr.ItemID] != "" && !docintake.FinishedState(declared.Parsed, states[dr.ItemID]))
 		if !protect {
 			continue
 		}

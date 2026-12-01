@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -554,5 +555,241 @@ func TestWhyReportsSplitParentAndParts(t *testing.T) {
 	}
 	if prow.SplitParent.ProgressSummary != "2 of 2 required parts landed" {
 		t.Fatalf("ProgressSummary = %q", prow.SplitParent.ProgressSummary)
+	}
+}
+
+func TestSplitCallBriefIncludesAmendmentContractForFiledRequest(t *testing.T) {
+	f, l, parent := splitFixture(t)
+	tmpl := filepath.Join(t.TempDir(), "brief-template.md")
+	writeForkFile(t, tmpl, "# {{ITEM_ID}} {{TITLE}}\n## Task\n{{TASK}}\n## Criteria\n{{CRITERION_1}}\n## Facts\n{{FACTS}}\n## Settled\n{{SETTLED}}\n")
+	stager := &LaneStager{Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Store: l.cfg.Store, Template: tmpl, Now: l.cfg.Now}
+	spec := StageSpec{
+		LaneID:     "lane-1",
+		ItemID:     parent,
+		RunID:      "run-split-brief",
+		Backend:    "designer",
+		BaseSHA:    runGit(t, f.root, "rev-parse", "HEAD"),
+		WorkingDir: WorktreeDir,
+		SplitCall: &item.SplitCall{
+			CallID:  1,
+			Caller:  item.SplitCallerVerifier,
+			ItemID:  parent,
+			RunID:   "run-verify-1",
+			Signals: []item.SplitSignal{{Signal: item.SplitSignalS1, Files: 25, AddedLines: 450}},
+		},
+	}
+	if err := stager.Stage(context.Background(), spec); err != nil {
+		t.Fatalf("Stage split-call brief: %v", err)
+	}
+	briefBytes, err := os.ReadFile(filepath.Join(l.cfg.LaneRoot, "lane-1", BriefFile))
+	if err != nil {
+		t.Fatalf("read brief.md: %v", err)
+	}
+	brief := string(briefBytes)
+	for _, want := range []string{
+		"amendment-statement.json",
+		"requires_candidate_change",
+		"Flaw catalog (config/tillr/request-flaws.json)",
+		"F4",
+		"Amendment contract",
+	} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("split-call brief missing %q:\n%s", want, brief)
+		}
+	}
+}
+
+func TestSettleSplitCallRunWithAmendment(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		requiresCandidateChange bool
+	}{
+		{name: "direct-to-verify", requiresCandidateChange: false},
+		{name: "return-to-worker-session", requiresCandidateChange: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l, parent := splitFixture(t)
+			ctx := context.Background()
+			l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+
+			refusedRunID := "run-amend-split-verify"
+			wfJSON := `{"name":"planned-build","version":1,"stages":[{"id":"plan","kind":"agent","seat":"plan","access":"read_only"},{"id":"work","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"plan","to_node":"work"},{"from_node":"work","to_node":"verify"}],"exit":{"requires_nodes":["plan","work","verify"],"requires_candidate":"commit_required","evaluator_slot":"verify"}}`
+			var wf Workflow
+			if err := json.Unmarshal([]byte(wfJSON), &wf); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/planned-build@v1.json"), wfJSON)
+			s, err := store.Open(ctx, l.cfg.Store, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				pw := pendingWork{
+					BaseSHA: runGit(t, f.root, "rev-parse", "HEAD"),
+					Decision: Decision{
+						ItemID:   parent,
+						LaneID:   "lane-1",
+						Workflow: &wf,
+						RunRequest: &run.Request{
+							RunID:   refusedRunID,
+							ItemID:  parent,
+							LaneID:  "lane-1",
+							Backend: "builder",
+						},
+					},
+				}
+				if err := appendEffect(tx, dispatchStartedKind, refusedRunID, pw, l.cfg.Now()); err != nil {
+					return err
+				}
+				return appendEffect(tx, examinationDoneKind, refusedRunID, Candidate{ItemID: parent, RunID: refusedRunID, LaneID: "lane-1"}, l.cfg.Now())
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+
+			feedback := &verifyFeedback{
+				Findings: []verifyFindingRecord{
+					{Criterion: "c5", Reason: "second case missing"},
+				},
+			}
+			base, head, _ := recordTestSplitCallFromRefusal(t, f, l, parent, refusedRunID, 3, 2, false, feedback)
+
+			s, err = store.Open(ctx, l.cfg.Store, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES (?,'free')`, "lane-1"); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq) VALUES (?,?,?,?,?,?,?,?,?,(SELECT MAX(seq) FROM events))`,
+					refusedRunID, parent, "lane-1", "builder", run.StateExited, 0, 1000, 2000, "[]")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+
+			// 1. Malformed amendment-statement.json is refused back to design without losing the candidate.
+			d := decisionFor(t, l, parent).decision
+			if d.Action != ActionDispatch || d.Seat != "design" || d.SplitCall == nil {
+				t.Fatalf("expected split-call design dispatch, got %+v", d)
+			}
+			badRunID := d.RunRequest.RunID
+			badDir := run.DurableDir(filepath.Join(f.laneRoot, d.LaneID), badRunID)
+			if err := os.MkdirAll(badDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(badDir, amendmentStatementFile), []byte(`{"reasons":[{"flaw":"F5","evidence":"not amendable"}]}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			badRec := run.Record{RunID: badRunID, ItemID: parent, LaneID: d.LaneID, Backend: "designer", State: run.StateExited, ExitCode: intPtr(0)}
+			if out := l.settleSplitCallRun(ctx, d, *d.RunRequest, badRec, d.LaneID, "RESULT: done\n", l.cfg.Now()); out.err != nil {
+				t.Fatalf("settleSplitCallRun malformed amendment error = %v", out.err)
+			}
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				p, err := item.PendingSplitCall(r, parent)
+				if err != nil {
+					return err
+				}
+				if p == nil || p.Status != item.SplitCallStatusPending || p.LastRejectionReason == "" || p.DonorSHA != head {
+					t.Fatalf("expected pending split call with rejection reason and intact donor %s, got %+v", head, p)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// 2. Valid amendment-statement.json settles the split call in the same tx as RecordAmendment.
+			d2 := decisionFor(t, l, parent).decision
+			if d2.Action != ActionDispatch || d2.Seat != "design" || d2.SplitCall == nil || d2.SplitCall.LastRejectionReason == "" {
+				t.Fatalf("expected re-dispatch to design with rejection reason, got %+v", d2)
+			}
+			designRunID := d2.RunRequest.RunID
+			designDir := run.DurableDir(filepath.Join(f.laneRoot, d2.LaneID), designRunID)
+			if err := os.MkdirAll(designDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			stmt := map[string]any{
+				"reasons": []map[string]any{{"flaw": "F4", "evidence": "defer second case to follow-up"}},
+				"scope":   []string{"Deliver first case"},
+				"criteria": map[string]any{
+					"c5": map[string]any{"action": "keep"},
+					"c6": map[string]any{"action": "keep"},
+				},
+				"deferred_cases": []map[string]any{
+					{"label": "second", "title": "Second case", "case_text": "Handle second case."},
+				},
+				"remaining_followup": map[string]any{
+					"label": "rest", "title": "Remaining cases", "case_text": "Handle remaining cases.",
+				},
+				"requires_candidate_change": tc.requiresCandidateChange,
+			}
+			rawStmt, err := json.Marshal(stmt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(designDir, amendmentStatementFile), rawStmt, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			s, err = store.Open(ctx, l.cfg.Store, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES (?,'free')`, d2.LaneID); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq) VALUES (?,?,?,?,?,?,?,?,?,(SELECT MAX(seq) FROM events))`,
+					designRunID, parent, d2.LaneID, "designer", run.StateExited, 0, 3000, 4000, "[]")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.Close()
+
+			rec := run.Record{RunID: designRunID, ItemID: parent, LaneID: d2.LaneID, Backend: "designer", State: run.StateExited, ExitCode: intPtr(0)}
+			if out := l.settleSplitCallRun(ctx, d2, *d2.RunRequest, rec, d2.LaneID, "RESULT: done\n", l.cfg.Now()); out.err != nil {
+				t.Fatalf("settleSplitCallRun valid amendment error = %v", out.err)
+			}
+
+			if err := l.readStore(ctx, func(r *store.Reader) error {
+				p, err := item.PendingSplitCall(r, parent)
+				if err != nil || p != nil {
+					t.Fatalf("expected no pending split call, got %+v, %v", p, err)
+				}
+				calls, err := item.ReadSplitCalls(r, parent)
+				if err != nil || len(calls) != 1 {
+					t.Fatalf("calls = %+v, %v", calls, err)
+				}
+				if calls[0].Status != item.SplitCallStatusAmended || calls[0].AmendmentID == "" || calls[0].LastRejectionReason != "" {
+					t.Fatalf("unexpected amended split call: %+v", calls[0])
+				}
+				ams, err := item.Amendments(r, parent)
+				if err != nil || len(ams) != 1 || ams[0].AmendmentID != calls[0].AmendmentID {
+					t.Fatalf("expected matching amendment, got %+v, %v", ams, err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// 3. Next planner decision routes to verify (when requires_candidate_change=false)
+			// or back to the worker's own session (when requires_candidate_change=true),
+			// preserving the pinned donor candidate in both cases.
+			next := decisionFor(t, l, parent).decision
+			if next.Action != ActionDispatch || next.SplitCall != nil {
+				t.Fatalf("expected non-split-call dispatch after amendment, got %+v", next)
+			}
+			if tc.requiresCandidateChange {
+				if next.Seat != "build" || next.Returned == nil || next.Returned.WorkerSession == nil || next.Returned.WorkerSession.HeadSHA != head {
+					t.Fatalf("expected Seat=build with kept candidate %s, got seat=%q returned=%+v", head, next.Seat, next.Returned)
+				}
+			} else {
+				if next.Seat != "verify" || next.SplitDonor == nil || next.SplitDonor.SHA != head || next.SplitDonor.BaseSHA != base {
+					t.Fatalf("expected Seat=verify with SplitDonor (%s..%s), got seat=%q donor=%+v", base, head, next.Seat, next.SplitDonor)
+				}
+			}
+		})
 	}
 }

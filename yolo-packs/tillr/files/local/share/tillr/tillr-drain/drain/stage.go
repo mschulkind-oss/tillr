@@ -171,29 +171,30 @@ func OutOfFence(durableDir string) string {
 // StageSpec is one dispatch as the stager reads it: the request's identity, the values the
 // brief's header carries, and the commit the worktree is pinned to.
 type StageSpec struct {
-	Policy             *Policy // policy in force at dispatch; seats are brief context, not adapter options
-	Isolated           bool    // parallel readers keep their own adapter metadata
-	Continue           bool
-	PreviousRunID      string
-	Node               *WorkflowStage
-	InputPaths         map[string][]NodeInput
-	PreviousReport     string
-	PreviousReportText string
-	BlockConflict      *item.Conflict
-	SplitCall          *item.SplitCall
-	SplitCallWords     string
-	SplitCallFindings  string
-	RewriteCall        *item.RewriteCall
-	RewriteCallBrief   *amendmentBriefContext
-	LeftUndone         []item.LeftUndoneEntry
-	LeftUndoneBrief    *leftUndoneBriefContext
-	LaneID             string
-	ItemID             string
-	RunID              string
-	Backend            string
-	BaseSHA            string
-	ItemBaseSHA        string
-	WorkingDir         string
+	Policy              *Policy // policy in force at dispatch; seats are brief context, not adapter options
+	Isolated            bool    // parallel readers keep their own adapter metadata
+	Continue            bool
+	PreviousRunID       string
+	Node                *WorkflowStage
+	InputPaths          map[string][]NodeInput
+	PreviousReport      string
+	PreviousReportText  string
+	BlockConflict       *item.Conflict
+	SplitCall           *item.SplitCall
+	SplitCallWords      string
+	SplitCallFindings   string
+	SplitCallAmendments []item.Amendment
+	RewriteCall         *item.RewriteCall
+	RewriteCallBrief    *amendmentBriefContext
+	LeftUndone          []item.LeftUndoneEntry
+	LeftUndoneBrief     *leftUndoneBriefContext
+	LaneID              string
+	ItemID              string
+	RunID               string
+	Backend             string
+	BaseSHA             string
+	ItemBaseSHA         string
+	WorkingDir          string
 
 	// KeptItemBaseSHA is the offer boundary when a dispatch keeps a candidate.
 	// KeptHeadSHA, when set, materializes that candidate in the checkout; an
@@ -560,6 +561,21 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 				return ferr
 			}
 			spec.SplitCallFindings = findings
+		}
+		if spec.SplitCallWords != "" && len(spec.SplitCallAmendments) == 0 {
+			db, err := store.OpenRead(ctx, s.Store)
+			if err != nil {
+				return err
+			}
+			err = db.ReadTx(ctx, func(r *store.Reader) error {
+				var aerr error
+				spec.SplitCallAmendments, aerr = item.Amendments(r, spec.ItemID)
+				return aerr
+			})
+			db.Close()
+			if err != nil {
+				return err
+			}
 		}
 		if err := os.MkdirAll(durableDir, 0o755); err != nil {
 			return Externalf("creating split-call scratch directory %s: %v", durableDir, err)
@@ -2049,6 +2065,13 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		criteria = splitCallBriefCriteria(recorded)
 		facts = splitCallBriefFacts(*spec.SplitCall, spec.SplitCallWords, spec.SplitCallFindings)
 		settled = splitCallBriefSettled(durableDir)
+		if spec.SplitCallWords != "" {
+			task += "\n\n" + splitCallAmendmentTask(durableDir)
+			if addFacts := splitCallAmendmentFacts(item.RequestFlaws(), spec.SplitCallAmendments); addFacts != "" {
+				facts += "\n\n" + addFacts
+			}
+			settled += "\n\n" + splitCallAmendmentSettled(durableDir)
+		}
 	}
 	if spec.RewriteCall != nil && spec.RewriteCallBrief != nil {
 		bctx := *spec.RewriteCallBrief

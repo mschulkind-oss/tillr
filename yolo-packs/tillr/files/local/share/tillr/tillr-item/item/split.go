@@ -1304,6 +1304,7 @@ const (
 	SplitCallStatusPending = "pending"
 	SplitCallStatusSplit   = "split"
 	SplitCallStatusNoSplit = "no-split"
+	SplitCallStatusAmended = "amended"
 
 	SplitSignalS1 = "S1"
 )
@@ -1333,6 +1334,7 @@ type SplitCall struct {
 	Signals             []SplitSignal `json:"signals"`
 	Status              string        `json:"status"`
 	DesignRunID         string        `json:"design_run_id,omitempty"`
+	AmendmentID         string        `json:"amendment_id,omitempty"`
 	NoSplit             *SplitNoSplit `json:"no_split,omitempty"`
 	LastRejectionReason string        `json:"last_rejection_reason,omitempty"`
 	AnsweredAt          *time.Time    `json:"answered_at,omitempty"`
@@ -1392,10 +1394,10 @@ func RecordSplitCall(ctx context.Context, tx *store.Tx, call SplitCall) (SplitCa
 		return SplitCall{}, err
 	}
 	res, err := tx.Exec(
-		`INSERT INTO split_calls(item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, no_split_reason, last_rejection_reason, created_at, answered_at)
-		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		`INSERT INTO split_calls(item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, amendment_id, no_split_reason, last_rejection_reason, created_at, answered_at)
+		 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		call.ItemID, call.Caller, call.RunID, call.DonorRef, call.DonorSHA, call.BaseSHA,
-		rawSignals, call.Status, call.DesignRunID, "", call.LastRejectionReason,
+		rawSignals, call.Status, call.DesignRunID, "", "", call.LastRejectionReason,
 		call.Timestamp.Format(time.RFC3339Nano), "",
 	)
 	if err != nil {
@@ -1422,7 +1424,7 @@ func scanSplitCall(scan func(dest ...any) error) (SplitCall, error) {
 	var noSplitReason, createdAt, answeredAt string
 	if err := scan(
 		&c.CallID, &c.ItemID, &c.Caller, &c.RunID, &c.DonorRef, &c.DonorSHA, &c.BaseSHA,
-		&rawSignals, &c.Status, &c.DesignRunID, &noSplitReason, &c.LastRejectionReason,
+		&rawSignals, &c.Status, &c.DesignRunID, &c.AmendmentID, &noSplitReason, &c.LastRejectionReason,
 		&createdAt, &answeredAt,
 	); err != nil {
 		return SplitCall{}, err
@@ -1452,7 +1454,7 @@ func scanSplitCall(scan func(dest ...any) error) (SplitCall, error) {
 
 func PendingSplitCall(r *store.Reader, itemID string) (*SplitCall, error) {
 	row := r.QueryRow(
-		`SELECT call_id, item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, no_split_reason, last_rejection_reason, created_at, answered_at
+		`SELECT call_id, item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, amendment_id, no_split_reason, last_rejection_reason, created_at, answered_at
 		 FROM split_calls WHERE item_id=? AND status=? ORDER BY call_id DESC LIMIT 1`,
 		itemID, SplitCallStatusPending,
 	)
@@ -1468,7 +1470,7 @@ func PendingSplitCall(r *store.Reader, itemID string) (*SplitCall, error) {
 
 func ReadSplitCalls(r *store.Reader, itemID string) ([]SplitCall, error) {
 	rows, err := r.Query(
-		`SELECT call_id, item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, no_split_reason, last_rejection_reason, created_at, answered_at
+		`SELECT call_id, item_id, caller, run_id, donor_ref, donor_sha, base_sha, signals, status, design_run_id, amendment_id, no_split_reason, last_rejection_reason, created_at, answered_at
 		 FROM split_calls WHERE item_id=? ORDER BY call_id ASC`,
 		itemID,
 	)
@@ -1515,6 +1517,46 @@ func AnswerSplitNoSplit(ctx context.Context, tx *store.Tx, itemID, designRunID, 
 	pending.LastRejectionReason = ""
 	pending.AnsweredAt = &at
 	pending.NoSplit = &SplitNoSplit{Reason: reason, Signals: slices.Clone(pending.Signals)}
+	body, err := json.Marshal(pending)
+	if err != nil {
+		return SplitCall{}, err
+	}
+	if _, err := tx.Append(event.Event{Kind: SplitAnswerKind, ObjectType: "item", ObjectID: &pending.ItemID, Payload: body, At: at}); err != nil {
+		return SplitCall{}, err
+	}
+	return *pending, nil
+}
+
+// MarkSplitCallAmended settles a pending split_calls row on a filed request in
+// the same store transaction as RecordAmendment.
+func MarkSplitCallAmended(ctx context.Context, tx *store.Tx, itemID, designRunID, amendmentID string, at time.Time) (SplitCall, error) {
+	if strings.TrimSpace(amendmentID) == "" {
+		return SplitCall{}, Rejectionf("split-amendment-required", itemID, "amended split call requires an amendment_id")
+	}
+	pending, err := PendingSplitCall(tx.Reader(), itemID)
+	if err != nil {
+		return SplitCall{}, err
+	}
+	if pending == nil {
+		return SplitCall{}, Rejectionf("split-no-call", itemID, "item %q has no pending split call", itemID)
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	} else {
+		at = at.UTC()
+	}
+	answered := at.Format(time.RFC3339Nano)
+	if _, err := tx.Exec(
+		`UPDATE split_calls SET status=?, design_run_id=?, amendment_id=?, last_rejection_reason='', answered_at=? WHERE call_id=?`,
+		SplitCallStatusAmended, designRunID, amendmentID, answered, pending.CallID,
+	); err != nil {
+		return SplitCall{}, err
+	}
+	pending.Status = SplitCallStatusAmended
+	pending.DesignRunID = designRunID
+	pending.AmendmentID = amendmentID
+	pending.LastRejectionReason = ""
+	pending.AnsweredAt = &at
 	body, err := json.Marshal(pending)
 	if err != nil {
 		return SplitCall{}, err
@@ -1604,8 +1646,8 @@ func ReadSplitDonorRefs(r *store.Reader) ([]SplitDonorRef, error) {
 		return nil, nil
 	}
 	rows, err := r.Query(
-		`SELECT item_id, run_id, donor_ref, status FROM split_calls WHERE status IN (?,?)`,
-		SplitCallStatusPending, SplitCallStatusSplit,
+		`SELECT item_id, run_id, donor_ref, status FROM split_calls WHERE status IN (?,?,?)`,
+		SplitCallStatusPending, SplitCallStatusSplit, SplitCallStatusAmended,
 	)
 	if err != nil {
 		return nil, err
@@ -1665,6 +1707,7 @@ func init() {
 		signals BLOB NOT NULL,
 		status TEXT NOT NULL,
 		design_run_id TEXT NOT NULL DEFAULT '',
+		amendment_id TEXT NOT NULL DEFAULT '',
 		no_split_reason TEXT NOT NULL DEFAULT '',
 		last_rejection_reason TEXT NOT NULL DEFAULT '',
 		created_at TEXT NOT NULL,
@@ -1672,6 +1715,9 @@ func init() {
 	);
 	CREATE INDEX IF NOT EXISTS split_calls_item_status_idx ON split_calls(item_id, status);
 	CREATE INDEX IF NOT EXISTS split_calls_donor_idx ON split_calls(donor_ref) WHERE donor_ref != '';`); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item-split-calls", "split_calls", "amendment_id", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
 }

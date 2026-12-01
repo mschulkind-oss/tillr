@@ -610,3 +610,124 @@ func TestFileSplitCarvingValidationRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkSplitCallAmended(t *testing.T) {
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	var itemID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := FileRequest(ctx, tx, RequestFiling{
+			Title:       "Do A and B",
+			Words:       []byte("Do A and B."),
+			Criteria:    []string{"A and B work."},
+			Ordinary:    true,
+			At:          t0,
+			Destination: Destination{To: "last"},
+		})
+		if err != nil {
+			return err
+		}
+		itemID = env.ID
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// No pending call -> split-no-call rejection.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := MarkSplitCallAmended(ctx, tx, itemID, "design-1", "amend-1", t0)
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "no pending split call") {
+		t.Fatalf("expected split-no-call error, got %v", err)
+	}
+
+	// Record a pending split call with a prior rejection reason.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := RecordSplitCall(ctx, tx, SplitCall{
+			Caller:    SplitCallerVerifier,
+			Timestamp: t0,
+			ItemID:    itemID,
+			RunID:     "run-verify-1",
+			DonorRef:  "refs/tillr/runs/run-verify-1",
+			DonorSHA:  "deadbeef",
+			BaseSHA:   "cafebabe",
+			Signals:   []SplitSignal{{Signal: SplitSignalS1, Files: 25, AddedLines: 450}},
+		}); err != nil {
+			return err
+		}
+		return RecordSplitRejection(ctx, tx, itemID, "design-prev", "malformed statement")
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty amendmentID is rejected.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := MarkSplitCallAmended(ctx, tx, itemID, "design-1", "", t0.Add(time.Minute))
+		return err
+	}); err == nil || !strings.Contains(err.Error(), "requires an amendment_id") {
+		t.Fatalf("expected split-amendment-required error, got %v", err)
+	}
+
+	// Settle in the same transaction as RecordAmendment (with a deferred case).
+	stmt := `{
+		"reasons": [{"flaw": "F4", "evidence": "defer second case to follow-up"}],
+		"readings": [{"quote": "Do A and B.", "reading": "Do A now; defer B."}],
+		"scope": ["Do A"],
+		"criteria": {"c5": {"action": "keep"}},
+		"deferred_cases": [{"label": "case-b", "title": "Do B", "case_text": "Handle B."}],
+		"remaining_followup": {"label": "rest", "title": "Remaining cases", "case_text": "Handle remaining cases."},
+		"requires_candidate_change": false
+	}`
+	var am Amendment
+	var settled SplitCall
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		var err error
+		am, err = RecordAmendment(ctx, tx, AmendmentInput{
+			ItemID:      itemID,
+			DesignRunID: "design-1",
+			Statement:   []byte(stmt),
+			At:          t0.Add(2 * time.Minute),
+		})
+		if err != nil {
+			return err
+		}
+		settled, err = MarkSplitCallAmended(ctx, tx, itemID, "design-1", am.AmendmentID, t0.Add(2*time.Minute))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if settled.Status != SplitCallStatusAmended || settled.AmendmentID != am.AmendmentID || settled.DesignRunID != "design-1" || settled.LastRejectionReason != "" {
+		t.Fatalf("unexpected settled split call: %+v", settled)
+	}
+
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		p, err := PendingSplitCall(r, itemID)
+		if err != nil || p != nil {
+			t.Fatalf("expected no pending split call, got %+v, %v", p, err)
+		}
+		calls, err := ReadSplitCalls(r, itemID)
+		if err != nil || len(calls) != 1 {
+			t.Fatalf("calls = %+v, %v", calls, err)
+		}
+		if calls[0].Status != SplitCallStatusAmended || calls[0].AmendmentID != am.AmendmentID || calls[0].LastRejectionReason != "" {
+			t.Fatalf("unexpected stored call: %+v", calls[0])
+		}
+		donors, err := ReadSplitDonorRefs(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(donors) != 1 || donors[0].Status != SplitCallStatusAmended || donors[0].ItemID != itemID {
+			t.Fatalf("expected amended split call to protect donor ref, got %+v", donors)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
