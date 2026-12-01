@@ -7,7 +7,7 @@ summary: "The unfinished work on tillr, in the order it should be done and why: 
 
 # Roadmap — tillr
 
-**Reconciled:** 2026-11-24, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
+**Reconciled:** 2026-11-30, against the tree and `uvx vantage-check index --roadmap docs/tillr/roadmap.md`.
 
 This page holds unfinished work and its order. Each linked design owns its own state, next step
 and questions; work with no design has its only home here, with its outcome, reason and
@@ -30,6 +30,49 @@ The first rule that separates two entries decides. Document order is priority or
 3. **A substrate outranks what sits on it.** A clone that cannot build or test is the lowest
    substrate there is, so that work is first.
 4. **Ties break toward the smaller change.**
+
+## Open decisions that block entries
+
+Each question is stated, with its options, in the document that owns it. This list says only
+which entry waits. A question that blocks nothing yet is reached through its design's link below.
+
+| Decision | Owner of the question | Blocks |
+| :--- | :--- | :--- |
+| Whether candidates keep landing while a heavy check is red on the trunk | [`OQ-TRM1`](../design/trunk-repair-on-moving-trunk.md#OQ-TRM1) | Task `s3` of entry 12; tasks `s1` and `s2` do not wait |
+| Whether a closed blocker releases the items it blocks | [`OQ-IP5`](../design/tillr-idea-pipeline.md#OQ-IP5) | Closing-blocker release on `blocked_by` items in entry 48 |
+| Whether an operator may edit the saved words of a set of open items in one command | [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) | Multi-item operator request-word edits in entry 43; slices 1 to 8 do not wait |
+| Automatic red-trunk rescue entry, default express intake during a rescue, and post-filing lane-class edits, plus releasing queue rescue from the [Icebox](#icebox) (itself the owner's step) | [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](../design/tillr-queue-rescue.md#OQ-QR2) and [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step; once placed, four slices wait on no question and the remaining slices wait on [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](../design/tillr-queue-rescue.md#OQ-QR2) and [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) |
+| Whether a program may repair its own stuck state, what tillr does with no ordered work left, and which seat takes the operator's judgments | [`OQ-OD1`](../design/operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](../design/operator-decisions-inside-tillr.md#OQ-OD2) and [`OQ-OD3`](../design/operator-decisions-inside-tillr.md#OQ-OD3) | Three slices of entry 30 |
+| What a repository may declare: landing steps, item kinds, or both, and in which file | [`OQ-RL1`](../design/tillr-repository-landing-steps-and-item-kinds.md#OQ-RL1) | Entries 3, 4 and 48 |
+| The five build slices for bringing the fast gate back under its forty-second median (in the [Icebox](#icebox) although the design says it needs no ruling; the only step is the owner releasing them) | [Five build slices](../design/fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget) | Tasks `fgs1` to `fgs5` in the [Icebox](#icebox); the only step is the owner releasing them |
+| How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
+| How the landing judge weighs a recorded bypass | [`OQ-LS5`](../design/tillr-lane-shims.md#OQ-LS5) | The last slice of entry 22 |
+| Whether a run inside a lane may record evidence the gate trusts | [`OQ-ER1`](../design/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) | Entry 23 |
+| How a closed backend is probed, and where a failed probe is routed | [`OQ-BP1`](../design/tillr-closed-backend-probe.md#OQ-BP1) to [`OQ-BP3`](../design/tillr-closed-backend-probe.md#OQ-BP3) | Entry 29 |
+| Who may drop an ended-item save absent from trunk, what happens when untracked files exceed the save bound, and whether idle ended-item lanes save-and-reset or hold | [`OQ-EW1`](../design/tillr-ended-item-saves.md#OQ-EW1) to [`OQ-EW3`](../design/tillr-ended-item-saves.md#OQ-EW3) | The ended-item-saves part of entry 30 |
+| Whether a blind non-owner filing holds on the operator first or goes to the owner, and who moves an operator hold when unattended | [`OQ-SDC1`](../design/tillr-settled-decision-conflicts.md#OQ-SDC1), [`OQ-SDC2`](../design/tillr-settled-decision-conflicts.md#OQ-SDC2) | The later slices of entry 31 |
+| Accepted ten-lane `/tmp` ceiling and mount cap, and whether workspace-backed check and suite scratch moves to `tmpfs` | [`OQ-WT1`](../design/workspace-tmpfs-scratch.md#OQ-WT1), [`OQ-WT2`](../design/workspace-tmpfs-scratch.md#OQ-WT2) | Slices 5 and 6 of entry 32 |
+| Which fallbacks are kept | [`OQ-FB1`](../design/tillr-fallback-inventory.md#OQ-FB1) to [`OQ-FB8`](../design/tillr-fallback-inventory.md#OQ-FB8) | Entry 34 |
+| Whether a worker's `seat` obstacle still moves an item to a stronger model | [`OQ-JL5`](../design/tillr-judge-and-lifecycle.md#OQ-JL5) | Part of entry 35; the removal does not wait |
+| Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slice of entry 43 |
+| What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 45 |
+| Whether this repository's queue still accepts a bare `tillr item apply` once the missing-block triage route is deleted | [`OQ-IN1`](../design/tillr-intake-paths.md#OQ-IN1) | The last slice of entry 49 |
+| Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 50 |
+| Where the companion-plan rulebook belongs | [`OQ-RJ5`](../design/tillr-review-rules.md#OQ-RJ5) | Part of entry 55 |
+| Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 57 |
+| How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 58 |
+| Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 60 |
+| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 70 |
+| Whether a Go package may be the contract between two utilities, and how store-only readiness and history-waiting views obtain the planner's answer | [`OQ-UC1`](../design/tillr-utility-contracts.md#OQ-UC1), [`OQ-UC2`](../design/tillr-utility-contracts.md#OQ-UC2) | The later slices of entry 71 |
+| How tillr builds from Git | [`OQ-SH4`](../design/tillr-selfhosted-build.md#OQ-SH4) | Entry 72 |
+| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 77 |
+| Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
+
+[Declared state machines for tillr](../design/tillr-state-machines.md) blocks no entry below. Its
+open questions on what a fault stops ([`OQ-TSM3`](../design/tillr-state-machines.md#OQ-TSM3)) and
+whether a state machine's invariant runs automatically at commit
+([`OQ-TSM4`](../design/tillr-state-machines.md#OQ-TSM4)) take their place in this order here, after
+the table.
 
 ## 1. A clone that builds and tests
 
@@ -486,45 +529,8 @@ Last because it changes how tillr is delivered and nothing about what it does.
 
 79. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
     keeps, overturns or reopens the decisions a designer made. It is last in build order because
-    it builds nothing; its questions are first under the heading below.
-
-## Open decisions that block entries
-
-Each question is stated, with its options, in the document that owns it. This list says only
-which entry waits. A question that blocks nothing yet is reached through its design's link above.
-
-| Decision | Owner of the question | Blocks |
-| :--- | :--- | :--- |
-| How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| What a repository may declare: landing steps, item kinds, or both, and in which file | [`OQ-RL1`](../design/tillr-repository-landing-steps-and-item-kinds.md#OQ-RL1) | Entries 3, 4 and 48 |
-| Whether a run inside a lane may record evidence the gate trusts | [`OQ-ER1`](../design/tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1) | Entry 23 |
-| How the landing judge weighs a recorded bypass | [`OQ-LS5`](../design/tillr-lane-shims.md#OQ-LS5) | The last slice of entry 22 |
-| Which fallbacks are kept | [`OQ-FB1`](../design/tillr-fallback-inventory.md#OQ-FB1) to [`OQ-FB8`](../design/tillr-fallback-inventory.md#OQ-FB8) | Entry 34 |
-| Whether a worker's `seat` obstacle still moves an item to a stronger model | [`OQ-JL5`](../design/tillr-judge-and-lifecycle.md#OQ-JL5) | Part of entry 35; the removal does not wait |
-| How a closed backend is probed, and where a failed probe is routed | [`OQ-BP1`](../design/tillr-closed-backend-probe.md#OQ-BP1) to [`OQ-BP3`](../design/tillr-closed-backend-probe.md#OQ-BP3) | Entry 29 |
-| Whether a program may repair its own stuck state, what tillr does with no ordered work left, and which seat takes the operator's judgments | [`OQ-OD1`](../design/operator-decisions-inside-tillr.md#OQ-OD1) to [`OQ-OD3`](../design/operator-decisions-inside-tillr.md#OQ-OD3) | Three slices of entry 30 |
-| Who may drop an ended-item save absent from trunk, what happens when untracked files exceed the save bound, and whether idle ended-item lanes save-and-reset or hold | [`OQ-EW1`](../design/tillr-ended-item-saves.md#OQ-EW1) to [`OQ-EW3`](../design/tillr-ended-item-saves.md#OQ-EW3) | The ended-item-saves part of entry 30 |
-| Whether a blind non-owner filing holds on the operator first or goes to the owner, and who moves an operator hold when unattended | [`OQ-SDC1`](../design/tillr-settled-decision-conflicts.md#OQ-SDC1), [`OQ-SDC2`](../design/tillr-settled-decision-conflicts.md#OQ-SDC2) | The later slices of entry 31 |
-| Accepted ten-lane `/tmp` ceiling and mount cap, and whether workspace-backed check and suite scratch moves to `tmpfs` | [`OQ-WT1`](../design/workspace-tmpfs-scratch.md#OQ-WT1), [`OQ-WT2`](../design/workspace-tmpfs-scratch.md#OQ-WT2) | Slices 5 and 6 of entry 32 |
-| Limits and priority among concurrent test processes | [`OQ-GTC1`](../design/gate-test-capacity.md#OQ-GTC1) to [`OQ-GTC4`](../design/gate-test-capacity.md#OQ-GTC4) | Entry 11 |
-| Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slices of entry 43 |
-| Whether this repository's queue still accepts a bare `tillr item apply` once the missing-block triage route is deleted | [`OQ-IN1`](../design/tillr-intake-paths.md#OQ-IN1) | The last slice of entry 49 |
-| What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 45 |
-| What tillr does with unmarked prose questions in a design, and whether `SKETCH` and `draft` designs with open questions stay held before planning | [`OQ-PSH1`](../design/tillr-per-step-question-holds.md#OQ-PSH1), [`OQ-PSH2`](../design/tillr-per-step-question-holds.md#OQ-PSH2) | Unmarked-question and draft-boundary slices of entry 46; marked-question per-step holds do not wait |
-| Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 50 |
-| Where the companion-plan rulebook belongs | [`OQ-RJ5`](../design/tillr-review-rules.md#OQ-RJ5) | Part of entry 55 |
-| Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 57 |
-| How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 58 |
-| Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 60 |
-| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 70 |
-| Whether a Go package may be the contract between two utilities, and how store-only readiness and history-waiting views obtain the planner's answer | [`OQ-UC1`](../design/tillr-utility-contracts.md#OQ-UC1), [`OQ-UC2`](../design/tillr-utility-contracts.md#OQ-UC2) | The later slices of entry 71 |
-| How tillr builds from Git | [`OQ-SH4`](../design/tillr-selfhosted-build.md#OQ-SH4) | Entry 72 |
-| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 77 |
-| Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
-
-[Declared state machines for tillr](../design/tillr-state-machines.md) blocks no entry above. Its
-questions on who authorizes a change to an item's allowed paths, and on what a fault quarantines,
-take their place in this order here, after the table.
+    it builds nothing; its questions are listed in
+    [Open decisions that block entries](#open-decisions-that-block-entries) above.
 
 ## Icebox
 
