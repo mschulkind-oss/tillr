@@ -24,8 +24,6 @@ func TestHeavyCulpritSearchLogsEachReplayAsItEnds(t *testing.T) {
 	if err != nil || fault || reason != "" || firstRed != culprit {
 		t.Fatalf("FindFirstRed = (%q, %v, %q, %v), want (%q, false, \"\", nil)", firstRed, fault, reason, err, culprit)
 	}
-	run.Checks[0].FirstRedLanding = firstRed
-	h.loop.reportHeavyRun(ctx, run)
 	log := h.report.String()
 	want := []string{
 		"loop: heavy unit failed at tip " + shortSHA(tip) + "; searching for the first red commit since green " + shortSHA(h.base),
@@ -33,8 +31,6 @@ func TestHeavyCulpritSearchLogsEachReplayAsItEnds(t *testing.T) {
 		"loop: heavy unit at " + shortSHA(h.base) + ": green after",
 		"loop: heavy unit replaying at " + shortSHA(culprit) + " (the last of 1 candidate commits since green)",
 		"loop: heavy unit at " + shortSHA(culprit) + ": red after",
-		"loop: heavy run red at",
-		"loop: heavy unit first red landing " + shortSHA(culprit),
 	}
 	last := -1
 	for _, line := range want {

@@ -309,7 +309,7 @@ func TestHeavyProofLinksMatchingCheckAndFilesFixerForUnmatchedCheck(t *testing.T
 	}
 }
 
-func TestHeavyProofSingleRedCommitStillFilesFixer(t *testing.T) {
+func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T) {
 	ctx := context.Background()
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
@@ -338,16 +338,17 @@ func TestHeavyProofSingleRedCommitStillFilesFixer(t *testing.T) {
 		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
 		cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard},
 	}
-	if err := l.fixHeavyChecks(ctx, red, []HeavyCheck{{CheckID: "unit", Result: "fail", FirstRedLanding: red, Reads: []string{"value"}}}); err != nil {
+	if err := l.startHeavy(ctx, red); err != nil {
 		t.Fatal(err)
 	}
+	l.heavyWG.Wait()
 
-	fixers := readFixerItems(t, s)
-	if len(fixers) != 1 || fixers[0] != TrunkFixerID(red) {
-		t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(red))
+	if fixers := readFixerItems(t, s); len(fixers) != 0 {
+		t.Fatalf("fixers=%v, want none", fixers)
 	}
-	if links := readLinkedFailures(t, s); len(links) != 0 {
-		t.Fatalf("links=%+v, want none", links)
+	links := readLinkedFailures(t, s)
+	if len(links) != 1 || links[0].ObjectID != "item-request-unit" || links[0].Payload.RedSHA != red || links[0].Payload.CheckID != "unit" || links[0].Payload.MatchedName != "unit" {
+		t.Fatalf("links=%+v, want 1 link to item-request-unit at %s", links, shortSHA(red))
 	}
 }
 

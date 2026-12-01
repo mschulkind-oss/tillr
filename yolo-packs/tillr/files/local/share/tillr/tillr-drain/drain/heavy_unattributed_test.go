@@ -218,7 +218,7 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 			return nil, err
 		}
 		if only != "" {
-			return []HeavyCheck{{CheckID: only, Result: "fail", LogPath: logSecond, LogRef: logSecond}}, nil
+			return []HeavyCheck{{CheckID: only, Result: "pass"}}, nil
 		}
 		switch head {
 		case first:
@@ -249,10 +249,10 @@ func TestHeavyDeferredGateFaultFilesTrunkFixerInStore(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("reading filed fixer: %v", err)
 	}
-	if count != 1 || id != TrunkFixerID(first) {
-		t.Fatalf("fixers count=%d id=%q, want 1 item %q", count, id, TrunkFixerID(first))
+	if count != 1 || id != TrunkFixerID(second) {
+		t.Fatalf("fixers count=%d id=%q, want 1 item %q", count, id, TrunkFixerID(second))
 	}
-	if !strings.Contains(text, checkID) || !strings.Contains(text, logFirst) {
+	if !strings.Contains(text, checkID) || !strings.Contains(text, logSecond) {
 		t.Fatalf("fixer %s criteria missing check or log: %q", id, text)
 	}
 }

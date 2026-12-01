@@ -2,7 +2,6 @@ package drain
 
 import (
 	"context"
-	"os"
 	"reflect"
 	"slices"
 	"testing"
@@ -20,12 +19,17 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			base := heavyGit(t, root, "rev-parse", TrunkRef)
 			heavyGit(t, root, "update-ref", GreenRef, base)
 			tip := heavyCommit(t, root, "red")
+			var tip2 string
 			entered, release := make(chan struct{}), make(chan struct{})
 			var calls []string
 			judge := func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 				sha := heavyGit(t, dir, "rev-parse", "HEAD")
 				calls = append(calls, only+":"+sha)
-				if (hold == "proof" && only == "") || (hold == "replay" && only != "" && sha == tip) {
+				if hold == "replay" && only == "" && sha == tip && tip2 == "" {
+					// Advance trunk while the proof of tip runs so RetainRedRepairs replays at tip2.
+					tip2 = heavyCommit(t, root, "advanced")
+				}
+				if (hold == "proof" && only == "") || (hold == "replay" && only != "" && sha == tip2) {
 					close(entered)
 					select {
 					case <-release:
@@ -34,7 +38,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 					}
 				}
 				result := "fail"
-				if sha == base {
+				if sha == base || (hold == "replay" && sha == tip2) {
 					result = "pass"
 				}
 				return []HeavyCheck{{CheckID: "unit", Result: result}}, nil
@@ -45,41 +49,24 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if hold == "proof" {
-				if err := h.l.startHeavy(ctx, tip); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				if err := os.MkdirAll(dir, 0755); err != nil {
-					t.Fatal(err)
-				}
-				r := heavyFixture(t, root, judge)
-				r.Store = h.l.cfg.Store
-				findDone := make(chan error, 1)
-				go func() {
-					_, _, _, ferr := r.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: "unit", Result: "fail"})
-					findDone <- ferr
-				}()
-				defer func() {
-					if r.Lock != nil {
-						r.Lock.Close()
-					}
-				}()
-				awaitRestartTest(t, entered, "live "+hold)
-				request := h.request(t, 1)[0]
-				handled, stop, err := h.l.gateRestart(ctx, &LoopResult{})
-				if err != nil || !handled || stop != StopRestarted || h.execed == nil {
-					t.Fatalf("replacement during live %s = %v, %q, %v (execed=%v); want immediate replacement", hold, handled, stop, err, h.execed)
-				}
-				close(release)
-				if ferr := <-findDone; ferr != nil {
-					t.Fatalf("FindFirstRed: %v", ferr)
-				}
-				wantOld := []string{"unit:" + base, "unit:" + tip}
+			if err := h.l.startHeavy(ctx, tip); err != nil {
+				t.Fatal(err)
+			}
+
+			awaitRestartTest(t, entered, "live "+hold)
+			request := h.request(t, 1)[0]
+			handled, stop, err := h.l.gateRestart(ctx, &LoopResult{})
+			if err != nil || !handled || stop != StopRestarted || h.execed == nil {
+				t.Fatalf("replacement during live %s = %v, %q, %v (execed=%v); want immediate replacement", hold, handled, stop, err, h.execed)
+			}
+			close(release)
+			h.l.heavyWG.Wait()
+			if hold == "replay" {
+				wantOld := []string{":" + tip, "unit:" + tip2}
 				if !reflect.DeepEqual(calls, wantOld) {
 					t.Fatalf("old image calls=%v want=%v", calls, wantOld)
 				}
-				if red, ok := readHeavyReplay(dir, base, "unit"); red || !ok {
+				if red, ok := readHeavyReplay(dir, tip2, "unit"); red || !ok {
 					t.Fatal("finished replay was not recorded")
 				}
 				r2 := heavyFixture(t, root, func(context.Context, string, string) ([]HeavyCheck, error) {
@@ -99,21 +86,12 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 				if ans := h.answer(t, request.ID); ans.Answer != restart.AnswerRestarted {
 					t.Fatalf("restart answer = %+v, want %q", ans, restart.AnswerRestarted)
 				}
-				firstRed, fault, reason, err := r2.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, HeavyCheck{CheckID: "unit", Result: "fail"})
-				if err != nil || fault || firstRed != tip {
-					t.Fatalf("FindFirstRed after restart = (%q, %v, %q, %v); want (%s, false, \"\", nil)", firstRed, fault, reason, err, tip)
+				red, err := r2.Replay(ctx, tip2, "unit", "after restart")
+				if err != nil || red {
+					t.Fatalf("Replay after restart = (%v, %v); want (false, nil)", red, err)
 				}
 				return
 			}
-
-			awaitRestartTest(t, entered, "live "+hold)
-			request := h.request(t, 1)[0]
-			handled, stop, err := h.l.gateRestart(ctx, &LoopResult{})
-			if err != nil || !handled || stop != StopRestarted || h.execed == nil {
-				t.Fatalf("replacement during live %s = %v, %q, %v (execed=%v); want immediate replacement", hold, handled, stop, err, h.execed)
-			}
-			close(release)
-			h.l.heavyWG.Wait()
 			wantOld := []string{":" + tip}
 			if !reflect.DeepEqual(calls, wantOld) {
 				t.Fatalf("old image calls=%v want=%v", calls, wantOld)
@@ -155,7 +133,7 @@ func TestHeavyReplacementKeepsProofAndReplayResults(t *testing.T) {
 	}
 }
 
-func TestRedProofFinishesAttributionBeforePendingRestartAndNextLoopReusesReplays(t *testing.T) {
+func TestRedProofFinishesBeforePendingRestartAndFindFirstRedReusesReplays(t *testing.T) {
 	h := newRestartHarness(t, []byte("replacement"), func(context.Context, string) error { return nil }, "")
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()

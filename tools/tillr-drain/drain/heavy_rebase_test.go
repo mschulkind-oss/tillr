@@ -66,7 +66,7 @@ func TestHeavyNamesRebaseOfMainWhenLandedShaChanged(t *testing.T) {
 			t.Fatalf("report lacks %q:\n%s", want, report)
 		}
 	}
-	if strings.Contains(report, "has no landing record; not reverting automatically") {
+	if strings.Contains(report, "no landing record names commit") {
 		t.Fatalf("a rebased commit was reported as unrecorded:\n%s", report)
 	}
 }

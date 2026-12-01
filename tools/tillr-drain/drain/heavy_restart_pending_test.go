@@ -663,7 +663,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"unit","result":
 	}
 }
 
-func TestDetachedHeavyProofSurvivesExecDuringSearchFirstRed(t *testing.T) {
+func TestDetachedHeavyProofSurvivesExecDuringJudgeTip(t *testing.T) {
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")

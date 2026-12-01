@@ -85,7 +85,7 @@ func TestHeavyLandingTriggersDoNotReadOrWriteRollingWatermark(t *testing.T) {
 		t.Fatalf("retired row changed: %s %d", watermark, count)
 	}
 }
-func TestHeavyFilesOneFixerAgainstTheFirstRedLanding(t *testing.T) {
+func TestHeavyFilesOneFixerAgainstTheTip(t *testing.T) {
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	red := heavyCommit(t, root, "bad")
