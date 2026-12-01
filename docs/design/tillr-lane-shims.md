@@ -266,17 +266,17 @@ This design inherits the owner's settled rulings in [the decision provenance rev
 
 ## Open Questions
 
-1. 💬 **OQ-LS5: How should the landing judge weigh a recorded bypass?**
+1. 💬 **OQ-LS5: How should the landing judge weigh a recorded shim bypass?**
 
-   Reading each bypass and its reason at landing is settled ([OQ-LS1](#OQ-LS1)), and `stageJudge` / `evaluatorCandidate` can surface every `shim.bypass` entry in `## Recorded shim bypasses`. What rule should govern the judge's verdict when that list is non-empty?
+   When a lane worker hits a command guard and uses a one-off override (a shim bypass) with a written reason, the runner logs that override and passes it to the landing judge. An earlier ruling settled that the judge reads every override and its reason, rather than banning overrides outright. Now we need to decide what rule governs the judge's verdict and landing approval when a candidate's run includes an override.
 
-   - **A — Case-by-case judgment with required acknowledgement when a bypass occurred.** The judge evaluates each `(tool, rule, argv, reason)` alongside the diff and criteria, returns `not-done` if a bypass was gratuitous, unsafe, or masked a defect, and includes a top-level `bypass_review` note on `JudgeOutput` whenever `shim.bypass` entries exist so `CheckJudge` confirms the judge did not overlook them.
-   - **B — Case-by-case context only, with no validator field on `JudgeOutput`.** The judge reads `## Recorded shim bypasses` and weighs them in its ordinary criterion verdicts without an extra required field in `CheckJudge`.
-   - **C — Hold for operator or whale clearance whenever any `shim.bypass` occurred.** Even after a passing judge verdict, any candidate whose attempt recorded a `shim.bypass` holds before landing until the operator or whale reviews the reason and clears it.
+   - **A — Case-by-case review with required acknowledgment.** The landing judge evaluates each override and its written reason alongside the code changes, rejects the candidate if the override was unnecessary, unsafe, or hid a bug, and records an explicit review note confirming it checked the overrides. This lets justified overrides land unattended while preventing the judge from overlooking them.
+   - **B — Case-by-case review with no required acknowledgment.** The landing judge reads the list of overrides and weighs them inside its normal pass-or-fail checks, with no extra confirmation step. This keeps the judge's output simpler, though an override could be missed without an explicit check.
+   - **C — Hold for human or coordinator approval.** Even if the landing judge passes the candidate, any run that used an override pauses before landing until the operator or coordinating session reviews the reason and clears it. This gives strict oversight on every override, at the cost of blocking unattended landing whenever one is used.
 
-   <!-- vantage: question id=OQ-LS5 leaning="A — lets legitimate, well-explained bypasses land unattended while CheckJudge guarantees the judge explicitly reviewed every recorded bypass and returns not-done to the warm worker session when a bypass was unjustified." -->
+   <!-- vantage: question id=OQ-LS5 leaning="A (Case-by-case review with required acknowledgment) — lets justified overrides land unattended while ensuring the judge explicitly reviews every override and sends unjustified ones back to the worker." -->
 
-   _Leaning:_ A — lets legitimate, well-explained bypasses land unattended while `CheckJudge` guarantees the judge explicitly reviewed every recorded bypass and returns `not-done` to the warm worker session when a bypass was unjustified.
+   _Leaning:_ A (Case-by-case review with required acknowledgment) — lets justified overrides land unattended while ensuring the judge explicitly reviews every override and sends unjustified ones back to the worker.
 
    **Answer:**
 
