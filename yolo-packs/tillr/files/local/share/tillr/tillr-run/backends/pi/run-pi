@@ -226,9 +226,16 @@ fi
 # and their briefs do not name a lane worktree target.
 goal_base=
 target_kind=$(sed -n 's/^- \*\*Target:\*\* .* (\(.*\))$/\1/p' "$brief" | head -n 1)
-if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] && [ -r "$(lane_path "$brief" base_sha)" ] &&
+if [ -z "${TILLR_READ_ONLY_GROUP:-}" ] && [ "$target_kind" = "lane worktree" ] &&
     ! grep -Eq '^Run only node .+ on the .+ seat; access: read_only\.$' "$brief"; then
-    goal_base=$(tr -d ' \n' <"$(lane_path "$brief" base_sha)")
+    base_sha_file=$(lane_path "$brief" base_sha)
+    if [ ! -r "$base_sha_file" ]; then
+        refuse "writer run requires a readable base_sha file at '$base_sha_file'"
+    fi
+    goal_base=$(tr -d ' \n' <"$base_sha_file")
+    if [ -z "$goal_base" ]; then
+        refuse "writer run requires a non-empty base_sha in '$base_sha_file'"
+    fi
 fi
 unset TILLR_CALL_SUSPENDS
 if [ -n "$goal_base" ]; then
@@ -325,7 +332,9 @@ try {
         [ -f "$extension" ] && set -- "$@" -e "$extension"
     done
     for package in pi-subagents pi-background-tasks; do
-        [ -d "$agent_dir/yolo-patched/$package" ] && set -- "$@" -e "$agent_dir/yolo-patched/$package"
+        pkg_dir="$agent_dir/yolo-patched/$package"
+        [ -d "$pkg_dir" ] || refuse "trimmed worker requires package directory '$pkg_dir'"
+        set -- "$@" -e "$pkg_dir"
     done
     # The target's own copy, which is the lane's tree, not the trunk's.
     if [ -r AGENTS.md ]; then
@@ -339,44 +348,54 @@ else
         for extension in "$agent_dir"/extensions/*.ts "$agent_dir"/extensions/*.js; do
             [ -f "$extension" ] && set -- "$@" -e "$extension"
         done
-        if command -v node >/dev/null 2>&1; then
-            _pi_bin=${PI_HARNESS_BIN:-$(command -v pi 2>/dev/null || true)}
-            _old_ifs=$IFS
-            IFS='
+        command -v node >/dev/null 2>&1 || refuse "read-only pi run requires 'node' binary to resolve extensions from '$agent_dir'"
+        _pi_bin=${PI_HARNESS_BIN:-$(command -v pi 2>/dev/null || true)}
+        _old_ifs=$IFS
+        IFS='
 '
-            set -f
-            for _pkg_ext in $(node -e '
+        set -f
+        _pkg_list=$(node -e '
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const agentDir = process.argv[1], piBin = process.argv[2];
 const settingsPath = path.join(agentDir, "settings.json");
+if (!fs.existsSync(settingsPath) || !fs.statSync(settingsPath).isFile()) {
+  console.error("missing settings file: " + settingsPath);
+  process.exit(2);
+}
+let data;
 try {
-  if (fs.statSync(settingsPath).isFile()) {
-    const data = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    for (const entry of data.packages || []) {
-      if (typeof entry !== "string") continue;
-      if (entry.startsWith("~/.pi/agent/yolo-patched/")) {
-        const pkg = entry.slice("~/.pi/agent/yolo-patched/".length);
-        const target = path.join(agentDir, "yolo-patched", pkg);
-        if (fs.existsSync(target)) console.log(target);
-      } else if (entry.startsWith("npm:")) {
-        const rest = entry.slice("npm:".length);
-        let pkg;
-        if (rest.startsWith("@") && rest.includes("/")) {
-          const i = rest.indexOf("/");
-          pkg = rest.slice(0, i + 1) + rest.slice(i + 1).split("@", 1)[0];
-        } else {
-          pkg = rest.split("@", 1)[0];
-        }
-        const target = path.join(agentDir, "npm", "node_modules", pkg);
-        if (fs.existsSync(target)) console.log(target);
-      } else if (fs.existsSync(entry)) {
-        console.log(entry);
-      }
+  data = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+} catch (err) {
+  console.error("unreadable or invalid settings file " + settingsPath + ": " + err.message);
+  process.exit(2);
+}
+for (const entry of data.packages || []) {
+  if (typeof entry !== "string") continue;
+  let target;
+  if (entry.startsWith("~/.pi/agent/yolo-patched/")) {
+    const pkg = entry.slice("~/.pi/agent/yolo-patched/".length);
+    target = path.join(agentDir, "yolo-patched", pkg);
+  } else if (entry.startsWith("npm:")) {
+    const rest = entry.slice("npm:".length);
+    let pkg;
+    if (rest.startsWith("@") && rest.includes("/")) {
+      const i = rest.indexOf("/");
+      pkg = rest.slice(0, i + 1) + rest.slice(i + 1).split("@", 1)[0];
+    } else {
+      pkg = rest.split("@", 1)[0];
     }
+    target = path.join(agentDir, "npm", "node_modules", pkg);
+  } else {
+    target = entry;
   }
-} catch {}
+  if (!fs.existsSync(target)) {
+    console.error("missing package directory: " + target);
+    process.exit(2);
+  }
+  console.log(target);
+}
 const distCandidates = [];
 if (piBin) {
   try {
@@ -402,25 +421,38 @@ if (piBin) {
   } catch {}
 }
 distCandidates.push(path.join(os.homedir(), ".local/share/pi-fork/node_modules/@earendil-works/pi-coding-agent/dist/extensions"));
+let foundDist = false;
 for (const cand of distCandidates) {
   try {
     if (fs.statSync(cand).isDirectory()) {
+      foundDist = true;
       for (const name of ["llama", "codemode", "tool-search", "mcp"]) {
         const idx = path.join(cand, name, "index.js");
-        if (fs.existsSync(idx) && fs.statSync(idx).isFile()) console.log(idx);
+        if (!fs.existsSync(idx) || !fs.statSync(idx).isFile()) {
+          console.error("missing built-in extension: " + idx);
+          process.exit(2);
+        }
+        console.log(idx);
       }
       break;
     }
   } catch {}
 }
-' "$agent_dir" "$_pi_bin"
-            ); do
-                [ -n "$_pkg_ext" ] && set -- "$@" -e "$_pkg_ext"
-            done
+if (!foundDist) {
+  console.error("missing built-in extension directory (searched: " + distCandidates.join(", ") + ")");
+  process.exit(2);
+}
+' "$agent_dir" "$_pi_bin") || {
             set +f
             IFS=$_old_ifs
-            unset _pi_bin _old_ifs _pkg_ext
-        fi
+            refuse "cannot resolve pi extensions from '$agent_dir'"
+        }
+        for _pkg_ext in $_pkg_list; do
+            [ -n "$_pkg_ext" ] && set -- "$@" -e "$_pkg_ext"
+        done
+        set +f
+        IFS=$_old_ifs
+        unset _pi_bin _old_ifs _pkg_ext _pkg_list
     fi
 fi
 

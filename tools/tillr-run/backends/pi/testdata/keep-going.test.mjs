@@ -236,3 +236,43 @@ test("no_change settles on allowed single-worker brief and nudges missing fields
 	assert.equal(disallowed.action, "continue");
 	assert.match(disallowed.message, /not allowed/);
 });
+
+test("isReadOnlyBrief refuses unreadable brief and readTree surfaces git errors without settling", async (t) => {
+	assert.throws(() => isReadOnlyBrief("/nonexistent/brief.md"));
+
+	const prevBase = process.env.TILLR_GOAL_BASE;
+	const prevSuspends = process.env.TILLR_CALL_SUSPENDS;
+	const prevBrief = process.env.BOARD_DRAIN_BRIEF;
+	const prevRO = process.env.TILLR_READ_ONLY_GROUP;
+	t.after(() => {
+		if (prevBase === undefined) delete process.env.TILLR_GOAL_BASE; else process.env.TILLR_GOAL_BASE = prevBase;
+		if (prevSuspends === undefined) delete process.env.TILLR_CALL_SUSPENDS; else process.env.TILLR_CALL_SUSPENDS = prevSuspends;
+		if (prevBrief === undefined) delete process.env.BOARD_DRAIN_BRIEF; else process.env.BOARD_DRAIN_BRIEF = prevBrief;
+		if (prevRO === undefined) delete process.env.TILLR_READ_ONLY_GROUP; else process.env.TILLR_READ_ONLY_GROUP = prevRO;
+	});
+
+	process.env.TILLR_GOAL_BASE = "base";
+	delete process.env.TILLR_CALL_SUSPENDS;
+	delete process.env.BOARD_DRAIN_BRIEF;
+	delete process.env.TILLR_READ_ONLY_GROUP;
+
+	const handlers = {};
+	keepGoing({
+		on(name, fn) { handlers[name] = fn; },
+		async exec(_cmd, args) {
+			if (args[1] === "git rev-parse HEAD") return { code: 128, stdout: "", stderr: "fatal: not a git repository" };
+			return { code: 0, stdout: "" };
+		},
+	});
+	const end = async (text) => {
+		handlers.agent_end({ messages: [{ role: "assistant", content: text, stopReason: "stop" }] });
+		return handlers.agent_before_settle({ entries: [], outcome: "completed" });
+	};
+	const first = await end("RESULT: done");
+	assert.equal(first.continue, true);
+	assert.match(first.entries.at(-1).content, /fatal: not a git repository/);
+
+	const second = await end("RESULT: done");
+	assert.equal(second.continue, true);
+	assert.match(second.entries.at(-1).content, /fatal: not a git repository/);
+});

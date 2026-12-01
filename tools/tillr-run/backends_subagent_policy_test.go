@@ -31,8 +31,9 @@ func stagePolicyLane(t *testing.T, policy bool) (lane, worktree string) {
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		"brief.md": filledBrief(t, worktree+" (lane worktree)"),
-		"base_sha": "0000000000000000000000000000000000000000\n",
+		"brief.md":       filledBrief(t, worktree+" (lane worktree)"),
+		"base_sha":       "0000000000000000000000000000000000000000\n",
+		"brace-literals": "0\n",
 	}
 	if policy {
 		files["subagent-policy.json"] = stagedSubagentPolicy
@@ -68,6 +69,11 @@ func TestPiAdapterSubagentPolicyAndDesignSkills(t *testing.T) {
 		settings := filepath.Join(agentDir, "settings.json")
 		if err := os.WriteFile(settings, []byte("{}\n"), 0o644); err != nil {
 			t.Fatal(err)
+		}
+		for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+			if err := os.MkdirAll(filepath.Join(agentDir, "yolo-patched", pkg), 0o755); err != nil {
+				t.Fatal(err)
+			}
 		}
 		scratchDir := filepath.Join(lane, "scratch")
 		if err := os.MkdirAll(scratchDir, 0o755); err != nil {

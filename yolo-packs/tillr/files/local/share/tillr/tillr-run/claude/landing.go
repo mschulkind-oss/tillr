@@ -883,22 +883,27 @@ func stopHook(event map[string]any, durable, base string, allowNoChange bool) (s
 		}
 	}
 	allowUnchanged := allowsUnchangedPiece()
-	state := ""
-	if head, err := headOf(cwd); err == nil {
-		if status, err := gitRun(cwd, "status", "--porcelain=v1", "--untracked-files=all"); err == nil {
-			trimmedText := strings.TrimRightFunc(text, unicode.IsSpace)
-			lastLine := trimmedText
-			if idx := strings.LastIndex(trimmedText, "\n"); idx >= 0 {
-				lastLine = trimmedText[idx+1:]
-			}
-			if allowUnchanged && head == base && status == "" && strings.TrimSpace(lastLine) == "RESULT: done" {
-				return "", nil
-			}
-			if diff, err := gitRun(cwd, "diff", "HEAD"); err == nil {
-				state = strings.Join([]string{head, status, diff}, "\x00")
-			}
-		}
+	head, err := headOf(cwd)
+	if err != nil {
+		return "", fmt.Errorf("git rev-parse HEAD failed: %w", err)
 	}
+	status, err := gitRun(cwd, "status", "--porcelain=v1", "--untracked-files=all")
+	if err != nil {
+		return "", fmt.Errorf("git status failed: %w", err)
+	}
+	trimmedText := strings.TrimRightFunc(text, unicode.IsSpace)
+	lastLine := trimmedText
+	if idx := strings.LastIndex(trimmedText, "\n"); idx >= 0 {
+		lastLine = trimmedText[idx+1:]
+	}
+	if allowUnchanged && head == base && status == "" && strings.TrimSpace(lastLine) == "RESULT: done" {
+		return "", nil
+	}
+	diff, err := gitRun(cwd, "diff", "HEAD")
+	if err != nil {
+		return "", fmt.Errorf("git diff HEAD failed: %w", err)
+	}
+	state := strings.Join([]string{head, status, diff}, "\x00")
 	mark := filepath.Join(durable, "stop-nudge")
 	sum := sha256.Sum256([]byte(state + "\x00" + text))
 	fingerprint := hex.EncodeToString(sum[:])

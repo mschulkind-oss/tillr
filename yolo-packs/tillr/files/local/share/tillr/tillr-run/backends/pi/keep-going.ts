@@ -37,6 +37,7 @@ export interface Tree {
 	status: string;
 	content: string;
 	unformatted?: string[];
+	gitError?: string;
 }
 
 export interface GoalInput {
@@ -212,13 +213,23 @@ function goalObstacleProblem(text: string, footer: Footer | undefined, committed
 }
 
 function unchangedPieceDone(allowed: boolean | undefined, footer: Footer | undefined, tree: Tree, base: string): boolean {
-	return !!allowed && footer === "done" && tree.head === base && tree.status.trim() === "";
+	return !!allowed && !tree.gitError && footer === "done" && tree.head === base && tree.status.trim() === "";
 }
 
 export function decide(input: GoalInput): GoalDecision {
 	if (input.paused) return { action: "settle", reason: "a pause was requested" };
 	if (input.outcome !== undefined && input.outcome !== "completed") return { action: "settle", reason: `the run's outcome is ${input.outcome}` };
 	if (input.stopReason !== "stop") return { action: "settle", reason: `the turn ended by ${input.stopReason ?? "no stop reason"}, not by the model` };
+	if (input.tree.gitError) {
+		const fingerprint = createHash("sha256")
+			.update(["git-error", input.tree.gitError, input.text.trim().replace(/\s+/g, " ")].join("\0"))
+			.digest("hex");
+		return {
+			action: "continue",
+			fingerprint,
+			message: `The goal check could not inspect git (${input.tree.gitError}); fix the git error before ending.`,
+		};
+	}
 	const footer = footerOf(input.text);
 	const committed = input.tree.head !== "" && input.tree.head !== input.base;
 	const clean = input.tree.status.trim() === "";
@@ -296,12 +307,7 @@ export function decide(input: GoalInput): GoalDecision {
 
 function workflowNodeSection(briefPath: string | undefined): string {
 	if (!briefPath) return "";
-	let text = "";
-	try {
-		text = readFileSync(briefPath, "utf8");
-	} catch {
-		return "";
-	}
+	let text = readFileSync(briefPath, "utf8");
 	const saved = text.search(/(?:^|\n)## Saved (?:idea|request) words \(verbatim; \d+ bytes\)\n/);
 	if (saved >= 0) text = text.slice(0, saved);
 	return /(?:^|\n)## Workflow node\n([\s\S]*?)(?=\n## |$)/.exec(text)?.[1] ?? "";
@@ -368,15 +374,22 @@ function parseFormatFindings(cmd: string[], code: number | null | undefined, std
 }
 
 async function readTree(pi: any, base?: string): Promise<Tree> {
-	const run = async (script: string, failure = "") => {
+	const runGit = async (cmd: string, script: string): Promise<{ ok: boolean; stdout: string; err: string }> => {
 		const r = await pi.exec("sh", ["-c", script]);
-		return r.code === 0 ? String(r.stdout ?? "") : failure;
+		if (r.code === 0) return { ok: true, stdout: String(r.stdout ?? ""), err: "" };
+		const detail = String(r.stderr ?? "").trim() || String(r.stdout ?? "").trim() || `exit ${r.code ?? "non-zero"}`;
+		return { ok: false, stdout: "", err: `${cmd} failed: ${detail}` };
 	};
-	const head = (await run("git rev-parse HEAD")).trim();
-	const status = await run("git status --porcelain=v1 --untracked-files=all", "git status failed");
-	// The content key: tracked changes and every untracked file's blob id, so a repeat is
-	// a tree that did not change at all, not one whose path list happens to match.
-	const content = await run("{ git diff HEAD --binary; git ls-files -o --exclude-standard -z | xargs -0 -r git hash-object --; } | git hash-object --stdin");
+	const headRes = await runGit("git rev-parse HEAD", "git rev-parse HEAD");
+	if (!headRes.ok) return { head: "", status: "", content: "", gitError: headRes.err };
+	const statusRes = await runGit("git status", "git status --porcelain=v1 --untracked-files=all");
+	if (!statusRes.ok) return { head: headRes.stdout.trim(), status: "", content: "", gitError: statusRes.err };
+	const diffRes = await runGit("git diff HEAD", "git diff HEAD --binary");
+	if (!diffRes.ok) return { head: headRes.stdout.trim(), status: statusRes.stdout, content: "", gitError: diffRes.err };
+	const contentRes = await runGit("git hash-object", "{ git diff HEAD --binary; git ls-files -o --exclude-standard -z | xargs -0 -r git hash-object --; } | git hash-object --stdin");
+	if (!contentRes.ok) return { head: headRes.stdout.trim(), status: statusRes.stdout, content: "", gitError: contentRes.err };
+	const head = headRes.stdout.trim();
+	const status = statusRes.stdout;
 	let unformatted: string[] | undefined;
 	if (base && head !== "" && head !== base && status.trim() === "") {
 		const cmd = formatCheckCommand();
@@ -385,7 +398,7 @@ async function readTree(pi: any, base?: string): Promise<Tree> {
 			unformatted = parseFormatFindings(cmd, r?.code, String(r?.stdout ?? ""), String(r?.stderr ?? ""));
 		}
 	}
-	return { head, status, content: content.trim(), unformatted };
+	return { head, status, content: contentRes.stdout.trim(), unformatted };
 }
 
 export default function keepGoing(pi: any) {
@@ -407,10 +420,27 @@ export default function keepGoing(pi: any) {
 				(event?.outcome !== undefined && event.outcome !== "completed")) return;
 			const text = textOf(last);
 			const footer = footerOf(text);
-			if (allowUnchangedPiece && footer === "done" && unchangedPieceDone(true, footer, await readTree(pi, base), base)) return;
+			if (allowUnchangedPiece && footer === "done") {
+				const tree = await readTree(pi, base);
+				if (tree.gitError) {
+					return { continue: true, entries: [...(event?.entries ?? []), {
+						type: "custom_message", customType: "tillr-goal",
+						content: `The goal check could not inspect git (${tree.gitError}); fix the git error before ending.`,
+						display: true,
+					}] };
+				}
+				if (unchangedPieceDone(true, footer, tree, base)) return;
+			}
 			let obstacle: string | undefined;
 			if (footer === "blocked" || footer === "trunk-broken") {
 				const tree = await readTree(pi, base);
+				if (tree.gitError) {
+					return { continue: true, entries: [...(event?.entries ?? []), {
+						type: "custom_message", customType: "tillr-goal",
+						content: `The goal check could not inspect git (${tree.gitError}); fix the git error before ending.`,
+						display: true,
+					}] };
+				}
 				obstacle = goalObstacleProblem(text, footer, tree.head !== "" && tree.head !== base, tree.status.trim() === "");
 				if (obstacle === "") return;
 			}

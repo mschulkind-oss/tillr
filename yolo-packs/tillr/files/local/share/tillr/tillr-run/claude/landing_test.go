@@ -598,6 +598,15 @@ func TestStopPlainStopIsNudgedOncePerState(t *testing.T) {
 	}
 }
 
+func TestStopSurfacesGitErrorsWithoutSettling(t *testing.T) {
+	nonGit := t.TempDir()
+	durable := t.TempDir()
+	_, err := stopHook(map[string]any{"cwd": nonGit}, durable, "deadbeef", false)
+	if err == nil {
+		t.Fatal("expected stopHook to return git error for non-git cwd, got nil")
+	}
+}
+
 func TestStopOnlyACleanUnchangedPieceCanFinishWithADoneReport(t *testing.T) {
 	f := newLandingFixture(t)
 	brief := filepath.Join(f.root, "brief.md")

@@ -109,7 +109,7 @@ func newCLITestLane(t *testing.T) *cliTestLane {
 	piBuilds := filepath.Join(stateDir, "pi-builds")
 	piAgent := filepath.Join(stateDir, "pi-agent")
 	claudeCfg := filepath.Join(stateDir, "claude")
-	for _, d := range []string{workDir, filepath.Join(stateDir, "captures"), piBuilds, piAgent, claudeCfg} {
+	for _, d := range []string{workDir, filepath.Join(stateDir, "captures"), piBuilds, piAgent, claudeCfg, filepath.Join(piAgent, "yolo-patched", "pi-subagents"), filepath.Join(piAgent, "yolo-patched", "pi-background-tasks")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -187,6 +187,8 @@ A reproduced no-change finding may finish with no_change.
 Call %s once the commit exists, or %s when a fact blocks the run.
 `, workDir, "`land`", "`obstacle`")
 	writeFile(t, filepath.Join(laneDir, "brief.md"), briefBody)
+	writeFile(t, filepath.Join(laneDir, "brace-literals"), "0\n")
+	writeFile(t, filepath.Join(laneDir, "base_sha"), strings.Repeat("0", 40)+"\n")
 
 	return &cliTestLane{
 		t:        t,
@@ -534,7 +536,7 @@ func TestFakeCLI(t *testing.T) {
 		}
 		quotaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"five_hour":{"utilization":25,"resets_at":"2026-11-30T15:00:00Z"},"seven_day":null}`))
+			_, _ = w.Write([]byte(`{"five_hour":{"utilization":25,"resets_at":"2026-11-30T15:00:00Z"},"seven_day":{"utilization":0,"resets_at":null}}`))
 		}))
 		defer quotaSrv.Close()
 		qCmd := exec.Command(tillrRunBin, "claude-quota")

@@ -122,6 +122,15 @@ func writeFakePiCodingAgentPkg(t *testing.T, binDir string) {
 	if err := os.MkdirAll(pkgDir, 0755); err != nil {
 		t.Fatal(err)
 	}
+	for _, ext := range []string{"llama", "codemode", "tool-search", "mcp"} {
+		extDir := filepath.Join(pkgDir, "extensions", ext)
+		if err := os.MkdirAll(extDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(extDir, "index.js"), []byte("export default function() {}\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	indexJS := `import fs from "node:fs";
 
 export class DefaultResourceLoader {
@@ -252,6 +261,12 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	if err := os.WriteFile(briefPath, []byte(brief), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(runGit(t, repo, "rev-parse", "main")+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -306,8 +321,22 @@ func TestPiAdapterSelectsTrunkAgentDirAndRecordsExtensionSet(t *testing.T) {
 	}
 
 	// 1. Writer run builds and selects trunk agent dir, unsets internal env vars, records set <key1>.
-	gotEnv, gotArgv, gotRec := runAdapter()
 	wantAgentDir := filepath.Join(agentDirs, key1, "agent")
+	buildCmd := exec.Command(bin, "pi-build-agent-dir")
+	buildCmd.Dir = worktree
+	buildCmd.Env = cleanPiEnv(
+		"TILLR_PI_AGENT_DIRS_DIR="+agentDirs,
+		"TILLR_DEPLOYED_PI_AGENT_DIR="+deployed,
+	)
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("pi-build-agent-dir: %v\n%s", err, out)
+	}
+	for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+		if err := os.MkdirAll(filepath.Join(wantAgentDir, "yolo-patched", pkg), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gotEnv, gotArgv, gotRec := runAdapter()
 	if !strings.Contains(gotEnv, "PI_CODING_AGENT_DIR="+wantAgentDir+"\n") {
 		t.Fatalf("expected PI_CODING_AGENT_DIR=%s, got:\n%s", wantAgentDir, gotEnv)
 	}
@@ -428,9 +457,20 @@ func TestPiAdapterOutsideMattRepoUsesDeployed(t *testing.T) {
 	if err := os.WriteFile(briefPath, []byte(brief), 0644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	customAgent := filepath.Join(dir, "custom-agent")
 	if err := os.MkdirAll(customAgent, 0755); err != nil {
 		t.Fatal(err)
+	}
+	for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+		if err := os.MkdirAll(filepath.Join(customAgent, "yolo-patched", pkg), 0755); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium", "--brief", briefPath)
@@ -462,6 +502,9 @@ func TestPiAdapterOutsideMattRepoUsesDeployed(t *testing.T) {
 	}
 	scratchBrief := filepath.Join(dir, "scratch-brief.md")
 	if err := os.WriteFile(scratchBrief, []byte(filledBrief(t, scratchWork)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	cmdScratch := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium", "--brief", scratchBrief)

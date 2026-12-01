@@ -168,7 +168,7 @@ func NormalizeQuota(payload any) (QuotaResult, error) {
 	for _, kind := range []string{"five_hour", "seven_day"} {
 		rawWindow := obj[kind]
 		if rawWindow == nil {
-			continue
+			return QuotaResult{}, fmt.Errorf("quota window %s is null", kind)
 		}
 		window, ok := rawWindow.(map[string]any)
 		if !ok {

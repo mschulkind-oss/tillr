@@ -591,9 +591,12 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 
 	streamOffset := int64(0)
 	if req.Resume {
-		if info, err := logFile.Stat(); err == nil {
-			streamOffset = info.Size()
+		info, err := logFile.Stat()
+		if err != nil {
+			logFile.Close()
+			return record.Envelope{}, Internalf("stat stream log %q: %v", logPath, err)
 		}
+		streamOffset = info.Size()
 	}
 	workerRequest := req
 	workerRequest.LaneID = laneID
@@ -614,7 +617,19 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, Internalf("clearing prior stream.err: %v", err)
 	}
-	adapterPath := resolveExecAdapter(opts.BackendsDir, req.Backend, req.Command[0])
+	adapterPath, resolveErr := resolveExecAdapter(opts.BackendsDir, req.Backend, req.Command[0])
+	if resolveErr != nil {
+		logFile.Close()
+		payload.StartedAt = now.UTC().Format(time.RFC3339)
+		payload.FinishedAt = payload.StartedAt
+		payload.State = StateFailedToStart
+		payload.EndCause = EndFailedToStart
+		stored, writeErr := writeTerminal(writeCtx, s, payload, now, "")
+		if writeErr != nil {
+			return record.Envelope{}, writeErr
+		}
+		return stored, resolveErr
+	}
 	// A wall is a bound on total run duration, and it exists only when the request names
 	// one: 0 is an unbounded run, whose lane lease carries no expiry either
 	// (`leased_until = NULL`, design D-RW1). The context is still cancellable, because a
@@ -713,7 +728,16 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	logFile.Close()
 	// The adapter's last line can arrive after the final sample; read it now.
 	monitor.observeFault()
-	if monitor.observe() == nil && monitor.harnessEnded != "" && !paused && runCtx.Err() == nil {
+	if obsErr := monitor.observe(); obsErr != nil {
+		if appendErr := workerRecords.append(writeCtx, "run.observation-error", map[string]string{
+			"run_id":  req.RunID,
+			"item_id": req.ItemID,
+			"lane_id": laneID,
+			"error":   obsErr.Error(),
+		}); appendErr != nil && pauseErr == nil {
+			pauseErr = Internalf("recording ending observation error: %v", appendErr)
+		}
+	} else if monitor.harnessEnded != "" && !paused && runCtx.Err() == nil {
 		payload.EndingException = monitor.harnessEnded
 	}
 	if err := workerRecords.sample(writeCtx, true); err != nil && pauseErr == nil {
@@ -1011,22 +1035,26 @@ func extractorFor(backendsDir, adapter string) string {
 	return filepath.Join(dir, "extract-report")
 }
 
-func resolveExecAdapter(backendsDir, backend, adapter string) string {
+func resolveExecAdapter(backendsDir, backend, adapter string) (string, error) {
 	if backendsDir == "" || backend == "command" || adapter == "" || filepath.IsAbs(adapter) || !strings.ContainsRune(adapter, filepath.Separator) {
-		return adapter
+		return adapter, nil
 	}
 	extractor := extractorFor(backendsDir, adapter)
 	if extractor == "" {
-		return adapter
+		return adapter, nil
 	}
 	candidate := filepath.Join(filepath.Dir(extractor), filepath.Base(adapter))
 	if abs, err := filepath.Abs(candidate); err == nil {
 		candidate = abs
 	}
-	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		return candidate
+	info, err := os.Stat(candidate)
+	if err != nil {
+		return "", Externalf("resolved adapter %q is missing: %v", candidate, err)
 	}
-	return adapter
+	if info.IsDir() {
+		return "", Externalf("resolved adapter %q is a directory", candidate)
+	}
+	return candidate, nil
 }
 
 // parseSpend reads the two spend keys of the report header, and nothing else: the header
@@ -1049,7 +1077,8 @@ func parseSpend(report string) (*Usage, error) {
 			if value == "unknown" {
 				continue
 			}
-			parsed, err := strconv.ParseInt(value, 10, 64)
+			numText := strings.TrimSuffix(value, " (partial)")
+			parsed, err := strconv.ParseInt(numText, 10, 64)
 			if err != nil {
 				return nil, Internalf("the report's token total %q is not a number: %v", value, err)
 			}

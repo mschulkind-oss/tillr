@@ -154,28 +154,36 @@ func TestBadAndUnknownWindowsAreRefused(t *testing.T) {
 	}
 }
 
-func TestNullWindowIsOmittedNotInvented(t *testing.T) {
-	result, err := NormalizeQuota(map[string]any{
-		"five_hour": nil,
-		"seven_day": map[string]any{"utilization": 10, "resets_at": "2026-11-24T01:00:00Z"},
-	})
-	if err != nil {
-		t.Fatalf("NormalizeQuota: %v", err)
-	}
-	if len(result.Windows) != 1 || result.Windows[0].Kind != "seven_day" {
-		t.Fatalf("windows = %+v", result.Windows)
+func TestNullWindowFailsNormalizeQuota(t *testing.T) {
+	for _, payload := range []map[string]any{
+		{
+			"five_hour": nil,
+			"seven_day": map[string]any{"utilization": 10, "resets_at": "2026-11-24T01:00:00Z"},
+		},
+		{
+			"five_hour": map[string]any{"utilization": 10, "resets_at": "2026-11-24T01:00:00Z"},
+			"seven_day": nil,
+		},
+	} {
+		if _, err := NormalizeQuota(payload); err == nil {
+			t.Fatalf("expected error for null window in %+v", payload)
+		}
 	}
 }
 
 func TestIdleWindowHasNoInventedReset(t *testing.T) {
 	result, err := NormalizeQuota(map[string]any{
 		"five_hour": map[string]any{"utilization": 0, "resets_at": nil},
-		"seven_day": nil,
+		"seven_day": map[string]any{"utilization": 10, "resets_at": "2026-11-24T01:00:00Z"},
 	})
 	if err != nil {
 		t.Fatalf("NormalizeQuota: %v", err)
 	}
-	want := []QuotaWindow{{Kind: "five_hour", Fraction: 0, ResetAt: nil}}
+	reset := "2026-11-24T01:00:00Z"
+	want := []QuotaWindow{
+		{Kind: "five_hour", Fraction: 0, ResetAt: nil},
+		{Kind: "seven_day", Fraction: 0.1, ResetAt: &reset},
+	}
 	if !reflect.DeepEqual(result.Windows, want) {
 		t.Fatalf("windows = %+v, want %+v", result.Windows, want)
 	}
@@ -212,7 +220,7 @@ func TestRunQuotaUsesLoopbackMockURLWithAccessTokenHeader(t *testing.T) {
 		gotBeta = r.Header.Get("anthropic-beta")
 		gotUA = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"five_hour":{"utilization":42,"resets_at":"2026-11-30T12:00:00Z"},"seven_day":null}`)
+		_, _ = io.WriteString(w, `{"five_hour":{"utilization":42,"resets_at":"2026-11-30T12:00:00Z"},"seven_day":{"utilization":0,"resets_at":null}}`)
 	}))
 	defer srv.Close()
 
@@ -239,7 +247,10 @@ func TestRunQuotaUsesLoopbackMockURLWithAccessTokenHeader(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal stdout: %v (%s)", err, stdout.String())
 	}
-	want := []QuotaWindow{{Kind: "five_hour", Fraction: 0.42, ResetAt: strPtr("2026-11-30T12:00:00Z")}}
+	want := []QuotaWindow{
+		{Kind: "five_hour", Fraction: 0.42, ResetAt: strPtr("2026-11-30T12:00:00Z")},
+		{Kind: "seven_day", Fraction: 0, ResetAt: nil},
+	}
 	if !reflect.DeepEqual(got.Windows, want) {
 		t.Fatalf("windows = %+v, want %+v", got.Windows, want)
 	}

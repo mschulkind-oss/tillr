@@ -72,19 +72,21 @@ type WindowInfo struct {
 }
 
 type DialectResult struct {
-	Text         string
-	Session      string
-	Model        string
-	Started      string
-	Finished     string
-	Lines        *int
-	Events       int
-	Unparseable  int
-	Tokens       *int64
-	Cost         *float64
-	Window       *WindowInfo
-	Ended        *EndedInfo
-	UsageDetails *run.UsageDetails
+	Text             string
+	Session          string
+	Model            string
+	Started          string
+	Finished         string
+	Lines            *int
+	Events           int
+	Unparseable      int
+	Tokens           *int64
+	PartialTokens    bool
+	Cost             *float64
+	Window           *WindowInfo
+	Ended            *EndedInfo
+	IncompleteReason string
+	UsageDetails     *run.UsageDetails
 }
 
 type DialectFunc func(streamText string, liveProbe bool) DialectResult
@@ -145,22 +147,23 @@ func CostText(cost *float64) string {
 }
 
 type RenderInput struct {
-	Backend     string
-	Model       string
-	Route       string
-	Effort      string
-	Session     string
-	ExitCode    string
-	Started     string
-	Finished    string
-	StreamLines int
-	Events      int
-	Unparseable int
-	Tokens      *int64
-	Cost        *float64
-	Text        string
-	Window      *WindowInfo
-	Ended       string
+	Backend       string
+	Model         string
+	Route         string
+	Effort        string
+	Session       string
+	ExitCode      string
+	Started       string
+	Finished      string
+	StreamLines   int
+	Events        int
+	Unparseable   int
+	Tokens        *int64
+	PartialTokens bool
+	Cost          *float64
+	Text          string
+	Window        *WindowInfo
+	Ended         string
 }
 
 func orUnknown(s string) string {
@@ -240,6 +243,10 @@ func Render(in RenderInput) (string, string) {
 		}
 	}
 
+	tokensText := TokensText(in.Tokens)
+	if in.PartialTokens && in.Tokens != nil {
+		tokensText += " (partial)"
+	}
 	header := map[string]string{
 		"backend":           orUnknown(in.Backend),
 		"model":             orUnknown(in.Model),
@@ -252,7 +259,7 @@ func Render(in RenderInput) (string, string) {
 		"stream lines":      strconv.Itoa(in.StreamLines),
 		"events":            strconv.Itoa(in.Events),
 		"unparseable lines": strconv.Itoa(in.Unparseable),
-		"tokens":            TokensText(in.Tokens),
+		"tokens":            tokensText,
 		"cost usd":          CostText(in.Cost),
 		"rate limit kind":   rateLimitKind,
 		"fraction":          fraction,
@@ -426,22 +433,23 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	reportText, result := Render(RenderInput{
-		Backend:     *backend,
-		Model:       chosenModel,
-		Route:       *route,
-		Effort:      *effort,
-		Session:     chosenSession,
-		ExitCode:    *exitCode,
-		Started:     found.Started,
-		Finished:    found.Finished,
-		StreamLines: streamLines,
-		Events:      found.Events,
-		Unparseable: found.Unparseable,
-		Tokens:      found.Tokens,
-		Cost:        found.Cost,
-		Text:        text,
-		Window:      found.Window,
-		Ended:       endedCause,
+		Backend:       *backend,
+		Model:         chosenModel,
+		Route:         *route,
+		Effort:        *effort,
+		Session:       chosenSession,
+		ExitCode:      *exitCode,
+		Started:       found.Started,
+		Finished:      found.Finished,
+		StreamLines:   streamLines,
+		Events:        found.Events,
+		Unparseable:   found.Unparseable,
+		Tokens:        found.Tokens,
+		PartialTokens: found.PartialTokens,
+		Cost:          found.Cost,
+		Text:          text,
+		Window:        found.Window,
+		Ended:         endedCause,
 	})
 
 	if *outPath != "" {
@@ -473,6 +481,10 @@ func RunCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if result == "" && found.Ended != nil {
 		fmt.Fprintf(stderr, "%s: ENDED BY THE HARNESS: %s\n", prog, found.Ended.Detail)
 		return ExitHarnessEnded
+	}
+	if found.IncompleteReason != "" {
+		fmt.Fprintf(stderr, "%s: INCOMPLETE: %s\n", prog, found.IncompleteReason)
+		return ExitIncomplete
 	}
 	if result == "" {
 		where := *outPath

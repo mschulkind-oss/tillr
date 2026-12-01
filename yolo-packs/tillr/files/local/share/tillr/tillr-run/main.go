@@ -226,14 +226,18 @@ func execFace(args []string) int {
 // prints a diagnostic on stderr and either no record or one that says failed-to-start. So a
 // caller that needs to tell them apart reads the presence of the record, never its contents.
 //
-// A run with no exit code of its own answers 0: a timed-out run is a completed run whose
-// outcome is in the record, and there is no status to propagate. A code the record could not
-// express — a process killed by a signal records -1 — answers 255, which is what an exit
-// status outside 0-255 becomes at the process boundary anyway.
+// A timed-out run (`timed-out`) has no exit code of its own and answers 124 (the
+// wall-expired code). A paused run (`paused`) is an ordinary continuation boundary and
+// answers 0. A code the record could not express — a process killed by a signal records
+// -1 — answers 255, which is what an exit status outside 0-255 becomes at the process
+// boundary anyway.
 func runExit(env record.Envelope) int {
 	var rec run.Record
 	if err := json.Unmarshal(env.Payload, &rec); err != nil {
 		return fail(run.Internalf("reading the %s payload: %v", run.RecordKind, err))
+	}
+	if rec.State == run.StateTimedOut {
+		return wallExpired
 	}
 	if rec.State != run.StateExited || rec.ExitCode == nil {
 		return record.ExitOK

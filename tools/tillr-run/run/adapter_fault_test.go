@@ -2,7 +2,9 @@ package run_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -35,6 +37,65 @@ func TestAnAdapterFaultRecordEndsTheRunAsAnAdapterFaultWithOneEvent(t *testing.T
 	}
 	if count != 1 || call != "toolu_1" {
 		t.Fatalf("fault events = %d, call %q, want 1 and toolu_1", count, call)
+	}
+}
+
+func TestExecRefusesUnresolvedAdapterAsFailedToStart(t *testing.T) {
+	s, root := leaseFixture(t)
+	backendsDir := filepath.Join(t.TempDir(), "backends")
+	if err := os.MkdirAll(filepath.Join(backendsDir, "pi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(backendsDir, "pi", "pause-kind"), []byte("stops-where-it-stands\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(backendsDir, "pi", "run-missing")
+	_, err := run.Exec(context.Background(), s, run.Request{
+		RunID:      "run-unresolved",
+		LaneID:     "lane-unresolved",
+		Backend:    "pi",
+		Command:    []string{"tools/tillr-run/backends/pi/run-missing"},
+		WorkingDir: ".",
+	}, run.ExecOptions{
+		LaneRoot:    filepath.Join(root, "lanes"),
+		BackendsDir: backendsDir,
+		Now:         time.Now().UTC(),
+	})
+	if err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("expected error naming %q, got %v", missing, err)
+	}
+	got := statusRun(t, s, "run-unresolved")
+	if got.State != run.StateFailedToStart || got.EndCause != run.EndFailedToStart {
+		t.Fatalf("state=%q cause=%q, want failed-to-start/failed-to-start", got.State, got.EndCause)
+	}
+}
+
+func TestExecRecordsEndingObservationError(t *testing.T) {
+	s, root := leaseFixture(t)
+	laneRoot := filepath.Join(root, "lanes")
+	logPath := filepath.Join(laneRoot, "lane-obs", "run-obs.log")
+	script := "rm -f " + logPath
+	_, err := run.Exec(context.Background(), s, run.Request{
+		RunID:      "run-obs",
+		LaneID:     "lane-obs",
+		Backend:    "fixture",
+		Command:    []string{"/bin/sh", "-c", script},
+		WorkingDir: ".",
+	}, run.ExecOptions{
+		LaneRoot: laneRoot,
+		Now:      time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	var count int
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind='run.observation-error' AND json_extract(payload,'$.run_id')='run-obs'`).Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count == 0 {
+		t.Fatal("expected run.observation-error event for final failed monitor.observe()")
 	}
 }
 

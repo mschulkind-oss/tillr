@@ -45,7 +45,7 @@ func stageClaudeLane(t *testing.T) (adapter, dir, worktree, durable, bin string)
 	lines := append(kept, "## Finishing", "", "Call `land`.", "")
 	for name, body := range map[string]string{
 		"brief.md": strings.Join(lines, "\n"), "session-id": "12345678-1234-1234-1234-123456789abc\n",
-		"base_sha": "basebase\n", "ending-capability": "call-suspends\n",
+		"base_sha": "basebase\n", "brace-literals": "0\n", "ending-capability": "call-suspends\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)
@@ -95,7 +95,7 @@ func TestClaudeCallSuspendsRunGetsTheDeliveryServerAndHooks(t *testing.T) {
 func TestClaudeFooterRunGetsNoDeliveryServer(t *testing.T) {
 	adapter, dir, worktree, durable, bin := stageClaudeLane(t)
 	full := strings.Replace(filledBrief(t, worktree), "- **Target:** "+worktree+" (", "- **Target:** "+worktree+" (lane worktree) (", 1)
-	for name, body := range map[string]string{"ending-capability": "footer\n", "brief.md": full} {
+	for name, body := range map[string]string{"ending-capability": "footer\n", "brace-literals": "0\n", "brief.md": full} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
 			t.Fatal(err)
 		}

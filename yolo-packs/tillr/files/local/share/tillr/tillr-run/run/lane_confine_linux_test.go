@@ -237,6 +237,12 @@ func TestLaneConfinementShippedAdaptersWriteLaneFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(briefBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	const sessionUUID = "11111111-1111-4111-8111-111111111111"
 	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(sessionUUID+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -321,6 +327,11 @@ exec "`+realTillrRun+`" "$@"
 
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 	t.Setenv("TILLR_RUN_BIN", filepath.Join(binDir, "tillr-run"))
+	for _, pkg := range []string{"pi-subagents", "pi-background-tasks"} {
+		if err := os.MkdirAll(filepath.Join(agentDir, "yolo-patched", pkg), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	t.Setenv("TILLR_DEPLOYED_PI_AGENT_DIR", agentDir)
 	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")

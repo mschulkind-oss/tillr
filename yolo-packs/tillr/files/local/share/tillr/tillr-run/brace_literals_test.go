@@ -32,6 +32,9 @@ func TestEachAdapterPreflightAcceptsABracePairStagingStated(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(brief), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			launch := func() (string, error) {
 				cmd := exec.Command(adapter, "--backend", c.name, "--model", "fixture-model", "--effort", "medium")
 				cmd.Dir = worktree
@@ -43,6 +46,12 @@ func TestEachAdapterPreflightAcceptsABracePairStagingStated(t *testing.T) {
 				cmd.Env = append(cmd.Env, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				out, err := cmd.CombinedOutput()
 				return string(out), err
+			}
+			if out, err := launch(); err == nil || !strings.Contains(out, "refused") || !strings.Contains(out, "brace-literals") {
+				t.Fatalf("%s did not refuse missing brace-literals: %v: %s", c.name, err, out)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "brace-literals"), []byte("0\n"), 0o644); err != nil {
+				t.Fatal(err)
 			}
 			if out, err := launch(); err == nil || !strings.Contains(out, "refused") {
 				t.Fatalf("%s accepted brace pairs staging did not state: %v: %s", c.name, err, out)

@@ -41,6 +41,12 @@ func TestNoRunAdapterExportsOrInheritsGitTrace2(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "brace-literals"), []byte("0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(base, "lane", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			traceDir := filepath.Join(base, "trace")
 			cmd := exec.Command(adapter, tc.args...)
 			cmd.Dir = worktree
@@ -108,6 +114,12 @@ func TestNonLandingAdaptersNeverRunGitRevParseOrWriteEnclosingRepo(t *testing.T)
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(filepath.Join(plainRoot, ".tillr", "lanes", "lane-1", "brief.md"), []byte(filledBrief(t, workDir)), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(plainRoot, ".tillr", "lanes", "lane-1", "brace-literals"), []byte("0\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(plainRoot, ".tillr", "lanes", "lane-1", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 

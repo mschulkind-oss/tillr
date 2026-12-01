@@ -214,6 +214,11 @@ func hasAnyCounter(m run.ModelUsage) bool {
 }
 
 func counters(usage map[string]any, backend string, model *string) run.ModelUsage {
+	out, _ := countersWithPartial(usage, backend, model)
+	return out
+}
+
+func countersWithPartial(usage map[string]any, backend string, model *string) (run.ModelUsage, bool) {
 	var out run.ModelUsage
 	if model != nil && *model != "" {
 		m := *model
@@ -231,28 +236,34 @@ func counters(usage map[string]any, backend string, model *string) run.ModelUsag
 	if backend == "pi" && usage != nil {
 		total = nonNegInt64(usage["totalTokens"])
 	}
+	partial := false
 	if total != nil {
 		out.Tokens = total
 	} else if usage != nil {
 		var sum int64
-		saw := false
+		present := 0
+		expected := len(fields)
 		for _, f := range fields {
 			if n := nonNegInt64(usage[f]); n != nil {
 				sum += *n
-				saw = true
+				present++
 			}
 		}
 		if backend == "pi" {
+			expected++
 			if n := nonNegInt64(usage["reasoning"]); n != nil {
 				sum += *n
-				saw = true
+				present++
 			}
 		}
-		if saw {
+		if present > 0 {
 			out.Tokens = &sum
+			if present < expected {
+				partial = true
+			}
 		}
 	}
-	return out
+	return out, partial
 }
 
 func summed(rows []run.TurnUsage, model *string) run.ModelUsage {

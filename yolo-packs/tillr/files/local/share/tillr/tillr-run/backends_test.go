@@ -58,6 +58,9 @@ func TestBriefPreflightRequiresSeats(t *testing.T) {
 	if err := os.WriteFile(brief, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(base, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	preflight, err := filepath.Abs(filepath.Join("backends", "preflight.sh"))
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +113,12 @@ func TestThePiAdapterDeliversLargeBriefsWithoutArgvLimits(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(base, "lane", "brief.md"), []byte(brief), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(base, "lane", "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "lane", "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "medium")
 	cmd.Dir = worktree
 	// This fixture starts fresh even when its enclosing worker is a continuation.
@@ -160,6 +169,12 @@ func TestThePiAdapterAcceptsASeatAliasAndItsExtractorReadsTheReport(t *testing.T
 	}
 	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatalf("writing the brief failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	run := exec.Command(adapter, "--backend", "pi-designer", "--model", "fixture-model", "--effort", "medium")
@@ -230,6 +245,9 @@ func TestTheClaudeAdapterAcceptsASeatAliasAndPassesItsHarnessArgs(t *testing.T) 
 	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatalf("writing the brief failed: %v", err)
 	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	run := exec.Command(adapter, "--backend", "claude-designer", "--model", "model-x", "--effort", "medium",
 		"--", "--disallowed-tools", "WebSearch", "Bash(git push *)")
@@ -299,6 +317,9 @@ func TestTheClaudeAdapterAccountSubscriptionStripsBedrockEnvAndPassesSettings(t 
 	}
 	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatalf("writing the brief failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 
 	run := exec.Command(adapter, "--backend", "claude", "--model", "model-x", "--effort", "medium", "--account", "subscription")
@@ -442,6 +463,9 @@ func TestNonLandingBriefTemplatePassesPiPreflight(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(rendered), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "low")
 	cmd.Dir = work
 	for _, entry := range os.Environ() {
@@ -530,6 +554,9 @@ func TestTriageBriefTemplatePreflightAndNoLandingHooks(t *testing.T) {
 	}
 	briefPath := filepath.Join(lane, "brief.md")
 	if err := os.WriteFile(briefPath, []byte(rendered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 

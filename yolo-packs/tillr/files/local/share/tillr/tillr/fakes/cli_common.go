@@ -224,8 +224,8 @@ func writeQuotaState(stateDir string, q *QuotaWindow) {
 	_ = os.MkdirAll(stateDir, 0o755)
 	resetAt := time.Now().UTC().Add(time.Duration(q.ResetAfterSec) * time.Second).Format(time.RFC3339)
 	payload := map[string]any{
-		"five_hour": nil,
-		"seven_day": nil,
+		"five_hour": map[string]any{"utilization": 0, "resets_at": nil},
+		"seven_day": map[string]any{"utilization": 0, "resets_at": nil},
 	}
 	kind := q.Kind
 	if kind == "" {

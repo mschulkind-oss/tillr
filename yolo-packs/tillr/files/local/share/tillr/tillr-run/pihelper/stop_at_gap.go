@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,19 +270,20 @@ func parseEnvSlice(env []string) map[string]string {
 	return m
 }
 
-func secondsFromEnv(env map[string]string, name string, def float64) time.Duration {
+func secondsFromEnv(env map[string]string, name string, def float64) (time.Duration, error) {
 	raw, ok := env[name]
 	if !ok {
-		return time.Duration(def * float64(time.Second))
+		return time.Duration(def * float64(time.Second)), nil
 	}
-	val, err := strconv.ParseFloat(raw, 64)
-	if err != nil {
-		return time.Duration(def * float64(time.Second))
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return 0, fmt.Errorf("%s must be a non-negative number of seconds, got %q", name, raw)
 	}
-	if val < 0 {
-		val = 0
+	val, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(val) || math.IsInf(val, 0) || val < 0 {
+		return 0, fmt.Errorf("%s must be a non-negative number of seconds, got %q", name, raw)
 	}
-	return time.Duration(val * float64(time.Second))
+	return time.Duration(val * float64(time.Second)), nil
 }
 
 // RunStopAtGap implements the pi-stop-at-gap face.
@@ -324,8 +326,16 @@ func RunStopAtGap(args []string, env []string, stdout, stderr io.Writer) int {
 	cmdArgs := args[1:]
 	launchedMS := time.Now().UnixMilli() - 1000
 	journal := JournalPath(envMap)
-	grace := secondsFromEnv(envMap, "TILLR_SETTLED_EXIT_GRACE_SECONDS", defaultSettledGrace)
-	bound := secondsFromEnv(envMap, "TILLR_HARNESS_EXIT_BOUND_SECONDS", defaultExitBound)
+	grace, err := secondsFromEnv(envMap, "TILLR_SETTLED_EXIT_GRACE_SECONDS", defaultSettledGrace)
+	if err != nil {
+		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
+		return 2
+	}
+	bound, err := secondsFromEnv(envMap, "TILLR_HARNESS_EXIT_BOUND_SECONDS", defaultExitBound)
+	if err != nil {
+		fmt.Fprintf(stderr, "stop-at-gap: %v\n", err)
+		return 2
+	}
 
 	r, w, err := os.Pipe()
 	if err != nil {

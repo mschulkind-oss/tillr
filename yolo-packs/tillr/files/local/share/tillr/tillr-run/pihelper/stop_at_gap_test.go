@@ -373,3 +373,18 @@ func TestStopAtGapSettledShutdownEscalates(t *testing.T) {
 		})
 	}
 }
+
+func TestStopAtGapRefusesInvalidSeconds(t *testing.T) {
+	for _, key := range []string{"TILLR_SETTLED_EXIT_GRACE_SECONDS", "TILLR_HARNESS_EXIT_BOUND_SECONDS"} {
+		for _, bad := range []string{"not-a-number", "-1", "", "NaN", "Inf"} {
+			var stdout, stderr strings.Builder
+			code := RunStopAtGap([]string{"pause-req", "true"}, []string{key + "=" + bad}, &stdout, &stderr)
+			if code != 2 {
+				t.Fatalf("%s=%q exited %d, want 2 (stderr=%q)", key, bad, code, stderr.String())
+			}
+			if !strings.Contains(stderr.String(), key) {
+				t.Fatalf("%s=%q stderr %q does not name %s", key, bad, stderr.String(), key)
+			}
+		}
+	}
+}

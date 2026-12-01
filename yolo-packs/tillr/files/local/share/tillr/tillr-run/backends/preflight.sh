@@ -103,14 +103,16 @@ preflight_brief() {
         { print }
     ')
     # Staging states in `brace-literals` how many `{{` pairs the brief carries on purpose,
-    # because they are the item's own text and are carried intact. Without that file the
-    # count is zero, and any pair is refused as before.
-    allowed=0
+    # because they are the item's own text and are carried intact. Staging always writes it;
+    # an absent or non-numeric file is a refusal.
     literals=$(lane_path "$1" brace-literals)
-    if [ -r "$literals" ]; then
-        allowed=$(tr -dc '0-9' < "$literals")
-        allowed=${allowed:-0}
+    if [ ! -r "$literals" ]; then
+        refuse "missing or unreadable brace-literals file '$literals': staging always writes it beside the brief"
     fi
+    allowed=$(tr -d ' \t\r\n' < "$literals")
+    case $allowed in
+        ''|*[!0-9]*) refuse "invalid brace-literals count '$allowed' in '$literals'" ;;
+    esac
     found=$(printf '%s\n' "$checked_template" | grep -o '{{' | wc -l)
     if [ "$found" -gt "$allowed" ]; then
         if printf '%s\n' "$checked_template" | grep -q '{{[A-Z][A-Z0-9_]*}}'; then

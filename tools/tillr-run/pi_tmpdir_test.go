@@ -26,6 +26,12 @@ func TestPiRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	streamPath, err := filepath.Abs(filepath.Join("backends", "pi", "testdata", "complete.jsonl"))
 	if err != nil {
 		t.Fatal(err)
@@ -156,6 +162,12 @@ func TestPiRunRemovesTmpDirOnNonZeroExit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	runScratch := filepath.Join(dir, "run-scratch")
 	if err := os.MkdirAll(runScratch, 0o755); err != nil {
 		t.Fatal(err)
@@ -219,6 +231,12 @@ func TestPiRunPreservesOuterTmpDirWhenNested(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	runScratch := filepath.Join(dir, "run-scratch")

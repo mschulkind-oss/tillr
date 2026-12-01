@@ -455,8 +455,8 @@ func TestExecTimesOutACommandThatOutlivesItsBound(t *testing.T) {
 	req := base("run_001", "sh", "-c", "echo $$ > "+pidFile+"; sleep 30")
 	req.TimeoutMS = 300
 	code, out := execFace(t, db, laneRoot, envelope(t, "run.request", "req-1", req))
-	if code != 0 {
-		t.Fatalf("exec exited %d, want 0: %s", code, out)
+	if code != 124 {
+		t.Fatalf("exec exited %d, want 124: %s", code, out)
 	}
 	got := decode(t, out)
 	if got.Payload.State != "timed-out" {

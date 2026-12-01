@@ -3,6 +3,7 @@ package run
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -51,13 +52,27 @@ func TestResolveExecAdapterUsesBackendsDir(t *testing.T) {
 	if err := os.WriteFile(want, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolveExecAdapter(backendsDir, "pi", "tools/tillr-run/backends/pi/run-pi"); got != want {
-		t.Fatalf("resolveExecAdapter = %q, want %q", got, want)
+	got, err := resolveExecAdapter(backendsDir, "pi", "tools/tillr-run/backends/pi/run-pi")
+	if err != nil || got != want {
+		t.Fatalf("resolveExecAdapter = (%q, %v), want (%q, nil)", got, err, want)
 	}
-	if got := resolveExecAdapter(backendsDir, "command", "tools/tillr-run/backends/pi/run-pi"); got != "tools/tillr-run/backends/pi/run-pi" {
-		t.Fatalf("command backend adapter was rewritten to %q", got)
+	got, err = resolveExecAdapter(backendsDir, "command", "tools/tillr-run/backends/pi/run-pi")
+	if err != nil || got != "tools/tillr-run/backends/pi/run-pi" {
+		t.Fatalf("command backend adapter was rewritten to (%q, %v)", got, err)
 	}
-	if got := resolveExecAdapter(backendsDir, "pi", "run-pi"); got != "run-pi" {
-		t.Fatalf("bare adapter name was rewritten to %q", got)
+	got, err = resolveExecAdapter(backendsDir, "pi", "run-pi")
+	if err != nil || got != "run-pi" {
+		t.Fatalf("bare adapter name was rewritten to (%q, %v)", got, err)
+	}
+	missingAdapter := filepath.Join(piDir, "missing-adapter")
+	if _, err := resolveExecAdapter(backendsDir, "pi", "tools/tillr-run/backends/pi/missing-adapter"); err == nil || !strings.Contains(err.Error(), missingAdapter) {
+		t.Fatalf("expected error naming %q, got %v", missingAdapter, err)
+	}
+	dirAdapter := filepath.Join(piDir, "dir-adapter")
+	if err := os.MkdirAll(dirAdapter, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveExecAdapter(backendsDir, "pi", "tools/tillr-run/backends/pi/dir-adapter"); err == nil || !strings.Contains(err.Error(), dirAdapter) {
+		t.Fatalf("expected error naming %q, got %v", dirAdapter, err)
 	}
 }

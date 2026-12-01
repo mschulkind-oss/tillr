@@ -220,9 +220,12 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   const dir = mkdtempSync(join(tmpdir(), 'run-pi-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const put = (name, value, options) => writeFileSync(join(dir, name), value, options);
+  mkdirSync(join(dir, 'yolo-patched', 'pi-subagents'), { recursive: true });
+  mkdirSync(join(dir, 'yolo-patched', 'pi-background-tasks'), { recursive: true });
   const brief = '- **Target:** test (lane worktree)\n' + ['Header', 'Task', 'Scope and boundaries', 'Seats', 'Settled decisions', 'Facts carried', 'Method', 'Verification commands', 'Report shape', 'Stop conditions'].map(heading => `## ${heading}\n`).join('');
   put('brief.md', brief);
   put('base_sha', 'base\n');
+  put('brace-literals', '0\n');
   put('pi', '#!/bin/sh\nprintf "%s\\n" "$@"\nprintf "STDIN:"\ncat\n', { mode: 0o700 });
   const run = () => {
     const r = spawnSync(join(adapter, 'run-pi'), ['--backend', 'pi', '--effort', 'low', '--model', 'model', '--brief', 'brief.md', '--session-id', 'id'], {
@@ -232,7 +235,7 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
     assert.equal(r.status, 0, r.stderr || String(r.error ?? ''));
     return r.stdout;
   };
-  const footer = `--print\n--mode\njson\n--model\nmodel\n--thinking\nlow\n--session\nid\n-e\n${adapter}keep-going.ts\n--no-extensions\n--no-skills\n--no-context-files\n--no-prompt-templates\nSTDIN:${brief}`;
+  const footer = `--print\n--mode\njson\n--model\nmodel\n--thinking\nlow\n--session\nid\n-e\n${adapter}keep-going.ts\n--no-extensions\n--no-skills\n--no-context-files\n--no-prompt-templates\n-e\n${join(dir, 'yolo-patched', 'pi-subagents')}\n-e\n${join(dir, 'yolo-patched', 'pi-background-tasks')}\nSTDIN:${brief}`;
   assert.equal(run(), footer);
   put('ending-capability', 'call-suspends\n');
   put('brief.md', brief.replace('## Report shape', '## Finishing'));
@@ -249,8 +252,10 @@ function answerLaunchFixture(t) {
   const dir = mkdtempSync(join(tmpdir(), 'run-pi-answer-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const put = (name, value, options) => writeFileSync(join(dir, name), value, options);
+  mkdirSync(join(dir, 'yolo-patched', 'pi-subagents'), { recursive: true });
+  mkdirSync(join(dir, 'yolo-patched', 'pi-background-tasks'), { recursive: true });
   put('brief.md', '- **Target:** test (lane worktree)\n' + ['Header', 'Task', 'Scope and boundaries', 'Seats', 'Settled decisions', 'Facts carried', 'Method', 'Verification commands', 'Finishing', 'Stop conditions'].map(heading => `## ${heading}\n`).join(''));
-  put('base_sha', 'base\n'); put('ending-capability', 'call-suspends\n');
+  put('base_sha', 'base\n'); put('brace-literals', '0\n'); put('ending-capability', 'call-suspends\n');
   put('landing-answer.json', JSON.stringify({ call_id: 'call', text: 'answer text\nnext line' }));
   put('landing-transcript', join(dir, 'session.jsonl'));
   put('pi', `#!/bin/sh\nprintf '%s\\n' "$(cat landing-delivery)" >> launches\nprintf '%s\\n' "$(cat)" >> launches\nif [ "$(cat landing-delivery)" = tool-result ]; then\n  case "\${FAIL_MODE:-}" in\n    refusal) printf '%s\\n' '{"type":"error","message":"No unanswered tool call or trailing tool result to continue"}'; exit 1 ;;\n    other) echo unrelated; exit 7 ;;\n  esac\nfi\n`, { mode: 0o700 });

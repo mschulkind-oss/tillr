@@ -116,6 +116,7 @@ func PiDialect(streamText string, liveProbe bool) DialectResult {
 	var tokens int64
 	var cost float64
 	sawTokens := false
+	partialTokens := false
 	sawCost := false
 	var session string
 	var firstAt, lastAt *float64
@@ -160,15 +161,18 @@ func PiDialect(streamText string, liveProbe bool) DialectResult {
 						total = &t
 					} else {
 						var sum float64
-						saw := false
+						present := 0
 						for _, key := range piUsageCounters {
 							if v, ok := asFloat(usage[key]); ok {
 								sum += v
-								saw = true
+								present++
 							}
 						}
-						if saw {
+						if present > 0 {
 							total = &sum
+							if present < len(piUsageCounters) {
+								partialTokens = true
+							}
 						}
 					}
 					if total != nil {
@@ -340,36 +344,37 @@ func PiDialect(streamText string, liveProbe bool) DialectResult {
 	}
 
 	return DialectResult{
-		Ended:        ended,
-		UsageDetails: Details(records, "pi"),
-		Text:         text,
-		Session:      session,
-		Started:      startedStr,
-		Finished:     finishedStr,
-		Events:       len(records),
-		Unparseable:  unparseable,
-		Tokens:       tokensPtr,
-		Cost:         costPtr,
+		Ended:         ended,
+		UsageDetails:  Details(records, "pi"),
+		Text:          text,
+		Session:       session,
+		Started:       startedStr,
+		Finished:      finishedStr,
+		Events:        len(records),
+		Unparseable:   unparseable,
+		Tokens:        tokensPtr,
+		PartialTokens: partialTokens,
+		Cost:          costPtr,
 	}
 }
 
-func claudeUsageTotal(usage map[string]any) *int64 {
+func claudeUsageTotal(usage map[string]any) (*int64, bool) {
 	if usage == nil {
-		return nil
+		return nil, false
 	}
 	var sum float64
-	saw := false
+	present := 0
 	for _, key := range claudeUsageCounters {
 		if v, ok := asFloat(usage[key]); ok {
 			sum += v
-			saw = true
+			present++
 		}
 	}
-	if !saw {
-		return nil
+	if present == 0 {
+		return nil, false
 	}
 	n := int64(sum)
-	return &n
+	return &n, present < len(claudeUsageCounters)
 }
 
 func claudeTextBlocks(message map[string]any) string {
@@ -434,6 +439,7 @@ func ClaudeDialect(streamText string) DialectResult {
 	records, unparseable := Records(streamText)
 	var pieces []string
 	messageUsage := make(map[string]int64)
+	messagePartial := false
 	var final map[string]any
 	var window *WindowInfo
 	var initSession, model string
@@ -467,13 +473,16 @@ func ClaudeDialect(streamText string) DialectResult {
 				continue
 			}
 			pieces = append(pieces, claudeTextBlocks(msg))
-			if total := claudeUsageTotal(asMap(msg["usage"])); total != nil {
+			if total, partial := claudeUsageTotal(asMap(msg["usage"])); total != nil {
 				key, _ := asString(msg["id"])
 				if key == "" {
 					key = fmt.Sprintf("line-%d", index)
 				}
 				if _, exists := messageUsage[key]; !exists {
 					messageUsage[key] = *total
+					if partial {
+						messagePartial = true
+					}
 				}
 			}
 		case "rate_limit_event":
@@ -484,6 +493,7 @@ func ClaudeDialect(streamText string) DialectResult {
 	}
 
 	var tokens *int64
+	var partialTokens bool
 	var cost *float64
 	session := initSession
 	var text string
@@ -497,7 +507,7 @@ func ClaudeDialect(streamText string) DialectResult {
 		if sr, _ := asString(final["stop_reason"]); sr == "tool_deferred" && strings.TrimSpace(text) == "" {
 			text = "[delivery call deferred; waiting for the gate's answer]"
 		}
-		tokens = claudeUsageTotal(asMap(final["usage"]))
+		tokens, partialTokens = claudeUsageTotal(asMap(final["usage"]))
 		if c, ok := asFloat(final["total_cost_usd"]); ok {
 			cost = &c
 		}
@@ -514,20 +524,22 @@ func ClaudeDialect(streamText string) DialectResult {
 			sum += v
 		}
 		tokens = &sum
+		partialTokens = messagePartial
 	}
 
 	return DialectResult{
-		Window:       window,
-		UsageDetails: Details(records, "claude"),
-		Text:         text,
-		Session:      session,
-		Model:        model,
-		Started:      firstAt,
-		Finished:     lastAt,
-		Events:       len(records),
-		Unparseable:  unparseable,
-		Tokens:       tokens,
-		Cost:         cost,
+		Window:        window,
+		UsageDetails:  Details(records, "claude"),
+		Text:          text,
+		Session:       session,
+		Model:         model,
+		Started:       firstAt,
+		Finished:      lastAt,
+		Events:        len(records),
+		Unparseable:   unparseable,
+		Tokens:        tokens,
+		PartialTokens: partialTokens,
+		Cost:          cost,
 	}
 }
 
@@ -540,33 +552,27 @@ func agyEnvelope(streamText string) map[string]any {
 	if err := json.Unmarshal([]byte(stripped), &val); err == nil && val != nil {
 		return val
 	}
-	var found map[string]any
-	for _, line := range SplitLines(streamText) {
-		var candidate map[string]any
-		if err := json.Unmarshal([]byte(line), &candidate); err == nil && candidate != nil {
-			found = candidate
-		}
-	}
-	return found
+	return nil
 }
 
 func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 	envelope := agyEnvelope(streamText)
 	if envelope == nil {
 		return DialectResult{
-			Text:        "",
-			Unparseable: 1,
-			Events:      0,
+			Text:             "",
+			Unparseable:      1,
+			Events:           0,
+			IncompleteReason: "the stream is not a single JSON envelope",
 		}
 	}
 	usage := asMap(envelope["usage"])
 	var tokens int64
-	sawTokens := false
+	present := 0
 	if usage != nil {
 		for _, key := range agyUsageCounters {
 			if v, ok := asFloat(usage[key]); ok {
 				tokens += int64(v)
-				sawTokens = true
+				present++
 			}
 		}
 	}
@@ -578,25 +584,29 @@ func AgyDialect(streamText string, stderr io.Writer) DialectResult {
 	if strings.TrimSpace(text) == "" && tokens == 0 {
 		fmt.Fprintln(stderr, "extract-report: the envelope carries no response and no usage: this is a print timeout, not a report")
 	}
+	var incompleteReason string
 	if len(denied) > 0 {
 		names := make([]string, len(denied))
 		for i, entry := range denied {
 			names[i] = fmt.Sprint(entry)
 		}
-		fmt.Fprintf(stderr, "extract-report: the harness auto-denied tool calls (%s): the run could not ask for permission, so a write it needed never happened\n", strings.Join(names, ", "))
+		incompleteReason = fmt.Sprintf("the harness auto-denied tool calls (%s): the run could not ask for permission, so a write it needed never happened", strings.Join(names, ", "))
+		fmt.Fprintf(stderr, "extract-report: %s\n", incompleteReason)
 	}
 
 	session, _ := asString(envelope["conversation_id"])
 	var tokensPtr *int64
-	if sawTokens {
+	if present > 0 {
 		tokensPtr = &tokens
 	}
 	return DialectResult{
-		Text:        text,
-		Session:     session,
-		Events:      1,
-		Unparseable: 0,
-		Tokens:      tokensPtr,
+		Text:             text,
+		Session:          session,
+		Events:           1,
+		Unparseable:      0,
+		Tokens:           tokensPtr,
+		PartialTokens:    present > 0 && present < len(agyUsageCounters),
+		IncompleteReason: incompleteReason,
 	}
 }
 
@@ -606,6 +616,7 @@ func MuseDialect(streamText string) DialectResult {
 	var session, model string
 	var tokens int64
 	sawTokens := false
+	partialTokens := false
 	var firstAt, lastAt *float64
 
 	for _, record := range records {
@@ -646,16 +657,19 @@ func MuseDialect(streamText string) DialectResult {
 							}
 						}
 						var sum int64
-						saw := false
+						present := 0
 						for _, key := range museUsageCounters {
 							if v, ok := asFloat(entry[key]); ok {
 								sum += int64(v)
-								saw = true
+								present++
 							}
 						}
-						if saw {
+						if present > 0 {
 							tokens += sum
 							sawTokens = true
+							if present < len(museUsageCounters) {
+								partialTokens = true
+							}
 						}
 					}
 				}
@@ -676,14 +690,15 @@ func MuseDialect(streamText string) DialectResult {
 	}
 
 	return DialectResult{
-		Text:        strings.Join(texts, ""),
-		Session:     session,
-		Model:       model,
-		Started:     startedStr,
-		Finished:    finishedStr,
-		Events:      len(records),
-		Unparseable: unparseable,
-		Tokens:      tokensPtr,
+		Text:          strings.Join(texts, ""),
+		Session:       session,
+		Model:         model,
+		Started:       startedStr,
+		Finished:      finishedStr,
+		Events:        len(records),
+		Unparseable:   unparseable,
+		Tokens:        tokensPtr,
+		PartialTokens: partialTokens,
 	}
 }
 
@@ -699,6 +714,7 @@ func NativeDialect(streamText string, liveProbe bool) DialectResult {
 		tokens          int64
 		cost            float64
 		sawTokens       bool
+		partialTokens   bool
 		sawCost         bool
 		window          *WindowInfo
 		ended           *EndedInfo
@@ -821,11 +837,14 @@ func NativeDialect(streamText string, liveProbe bool) DialectResult {
 					m := model
 					msgModel = &m
 				}
-				c := counters(usage, "pi", msgModel)
+				c, partial := countersWithPartial(usage, "pi", msgModel)
 				active.counters = &c
 				if c.Tokens != nil {
 					tokens += *c.Tokens
 					sawTokens = true
+					if partial {
+						partialTokens = true
+					}
 				}
 				turnCostSet := false
 				if costMap := asMap(usage["cost"]); costMap != nil {
@@ -900,18 +919,19 @@ func NativeDialect(streamText string, liveProbe bool) DialectResult {
 	}
 
 	return DialectResult{
-		Text:         text,
-		Session:      session,
-		Model:        model,
-		Started:      startedStr,
-		Finished:     finishedStr,
-		Events:       len(records),
-		Unparseable:  unparseable,
-		Tokens:       tokensPtr,
-		Cost:         costPtr,
-		Window:       window,
-		Ended:        ended,
-		UsageDetails: buildNativeUsageDetails(states, runStart, runFirstAt),
+		Text:          text,
+		Session:       session,
+		Model:         model,
+		Started:       startedStr,
+		Finished:      finishedStr,
+		Events:        len(records),
+		Unparseable:   unparseable,
+		Tokens:        tokensPtr,
+		PartialTokens: partialTokens,
+		Cost:          costPtr,
+		Window:        window,
+		Ended:         ended,
+		UsageDetails:  buildNativeUsageDetails(states, runStart, runFirstAt),
 	}
 }
 

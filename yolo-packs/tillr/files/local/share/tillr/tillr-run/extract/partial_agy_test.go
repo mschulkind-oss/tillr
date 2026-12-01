@@ -1,0 +1,86 @@
+package extract_test
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/extract"
+)
+
+func TestPartialTokenSumsLabeledPartial(t *testing.T) {
+	t.Run("pi partial counters", func(t *testing.T) {
+		stream := `{"type":"turn_end","message":{"usage":{"input":10,"output":5}}}` + "\n" +
+			`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"RESULT: done\n"}]}}` + "\n"
+		res := extract.PiDialect(stream, false)
+		if res.Tokens == nil || *res.Tokens != 15 || !res.PartialTokens {
+			t.Fatalf("PiDialect = tokens:%v partial:%v, want 15 partial:true", res.Tokens, res.PartialTokens)
+		}
+		report, _ := extract.Render(extract.RenderInput{
+			Backend:       "pi",
+			Tokens:        res.Tokens,
+			PartialTokens: res.PartialTokens,
+			Text:          res.Text,
+		})
+		if !strings.Contains(report, "tokens: 15 (partial)\n") {
+			t.Fatalf("report missing partial label:\n%s", report)
+		}
+	})
+
+	t.Run("claude partial counters", func(t *testing.T) {
+		stream := `{"type":"result","result":"RESULT: done\n","usage":{"input_tokens":7,"output_tokens":3}}` + "\n"
+		res := extract.ClaudeDialect(stream)
+		if res.Tokens == nil || *res.Tokens != 10 || !res.PartialTokens {
+			t.Fatalf("ClaudeDialect = tokens:%v partial:%v, want 10 partial:true", res.Tokens, res.PartialTokens)
+		}
+	})
+
+	t.Run("muse partial counters", func(t *testing.T) {
+		stream := `{"payload_type":"run.output.delta","payload":{"text":"RESULT: done\n"}}` + "\n" +
+			`{"payload_type":"run.usage","payload":{"models":[{"model":"m","input_tokens":8,"output_tokens":4}]}}` + "\n"
+		res := extract.MuseDialect(stream)
+		if res.Tokens == nil || *res.Tokens != 12 || !res.PartialTokens {
+			t.Fatalf("MuseDialect = tokens:%v partial:%v, want 12 partial:true", res.Tokens, res.PartialTokens)
+		}
+	})
+
+	t.Run("agy partial counters", func(t *testing.T) {
+		stream := `{"response":"RESULT: done\n","usage":{"input_tokens":4,"output_tokens":6}}`
+		var stderr bytes.Buffer
+		res := extract.AgyDialect(stream, &stderr)
+		if res.Tokens == nil || *res.Tokens != 10 || !res.PartialTokens {
+			t.Fatalf("AgyDialect = tokens:%v partial:%v, want 10 partial:true", res.Tokens, res.PartialTokens)
+		}
+	})
+
+	t.Run("complete counters not labeled partial", func(t *testing.T) {
+		stream := `{"type":"result","result":"RESULT: done\n","usage":{"input_tokens":7,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":3}}` + "\n"
+		res := extract.ClaudeDialect(stream)
+		if res.Tokens == nil || *res.Tokens != 10 || res.PartialTokens {
+			t.Fatalf("ClaudeDialect = tokens:%v partial:%v, want 10 partial:false", res.Tokens, res.PartialTokens)
+		}
+	})
+}
+
+func TestAgyIncompleteOnNoisyOutputOrDeniedActions(t *testing.T) {
+	t.Run("noisy output rejected by agyEnvelope", func(t *testing.T) {
+		noisy := "warning: debug line\n" + `{"response":"RESULT: done\n","usage":{"input_tokens":1,"output_tokens":1,"thinking_tokens":0,"cache_read_tokens":0}}` + "\n"
+		var stdout, stderr bytes.Buffer
+		code := extract.RunCLI([]string{"-dialect", "agy"}, strings.NewReader(noisy), &stdout, &stderr)
+		if code != extract.ExitIncomplete {
+			t.Fatalf("RunCLI exit = %d, want %d (stderr=%s)", code, extract.ExitIncomplete, stderr.String())
+		}
+	})
+
+	t.Run("auto-denied actions mark report incomplete", func(t *testing.T) {
+		denied := `{"response":"RESULT: done\n","denied_actions":["write_file"],"usage":{"input_tokens":1,"output_tokens":1,"thinking_tokens":0,"cache_read_tokens":0}}`
+		var stdout, stderr bytes.Buffer
+		code := extract.RunCLI([]string{"-dialect", "agy"}, strings.NewReader(denied), &stdout, &stderr)
+		if code != extract.ExitIncomplete {
+			t.Fatalf("RunCLI exit = %d, want %d (stderr=%s)", code, extract.ExitIncomplete, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "INCOMPLETE") || !strings.Contains(stderr.String(), "write_file") {
+			t.Fatalf("stderr = %q, want INCOMPLETE and write_file", stderr.String())
+		}
+	})
+}
