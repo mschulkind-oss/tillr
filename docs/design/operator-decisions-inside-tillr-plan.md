@@ -2,7 +2,7 @@
 title: "Operator decisions inside tillr — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-11-28
+updated: 2026-12-01
 planning-actions: none
 depends-on:
   - operator-decisions-inside-tillr.md
@@ -155,18 +155,18 @@ Replace unverified `resolved-elsewhere` resolution in `resolveDefinitionAlreadyF
   - **c2:** When the read-only closing check passes every criterion, the item moves to `resolved-elsewhere` (`By` naming the verifier run and `ResolvesVia` recording the satisfying commit(s)) and releases any items waiting on it.
   - **c3:** When the read-only closing check finds unmet criteria, the item stays `in-queue` without closing and carries the unmet-criteria findings into its next worker brief.
 
-### Task s11: Check drain and keeper invariants and file deduplicated defect items
+### Task s11: Route drain and keeper invariant findings between defect items and operator alerts
 
-Check drain-owned state invariants at loop startup and at each run settlement in `tools/tillr-drain/internal/` and check for a running loop with a closed store in `tools/tillr-drain/keep`, filing one deduplicated `defect-*` item per violation without repairing the state ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), `D-OD8`). Follow `TestArchitecture` rules (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+Initial detection and unconditional defect filing are already in `tools/tillr-drain/internal/invariants/` and `tools/tillr-drain/keep/closedstore.go`. Complete Slice 11 per the 2026-12-01 amendment to `D-OD8` ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand)): wait one full pass before acting on loop-cleared transient findings, file deduplicated `defect-*` items only for persistent tillr-code defects (`run-not-live`, `idle-lane`, `closed-store`) when the operated repository holds tillr's source (`tools/tillr/go.mod` declaring `module github.com/mschulkind-oss/tillr`), and emit deduplicated `drain.invariant-alert` / `drain.invariant-alert-cleared` events plus a shipped `tillr-watch` rule (`tools/tillr-watch/rules/drain-invariant-alert.toml`) carrying the concrete remedy command (with no `defect-*` item and no `blocked_by` edges) for host/Git/store/external-tool states (`worktree-missing`, `lock-dead-holder`, `blocked-cycle`), `closed-store` restart notice, and all findings in consumer repositories, without repairing the observed state. Follow `TestArchitecture` rules (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** none
 - **Waits on questions:** none
-- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./keep -run 'InvariantDefect|ClosedStoreLoop'`
+- **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./internal/invariants ./keep -run 'InvariantDefect|InvariantAlert|ClosedStoreLoop' && go -C tools/tillr-watch test ./... -run 'InvariantAlert|Rules'`
 - **Criteria:**
-  - **c1:** At loop startup and at each run settlement, the drain checks that every Git-registered worktree it owns exists on disk, every lock it reads has a live holder, every run an active item waits on is live or has a recorded terminal ending, no mutual `blocked_by` cycle exists, and no lane sits idle while an unheld ready item can dispatch, filing one deduplicated `defect-*` item carrying the observed state per violation without mutating or repairing that state.
-  - **c2:** `tillr-drain keep` (`tools/tillr-drain/keep`) detects a running `tillr-drain loop` process that has closed its store without exiting and files one deduplicated `defect-*` item recording that state.
-  - **c3:** Any item stalled on a violated invariant is wired to wait on the filed `defect-*` item (`blocked_by`).
+  - **c1:** Loop-cleared transient violations (`lock-dead-holder` with `"initializing"` and no live holder, unlocked `worktree-missing` under a collected lane, and startup `run-not-live` before the pass reaper runs) neither file a `defect-*` item nor emit `drain.invariant-alert` on first sight, acting only if the same `(kind, subject)` persists across a full pass.
+  - **c2:** Persistent `worktree-missing`, `lock-dead-holder`, and `blocked-cycle` violations in any repository — and all six invariant kinds in a consumer repository lacking `tools/tillr/go.mod` declaring `module github.com/mschulkind-oss/tillr` — emit deduplicated `drain.invariant-alert` (and `drain.invariant-alert-cleared` once gone) carrying the kind's remedy command from [Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), file zero `defect-*` items, and write zero `blocked_by` edges; a shipped `tools/tillr-watch/rules/drain-invariant-alert.toml` rule surfaces the alert and remedy command without mutating state (`D-TW2`).
+  - **c3:** In a tillr-source repository, persistent `run-not-live` and `idle-lane` violations file one deduplicated `defect-*` item wiring `Violation.Stalled` via `blocked_by`, and `closed-store` both emits the `drain.invariant-alert` restart notice and files one deduplicated `defect-*` item with no `blocked_by` waiters.
 
 ### Task s12: Alert in tillr-watch on operator hand actions for landed slices
 
@@ -182,16 +182,16 @@ Add a notification-only `tillr-watch` rule under `tools/tillr-watch/rules/` that
 
 ### Task s13: Repair drain-owned dead-holder stuck states at startup
 
-If the owner selects Option A on [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) (reconciled or cancelled via `- **Cancelled by ruling:**` if Option B is chosen), repair provably dead-holder stuck states owned by the drain at startup after `s11` files their deduplicated `defect-*` item ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), [Section 12](./operator-decisions-inside-tillr.md#12-the-build-in-slices-that-each-land-alone) Slice 13). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
+If the owner selects Option A on [`OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) (reconciled or cancelled via `- **Cancelled by ruling:**` if Option B is chosen), repair provably dead-holder stuck states owned by the drain at startup while leaving registrations owned by another tool as operator alerts under `D-OD8` ([Section 5.5](./operator-decisions-inside-tillr.md#55-a-stuck-state-cleared-by-hand), [Section 12](./operator-decisions-inside-tillr.md#12-the-build-in-slices-that-each-land-alone) Slice 13). Place new `tools/tillr-drain` code under `tools/tillr-drain/internal/` (no new domain `.go` file in `drain/`, `*_bridge.go` and `*_aliases.go` wrappers at most 10 lines, `struct Loop` within its field and mutex ceilings), and run `just format` and `just pack-sync`.
 
 - **Seat:** `build`
 - **After:** s11
 - **Waits on questions:**
-  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) — chooses whether a tillr program repairs its own provably dead-holder stuck state at startup after filing the defect (Option A) or stops and raises an alarm without repairing it (Option B)
+  - [`docs/design/operator-decisions-inside-tillr.md#OQ-OD1`](./operator-decisions-inside-tillr.md#OQ-OD1) — chooses whether a tillr program repairs its own provably dead-holder stuck state at startup after recording it (Option A) or stops and raises an alarm without repairing it (Option B)
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./drain ./keep -run 'StartupStuckStateRepair'`
 - **Criteria:**
-  - **c1:** When the drain starts and finds a stuck state it owns whose lock or registration holder is provably dead (such as a missing proof or lane worktree still locked in Git's registration by a dead PID), it first files the deduplicated `defect-*` item from `s11`, repairs the dead registration/lock, records an event describing what it found and repaired, and continues running.
-  - **c2:** Stuck states with a live holder or ambiguous ownership are never removed automatically.
+  - **c1:** When the drain starts and finds a stuck state it owns whose lock or registration holder is provably dead (such as a missing proof or lane worktree still locked in Git's registration by a dead PID), it records the finding per `s11` (`D-OD8`), repairs the dead registration/lock, records an event describing what it found and repaired, and continues running.
+  - **c2:** Stuck states with a live holder, ambiguous ownership, or registrations created by another tool are never removed automatically and remain operator alerts under `D-OD8`.
 
 ### Task s14: Report or fill an empty queue when no ordered work remains
 
