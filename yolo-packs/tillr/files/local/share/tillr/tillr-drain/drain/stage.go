@@ -185,6 +185,8 @@ type StageSpec struct {
 	SplitCallFindings  string
 	RewriteCall        *item.RewriteCall
 	RewriteCallBrief   *amendmentBriefContext
+	LeftUndone         []item.LeftUndoneEntry
+	LeftUndoneBrief    *leftUndoneBriefContext
 	LaneID             string
 	ItemID             string
 	RunID              string
@@ -406,7 +408,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		recorded.AllowedPaths = blockConflictPaths(recorded, *spec.BlockConflict)
 	}
 	delivery := recorded.Delivery
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || (spec.Node != nil && classificationNode(*spec.Node)) {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 || (spec.Node != nil && classificationNode(*spec.Node)) {
 		delivery = deliveryDecision{}
 	}
 	fork := checkoutForDelivery(s.Root, spec.LaneID, delivery)
@@ -547,6 +549,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	if err != nil {
 		return err
 	}
+	recorded.FiledRequest = requestWords != nil
 	if spec.SplitCall != nil {
 		if spec.SplitCallWords == "" && requestWords != nil {
 			spec.SplitCallWords = string(requestWords)
@@ -603,6 +606,32 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 			spec.RewriteCallBrief = &bctx
 		}
+	}
+	if len(spec.LeftUndone) > 0 {
+		lctx := leftUndoneBriefContext{
+			ItemID:       spec.ItemID,
+			Entries:      spec.LeftUndone,
+			Flaws:        item.RequestFlaws(),
+			RequestWords: string(requestWords),
+			DurableDir:   durableDir,
+		}
+		if s.Store != "" {
+			if db, rerr := store.OpenRead(ctx, s.Store); rerr == nil {
+				_ = db.ReadTx(ctx, func(r *store.Reader) error {
+					lctx.Criteria, _ = readAmendmentCriteria(r, spec.ItemID)
+					lctx.EarlierAmendments, _ = item.Amendments(r, spec.ItemID)
+					lctx.LastRejectionReason, _ = readRewriteLastRejection(r, spec.ItemID)
+					return nil
+				})
+				db.Close()
+			}
+		}
+		if spec.KeptHeadSHA != "" && spec.KeptItemBaseSHA != "" && !isFork {
+			if diff, derr := s.git(ctx, target, "diff", spec.KeptItemBaseSHA+".."+spec.KeptHeadSHA); derr == nil {
+				lctx.CandidateDiff = diff
+			}
+		}
+		spec.LeftUndoneBrief = &lctx
 	}
 	values, err := briefValuesFor(recorded, spec, target, targetKind, baseSHA, durableDir, now().UTC())
 	if err != nil {
@@ -901,15 +930,20 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		if requestWords != nil {
 			var ams []item.Amendment
 			var reps map[string][]item.CriterionReplacement
+			var lu []item.LeftUndoneEntry
 			if db, err := store.OpenRead(ctx, s.Store); err == nil {
 				_ = db.ReadTx(ctx, func(r *store.Reader) error {
 					ams, _ = item.Amendments(r, spec.ItemID)
 					reps, _ = criterionReplacementsFor(r, spec.ItemID)
+					if stagedSeat(recorded, spec) == "verify" {
+						lu, _ = item.LeftUndoneEntries(r, spec.ItemID)
+					}
 					return nil
 				})
 				db.Close()
 			}
 			brief += formatWorkerAmendmentBrief(ams, reps)
+			brief += formatVerifierLeftUndoneBody(lu)
 			// The same byte-counted suffix as an idea's words, last, for the same reason.
 			brief += requestWordsSuffix(requestWords)
 		}
@@ -1087,6 +1121,7 @@ type stagedItem struct {
 	Seat         string           `json:"seat"`
 	Workflow     string           `json:"workflow"`
 	AllowedPaths []string         `json:"allowed_paths"`
+	FiledRequest bool             `json:"-"`
 	Criteria     []struct {
 		CriterionID string `json:"criterion_id"`
 		Text        string `json:"text"`
@@ -1879,6 +1914,10 @@ func dedupe(names []string) []string {
 // to end with an obstacle naming the document and needed edit so the design seat makes it.
 const DesignDocumentRule = "Only an item's designer changes a design document: when the change needs a design document edited, do not make the edit; end with an obstacle that names the document and the edit needed, so the design seat makes it."
 
+// FiledRequestFlawRule instructs worker seats on filed requests to finish buildable work
+// and submit a left-undone list rather than stopping unless nothing can be built (P7).
+const FiledRequestFlawRule = "On a filed request, when you meet a flaw or a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) that leaves other work buildable, finish the rest, commit, and submit a `left_undone` list (via `land` or a `LEFT-UNDONE:` JSON block before `RESULT: done`); end with `OBSTACLE: definition` only when nothing can be built (P7)."
+
 // DesignProvenanceRule instructs the design seat to record designer and operator decisions
 // as theirs, and never to present an unquoted decision as an owner ruling (design D-JL19).
 const DesignProvenanceRule = "A decision the designer or operator made (including a filed request and any mechanism, format, field names, or rejected alternatives the design seat writes) is recorded as theirs — never presented as the owner's ruling, and marked in prose and Decision Ledger rows as the designer's (or from an operator request) that the owner may overturn — and only a quoted owner statement is recorded as an owner ruling (quoting the owner's dated words verbatim)."
@@ -1894,7 +1933,7 @@ func carriesDesignDecisionRule(seat string) bool {
 
 // stagedSeat answers the seat that a staged run acts on.
 func stagedSeat(recorded stagedItem, spec StageSpec) string {
-	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil {
+	if spec.BlockConflict != nil || spec.SplitCall != nil || spec.RewriteCall != nil || len(spec.LeftUndone) > 0 {
 		return "design"
 	}
 	if spec.Node != nil {
@@ -1909,7 +1948,7 @@ func stagedSeat(recorded stagedItem, spec StageSpec) string {
 // carriesDesignDocumentRule answers whether a seat's brief carries DesignDocumentRule.
 func carriesDesignDocumentRule(seat string) bool {
 	switch seat {
-	case "build", "edit", "docs", "test-write":
+	case "build", "edit", "docs", "test-write", "tricky":
 		return true
 	default:
 		return false
@@ -2019,9 +2058,20 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 		facts = rewriteBriefFacts(bctx)
 		settled = rewriteBriefSettled(durableDir)
 	}
+	if spec.LeftUndoneBrief != nil {
+		lctx := *spec.LeftUndoneBrief
+		lctx.DurableDir = durableDir
+		task = leftUndoneBriefTask(lctx)
+		criteria = leftUndoneBriefCriteria(lctx.Criteria)
+		facts = leftUndoneBriefFacts(lctx)
+		settled = leftUndoneBriefSettled(durableDir)
+	}
 	seat := stagedSeat(recorded, spec)
 	if carriesDesignDocumentRule(seat) {
 		settled += "\n\n" + DesignDocumentRule
+		if recorded.FiledRequest {
+			settled += "\n\n" + FiledRequestFlawRule
+		}
 	}
 	if carriesDesignDecisionRule(seat) {
 		settled += "\n\n" + DesignDecisionRule

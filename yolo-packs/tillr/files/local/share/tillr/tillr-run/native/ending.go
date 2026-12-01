@@ -100,7 +100,7 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 		defs = append(defs, ToolDef{
 			Name:        toolLand,
 			Description: "Offer the commit at HEAD for landing, suspending this run until the gate answers.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"left_undone":{"type":"array","description":"Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.","items":{"type":"object","properties":{"quote":{"type":"string"},"criterion_id":{"type":"string"},"reason":{"type":"string","enum":["other-seat","tree-does-not-establish","tree-contradicts","ruling-forbids"]},"evidence":{"type":"string"}},"required":["reason","evidence"],"additionalProperties":false}}},"additionalProperties":false}`),
 		})
 	}
 	defs = append(defs, ToolDef{

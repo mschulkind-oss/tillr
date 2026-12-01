@@ -11,14 +11,18 @@ import (
 
 const (
 	ReasonRewriteCallDesign = amendment.ReasonRewriteCallDesign
+	ReasonLeftUndoneDesign  = amendment.ReasonLeftUndoneDesign
 	amendmentStatementFile  = amendment.AmendmentStatementFile
 	rewriteSplitFile        = amendment.SplitStatementFile
+	leftUndoneAnswerFile    = amendment.LeftUndoneAnswerFile
 )
 
 type (
-	amendmentBriefContext = amendment.BriefContext
-	amendmentCriterion    = amendment.Criterion
-	amendmentAnswer       = amendment.Answer
+	amendmentBriefContext  = amendment.BriefContext
+	leftUndoneBriefContext = amendment.LeftUndoneBriefContext
+	amendmentCriterion     = amendment.Criterion
+	amendmentAnswer        = amendment.Answer
+	leftUndoneDesignResult = amendment.LeftUndoneDesignResult
 )
 
 const (
@@ -28,25 +32,42 @@ const (
 	amendmentSettleOwner      = amendment.SettleOwner
 	amendmentSettleMalformed  = amendment.SettleMalformed
 	amendmentSettleUnanswered = amendment.SettleUnanswered
+
+	leftUndoneSettleStands     = amendment.LeftUndoneSettleStands
+	leftUndoneSettleRejected   = amendment.LeftUndoneSettleRejected
+	leftUndoneSettleOwner      = amendment.LeftUndoneSettleOwner
+	leftUndoneSettleMalformed  = amendment.LeftUndoneSettleMalformed
+	leftUndoneSettleUnanswered = amendment.LeftUndoneSettleUnanswered
 )
 
 var (
-	readRewriteCallsForItems    = amendment.ReadRewriteCallsForItems
-	rewriteCallWhyText          = amendment.RewriteCallWhyText
-	criterionReplacementsFor    = amendment.CriterionReplacementsForItem
-	readAmendmentCriteria       = amendment.ReadCriteria
-	readRewriteLastRejection    = amendment.ReadLastRejectionReason
-	recordRewriteCallIfNew      = amendment.RecordRewriteCallIfNew
-	parseRewriteDesignAnswer    = amendment.ParseDesignAnswer
-	formatWorkerAmendmentBrief  = amendment.FormatWorkerAmendmentSection
-	formatVerifierAmendmentBody = amendment.FormatVerifierAmendmentSection
-	rewriteBriefTask            = amendment.BriefTask
-	rewriteBriefCriteria        = amendment.BriefCriteria
-	rewriteBriefFacts           = amendment.BriefFacts
-	rewriteBriefSettled         = amendment.BriefSettled
-	readDeferralSummaries       = amendment.ReadDeferralSummariesForItems
-	readDeferralOrigins         = amendment.ReadDeferralOriginsForItems
-	formatAmendmentGapsBrief    = amendment.FormatAmendmentGapsBrief
+	readRewriteCallsForItems      = amendment.ReadRewriteCallsForItems
+	readPendingLeftUndoneForItems = amendment.ReadPendingLeftUndoneForItems
+	rewriteCallWhyText            = amendment.RewriteCallWhyText
+	leftUndoneWhyText             = amendment.LeftUndoneWhyText
+	criterionReplacementsFor      = amendment.CriterionReplacementsForItem
+	readAmendmentCriteria         = amendment.ReadCriteria
+	readRewriteLastRejection      = amendment.ReadLastRejectionReason
+	recordRewriteCallIfNew        = amendment.RecordRewriteCallIfNew
+	parseRewriteDesignAnswer      = amendment.ParseDesignAnswer
+	parseLeftUndoneBlock          = amendment.ParseLeftUndoneBlock
+	leftUndoneAsObstacle          = amendment.LeftUndoneAsObstacle
+	parseLeftUndoneDesignAnswer   = amendment.ParseLeftUndoneDesignAnswer
+	formatRejectedLeftUndone      = amendment.FormatRejectedLeftUndoneFindings
+	formatWorkerAmendmentBrief    = amendment.FormatWorkerAmendmentSection
+	formatVerifierAmendmentBody   = amendment.FormatVerifierAmendmentSection
+	formatVerifierLeftUndoneBody  = amendment.FormatVerifierLeftUndoneSection
+	rewriteBriefTask              = amendment.BriefTask
+	rewriteBriefCriteria          = amendment.BriefCriteria
+	rewriteBriefFacts             = amendment.BriefFacts
+	rewriteBriefSettled           = amendment.BriefSettled
+	leftUndoneBriefTask           = amendment.LeftUndoneBriefTask
+	leftUndoneBriefCriteria       = amendment.LeftUndoneBriefCriteria
+	leftUndoneBriefFacts          = amendment.LeftUndoneBriefFacts
+	leftUndoneBriefSettled        = amendment.LeftUndoneBriefSettled
+	readDeferralSummaries         = amendment.ReadDeferralSummariesForItems
+	readDeferralOrigins           = amendment.ReadDeferralOriginsForItems
+	formatAmendmentGapsBrief      = amendment.FormatAmendmentGapsBrief
 )
 
 func recordRewriteCallRejection(ctx context.Context, tx *store.Tx, itemID, callID, runID, reason string, at time.Time) error {
@@ -59,4 +80,8 @@ func markRewriteCallSplit(ctx context.Context, tx *store.Tx, callID, runID strin
 
 func markRewriteCallOwner(ctx context.Context, tx *store.Tx, call item.RewriteCall, runID, question string, at time.Time) error {
 	return amendment.MarkCallOwner(ctx, tx, call, runID, question, at)
+}
+
+func markLeftUndoneOwner(ctx context.Context, tx *store.Tx, itemID, runID string, entries []item.LeftUndoneEntry, answers []item.LeftUndoneEntryAnswer, question string, at time.Time) error {
+	return amendment.MarkLeftUndoneOwner(ctx, tx, itemID, runID, entries, answers, question, at)
 }

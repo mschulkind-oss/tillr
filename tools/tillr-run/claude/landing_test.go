@@ -961,3 +961,39 @@ func TestAHookThatFailsOnAnotherToolStillExitsNonBlocking(t *testing.T) {
 		t.Fatalf("exit = %d, want 1", code)
 	}
 }
+
+func TestBuildEndingOfferLeftUndone(t *testing.T) {
+	f := newLandingFixture(t)
+	f.commit("2")
+	req := EndingOfferRequest{
+		Tool:       "land",
+		CallID:     "toolu_lu_bad",
+		CWD:        f.repo,
+		Transcript: f.transcript,
+		DurableDir: f.durable,
+		BaseSHA:    f.base,
+		Input: map[string]any{
+			"left_undone": []any{
+				map[string]any{"quote": "Mark slice built.", "reason": "bogus", "evidence": "ev"},
+			},
+		},
+	}
+	if _, err := BuildEndingOffer(req); err == nil {
+		t.Fatal("expected refusal for invalid left_undone reason")
+	}
+	req.CallID = "toolu_lu_ok"
+	req.Input = map[string]any{
+		"left_undone": []any{
+			map[string]any{"quote": "Mark slice built.", "reason": "other-seat", "evidence": "only design marks slices built"},
+			map[string]any{"criterion_id": "c5", "reason": "tree-does-not-establish", "evidence": "missing table"},
+		},
+	}
+	offer, err := BuildEndingOffer(req)
+	if err != nil {
+		t.Fatalf("BuildEndingOffer(left_undone): %v", err)
+	}
+	lu, ok := offer["left_undone"].([]map[string]any)
+	if !ok || len(lu) != 2 {
+		t.Fatalf("offer[left_undone] = %#v, want 2 entries", offer["left_undone"])
+	}
+}

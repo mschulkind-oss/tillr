@@ -636,3 +636,280 @@ func TestWhyDeferralSummaryOriginAndNeedsOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
+	ctx := context.Background()
+	commitLane := func(t *testing.T, l *Loop, lane, file, body string) string {
+		t.Helper()
+		wt := l.lanePath(lane)
+		if err := os.WriteFile(filepath.Join(wt, file), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, wt, "add", file)
+		runGit(t, wt, "commit", "-qm", "worker commit")
+		return runGit(t, wt, "rev-parse", "HEAD")
+	}
+	wordsFor := func(t *testing.T, l *Loop, itemID string) string {
+		t.Helper()
+		var w string
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			raw, err := item.RequestWords(r, itemID)
+			w = string(raw)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(strings.Split(w, "\n")[0])
+	}
+
+	t.Run("every entry stands: records amendment and advances kept candidate to verify", func(t *testing.T) {
+		f, l, itemID := splitFixture(t)
+		l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		head := commitLane(t, l, "lane-1", "work.txt", "done\n")
+		runID := "run-worker-lu-1"
+		quote := wordsFor(t, l, itemID)
+
+		// Simulate candidate settled with a left-undone list.
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+				ItemID:  itemID,
+				RunID:   runID,
+				HeadSHA: head,
+				Entries: []item.LeftUndoneEntryInput{
+					{Quote: quote, Reason: item.LeftUndoneReasonOtherSeat, Evidence: "design owns slice table"},
+				},
+				At: l.cfg.Now(),
+			}); err != nil {
+				return err
+			}
+			req := &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"}
+			cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head, Request: req}
+			w := pendingWork{
+				Decision:  Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req},
+				Candidate: &cand,
+			}
+			return appendEffect(tx, dispatchStartedKind, runID, w, l.cfg.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		// Planner must route to design (ReasonLeftUndoneDesign) before verify (ActionJudge).
+		d := decisionFor(t, l, itemID).decision
+		if d.Action != ActionDispatch || d.Seat != "design" || d.Reason != ReasonLeftUndoneDesign {
+			t.Fatalf("expected ActionDispatch on design for ReasonLeftUndoneDesign, got %+v", d)
+		}
+
+		// Settle design run with amendment-statement.json -> every entry stands.
+		durableDir := run.DurableDir(l.laneDirPath("lane-1"), d.RunRequest.RunID)
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		stmt, _ := json.Marshal(map[string]any{
+			"reasons":  []map[string]any{{"flaw": "F1", "evidence": "design owns slice table"}},
+			"readings": []map[string]any{{"quote": quote, "reading": "design marks slice built", "share_seat": "design"}},
+			"scope":    []string{"implement gate stop cause"},
+			"criteria": map[string]any{"c5": map[string]any{"action": "keep"}, "c6": map[string]any{"action": "keep"}},
+		})
+		if err := os.WriteFile(filepath.Join(durableDir, amendmentStatementFile), stmt, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := run.Record{RunID: d.RunRequest.RunID, State: run.StateExited, ExitCode: intPtr(0)}
+		out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &LoopResult{})
+		if out.err != nil {
+			t.Fatalf("settleLeftUndoneRun error = %v", out.err)
+		}
+
+		// Kept candidate must now advance directly to ActionJudge (verify) without re-running worker.
+		dNext := decisionFor(t, l, itemID).decision
+		if dNext.Action != ActionJudge {
+			t.Fatalf("expected kept candidate to advance to ActionJudge, got %+v", dNext)
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			entries, err := item.LeftUndoneEntries(r, itemID)
+			if err != nil {
+				return err
+			}
+			if len(entries) != 1 || entries[0].Status != item.LeftUndoneStatusStands || entries[0].AmendmentID == "" {
+				t.Fatalf("expected left-undone entry stands with amendment_id, got %+v", entries)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("rejected entry returns to worker as finding", func(t *testing.T) {
+		f, l, itemID := splitFixture(t)
+		l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		head := commitLane(t, l, "lane-1", "work.txt", "done\n")
+		runID := "run-worker-lu-rej"
+
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entryID string
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			entries, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+				ItemID:  itemID,
+				RunID:   runID,
+				HeadSHA: head,
+				Entries: []item.LeftUndoneEntryInput{
+					{CriterionID: "c5", Reason: item.LeftUndoneReasonTreeDoesNotEstablish, Evidence: "missing column"},
+				},
+				At: l.cfg.Now(),
+			})
+			if err != nil {
+				return err
+			}
+			entryID = entries[0].EntryID
+			req := &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"}
+			cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head, Request: req}
+			w := pendingWork{
+				Decision:  Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req},
+				Candidate: &cand,
+			}
+			return appendEffect(tx, dispatchStartedKind, runID, w, l.cfg.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		d := decisionFor(t, l, itemID).decision
+		durableDir := run.DurableDir(l.laneDirPath("lane-1"), d.RunRequest.RunID)
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ans := `{"entries":[{"entry_id":"` + entryID + `","status":"rejected","note":"column already exists in gate_runs"}]}`
+		if err := os.WriteFile(filepath.Join(durableDir, leftUndoneAnswerFile), []byte(ans), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := run.Record{RunID: d.RunRequest.RunID, State: run.StateExited, ExitCode: intPtr(0)}
+		out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &LoopResult{})
+		if out.err != nil {
+			t.Fatalf("settleLeftUndoneRun error = %v", out.err)
+		}
+
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			entries, err := item.LeftUndoneEntries(r, itemID)
+			if err != nil {
+				return err
+			}
+			if len(entries) != 1 || entries[0].Status != item.LeftUndoneStatusRejected {
+				t.Fatalf("expected rejected status, got %+v", entries)
+			}
+			var refusalPayload string
+			if err := r.QueryRow(`SELECT payload FROM events WHERE kind='drain.refusal' ORDER BY seq DESC LIMIT 1`).Scan(&refusalPayload); err != nil {
+				return err
+			}
+			if !strings.Contains(refusalPayload, "column already exists in gate_runs") {
+				t.Fatalf("expected rejected finding in refusal payload: %s", refusalPayload)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("owner escalation holds item on owner", func(t *testing.T) {
+		f, l, itemID := splitFixture(t)
+		l.cfg.Policy = splitTestDesignPolicy(t, "designer")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		head := commitLane(t, l, "lane-1", "work.txt", "done\n")
+		runID := "run-worker-lu-own"
+
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var entryID string
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			entries, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+				ItemID:  itemID,
+				RunID:   runID,
+				HeadSHA: head,
+				Entries: []item.LeftUndoneEntryInput{
+					{CriterionID: "c5", Reason: item.LeftUndoneReasonRulingForbids, Evidence: "ruling conflicts"},
+				},
+				At: l.cfg.Now(),
+			})
+			if err != nil {
+				return err
+			}
+			entryID = entries[0].EntryID
+			req := &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"}
+			cand := Candidate{ItemID: itemID, LaneID: "lane-1", RunID: runID, Worktree: l.lanePath("lane-1"), BaseSHA: base, HeadSHA: head, Request: req}
+			w := pendingWork{
+				Decision:  Decision{ItemID: itemID, LaneID: "lane-1", Action: ActionDispatch, Seat: "build", RunRequest: req},
+				Candidate: &cand,
+			}
+			return appendEffect(tx, dispatchStartedKind, runID, w, l.cfg.Now())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		s.Close()
+
+		d := decisionFor(t, l, itemID).decision
+		durableDir := run.DurableDir(l.laneDirPath("lane-1"), d.RunRequest.RunID)
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ans := `{"entries":[{"entry_id":"` + entryID + `","status":"owner","note":"need owner ruling"}],"owner_question":"Should we relax the ruling?"}`
+		if err := os.WriteFile(filepath.Join(durableDir, leftUndoneAnswerFile), []byte(ans), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rec := run.Record{RunID: d.RunRequest.RunID, State: run.StateExited, ExitCode: intPtr(0)}
+		out := l.settleLeftUndoneRun(ctx, d, *d.RunRequest, rec, "lane-1", "RESULT: done\n", l.cfg.Now(), &LoopResult{})
+		if out.err != nil {
+			t.Fatalf("settleLeftUndoneRun error = %v", out.err)
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			conflicts, err := item.ReadConflicts(r)
+			if err != nil {
+				return err
+			}
+			c, ok := conflicts[itemID]
+			if !ok || c.WaitingOn != "owner" {
+				t.Fatalf("expected owner conflict hold, got %+v", conflicts)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("left-undone list with no commit is treated as an obstacle", func(t *testing.T) {
+		f, l, itemID := splitFixture(t)
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+		runID := "run-worker-lu-nocommit"
+		d := Decision{
+			ItemID: itemID, LaneID: "lane-1", Seat: "build", Action: ActionDispatch,
+			RunRequest: &run.Request{ItemID: itemID, RunID: runID, LaneID: "lane-1", Backend: "builder"},
+		}
+		rec := run.Record{RunID: runID, State: run.StateExited, ExitCode: intPtr(0)}
+		log := "LEFT-UNDONE: [{\"criterion_id\":\"c5\",\"reason\":\"other-seat\",\"evidence\":\"needs design\"}]\nRESULT: done\n"
+		out := l.settle(ctx, d, rec, log, base, "tick-1", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
+		if out.err != nil {
+			t.Fatalf("settle error = %v", out.err)
+		}
+		if err := l.readStore(ctx, func(r *store.Reader) error {
+			var holds int
+			if err := r.QueryRow(`SELECT count(*) FROM events WHERE kind='drain.obstacle-hold' AND object_id=?`, itemID).Scan(&holds); err != nil {
+				return err
+			}
+			if holds == 0 {
+				t.Fatalf("expected drain.obstacle-hold event for left-undone without commit")
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

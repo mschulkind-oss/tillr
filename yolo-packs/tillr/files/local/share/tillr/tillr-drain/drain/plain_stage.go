@@ -89,10 +89,18 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if s.Now != nil {
 		now = s.Now
 	}
+	if s.Store != "" {
+		if rw, rwErr := requestWordsFor(ctx, s.Store, spec.ItemID); rwErr == nil && rw != nil {
+			recorded.FiledRequest = true
+		}
+	}
 	settled := "None recorded: the item names no settled decision."
 	seat := stagedSeat(recorded, spec)
 	if carriesDesignDocumentRule(seat) {
 		settled += "\n\n" + DesignDocumentRule
+		if recorded.FiledRequest {
+			settled += "\n\n" + FiledRequestFlawRule
+		}
 	}
 	if carriesDesignDecisionRule(seat) {
 		settled += "\n\n" + DesignDecisionRule

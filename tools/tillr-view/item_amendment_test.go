@@ -128,3 +128,31 @@ func TestItemRouteCarriesDeferralsOriginNeedsOwnerAndGaps(t *testing.T) {
 		t.Fatalf("amendment_gaps = %v", gaps)
 	}
 }
+
+func TestItemRouteCarriesLeftUndoneListsAndAnswers(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-lu-1','Left undone test','in-queue',0)`)
+	h.exec(`CREATE TABLE request_left_undone (
+		entry_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, head_sha TEXT NOT NULL,
+		seq INTEGER NOT NULL, quote TEXT NOT NULL DEFAULT '', criterion_id TEXT NOT NULL DEFAULT '',
+		reason TEXT NOT NULL, evidence TEXT NOT NULL, status TEXT NOT NULL,
+		design_run_id TEXT NOT NULL DEFAULT '', amendment_id TEXT NOT NULL DEFAULT '',
+		answer_note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, answered_at TEXT NOT NULL DEFAULT ''
+	)`)
+	h.exec(`INSERT INTO request_left_undone(entry_id, item_id, run_id, head_sha, seq, quote, criterion_id, reason, evidence, status, design_run_id, amendment_id, answer_note, created_at, answered_at)
+		VALUES ('lu-1','item-lu-1','run-w1','abc123',1,'Mark slice built.','','other-seat','only design marks slices built','stands','run-d1','amend-1','F1 accepted','2026-12-01T10:00:00Z','2026-12-01T10:01:00Z')`)
+
+	status, body, raw := h.get("/api/v1/items/item-lu-1")
+	if status != http.StatusOK {
+		t.Fatalf("status=%d raw=%s", status, raw)
+	}
+	data := body["data"].(map[string]any)
+	lus := data["left_undone"].([]any)
+	if len(lus) != 1 {
+		t.Fatalf("expected 1 left_undone entry, got %d: %s", len(lus), raw)
+	}
+	lu := lus[0].(map[string]any)
+	if lu["entry_id"] != "lu-1" || lu["status"] != "stands" || lu["amendment_id"] != "amend-1" || lu["answer_note"] != "F1 accepted" {
+		t.Fatalf("unexpected left_undone entry: %v", lu)
+	}
+}

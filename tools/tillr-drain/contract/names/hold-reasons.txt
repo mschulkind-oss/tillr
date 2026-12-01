@@ -66,6 +66,7 @@ lane-branch-held
 lane-holds-uncommitted-work
 lane-holds-unlanded-change
 lane-run-children-live
+left-undone-design
 needs-companion-plan-slice
 no-fence
 no-lane

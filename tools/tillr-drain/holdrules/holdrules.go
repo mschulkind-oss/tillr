@@ -74,6 +74,7 @@ var Rules = map[string]Rule{
 	"conflict-design":      {"waits on work", "queue", "design"},
 	"split-call-design":    {"waits on work", "queue", "design"},
 	"rewrite-call-design":  {"waits on work", "queue", "design"},
+	"left-undone-design":   {"waits on work", "queue", "design"},
 	"design-under-comment": {"waits on work", "queue", "the comment item"},
 	"conflict-owner":       {"needs you", "queue", "owner"},
 	"conflict-answered":    {"ready", "queue", "the next pass"},

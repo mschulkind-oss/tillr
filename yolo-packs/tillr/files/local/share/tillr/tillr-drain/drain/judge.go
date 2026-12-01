@@ -1338,6 +1338,7 @@ Never change the worker's candidate.
 	if words != nil {
 		var ams []item.Amendment
 		var reps map[string][]item.CriterionReplacement
+		var lu []item.LeftUndoneEntry
 		if l.cfg.Store != "" {
 			if aerr := l.readStore(ctx, func(r *store.Reader) error {
 				var rerr error
@@ -1346,12 +1347,17 @@ Never change the worker's candidate.
 					return rerr
 				}
 				reps, rerr = criterionReplacementsFor(r, c.ItemID)
+				if rerr != nil {
+					return rerr
+				}
+				lu, rerr = item.LeftUndoneEntries(r, c.ItemID)
 				return rerr
 			}); aerr != nil {
 				return aerr
 			}
 		}
 		brief += formatVerifierAmendmentBody(ams, reps)
+		brief += formatVerifierLeftUndoneBody(lu)
 		brief += requestWordsSuffix(words)
 	}
 	braceCount := strconv.Itoa(braceLiteralCount(brief)) + "\n"

@@ -408,6 +408,12 @@
     "mover": "wait for the named processes to exit, or end them with the recorded kill command"
   },
   {
+    "reason": "left-undone-design",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "design"
+  },
+  {
     "reason": "needs-companion-plan-slice",
     "class": "needs you",
     "where": "queue",

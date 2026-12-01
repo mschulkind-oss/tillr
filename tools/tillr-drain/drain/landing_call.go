@@ -43,13 +43,14 @@ type landingOfferFinding struct {
 }
 
 type landingOffer struct {
-	CallID     string                `json:"call_id"`
-	Tool       string                `json:"tool,omitempty"`
-	Commit     string                `json:"commit,omitempty"`
-	Base       string                `json:"base"`
-	Obstacle   *landingOfferObstacle `json:"obstacle,omitempty"`
-	Finding    *landingOfferFinding  `json:"finding,omitempty"`
-	Transcript string                `json:"transcript,omitempty"`
+	CallID     string                      `json:"call_id"`
+	Tool       string                      `json:"tool,omitempty"`
+	Commit     string                      `json:"commit,omitempty"`
+	Base       string                      `json:"base"`
+	Obstacle   *landingOfferObstacle       `json:"obstacle,omitempty"`
+	Finding    *landingOfferFinding        `json:"finding,omitempty"`
+	LeftUndone []item.LeftUndoneEntryInput `json:"left_undone,omitempty"`
+	Transcript string                      `json:"transcript,omitempty"`
 }
 
 func (o landingOffer) toolName() string {
@@ -67,7 +68,7 @@ func (o landingOffer) equalOffer(other landingOffer) bool {
 	if o.CallID != other.CallID || o.toolName() != other.toolName() || o.Commit != other.Commit || o.Base != other.Base || o.Transcript != other.Transcript {
 		return false
 	}
-	return reflect.DeepEqual(o.Obstacle, other.Obstacle) && reflect.DeepEqual(o.Finding, other.Finding)
+	return reflect.DeepEqual(o.Obstacle, other.Obstacle) && reflect.DeepEqual(o.Finding, other.Finding) && reflect.DeepEqual(o.LeftUndone, other.LeftUndone)
 }
 
 type landingCall struct {
@@ -446,6 +447,32 @@ func (l *Loop) offeredNoChange(ctx context.Context, runID string) (landingOfferF
 		Evidence:    strings.TrimSpace(call.Finding.Evidence),
 		WhyNoChange: strings.TrimSpace(call.Finding.WhyNoChange),
 	}, true, nil
+}
+
+func (l *Loop) offeredLeftUndone(ctx context.Context, runID string) ([]item.LeftUndoneEntryInput, error) {
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var raw []byte
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=?`, callOffered, runID).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var call landingCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	if call.Tool != "land" && call.Tool != "" {
+		return nil, nil
+	}
+	return call.LeftUndone, nil
 }
 
 const (

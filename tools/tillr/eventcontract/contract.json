@@ -237,6 +237,8 @@
         "item.conflict",
         "item.deferred-released",
         "item.grant",
+        "item.left-undone",
+        "item.left-undone-answer",
         "item.question-wait",
         "item.request-amended",
         "item.rewrite-answer",

@@ -912,3 +912,264 @@ func (l *Loop) settleRewriteCallRun(ctx context.Context, decision Decision, requ
 		return l.settleRewriteCallUnanswered(ctx, decision, request, lane, ans.ErrorReason, at)
 	}
 }
+
+func (p *planner) leftUndoneDecision(row itemRow, work *pendingWork, entries []item.LeftUndoneEntry) Decision {
+	d := Decision{
+		ItemID:              row.ItemID,
+		Seat:                "design",
+		Attempt:             work.Decision.Attempt,
+		From:                "candidate",
+		Action:              ActionHold,
+		Reason:              ReasonLeftUndoneDesign,
+		LeftUndone:          entries,
+		LeftUndoneCandidate: work.Candidate,
+	}
+	if work.Decision.Workflow != nil {
+		d.LeftUndoneWorkflow = work.Decision.Workflow
+		d.LeftUndoneNodeIndex = work.Decision.NodeIndex
+		d.LeftUndoneNodeBase = work.Decision.NodeBaseSHA
+	}
+	switch {
+	case p.policy == nil:
+	case len(p.policy.SeatList("design")) == 0:
+	default:
+		backend := p.policy.SeatList("design")[0]
+		if !policyHasBackend(p.policy, backend) {
+			d.DeferredBy = backend
+			break
+		}
+		if !p.policy.SeatMayStart(row.ItemID, "design", backend, p.shut) {
+			d.DeferredBy = backend
+			break
+		}
+		if p.tick.MaxDispatches != nil && p.dispatched >= *p.tick.MaxDispatches {
+			break
+		}
+		if exclReason, exclDeferred := p.exclusiveStartHold(row.ItemID, row.Exclusive); exclReason != "" {
+			d.Reason, d.DeferredBy = exclReason, exclDeferred
+			break
+		}
+		if p.tick.ItemWorktrees && !p.ordinaryAgentSlotOpen(row.Express, false, "") {
+			break
+		}
+		lane := work.Decision.LaneID
+		if lane == "" || p.assigned[lane] {
+			var ok bool
+			lane, ok = p.freeLaneForItem(row.ItemID, row.Express)
+			if !ok {
+				break
+			}
+		}
+		p.assignLane(lane)
+		d.Action, d.To, d.LaneID = ActionDispatch, "running", lane
+		d.SelectSeat = true
+		d.RunRequest = p.request(row.ItemID, lane, backend)
+		d.RunRequest.ReadOnlyGroup = d.RunRequest.RunID
+		stampDecisionRequest(d, d.RunRequest)
+		if p.tick.ItemWorktrees {
+			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
+		}
+		p.recordPlannedStart(row.ItemID, row.Exclusive, d.RunRequest.RunID)
+	}
+	identifyDecision(&d)
+	return d
+}
+
+func (l *Loop) readLeftUndoneAnswerFile(lane, runID string) []byte {
+	dirs := []string{run.DurableDir(filepath.Join(l.cfg.LaneRoot, lane), runID)}
+	if l.cfg.Root != "" {
+		dirs = append(dirs, nodeOutputsDir(l.cfg.Root, runID))
+	}
+	for _, dir := range dirs {
+		if b, err := os.ReadFile(filepath.Join(dir, leftUndoneAnswerFile)); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+			return b
+		}
+	}
+	return nil
+}
+
+func (l *Loop) settleLeftUndoneRun(ctx context.Context, decision Decision, request run.Request, record run.Record, lane, log string, at time.Time, result *LoopResult) laneOutcome {
+	if record.State != run.StateExited || record.ExitCode == nil || *record.ExitCode != 0 {
+		if err := l.markExamined(ctx, decision); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "left-undone design run failed")}
+	}
+	var pending []item.LeftUndoneEntry
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var rerr error
+		pending, rerr = item.PendingLeftUndone(r, request.ItemID)
+		return rerr
+	}); err != nil {
+		return laneOutcome{err: err}
+	}
+	if len(pending) == 0 {
+		pending = decision.LeftUndone
+	}
+	ansRaw := l.readLeftUndoneAnswerFile(lane, request.RunID)
+	amendRaw, _ := l.readRewriteAnswerFiles(lane, request.RunID)
+	ans := parseLeftUndoneDesignAnswer(ansRaw, amendRaw, pending, log)
+	switch ans.Kind {
+	case leftUndoneSettleStands:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			am, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				Statement:   ans.AmendRaw,
+				At:          at,
+			})
+			if err != nil {
+				return err
+			}
+			_, err = item.AnswerLeftUndone(ctx, tx, item.LeftUndoneAnswerInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				AmendmentID: am.AmendmentID,
+				Answers:     ans.Answers,
+				At:          at,
+			})
+			return err
+		})
+		s.Close()
+		if writeErr != nil {
+			if recErr := l.recordRewriteRejection(ctx, request.ItemID, "left-undone-"+request.RunID, request.RunID, writeErr.Error(), at); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{err: l.markExamined(ctx, decision)}
+		}
+		newHead := ""
+		if !l.nonLanding && lane != "" {
+			newHead = l.headOf(ctx, lane)
+		}
+		restored := pendingWork{
+			Decision: Decision{
+				ItemID:      request.ItemID,
+				LaneID:      lane,
+				Attempt:     decision.Attempt,
+				Workflow:    decision.LeftUndoneWorkflow,
+				NodeIndex:   decision.LeftUndoneNodeIndex,
+				NodeBaseSHA: decision.LeftUndoneNodeBase,
+			},
+			Ready:     decision.LeftUndoneWorkflow != nil,
+			Candidate: decision.LeftUndoneCandidate,
+		}
+		if restored.Candidate != nil {
+			cand := *restored.Candidate
+			if newHead != "" && newHead != cand.HeadSHA {
+				cand.HeadSHA = newHead
+				if err := l.pinLane(ctx, lane, cand.ItemID, cand.RunID, cand.HeadSHA); err != nil {
+					return laneOutcome{err: err}
+				}
+			}
+			restored.Candidate = &cand
+			restored.Decision.RunRequest = cand.Request
+			restored.Decision.Seat = cand.Seat
+		}
+		if restored.Decision.RunRequest == nil {
+			restored.Decision.RunRequest = &run.Request{
+				ItemID:  request.ItemID,
+				RunID:   pending[0].RunID,
+				LaneID:  lane,
+				Backend: request.Backend,
+			}
+		}
+		s2, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		advErr := s2.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, nodeAdvancedKind, request.RunID, restored, at)
+		})
+		s2.Close()
+		return laneOutcome{err: advErr}
+
+	case leftUndoneSettleRejected:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			var amendID string
+			if len(ans.AmendRaw) > 0 {
+				am, err := item.RecordAmendment(ctx, tx, item.AmendmentInput{
+					ItemID:      request.ItemID,
+					DesignRunID: request.RunID,
+					Statement:   ans.AmendRaw,
+					At:          at,
+				})
+				if err != nil {
+					return err
+				}
+				amendID = am.AmendmentID
+			}
+			_, err := item.AnswerLeftUndone(ctx, tx, item.LeftUndoneAnswerInput{
+				ItemID:      request.ItemID,
+				DesignRunID: request.RunID,
+				AmendmentID: amendID,
+				Answers:     ans.Answers,
+				At:          at,
+			})
+			return err
+		})
+		s.Close()
+		if writeErr != nil {
+			if recErr := l.recordRewriteRejection(ctx, request.ItemID, "left-undone-"+request.RunID, request.RunID, writeErr.Error(), at); recErr != nil {
+				return laneOutcome{err: recErr}
+			}
+			return laneOutcome{err: l.markExamined(ctx, decision)}
+		}
+		var cand Candidate
+		if decision.LeftUndoneCandidate != nil {
+			cand = *decision.LeftUndoneCandidate
+		} else {
+			wfName := ""
+			if decision.LeftUndoneWorkflow != nil {
+				wfName = decision.LeftUndoneWorkflow.Name
+			}
+			cand = Candidate{
+				ItemID:   request.ItemID,
+				LaneID:   lane,
+				RunID:    pending[0].RunID,
+				Worktree: l.laneTarget(lane),
+				HeadSHA:  pending[0].HeadSHA,
+				BaseSHA:  l.settleBase(lane, ""),
+				Workflow: wfName,
+			}
+		}
+		cand.RefusalDetail = formatRejectedLeftUndone(pending, ans.Answers)
+		if err := l.refuse(ctx, cand, result, RefusalVerifyNotDone); err != nil {
+			return laneOutcome{err: err}
+		}
+		if err := l.markExamined(ctx, decision); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, cand.RunID, cand.HeadSHA, "left-undone entries rejected by design")}
+
+	case leftUndoneSettleOwner:
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		writeErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return markLeftUndoneOwner(ctx, tx, request.ItemID, request.RunID, pending, ans.Answers, ans.OwnerQuestion, at)
+		})
+		s.Close()
+		if writeErr != nil {
+			return laneOutcome{err: writeErr}
+		}
+		if err := l.markExamined(ctx, decision); err != nil {
+			return laneOutcome{err: err}
+		}
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "left-undone review escalated to owner")}
+
+	default:
+		if recErr := l.recordRewriteRejection(ctx, request.ItemID, "left-undone-"+request.RunID, request.RunID, ans.ErrorReason, at); recErr != nil {
+			return laneOutcome{err: recErr}
+		}
+		return laneOutcome{err: l.markExamined(ctx, decision)}
+	}
+}

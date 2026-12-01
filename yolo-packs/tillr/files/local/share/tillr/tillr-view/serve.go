@@ -1637,6 +1637,7 @@ type itemData struct {
 	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
 	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
 	AmendmentGaps   []amendmentGapView   `json:"amendment_gaps,omitempty"`
+	LeftUndone      []leftUndoneView     `json:"left_undone,omitempty"`
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
@@ -1768,6 +1769,10 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.AmendmentGaps, err = readItemAmendmentGaps(r, id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.LeftUndone, err = readItemLeftUndone(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2973,6 +2978,51 @@ func readItemAmendmentGaps(r *store.Reader, followupID string) ([]amendmentGapVi
 		}
 		_ = json.Unmarshal([]byte(evRaw), &g.Evidence)
 		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+type leftUndoneView struct {
+	EntryID     string `json:"entry_id"`
+	ItemID      string `json:"item_id"`
+	RunID       string `json:"run_id"`
+	HeadSHA     string `json:"head_sha"`
+	Seq         int    `json:"seq"`
+	Quote       string `json:"quote,omitempty"`
+	CriterionID string `json:"criterion_id,omitempty"`
+	Reason      string `json:"reason"`
+	Evidence    string `json:"evidence"`
+	Status      string `json:"status"`
+	DesignRunID string `json:"design_run_id,omitempty"`
+	AmendmentID string `json:"amendment_id,omitempty"`
+	AnswerNote  string `json:"answer_note,omitempty"`
+	CreatedAt   string `json:"created_at"`
+	AnsweredAt  string `json:"answered_at,omitempty"`
+}
+
+func readItemLeftUndone(r *store.Reader, itemID string) ([]leftUndoneView, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='request_left_undone')`).Scan(&hasTable); err != nil {
+		return nil, err
+	}
+	if !hasTable {
+		return nil, nil
+	}
+	rows, err := r.Query(
+		`SELECT entry_id, item_id, run_id, head_sha, seq, quote, criterion_id, reason, evidence, status, design_run_id, amendment_id, answer_note, created_at, answered_at
+		 FROM request_left_undone WHERE item_id=? ORDER BY created_at, seq`, itemID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []leftUndoneView
+	for rows.Next() {
+		var e leftUndoneView
+		if err := rows.Scan(&e.EntryID, &e.ItemID, &e.RunID, &e.HeadSHA, &e.Seq, &e.Quote, &e.CriterionID, &e.Reason, &e.Evidence, &e.Status, &e.DesignRunID, &e.AmendmentID, &e.AnswerNote, &e.CreatedAt, &e.AnsweredAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
 	}
 	return out, rows.Err()
 }

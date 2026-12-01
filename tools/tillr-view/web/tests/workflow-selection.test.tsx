@@ -103,3 +103,34 @@ test("item page renders amendments newest-first with replaced criteria and no-ch
   expect(region.textContent).toContain("no change");
   expect(region.textContent).toContain("request is clear as written");
 });
+
+test("item page renders left-undone lists and per-entry answers", () => {
+  pane({
+    ...blockedItemData,
+    left_undone: [
+      {
+        entry_id: "lu-1",
+        item_id: blockedItemData.item.item_id,
+        run_id: "run-w1",
+        head_sha: "abc123",
+        seq: 1,
+        quote: "Mark slice built.",
+        reason: "other-seat",
+        evidence: "only design marks slices built",
+        status: "stands",
+        design_run_id: "run-d1",
+        amendment_id: "amend-1",
+        answer_note: "F1 accepted",
+        created_at: "2026-12-01T10:00:00Z",
+        answered_at: "2026-12-01T10:01:00Z",
+      },
+    ],
+  });
+  const region = screen.getByRole("region", { name: "Left-undone lists" });
+  expect(region.textContent).toContain("lu-1");
+  expect(region.textContent).toContain("stands");
+  expect(region.textContent).toContain("Mark slice built.");
+  expect(region.textContent).toContain("run-d1");
+  expect(region.textContent).toContain("amend-1");
+  expect(region.textContent).toContain("F1 accepted");
+});

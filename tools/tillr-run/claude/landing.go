@@ -482,12 +482,20 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 				return nil, &RefusalError{fmt.Sprintf("This commit was already refused. A new commit is required.\n%s", strField(entry, "answer"))}
 			}
 		}
-		return map[string]any{
+		leftUndone, err := validateLeftUndone(toolInput["left_undone"])
+		if err != nil {
+			return nil, err
+		}
+		offer := map[string]any{
 			"call_id":    req.CallID,
 			"commit":     head,
 			"base":       req.BaseSHA,
 			"transcript": req.Transcript,
-		}, nil
+		}
+		if len(leftUndone) > 0 {
+			offer["left_undone"] = leftUndone
+		}
+		return offer, nil
 
 	case "no_change":
 		parsed, err := validateNoChange(toolInput)
@@ -617,6 +625,54 @@ func validateObstacle(args map[string]any) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"kind": kind, "fields": fields}, nil
+}
+
+func validateLeftUndone(raw any) ([]map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, &RefusalError{"left_undone must be an array."}
+	}
+	validReasons := map[string]bool{
+		"other-seat":              true,
+		"tree-does-not-establish": true,
+		"tree-contradicts":        true,
+		"ruling-forbids":          true,
+	}
+	out := make([]map[string]any, 0, len(arr))
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok || m == nil {
+			return nil, &RefusalError{fmt.Sprintf("left_undone[%d] must be an object.", i)}
+		}
+		quote, _ := m["quote"].(string)
+		cid := strings.TrimSpace(strField(m, "criterion_id"))
+		if quote == "" && cid == "" {
+			return nil, &RefusalError{fmt.Sprintf("left_undone[%d] must provide a non-empty quote or criterion_id.", i)}
+		}
+		reason := strings.TrimSpace(strField(m, "reason"))
+		if !validReasons[reason] {
+			return nil, &RefusalError{fmt.Sprintf("left_undone[%d].reason %q must be one of: other-seat, tree-does-not-establish, tree-contradicts, ruling-forbids.", i, reason)}
+		}
+		evidence := strings.TrimSpace(strField(m, "evidence"))
+		if evidence == "" {
+			return nil, &RefusalError{fmt.Sprintf("left_undone[%d].evidence must be non-empty.", i)}
+		}
+		entry := map[string]any{"reason": reason, "evidence": evidence}
+		if quote != "" {
+			entry["quote"] = quote
+		}
+		if cid != "" {
+			entry["criterion_id"] = cid
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
 }
 
 func validateNoChange(args map[string]any) (map[string]string, error) {
@@ -1143,8 +1199,24 @@ func mcpTools(allowNoChange bool) []map[string]any {
 			"name":        "land",
 			"description": "Offer the commit at HEAD for landing, ending this run.",
 			"inputSchema": map[string]any{
-				"type":                 "object",
-				"properties":           map[string]any{},
+				"type": "object",
+				"properties": map[string]any{
+					"left_undone": map[string]any{
+						"type":        "array",
+						"description": "Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"quote":        map[string]any{"type": "string"},
+								"criterion_id": map[string]any{"type": "string"},
+								"reason":       map[string]any{"type": "string", "enum": []string{"other-seat", "tree-does-not-establish", "tree-contradicts", "ruling-forbids"}},
+								"evidence":     map[string]any{"type": "string"},
+							},
+							"required":             []string{"reason", "evidence"},
+							"additionalProperties": false,
+						},
+					},
+				},
 				"additionalProperties": false,
 			},
 		},

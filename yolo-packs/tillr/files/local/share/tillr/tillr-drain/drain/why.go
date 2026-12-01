@@ -633,6 +633,11 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.tableReason = row.Why
 			row.Mover = "design"
 		}
+		if d.Reason == ReasonLeftUndoneDesign {
+			row.Why = leftUndoneWhyText(d.LeftUndone)
+			row.tableReason = row.Why
+			row.Mover = "design"
+		}
 		if d.Reason == ReasonGateReplay && examinerDead {
 			row.Class = "waits on the loop"
 			row.Where = "gate"
@@ -1558,7 +1563,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "needs you", where, "the owner"
 	case ReasonConflictDesign:
 		return "waits on work", where, "design"
-	case ReasonSplitCallDesign, ReasonRewriteCallDesign:
+	case ReasonSplitCallDesign, ReasonRewriteCallDesign, ReasonLeftUndoneDesign:
 		return "waits on work", where, "design"
 	default:
 		// A reason with a recorded rule and no case above is shown by that rule. Only a

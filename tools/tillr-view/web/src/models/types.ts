@@ -1088,6 +1088,24 @@ export interface RewriteCallView {
   answered_at?: string;
 }
 
+export interface LeftUndoneEntry {
+  entry_id: string;
+  item_id: string;
+  run_id: string;
+  head_sha: string;
+  seq: number;
+  quote?: string;
+  criterion_id?: string;
+  reason: string;
+  evidence: string;
+  status: string;
+  design_run_id?: string;
+  amendment_id?: string;
+  answer_note?: string;
+  created_at: string;
+  answered_at?: string;
+}
+
 export interface ItemData {
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
@@ -1098,6 +1116,7 @@ export interface ItemData {
   deferral_summary?: DeferralSummary;
   deferred_from?: DeferralOrigin;
   amendment_gaps?: AmendmentGap[];
+  left_undone?: LeftUndoneEntry[];
   idea?: { words: string; words_path: string; in_tree: boolean; outcomes?: { item_id: string; title: string; state: string }[] };
   graph_revisions?: GraphRevisionView[];
   usage?: UsageSum;

@@ -2483,10 +2483,18 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			LaneID:           decision.LaneID, ItemID: request.ItemID, RunID: request.RunID,
 			Backend: request.Backend, BaseSHA: mainSHA, WorkingDir: request.WorkingDir,
 			TimeoutMS: request.TimeoutMS, BlockConflict: decision.BlockConflict, SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
-			Returned: decision.Returned, RepeatedCall: decision.RepeatedCall,
+			LeftUndone: decision.LeftUndone,
+			Returned:   decision.Returned, RepeatedCall: decision.RepeatedCall,
 			RetryCandidate: decision.RetryCandidate,
 			UnreadFooter:   decision.UnreadFooter,
 			AllowsNoChange: l.allowsNoChangeDecision(decision),
+		}
+		if len(decision.LeftUndone) > 0 {
+			spec.Isolated = true
+			if decision.LeftUndoneCandidate != nil {
+				spec.KeptHeadSHA = decision.LeftUndoneCandidate.HeadSHA
+				spec.KeptItemBaseSHA = decision.LeftUndoneCandidate.BaseSHA
+			}
 		}
 		if decision.DesignContinuationFrom != "" {
 			spec.SessionID = decision.DesignerSessionID
@@ -3478,6 +3486,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if decision.RewriteCall != nil {
 		return l.settleRewriteCallRun(ctx, decision, request, record, lane, log, at)
 	}
+	if len(decision.LeftUndone) > 0 {
+		return l.settleLeftUndoneRun(ctx, decision, request, record, lane, log, at, result)
+	}
 	if IsTrunkFixer(request.ItemID) {
 		if resolved, err := l.resolveKeptProvedFixer(ctx, request.ItemID); err != nil {
 			return laneOutcome{err: err}
@@ -3520,6 +3531,20 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	endingNote := ""
+	var leftUndone []item.LeftUndoneEntryInput
+	if offered {
+		if lu, luErr := l.offeredLeftUndone(ctx, request.RunID); luErr != nil {
+			return laneOutcome{err: luErr}
+		} else {
+			leftUndone = lu
+		}
+	} else if footer == "done" {
+		if lu, found, luErr := parseLeftUndoneBlock(log); luErr != nil {
+			endingNote = missingOutputDetail(luErr.Error())
+		} else if found {
+			leftUndone = lu
+		}
+	}
 	if footer == "no_change" && l.allowsNoChangeDecision(decision) {
 		target := l.laneTarget(lane)
 		baseSHA := l.settleBase(lane, mainSHA)
@@ -3629,6 +3654,17 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		}
 	}
 	if noNewCommit {
+		if len(leftUndone) > 0 {
+			crit, ev := leftUndoneAsObstacle(leftUndone)
+			obs := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"CRITERIA": crit, "EVIDENCE": ev}}
+			if outcome, handled := l.routeObstacle(ctx, decision, request, lane, tick, mainSHA, obs, result); handled {
+				return outcome
+			}
+			if err := l.reportedBlock(ctx, decision, formatObstacleReport(obs)); err != nil {
+				return laneOutcome{err: err}
+			}
+			return laneOutcome{stop: l.abandonFromBase(ctx, lane, request.RunID, headSHA, baseSHA, "left-undone list without commit")}
+		}
 		paths, err := l.uncommittedPaths(ctx, target)
 		if err != nil {
 			return laneOutcome{err: err}
@@ -3772,7 +3808,31 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {
 		return laneOutcome{err: err}
 	}
-	if deferJudge {
+	if len(leftUndone) > 0 {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		luErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+				ItemID:  candidate.ItemID,
+				RunID:   request.RunID,
+				HeadSHA: candidate.HeadSHA,
+				Entries: leftUndone,
+				At:      at,
+			})
+			return err
+		})
+		s.Close()
+		if luErr != nil {
+			candidate.RefusalDetail = luErr.Error()
+			if err := l.refuse(ctx, candidate, result, RefusalFence); err != nil {
+				return laneOutcome{err: err}
+			}
+			return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA, luErr.Error())}
+		}
+	}
+	if deferJudge || len(leftUndone) > 0 {
 		if candidate.HeadSHA != "" && candidate.HeadSHA != candidate.BaseSHA {
 			if err := l.pinLane(ctx, lane, candidate.ItemID, request.RunID, candidate.HeadSHA); err != nil {
 				return laneOutcome{err: err}

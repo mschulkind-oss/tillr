@@ -579,6 +579,30 @@ export function ItemDetailPane({
               ))}
             </section>
           ) : null}
+          {item.left_undone?.length ? (
+            <section className="section" aria-label="Left-undone lists">
+              <div className="section__head">
+                <h2 className="section__title">Left-undone lists</h2>
+              </div>
+              <ul>
+                {item.left_undone.map((lu) => (
+                  <li key={lu.entry_id} className="left-undone-entry">
+                    <strong>{lu.entry_id}</strong> ({lu.status}) · run {lu.run_id} ·{" "}
+                    {lu.criterion_id ? <strong>{lu.criterion_id}</strong> : null}
+                    {lu.quote ? <code>{lu.quote}</code> : null} ·{" "}
+                    <span>{lu.reason}</span>: {lu.evidence}
+                    {lu.design_run_id || lu.answer_note || lu.amendment_id ? (
+                      <div>
+                        Answer{lu.design_run_id ? <> (design run {lu.design_run_id})</> : null}
+                        {lu.amendment_id ? <> · {lu.amendment_id}</> : null}
+                        {lu.answer_note ? <>: {lu.answer_note}</> : null}
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {item.deferral_summary ? (
             <section className="section" aria-label="Deferred cases">
               <div className="section__head">

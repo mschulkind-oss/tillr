@@ -223,6 +223,8 @@ merge conflict, a test that fails, a suite that takes long, and work not
 yet done. An obstacle the loop cannot confirm (a `trunk` claim the base replay does not
 reproduce, for instance) comes back to this run with what the loop found.
 
+On a filed request, when you meet a sentence or criterion you cannot carry out (`other-seat`, `tree-does-not-establish`, `tree-contradicts`, or `ruling-forbids`) while other work can still be built, finish the rest, commit, and list what you left undone: in `LEFT-UNDONE:` as a JSON array of `{"quote" | "criterion_id", "reason", "evidence"}` objects immediately before `RESULT: done` (or in `left_undone` when calling `land`). End with `OBSTACLE: definition` only when nothing can be built.
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

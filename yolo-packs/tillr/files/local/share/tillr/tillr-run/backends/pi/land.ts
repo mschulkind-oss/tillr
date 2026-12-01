@@ -30,9 +30,48 @@ function unformattedPaths(cwd: string): string[] {
 
 const park = { content: [], details: {}, park: true };
 
+const VALID_LEFT_UNDONE_REASONS = new Set([
+	"other-seat",
+	"tree-does-not-establish",
+	"tree-contradicts",
+	"ruling-forbids",
+]);
+
+function validateLeftUndone(raw: unknown) {
+	if (raw === undefined) return undefined;
+	if (!Array.isArray(raw)) throw new Error("left_undone must be an array.");
+	const out = [];
+	for (let i = 0; i < raw.length; i++) {
+		const item = raw[i];
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			throw new Error(`left_undone[${i}] must be an object.`);
+		}
+		const rec = item as Record<string, unknown>;
+		const quote = typeof rec.quote === "string" ? rec.quote : "";
+		const criterionId = typeof rec.criterion_id === "string" ? rec.criterion_id.trim() : "";
+		if (!quote && !criterionId) {
+			throw new Error(`left_undone[${i}] must provide a non-empty quote or criterion_id.`);
+		}
+		const reason = typeof rec.reason === "string" ? rec.reason.trim() : "";
+		if (!VALID_LEFT_UNDONE_REASONS.has(reason)) {
+			throw new Error(`left_undone[${i}].reason must be one of: ${[...VALID_LEFT_UNDONE_REASONS].join(", ")}.`);
+		}
+		const evidence = typeof rec.evidence === "string" ? rec.evidence.trim() : "";
+		if (!evidence) {
+			throw new Error(`left_undone[${i}].evidence must be non-empty.`);
+		}
+		const entry: Record<string, string> = { reason, evidence };
+		if (quote) entry.quote = quote;
+		if (criterionId) entry.criterion_id = criterionId;
+		out.push(entry);
+	}
+	return out.length > 0 ? out : undefined;
+}
+
 export function executeLand(
 	callId: string, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	leftUndone?: unknown,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const answer = readRecord(join(durable, "landing-answer.json"));
@@ -84,10 +123,14 @@ export function executeLand(
 		throw error;
 	}
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
+	const normalizedLeftUndone = validateLeftUndone(leftUndone);
+
+	const payload: Record<string, unknown> = { call_id: callId, commit, base, transcript };
+	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
-		writeFileSync(temp, JSON.stringify({ call_id: callId, commit, base, transcript }) + "\n", { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, JSON.stringify(payload) + "\n", { mode: 0o600, flag: "wx" });
 		renameSync(temp, path);
 	} finally {
 		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
@@ -101,16 +144,36 @@ export default function land(pi: any) {
 		name: "land",
 		label: "Land",
 		description: "Offer the commit at HEAD for landing, ending this run.",
-		parameters: { type: "object", properties: {}, additionalProperties: false },
+		parameters: {
+			type: "object",
+			properties: {
+				left_undone: {
+					type: "array",
+					description: "Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.",
+					items: {
+						type: "object",
+						properties: {
+							quote: { type: "string" },
+							criterion_id: { type: "string" },
+							reason: { type: "string", enum: ["other-seat", "tree-does-not-establish", "tree-contradicts", "ruling-forbids"] },
+							evidence: { type: "string" },
+						},
+						required: ["reason", "evidence"],
+						additionalProperties: false,
+					},
+				},
+			},
+			additionalProperties: false,
+		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, _args: Record<string, never>, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: { left_undone?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "");
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone);
 		},
 	});
 }

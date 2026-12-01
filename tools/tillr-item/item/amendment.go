@@ -773,7 +773,10 @@ func addAmendmentFields(r *store.Reader, id string, fields map[string]json.RawMe
 			return err
 		}
 	}
-	return addDeferralFields(r, id, fields)
+	if err := addDeferralFields(r, id, fields); err != nil {
+		return err
+	}
+	return addLeftUndoneFields(r, id, fields)
 }
 
 // RewriteCallEnvelope wraps a call for a face to print.

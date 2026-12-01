@@ -197,7 +197,7 @@ func TestBriefDesignDocumentRuleBySeat(t *testing.T) {
 	}
 
 	// 1. Single-worker item seats under both ending capabilities.
-	carrySeats := []string{"", "build", "edit", "docs", "test-write"}
+	carrySeats := []string{"", "build", "edit", "docs", "test-write", "tricky"}
 	omitSeats := []string{"design", "plan", "verify", "scout", "test-run", "review", item.SeatTriage}
 	for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
 		for _, seat := range carrySeats {
@@ -208,14 +208,26 @@ func TestBriefDesignDocumentRuleBySeat(t *testing.T) {
 			if !strings.Contains(brief, DesignDocumentRule) {
 				t.Fatalf("capability=%s seat=%q: expected DesignDocumentRule in brief", capability, seat)
 			}
+			if strings.Contains(brief, FiledRequestFlawRule) {
+				t.Fatalf("capability=%s seat=%q: unexpected FiledRequestFlawRule on non-request brief", capability, seat)
+			}
+			recorded.FiledRequest = true
+			reqBrief := renderFor(recorded, spec, capability)
+			if !strings.Contains(reqBrief, DesignDocumentRule) || !strings.Contains(reqBrief, FiledRequestFlawRule) {
+				t.Fatalf("capability=%s seat=%q: expected DesignDocumentRule and FiledRequestFlawRule on filed request brief", capability, seat)
+			}
 		}
 		for _, seat := range omitSeats {
 			recorded := refusalStagedItem("item-a")
 			recorded.Seat = seat
+			recorded.FiledRequest = true
 			spec := refusalSpec(recorded.ItemID)
 			brief := renderFor(recorded, spec, capability)
 			if strings.Contains(brief, DesignDocumentRule) {
 				t.Fatalf("capability=%s seat=%q: unexpected DesignDocumentRule in brief", capability, seat)
+			}
+			if strings.Contains(brief, FiledRequestFlawRule) {
+				t.Fatalf("capability=%s seat=%q: unexpected FiledRequestFlawRule in brief", capability, seat)
 			}
 		}
 	}
@@ -231,7 +243,7 @@ func TestBriefDesignDocumentRuleBySeat(t *testing.T) {
 			t.Fatalf("build item with node seat %q: unexpected DesignDocumentRule in brief", nodeSeat)
 		}
 	}
-	for _, nodeSeat := range []string{"build", "edit", "docs", "test-write"} {
+	for _, nodeSeat := range []string{"build", "edit", "docs", "test-write", "tricky"} {
 		recorded := refusalStagedItem("item-a")
 		recorded.Seat = "design"
 		spec := refusalSpec(recorded.ItemID)
@@ -273,6 +285,7 @@ func TestBriefDesignDocumentRuleBySeat(t *testing.T) {
 		{seat: "edit", want: true},
 		{seat: "docs", want: true},
 		{seat: "test-write", want: true},
+		{seat: "tricky", want: true},
 		{seat: "design", want: false},
 	}
 	for i, tc := range stageCases {

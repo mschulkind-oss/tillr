@@ -694,3 +694,45 @@ test('unreadable journal fails land and obstacle with journal path and reason, w
   assert.equal(existsSync(offer), false);
   assert.ok(settled.error.message.includes(journal), `expected journal path ${journal} in obstacle error: ${settled.error.message}`);
 });
+
+test('land accepts optional left_undone entries and rejects malformed ones before parking', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'land-left-undone-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  writeFileSync(join(cwd, 'in'), 'base');
+  git('add', 'in');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base');
+  const base = git('rev-parse', 'HEAD');
+  writeFileSync(join(cwd, 'in'), 'changed');
+  git('add', 'in');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'change');
+  const head = git('rev-parse', 'HEAD');
+  const offer = join(dir, 'landing-offer.json');
+
+  assert.throws(
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ reason: 'other-seat', evidence: 'ev' }]),
+    /quote or criterion_id/,
+  );
+  assert.throws(
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ criterion_id: 'c5', reason: 'bad', evidence: 'ev' }]),
+    /reason must be one of/,
+  );
+  assert.throws(
+    () => executeLand('c1', cwd, dir, base, () => [], () => false, '', [{ quote: 'x', reason: 'other-seat', evidence: '   ' }]),
+    /evidence must be non-empty/,
+  );
+  assert.equal(existsSync(offer), false);
+
+  const entries = [
+    { quote: 'Mark slice built.', reason: 'other-seat', evidence: 'only design marks slices built' },
+    { criterion_id: 'c5', reason: 'tree-does-not-establish', evidence: 'missing table' },
+  ];
+  const res = executeLand('c-ok', cwd, dir, base, () => [], () => false, '/tmp/sess.jsonl', entries);
+  assert.equal(res.park, true);
+  const recorded = JSON.parse(readFileSync(offer, 'utf8'));
+  assert.equal(recorded.commit, head);
+  assert.deepEqual(recorded.left_undone, entries);
+});

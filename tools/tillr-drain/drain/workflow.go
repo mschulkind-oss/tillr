@@ -801,6 +801,44 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			footer = "done"
 		}
 	}
+	var leftUndone []item.LeftUndoneEntryInput
+	if offered {
+		if lu, luErr := l.offeredLeftUndone(ctx, rec.RunID); luErr != nil {
+			return true, luErr
+		} else {
+			leftUndone = lu
+		}
+	} else if footer == "done" {
+		if lu, found, luErr := parseLeftUndoneBlock(log); luErr != nil {
+			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+				return true, err
+			}
+			c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: luErr.Error()}
+			if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, luErr.Error()); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		} else if found {
+			leftUndone = lu
+		}
+	}
+	if !l.nonLanding && effectiveAccess == "write" && head == nodeBase && len(leftUndone) > 0 {
+		crit, ev := leftUndoneAsObstacle(leftUndone)
+		obs := Obstacle{Kind: ObstacleDefinition, Fields: map[string]string{"CRITERIA": crit, "EVIDENCE": ev}}
+		if err := l.reportedBlock(ctx, d, formatObstacleReport(obs)); err != nil {
+			return true, err
+		}
+		if err := l.nodeOutcome(ctx, d, "blocked"); err != nil {
+			return true, err
+		}
+		if stop := l.abandonFromBase(ctx, d.LaneID, rec.RunID, head, base, "left-undone list without commit"); stop != "" {
+			return true, retainedAfter(d.LaneID, stop)
+		}
+		return true, l.markExamined(ctx, d)
+	}
 	noChangeAllowed := footer == "no_change" && l.allowsNoChangeDecision(d)
 	classificationValid := false
 	if stage.Kind == "agent" && !offered && classificationNode(stage) && !readableFooter(footer) && !noChangeAllowed &&
@@ -1208,6 +1246,36 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		} else {
 			if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, head); err != nil {
 				return true, err
+			}
+		}
+		if len(leftUndone) > 0 {
+			s, err := store.Open(ctx, l.cfg.Store, true)
+			if err != nil {
+				return true, err
+			}
+			luErr := s.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := item.RecordLeftUndone(ctx, tx, item.LeftUndoneInput{
+					ItemID:  d.ItemID,
+					RunID:   rec.RunID,
+					HeadSHA: head,
+					Entries: leftUndone,
+					At:      l.cfg.Now().UTC(),
+				})
+				return err
+			})
+			s.Close()
+			if luErr != nil {
+				if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+					return true, err
+				}
+				c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, RefusalDetail: luErr.Error()}
+				if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+					return true, err
+				}
+				if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, luErr.Error()); stop != "" {
+					return true, retainedAfter(d.LaneID, stop)
+				}
+				return true, l.markExamined(ctx, d)
 			}
 		}
 	}
