@@ -1168,18 +1168,54 @@ printf 'RESULT: done\n'
 // (CompareRunObserved). The candidate is still gated and landed on its own merits, and the
 // movement is named on the run's boundary.check and in one report line.
 func TestARefWrittenDuringARunIsObservedNotConvicted(t *testing.T) {
-	tagging := stub(t, "tagging-adapter", counting+committingAdapterBody+`# Another process moving the ref, not a git command: the lane git shim refuses
-# update-ref on refs/tillr/*, so write the loose ref file the way an outside writer would.
-ref_dir="$(git rev-parse --git-common-dir)/refs/tillr"
-mkdir -p "$ref_dir"
-git rev-parse HEAD > "$ref_dir/unauthorized"
+	marker := filepath.Join(scratch(t, "ref-marker"), "head")
+	tagging := stub(t, "tagging-adapter", counting+committingAdapterBody+`# Confined runs mount .git/refs read-only; signal the test harness to write
+# the out-of-band ref while the run is in flight.
+git rev-parse HEAD > "$STUB_MARKER"
+while [ ! -f "$STUB_MARKER.done" ]; do sleep 0.02; done
 printf 'RESULT: done\n'
 `)
 	f := newLoopFixture(t, tagging)
+	t.Setenv("STUB_MARKER", marker)
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	report := &strings.Builder{}
 	loop := f.newLoopWith(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)), passStager{laneRoot: f.laneRoot, fence: []string{"candidate.txt"}}, report)
+	stopWriter := make(chan struct{})
+	writerErr := make(chan error, 1)
+	go func() {
+		defer close(writerErr)
+		for {
+			raw, err := os.ReadFile(marker)
+			if err == nil {
+				if head := strings.TrimSpace(string(raw)); head != "" {
+					refPath := filepath.Join(f.root, ".git", "refs", "tillr", "unauthorized")
+					if mkErr := os.MkdirAll(filepath.Dir(refPath), 0o755); mkErr != nil {
+						writerErr <- mkErr
+						return
+					}
+					if wrErr := os.WriteFile(refPath, []byte(head+"\n"), 0o644); wrErr != nil {
+						writerErr <- wrErr
+						return
+					}
+					if doneErr := os.WriteFile(marker+".done", []byte("ok\n"), 0o644); doneErr != nil {
+						writerErr <- doneErr
+						return
+					}
+					return
+				}
+			}
+			select {
+			case <-stopWriter:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
 	result, err := loop.Run(context.Background())
+	close(stopWriter)
+	if wErr := <-writerErr; wErr != nil {
+		t.Fatalf("writing out-of-band ref failed: %v", wErr)
+	}
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)
 	}
@@ -1955,6 +1991,15 @@ func TestALaneHeldWithNoExpiryStopsTheLoopAsLanesLeased(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter))
 	fixtureAt(t, f.store, itemRecord("item_041", "in-queue"))
 	seedLeaseNoExpiry(t, f.store, "lane-1", "run-1")
+	runDir := drain.RunDir(f.root, "run-1")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatalf("creating run dir failed: %v", err)
+	}
+	holder, err := os.OpenFile(filepath.Join(runDir, drain.RunStderrFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatalf("opening live lease holder stream failed: %v", err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
 
 	loop := f.newLoop(t, 1, f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0)))
 	result, err := loop.Run(context.Background())

@@ -767,8 +767,12 @@ func TestRollTestsEndEveryProcessTheyStartBeforeReturning(t *testing.T) {
 		s.inFlight(t, 1)
 		workerPID := resolveWorkerPID(t, s.pids)
 		stopAtGapPID := procParentPID(t, workerPID)
-		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "roll-adapter-") || !strings.Contains(cmd, "pi-stop-at-gap") {
-			t.Fatalf("worker parent %d cmdline = %q, want roll-adapter pi-stop-at-gap", stopAtGapPID, cmd)
+		if cmd := procCmdline(stopAtGapPID); !strings.Contains(cmd, "pi-stop-at-gap") {
+			t.Fatalf("worker parent %d cmdline = %q, want pi-stop-at-gap", stopAtGapPID, cmd)
+		}
+		adapterPID := procParentPID(t, stopAtGapPID)
+		if cmd := procCmdline(adapterPID); !strings.Contains(cmd, "roll-adapter-") {
+			t.Fatalf("stop-at-gap parent %d cmdline = %q, want roll-adapter", adapterPID, cmd)
 		}
 		if cmd := procCmdline(workerPID); !strings.Contains(cmd, "/pi ") {
 			t.Fatalf("worker %d cmdline = %q, want stub pi", workerPID, cmd)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -219,13 +220,16 @@ func TestAForkLaneBoundaryObservesItsPatchRefAndIgnoresMarkedLandings(t *testing
 	// and clears when tillr drain acknowledge-patch-move is invoked.
 	lf := newForkLaneFixture(t)
 	writeFile(t, filepath.Join(lf.root, ".git", "info", "exclude"), ".tillr/\n.forks/\n")
+	marker := filepath.Join(scratch(t, "fork-ref-marker"), "ready")
+	t.Setenv("STUB_MARKER", marker)
 	adapter := stub(t, "fork-export-adapter", fmt.Sprintf(`cd %q
 echo "the fork's change" > fork.txt
 git add fork.txt
 git -c user.name=stub -c user.email=stub@example.invalid commit -q -m "the fork's change"
-git -C %q fetch --no-tags %q refs/heads/main:refs/heads/patch/pi
+echo ready > "$STUB_MARKER"
+while [ ! -f "$STUB_MARKER.done" ]; do sleep 0.02; done
 printf 'RESULT: done\n'
-`, lf.fork, lf.root, lf.fork))
+`, lf.fork))
 	now := time.Date(2026, 11, 19, 0, 0, 0, 0, time.UTC)
 	steps := &drain.ProcessSteps{
 		RunBin: sibling(t, "run"), ItemBin: sibling(t, "item"), Store: lf.store, LaneRoot: lf.laneRoot,
@@ -251,7 +255,35 @@ printf 'RESULT: done\n'
 	if err != nil {
 		t.Fatalf("building the loop failed: %v", err)
 	}
+	stopFetch := make(chan struct{})
+	fetchErr := make(chan error, 1)
+	go func() {
+		defer close(fetchErr)
+		for {
+			if _, err := os.Stat(marker); err == nil {
+				cmd := exec.Command("git", "-C", lf.root, "fetch", "--no-tags", lf.fork, "refs/heads/main:refs/heads/patch/pi")
+				if out, err := cmd.CombinedOutput(); err != nil {
+					fetchErr <- fmt.Errorf("git fetch patch/pi: %v: %s", err, out)
+					return
+				}
+				if err := os.WriteFile(marker+".done", []byte("ok\n"), 0o644); err != nil {
+					fetchErr <- err
+					return
+				}
+				return
+			}
+			select {
+			case <-stopFetch:
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}()
 	result, err := loop.Run(context.Background())
+	close(stopFetch)
+	if fErr := <-fetchErr; fErr != nil {
+		t.Fatalf("out-of-band patch ref fetch failed: %v", fErr)
+	}
 	if err != nil {
 		t.Fatalf("the loop failed: %v", err)
 	}

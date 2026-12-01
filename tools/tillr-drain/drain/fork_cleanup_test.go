@@ -114,8 +114,8 @@ func TestAbandonForkPreservesWorkAndRestages(t *testing.T) {
 					t.Errorf("%s = %q, want %q", object, got, want)
 				}
 			}
-			if _, err := l.revParse(ctx, f.root, head+"^{commit}"); err == nil {
-				t.Error("pinning imported the fork commit into the root repository")
+			if _, err := l.revParse(ctx, f.root, pinRef(c.RunID)); err == nil {
+				t.Error("pinning imported the fork pin ref into the root repository")
 			}
 			if name == "mid-rebase" {
 				if got := runGit(t, c.Worktree, "rev-parse", pinRef(c.RunID+"-pre-rebase")); got != c.HeadSHA {
