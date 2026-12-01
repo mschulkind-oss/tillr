@@ -300,7 +300,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	}
 
 	// 8. A fresh pair of distinct refused items sharing a cause after that landing opens
-	// episode 2: two verifier returns whose findings name the same file (D-TW-RRS5).
+	// episode 2: two verifier returns whose findings name the same file (docs/reference/tillr-watch/repeated-refusal-shared-cause.md#D-TW-RRS5).
 	now = now.Add(2 * time.Minute)
 	appendRefusalTo(s, "run-ep2-a", "item-ep2-a", wire.RefusalVerifyNotDone, "c1: missing test", []string{"verify-not-done:tools/shared/broken.go"}, now)
 	now = now.Add(2 * time.Minute)
@@ -343,7 +343,7 @@ func TestDrainRepeatedRefusalRule(t *testing.T) {
 	}
 
 	// 8c. Two verifier returns on distinct items with different findings open no alert
-	// (the 2026-11-28 verify-not-done false alerts, D-TW-RRS5): findings naming different
+	// (the 2026-11-28 verify-not-done false alerts, docs/reference/tillr-watch/repeated-refusal-shared-cause.md#D-TW-RRS5): findings naming different
 	// files key different causes, and findings naming no file key none.
 	now = now.Add(2 * time.Minute)
 	appendLandingTo(s, "item-reset-same-case", wire.ResultLanded, now)

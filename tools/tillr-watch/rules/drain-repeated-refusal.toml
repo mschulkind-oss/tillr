@@ -1,4 +1,5 @@
-# Repeated drain refusals sharing a cause across distinct items with no landing between them (D-TW76, D-TW-RRS1..D-TW-RRS4).
+# Repeated drain refusals sharing a cause across distinct items with no landing between them
+# (D-TW76, docs/reference/tillr-watch/repeated-refusal-shared-cause.md: D-TW-RRS1..D-TW-RRS5).
 #
 # threshold = 2 matches RepeatedRefusalThreshold in tools/tillr-drain/drain/refusal.go,
 # the source of the drain's cross-item repeated-refusal count.

@@ -227,7 +227,7 @@ func (l *Loop) attachMechanicReadings(ctx context.Context, p *refusalPayload) {
 }
 
 // computeRefusalCauses derives the countable cross-item cause keys for a `drain.refusal`
-// payload (D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). It always returns a non-nil slice so JSON marshaling
+// payload (docs/reference/tillr-watch/repeated-refusal-shared-cause.md: D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). It always returns a non-nil slice so JSON marshaling
 // writes `"refusal_causes":[]` rather than null when a refusal class is excluded.
 func computeRefusalCauses(p refusalPayload) []RefusalCause {
 	switch p.Step {
@@ -269,7 +269,7 @@ func computeRefusalCauses(p refusalPayload) []RefusalCause {
 	}
 }
 
-// verifyReturnCauses keys a not-done verifier return (D-TW-RRS5) on the repo-relative
+// verifyReturnCauses keys a not-done verifier return (docs/reference/tillr-watch/repeated-refusal-shared-cause.md#D-TW-RRS5) on the repo-relative
 // files its findings name, line numbers dropped, so two unrelated items' findings share
 // no cause. A return whose findings name no file counts nothing: verifier faults are
 // their own refusal steps (`verify-no-verdict`, `judge-unreadable`), never a finding.

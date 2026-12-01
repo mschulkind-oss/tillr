@@ -104,7 +104,7 @@ func RefusalStepsWords(steps map[string]int) string {
 var ConcludingRefusals = []string{RefusalLand, drainmodel.RefusalDeliveryOrder, RefusalGate, RefusalVerifyNotDone, RefusalFence, RefusalNoOp, RefusalNodeOutput, RefusalReportMissing, RefusalPlanOutput, RefusalDesignZeroOQStageMismatch}
 
 // GateRefusalCauses derives the countable cross-item cause keys for a gate refusal's
-// failing checks (D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). A named failing case keys on check,
+// failing checks (docs/reference/tillr-watch/repeated-refusal-shared-cause.md: D-TW-RRS1, D-TW-RRS2, D-TW-RRS5). A named failing case keys on check,
 // case and the first line of its assertion text, so two candidates failing different
 // assertions of one test share no cause; a named case with no assertion text keys nothing,
 // with no fallback to the test or check name. A failing check with no named case keys on
