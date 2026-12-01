@@ -169,6 +169,12 @@ func (l *Loop) scanAndExamine(ctx context.Context, result *LoopResult) {
 }
 
 func (l *Loop) findExaminableRuns(ctx context.Context) ([]examinableRun, error) {
+	if l.restartReplaced.Load() {
+		return nil, nil
+	}
+	if pending, err := l.buildRestartPending(ctx); err != nil || pending {
+		return nil, err
+	}
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return nil, err
@@ -266,6 +272,11 @@ func (l *Loop) findExaminableRuns(ctx context.Context) ([]examinableRun, error) 
 				continue
 			}
 			if held, err := l.settlementHeldByBackendOrWait(r, work.Decision, rec, byRun, at); err != nil {
+				return err
+			} else if held {
+				continue
+			}
+			if held, err := l.evaluatorSettlementHeldByRoll(r, work.Decision); err != nil {
 				return err
 			} else if held {
 				continue

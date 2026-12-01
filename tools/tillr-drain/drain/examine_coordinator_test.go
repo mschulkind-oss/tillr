@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/store"
@@ -596,5 +599,260 @@ func TestExaminationSettlesByCASWithoutPlanDefinitionForAllNodeKinds(t *testing.
 		if cand.RunID != req.RunID {
 			t.Fatalf("candidate run_id = %q, want %q", cand.RunID, req.RunID)
 		}
+	})
+}
+
+type verifyPassSteps struct {
+	*recordingSteps
+	t        *testing.T
+	laneRoot string
+	headSHA  string
+	treeSHA  string
+}
+
+func (s verifyPassSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	rec, _, err := s.recordingSteps.Run(ctx, req)
+	if req.NodeID == "verify" || req.Seat == "verify" {
+		hash := item.CriterionHash("the first criterion of item-a")
+		output := item.JudgeOutput{
+			EvaluatedHead: s.headSHA,
+			EvaluatedTree: s.treeSHA,
+			Outcome:       "pass",
+			Verdicts: []item.JudgeEntry{{
+				CriterionID:   "c1",
+				CriterionHash: hash,
+				Verdict:       "done",
+				ClaimClass:    item.ClaimVerification,
+				Reason:        "verified",
+				Evidence:      []string{"commit:" + s.headSHA},
+			}},
+		}
+		raw, _ := json.Marshal(output)
+		writeForkFile(s.t, filepath.Join(run.DurableDir(filepath.Join(s.laneRoot, req.LaneID), req.RunID), "eval.output"), string(raw))
+	}
+	return rec, "RESULT: done\n", err
+}
+
+func TestExamineCoordinatorPendingRestartAndRollDoesNotSpinVerifyRun(t *testing.T) {
+	runCase := func(t *testing.T, withPendingRestart bool) {
+		t.Helper()
+		f, l := passFixture(t, "item-a")
+		steps := &verifyPassSteps{recordingSteps: l.cfg.Steps.(*recordingSteps), t: t, laneRoot: f.laneRoot}
+		l.cfg.Steps = steps
+		if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/build-verify@v1.json"),
+			`{"name":"build-verify","version":1,"stages":[{"id":"build","kind":"agent","seat":"build","access":"write"},{"id":"verify","kind":"agent","seat":"verify","access":"read_only","judge_classes":["verification-only"]}],"edges":[{"from_node":"build","to_node":"verify"}],"exit":{"requires_nodes":["build","verify"],"evaluator_slot":"verify"}}`)
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "add build-verify workflow")
+		base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		var report lockedBuffer
+		l.cfg.Lanes = []string{"lane-1"}
+		l.cfg.Policy.Seats = map[string]string{"build": "fixture", "verify": "fixture"}
+		l.cfg.StorePollInterval = 25 * time.Millisecond
+		l.cfg.Report = &report
+		l.completions = make(chan runCompletion, 16)
+
+		exe := filepath.Join(t.TempDir(), "tillr-drain-next")
+		if err := writeForkSafe(exe, []byte("next build"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		l.cfg.Restart = &RestartConfig{
+			Executable: exe,
+			Check:      func(context.Context, string) error { return nil },
+			Exec:       func(string, []string, []string) error { return nil },
+		}
+
+		// Stage lane-1 with a committed build node and a finished verify (evaluator) run.
+		at := l.cfg.Now().UTC()
+		l.cfg.Now = func() time.Time { return at }
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET workflow='build-verify@v1', allowed_paths='["work.txt"]' WHERE item_id='item-a'`); err != nil {
+				return err
+			}
+			return nil
+		})
+		plans := mustPlan(t, l)
+		var dp plannedApplication
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				dp = p
+			}
+		}
+		var gen string
+		ok, work, err := l.applyPlanGeneration(context.Background(), dp, base, at, &gen)
+		if !ok || err != nil {
+			t.Fatalf("applyPlanGeneration(build): ok=%t err=%v decision=%+v", ok, err, dp.decision)
+		}
+		buildDecision := work.Decision
+		lane := l.lanePath(buildDecision.LaneID)
+		writeForkFile(t, filepath.Join(l.laneDirPath(buildDecision.LaneID), FenceFile), "work.txt\n")
+		writeForkFile(t, filepath.Join(l.laneDirPath(buildDecision.LaneID), BaseSHAFile), base+"\n")
+		writeForkFile(t, filepath.Join(lane, "work.txt"), "built\n")
+		runGit(t, lane, "add", "work.txt")
+		runGit(t, lane, "commit", "-qm", "build commit")
+		steps.headSHA = runGit(t, lane, "rev-parse", "HEAD")
+		steps.treeSHA = runGit(t, lane, "rev-parse", "HEAD^{tree}")
+
+		code := 0
+		buildRec := run.Record{
+			RunID: buildDecision.RunRequest.RunID, ItemID: "item-a", LaneID: buildDecision.LaneID,
+			Backend: buildDecision.RunRequest.Backend, State: run.StateExited, ExitCode: &code,
+			StartedAt: at.Format(time.RFC3339Nano), FinishedAt: at.Add(time.Second).Format(time.RFC3339Nano),
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return applyTerminal(tx, buildRec)
+		})
+		buildClaim, err := l.claimWorkerSettlement(context.Background(), "item-a", buildDecision.RunRequest.RunID, at.Add(time.Second))
+		if err != nil || !buildClaim.claimed {
+			t.Fatalf("claimWorkerSettlement(build): claimed=%t err=%v", buildClaim.claimed, err)
+		}
+		if out := l.settle(context.Background(), buildClaim.work.Decision, buildRec, "RESULT: done\n", buildClaim.work.BaseSHA, buildClaim.decision.RunRequest.CorrelationID, at.Add(time.Second), &LoopResult{}, &PassTiming{TickID: buildClaim.tickID, AtMS: at.UnixMilli()}, nil, true); out.err != nil {
+			t.Fatalf("settle(build): %v", out.err)
+		}
+		if err := l.releaseExamination(context.Background(), buildClaim.decision); err != nil {
+			t.Fatalf("releaseExamination(build): %v", err)
+		}
+
+		if err := os.MkdirAll(RunDir(f.root, buildDecision.RunRequest.RunID), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(RunDir(f.root, buildDecision.RunRequest.RunID), "session-id"), "sess-build\n")
+		// Plan and stage the verify (evaluator) node, then record its finished run.
+		plans = mustPlan(t, l)
+		dp = plannedApplication{}
+		for _, p := range plans {
+			if p.decision.ItemID == "item-a" {
+				dp = p
+			}
+		}
+		if dp.decision.RunRequest == nil || dp.decision.RunRequest.NodeID != "verify" {
+			t.Fatalf("expected verify dispatch, got %+v", dp.decision)
+		}
+		ok, work, err = l.applyPlanGeneration(context.Background(), dp, base, at.Add(2*time.Second), &gen)
+		if !ok || err != nil {
+			t.Fatalf("applyPlanGeneration(verify): ok=%t err=%v decision=%+v", ok, err, dp.decision)
+		}
+		writeForkFile(t, filepath.Join(l.laneDirPath(work.Decision.LaneID), "brief.md"), "verify brief\n")
+		writeForkFile(t, filepath.Join(l.laneDirPath(work.Decision.LaneID), "session-id"), "sess-verify\n")
+		verifyRunID := work.Decision.RunRequest.RunID
+		tokens := int64(123)
+		cost := 0.01
+		verifyRec := run.Record{
+			RunID:      verifyRunID,
+			ItemID:     "item-a",
+			LaneID:     work.Decision.LaneID,
+			Backend:    work.Decision.RunRequest.Backend,
+			State:      run.StateExited,
+			ExitCode:   &code,
+			StartedAt:  at.Add(2 * time.Second).Format(time.RFC3339Nano),
+			FinishedAt: at.Add(3 * time.Second).Format(time.RFC3339Nano),
+			Usage:      &run.Usage{Tokens: &tokens, CostUSD: &cost},
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return applyTerminal(tx, verifyRec)
+		})
+
+		ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+		defer cancel()
+
+		if withPendingRestart {
+			if _, err := restart.File(ctx, f.storePath, restart.RoleDrain, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Hold rollAction busy (simulating an in-progress roll while the restart request is pending).
+		releaseRoll := make(chan struct{})
+		rollDone := make(chan struct{})
+		l.rollAction.submit("tip", func(string) {
+			defer close(rollDone)
+			<-releaseRoll
+		})
+		defer func() {
+			select {
+			case <-rollDone:
+			default:
+				close(releaseRoll)
+				<-rollDone
+			}
+		}()
+
+		for i := 0; i < 4; i++ {
+			l.scanAndExamine(ctx, &LoopResult{})
+			l.examinations.Wait()
+		}
+
+		countEvents := func(kind string) int {
+			t.Helper()
+			var n int
+			s := openFixture(t, f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(ctx, func(r *store.Reader) error {
+				return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ? AND object_id = ?`, kind, verifyRunID).Scan(&n)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+
+		if got := countEvents(examinationClaimedKind); got != 0 {
+			t.Fatalf("drain.examination-claimed count while roll busy = %d, want 0 (report:\n%s)", got, report.String())
+		}
+		if got := countEvents(examinationReleasedKind); got != 0 {
+			t.Fatalf("drain.examination-released count while roll busy = %d, want 0 (report:\n%s)", got, report.String())
+		}
+		if strings.Contains(report.String(), "spent") {
+			t.Fatalf("unexpected spent line while roll busy:\n%s", report.String())
+		}
+
+		// Once rollAction finishes, within one pass the restart is answered (when pending)
+		// or the verify run is settled (when no restart is pending).
+		close(releaseRoll)
+		<-rollDone
+
+		if withPendingRestart {
+			stop, err := l.pass(ctx, &LoopResult{})
+			if err != nil {
+				t.Fatalf("pass after roll finished: %v", err)
+			}
+			if stop != StopRestarted {
+				t.Fatalf("pass after roll finished stop = %q, want %q", stop, StopRestarted)
+			}
+			return
+		}
+
+		l.scanAndExamine(ctx, &LoopResult{})
+		l.examinations.Wait()
+		stop, err := l.pass(ctx, &LoopResult{})
+		if err != nil {
+			t.Fatalf("pass after roll finished: %v", err)
+		}
+		if stop != "" && stop != StopQueueDrained {
+			t.Fatalf("pass after roll finished stop = %q, want empty or %q", stop, StopQueueDrained)
+		}
+		var outcome string
+		s := openFixture(t, f.storePath)
+		defer s.Close()
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id = ?`, verifyRunID).Scan(&outcome)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if outcome == "running" {
+			t.Fatalf("verify node outcome still %q after roll finished, want settled\nreport:\n%s", outcome, report.String())
+		}
+		if got := countEvents(examinationClaimedKind); got != 1 {
+			t.Fatalf("drain.examination-claimed count after roll finished = %d, want 1", got)
+		}
+	}
+
+	t.Run("with_pending_restart", func(t *testing.T) {
+		runCase(t, true)
+	})
+	t.Run("without_pending_restart", func(t *testing.T) {
+		runCase(t, false)
 	})
 }

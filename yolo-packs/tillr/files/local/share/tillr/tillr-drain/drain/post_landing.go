@@ -65,6 +65,10 @@ func (a *landingAction) idle() <-chan struct{} {
 
 // submit returns the pending trigger it replaced, if any.
 func (a *landingAction) submit(landing string, run func(string)) string {
+	return a.submitWithIdle(landing, run, nil)
+}
+
+func (a *landingAction) submitWithIdle(landing string, run func(string), onIdle func()) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.running {
@@ -84,6 +88,9 @@ func (a *landingAction) submit(landing string, run func(string)) string {
 				a.done = nil
 				a.mu.Unlock()
 				close(done)
+				if onIdle != nil {
+					onIdle()
+				}
 			}
 		}()
 		for {
@@ -96,6 +103,9 @@ func (a *landingAction) submit(landing string, run func(string)) string {
 				finished = true
 				a.mu.Unlock()
 				close(done)
+				if onIdle != nil {
+					onIdle()
+				}
 				return
 			}
 			a.mu.Unlock()
@@ -143,6 +153,8 @@ func (l *Loop) landWithActions(ctx context.Context, candidate Candidate) (LandOu
 		defer func() {
 			if l.rollChecking.Add(-1) == 0 && !l.rollAction.busy() {
 				l.signalPassWake()
+				l.signalExamineWake()
+				l.signalGateWake()
 			}
 		}()
 	}
@@ -211,6 +223,8 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 	defer func() {
 		if l.rollChecking.Add(-1) == 0 && !l.rollAction.busy() {
 			l.signalPassWake()
+			l.signalExamineWake()
+			l.signalGateWake()
 		}
 	}()
 	changed, err := actionCommand(ctx, l.cfg.Root, "git", "diff-tree", "--no-commit-id", "--name-only", "--no-renames", "-r", "-z", tip+"^", tip, "--")
@@ -226,7 +240,7 @@ func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, t
 func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip string) {
 	if matchesRollPaths(changed, r.Paths) {
 		l.recordRollPending(ctx, tip)
-		l.rollAction.submit(tip, func(tip string) {
+		l.rollAction.submitWithIdle(tip, func(tip string) {
 			// After-merge proof owns the suites for a landing. The deployment only
 			// builds and smoke-checks the replacement; it does not queue another proof.
 			program, args := "sh", []string{"-c", r.Command}
@@ -259,6 +273,10 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			}
 			l.reportRollFailure(tip, "", err)
 			l.recordAction(ctx, "roll", tip, err)
+		}, func() {
+			l.signalPassWake()
+			l.signalExamineWake()
+			l.signalGateWake()
 		})
 	}
 	if matchesRollPaths(changed, piSeriesPaths) {
