@@ -9,7 +9,7 @@ depends-on:
   - gate-test-capacity.md
   - gate-test-caching.md
   - workspace-tmpfs-scratch.md
-  - fast-gate-tillr-drain-options.md
+  - ../reference/fast-gate-tillr-drain-options.md
 summary: "Repeatable Linux scheduler and subprocess measurements separate processor wait from processor work in go-affected and change-checks-test, trace the commits that grew both checks, and specify five check-preserving build tasks that return the fast gate median under 40 seconds."
 ---
 
@@ -354,7 +354,7 @@ even ruled.
 | <a id="R-WT2"></a>`R-WT2` | Shrink `/tmp` binary and scratch churn so `tmpfs`-backed check scratch fits comfortably in RAM. | Owner ruling (`2026-11-24`, [`workspace-tmpfs-scratch.md`](./workspace-tmpfs-scratch.md#11-standing-owner-rulings)): *"when we move to the separate repo, you can set ephemeral storage to tmpfs so we don't destroy btrfs with our /tmp usage and if we shrink /tmp usage enough we won't destroy ram either."* |
 | <a id="R-GC1"></a>`R-GC1` | Optimize gate test execution aggressively wherever soundness is preserved. | Owner ruling (`2026-11-25`, [`gate-test-caching.md`](./gate-test-caching.md#R-GC1)): *"if we know it's correct, we can be just as aggressive as possible."* |
 | <a id="D-GR53"></a>`D-GR53` | Defer `tools/tillr-drain/drain` out of pre-merge `go-affected` into the after-merge trunk proof. | Owner ruling (`2026-11-25`, [`docs/reference/gate.md`](../reference/gate.md#D-GR53)): *"sounds like a good idea. do it"* |
-| <a id="D-GR56"></a>`D-GR56` | Keep `tools/tillr-drain/drain` deferred while collecting runtime evidence ([`OQ-DFG1`](./fast-gate-tillr-drain-options.md#OQ-DFG1) Option C). | Owner ruling (`2026-11-25`, [`fast-gate-tillr-drain-options.md`](./fast-gate-tillr-drain-options.md#OQ-DFG1)): *"ro DFG1, let's stick wiht C. you think it's a good idea and it's not hurting. we'll collect more info and make another deciison in the future."* |
+| <a id="D-GR56"></a>`D-GR56` | Keep `tools/tillr-drain/drain` deferred while collecting runtime evidence ([`OQ-DFG1`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1) Option C). | Owner ruling (`2026-11-25`, [`fast-gate-tillr-drain-options.md`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1)): *"ro DFG1, let's stick wiht C. you think it's a good idea and it's not hurting. we'll collect more info and make another deciison in the future."* |
 | <a id="OQ-GR6"></a>[`OQ-GR6`](../reference/gate.md#OQ-GR6) | Keep `change-checks-test` and `gate-adapters-test` in the pre-merge landing gate on gate edits (Option A). | Owner ruling (`2026-11-25`, [`docs/reference/gate.md`](../reference/gate.md#OQ-GR6)): *"GR4. B. GR5. A. your choice if ti changes. not high stakes. GR6. A. GR7. B"* |
 | <a id="OQ-GR7"></a>[`OQ-GR7`](../reference/gate.md#OQ-GR7) | Schedule work classes by `nice` priority (`repair 0`, `proof 5`, `gate 10`, `worker 15`). | Owner ruling (`2026-11-25`, [`docs/reference/gate.md`](../reference/gate.md#OQ-GR7)): *"GR4. B. GR5. A. your choice if ti changes. not high stakes. GR6. A. GR7. B"* |
 
