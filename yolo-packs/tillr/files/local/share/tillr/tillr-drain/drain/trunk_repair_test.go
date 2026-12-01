@@ -1174,3 +1174,215 @@ func TestRepairedAtTipRebaseConflictTakesConflictPath(t *testing.T) {
 		t.Fatalf("refusal step = %q, want %q", step, RefusalConflict)
 	}
 }
+
+// A candidate committed on an older trunk commit than its recorded base is replayed onto
+// the base before the gate, and the gate sees a head that descends from the base.
+func TestReplayOffBaseCandidateReplaysOntoRecordedBase(t *testing.T) {
+	f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+
+	writeForkFile(t, filepath.Join(f.root, "later.txt"), "landed after the candidate's parent\n")
+	runGit(t, f.root, "add", "later.txt")
+	runGit(t, f.root, "commit", "-qm", "chore: landing the base moved to")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	c.BaseSHA = base
+	for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
+		if err := os.WriteFile(filepath.Join(l.laneDirPath("lane-1"), name), []byte(base+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var result LoopResult
+	_, landed, err := l.Verify(context.Background(), c, &result, nil)
+	if err != nil || !landed {
+		t.Fatalf("Verify = landed %v, err %v\n%s", landed, err, report.String())
+	}
+	if len(steps.gated) != 1 {
+		t.Fatalf("gate ran %d time(s), want 1", len(steps.gated))
+	}
+	got := steps.gated[0]
+	if got.BaseSHA != base || got.HeadSHA == c.HeadSHA {
+		t.Fatalf("gated base %s head %s; want base %s and a replayed head", shortSHA(got.BaseSHA), shortSHA(got.HeadSHA), shortSHA(base))
+	}
+	runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, got.HeadSHA)
+	if !strings.Contains(report.String(), "replayed "+c.ItemID+" onto its recorded base") {
+		t.Fatalf("missing replay report line:\n%s", report.String())
+	}
+}
+
+// A replay that conflicts goes to conflict repair and is never gated unchanged.
+func TestReplayOffBaseCandidateConflictRoutesToConflictFix(t *testing.T) {
+	f, l, steps, c, _, report := ordinaryCandidateFixture(t)
+
+	writeForkFile(t, filepath.Join(c.Worktree, "base.txt"), "candidate edit\n")
+	runGit(t, c.Worktree, "commit", "-qam", "candidate edits base")
+	c.HeadSHA = runGit(t, c.Worktree, "rev-parse", "HEAD")
+
+	writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk edit\n")
+	runGit(t, f.root, "commit", "-qam", "fix: conflicting trunk edit")
+	c.BaseSHA = runGit(t, f.root, "rev-parse", TrunkRef)
+
+	var result LoopResult
+	_, landed, err := l.Verify(context.Background(), c, &result, nil)
+	if err != nil || landed {
+		t.Fatalf("Verify = landed %v, err %v\n%s", landed, err, report.String())
+	}
+	if len(steps.gated) != 0 {
+		t.Fatalf("gate ran on an off-base candidate: %+v", steps.gated)
+	}
+	if got := runGit(t, c.Worktree, "rev-parse", "HEAD"); got != c.HeadSHA {
+		t.Fatalf("lane head %s, want the candidate's %s restored", shortSHA(got), shortSHA(c.HeadSHA))
+	}
+	if !strings.Contains(report.String(), "does not replay onto its base") {
+		t.Fatalf("missing conflict report line:\n%s", report.String())
+	}
+}
+
+// A candidate that already descends from its base is left alone.
+func TestReplayOffBaseCandidateLeavesDescendantAlone(t *testing.T) {
+	_, l, _, c, _, _ := ordinaryCandidateFixture(t)
+	got, err := l.replayOffBaseCandidate(context.Background(), c)
+	if err != nil || got.HeadSHA != c.HeadSHA {
+		t.Fatalf("replay changed a descendant: head %s err %v", got.HeadSHA, err)
+	}
+}
+
+// A lane rebuilt from an item pin that sits on an older trunk commit than the attempt's
+// recorded base is replayed onto that base at staging.
+func TestReplayPinOntoBaseMovesPinOntoRecordedBase(t *testing.T) {
+	_, l, _, c, _, _ := ordinaryCandidateFixture(t)
+	root := l.cfg.Root
+	writeForkFile(t, filepath.Join(root, "later.txt"), "later\n")
+	runGit(t, root, "add", "later.txt")
+	runGit(t, root, "commit", "-qm", "chore: later")
+	base := runGit(t, root, "rev-parse", TrunkRef)
+
+	s := &LaneStager{Root: root}
+	s.replayPinOntoBase(context.Background(), c.Worktree, c.HeadSHA, base)
+	head := runGit(t, c.Worktree, "rev-parse", "HEAD")
+	runGit(t, c.Worktree, "merge-base", "--is-ancestor", base, head)
+	if head == c.HeadSHA {
+		t.Fatal("pin was not replayed")
+	}
+}
+
+// LaneStager.Stage replays a collected worktree rebuilt from an older item pin onto
+// spec.BaseSHA for both the Continue==true restoration path (restoreCollectedWorktree)
+// and the Continue==false plan-step pin-restoration path.
+func TestStageReplaysCollectedPinOntoRecordedBase(t *testing.T) {
+	cases := []struct {
+		name      string
+		cont      bool
+		returned  *ReturnedEnding
+		nodeID    string
+		seat      string
+		access    string
+		nextRunID string
+	}{
+		{
+			name:      "continue-restore",
+			cont:      true,
+			nodeID:    "verify",
+			seat:      "verify",
+			access:    "write",
+			nextRunID: "run-item-stage-pin-a1-n2",
+		},
+		{
+			name:      "plan-step-pin-restore",
+			cont:      false,
+			returned:  &ReturnedEnding{RunID: "run-item-stage-pin-a1-n1", Cause: "refused"},
+			nodeID:    "plan",
+			seat:      "plan",
+			access:    "read-only",
+			nextRunID: "run-item-stage-pin-a2-n1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			f := newRefusalLoopFixture(t)
+			l, _ := newWorktreeCollectTestLoop(t, f)
+			l.cfg.WorktreeCountOverride = 10
+
+			itemID := "item-stage-pin"
+			runID := "run-item-stage-pin-a1-n1"
+			itemDir, wt, _, _, oldPinHead := stageFixtureItemDir(t, f, itemID, runID)
+
+			// Mark item blocked so collectIdleWorktrees removes its worktree while keeping itemPinRef.
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'criterion 1', 'open')`, itemID); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":"ruling"}' WHERE item_id=?`, itemID)
+				return err
+			})
+			if _, err := l.collectIdleWorktrees(ctx); err != nil {
+				t.Fatalf("collectIdleWorktrees: %v", err)
+			}
+			if _, err := os.Stat(wt); !os.IsNotExist(err) {
+				t.Fatalf("expected worktree %s to be collected, stat err=%v", wt, err)
+			}
+
+			// Advance the trunk so the continuing attempt's recorded base is newer than the pin's parent.
+			writeCollectFile(t, filepath.Join(f.root, "later.txt"), "landed after pin\n")
+			runGit(t, f.root, "add", "later.txt")
+			runGit(t, f.root, "commit", "-qm", "chore: later trunk commit")
+			newBase := runGit(t, f.root, "rev-parse", "HEAD")
+
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state='in-queue', waiting_on='' WHERE item_id=?`, itemID)
+				return err
+			})
+
+			tpl := filepath.Join(f.root, "brief-template.md")
+			writeCollectFile(t, tpl, "# {{ITEM_ID}}\n{{TASK}}\n")
+			stager := &LaneStager{
+				Root:     f.root,
+				Store:    f.storePath,
+				LaneRoot: f.laneRoot,
+				Template: tpl,
+			}
+			spec := StageSpec{
+				ItemID:      itemID,
+				RunID:       tc.nextRunID,
+				LaneID:      itemID,
+				WorkingDir:  WorktreeDir,
+				BaseSHA:     newBase,
+				ItemBaseSHA: newBase,
+				Continue:    tc.cont,
+				Returned:    tc.returned,
+				Node: &WorkflowStage{
+					ID:     tc.nodeID,
+					Seat:   tc.seat,
+					Access: tc.access,
+				},
+			}
+			if err := stager.Stage(ctx, spec); err != nil {
+				t.Fatalf("Stage: %v", err)
+			}
+
+			gotHead := runGit(t, wt, "rev-parse", "HEAD")
+			if gotHead == oldPinHead {
+				t.Fatalf("staged worktree HEAD stayed on old pin %s", shortSHA(oldPinHead))
+			}
+			baseBytes, err := os.ReadFile(filepath.Join(itemDir, BaseSHAFile))
+			if err != nil {
+				t.Fatalf("read %s: %v", BaseSHAFile, err)
+			}
+			itemBaseBytes, err := os.ReadFile(filepath.Join(itemDir, ItemBaseSHAFile))
+			if err != nil {
+				t.Fatalf("read %s: %v", ItemBaseSHAFile, err)
+			}
+			gotBase := strings.TrimSpace(string(baseBytes))
+			gotItemBase := strings.TrimSpace(string(itemBaseBytes))
+			if gotItemBase != newBase {
+				t.Fatalf("ItemBaseSHAFile = %s, want %s", shortSHA(gotItemBase), shortSHA(newBase))
+			}
+			if !tc.cont && gotBase != newBase {
+				t.Fatalf("BaseSHAFile = %s, want %s", shortSHA(gotBase), shortSHA(newBase))
+			}
+			runGit(t, wt, "merge-base", "--is-ancestor", gotBase, gotHead)
+			runGit(t, wt, "merge-base", "--is-ancestor", gotItemBase, gotHead)
+		})
+	}
+}

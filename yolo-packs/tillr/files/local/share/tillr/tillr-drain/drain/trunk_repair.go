@@ -227,3 +227,97 @@ func (l *Loop) abortCandidateRebase(ctx context.Context, candidate Candidate, ti
 	}
 	return &candidateRebaseConflict{ItemID: candidate.ItemID, Tip: tip, Reports: reports, Cause: cause}
 }
+
+// replayOffBaseCandidate re-applies a candidate whose head does not descend from its
+// recorded base onto that base. The gate refuses such a pair ("--base must resolve to an
+// ancestor of --head"), and the lander squashes base..head, so an unchanged candidate
+// would also carry a revert of every base commit it lacks. Offering it again could never
+// give a different answer.
+//
+// Only the candidate's own commits (those after the merge-base) are replayed; the base
+// stays where it was recorded. A replay that conflicts answers a *candidateRebaseConflict
+// (rebase aborted, lane back on the candidate's head) for conflict repair. A pair with no
+// common history, or a replay that fails for another reason, is held as a candidate
+// mismatch with the remedy named. No pass count or elapsed time is involved.
+func (l *Loop) replayOffBaseCandidate(ctx context.Context, candidate Candidate) (Candidate, error) {
+	if l.nonLanding || candidate.Worktree == "" || candidate.BaseSHA == "" || candidate.HeadSHA == "" ||
+		candidate.BaseRef != "" || l.laneForkTarget(candidate.LaneID) != "" {
+		return candidate, nil
+	}
+	if IsTrunkFixer(candidate.ItemID) || IsRemoteSyncItem(candidate.ItemID) {
+		return candidate, nil
+	}
+	// The gate asks git itself, so this asks git itself: a trunk-rewrite translation
+	// would call a pair contained that the gate still refuses.
+	if _, err := l.git(ctx, candidate.Worktree, "merge-base", "--is-ancestor", candidate.BaseSHA, candidate.HeadSHA); err == nil {
+		return candidate, nil
+	} else if ctx.Err() != nil {
+		return candidate, ctx.Err()
+	}
+	fork, err := l.git(ctx, candidate.Worktree, "merge-base", candidate.BaseSHA, candidate.HeadSHA)
+	fork = strings.TrimSpace(fork)
+	if err != nil || fork == "" {
+		return candidate, l.candidateFault(ctx, candidate, fmt.Sprintf(
+			"candidate head %s shares no history with its recorded base %s, so it cannot be gated or replayed; remedy: restage the item from its base",
+			shortSHA(candidate.HeadSHA), shortSHA(candidate.BaseSHA)))
+	}
+	if err := l.restoreCandidateLane(ctx, candidate, candidate.HeadSHA); err != nil {
+		return candidate, err
+	}
+	rebase := func() error {
+		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", candidate.BaseSHA, fork)
+		if err != nil && boundary.IsIndexLockError(err) {
+			_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
+		}
+		return err
+	}
+	if err := l.withLaneIndexLock(ctx, candidate, rebase); err != nil {
+		if len(l.unmergedReports(ctx, candidate)) > 0 {
+			return candidate, l.abortCandidateRebase(ctx, candidate, candidate.BaseSHA, err)
+		}
+		_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
+		if rErr := l.restoreCandidateLane(ctx, candidate, candidate.HeadSHA); rErr != nil {
+			return candidate, Externalf("restoring %s's lane after a failed off-base replay: %v (rebase: %v)", candidate.ItemID, rErr, err)
+		}
+		return candidate, l.candidateFault(ctx, candidate, fmt.Sprintf(
+			"candidate head %s does not descend from its recorded base %s and replaying it onto the base failed: %v; remedy: rebase the lane onto the base by hand, or restage the item",
+			shortSHA(candidate.HeadSHA), shortSHA(candidate.BaseSHA), err))
+	}
+	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
+	if err != nil {
+		return candidate, err
+	}
+	oldHead := candidate.HeadSHA
+	candidate.HeadSHA = head
+	if candidate.RebasedFromHead == "" && oldHead != head {
+		candidate.RebasedFromHead = oldHead
+	}
+	if l.cfg.Store != "" {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return candidate, err
+		}
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			return appendEffect(tx, candidatePreparedKind, candidate.RunID, candidate, l.cfg.Now().UTC())
+		})
+		s.Close()
+		if err != nil {
+			return candidate, err
+		}
+	}
+	l.reportf("loop: replayed %s onto its recorded base %s before gate (head %s did not descend from it)\n",
+		candidate.ItemID, shortSHA(candidate.BaseSHA), shortSHA(oldHead))
+	return candidate, nil
+}
+
+// unmergedReports lists the lane's unmerged paths in the conflict-report form.
+func (l *Loop) unmergedReports(ctx context.Context, candidate Candidate) []string {
+	unmerged, _ := l.git(ctx, candidate.Worktree, "diff", "--name-only", "--diff-filter=U")
+	var reports []string
+	for _, line := range strings.Split(unmerged, "\n") {
+		if path := strings.TrimSpace(line); path != "" {
+			reports = append(reports, "CONFLICT (content): Merge conflict in "+path)
+		}
+	}
+	return reports
+}

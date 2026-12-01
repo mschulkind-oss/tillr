@@ -448,6 +448,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 	}
 	itemBaseSHA := baseSHA
 	worktreeSpec := spec
+	restoredFromPin := ""
 	if !isFork && !isPoolLaneName(spec.LaneID) {
 		if _, statErr := os.Stat(primaryWorktree); os.IsNotExist(statErr) {
 			if spec.Continue {
@@ -462,6 +463,7 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 				if pinned, pErr := s.git(ctx, s.Root, "rev-parse", "--verify", itemPinRef(spec.ItemID)+"^{commit}"); pErr == nil {
 					if sha := strings.TrimSpace(pinned); sha != "" {
 						worktreeSpec.BaseSHA = sha
+						restoredFromPin = sha
 					}
 				}
 			}
@@ -772,6 +774,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		endWT()
 		if err != nil {
 			return err
+		}
+		if restoredFromPin != "" {
+			s.replayPinOntoBase(ctx, primaryWorktree, restoredFromPin, spec.BaseSHA)
 		}
 	}
 	if isNodeCheckout && spec.Node != nil {
@@ -1174,11 +1179,39 @@ func (s *LaneStager) restoreCollectedWorktree(ctx context.Context, spec StageSpe
 			return err
 		}
 		_, err := s.git(ctx, s.Root, "worktree", "add", "--force", "-B", branch, worktree, pinnedSHA)
-		return s.clearFailedAdd(ctx, worktree, err)
+		if err := s.clearFailedAdd(ctx, worktree, err); err != nil {
+			return err
+		}
+		s.replayPinOntoBase(ctx, worktree, pinnedSHA, spec.BaseSHA)
+		return nil
 	}); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// replayPinOntoBase moves a worktree rebuilt from the item pin onto the attempt's recorded
+// base when the pin does not descend from it. The pin is the last candidate the lane held,
+// and a trunk commit can land between that candidate and the attempt that continues it
+// (measured 2026-11-28: the pin sat on the trunk commit just before the recorded base, and the
+// gate then refused the pair every pass). A replay that does not apply leaves the worktree on
+// the pin; the gate guard (replayOffBaseCandidate) then routes or holds it by name.
+func (s *LaneStager) replayPinOntoBase(ctx context.Context, worktree, pinned, base string) {
+	if base == "" || base == pinned {
+		return
+	}
+	if _, err := s.git(ctx, worktree, "merge-base", "--is-ancestor", base, pinned); err == nil {
+		return
+	}
+	fork, err := s.git(ctx, worktree, "merge-base", base, pinned)
+	fork = strings.TrimSpace(fork)
+	if err != nil || fork == "" {
+		return
+	}
+	if _, err := s.git(ctx, worktree, "rebase", "--onto", base, fork); err != nil {
+		_, _ = s.git(ctx, worktree, "rebase", "--abort")
+		_, _ = s.git(ctx, worktree, "reset", "-q", "--hard", pinned)
+	}
 }
 
 func (s *LaneStager) ensureNodeWorktree(ctx context.Context, itemID, nodeID, worktree, baseSHA string) error {
