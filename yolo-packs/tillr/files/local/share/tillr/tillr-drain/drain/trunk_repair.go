@@ -7,11 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -54,6 +57,88 @@ func recordedTrunkRepair(ctx context.Context, root, mainSHA string) (string, err
 	return sha, wrapFixerError(err)
 }
 
+func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || mainSHA == "" || l.cfg.Store == "" {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	type leasedLane struct {
+		laneID string
+		itemID string
+	}
+	var lanes []leasedLane
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT l.lane_id, COALESCE(r.item_id, '') FROM lanes l LEFT JOIN runs r ON l.run_id = r.run_id WHERE l.state = ? ORDER BY l.lane_id`, LaneStateLeased)
+		if err != nil {
+			return readFailure(err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var row leasedLane
+			if err := rows.Scan(&row.laneID, &row.itemID); err != nil {
+				return readFailure(err)
+			}
+			lanes = append(lanes, row)
+		}
+		if err := rows.Err(); err != nil {
+			return readFailure(err)
+		}
+		return nil
+	})
+	s.Close()
+	if err != nil {
+		return err
+	}
+	if len(lanes) == 0 {
+		return nil
+	}
+	greenSHA, _ := heavyGreen(ctx, l.cfg.Root)
+	now := time.Now().UTC()
+	if l.cfg.Now != nil {
+		now = l.cfg.Now().UTC()
+	}
+	for _, row := range lanes {
+		if row.itemID == "" || row.laneID == "" {
+			continue
+		}
+		if IsTrunkFixer(row.itemID) || IsRemoteSyncItem(row.itemID) {
+			continue
+		}
+		if l.laneForkTarget(row.laneID) != "" {
+			continue
+		}
+		laneDir := l.laneDirPath(row.laneID)
+		if _, err := os.Stat(filepath.Join(laneDir, TargetFile)); err == nil {
+			continue
+		}
+		baseSHA := l.laneFile(row.laneID, ItemBaseSHAFile)
+		if baseSHA == "" {
+			baseSHA = l.laneFile(row.laneID, BaseSHAFile)
+		}
+		if baseSHA == "" {
+			continue
+		}
+		if _, _, err := trunkgreen.EvaluateLane(ctx, trunkgreen.EvaluateInput{
+			Root:      l.cfg.Root,
+			LaneDir:   laneDir,
+			MainSHA:   mainSHA,
+			GreenSHA:  greenSHA,
+			BaseSHA:   baseSHA,
+			StorePath: l.cfg.Store,
+			Now:       now,
+		}); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			l.reportf("loop: trunk-green evaluation for %s (%s): %v\n", row.laneID, row.itemID, err)
+		}
+	}
+	return nil
+}
+
 // preRebaseRepairedTrunk rebases a non-fixer candidate onto the current trunk before
 // its landing gate starts when the drain has already recorded that the trunk was
 // repaired at a commit strictly newer than the candidate's base. Candidates whose base
@@ -81,6 +166,26 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	if err != nil {
 		return candidate, err
 	}
+	var tgTarget, tgState string
+	if candidate.LaneID != "" && l.cfg.LaneRoot != "" {
+		if tg, hasTG, tgErr := trunkgreen.Read(l.laneDirPath(candidate.LaneID)); tgErr == nil && hasTG &&
+			(tg.State == trunkgreen.StateGreenAdvanced || tg.State == trunkgreen.StateCheckRepairedOnTip) &&
+			tg.TargetSHA != "" && tg.TargetSHA != candidate.BaseSHA && tg.TargetSHA != mergeBase {
+			afterBase, ancErr := lanepool.ContainsCommit(ctx, l.cfg.Root, candidate.BaseSHA, tg.TargetSHA)
+			if ancErr != nil {
+				return candidate, ancErr
+			}
+			onMain, mainErr := lanepool.ContainsCommit(ctx, l.cfg.Root, tg.TargetSHA, mainSHA)
+			if mainErr != nil {
+				return candidate, mainErr
+			}
+			if afterBase && onMain {
+				tgTarget = tg.TargetSHA
+				tgState = tg.State
+			}
+		}
+	}
+	rebaseTarget := mainSHA
 	reason := ""
 	if repairedSHA != "" && repairedSHA != candidate.BaseSHA {
 		older, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, repairedSHA)
@@ -88,8 +193,25 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 			return candidate, err
 		}
 		if older {
-			reason = fmt.Sprintf("trunk repaired at %s, newer than base %s", shortSHA(repairedSHA), shortSHA(candidate.BaseSHA))
+			if tgTarget != "" {
+				newerThanTG, err := trunkAncestor(ctx, l.cfg.Root, tgTarget, repairedSHA)
+				if err != nil {
+					return candidate, err
+				}
+				if newerThanTG && repairedSHA != tgTarget {
+					reason = fmt.Sprintf("trunk repaired at %s, newer than base %s", shortSHA(repairedSHA), shortSHA(candidate.BaseSHA))
+				} else {
+					rebaseTarget = tgTarget
+					reason = fmt.Sprintf("trunk-green.json (%s) at %s", tgState, shortSHA(tgTarget))
+				}
+			} else {
+				reason = fmt.Sprintf("trunk repaired at %s, newer than base %s", shortSHA(repairedSHA), shortSHA(candidate.BaseSHA))
+			}
 		}
+	}
+	if reason == "" && tgTarget != "" {
+		rebaseTarget = tgTarget
+		reason = fmt.Sprintf("trunk-green.json (%s) at %s", tgState, shortSHA(tgTarget))
 	}
 	if reason == "" {
 		// Trunk moved but no repair is newer: rebase only when trunk touched this candidate's files.
@@ -109,21 +231,21 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		return candidate, err
 	}
 	rebase := func() error {
-		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, mergeBase)
+		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", rebaseTarget, mergeBase)
 		if err != nil && boundary.IsIndexLockError(err) {
 			_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
 		}
 		return err
 	}
 	if err := l.withLaneIndexLock(ctx, candidate, rebase); err != nil {
-		return candidate, l.abortCandidateRebase(ctx, candidate, mainSHA, err)
+		return candidate, l.abortCandidateRebase(ctx, candidate, rebaseTarget, err)
 	}
 	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
 	if err != nil {
 		return candidate, err
 	}
 	oldHead := candidate.HeadSHA
-	candidate.BaseSHA = mainSHA
+	candidate.BaseSHA = rebaseTarget
 	candidate.HeadSHA = head
 	if candidate.RebasedFromHead == "" && oldHead != "" && oldHead != head {
 		candidate.RebasedFromHead = oldHead
@@ -133,13 +255,13 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		for _, name := range []string{BaseSHAFile, ItemBaseSHAFile} {
 			path := filepath.Join(laneDir, name)
 			if _, statErr := os.Stat(path); statErr == nil {
-				if err := os.WriteFile(path, []byte(mainSHA+"\n"), 0o644); err != nil {
+				if err := os.WriteFile(path, []byte(rebaseTarget+"\n"), 0o644); err != nil {
 					return candidate, Externalf("recording lane %s's base: %v", candidate.LaneID, err)
 				}
 			}
 		}
 		if candidate.RunID != "" {
-			if err := clearStaleLandingOffer(run.DurableDir(laneDir, candidate.RunID), RunDir(l.cfg.Root, candidate.RunID), mainSHA); err != nil {
+			if err := clearStaleLandingOffer(run.DurableDir(laneDir, candidate.RunID), RunDir(l.cfg.Root, candidate.RunID), rebaseTarget); err != nil {
 				return candidate, Externalf("clearing stale landing offer for %s: %v", candidate.RunID, err)
 			}
 		}
@@ -158,7 +280,7 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		}
 	}
 	l.reportf("loop: pre-rebased %s onto %s before gate (%s)\n",
-		candidate.ItemID, shortSHA(mainSHA), reason)
+		candidate.ItemID, shortSHA(rebaseTarget), reason)
 	return candidate, nil
 }
 

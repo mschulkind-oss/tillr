@@ -3584,6 +3584,13 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 		}
 	}
 	at := l.cfg.Now().UTC()
+	if !l.nonLanding && mainSHA != "" {
+		if err := l.timePassPhase("refresh_lanes_trunk_green", func() error {
+			return l.refreshLanesTrunkGreen(ctx, mainSHA)
+		}); err != nil {
+			return "", err
+		}
+	}
 	timing := &PassTiming{TickID: inlineReapGeneration, AtMS: at.UnixMilli(), GateBudgetMS: l.gateBudget.Milliseconds()}
 	defer func() {
 		endAlarms := l.startPassPhase("report_alarms")

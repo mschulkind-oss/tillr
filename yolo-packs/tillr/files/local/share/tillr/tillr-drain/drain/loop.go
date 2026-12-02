@@ -4582,6 +4582,9 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, err
 			} else {
 				candidate = rebased
+				if candidate.RebasedFromHead != "" && candidate.HeadSHA == candidate.BaseSHA {
+					return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
+				}
 			}
 		}
 		if retitled, err := l.retitleIntermittentFixer(ctx, candidate); err != nil {

@@ -10,6 +10,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/evidencebrief"
 	"github.com/mschulkind-oss/tillr-drain/internal/openquestions"
 	"github.com/mschulkind-oss/tillr-drain/internal/policy"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -832,9 +833,15 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			(spec.Node != nil && spec.Node.Kind == "agent" && spec.Node.Seat == "build" && spec.Node.Access == "write")) {
 		capability = run.EndingCallSuspends
 	}
+	stagedUnprovedBase := trunkNotice != ""
 	if !isFork && !IsTrunkFixer(spec.ItemID) && !IsRemoteSyncItem(spec.ItemID) && s.Root != "" && itemBaseSHA != "" {
 		green, greenErr := heavyGreen(ctx, s.Root)
 		if greenErr == nil {
+			if green == "" {
+				stagedUnprovedBase = true
+			} else if proved, ancErr := containsCommit(ctx, s.Root, itemBaseSHA, green); ancErr == nil && !proved {
+				stagedUnprovedBase = true
+			}
 			predicted := fencePaths(predictedAllowed)
 			if len(recorded.AllowedPaths) > 0 {
 				predicted = fencePaths(recorded.AllowedPaths)
@@ -1082,6 +1089,16 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			path := filepath.Join(laneDir, name)
 			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 				return Externalf("clearing %s: %v", path, err)
+			}
+		}
+	}
+	if !spec.Continue && !isNodeCheckout && !spec.Isolated {
+		if err := trunkgreen.Reset(laneDir); err != nil {
+			return Externalf("resetting %s: %v", trunkgreen.FileName, err)
+		}
+		if stagedUnprovedBase && !isFork && !IsTrunkFixer(spec.ItemID) && !IsRemoteSyncItem(spec.ItemID) && itemBaseSHA != "" {
+			if err := trunkgreen.MarkStagedUnproved(laneDir, itemBaseSHA); err != nil {
+				return Externalf("marking unproved base on %s: %v", spec.LaneID, err)
 			}
 		}
 	}
