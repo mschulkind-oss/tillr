@@ -49,6 +49,54 @@ const (
 	EdgeKindAfter     = "after"
 )
 
+// Closed set of intake_source values recording which door created an item (D-IN2).
+const (
+	IntakeSourceSyncDesign = "sync-design"
+	IntakeSourceSyncPlan   = "sync-plan"
+	IntakeSourceSyncBlock  = "sync-block"
+	IntakeSourceIdea       = "idea"
+	IntakeSourceComment    = "comment"
+	IntakeSourceRequest    = "request"
+	IntakeSourceDocTriage  = "doc-triage"
+	IntakeSourceSplit      = "split"
+	IntakeSourceGenerated  = "generated"
+	IntakeSourceApply      = "apply"
+)
+
+var validIntakeSources = map[string]bool{
+	IntakeSourceSyncDesign: true,
+	IntakeSourceSyncPlan:   true,
+	IntakeSourceSyncBlock:  true,
+	IntakeSourceIdea:       true,
+	IntakeSourceComment:    true,
+	IntakeSourceRequest:    true,
+	IntakeSourceDocTriage:  true,
+	IntakeSourceSplit:      true,
+	IntakeSourceGenerated:  true,
+	IntakeSourceApply:      true,
+}
+
+// IntakeSources returns the closed set of ten intake_source values in canonical order.
+func IntakeSources() []string {
+	return []string{
+		IntakeSourceSyncDesign,
+		IntakeSourceSyncPlan,
+		IntakeSourceSyncBlock,
+		IntakeSourceIdea,
+		IntakeSourceComment,
+		IntakeSourceRequest,
+		IntakeSourceDocTriage,
+		IntakeSourceSplit,
+		IntakeSourceGenerated,
+		IntakeSourceApply,
+	}
+}
+
+// ValidIntakeSource reports whether v is one of the ten closed intake_source values.
+func ValidIntakeSource(v string) bool {
+	return validIntakeSources[v]
+}
+
 // Version is this utility's producer version. The version set is released together
 // (design §11), so this moves with the set rather than on its own.
 const Version = "0.1.0"
@@ -93,7 +141,8 @@ CREATE TABLE IF NOT EXISTS items (
   lifecycle_reason TEXT NOT NULL DEFAULT '',
   lifecycle_by TEXT NOT NULL DEFAULT '',
   resolves_via TEXT NOT NULL DEFAULT '',
-  finding TEXT NOT NULL DEFAULT ''
+  finding TEXT NOT NULL DEFAULT '',
+  intake_source TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS items_state ON items (state, item_id);
@@ -231,7 +280,7 @@ func init() {
 		panic(err)
 	}
 	// Blocked metadata is additive; older rows retain their unrecorded waiter.
-	for _, column := range []string{"task", "judge_mode", "workflow", "workflow_args", "waiting_on", "underlying_state", "close_reason", "closed_at", "closed_by", "closed_from", "lifecycle_reason", "lifecycle_by", "resolves_via", "finding"} {
+	for _, column := range []string{"task", "judge_mode", "workflow", "workflow_args", "waiting_on", "underlying_state", "close_reason", "closed_at", "closed_by", "closed_from", "lifecycle_reason", "lifecycle_by", "resolves_via", "finding", "intake_source"} {
 		if err := store.RegisterColumn("item", "items", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			panic(err)
 		}

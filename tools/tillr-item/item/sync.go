@@ -308,7 +308,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 			if err != nil {
 				return SyncReport{}, err
 			}
-			if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
+			if _, err := ApplyFiledWithSource(ctx, tx, env, SyncFiler, IntakeSourceSyncBlock); err != nil {
 				if ExitCode(err) == record.ExitInternal {
 					return SyncReport{}, err
 				}
@@ -361,7 +361,11 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
+		intakeSource := tr.intakeSource
+		if intakeSource == "" {
+			intakeSource = IntakeSourceSyncDesign
+		}
+		if _, err := ApplyFiledWithSource(ctx, tx, env, SyncFiler, intakeSource); err != nil {
 			return SyncReport{}, err
 		}
 		if tr.waitingOn != nil {
@@ -399,7 +403,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
+		if _, err := ApplyFiledWithSource(ctx, tx, env, SyncFiler, tr.intakeSource); err != nil {
 			return SyncReport{}, err
 		}
 		if tr.waitingOn != nil {
@@ -435,7 +439,7 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, SyncFiler); err != nil {
+		if _, err := ApplyFiledWithSource(ctx, tx, env, SyncFiler, IntakeSourceGenerated); err != nil {
 			return SyncReport{}, err
 		}
 		report.Created = append(report.Created, plan.disabledRepair.ItemID)

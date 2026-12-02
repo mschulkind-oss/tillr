@@ -22,6 +22,12 @@ type MoveReceipt struct {
 	// FiledBy names who filed an item the move creates. Empty leaves any `filed_by`
 	// field of the record itself.
 	FiledBy string
+	// IntakeSource names the door that created an item when the record itself omits
+	// intake_source. Ignored on updates to existing items.
+	IntakeSource string
+	// ReserveApplyIntakeSource is set by the CLI apply face so records claiming any
+	// intake_source other than "apply" are refused as intake-source-reserved.
+	ReserveApplyIntakeSource bool
 	// HandAction is the operator hand-action kind (1 to 7) the caller states. Zero lets
 	// the face choose a default when By is the operator; it is never required.
 	HandAction handaction.Kind

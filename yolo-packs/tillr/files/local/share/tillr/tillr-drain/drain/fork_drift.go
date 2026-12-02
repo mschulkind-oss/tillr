@@ -339,8 +339,8 @@ func (l *Loop) fileForkRebase(ctx context.Context, o forkObservation) (string, e
 			if err != nil {
 				return err
 			}
-			if _, err := item.ApplyFiledBy(ctx, tx, record.Envelope{RecordVersion: 1, Kind: item.RecordKind,
-				ID: "item-" + id, Producer: record.Producer{System: "tillr", Utility: Utility, Version: Version}, CreatedAt: at, Payload: payload}, Utility); err != nil {
+			if _, err := item.ApplyFiledWithSource(ctx, tx, record.Envelope{RecordVersion: 1, Kind: item.RecordKind,
+				ID: "item-" + id, Producer: record.Producer{System: "tillr", Utility: Utility, Version: Version}, CreatedAt: at, Payload: payload}, Utility, item.IntakeSourceGenerated); err != nil {
 				return err
 			}
 			filed = true

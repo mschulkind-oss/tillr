@@ -173,7 +173,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			} else {
 				out.placements = append(out.placements, sourcePlacement{id, designItemID(parent)})
 			}
-			out.creates = append(out.creates, designMirrorTransition{id: id, toState: desired.State, waitingOn: wait, isCreate: true, applyUpdate: true, payload: desired})
+			out.creates = append(out.creates, designMirrorTransition{id: id, toState: desired.State, waitingOn: wait, isCreate: true, intakeSource: IntakeSourceSyncPlan, applyUpdate: true, payload: desired})
 			continue
 		}
 		stored, found, err := storedItem(r, id)

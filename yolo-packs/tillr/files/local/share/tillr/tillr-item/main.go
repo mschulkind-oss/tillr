@@ -157,7 +157,7 @@ func applyFace(args []string) (record.Envelope, int) {
 	// both come from it, so two runs of one input produce the same bytes.
 	env.CreatedAt = at.UTC()
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
-		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, DenyList: denyList})
+		return item.ApplyWithReceipt(ctx, tx, env, item.MoveReceipt{Reason: *reason, By: *by, ResolvesVia: *resolvesVia, FiledBy: *by, IntakeSource: item.IntakeSourceApply, ReserveApplyIntakeSource: true, DenyList: denyList})
 	})
 }
 

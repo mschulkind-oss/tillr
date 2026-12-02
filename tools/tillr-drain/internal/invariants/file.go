@@ -110,7 +110,7 @@ func fileOne(ctx context.Context, tx *store.Tx, f Filing, v Violation) (Filed, e
 			CreatedAt:     f.Now.UTC(),
 			Payload:       payload,
 		}
-		if _, err := item.ApplyFiledBy(ctx, tx, env, f.Utility); err != nil {
+		if _, err := item.ApplyFiledWithSource(ctx, tx, env, f.Utility, item.IntakeSourceGenerated); err != nil {
 			return filed, err
 		}
 		filed.Created = true

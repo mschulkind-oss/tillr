@@ -945,7 +945,7 @@ func (l *Loop) fileCommentNeedsHelp(ctx context.Context, c Candidate, docPath st
 				CreatedAt:     l.cfg.Now().UTC(),
 				Payload:       payload,
 			}
-			if _, fErr := item.ApplyFiledBy(ctx, tx, env, Utility); fErr != nil {
+			if _, fErr := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); fErr != nil {
 				return fErr
 			}
 		} else if itemErr != nil {

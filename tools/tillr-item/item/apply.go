@@ -87,6 +87,7 @@ type itemPayload struct {
 	// so an item that has them is declared by its record (StoreDeclared).
 	WorkflowArgs map[string]any `json:"workflow_args,omitempty"`
 	JudgeMode    string         `json:"judge_mode"`
+	IntakeSource string         `json:"intake_source,omitempty"`
 	Express      bool           `json:"express"`
 	Exclusive    bool           `json:"exclusive"`
 	UpdatedAt    string         `json:"updated_at,omitempty"`
@@ -127,6 +128,11 @@ func ApplyFiledBy(ctx context.Context, tx *store.Tx, env record.Envelope, by str
 	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by})
 }
 
+// ApplyFiledWithSource is ApplyFiledBy for a producer that also stamps the door on creation.
+func ApplyFiledWithSource(ctx context.Context, tx *store.Tx, env record.Envelope, by, intakeSource string) (record.Envelope, error) {
+	return ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, IntakeSource: intakeSource})
+}
+
 // ApplyWithReceipt records an authorized finished-state move with its reason and actor.
 func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, receipt MoveReceipt) (record.Envelope, error) {
 	var payload itemPayload
@@ -159,6 +165,17 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	payload.RequestWords = ""
 	if payload.ItemID == "" {
 		return record.Envelope{}, Usagef("an item.record needs an item_id")
+	}
+	if receipt.ReserveApplyIntakeSource && payload.IntakeSource != "" && payload.IntakeSource != IntakeSourceApply {
+		return record.Envelope{}, Rejectionf("intake-source-reserved", payload.ItemID,
+			"CLI apply cannot claim intake_source %q; only %q is allowed", payload.IntakeSource, IntakeSourceApply)
+	}
+	if payload.IntakeSource != "" && !ValidIntakeSource(payload.IntakeSource) {
+		return record.Envelope{}, Rejectionf("invalid-intake-source", payload.ItemID,
+			"intake_source %q is not one of the allowed doors", payload.IntakeSource)
+	}
+	if receipt.IntakeSource != "" && !ValidIntakeSource(receipt.IntakeSource) {
+		return record.Envelope{}, Internalf("invalid caller intake_source %q", receipt.IntakeSource)
 	}
 	d, err := itemDefinition(tx.Reader())
 	if err != nil {
@@ -201,6 +218,13 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		if err != nil {
 			return record.Envelope{}, err
 		}
+		if payload.IntakeSource != "" && payload.IntakeSource != stored.IntakeSource {
+			return record.Envelope{}, Rejectionf("intake-source-immutable", payload.ItemID,
+				"item %q already has intake_source %q and cannot be changed to %q", payload.ItemID, stored.IntakeSource, payload.IntakeSource)
+		}
+		if payload.IntakeSource == "" {
+			payload.IntakeSource = stored.IntakeSource
+		}
 		storedAllowedPaths = stored.AllowedPaths
 		if !hasPayloadField(env.Payload, "rank") {
 			payload.Rank = stored.Rank
@@ -223,6 +247,8 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 				return envelopeOf(RecordKind, "item-"+payload.ItemID, storedAt, stored)
 			}
 		}
+	} else if payload.IntakeSource == "" && receipt.IntakeSource != "" {
+		payload.IntakeSource = receipt.IntakeSource
 	}
 	if err := checkAllowedPaths(payload.ItemID, payload.AllowedPaths); err != nil {
 		return record.Envelope{}, err
@@ -294,17 +320,17 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO items (item_id, title, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, express, exclusive)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO items (item_id, title, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(item_id) DO UPDATE SET
 		   title = excluded.title, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
 		   design_doc = excluded.design_doc, updated_at = excluded.updated_at,
-		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, express = excluded.express, exclusive = excluded.exclusive,
+		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, express = excluded.express, exclusive = excluded.exclusive,
 		   waiting_on = CASE WHEN excluded.state IN (?, ?) THEN items.waiting_on ELSE '' END,
 		   underlying_state = CASE WHEN excluded.state IN (?, ?) THEN items.underlying_state ELSE '' END,
 		   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?`,
 		payload.ItemID, payload.Title, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
-		allowedPaths, payload.Rank, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.Express, payload.Exclusive,
+		allowedPaths, payload.Rank, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.Express, payload.Exclusive,
 		d.Blocked, d.Closed, d.Blocked, d.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the item: %v", err)
@@ -483,7 +509,7 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 	slices.Sort(ba)
 	return a.State == b.State && a.Title == b.Title && a.BodyRef == b.BodyRef && a.Task == b.Task &&
 		a.DesignDoc == b.DesignDoc && a.Rank == b.Rank && a.Seat == b.Seat &&
-		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.Express == b.Express && a.Exclusive == b.Exclusive && slices.Equal(ac, bc) &&
+		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.Express == b.Express && a.Exclusive == b.Exclusive && slices.Equal(ac, bc) &&
 		slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
 }
 

@@ -192,7 +192,7 @@ func IdeaWithDenyList(ctx context.Context, tx *store.Tx, words []byte, hash, int
 	if err != nil {
 		return fail(err)
 	}
-	if _, err = ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, DenyList: denyList}); err != nil {
+	if _, err = ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: by, DenyList: denyList, IntakeSource: IntakeSourceIdea}); err != nil {
 		return fail(err)
 	}
 	if _, err = tx.Exec(`INSERT INTO idea_intake(item_id,words_hash,words_size,words_path,intake_path) VALUES(?,?,?,?,?)`, id, hash, len(words), tracked, file); err != nil {

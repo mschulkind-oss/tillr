@@ -363,7 +363,7 @@ func TakeComments(ctx context.Context, tx *store.Tx, root, doc string, comments 
 	if err != nil {
 		return "", err
 	}
-	if _, err = ApplyFiledBy(ctx, tx, env, "comment-intake"); err != nil {
+	if _, err = ApplyFiledWithSource(ctx, tx, env, "comment-intake", IntakeSourceComment); err != nil {
 		return "", err
 	}
 	batch, err := json.Marshal(CommentBatch{ItemID: id, Document: doc, Comments: pending})

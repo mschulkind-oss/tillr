@@ -651,7 +651,7 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 		default:
 			return readFailure(scanErr)
 		}
-		if _, err := item.ApplyFiledBy(ctx, tx, env, Utility); err != nil {
+		if _, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); err != nil {
 			return err
 		}
 		created = true

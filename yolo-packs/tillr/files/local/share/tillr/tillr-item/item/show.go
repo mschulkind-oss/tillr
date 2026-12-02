@@ -398,6 +398,15 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if payload.JudgeMode, err = readJudgeMode(r, id); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
+	var hasIntakeSource bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err != nil {
+		return itemPayload{}, time.Time{}, Internalf("checking intake_source metadata: %v", err)
+	}
+	if hasIntakeSource {
+		if err := r.QueryRow(`SELECT COALESCE(intake_source, '') FROM items WHERE item_id = ?`, id).Scan(&payload.IntakeSource); err != nil {
+			return itemPayload{}, time.Time{}, Internalf("reading intake_source metadata: %v", err)
+		}
+	}
 	// Read-only opens do not migrate old stores. Absence means no close metadata
 	// was recorded; all other query failures remain explicit errors.
 	var hasClose bool

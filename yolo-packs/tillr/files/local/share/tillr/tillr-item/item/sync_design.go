@@ -29,16 +29,17 @@ type designMirrorEntry struct {
 }
 
 type designMirrorTransition struct {
-	id          string
-	toState     string
-	receipt     MoveReceipt
-	waitingOn   *WaitingOn
-	isPark      bool
-	isUnpark    bool
-	isReopen    bool
-	isCreate    bool
-	payload     itemPayload
-	applyUpdate bool
+	id           string
+	toState      string
+	receipt      MoveReceipt
+	waitingOn    *WaitingOn
+	isPark       bool
+	isUnpark     bool
+	isReopen     bool
+	isCreate     bool
+	intakeSource string
+	payload      itemPayload
+	applyUpdate  bool
 }
 
 type designMirrorPlan struct {
@@ -741,12 +742,13 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 				wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
 			}
 			out.creates = append(out.creates, designMirrorTransition{
-				id:          id,
-				toState:     desiredState,
-				waitingOn:   wait,
-				isCreate:    true,
-				applyUpdate: true,
-				payload:     payload,
+				id:           id,
+				toState:      desiredState,
+				waitingOn:    wait,
+				isCreate:     true,
+				intakeSource: IntakeSourceSyncDesign,
+				applyUpdate:  true,
+				payload:      payload,
 			})
 			continue
 		}
@@ -974,11 +976,12 @@ func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held ma
 		})
 		out.spineOrder = append(out.spineOrder, gradID)
 		out.creates = append(out.creates, designMirrorTransition{
-			id:          gradID,
-			toState:     d.Ready,
-			isCreate:    true,
-			applyUpdate: true,
-			payload:     payload,
+			id:           gradID,
+			toState:      d.Ready,
+			isCreate:     true,
+			intakeSource: IntakeSourceSyncDesign,
+			applyUpdate:  true,
+			payload:      payload,
 		})
 	}
 
@@ -1071,7 +1074,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, DesignLandingFiler); err != nil {
+		if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
 			return SyncReport{}, err
 		}
 		if in.OriginItemID != "" && in.OriginItemID != id {
@@ -1124,7 +1127,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, DesignLandingFiler); err != nil {
+		if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
 			return SyncReport{}, err
 		}
 		report.Updated = append(report.Updated, id)
@@ -1138,7 +1141,7 @@ func SyncDesignLanding(ctx context.Context, tx *store.Tx, in SyncDesignLandingIn
 		if err != nil {
 			return SyncReport{}, err
 		}
-		if _, err := ApplyFiledBy(ctx, tx, env, DesignLandingFiler); err != nil {
+		if _, err := ApplyFiledWithSource(ctx, tx, env, DesignLandingFiler, IntakeSourceSyncDesign); err != nil {
 			return SyncReport{}, err
 		}
 		report.Updated = append(report.Updated, id)

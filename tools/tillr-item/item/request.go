@@ -48,9 +48,10 @@ var requestCriteria = []string{
 
 // RequestFiling is one request to file. Words are the request's own words, byte for byte.
 type RequestFiling struct {
-	Words []byte
-	Title string
-	Seat  string
+	Words        []byte
+	Title        string
+	Seat         string
+	IntakeSource string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
 	SeatExplicit bool
@@ -365,7 +366,11 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if _, err := ApplyFiledBy(ctx, tx, env, f.FiledBy); err != nil {
+	intakeSource := f.IntakeSource
+	if intakeSource == "" {
+		intakeSource = IntakeSourceRequest
+	}
+	if _, err := ApplyFiledWithSource(ctx, tx, env, f.FiledBy, intakeSource); err != nil {
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES(?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit); err != nil {
