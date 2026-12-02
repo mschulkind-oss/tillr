@@ -26,7 +26,9 @@ func shimEnv(t *testing.T, loopDir, runID string, extra ...string) []string {
 		if strings.HasPrefix(kv, "BASH_ENV=") ||
 			strings.HasPrefix(kv, "TILLR_TRACE_DIR=") ||
 			strings.HasPrefix(kv, "TILLR_RUN_ID=") ||
-			strings.HasPrefix(kv, "TILLR_LANE_ID=") {
+			strings.HasPrefix(kv, "TILLR_LANE_ID=") ||
+			strings.HasPrefix(kv, "TILLR_REPO_ROOT=") ||
+			strings.HasPrefix(kv, "TILLR_SEAT_BASH_ENV=") {
 			continue
 		}
 		base = append(base, kv)
@@ -403,5 +405,91 @@ func TestRefusalsCLINoStoreNeeded(t *testing.T) {
 	}
 	if rc := runCLI([]string{"refusals", "--bogus"}); rc != 2 {
 		t.Fatalf("rc=%d", rc)
+	}
+}
+
+func TestShimEscapesControlCharsAndCapsAt512Bytes(t *testing.T) {
+	work := t.TempDir()
+	loopDir := filepath.Join(work, "escape-loop")
+	if err := os.MkdirAll(loopDir, 0o755); err != nil {
+		t.Fatalf("mkdir loopDir: %v", err)
+	}
+
+	// Exercise tab, newline, carriage return, ANSI escape (0x1b), backspace, form feed,
+	// quotes, backslashes, and 512-byte boundary-length escape sequences in commands.
+	pad511 := strings.Repeat("a", 511)
+	pad510 := strings.Repeat("b", 510)
+	pad509 := strings.Repeat("c", 509)
+	script := strings.Join([]string{
+		"true \"tab:\t\" 'quote:\"and\\slash'",
+		"true \"multi\nline\rcarriage\"",
+		"true $'ansi:\\x1b[31mred\\x1b[0m\\x08\\x0c\\x01'",
+		"true '" + pad511 + "\n' # split \\n at 512",
+		"true '" + pad511 + "\"' # split \\\" at 512",
+		"true '" + pad511 + "\\' # split \\\\ at 512",
+		"true '" + pad510 + "\\' # even \\\\ at 512",
+		"true '" + pad509 + "\\\n' # odd \\\\\\n at 512",
+	}, "\n") + "\n"
+
+	// Wait: `true '...'` wraps the payload in `true '` (6 bytes), so compute payloads
+	// whose escaped `cmd` hits the exact 512-byte boundary as well.
+	// `true ` (5 bytes) + `'` (1 byte) = 6 bytes prefix: 511 - 6 = 505 filler bytes.
+	b505 := strings.Repeat("x", 505)
+	b504 := strings.Repeat("y", 504)
+	b503 := strings.Repeat("z", 503)
+	script += strings.Join([]string{
+		"true '" + b505 + "\n'",
+		"true '" + b505 + "\"'",
+		"true '" + b505 + "\\'",
+		"true '" + b504 + "\\'",
+		"true '" + b503 + "\\\n'",
+	}, "\n") + "\n"
+
+	// Also exercise control characters, quotes, and backslashes in run_id, lane_id, and cwd.
+	weirdRoot := filepath.Join(work, "root\"with\\slash")
+	weirdCwd := filepath.Join(weirdRoot, "sub\tdir\x1bname")
+	if err := os.MkdirAll(weirdCwd, 0o755); err != nil {
+		t.Fatalf("mkdir weirdCwd: %v", err)
+	}
+	weirdRunID := "run-\"1\"\t\n\x1b\\"
+	weirdLaneID := "lane-\"1\"\r\x1b\\"
+
+	env := shimEnv(t, loopDir, weirdRunID,
+		"TILLR_LANE_ID="+weirdLaneID,
+		"TILLR_REPO_ROOT="+weirdRoot,
+	)
+	for i, kv := range env {
+		if strings.HasPrefix(kv, "TILLR_LANE_ID=lane-1") {
+			env[i] = "TILLR_LANE_ID=" + weirdLaneID
+			break
+		}
+	}
+
+	res := runBash(t, weirdCwd, env, "-c", script)
+	if res.code != 0 || res.stderr != "" {
+		t.Fatalf("bash failed: %+v", res)
+	}
+
+	procPath := filepath.Join(loopDir, "proc-exec.jsonl")
+	raw, err := os.ReadFile(procPath)
+	if err != nil {
+		t.Fatalf("read proc-exec.jsonl: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) == 0 {
+		t.Fatalf("expected proc-exec.jsonl rows, got 0")
+	}
+	for i, line := range lines {
+		if !json.Valid([]byte(line)) {
+			t.Fatalf("line %d is invalid JSON: %q", i, line)
+		}
+	}
+
+	parsed := parseProcExec(procPath, &TraceContext{RunID: weirdRunID})
+	if parsed.State != "ok" {
+		t.Fatalf("parseProcExec state = %q (%s), want ok", parsed.State, parsed.Detail)
+	}
+	if len(parsed.Rows.Rows) != len(lines) {
+		t.Fatalf("parsed %d rows, want %d", len(parsed.Rows.Rows), len(lines))
 	}
 }

@@ -115,6 +115,21 @@ __tillr_proc_elapsed() {
     return 0
 }
 
+# __tillr_proc_json_str <value> — escapes JSON-forbidden characters in a string field
+# using shell builtins only, storing the result in `__tillr_proc_escaped`.
+__tillr_proc_json_str() {
+    local s=${1:-}
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    s=${s//$'\t'/\\t}
+    s=${s//$'\r'/\\r}
+    s=${s//$'\b'/\\b}
+    s=${s//$'\f'/\\f}
+    s=${s//[$'\001'-$'\037']/}
+    __tillr_proc_escaped=$s
+}
+
 # __tillr_proc_flush <exit status> — writes the pending command's line, if any.
 #
 # The guard `__tillr_proc_pending` is cleared first: this function runs inside a trap,
@@ -128,11 +143,15 @@ __tillr_proc_flush() {
     local dir=${TILLR_TRACE_DIR:-}
     local cmd=${__tillr_proc_cmd:-}
     local cwd=${PWD:-}
+    local raw_cwd=$cwd
+    local run_id=${TILLR_RUN_ID:-}
+    local lane_id=${TILLR_LANE_ID:-}
     local start=${__tillr_proc_start:-}
     local end=${EPOCHREALTIME:-}
-    local rel=${cwd}
+    local rel=
     local rel_json=null
     local ts= ts_end= ms= span=
+    local __tillr_proc_escaped=
 
     __tillr_proc_iso "$start"
     ts=$__tillr_proc_ts
@@ -145,32 +164,41 @@ __tillr_proc_flush() {
     span="sh-${BASHPID:-$$}-${__tillr_proc_seq}"
 
     # JSON string escaping with parameter expansion only: no `jq`, no subshell per field.
-    cmd=${cmd//\\/\\\\}
-    cmd=${cmd//\"/\\\"}
-    cmd=${cmd//$'\n'/\\n}
-    cmd=${cmd//$'\t'/\\t}
-    cmd=${cmd//$'\r'/\\r}
-    cmd=${cmd//[$'\001'-$'\037']/}
-    cmd=${cmd:0:$__tillr_proc_cap}
-    cwd=${cwd//\\/\\\\}
-    cwd=${cwd//\"/\\\"}
+    __tillr_proc_json_str "$cmd"
+    cmd=${__tillr_proc_escaped:0:$__tillr_proc_cap}
+    case $cmd in
+        *\\)
+            local bs_tail=${cmd##*[!\\]}
+            if [ $(( ${#bs_tail} % 2 )) -eq 1 ]; then
+                cmd=${cmd%\\}
+            fi
+            ;;
+    esac
+
+    __tillr_proc_json_str "$cwd"
+    cwd=$__tillr_proc_escaped
+
+    __tillr_proc_json_str "$run_id"
+    run_id=$__tillr_proc_escaped
+
+    __tillr_proc_json_str "$lane_id"
+    lane_id=$__tillr_proc_escaped
 
     # A repo-relative cwd is what the §8.3 owed-suite join reads: the cwd with the
     # repository root stripped when the run named one, and `null` otherwise — the indexer
     # then falls back to finding the module inside the absolute path.
     if [ -n "${TILLR_REPO_ROOT:-}" ]; then
-        rel=${cwd#"${TILLR_REPO_ROOT%/}"/}
-        if [ "$rel" != "$cwd" ]; then
-            rel=${rel//\\/\\\\}
-            rel=${rel//\"/\\\"}
-            rel_json="\"$rel\""
+        rel=${raw_cwd#"${TILLR_REPO_ROOT%/}"/}
+        if [ "$rel" != "$raw_cwd" ]; then
+            __tillr_proc_json_str "$rel"
+            rel_json="\"$__tillr_proc_escaped\""
         fi
     fi
 
     if [ -n "$dir" ] && [ -d "$dir" ] && [ -w "$dir" ]; then
         {
             printf '{"kind":"proc.exec","seam":"bash-shim","ts":"%s","ts_end":"%s","duration_ms":%s,"run_id":"%s","lane_id":"%s","pid":%d,"ppid":%d,"cwd":"%s","repo_rel_cwd":%s,"exit_code":%d,"span_id":"%s","cmd":"%s"}\n' \
-                "$ts" "$ts_end" "${ms:-null}" "${TILLR_RUN_ID:-}" "${TILLR_LANE_ID:-}" \
+                "$ts" "$ts_end" "${ms:-null}" "$run_id" "$lane_id" \
                 "${BASHPID:-$$}" "$PPID" "$cwd" "$rel_json" "$rc" "$span" "$cmd" \
                 >>"$dir/proc-exec.jsonl"
         } 2>/dev/null || true
