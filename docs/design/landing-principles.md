@@ -422,43 +422,63 @@ hand action.
 
 ## 17. Disable a flaky check, file its repair, and count it neither green nor blocking
 
-A check that both passes and fails on the same declared inputs is flaky. The response is to disable
-that check, file an item to re-enable that named check correctly, and keep it from blocking any
-unrelated candidate or holding the trunk red (owner ruling `D-GR21`, 2026-11-21, in
-[the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)).
+Under the owner's 2026-11-28 rulings ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1),
+[`OQ-TPF2`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF2),
+[`OQ-TPF3`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), amending `D-GR21` of 2026-11-21 in
+[the gate reference](../reference/gate.md#a-contradicted-check-is-disabled)), a test that fails
+once in the trunk proof is disabled at once — no contradiction and no rerun is needed (`"say any
+failed test on the trunk gets disbaled always withot any rerun, and sent to a generic
+mechanic/fixer agent"`). The failure goes to the mechanic, the rest of the suite decides the
+proof, and the proved commit counts as green everywhere (`"treat as green, yes"`): `refs/tillr/green`
+advances, new lanes start from it, and it is published unless `[push] hold_while_disabled` is
+enabled.
 
-Two consequences follow. A disabled check is excluded from the pass, remembered and fail counts and
-listed apart as `disabled`: the trunk is green because the check is not included, while the check
-itself is not green until its repair item lands. And the filed item names the disabled check and is
-done only when the check is back in the gate program and no longer contradicts itself.
+The listed test itself is still excluded from the pass, remembered and fail counts and reported
+apart as `disabled`, never `pass`. Its repair removes the entry from the tracked list and lands
+when the named test passes once (`"after the fix, we run it again, if it passes, that's good
+neough"`), going round the same loop again if it later fails again.
 
 *Basis:* teaching each consumer of check results about `disabled` separately produced a candidate of
 111 files that its verifier refused eleven times, because separate sites still credited a
-contradicted check green or turned `disabled` into `error`. One classifier is the remedy.
+contradicted check green or turned `disabled` into `error` (one classifier is the remedy); and on
+2026-11-27, whole-check contradiction disabling (`D-GR21`) saw `(fail, fail)` across two proof runs
+of `go-test-tillr-drain` on `50e065bc`, disabled nothing, and stalled `refs/tillr/green` all day.
 
-*Enforced by:* partly.
+*Enforced by:*
 
 - **One classifier.** Classification sites route through
   [`classify.go`](../../tools/tillr/checkresult/classify.go) (`Classify`, `Aggregate`), guarded by
   `TestClassificationScanGoSites`, `TestClassificationScanDrainSites` and
   [`classification_scan_test.go`](../../tools/gate/classification_scan_test.go). `Aggregate` leaves
-  `disabled` out of both failing and unknown outcomes.
-- **Recorded episodes.** `tillr-gate classify` and `tillr-gate enable` persist a disabled marker on
-  an exact-fingerprint contradiction and keep answering `disabled` until `enable` clears it. The run
-  summary counts `disabled` apart
+  `disabled` out of both failing and unknown outcomes, and the run summary counts `disabled` apart
   (`TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled`).
-- **Filed repair.** `sweepDisabledMarkers` in
-  [`flaky_repair.go`](../../tools/tillr-drain/drain/flaky_repair.go) files a `flaky-<check-id>` item
-  to re-enable the check, deduplicated while open, and runs `tillr-gate enable` once it lands.
+- **Tracked disabled list and exclusion.** Disabled leaf Go test selectors
+  (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
+  outside subtests; [`OQ-TPF2`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A) and whole check ids live in `[gate] disabled_tests`
+  ([`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) here;
+  [`disabledtests.go`](../../tools/tillr/disabledtests/disabledtests.go)), validated by
+  [`tools/gate/checks/disabled-tests.json`](../../tools/gate/checks/disabled-tests.json).
+  `tillr-gate shards`, `tillr-gate go-affected` (unioning worktree and trunk tip),
+  `tillr-gate disabled-args` (used by `.justfile`'s `test` recipe), and `tillr-gate` whole-check
+  planning exclude listed entries; `landDisabledTests` in
+  [`heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go) lands the disabling commit on
+  the trunk tip (`disable-main-`); and `tillr-gate enable` removes an entry from a worktree's list.
+- **Mechanic job, sync, one-pass repair gate, and status views.** Each proof run with disabled
+  tests or an unpinnable failure files one repair job (`fixer-main-<tip12>` via
+  [`tools/tillr-drain/internal/mechanicjob`](../../tools/tillr-drain/internal/mechanicjob/));
+  `tillr item sync` queues one `repair-disabled-*` job per uncovered entry at `HEAD`;
+  `settleRepairGate` in [`fixer_gate.go`](../../tools/tillr-drain/drain/fixer_gate.go) refuses
+  absent or skipped tests and accepts a removal on one pass (`-count=1`); and `tillr-drain`
+  (`heavyStatusLine`, `reportHeavyRun`) and `tillr-view` (`status`, `GET /api/v1/disabled-tests`,
+  and the Trunk screen) report listed entries and their covering items.
 
-*Not enforced:* live `tillr-gate run` still marks a contradicted check `flaky` in `annotateMemory`
-([`memory.go`](../../tools/tillr-gate/memory.go)) and executes it, and the drain does not pass
-`--prove-disabled` when gating a repair candidate (`rg -n 'prove-disabled' tools/tillr-drain`
-returns nothing). The remaining slices are in
-[the classification inventory](../reference/gate.md#result-classification).
+*Not enforced:* `SeatMechanic` ([`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md))
+and structured `test_selection` (`D-TRA6` in [`test-runner-adapters.md`](./test-runner-adapters.md))
+are not yet built, so proof and sync repairs currently file on the trunk fixer/build seat
+(`fixer-main-<tip12>` / `repair-disabled-<hash12>`) and match selectors by text and id.
 
-*Scope:* **not lander-scoped.** It binds `tillr-gate`, `tillr-drain` and `tillr-loop`. The lander
-reads only the top-level `gate.verdict` result and keeps no check state.
+*Scope:* **not lander-scoped.** It binds `tillr-gate`, `tillr-drain`, `tillr-item`, `tillr-view` and
+`tillr-loop`. The lander reads only the top-level `gate.verdict` result and keeps no check state.
 
 ## 18. A passing verifier judgment survives a clean loop rebase; the gate runs once on the rebased tree
 

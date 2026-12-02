@@ -39,7 +39,7 @@ the dispatch side's subject, in
 | Running a check once, and the log its verdict names | `tools/tillr-gate/run.go` (`runPlanChecks`, `runCheck`, `VerdictCheck.LogRef`), `tools/tillr-gate/gate.go` (`RunGate`, `writeTriage`) |
 | The timing rule and its scan | `tools/gate/elapsed_time.go` (`tools/gate/repo-gate elapsed-time`), declared in `tools/gate/checks/elapsed-time.json` |
 | Recorded exceptions to the timing rule | `tools/gate-timing-declarations.json` |
-| Disabling a contradicted check, and re-enabling it | `tools/tillr/checkresult/classify.go` (`Classify`), `tools/tillr-gate/enable.go`, `tools/tillr-drain/drain/flaky_repair.go` |
+| Disabling a failed proof test or whole check, and re-enabling it | `tools/tillr/disabledtests/` (`[gate] disabled_tests`), `tools/gate/disabled-tests.json`, `tools/tillr/checkresult/classify.go` (`Classify`), `tools/tillr-gate/enable.go`, `tools/tillr-drain/drain/fixer_gate.go` (`settleRepairGate`), `tools/tillr-drain/drain/heavy_revert.go` (`landDisabledTests`), `tools/tillr-item/item/` (`tillr item sync`) |
 
 ---
 
@@ -118,31 +118,42 @@ A check may stop counting toward the verdict while it stays in the tree only und
 that says which check, on what evidence, and which item repairs it. Setting a check aside is
 never a verdict that it passes.
 
-The one mechanism that does this is the **disabled check**, defined in
-[the gate design](./gate.md#a-contradicted-check-is-disabled): a check whose
-result store holds both a pass and a fail for the same fingerprint of its declared inputs.
+The one mechanism that does this is the **tracked disabled list**, defined in
+[the gate design](./gate.md#a-contradicted-check-is-disabled): under the owner's 2026-11-28
+rulings ([`OQ-TPF1`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF1): `"say any failed test on the trunk gets disbaled always withot any rerun, and sent to a generic mechanic/fixer agent"`, `"yes, absolutely the disalbed test lives in the repo. as little as possible should 'only live in the store'"`, `"treat as green, yes"`), any test that fails once in the trunk proof is disabled at once without a contradiction step or rerun, and the rest of the suite decides the proof.
 
-- **It is narrow.** A marker names one check and one episode: the fingerprint, and the time
-  and the copied output of both the pass and the fail. A check with no such contradiction is
-  judged by its raw result.
-- **It carries the item that repairs it.** The drain files one repair item per disabled
-  check, whose work is to fix the check at its cause and re-enable it, without a retry, a
-  sleep or a skip. `tillr-gate enable` clears the episode once that item has landed.
-- **It applies only to the inputs it was recorded against.** The marker is bound to its
-  episode. A contradiction that matches an episode already resolved does not disable the
-  check again.
-- **It is named and counted in every gate report, apart from passes.** A disabled check's
-  result is `disabled`, never `pass`. The run summary counts passed, remembered, unavailable,
-  disabled and failed checks separately.
+- **It is narrow.** Entries live in the repository's tracked JSON file set by `[gate] disabled_tests`
+  in `.tillr.toml` (`tools/gate/disabled-tests.json` here), at leaf subtest granularity
+  (`go-test:<module>:<pkg>:<Parent>/<Sub>`, widening to `<Parent>` only when `<Parent>` fails
+  outside subtests; [`OQ-TPF2`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF2) option A,
+  2026-11-28) or as a whole check id. `tillr-gate shards`, `tillr-gate go-affected`, and
+  `tillr-gate disabled-args` exclude listed Go tests, and `tillr-gate` skips listed whole checks.
+- **It carries the item that repairs it.** Each proof run with disabled tests or an unpinnable
+  failure files one repair job (`fixer-main-<tip12>` in `tools/tillr-drain` until `SeatMechanic`
+  is built), and `tillr item sync` queues one `repair-disabled-*` job for every uncovered entry
+  at `HEAD` (`"this also means that a tillr sync should find disabled tests and queue them for fixing I think"`,
+  2026-11-28). A candidate that removes entries passes `settleRepairGate` (refusing absent or
+  skipped tests, and accepting on one passing run with `-count=1`;
+  [`OQ-TPF3`](../design/trunk-proof-per-test-flaky-judgment.md#OQ-TPF3), 2026-11-28:
+  `"after the fix, we run it again, if it passes, that's good neough"`). `tillr-gate enable --check <selector>`
+  removes an entry from a worktree's tracked list.
+- **It lapses only when an entry is removed.** An entry in `[gate] disabled_tests` stays
+  disabled across commits until a passing repair (or a person) removes it from the list; it is
+  not bound to a test file's git blob id and never lapses automatically when a file changes. If a
+  re-enabled test fails again in a later proof, it goes round the same loop again.
+- **It is named and counted in every gate report, apart from passes.** A disabled check or test
+  is reported as `disabled`, never `pass`. The run summary counts passed, remembered, unavailable,
+  disabled and failed checks separately. While the proved commit counts as green everywhere
+  (unless `[push] hold_while_disabled` is enabled), the listed test itself is never counted as
+  green.
 - **"Could not answer" is not a classification of failure.** A check that could not run at
-  all, because a tool or a declared machine resource is missing, is reported as `unavailable`
-  or `error`, and is never a disabled check.
+  all, because a tool or a declared machine resource is missing, or a package binary that panics
+  or times out before reporting every test, is reported as `unavailable`, `error`, or a red
+  check, and is never disabled.
 
-**Setting aside single named cases of a test file** (a quarantine of cases rather than of a
-whole check) is not enforced by code: no declaration format for it exists. The rule for one,
-if one is added, is the list above, with the declaration bound to the test file's git blob id
-(`git hash-object <file>`) so that it lapses when the file changes. The classifier reads a
-check reported with the word `QUARANTINED` as `unavailable`, never as a pass.
+**Single named Go tests and leaf subtests** use the same tracked disabled list (`[gate] disabled_tests`),
+validated by the `disabled-tests` tree check (`tools/gate/checks/disabled-tests.json`). The
+classifier still reads a check reported with the word `QUARANTINED` as `unavailable`, never as a pass.
 
 A check whose result depends on what runs beside it is repaired at its cause, not isolated.
 
@@ -204,13 +215,13 @@ it does not exercise every accepted ref prefix.
 | No check asserts elapsed time | `tools/gate/elapsed_time.go`, for the test files a change adds or edits. A scan of the whole test corpus is not enforced by code |
 | An existing timing assertion is declared with its reason and repair | The same check, against `tools/gate-timing-declarations.json`; a declaration that matches no hit fails it |
 | A deadline's bound is far past expectation; a missing observable is recorded in the product | Not enforced by code. These are review rules |
-| A check is disabled only on a contradicted fingerprint, per episode | `Classify` and `classifyContradiction` in `tools/tillr/checkresult/classify.go`; the marker is written by `tools/tillr-gate/enable.go` |
-| A disabled check names its repair item | `sweepDisabledMarkers` in `tools/tillr-drain/drain/flaky_repair.go` |
+| A test that fails in the trunk proof is disabled at once in the tracked list | `TILLR_GO_SHARDS_DISABLE_FAILED_OUT` in `tools/tillr-gate/shards`, `landDisabledTests` in `tools/tillr-drain/drain/heavy_revert.go`, `tools/tillr/disabledtests`, and `tools/gate/checks/disabled-tests.json` |
+| Every disabled entry has a repair job, verified on one pass when removed | `tools/tillr-drain/internal/mechanicjob` (`fixer-main-<tip12>` until `SeatMechanic` is built), `tillr item sync` in `tools/tillr-item/item/` (`repair-disabled-*`), and `settleRepairGate` in `tools/tillr-drain/drain/fixer_gate.go` |
 | A check declares stripped tools (`uvx`) under `"tools"` | `checkEnvWithStripped` and `runCheckWithPriorFail` in `tools/tillr-gate/run.go` |
 | A commit cited on an added Markdown line is reachable, an upstream pin, or marked `[unlanded]` | `unreachableCitations` in `tools/gate/change_common.go`, declared by `tools/gate/checks/citations.json` |
 | An added Decision Ledger row that credits the owner carries a quotation and an ISO date; a question closed or answered carries the same; "Needs your ruling: None" discloses designer's decisions | `provenanceFindings` in `tools/gate/provenance.go`, declared by `tools/gate/checks/provenance.json` and held by the `TestProvenanceCheck*` tests |
 | A disabled check is reported and counted apart from passes | `writeRunSummary` in `tools/tillr-gate`, held by `TestDisabledCheckExcludedFromPassAndFailCountsAndListedAsDisabled` |
-| A set-aside of single named cases is narrow, ticketed and bound to file content | Not enforced by code |
+| A set-aside of single named cases is narrow, ticketed and lapses only on removal | `tools/tillr/disabledtests`, `tools/gate/checks/disabled-tests.json`, `tools/tillr-gate/shards`, `tools/tillr-gate/goaffected`, and `tools/tillr-gate/disabled_args.go` |
 
 ## Current values
 
@@ -218,4 +229,4 @@ it does not exercise every accepted ref prefix.
 | :--- | :--- | :--- |
 | Kinds a timing declaration may carry | `liveness`, `backlog` | `tools/gate/elapsed_time.go` (`parseTimingDeclarations`) |
 | Result words that are not a verdict on the candidate | `error`, `stalled`, `unavailable`, `disabled`, `over-budget` | `tools/tillr-gate/run.go` |
-| Prefix of a filed repair item for a disabled check | `flaky-` | `tools/tillr-drain/drain/flaky_repair.go` (`FlakyRepairPrefix`) |
+| Prefix of a filed repair item for a disabled entry | `fixer-main-` (proof), `repair-disabled-` (`tillr item sync`); legacy `flaky-` for pre-existing open items | `tools/tillr-drain/drain/heavy_revert.go`, `tools/tillr-item/item/`, `tools/tillr-drain/drain/flaky_repair.go` (`FlakyRepairPrefix`) |
