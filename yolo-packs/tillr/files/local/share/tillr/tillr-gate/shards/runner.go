@@ -326,13 +326,17 @@ type RunOptions struct {
 	DurableDir       string
 	UncachedEvents   *[]TestEvent
 	// Disabled lists the tests the tracked disabled list excludes from this run; nil excludes none.
-	Disabled         *DisabledSet
-	ExePath          string
-	Now              func() time.Time
-	PollInterval     time.Duration
-	onMaybePublish   func(*ProgressTracker)
-	runShardFn       func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
-	runCachedGroupFn func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
+	Disabled *DisabledSet
+	// Landlock enables the Linux Landlock `go test -exec` sandbox when available.
+	Landlock bool
+	// LandlockAvailable overrides landlock.Available in tests; nil uses landlock.Available.
+	LandlockAvailable func() bool
+	ExePath           string
+	Now               func() time.Time
+	PollInterval      time.Duration
+	onMaybePublish    func(*ProgressTracker)
+	runShardFn        func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error)
+	runCachedGroupFn  func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error)
 }
 
 func (o *RunOptions) normalized() RunOptions {

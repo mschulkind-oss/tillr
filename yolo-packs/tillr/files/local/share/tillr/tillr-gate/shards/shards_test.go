@@ -20,12 +20,16 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr/proctest"
 )
 
 const hangGuard = 5 * time.Minute
 
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Args[1] == landlock.ExecFace {
+		os.Exit(landlock.Exec("", os.Args[2:]))
+	}
 	if len(os.Args) >= 2 && os.Args[1] == "shards" {
 		os.Exit(RunCLI(os.Args[2:]))
 	}

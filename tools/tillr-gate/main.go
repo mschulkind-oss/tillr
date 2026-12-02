@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -43,6 +44,7 @@ var faces = map[string]func([]string) int{
 	"enable":        enableFace,
 	"forget":        forgetFace,
 	"go-affected":   goAffectedFace,
+	"landlock-exec": landlockExecFace,
 	"plan":          planFace,
 	"run":           runFace,
 	"shadow":        shadowFace,
@@ -75,7 +77,7 @@ func run(args []string) int {
 
 // faceNames lists the faces in a fixed order, so the usage line is stable.
 func faceNames() string {
-	return "change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, plan, run, shadow, shards, tree-check"
+	return "change, change-gate, checks, classify, disabled-args, enable, forget, go-affected, landlock-exec, plan, run, shadow, shards, tree-check"
 }
 
 // parseFlags parses one face's flags and reports whether it has already answered the
@@ -495,4 +497,15 @@ func planFace(args []string) int {
 // goAffectedFace is `tillr-gate go-affected`: select and run affected Go packages.
 func goAffectedFace(args []string) int {
 	return goaffected.Run(args)
+}
+
+// landlockExecFace is `tillr-gate landlock-exec`: apply a Landlock policy and exec a test binary.
+func landlockExecFace(args []string) int {
+	flags := flag.NewFlagSet(landlock.ExecFace, flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	policyPath := flags.String("policy", "", "path to Landlock policy JSON (default: $"+landlock.PolicyEnv+")")
+	if code, answered := parseFlags(flags, args); answered {
+		return code
+	}
+	return landlock.Exec(*policyPath, flags.Args())
 }

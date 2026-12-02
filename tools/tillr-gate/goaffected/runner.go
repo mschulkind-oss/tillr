@@ -5,11 +5,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/profile"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -729,8 +731,12 @@ type RunOptions struct {
 	VerdictsIn      string
 	VerdictsOut     string
 	// Disabled lists tests to exclude from every selected package; nil excludes nothing.
-	Disabled   *DisabledTests
-	RunCommand func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error)
+	Disabled *DisabledTests
+	// Landlock enables the Linux Landlock `go test -exec` sandbox when available.
+	Landlock bool
+	// LandlockAvailable overrides landlock.Available in tests; nil uses landlock.Available.
+	LandlockAvailable func() bool
+	RunCommand        func(cmd []string, cwd string, env []string, onLine func(string)) (int, string, error)
 }
 
 // RunSelectedTests runs the selected Go test packages with sharding, caching,
@@ -751,8 +757,15 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 	WriteEvidenceAtomic(opts.EvidencePath, initialEvidence)
 
+	llAvail := opts.LandlockAvailable
+	if llAvail == nil {
+		llAvail = landlock.Available
+	}
+	landlockActive := opts.Landlock && llAvail()
+	verdictsWritable := opts.VerdictsOut != "" && (!opts.Landlock || landlockActive)
+
 	if len(selected) == 0 {
-		if opts.VerdictsOut != "" {
+		if verdictsWritable {
 			_ = SavePackageVerdictsAtomic(opts.VerdictsOut, &PackageVerdicts{
 				Schema:   1,
 				Packages: map[string]PackageVerdictEntry{},
@@ -775,7 +788,16 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	}
 
 	fallbackGraph := opts.Graph
-	if (opts.VerdictsIn != "" || opts.VerdictsOut != "") && fallbackGraph == nil {
+	needsBuildsGraph := false
+	if landlockActive {
+		for _, item := range selected {
+			if edge, ok := edges[item.ImportPath]; ok && len(edge.Builds) > 0 {
+				needsBuildsGraph = true
+				break
+			}
+		}
+	}
+	if (opts.VerdictsIn != "" || opts.VerdictsOut != "" || needsBuildsGraph) && fallbackGraph == nil {
 		fallbackGraph, err = LoadTillrGraph(resolvedRoot, nil)
 		if err != nil {
 			return 1, "", initialEvidence, err
@@ -1074,6 +1096,14 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		runCmd = RunGuardedCommand
 	}
 
+	var goCacheDir, goRootDir, goModCacheDir, exePath string
+	if landlockActive {
+		goCacheDir, goRootDir, goModCacheDir = resolveGoToolchainEnv(baseEnvMap, resolvedRoot)
+		if exe, eerr := os.Executable(); eerr == nil {
+			exePath = exe
+		}
+	}
+
 	runOne := func(inv invocation) invResult {
 		cmd := []string{"go", "test", "-json", "-timeout", "0", "-p", "1", "-parallel", "1"}
 		if inv.hasPattern {
@@ -1081,9 +1111,6 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		}
 		if inv.skip != "" {
 			cmd = append(cmd, "-skip", inv.skip)
-		}
-		for _, item := range inv.items {
-			cmd = append(cmd, item.ImportPath)
 		}
 
 		var waitMS int64
@@ -1105,6 +1132,28 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			envMap["TILLR_GATE_EDGE_INPUTS"] = *inv.digest
 		} else {
 			delete(envMap, "TILLR_GATE_EDGE_INPUTS")
+		}
+		if landlockActive && exePath != "" {
+			invGoCache := envMap["GOCACHE"]
+			if invGoCache == "" {
+				invGoCache = goCacheDir
+			}
+			pol := buildInvocationLandlockPolicy(
+				resolvedRoot, inv.module, inv.items, edges, fallbackGraph,
+				scratchDir, invGoCache, goRootDir, goModCacheDir, envMap["PATH"], exePath,
+			)
+			polPath := filepath.Join(scratchDir, "landlock-policy.json")
+			if perr := landlock.WritePolicy(polPath, pol); perr != nil {
+				return invResult{rc: 1, readable: perr.Error() + "\n", err: perr}
+			}
+			envMap[landlock.PolicyEnv] = polPath
+			if !strings.Contains(envMap["GOFLAGS"], "-buildvcs=") {
+				envMap["GOFLAGS"] = strings.TrimSpace(envMap["GOFLAGS"] + " -buildvcs=false")
+			}
+			cmd = append(cmd, "-exec", landlock.QuotedExecCommand(exePath))
+		}
+		for _, item := range inv.items {
+			cmd = append(cmd, item.ImportPath)
 		}
 		envSlice := envMapToSlice(envMap)
 
@@ -1133,7 +1182,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 	// cancelled mid-run (SIGTERM) keeps every package that already passed.
 	var flushMu sync.Mutex
 	incrVerdicts := &PackageVerdicts{Schema: 1, Packages: make(map[string]PackageVerdictEntry)}
-	incrEnabled := opts.VerdictsOut != "" && fallbackGraph != nil
+	incrEnabled := verdictsWritable && fallbackGraph != nil
 	pendingInvs := make(map[string]int)
 	pkgBroken := make(map[string]bool)
 	itemByIP := make(map[string]SelectedPackage)
@@ -1327,7 +1376,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		packagesEvidence = append(packagesEvidence, ep)
 	}
 
-	if opts.VerdictsOut != "" && fallbackGraph != nil {
+	if verdictsWritable && fallbackGraph != nil {
 		outVerdicts := &PackageVerdicts{
 			Schema:   1,
 			Packages: make(map[string]PackageVerdictEntry),
@@ -1498,4 +1547,145 @@ func withoutNames(names, drop []string) []string {
 		}
 	}
 	return out
+}
+
+func resolveGoToolchainEnv(baseEnvMap map[string]string, cwd string) (gocache, goroot, gomodcache string) {
+	gocache = baseEnvMap["GOCACHE"]
+	goroot = baseEnvMap["GOROOT"]
+	gomodcache = baseEnvMap["GOMODCACHE"]
+	if gocache != "" && goroot != "" && gomodcache != "" {
+		return gocache, goroot, gomodcache
+	}
+	cmd := exec.Command("go", "env", "-json", "GOCACHE", "GOROOT", "GOMODCACHE")
+	cmd.Dir = cwd
+	cmd.Env = envMapToSlice(baseEnvMap)
+	out, err := cmd.Output()
+	if err == nil {
+		var parsed struct {
+			GOCACHE    string `json:"GOCACHE"`
+			GOROOT     string `json:"GOROOT"`
+			GOMODCACHE string `json:"GOMODCACHE"`
+		}
+		if jerr := json.Unmarshal(out, &parsed); jerr == nil {
+			if gocache == "" {
+				gocache = parsed.GOCACHE
+			}
+			if goroot == "" {
+				goroot = parsed.GOROOT
+			}
+			if gomodcache == "" {
+				gomodcache = parsed.GOMODCACHE
+			}
+		}
+	}
+	if goroot == "" {
+		goroot = runtime.GOROOT()
+	}
+	return gocache, goroot, gomodcache
+}
+
+func buildInvocationLandlockPolicy(
+	repoRoot, module string,
+	items []SelectedPackage,
+	edges map[string]EdgeSpec,
+	graph *Graph,
+	scratchDir, goCacheDir, goRootDir, goModCacheDir, pathEnv, exePath string,
+) landlock.Policy {
+	var pkgDirs, modRoots, readPaths, buildDirs []string
+	if module != "" {
+		modRoots = append(modRoots, module)
+	}
+	for _, item := range items {
+		if item.ImportPath == "./..." {
+			if item.Module != "" {
+				pkgDirs = append(pkgDirs, item.Module)
+				modRoots = append(modRoots, item.Module)
+			}
+			continue
+		}
+		if item.DirRel != "" {
+			pkgDirs = append(pkgDirs, item.DirRel)
+		}
+		if item.Module != "" {
+			modRoots = append(modRoots, item.Module)
+		}
+		edge, ok := edges[item.ImportPath]
+		if !ok {
+			continue
+		}
+		var activeSet map[string]bool
+		if len(item.SelectedTests) > 0 {
+			activeSet = make(map[string]bool, len(item.SelectedTests))
+			for _, t := range item.SelectedTests {
+				activeSet[t] = true
+			}
+		}
+		for _, r := range edge.Reads {
+			if activeSet != nil && edge.ReadTests != nil {
+				if tests, scoped := edge.ReadTests[r]; scoped {
+					if !anySelected(tests, activeSet) {
+						continue
+					}
+				}
+			}
+			readPaths = append(readPaths, r)
+		}
+		for _, target := range edge.Builds {
+			if activeSet != nil && edge.BuildTests != nil {
+				if tests, scoped := edge.BuildTests[target]; scoped {
+					if !anySelected(tests, activeSet) {
+						continue
+					}
+				}
+			}
+			if graph == nil {
+				continue
+			}
+			info, ok := graph.PkgInfo[target]
+			if !ok {
+				continue
+			}
+			if info.DirRel != "" {
+				buildDirs = append(buildDirs, info.DirRel)
+			}
+			if info.Module != "" {
+				modRoots = append(modRoots, info.Module)
+			}
+			for dep := range info.Deps {
+				dinfo, dok := graph.PkgInfo[dep]
+				if !dok {
+					continue
+				}
+				if dinfo.DirRel != "" {
+					buildDirs = append(buildDirs, dinfo.DirRel)
+				}
+				if dinfo.Module != "" {
+					modRoots = append(modRoots, dinfo.Module)
+				}
+			}
+		}
+	}
+	return landlock.BuildPolicy(landlock.PolicyOptions{
+		RepoRoot:         repoRoot,
+		PackageDirs:      pkgDirs,
+		ModuleRoots:      modRoots,
+		ReadPaths:        readPaths,
+		BuildDirs:        buildDirs,
+		ScratchDir:       scratchDir,
+		GoCacheDir:       goCacheDir,
+		GoRoot:           goRootDir,
+		GoModCache:       goModCacheDir,
+		PathEnv:          pathEnv,
+		ExePath:          exePath,
+		AllowLoopbackTCP: true,
+	})
+}
+
+func anySelected(tests []string, active map[string]bool) bool {
+	for _, t := range tests {
+		if active[t] {
+			return true
+		}
+	}
+	return false
 }

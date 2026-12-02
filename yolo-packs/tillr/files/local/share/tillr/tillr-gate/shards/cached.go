@@ -4,11 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"math"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -60,6 +63,25 @@ func RunCachedGroup(
 	opts RunOptions,
 	progress *ProgressTracker,
 ) ([]TestEvent, string, error) {
+	return runCachedGroupWithLandlock(
+		pkg, cwd, names, index, scratchKey, durable, timeout,
+		baseEnv, gitValues, explicitScratch, edgeDigest, runPattern, opts, progress, nil,
+	)
+}
+
+func runCachedGroupWithLandlock(
+	pkg, cwd string,
+	names []string,
+	index int,
+	scratchKey, durable, timeout string,
+	baseEnv map[string]string,
+	gitValues [][2]string,
+	explicitScratch bool,
+	edgeDigest, runPattern string,
+	opts RunOptions,
+	progress *ProgressTracker,
+	llOpts *landlock.PolicyOptions,
+) ([]TestEvent, string, error) {
 	opts = opts.normalized()
 	label := fmt.Sprintf("%s shard %d", pkg, index)
 	command := []string{"go", "test", "-json", "-timeout", timeout, "-p", "1", "-parallel", "1"}
@@ -69,7 +91,6 @@ func RunCachedGroup(
 	if skip := opts.Disabled.SkipFor(pkg); skip != "" {
 		command = append(command, "-skip", skip)
 	}
-	command = append(command, pkg)
 
 	scratchDir, scratchCleanup, err := AcquireInvocationScratch(durable, scratchKey)
 	if err != nil {
@@ -90,6 +111,27 @@ func RunCachedGroup(
 	} else {
 		delete(env, "TILLR_GATE_EDGE_INPUTS")
 	}
+	if llOpts != nil && opts.ExePath != "" {
+		polOpts := *llOpts
+		polOpts.ScratchDir = scratchDir
+		if gc := env["GOCACHE"]; gc != "" {
+			polOpts.GoCacheDir = gc
+		}
+		polOpts.PathEnv = env["PATH"]
+		polOpts.ExePath = opts.ExePath
+		polOpts.AllowLoopbackTCP = true
+		pol := landlock.BuildPolicy(polOpts)
+		polPath := filepath.Join(scratchDir, "landlock-policy.json")
+		if perr := landlock.WritePolicy(polPath, pol); perr != nil {
+			return nil, "", &ShardError{Message: fmt.Sprintf("%s cannot write landlock policy: %v", label, perr)}
+		}
+		env[landlock.PolicyEnv] = polPath
+		if !strings.Contains(env["GOFLAGS"], "-buildvcs=") {
+			env["GOFLAGS"] = strings.TrimSpace(env["GOFLAGS"] + " -buildvcs=false")
+		}
+		command = append(command, "-exec", landlock.QuotedExecCommand(opts.ExePath))
+	}
+	command = append(command, pkg)
 
 	outFile, err := os.CreateTemp(scratchDir, "cached-out-*")
 	if err != nil {
@@ -357,6 +399,40 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		return ComputeEdgeDigest(repoRoot, edge, pkgInfo, activeTests, &resolved)
 	}
 
+	llAvail := opts.LandlockAvailable
+	if llAvail == nil {
+		llAvail = landlock.Available
+	}
+	landlockActive := opts.Landlock && llAvail()
+	var goCacheDir, goRootDir, goModCacheDir string
+	if landlockActive {
+		goCacheDir, goRootDir, goModCacheDir = resolveShardsGoToolchainEnv(baseEnv, module)
+	}
+	landlockOptsFor := func(pkgDir, importPath string, activeTests []string) *landlock.PolicyOptions {
+		if !landlockActive {
+			return nil
+		}
+		var readPaths, buildDirs, modRoots []string
+		modRoots = append(modRoots, module)
+		if edge, ok := edges[importPath]; ok {
+			rp, bd, mr := ResolveLandlockEdgePaths(edge, pkgInfo, activeTests)
+			readPaths = append(readPaths, rp...)
+			buildDirs = append(buildDirs, bd...)
+			modRoots = append(modRoots, mr...)
+		}
+		return &landlock.PolicyOptions{
+			RepoRoot:         repoRoot,
+			PackageDirs:      []string{pkgDir},
+			ModuleRoots:      modRoots,
+			ReadPaths:        readPaths,
+			BuildDirs:        buildDirs,
+			GoCacheDir:       goCacheDir,
+			GoRoot:           goRootDir,
+			GoModCache:       goModCacheDir,
+			AllowLoopbackTCP: true,
+		}
+	}
+
 	type cachedJob struct {
 		ip         string
 		names      []string
@@ -364,6 +440,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		scratchKey string
 		edgeDigest string
 		runPattern string
+		llOpts     *landlock.PolicyOptions
 	}
 	var jobs []cachedJob
 	plannedGroups := make(map[string]int)
@@ -409,6 +486,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				scratchKey: ip,
 				edgeDigest: digestFor(ip, nil),
 				runPattern: runPattern,
+				llOpts:     landlockOptsFor(pkg.Dir, ip, nil),
 			})
 			continue
 		}
@@ -447,6 +525,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 				scratchKey: fmt.Sprintf("%s#shard-%d", ip, shardIdx),
 				edgeDigest: digestFor(ip, bucket),
 				runPattern: pattern,
+				llOpts:     landlockOptsFor(pkg.Dir, ip, bucket),
 			})
 			pkgJobCount++
 		}
@@ -471,11 +550,22 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 		wg.Add(1)
 		go func(idx int, j cachedJob) {
 			defer wg.Done()
-			evs, gc, rerr := runGroup(
-				j.ip, module, j.names, j.shardIdx, j.scratchKey,
-				durable, timeout, baseEnv, gitValues,
-				opts.ExplicitScratch, j.edgeDigest, j.runPattern, opts, progress,
-			)
+			var evs []TestEvent
+			var gc string
+			var rerr error
+			if opts.runCachedGroupFn != nil {
+				evs, gc, rerr = runGroup(
+					j.ip, module, j.names, j.shardIdx, j.scratchKey,
+					durable, timeout, baseEnv, gitValues,
+					opts.ExplicitScratch, j.edgeDigest, j.runPattern, opts, progress,
+				)
+			} else {
+				evs, gc, rerr = runCachedGroupWithLandlock(
+					j.ip, module, j.names, j.shardIdx, j.scratchKey,
+					durable, timeout, baseEnv, gitValues,
+					opts.ExplicitScratch, j.edgeDigest, j.runPattern, opts, progress, j.llOpts,
+				)
+			}
 			resCh <- jobResult{
 				jobIndex:   idx,
 				ip:         j.ip,
@@ -638,4 +728,39 @@ func packageCacheStatus(statuses []string, expected int) (string, int) {
 		return "partial", hits
 	}
 	return "miss", hits
+}
+
+func resolveShardsGoToolchainEnv(baseEnv map[string]string, cwd string) (gocache, goroot, gomodcache string) {
+	gocache = baseEnv["GOCACHE"]
+	goroot = baseEnv["GOROOT"]
+	gomodcache = baseEnv["GOMODCACHE"]
+	if gocache != "" && goroot != "" && gomodcache != "" {
+		return gocache, goroot, gomodcache
+	}
+	cmd := exec.Command("go", "env", "-json", "GOCACHE", "GOROOT", "GOMODCACHE")
+	cmd.Dir = cwd
+	cmd.Env = EnvMapToSlice(baseEnv)
+	out, err := cmd.Output()
+	if err == nil {
+		var parsed struct {
+			GOCACHE    string `json:"GOCACHE"`
+			GOROOT     string `json:"GOROOT"`
+			GOMODCACHE string `json:"GOMODCACHE"`
+		}
+		if jerr := json.Unmarshal(out, &parsed); jerr == nil {
+			if gocache == "" {
+				gocache = parsed.GOCACHE
+			}
+			if goroot == "" {
+				goroot = parsed.GOROOT
+			}
+			if gomodcache == "" {
+				gomodcache = parsed.GOMODCACHE
+			}
+		}
+	}
+	if goroot == "" {
+		goroot = runtime.GOROOT()
+	}
+	return gocache, goroot, gomodcache
 }

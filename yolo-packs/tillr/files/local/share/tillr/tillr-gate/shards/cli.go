@@ -17,6 +17,7 @@ type cliConfig struct {
 	hasModule        bool
 	shards           int
 	cache            bool
+	landlock         bool
 	edgeDigest       string
 	hasEdgeDigest    bool
 	durations        string
@@ -63,6 +64,7 @@ options:
   -h, --help            show this help message and exit
   -k, --shards SHARDS
   --cache               reuse Go test result cache with edge digests and skip sharding below 100 tests
+  --landlock            enforce Linux Landlock read/TCP boundary around cached Go test binaries
   --edge-digest IMPORT_PATH
                         print the current TILLR_GATE_EDGE_INPUTS digest for IMPORT_PATH and exit 0
   --durations DURATIONS
@@ -89,6 +91,7 @@ func parseArgs(args []string) (cliConfig, error) {
 		shards:           6,
 		timeout:          "0",
 		progressInterval: DefaultProgressInterval,
+		landlock:         os.Getenv("TILLR_GATE_LANDLOCK") == "1",
 	}
 	var positionals []string
 	endOfFlags := false
@@ -110,6 +113,10 @@ func parseArgs(args []string) (cliConfig, error) {
 		}
 		if arg == "--cache" {
 			cfg.cache = true
+			continue
+		}
+		if arg == "--landlock" {
+			cfg.landlock = true
 			continue
 		}
 
@@ -455,6 +462,7 @@ func RunCLI(args []string) int {
 		return 1
 	}
 	opts.Disabled = disabled
+	opts.Landlock = cfg.landlock
 
 	events, runErr := Run(modAbs, cfg.shards, durations, temporary, cfg.timeout, opts)
 	if runErr != nil {

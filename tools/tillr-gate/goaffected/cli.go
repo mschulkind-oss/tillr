@@ -43,6 +43,7 @@ func Run(args []string) int {
 	activeTestsRaw := ""
 	missingEdges := false
 	scanTestsDir := ""
+	useLandlock := os.Getenv("TILLR_GATE_LANDLOCK") == "1"
 	var proveDisabled []string
 
 	for i := 0; i < len(args); i++ {
@@ -57,6 +58,10 @@ func Run(args []string) int {
 		}
 		if arg == "--missing-edges" {
 			missingEdges = true
+			continue
+		}
+		if arg == "--landlock" {
+			useLandlock = true
 			continue
 		}
 		if arg == "--changed" {
@@ -270,6 +275,7 @@ func Run(args []string) int {
 		VerdictsIn:   verdictsIn,
 		VerdictsOut:  verdictsOut,
 		Disabled:     disabled,
+		Landlock:     useLandlock,
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "go-affected: %v\n", err)

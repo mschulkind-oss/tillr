@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-gate/goaffected"
+	"github.com/mschulkind-oss/tillr-gate/internal/landlock"
 )
 
 func clearGitRepoEnv(env []string) []string {
@@ -708,5 +709,142 @@ func TestPackageCacheStatusDistinguishesHitPartialMiss(t *testing.T) {
 	c.add("miss", 1, 0)
 	if got := c.String(); got != "cache: packages hit=1 partial=1 miss=1 unknown=0 not-started=0; groups cached 3 of 6" {
 		t.Fatal(got)
+	}
+}
+
+func TestCachedLandlockEnforcesEdgesAndNetwork(t *testing.T) {
+	if runtime.GOOS != "linux" || !landlock.Available() {
+		t.Skip("linux landlock not available")
+	}
+
+	root := requireTempDir(t)
+	repo := filepath.Join(root, "repo")
+	mod := filepath.Join(repo, "tools", "tillr-shmod")
+	for _, d := range []string{
+		filepath.Join(repo, "tools", "gate"),
+		filepath.Join(mod, "pkgok"),
+		filepath.Join(mod, "pkgbad"),
+		filepath.Join(mod, "cmd", "allowedtool"),
+		filepath.Join(mod, "cmd", "secrettool"),
+		filepath.Join(repo, "shared"),
+	} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/shmod\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "shared", "declared.txt"), []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "pkgbad", "sibling.txt"), []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "cmd", "allowedtool", "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "cmd", "secrettool", "main.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	edgesJSON := `{
+  "example.com/shmod/pkgok": {
+    "reads": ["shared/declared.txt"],
+    "builds": ["example.com/shmod/cmd/allowedtool"]
+  }
+}
+`
+	if err := os.WriteFile(filepath.Join(repo, "tools", "gate", "go-test-edges.json"), []byte(edgesJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pkgTest := `package pkgok
+
+import (
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+func TestLandlockBoundaries(t *testing.T) {
+	if _, err := os.ReadFile(filepath.Join("..", "..", "..", "shared", "declared.txt")); err != nil {
+		t.Fatalf("declared read failed: %v", err)
+	}
+	if out, err := exec.Command("go", "buil"+"d", "-o", filepath.Join(t.TempDir(), "a"), "../cmd/allowedtool").CombinedOutput(); err != nil {
+		t.Fatalf("declared build failed: %v\n%s", err, out)
+	}
+	if _, err := os.Open(filepath.Join("..", "pkgbad", "sibling.txt")); !errors.Is(err, syscall.EACCES) {
+		t.Fatalf("expected EACCES for undeclared sibling, got: %v", err)
+	}
+	if out, err := exec.Command("go", "buil"+"d", "-o", filepath.Join(t.TempDir(), "s"), "../cmd/secrettool").CombinedOutput(); err == nil || !strings.Contains(strings.ToLower(string(out)), "permission denied") {
+		t.Fatalf("expected permission denied for undeclared build, err=%v out=%s", err, out)
+	}
+	if _, err := net.Dial("tcp", "192.0.2.1:80"); !errors.Is(err, syscall.EACCES) {
+		t.Fatalf("expected EACCES for non-loopback TCP dial, got: %v", err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	if resp, err := http.Get(srv.URL); err != nil {
+		t.Fatalf("loopback httptest failed: %v", err)
+	} else {
+		_ = resp.Body.Close()
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(mod, "pkgok", "pkgok_test.go"), []byte(pkgTest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "init", "-q")
+	runGit(t, repo, "config", "user.name", "Test")
+	runGit(t, repo, "config", "user.email", "test@example.com")
+	runGit(t, repo, "add", ".")
+	runGit(t, repo, "commit", "-qm", "init")
+
+	durationsFile := filepath.Join(root, "durations.json")
+	if err := os.WriteFile(durationsFile, []byte("{}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	durable := filepath.Join(root, "durable")
+	code, out, errOut := runCLIInSubprocess(t, []string{
+		mod, "-k", "2", "--cache", "--landlock", "--durations", durationsFile,
+	}, map[string]string{
+		"YOLO_DURABLE_DIR": durable,
+		"TILLR_RUN_ID":     "",
+	}, root)
+	if code != 0 {
+		t.Fatalf("shards --cache --landlock failed (%d): %s\n%s", code, out, errOut)
+	}
+}
+
+func TestCachedWithoutLandlockRunsCleanly(t *testing.T) {
+	root := requireTempDir(t)
+	mod := filepath.Join(root, "mod")
+	if err := os.MkdirAll(filepath.Join(mod, "p"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/nolandlock\n\ngo 1.26.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "p", "p_test.go"), []byte("package p\nimport \"testing\"\nfunc TestOK(t *testing.T) {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_RUN_ID", "")
+	evs, err := RunCached(mod, 2, map[string]map[string]float64{}, root, "0", RunOptions{
+		Cache:             true,
+		Landlock:          true,
+		LandlockAvailable: func() bool { return false },
+		DurableDir:        root,
+	})
+	if err != nil {
+		t.Fatalf("RunCached without Landlock failed: %v", err)
+	}
+	if len(evs) == 0 {
+		t.Fatal("expected test events from RunCached")
 	}
 }

@@ -85,6 +85,13 @@ func NewVerdictDigestCache() *VerdictDigestCache {
 	}
 }
 
+// ShouldWriteSharedVerdicts reports whether pass verdicts may be written into a
+// shared drain verdict store: Landlock read enforcement must be active and TILLR_RUN_ID
+// must be unset (D-ER9, OQ-GC1).
+func ShouldWriteSharedVerdicts(landlockActive bool) bool {
+	return landlockActive && strings.TrimSpace(os.Getenv("TILLR_RUN_ID")) == ""
+}
+
 // SplitRunIDMarkers strips trailing continuation markers (-restart/-fresh/-interrupted/-failover) from runID.
 func SplitRunIDMarkers(runID string) string {
 	cur := runID

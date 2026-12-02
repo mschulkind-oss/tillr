@@ -67,6 +67,7 @@ var StrippedOuterEnv = []string{
 	"TILLR_NODE_ID",
 	"TILLR_PROGRESS_FILE",
 	"TILLR_GATE_EDGE_INPUTS",
+	"TILLR_LANDLOCK_POLICY",
 	"TILLR_LAUNCHER",
 	"GIT_DIR",
 	"GIT_WORK_TREE",
@@ -82,9 +83,10 @@ var topLevelTestRe = regexp.MustCompile(
 
 // Edge represents one package's entry in tools/gate/go-test-edges.json.
 type Edge struct {
-	Builds    []string            `json:"builds"`
-	Reads     []string            `json:"reads"`
-	ReadTests map[string][]string `json:"read_tests"`
+	Builds     []string            `json:"builds"`
+	Reads      []string            `json:"reads"`
+	BuildTests map[string][]string `json:"build_tests"`
+	ReadTests  map[string][]string `json:"read_tests"`
 }
 
 // PkgInfo describes a non-standard Go package inside the repository.
@@ -536,6 +538,64 @@ func LoadTillrGraph(root string, modules []string) (*TillrGraph, error) {
 		}
 	}
 	return graph, nil
+}
+
+// ResolveLandlockEdgePaths returns the declared reads paths, builds package directories,
+// and touched module roots for edge narrowed to activeTests (or all if activeTests is empty).
+func ResolveLandlockEdgePaths(edge Edge, pkgInfo map[string]PkgInfo, activeTests []string) (readPaths, buildDirs, modRoots []string) {
+	var activeSet map[string]bool
+	if len(activeTests) > 0 {
+		activeSet = make(map[string]bool, len(activeTests))
+		for _, t := range activeTests {
+			activeSet[t] = true
+		}
+	}
+	anyMatch := func(tests []string) bool {
+		for _, t := range tests {
+			if activeSet[t] {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range edge.Reads {
+		if activeSet != nil && edge.ReadTests != nil {
+			if scoped, ok := edge.ReadTests[r]; ok && !anyMatch(scoped) {
+				continue
+			}
+		}
+		readPaths = append(readPaths, r)
+	}
+	for _, target := range edge.Builds {
+		if activeSet != nil && edge.BuildTests != nil {
+			if scoped, ok := edge.BuildTests[target]; ok && !anyMatch(scoped) {
+				continue
+			}
+		}
+		info, ok := pkgInfo[target]
+		if !ok {
+			continue
+		}
+		if info.DirRel != "" {
+			buildDirs = append(buildDirs, info.DirRel)
+		}
+		if info.Module != "" {
+			modRoots = append(modRoots, info.Module)
+		}
+		for dep := range info.Deps {
+			dinfo, dok := pkgInfo[dep]
+			if !dok {
+				continue
+			}
+			if dinfo.DirRel != "" {
+				buildDirs = append(buildDirs, dinfo.DirRel)
+			}
+			if dinfo.Module != "" {
+				modRoots = append(modRoots, dinfo.Module)
+			}
+		}
+	}
+	return readPaths, buildDirs, modRoots
 }
 
 // ResolveEdgeBuilds resolves all source and module files for an edge's `builds` targets.
