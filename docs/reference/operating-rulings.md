@@ -82,6 +82,16 @@ rules:
 
 *Enforced by:* operator convention.
 
+### 1.6 Kill obsolete red heavy proofs immediately
+*Settled 2026-12-02.* Never wait for an in-flight after-merge heavy proof (`--tillr-heavy-proof`)
+to finish when it is proving an older pre-fix commit that is already known to fail because a fix
+has landed on `main`. Terminate the stale heavy-proof process immediately (never a `tillr-run`
+worker) so the loop starts proving the fixed `HEAD` right away instead of burning 15–20 minutes
+on a doomed red run.
+
+*Enforced by:* operator convention (until `tillr-drain` cancels superseded red heavy proofs
+automatically).
+
 ---
 
 ## 2. Queue, roadmap, and documents
