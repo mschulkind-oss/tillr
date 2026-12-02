@@ -1,0 +1,152 @@
+---
+title: "Operating rulings — standing owner policy for running the drain"
+status: accepted
+stage: CURRENT
+verified: 2026-12-02
+tags: [tillr, operating, rulings, whale, policy, reference]
+summary: "Standing owner rulings that govern how the whale operates tillr, prioritizes the queue, manages capacity and alerts, and keeps tillr core language-agnostic. Each entry states the ruling, when it was settled, and what enforces it today."
+---
+
+# Operating rulings
+
+This page holds the standing owner rulings that govern operating `tillr` in this repository.
+Design-specific open-question answers live in their owning documents under `docs/design/`;
+landing-transaction invariants live in [Landing principles](../design/landing-principles.md);
+decision and judgment authority lives in [Authority, not approval](./authority-not-approval.md).
+
+Nothing durable should live only in a session scratchpad outside this repository. When the owner
+states a standing rule in chat, record it here (or in the owning design doc) and commit it.
+
+---
+
+## 1. Operating the whale
+
+### 1.1 Drive toward exception-only, event-driven operation
+*Settled 2026-12-02.* Steady-state drain activity — including automatic `tillr-roll` upgrades,
+routine full-lane dispatch declines, and resolved transient noise — must not wake or involve the
+whale. The whale is for exceptions. When a steady-state mechanism repeatedly wakes the operator,
+file and land a structural fix rather than normalizing manual re-arms or check-ins.
+
+*Enforced by:* convention today; being codified by
+[Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md),
+[Alert deduplication and reminder lifecycle](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md),
+and in-place `tillr-watch wait` re-exec on `tillr-roll`.
+
+### 1.2 Proactive ongoing queue prioritization
+*Settled 2026-12-01.* The whale continuously prioritizes and reprioritizes the queue without
+waiting to be asked. Stability, reliability, trunk health, test-speed, doc graduation, and
+owner-ruled backlog items stay ahead of routine feature slices.
+
+*Enforced by:* operator convention.
+
+### 1.3 Throughput over latency
+*Settled 2026-11-25.* The owner values total drain throughput over single-item latency. When
+scheduling trades how soon one candidate lands against how soon the whole queue lands, choose
+total throughput: keep lanes busy and avoid global serialization or unnecessary freezes.
+
+*Enforced by:* parallel candidate gates without a cross-run lock
+([Gate test capacity](../design/gate-test-capacity.md)), removal of pre-dispatch
+`shared-path-held` serialization, and removal of the global `fixerOpen` ordinary-dispatch freeze.
+
+### 1.4 Standing restart authority and lane-target sanctity
+*Settled 2026-11-25, updated 2026-12-01.*
+
+- **Hand restarts:** The whale has standing permission to restart the keeper or loop whenever a
+  restart clears a jam or picks up a critical build.
+- **Lane targets:** Never lower an owner-set lane target without asking. Current repository
+  target: `15` ordinary lanes (`tillr-drain scale`) and `3` express lanes (`.tillr.toml`).
+- **Seat profile failover:** If the active Claude quota exhausts, the whale may switch to the
+  `gemini` seat profile and switch back at reset (until automatic quota profile switching lands).
+
+*Enforced by:* `.tillr.toml` (`[lanes] express`), saved `ordinary_lanes` scale target in the
+store, and operator convention.
+
+---
+
+## 2. Queue, roadmap, and documents
+
+### 2.1 `## Icebox` is strictly owner-only
+*Settled 2026-12-01.* The `## Icebox` section of [the roadmap](../tillr/roadmap.md) is
+exclusively for items the owner explicitly parks there. Workflows, scouts, and the whale must
+never auto-place new or scouted designs in `## Icebox`.
+
+*Enforced by:* `config/tillr/workflows/scouted-design@v1.json`,
+`config/tillr/workflows/design-from-scouts@v1.json`, and operator convention.
+
+### 2.2 Keep `tillr` core language-agnostic and markup-light
+*Settled 2026-11-27 and 2026-12-01.*
+
+- **Language-agnostic core:** Do not add language-specific logic to `tillr` core programs.
+  Repository-specific refactors, lints, and package splits belong in consuming repositories;
+  `tillr` provides generic adapters, test-runner hooks, and profiling/budget primitives.
+- **Markup-light design docs:** Design documents must not fill with custom metadata or require
+  one specific writing skill. `tillr` must work with plain design documents; an unanswered open
+  question holds only the steps that depend on it.
+
+*Enforced by:* design review and `tools/tillr-item` / `tools/tillr-gate` architecture.
+
+### 2.3 Edit items in place and publish only proved commits
+*Settled 2026-11-25 and 2026-11-27.*
+
+- **Publish only proved commits:** Only commits at or below `refs/tillr/green` are published to
+  `origin/main`.
+- **Hand-made trunk commits must work:** Direct human commits on `main` are a core requirement
+  and must never jam the drain (see [Landing principle 14](../design/landing-principles.md#14-a-human-commit-on-main-is-a-core-requirement)).
+- **In-place edits:** Items should be editable in place at any stage short of `landed`, notifying
+  running workers rather than forcing close-and-refile cycles.
+
+*Enforced by:* `tools/tillr-drain` publish-green path and `tillr item apply` / amendment machinery.
+
+---
+
+## 3. Verification, trunk health, and alerts
+
+### 3.1 Keep high landing velocity with scoped red/green
+*Settled 2026-12-01 and 2026-12-02.*
+
+- Keep `after-merge` heavy proofs and change-scoped fast gates (`go-affected`); never return to
+  a pre-merge full gate.
+- Scope red/green holds and `fixer-main-*` filing/holds to the affected check or file scope rather
+  than freezing unrelated ordinary lanes behind one narrow or stuck fixer.
+- Keep global `red_cap` disabled by default while observing self-healing; alert per failing check
+  when red exceeds 30 minutes or 5 overlapping landings.
+
+*Enforced by:* `config/tillr/gate-policy.json`, `tools/tillr-drain/drain/plan.go`, and
+[Per-check targeted green](../design/per-check-targeted-green.md).
+
+### 3.2 Load-invariant test budgets and machine-readable profiling
+*Settled 2026-12-01.* Never fail a candidate gate due to host CPU contention or wait for a quiet
+machine. Account for test cost in load-invariant terms and emit machine-readable slowness profiles
+so builders and the whale can fix slow tests structurally.
+
+*Enforced by:*
+[Load-invariant test budgets and slowness profiling](../design/load-invariant-test-budgets-and-slowness-profiling.md)
+and `config/tillr/gate-policy.json` (`test_budgets`).
+
+### 3.3 Alerts link to items and force investigation
+*Settled 2026-12-01.* Fixable alerts auto-file a deduplicated queue item and stay quiet until the
+item completes, stalls, blocks, or the fault recurs. Resolved episodes that were never
+investigated still route into deduplicated auto-filed items so nothing disappears silently.
+Meta-alarms escalate out of band.
+
+*Enforced by:*
+[Alert deduplication and reminder lifecycle](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md)
+and [Whale operating model and alert escalation](../design/whale-operating-model-and-alert-escalation.md).
+
+### 3.4 Lane workers always have an "out"
+*Settled 2026-12-01.* When a lane worker discovers outside work, it has two explicit choices:
+`surface-and-continue` or `surface-and-block-self`, with no numeric filing cap. Reports batch to
+a triage agent after the originating item finishes so triage deduplicates and files into the
+triage queue.
+
+*Enforced by:* [Worker outside work](../design/tillr-worker-outside-work.md).
+
+### 3.5 Fake-driven testing and native backend boundaries
+*Settled 2026-11-27.*
+
+- Every `tillr` workflow and backend mechanism must be testable end-to-end with scripted fakes in
+  an isolated throwaway world.
+- The native agent backend supports Bedrock and Copilot by borrowing auth from the running `pi`
+  process (no separate login flow), while keeping the `pi` backend supported long-term.
+
+*Enforced by:* `tools/tillr-scenario` and the native backend design/implementation.
