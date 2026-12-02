@@ -144,13 +144,20 @@ func readQuestions(source vantage.QuestionSource, doc string, excluded ...string
 
 // questionOf spells one index question in the board's payload.
 func questionOf(q vantage.Question) question {
+	var blockedOn []string
+	if len(q.BlockedOn) > 0 {
+		blockedOn = make([]string, 0, len(q.BlockedOn))
+		for _, b := range q.BlockedOn {
+			blockedOn = append(blockedOn, b.Display())
+		}
+	}
 	return question{
 		QuestionID: q.ID,
 		Text:       questionText(q),
 		State:      q.State,
 		Preference: q.Preference,
 		Leaning:    q.Leaning,
-		BlockedOn:  q.BlockedOn,
+		BlockedOn:  blockedOn,
 	}
 }
 

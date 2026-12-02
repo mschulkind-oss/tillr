@@ -11,10 +11,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // This package is the item command's, board's and planner's shared source of
@@ -42,15 +44,66 @@ type Question struct {
 	BlockedOn  Blockers `json:"blockedOn"`
 }
 
-// Blockers is a question's blockedOn list as readable strings. vantage-check 0.12 reports
-// each blocker as an object (`{"kind":"external","name":...}` or `{"kind":"target","raw":...,
-// "target":...,"fragment":...}`); an older index used bare strings. Both decode here, so a
-// consumer that prints or compares strings never sees the index's shape.
-type Blockers []string
+// BlockerKind classifies one entry in a question's blockedOn list.
+type BlockerKind string
 
-// UnmarshalJSON accepts strings and objects in one list. An object reads as its name, else
-// its raw reference, else target#fragment, else its own compact JSON, so an unknown kind is
-// kept visible instead of refusing the whole index.
+const (
+	BlockerKindTarget   BlockerKind = "target"
+	BlockerKindExternal BlockerKind = "external"
+	BlockerKindUnknown  BlockerKind = "unknown"
+)
+
+// Blocker is one structured entry in a question's blockedOn list as reported by
+// vantage-check 0.12 (or a legacy bare string decoded as BlockerKindExternal).
+type Blocker struct {
+	Kind     BlockerKind `json:"kind"`
+	Name     string      `json:"name,omitempty"`
+	Raw      string      `json:"raw,omitempty"`
+	Target   string      `json:"target,omitempty"`
+	Fragment string      `json:"fragment,omitempty"`
+}
+
+// Display returns a stable human-readable string for the blocker.
+func (b Blocker) Display() string {
+	switch b.Kind {
+	case BlockerKindTarget:
+		if b.Target != "" && b.Fragment != "" {
+			return b.Target + "#" + b.Fragment
+		}
+		if b.Target != "" {
+			return b.Target
+		}
+		if b.Raw != "" {
+			return b.Raw
+		}
+		return b.Name
+	case BlockerKindExternal, BlockerKindUnknown:
+		if b.Name != "" {
+			return b.Name
+		}
+		return b.Raw
+	default:
+		if b.Name != "" {
+			return b.Name
+		}
+		if b.Target != "" && b.Fragment != "" {
+			return b.Target + "#" + b.Fragment
+		}
+		if b.Target != "" {
+			return b.Target
+		}
+		return b.Raw
+	}
+}
+
+// Blockers is a question's blockedOn list. vantage-check 0.12 reports each blocker as an
+// object (`{"kind":"external","name":...}` or `{"kind":"target","raw":...,"target":...,
+// "fragment":...}`); an older index used bare strings. Both decode here into structured
+// Blocker values, while unrecognized object shapes decode as BlockerKindUnknown with compact
+// JSON in Name.
+type Blockers []Blocker
+
+// UnmarshalJSON accepts strings and structured blocker objects in one list.
 func (b *Blockers) UnmarshalJSON(data []byte) error {
 	var entries []json.RawMessage
 	if err := json.Unmarshal(data, &entries); err != nil {
@@ -60,10 +113,14 @@ func (b *Blockers) UnmarshalJSON(data []byte) error {
 	for _, entry := range entries {
 		var text string
 		if json.Unmarshal(entry, &text) == nil {
-			out = append(out, text)
+			out = append(out, Blocker{
+				Kind: BlockerKindExternal,
+				Name: strings.TrimSpace(text),
+			})
 			continue
 		}
 		var object struct {
+			Kind     string `json:"kind"`
 			Name     string `json:"name"`
 			Raw      string `json:"raw"`
 			Target   string `json:"target"`
@@ -72,21 +129,32 @@ func (b *Blockers) UnmarshalJSON(data []byte) error {
 		if err := json.Unmarshal(entry, &object); err != nil {
 			return err
 		}
-		switch {
-		case object.Name != "":
-			out = append(out, object.Name)
-		case object.Raw != "":
-			out = append(out, object.Raw)
-		case object.Target != "" && object.Fragment != "":
-			out = append(out, object.Target+"#"+object.Fragment)
-		case object.Target != "":
-			out = append(out, object.Target)
+		switch strings.ToLower(strings.TrimSpace(object.Kind)) {
+		case string(BlockerKindTarget):
+			target := strings.TrimSpace(object.Target)
+			if target != "" {
+				target = cleanDocumentPath(target)
+			}
+			out = append(out, Blocker{
+				Kind:     BlockerKindTarget,
+				Raw:      strings.TrimSpace(object.Raw),
+				Target:   target,
+				Fragment: strings.TrimSpace(object.Fragment),
+			})
+		case string(BlockerKindExternal):
+			out = append(out, Blocker{
+				Kind: BlockerKindExternal,
+				Name: strings.TrimSpace(object.Name),
+			})
 		default:
 			var compact bytes.Buffer
 			if err := json.Compact(&compact, entry); err != nil {
 				return err
 			}
-			out = append(out, compact.String())
+			out = append(out, Blocker{
+				Kind: BlockerKindUnknown,
+				Name: compact.String(),
+			})
 		}
 	}
 	*b = out
@@ -121,6 +189,8 @@ type DocumentQuestions struct {
 	Questions []Question
 	// LedgerIDs identifies rulings retained after question compaction.
 	LedgerIDs []string
+	// AnchorIDs identifies HTML anchor IDs reported by Vantage for the document.
+	AnchorIDs []string
 }
 
 // Dependency is one entry in a document's `dependsOn` list as reported by Vantage's index.
@@ -219,7 +289,13 @@ func (v *VantageQuestions) Document(path string) (DocumentQuestions, error) {
 	if err != nil {
 		return DocumentQuestions{}, err
 	}
-	return DocumentQuestions{Present: true, Questions: questions, LedgerIDs: v.index.ledger[cleanDocumentPath(key)]}, nil
+	cleanKey := cleanDocumentPath(key)
+	return DocumentQuestions{
+		Present:   true,
+		Questions: questions,
+		LedgerIDs: v.index.ledger[cleanKey],
+		AnchorIDs: v.index.anchorIDs[cleanKey],
+	}, nil
 }
 
 // Done shares the lazy index with question reads; retirement does not start a
@@ -301,6 +377,7 @@ var errIndexNotRead = errors.New("the question index was never read")
 type VantageIndex struct {
 	documents  map[string][]Question
 	ledger     map[string][]string
+	anchorIDs  map[string][]string
 	stageRoles map[string]string
 	statuses   map[string]string
 	dependsOn  map[string][]Dependency
@@ -358,8 +435,8 @@ func (v VantageIndex) DependsOn(path string) ([]Dependency, error) {
 }
 
 // DesignUnansweredQuestions returns every unanswered question (State != QuestionAnswered)
-// on path itself plus any unanswered question referenced by a #OQ-* fragment in path's
-// dependsOn list.
+// on path itself plus any unanswered question referenced by a fragment in path's
+// dependsOn list (regardless of question ID prefix).
 func (v VantageIndex) DesignUnansweredQuestions(path string) ([]Question, error) {
 	own, err := v.Questions(path)
 	if err != nil {
@@ -384,7 +461,7 @@ func (v VantageIndex) DesignUnansweredQuestions(path string) ([]Question, error)
 	}
 	for _, dep := range v.dependsOn[key] {
 		frag := strings.TrimSpace(dep.Fragment)
-		if frag == "" || !strings.HasPrefix(strings.ToUpper(frag), "OQ-") {
+		if frag == "" {
 			continue
 		}
 		targetKey := cleanDocumentPath(dep.Target)
@@ -407,6 +484,242 @@ func (v VantageIndex) DesignUnansweredQuestions(path string) ([]Question, error)
 		}
 	}
 	return out, nil
+}
+
+// FragmentKind classifies the resolution of a dependsOn or blockedOn target reference.
+type FragmentKind string
+
+const (
+	FragmentWholeDocument   FragmentKind = "whole-document"
+	FragmentActiveQuestion  FragmentKind = "active-question"
+	FragmentSettled         FragmentKind = "settled"
+	FragmentMissingDocument FragmentKind = "missing-document"
+	FragmentMissingFragment FragmentKind = "missing-fragment"
+)
+
+// FragmentResolution is the outcome of resolving a target document and optional fragment.
+type FragmentResolution struct {
+	Kind     FragmentKind
+	Target   string
+	Fragment string
+	Question Question
+}
+
+// ResolveFragment resolves a target document and optional fragment against the Vantage index
+// (with Markdown HTML id and ATX heading slug fallback under root when provided).
+func (v VantageIndex) ResolveFragment(root, target, fragment string) (FragmentResolution, error) {
+	if v.err != nil {
+		return FragmentResolution{}, v.err
+	}
+	if !v.read {
+		return FragmentResolution{}, errIndexNotRead
+	}
+	frag := strings.TrimSpace(fragment)
+	if strings.TrimSpace(target) == "" {
+		return FragmentResolution{Kind: FragmentMissingDocument, Fragment: frag}, nil
+	}
+	targetKey := cleanDocumentPath(target)
+	if !v.hasDocument(targetKey) {
+		if root == "" {
+			return FragmentResolution{Kind: FragmentMissingDocument, Target: targetKey, Fragment: frag}, nil
+		}
+		diskPath := target
+		if !filepath.IsAbs(diskPath) {
+			diskPath = filepath.Join(root, targetKey)
+		}
+		if _, err := os.Stat(diskPath); err != nil {
+			return FragmentResolution{Kind: FragmentMissingDocument, Target: targetKey, Fragment: frag}, nil
+		}
+	}
+	if frag == "" {
+		return FragmentResolution{Kind: FragmentWholeDocument, Target: targetKey}, nil
+	}
+	for _, q := range v.documents[targetKey] {
+		if strings.EqualFold(q.ID, frag) {
+			if q.State == QuestionAnswered {
+				return FragmentResolution{
+					Kind:     FragmentSettled,
+					Target:   targetKey,
+					Fragment: frag,
+					Question: q,
+				}, nil
+			}
+			return FragmentResolution{
+				Kind:     FragmentActiveQuestion,
+				Target:   targetKey,
+				Fragment: frag,
+				Question: q,
+			}, nil
+		}
+	}
+	for _, id := range v.ledger[targetKey] {
+		if strings.EqualFold(id, frag) {
+			return FragmentResolution{Kind: FragmentSettled, Target: targetKey, Fragment: frag}, nil
+		}
+	}
+	for _, id := range v.anchorIDs[targetKey] {
+		if strings.EqualFold(id, frag) {
+			return FragmentResolution{Kind: FragmentSettled, Target: targetKey, Fragment: frag}, nil
+		}
+	}
+	if root != "" {
+		diskPath := target
+		if !filepath.IsAbs(diskPath) {
+			diskPath = filepath.Join(root, targetKey)
+		}
+		if raw, err := os.ReadFile(diskPath); err == nil {
+			if markdownHasFragment(string(raw), frag) {
+				return FragmentResolution{Kind: FragmentSettled, Target: targetKey, Fragment: frag}, nil
+			}
+		}
+	}
+	return FragmentResolution{Kind: FragmentMissingFragment, Target: targetKey, Fragment: frag}, nil
+}
+
+func (v VantageIndex) hasDocument(key string) bool {
+	if _, ok := v.documents[key]; ok {
+		return true
+	}
+	if _, ok := v.ledger[key]; ok {
+		return true
+	}
+	if _, ok := v.anchorIDs[key]; ok {
+		return true
+	}
+	if _, ok := v.stageRoles[key]; ok {
+		return true
+	}
+	if _, ok := v.statuses[key]; ok {
+		return true
+	}
+	if _, ok := v.dependsOn[key]; ok {
+		return true
+	}
+	return false
+}
+
+var (
+	htmlIDAttrRe   = regexp.MustCompile(`\bid\s*=\s*(?:"([^"]+)"|'([^']+)')`)
+	mdInlineLinkRe = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	mdHTMLTagRe    = regexp.MustCompile(`<[^>]+>`)
+)
+
+func markdownHasFragment(content, fragment string) bool {
+	if fragment == "" {
+		return false
+	}
+	seenSlugs := make(map[string]int)
+	var fenceChar byte
+	fenceLen := 0
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSuffix(rawLine, "\r")
+		trimmed := strings.TrimSpace(line)
+		if ch, n, ok := fencePrefix(trimmed); ok {
+			if fenceChar == 0 {
+				fenceChar = ch
+				fenceLen = n
+				continue
+			}
+			if ch == fenceChar && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+				fenceChar = 0
+				fenceLen = 0
+				continue
+			}
+		}
+		if fenceChar != 0 {
+			continue
+		}
+		for _, match := range htmlIDAttrRe.FindAllStringSubmatch(line, -1) {
+			id := match[1]
+			if id == "" {
+				id = match[2]
+			}
+			if strings.EqualFold(strings.TrimSpace(id), fragment) {
+				return true
+			}
+		}
+		if heading, ok := parseATXHeadingText(line); ok {
+			base := slugifyHeading(heading)
+			if base == "" {
+				continue
+			}
+			count := seenSlugs[base]
+			seenSlugs[base] = count + 1
+			slug := base
+			if count > 0 {
+				slug = fmt.Sprintf("%s-%d", base, count)
+			}
+			if strings.EqualFold(slug, fragment) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func fencePrefix(trimmed string) (byte, int, bool) {
+	if len(trimmed) < 3 {
+		return 0, 0, false
+	}
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, false
+	}
+	n := 0
+	for n < len(trimmed) && trimmed[n] == ch {
+		n++
+	}
+	if n < 3 {
+		return 0, 0, false
+	}
+	return ch, n, true
+}
+
+func parseATXHeadingText(line string) (string, bool) {
+	spaces := 0
+	for spaces < len(line) && spaces < 4 && line[spaces] == ' ' {
+		spaces++
+	}
+	if spaces >= 4 || spaces >= len(line) || line[spaces] != '#' {
+		return "", false
+	}
+	rest := line[spaces:]
+	hashes := 0
+	for hashes < len(rest) && hashes <= 6 && rest[hashes] == '#' {
+		hashes++
+	}
+	if hashes == 0 || hashes > 6 {
+		return "", false
+	}
+	if hashes < len(rest) && rest[hashes] != ' ' && rest[hashes] != '\t' {
+		return "", false
+	}
+	text := strings.TrimSpace(rest[hashes:])
+	if trimmed := strings.TrimRight(text, "#"); len(trimmed) < len(text) {
+		if trimmed == "" || strings.HasSuffix(trimmed, " ") || strings.HasSuffix(trimmed, "\t") {
+			text = strings.TrimSpace(trimmed)
+		}
+	}
+	return text, true
+}
+
+func slugifyHeading(heading string) string {
+	s := mdInlineLinkRe.ReplaceAllString(heading, "$1")
+	s = mdHTMLTagRe.ReplaceAllString(s, "")
+	s = strings.NewReplacer("`", "", "*", "", "_", "", "~", "").Replace(s)
+	s = strings.ToLower(strings.TrimSpace(s))
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+		case r == ' ' || r == '-':
+			b.WriteByte('-')
+		case r == '_':
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // Questions answers one document's questions, keyed by its repository-relative path. A
@@ -556,6 +869,7 @@ func parseVantageIndex(raw []byte) (VantageIndex, error) {
 		DependsOn []Dependency `json:"dependsOn"`
 		Questions []Question   `json:"questions"`
 		LedgerIDs []string     `json:"ledgerIds"`
+		AnchorIDs []string     `json:"ids"`
 	}
 	if err := json.Unmarshal(document.Index.Documents, &entries); err != nil {
 		return VantageIndex{}, err
@@ -571,6 +885,7 @@ func parseVantageIndex(raw []byte) (VantageIndex, error) {
 	}
 	documents := make(map[string][]Question, len(entries))
 	ledger := make(map[string][]string, len(entries))
+	anchorIDs := make(map[string][]string, len(entries))
 	stageRoles := make(map[string]string, len(entries))
 	statuses := make(map[string]string, len(entries))
 	dependsOn := make(map[string][]Dependency, len(entries))
@@ -578,6 +893,7 @@ func parseVantageIndex(raw []byte) (VantageIndex, error) {
 		key := cleanDocumentPath(entry.Path)
 		documents[key] = entry.Questions
 		ledger[key] = entry.LedgerIDs
+		anchorIDs[key] = entry.AnchorIDs
 		statuses[key] = entry.Status
 		dependsOn[key] = entry.DependsOn
 		if stage := strings.ToUpper(strings.TrimSpace(entry.Stage)); stage != "" {
@@ -587,6 +903,7 @@ func parseVantageIndex(raw []byte) (VantageIndex, error) {
 	return VantageIndex{
 		documents:  documents,
 		ledger:     ledger,
+		anchorIDs:  anchorIDs,
 		stageRoles: stageRoles,
 		statuses:   statuses,
 		dependsOn:  dependsOn,

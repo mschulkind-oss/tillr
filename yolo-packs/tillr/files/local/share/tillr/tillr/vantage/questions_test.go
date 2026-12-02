@@ -230,7 +230,7 @@ func TestDocumentLedgerIDs(t *testing.T) {
 }
 
 // A blocked question's blockedOn is a list of objects in vantage-check 0.12, not strings.
-// The reader keeps each blocker as one readable string, whichever shape the index used.
+// The reader preserves each structured blocker and renders a stable Display() string.
 func TestParseVantageIndexReadsBlockedOnInEveryShape(t *testing.T) {
 	document := `{"index":{"documents":[{"path":"docs/a.md","questions":[
 		{"id":"Q1","state":"blocked","blockedOn":[
@@ -245,9 +245,86 @@ func TestParseVantageIndexReadsBlockedOnInEveryShape(t *testing.T) {
 		t.Fatalf("a blocked question's index was refused: %v", err)
 	}
 	questions := index.documents["docs/a.md"]
-	want := []string{"legacy-string", "owner-ready-to-run-a-round", "./tillr-storage.md#OQ-TS1", "docs/b.md#Q2", `{"kind":"future","extra":1}`}
-	if len(questions) != 2 || strings.Join(questions[0].BlockedOn, "|") != strings.Join(want, "|") {
-		t.Fatalf("blockedOn = %q, want %q", questions[0].BlockedOn, want)
+	want := []string{"legacy-string", "owner-ready-to-run-a-round", "docs/design/tillr-storage.md#OQ-TS1", "docs/b.md#Q2", `{"kind":"future","extra":1}`}
+	if len(questions) != 2 {
+		t.Fatalf("len(questions) = %d, want 2", len(questions))
+	}
+	got := make([]string, 0, len(questions[0].BlockedOn))
+	for _, b := range questions[0].BlockedOn {
+		got = append(got, b.Display())
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("blockedOn = %q, want %q", got, want)
+	}
+}
+
+func TestParseVantageIndexPreservesStructuredBlockersAndLegacyStrings(t *testing.T) {
+	document := `{"index":{"documents":[{"path":"docs/design/a.md","questions":[
+		{"id":"OQ-1","state":"blocked","blockedOn":[
+			{"kind":"target","raw":"./tillr-storage.md#OQ-TS1","target":"./docs/design/../design/tillr-storage.md","fragment":"OQ-TS1"},
+			{"kind":"target","raw":"./whole.md","target":"docs/design/whole.md"},
+			{"kind":"target","raw":"./raw-only.md#Q1"},
+			{"kind":"external","name":"  owner-ready-to-run-a-round  "},
+			"legacy-bare-string",
+			{"kind":"future","extra":1,"nested":{"a":true}}
+		]}
+	]}]}}`
+	index, err := parseVantageIndex([]byte(document))
+	if err != nil {
+		t.Fatalf("parseVantageIndex: %v", err)
+	}
+	qs, err := index.Questions("docs/design/a.md")
+	if err != nil || len(qs) != 1 {
+		t.Fatalf("Questions = %+v, %v", qs, err)
+	}
+	got := qs[0].BlockedOn
+	want := Blockers{
+		{
+			Kind:     BlockerKindTarget,
+			Raw:      "./tillr-storage.md#OQ-TS1",
+			Target:   "docs/design/tillr-storage.md",
+			Fragment: "OQ-TS1",
+		},
+		{
+			Kind:   BlockerKindTarget,
+			Raw:    "./whole.md",
+			Target: "docs/design/whole.md",
+		},
+		{
+			Kind: BlockerKindTarget,
+			Raw:  "./raw-only.md#Q1",
+		},
+		{
+			Kind: BlockerKindExternal,
+			Name: "owner-ready-to-run-a-round",
+		},
+		{
+			Kind: BlockerKindExternal,
+			Name: "legacy-bare-string",
+		},
+		{
+			Kind: BlockerKindUnknown,
+			Name: `{"kind":"future","extra":1,"nested":{"a":true}}`,
+		},
+	}
+	wantDisplay := []string{
+		"docs/design/tillr-storage.md#OQ-TS1",
+		"docs/design/whole.md",
+		"./raw-only.md#Q1",
+		"owner-ready-to-run-a-round",
+		"legacy-bare-string",
+		`{"kind":"future","extra":1,"nested":{"a":true}}`,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("len(BlockedOn) = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("BlockedOn[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+		if d := got[i].Display(); d != wantDisplay[i] {
+			t.Fatalf("BlockedOn[%d].Display() = %q, want %q", i, d, wantDisplay[i])
+		}
 	}
 }
 
@@ -413,5 +490,150 @@ func TestVantageQuestionsLoadedIndex(t *testing.T) {
 	}
 	if _, err := idx.StageRole("docs/a.md"); err != nil {
 		t.Fatalf("preloaded index StageRole: %v", err)
+	}
+}
+
+func TestDesignUnansweredQuestionsMatchesAnyQuestionPrefixAndIgnoresSettledFragments(t *testing.T) {
+	raw := `{
+		"index": {
+			"config": {"stages": {"DESIGN": "open", "DECIDED": "ready"}},
+			"documents": [
+				{
+					"path": "docs/design/upstream.md",
+					"stage": "DESIGN",
+					"ledgerIds": ["D-UP1", "R-UP1", "OQ-COMPACT"],
+					"ids": ["OQ-ANCHORED", "D-ANCHOR"],
+					"questions": [
+						{"id": "OQ-UP1", "state": "open", "title": "OQ open"},
+						{"id": "Q-UP2", "state": "open", "title": "Q open"},
+						{"id": "RFC-UP3", "state": "blocked", "title": "RFC blocked"},
+						{"id": "Q-DONE", "state": "answered", "title": "Q answered"}
+					]
+				},
+				{
+					"path": "docs/design/child.md",
+					"stage": "DESIGN",
+					"dependsOn": [
+						{"raw": "./upstream.md#OQ-UP1", "target": "docs/design/upstream.md", "fragment": "OQ-UP1"},
+						{"raw": "./upstream.md#q-up2", "target": "docs/design/upstream.md", "fragment": "q-up2"},
+						{"raw": "./upstream.md#RFC-UP3", "target": "docs/design/upstream.md", "fragment": "RFC-UP3"},
+						{"raw": "./upstream.md#Q-DONE", "target": "docs/design/upstream.md", "fragment": "Q-DONE"},
+						{"raw": "./upstream.md#D-UP1", "target": "docs/design/upstream.md", "fragment": "D-UP1"},
+						{"raw": "./upstream.md#R-UP1", "target": "docs/design/upstream.md", "fragment": "R-UP1"},
+						{"raw": "./upstream.md#OQ-COMPACT", "target": "docs/design/upstream.md", "fragment": "OQ-COMPACT"},
+						{"raw": "./upstream.md#OQ-ANCHORED", "target": "docs/design/upstream.md", "fragment": "OQ-ANCHORED"},
+						{"raw": "./upstream.md#2-settled-section", "target": "docs/design/upstream.md", "fragment": "2-settled-section"},
+						{"raw": "./upstream.md", "target": "docs/design/upstream.md", "fragment": ""}
+					],
+					"questions": [
+						{"id": "Q-LOCAL", "state": "open", "title": "Local Q"}
+					]
+				}
+			]
+		}
+	}`
+	index, err := parseVantageIndex([]byte(raw))
+	if err != nil {
+		t.Fatalf("parseVantageIndex: %v", err)
+	}
+
+	root := t.TempDir()
+	writeDocument(t, root, "docs/design/upstream.md")
+	writeDocument(t, root, "docs/design/child.md")
+	doc, err := Preloaded(root, index).Document("docs/design/upstream.md")
+	if err != nil || !doc.Present {
+		t.Fatalf("Document(upstream) = %+v, %v", doc, err)
+	}
+	if len(doc.AnchorIDs) != 2 || doc.AnchorIDs[0] != "OQ-ANCHORED" || doc.AnchorIDs[1] != "D-ANCHOR" {
+		t.Fatalf("DocumentQuestions.AnchorIDs = %+v, want [OQ-ANCHORED D-ANCHOR]", doc.AnchorIDs)
+	}
+
+	got, err := index.DesignUnansweredQuestions("docs/design/child.md")
+	if err != nil {
+		t.Fatalf("DesignUnansweredQuestions: %v", err)
+	}
+	wantIDs := []string{"Q-LOCAL", "OQ-UP1", "Q-UP2", "RFC-UP3"}
+	if len(got) != len(wantIDs) {
+		t.Fatalf("len(DesignUnansweredQuestions) = %d (%+v), want %v", len(got), got, wantIDs)
+	}
+	for i, id := range wantIDs {
+		if got[i].ID != id {
+			t.Fatalf("DesignUnansweredQuestions[%d].ID = %q, want %q", i, got[i].ID, id)
+		}
+	}
+}
+
+func TestResolveFragmentDistinguishesQuestionsSettledAnchorsAndMissingTargets(t *testing.T) {
+	root := t.TempDir()
+	upstreamPath := filepath.Join(root, "docs/design/upstream.md")
+	if err := os.MkdirAll(filepath.Dir(upstreamPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	upstreamMD := strings.Join([]string{
+		"# Upstream Design",
+		"",
+		"## 2. Keeping the blocker structure (`D-DDQ1`)",
+		"",
+		"<a id=\"R-UP1\"></a>Settled ruling.",
+		"",
+		"```markdown",
+		"## Fake Heading Inside Code Fence",
+		"<a id=\"FAKE-ID\"></a>",
+		"```",
+	}, "\n")
+	if err := os.WriteFile(upstreamPath, []byte(upstreamMD), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := `{
+		"index": {
+			"documents": [
+				{
+					"path": "docs/design/upstream.md",
+					"ledgerIds": ["D-LEDGER"],
+					"ids": ["OQ-ANCHOR"],
+					"questions": [
+						{"id": "RFC-1", "state": "open", "title": "Open RFC"},
+						{"id": "OQ-DONE", "state": "answered", "title": "Done OQ"}
+					]
+				}
+			]
+		}
+	}`
+	index, err := parseVantageIndex([]byte(raw))
+	if err != nil {
+		t.Fatalf("parseVantageIndex: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		target   string
+		fragment string
+		wantKind FragmentKind
+	}{
+		{"whole document", "docs/design/upstream.md", "", FragmentWholeDocument},
+		{"active question any prefix", "./docs/design/upstream.md", "rfc-1", FragmentActiveQuestion},
+		{"answered question", "docs/design/upstream.md", "OQ-DONE", FragmentSettled},
+		{"ledgerId", "docs/design/upstream.md", "D-LEDGER", FragmentSettled},
+		{"index anchor id", "docs/design/upstream.md", "OQ-ANCHOR", FragmentSettled},
+		{"markdown html id", "docs/design/upstream.md", "R-UP1", FragmentSettled},
+		{"markdown heading slug", "docs/design/upstream.md", "2-keeping-the-blocker-structure-d-ddq1", FragmentSettled},
+		{"fenced heading ignored", "docs/design/upstream.md", "fake-heading-inside-code-fence", FragmentMissingFragment},
+		{"fenced html id ignored", "docs/design/upstream.md", "FAKE-ID", FragmentMissingFragment},
+		{"missing fragment", "docs/design/upstream.md", "OQ-NONEXISTENT", FragmentMissingFragment},
+		{"missing document", "docs/design/missing.md", "OQ-1", FragmentMissingDocument},
+		{"empty target", "", "OQ-1", FragmentMissingDocument},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := index.ResolveFragment(root, tc.target, tc.fragment)
+			if err != nil {
+				t.Fatalf("ResolveFragment: %v", err)
+			}
+			if res.Kind != tc.wantKind {
+				t.Fatalf("ResolveFragment(%q, %q).Kind = %q, want %q", tc.target, tc.fragment, res.Kind, tc.wantKind)
+			}
+		})
 	}
 }
