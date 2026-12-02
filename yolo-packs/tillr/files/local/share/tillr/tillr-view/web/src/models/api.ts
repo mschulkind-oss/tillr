@@ -14,6 +14,7 @@ import type {
   GateData,
   DisabledTestsData,
   ItemData,
+  ItemDetailHookData,
   LaneRow,
   LandingRow,
   LandingsData,
@@ -199,6 +200,9 @@ export const fetchItem = (itemId: string, signal?: AbortSignal) =>
  * differently loses that state to its default branch without any error. */
 export const fetchItemDoc = (itemId: string, signal?: AbortSignal) =>
   read<DocData>(`/api/v1/items/${encodeURIComponent(itemId)}/doc`, signal);
+
+export const fetchItemDetail = (itemId: string, signal?: AbortSignal) =>
+  read<ItemDetailHookData>(`/api/v1/items/${encodeURIComponent(itemId)}/detail`, signal);
 
 export const fetchRun = (runId: string, signal?: AbortSignal) =>
   read<RunData>(`/api/v1/runs/${encodeURIComponent(runId)}`, signal);

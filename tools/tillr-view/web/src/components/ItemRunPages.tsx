@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { navigate } from "../models/route";
-import { useItemDocQuery, useItemQuery, useRunArtifactQuery, useRunExchangesQuery, useRunGateQuery, useRunQuery, useRunTimelineQuery, useRunTranscriptQuery } from "../models/queries";
+import { useItemDetailQuery, useItemDocQuery, useItemQuery, useRunArtifactQuery, useRunExchangesQuery, useRunGateQuery, useRunQuery, useRunTimelineQuery, useRunTranscriptQuery } from "../models/queries";
 import type { DispatchView, EarlierFindingFateView, ItemData, ItemView, LinkedAlertView, SplitCallView, TimelineData, VerdictComparisonView, VerdictExaminedView, VerdictFindingView, VerifyRefusalView } from "../models/types";
 import { alertGlyphState, alertsFilterUrl } from "./AlertsPage";
 import { assembleSpans } from "../models/spans";
@@ -172,7 +172,7 @@ export function ItemLinkedAlerts({ alerts }: { alerts?: LinkedAlertView[] }) {
   </section>;
 }
 export function ItemPage({ id, live, paused, row, baseURL }: { id: string; live: boolean; paused: boolean; row?: ItemView; baseURL: string }) {
-  const item = useItemQuery(id, live, paused), doc = useItemDocQuery(id, live, paused);
+  const item = useItemQuery(id, live, paused), doc = useItemDocQuery(id, live, paused), detail = useItemDetailQuery(id, live, paused);
   const [pinned, setPinned] = useState(row);
   if (!pinned && row) setPinned(row);
   return <div className="entity-page" aria-label="Item page"><h1>Item <EntityLink kind="item" id={id} /></h1>
@@ -233,7 +233,8 @@ export function ItemPage({ id, live, paused, row, baseURL }: { id: string; live:
       </> : null}
     </section> : null}
     <ItemDetailPane itemId={id} item={item.data?.data} itemError={item.error} loading={item.isPending} onRetry={() => void item.refetch()} latestRun={pinned?.latest_run ?? null} updatedAtMs={pinned?.updated_at_ms ?? null} selectedRunId={null}
-      onSelectRun={run => navigate(`/run/${encodeURIComponent(run)}`)} doc={{ doc: doc.data?.data, error: doc.error, pending: doc.isPending, onRetry: () => void doc.refetch(), baseUrl: baseURL }} />
+      onSelectRun={run => navigate(`/run/${encodeURIComponent(run)}`)} doc={{ doc: doc.data?.data, error: doc.error, pending: doc.isPending, onRetry: () => void doc.refetch(), baseUrl: baseURL }}
+      hookDetail={{ data: detail.data?.data, error: detail.error, pending: detail.isPending, onRetry: () => void detail.refetch() }} />
     {item.data ? <><ItemLinkedAlerts alerts={item.data.data.linked_alerts} /><ItemGraph attempts={item.data.data.graph_attempts ?? []} /><DependencyLinks id={id} blockedBy={item.data.data.blocked_by} unblocks={item.data.data.unblocks} /><UsageSummary usage={item.data.data.usage} />{item.data.data.work_summary ? <p>{item.data.data.work_summary}</p> : null}{item.data.data.item_fault ? <p className="item-fault"><strong>Fault {item.data.data.item_fault.reason}:</strong> {item.data.data.item_fault.detail} <em>Clears when:</em> {item.data.data.item_fault.clearing_fact}</p> : null}<PreservedWork records={item.data.data.preserved_work ?? []} /><EndedWorkSaves records={item.data.data.ended_work ?? []} /><VerifyRefusals refusals={item.data.data.verify_refusals ?? []} /><ItemTimeline item={item.data.data} /></> : null}
   </div>;
 }

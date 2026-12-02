@@ -15,7 +15,14 @@ import { StateGlyph } from "./StateGlyph";
 import { relativeTime, stateLabel } from "../models/board";
 import { vantageLink } from "../models/document";
 import type { DocumentPaneProps } from "./DocumentPane";
-import type { CriterionView, ItemData, ItemProjection, Question, RunSummary } from "../models/types";
+import type { CriterionView, ItemData, ItemDetailHookData, ItemProjection, Question, RunSummary } from "../models/types";
+
+export interface ItemHookDetailProps {
+  data: ItemDetailHookData | undefined;
+  error: Error | null;
+  pending: boolean;
+  onRetry: () => void;
+}
 
 export interface ItemDetailPaneProps {
   itemId: string | null;
@@ -29,6 +36,7 @@ export interface ItemDetailPaneProps {
   selectedRunId: string | null;
   onSelectRun: (runId: string) => void;
   doc: DocumentPaneProps;
+  hookDetail?: ItemHookDetailProps;
   onBack?: () => void;
 }
 
@@ -248,6 +256,51 @@ function ItemQuestionsSection({ item, baseUrl }: { item: ItemData; baseUrl: stri
   );
 }
 
+function ItemHookDetailSection({
+  hookDetail,
+  bodyRef,
+}: {
+  hookDetail?: ItemHookDetailProps;
+  bodyRef: string;
+}) {
+  if (!hookDetail) return null;
+  if (hookDetail.error) {
+    return (
+      <Section title="Detail" note="fault">
+        <div className="notice notice--blocked" role="alert">
+          <strong>Detail hook failed</strong>
+          <p>{hookDetail.error.message}</p>
+          <button type="button" className="btn btn--quiet" onClick={hookDetail.onRetry}>
+            Retry
+          </button>
+        </div>
+      </Section>
+    );
+  }
+  if (!hookDetail.data) return null;
+  const { status, payload, detail } = hookDetail.data;
+  if (status === "absent" || status === "none") return null;
+  if (status === "fault") {
+    return (
+      <Section title="Detail" note="fault">
+        <div className="notice notice--blocked" role="alert">
+          <strong>Detail hook fault</strong>
+          <p>{detail || "The detail hook reported a fault."}</p>
+          <button type="button" className="btn btn--quiet" onClick={hookDetail.onRetry}>
+            Retry
+          </button>
+        </div>
+      </Section>
+    );
+  }
+  const formatted = typeof payload === "string" ? payload : JSON.stringify(payload, null, 2);
+  return (
+    <Section title="Detail" note={bodyRef || undefined}>
+      <pre className="detail__payload">{formatted}</pre>
+    </Section>
+  );
+}
+
 export function ItemDetailPane({
   itemId,
   item,
@@ -259,6 +312,7 @@ export function ItemDetailPane({
   selectedRunId,
   onSelectRun,
   doc,
+  hookDetail,
   onBack,
 }: ItemDetailPaneProps) {
   if (itemId === null) {
@@ -659,6 +713,7 @@ export function ItemDetailPane({
             </section>
           ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}
+          <ItemHookDetailSection hookDetail={hookDetail} bodyRef={detail.body_ref} />
           <ItemQuestionsSection item={item} baseUrl={doc.baseUrl} />
           <Section title="Design document" note={detail.design_doc || "none named"}>
             <DocumentPane {...doc} />

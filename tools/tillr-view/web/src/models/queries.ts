@@ -9,6 +9,7 @@ import {
   fetchAlerts,
   fetchItem,
   fetchDesigns,
+  fetchItemDetail,
   fetchItemDoc,
   fetchQuestions,
   fetchRun,
@@ -38,6 +39,7 @@ import type {
   ExchangesData,
   GateData,
   ItemData,
+  ItemDetailHookData,
   QuestionsData,
   RunData,
   TimelineData,
@@ -86,6 +88,7 @@ export const queryKeys = {
     kind,
   ],
   itemDoc: (itemId: string): readonly unknown[] => ["items", itemId, "doc"],
+  itemDetail: (itemId: string): readonly unknown[] => ["items", itemId, "detail"],
   alertsRoot: (): readonly unknown[] => ["alerts"],
   alerts: (filter: AlertFilterParams = {}): readonly unknown[] => [
     "alerts",
@@ -197,6 +200,19 @@ export const useItemDocQuery = (
   useRead<DocData>(
     queryKeys.itemDoc(itemId ?? ""),
     (signal) => fetchItemDoc(itemId as string, signal),
+    itemId !== null,
+    live,
+    paused,
+  );
+
+export const useItemDetailQuery = (
+  itemId: string | null,
+  live: boolean,
+  paused = false,
+) =>
+  useRead<ItemDetailHookData>(
+    queryKeys.itemDetail(itemId ?? ""),
+    (signal) => fetchItemDetail(itemId as string, signal),
     itemId !== null,
     live,
     paused,

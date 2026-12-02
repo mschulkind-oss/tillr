@@ -1502,6 +1502,14 @@ export interface CommentItemView {
   comments: {id: string; comment: string; reactions: unknown[]; replies: {id: string; run_id: string; round: number; summary: string; state: "waiting on the served checkout" | "written" | "delivered" | "dropped" | "not confirmed"}[]}[];
 }
 
+export type ItemDetailHookStatus = "absent" | "none" | "ok" | "fault";
+
+export interface ItemDetailHookData {
+  status: ItemDetailHookStatus;
+  payload?: unknown;
+  detail?: string;
+}
+
 export interface DocData {
   last_designer?: DesignerView | null;
   item_id: string;

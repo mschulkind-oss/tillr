@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -152,6 +154,8 @@ type server struct {
 	// now is the clock request handlers read; it defaults to time.Now and tests pin it
 	// so seeded sessions and deadlines do not age out when the host is slow.
 	now func() time.Time
+	// detailHookTimeout overrides the 5-second detail hook timeout in tests when > 0.
+	detailHookTimeout time.Duration
 }
 
 // openWebAssets answers the front end to serve: an explicit `--web-dist` directory wins,
@@ -446,6 +450,7 @@ func (s *server) routes() http.Handler {
 	// board does not render the document, and Vantage owns that rendering (design §8.3).
 	// It is a read of one file the store names, not a second source of truth.
 	mux.HandleFunc("GET /api/v1/items/{id}/doc", s.vantage.prefetch(s.get(s.documentPayload)))
+	mux.HandleFunc("GET /api/v1/items/{id}/detail", s.getOutsideTx(s.itemDetailPayload))
 	// The board's one place for the questions waiting on the owner: every item whose design
 	// document still asks something, with the question ids and the document each link is
 	// built from. Vantage's index is reused only while the tree's Markdown is unchanged
@@ -1617,6 +1622,96 @@ func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiF
 		QuestionsState: answer.State,
 		Bytes:          len(raw),
 	}, nil
+}
+
+type itemDetailHookResponse struct {
+	Status  string          `json:"status"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+	Detail  string          `json:"detail,omitempty"`
+}
+
+func withoutEnvKey(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// itemDetailPayload is `GET /api/v1/items/{id}/detail`. It reads `body_ref` and
+// `store.definition` in a short ReadTx and closes the SQLite reader before spawning the
+// charter's `detail` hook subprocess.
+func (s *server) itemDetailPayload(_ *store.Reader, req *http.Request) (any, *apiFailure) {
+	id := req.PathValue("id")
+	var (
+		it       storeItem
+		found    bool
+		declared definition.Record
+	)
+	if err := s.store.ReadTx(req.Context(), func(r *store.Reader) error {
+		var err error
+		it, found, err = readItem(r, id)
+		if err != nil || !found {
+			return err
+		}
+		declared, err = definition.ForReader(r)
+		return err
+	}); err != nil {
+		return nil, unreadable(err)
+	}
+	if !found {
+		return nil, itemNotFound(id)
+	}
+	if it.BodyRef == "" || declared.Parsed.Hooks == nil || len(declared.Parsed.Hooks.Argv) == 0 || !slices.Contains(declared.Parsed.Hooks.Names, "detail") {
+		return itemDetailHookResponse{Status: "absent"}, nil
+	}
+	timeout := s.detailHookTimeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	hookCtx, cancel := context.WithTimeout(req.Context(), timeout)
+	defer cancel()
+
+	argv := declared.Parsed.Hooks.Argv
+	args := append(append([]string{}, argv[1:]...), "detail", "--body-ref", it.BodyRef, "--root", s.root)
+	cmd := exec.CommandContext(hookCtx, argv[0], args...)
+	if declared.Parsed.Completes != "landing" && s.root != "" {
+		if absRoot, err := filepath.Abs(s.root); err == nil {
+			cmd.Env = append(withoutEnvKey(os.Environ(), "GIT_CEILING_DIRECTORIES"), "GIT_CEILING_DIRECTORIES="+filepath.Dir(absRoot))
+		}
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if errors.Is(hookCtx.Err(), context.DeadlineExceeded) && req.Context().Err() == nil {
+		return itemDetailHookResponse{Status: "fault", Detail: fmt.Sprintf("detail hook timed out after %s", timeout)}, nil
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return itemDetailHookResponse{Status: "none"}, nil
+		}
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			return itemDetailHookResponse{Status: "fault", Detail: fmt.Sprintf("%v: %s", err, msg)}, nil
+		}
+		return itemDetailHookResponse{Status: "fault", Detail: err.Error()}, nil
+	}
+	env, err := record.Decode(stdout.Bytes())
+	if err != nil {
+		return itemDetailHookResponse{Status: "fault", Detail: fmt.Sprintf("malformed detail hook output: %v", err)}, nil
+	}
+	if env.Kind != "item.detail" {
+		return itemDetailHookResponse{Status: "fault", Detail: fmt.Sprintf("unexpected detail hook record kind %q", env.Kind)}, nil
+	}
+	if len(bytes.TrimSpace(env.Payload)) == 0 {
+		return itemDetailHookResponse{Status: "fault", Detail: "detail hook record omitted payload"}, nil
+	}
+	return itemDetailHookResponse{Status: "ok", Payload: env.Payload}, nil
 }
 
 // itemData is one item's dossier, including the open questions read from its design
