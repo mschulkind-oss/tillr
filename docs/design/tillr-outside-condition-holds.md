@@ -3,8 +3,8 @@ title: "Several items hold on one named outside condition and leave it on one an
 author: "Agent"
 date: 2026-11-30
 updated: 2026-12-02
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 stage-since: 2026-11-30
 tags: [tillr, drain, item, hold, condition, why, probe]
 summary: "Lets several items wait on one short-named outside condition (such as 'models present'), shows them together under that name in tillr drain why and tillr view waiting, and releases all of them into normal queue order from one condition-level answer or one repository-declared probe without per-item retry commands or hand-wired dependencies."
@@ -33,7 +33,7 @@ vantage:
 
 **Cost.** Two SQLite tables (`outside_conditions`, `item_condition_waits`) and three events in `tools/tillr-item/item/`, `[conditions."<key>"]` parsing in [`settings.go`](../../tools/tillr/settings/settings.go), one `// tillr-arch: layer=0` internal package `tools/tillr-drain/internal/conditionhold/` bridged within [`architecture_test.go`](../../tools/tillr-drain/architecture_test.go) ceilings, three rows in [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), and `why` / `waiting` group rendering. Zero LLM calls and zero probe processes when no item waits on a condition.
 
-**Start at.** [§1](#1-the-2026-11-27-incident-and-the-three-waiting-primitives) for the gap and relation to question holds and item dependencies, [§2](#2-named-conditions-store-schema-and-who-declares-them) for naming and declaration, [§3](#3-releasing-every-waiting-item-by-one-answer-or-declared-probe) for one-answer and probe release, [§4](#4-mover-classification-and-watch-routing) for [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§5](#5-grouping-under-the-condition-name-in-why-and-waiting) for `tillr drain why`, and [Open Questions](#open-questions) for [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3).
+**Start at.** [§1](#1-the-2026-11-27-incident-and-the-three-waiting-primitives) for the gap and relation to question holds and item dependencies, [§2](#2-named-conditions-store-schema-and-who-declares-them) for naming and declaration, [§3](#3-releasing-every-waiting-item-by-one-answer-or-declared-probe) for one-answer and probe release, [§4](#4-mover-classification-and-watch-routing) for [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act), [§5](#5-grouping-under-the-condition-name-in-why-and-waiting) for `tillr drain why`, and the [Decision Ledger](#decision-ledger) for [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3).
 
 **Needs your ruling.** [`OQ-OC1`](#OQ-OC1) (whether a worker obstacle may mint a new condition name or only cite declared/open ones), [`OQ-OC2`](#OQ-OC2) (whether `.tillr.toml` shell-less condition probes run on a bounded interval while items wait, on demand only, or not at all), and [`OQ-OC3`](#OQ-OC3) (who is the named mover when an open condition has no probe).
 
@@ -344,64 +344,15 @@ The build splits into four small slices that each compile, pass tests, and land 
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-OC1: Who may mint a condition name from a worker obstacle?**
-
-   Filing (`tillr item request`), companion plans, and `tillr item wait-condition` are written by the owner or operating session. When a lane worker stops with `OBSTACLE: condition`, should it be allowed to mint a brand-new condition name on its own, or only attach to known ones?
-
-   - **A:** Any valid short key (`NormalizeConditionKey`) from a worker creates or joins that condition immediately.
-   - **B:** Workers attach immediately to conditions declared in [`.tillr.toml`](../../.tillr.toml) `[conditions]` or already open in `outside_conditions`; an undeclared worker-proposed key routes to `triage` (escalating if unsure) to confirm or rename before holding.
-   - **C:** Workers may cite **only** conditions pre-declared in [`.tillr.toml`](../../.tillr.toml); undeclared names return `RefusalNoOp` to the worker.
-
-   <!-- vantage: question id=OQ-OC1 leaning="B — workers may cite conditions declared in .tillr.toml or already open in outside_conditions, while undeclared names route through triage (or owner) before minting a shared key, preventing worker typos or ordinary code bugs from inventing ad-hoc holds." -->
-
-   _Leaning:_ B — declared and already-open condition names attach with zero friction, while gating brand-new worker-invented names through `triage` catches typos (`"model present"` vs. `"models present"`) and stops a confused worker from parking itself on an imaginary outside resource.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-OC2: Should `.tillr.toml` allow shell-less condition probes, and when may they run?**
-
-   A repository-declared `argv` probe (for example, checking `/opt/models` on disk) lets an unattended drain resume automatically as soon as an outside download or mount finishes, with zero probes running when `waiters == 0`. How much probe automation do you want?
-
-   - **A:** Allow shell-less `argv` probes in [`.tillr.toml`](../../.tillr.toml) `[conditions."<key>"]`, running once on hold entry, on explicit `tillr drain probe-conditions`, and every `interval` (`>= 10s`, default `60s`) while `waiters > 0`.
-   - **B:** Allow declared shell-less `argv` probes only on hold entry and explicit `tillr drain probe-conditions` calls, with no periodic loop timer.
-   - **C:** Forbid condition probes; clear outside conditions exclusively via `tillr drain answer-condition`.
-
-   <!-- vantage: question id=OQ-OC2 leaning="A — allow repository-declared shell-less argv probes in .tillr.toml that run once on hold entry and on a bounded interval (>= 10s, default 60s) strictly while at least one open item waits on the condition." -->
-
-   _Leaning:_ A — running a read-only, shell-less `argv` check from tracked [`.tillr.toml`](../../.tillr.toml) strictly while `waiters > 0` eliminates manual babysitting for long downloads or external jobs without violating [Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out) or [`OQ-TW2`](./tillr-watch.md#OQ-TW2).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-OC3: Who is the named mover when an open condition has no declared probe?**
-
-   Under [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) and [Landing Principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr), a probed condition truthfully names `mover = "drain"`, and a broken probe names `mover = "triage"`. When a condition has **no** probe in [`.tillr.toml`](../../.tillr.toml), who should [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go) name as mover?
-
-   - **A:** `Mover: "owner"` (`Class: "needs you"`), opening one deduplicated watch notice per `condition_key` (which an attached operating session may also answer via `tillr drain answer-condition` if it placed or verified the outside resource).
-   - **B:** `Mover: "triage"` first (`Class: "needs a cause"`), running one read-only `triage` check per newly opened unprobed condition to verify nothing inside the repo can satisfy or probe it, then escalating to `operator-session` / `owner` ([`D-AT8`](./tillr-alert-triage-seat.md#D-AT8)).
-   - **C:** `Mover: "operator"` (`Class: "needs a cause"`) while an operating session holds `<store>.watch-attached`, switching to `"owner"` (`Class: "needs you"`) whenever no operating session is attached.
-
-   <!-- vantage: question id=OQ-OC3 leaning="A — record mover 'owner' (class 'needs you') in holdrules and emit one deduplicated watch notice per condition_key, while still allowing an attached operating session to clear the hold via answer-condition when it verifies the resource arrived." -->
-
-   _Leaning:_ A — an unprobed outside resource (missing hardware, credentials, or large host weights) almost always requires human/host action outside the repository, so naming `"owner"` in `holdrules` is honest even on an unattended loop while still letting an attached whale clear it with a [clearing fact](./operator-decisions-inside-tillr.md#54-a-fault-cleared-and-an-item-whose-fault-returned).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Every row below is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+Every row below (including [`OQ-OC1`](#OQ-OC1)–[`OQ-OC3`](#OQ-OC3), pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard condition-hold engineering) is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 | ID | Decision & Provenance | Date & Actor | Where | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-OC1"></a>[`OQ-OC1`](#OQ-OC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard hold-routing engineering; owner may overturn).** Workers attach immediately to conditions declared in `.tillr.toml` or already open in `outside_conditions`; undeclared worker-proposed keys route through `triage` (escalating if unsure) before minting a shared key (Option B). | 2026-12-02, designer | [§2.2](#22-who-may-declare-a-condition-wait-d-oc2-and-oq-oc1) | No |
+| <a id="OQ-OC2"></a>[`OQ-OC2`](#OQ-OC2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard probe engineering; owner may overturn).** Allow repository-declared shell-less `argv` probes in `.tillr.toml` `[conditions."<key>"]`, running on hold entry, explicit `probe-conditions`, and bounded `interval >= 10s` (default `60s`) strictly while `waiters > 0` (Option A). | 2026-12-02, designer | [§3.2](#32-optional-repository-declared-condition-probes-d-oc4-and-oq-oc2) | No |
+| <a id="OQ-OC3"></a>[`OQ-OC3`](#OQ-OC3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act); owner may overturn).** When an open condition has no declared probe, record `Mover: "owner"` (`Class: "needs you"`) in `holdrules` and emit one deduplicated watch notice per `condition_key` (Option A). | 2026-12-02, designer | [§4.1](#41-mover-true-holdrules-rows-under-landing-principles-13-and-16-d-oc5-and-oq-oc3) | No |
 | <a id="D-OC1"></a>[`D-OC1`](#D-OC1) | **Designer's decision (from an operator request); the owner may overturn this.** Normalize short condition names via `item.NormalizeConditionKey` (`1..64` runes, `^[a-z0-9][a-z0-9 _./:-]*$`, collapsed spaces, lowercase key + preserved display label, forbidding `#`, `*`, and `item:`) and store state in `outside_conditions` and `item_condition_waits` inside `tools/tillr-item/item/condition_waits.go` while keeping items in `items.state = 'queued'`. **Rejected:** hashing free-text obstacle prose or creating synthetic blocker items. | 2026-11-30, designer, from an operator request | [§2.1](#21-canonical-condition-key-and-store-schema-d-oc1), [§8.3](#83-alternatives-considered-and-rejected) | No |
 | <a id="D-OC2"></a>[`D-OC2`](#D-OC2) | **Designer's decision (from an operator request); the owner may overturn this.** Accept condition waits from four `source` channels (`'request'` on `tillr item request`, `'plan'` in `<topic>-plan.md` sync, `'hand'` via `tillr item wait-condition`, and `'worker-obstacle'` via structured `ObstacleCondition = "condition"` carrying `CONDITION`, `MISSING`, `EVIDENCE`), subject to [`OQ-OC1`](#OQ-OC1) for worker-named keys. **Rejected:** overloading `ObstacleTooling` or parsing condition keys out of free-text `QUESTION` / `MISSING` fields. | 2026-11-30, designer, from an operator request | [§2.2](#22-who-may-declare-a-condition-wait-d-oc2-and-oq-oc1) | No |
 | <a id="D-OC3"></a>[`D-OC3`](#D-OC3) | **Designer's decision (from an operator request); the owner may overturn this.** `item.AnswerCondition` (`tillr drain answer-condition` / `tillr item answer-condition`) increments `cleared_epoch`, appends `condition.cleared`, deletes all `item_condition_waits` rows for `condition_key`, and appends `item.wait-released` (`Blocker: "condition:" + key`, `RunID: held_run_id`) in one `store.WriteTx`, releasing every waiting item into normal queue ordering with zero `item_deps` edges and zero per-item `tillr drain retry` calls, while refusing unknown/idle keys by default and re-arming cleanly on recurrence. **Rejected:** `tillr drain retry --matching` batch retries. | 2026-11-30, designer, from an operator request | [§3.1](#31-one-condition-level-answer-releases-all-waiting-items-d-oc3), [§8.3](#83-alternatives-considered-and-rejected) | No |

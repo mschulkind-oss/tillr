@@ -1,8 +1,8 @@
 ---
 title: "An item can land owing a live-environment proof, stay visible until proved, and take its own failure back"
-status: in-review
-stage: DESIGN
-stage-since: 2026-11-30
+status: accepted
+stage: DECIDED
+stage-since: 2026-12-02
 updated: 2026-12-02
 tags:
   - tillr
@@ -337,62 +337,15 @@ Placed on [`roadmap.md`](../tillr/roadmap.md), build proceeds in four slices exp
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-LP1: Who may record `done` when a declared live check passes?**
-
-   An item lands owing a `live-run` proof, and `tillr-drain` runs the declared live check against the real product; it exits `0` on a commit containing the landing ([Section 3.2](#32-who-may-record-the-proof)). Adding a mechanical verdict class is a one-time policy choice ([authority, not approval](../reference/authority-not-approval.md#placing-an-operation)).
-
-   - **A — Mechanical live runner, independent agent, or you.** `tillr-drain` records `done` mechanically from that live-run receipt; an independent agent or you may also record it. Routine runs add zero agent turns.
-   - **B — Independent agent or you only.** Every passing live check dispatches a read-only evaluator (or waits on you), catching false-zero scripts at one extra agent run per build.
-
-   <!-- vantage: question id=OQ-LP1 leaning="A (Mechanical live runner, independent agent, or you) — a repository-declared command whose exit code judges the live interaction satisfies deterministic mechanical authority while still refusing pre-merge stand-in verdicts and self-judging lanes." -->
-
-   _Leaning:_ A (Mechanical live runner, independent agent, or you) — a repository-declared command whose exit code judges the live interaction satisfies deterministic mechanical authority while still refusing pre-merge stand-in verdicts and self-judging lanes.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-LP2: While a landed item owes its live proof, should dependent items wait or dispatch with a flag?**
-
-   Item A lands owing a 10-minute live build, and item B depends on it ([Section 3.4](#34-holding-versus-flagging-dependent-items-while-the-proof-is-owed)). Letting B land keeps chains fast; on 2026-11-25 ~60 dependent commits piled onto an unproved step. Unrelated items never wait.
-
-   - **A — Hold `blocked_by`; flag `after` and let it dispatch.** Hard dependencies wait until item A passes, stopping broken pileups while `after` items keep moving with a flag.
-   - **B — Flag all dependents and let them dispatch.** Neither edge waits; dependents carry an owed-proof flag until item A passes.
-   - **C — Hold both `blocked_by` and `after`.** Zero unproved downstream work, at slower chain speed.
-
-   <!-- vantage: question id=OQ-LP2 leaning="A (Hold blocked_by; flag after and let it dispatch) — blocked_by already means B cannot stand without A, stopping 60-item pileups on unproved protocol steps while keeping ordering-only after chains and unrelated items moving." -->
-
-   _Leaning:_ A (Hold `blocked_by`; flag `after` and let it dispatch) — `blocked_by` already means B cannot stand without A, stopping 60-item pileups on unproved protocol steps while keeping ordering-only `after` chains and unrelated items moving.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-LP3: When a live run fails with zero landed dependents, should `tillr-drain` revert the commit or repair forward?**
-
-   Item A lands `L1` (local checks green), and ten minutes later the live product rejects `L1` ([Section 5.1](#51-effect-on-the-item-that-already-landed)). Local trunk failures revert when zero landed items depend on them ([`D-GR6`](../reference/gate.md#D-GR6)). Once dependents land, item A must repair forward either way.
-
-   - **A — Always leave `L1` on `main` and repair forward.** Item A reopens to `in-queue` with the live log and lands a forward fix `L2`, avoiding a revert deploy on the live environment.
-   - **B — Revert `L1` when zero landed dependents exist and the revert is clean; otherwise repair forward.** Restores `main` immediately when caught early, falling back to Option A once dependents land.
-
-   <!-- vantage: question id=OQ-LP3 leaning="A (Always leave L1 on main and repair forward) — local proof on main is already green, forward repair uses one path whether zero or sixty commits followed, and the live environment avoids an extra revert deployment cycle." -->
-
-   _Leaning:_ A (Always leave `L1` on `main` and repair forward) — local proof on `main` is already green, forward repair uses one path whether zero or sixty commits followed, and the live environment avoids an extra revert deployment cycle.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-`D-LP1` through `D-LP7` are designer's decisions answering a filed operator request; none is an owner ruling, and the owner may overturn any of them. The `Built` column is verified against the tree at `2127d3a570d1`.
+`D-LP1` through `D-LP7` and [`OQ-LP1`](#OQ-LP1)–[`OQ-LP3`](#OQ-LP3) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard live-proof lifecycle engineering) are designer's decisions answering a filed operator request; none is an owner ruling, and the owner may overturn any of them. The `Built` column is verified against the tree at `2127d3a570d1`.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-LP1"></a>[`OQ-LP1`](#OQ-LP1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard mechanical-verdict engineering; owner may overturn).** Allow the mechanical live runner (`tillr-drain` from a passing `drain.live-run` receipt), an independent agent, or the owner to record `done` on a `live-run` criterion (Option A). | 2026-12-02, designer | [Section 3.2](#32-who-may-record-the-proof) | No |
+| <a id="OQ-LP2"></a>[`OQ-LP2`](#OQ-LP2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard dependency-edge semantics; owner may overturn).** While a landed item owes its live proof, hold `blocked_by` dependents and flag `after` dependents while letting them dispatch (Option A). | 2026-12-02, designer | [Section 3.4](#34-holding-versus-flagging-dependent-items-while-the-proof-is-owed) | No |
+| <a id="OQ-LP3"></a>[`OQ-LP3`](#OQ-LP3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard forward-repair engineering; owner may overturn).** When a live run fails after local proof is already green, leave the commit on `main` and repair forward on the same item rather than reverting (Option A). | 2026-12-02, designer | [Section 5.1](#51-effect-on-the-item-that-already-landed) | No |
 | <a id="D-LP1"></a>`D-LP1` | Designer's decision; the owner may overturn this. Add `ClaimLiveRun = "live-run"` (with optional `live_check` on `item_criteria`, hardening `verification-only` $\to$ `live-run` $\to$ `owner-only` in `checkClaimMove`) and allow `checkLandedCriteria` to transition an item to `landed` when all non-`live-run` criteria are `done` and no `live-run` criterion is `blocked` or `defective`, projecting a `live-run` criterion on a `landed` item as owed whenever no `done` verdict exists after the latest unreverted `landings.event_seq`. | 2026-11-30 | [Section 3.1](#31-criterion-schema-monotonic-hardening-and-the-landing-barrier) | No |
 | <a id="D-LP2"></a>`D-LP2` | Designer's decision; the owner may overturn this. Enforce live-evidence provenance and independence in `RecordVerdict`: refuse any verdict on `live-run` backed only by pre-merge `gate.verdict.json` or issued by an authoring worker run/session (`live-evidence-missing` / `self-judging`), requiring a stored `drain.live-run` record covering the item's latest unreverted `trunk_after` commit for `mechanical` (per [`OQ-LP1`](#OQ-LP1)) and post-landing `agent` verdicts while allowing `human` verdicts with explicit evidence pointers. | 2026-11-30 | [Section 3.2](#32-who-may-record-the-proof) | No |
 | <a id="D-LP3"></a>`D-LP3` | Designer's decision; the owner may overturn this. Keep `ProjectItemState`'s closed seven-state vocabulary while surfacing owed live proofs per item across both queue views: `OwedProofBand` (between `NowBand` and `FinishedBand`), dependent `QueueRow` chips, `FinishedBand` badges, and `ItemDetailPane` status in the Web Observatory, paired with an **Owed live proofs** block, `ReasonLiveProofOwed` (`"live-proof-owed"`), and `live_proof_flags` in `tillr-view waiting` and `/api/v1/snapshot`. | 2026-11-30 | [Section 3.3](#33-where-the-queue-view-shows-what-is-owed) | No |

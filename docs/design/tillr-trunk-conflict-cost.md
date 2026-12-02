@@ -1,9 +1,9 @@
 ---
 title: "Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
-next: "Build Tasks tcc1 and tcc2 in tillr-trunk-conflict-cost-plan.md (no open-question wait under OQ-PR8, alongside unbuilt s2 in tillr-verifier-judgment-across-rebase-plan.md); the owner rules OQ-TCC1 (Task tcc3, alongside OQ-CAR1) for shared-document layout."
+next: "Build Tasks tcc1, tcc2, and tcc3 in tillr-trunk-conflict-cost-plan.md (OQ-TCC1 pruned under the open-question gate as standard shared-document layout engineering; owner may overturn)."
 depends-on:
   - landing-principles.md
   - tillr-conflict-avoidance-and-repair.md
@@ -202,23 +202,5 @@ Thirty-eight of the 119 conflicts touched **shared documents only**: [`docs/desi
 | <a id="D-TCC1"></a>`D-TCC1` | **Designer's decision from an operator request (2026-12-01; the owner may overturn it):** Neither `build` nor `verify` brings its lane up to trunk as its last step; unconditional last-step rebases fail the trunk-activity rule ([§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once)), violate `verify`'s read-only boundary, and risk `base_sha` drift. Stale bases are handled only on path overlap or broken mergeability (pre-verify `merge-tree`, overlap-triggered `preRebaseRepairedTrunk`, mechanical conflict rebase `5a25a56e` + Principle 18 carry-over, and path-filtered turn-gap notices). | 2026-12-01 | [§2](#2-no-last-step-rebase-in-build-or-verify-d-tcc1) | Partial (`preRebaseRepairedTrunk`, `5a25a56e`, and `d90a0b77` built; `tcc2` and sibling `s2` unbuilt) |
 | <a id="D-TCC2"></a>`D-TCC2` | **Designer's decision from an operator request (2026-12-01; the owner may overturn it):** A conflict on a candidate that already passed `verify` repairs in place on the verified candidate — mechanically with zero LLM runs and carried-over `JudgeReceipt` when clean ([§18](./landing-principles.md#18-a-passing-verifier-judgment-survives-a-clean-loop-rebase-the-gate-runs-once-on-the-rebased-tree)), or via an in-place `conflictBuildReturn` build stage on the pinned candidate when non-mirror hunks conflict — and never restarts at `plan` on a first conflict. Restart at `plan` remains exclusively for a second identical conflict (`D-JL12`). | 2026-12-01 | [§3](#3-post-verify-conflicts-repair-in-place-never-restart-at-plan-d-tcc2) | Partial (`5a25a56e` mechanical rebase and `1b85946c` warm repair built; `tcc1` unbuilt) |
 | <a id="D-TCC3"></a>`D-TCC3` | **Designer's decision from an operator request (2026-12-01; the owner may overturn it):** Keep worktree-free pre-gate and mid-gate `git merge-tree --write-tree` (`prepareActiveGate` + `checkActiveGatesOnTrunkMove`) with no global gate lock ([`OQ-GTC4`](./gate-test-capacity.md#OQ-GTC4)); extend it with a pre-verify `merge-tree` check (`tcc2`) and Go package verdict inheritance across non-`-cfix` `RefusalConflict` returns (`tcc1`). | 2026-12-01 | [§4](#4-pre-gate-test-merge-and-post-gate-conflict-gaps-d-tcc3) | Partial (`prepareActiveGate`, live detached-gate reattach, and `-cfix` verdicts built; `tcc1`/`tcc2` unbuilt) |
-| <a id="D-TCC4"></a>`D-TCC4` | **Designer's decision from an operator request (2026-12-01, refreshed 2026-12-02 after `f2217ef5`; the owner may overturn it):** Do not add directory locks or dead `StaticDocPaths` serialization after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds; absorb shared-document conflicts via mechanical rebase (`5a25a56e`), warm/in-place repair (`1b85946c`, `tcc1`), and pre-verify `merge-tree` (`tcc2`), paired with owner layout choices in [`OQ-TCC1`](#OQ-TCC1) and [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1). | 2026-12-02 | [§5](#5-keeping-shared-documents-out-of-conflicts-d-tcc4) | Partial (`5a25a56e` and `1b85946c` built; `tcc1`/`tcc2` unbuilt; `tcc3` waits on [`OQ-TCC1`](#OQ-TCC1)) |
-
----
-
-## Open Questions
-
-1. 💬 **OQ-TCC1: How should [`docs/tillr/roadmap.md`](../tillr/roadmap.md) (10 conflicts) and [`docs/reference/gate.md`](../reference/gate.md) (11 conflicts) stay out of shared-document conflicts?**
-
-   Concurrent design runs collide on active sections of [`docs/tillr/roadmap.md`](../tillr/roadmap.md), and unrelated gate changes collide on the shared decision/gap tables of [`docs/reference/gate.md`](../reference/gate.md). (The third hotspot, [`docs/design/tillr-utility-contracts.md`](./tillr-utility-contracts.md), is already posed in [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1).)
-
-   - **A — Decouple roadmap links and split gate ledgers:** Stop requiring design runs to edit [`docs/tillr/roadmap.md`](../tillr/roadmap.md) (route new designs via periodic reconciliation or owner placement), and split [`docs/reference/gate.md`](../reference/gate.md)'s volatile gap/decision tables into topic-scoped files under `docs/reference/gate/`.
-   - **B — Keep both as single files:** Rely on mechanical rebase and in-place conflict repair with no layout change.
-   - **C — Decouple [`docs/tillr/roadmap.md`](../tillr/roadmap.md) only; keep [`docs/reference/gate.md`](../reference/gate.md) as one file.**
-
-   <!-- vantage: question id=OQ-TCC1 leaning="A — removing single-file append tails eliminates contention as lane count grows instead of paying repeated conflict repairs on unrelated design and gate items." -->
-
-   _Leaning:_ A — removing single-file append tails eliminates contention as lane count grows instead of paying repeated conflict repairs on unrelated design and gate items.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+| <a id="D-TCC4"></a>`D-TCC4` | **Designer's decision from an operator request (2026-12-01, refreshed 2026-12-02 after `f2217ef5`; the owner may overturn it):** Do not add directory locks or dead `StaticDocPaths` serialization after `f2217ef5` removed pre-dispatch `ReasonPathHeld` holds; absorb shared-document conflicts via mechanical rebase (`5a25a56e`), warm/in-place repair (`1b85946c`, `tcc1`), and pre-verify `merge-tree` (`tcc2`), paired with layout choices in [`OQ-TCC1`](#OQ-TCC1) and [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1). | 2026-12-02 | [§5](#5-keeping-shared-documents-out-of-conflicts-d-tcc4) | Partial (`5a25a56e` and `1b85946c` built; `tcc1`–`tcc3` ready) |
+| <a id="OQ-TCC1"></a>[`OQ-TCC1`](#OQ-TCC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard shared-document conflict engineering; owner may overturn).** Decouple design runs from editing `docs/tillr/roadmap.md` and split `docs/reference/gate.md`'s volatile gap/decision tables into topic-scoped files under `docs/reference/gate/` (Option A). | 2026-12-02, designer | [§5](#5-keeping-shared-documents-out-of-conflicts-d-tcc4) | `tcc3` unblocked |

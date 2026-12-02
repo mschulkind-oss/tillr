@@ -1,7 +1,7 @@
 ---
 title: "An item names a tracked checklist, and each required step becomes a criterion at filing"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -285,31 +285,13 @@ With [worker outside-work filing](./tillr-worker-outside-work.md) built (`Outsid
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-IC1: May the design seat replace or defer a checklist-derived criterion when amending a request?**
-
-   Before a verdict freezes criteria, `RecordAmendment` ([request amendment §6.3](./tillr-request-amendment.md#63-what-an-amendment-may-not-do)) locks standard criteria (`c1`–`c4`) while letting `design` replace or defer filer criteria.
-
-   - **A — Locked like `c1`–`c4`.** No agent replaces or defers a step copied from a tracked checklist; waiving one requires editing the checklist on trunk or an owner release.
-   - **B — Amendable by `design` with visible old text.** `design` may replace or defer an unjudged checklist step when its premise fails on that item, showing both texts and the reason to `verify` ([`OQ-CR7`](./criterion-repair.md#decision-ledger)).
-
-   <!-- vantage: question id=OQ-IC1 leaning="A — lock checklist steps like c1–c4 in RecordAmendment: a tracked checklist states a repository procedure that workers and follow-up items exist to keep, not an ad-hoc filer wording." -->
-
-   _Leaning:_ **A** — lock checklist steps like `c1`–`c4` in `RecordAmendment`: a tracked checklist states a repository procedure that workers and follow-up items exist to keep, not an ad-hoc filer wording.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), zero new owner rulings are claimed in this document, and every row `D-IC1` through `D-IC5` below is **the designer's decision (from an operator request), not an owner ruling**, which the owner may overturn. [`OQ-IC1`](#OQ-IC1) enters this ledger only when closed with the owner's dated words verbatim.
+Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), zero new owner rulings are claimed in this document, and every row `D-IC1`–`D-IC5` plus [`OQ-IC1`](#OQ-IC1) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard amendment-invariant engineering) is **the designer's decision (from an operator request), not an owner ruling**, which the owner may overturn.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-IC1"></a>[`OQ-IC1`](#OQ-IC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard amendment-invariant engineering; owner may overturn).** Lock checklist-derived criteria like `c1`–`c4` in `RecordAmendment` (`AmendActionKeep` only); waiving a tracked checklist step requires editing the checklist on trunk or an owner release (Option A). | 2026-12-02, designer | [§3](#3-copy-at-filing-into-item_criteria-versus-read-at-judgment) | No |
 | <a id="D-IC1"></a>[`D-IC1`](#D-IC1) | **Designer's decision (from an operator request); the owner may overturn this.** Store checklists as repository-tracked, harness-independent strict version-1 JSON files at `config/tillr/checklists/<name>.json` (`<name>` matching `^[a-z][a-z0-9-]{0,62}$`, resolved strictly inside `root` without symlink escape or `$TILLR_INSTALL_ROOT` fallback), containing `"checklist": "<name>"`, `"version": 1`, optional single-line `"summary"`, and `1..8` `"steps"` entries (`"text"` single-line without `{{`, optional `"id"`, optional `"claim_class"` defaulting to `"verification-only"`), named via repeatable `--checklist <name>` on `tillr item request`, `RequestFiling.Checklists`, and initial `item.record` `"checklists"`. **Rejected:** harness instruction files (`AGENTS.md`, `CLAUDE.md`, `SKILL.md`), free-form Markdown `- [ ]` files, and arbitrary file paths. | 2026-11-30, designer, from an operator request | [§2](#2-file-location-naming-and-harness-independent-format) | No |
 | <a id="D-IC2"></a>[`D-IC2`](#D-IC2) | **Designer's decision (from an operator request); the owner may overturn this.** Copy checklist steps into `item_criteria` at filing inside `store.WriteTx` (after reading files before `WriteTx`), record per-criterion origin `(checklist_name, checklist_sha256, step_index, step_id)` in `item_checklist_criteria`, include `(checklist_name, checklist_sha256)` in `requestInputHash`, surface `checklists` beside `criteria` on `tillr item show`, and hold `RecordAmendment` fail-closed (`AmendActionKeep` only, `criterion-checklist`) pending [`OQ-IC1`](#OQ-IC1). **Rejected:** reading checklist files from the worktree or trunk at judgment or `show` time. | 2026-11-30, designer, from an operator request | [§3](#3-copy-at-filing-into-item_criteria-versus-read-at-judgment) | No |
 | <a id="D-IC3"></a>[`D-IC3`](#D-IC3) | **Designer's decision (from an operator request); the owner may overturn this.** Bound request criteria in three separate tiers — `4` fixed `requestCriteria` (`c1`–`c4`), `MaxRequestChecklistSteps = 8` across named checklists, and `MaxRequestFilerCriteria = 4` explicit `--criterion` flags (`MaxRequestCriteria = 16` total in `request.go` and `amendment.go`) — collapsing exact-duplicate texts with compatible `claim_class` and ordering `c<N>` criteria numerically (`CriterionOrderSQL` / `SortCriteria`) so `c10`–`c16` never sort before `c2` while `c1`–`c9` IDs stay unchanged. **Rejected:** crowding checklist steps into the 4-slot filer `--criterion` cap or leaving checklist criteria unbounded. | 2026-11-30, designer, from an operator request | [§4](#4-interaction-with-maxrequestcriteria-and-criterion-ordering) | No |

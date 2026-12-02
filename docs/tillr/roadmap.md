@@ -272,11 +272,9 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   waiting` and the Web Observatory, and runs declared `tier: "live"` checks post-landing under a
   single per-environment lease outside worker lanes. Tasks `lp1` through `lp4` (`tillr-gate --live`,
   `tillr-item` `live-run` class with `human`/`agent` provenance, `tillr-view` owed-proof surfaces,
-  and `tillr-drain/internal/liverun` lease/bisection) wait on no open question; Tasks `lp5` through
-  `lp7` (mechanical verdict authority, default dependent holding vs. flagging, and clean-tip revert
-  vs. forward-only repair) wait on
-  [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1) through
-  [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
+  and `tillr-drain/internal/liverun` lease/bisection) and Tasks `lp5` through `lp7` are unblocked
+  after [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1)–[`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3)
+  were pruned under the open-question gate.
 
 - **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
   ([design](../design/tillr-verifier-judgment-across-rebase.md),
@@ -422,11 +420,10 @@ person who did not need to be asked.
   [build plan](../design/tillr-trunk-conflict-cost-plan.md)). Settled under designer's decisions
   [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
   [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
-  owner may overturn). Tasks `tcc1` and `tcc2` wait on no open question; structural splits of
-  [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
-  (`tcc3`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
-  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
-  [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
+  owner may overturn). Tasks `tcc1` through `tcc3` are unblocked after
+  [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) and
+  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) were pruned under the
+  open-question gate.
 
 - **Started-item step dispatch order and pass-over recording**
   ([design](../design/started-item-step-dispatch-order.md)). Dispatches dispatchable ready
@@ -445,11 +442,9 @@ person who did not need to be asked.
   overturn). All slices wait on no open question.
 
 - **A working method one run finds reaches later runs before they hold on the same tool**
-  ([design](../design/tillr-working-methods.md)). Slices 1 through 3 wait on no question under
-  explicit `[working_methods]` configuration; worker activation and tracked promotion, default
-  cold-brief inclusion scope, and informed-failure demotion wait on
-  [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1) through
-  [`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3).
+  ([design](../design/tillr-working-methods.md)). All slices are unblocked after
+  [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1)–[`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3)
+  were pruned under the open-question gate.
 
 ## 5. Items: how work enters, is sized and is repaired
 
@@ -503,25 +498,21 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     run-count confirmation.
 
 - **Several items hold on one named outside condition and leave it on one answer or probe**
-  ([design](../design/tillr-outside-condition-holds.md)). Slice 1 waits on no question; `why` /
-  `waiting` unprobed mover routing, worker `condition` obstacles, and repository-declared shell-less
-  probes wait on [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1) through
-  [`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3).
+  ([design](../design/tillr-outside-condition-holds.md)). All slices are unblocked after
+  [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1)–[`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3)
+  were pruned under the open-question gate.
 
 - **An item names a tracked checklist, and each required step becomes a criterion at filing**
-  ([design](../design/tillr-item-checklists.md)). Slices 1 and 2 wait on no open question; whether
-  `RecordAmendment` may replace or defer an unjudged checklist-derived criterion waits on
-  [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1).
+  ([design](../design/tillr-item-checklists.md)). All slices are unblocked after
+  [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1) was pruned under the open-question gate.
 
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([design](../design/tillr-document-dependencies-and-question-blockers.md),
   [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Tasks `ddq1`
-  (`67293339`, refactored in `2127d3a5`) and `ddq3` (`81e0a35e`) landed on trunk; waking resting or
-  `DECIDED` dependents on whole-document changes, whether answering a `blockedOn` target lifts the
-  hold immediately, whether external blockers gain a store-level clearance command, and whether
-  missing targets route to `design` or hold for the owner wait on
-  [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
-  [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
+  (`67293339`, refactored in `2127d3a5`) and `ddq3` (`81e0a35e`) landed on trunk; remaining tasks
+  are unblocked after
+  [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1)–[`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4)
+  were pruned under the open-question gate.
 
 - **Removing the design workflow's upfront `open` step**
   ([design](../design/design-workflow-open-step.md),

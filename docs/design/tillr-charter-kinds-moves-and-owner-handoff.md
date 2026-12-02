@@ -1,9 +1,9 @@
 ---
 title: "Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner"
-status: in-review
-stage: DESIGN
-updated: 2026-11-30
-next: "Rule OQ-CK1, OQ-CK2, and OQ-CK3 to release the held build tasks ck1–ck5 in tillr-charter-kinds-moves-and-owner-handoff-plan.md, and review D-CK1 to D-CK6 in the Decision Ledger."
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
+next: "Build tasks ck1–ck5 in tillr-charter-kinds-moves-and-owner-handoff-plan.md (OQ-CK1–OQ-CK3 pruned under the open-question gate as standard charter-engine architecture; owner may overturn any row)."
 depends-on:
   - tillr-core-and-git-landing.md
   - tillr-idea-pipeline.md
@@ -26,17 +26,17 @@ vantage:
 
 # Two item kinds in one charter, recorded decision moves, and hook handoffs to the owner
 
-**Status:** Not built (`rg -n 'LifecycleFor|DefaultKind|lifecycle_run_id|settled-run' tools/` and `rg -n '\bKind\b' tools/tillr-item/item/apply.go tools/tillr-item/item/schema.go` both return nothing at `e83b81e33832`). Inherited owner rulings live in [§2](#2-governing-rulings-and-invariants); [`OQ-CK1`](#OQ-CK1), [`OQ-CK2`](#OQ-CK2), and [`OQ-CK3`](#OQ-CK3) await the owner's ruling in [Open Questions](#open-questions); [`D-CK1`](#D-CK1) through [`D-CK6`](#D-CK6) in the [Decision Ledger](#decision-ledger) are designer's decisions from a consumer request that the owner may overturn ([decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening)); and companion plan [`tillr-charter-kinds-moves-and-owner-handoff-plan.md`](./tillr-charter-kinds-moves-and-owner-handoff-plan.md) stages five build tasks (`ck1`–`ck5`), each held only on the question whose answer governs its code ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [per-step question holds](./tillr-per-step-question-holds.md)).
+**Status:** Not built (`rg -n 'LifecycleFor|DefaultKind|lifecycle_run_id|settled-run' tools/` and `rg -n '\bKind\b' tools/tillr-item/item/apply.go tools/tillr-item/item/schema.go` both return nothing at `e83b81e33832`). Inherited owner rulings live in [§2](#2-governing-rulings-and-invariants); [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3) (pruned under the open-question gate) and [`D-CK1`](#D-CK1)–[`D-CK6`](#D-CK6) in the [Decision Ledger](#decision-ledger) are designer's decisions from a consumer request that the owner may overturn ([decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening)); and companion plan [`tillr-charter-kinds-moves-and-owner-handoff-plan.md`](./tillr-charter-kinds-moves-and-owner-handoff-plan.md) stages five build tasks (`ck1`–`ck5`).
 
 > **In short.** A consuming pipeline running `completes: "hook"` hit three charter limits once real findings and bugs shared one queue: one charter declares only one flat state graph (`R3-1`), `tillr item state` refuses `--reason` and `--by` on moves between unfinished states (`R3-2`), and `complete-item` can either finish an item or decline completion (`RefusalNoOp`) without parking an unfinished draft for owner review. Adding optional `kinds` lifecycles under `version: 1` (`items.kind`), recording `--reason` and `--by` on unfinished moves (required when `transitions[].decision` is `true`), and accepting unfinished waiter/proposal handoffs on `complete-item` exit `0` resolves all three while keeping existing `version: 1` charters byte-compatible.
 
 **Why it matters.** On 2026-11-25, a consumer repository running [`tillr`](./tillr-core-and-git-landing.md) against the 2026-11-24 pack reported its two highest-priority charter gaps after real queue use (`R3-1` and `R3-2` in [What tillr changes for a consuming pipeline §7.4](./tillr-separable-parts.md#74-further-requests), left open in [§7.7 of that document](./tillr-separable-parts.md#77-questions-the-requests-leave-open)), alongside the completion-hook handoff those gaps sit beside. Without per-kind lifecycles, a `finding` can move into a `bug`-only state whenever both share one store for `blocked_by` edges and `item:<id>` pointers; without move receipts on unfinished states, owner triage moves (`awaiting-owner -> approved`) leave blank actor and reason in `item_history`; and without a handoff answer on `complete-item`, an agent run that finishes drafting a bug report either lies that the item is `finished` or declines completion and triggers repeated `RefusalNoOp` retries.
 
-**The shape.** Ground the three live code constraints in [§1](#1-what-the-tree-does-today) and the governing rulings in [§2](#2-governing-rulings-and-invariants), evaluate per-kind lifecycles versus cross-store links in [§3](#3-two-item-kinds-one-charter-versus-links-across-two-stores), evaluate move receipts versus `decision.record` rows in [§4](#4-the-owners-moves-reason-and-actor-on-the-move-versus-a-decision-record), specify `complete-item` owner/proposal handoffs and crash recovery in [§5](#5-handing-an-item-to-the-owner-from-complete-item-without-finishing-it), show exact `version: 1` charter diffs in [§6](#6-what-a-charter-file-written-today-must-change), summarize the five per-question-held build tasks in [§7](#7-build-slices), and present [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3) and [`D-CK1`](#D-CK1)–[`D-CK6`](#D-CK6) in [Open Questions](#open-questions) and the [Decision Ledger](#decision-ledger).
+**The shape.** Ground the three live code constraints in [§1](#1-what-the-tree-does-today) and the governing rulings in [§2](#2-governing-rulings-and-invariants), evaluate per-kind lifecycles versus cross-store links in [§3](#3-two-item-kinds-one-charter-versus-links-across-two-stores), evaluate move receipts versus `decision.record` rows in [§4](#4-the-owners-moves-reason-and-actor-on-the-move-versus-a-decision-record), specify `complete-item` owner/proposal handoffs and crash recovery in [§5](#5-handing-an-item-to-the-owner-from-complete-item-without-finishing-it), show exact `version: 1` charter diffs in [§6](#6-what-a-charter-file-written-today-must-change), summarize the five build tasks in [§7](#7-build-slices), and record [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3) and [`D-CK1`](#D-CK1)–[`D-CK6`](#D-CK6) in the [Decision Ledger](#decision-ledger).
 
 **Cost.** Five additive build commits (`ck1`–`ck5`) across `tools/tillr/definition`, `tools/tillr/store`, `tools/tillr/watch`, `tools/tillr-store`, `tools/tillr-item`, `tools/tillr-drain`, and `tools/tillr-view`, leaving `git-landing` and `examples/recorded-verdict` unchanged under `D-CG3`.
 
-**Start at:** [§3](#3-two-item-kinds-one-charter-versus-links-across-two-stores) through [§6](#6-what-a-charter-file-written-today-must-change) for the three tradeoffs and charter diff, then [Open Questions](#open-questions) to rule [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3).
+**Start at:** [§3](#3-two-item-kinds-one-charter-versus-links-across-two-stores) through [§6](#6-what-a-charter-file-written-today-must-change) for the three tradeoffs and charter diff, then the [Decision Ledger](#decision-ledger) for [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3).
 
 **Needs your ruling:** [`OQ-CK1`](#OQ-CK1) (per-kind lifecycles in one charter and store versus separate stores with cross-store pointers), [`OQ-CK2`](#OQ-CK2) (`reason` and `by` directly on state moves versus `decision.record` move rows), and [`OQ-CK3`](#OQ-CK3) (whether `complete-item` handoffs may target any charter-declared unfinished waiting state or only `blocked`).
 
@@ -326,62 +326,15 @@ Companion plan [`tillr-charter-kinds-moves-and-owner-handoff-plan.md`](./tillr-c
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-CK1: Should two item kinds that link to each other live as per-kind lifecycles in one charter and store, or in two stores joined by cross-store pointers?**
-
-   A consuming pipeline tracks findings and bugs that reference one another (`blocked_by` edges, `--resolves-via item:<id>`, `--waiter item:<id>`) while moving through distinct state graphs ([§3](#3-two-item-kinds-one-charter-versus-links-across-two-stores)). Today one charter declares one flat state list (`states`, `ready`, `blocked`, `closed`, `finished`, `transitions`), so sharing one SQLite store lets a finding enter a bug-only state, while splitting into two SQLite stores severs `item_edges` foreign keys and splits `tillr drain` and `tillr view waiting` in two.
-
-   - **A — Per-kind lifecycles in one charter (`kinds` in `Definition` and `kind` on `items` in one store).** Each kind declares its own state graph inside one `version: 1` charter while sharing single-store SQLite foreign-key integrity on `item_edges`, existing `item:<id>` pointers, single-pass `tillr drain` scheduling against one lane pool, one `tillr view waiting` surface, and the single-store `items.kind` model already chosen in [`D-IP1`](./tillr-idea-pipeline.md#6-decisions-and-open-questions).
-   - **B — Separate stores (one charter per store) with cross-store `store:<alias>:<id>` pointers and edges.** Each item kind lives in its own SQLite database with an independent `completes` mode and hook program, at the cost of a store-registry file, `store:<alias>:<id>` pointer syntax across CLI flags, no SQLite foreign keys across stores, and split drain loops and observatory views.
-
-   <!-- vantage: question id=OQ-CK1 leaning="A — per-kind lifecycles in one charter and one store, preserving foreign-key edges, item:<id> pointers, single-pass planning, and alignment with D-IP1." -->
-
-   _Leaning:_ A — per-kind lifecycles in one charter and one store, preserving foreign-key edges, `item:<id>` pointers, single-pass planning, and alignment with [`D-IP1`](./tillr-idea-pipeline.md#6-decisions-and-open-questions).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-CK2: Should a person's decision on a move between unfinished states be recorded as `reason` and `by` on the state move, or as a `decision.record` that names the move?**
-
-   Today `checkStateReceipt` in [`tools/tillr-item/item/finished_receipt.go`](../../tools/tillr-item/item/finished_receipt.go) refuses `--reason` and `--by` on moves between unfinished states as `flag-not-stored`, while `tillr item decision` stores standing policy rulings (`global | subsystem | items`, `active | superseded | revoked`) in the `decisions` table ([§4](#4-the-owners-moves-reason-and-actor-on-the-move-versus-a-decision-record)).
-
-   - **A — Record `reason` and `by` directly on the state move (`tillr item state --reason --by`), accepted on every state change and required when the charter transition sets `"decision": true`.** Keeps one-command atomic moves on `item.update` (where `readStateMoves` on the Item page already reads `lifecycle_by` and `lifecycle_reason`) and reserves `tillr item decision` strictly for standing policy rulings.
-   - **B — Extend `decision.record` to name the state move it authorizes, and require `--decision <id>` on `tillr item state` when `"decision": true`.** Writes every per-item triage move into the `decisions` table alongside standing rulings, requiring two writes (or a wrapper command), widening `decided_by` beyond `owner | whale`, and defining supersession rules when an item moves back.
-   - **C — Record `reason` and `by` directly on every state move as in Option A, plus an optional `--decision <id>` flag on `tillr item state` when a standing policy ruling also governs the move.** Keeps routine moves lightweight in one `item.update` event while allowing foreign-key linkage to `decisions.decision_id`.
-
-   <!-- vantage: question id=OQ-CK2 leaning="A — record reason and by directly on the state move and require them when transitions[].decision is true, keeping tillr item decision strictly for standing policy rulings." -->
-
-   _Leaning:_ A — record `reason` and `by` directly on the state move and require them when `transitions[].decision` is `true`, keeping `tillr item decision` strictly for standing policy rulings (Option C's `--decision` flag remains an additive extension if later needed).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-CK3: When `complete-item` hands an item and proposal to the owner without finishing it, may it target any charter-declared unfinished waiting state, or only the charter's `blocked` role state?**
-
-   When an agent run finishes drafting a proposal whose next step belongs to the owner, declining completion (`"complete": false`) triggers `RefusalNoOp` retries while naming a `finished` state prematurely satisfies `blocked_by` dependents and demands `owner-only` criterion verdicts ([§5](#5-handing-an-item-to-the-owner-from-complete-item-without-finishing-it)). Under both options below, an exit-`0` handoff requires `"waiter"` (such as `"owner"`) and a non-blank `"reason"` (plus optional `"proposal"` pointer), omits `--require-verdicts` until the item later finishes, and records `--settled-run <run_id>` so crash recovery never re-runs the hook.
-
-   - **A — Either the charter's `blocked` state or any charter-declared unfinished state (`!= ready`, `!= closed`) allowed by a non-decision transition from the item's current state.** Simple charters use `"blocked"` with zero state additions, while multi-stage charters can declare `"awaiting-owner"` so proposal review has its own outgoing `"decision": true` moves distinct from generic dependency or environment blocks.
-   - **B — Only the charter's `blocked` role state.** Every non-finished `complete-item` handoff parks the item in `"blocked"` with `"waiter": "owner"`, `"reason"`, and optional `"proposal"`, and any other unfinished state on `complete-item` exit `0` faults.
-
-   <!-- vantage: question id=OQ-CK3 leaning="A — allow either blocked or any charter-declared unfinished non-ready, non-closed state when waiter and reason are supplied, so simple charters need no new state and multi-stage charters can separate awaiting-owner from generic blocks." -->
-
-   _Leaning:_ A — allow either `blocked` or any charter-declared unfinished non-`ready`, non-`closed` state when `waiter` and `reason` are supplied, so simple charters need no new state and multi-stage charters can separate `awaiting-owner` from generic blocks.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Every row in this ledger is a **designer's decision** written in response to the 2026-11-25 consumer request without new words from the owner, and **the owner may overturn** any of them ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)). Inherited owner rulings remain owned by their home ledgers and are cited in [§2](#2-governing-rulings-and-invariants).
+Every row in this ledger is a **designer's decision** written in response to the 2026-11-25 consumer request without new words from the owner, and **the owner may overturn** any of them ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)). [`OQ-CK1`](#OQ-CK1)–[`OQ-CK3`](#OQ-CK3) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard charter-engine architecture. Inherited owner rulings remain owned by their home ledgers and are cited in [§2](#2-governing-rulings-and-invariants).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-CK1"></a>[`OQ-CK1`](#OQ-CK1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard charter/store architecture; owner may overturn).** Model multiple item kinds as per-kind lifecycles in one charter and one SQLite store (`kinds` in `Definition`, `kind` on `items`; Option A). | 2026-12-02, designer | [§3.2](#32-recommendation-and-designer-specification-d-ck1-d-ck2) | No (`ck1`–`ck3` unblocked) |
+| <a id="OQ-CK2"></a>[`OQ-CK2`](#OQ-CK2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard state-transition architecture; owner may overturn).** Record `reason` and `by` directly on state moves (`tillr item state --reason --by`), required when `transitions[].decision` is `true`, keeping `tillr item decision` for standing policy rulings (Option A). | 2026-12-02, designer | [§4.2](#42-recommendation-and-designer-specification-d-ck3) | No (`ck4` unblocked) |
+| <a id="OQ-CK3"></a>[`OQ-CK3`](#OQ-CK3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard charter-hook architecture; owner may overturn).** Allow `complete-item` owner handoffs to target either `blocked` or any charter-declared unfinished non-`ready`, non-`closed` state when `waiter` and `reason` are supplied (Option A). | 2026-12-02, designer | [§5](#5-handing-an-item-to-the-owner-from-complete-item-without-finishing-it) | No (`ck5` unblocked) |
 | <a id="D-CK1"></a>[`D-CK1`](#D-CK1) | **Designer's decision; the owner may overturn this.** Contingent on [`OQ-CK1`](#OQ-CK1) Option A, introduce `Lifecycle` (`States`, `Ready`, `Blocked`, `Closed`, `Finished`, `Transitions`) in `tools/tillr/definition/definition.go`, add optional `kinds` (`^[a-z][a-z0-9-]*$`) and `default_kind` with `LifecycleFor(kind)` lookup and `ForReader` deep-cloning, extend `checkJSONKeys` to validate boolean and map fields, enforce cross-kind role consistency (`Ready`, `Blocked`, `Closed`, `IsFinished`) on shared state names plus a shared `closed` state for `charter.closed` watch rules, and project unioned states/finished sets in `tools/tillr/watch/`. **Rejected:** separate SQLite stores with `store:<alias>:<id>` cross-store pointers; partial field-by-field inheritance inside `kinds.<k>`. | 2026-11-26 (refreshed 2026-11-30), designer | [§3.2](#32-recommendation-and-designer-specification-d-ck1-d-ck2), [`OQ-CK1`](#OQ-CK1) | No (`ck1`) |
 | <a id="D-CK2"></a>[`D-CK2`](#D-CK2) | **Designer's decision; the owner may overturn this.** Contingent on [`OQ-CK1`](#OQ-CK1) Option A, register `items.kind TEXT NOT NULL DEFAULT ''` (`store.SchemaVersion = 7`), validate `item.record.payload.kind` against `Definition.Kinds` and `DefaultKind` on `apply` (`kind-not-declared`, `kind-required`, `kind-unknown`), forbid mutating a non-empty `items.kind` (`kind-immutable`), check `(item_id, kind, state)` in `definition.Set` (`*OccupiedStatesError`), and thread `LifecycleFor(kind)` through `tillr-item`, `tillr-drain`, `tillr-view`, and `tillr/watch` (`item.kind`). | 2026-11-26 (refreshed 2026-11-30), designer | [§3.2](#32-recommendation-and-designer-specification-d-ck1-d-ck2), [`OQ-CK1`](#OQ-CK1) | No (`ck2`, `ck3`) |
 | <a id="D-CK3"></a>[`D-CK3`](#D-CK3) | **Designer's decision; the owner may overturn this.** Contingent on [`OQ-CK2`](#OQ-CK2) Option A (or C), add `Decision bool` (`"decision": true`) on charter `Transition` (matching moves via `TransitionFor(from, to)` rather than struct equality and refusing `"decision": true` into `closed` as `decision-on-closed-transition`), accept and record `--reason` and `--by` on every state change (`from != to`), require both non-blank when `Decision` is `true` (`transition-reason-missing`, `transition-actor-missing`), and project `last_decision` on `tillr item show`. **Rejected:** storing routine per-item triage moves as rows in `decisions`. | 2026-11-26 (refreshed 2026-11-30), designer | [§4.2](#42-recommendation-and-designer-specification-d-ck3), [`OQ-CK2`](#OQ-CK2) | No (`ck4`) |

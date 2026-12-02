@@ -1,7 +1,7 @@
 ---
 title: "A working method one run finds reaches later runs before they hold on the same tool"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -309,64 +309,15 @@ Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step quest
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-WM1: When a worker lands an item and reports a working method, how should it become active and reach `config/tillr/working-methods.md`?**
-
-   Lane A lands its item using an offline install and reports that recipe, while Lane B is queued right behind it in the same hour. Activating the note immediately saves Lane B a failed run, while committing to `config/tillr/working-methods.md` changes a tracked repository file.
-
-   - **A — Live immediately after Lane A lands, and queue a tracked-file update.** Sibling runs get the recipe at once, and one small item commits it to `config/tillr/working-methods.md` in lasting repository words.
-   - **B — Live in the store after Lane A lands; operator or you promote to `config/tillr/working-methods.md`.** Same-hour runs get the recipe immediately, `tillr view status` counts unpromoted notes, and nothing commits to Git without promotion.
-   - **C — Saved as a candidate only until promoted into `config/tillr/working-methods.md`.** No worker note enters another brief until you, the operator, or `design` promotes it; unattended same-hour siblings still hit the obstacle.
-
-   <!-- vantage: question id=OQ-WM1 leaning="B (live in the store after a landed run, promoted to config/tillr/working-methods.md by operator or owner) — stops same-hour $4 sibling holds immediately using a recipe proved by a landed commit, without queueing unattended commits to a tracked config file." -->
-
-   _Leaning:_ **B** (live in the store after a landed run, promoted to `config/tillr/working-methods.md` by operator or owner) — stops same-hour $4 sibling holds immediately using a recipe proved by a landed commit, without queueing unattended commits to a tracked repository file.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-WM2: Which cold worker briefs should include active working methods by default?**
-
-   Active recipes are capped at `2 KiB` total (`<= 600` bytes per note), and an unseen method still answers a matching `OBSTACLE: tooling` before any hold. Choosing which cold briefs include active notes trades a small prompt cost on every run against one failed build attempt before an obstacle answer.
-
-   - **A — Every cold brief whose paths overlap the note (plus repository-wide notes).** Unrelated items get repository-wide recipes (such as an offline package install) on their first try, costing up to `2 KiB` per brief when notes exist.
-   - **B — Cold briefs from the same parent only, plus reactive `OBSTACLE: tooling` answers for others.** Sibling slices get the recipe up front; unrelated items carry zero extra prompt text unless they hit the tooling obstacle.
-   - **C — Reactive `OBSTACLE: tooling` answers only.** Every cold brief stays untouched; any run hitting the tool gets the recipe in its obstacle answer instead of holding.
-
-   <!-- vantage: question id=OQ-WM2 leaning="A (every cold brief matching paths or repository-wide, capped at 2 KiB) — in the 2026-11-28 incident sibling lanes often work independent items in the same build environment, and 100-300 tokens up front is far cheaper than a failed build turn." -->
-
-   _Leaning:_ **A** (every cold brief matching paths or repository-wide, capped at `2 KiB`) — sibling lanes in one workspace share the same build environment even when their items share no parent, and a few hundred tokens up front costs far less than a failed build turn.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-WM3: When a worker already has a recorded method in its brief and still hits `OBSTACLE: tooling` on that command, what should happen to that method for other items?**
-
-   The failing run escalates once to `defect-<hash>` instead of looping. Meanwhile, other queued items may still match that recorded method while `defect-<hash>` is open.
-
-   - **A — Demote unpromoted store notes at once; keep tracked Git notes active with a contested warning until `defect-<hash>` lands.** One bad worker run never silently turns off a tracked rule in `config/tillr/working-methods.md`, while unpromoted store notes stop spreading immediately.
-   - **B — Quarantine both store and tracked notes from new briefs until `defect-<hash>` updates or clears them.** Sibling lanes stop receiving a broken recipe immediately, even if one worker misapplied a valid tracked note.
-   - **C — Keep both active until `defect-<hash>` lands or someone runs `retire`.** Sibling lanes keep receiving the recipe until the repair lands, risking repeated failed attempts if the environment shifted.
-
-   <!-- vantage: question id=OQ-WM3 leaning="A (demote unpromoted store notes immediately; keep tracked notes active with a contested warning until the defect fix or operator updates Git) — respects tracked files as authoritative while cutting off unreviewed store notes on the first counterexample." -->
-
-   _Leaning:_ **A** (demote unpromoted store notes immediately; keep tracked notes active with a contested warning until the defect fix or operator updates Git) — respects tracked files as authoritative while cutting off unreviewed store notes on the first counterexample.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), zero owner rulings are claimed in this document, and every row `D-WM1` through `D-WM6` below is **the designer's decision (from an operator request), not an owner ruling**, which the owner may overturn. [`OQ-WM1`](#OQ-WM1), [`OQ-WM2`](#OQ-WM2), and [`OQ-WM3`](#OQ-WM3) enter this ledger only when closed with the owner's dated words verbatim.
+Per [`decision-provenance-review.md` Section 6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), zero owner rulings are claimed in this document, and every row `D-WM1`–`D-WM6` plus [`OQ-WM1`](#OQ-WM1)–[`OQ-WM3`](#OQ-WM3) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard working-method caching engineering) is **the designer's decision (from an operator request), not an owner ruling**, which the owner may overturn.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-WM1"></a>[`OQ-WM1`](#OQ-WM1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard working-method caching engineering; owner may overturn).** Activate worker-reported working methods in the store immediately after the reporting run lands, and let the operator or owner promote them to `config/tillr/working-methods.md` (Option B). | 2026-12-02, designer | [§2.2](#22-who-may-write-a-method-and-when-it-becomes-live-d-wm2) | No |
+| <a id="OQ-WM2"></a>[`OQ-WM2`](#OQ-WM2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard brief-injection engineering; owner may overturn).** Include active working methods matching overlapping paths or repository-wide in cold worker briefs, capped at `2 KiB` (Option A). | 2026-12-02, designer | [§4](#4-which-later-briefs-include-a-recorded-method) | No |
+| <a id="OQ-WM3"></a>[`OQ-WM3`](#OQ-WM3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard cache-invalidation engineering; owner may overturn).** On a repeat `OBSTACLE: tooling` from an informed worker, demote unpromoted store notes immediately and keep tracked Git notes active with a contested warning until the defect fix or operator updates Git (Option A). | 2026-12-02, designer | [§6](#6-retiring-wrong-or-stale-methods) | No |
 | <a id="D-WM1"></a>[`D-WM1`](#D-WM1) | **Designer's decision (from an operator request); the owner may overturn this.** Store durable working methods in a tracked Markdown file (`[working_methods] file` in `.tillr.toml`, default `config/tillr/working-methods.md`) carrying zero item or run IDs ([`OQ-PR1`](../tillr/decision-provenance-review.md#decision-ledger)), project tracked sections into `.tillr/state.db` (`working_methods`) on `tillr item sync`, and bridge same-hour worker discoveries via `origin = 'run-staged'` rows with private `(source_item_id, source_run_id)` provenance in `working_method_reports` and unpromoted counts on `tillr view status` and Observatory. **Rejected:** store-only persistence or tracked-only sharing without same-hour staging. | 2026-11-30, designer, from an operator request | [§2.1](#21-tracked-repository-file-paired-with-store-projection-d-wm1) | No |
 | <a id="D-WM2"></a>[`D-WM2`](#D-WM2) | **Designer's decision (from an operator request); the owner may overturn this.** Accept worker-reported `working_methods` on suspending `land` and `no_change` offers and `WORKING-METHODS:` JSON blocks before `RESULT: done` on footer runs (alongside Git edits and `tillr drain method record|promote`), settled single-writer by `tillr-drain` (`tools/tillr-drain/internal/workingmethods/`, `// tillr-arch: layer=0`, zero new `Loop` fields or mutexes) **only after** the reporting run's candidate passes verification and the gate and lands (or `no_change` verifies); workers never edit `config/tillr/working-methods.md` unasked or touch `.tillr/`. **Rejected:** lane-side `.tillr/` writes, unasked edits in build diffs, or activating notes from failed runs. | 2026-11-30, designer, from an operator request | [§2.2](#22-who-may-write-a-method-and-when-it-becomes-live-d-wm2) | No |
 | <a id="D-WM3"></a>[`D-WM3`](#D-WM3) | **Designer's decision (from an operator request); the owner may overturn this.** Enforce per-note bounds (`method_key` `1..64` ASCII bytes, `summary` `<= 120`B, `commands` `1..8`, `paths` `0..16`, `symptom` `<= 160`B, `recipe` `<= 600`B and `<= 8` lines, `retire_when` `<= 200`B, max `3` per run, rejecting item/run IDs and scratch paths), deduplicate on `method_key` and normalized `(commands, recipe)`, cap rendered `### Recorded working methods` in `{{METHOD}}` at `2048`B (summarizing overflow to one-line index items with `drain.working-methods-over-budget`), escape with `quoteBriefLines` + `braceLiteralCount`, and record `working_method_deliveries` per staged run. | 2026-11-30, designer, from an operator request | [§3](#3-keeping-notes-small-deduplicated-and-safe-to-render), [§4](#4-which-later-briefs-include-a-recorded-method) | No |
