@@ -1,7 +1,7 @@
 ---
 title: "Implementation plan: green-trunk worker notifications and bounded rebase"
-status: accepted
-stage: DECIDED
+status: implemented
+stage: BUILT
 planning-actions: none
 tags:
   - tillr
@@ -11,7 +11,7 @@ tags:
   - rebase
   - plan
 summary: "Decomposes docs/design/tillr-green-trunk-worker-rebase.md into five self-contained build tasks: a preventative lane git-rebase shim (wr1, landed in edea0bec) and four unblocked tasks (wr2–wr5) covering trunk-green.json, lane-rebase, adapter turn-gap hooks, and multi-node rebase after OQ-WR1 through OQ-WR3 settled on Option A."
-next: "Dispatch Tasks wr2 through wr5 in dependency order (Task wr1 landed in edea0bec; zero open questions remain)."
+next: "none — all tasks (wr1–wr5) built and verified."
 depends-on:
   - tillr-green-trunk-worker-rebase.md
 ---
@@ -20,7 +20,7 @@ depends-on:
 
 **Status:** 2026-12-02. Companion implementation plan for [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md). Task [`wr1`](#task-wr1-prevent-raw-worker-git-rebase-onto-trunk-in-lane-shims) landed in `edea0bec`; Tasks [`wr2`](#task-wr2-write-monotonic-trunk-greenjson-and-take-in-green-repairs-before-the-gate) through [`wr5`](#task-wr5-rebase-between-sequential-nodes-map-nodebasesha-and-graduate-the-design) carry zero open-question holds (`Waits on questions: none`) after [`OQ-WR1`](./tillr-green-trunk-worker-rebase.md#OQ-WR1), [`OQ-WR2`](./tillr-green-trunk-worker-rebase.md#OQ-WR2), and [`OQ-WR3`](./tillr-green-trunk-worker-rebase.md#OQ-WR3) settled on Option A under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents).
 
-**Design stamped at:** `3580b99bf3dd9c4e36d5ad98d79f57c924061511`
+**Design stamped at:** `d72368f86a5af7bab782c192dac4992f437d768b`
 
 **Owner rulings vs. designer decisions.** Inherited owner rulings live in [`landing-principles.md`](./landing-principles.md), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR24`](../reference/gate.md#D-GR24), [`D-GR55`](../reference/gate.md#D-GR55), [`D-FG1`](../reference/gate.md#D-FG1)), and [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md) (`R-GP1`, `R-GP2`). [`OQ-WR1`](./tillr-green-trunk-worker-rebase.md#OQ-WR1) through [`OQ-WR3`](./tillr-green-trunk-worker-rebase.md#OQ-WR3) settled on Option A in the parent design's [Decision Ledger](./tillr-green-trunk-worker-rebase.md#decision-ledger) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), so Tasks `wr2` through `wr5` carry zero open-question holds. Every concrete mechanism in [`D-WR1`](./tillr-green-trunk-worker-rebase.md#D-WR1) through [`D-WR8`](./tillr-green-trunk-worker-rebase.md#D-WR8), [`OQ-WR1`](./tillr-green-trunk-worker-rebase.md#OQ-WR1)–[`OQ-WR3`](./tillr-green-trunk-worker-rebase.md#OQ-WR3) Option A, and every task boundary (`wr1` through `wr5`), package layout, JSON schema, dependency edge, and criterion in this companion plan is a **designer's decision that the owner may overturn**.
 

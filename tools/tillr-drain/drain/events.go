@@ -30,7 +30,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}

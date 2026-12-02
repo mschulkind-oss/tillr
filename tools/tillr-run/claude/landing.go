@@ -501,7 +501,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 	}
 	curTitle := currentItemTitle(briefPath)
 
-	effectiveBase := run.ResolveEffectiveBase(req.DurableDir, req.BaseSHA)
+	effectiveBase := run.ResolveEffectiveNodeBase(req.DurableDir, req.BaseSHA)
 
 	if req.Tool == "surface_work" {
 		calls, err := readSurfaceWorkCalls(req.DurableDir)

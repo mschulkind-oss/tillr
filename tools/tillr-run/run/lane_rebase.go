@@ -22,16 +22,17 @@ type LaneRebaseOptions struct {
 
 // LaneRebaseResult is the structured outcome of `tillr-run lane-rebase`.
 type LaneRebaseResult struct {
-	Status             string   `json:"status"`
-	StagedBaseSHA      string   `json:"staged_base_sha"`
-	PreviousBaseSHA    string   `json:"previous_base_sha"`
-	EffectiveBaseSHA   string   `json:"effective_base_sha"`
-	RebasedFromHead    string   `json:"rebased_from_head"`
-	RebasedToHead      string   `json:"rebased_to_head"`
-	TrunkGreenSeq      int      `json:"trunk_green_seq"`
-	ConflictingPaths   []string `json:"conflicting_paths,omitempty"`
-	ConflictingCommits []string `json:"conflicting_commits,omitempty"`
-	Message            string   `json:"message"`
+	Status               string   `json:"status"`
+	StagedBaseSHA        string   `json:"staged_base_sha"`
+	PreviousBaseSHA      string   `json:"previous_base_sha"`
+	EffectiveBaseSHA     string   `json:"effective_base_sha"`
+	EffectiveNodeBaseSHA string   `json:"effective_node_base_sha,omitempty"`
+	RebasedFromHead      string   `json:"rebased_from_head"`
+	RebasedToHead        string   `json:"rebased_to_head"`
+	TrunkGreenSeq        int      `json:"trunk_green_seq"`
+	ConflictingPaths     []string `json:"conflicting_paths,omitempty"`
+	ConflictingCommits   []string `json:"conflicting_commits,omitempty"`
+	Message              string   `json:"message"`
 }
 
 type trunkGreenFile struct {
@@ -45,7 +46,7 @@ type trunkGreenFile struct {
 // target_sha using --autostash, and atomically records rebased-base.json in
 // run.DurableDir.
 func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, error) {
-	worktree, laneDir, durableDir, stagedBase, err := resolveLaneRebasePaths(opts)
+	worktree, laneDir, durableDir, stagedBase, stagedNodeBase, err := resolveLaneRebasePaths(opts)
 	if err != nil {
 		return LaneRebaseResult{}, err
 	}
@@ -53,11 +54,6 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	// Parallel writer fan-out guard (D-GP16).
 	if filepath.Base(filepath.Dir(filepath.Dir(worktree))) == "nodes" {
 		return LaneRebaseResult{}, Usagef("lane-rebase is disabled inside parallel per-node checkouts")
-	}
-
-	// Sequential multi-node guard (NodeBaseSHA != ItemBaseSHA deferred to wr5).
-	if err := checkSingleNodeBase(laneDir); err != nil {
-		return LaneRebaseResult{}, err
 	}
 
 	tg, err := readLaneTrunkGreen(laneDir)
@@ -71,6 +67,10 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 	effectiveBase := ResolveEffectiveBase(durableDir, stagedBase)
 	if effectiveBase == "" {
 		return LaneRebaseResult{}, Usagef("staged base SHA is required (TILLR_GOAL_BASE or --base)")
+	}
+	effectiveNodeBase := ResolveEffectiveNodeBase(durableDir, stagedNodeBase)
+	if effectiveNodeBase == "" {
+		effectiveNodeBase = effectiveBase
 	}
 	if tg.TargetSHA == effectiveBase {
 		return LaneRebaseResult{}, Externalf("trunk-green.json target_sha (%s) is already the effective base", shortSHA(tg.TargetSHA))
@@ -89,49 +89,89 @@ func LaneRebase(ctx context.Context, opts LaneRebaseOptions) (LaneRebaseResult, 
 		return LaneRebaseResult{}, err
 	}
 
+	multiNode := effectiveNodeBase != effectiveBase
+	var nodeAncestors []string
+	if multiNode {
+		if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveBase, effectiveNodeBase); err != nil {
+			return LaneRebaseResult{}, Externalf("item base %s is not an ancestor of node base %s", shortSHA(effectiveBase), shortSHA(effectiveNodeBase))
+		}
+		if _, err := gitOut(ctx, gitBin, worktree, "merge-base", "--is-ancestor", effectiveNodeBase, "HEAD"); err != nil {
+			return LaneRebaseResult{}, Externalf("node base %s is not an ancestor of HEAD", shortSHA(effectiveNodeBase))
+		}
+		if out, err := gitOut(ctx, gitBin, worktree, "rev-list", "--reverse", effectiveBase+".."+effectiveNodeBase); err == nil && out != "" {
+			for _, line := range strings.Split(out, "\n") {
+				if sha := strings.TrimSpace(line); sha != "" {
+					nodeAncestors = append(nodeAncestors, sha)
+				}
+			}
+		}
+	}
+
 	origHead, err := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return LaneRebaseResult{}, Externalf("reading HEAD: %v", err)
 	}
 
-	_, rebaseErr := gitOut(ctx, gitBin, worktree, "rebase", "--autostash", "--onto", tg.TargetSHA, effectiveBase)
+	var rebaseErr error
+	var rewriteMapPath string
+	if multiNode {
+		var hooksDir string
+		hooksDir, rewriteMapPath, err = createScratchPostRewriteHook(durableDir)
+		if err != nil {
+			return LaneRebaseResult{}, Externalf("creating scratch post-rewrite hook: %v", err)
+		}
+		defer os.RemoveAll(hooksDir)
+		_, rebaseErr = gitOut(ctx, gitBin, worktree, "-c", "core.hooksPath="+hooksDir, "rebase", "--autostash", "--onto", tg.TargetSHA, effectiveBase)
+	} else {
+		_, rebaseErr = gitOut(ctx, gitBin, worktree, "rebase", "--autostash", "--onto", tg.TargetSHA, effectiveBase)
+	}
 	if rebaseErr == nil {
 		newHead, err := gitOut(ctx, gitBin, worktree, "rev-parse", "--verify", "HEAD")
 		if err != nil {
 			return LaneRebaseResult{}, Externalf("reading rebased HEAD: %v", err)
 		}
+		var newNodeBase string
+		if multiNode {
+			newNodeBase, err = resolveMappedNodeBase(rewriteMapPath, effectiveNodeBase, nodeAncestors, tg.TargetSHA)
+			if err != nil {
+				return LaneRebaseResult{}, Externalf("mapping NodeBaseSHA %s: %v", shortSHA(effectiveNodeBase), err)
+			}
+		}
 		rb := RebasedBase{
-			StagedBaseSHA:    stagedBase,
-			PreviousBaseSHA:  effectiveBase,
-			EffectiveBaseSHA: tg.TargetSHA,
-			RebasedFromHead:  origHead,
-			RebasedToHead:    newHead,
-			TrunkGreenSeq:    tg.Seq,
+			StagedBaseSHA:        stagedBase,
+			PreviousBaseSHA:      effectiveBase,
+			EffectiveBaseSHA:     tg.TargetSHA,
+			EffectiveNodeBaseSHA: newNodeBase,
+			RebasedFromHead:      origHead,
+			RebasedToHead:        newHead,
+			TrunkGreenSeq:        tg.Seq,
 		}
 		if err := WriteRebasedBaseAtomic(durableDir, rb); err != nil {
 			return LaneRebaseResult{}, Externalf("writing %s: %v", RebasedBaseFile, err)
 		}
 		if newHead == tg.TargetSHA {
 			return LaneRebaseResult{
-				Status:           "superseded",
-				StagedBaseSHA:    stagedBase,
-				PreviousBaseSHA:  effectiveBase,
-				EffectiveBaseSHA: tg.TargetSHA,
-				RebasedFromHead:  origHead,
-				RebasedToHead:    newHead,
-				TrunkGreenSeq:    tg.Seq,
-				Message:          fmt.Sprintf("target_sha %s already contains every committed change from %s..%s (orig_head %s); base advanced to %s", shortSHA(tg.TargetSHA), shortSHA(effectiveBase), shortSHA(origHead), shortSHA(origHead), shortSHA(tg.TargetSHA)),
+				Status:               "superseded",
+				StagedBaseSHA:        stagedBase,
+				PreviousBaseSHA:      effectiveBase,
+				EffectiveBaseSHA:     tg.TargetSHA,
+				EffectiveNodeBaseSHA: newNodeBase,
+				RebasedFromHead:      origHead,
+				RebasedToHead:        newHead,
+				TrunkGreenSeq:        tg.Seq,
+				Message:              fmt.Sprintf("target_sha %s already contains every committed change from %s..%s (orig_head %s); base advanced to %s", shortSHA(tg.TargetSHA), shortSHA(effectiveBase), shortSHA(origHead), shortSHA(origHead), shortSHA(tg.TargetSHA)),
 			}, nil
 		}
 		return LaneRebaseResult{
-			Status:           "rebased",
-			StagedBaseSHA:    stagedBase,
-			PreviousBaseSHA:  effectiveBase,
-			EffectiveBaseSHA: tg.TargetSHA,
-			RebasedFromHead:  origHead,
-			RebasedToHead:    newHead,
-			TrunkGreenSeq:    tg.Seq,
-			Message:          fmt.Sprintf("rebased %s..%s onto %s (new HEAD %s)", shortSHA(effectiveBase), shortSHA(origHead), shortSHA(tg.TargetSHA), shortSHA(newHead)),
+			Status:               "rebased",
+			StagedBaseSHA:        stagedBase,
+			PreviousBaseSHA:      effectiveBase,
+			EffectiveBaseSHA:     tg.TargetSHA,
+			EffectiveNodeBaseSHA: newNodeBase,
+			RebasedFromHead:      origHead,
+			RebasedToHead:        newHead,
+			TrunkGreenSeq:        tg.Seq,
+			Message:              fmt.Sprintf("rebased %s..%s onto %s (new HEAD %s)", shortSHA(effectiveBase), shortSHA(origHead), shortSHA(tg.TargetSHA), shortSHA(newHead)),
 		}, nil
 	}
 
@@ -239,7 +279,7 @@ func reconcileOntoTarget(ctx context.Context, gitBin, worktree, durableDir, stag
 	}, nil
 }
 
-func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableDir, stagedBase string, err error) {
+func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableDir, stagedBase, stagedNodeBase string, err error) {
 	worktree = strings.TrimSpace(opts.Worktree)
 	if worktree == "" {
 		worktree = strings.TrimSpace(os.Getenv("TILLR_TARGET_DIR"))
@@ -247,12 +287,12 @@ func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableD
 	if worktree == "" {
 		worktree, err = os.Getwd()
 		if err != nil {
-			return "", "", "", "", err
+			return "", "", "", "", "", err
 		}
 	}
 	worktree, err = filepath.Abs(worktree)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", err
 	}
 
 	durableDir = strings.TrimSpace(opts.DurableDir)
@@ -263,11 +303,11 @@ func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableD
 		durableDir = strings.TrimSpace(os.Getenv("TILLR_SCRATCH_DIR"))
 	}
 	if durableDir == "" {
-		return "", "", "", "", Usagef("run durable directory is required (YOLO_DURABLE_DIR or --durable-dir)")
+		return "", "", "", "", "", Usagef("run durable directory is required (YOLO_DURABLE_DIR or --durable-dir)")
 	}
 	durableDir, err = filepath.Abs(durableDir)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", err
 	}
 
 	laneDir = strings.TrimSpace(opts.LaneDir)
@@ -290,29 +330,73 @@ func resolveLaneRebasePaths(opts LaneRebaseOptions) (worktree, laneDir, durableD
 	}
 	laneDir, err = filepath.Abs(laneDir)
 	if err != nil {
-		return "", "", "", "", err
+		return "", "", "", "", "", err
 	}
 
 	stagedBase = strings.TrimSpace(opts.StagedBase)
 	if stagedBase == "" {
-		stagedBase = strings.TrimSpace(os.Getenv("TILLR_GOAL_BASE"))
+		stagedBase = readTrimmedFile(filepath.Join(laneDir, "item_base_sha"))
 	}
 	if stagedBase == "" {
-		stagedBase = readTrimmedFile(filepath.Join(laneDir, "item_base_sha"))
+		stagedBase = strings.TrimSpace(os.Getenv("TILLR_GOAL_BASE"))
 	}
 	if stagedBase == "" {
 		stagedBase = readTrimmedFile(filepath.Join(laneDir, "base_sha"))
 	}
-	return worktree, laneDir, durableDir, stagedBase, nil
+
+	stagedNodeBase = readTrimmedFile(filepath.Join(laneDir, "base_sha"))
+	if stagedNodeBase == "" {
+		stagedNodeBase = strings.TrimSpace(os.Getenv("TILLR_GOAL_BASE"))
+	}
+	if stagedNodeBase == "" {
+		stagedNodeBase = stagedBase
+	}
+	return worktree, laneDir, durableDir, stagedBase, stagedNodeBase, nil
 }
 
-func checkSingleNodeBase(laneDir string) error {
-	baseSHA := readTrimmedFile(filepath.Join(laneDir, "base_sha"))
-	itemBaseSHA := readTrimmedFile(filepath.Join(laneDir, "item_base_sha"))
-	if baseSHA != "" && itemBaseSHA != "" && baseSHA != itemBaseSHA {
-		return Usagef("lane-rebase is deferred to the node boundary when NodeBaseSHA (%s) differs from ItemBaseSHA (%s)", shortSHA(baseSHA), shortSHA(itemBaseSHA))
+func createScratchPostRewriteHook(durableDir string) (hooksDir, mapPath string, err error) {
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		return "", "", err
 	}
-	return nil
+	hooksDir, err = os.MkdirTemp(durableDir, "lane-rebase-hooks-*")
+	if err != nil {
+		return "", "", err
+	}
+	mapPath = filepath.Join(hooksDir, "rewrite-map")
+	quotedMap := "'" + strings.ReplaceAll(mapPath, "'", "'\\''") + "'"
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"rebase\" ]; then\n\tcat >> %s\nfi\n", quotedMap)
+	hookPath := filepath.Join(hooksDir, "post-rewrite")
+	if err := os.WriteFile(hookPath, []byte(script), 0o755); err != nil {
+		_ = os.RemoveAll(hooksDir)
+		return "", "", err
+	}
+	return hooksDir, mapPath, nil
+}
+
+func resolveMappedNodeBase(rewriteMapPath, oldNodeBase string, nodeAncestors []string, targetSHA string) (string, error) {
+	raw, err := os.ReadFile(rewriteMapPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return targetSHA, nil
+		}
+		return "", err
+	}
+	mapping := make(map[string]string)
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			mapping[fields[0]] = fields[1]
+		}
+	}
+	if mapped := mapping[oldNodeBase]; mapped != "" {
+		return mapped, nil
+	}
+	for i := len(nodeAncestors) - 1; i >= 0; i-- {
+		if mapped := mapping[nodeAncestors[i]]; mapped != "" {
+			return mapped, nil
+		}
+	}
+	return targetSHA, nil
 }
 
 func readLaneTrunkGreen(laneDir string) (trunkGreenFile, error) {

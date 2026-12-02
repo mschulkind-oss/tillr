@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -229,5 +231,306 @@ func TestPreRebaseRepairedTrunkTrunkGreenSupersessionSettlesAlreadyOnTrunk(t *te
 	})
 	if state != StateResolvedElsewhere {
 		t.Fatalf("item state = %q, want %q\n%s", state, StateResolvedElsewhere, report.String())
+	}
+}
+
+func TestStageDispatchesBetweenNodeRebaseTrunkGreen(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+	wf := &Workflow{
+		Name: "two-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece1.txt"}}},
+			{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+		},
+	}
+	laneDir := l.laneDirPath(c.LaneID)
+	target := l.laneTarget(c.LaneID)
+
+	// Node 0 commits piece1.txt on oldBase.
+	writeForkFile(t, filepath.Join(target, "piece1.txt"), "piece 1\n")
+	runGit(t, target, "add", "piece1.txt")
+	runGit(t, target, "commit", "-qm", "feat: piece 1")
+	p1Head := runGit(t, target, "rev-parse", "HEAD")
+
+	// Trunk advances with a non-conflicting commit and trunk-green.json records green-advanced.
+	writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")
+	runGit(t, f.root, "add", "trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk repair")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: oldBase,
+		TargetSHA:     targetSHA,
+		GreenSHA:      targetSHA,
+		UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	// Stage sequential node 1 (piece2) on the primary item worktree.
+	d := Decision{
+		Action:         ActionDispatch,
+		ItemID:         c.ItemID,
+		LaneID:         c.LaneID,
+		Workflow:       wf,
+		NodeIndex:      1,
+		NodeBaseSHA:    p1Head,
+		NodeStartRunID: c.RunID,
+		Attempt:        1,
+		RunRequest: &run.Request{
+			RunID:      c.RunID,
+			ItemID:     c.ItemID,
+			LaneID:     c.LaneID,
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+	l.cfg.Stage = &LaneStager{
+		Root:     f.root,
+		Store:    l.cfg.Store,
+		LaneRoot: l.cfg.LaneRoot,
+		Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+		Now:      l.cfg.Now,
+	}
+
+	staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches: %v\n%s", err, report.String())
+	}
+	if len(staged) != 1 {
+		t.Fatalf("staged = %d, want 1\n%s", len(staged), report.String())
+	}
+	newHead := runGit(t, target, "rev-parse", "HEAD")
+	if staged[0].NodeBaseSHA != newHead || newHead == p1Head || newHead == targetSHA {
+		t.Fatalf("staged NodeBaseSHA = %s (HEAD=%s), want rebased C1' distinct from %s and %s", staged[0].NodeBaseSHA, newHead, p1Head, targetSHA)
+	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+	}
+	if got := l.laneFile(c.LaneID, BaseSHAFile); got != newHead {
+		t.Fatalf("BaseSHAFile = %s, want %s", got, newHead)
+	}
+	briefRaw, err := os.ReadFile(filepath.Join(laneDir, BriefFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	brief := string(briefRaw)
+	if !strings.Contains(brief, "- **Base sha:** "+newHead) {
+		t.Fatalf("brief missing updated Base sha %s:\n%s", newHead, brief)
+	}
+	if !strings.Contains(brief, "Base advanced:") {
+		t.Fatalf("brief missing Base advanced note:\n%s", brief)
+	}
+}
+
+func TestStageDispatchesBetweenNodeRebaseConflictRoutesUncounted(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, report := ordinaryCandidateFixture(t)
+
+	wf := &Workflow{
+		Name: "two-piece", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "piece1", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"base.txt"}}},
+			{ID: "piece2", Kind: "agent", Seat: "build", Access: "write", WriteScope: WorkflowScope{Paths: []string{"piece2.txt"}}},
+		},
+	}
+	laneDir := l.laneDirPath(c.LaneID)
+	target := l.laneTarget(c.LaneID)
+
+	// Node 0 modifies base.txt conflictingly with trunk.
+	writeForkFile(t, filepath.Join(target, "base.txt"), "node 0 edit\n")
+	runGit(t, target, "add", "base.txt")
+	runGit(t, target, "commit", "-qm", "feat: conflicting node 0")
+	p1Head := runGit(t, target, "rev-parse", "HEAD")
+
+	// Ensure RunDir(c.RunID) has session_id and item_base_sha + dispatchStartedKind for conflictFix.
+	runDir := RunDir(f.root, c.RunID)
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), oldBase+"\n")
+	writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+
+	writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk conflicting edit\n")
+	runGit(t, f.root, "add", "base.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk edit")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:          trunkgreen.StateCheckRepairedOnTip,
+		StagedBaseSHA:  oldBase,
+		TargetSHA:      targetSHA,
+		RepairedChecks: []string{"go-test-tillr-drain"},
+		UpdatedAt:      time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	d := Decision{
+		Action:         ActionDispatch,
+		ItemID:         c.ItemID,
+		LaneID:         c.LaneID,
+		Workflow:       wf,
+		NodeIndex:      1,
+		NodeBaseSHA:    p1Head,
+		NodeStartRunID: c.RunID,
+		Attempt:        1,
+		RunRequest: &run.Request{
+			RunID:      "run-" + c.ItemID + "-a1-n2",
+			ItemID:     c.ItemID,
+			LaneID:     c.LaneID,
+			Backend:    "fixture",
+			WorkingDir: WorktreeDir,
+			Command:    []string{"true"},
+		},
+	}
+
+	staged, err := l.stageDispatches(ctx, []Decision{d}, targetSHA, &LoopResult{})
+	if err != nil {
+		t.Fatalf("stageDispatches conflict: %v\n%s", err, report.String())
+	}
+	if len(staged) != 0 {
+		t.Fatalf("expected 0 staged decisions on conflict, got %d", len(staged))
+	}
+	// Rebase must be cleanly aborted (no rebase-merge).
+	rebaseMergePath := runGit(t, target, "rev-parse", "--git-path", "rebase-merge")
+	if !filepath.IsAbs(rebaseMergePath) {
+		rebaseMergePath = filepath.Join(target, rebaseMergePath)
+	}
+	if _, statErr := os.Stat(rebaseMergePath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected no rebase-merge dir after abort at %s (err=%v)", rebaseMergePath, statErr)
+	}
+	var conflicts int
+	fixtureRead(t, f, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=? AND payload LIKE '%"evidence":"conflict:paths=base.txt,hunks=%'`, RefusalKind, c.RunID).Scan(&conflicts)
+	})
+	if conflicts == 0 {
+		t.Fatalf("no conflict refusal recorded for %s:\n%s", c.RunID, report.String())
+	}
+}
+
+func TestStageDispatchesSkipsMidFanOutUntilJoinFinishes(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, _ := ordinaryCandidateFixture(t)
+
+	wf := &Workflow{
+		Name: "fanout", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "p1", Kind: "agent", Seat: "build", Access: "write"},
+			{ID: "join", Kind: "join", Access: "write"},
+		},
+	}
+	laneDir := l.laneDirPath(c.LaneID)
+	writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")
+	runGit(t, f.root, "add", "trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: oldBase,
+		TargetSHA:     targetSHA,
+		GreenSHA:      targetSHA,
+		UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	// Parallel per-node checkout decision must be skipped.
+	dNode := Decision{
+		ItemID: c.ItemID, LaneID: c.LaneID, Workflow: wf, NodeIndex: 1,
+		RunRequest: &run.Request{RunID: "run-n1", ItemID: c.ItemID, LaneID: c.LaneID, WorkingDir: "nodes/p1/worktree"},
+	}
+	if handled, err := l.betweenNodeRebaseTrunkGreen(ctx, &dNode, nil, targetSHA, &LoopResult{}); err != nil || handled {
+		t.Fatalf("node checkout: handled=%v err=%v", handled, err)
+	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != oldBase {
+		t.Fatalf("ItemBaseSHAFile changed during fan-out: %s, want %s", got, oldBase)
+	}
+
+	// Join stage itself must be skipped until join finishes.
+	dJoin := Decision{
+		ItemID: c.ItemID, LaneID: c.LaneID, Workflow: wf, NodeIndex: 1,
+		RunRequest: &run.Request{RunID: "run-join", ItemID: c.ItemID, LaneID: c.LaneID, WorkingDir: WorktreeDir},
+	}
+	if handled, err := l.betweenNodeRebaseTrunkGreen(ctx, &dJoin, nil, targetSHA, &LoopResult{}); err != nil || handled {
+		t.Fatalf("join stage: handled=%v err=%v", handled, err)
+	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != oldBase {
+		t.Fatalf("ItemBaseSHAFile changed before join: %s, want %s", got, oldBase)
+	}
+}
+
+func TestMidNodeLaneRebasePreservesExactNodeWriteScope(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, c, oldBase, _ := ordinaryCandidateFixture(t)
+
+	laneDir := l.laneDirPath(c.LaneID)
+	target := l.laneTarget(c.LaneID)
+
+	// Advance trunk and record trunk-green.json.
+	writeForkFile(t, filepath.Join(f.root, "trunk.txt"), "trunk\n")
+	runGit(t, f.root, "add", "trunk.txt")
+	runGit(t, f.root, "commit", "-qm", "fix: trunk")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, wrote, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: oldBase,
+		TargetSHA:     targetSHA,
+		GreenSHA:      targetSHA,
+		UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+	}); err != nil || !wrote {
+		t.Fatalf("WriteMonotonic: wrote=%v err=%v", wrote, err)
+	}
+
+	// Simulate rebased lane where node 1 committed node1.txt (Ck') and node 2 committed node2.txt (HEAD).
+	runGit(t, target, "reset", "--hard", targetSHA)
+	writeForkFile(t, filepath.Join(target, "node1.txt"), "node 1\n")
+	runGit(t, target, "add", "node1.txt")
+	runGit(t, target, "commit", "-qm", "feat: node 1")
+	ckPrime := runGit(t, target, "rev-parse", "HEAD")
+
+	writeForkFile(t, filepath.Join(target, "node2.txt"), "node 2\n")
+	runGit(t, target, "add", "node2.txt")
+	runGit(t, target, "commit", "-qm", "feat: node 2")
+	headPrime := runGit(t, target, "rev-parse", "HEAD")
+
+	durableDir := run.DurableDir(laneDir, c.RunID)
+	if err := os.MkdirAll(durableDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rbRaw, _ := json.Marshal(trunkgreen.RebasedBase{
+		StagedBaseSHA:        oldBase,
+		PreviousBaseSHA:      oldBase,
+		EffectiveBaseSHA:     targetSHA,
+		EffectiveNodeBaseSHA: ckPrime,
+		RebasedFromHead:      headPrime,
+		RebasedToHead:        headPrime,
+		TrunkGreenSeq:        1,
+	})
+	writeForkFile(t, filepath.Join(durableDir, trunkgreen.RebasedBaseFile), string(rbRaw)+"\n")
+
+	if _, err := l.settleRebasedBase(ctx, c.LaneID, c.ItemID, c.RunID, targetSHA, time.Now().UTC()); err != nil {
+		t.Fatalf("settleRebasedBase: %v", err)
+	}
+	settledNodeBase := l.laneFile(c.LaneID, BaseSHAFile)
+	if settledNodeBase != ckPrime {
+		t.Fatalf("BaseSHAFile = %s, want Ck' %s", settledNodeBase, ckPrime)
+	}
+	if got := l.laneFile(c.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+	}
+
+	fencePath := filepath.Join(laneDir, FenceFile)
+	writeForkFile(t, fencePath, "node2.txt\n")
+	escape, _, err := l.changeFenceEscapeAt(ctx, Candidate{
+		ItemID: c.ItemID, LaneID: c.LaneID, RunID: c.RunID, Worktree: target,
+		BaseSHA: settledNodeBase, HeadSHA: headPrime,
+	}, fencePath, false)
+	if err != nil || escape != "" {
+		t.Fatalf("expected clean node write_scope check on Ck'..HEAD, got escape=%q err=%v", escape, err)
 	}
 }

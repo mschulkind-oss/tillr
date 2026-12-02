@@ -74,7 +74,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 			return msg, true
 		}
 
-		effectiveBase := run.ResolveEffectiveBase(ec.DurableDir, ec.BaseSHA)
+		effectiveBase := run.ResolveEffectiveNodeBase(ec.DurableDir, ec.BaseSHA)
 		// Landing write run in call-suspends mode.
 		var (
 			head  string
@@ -122,7 +122,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 	}
 
 	// Footer mode.
-	effectiveBase := run.ResolveEffectiveBase(ec.DurableDir, ec.BaseSHA)
+	effectiveBase := run.ResolveEffectiveNodeBase(ec.DurableDir, ec.BaseSHA)
 	if !ec.NonLanding && !ec.ReadOnly && effectiveBase != "" && ec.WorkDir != "" {
 		head, _ := claude.HeadOf(ec.WorkDir)
 		dirty, _ := claude.DirtyPaths(ec.WorkDir)

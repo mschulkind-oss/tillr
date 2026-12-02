@@ -99,3 +99,20 @@ func ResolveEffectiveBase(durableDir, fallbackBase string) string {
 	}
 	return strings.TrimSpace(fallbackBase)
 }
+
+// ResolveEffectiveNodeBase returns effective_node_base_sha from
+// <durableDir>/rebased-base.json when present and non-empty, falling back to
+// effective_base_sha, and then to fallbackBase.
+func ResolveEffectiveNodeBase(durableDir, fallbackBase string) string {
+	rb, ok, err := ReadRebasedBase(durableDir)
+	if err != nil || !ok {
+		return strings.TrimSpace(fallbackBase)
+	}
+	if sha := strings.TrimSpace(rb.EffectiveNodeBaseSHA); sha != "" {
+		return sha
+	}
+	if sha := strings.TrimSpace(rb.EffectiveBaseSHA); sha != "" {
+		return sha
+	}
+	return strings.TrimSpace(fallbackBase)
+}

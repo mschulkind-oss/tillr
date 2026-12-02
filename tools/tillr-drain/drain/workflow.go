@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -743,6 +744,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 	}
+	if !l.nonLanding && d.LaneID != "" && d.RunRequest != nil && !strings.HasPrefix(d.RunRequest.WorkingDir, "nodes/") {
+		if rb, ok, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID)); ok && rb.EffectiveBaseSHA != "" {
+			mainSHA, _ := l.revParse(ctx, l.cfg.Root, l.trunkRef())
+			if _, err := l.settleRebasedBase(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC()); err != nil {
+				return true, err
+			}
+		}
+	}
 	stagedBase := l.laneBase(d.LaneID)
 	if stagedBase != "" {
 		base = stagedBase
@@ -809,6 +818,13 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, err
 		}
 		nodeBase = d.NodeBaseSHA
+		if !l.nonLanding && d.LaneID != "" && !strings.HasPrefix(d.RunRequest.WorkingDir, "nodes/") {
+			if rb, ok, _ := trunkgreen.ReadRebasedBase(run.DurableDir(l.laneDirPath(d.LaneID), rec.RunID)); ok && rb.EffectiveBaseSHA != "" {
+				if laneNodeBase := l.laneFile(d.LaneID, BaseSHAFile); laneNodeBase != "" {
+					nodeBase = laneNodeBase
+				}
+			}
+		}
 		if nodeBase == "" {
 			nodeBase = l.laneBase(d.LaneID)
 			if nodeBase == "" {

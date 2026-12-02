@@ -33,13 +33,14 @@ type RebasedBase struct {
 
 // RebasedBaseSettlement summarizes the verification and base-file update for a run.
 type RebasedBaseSettlement struct {
-	Present          bool
-	Advanced         bool
-	PreviousBaseSHA  string
-	EffectiveBaseSHA string
-	RebasedFromHead  string
-	TrunkGreenSeq    int
-	Reconciled       bool
+	Present              bool
+	Advanced             bool
+	PreviousBaseSHA      string
+	EffectiveBaseSHA     string
+	EffectiveNodeBaseSHA string
+	RebasedFromHead      string
+	TrunkGreenSeq        int
+	Reconciled           bool
 }
 
 // ReadRebasedBase reads <durableDir>/rebased-base.json. Returns (RebasedBase{}, false, nil) when absent.
@@ -111,6 +112,21 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of HEAD", RebasedBaseFile, eff)
 	}
 
+	nodeEff := strings.TrimSpace(rb.EffectiveNodeBaseSHA)
+	if nodeEff == "" {
+		nodeEff = eff
+	} else if nodeEff != eff {
+		if !gitObjectExists(ctx, worktree, nodeEff+"^{commit}") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_node_base_sha %s is not a valid commit", RebasedBaseFile, nodeEff)
+		}
+		if !isAncestor(ctx, worktree, eff, nodeEff) {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of effective_node_base_sha %s", RebasedBaseFile, eff, nodeEff)
+		}
+		if !isAncestor(ctx, worktree, nodeEff, "HEAD") {
+			return RebasedBaseSettlement{}, fmt.Errorf("%s effective_node_base_sha %s is not an ancestor of HEAD", RebasedBaseFile, nodeEff)
+		}
+	}
+
 	curBase := readTrimmed(filepath.Join(laneDir, baseSHAFile))
 	curItemBase := readTrimmed(filepath.Join(laneDir, itemBaseSHAFile))
 	prev := curItemBase
@@ -124,32 +140,35 @@ func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableD
 		prev = staged
 	}
 
-	advanced := curBase != eff || curItemBase != eff
+	advanced := curBase != nodeEff || curItemBase != eff
 	if advanced {
-		for _, name := range []string{baseSHAFile, itemBaseSHAFile} {
-			if err := writeAtomic(laneDir, name, []byte(eff+"\n")); err != nil {
-				return RebasedBaseSettlement{}, err
-			}
+		if err := writeAtomic(laneDir, baseSHAFile, []byte(nodeEff+"\n")); err != nil {
+			return RebasedBaseSettlement{}, err
+		}
+		if err := writeAtomic(laneDir, itemBaseSHAFile, []byte(eff+"\n")); err != nil {
+			return RebasedBaseSettlement{}, err
 		}
 		if runDir != "" {
 			if info, statErr := os.Stat(runDir); statErr == nil && info.IsDir() {
-				for _, name := range []string{baseSHAFile, itemBaseSHAFile} {
-					if err := writeAtomic(runDir, name, []byte(eff+"\n")); err != nil {
-						return RebasedBaseSettlement{}, err
-					}
+				if err := writeAtomic(runDir, baseSHAFile, []byte(nodeEff+"\n")); err != nil {
+					return RebasedBaseSettlement{}, err
+				}
+				if err := writeAtomic(runDir, itemBaseSHAFile, []byte(eff+"\n")); err != nil {
+					return RebasedBaseSettlement{}, err
 				}
 			}
 		}
 	}
 
 	return RebasedBaseSettlement{
-		Present:          true,
-		Advanced:         advanced,
-		PreviousBaseSHA:  prev,
-		EffectiveBaseSHA: eff,
-		RebasedFromHead:  strings.TrimSpace(rb.RebasedFromHead),
-		TrunkGreenSeq:    rb.TrunkGreenSeq,
-		Reconciled:       rb.Reconciled,
+		Present:              true,
+		Advanced:             advanced,
+		PreviousBaseSHA:      prev,
+		EffectiveBaseSHA:     eff,
+		EffectiveNodeBaseSHA: nodeEff,
+		RebasedFromHead:      strings.TrimSpace(rb.RebasedFromHead),
+		TrunkGreenSeq:        rb.TrunkGreenSeq,
+		Reconciled:           rb.Reconciled,
 	}, nil
 }
 

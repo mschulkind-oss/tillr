@@ -2598,6 +2598,18 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			// on a cold lane, before the judge can prepare its own inputs.
 			// A split-part taking the donor whole also needs the donor candidate
 			// staged onto the lane before its evaluator runs.
+			if !l.nonLanding && decision.Workflow != nil && decision.NodeIndex > 0 && !decision.WorkflowRestart && len(decision.ReusedNodes) == 0 && !decision.FreshNodeStage {
+				handled, rebaseErr := l.betweenNodeRebaseTrunkGreen(ctx, &decision, nil, mainSHA, result)
+				if rebaseErr != nil {
+					if holdErr := l.holdStageFailed(ctx, decision, "between-node rebase", rebaseErr); holdErr != nil {
+						return nil, holdErr
+					}
+					continue
+				}
+				if handled {
+					continue
+				}
+			}
 			staged = append(staged, decision)
 			continue
 		}
@@ -2961,6 +2973,19 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					if itemBase, baseErr := l.pendingItemBase(ctx, request.ItemID); baseErr == nil && itemBase != "" {
 						spec.ItemBaseSHA = itemBase
 					}
+				}
+			}
+			if decision.Workflow != nil && decision.NodeIndex > 0 && len(decision.Parallel) == 0 && !strings.HasPrefix(request.WorkingDir, "nodes/") && !joinStage(decision) &&
+				decision.BlockConflict == nil && decision.ConflictID == "" && decision.DesignContinuationFrom == "" && len(decision.LeftUndone) == 0 && decision.SplitDonor == nil && !decision.FreshNodeStage {
+				handled, rebaseErr := l.betweenNodeRebaseTrunkGreen(ctx, &decision, &spec, mainSHA, result)
+				if rebaseErr != nil {
+					if holdErr := failStage("between-node rebase", rebaseErr); holdErr != nil {
+						return nil, holdErr
+					}
+					continue
+				}
+				if handled {
+					continue
 				}
 			}
 		}

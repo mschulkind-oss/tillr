@@ -534,3 +534,128 @@ func (l *Loop) unmergedReports(ctx context.Context, candidate Candidate) []strin
 	}
 	return reports
 }
+
+// betweenNodeRebaseTrunkGreen linearly rebases an unapplied actionable
+// <lane>/trunk-green.json target between sequential workflow nodes on the primary
+// item worktree. If the rebase conflicts, it aborts cleanly, pins the worktree head
+// via preserveWork, and routes the conflict uncounted via conflictFix (returning
+// handled=true).
+func (l *Loop) betweenNodeRebaseTrunkGreen(ctx context.Context, decision *Decision, spec *StageSpec, mainSHA string, result *LoopResult) (bool, error) {
+	if l.nonLanding || l.cfg.Root == "" || l.cfg.LaneRoot == "" || decision == nil || decision.LaneID == "" || decision.Workflow == nil || decision.NodeIndex <= 0 {
+		return false, nil
+	}
+	if IsTrunkFixer(decision.ItemID) || IsRemoteSyncItem(decision.ItemID) || l.laneForkTarget(decision.LaneID) != "" {
+		return false, nil
+	}
+	if len(decision.Parallel) > 0 || joinStage(*decision) {
+		return false, nil
+	}
+	if decision.RunRequest != nil && strings.HasPrefix(decision.RunRequest.WorkingDir, "nodes/") {
+		return false, nil
+	}
+	laneDir := l.laneDirPath(decision.LaneID)
+	tg, hasTG, tgErr := trunkgreen.Read(laneDir)
+	if tgErr != nil || !hasTG {
+		return false, tgErr
+	}
+	if (tg.State != trunkgreen.StateGreenAdvanced && tg.State != trunkgreen.StateCheckRepairedOnTip) || tg.TargetSHA == "" {
+		return false, nil
+	}
+	itemBase := l.laneFile(decision.LaneID, ItemBaseSHAFile)
+	if itemBase == "" {
+		itemBase = l.laneFile(decision.LaneID, BaseSHAFile)
+	}
+	if itemBase == "" || tg.TargetSHA == itemBase {
+		return false, nil
+	}
+	if mainSHA == "" {
+		var err error
+		mainSHA, err = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+		if err != nil || mainSHA == "" {
+			return false, err
+		}
+	}
+	afterBase, err := lanepool.ContainsCommit(ctx, l.cfg.Root, itemBase, tg.TargetSHA)
+	if err != nil || !afterBase {
+		return false, err
+	}
+	onMain, err := lanepool.ContainsCommit(ctx, l.cfg.Root, tg.TargetSHA, mainSHA)
+	if err != nil || !onMain {
+		return false, err
+	}
+	worktree := l.laneTarget(decision.LaneID)
+	headBefore, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return false, err
+	}
+	prevRunID := decision.NodeStartRunID
+	if spec != nil && spec.PreviousRunID != "" {
+		prevRunID = spec.PreviousRunID
+	}
+	cand := Candidate{
+		ItemID:   decision.ItemID,
+		LaneID:   decision.LaneID,
+		RunID:    prevRunID,
+		Worktree: worktree,
+		BaseSHA:  itemBase,
+		HeadSHA:  headBefore,
+		Workflow: decision.workflowRef(),
+	}
+	if err := l.restoreCandidateLane(ctx, cand, headBefore); err != nil {
+		return false, err
+	}
+	rebase := func() error {
+		_, err := l.git(ctx, worktree, "rebase", "--onto", tg.TargetSHA, itemBase)
+		if err != nil && boundary.IsIndexLockError(err) {
+			_, _ = l.git(ctx, worktree, "rebase", "--abort")
+		}
+		return err
+	}
+	if err := l.withLaneIndexLock(ctx, cand, rebase); err != nil {
+		conflictErr := l.abortCandidateRebase(ctx, cand, tg.TargetSHA, err)
+		c := asCandidateRebaseConflict(conflictErr)
+		if c == nil || l.cfg.Store == "" {
+			return false, conflictErr
+		}
+		if prevRunID != "" {
+			if pErr := l.preserveWork(ctx, decision.LaneID, prevRunID, "between-node rebase conflict"); pErr != nil {
+				return false, pErr
+			}
+		}
+		if _, _, cfErr := l.conflictFix(ctx, cand, LandOutcome{Result: LandSquashConflict, ConflictPaths: c.Reports}, result, &PassTiming{}); cfErr != nil {
+			return false, cfErr
+		}
+		return true, nil
+	}
+	newHead, err := l.revParse(ctx, worktree, "HEAD")
+	if err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, ItemBaseSHAFile), []byte(tg.TargetSHA+"\n"), 0o644); err != nil {
+		return false, Externalf("recording lane %s's item base: %v", decision.LaneID, err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(newHead+"\n"), 0o644); err != nil {
+		return false, Externalf("recording lane %s's node base: %v", decision.LaneID, err)
+	}
+	if prevRunID != "" {
+		runDir := RunDir(l.cfg.Root, prevRunID)
+		if info, statErr := os.Stat(runDir); statErr == nil && info.IsDir() {
+			if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(tg.TargetSHA+"\n"), 0o644); err != nil {
+				return false, Externalf("recording run %s's item base: %v", prevRunID, err)
+			}
+			if err := os.WriteFile(filepath.Join(runDir, BaseSHAFile), []byte(newHead+"\n"), 0o644); err != nil {
+				return false, Externalf("recording run %s's node base: %v", prevRunID, err)
+			}
+		}
+	}
+	decision.NodeBaseSHA = newHead
+	if spec != nil {
+		spec.ItemBaseSHA = tg.TargetSHA
+		spec.BaseSHA = newHead
+		spec.BaseAdvanceNote = fmt.Sprintf("Base advanced: rebased prior node work from %s onto %s (%s) before staging this node; node base is %s.",
+			shortSHA(itemBase), shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
+	}
+	l.reportf("loop: rebased %s between nodes onto %s (%s, node base %s)\n",
+		decision.ItemID, shortSHA(tg.TargetSHA), tg.State, shortSHA(newHead))
+	return false, nil
+}

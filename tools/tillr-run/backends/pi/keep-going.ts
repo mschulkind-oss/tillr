@@ -35,6 +35,8 @@ export function resolveEffectiveBase(durable: string | undefined, fallbackBase: 
 	if (durable) {
 		try {
 			const raw = JSON.parse(readFileSync(join(durable, "rebased-base.json"), "utf8"));
+			const nodeSha = typeof raw?.effective_node_base_sha === "string" ? raw.effective_node_base_sha.trim() : "";
+			if (nodeSha) return nodeSha;
 			const sha = typeof raw?.effective_base_sha === "string" ? raw.effective_base_sha.trim() : "";
 			if (sha) return sha;
 		} catch {

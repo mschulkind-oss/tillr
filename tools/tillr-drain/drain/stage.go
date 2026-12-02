@@ -236,7 +236,8 @@ type StageSpec struct {
 	// TrunkRedNotice carries open trunk-fixer notices when staging a non-fixer run
 	// while the trunk is red (OQ-GP7), so the worker does not spend its run on a failure
 	// it did not cause.
-	TrunkRedNotice string
+	TrunkRedNotice  string
+	BaseAdvanceNote string
 	// AllowsNoChange is true on a single-worker@v1 work run or a planned-build@v1 plan run.
 	AllowsNoChange bool
 }
@@ -808,6 +809,13 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			earlier += "\n\n" + trunkNotice
 		} else {
 			earlier = trunkNotice
+		}
+	}
+	if spec.BaseAdvanceNote != "" {
+		if earlier != "" {
+			earlier += "\n\n" + spec.BaseAdvanceNote
+		} else {
+			earlier = spec.BaseAdvanceNote
 		}
 	}
 	capability := run.EndingFooter

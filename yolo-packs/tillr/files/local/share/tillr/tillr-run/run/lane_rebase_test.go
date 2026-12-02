@@ -238,3 +238,101 @@ func TestLaneRebaseRejectsForgedOrNonTrunkTargets(t *testing.T) {
 		t.Fatal("expected refusal for unknown commit")
 	}
 }
+
+func TestLaneRebaseMultiNodeMapsNodeBaseSHA(t *testing.T) {
+	root, laneDir, worktree, durableDir, itemBase := setupLaneRebaseRepo(t)
+
+	// Node 1 commits C1 on top of itemBase.
+	writeFile(t, filepath.Join(worktree, "node1.txt"), "node 1\n")
+	runGit(t, worktree, "add", "node1.txt")
+	runGit(t, worktree, "commit", "-m", "node 1 work")
+	c1 := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+
+	// Stage node 2 with base_sha = C1 (NodeBaseSHA) and item_base_sha = itemBase.
+	writeFile(t, filepath.Join(laneDir, "base_sha"), c1+"\n")
+	writeFile(t, filepath.Join(laneDir, "item_base_sha"), itemBase+"\n")
+	t.Setenv("TILLR_GOAL_BASE", c1)
+
+	// Node 2 commits C2 on top of C1.
+	writeFile(t, filepath.Join(worktree, "node2.txt"), "node 2\n")
+	runGit(t, worktree, "add", "node2.txt")
+	runGit(t, worktree, "commit", "-m", "node 2 work")
+	c2 := strings.TrimSpace(runGit(t, worktree, "rev-parse", "HEAD"))
+
+	// Advance main with a non-conflicting commit and write trunk-green.json.
+	writeFile(t, filepath.Join(root, "trunk.txt"), "trunk\n")
+	runGit(t, root, "add", "trunk.txt")
+	runGit(t, root, "commit", "-m", "trunk advance")
+	targetSHA := strings.TrimSpace(runGit(t, root, "rev-parse", "HEAD"))
+	writeTrunkGreenJSON(t, laneDir, itemBase, targetSHA, 4)
+
+	refsBefore := strings.TrimSpace(runGit(t, root, "for-each-ref", "--format=%(refname)"))
+
+	res, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase multi-node: %v", err)
+	}
+	if res.Status != "rebased" {
+		t.Fatalf("status = %q, want rebased (%+v)", res.Status, res)
+	}
+	if res.StagedBaseSHA != itemBase {
+		t.Fatalf("StagedBaseSHA = %s, want %s", res.StagedBaseSHA, itemBase)
+	}
+	if res.EffectiveBaseSHA != targetSHA {
+		t.Fatalf("EffectiveBaseSHA = %s, want %s", res.EffectiveBaseSHA, targetSHA)
+	}
+	if res.EffectiveNodeBaseSHA == "" || res.EffectiveNodeBaseSHA == c1 || res.EffectiveNodeBaseSHA == targetSHA || res.EffectiveNodeBaseSHA == res.RebasedToHead {
+		t.Fatalf("EffectiveNodeBaseSHA = %q, want distinct rewritten C1' between %s and %s", res.EffectiveNodeBaseSHA, targetSHA, res.RebasedToHead)
+	}
+	if res.RebasedFromHead != c2 {
+		t.Fatalf("RebasedFromHead = %s, want %s", res.RebasedFromHead, c2)
+	}
+
+	// Verify C1' only contains node1.txt relative to targetSHA, and C1'..HEAD only contains node2.txt.
+	node1Diff := strings.TrimSpace(runGit(t, worktree, "diff", "--name-only", targetSHA+".."+res.EffectiveNodeBaseSHA))
+	if node1Diff != "node1.txt" {
+		t.Fatalf("targetSHA..Ck' diff = %q, want node1.txt", node1Diff)
+	}
+	node2Diff := strings.TrimSpace(runGit(t, worktree, "diff", "--name-only", res.EffectiveNodeBaseSHA+"..HEAD"))
+	if node2Diff != "node2.txt" {
+		t.Fatalf("Ck'..HEAD diff = %q, want node2.txt", node2Diff)
+	}
+
+	// Verify zero refs were written into .git/refs/.
+	refsAfter := strings.TrimSpace(runGit(t, root, "for-each-ref", "--format=%(refname)"))
+	if refsAfter != refsBefore {
+		t.Fatalf(".git/refs changed:\nbefore:\n%s\nafter:\n%s", refsBefore, refsAfter)
+	}
+
+	// Verify rebased-base.json and ResolveEffectiveNodeBase / ResolveEffectiveBase.
+	rb, ok, err := ReadRebasedBase(durableDir)
+	if err != nil || !ok || rb.EffectiveNodeBaseSHA != res.EffectiveNodeBaseSHA || rb.EffectiveBaseSHA != targetSHA {
+		t.Fatalf("unexpected rebased-base.json: ok=%v err=%v rb=%+v", ok, err, rb)
+	}
+	if got := ResolveEffectiveNodeBase(durableDir, c1); got != res.EffectiveNodeBaseSHA {
+		t.Fatalf("ResolveEffectiveNodeBase = %s, want %s", got, res.EffectiveNodeBaseSHA)
+	}
+	if got := ResolveEffectiveBase(durableDir, itemBase); got != targetSHA {
+		t.Fatalf("ResolveEffectiveBase = %s, want %s", got, targetSHA)
+	}
+}
+
+func TestLaneRebaseRefusesParallelNodeCheckout(t *testing.T) {
+	root, laneDir, _, durableDir, baseSHA := setupLaneRebaseRepo(t)
+	nodeWT := filepath.Join(laneDir, "nodes", "piece-1", "worktree")
+	runGit(t, root, "worktree", "add", "-b", "lane/item-1-piece-1", nodeWT, baseSHA)
+
+	_, err := LaneRebase(context.Background(), LaneRebaseOptions{
+		Worktree:   nodeWT,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: baseSHA,
+	})
+	if err == nil || !strings.Contains(err.Error(), "disabled inside parallel per-node checkouts") {
+		t.Fatalf("expected D-GP16 parallel checkout refusal, got %v", err)
+	}
+}
