@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -303,48 +304,13 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 			fmt.Fprintln(stderr, "tillr watch:", wrapped)
 			return code
 		}
-		var s *store.Store
-		if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-			var err error
-			s, err = store.OpenMigrated(ctx, storePath, append(openOpts[:len(openOpts):len(openOpts)], store.WithPrivateConnections())...)
-			return err
-		}); timedOut {
-			code, err := timeoutWait(out, waitOpts)
-			if err != nil {
-				return fail(err)
-			}
-			return code
-		} else if err != nil {
-			return failWaitStore(err)
-		}
-		defer s.Close()
-		e := watch.Evaluator{Store: s, Rules: rules, Root: root}
-		if hooks != nil && hooks.clock != nil {
-			e.Clock = hooks.clock
-		}
-		if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-			return e.CheckRules(ctx)
-		}); timedOut {
-			code, err := timeoutWait(out, waitOpts)
-			if err != nil {
-				return fail(err)
-			}
-			return code
-		} else if err != nil {
-			if strings.HasPrefix(err.Error(), "rule ") {
-				return fail(asUsage(err))
-			}
-			return failWaitStore(err)
-		}
-		attachment, err := attach(storePath, owner)
-		if err != nil {
-			return fail(err)
-		}
-		defer attachment.Close()
-		// Confirm before evaluating or printing any rule diagnostics.
-		if set["seen-through"] {
+		var installedPath string
+		code := func() int {
+			var s *store.Store
 			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-				return e.Seen(ctx, owner, cursor)
+				var err error
+				s, err = store.OpenMigrated(ctx, storePath, append(openOpts[:len(openOpts):len(openOpts)], store.WithPrivateConnections())...)
+				return err
 			}); timedOut {
 				code, err := timeoutWait(out, waitOpts)
 				if err != nil {
@@ -352,19 +318,74 @@ func runWithWaitHooks(ctx context.Context, args []string, out, stderr io.Writer,
 				}
 				return code
 			} else if err != nil {
-				if strings.Contains(err.Error(), "seen cursor") {
+				return failWaitStore(err)
+			}
+			defer s.Close()
+			e := watch.Evaluator{Store: s, Rules: rules, Root: root}
+			if hooks != nil && hooks.clock != nil {
+				e.Clock = hooks.clock
+			}
+			if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+				return e.CheckRules(ctx)
+			}); timedOut {
+				code, err := timeoutWait(out, waitOpts)
+				if err != nil {
+					return fail(err)
+				}
+				return code
+			} else if err != nil {
+				if strings.HasPrefix(err.Error(), "rule ") {
 					return fail(asUsage(err))
 				}
 				return failWaitStore(err)
 			}
-		}
-		code, err := wait(ctx, e, waitOpts, out, stderr)
-		if err != nil {
-			fmt.Fprintln(stderr, "tillr watch:", err)
-			if code != 0 {
-				return code
+			attachment, err := attach(storePath, owner)
+			if err != nil {
+				return fail(err)
 			}
-			return record.ExitInternal
+			defer attachment.Close()
+			// Confirm before evaluating or printing any rule diagnostics.
+			if set["seen-through"] {
+				if timedOut, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+					return e.Seen(ctx, owner, cursor)
+				}); timedOut {
+					code, err := timeoutWait(out, waitOpts)
+					if err != nil {
+						return fail(err)
+					}
+					return code
+				} else if err != nil {
+					if strings.Contains(err.Error(), "seen cursor") {
+						return fail(asUsage(err))
+					}
+					return failWaitStore(err)
+				}
+			}
+			code, err := wait(ctx, e, waitOpts, out, stderr)
+			var reexec *reexecBuildError
+			if errors.As(err, &reexec) {
+				installedPath = reexec.installedPath
+				return 0
+			}
+			if err != nil {
+				fmt.Fprintln(stderr, "tillr watch:", err)
+				if code != 0 {
+					return code
+				}
+				return record.ExitInternal
+			}
+			return code
+		}()
+		if installedPath != "" {
+			code, err := reexecWait(installedPath, waitOpts, out)
+			if err != nil {
+				fmt.Fprintln(stderr, "tillr watch:", err)
+				if code != 0 {
+					return code
+				}
+				return record.ExitInternal
+			}
+			return code
 		}
 		return code
 	}

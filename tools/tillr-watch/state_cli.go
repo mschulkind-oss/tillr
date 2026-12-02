@@ -450,51 +450,71 @@ func runStateWait(ctx context.Context, p stateFace, src watch.ObservationSource,
 		fmt.Fprintln(stderr, "tillr watch:", wrapped)
 		return code
 	}
-	var st *watch.SQLiteState
-	if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error {
-		var err error
-		st, err = watch.OpenSQLiteState(ctx, p.path)
-		return err
-	}); expired {
-		return timedOut()
-	} else if err != nil {
-		return failWait(err)
-	}
-	defer st.Close()
-	opts.watchPath = resolveStatePath(p.path)
-	e := watch.Evaluator{State: st, Source: src, Rules: p.rules, Root: p.root}
-	if hooks != nil && hooks.clock != nil {
-		e.Clock = hooks.clock
-	}
-	if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.CheckRules(ctx) }); expired {
-		return timedOut()
-	} else if err != nil {
-		return fail(err)
-	}
-	attachment, err := attach(opts.watchPath, p.owner)
-	if err != nil {
-		return fail(err)
-	}
-	defer attachment.Close()
-	if p.seenThrough {
-		if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.Seen(ctx, p.owner, p.cursor) }); expired {
+	var installedPath string
+	code := func() int {
+		var st *watch.SQLiteState
+		if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error {
+			var err error
+			st, err = watch.OpenSQLiteState(ctx, p.path)
+			return err
+		}); expired {
 			return timedOut()
 		} else if err != nil {
-			return fail(seenFailure(err))
+			return failWait(err)
 		}
-		// The confirmation may have retired a --once watch, which no later
-		// evaluation in this run may read.
-		if e.Rules, err = withAgentWatchRules(ctx, p.path, e.Rules); err != nil {
+		defer st.Close()
+		opts.watchPath = resolveStatePath(p.path)
+		e := watch.Evaluator{State: st, Source: src, Rules: p.rules, Root: p.root}
+		if hooks != nil && hooks.clock != nil {
+			e.Clock = hooks.clock
+		}
+		if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.CheckRules(ctx) }); expired {
+			return timedOut()
+		} else if err != nil {
 			return fail(err)
 		}
-	}
-	code, err := wait(ctx, e, opts, out, stderr)
-	if err != nil {
-		fmt.Fprintln(stderr, "tillr watch:", err)
-		if code != 0 {
-			return code
+		attachment, err := attach(opts.watchPath, p.owner)
+		if err != nil {
+			return fail(err)
 		}
-		return record.ExitInternal
+		defer attachment.Close()
+		if p.seenThrough {
+			if expired, err := retryOnBusy(ctx, deadline, onBusy, func() error { return e.Seen(ctx, p.owner, p.cursor) }); expired {
+				return timedOut()
+			} else if err != nil {
+				return fail(seenFailure(err))
+			}
+			// The confirmation may have retired a --once watch, which no later
+			// evaluation in this run may read.
+			if e.Rules, err = withAgentWatchRules(ctx, p.path, e.Rules); err != nil {
+				return fail(err)
+			}
+		}
+		code, err := wait(ctx, e, opts, out, stderr)
+		var reexec *reexecBuildError
+		if errors.As(err, &reexec) {
+			installedPath = reexec.installedPath
+			return 0
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "tillr watch:", err)
+			if code != 0 {
+				return code
+			}
+			return record.ExitInternal
+		}
+		return code
+	}()
+	if installedPath != "" {
+		code, err := reexecWait(installedPath, opts, out)
+		if err != nil {
+			fmt.Fprintln(stderr, "tillr watch:", err)
+			if code != 0 {
+				return code
+			}
+			return record.ExitInternal
+		}
+		return code
 	}
 	return code
 }

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -26,17 +27,23 @@ const (
 	// waitStoreErrorCode is the exit code when tillr watch wait stops on a
 	// store error: distinct from 0 (notices), 1 (quiet timeout), and 4 (external).
 	waitStoreErrorCode = record.ExitIncompatible
+	disableReexecEnv   = "TILLR_WATCH_NO_REEXEC"
+	reexecStateEnv     = "TILLR_WATCH_REEXEC_STATE"
+	reexecLoopWindow   = 10 * time.Second
+	maxRapidReexecs    = 3
 )
 
 type waitTestHooks struct {
-	deadline   <-chan time.Time
-	clock      func() time.Time
-	openOpts   []store.OpenOption
-	onPass     func()
-	onEvaluate func() error
-	onBusy     func(error)
-	onIdle     func(coalesceArmed bool)
-	onCoalesce func() func()
+	deadline      <-chan time.Time
+	clock         func() time.Time
+	openOpts      []store.OpenOption
+	onPass        func()
+	onEvaluate    func() error
+	onBusy        func(error)
+	onIdle        func(coalesceArmed bool)
+	onCoalesce    func() func()
+	exec          func(string, []string, []string) error
+	disableReexec bool
 	// onRelayProgress runs after a wake is queued; its bool marks a reconnect.
 	onRelayProgress func(bool, notify.Frame)
 }
@@ -175,7 +182,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 	var lastNotices []watch.Notice
 	for {
 		if bw.stale() {
-			return staleBuildWait(out, opts)
+			return 0, &reexecBuildError{installedPath: bw.installedPath}
 		}
 		wake.beginPass()
 		if opts.hooks != nil && opts.hooks.onPass != nil {
@@ -300,7 +307,7 @@ func wait(ctx context.Context, e watch.Evaluator, opts waitOptions, out, stderr 
 		}
 		reason, err := wake.next(bw.waitCtx, deadline)
 		if bw.stale() {
-			return staleBuildWait(out, opts)
+			return 0, &reexecBuildError{installedPath: bw.installedPath}
 		}
 		if err != nil {
 			return waitStoreFailure(ctx, err)
@@ -393,6 +400,74 @@ func timeoutWait(out io.Writer, opts waitOptions) (int, error) {
 func staleBuildWait(out io.Writer, opts waitOptions) (int, error) {
 	_, err := fmt.Fprintf(out, "tillr watch: running build is older than the installed build; attach again\nre-arm: %s\n", opts.rearm(0))
 	return record.ExitIncompatible, err
+}
+
+type reexecBuildError struct {
+	installedPath string
+}
+
+func (e *reexecBuildError) Error() string {
+	return fmt.Sprintf("re-exec installed build %s", e.installedPath)
+}
+
+func reexecWait(installedPath string, opts waitOptions, out io.Writer) (int, error) {
+	if os.Getenv(disableReexecEnv) == "1" || (opts.hooks != nil && opts.hooks.disableReexec) {
+		return staleBuildWait(out, opts)
+	}
+	now := time.Now()
+	if opts.hooks != nil && opts.hooks.clock != nil {
+		now = opts.hooks.clock()
+	}
+	env, ok := nextReexecEnv(os.Environ(), now)
+	if !ok {
+		return staleBuildWait(out, opts)
+	}
+	execFn := syscall.Exec
+	if opts.hooks != nil && opts.hooks.exec != nil {
+		execFn = opts.hooks.exec
+	}
+	argv := os.Args
+	if len(argv) == 0 {
+		argv = []string{installedPath}
+	}
+	store.FlushSQLiteTraceAtExit()
+	if err := execFn(installedPath, argv, env); err != nil {
+		return staleBuildWait(out, opts)
+	}
+	return staleBuildWait(out, opts)
+}
+
+func nextReexecEnv(env []string, now time.Time) ([]string, bool) {
+	var raw string
+	out := make([]string, 0, len(env)+1)
+	prefix := reexecStateEnv + "="
+	for _, entry := range env {
+		if after, ok := strings.CutPrefix(entry, prefix); ok {
+			raw = after
+			continue
+		}
+		out = append(out, entry)
+	}
+	count := 1
+	windowStart := now.UnixNano()
+	if raw != "" {
+		if startStr, countStr, ok := strings.Cut(raw, ","); ok {
+			if prevStart, err1 := strconv.ParseInt(startStr, 10, 64); err1 == nil {
+				if prevCount, err2 := strconv.Atoi(countStr); err2 == nil && prevCount > 0 {
+					elapsed := now.Sub(time.Unix(0, prevStart))
+					if elapsed >= 0 && elapsed <= reexecLoopWindow {
+						count = prevCount + 1
+						windowStart = prevStart
+					}
+				}
+			}
+		}
+	}
+	if count > maxRapidReexecs {
+		return nil, false
+	}
+	out = append(out, fmt.Sprintf("%s=%d,%d", reexecStateEnv, windowStart, count))
+	return out, true
 }
 
 type buildWatcher struct {

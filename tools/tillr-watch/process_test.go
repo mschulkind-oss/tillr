@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,9 +28,21 @@ func TestWatchCLIChild(t *testing.T) {
 	if os.Getenv("TEST_WATCH_CLI_CHILD") != "1" {
 		return
 	}
+	if genFile := os.Getenv("TILLR_WATCH_TEST_GEN_FILE"); genFile != "" {
+		f, err := os.OpenFile(genFile, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if err == nil {
+			_, _ = fmt.Fprintf(f, "%d\n", os.Getpid())
+			_ = f.Close()
+		}
+	}
 	sep := slices.Index(os.Args, "--")
-	os.Args = append([]string{"tillr-watch"}, os.Args[sep+1:]...)
-	main()
+	defer store.FlushSQLiteTraceAtExit()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	code := run(ctx, os.Args[sep+1:], os.Stdout, os.Stderr)
+	stop()
+	store.FlushSQLiteTraceAtExit()
+	os.Exit(code)
 }
 
 type cliChild struct {
