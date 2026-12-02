@@ -91,7 +91,7 @@ never auto-place new or scouted designs in `## Icebox`.
 - **Publish only proved commits:** Only commits at or below `refs/tillr/green` are published to
   `origin/main`.
 - **Hand-made trunk commits must work:** Direct human commits on `main` are a core requirement
-  and must never jam the drain (see [Landing principle 14](../design/landing-principles.md#14-a-human-commit-on-main-is-a-core-requirement)).
+  and must never jam the drain (the drain accepts a trunk tip that moved outside `tillr-land`).
 - **In-place edits:** Items should be editable in place at any stage short of `landed`, notifying
   running workers rather than forcing close-and-refile cycles.
 
