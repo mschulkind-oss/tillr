@@ -10,8 +10,8 @@ tags:
   - subagents
   - planning
   - seats
-summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs3 in tillr-designer-scouts-plan.md build child-spend rollup (D-RD3), policy-scoped subagent tiers and authoring skills (D-RD1, D-RD2), and the conflict-design scout triage brief (D-RD5) immediately, while Tasks rs4 through rs6 hold on OQ-RD1, OQ-RD2, and OQ-RD3."
-next: "Build Tasks rs1 through rs3 in tillr-designer-scouts-plan.md (no question wait); rule OQ-RD1 for Task rs4, OQ-RD2 for Task rs5, and OQ-RD3 for Task rs6."
+summary: "Defines what a drain designer does directly (drafting, reading named files, checking its own page) and what goes to cheap read-only scouts (broad search, test suites, store and log measurement), with the measurement behind the split, tool limits that stop long shell searches on the most expensive model without blocking small tasks, and the same question answered for the plan seat. Tasks rs1 through rs3 in tillr-designer-scouts-plan.md (D-RD1 through D-RD5) are built on HEAD, while Tasks rs4 through rs6 hold on OQ-RD1, OQ-RD2, and OQ-RD3."
+next: "Rule OQ-RD1 for Task rs4, OQ-RD2 for Task rs5, and OQ-RD3 for Task rs6 (Tasks rs1 through rs3 and D-RD1 through D-RD5 are built)."
 depends-on:
   - tillr-planning-node-model-tiering.md
   - tillr-seat-profiles.md
@@ -26,7 +26,7 @@ vantage:
 
 # Designers draft, read named files, and check their own page; broad search, test runs, and store measurements go to cheap scouts
 
-**Status:** Partly built on `HEAD` (`6b61333819e5`, 2026-11-29). [`D-RD4`](#D-RD4) is built (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go), called from [`loop.go`](../../tools/tillr-drain/drain/loop.go)), and [`D-RD3`](#D-RD3) is partly built (`TILLR_CHILD_SESSIONS_ROOT` in [`exec.go`](../../tools/tillr-run/run/exec.go) and `workerRecords` in [`progress.go`](../../tools/tillr-run/run/progress.go) emit `run.children-recorded` and `run.child-session` with Pi child clocks, roles and turn counts, while per-child model, token breakdown, tool-call count and USD rollup into `run.record` / `runs`, Claude child discovery, and parent-plus-child cost views in `tillr drain why` and `tillr-view` are not built). [`D-RD1`](#D-RD1), [`D-RD2`](#D-RD2) and [`D-RD5`](#D-RD5) are not built: `rg 'allowedAgents|modelScope|child_cost' tools/tillr-run tools/tillr-drain` returns nothing, and [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) still passes `--no-skills` on lane-worktree write runs. Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) build those question-independent slices immediately under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), while Tasks `rs4` through `rs6` hold on [`OQ-RD1`](#OQ-RD1), [`OQ-RD2`](#OQ-RD2) and [`OQ-RD3`](#OQ-RD3). [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are the designer's decisions, which the owner may overturn.
+**Status:** Partly built on `HEAD` (`4f50c4f5da40`, 2026-12-02). All five designer decisions ([`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5), Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md)) are built: [`D-RD3`](#D-RD3) (`6237e76a`) rolls Pi and Claude child-session models, tokens, tool counts and USD plus parent read and non-check shell counts into `run.child-session`, `run.record`, `runs`, `tillr drain why` ([`item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go)) and `tillr-view`; [`D-RD1`](#D-RD1) and [`D-RD2`](#D-RD2) (`f998e4cf`) compile run-scoped `subagent-policy.json` ([`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go)) enforced in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) and load installed authoring skills on `design` runs; [`D-RD4`](#D-RD4) (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) forwards proposal-only predecessor reports; and [`D-RD5`](#D-RD5) (`a29ecca3`) wires Tier-1 scouts and the two-step triage brief ([`conflict_triage.go`](../../tools/tillr-drain/internal/policy/conflict_triage.go), [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) onto `conflict-design` runs. Still unbuilt, holding on owner rulings: Task `rs4` ([`OQ-RD1`](#OQ-RD1): `RequestDefaultWorkflow["design"]` in [`request.go`](../../tools/tillr-item/item/request.go) is still `"scouted-design@v1"`), Task `rs5` ([`OQ-RD2`](#OQ-RD2): `rg 'scout_fallback' tools/` returns nothing), and Task `rs6` ([`OQ-RD2`](#OQ-RD2) and [`OQ-RD3`](#OQ-RD3)). [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are the designer's decisions, which the owner may overturn.
 
 > **In short.** A drain designer starts with unrestricted shell and search tools and no
 > scout defaults, so it almost never delegates and does its searching at the price of the
@@ -52,7 +52,7 @@ cost to the run record.
 
 **Start at [Section 3](#3-division-of-labor-what-the-designer-does-itself-and-what-goes-to-scouts).**
 
-**Needs your ruling:** [OQ-RD1](#OQ-RD1) (for Task `rs4`), [OQ-RD2](#OQ-RD2) (for Tasks `rs5` and `rs6`), and [OQ-RD3](#OQ-RD3) (for Task `rs6`). Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) wait on none of them; [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are designer's decisions that the owner may overturn.
+**Needs your ruling:** [OQ-RD1](#OQ-RD1) (for Task `rs4`), [OQ-RD2](#OQ-RD2) (for Tasks `rs5` and `rs6`), and [OQ-RD3](#OQ-RD3) (for Task `rs6`). Tasks `rs1` through `rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) are built; [`D-RD1`](#D-RD1) through [`D-RD5`](#D-RD5) are designer's decisions that the owner may overturn.
 
 **Reads with:** [Implementation plan](./tillr-designer-scouts-plan.md),
 [planning and model tiering](./tillr-planning-node-model-tiering.md),
@@ -108,11 +108,14 @@ the shell calls were:
 
 ### 1.4 What could not be measured
 
-1. **Child-session spend.** [`extract-report`](../../tools/tillr-run/backends/pi/extract-report)
-   ([`report.go`](../../tools/tillr-run/extract/report.go)) sums only the parent session's
-   turns and [`progress.go`](../../tools/tillr-run/run/progress.go) records only Pi child
-   clocks, roles and turn counts (`run.child-session`), so subagent token and USD spend is
-   absent from the store's totals ([`D-RD3`](#D-RD3)).
+1. **Child-session spend.** During the 2026-11-18 and 2026-11-19 sample window,
+   [`extract-report`](../../tools/tillr-run/backends/pi/extract-report)
+   ([`report.go`](../../tools/tillr-run/extract/report.go)) summed only the parent session's
+   turns and [`progress.go`](../../tools/tillr-run/run/progress.go) recorded only Pi child
+   clocks, roles and turn counts (`run.child-session`), so subagent token and USD spend was
+   absent from the store's totals. [`D-RD3`](#D-RD3) (`6237e76a`) has since added child-session
+   model, token, tool-call and USD rollup into `run.child-session`, `run.record`, `runs`,
+   `tillr drain why` and `tillr-view`.
 2. **Tool counts on runs that left no event stream.**
    [`bash-shim.sh`](../../tools/tillr-trace/bash-shim.sh) traces only shell subprocesses.
 3. **Billing.** Run costs are a client-side estimate at list prices.
@@ -139,8 +142,8 @@ follows that split. The drain differs in five ways:
 | **Session continuity** | One warm session holds framing, trade-offs, scout questions and drafting. | Two cold sessions, `open` then `write`, separated by a drain pass. |
 | **When scouts are dispatched** | On demand: the designer reads a few named documents, finds specific unknowns, and dispatches parallel scouts. | Up front: `open` must commit to a scout graph before drafting begins. |
 | **Parent tools** | Direct `read`, `write`, `edit` and subagents; no open-ended shell search. | `run-pi` passes no tool restriction, so shell, search and scripting tools are all present. |
-| **Authoring skills** | The design and Markdown style skills are loaded when installed. | `run-pi` passes `--no-skills` on lane-worktree write runs. |
-| **Scout model** | The cheap read-only tier. | The interactive default, unpinned. |
+| **Authoring skills** | The design and Markdown style skills are loaded when installed. | Previously `--no-skills` only; now [`D-RD2`](#D-RD2) (`f998e4cf`) keeps `--no-skills` for blanket discovery while passing explicit `--skill` paths for installed `design-doc`, `vantage-docs`, and `tillr-designs` on `design` runs. |
+| **Scout model** | The cheap read-only tier. | Previously the interactive default, unpinned; now [`D-RD1`](#D-RD1) (`f998e4cf`) pins read-only child roles to the policy's Tier-1 `scout` seat via `subagent-policy.json`. |
 
 The drain's two-node workflow also covers only a minority of design spend
 ([Section 1.2](#12-where-design-runs-and-tool-calls-went)), so a fix must reach single-run
@@ -317,21 +320,20 @@ subagent call. What a planner reads itself depends on its model tier:
 
 [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) stages six single-commit
 tasks (`rs1` through `rs6`). Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)
-([per-step question holds](./tillr-per-step-question-holds.md)), `rs1` through `rs3` build
-immediately with no question wait, while `rs4` through `rs6` hold on their specific open
-questions:
+([per-step question holds](./tillr-per-step-question-holds.md)), `rs1` through `rs3` are built
+on `HEAD`, while `rs4` through `rs6` hold on their specific open questions:
 
-1. **Child-session totals in the run record (`rs1`, [`D-RD3`](#D-RD3); no question wait)**,
+1. **Child-session totals in the run record (`rs1`, [`D-RD3`](#D-RD3); built in `6237e76a`)**,
    first, so every later change is measured with child spend included across
    [`progress.go`](../../tools/tillr-run/run/progress.go),
    [`report.go`](../../tools/tillr-run/extract/report.go), `runs`, `tillr drain why` and
    `tillr-view`.
 2. **Run-scoped subagent tiers and authoring skills (`rs2`, [`D-RD1`](#D-RD1),
-   [`D-RD2`](#D-RD2); no question wait)** compiled from the active seat policy in
+   [`D-RD2`](#D-RD2); built in `f998e4cf`)** compiled from the active seat policy in
    `tools/tillr-drain/internal/policy/` and enforced in
    [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and
    [`run-claude`](../../tools/tillr-run/backends/claude/run-claude).
-3. **`conflict-design` Tier-1 scout triage (`rs3`, [`D-RD5`](#D-RD5); no question wait)** across
+3. **`conflict-design` Tier-1 scout triage (`rs3`, [`D-RD5`](#D-RD5); built in `a29ecca3`)** across
    single-turn `conflict-design` runs and the `answer` stage of
    [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json).
 4. **Design-workflow session topology (`rs4`, waits on [OQ-RD1](#OQ-RD1)).**
@@ -373,11 +375,11 @@ engineering decisions marked as the designer's; the owner may overturn any of th
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-RD1"></a>`D-RD1` | **Designer's decision; the owner may overturn this.** The drain compiles run-scoped subagent settings from the active seat policy and both [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 `scout` model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | No |
-| <a id="D-RD2"></a>`D-RD2` | **Designer's decision; the owner may overturn this.** `design`-seat runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) load installed design, Markdown authoring, and [`tillr-designs`](../../yolo-packs/tillr/skills/tillr-designs/SKILL.md) skills explicitly instead of running with no skills, skipping any skill absent on a standalone host. | 2026-11-20, designer | [Section 2](#2-todays-drain-workflow-compared-with-interactive-design), [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | No |
-| <a id="D-RD3"></a>`D-RD3` | **Designer's decision; the owner may overturn this.** Child-session token counts, models, tool-call counts and estimated cost are rolled into the run record, the store, `tillr drain why` and `tillr-view`, so subagent spend is visible alongside parent spend. | 2026-11-20, designer | [Section 1.4](#14-what-could-not-be-measured), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | Partly: `run.children-recorded` and `run.child-session` record Pi child clocks, roles and turn counts in [`progress.go`](../../tools/tillr-run/run/progress.go); child models, tokens, tool counts and USD rollup are not built |
+| <a id="D-RD1"></a>`D-RD1` | **Designer's decision; the owner may overturn this.** The drain compiles run-scoped subagent settings from the active seat policy and both [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude) enforce them: a `design` run's children are read-only kinds, and the scout runs on the policy's Tier-1 `scout` model. | 2026-11-20, designer | [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2), [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes (`f998e4cf`: `CompileSubagentPolicy` in [`subagent_policy.go`](../../tools/tillr-drain/internal/policy/subagent_policy.go), staged by [`stage.go`](../../tools/tillr-drain/drain/stage.go), enforced in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) and [`run-claude`](../../tools/tillr-run/backends/claude/run-claude)) |
+| <a id="D-RD2"></a>`D-RD2` | **Designer's decision; the owner may overturn this.** `design`-seat runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi) load installed design, Markdown authoring, and [`tillr-designs`](../../yolo-packs/tillr/skills/tillr-designs/SKILL.md) skills explicitly instead of running with no skills, skipping any skill absent on a standalone host. | 2026-11-20, designer | [Section 2](#2-todays-drain-workflow-compared-with-interactive-design), [Section 4.2](#42-comparing-the-enforcement-postures-oq-rd1-oq-rd2) | Yes (`f998e4cf`: explicit `--skill` flags on `design` runs in [`run-pi`](../../tools/tillr-run/backends/pi/run-pi)) |
+| <a id="D-RD3"></a>`D-RD3` | **Designer's decision; the owner may overturn this.** Child-session token counts, models, tool-call counts and estimated cost are rolled into the run record, the store, `tillr drain why` and `tillr-view`, so subagent spend is visible alongside parent spend. | 2026-11-20, designer | [Section 1.4](#14-what-could-not-be-measured), [Section 4.3](#43-edge-cases-invariants-and-observable-completion) | Yes (`6237e76a`: [`child_usage.go`](../../tools/tillr-run/run/child_usage.go), [`progress.go`](../../tools/tillr-run/run/progress.go), [`parent_calls.go`](../../tools/tillr-run/extract/parent_calls.go), [`schema.go`](../../tools/tillr-run/run/schema.go), [`item_spend.go`](../../tools/tillr-drain/internal/runhistory/item_spend.go), and `tillr-view`) |
 | <a id="D-RD4"></a>`D-RD4` | **Designer's decision; the owner may overturn this.** A stage with no wired inputs receives its predecessor's report when that predecessor proposed no graph replacement. | 2026-11-20, designer | [Section 5.1](#51-alignment-with-plan-step-and-seat-selection) | Yes (`workflowProposalOnlyPredecessors` in [`node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go)) |
-| <a id="D-RD5"></a>`D-RD5` | **Designer's decision; the owner may overturn this.** `conflict-design` runs (both single-turn dispatches and the `answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) get the same Tier-1 scouts and the two-step triage. | 2026-11-20, designer | [Section 3.2](#32-applying-the-split-to-conflict-design-60-of-design-spend) | No |
+| <a id="D-RD5"></a>`D-RD5` | **Designer's decision; the owner may overturn this.** `conflict-design` runs (both single-turn dispatches and the `answer` stage of [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) get the same Tier-1 scouts and the two-step triage. | 2026-11-20, designer | [Section 3.2](#32-applying-the-split-to-conflict-design-60-of-design-spend) | Yes (`a29ecca3`: `ConflictDesignTriage` in [`conflict_triage.go`](../../tools/tillr-drain/internal/policy/conflict_triage.go), [`stage.go`](../../tools/tillr-drain/drain/stage.go), and [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json)) |
 
 ---
 
