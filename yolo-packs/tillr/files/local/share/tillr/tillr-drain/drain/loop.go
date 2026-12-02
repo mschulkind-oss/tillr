@@ -6772,6 +6772,7 @@ func (l *Loop) runInlineHousekeeping(ctx context.Context, result *LoopResult, ge
 // whether any actor changed store state or started background work (such as an
 // after-merge heavy proof) that requires another scheduling pass.
 func (l *Loop) settleActorsBeforeDrained(ctx context.Context, result *LoopResult) (bool, error) {
+	beforeSnap := l.cachedWorktreeSnapshot()
 	beforeSeq, err := l.readEventHeadSeq(ctx)
 	if err != nil {
 		return false, err
@@ -6780,6 +6781,9 @@ func (l *Loop) settleActorsBeforeDrained(ctx context.Context, result *LoopResult
 
 	if err := l.runGCStep(ctx, result); err != nil {
 		return false, err
+	}
+	if worktreeSnapshotUnblockedPlanner(beforeSnap, l.cachedWorktreeSnapshot()) {
+		return true, nil
 	}
 	if !l.nonLanding {
 		if err := l.runTrunkProofStep(ctx, result, false); err != nil {

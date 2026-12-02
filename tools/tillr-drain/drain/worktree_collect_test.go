@@ -675,3 +675,36 @@ func TestWorktreeOvershootNamesLargestWorktreeAndHoldState(t *testing.T) {
 		t.Fatalf("worktreeBoundReached = %v, payloadInUse.HoldingNewWorktrees = %v", bound, payloadInUse.HoldingNewWorktrees)
 	}
 }
+
+func TestSettleActorsBeforeDrainedDetectsWorktreeSnapshotUnblock(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-next")
+	l.cfg.ItemWorktrees = true
+	l.cfg.WorktreeCountOverride = 1
+
+	// Put an idle worktree on disk (within CountLimit=1, so collection deletes nothing
+	// and emits no store event) while the cached snapshot still reports Idle=0, OnDisk=1.
+	wtDir := filepath.Join(f.laneRoot, "item-done", "worktree")
+	if err := os.MkdirAll(wtDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l.actors.SetCachedWorktreeSnapshot(worktreebudget.Snapshot{
+		OnDisk:     1,
+		InUse:      1,
+		Idle:       0,
+		CountLimit: 1,
+		Items:      map[string]worktreebudget.ItemUsage{},
+	})
+
+	changed, err := l.settleActorsBeforeDrained(ctx, &LoopResult{})
+	if err != nil {
+		t.Fatalf("settleActorsBeforeDrained: %v", err)
+	}
+	if !changed {
+		t.Fatalf("settleActorsBeforeDrained returned changed=false, want true when stale worktree-bound snapshot unblocks")
+	}
+	snap := l.cachedWorktreeSnapshot()
+	if snap == nil || snap.Idle != 1 {
+		t.Fatalf("cached snapshot after settle = %+v, want Idle=1", snap)
+	}
+}

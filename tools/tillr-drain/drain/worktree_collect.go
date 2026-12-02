@@ -1178,16 +1178,21 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 			if stopped, err := l.stopRequested(actorCtx); stopped || err != nil {
 				return
 			}
+			beforeSnap := l.cachedWorktreeSnapshot()
 			beforeSeq, beforeErr := l.readEventHeadSeq(actorCtx)
 			if err := l.runGCStep(actorCtx, result); err != nil {
 				l.reportActorError(actorCtx, "gc", err)
 				return
 			}
-			if beforeErr == nil {
-				if changed, err := l.hasNonTelemetryEventAfter(actorCtx, beforeSeq); err == nil && changed {
-					l.actors.GCGen.Add(1)
-					l.signalPassWake()
+			changed := worktreeSnapshotUnblockedPlanner(beforeSnap, l.cachedWorktreeSnapshot())
+			if !changed && beforeErr == nil {
+				if evChanged, err := l.hasNonTelemetryEventAfter(actorCtx, beforeSeq); err == nil && evChanged {
+					changed = true
 				}
+			}
+			if changed {
+				l.actors.GCGen.Add(1)
+				l.signalPassWake()
 			}
 		})
 	}()
@@ -1196,6 +1201,21 @@ func (l *Loop) startGCActor(ctx context.Context, result *LoopResult) func() {
 		cancel()
 		<-done
 	}
+}
+
+// worktreeSnapshotUnblockedPlanner reports whether a refreshed worktree budget
+// snapshot transitioned from a worktree-bound state (Idle == 0 at count or disk
+// limit) to a state where new worktrees are no longer blocked.
+func worktreeSnapshotUnblockedPlanner(before, after *worktreebudget.Snapshot) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	wasBound := before.Idle == 0 && ((before.CountLimit > 0 && before.OnDisk >= before.CountLimit) || before.DiskBoundHolding())
+	if !wasBound {
+		return false
+	}
+	nowBound := after.Idle == 0 && ((after.CountLimit > 0 && after.OnDisk >= after.CountLimit) || after.DiskBoundHolding())
+	return !nowBound
 }
 
 func (l *Loop) runGCStep(ctx context.Context, result *LoopResult) error {
