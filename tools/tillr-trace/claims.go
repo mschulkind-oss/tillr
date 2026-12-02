@@ -196,6 +196,15 @@ func makeClaimRow(run RunMeta, kind, text, status, reason string, evidence []str
 
 func verifyRun(db *sql.DB, run RunMeta, summary LogSummary) []ClaimRow {
 	var claims []ClaimRow
+	if run.LogState != nil && *run.LogState == Unreadable {
+		reason := "run log is unreadable"
+		if run.Detail != "" {
+			reason = run.Detail
+		}
+		return []ClaimRow{
+			makeClaimRow(run, "run_log", "run log", "unverified", reason, nil, nil),
+		}
+	}
 	procState := ""
 	if run.ProcState != nil {
 		procState = *run.ProcState

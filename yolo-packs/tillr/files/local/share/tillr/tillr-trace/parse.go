@@ -53,10 +53,19 @@ var (
 		[]byte(`"tool_execution_start"`),
 		[]byte(`"tool_execution_end"`),
 		[]byte(`"turn_end"`),
+		[]byte(`"system"`),
+		[]byte(`"assistant"`),
+		[]byte(`"user"`),
+		[]byte(`"result"`),
+		[]byte(`"rate_limit_event"`),
 	}
 
 	turnMarkers = [][]byte{
+		[]byte(`"session"`),
 		[]byte(`"turn_end"`),
+		[]byte(`"system"`),
+		[]byte(`"assistant"`),
+		[]byte(`"result"`),
 	}
 
 	globalSeq atomic.Int64
@@ -183,6 +192,7 @@ type TraceContext struct {
 	RouteID   *string
 	SpanID    *string
 	Worktree  *string
+	Backend   *string
 }
 
 func (tc *TraceContext) clone() *TraceContext {
@@ -320,14 +330,18 @@ func (r *Rows) addUnreadable(trace *TraceContext, artifact, path, reason string)
 }
 
 type LogSummary struct {
-	Turns     int
-	TokensIn  int64
-	TokensOut int64
-	CacheRead int64
-	Reasoning int64
-	CostUSD   float64
-	ToolCalls int
-	FinalText string
+	Turns      int
+	TokensIn   int64
+	TokensOut  int64
+	CacheRead  int64
+	CacheWrite int64
+	Reasoning  int64
+	HasTokens  bool
+	CostUSD    float64
+	HasCost    bool
+	ToolCalls  int
+	FinalText  string
+	Models     []string
 }
 
 type Parsed struct {
@@ -499,6 +513,58 @@ func int64Ptr(v any) *int64 {
 	return nil
 }
 
+type claudeTurnState struct {
+	turnNo     int
+	msgID      string
+	model      string
+	stopReason any
+	tsStart    string
+	tsEnd      *string
+	startMs    int64
+	hasStartMs bool
+	endMs      int64
+	hasEndMs   bool
+	tokIn      int64
+	tokOut     int64
+	tokCacheR  int64
+	tokCacheW  int64
+	hasTokens  bool
+	costUSD    float64
+	hasCost    bool
+}
+
+type claudeToolState struct {
+	callID     string
+	rawName    string
+	toolName   string
+	target     string
+	targetAny  any
+	command    string
+	cmdPreview any
+	tsStart    string
+	tsStartMs  int64
+	hasStartMs bool
+	emitted    bool
+}
+
+func mapClaudeToolName(name string) string {
+	switch name {
+	case "Edit", "MultiEdit", "NotebookEdit":
+		return "edit"
+	case "Write":
+		return "write"
+	case "Bash":
+		return "bash"
+	case "Read":
+		return "read"
+	default:
+		if name == "" {
+			return "unknown"
+		}
+		return strings.ToLower(name)
+	}
+}
+
 func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 	rows := newRows("log", path)
 	if path == "" {
@@ -517,6 +583,29 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 
 	var summary LogSummary
 	seam := "pi-log"
+	claudeSeam := "claude-log"
+	recognized := false
+
+	modelSeen := make(map[string]bool)
+	addModel := func(m string) {
+		if m == "" || m == "<synthetic>" || modelSeen[m] {
+			return
+		}
+		modelSeen[m] = true
+		summary.Models = append(summary.Models, m)
+	}
+
+	// Claude stream state.
+	var claudeDefaultModel string
+	var claudeTurns []*claudeTurnState
+	claudeTurnIdx := make(map[string]int)
+	var claudeTools []*claudeToolState
+	claudeToolByID := make(map[string]*claudeToolState)
+	var hasClaudeResult bool
+	var claudeResultIn, claudeResultOut, claudeResultCacheR, claudeResultCacheW int64
+	var hasClaudeResultTokens bool
+	var claudeResultCost float64
+	var hasClaudeResultCost bool
 
 	err := streamJSONL(path, markers, func(obj any, parsed, complete bool) bool {
 		if !stream.feed(parsed, complete) {
@@ -532,6 +621,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 		kind, _ := asString(event["type"])
 		switch kind {
 		case "session":
+			recognized = true
 			tc := trace.clone()
 			if tc.SessionID == nil {
 				tc.SessionID = strPtr(event["id"])
@@ -562,13 +652,16 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 				"version": event["version"],
 			})
 		case "request_start":
+			recognized = true
 			if f, ok := asFloat(event["timestamp"]); ok {
 				anchorMs = &f
 			}
 		case "tool_execution_start":
+			recognized = true
 			callID, _ := asString(event["toolCallId"])
 			argsByCall[callID] = asMap(event["args"])
 		case "tool_execution_end":
+			recognized = true
 			callID, _ := asString(event["toolCallId"])
 			args := argsByCall[callID]
 			delete(argsByCall, callID)
@@ -632,6 +725,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			})
 			summary.ToolCalls++
 		case "turn_end":
+			recognized = true
 			message := asMap(event["message"])
 			role, _ := asString(message["role"])
 			if role != "assistant" {
@@ -675,6 +769,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			if dispModel == "" {
 				dispModel = model
 			}
+			addModel(dispModel)
 			provDisp := "None"
 			if provider != "" {
 				provDisp = provider
@@ -690,14 +785,25 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			spanID := fmt.Sprintf("turn-%03d", turnNo)
 			dur := int64Ptr(message["durationMs"])
 
-			tokIn, _ := asInt64(usage["input"])
-			tokOut, _ := asInt64(usage["output"])
-			tokCacheR, _ := asInt64(usage["cacheRead"])
-			tokCacheW, _ := asInt64(usage["cacheWrite"])
-			tokReason, _ := asInt64(usage["reasoning"])
-			costTotal, _ := asFloat(cost["total"])
+			tokIn, hasIn := asInt64(usage["input"])
+			tokOut, hasOut := asInt64(usage["output"])
+			tokCacheR, hasCacheR := asInt64(usage["cacheRead"])
+			tokCacheW, hasCacheW := asInt64(usage["cacheWrite"])
+			tokReason, hasReason := asInt64(usage["reasoning"])
+			_, hasTotalTok := asInt64(usage["totalTokens"])
+			if hasIn || hasOut || hasCacheR || hasCacheW || hasReason || hasTotalTok {
+				summary.HasTokens = true
+			}
+			costTotal, hasCost := asFloat(cost["total"])
+			if hasCost {
+				summary.HasCost = true
+			}
 			credFP := asMap(message["credential"])["fingerprint"]
 
+			var costField any
+			if hasCost {
+				costField = costTotal
+			}
 			rows.add("llm.turn", turnTrace, tsStart, tsEnd, dur, &seam, &spanID, &sum, map[string]any{
 				"provider":       message["provider"],
 				"model":          message["model"],
@@ -711,7 +817,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 					"cache_write": tokCacheW,
 					"reasoning":   tokReason,
 				},
-				"cost_usd":      costTotal,
+				"cost_usd":      costField,
 				"credential_fp": credFP,
 				"stop_reason":   message["stopReason"],
 			})
@@ -720,6 +826,7 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			summary.TokensIn += tokIn
 			summary.TokensOut += tokOut
 			summary.CacheRead += tokCacheR
+			summary.CacheWrite += tokCacheW
 			summary.Reasoning += tokReason
 			summary.CostUSD += costTotal
 
@@ -743,6 +850,329 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 					finalText = strings.Join(texts, "\n")
 				}
 			}
+
+		// Claude stream-json events.
+		case "system":
+			sub, _ := asString(event["subtype"])
+			if sub == "" {
+				return true
+			}
+			recognized = true
+			if sub == "init" {
+				tc := trace.clone()
+				if tc.SessionID == nil {
+					tc.SessionID = strPtr(event["session_id"])
+				}
+				if cwd, ok := asString(event["cwd"]); ok && cwd != "" {
+					tc.Worktree = &cwd
+				}
+				trace = tc
+				if m, ok := asString(event["model"]); ok && m != "" {
+					claudeDefaultModel = m
+				}
+				if tsStr, ok := asString(event["timestamp"]); ok {
+					if ms, ok := msFromISO(tsStr); ok {
+						f := float64(ms)
+						anchorMs = &f
+					}
+				}
+				if !turnsOnly {
+					tsStart := nowISO()
+					if tsStr, ok := asString(event["timestamp"]); ok {
+						if iso := isoFromText(tsStr); iso != nil {
+							tsStart = *iso
+						}
+					}
+					spanID := "session-header"
+					idVal := "None"
+					if s, ok := asString(event["session_id"]); ok && s != "" {
+						idVal = s
+					}
+					sum := "session " + idVal
+					rows.add("run.lifecycle", trace, tsStart, nil, nil, &claudeSeam, &spanID, &sum, map[string]any{
+						"state": "started",
+						"cwd":   event["cwd"],
+						"model": event["model"],
+					})
+				}
+			}
+		case "assistant":
+			msg := asMap(event["message"])
+			if len(msg) == 0 {
+				return true
+			}
+			recognized = true
+			if tc := trace; tc != nil && tc.SessionID == nil {
+				if sid, ok := asString(event["session_id"]); ok && sid != "" {
+					cp := trace.clone()
+					cp.SessionID = &sid
+					trace = cp
+				}
+			}
+			tsStr, _ := asString(event["timestamp"])
+			var eventMs int64
+			var hasEventMs bool
+			if tsStr != "" {
+				if ms, ok := msFromISO(tsStr); ok {
+					f := float64(ms)
+					anchorMs = &f
+					eventMs = ms
+					hasEventMs = true
+				}
+			}
+			tsStart := ""
+			if tsStr != "" {
+				if iso := isoFromText(tsStr); iso != nil {
+					tsStart = *iso
+				}
+			}
+			if tsStart == "" && anchorMs != nil {
+				if iso := isoFromMs(anchorMs); iso != nil {
+					tsStart = *iso
+				}
+			}
+			if tsStart == "" {
+				tsStart = nowISO()
+			}
+
+			msgID, _ := asString(msg["id"])
+			model, _ := asString(msg["model"])
+			if model == "" {
+				model = claudeDefaultModel
+			}
+			addModel(model)
+
+			stopReason := msg["stop_reason"]
+			if stopReason == nil && event["error"] != nil {
+				stopReason = event["error"]
+			}
+
+			usage := asMap(msg["usage"])
+			tokIn, hasIn := asInt64(usage["input_tokens"])
+			tokOut, hasOut := asInt64(usage["output_tokens"])
+			tokCacheR, hasCacheR := asInt64(usage["cache_read_input_tokens"])
+			tokCacheW, hasCacheW := asInt64(usage["cache_creation_input_tokens"])
+			hasUsage := hasIn || hasOut || hasCacheR || hasCacheW
+			var turnCost float64
+			var hasTurnCost bool
+			if c, ok := asFloat(usage["cost_usd"]); ok {
+				turnCost, hasTurnCost = c, true
+			} else if costMap := asMap(usage["cost"]); len(costMap) > 0 {
+				if c, ok := asFloat(costMap["total"]); ok {
+					turnCost, hasTurnCost = c, true
+				}
+			}
+
+			var st *claudeTurnState
+			if msgID != "" {
+				if idx, exists := claudeTurnIdx[msgID]; exists {
+					st = claudeTurns[idx]
+				}
+			}
+			if st == nil {
+				st = &claudeTurnState{
+					turnNo:     len(claudeTurns) + 1,
+					msgID:      msgID,
+					model:      model,
+					stopReason: stopReason,
+					tsStart:    tsStart,
+					startMs:    eventMs,
+					hasStartMs: hasEventMs,
+				}
+				if msgID != "" {
+					claudeTurnIdx[msgID] = len(claudeTurns)
+				}
+				claudeTurns = append(claudeTurns, st)
+			} else {
+				if model != "" {
+					st.model = model
+				}
+				if stopReason != nil {
+					st.stopReason = stopReason
+				}
+				tsEnd := tsStart
+				st.tsEnd = &tsEnd
+				if hasEventMs {
+					st.endMs = eventMs
+					st.hasEndMs = true
+				}
+			}
+			if hasUsage {
+				st.tokIn = tokIn
+				st.tokOut = tokOut
+				st.tokCacheR = tokCacheR
+				st.tokCacheW = tokCacheW
+				st.hasTokens = true
+			}
+			if hasTurnCost {
+				st.costUSD = turnCost
+				st.hasCost = true
+			}
+
+			if content, ok := msg["content"].([]any); ok {
+				var texts []string
+				hasNonEmpty := false
+				for _, item := range content {
+					part, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					pt, _ := asString(part["type"])
+					switch pt {
+					case "text":
+						t, _ := asString(part["text"])
+						texts = append(texts, t)
+						if t != "" {
+							hasNonEmpty = true
+						}
+					case "tool_use":
+						if turnsOnly {
+							continue
+						}
+						callID, _ := asString(part["id"])
+						rawName, _ := asString(part["name"])
+						toolName := mapClaudeToolName(rawName)
+						input := asMap(part["input"])
+						target, _ := asString(input["file_path"])
+						if target == "" {
+							target, _ = asString(input["path"])
+						}
+						var targetAny any
+						if target != "" {
+							targetAny = target
+						} else if input["file_path"] != nil {
+							targetAny = input["file_path"]
+						} else if input["path"] != nil {
+							targetAny = input["path"]
+						}
+						command, _ := asString(input["command"])
+						var cmdPreviewAny any
+						if command != "" {
+							cmdPreviewAny = scrub(command, ExcerptMax)
+						}
+						ts := &claudeToolState{
+							callID:     callID,
+							rawName:    rawName,
+							toolName:   toolName,
+							target:     target,
+							targetAny:  targetAny,
+							command:    command,
+							cmdPreview: cmdPreviewAny,
+							tsStart:    tsStart,
+							tsStartMs:  eventMs,
+							hasStartMs: hasEventMs,
+						}
+						claudeTools = append(claudeTools, ts)
+						if callID != "" {
+							claudeToolByID[callID] = ts
+						}
+					}
+				}
+				if hasNonEmpty {
+					finalText = strings.Join(texts, "\n")
+				}
+			}
+		case "user":
+			msg := asMap(event["message"])
+			if len(msg) == 0 {
+				return true
+			}
+			recognized = true
+			if turnsOnly {
+				return true
+			}
+			var endMs int64
+			var hasEndMs bool
+			if tsStr, ok := asString(event["timestamp"]); ok && tsStr != "" {
+				if ms, ok := msFromISO(tsStr); ok {
+					f := float64(ms)
+					anchorMs = &f
+					endMs = ms
+					hasEndMs = true
+				}
+			}
+			if content, ok := msg["content"].([]any); ok {
+				for _, item := range content {
+					part, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					if pt, _ := asString(part["type"]); pt != "tool_result" {
+						continue
+					}
+					callID, _ := asString(part["tool_use_id"])
+					ts, ok := claudeToolByID[callID]
+					if !ok || ts.emitted {
+						continue
+					}
+					isError, _ := part["is_error"].(bool)
+					resultBytes := len(marshalJSONNoEscape(part["content"]))
+					var dur *int64
+					if ts.hasStartMs && hasEndMs && endMs >= ts.tsStartMs {
+						d := endMs - ts.tsStartMs
+						dur = &d
+					}
+					suffix := ts.target
+					if suffix == "" {
+						suffix = ts.command
+					}
+					sum := truncateRunes(strings.TrimSpace(ts.toolName+" "+suffix), ExcerptMax)
+					var spanPtr *string
+					if ts.callID != "" {
+						spanPtr = &ts.callID
+					}
+					rows.add("tool.call", trace, ts.tsStart, nil, dur, &claudeSeam, spanPtr, &sum, map[string]any{
+						"tool_call_id":    ts.callID,
+						"tool_name":       ts.toolName,
+						"raw_tool_name":   ts.rawName,
+						"target_path":     ts.targetAny,
+						"command_preview": ts.cmdPreview,
+						"repo_rel_cwd":    nil,
+						"is_error":        isError,
+						"exit_code":       nil,
+						"ts_source":       "event_timestamp",
+						"result_bytes":    resultBytes,
+						"duration_ms":     dur,
+					})
+					ts.emitted = true
+					summary.ToolCalls++
+				}
+			}
+		case "rate_limit_event":
+			recognized = true
+		case "result":
+			recognized = true
+			hasClaudeResult = true
+			if resText, ok := asString(event["result"]); ok && resText != "" {
+				finalText = resText
+			}
+			if c, ok := asFloat(event["total_cost_usd"]); ok {
+				claudeResultCost = c
+				hasClaudeResultCost = true
+			}
+			resUsage := asMap(event["usage"])
+			if len(resUsage) > 0 {
+				var hasAny bool
+				if n, ok := asInt64(resUsage["input_tokens"]); ok {
+					claudeResultIn = n
+					hasAny = true
+				}
+				if n, ok := asInt64(resUsage["output_tokens"]); ok {
+					claudeResultOut = n
+					hasAny = true
+				}
+				if n, ok := asInt64(resUsage["cache_read_input_tokens"]); ok {
+					claudeResultCacheR = n
+					hasAny = true
+				}
+				if n, ok := asInt64(resUsage["cache_creation_input_tokens"]); ok {
+					claudeResultCacheW = n
+					hasAny = true
+				}
+				if hasAny {
+					hasClaudeResultTokens = true
+				}
+			}
 		}
 		return true
 	})
@@ -751,6 +1181,113 @@ func parseRunLog(path string, trace *TraceContext, turnsOnly bool) Parsed {
 			return Parsed{Rows: rows, State: "missing", Detail: fmt.Sprintf("no file at %s", path), Summary: summary}
 		}
 		return Parsed{Rows: rows, State: "unreadable", Detail: err.Error(), Summary: summary}
+	}
+
+	if !recognized {
+		backendName := "unknown"
+		if trace != nil && trace.Backend != nil && *trace.Backend != "" {
+			backendName = *trace.Backend
+		}
+		return Parsed{
+			Rows:    newRows("log", path),
+			State:   Unreadable,
+			Detail:  fmt.Sprintf("unrecognized log shape for backend %s", backendName),
+			Summary: summary,
+		}
+	}
+
+	// Flush deduplicated Claude turns and any tool calls that lacked a tool_result.
+	for _, st := range claudeTurns {
+		routeID := "claude"
+		if st.model != "" {
+			routeID = "claude:" + st.model
+		}
+		turnTrace := trace.clone()
+		turnTrace.RouteID = &routeID
+		dispModel := st.model
+		if dispModel == "" {
+			dispModel = "None"
+		}
+		sum := fmt.Sprintf("claude/%s", dispModel)
+		spanID := fmt.Sprintf("turn-%03d", st.turnNo)
+		var dur *int64
+		if st.hasStartMs && st.hasEndMs && st.endMs >= st.startMs {
+			d := st.endMs - st.startMs
+			dur = &d
+		}
+		var costField any
+		if st.hasCost {
+			costField = st.costUSD
+		}
+		rows.add("llm.turn", turnTrace, st.tsStart, st.tsEnd, dur, &claudeSeam, &spanID, &sum, map[string]any{
+			"provider":       "claude",
+			"model":          st.model,
+			"response_model": st.model,
+			"upstream_route": st.model,
+			"thinking_level": nil,
+			"tokens": map[string]any{
+				"in":          st.tokIn,
+				"out":         st.tokOut,
+				"cache_read":  st.tokCacheR,
+				"cache_write": st.tokCacheW,
+				"reasoning":   int64(0),
+			},
+			"cost_usd":    costField,
+			"stop_reason": st.stopReason,
+		})
+		summary.Turns++
+		if !hasClaudeResultTokens && st.hasTokens {
+			summary.TokensIn += st.tokIn
+			summary.TokensOut += st.tokOut
+			summary.CacheRead += st.tokCacheR
+			summary.CacheWrite += st.tokCacheW
+			summary.HasTokens = true
+		}
+		if !hasClaudeResultCost && st.hasCost {
+			summary.CostUSD += st.costUSD
+			summary.HasCost = true
+		}
+	}
+	for _, ts := range claudeTools {
+		if ts.emitted {
+			continue
+		}
+		suffix := ts.target
+		if suffix == "" {
+			suffix = ts.command
+		}
+		sum := truncateRunes(strings.TrimSpace(ts.toolName+" "+suffix), ExcerptMax)
+		var spanPtr *string
+		if ts.callID != "" {
+			spanPtr = &ts.callID
+		}
+		rows.add("tool.call", trace, ts.tsStart, nil, nil, &claudeSeam, spanPtr, &sum, map[string]any{
+			"tool_call_id":    ts.callID,
+			"tool_name":       ts.toolName,
+			"raw_tool_name":   ts.rawName,
+			"target_path":     ts.targetAny,
+			"command_preview": ts.cmdPreview,
+			"repo_rel_cwd":    nil,
+			"is_error":        false,
+			"exit_code":       nil,
+			"ts_source":       "event_timestamp",
+			"result_bytes":    0,
+			"duration_ms":     nil,
+		})
+		summary.ToolCalls++
+	}
+	if hasClaudeResult {
+		if hasClaudeResultTokens {
+			summary.TokensIn = claudeResultIn
+			summary.TokensOut = claudeResultOut
+			summary.CacheRead = claudeResultCacheR
+			summary.CacheWrite = claudeResultCacheW
+			summary.HasTokens = true
+		}
+		if hasClaudeResultCost {
+			summary.CostUSD = claudeResultCost
+			summary.HasCost = true
+		}
 	}
 
 	summary.FinalText = scrub(finalText, 20000)
@@ -984,8 +1521,110 @@ func readJSONMap(path string) map[string]any {
 		return map[string]any{}
 	}
 	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&m); err != nil || m == nil {
 		return map[string]any{}
 	}
 	return m
+}
+
+type RunRecordUsage struct {
+	Present    bool
+	Backend    *string
+	LaneID     *string
+	Route      *string
+	Tokens     *int64
+	TokensIn   *int64
+	TokensOut  *int64
+	CacheRead  *int64
+	CacheWrite *int64
+	CostUSD    *float64
+	Models     []string
+}
+
+func parseRunRecord(path string) RunRecordUsage {
+	if path == "" || !fileExists(path) {
+		return RunRecordUsage{}
+	}
+	raw := readJSONMap(path)
+	if len(raw) == 0 {
+		return RunRecordUsage{}
+	}
+	rec := raw
+	if payload, ok := raw["payload"].(map[string]any); ok && payload != nil {
+		rec = payload
+	}
+	out := RunRecordUsage{
+		Present: true,
+		Backend: strPtr(rec["backend"]),
+		LaneID:  strPtr(rec["lane_id"]),
+		Route:   strPtr(rec["route"]),
+	}
+	usage, ok := rec["usage"].(map[string]any)
+	if !ok || usage == nil {
+		return out
+	}
+	out.Tokens = int64Ptr(usage["tokens"])
+	if c, ok := asFloat(usage["cost_usd"]); ok {
+		out.CostUSD = &c
+	}
+	details, _ := usage["details"].(map[string]any)
+	if details != nil {
+		modelsRaw, _ := details["models"].([]any)
+		var tokIn, tokOut, cacheR, cacheW int64
+		var hasIn, hasOut, hasCR, hasCW bool
+		seen := make(map[string]bool)
+		var nonzeroModels []string
+		var allModels []string
+		for _, item := range modelsRaw {
+			mm, ok := item.(map[string]any)
+			if !ok || mm == nil {
+				continue
+			}
+			mName, _ := asString(mm["model"])
+			mTok, hasMTok := asInt64(mm["tokens"])
+			if n, ok := asInt64(mm["input"]); ok {
+				tokIn += n
+				hasIn = true
+			}
+			if n, ok := asInt64(mm["output"]); ok {
+				tokOut += n
+				hasOut = true
+			}
+			if n, ok := asInt64(mm["cache_read"]); ok {
+				cacheR += n
+				hasCR = true
+			}
+			if n, ok := asInt64(mm["cache_write"]); ok {
+				cacheW += n
+				hasCW = true
+			}
+			if mName != "" && !seen[mName] {
+				seen[mName] = true
+				allModels = append(allModels, mName)
+				if !hasMTok || mTok > 0 {
+					nonzeroModels = append(nonzeroModels, mName)
+				}
+			}
+		}
+		if hasIn {
+			out.TokensIn = &tokIn
+		}
+		if hasOut {
+			out.TokensOut = &tokOut
+		}
+		if hasCR {
+			out.CacheRead = &cacheR
+		}
+		if hasCW {
+			out.CacheWrite = &cacheW
+		}
+		if len(nonzeroModels) > 0 {
+			out.Models = nonzeroModels
+		} else {
+			out.Models = allModels
+		}
+	}
+	return out
 }

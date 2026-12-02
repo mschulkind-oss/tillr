@@ -82,11 +82,15 @@ type AuditClaim struct {
 }
 
 type AuditResult struct {
-	Run        RunMeta
-	Turns      []AuditTurn
-	Commands   []AuditCommand
-	Unreadable []string
-	Claims     []AuditClaim
+	Run         RunMeta
+	Turns       []AuditTurn
+	Commands    []AuditCommand
+	Unreadable  []string
+	Claims      []AuditClaim
+	UsageSource string
+	RecordPath  *string
+	TokensTotal *int64
+	CostUSD     *float64
 }
 
 func scanRunMeta(row *sql.Row) (*RunMeta, error) {
@@ -187,6 +191,17 @@ func qAudit(db *sql.DB, runID string) *AuditResult {
 				res.Claims = append(res.Claims, cl)
 			}
 		}
+	}
+
+	var usageSrc sql.NullString
+	_ = db.QueryRow(
+		"SELECT usage_source, record_path, tokens_total, cost_usd FROM run_usage WHERE run_id = ?",
+		runID,
+	).Scan(&usageSrc, &res.RecordPath, &res.TokensTotal, &res.CostUSD)
+	if usageSrc.Valid {
+		res.UsageSource = usageSrc.String
+	} else {
+		res.UsageSource = "none"
 	}
 
 	return res
@@ -306,51 +321,109 @@ func writeRun(doc RunDocument, out io.Writer) error {
 }
 
 type CostRow struct {
-	Lane       string
-	Route      string
-	Model      *string
-	Runs       int64
-	RetryTurns int64
-	LLMWallS   float64
-	TokIn      int64
-	TokCacheR  int64
-	TokOut     int64
-	TokThink   int64
-	CostUSD    float64
+	Lane         string
+	Route        string
+	Runs         int64
+	RetryTurns   int64
+	LLMWallS     float64
+	HasTokens    bool
+	HasBreakdown bool
+	TokTotal     int64
+	TokIn        int64
+	TokCacheR    int64
+	TokOut       int64
+	TokThink     int64
+	CostUSD      *float64
 }
 
-func qCost(db *sql.DB) []CostRow {
+type ModelCostRow struct {
+	Model   string
+	Runs    int64
+	Tokens  *int64
+	CostUSD *float64
+}
+
+type CostReport struct {
+	Rows      []CostRow
+	Models    []ModelCostRow
+	TotalCost *float64
+}
+
+func qCost(db *sql.DB) CostReport {
+	var report CostReport
 	rows, err := db.Query(
-		"SELECT COALESCE(lane_id, 'coordinator/subagent') AS lane," +
-			" COALESCE(route_id, 'unrouted') AS route," +
-			" json_extract(payload, '$.response_model') AS model," +
-			" COUNT(DISTINCT run_id) AS runs," +
-			" COALESCE(SUM(CASE WHEN json_extract(payload, '$.stop_reason') IN ('error','abort')" +
-			"     THEN 1 ELSE 0 END), 0) AS retry_turns," +
-			" COALESCE(ROUND(SUM(duration_ms) / 1000.0, 1), 0.0) AS llm_wall_s," +
-			" COALESCE(SUM(json_extract(payload, '$.tokens.in')), 0) AS tok_in," +
-			" COALESCE(SUM(json_extract(payload, '$.tokens.cache_read')), 0) AS tok_cache_r," +
-			" COALESCE(SUM(json_extract(payload, '$.tokens.out')), 0) AS tok_out," +
-			" COALESCE(SUM(json_extract(payload, '$.tokens.reasoning')), 0) AS tok_think," +
-			" COALESCE(ROUND(SUM(json_extract(payload, '$.cost_usd')), 6), 0.0) AS cost_usd" +
-			" FROM obs_events WHERE kind = 'llm.turn'" +
-			" GROUP BY lane, route, model ORDER BY cost_usd DESC",
+		"SELECT COALESCE(u.lane_id, 'coordinator/subagent') AS lane," +
+			" COALESCE(u.route_id, 'unrouted') AS route," +
+			" COUNT(DISTINCT u.run_id) AS runs," +
+			" COALESCE(SUM(t.retry_turns), 0) AS retry_turns," +
+			" COALESCE(ROUND(SUM(t.wall_ms) / 1000.0, 1), 0.0) AS llm_wall_s," +
+			" COUNT(u.tokens_total) AS has_tokens," +
+			" (COUNT(u.tokens_in) + COUNT(u.tokens_cache_r) + COUNT(u.tokens_out) + COUNT(u.tokens_think)) AS has_breakdown," +
+			" COALESCE(SUM(u.tokens_total), 0) AS tok_total," +
+			" COALESCE(SUM(u.tokens_in), 0) AS tok_in," +
+			" COALESCE(SUM(u.tokens_cache_r), 0) AS tok_cache_r," +
+			" COALESCE(SUM(u.tokens_out), 0) AS tok_out," +
+			" COALESCE(SUM(u.tokens_think), 0) AS tok_think," +
+			" CASE WHEN COUNT(u.cost_usd) > 0 THEN ROUND(SUM(u.cost_usd), 6) ELSE NULL END AS cost_usd" +
+			" FROM run_usage u" +
+			" LEFT JOIN (" +
+			"   SELECT run_id," +
+			"     SUM(CASE WHEN json_extract(payload, '$.stop_reason') IN ('error','abort') THEN 1 ELSE 0 END) AS retry_turns," +
+			"     SUM(duration_ms) AS wall_ms" +
+			"   FROM obs_events WHERE kind = 'llm.turn' GROUP BY run_id" +
+			" ) t ON t.run_id = u.run_id" +
+			" WHERE u.usage_source != 'none' OR t.run_id IS NOT NULL" +
+			" GROUP BY lane, route" +
+			" ORDER BY (cost_usd IS NULL) ASC, cost_usd DESC, runs DESC, lane ASC, route ASC",
 	)
 	if err != nil {
-		return nil
+		return report
 	}
 	defer rows.Close()
-	var out []CostRow
 	for rows.Next() {
 		var r CostRow
+		var hasTokCount, hasBreakdownCount int64
 		if err := rows.Scan(
-			&r.Lane, &r.Route, &r.Model, &r.Runs, &r.RetryTurns,
-			&r.LLMWallS, &r.TokIn, &r.TokCacheR, &r.TokOut, &r.TokThink, &r.CostUSD,
+			&r.Lane, &r.Route, &r.Runs, &r.RetryTurns, &r.LLMWallS,
+			&hasTokCount, &hasBreakdownCount, &r.TokTotal, &r.TokIn, &r.TokCacheR, &r.TokOut, &r.TokThink, &r.CostUSD,
 		); err == nil {
-			out = append(out, r)
+			r.HasTokens = hasTokCount > 0
+			r.HasBreakdown = hasBreakdownCount > 0
+			report.Rows = append(report.Rows, r)
 		}
 	}
-	return out
+
+	_ = db.QueryRow(
+		"SELECT CASE WHEN COUNT(u.cost_usd) > 0 THEN ROUND(SUM(u.cost_usd), 6) ELSE NULL END" +
+			" FROM run_usage u" +
+			" WHERE u.usage_source != 'none' OR EXISTS (" +
+			"   SELECT 1 FROM obs_events e WHERE e.run_id = u.run_id AND e.kind = 'llm.turn'" +
+			" )",
+	).Scan(&report.TotalCost)
+
+	mRows, err := db.Query(
+		"SELECT COALESCE(u.model_name, 'not recorded') AS model," +
+			" COUNT(DISTINCT u.run_id) AS runs," +
+			" CASE WHEN COUNT(u.tokens_total) > 0 THEN SUM(u.tokens_total) ELSE NULL END AS tokens," +
+			" CASE WHEN COUNT(u.cost_usd) > 0 THEN ROUND(SUM(u.cost_usd), 6) ELSE NULL END AS cost_usd" +
+			" FROM run_usage u" +
+			" WHERE u.usage_source != 'none' OR EXISTS (" +
+			"   SELECT 1 FROM obs_events e WHERE e.run_id = u.run_id AND e.kind = 'llm.turn'" +
+			" )" +
+			" GROUP BY model" +
+			" ORDER BY (cost_usd IS NULL) ASC, cost_usd DESC, runs DESC, model ASC",
+	)
+	if err == nil {
+		defer mRows.Close()
+		for mRows.Next() {
+			var m ModelCostRow
+			if err := mRows.Scan(&m.Model, &m.Runs, &m.Tokens, &m.CostUSD); err == nil {
+				report.Models = append(report.Models, m)
+			}
+		}
+	}
+
+	return report
 }
 
 type DiscrepancyRow struct {

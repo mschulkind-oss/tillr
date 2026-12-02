@@ -96,19 +96,18 @@ func renderAudit(result *AuditResult) string {
 	for _, note := range result.Unreadable {
 		lines = append(lines, fmt.Sprintf("  unreadable: %s", note))
 	}
-	if len(result.Turns) > 0 {
-		var total float64
-		var tokens int64
-		for _, turn := range result.Turns {
-			if turn.CostUSD != nil {
-				total += *turn.CostUSD
-			}
-			if turn.TokensOut != nil {
-				tokens += *turn.TokensOut
-			}
-		}
-		lines = append(lines, fmt.Sprintf("  asked: %d model turn(s), %d output token(s), $%.6f", len(result.Turns), tokens, total))
+	if result.RecordPath != nil && *result.RecordPath != "" {
+		lines = append(lines, fmt.Sprintf("  run_record %s", *result.RecordPath))
 	}
+	tokStr := "not recorded"
+	if result.TokensTotal != nil {
+		tokStr = strconv.FormatInt(*result.TokensTotal, 10)
+	}
+	costStr := "not recorded"
+	if result.CostUSD != nil {
+		costStr = fmt.Sprintf("$%.6f", *result.CostUSD)
+	}
+	lines = append(lines, fmt.Sprintf("  asked: %d model turn(s), tokens=%s, cost=%s", len(result.Turns), tokStr, costStr))
 	limitTurns := len(result.Turns)
 	if limitTurns > 10 {
 		limitTurns = 10
@@ -149,14 +148,14 @@ func renderAudit(result *AuditResult) string {
 	return strings.Join(lines, "\n")
 }
 
-func renderCost(rows []CostRow) string {
-	if len(rows) == 0 {
+func renderCost(report CostReport) string {
+	if len(report.Rows) == 0 {
 		return "cost: no llm.turn row — no run log held a model turn (see `audit <run-id>`)"
 	}
-	head := fmt.Sprintf("%-22s %-58s %4s %5s %8s %8s %9s %7s %6s %10s",
-		"lane", "route", "runs", "retry", "wall_s", "tok_in", "cache_r", "tok_out", "think", "cost_usd")
+	head := fmt.Sprintf("%-22s %-58s %4s %5s %8s %12s %12s %12s %12s %12s %12s",
+		"lane", "route", "runs", "retry", "wall_s", "tokens", "tok_in", "cache_r", "tok_out", "think", "cost_usd")
 	lines := []string{head}
-	for _, row := range rows {
+	for _, row := range report.Rows {
 		lane := row.Lane
 		if len(lane) > 22 {
 			lane = lane[:22]
@@ -165,11 +164,46 @@ func renderCost(rows []CostRow) string {
 		if row.LLMWallS != 0 {
 			wallStr = strconv.FormatFloat(row.LLMWallS, 'f', -1, 64)
 		}
+		tokTotalStr := "not recorded"
+		if row.HasTokens {
+			tokTotalStr = strconv.FormatInt(row.TokTotal, 10)
+		}
+		tokInStr, cacheRStr, tokOutStr, thinkStr := "not recorded", "not recorded", "not recorded", "not recorded"
+		if row.HasBreakdown {
+			tokInStr = strconv.FormatInt(row.TokIn, 10)
+			cacheRStr = strconv.FormatInt(row.TokCacheR, 10)
+			tokOutStr = strconv.FormatInt(row.TokOut, 10)
+			thinkStr = strconv.FormatInt(row.TokThink, 10)
+		}
+		costStr := "not recorded"
+		if row.CostUSD != nil {
+			costStr = fmt.Sprintf("%.6f", *row.CostUSD)
+		}
 		lines = append(lines, fmt.Sprintf(
-			"%-22s %-58s %4d %5d %8s %8d %9d %7d %6d %10.6f",
+			"%-22s %-58s %4d %5d %8s %12s %12s %12s %12s %12s %12s",
 			lane, row.Route, row.Runs, row.RetryTurns, wallStr,
-			row.TokIn, row.TokCacheR, row.TokOut, row.TokThink, row.CostUSD,
+			tokTotalStr, tokInStr, cacheRStr, tokOutStr, thinkStr, costStr,
 		))
+	}
+	totalStr := "not recorded"
+	if report.TotalCost != nil {
+		totalStr = fmt.Sprintf("$%.6f", *report.TotalCost)
+	}
+	lines = append(lines, fmt.Sprintf("total: %s", totalStr))
+	if len(report.Models) > 0 {
+		lines = append(lines, "per-model:")
+		lines = append(lines, fmt.Sprintf("%-40s %4s %12s %12s", "model", "runs", "tokens", "cost_usd"))
+		for _, m := range report.Models {
+			tokStr := "not recorded"
+			if m.Tokens != nil {
+				tokStr = strconv.FormatInt(*m.Tokens, 10)
+			}
+			costStr := "not recorded"
+			if m.CostUSD != nil {
+				costStr = fmt.Sprintf("%.6f", *m.CostUSD)
+			}
+			lines = append(lines, fmt.Sprintf("%-40s %4d %12s %12s", m.Model, m.Runs, tokStr, costStr))
+		}
 	}
 	lines = append(lines, "(retry = turns whose stop_reason is error/abort; llm.retry rows are Slice 3, so a 429 retried inside one turn is not counted)")
 	return strings.Join(lines, "\n")

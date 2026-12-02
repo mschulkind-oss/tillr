@@ -70,6 +70,22 @@ CREATE TABLE claim_checks (
   last_dir_edit_at    TEXT,
   observed_at         TEXT NOT NULL
 );
+
+CREATE TABLE run_usage (
+  run_id         TEXT PRIMARY KEY,
+  lane_id        TEXT,
+  route_id       TEXT,
+  backend        TEXT,
+  usage_source   TEXT NOT NULL,
+  record_path    TEXT,
+  tokens_total   INTEGER,
+  tokens_in      INTEGER,
+  tokens_cache_r INTEGER,
+  tokens_out     INTEGER,
+  tokens_think   INTEGER,
+  cost_usd       REAL,
+  model_name     TEXT
+);
 `
 
 type RunMeta struct {
@@ -99,6 +115,7 @@ type RunSources struct {
 	Log         string
 	Proc        string
 	Manifest    string
+	RunRecord   string
 	BaseSHA     string
 	Brief       string
 	Fence       string
@@ -265,6 +282,7 @@ func (c *Corpus) runSources(runID string) RunSources {
 		Log:         c.logPath(runID, dirs, storeRowPtr),
 		Proc:        runArtifact(dirs, "proc-exec.jsonl"),
 		Manifest:    runArtifact(dirs, "manifest.json"),
+		RunRecord:   runArtifact(dirs, "run.record.json"),
 		BaseSHA:     runArtifact(dirs, "base_sha"),
 		Brief:       runArtifact(dirs, "brief.md"),
 		Fence:       runArtifact(dirs, "fence.txt"),
@@ -305,8 +323,19 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 	dirs := c.runDirs()[runID]
 	sources := c.runSources(runID)
 	manifest := readJSONMap(sources.Manifest)
+	runRec := parseRunRecord(sources.RunRecord)
 	if tickID, ok := asString(manifest["tick_id"]); ok && tickID != "" {
 		trace.TickID = &tickID
+	}
+	if storeRow != nil && storeRow.Backend != nil && *storeRow.Backend != "" {
+		trace.Backend = storeRow.Backend
+	} else if runRec.Backend != nil && *runRec.Backend != "" {
+		trace.Backend = runRec.Backend
+	} else if b, ok := asString(manifest["backend"]); ok && b != "" {
+		trace.Backend = &b
+	}
+	if trace.LaneID == nil && runRec.LaneID != nil && *runRec.LaneID != "" {
+		trace.LaneID = runRec.LaneID
 	}
 
 	turnsOnly := kinds != nil && !claims && (len(kinds) == 0 || (len(kinds) == 1 && kinds["llm.turn"]))
@@ -430,6 +459,8 @@ func (c *Corpus) derive(runID string, kinds map[string]bool, claims bool) {
 		meta.FencePath, meta.BaseSHA, meta.HeadSHA, meta.TreeSHA, meta.Detail,
 	)
 
+	c.insertRunUsage(runID, trace, sources, runRec, logParsed)
+
 	if claims {
 		for _, cl := range verifyRun(c.DB, meta, logParsed.Summary) {
 			_, _ = c.DB.Exec(
@@ -547,5 +578,77 @@ func (c *Corpus) syncUnreadableStore() {
 		"obs-store-"+Unreadable, 0, Unreadable, nowISO(), "unattributed",
 		"unreadable-store", fmt.Sprintf("store: unreadable (no store at %s)", c.StorePath),
 		payload, c.StorePath,
+	)
+}
+
+func (c *Corpus) insertRunUsage(runID string, trace *TraceContext, sources RunSources, runRec RunRecordUsage, logParsed Parsed) {
+	var routeID *string
+	if runRec.Route != nil && *runRec.Route != "" {
+		routeID = runRec.Route
+	} else if logParsed.Rows != nil {
+		for _, r := range logParsed.Rows.Rows {
+			if r.Kind == "llm.turn" && r.RouteID != nil && *r.RouteID != "" {
+				routeID = r.RouteID
+				break
+			}
+		}
+	}
+
+	usageSource := "none"
+	var recordPath *string
+	var tokTotal, tokIn, tokCacheR, tokOut, tokThink *int64
+	var costUSD *float64
+	var models []string
+
+	if runRec.Present {
+		usageSource = "run_record"
+		rp := sources.RunRecord
+		recordPath = &rp
+		tokTotal = runRec.Tokens
+		tokIn = runRec.TokensIn
+		tokCacheR = runRec.CacheRead
+		tokOut = runRec.TokensOut
+		costUSD = runRec.CostUSD
+		models = runRec.Models
+		if len(models) == 0 {
+			models = logParsed.Summary.Models
+		}
+	} else if logParsed.Summary.HasTokens || logParsed.Summary.HasCost {
+		usageSource = "log"
+		if logParsed.Summary.HasTokens {
+			ti := logParsed.Summary.TokensIn
+			tcr := logParsed.Summary.CacheRead
+			to := logParsed.Summary.TokensOut
+			tt := logParsed.Summary.Reasoning
+			total := ti + to + tcr + logParsed.Summary.CacheWrite + tt
+			tokTotal = &total
+			tokIn = &ti
+			tokCacheR = &tcr
+			tokOut = &to
+			tokThink = &tt
+		}
+		if logParsed.Summary.HasCost {
+			cu := logParsed.Summary.CostUSD
+			costUSD = &cu
+		}
+		models = logParsed.Summary.Models
+	}
+
+	var modelName *string
+	if len(models) > 1 {
+		m := "mixed"
+		modelName = &m
+	} else if len(models) == 1 {
+		m := models[0]
+		modelName = &m
+	}
+
+	_, _ = c.DB.Exec(
+		"INSERT OR REPLACE INTO run_usage (run_id, lane_id, route_id, backend,"+
+			" usage_source, record_path, tokens_total, tokens_in, tokens_cache_r,"+
+			" tokens_out, tokens_think, cost_usd, model_name)"+
+			" VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		runID, trace.LaneID, routeID, trace.Backend, usageSource, recordPath,
+		tokTotal, tokIn, tokCacheR, tokOut, tokThink, costUSD, modelName,
 	)
 }

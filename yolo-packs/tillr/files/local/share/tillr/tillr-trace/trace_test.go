@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"math"
 	"os"
@@ -232,6 +233,7 @@ type storeRunSeed struct {
 	runID        string
 	itemID       any
 	laneID       string
+	backend      string
 	startedAt    int64
 	finishedAt   int64
 	artifactRefs []map[string]string
@@ -264,10 +266,14 @@ func makeStore(t *testing.T, path string, rows []storeRunSeed) {
 			b, _ := json.Marshal(row.artifactRefs)
 			refsJSON = string(b)
 		}
+		backend := row.backend
+		if backend == "" {
+			backend = "pi"
+		}
 		if _, err := db.Exec(
 			"INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code,"+
 				" started_at, finished_at, artifact_refs) VALUES (?,?,?,?,?,?,?,?,?)",
-			row.runID, row.itemID, row.laneID, "pi", "exited", 0,
+			row.runID, row.itemID, row.laneID, backend, "exited", 0,
 			startedAt, finishedAt, refsJSON,
 		); err != nil {
 			t.Fatalf("insert run %s: %v", row.runID, err)
@@ -1254,5 +1260,453 @@ func TestRunDocumentIsTheShapeTillrViewReads(t *testing.T) {
 	absent := runJSONDoc(t, "--trace-root", root, "--store", store, "run", "no-such-run")
 	if absent["run"] != nil || len(absent["events"].([]any)) != 0 {
 		t.Fatalf("unexpected absent doc: %v", absent)
+	}
+}
+
+func writeRunRecordJSON(t *testing.T, path string, payload map[string]any) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	env := map[string]any{
+		"schema_version": 1,
+		"kind":           "run.record",
+		"payload":        payload,
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatalf("marshal run.record.json: %v", err)
+	}
+	if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+}
+
+func writeClaudeSampleLog(t *testing.T, path string, editPath, writePath, bashCmd string, includeResult bool, resultCost float64) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", path, err)
+	}
+	lines := []map[string]any{
+		{
+			"type":       "system",
+			"subtype":    "init",
+			"session_id": "claude-sess-1",
+			"model":      "claude-sonnet-4-5",
+			"cwd":        "/workspace/repo",
+			"timestamp":  "2026-11-27T10:00:00.000Z",
+		},
+		{
+			"type":       "assistant",
+			"session_id": "claude-sess-1",
+			"timestamp":  "2026-11-27T10:00:01.000Z",
+			"message": map[string]any{
+				"id":    "msg_01",
+				"role":  "assistant",
+				"model": "claude-sonnet-4-5",
+				"content": []map[string]any{
+					{"type": "thinking", "thinking": "editing files"},
+				},
+				"usage": map[string]any{
+					"input_tokens":                100,
+					"output_tokens":               20,
+					"cache_read_input_tokens":     50,
+					"cache_creation_input_tokens": 10,
+				},
+			},
+		},
+		{
+			"type":       "assistant",
+			"session_id": "claude-sess-1",
+			"timestamp":  "2026-11-27T10:00:02.000Z",
+			"message": map[string]any{
+				"id":    "msg_01",
+				"role":  "assistant",
+				"model": "claude-sonnet-4-5",
+				"content": []map[string]any{
+					{"type": "tool_use", "id": "toolu_edit", "name": "Edit", "input": map[string]any{"file_path": editPath}},
+					{"type": "tool_use", "id": "toolu_write", "name": "Write", "input": map[string]any{"file_path": writePath}},
+					{"type": "tool_use", "id": "toolu_bash", "name": "Bash", "input": map[string]any{"command": bashCmd}},
+				},
+				"usage": map[string]any{
+					"input_tokens":                100,
+					"output_tokens":               40,
+					"cache_read_input_tokens":     50,
+					"cache_creation_input_tokens": 10,
+				},
+			},
+		},
+		{
+			"type":       "user",
+			"session_id": "claude-sess-1",
+			"timestamp":  "2026-11-27T10:00:03.000Z",
+			"message": map[string]any{
+				"role": "user",
+				"content": []map[string]any{
+					{"type": "tool_result", "tool_use_id": "toolu_edit", "content": "ok"},
+					{"type": "tool_result", "tool_use_id": "toolu_write", "content": "ok"},
+					{"type": "tool_result", "tool_use_id": "toolu_bash", "content": "ok"},
+				},
+			},
+		},
+		{
+			"type":       "assistant",
+			"session_id": "claude-sess-1",
+			"timestamp":  "2026-11-27T10:00:05.000Z",
+			"message": map[string]any{
+				"id":          "msg_02",
+				"role":        "assistant",
+				"model":       "claude-sonnet-4-5",
+				"stop_reason": "end_turn",
+				"content": []map[string]any{
+					{"type": "text", "text": "All done.\nRESULT: done"},
+				},
+				"usage": map[string]any{
+					"input_tokens":                200,
+					"output_tokens":               60,
+					"cache_read_input_tokens":     100,
+					"cache_creation_input_tokens": 0,
+				},
+			},
+		},
+	}
+	if includeResult {
+		lines = append(lines, map[string]any{
+			"type":           "result",
+			"subtype":        "success",
+			"is_error":       false,
+			"result":         "All done.\nRESULT: done",
+			"session_id":     "claude-sess-1",
+			"total_cost_usd": resultCost,
+			"num_turns":      2,
+			"usage": map[string]any{
+				"input_tokens":                300,
+				"output_tokens":               100,
+				"cache_read_input_tokens":     150,
+				"cache_creation_input_tokens": 10,
+			},
+		})
+	}
+	writeLog(t, path, filepath.Base(path), lines)
+}
+
+func TestRunRecordUsagePrecedenceAndFallback(t *testing.T) {
+	work := t.TempDir()
+	root := filepath.Join(work, "prec-root")
+	store := filepath.Join(work, "prec-store.db")
+
+	// 1. Run with both run.record.json and log disagreeing: run.record.json wins.
+	run1Dir := filepath.Join(root, "runs", "run-prec-1")
+	writeClaudeSampleLog(t, filepath.Join(run1Dir, "run-prec-1.log"),
+		"/workspace/repo/tools/tillr-trace/parse.go",
+		"/workspace/repo/tools/tillr-trace/query.go",
+		"go test ./...", true, 0.010000)
+	writeRunRecordJSON(t, filepath.Join(run1Dir, "run.record.json"), map[string]any{
+		"run_id":  "run-prec-1",
+		"lane_id": "lane-1",
+		"backend": "claude-build",
+		"route":   "claude:sonnet",
+		"usage": map[string]any{
+			"tokens":   9999,
+			"cost_usd": 0.420000,
+			"details": map[string]any{
+				"models": []map[string]any{
+					{"model": "claude-sonnet-4-5", "tokens": 9999, "input": 5000, "output": 1999, "cache_read": 3000, "cache_write": 0},
+				},
+			},
+		},
+	})
+
+	// 2. Run with run.record.json missing: falls back to parsed log usage.
+	run2Dir := filepath.Join(root, "runs", "run-prec-2")
+	writeClaudeSampleLog(t, filepath.Join(run2Dir, "run-prec-2.log"),
+		"/workspace/repo/tools/tillr-trace/parse.go",
+		"/workspace/repo/tools/tillr-trace/query.go",
+		"go test ./...", true, 0.050000)
+
+	// 3. Run with neither run.record.json nor log usage (e.g. truncated Claude log without cost, no run.record.json).
+	run3Dir := filepath.Join(root, "runs", "run-prec-3")
+	if err := os.MkdirAll(run3Dir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", run3Dir, err)
+	}
+	writeLog(t, filepath.Join(run3Dir, "run-prec-3.log"), "run-prec-3", []map[string]any{
+		{"type": "system", "subtype": "init", "session_id": "s3", "model": "claude-sonnet-4-5"},
+		{"type": "assistant", "message": map[string]any{"id": "m1", "role": "assistant", "content": []map[string]any{{"type": "text", "text": "hi"}}}},
+	})
+
+	// 4. Run with run.record.json present, but usage has no cost_usd (e.g. muse/agy).
+	run4Dir := filepath.Join(root, "runs", "run-prec-4")
+	writeClaudeSampleLog(t, filepath.Join(run4Dir, "run-prec-4.log"),
+		"/workspace/repo/tools/tillr-trace/parse.go",
+		"/workspace/repo/tools/tillr-trace/query.go",
+		"go test ./...", true, 0.990000)
+	writeRunRecordJSON(t, filepath.Join(run4Dir, "run.record.json"), map[string]any{
+		"run_id":  "run-prec-4",
+		"lane_id": "lane-4",
+		"backend": "muse-build",
+		"route":   "muse:default",
+		"usage": map[string]any{
+			"tokens": 1200,
+		},
+	})
+
+	makeStore(t, store, []storeRunSeed{
+		{runID: "run-prec-1", itemID: "1", laneID: "lane-1", backend: "claude-build"},
+		{runID: "run-prec-2", itemID: "2", laneID: "lane-2", backend: "claude-build"},
+		{runID: "run-prec-3", itemID: "3", laneID: "lane-3", backend: "claude-build"},
+		{runID: "run-prec-4", itemID: "4", laneID: "lane-4", backend: "muse-build"},
+	})
+
+	// Check audit for run-prec-1: run.record.json wins (9999 tokens, $0.420000).
+	a1 := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-prec-1")
+	if a1.code != 0 {
+		t.Fatalf("audit run-prec-1 failed: %s", a1.stderr)
+	}
+	if !strings.Contains(a1.stdout, "tokens=9999") || !strings.Contains(a1.stdout, "$0.420000") {
+		t.Fatalf("run-prec-1 audit did not take run.record.json usage:\n%s", a1.stdout)
+	}
+
+	// Check audit for run-prec-2: falls back to log (560 tokens, $0.050000).
+	a2 := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-prec-2")
+	if a2.code != 0 {
+		t.Fatalf("audit run-prec-2 failed: %s", a2.stderr)
+	}
+	if !strings.Contains(a2.stdout, "tokens=560") || !strings.Contains(a2.stdout, "$0.050000") {
+		t.Fatalf("run-prec-2 audit did not fall back to log usage:\n%s", a2.stdout)
+	}
+
+	// Check audit for run-prec-3: reports not recorded (never 0).
+	a3 := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-prec-3")
+	if a3.code != 0 {
+		t.Fatalf("audit run-prec-3 failed: %s", a3.stderr)
+	}
+	if !strings.Contains(a3.stdout, "tokens=not recorded") || !strings.Contains(a3.stdout, "cost=not recorded") {
+		t.Fatalf("run-prec-3 audit did not report not recorded:\n%s", a3.stdout)
+	}
+
+	// Check audit for run-prec-4: run.record.json has tokens=1200 and no cost -> cost=not recorded (does NOT fall back to log's 0.99).
+	a4 := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-prec-4")
+	if a4.code != 0 {
+		t.Fatalf("audit run-prec-4 failed: %s", a4.stderr)
+	}
+	if !strings.Contains(a4.stdout, "tokens=1200") || !strings.Contains(a4.stdout, "cost=not recorded") {
+		t.Fatalf("run-prec-4 audit did not report tokens=1200 and cost=not recorded:\n%s", a4.stdout)
+	}
+
+	// Check cost across all 4 runs: lane-3 (no record, no log usage) and lane-4 (tokens=1200, no breakdown, no cost)
+	// must report "not recorded" for missing token/cost columns instead of 0.
+	costRes := runCLIProc(t, "--trace-root", root, "--store", store, "cost")
+	if costRes.code != 0 {
+		t.Fatalf("cost failed: %s", costRes.stderr)
+	}
+	var lane3Line, lane4Line string
+	for _, l := range strings.Split(costRes.stdout, "\n") {
+		if strings.Contains(l, "lane-3") {
+			lane3Line = l
+		}
+		if strings.Contains(l, "lane-4") {
+			lane4Line = l
+		}
+	}
+	if lane3Line == "" || strings.Count(lane3Line, "not recorded") < 6 {
+		t.Fatalf("expected not recorded for tokens and cost on lane-3, got %q\nfull:\n%s", lane3Line, costRes.stdout)
+	}
+	if lane4Line == "" || !strings.Contains(lane4Line, "1200") || strings.Count(lane4Line, "not recorded") < 5 {
+		t.Fatalf("expected 1200 tokens and not recorded for breakdown/cost on lane-4, got %q\nfull:\n%s", lane4Line, costRes.stdout)
+	}
+}
+
+func TestClaudeLogParsingAndAudit(t *testing.T) {
+	work := t.TempDir()
+	root := filepath.Join(work, "claude-root")
+	runDir := filepath.Join(root, "runs", "run-claude-1")
+	logPath := filepath.Join(runDir, "run-claude-1.log")
+	writeClaudeSampleLog(t, logPath,
+		"/workspace/repo/tools/tillr-trace/parse.go",
+		"/workspace/repo/tools/tillr-trace/query.go",
+		"go test ./...", true, 0.012345)
+
+	// Verify parseRunLog directly emits deduplicated llm.turn and mapped tool.call rows.
+	backend := "claude-build"
+	parsed := parseRunLog(logPath, &TraceContext{RunID: "run-claude-1", Backend: &backend}, false)
+	if parsed.State != "ok" {
+		t.Fatalf("state = %q (%s), want ok", parsed.State, parsed.Detail)
+	}
+	if parsed.Summary.Turns != 2 {
+		t.Fatalf("turns = %d, want 2 (deduplicated msg_01 + msg_02)", parsed.Summary.Turns)
+	}
+	if parsed.Summary.ToolCalls != 3 {
+		t.Fatalf("toolCalls = %d, want 3", parsed.Summary.ToolCalls)
+	}
+	var gotTools []string
+	for _, r := range parsed.Rows.Rows {
+		if r.Kind == "tool.call" {
+			var p map[string]any
+			_ = json.Unmarshal([]byte(r.Payload), &p)
+			gotTools = append(gotTools, fmt.Sprint(p["tool_name"]))
+		}
+	}
+	wantTools := []string{"edit", "write", "bash"}
+	if !slices.Equal(gotTools, wantTools) {
+		t.Fatalf("mapped tools = %v, want %v", gotTools, wantTools)
+	}
+
+	// Write proc-exec.jsonl with a passing test AFTER the edits (10:00:02.000Z).
+	writeLog(t, filepath.Join(runDir, "proc-exec.jsonl"), "run-claude-1", []map[string]any{
+		{
+			"ts":           "2026-11-27T10:00:04.000Z",
+			"cmd":          "go test ./...",
+			"repo_rel_cwd": "tools/tillr-trace",
+			"exit_code":    0,
+		},
+	})
+	store := filepath.Join(work, "claude-store.db")
+	makeStore(t, store, []storeRunSeed{
+		{runID: "run-claude-1", itemID: "10", laneID: "lane-1", backend: "claude-build"},
+	})
+
+	audit := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-claude-1")
+	if audit.code != 0 {
+		t.Fatalf("audit failed (%d): %s", audit.code, audit.stderr)
+	}
+	if !strings.Contains(audit.stdout, "asked: 2 model turn(s)") {
+		t.Fatalf("expected 2 model turns in audit:\n%s", audit.stdout)
+	}
+	if !strings.Contains(audit.stdout, "tool.call  edit") || !strings.Contains(audit.stdout, "tool.call  write") || !strings.Contains(audit.stdout, "tool.call  bash") {
+		t.Fatalf("expected edit/write/bash tool calls in audit:\n%s", audit.stdout)
+	}
+	if !strings.Contains(audit.stdout, "verified   owed_suite     owed suite: tools/tillr-trace") {
+		t.Fatalf("expected verified owed_suite claim in audit:\n%s", audit.stdout)
+	}
+}
+
+func TestUnrecognizedLogIsUnreadableAndClaimsUnverified(t *testing.T) {
+	work := t.TempDir()
+	root := filepath.Join(work, "unrec-root")
+	runDir := filepath.Join(root, "runs", "run-agy-1")
+	logPath := filepath.Join(runDir, "run-agy-1.log")
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	// Agy single-JSON envelope (neither pi nor claude JSONL shape).
+	if err := os.WriteFile(logPath, []byte(`{"status":"SUCCESS","conversation_id":"1111","response":"done"}`+"\n"), 0o644); err != nil {
+		t.Fatalf("write log: %v", err)
+	}
+
+	backend := "agy-build"
+	parsed := parseRunLog(logPath, &TraceContext{RunID: "run-agy-1", Backend: &backend}, false)
+	if parsed.State != Unreadable {
+		t.Fatalf("state = %q (%s), want %q", parsed.State, parsed.Detail, Unreadable)
+	}
+	if !strings.Contains(parsed.Detail, "agy-build") {
+		t.Fatalf("detail = %q, want backend name agy-build", parsed.Detail)
+	}
+	if parsed.Rows.Ordinal != 0 {
+		t.Fatalf("rows ordinal = %d, want 0", parsed.Rows.Ordinal)
+	}
+
+	store := filepath.Join(work, "unrec-store.db")
+	makeStore(t, store, []storeRunSeed{
+		{runID: "run-agy-1", itemID: "20", laneID: "lane-1", backend: "agy-build"},
+	})
+
+	audit := runCLIProc(t, "--trace-root", root, "--store", store, "audit", "run-agy-1")
+	if audit.code != 0 {
+		t.Fatalf("audit failed (%d): %s", audit.code, audit.stderr)
+	}
+	if !strings.Contains(audit.stdout, "[unreadable]") || !strings.Contains(audit.stdout, "agy-build") {
+		t.Fatalf("expected [unreadable] naming agy-build in audit:\n%s", audit.stdout)
+	}
+	if !strings.Contains(audit.stdout, "unverified") {
+		t.Fatalf("expected unverified claim in audit:\n%s", audit.stdout)
+	}
+
+	doc := runJSONDoc(t, "--trace-root", root, "--store", store, "run", "run-agy-1")
+	claims := doc["claims"].([]any)
+	if len(claims) == 0 {
+		t.Fatalf("expected at least 1 unverified claim, got 0")
+	}
+	for _, rawCl := range claims {
+		cl := rawCl.(map[string]any)
+		if cl["observed_status"] != "unverified" {
+			t.Fatalf("claim status = %v, want unverified", cl["observed_status"])
+		}
+	}
+}
+
+func TestCostClaudeOnlyAndMixedModels(t *testing.T) {
+	work := t.TempDir()
+	root := filepath.Join(work, "claude-cost-root")
+	store := filepath.Join(work, "claude-cost-store.db")
+
+	// Run 1: single-model Claude run ($0.100000).
+	r1 := filepath.Join(root, "runs", "run-c-1")
+	writeClaudeSampleLog(t, filepath.Join(r1, "run-c-1.log"), "/a/b.go", "/a/c.go", "go test", true, 0.001)
+	writeRunRecordJSON(t, filepath.Join(r1, "run.record.json"), map[string]any{
+		"run_id":  "run-c-1",
+		"lane_id": "lane-1",
+		"backend": "claude-build",
+		"route":   "claude:sonnet",
+		"usage": map[string]any{
+			"tokens":   1000,
+			"cost_usd": 0.100000,
+			"details": map[string]any{
+				"models": []map[string]any{
+					{"model": "claude-sonnet-4-5", "tokens": 1000, "input": 700, "output": 300, "cache_read": 0, "cache_write": 0},
+				},
+			},
+		},
+	})
+
+	// Run 2: multi-model Claude run ($0.250000) -> counted under "mixed" in per-model without splitting dollars, full $0.250000 under lane and route.
+	r2 := filepath.Join(root, "runs", "run-c-2")
+	writeClaudeSampleLog(t, filepath.Join(r2, "run-c-2.log"), "/a/b.go", "/a/c.go", "go test", true, 0.002)
+	writeRunRecordJSON(t, filepath.Join(r2, "run.record.json"), map[string]any{
+		"run_id":  "run-c-2",
+		"lane_id": "lane-2",
+		"backend": "claude-build",
+		"route":   "claude:opus",
+		"usage": map[string]any{
+			"tokens":   3000,
+			"cost_usd": 0.250000,
+			"details": map[string]any{
+				"models": []map[string]any{
+					{"model": "claude-opus-4-5", "tokens": 2000, "input": 1500, "output": 500, "cache_read": 0, "cache_write": 0},
+					{"model": "claude-haiku-4-5", "tokens": 1000, "input": 800, "output": 200, "cache_read": 0, "cache_write": 0},
+				},
+			},
+		},
+	})
+
+	makeStore(t, store, []storeRunSeed{
+		{runID: "run-c-1", itemID: "1", laneID: "lane-1", backend: "claude-build"},
+		{runID: "run-c-2", itemID: "2", laneID: "lane-2", backend: "claude-build"},
+	})
+
+	res := runCLIProc(t, "--trace-root", root, "--store", store, "cost")
+	if res.code != 0 {
+		t.Fatalf("cost failed (%d): %s", res.code, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "total: $0.350000") {
+		t.Fatalf("expected total: $0.350000 in cost output:\n%s", res.stdout)
+	}
+	if !strings.Contains(res.stdout, "lane-2") || !strings.Contains(res.stdout, "0.250000") {
+		t.Fatalf("expected full $0.250000 under lane-2:\n%s", res.stdout)
+	}
+
+	// Verify per-model table has "mixed" with 3000 tokens and 0.250000 (not split).
+	_, perModel, ok := strings.Cut(res.stdout, "per-model:")
+	if !ok {
+		t.Fatalf("missing per-model: section in cost output:\n%s", res.stdout)
+	}
+	var mixedLine string
+	for _, l := range strings.Split(perModel, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "mixed ") {
+			mixedLine = l
+			break
+		}
+	}
+	if mixedLine == "" || !strings.Contains(mixedLine, "3000") || !strings.Contains(mixedLine, "0.250000") {
+		t.Fatalf("unexpected mixed line in per-model table (%q):\n%s", mixedLine, res.stdout)
 	}
 }

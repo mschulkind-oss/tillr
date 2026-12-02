@@ -20,7 +20,8 @@ no index, cache or other file is created anywhere:
 | --- | --- | --- |
 | item, lane, run, candidate, decision, dispatch state | `.tillr/state.db` | opens it **read-only** (`mode=ro` + `query_only`) and attaches nothing |
 | staged brief, fence, base/tree/head sha | `runs/<run-id>/` under the trace root, or `.tillr/loop/<run-id>/` | reads their paths and shas |
-| what the model saw, spent, and called | `<run-id>.log` (`pi --mode json`) | parses `llm.turn` and `tool.call` rows |
+| tokens and dollar totals | `run.record.json` | reads `usage.tokens`, `usage.cost_usd`, and `usage.details.models` (authoritative over the log; falls back to the log only when `run.record.json` is absent, and reports `not recorded` when neither has usage) |
+| what the model saw and called | `<run-id>.log` (`pi --mode json` or Claude stream-JSONL) | parses `llm.turn` and `tool.call` rows; unrecognized shapes read `unreadable` |
 | what actually ran | `proc-exec.jsonl` | parses `proc.exec` rows |
 | what the gate planned and judged | `.tillr/loop/<run-id>/gate.{plan,verdict}.json` | parses `gate.plan` and `gate.verdict` rows |
 
@@ -112,7 +113,7 @@ store copy and asserts a write on that connection fails.
 | `tillr-trace audit <run-id>` | the run's lane/item/store state, its preserved `brief.md`/`fence.txt`/`base_sha` locations, its model turns with tokens and cost, the calls it made with exit codes, and every claim verdict. |
 | `tillr-trace run <run-id>` | the same run as one JSON document — `run` (its stream states and artifact paths), `events` (every row with its payload) `claims`, and `shim_refusals` / `shim_bypasses` (the `shim.refusal` and `shim.bypass` lines of the run's `shim-refusals.jsonl`, empty lists when absent) — which is what `tillr-view` reads. `--json` is accepted; the document is always JSON. `audit` lists the same refusals and bypasses as text. An unknown run answers `"run": null`. |
 | `tillr-trace refusals [--runs N] [--loop-dir DIR] [--json]` | lane-shim refusals per `(tool, rule)` — count, runs, lanes, items — and every `shim.bypass` with its `reason`, scanned on demand from `<loop-dir>/run-*/shim-refusals.jsonl` over the N most recent logs (default 100). It never opens `.tillr/state.db`. |
-| `tillr-trace cost [--runs N]` | per lane, per route, per model — runs, retries, LLM wall time, tokens in / cache-read / out / reasoning, US dollars — over the N most recent runs. |
+| `tillr-trace cost [--runs N]` | per lane, per route, and per model — runs, retries, LLM wall time, tokens in / cache-read / out / reasoning, US dollars — over the N most recent runs. Tokens and dollars come from `run.record.json` (or the log when `run.record.json` is missing); multi-model runs are counted under `mixed` in the per-model table without splitting dollars, while counting in full under lane and route. |
 | `tillr-trace discrepancies [--since T] [--all] [--runs N]` | every claim the record does not support, over the N most recent runs. `--all` adds `unverified` rows. `--since` keeps the claims of runs that finished at or after `T`; a claim's time is its run's finish time, not the time it was read. |
 
 Common inputs: `--trace-root`, the recorder directory whose `runs/<run-id>/` is read
@@ -120,10 +121,13 @@ Common inputs: `--trace-root`, the recorder directory whose `runs/<run-id>/` is 
 `.tillr/state.db`); and `--loop-dir` (default: the store's sibling `loop`). The trace root
 is only read: a root that does not exist is a root with no runs in it.
 
-## The log shape the parser reads
+## The log shapes the parser reads
 
-The parser reads `pi --mode json` output, and
-[`testdata/canary-run.log`](./testdata/canary-run.log) pins the shape:
+The parser reads `pi --mode json` output and Claude stream-JSONL logs; any log whose
+shape neither parser recognizes reads `unreadable` (naming the backend in its reason,
+never `ok` with zero rows), and its claims read `unverified`.
+
+[`testdata/canary-run.log`](./testdata/canary-run.log) pins the `pi` shape:
 
 - one `session` line: `id` (the session id), `cwd` (the worktree), `version`;
 - one `turn_end` per model turn, whose `message` carries `provider`, `model`,
@@ -148,6 +152,12 @@ Two shape facts the parser depends on:
 2. **Tokens and cost live on the assistant message, not on a separate usage event.**
    `message_start`/`message_update` carry partial usage; only `turn_end` is complete,
    so the parser reads `turn_end` alone and never double counts.
+
+For Claude stream-JSONL logs, the parser reads `system` (`subtype: "init"`), `assistant`
+(deduplicating turns by `message.id` and mapping `Edit`/`MultiEdit`/`NotebookEdit` → `edit`,
+`Write` → `write`, `Bash` → `bash`, `Read` → `read`), `user` (`tool_result`), and `result`
+(`usage` and `total_cost_usd`). When `run.record.json` is present, its `usage.tokens` and
+`usage.cost_usd` take precedence over the log for every backend.
 
 ## The post-edit temporal join
 
