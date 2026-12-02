@@ -2,11 +2,11 @@
 title: "The Mechanic Agent and Automatic Threshold Escalation Chain — implementation plan"
 status: accepted
 stage: DECIDED
-updated: 2026-11-30
+updated: 2026-12-02
 planning-actions: none
 depends-on:
   - tillr-mechanic-escalation.md
-summary: "Companion implementation plan for tillr-mechanic-escalation.md: dispatches six question-free build tasks (s1, s2, s3, s4, s6, s7) immediately across settings, tillr-item, tillr-run, tillr-drain, and tillr-view under OQ-PR8 while holding only s5 on OQ-MC2, s8 on OQ-MC1, and s9 on OQ-MC3."
+summary: "Companion implementation plan for tillr-mechanic-escalation.md: Tasks s1 (b69225ac), s2 (df35b7da), and s3 (ab4baa3f) are built on HEAD; Tasks s4, s6, and s7 dispatch immediately with zero open questions under OQ-PR8 while holding s5 on OQ-MC2, s8 on OQ-MC1, and s9 on OQ-MC3."
 vantage:
   status-chip: true
 ---
@@ -14,14 +14,14 @@ vantage:
 # The Mechanic Agent and Automatic Threshold Escalation Chain — implementation plan
 
 **Design:** [`tillr-mechanic-escalation.md`](./tillr-mechanic-escalation.md)
-**Design stamped at:** `6439f7a351e0e6087ce4f89237ad78e052a2dfe0`
-**Tree surveyed at:** `00d712f48ab7` (2026-11-30)
+**Design stamped at:** `7bba5c1437b0f6706b412cd53b2c1c8a81d2fabf`
+**Tree surveyed at:** `67e32e5576fa` (2026-12-02)
 
 ## Provenance and integration invariants on `HEAD`
 
 [`R-MC1`](./tillr-mechanic-escalation.md#R-MC1) records the owner's 2026-11-27 authorization for a dedicated mechanic agent with real repair abilities and automatic fixed-threshold escalation that neither bothers the owner nor stops unrelated progress. [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1), [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), and [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3) remain open for the owner's decision. Every engineering mechanism in [`D-MC1`](./tillr-mechanic-escalation.md#D-MC1)–[`D-MC10`](./tillr-mechanic-escalation.md#D-MC10) and every task boundary (`s1`–`s9`), package placement, CLI flag, store event schema, and verification criterion in this plan is a **designer's decision that the owner may overturn**.
 
-Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) and [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md), Tasks `s1`, `s2`, `s3`, `s4`, `s6`, and `s7` depend on zero open questions and dispatch immediately; Task `s5` waits only on [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), Task `s8` waits only on [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1), and Task `s9` waits only on [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3).
+Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) and [`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md), Tasks `s1` (`b69225ac`), `s2` (`df35b7da`), and `s3` (`ab4baa3f`) are built on `HEAD`; Tasks `s4`, `s6`, and `s7` depend on zero open questions and dispatch immediately; Task `s5` waits only on [`OQ-MC2`](./tillr-mechanic-escalation.md#OQ-MC2), Task `s8` waits only on [`OQ-MC1`](./tillr-mechanic-escalation.md#OQ-MC1), and Task `s9` waits only on [`OQ-MC3`](./tillr-mechanic-escalation.md#OQ-MC3).
 
 Key live-tree invariants that every task must preserve:
 
