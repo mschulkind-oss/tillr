@@ -56,7 +56,7 @@ func (l *Loop) holdItemFault(ctx context.Context, c Candidate, reason, detail st
 	defer s.Close()
 	f := ItemFault{ItemID: c.ItemID, RunID: c.RunID, LaneID: c.LaneID, HeadSHA: c.HeadSHA, WorkerHeadSHA: c.WorkerHeadSHA, Reason: reason, Detail: detail}
 	f.DeclareClearingFact()
-	if reason == ReasonGateStalled || reason == StopGateHarnessError {
+	if reason == ReasonGateStalled || reason == StopGateHarnessError || reason == ReasonInstalledGateFault {
 		f.GateDigest = l.installedGateDigest()
 	}
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -296,6 +296,11 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	}
 	if err := item.ClearActiveHoldsByCause(tx, itemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
 		return ItemFault{}, err
+	}
+	if f.Reason == ReasonInstalledGateFault {
+		if err := clearInstalledGateFaultAlarmIfIdleTx(tx, at); err != nil {
+			return ItemFault{}, err
+		}
 	}
 	return f, nil
 }

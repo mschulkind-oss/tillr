@@ -1,0 +1,26 @@
+# Installed tillr-gate fault in a consumer repository without tools/tillr-gate/:
+# direct execution of the checks passed, proving the fault is in the installed tillr
+# build (or the consumer's check declaration) rather than the candidate. Notify the
+# operator directly with the trigger and evidence; do not file a build item or dispatch
+# a worker.
+[[rule]]
+id = "drain-installed-gate-fault"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.installed-gate-fault", "drain.installed-gate-fault-cleared"]
+
+[rule.when]
+group_by = "object_id"
+pattern = "predicate_match"
+match = 'event.kind == "drain.installed-gate-fault"'
+clear_when = 'event.kind == "drain.installed-gate-fault-cleared"'
+
+[rule.guidance]
+summary = "Installed tillr-gate fault ({{event.trigger}}): {{event.message}}"
+check = ["Inspect the installed tillr-gate digest ({{event.installed_digest}}) and failing output: {{event.detail}}"]
+do = ["{{event.remedy}}"]
+
+[rule.delivery]
+receiver = "foreground"

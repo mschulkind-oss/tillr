@@ -105,6 +105,8 @@
         "drain.hold-released",
         "drain.infrastructure-failure",
         "drain.inputs",
+        "drain.installed-gate-fault",
+        "drain.installed-gate-fault-cleared",
         "drain.invariant-alert",
         "drain.invariant-alert-cleared",
         "drain.item-already-terminal",

@@ -4991,6 +4991,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		return "", false, nil
 	case GatePassed, GatePassedInherited:
 		l.clearGateStartFailed(ctx)
+		l.clearInstalledGateFault(ctx, candidate.ItemID)
 		// An item whose landing was reverted must pass the check that proved it broke
 		// the trunk: the fast gate has shown it cannot see that failure.
 		detail, err := l.judgeRequired(ctx, &candidate)
@@ -5007,6 +5008,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 	case GateFailed:
 		l.clearGateStartFailed(ctx)
+		l.clearInstalledGateFault(ctx, candidate.ItemID)
 		// Capture candidate changed paths before any replay releases the lane worktree.
 		if len(gate.CandidateChangedPaths) == 0 && len(gate.SuspectPaths) == 0 && candidate.BaseSHA != "" && candidate.Worktree != "" {
 			if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {

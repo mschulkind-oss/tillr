@@ -40,11 +40,12 @@ func init() {
 // because ReasonGateStalled was absent, so plan kept routing to the retained candidate before
 // consulting retryFor. An operator's retry of the run is the release such a hold names.
 var supersededByRetry = map[string]bool{
-	StopGateHarnessError:    true,
-	ReasonGateStalled:       true,
-	ReasonCandidateMismatch: true,
-	ReasonLandHarnessError:  true,
-	ReasonLandRecordMissing: true,
+	StopGateHarnessError:     true,
+	ReasonGateStalled:        true,
+	ReasonInstalledGateFault: true,
+	ReasonCandidateMismatch:  true,
+	ReasonLandHarnessError:   true,
+	ReasonLandRecordMissing:  true,
 }
 
 type candidateSuperseded struct {

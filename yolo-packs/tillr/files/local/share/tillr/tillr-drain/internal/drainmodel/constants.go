@@ -235,6 +235,10 @@ const (
 	// StopGateHarnessError holds an item whose gate could not judge; it is not
 	// a verdict against the candidate's code.
 	StopGateHarnessError = "gate-harness-error"
+	// ReasonInstalledGateFault holds a candidate in a consumer repository when direct
+	// execution proves the installed tillr-gate binary at fault and no tillr-gate source
+	// exists to file a defect item against.
+	ReasonInstalledGateFault = "installed-gate-fault"
 	// StopHostBoundaryViolation holds the item whose run wrote outside its boundary.
 	// Only explicit fault clearance permits examination again.
 	StopHostBoundaryViolation = "host-boundary-violation"

@@ -56,6 +56,7 @@ var LandingHolds = map[string]string{
 	runhistory.ReasonPackSyncFailed:      "",
 	runhistory.ReasonLandHarnessError:    "",
 	drainmodel.StopGateHarnessError:      "",
+	drainmodel.ReasonInstalledGateFault:  "",
 	drainmodel.ReasonTrunkUnproved:       "",
 	drainmodel.ReasonRedCap:              "",
 	runhistory.ReasonLandingReverted:     "",

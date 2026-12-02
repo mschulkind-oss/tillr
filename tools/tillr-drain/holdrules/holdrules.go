@@ -47,6 +47,7 @@ var Rules = map[string]Rule{
 	// Now only the gate STEP failing (the drain could not run the gate or read or record
 	// what it answered, an Externalf from Steps.Gate), and holds recorded before 2026-11-18.
 	"gate-harness-error":          {"needs you", "gate", "diagnose the gate and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"},
+	"installed-gate-fault":        {"needs you", "gate", "operator; install a repaired build or fix the consumer's check declaration, then tillr drain clear-fault"},
 	"land-harness-error":          {"needs you", "land", "repair what the lander refused and clear the fault; or tillr drain retry naming the held run, which supersedes its candidate"},
 	"land-record-missing":         {"needs you", "land", "repair the land program so it writes its record and lock observation, then tillr drain clear-fault; or tillr drain retry naming the held run, which supersedes its candidate"},
 	"candidate-lost":              {"needs you", "lane", "restore the missing commits or start fresh with tillr drain retry"},

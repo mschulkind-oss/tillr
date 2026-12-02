@@ -9,8 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -388,6 +390,12 @@ func TestGateRecoveryRefusesWhenDirectChecksOrCandidateGateFails(t *testing.T) {
 func TestGateNonGateAcquittalDeduplicatesDefectAndReleasesOnLanding(t *testing.T) {
 	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
 	f, l := passFixture(t, "item-a", "item-b")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMinimalGateModule(t, f.root, "installed")
+	runGit(t, f.root, "add", "tools/tillr-gate")
+	runGit(t, f.root, "commit", "-qm", "chore: add tillr-gate source")
 	steps := &gateRecoveryTestSteps{
 		storePath: f.storePath,
 		gateFn: func(ctx context.Context, c Candidate) (GateOutcome, error) {
@@ -788,8 +796,12 @@ func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T)
 	}
 	writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "fast-ok.json"),
 		`{"id":"fast-ok","label":"ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`)
-	runGit(t, f.root, "add", "tools/gate/checks/fast-ok.json")
-	runGit(t, f.root, "commit", "-qm", "chore: add fast-ok check")
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "tillr-gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeMinimalGateModule(t, f.root, "installed")
+	runGit(t, f.root, "add", "tools/gate/checks/fast-ok.json", "tools/tillr-gate")
+	runGit(t, f.root, "commit", "-qm", "chore: add fast-ok check and tillr-gate source")
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	runGit(t, f.root, "update-ref", GreenRef, base)
 
@@ -865,6 +877,288 @@ func TestNoVerdictDefectClosedAfterTrunkFixReGatesWithoutWorkerRun(t *testing.T)
 	}
 	if candGates[1].BaseSHA != repairedTip {
 		t.Fatalf("re-gated base = %s, want %s", candGates[1].BaseSHA, repairedTip)
+	}
+	if got := fixerState(t, f, candID); got != StateLanded {
+		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)
+	}
+}
+
+func TestConsumerInstalledGateFaultAlertsAndHoldsWithoutDefectOrWorker(t *testing.T) {
+	ctx := context.Background()
+	_, digestV1 := installFakeTillrGateOnPath(t, "#!/bin/sh\n# broken-installed-v1\nexit 6\n")
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "fast-ok.json"),
+		`{"id":"fast-ok","label":"ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`)
+	runGit(t, f.root, "add", "tools/gate/checks/fast-ok.json")
+	runGit(t, f.root, "commit", "-qm", "chore: add fast-ok check")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	candID := fileFixtureRequestWith(t, f, "Consumer feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, false)
+	var candGates []Candidate
+	var gateHealthy bool
+	steps := &testFixSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+	}
+	steps.gateFn = func(c Candidate) (GateOutcome, error) {
+		candGates = append(candGates, c)
+		if !gateHealthy {
+			return GateOutcome{Outcome: GateErrored, ErrorDetail: "flag provided but not defined: -bad"}, nil
+		}
+		return GateOutcome{Outcome: GatePassed}, nil
+	}
+	l.cfg.Steps = steps
+
+	// Pass 1: candID runs, hits GateErrored, direct checks pass, and repository lacks tools/tillr-gate/.
+	res1 := &LoopResult{}
+	if stop, err := l.pass(ctx, res1); err != nil || stop == StopFault {
+		t.Fatalf("pass 1 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res1)
+
+	candRuns := 0
+	for _, rid := range steps.runIDs {
+		if strings.Contains(rid, candID) {
+			candRuns++
+		}
+	}
+	if candRuns != 1 {
+		t.Fatalf("after pass 1: candID worker runs = %d, want 1", candRuns)
+	}
+
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var defectCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defectCount); err != nil {
+			return err
+		}
+		if defectCount != 0 {
+			t.Fatalf("defect item count = %d, want 0", defectCount)
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		flt, ok := faults[candID]
+		if !ok || flt.Reason != ReasonInstalledGateFault {
+			t.Fatalf("candID fault = %+v (ok=%v), want %q", flt, ok, ReasonInstalledGateFault)
+		}
+		if flt.GateDigest != digestV1 {
+			t.Fatalf("fault GateDigest = %q, want %q", flt.GateDigest, digestV1)
+		}
+		for _, want := range []string{StopGateHarnessError, digestV1, "flag provided but not defined: -bad"} {
+			if !strings.Contains(flt.Detail, want) {
+				t.Fatalf("fault Detail %q missing %q", flt.Detail, want)
+			}
+		}
+		var movers []string
+		rows, err := r.Query(`SELECT authorized_mover FROM holds WHERE item_id=? AND state=?`, candID, item.HoldStateActive)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var m string
+			if err := rows.Scan(&m); err != nil {
+				rows.Close()
+				return err
+			}
+			movers = append(movers, m)
+		}
+		rows.Close()
+		if len(movers) != 1 || movers[0] != "operator" {
+			t.Fatalf("active holds movers = %+v, want [operator]", movers)
+		}
+		answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), StorePath: f.storePath}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		var foundRow bool
+		for _, row := range answer.Rows {
+			if row.ItemID == candID {
+				foundRow = true
+				for _, want := range []string{"operator", "install a repaired build", "fix the consumer's check declaration"} {
+					if !strings.Contains(row.Mover, want) {
+						t.Fatalf("why mover %q missing %q", row.Mover, want)
+					}
+				}
+			}
+		}
+		if !foundRow {
+			t.Fatalf("why answer missing row for %s", candID)
+		}
+		evs, err := r.EventsOfKind(0, alarms.InstalledGateFaultKind)
+		if err != nil {
+			return err
+		}
+		if len(evs) != 1 {
+			t.Fatalf("installed-gate-fault events = %d, want 1", len(evs))
+		}
+		var alertPayload map[string]any
+		if err := json.Unmarshal(evs[0].Payload, &alertPayload); err != nil {
+			return err
+		}
+		if alertPayload["trigger"] != StopGateHarnessError {
+			t.Fatalf("alert trigger = %v, want %q", alertPayload["trigger"], StopGateHarnessError)
+		}
+		if alertPayload["installed_digest"] != digestV1 {
+			t.Fatalf("alert installed_digest = %v, want %q", alertPayload["installed_digest"], digestV1)
+		}
+		if alertPayload["detail"] != "flag provided but not defined: -bad" {
+			t.Fatalf("alert detail = %v, want failing output", alertPayload["detail"])
+		}
+		msg, _ := alertPayload["message"].(string)
+		if !strings.Contains(msg, "installed tillr build") {
+			t.Fatalf("alert message %q does not say fault is in the installed tillr build", msg)
+		}
+		activeAlarms, err := alarms.Read(r, l.cfg.Now(), nil)
+		if err != nil {
+			return err
+		}
+		var foundAlarm bool
+		for _, a := range activeAlarms {
+			if a.Kind == alarms.InstalledGateFault {
+				foundAlarm = true
+			}
+		}
+		if !foundAlarm {
+			t.Fatalf("expected active %s alarm, got %+v", alarms.InstalledGateFault, activeAlarms)
+		}
+		return nil
+	})
+
+	// Install a repaired tillr-gate binary (digest advances) and pass the gate on Pass 2.
+	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# repaired-installed-v2\nexit 0\n")
+	gateHealthy = true
+	res2 := &LoopResult{}
+	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
+		t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res2)
+
+	candRuns = 0
+	for _, rid := range steps.runIDs {
+		if strings.Contains(rid, candID) {
+			candRuns++
+		}
+	}
+	if candRuns != 1 {
+		t.Fatalf("after pass 2: candID worker runs = %d, want 1 (no new worker run)", candRuns)
+	}
+	if len(candGates) != 2 || candGates[1].RunID != candGates[0].RunID {
+		t.Fatalf("candGates = %+v, want 2 gate calls on same run", candGates)
+	}
+	if got := fixerState(t, f, candID); got != StateLanded {
+		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		if _, ok := faults[candID]; ok {
+			t.Fatalf("expected fault on %s to be cleared, got %+v", candID, faults[candID])
+		}
+		activeAlarms, err := alarms.Read(r, l.cfg.Now(), nil)
+		if err != nil {
+			return err
+		}
+		for _, a := range activeAlarms {
+			if a.Kind == alarms.InstalledGateFault {
+				t.Fatalf("expected %s alarm to clear, got %+v", alarms.InstalledGateFault, activeAlarms)
+			}
+		}
+		return nil
+	})
+}
+
+func TestConsumerInstalledGateFaultReleasesOnLaterVerdictWithoutDigestAdvance(t *testing.T) {
+	ctx := context.Background()
+	_, _ = installFakeTillrGateOnPath(t, "#!/bin/sh\n# same-installed-v1\nexit 0\n")
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='closed'`)
+		return err
+	})
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools", "gate", "checks", "fast-ok.json"),
+		`{"id":"fast-ok","label":"ok","scope":"tree","tier":"fast","budget_ms":100,"reads":["."],"command":["true"]}`)
+	runGit(t, f.root, "add", "tools/gate/checks/fast-ok.json")
+	runGit(t, f.root, "commit", "-qm", "chore: add fast-ok check")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, base)
+
+	candID := fileFixtureRequestWith(t, f, "Consumer feature work.\n", "build", item.SingleWorkerWorkflow, []string{"cand.txt"}, false)
+	var candGates []Candidate
+	var gateHealthy bool
+	steps := &testFixSteps{
+		obstacleRequestSteps: obstacleRequestSteps{
+			t: t, f: f,
+			report: func(req run.Request) (string, *landingOffer) {
+				return wrapExtractedReport(req.RunID, "RESULT: done\n"), nil
+			},
+		},
+	}
+	steps.gateFn = func(c Candidate) (GateOutcome, error) {
+		candGates = append(candGates, c)
+		if !gateHealthy {
+			return GateOutcome{Outcome: GateErrored, ErrorDetail: "check declaration mismatch"}, nil
+		}
+		return GateOutcome{Outcome: GatePassed}, nil
+	}
+	l.cfg.Steps = steps
+
+	// Pass 1 holds candID with ReasonInstalledGateFault.
+	res1 := &LoopResult{}
+	if stop, err := l.pass(ctx, res1); err != nil || stop == StopFault {
+		t.Fatalf("pass 1 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res1)
+
+	if len(candGates) != 1 {
+		t.Fatalf("gate calls = %d, want 1", len(candGates))
+	}
+
+	// Simulate a later gate on the same candidate reaching a verdict without changing the binary digest.
+	gateHealthy = true
+	runID := candGates[0].RunID
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Append(event.Event{
+			Kind:       "gate.verdict",
+			ObjectType: "run",
+			ObjectID:   &runID,
+			Payload:    []byte(`{"result":"pass","checks":[]}`),
+			At:         l.cfg.Now().UTC(),
+		})
+		return err
+	})
+
+	res2 := &LoopResult{}
+	if stop, err := l.pass(ctx, res2); err != nil || stop == StopFault {
+		t.Fatalf("pass 2 = (%q, %v), want no fault", stop, err)
+	}
+	drainOwned(t, l, res2)
+
+	candRuns := 0
+	for _, rid := range steps.runIDs {
+		if strings.Contains(rid, candID) {
+			candRuns++
+		}
+	}
+	if candRuns != 1 {
+		t.Fatalf("after pass 2: candID worker runs = %d, want 1 (no new worker run)", candRuns)
 	}
 	if got := fixerState(t, f, candID); got != StateLanded {
 		t.Fatalf("after pass 2: candID state = %s, want %s", got, StateLanded)

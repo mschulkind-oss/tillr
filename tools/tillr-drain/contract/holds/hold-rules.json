@@ -312,6 +312,12 @@
     "mover": "the next pass"
   },
   {
+    "reason": "installed-gate-fault",
+    "class": "needs you",
+    "where": "gate",
+    "mover": "operator; install a repaired build or fix the consumer's check declaration, then tillr drain clear-fault"
+  },
+  {
     "reason": "item-already-terminal",
     "class": "moving",
     "where": "lane",

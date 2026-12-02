@@ -12,7 +12,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -73,17 +76,15 @@ func (l *Loop) installedGateDigest() string {
 	return InstalledGateDigest()
 }
 
-// releaseAdvancedGateDigestFaults clears active gate-stalled and gate-harness-error
-// holds whose recorded installed tillr-gate digest differs from the current installed
-// binary's digest (OQ-GR4 option B).
+// releaseAdvancedGateDigestFaults clears active gate-stalled, gate-harness-error, and
+// installed-gate-fault holds whose recorded installed tillr-gate digest differs from the
+// current installed binary's digest (OQ-GR4 option B), as well as installed-gate-fault
+// holds whose candidate later reached a gate verdict.
 func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	if l.cfg.Store == "" {
 		return nil
 	}
 	currentDigest := l.installedGateDigest()
-	if currentDigest == "" {
-		return nil
-	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -91,7 +92,7 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	var toClear []ItemFault
 	err = r.ReadTx(ctx, func(tx *store.Reader) error {
 		var err error
-		toClear, err = advancedGateDigestFaults(tx, currentDigest)
+		toClear, err = releasableGateFaults(tx, currentDigest)
 		return err
 	})
 	r.Close()
@@ -105,8 +106,9 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 	defer st.Close()
 	at := l.cfg.Now().UTC()
 	var cleared []ItemFault
+	var clearedInstalled bool
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		current, err := advancedGateDigestFaults(tx.Reader(), currentDigest)
+		current, err := releasableGateFaults(tx.Reader(), currentDigest)
 		if err != nil {
 			return err
 		}
@@ -114,37 +116,66 @@ func (l *Loop) releaseAdvancedGateDigestFaults(ctx context.Context) error {
 			if err := clearItemFault(tx, f, at); err != nil {
 				return err
 			}
+			if err := item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+				return err
+			}
+			if f.Reason == ReasonInstalledGateFault {
+				clearedInstalled = true
+			}
 			cleared = append(cleared, f)
+		}
+		if clearedInstalled {
+			if err := clearInstalledGateFaultAlarmIfIdleTx(tx, at); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
 	if err == nil {
 		for _, f := range cleared {
-			l.reportf("loop: cleared %s hold on %s: installed tillr-gate digest advanced (%s -> %s)\n",
-				f.Reason, f.ItemID, shortSHA(f.GateDigest), shortSHA(currentDigest))
+			if currentDigest != "" && f.GateDigest != "" && f.GateDigest != currentDigest {
+				l.reportf("loop: cleared %s hold on %s: installed tillr-gate digest advanced (%s -> %s)\n",
+					f.Reason, f.ItemID, shortSHA(f.GateDigest), shortSHA(currentDigest))
+			} else {
+				l.reportf("loop: cleared %s hold on %s: a later gate on the candidate reached a verdict\n",
+					f.Reason, f.ItemID)
+			}
 		}
 	}
 	return err
 }
 
-func advancedGateDigestFaults(r *store.Reader, currentDigest string) ([]ItemFault, error) {
-	if currentDigest == "" {
-		return nil, nil
-	}
+func releasableGateFaults(r *store.Reader, currentDigest string) ([]ItemFault, error) {
 	faults, err := ReadItemFaults(r)
 	if err != nil {
 		return nil, err
 	}
 	var out []ItemFault
 	for _, f := range faults {
-		if f.Reason != ReasonGateStalled && f.Reason != StopGateHarnessError {
+		if f.Reason != ReasonGateStalled && f.Reason != StopGateHarnessError && f.Reason != ReasonInstalledGateFault {
 			continue
 		}
-		if f.GateDigest != "" && f.GateDigest != currentDigest {
+		if currentDigest != "" && f.GateDigest != "" && f.GateDigest != currentDigest {
+			out = append(out, f)
+			continue
+		}
+		if f.Reason == ReasonInstalledGateFault && hasLaterGateVerdict(r, f) {
 			out = append(out, f)
 		}
 	}
 	return out, nil
+}
+
+func hasLaterGateVerdict(r *store.Reader, f ItemFault) bool {
+	if f.RunID == "" {
+		return false
+	}
+	var count int
+	err := r.QueryRow(`SELECT COUNT(*) FROM events
+WHERE kind = ? AND seq > ? AND object_id = ?
+  AND json_extract(payload, '$.result') IN ('pass', 'fail', 'inherited-pass')`,
+		"gate.verdict", f.Seq, f.RunID).Scan(&count)
+	return err == nil && count > 0
 }
 
 type directCheckDecl struct {
@@ -659,15 +690,146 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 	return id, nil
 }
 
+// hasGateSource reports whether the operated repository holds tillr-gate's source
+// at tools/tillr-gate/.
+func (l *Loop) hasGateSource(worktree string) bool {
+	root := l.cfg.Root
+	if root == "" {
+		root = worktree
+	}
+	if root == "" {
+		return false
+	}
+	info, err := os.Stat(filepath.Join(root, "tools", "tillr-gate"))
+	return err == nil && info.IsDir()
+}
+
+const installedGateFaultAlertObjectID = "tillr-gate"
+
+func (l *Loop) holdConsumerInstalledGateFault(ctx context.Context, c Candidate, trigger, detail string) error {
+	installedDigest := l.installedGateDigest()
+	digestLabel := installedDigest
+	if digestLabel == "" {
+		digestLabel = "unknown"
+	}
+	faultDetail := fmt.Sprintf("fault is in the installed tillr build (trigger=%s, installed_digest=%s, direct checks passed): %s",
+		trigger, digestLabel, clip(detail, defectEvidenceLimit))
+	if err := l.holdItemFault(ctx, c, ReasonInstalledGateFault, faultDetail); err != nil {
+		return err
+	}
+	l.reportf("loop: %s mover: %s\n", c.ItemID, holdrules.For(ReasonInstalledGateFault).Mover)
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		var active int
+		err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM events
+WHERE kind = ?
+  AND seq > COALESCE((SELECT seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1), 0)`,
+			alarms.InstalledGateFaultKind, alarms.InstalledGateFaultClearedKind).Scan(&active)
+		if err != nil {
+			return err
+		}
+		if active > 0 {
+			return nil
+		}
+		payload, err := json.Marshal(map[string]any{
+			"item_id":          c.ItemID,
+			"run_id":           c.RunID,
+			"lane_id":          c.LaneID,
+			"head_sha":         c.HeadSHA,
+			"trigger":          trigger,
+			"installed_digest": installedDigest,
+			"detail":           detail,
+			"message":          faultDetail,
+			"remedy":           "install a repaired build or fix the consumer's check declaration",
+		})
+		if err != nil {
+			return err
+		}
+		objID := installedGateFaultAlertObjectID
+		_, err = tx.Append(event.Event{
+			Kind:       alarms.InstalledGateFaultKind,
+			ObjectType: "gate",
+			ObjectID:   &objID,
+			Payload:    payload,
+			At:         at,
+		})
+		return err
+	})
+}
+
+func clearInstalledGateFaultAlarmIfIdleTx(tx *store.Tx, at time.Time) error {
+	faults, err := ReadItemFaults(tx.Reader())
+	if err != nil {
+		return err
+	}
+	for _, f := range faults {
+		if f.Reason == ReasonInstalledGateFault {
+			return nil
+		}
+	}
+	var active int
+	if err := tx.Reader().QueryRow(`SELECT COUNT(*) FROM events
+WHERE kind = ?
+  AND seq > COALESCE((SELECT seq FROM events WHERE kind = ? ORDER BY seq DESC LIMIT 1), 0)`,
+		alarms.InstalledGateFaultKind, alarms.InstalledGateFaultClearedKind).Scan(&active); err != nil || active == 0 {
+		return err
+	}
+	objID := installedGateFaultAlertObjectID
+	_, err = tx.Append(event.Event{
+		Kind:       alarms.InstalledGateFaultClearedKind,
+		ObjectType: "gate",
+		ObjectID:   &objID,
+		Payload:    []byte("{}"),
+		At:         at,
+	})
+	return err
+}
+
+func (l *Loop) clearInstalledGateFault(ctx context.Context, itemID string) {
+	if l.cfg.Store == "" || itemID == "" {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	at := l.cfg.Now().UTC()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		faults, err := ReadItemFaults(tx.Reader())
+		if err != nil {
+			return err
+		}
+		if f, ok := faults[itemID]; ok && f.Reason == ReasonInstalledGateFault {
+			if err := clearItemFault(tx, f, at); err != nil {
+				return err
+			}
+			if err := item.ClearActiveHoldsByCause(tx, f.ItemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
+				return err
+			}
+		}
+		return clearInstalledGateFaultAlarmIfIdleTx(tx, at)
+	})
+}
+
 // acquitInstalledGateFault verifies whether direct execution passes on c's worktree
-// (proving the installed tillr-gate binary is at fault). When it passes, it files or
-// attaches to the deduplicated gate defect item and acquits c behind it, keeping
-// the finished candidate for re-gating once the defect is resolved.
+// (proving the installed tillr-gate binary is at fault). When it passes:
+//   - If the operated repository holds tools/tillr-gate/, it files or attaches to
+//     the deduplicated gate defect item and acquits c behind it, keeping the finished
+//     candidate for re-gating once the defect is resolved.
+//   - Otherwise (consumer repository without tools/tillr-gate/), it files no defect
+//     item, dispatches no worker, records the fault with its evidence, raises an
+//     operator alert, and holds the candidate with an operator mover.
 func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigger, detail string) (bool, error) {
 	if l.cfg.Store == "" || c.Worktree == "" {
 		return false, nil
 	}
-	if c.ItemID == l.gateBinaryDefectID() {
+	if l.hasGateSource(c.Worktree) && c.ItemID == l.gateBinaryDefectID() {
 		return false, nil
 	}
 	directOK, _, err := runDirectGateChecks(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, l.cfg.LaneRoot)
@@ -676,6 +838,13 @@ func (l *Loop) acquitInstalledGateFault(ctx context.Context, c *Candidate, trigg
 	}
 	if !directOK {
 		return false, nil
+	}
+	if !l.hasGateSource(c.Worktree) {
+		if err := l.holdConsumerInstalledGateFault(ctx, *c, trigger, detail); err != nil {
+			return false, err
+		}
+		c.trunkAcquitted = true
+		return true, nil
 	}
 	defectID, err := l.fileGateBinaryDefectItem(ctx, c.ItemID, trigger, detail)
 	if err != nil {

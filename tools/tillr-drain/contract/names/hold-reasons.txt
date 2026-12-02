@@ -50,6 +50,7 @@ icebox
 idea-no-outcome
 infrastructure-repeat
 inputs-changed
+installed-gate-fault
 item-already-terminal
 item-definition-fault
 item-unstagleable

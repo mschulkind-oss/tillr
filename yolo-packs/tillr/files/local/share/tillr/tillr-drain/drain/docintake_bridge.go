@@ -141,6 +141,7 @@ const (
 	ReasonTrunkPathDirty           = drainmodel.ReasonTrunkPathDirty
 	ReasonTrunkUnproved            = drainmodel.ReasonTrunkUnproved
 	StopGateHarnessError           = drainmodel.StopGateHarnessError
+	ReasonInstalledGateFault       = drainmodel.ReasonInstalledGateFault
 	StopHostBoundaryViolation      = drainmodel.StopHostBoundaryViolation
 )
 
