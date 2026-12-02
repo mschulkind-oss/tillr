@@ -736,3 +736,19 @@ Stop the loop and read the record, rather than retrying, when:
   loop records the verdict and settles the item as `resolved-elsewhere`. A pending run whose
   item was already landed or closed by hand is not a stop either: the loop settles it as
   `item-already-terminal`, which judges nothing and releases the lane.
+
+## Trunk history rewrites
+
+For a content-scrubbing or root-rewriting trunk history rewrite (`git filter-repo`), stop
+the loop, workers, and any detached heavy proof (`heavy-running.lock`) first, then run
+`tillr drain rewrite-history --root <repo> --commit-map <path>` (before pruning if
+waiting candidate heads are not covered by `--keep-refs` or `--commit-map`). It updates
+`trunk_rewrites` transitively, carries waiting candidates onto their rewritten bases via
+`drain.candidate-carried`, drops pre-rewrite `accepted/*`, `lost`, and settled pins by
+default (refusing if surviving `ended/*`, `held/*`, or `recovery/*` refs still reach
+unmapped pre-rewrite commits unless `--allow-old-refs`), carries `refs/tillr/green` and
+writes `green-<G_new>.json` (`carried_from: G_old`) only when `old_tree == G_new^{tree}`
+and fast `commit-identity` passes over the rewritten commits reachable from `G_new`
+(rewinding to the newest unrewritten proved ancestor or clearing `refs/tillr/green`
+otherwise), and reports any orphaned Markdown commit-SHA citations in
+`orphaned_doc_citations`.

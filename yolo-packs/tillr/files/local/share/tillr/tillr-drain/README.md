@@ -946,7 +946,14 @@ ancestor of the trunk:
   worktrees under `refs/tillr/preserved/<run_id>`, deletes pre-rewrite `accepted/*`, `lost`, and
   settled pins by default, moves `landed/*`, `published/*`, and `refs/heads/tillr/*`, and refuses
   (unless `--allow-old-refs`) if any `ended/*`, `held/*`, `recovery/*`, `refs/heads/recovery/*`, or
-  `owner-recovery/*` ref still reaches unmapped pre-rewrite commits.
+  `owner-recovery/*` ref still reaches unmapped pre-rewrite commits. When `refs/tillr/green`
+  was rewritten (`G_old -> G_new`), it carries `refs/tillr/green` to `G_new` and writes
+  `green-<G_new>.json` (`carried_from: G_old`) only when `old_tree == G_new^{tree}` (reading
+  `GreenProof.TreeSHA` from `green-<G_old>.json` if `G_old` was already pruned) and fast
+  `commit-identity` passes over the rewritten commits reachable from `G_new`; otherwise it
+  rewinds `refs/tillr/green` to the newest unrewritten proved ancestor or clears it on a root
+  rewrite. It also scans tracked Markdown for rewritten commit SHAs no longer reachable from
+  the new trunk and reports them in `orphaned_doc_citations`.
 
 A landed commit left unmapped holds its dependents as `blocker-landing-not-on-trunk`.
 

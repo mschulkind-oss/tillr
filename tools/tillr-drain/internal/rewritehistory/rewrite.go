@@ -284,6 +284,13 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	}
 	res.MappedCommits = len(effectiveMap)
 
+	rewrittenTargets := map[string]bool{}
+	for oldSHA, newSHA := range effectiveMap {
+		if effectiveEvidence[oldSHA] == EvidenceMapped && oldSHA != newSHA {
+			rewrittenTargets[newSHA] = true
+		}
+	}
+
 	resolveSHA := func(sha string) (string, error) {
 		if sha == "" {
 			return newTip, nil
@@ -540,16 +547,23 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 			len(unmappedOldRefs), strings.Join(unmappedOldRefs, ", "))
 	}
 
-	// 8. Inspect refs/tillr/green (t4 conservative rewind/clear until t5).
+	// 8. Inspect refs/tillr/green: carry to G_new on tree equality + fast commit-identity,
+	// otherwise rewind to newest unrewritten proved ancestor or clear on root rewrite.
 	greenOID, err := repo.RevParse(ctx, heavy.GreenRef)
 	if err != nil {
 		return res, err
 	}
 	var greenTarget string
+	var greenCarryProof *heavy.GreenProof
 	greenChange := false
 	if greenOID != "" && !repo.IsAncestor(ctx, greenOID, newTip) {
 		greenChange = true
-		greenTarget = findNewestValidGreenAncestor(ctx, repo, commonDir, newTip)
+		if carried, ok := tryCarryGreenProof(ctx, repo, commonDir, greenOID, oldTip, newTip, resolveSHA, rewrittenTargets); ok {
+			greenTarget = carried.Commit
+			greenCarryProof = &carried
+		} else {
+			greenTarget = findNewestValidGreenAncestor(ctx, repo, commonDir, newTip)
+		}
 	}
 
 	// 9. Mutate Git refs & worktrees (still under land.lock, before s.WriteTx).
@@ -578,6 +592,15 @@ func RewriteHistory(ctx context.Context, req Request) (Result, error) {
 	if greenChange {
 		res.GreenFrom = greenOID
 		if greenTarget != "" {
+			if greenCarryProof != nil {
+				gateDir := filepath.Join(commonDir, "tillr-gate")
+				if err := os.MkdirAll(gateDir, 0755); err != nil {
+					return res, err
+				}
+				if err := fixer.PublishHeavyJSON(gateDir, "green-"+greenCarryProof.Commit+".json", *greenCarryProof); err != nil {
+					return res, err
+				}
+			}
 			if err := repo.UpdateRef(ctx, heavy.GreenRef, greenTarget); err != nil {
 				return res, err
 			}
@@ -1247,6 +1270,149 @@ func findNewestValidGreenAncestor(ctx context.Context, repo Repo, commonDir, new
 		}
 	}
 	return ""
+}
+
+func tryCarryGreenProof(
+	ctx context.Context,
+	repo Repo,
+	commonDir, greenOID, oldTip, newTip string,
+	resolveSHA func(string) (string, error),
+	rewrittenTargets map[string]bool,
+) (heavy.GreenProof, bool) {
+	gNew, err := resolveSHA(greenOID)
+	if err != nil || gNew == "" || !repo.IsAncestor(ctx, gNew, newTip) {
+		return heavy.GreenProof{}, false
+	}
+
+	gateDir := filepath.Join(commonDir, "tillr-gate")
+	oldProof, proofErr := fixer.ReadGreenProofFile(gateDir, greenOID)
+	if proofErr != nil || oldProof.Commit != greenOID {
+		if raw, rerr := os.ReadFile(filepath.Join(gateDir, "green.json")); rerr == nil {
+			var fallback heavy.GreenProof
+			if json.Unmarshal(raw, &fallback) == nil && fallback.Commit == greenOID {
+				oldProof = fallback
+				proofErr = nil
+			}
+		}
+	}
+	if proofErr != nil || oldProof.Commit != greenOID {
+		return heavy.GreenProof{}, false
+	}
+
+	oldTree := oldProof.TreeSHA
+	if oldTree == "" && repo.Exists(ctx, greenOID) {
+		oldTree, _ = repo.TreeOf(ctx, greenOID)
+	}
+	if oldTree == "" {
+		return heavy.GreenProof{}, false
+	}
+
+	newTree, err := repo.TreeOf(ctx, gNew)
+	if err != nil || newTree == "" || oldTree != newTree {
+		return heavy.GreenProof{}, false
+	}
+
+	base := unrewrittenBase(ctx, repo, gNew, oldTip, rewrittenTargets)
+	if ok, _ := verifyCommitIdentity(ctx, repo, gNew, base); !ok {
+		return heavy.GreenProof{}, false
+	}
+
+	return heavy.GreenProof{
+		Commit:      gNew,
+		ProvedAt:    oldProof.ProvedAt,
+		Passed:      append([]string(nil), oldProof.Passed...),
+		TreeSHA:     newTree,
+		CarriedFrom: greenOID,
+	}, true
+}
+
+func unrewrittenBase(ctx context.Context, repo Repo, gNew, oldTip string, rewrittenTargets map[string]bool) string {
+	out, err := repo.must(ctx, "rev-list", "--first-parent", gNew)
+	if err != nil || out == "" {
+		return ""
+	}
+	oldTipExists := oldTip != "" && repo.Exists(ctx, oldTip)
+	for _, sha := range strings.Fields(out) {
+		if rewrittenTargets[sha] {
+			continue
+		}
+		if oldTipExists && !repo.IsAncestor(ctx, sha, oldTip) {
+			continue
+		}
+		return sha
+	}
+	return ""
+}
+
+func verifyCommitIdentity(ctx context.Context, repo Repo, gNew, base string) (bool, string) {
+	for _, key := range []string{"user.name", "user.email"} {
+		res, err := repo.git(ctx, nil, "", "config", "--show-scope", "--get-all", key)
+		if err != nil {
+			if res.code == 1 {
+				return false, fmt.Sprintf("landing identity is not configured (%s)", key)
+			}
+			return false, fmt.Sprintf("cannot read git config %s: %v", key, err)
+		}
+		var nonLocalVal string
+		for _, line := range strings.Split(strings.TrimSpace(res.out), "\n") {
+			if line == "" {
+				continue
+			}
+			scope, val, _ := strings.Cut(line, "\t")
+			if scope == "local" || scope == "worktree" {
+				return false, fmt.Sprintf("%s %s overrides the deployed identity", scope, key)
+			}
+			nonLocalVal = strings.TrimSpace(val)
+		}
+		if nonLocalVal == "" {
+			return false, fmt.Sprintf("landing identity is not configured (%s)", key)
+		}
+	}
+
+	policyPath := strings.TrimSpace(os.Getenv("TILLR_IDENTITY_POLICY"))
+	if policyPath == "" {
+		policyPath = filepath.Join(repo.Dir, "tools", "gate", "allowed-commit-identities.json")
+	}
+	policyBytes, err := os.ReadFile(policyPath)
+	if err != nil {
+		return false, fmt.Sprintf("cannot read allowed-commit-identities policy: %v", err)
+	}
+	var allowedPairs [][]string
+	if err := json.Unmarshal(policyBytes, &allowedPairs); err != nil {
+		return false, fmt.Sprintf("cannot parse allowed-commit-identities policy: %v", err)
+	}
+	allowed := make(map[[2]string]bool, len(allowedPairs))
+	for _, pair := range allowedPairs {
+		if len(pair) >= 2 {
+			allowed[[2]string{pair[0], pair[1]}] = true
+		}
+	}
+
+	revRange := gNew
+	if base != "" {
+		revRange = base + ".." + gNew
+	}
+	logOut, err := repo.must(ctx, "log", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce", revRange)
+	if err != nil {
+		return false, fmt.Sprintf("cannot read commits in %s: %v", revRange, err)
+	}
+	for _, line := range strings.Split(logOut, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts := strings.Split(line, "\x1f")
+		if len(parts) != 5 {
+			continue
+		}
+		sha, an, ae, cn, ce := parts[0], parts[1], parts[2], parts[3], parts[4]
+		if !allowed[[2]string{an, ae}] {
+			return false, fmt.Sprintf("%s: author %s <%s> is not an allowed repository identity", sha, an, ae)
+		}
+		if !allowed[[2]string{cn, ce}] {
+			return false, fmt.Sprintf("%s: committer %s <%s> is not an allowed repository identity", sha, cn, ce)
+		}
+	}
+	return true, ""
 }
 
 func translateRollingWatermark(ctx context.Context, repo Repo, commitMap *CommitMap, oldWatermark, newTip string) string {
