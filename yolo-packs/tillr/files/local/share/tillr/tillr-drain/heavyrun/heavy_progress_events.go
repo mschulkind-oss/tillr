@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -26,24 +28,27 @@ func init() {
 
 // HeavyProgressFact is the payload of a HeavyProgressKind event.
 type HeavyProgressFact struct {
-	TipSHA        string `json:"tip_sha"`
-	Phase         string `json:"phase"`
-	CheckID       string `json:"check_id,omitempty"`
-	Outcome       string `json:"outcome,omitempty"`
-	FailingChecks string `json:"failing_checks,omitempty"`
-	CancelReason  string `json:"cancel_reason,omitempty"`
+	TipSHA         string `json:"tip_sha"`
+	Phase          string `json:"phase"`
+	CheckID        string `json:"check_id,omitempty"`
+	Outcome        string `json:"outcome,omitempty"`
+	FailingChecks  string `json:"failing_checks,omitempty"`
+	FailureSummary string `json:"failure_summary,omitempty"`
+	FixerID        string `json:"fixer_id,omitempty"`
+	CancelReason   string `json:"cancel_reason,omitempty"`
 }
 
 type heavyStoreProgressKey struct{}
 
 type heavyStoreProgress struct {
-	runner     HeavyRunner
-	baseCtx    context.Context
-	trunkID    string
-	tipSHA     string
-	mu         sync.Mutex
-	wholeSteps int
-	finished   bool
+	runner         HeavyRunner
+	baseCtx        context.Context
+	trunkID        string
+	tipSHA         string
+	mu             sync.Mutex
+	wholeSteps     int
+	finished       bool
+	failureDetails map[string]string
 }
 
 func (r HeavyRunner) StartStoreProgress(ctx context.Context, tipSHA string) (context.Context, *heavyStoreProgress) {
@@ -64,6 +69,10 @@ func (r HeavyRunner) StartStoreProgress(ctx context.Context, tipSHA string) (con
 }
 
 func (p *heavyStoreProgress) step(ctx context.Context, checkID, outcome string, whole bool) {
+	p.stepWithDetail(ctx, checkID, outcome, "", whole)
+}
+
+func (p *heavyStoreProgress) stepWithDetail(ctx context.Context, checkID, outcome, detail string, whole bool) {
 	if p == nil {
 		return
 	}
@@ -75,12 +84,31 @@ func (p *heavyStoreProgress) step(ctx context.Context, checkID, outcome string, 
 	if whole {
 		p.wholeSteps++
 	}
-	p.writeLocked(ctx, HeavyProgressFact{
+	fact := HeavyProgressFact{
 		TipSHA:  p.tipSHA,
 		Phase:   "progress",
 		CheckID: checkID,
 		Outcome: outcome,
-	})
+	}
+	if ClassifyCheck(checkresult.Observation{Check: checkID, Source: checkresult.HeavyCheckWord, Word: outcome}).Outcome == checkresult.Fail {
+		summary := HeavyBrief(detail)
+		if summary != "" {
+			if p.failureDetails == nil {
+				p.failureDetails = map[string]string{}
+			}
+			p.failureDetails[checkID] = summary
+		}
+		if p.isColdStartNeverGreen(ctx) {
+			if summary == "" {
+				summary = checkID + " failed"
+			}
+			fact.FailureSummary = summary
+			fact.FixerID = readActiveTrunkFixers(ctx, p.runner.Store)
+		} else if summary != "" {
+			fact.FailureSummary = summary
+		}
+	}
+	p.writeLocked(ctx, fact)
 }
 
 func (p *heavyStoreProgress) WholeStepCount() int {
@@ -113,20 +141,76 @@ func (p *heavyStoreProgress) FinishWithReason(outcome, cancelReason string, fail
 		defer cancel()
 	}
 	var joinedFailing string
+	var failureSummary string
+	var fixerID string
 	if outcome == "red" && len(failingChecks) > 0 {
 		joinedFailing = strings.Join(failingChecks, ", ")
+		if p.isColdStartNeverGreen(writeCtx) {
+			var parts []string
+			for _, id := range failingChecks {
+				if d := p.failureDetails[id]; d != "" {
+					parts = append(parts, id+": "+d)
+				}
+			}
+			if len(parts) > 0 {
+				failureSummary = HeavyBrief(strings.Join(parts, "; "))
+			} else {
+				failureSummary = joinedFailing + " failed"
+			}
+			fixerID = readActiveTrunkFixers(writeCtx, p.runner.Store)
+		}
 	}
 	var reason string
 	if outcome == "cancelled" {
 		reason = strings.TrimSpace(cancelReason)
 	}
 	p.writeLocked(writeCtx, HeavyProgressFact{
-		TipSHA:        p.tipSHA,
-		Phase:         "ended",
-		Outcome:       outcome,
-		FailingChecks: joinedFailing,
-		CancelReason:  reason,
+		TipSHA:         p.tipSHA,
+		Phase:          "ended",
+		Outcome:        outcome,
+		FailingChecks:  joinedFailing,
+		FailureSummary: failureSummary,
+		FixerID:        fixerID,
+		CancelReason:   reason,
 	})
+}
+
+func (p *heavyStoreProgress) isColdStartNeverGreen(ctx context.Context) bool {
+	if p.runner.Root == "" {
+		return false
+	}
+	green, err := heavy.Green(ctx, p.runner.Root)
+	return err == nil && green == ""
+}
+
+func readActiveTrunkFixers(ctx context.Context, storePath string) string {
+	if storePath == "" {
+		return "none"
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return "none"
+	}
+	defer s.Close()
+	var ids []string
+	_ = s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT item_id FROM items WHERE item_id LIKE 'fixer-main-%' AND state NOT IN ('landed', 'resolved-elsewhere', 'closed') ORDER BY item_id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err == nil && id != "" {
+				ids = append(ids, id)
+			}
+		}
+		return rows.Err()
+	})
+	if len(ids) == 0 {
+		return "none"
+	}
+	return strings.Join(ids, ", ")
 }
 
 func (p *heavyStoreProgress) writeLocked(ctx context.Context, fact HeavyProgressFact) {
@@ -169,6 +253,11 @@ func (p *heavyStoreProgress) writeLocked(ctx context.Context, fact HeavyProgress
 func HeavyStoreWholeStepProgress(ctx context.Context, checkID, outcome string) {
 	p, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
 	p.step(ctx, checkID, outcome, true)
+}
+
+func HeavyStoreWholeStepCheck(ctx context.Context, check HeavyCheck) {
+	p, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
+	p.stepWithDetail(ctx, check.CheckID, check.Result, check.Detail, true)
 }
 
 func HeavyStoreStepProgress(ctx context.Context, checkID, outcome string) {

@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-land/land"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestHeavyCoalescesLandingsAndHasOneWriter(t *testing.T) {
@@ -303,5 +305,111 @@ func TestHeavyUnavailableFailsRedWithoutAdvancingGreen(t *testing.T) {
 	}
 	if status.GreenCommit != "" || len(status.FailingChecks) != 1 || status.FailingChecks[0].CheckID != "missing-tool" || len(status.UnavailableChecks) != 1 || status.UnavailableChecks[0].CheckID != "landing-only" {
 		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestHeavyRunnerFilesFixerImmediatelyOnCheckCompletion(t *testing.T) {
+	root, _ := heavyRepo(t)
+	lintFailed := HeavyCheck{CheckID: "lint-ci", Result: "fail", Detail: "unused import"}
+	testPassed := HeavyCheck{CheckID: "test-fast", Result: "pass"}
+
+	var fixMu sync.Mutex
+	var fixed [][]HeavyCheck
+	earlySeen := make(chan struct{})
+	var closeOnce sync.Once
+
+	runner := heavyFixture(t, root, func(ctx context.Context, _, only string) ([]HeavyCheck, error) {
+		if only != "" {
+			return nil, fmt.Errorf("unexpected single-check call %q", only)
+		}
+		HeavyCheckEnded(ctx, lintFailed)
+		const hangGuard = 5 * time.Minute
+		select {
+		case <-earlySeen:
+		case <-time.After(hangGuard):
+			t.Fatal("Fix was not called immediately after lint-ci exited red")
+		}
+		HeavyCheckEnded(ctx, testPassed)
+		return []HeavyCheck{lintFailed, testPassed}, nil
+	})
+	runner.Fix = func(_ context.Context, _ string, checks []HeavyCheck) error {
+		fixMu.Lock()
+		fixed = append(fixed, append([]HeavyCheck(nil), checks...))
+		fixMu.Unlock()
+		closeOnce.Do(func() { close(earlySeen) })
+		return nil
+	}
+
+	out, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].Result != "red" {
+		t.Fatalf("runs = %+v, want 1 red run", out.Runs)
+	}
+	fixMu.Lock()
+	defer fixMu.Unlock()
+	if len(fixed) != 1 || len(fixed[0]) != 1 || fixed[0][0].CheckID != "lint-ci" {
+		t.Fatalf("Fix calls = %+v, want exactly 1 early call for lint-ci", fixed)
+	}
+}
+
+func TestHeavyRunnerColdStartNeverGreenProgressAndStatus(t *testing.T) {
+	root, tip := heavyRepo(t)
+	storePath := filepath.Join(t.TempDir(), "state.db")
+
+	// Seed an open fixer-main-* item to verify FixerID is reported when active.
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixerID := "fixer-main-" + ShortSHA(tip)
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id, title, state, rank, updated_at) VALUES(?, 'fix broken trunk', 'in-queue', 1, 1000)`, fixerID)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
+
+	lintCheck := HeavyCheck{CheckID: "lint-ci", Result: "fail", Detail: "lint failed: unused var"}
+	runner := heavyFixture(t, root, func(ctx context.Context, _, _ string) ([]HeavyCheck, error) {
+		HeavyStoreWholeStepCheck(ctx, lintCheck)
+		HeavyCheckEnded(ctx, lintCheck)
+		return []HeavyCheck{lintCheck}, nil
+	})
+	runner.Store = storePath
+
+	out, err := runner.Run(context.Background())
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(out.Runs) != 1 || out.Runs[0].Result != "red" {
+		t.Fatalf("runs = %+v, want 1 red run", out.Runs)
+	}
+
+	facts := readHeavyProgressFacts(t, storePath)
+	if len(facts) != 3 {
+		t.Fatalf("facts = %+v, want 3 (started, progress, ended)", facts)
+	}
+	if facts[1].Phase != "progress" || facts[1].CheckID != "lint-ci" || facts[1].Outcome != "fail" ||
+		facts[1].FailureSummary != "lint failed: unused var" || facts[1].FixerID != fixerID {
+		t.Fatalf("progress fact = %+v", facts[1])
+	}
+	if facts[2].Phase != "ended" || facts[2].Outcome != "red" || facts[2].FailingChecks != "lint-ci" ||
+		!strings.Contains(facts[2].FailureSummary, "lint failed: unused var") || facts[2].FixerID != fixerID {
+		t.Fatalf("ended fact = %+v", facts[2])
+	}
+
+	status, err := ReadHeavyStatus(context.Background(), root, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := heavy.UnprovedLine(status, time.Now())
+	for _, want := range []string{"green none", "failing: lint-ci", "lint failed: unused var", "fixer: none"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("UnprovedLine %q missing %q", line, want)
+		}
 	}
 }

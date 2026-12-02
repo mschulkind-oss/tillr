@@ -759,10 +759,45 @@ func unlockRegisteredWorktreeDefault(ctx context.Context, repo, common, work str
 }
 
 func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, error) {
+	var earlyMu sync.Mutex
+	earlyFixed := map[string]bool{}
+	var earlyFixErr error
 	err := r.inTree(ctx, run.TipSHA, func(dir string) error {
 		storeProgress, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
 		wholeBefore := storeProgress.WholeStepCount()
-		checks, err := r.Judge(ctx, dir, "")
+		judgeCtx := ctx
+		if r.Fix != nil {
+			prevEnded, _ := ctx.Value(HeavyCheckEndedKey{}).(func(HeavyCheck))
+			judgeCtx = context.WithValue(ctx, HeavyCheckEndedKey{}, func(check HeavyCheck) {
+				if prevEnded != nil {
+					prevEnded(check)
+				}
+				if check.CheckID == "" {
+					return
+				}
+				if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
+					return
+				}
+				earlyMu.Lock()
+				already := earlyFixed[check.CheckID]
+				if !already {
+					earlyFixed[check.CheckID] = true
+				}
+				earlyMu.Unlock()
+				if already {
+					return
+				}
+				if fixErr := r.Fix(ctx, run.TipSHA, []HeavyCheck{check}); fixErr != nil {
+					earlyMu.Lock()
+					if earlyFixErr == nil {
+						earlyFixErr = fixErr
+					}
+					delete(earlyFixed, check.CheckID)
+					earlyMu.Unlock()
+				}
+			})
+		}
+		checks, err := r.Judge(judgeCtx, dir, "")
 		if stopSupersede, _ := ctx.Value(stopSupersedeKey{}).(func()); stopSupersede != nil {
 			stopSupersede()
 		}
@@ -781,7 +816,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			}
 			for _, check := range checks {
 				if !slices.Contains(reused, check.CheckID) {
-					storeProgress.step(ctx, check.CheckID, check.Result, true)
+					storeProgress.stepWithDetail(ctx, check.CheckID, check.Result, check.Detail, true)
 				}
 			}
 		}
@@ -845,8 +880,12 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 	// trunk-proof-per-test-flaky-judgment, Section 3.4).
 	byLanding := map[string][]HeavyCheck{}
 	order := []string{}
+	earlyMu.Lock()
 	for i := range run.Checks {
 		check := &run.Checks[i]
+		if earlyFixed[check.CheckID] {
+			continue
+		}
 		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
 			continue
 		}
@@ -855,16 +894,23 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		}
 		byLanding[run.TipSHA] = append(byLanding[run.TipSHA], *check)
 	}
+	fixErr := earlyFixErr
+	earlyMu.Unlock()
 	if r.Fix != nil {
-		order, err = r.RetainRedRepairs(ctx, &run, order, byLanding)
-		if err != nil {
-			return run, err
-		}
-		order = coalesceChecksByFailure(order, byLanding)
-		for _, sha := range order {
-			if err := r.Fix(ctx, sha, byLanding[sha]); err != nil {
+		if len(order) > 0 {
+			order, err = r.RetainRedRepairs(ctx, &run, order, byLanding)
+			if err != nil {
 				return run, err
 			}
+			order = coalesceChecksByFailure(order, byLanding)
+			for _, sha := range order {
+				if err := r.Fix(ctx, sha, byLanding[sha]); err != nil {
+					return run, err
+				}
+			}
+		}
+		if fixErr != nil {
+			return run, fixErr
 		}
 	}
 	return run, nil

@@ -145,12 +145,14 @@ type CgroupPidsFact struct {
 	ForkFailuresMaxDelta int64  `json:"fork_failures_max_delta"`
 }
 type HeavyProgressFact struct {
-	TipSHA        string `json:"tip_sha"`
-	Phase         string `json:"phase"`
-	CheckID       string `json:"check_id,omitempty"`
-	Outcome       string `json:"outcome,omitempty"`
-	FailingChecks string `json:"failing_checks,omitempty"`
-	CancelReason  string `json:"cancel_reason,omitempty"`
+	TipSHA         string `json:"tip_sha"`
+	Phase          string `json:"phase"`
+	CheckID        string `json:"check_id,omitempty"`
+	Outcome        string `json:"outcome,omitempty"`
+	FailingChecks  string `json:"failing_checks,omitempty"`
+	FailureSummary string `json:"failure_summary,omitempty"`
+	FixerID        string `json:"fixer_id,omitempty"`
+	CancelReason   string `json:"cancel_reason,omitempty"`
 }
 type FixerProof struct {
 	FixerItem string   `json:"fixer_item"`

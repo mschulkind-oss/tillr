@@ -46,10 +46,33 @@ func UnprovedLine(status HeavyStatus, now time.Time) string {
 	fmt.Fprintf(&b, " (green %s, tip %s, landings %d); failing: ", short(status.GreenCommit), short(status.TipCommit), status.LandingsSince)
 	if len(status.FailingChecks) > 0 {
 		ids := make([]string, 0, len(status.FailingChecks))
+		var details []string
 		for _, c := range status.FailingChecks {
 			ids = append(ids, c.CheckID)
+			if d := fold(c.Detail); d != "" {
+				if len(d) > 120 {
+					d = d[:120] + "..."
+				}
+				details = append(details, c.CheckID+": "+d)
+			}
 		}
 		b.WriteString(strings.Join(ids, ", "))
+		if len(details) > 0 && status.GreenCommit == "" {
+			b.WriteString(" (" + strings.Join(details, "; ") + ")")
+		}
+		var fixers []string
+		seenFixer := map[string]bool{}
+		for _, wm := range status.Watermarks {
+			if wm.Status == "red" && wm.FixerItem != "" && !seenFixer[wm.FixerItem] {
+				seenFixer[wm.FixerItem] = true
+				fixers = append(fixers, wm.FixerItem)
+			}
+		}
+		if len(fixers) > 0 {
+			b.WriteString("; fixer: " + strings.Join(fixers, ", "))
+		} else if status.GreenCommit == "" {
+			b.WriteString("; fixer: none")
+		}
 	} else {
 		b.WriteString("none (heavy=" + status.Result)
 		if d := fold(status.Detail); d != "" {

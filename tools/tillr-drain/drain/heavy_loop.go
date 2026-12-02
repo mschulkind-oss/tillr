@@ -781,6 +781,7 @@ func (l *Loop) startOrAttachDetachedHeavyProof(ctx context.Context, procSteps *P
 		heavyrun.HeavyAttemptSpecFile,
 		heavyrun.HeavyEarlyRequestFile,
 		heavyrun.HeavyEarlyAnswerFile,
+		heavyrun.HeavyEarlyFixFile,
 	} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return detachedHeavyHandle{}, false, Externalf("clearing stale heavy state %s: %v", name, err)
@@ -872,10 +873,26 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	lastEarlyReqID := ""
+	processedEarlyFixes := 0
+	drainEarlyFixes := func() {
+		batches, ok := heavyrun.ReadHeavyEarlyFixes(handle.dir)
+		if !ok || processedEarlyFixes >= len(batches) {
+			return
+		}
+		for i := processedEarlyFixes; i < len(batches); i++ {
+			batch := batches[i]
+			_ = l.withRestartCommit(ctx, func(txCtx context.Context) error {
+				return l.fixHeavyChecks(txCtx, batch.TipSHA, batch.Checks)
+			})
+			l.signalPassWake()
+			processedEarlyFixes = i + 1
+		}
+	}
 	for {
 		if l.isRestartReplaced() {
 			return heavyrun.HeavyProofDone{}, errRestartPending
 		}
+		drainEarlyFixes()
 		if req, ok := heavyrun.ReadHeavyEarlyRequest(handle.dir); ok && req.RequestID != lastEarlyReqID {
 			if ans, ok := heavyrun.ReadHeavyEarlyAnswer(handle.dir); !ok || ans.RequestID != req.RequestID {
 				l.handleDetachedHeavyEarly(ctx, procSteps, handle.dir, req)
@@ -883,6 +900,7 @@ func (l *Loop) awaitDetachedHeavyProof(ctx context.Context, procSteps *ProcessSt
 			lastEarlyReqID = req.RequestID
 		}
 		if d, ok := heavyrun.ReadHeavyProofDone(handle.dir); ok {
+			drainEarlyFixes()
 			return d, nil
 		}
 		if handle.face.PID > 0 && !heavyrun.HeavyProofRunning(handle.face) {
@@ -1076,6 +1094,7 @@ func (l *Loop) clearDetachedHeavyFiles(dir string) {
 		heavyrun.HeavyAttemptSpecFile,
 		heavyrun.HeavyEarlyRequestFile,
 		heavyrun.HeavyEarlyAnswerFile,
+		heavyrun.HeavyEarlyFixFile,
 	} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}

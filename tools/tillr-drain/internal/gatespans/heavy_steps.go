@@ -242,7 +242,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				return nil, err
 			}
 			HeavyProgressReport(ctx, "loop: heavy %s %s in %s\n", id, checks[0].Result, (time.Duration(checks[0].DurationMS) * time.Millisecond).Round(time.Second))
-			HeavyStoreWholeStepProgress(ctx, checks[0].CheckID, checks[0].Result)
+			HeavyStoreWholeStepCheck(ctx, checks[0])
 			HeavyCheckEnded(ctx, checks[0])
 			result = append(result, checks...)
 		}
@@ -580,7 +580,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	}
 	if only == "" {
 		for _, check := range result {
-			HeavyStoreWholeStepProgress(ctx, check.CheckID, check.Result)
+			HeavyStoreWholeStepCheck(ctx, check)
 		}
 	}
 	return result, nil

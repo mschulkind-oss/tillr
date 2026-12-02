@@ -787,3 +787,166 @@ func TestTrunkProofLagWithoutProvedPointer(t *testing.T) {
 		t.Fatalf("status without refs/tillr/green: code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestTrunkProofNeverGreenRule(t *testing.T) {
+	rules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "trunk-proof-never-green" })
+	if idx < 0 {
+		t.Fatal("missing trunk-proof-never-green rule in tools/tillr-watch/rules")
+	}
+	rule := rules[idx]
+
+	ctx := context.Background()
+	root := t.TempDir()
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env,
+		"GIT_AUTHOR_NAME=Watch Fixture", "GIT_AUTHOR_EMAIL=watch@example.invalid",
+		"GIT_COMMITTER_NAME=Watch Fixture", "GIT_COMMITTER_EMAIL=watch@example.invalid",
+	)
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	gitAt := func(at time.Time, input string, args ...string) string {
+		t.Helper()
+		stamp := at.UTC().Format("2006-01-02T15:04:05+0000")
+		commitEnv := append(slices.Clone(env), "GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root, "--git-dir=" + filepath.Join(root, ".git")}, args...)...)
+		cmd.Env = commitEnv
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("fixture git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	gitAt(now, "", "init", "--quiet", "--initial-branch=main")
+	tree := gitAt(now, "", "mktree")
+	tip := gitAt(now, "tip", "commit-tree", tree)
+	gitAt(now, "", "update-ref", "refs/heads/main", tip)
+
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	e := watch.Evaluator{
+		Store: s,
+		Root:  root,
+		Rules: []watch.Rule{rule},
+		Clock: func() time.Time { return now },
+	}
+	appendProgress := func(at time.Time, fact wire.HeavyProgressFact) {
+		t.Helper()
+		body, err := json.Marshal(fact)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := "main"
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       wire.HeavyProgressKind,
+				ObjectType: "trunk",
+				ObjectID:   &id,
+				At:         at.UTC(),
+				Payload:    body,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Quiet before any failure.
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 0 {
+		t.Fatalf("initial pending = (%+v, %v), want empty", notices, err)
+	}
+
+	// 2. Cold-start check failure while refs/tillr/green is unset opens a foreground alert
+	// naming the check, failure summary, and active fixer ID (none).
+	appendProgress(now.Add(time.Minute), wire.HeavyProgressFact{
+		TipSHA:         tip,
+		Phase:          "progress",
+		CheckID:        "lint-ci",
+		Outcome:        "fail",
+		FailureSummary: "unused import in main.go",
+		FixerID:        "none",
+	})
+	now = now.Add(time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := e.Pending(ctx, "foreground")
+	if err != nil || len(notices) != 1 || notices[0].Bundle.RuleID != "trunk-proof-never-green" {
+		t.Fatalf("notices after cold-start check fail = (%+v, %v)", notices, err)
+	}
+	summary := notices[0].Bundle.Guidance.Summary
+	for _, want := range []string{tip, "lint-ci", "unused import in main.go", "none"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("summary %q missing %q", summary, want)
+		}
+	}
+
+	// 3. Proof ending red with an active fixer keeps the single global alert open without duplicating.
+	appendProgress(now.Add(time.Minute), wire.HeavyProgressFact{
+		TipSHA:         tip,
+		Phase:          "ended",
+		Outcome:        "red",
+		FailingChecks:  "lint-ci, test-fast",
+		FailureSummary: "lint-ci: unused import in main.go",
+		FixerID:        "fixer-main-" + tip[:12],
+	})
+	now = now.Add(time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil || len(st.Alerts) != 1 {
+		t.Fatalf("open alerts after ended red = (%+v, %v), want 1", st.Alerts, err)
+	}
+
+	// 4. Setting refs/tillr/green and ending green clears the cold-start alert.
+	gitAt(now.Add(time.Minute), "", "update-ref", "refs/tillr/green", tip)
+	appendProgress(now.Add(time.Minute), wire.HeavyProgressFact{
+		TipSHA:  tip,
+		Phase:   "ended",
+		Outcome: "green",
+	})
+	now = now.Add(time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st, err = e.ReadStatus(ctx, func(string) (bool, error) { return false, nil })
+	if err != nil || len(st.Alerts) != 0 {
+		t.Fatalf("open alerts after green = (%+v, %v), want 0", st.Alerts, err)
+	}
+
+	// 5. Once refs/tillr/green is set, a subsequent red check does not trigger trunk-proof-never-green.
+	tip2 := gitAt(now.Add(2*time.Minute), "tip2", "commit-tree", tree, "-p", tip)
+	gitAt(now.Add(2*time.Minute), "", "update-ref", "refs/heads/main", tip2)
+	appendProgress(now.Add(2*time.Minute), wire.HeavyProgressFact{
+		TipSHA:         tip2,
+		Phase:          "progress",
+		CheckID:        "test-fast",
+		Outcome:        "fail",
+		FailureSummary: "test failed",
+		FixerID:        "none",
+	})
+	now = now.Add(2 * time.Minute)
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := e.ReadStatus(ctx, func(string) (bool, error) { return false, nil }); err != nil || len(st.Alerts) != 0 {
+		t.Fatalf("alerts after green ref already set = (%+v, %v), want 0", st.Alerts, err)
+	}
+}

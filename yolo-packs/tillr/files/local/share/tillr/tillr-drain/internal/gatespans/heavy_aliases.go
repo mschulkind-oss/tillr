@@ -76,6 +76,7 @@ var (
 	JoinDetail                        = heavyrun.JoinDetail
 	HeavyBrief                        = heavyrun.HeavyBrief
 	HeavyStoreWholeStepProgress       = heavyrun.HeavyStoreWholeStepProgress
+	HeavyStoreWholeStepCheck          = heavyrun.HeavyStoreWholeStepCheck
 	HeavyStoreStepProgress            = heavyrun.HeavyStoreStepProgress
 	HasHeavyStoreProgress             = heavyrun.HasHeavyStoreProgress
 	HeavyDirectory                    = heavyrun.HeavyDirectory

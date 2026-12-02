@@ -431,6 +431,16 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 				})
 			}
 			status.Watermarks = summaries
+			if len(status.FailingChecks) == 0 {
+				for _, s := range summaries {
+					if s.Status == "red" {
+						status.FailingChecks = append(status.FailingChecks, HeavyCheck{
+							CheckID: s.CheckID,
+							Result:  "fail",
+						})
+					}
+				}
+			}
 		}
 	}
 	return status, nil

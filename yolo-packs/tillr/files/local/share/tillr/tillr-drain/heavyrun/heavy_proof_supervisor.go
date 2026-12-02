@@ -22,7 +22,15 @@ const (
 	HeavyAttemptDoneFile  = "heavy-attempt.done.json"
 	HeavyEarlyRequestFile = "heavy-early.request.json"
 	HeavyEarlyAnswerFile  = "heavy-early.answer.json"
+	HeavyEarlyFixFile     = "heavy-early-fixes.json"
 )
+
+// HeavyEarlyFixBatch carries a set of failing checks from --tillr-heavy-proof to the
+// active Loop as soon as a check exits red, before the remaining checks finish.
+type HeavyEarlyFixBatch struct {
+	TipSHA string       `json:"tip_sha"`
+	Checks []HeavyCheck `json:"checks"`
+}
 
 // HeavyProofSpec is the serialized configuration handed to --tillr-heavy-proof.
 type HeavyProofSpec struct {
@@ -161,6 +169,18 @@ func ReadHeavyEarlyAnswer(dir string) (HeavyEarlyAnswer, bool) {
 
 func WriteHeavyEarlyAnswer(dir string, ans HeavyEarlyAnswer) error {
 	return PublishHeavyJSON(dir, HeavyEarlyAnswerFile, ans)
+}
+
+func ReadHeavyEarlyFixes(dir string) ([]HeavyEarlyFixBatch, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, HeavyEarlyFixFile))
+	if err != nil {
+		return nil, false
+	}
+	var batches []HeavyEarlyFixBatch
+	if json.Unmarshal(raw, &batches) != nil || len(batches) == 0 {
+		return nil, false
+	}
+	return batches, true
 }
 
 func HeavyProofRunning(face HeavyProofFace) bool {
@@ -352,6 +372,7 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 		TipSHA:    tipSHA,
 		ByLanding: map[string][]HeavyCheck{},
 	}
+	var earlyFixes []HeavyEarlyFixBatch
 
 	runner := HeavyRunner{
 		Root:                     spec.Root,
@@ -374,7 +395,12 @@ func SuperviseHeavyProof(args []string, cb HeavyProofCallbacks) int {
 			if len(fixPlan.ByLanding[sha]) == 0 {
 				fixPlan.Order = append(fixPlan.Order, sha)
 			}
-			fixPlan.ByLanding[sha] = append([]HeavyCheck(nil), checks...)
+			fixPlan.ByLanding[sha] = append(fixPlan.ByLanding[sha], checks...)
+			earlyFixes = append(earlyFixes, HeavyEarlyFixBatch{
+				TipSHA: sha,
+				Checks: append([]HeavyCheck(nil), checks...),
+			})
+			_ = PublishHeavyJSON(spec.Dir, HeavyEarlyFixFile, earlyFixes)
 			fixMu.Unlock()
 			return nil
 		},
