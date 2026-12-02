@@ -73,7 +73,15 @@ func workflowFields(raw []byte) []error {
 			stage := "graph"
 			if field == "stages" {
 				json.Unmarshal(obj["id"], &stage)
-				check(obj, "id kind seat access command_ref flags resolved_argv timeout_ms workflow inputs outputs args repeat prompt write_scope may_replace judge_classes", "stage="+stage)
+				check(obj, "id kind seat access command_ref flags resolved_argv timeout_ms skippable precondition workflow inputs outputs args repeat prompt write_scope may_replace judge_classes", "stage="+stage)
+				if rawPre, present := obj["precondition"]; present && !bytes.Equal(bytes.TrimSpace(rawPre), []byte("null")) {
+					var preObj map[string]json.RawMessage
+					if json.Unmarshal(rawPre, &preObj) != nil {
+						findings = append(findings, fmt.Errorf("workflow-command: stage=%s: precondition must be an object", stage))
+					} else {
+						check(preObj, "command_ref flags resolved_argv", "stage="+stage+".precondition")
+					}
+				}
 				if raw, present := obj["judge_classes"]; present {
 					var classes []string
 					if json.Unmarshal(raw, &classes) != nil {
@@ -85,8 +93,8 @@ func workflowFields(raw []byte) []error {
 				check(obj, "from_node to_node when_outcome from_output to_input", "stage="+stage)
 				if raw, present := obj["when_outcome"]; present {
 					var outcome string
-					if json.Unmarshal(raw, &outcome) != nil || (outcome != "pass" && outcome != "fail") {
-						findings = append(findings, fmt.Errorf("workflow-outcome: %s: expected pass or fail", stage))
+					if json.Unmarshal(raw, &outcome) != nil || (outcome != "" && outcome != "pass" && outcome != "fail" && outcome != "skip") {
+						findings = append(findings, fmt.Errorf("workflow-outcome: %s: expected pass, fail, or skip", stage))
 					}
 				}
 			}
@@ -475,6 +483,11 @@ func ExpandWorkflowWithWatch(root, p string, policy *SeatPolicy, stack map[strin
 				findings = append(findings, fmt.Errorf("workflow-unknown-seat: %s: seat %s is not mapped by policy; %s", stage.ID, stage.Seat, policy.SeatDeclaration))
 			} else if policy != nil && stage.Access == "write" && slices.Contains(policy.ReadOnlySeats, stage.Seat) {
 				findings = append(findings, fmt.Errorf("workflow-read-only-seat-writes: %s: seat %s is read-only under policy; %s", stage.ID, stage.Seat, policy.SeatDeclaration))
+			}
+			if stage.Precondition != nil {
+				if err := ResolvePrecondition(root, stage.Precondition); err != nil {
+					findings = append(findings, fmt.Errorf("stage=%s: %w", stage.ID, err))
+				}
 			}
 			copies := []WorkflowStage{stage}
 			var pieceEdges []WorkflowEdge

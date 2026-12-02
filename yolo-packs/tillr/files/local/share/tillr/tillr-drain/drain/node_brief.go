@@ -171,7 +171,11 @@ func (s *LaneStager) workflowNodeBrief(spec StageSpec, brief string, landing boo
 	}
 	for _, name := range sortedNames(spec.InputPaths) {
 		for _, input := range spec.InputPaths[name] {
-			brief += "Input " + name + " from node " + input.Producer + ": " + input.Path + "\n"
+			if input.Skipped {
+				brief += fmt.Sprintf("%s: skipped (producer %s precondition false)\n", name, input.Producer)
+			} else {
+				brief += "Input " + name + " from node " + input.Producer + ": " + input.Path + "\n"
+			}
 		}
 	}
 	if conflictCheckNode(spec) {

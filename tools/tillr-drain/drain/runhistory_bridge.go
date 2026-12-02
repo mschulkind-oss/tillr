@@ -180,7 +180,7 @@ func appendEffectOn(tx *store.Tx, kind, objectType, id string, value any, at tim
 }
 
 func terminalRecord(r *store.Reader, id string) (*run.Record, error) {
-	return runhistory.TerminalRecord(r, id)
+	return runhistory.TerminalRecordWithPrecondition(r, id)
 }
 
 func activeWorkerLease(r *store.Reader, req *run.Request, lane string, at time.Time) (bool, error) {

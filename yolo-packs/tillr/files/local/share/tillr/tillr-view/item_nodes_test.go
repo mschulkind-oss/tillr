@@ -127,3 +127,38 @@ func TestItemGraphBundleOutputVerification(t *testing.T) {
 		t.Fatalf("missing bundle outputs = %+v", outs)
 	}
 }
+
+func TestItemNodesSkippedOutcome(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`CREATE TABLE workflow_selections(item_id TEXT PRIMARY KEY,workflow TEXT,source TEXT,graph TEXT);
+ CREATE TABLE node_runs(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,outcome TEXT);
+ CREATE TABLE node_artifacts(item_id TEXT,attempt INTEGER,node_id TEXT,run_id TEXT,name TEXT,type TEXT,sha256 TEXT,location TEXT);
+ INSERT INTO workflow_selections VALUES('item-seed-04','skip@v1','block','{"stages":[{"id":"a","kind":"command","command_ref":"probe","access":"read_only","skippable":true},{"id":"b","kind":"agent","seat":"build","access":"write"},{"id":"c","kind":"agent","seat":"verify","access":"read_only"}],"edges":[{"from_node":"a","to_node":"b","when_outcome":"pass"},{"from_node":"b","to_node":"c"}]}');
+ INSERT INTO node_runs VALUES('item-seed-04',1,'a','run-a','skipped'),('item-seed-04',1,'b','run-b','skipped'),('item-seed-04',1,'c','run-c','passed');`)
+
+	status, _, raw := h.get("/api/v1/items/item-seed-04")
+	if status != 200 {
+		t.Fatalf("%d: %s", status, raw)
+	}
+	var body struct {
+		Data struct {
+			GraphAttempts []itemGraphAttempt `json:"graph_attempts"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Data.GraphAttempts) != 1 {
+		t.Fatalf("attempts: %s", raw)
+	}
+	nodes := body.Data.GraphAttempts[0].Nodes
+	if len(nodes) != 3 {
+		t.Fatalf("nodes: %+v", nodes)
+	}
+	if nodes[0].State != "skipped" || nodes[1].State != "skipped" || nodes[2].State != "passed" {
+		t.Fatalf("unexpected states: a=%q b=%q c=%q", nodes[0].State, nodes[1].State, nodes[2].State)
+	}
+	if len(nodes[1].Runs) != 0 || len(nodes[2].Runs) != 1 || nodes[2].Runs[0] != "run-c" {
+		t.Fatalf("unexpected runs: b=%v c=%v", nodes[1].Runs, nodes[2].Runs)
+	}
+}

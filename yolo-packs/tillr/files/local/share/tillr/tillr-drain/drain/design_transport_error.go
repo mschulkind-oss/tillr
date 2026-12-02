@@ -19,8 +19,15 @@ func isDesignWork(w *pendingWork) bool {
 
 // classifyDecisionAttempt and classifyWorkAttempt classify on every seat the way
 // ClassifyAttempt does, which already reads a provider-refused last turn as the
-// backend's failure.
-func classifyDecisionAttempt(_ Decision, rec run.Record, log string) AttemptClass {
+// backend's failure. Exit 77 on a skippable command or precondition is an
+// answered skip rather than an infrastructure failure.
+func classifyDecisionAttempt(d Decision, rec run.Record, log string) AttemptClass {
+	if rec.Backend == "command" && rec.State == run.StateExited && rec.ExitCode != nil && *rec.ExitCode == 77 && d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+		stage := d.Workflow.Stages[d.NodeIndex]
+		if stage.Skippable || stage.Precondition != nil {
+			return AttemptAnswered
+		}
+	}
 	return ClassifyAttempt(rec, log)
 }
 

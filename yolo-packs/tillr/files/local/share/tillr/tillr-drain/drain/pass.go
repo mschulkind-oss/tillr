@@ -3376,7 +3376,31 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 			} else {
 				req := *d.RunRequest
 				stampDecisionRequest(d, &req)
-				record, log, err = l.runRestartable(runCtx, req)
+				runMain := true
+				if d.Workflow != nil && d.NodeIndex >= 0 && d.NodeIndex < len(d.Workflow.Stages) {
+					if pre := d.Workflow.Stages[d.NodeIndex].Precondition; pre != nil {
+						preReq := run.Request{
+							RunID:      req.RunID + "-pre",
+							ItemID:     d.ItemID,
+							NodeID:     req.NodeID,
+							Node:       req.Node,
+							LaneID:     d.LaneID,
+							Backend:    "command",
+							Command:    append([]string(nil), pre.Command...),
+							WorkingDir: req.WorkingDir,
+							TimeoutMS:  d.Workflow.Stages[d.NodeIndex].TimeoutMS,
+							EnvRefs:    []string{},
+						}
+						preRec, preLog, preErr := l.cfg.Steps.Run(runCtx, preReq)
+						if preErr != nil || preRec.State != run.StateExited || preRec.ExitCode == nil || *preRec.ExitCode != 0 {
+							record, log, err = preRec, preLog, preErr
+							runMain = false
+						}
+					}
+				}
+				if runMain {
+					record, log, err = l.runRestartable(runCtx, req)
+				}
 			}
 			if err == nil {
 				boundaryCtx, recordTiming := l.timeHandoff(context.WithoutCancel(ctx), d, "boundary")
@@ -3397,7 +3421,7 @@ func (l *Loop) launchRun(ctx context.Context, d Decision, at time.Time, watch *l
 		}
 		completion.timing.DispatchMS = time.Since(start).Milliseconds()
 		clearBracket()
-		answered := record.State == run.StateExited && ClassifyAttempt(record, log) == AttemptAnswered
+		answered := record.State == run.StateExited && classifyDecisionAttempt(d, record, log) == AttemptAnswered
 		parallelReady := len(d.Parallel) > 0
 		if parallelReady && err == nil {
 			_ = l.readStore(runCtx, func(r *store.Reader) error {

@@ -57,7 +57,15 @@ type CommandEntry struct {
 // NodeInput records a producer node and its output file path for a consumer input.
 type NodeInput struct {
 	Producer string `json:"producer"`
-	Path     string `json:"path"`
+	Path     string `json:"path,omitempty"`
+	Skipped  bool   `json:"skipped,omitempty"`
+}
+
+// WorkflowPrecondition declares a read-only registered command whose exit 77 skips the stage.
+type WorkflowPrecondition struct {
+	CommandRef string         `json:"command_ref"`
+	Flags      map[string]any `json:"flags,omitempty"`
+	Command    []string       `json:"resolved_argv,omitempty"`
 }
 
 // Workflow is a versioned, pre-approved sequence of agent and command runs.
@@ -118,25 +126,188 @@ type WorkflowGroup struct {
 type WorkflowStage struct {
 	// CopiesOf is expansion-owned provenance, persisted in graph snapshots but
 	// refused in tracked files. Only copies of one stage may share an input.
-	CopiesOf     string              `json:"copies_of,omitempty"`
-	MayReplace   map[string][]string `json:"may_replace,omitempty"`
-	ID           string              `json:"id"`
-	Parent       string              `json:"parent,omitempty"`
-	Args         map[string]any      `json:"args,omitempty"`
-	Repeat       string              `json:"repeat,omitempty"`
-	Prompt       string              `json:"prompt,omitempty"`
-	WriteScope   WorkflowScope       `json:"write_scope,omitempty"`
-	Workflow     string              `json:"workflow,omitempty"`
-	Kind         string              `json:"kind"`
-	Seat         string              `json:"seat"`
-	Access       string              `json:"access"`
-	CommandRef   string              `json:"command_ref,omitempty"`
-	Flags        map[string]any      `json:"flags,omitempty"`
-	Command      []string            `json:"resolved_argv,omitempty"`
-	TimeoutMS    int                 `json:"timeout_ms,omitempty"`
-	Inputs       map[string]string   `json:"inputs,omitempty"`
-	Outputs      map[string]string   `json:"outputs,omitempty"`
-	JudgeClasses []string            `json:"judge_classes,omitempty"`
+	CopiesOf       string                `json:"copies_of,omitempty"`
+	MayReplace     map[string][]string   `json:"may_replace,omitempty"`
+	ID             string                `json:"id"`
+	Parent         string                `json:"parent,omitempty"`
+	Args           map[string]any        `json:"args,omitempty"`
+	Repeat         string                `json:"repeat,omitempty"`
+	Prompt         string                `json:"prompt,omitempty"`
+	WriteScope     WorkflowScope         `json:"write_scope,omitempty"`
+	Workflow       string                `json:"workflow,omitempty"`
+	Kind           string                `json:"kind"`
+	Seat           string                `json:"seat"`
+	Access         string                `json:"access"`
+	CommandRef     string                `json:"command_ref,omitempty"`
+	Flags          map[string]any        `json:"flags,omitempty"`
+	Command        []string              `json:"resolved_argv,omitempty"`
+	TimeoutMS      int                   `json:"timeout_ms,omitempty"`
+	Skippable      bool                  `json:"skippable,omitempty"`
+	Precondition   *WorkflowPrecondition `json:"precondition,omitempty"`
+	Inputs         map[string]string     `json:"inputs,omitempty"`
+	OptionalInputs map[string]bool       `json:"-"`
+	Outputs        map[string]string     `json:"outputs,omitempty"`
+	JudgeClasses   []string              `json:"judge_classes,omitempty"`
+}
+
+type workflowStageInputSpec struct {
+	Type     string `json:"type"`
+	Optional bool   `json:"optional,omitempty"`
+}
+
+// UnmarshalJSON decodes a WorkflowStage, accepting both string shorthand ("json")
+// and object-form ({"type": "json", "optional": true}) entries in inputs.
+func (s *WorkflowStage) UnmarshalJSON(data []byte) error {
+	type workflowStageAlias struct {
+		CopiesOf     string                     `json:"copies_of,omitempty"`
+		MayReplace   map[string][]string        `json:"may_replace,omitempty"`
+		ID           string                     `json:"id"`
+		Parent       string                     `json:"parent,omitempty"`
+		Args         map[string]any             `json:"args,omitempty"`
+		Repeat       string                     `json:"repeat,omitempty"`
+		Prompt       string                     `json:"prompt,omitempty"`
+		WriteScope   WorkflowScope              `json:"write_scope,omitempty"`
+		Workflow     string                     `json:"workflow,omitempty"`
+		Kind         string                     `json:"kind"`
+		Seat         string                     `json:"seat"`
+		Access       string                     `json:"access"`
+		CommandRef   string                     `json:"command_ref,omitempty"`
+		Flags        map[string]any             `json:"flags,omitempty"`
+		Command      []string                   `json:"resolved_argv,omitempty"`
+		TimeoutMS    int                        `json:"timeout_ms,omitempty"`
+		Skippable    bool                       `json:"skippable,omitempty"`
+		Precondition *WorkflowPrecondition      `json:"precondition,omitempty"`
+		Inputs       map[string]json.RawMessage `json:"inputs,omitempty"`
+		Outputs      map[string]string          `json:"outputs,omitempty"`
+		JudgeClasses []string                   `json:"judge_classes,omitempty"`
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	d.UseNumber()
+	var raw workflowStageAlias
+	if err := d.Decode(&raw); err != nil {
+		return err
+	}
+	*s = WorkflowStage{
+		CopiesOf:     raw.CopiesOf,
+		MayReplace:   raw.MayReplace,
+		ID:           raw.ID,
+		Parent:       raw.Parent,
+		Args:         raw.Args,
+		Repeat:       raw.Repeat,
+		Prompt:       raw.Prompt,
+		WriteScope:   raw.WriteScope,
+		Workflow:     raw.Workflow,
+		Kind:         raw.Kind,
+		Seat:         raw.Seat,
+		Access:       raw.Access,
+		CommandRef:   raw.CommandRef,
+		Flags:        raw.Flags,
+		Command:      raw.Command,
+		TimeoutMS:    raw.TimeoutMS,
+		Skippable:    raw.Skippable,
+		Precondition: raw.Precondition,
+		Outputs:      raw.Outputs,
+		JudgeClasses: raw.JudgeClasses,
+	}
+	if raw.Inputs != nil {
+		s.Inputs = make(map[string]string, len(raw.Inputs))
+		for name, rawVal := range raw.Inputs {
+			trimmed := bytes.TrimSpace(rawVal)
+			if len(trimmed) > 0 && trimmed[0] == '"' {
+				var typ string
+				if err := json.Unmarshal(trimmed, &typ); err != nil {
+					return err
+				}
+				s.Inputs[name] = typ
+				continue
+			}
+			if len(trimmed) > 0 && trimmed[0] == '{' {
+				idDec := json.NewDecoder(bytes.NewReader(trimmed))
+				idDec.DisallowUnknownFields()
+				var spec workflowStageInputSpec
+				if err := idDec.Decode(&spec); err != nil {
+					return err
+				}
+				s.Inputs[name] = spec.Type
+				if spec.Optional {
+					if s.OptionalInputs == nil {
+						s.OptionalInputs = map[string]bool{}
+					}
+					s.OptionalInputs[name] = true
+				}
+				continue
+			}
+			return fmt.Errorf("workflow-input: %s: input %q must be a type string or object", s.ID, name)
+		}
+	}
+	return nil
+}
+
+// MarshalJSON encodes a WorkflowStage, preserving object-form optional inputs.
+func (s WorkflowStage) MarshalJSON() ([]byte, error) {
+	type workflowStageMarshal struct {
+		CopiesOf     string                `json:"copies_of,omitempty"`
+		MayReplace   map[string][]string   `json:"may_replace,omitempty"`
+		ID           string                `json:"id"`
+		Parent       string                `json:"parent,omitempty"`
+		Args         map[string]any        `json:"args,omitempty"`
+		Repeat       string                `json:"repeat,omitempty"`
+		Prompt       string                `json:"prompt,omitempty"`
+		WriteScope   *WorkflowScope        `json:"write_scope,omitempty"`
+		Workflow     string                `json:"workflow,omitempty"`
+		Kind         string                `json:"kind"`
+		Seat         string                `json:"seat"`
+		Access       string                `json:"access"`
+		CommandRef   string                `json:"command_ref,omitempty"`
+		Flags        map[string]any        `json:"flags,omitempty"`
+		Command      []string              `json:"resolved_argv,omitempty"`
+		TimeoutMS    int                   `json:"timeout_ms,omitempty"`
+		Skippable    bool                  `json:"skippable,omitempty"`
+		Precondition *WorkflowPrecondition `json:"precondition,omitempty"`
+		Inputs       map[string]any        `json:"inputs,omitempty"`
+		Outputs      map[string]string     `json:"outputs,omitempty"`
+		JudgeClasses []string              `json:"judge_classes,omitempty"`
+	}
+	var inputs map[string]any
+	if len(s.Inputs) > 0 {
+		inputs = make(map[string]any, len(s.Inputs))
+		for name, typ := range s.Inputs {
+			if s.OptionalInputs[name] {
+				inputs[name] = workflowStageInputSpec{Type: typ, Optional: true}
+			} else {
+				inputs[name] = typ
+			}
+		}
+	}
+	var writeScope *WorkflowScope
+	if s.WriteScope.explicit || len(s.WriteScope.Paths) > 0 {
+		ws := s.WriteScope
+		writeScope = &ws
+	}
+	return json.Marshal(workflowStageMarshal{
+		CopiesOf:     s.CopiesOf,
+		MayReplace:   s.MayReplace,
+		ID:           s.ID,
+		Parent:       s.Parent,
+		Args:         s.Args,
+		Repeat:       s.Repeat,
+		Prompt:       s.Prompt,
+		WriteScope:   writeScope,
+		Workflow:     s.Workflow,
+		Kind:         s.Kind,
+		Seat:         s.Seat,
+		Access:       s.Access,
+		CommandRef:   s.CommandRef,
+		Flags:        s.Flags,
+		Command:      s.Command,
+		TimeoutMS:    s.TimeoutMS,
+		Skippable:    s.Skippable,
+		Precondition: s.Precondition,
+		Inputs:       inputs,
+		Outputs:      s.Outputs,
+		JudgeClasses: s.JudgeClasses,
+	})
 }
 
 // WorkflowEdge defines a dependency and optional outcome/port wiring between stages.
@@ -221,7 +392,7 @@ func DecodeWorkflow(raw []byte, ref string) (*Workflow, error) {
 			if !item.WorkflowRefValid(s.Workflow) {
 				return nil, fmt.Errorf("workflow-reference: %s: %q", s.ID, s.Workflow)
 			}
-			if s.Seat != "" || s.Access != "" || s.CommandRef != "" || s.Flags != nil || s.TimeoutMS != 0 || len(s.Command) != 0 {
+			if s.Seat != "" || s.Access != "" || s.CommandRef != "" || s.Flags != nil || s.TimeoutMS != 0 || len(s.Command) != 0 || s.Skippable || s.Precondition != nil {
 				return nil, fmt.Errorf("workflow-kind: %s: workflow stage cannot specify run fields", s.ID)
 			}
 			continue
@@ -234,6 +405,20 @@ func DecodeWorkflow(raw []byte, ref string) (*Workflow, error) {
 		}
 		if len(s.Command) != 0 {
 			return nil, fmt.Errorf("workflow-command: resolved_argv is internal, not workflow input")
+		}
+		if s.Skippable && s.Kind != "command" {
+			return nil, fmt.Errorf("workflow-command: %s: skippable is only allowed on command stages", s.ID)
+		}
+		if s.Precondition != nil {
+			if s.Kind == "join" {
+				return nil, fmt.Errorf("workflow-command: %s: join cannot have precondition", s.ID)
+			}
+			if s.Precondition.CommandRef == "" {
+				return nil, fmt.Errorf("workflow-command: %s: precondition needs command_ref", s.ID)
+			}
+			if len(s.Precondition.Command) != 0 {
+				return nil, fmt.Errorf("workflow-command: resolved_argv is internal, not workflow input")
+			}
 		}
 		if s.Kind == "command" && (s.CommandRef == "" || s.Seat != "") {
 			return nil, fmt.Errorf("workflow-kind: %s: command needs command_ref and no seat", s.ID)
@@ -324,7 +509,7 @@ func DecodeWorkflow(raw []byte, ref string) (*Workflow, error) {
 	indegree := map[string]int{}
 	next := map[string][]string{}
 	for _, e := range w.Edges {
-		if e.WhenOutcome != "" && e.WhenOutcome != "pass" && e.WhenOutcome != "fail" {
+		if e.WhenOutcome != "" && e.WhenOutcome != "pass" && e.WhenOutcome != "fail" && e.WhenOutcome != "skip" {
 			return nil, fmt.Errorf("workflow-outcome: %s: %s", e.To, e.WhenOutcome)
 		}
 		if !ids[e.From] || !ids[e.To] {
@@ -533,6 +718,9 @@ func ValidateEvaluator(w *Workflow) error {
 			if node.Kind != "agent" || node.Access != "read_only" {
 				return fmt.Errorf("workflow-evaluator-access: exit: %s must be read-only", id)
 			}
+			if node.Skippable || node.Precondition != nil {
+				return fmt.Errorf("workflow-evaluator-access: exit: %s cannot be skippable or have a precondition", id)
+			}
 		}
 	}
 	if !found {
@@ -559,6 +747,9 @@ func EvaluatorInputFiles(inputs map[string][]NodeInput) map[string]string {
 	for name, copies := range inputs {
 		paths := make([]string, 0, len(copies))
 		for _, input := range copies {
+			if input.Skipped || input.Path == "" {
+				continue
+			}
 			paths = append(paths, input.Path)
 		}
 		files[name] = strings.Join(paths, "\n")
@@ -605,10 +796,43 @@ func ValidateWorkflowExit(w *Workflow) error {
 	return nil
 }
 
-// WorkflowDone reports whether all required nodes in w have outcome "passed".
+// IsStageSkippable reports whether stageID can end with outcome "skipped" under w's static definition.
+func IsStageSkippable(w *Workflow, stageID string) bool {
+	if w == nil {
+		return false
+	}
+	for _, s := range w.Stages {
+		if s.ID == stageID {
+			if s.Skippable || s.Precondition != nil {
+				return true
+			}
+			break
+		}
+	}
+	hasIncoming := false
+	for _, e := range w.Edges {
+		if e.To != stageID {
+			continue
+		}
+		hasIncoming = true
+		if e.WhenOutcome == "" {
+			return false
+		}
+	}
+	return hasIncoming
+}
+
+// WorkflowDone reports whether all required nodes in w have outcome "passed"
+// (or "skipped" for statically skippable stages).
 func WorkflowDone(w *Workflow, outcomes map[string]string) bool {
 	for _, id := range RequiredWorkflowNodes(w) {
-		if outcomes[id] != "passed" {
+		switch outcomes[id] {
+		case "passed":
+		case "skipped":
+			if !IsStageSkippable(w, id) {
+				return false
+			}
+		default:
 			return false
 		}
 	}
@@ -711,6 +935,9 @@ func ValidateOutputWiring(w *Workflow) error {
 		if !declared || inputType != typ {
 			return fmt.Errorf("workflow-input: %s: %s undeclared or type differs from %s.%s", e.To, e.ToInput, e.From, e.FromOutput)
 		}
+		if consumer.OptionalInputs[e.ToInput] && producer.Kind != "workflow" && !IsStageSkippable(w, e.From) {
+			return fmt.Errorf("workflow-input: %s: optional input %s fed by non-skippable producer %s", e.To, e.ToInput, e.From)
+		}
 		key := e.To + "\x00" + e.ToInput + "\x00" + e.From
 		if previous, exists := fed[e.To][e.ToInput]; exists {
 			if producer.CopiesOf == "" || producer.CopiesOf != stages[previous.From].CopiesOf || e.FromOutput != previous.FromOutput || seen[key] {
@@ -732,76 +959,94 @@ func ValidateOutputWiring(w *Workflow) error {
 
 // ResolveCommand resolves stage.CommandRef and flags against config/tillr/commands.json.
 func ResolveCommand(root string, stage *WorkflowStage) error {
+	argv, err := resolveCommandRef(root, stage.CommandRef, stage.Flags)
+	if err != nil {
+		return err
+	}
+	stage.Command = argv
+	return nil
+}
+
+// ResolvePrecondition resolves pre.CommandRef and flags against config/tillr/commands.json.
+func ResolvePrecondition(root string, pre *WorkflowPrecondition) error {
+	argv, err := resolveCommandRef(root, pre.CommandRef, pre.Flags)
+	if err != nil {
+		return err
+	}
+	pre.Command = argv
+	return nil
+}
+
+func resolveCommandRef(root, ref string, flags map[string]any) ([]string, error) {
 	raw, err := os.ReadFile(filepath.Join(root, "config/tillr/commands.json"))
 	if err != nil {
-		return fmt.Errorf("command-registry: %w", err)
+		return nil, fmt.Errorf("command-registry: %w", err)
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	var entries map[string]CommandEntry
 	if err = d.Decode(&entries); err != nil {
-		return fmt.Errorf("command-registry: %w", err)
+		return nil, fmt.Errorf("command-registry: %w", err)
 	}
 	if err = d.Decode(new(any)); err != io.EOF {
-		return fmt.Errorf("command-registry: trailing content")
+		return nil, fmt.Errorf("command-registry: trailing content")
 	}
-	entry, ok := entries[stage.CommandRef]
+	entry, ok := entries[ref]
 	if !ok {
-		return fmt.Errorf("command-reference: %s", stage.CommandRef)
+		return nil, fmt.Errorf("command-reference: %s", ref)
 	}
 	if len(entry.Argv) == 0 || entry.Argv[0] == "" {
-		return fmt.Errorf("command-registry: %s needs argv", stage.CommandRef)
+		return nil, fmt.Errorf("command-registry: %s needs argv", ref)
 	}
 	// A registered shell would turn otherwise inert flag values into shell input.
 	switch filepath.Base(entry.Argv[0]) {
 	case "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh":
-		return fmt.Errorf("command-registry: shell programs are not command nodes")
+		return nil, fmt.Errorf("command-registry: shell programs are not command nodes")
 	}
 	for flag, kind := range entry.Flags {
 		if !strings.HasPrefix(flag, "--") || strings.ContainsAny(flag, "= \t\n") || (kind != "string" && kind != "number" && kind != "path") {
-			return fmt.Errorf("command-registry: invalid flag %q or type %q", flag, kind)
+			return nil, fmt.Errorf("command-registry: invalid flag %q or type %q", flag, kind)
 		}
 	}
 	argv := append([]string(nil), entry.Argv...)
-	keys := make([]string, 0, len(stage.Flags))
-	for key := range stage.Flags {
+	keys := make([]string, 0, len(flags))
+	for key := range flags {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
 	for _, flag := range keys {
 		kind, ok := entry.Flags[flag]
 		if !ok {
-			return fmt.Errorf("command-flag: %s does not accept %s", stage.CommandRef, flag)
+			return nil, fmt.Errorf("command-flag: %s does not accept %s", ref, flag)
 		}
-		value := stage.Flags[flag]
+		value := flags[flag]
 		var word string
 		switch kind {
 		case "string", "path":
 			var ok bool
 			word, ok = value.(string)
 			if !ok {
-				return fmt.Errorf("command-value: %s requires %s", flag, kind)
+				return nil, fmt.Errorf("command-value: %s requires %s", flag, kind)
 			}
 		case "number":
 			n, ok := value.(json.Number)
 			if !ok {
-				return fmt.Errorf("command-value: %s requires number", flag)
+				return nil, fmt.Errorf("command-value: %s requires number", flag)
 			}
 			word = n.String()
 		}
 		if strings.ContainsRune(word, 0) {
-			return fmt.Errorf("command-value: %s contains NUL", flag)
+			return nil, fmt.Errorf("command-value: %s contains NUL", flag)
 		}
 		if kind == "path" {
 			if err := CommandPath(root, word); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		// One argv element, even for strings beginning with '-' or containing shell syntax.
 		argv = append(argv, flag+"="+word)
 	}
-	stage.Command = argv
-	return nil
+	return argv, nil
 }
 
 // CommandPath verifies that path stays inside root without parent traversal or escaping symlinks.

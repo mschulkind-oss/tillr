@@ -730,9 +730,13 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	if err != nil {
 		return true, err
 	}
+	preconditionRan := stage.Precondition != nil && d.RunRequest != nil && rec.RunID == d.RunRequest.RunID+"-pre"
 	effectiveAccess := stage.Access
 	if quickWay {
 		effectiveAccess = "write"
+	}
+	if preconditionRan {
+		effectiveAccess = "read_only"
 	}
 	if stage.Kind == "command" {
 		if handled, err := l.replayCommandHold(ctx, d); handled || err != nil {
@@ -834,10 +838,10 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			return true, l.recordWorkflowRestart(ctx, d, base, rec, "readonly-reset", "", false)
 		}
-		if stage.Kind == "agent" && effectiveAccess == "read_only" && (head != nodeBase || strings.TrimSpace(dirty) != "") {
+		if stage.Kind == "agent" && !preconditionRan && effectiveAccess == "read_only" && (head != nodeBase || strings.TrimSpace(dirty) != "") {
 			return true, l.settleReadOnlyBoundaryViolation(ctx, d, stage, rec, target, base, nodeBase, head, dirty, result)
 		}
-		if (effectiveAccess == "read_only" && head != nodeBase) || ((effectiveAccess == "read_only" || stage.Kind == "command") && strings.TrimSpace(dirty) != "") || uncleanNoChange {
+		if (effectiveAccess == "read_only" && head != nodeBase) || ((effectiveAccess == "read_only" || stage.Kind == "command" || preconditionRan) && strings.TrimSpace(dirty) != "") || uncleanNoChange {
 			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 				return true, err
 			}
@@ -855,14 +859,32 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, l.markExamined(ctx, d)
 		}
 	}
-	if stage.Kind == "command" && (rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 0 && *rec.ExitCode != 1)) {
-		if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
-			return true, err
+	if preconditionRan {
+		if rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 1 && *rec.ExitCode != 77) {
+			if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "command node machinery failed: "+stage.ID); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
 		}
-		if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "command node machinery failed: "+stage.ID); stop != "" {
-			return true, retainedAfter(d.LaneID, stop)
+		if *rec.ExitCode == 77 {
+			return l.settleSkippedNode(ctx, d, rec, base, head, result)
 		}
-		return true, l.markExamined(ctx, d)
+	} else if stage.Kind == "command" {
+		if rec.State != run.StateExited || rec.ExitCode == nil || (*rec.ExitCode != 0 && *rec.ExitCode != 1 && !(stage.Skippable && *rec.ExitCode == 77)) {
+			if err := l.nodeOutcome(ctx, d, "fault"); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, head, "command node machinery failed: "+stage.ID); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+		if stage.Skippable && *rec.ExitCode == 77 {
+			return l.settleSkippedNode(ctx, d, rec, base, head, result)
+		}
 	}
 	footer := reportFooter(log)
 	var offeredFinding *landingOfferFinding
@@ -1155,7 +1177,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, l.markExamined(ctx, d)
 		}
 	}
-	failedCommand := stage.Kind == "command" && *rec.ExitCode == 1
+	failedCommand := (stage.Kind == "command" || preconditionRan) && rec.ExitCode != nil && *rec.ExitCode == 1
 	if failedCommand || (stage.Kind == "agent" && footer == "failed") {
 		if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
 			return true, err
@@ -1552,6 +1574,30 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	return true, l.advanceNode(ctx, d, base, path)
+}
+
+func (l *Loop) settleSkippedNode(ctx context.Context, d Decision, rec run.Record, base, head string, result *LoopResult) (bool, error) {
+	if err := l.nodeOutcome(ctx, d, "skipped"); err != nil {
+		return true, err
+	}
+	if isParallelWriterDecision(d) && len(d.Parallel) > 0 {
+		return true, nil
+	}
+	next, err := l.nextWorkflowNode(ctx, d)
+	if err != nil {
+		return true, err
+	}
+	if next < 0 {
+		if l.nonLanding {
+			outcome := l.settleHook(ctx, d, result)
+			return true, outcome.err
+		}
+		if isParallelWriterDecision(d) {
+			return true, l.markExamined(ctx, d)
+		}
+		return l.finishWorkflow(ctx, d, rec, base, head, result)
+	}
+	return true, l.advanceNode(ctx, d, base, "")
 }
 
 type packSyncError struct{ err error }

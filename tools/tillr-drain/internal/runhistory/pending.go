@@ -125,6 +125,23 @@ func TerminalRecord(r *store.Reader, id string) (*run.Record, error) {
 	return status.Run, nil
 }
 
+// TerminalRecordWithPrecondition returns TerminalRecord(r, id), or if id has not
+// started because its "-pre" precondition ended non-zero, returns that precondition record.
+func TerminalRecordWithPrecondition(r *store.Reader, id string) (*run.Record, error) {
+	rec, err := TerminalRecord(r, id)
+	if err != nil || rec != nil || strings.HasSuffix(id, "-pre") {
+		return rec, err
+	}
+	pre, err := TerminalRecord(r, id+"-pre")
+	if err != nil || pre == nil {
+		return nil, err
+	}
+	if pre.State != run.StateExited || pre.ExitCode == nil || *pre.ExitCode != 0 {
+		return pre, nil
+	}
+	return nil, nil
+}
+
 // ActiveWorkerLease reports whether the lane is currently leased to req.
 // The lane is leased to the group, not to any one reader. A settled reader
 // cannot borrow an active sibling's lease to appear still running.

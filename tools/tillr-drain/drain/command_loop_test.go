@@ -252,3 +252,253 @@ func TestCommandFailureEdgeRunsOnlyFailureSuccessor(t *testing.T) {
 		return nil
 	})
 }
+
+func TestCommandSkippableExit77AndUnoptedFault(t *testing.T) {
+	for _, skippable := range []bool{true, false} {
+		name := "unopted-77"
+		if skippable {
+			name = "skippable-77"
+		}
+		t.Run(name, func(t *testing.T) {
+			f, l, steps := workflowLoopFixture(t, "")
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+				return err
+			})
+			script := "import sys; sys.exit(77)\n"
+			scriptPath := filepath.Join(f.root, "tools/item-a/skip77.py")
+			if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, scriptPath, script)
+			cmdCfg, _ := json.Marshal(map[string]any{"probe": map[string]any{"argv": []string{"python3", scriptPath}, "flags": map[string]string{}}})
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(cmdCfg))
+			raw, _ := json.Marshal(map[string]any{
+				"name":    "scout-then-build",
+				"version": 1,
+				"stages": []map[string]any{
+					{"id": "probe", "kind": "command", "command_ref": "probe", "access": "read_only", "skippable": skippable},
+				},
+				"edges": []any{},
+				"exit":  map[string]any{"requires_nodes": []string{"probe"}, "requires_candidate": "commit_optional"},
+			})
+			writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "skippable exit 77 fixture")
+			cs := &commandSteps{workflowSteps: workflowSteps{f: f, t: t}}
+			l.cfg.Steps = cs
+
+			result := &LoopResult{}
+			for i := 0; i < 4; i++ {
+				if _, err := l.pass(context.Background(), result); err != nil {
+					t.Fatal(err)
+				}
+				drainOwned(t, l, result)
+			}
+			_ = steps
+			if skippable {
+				var outcome string
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					return tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='probe'`).Scan(&outcome)
+				})
+				if outcome != "skipped" {
+					t.Fatalf("probe outcome = %q, want skipped", outcome)
+				}
+				for _, p := range mustPlan(t, l) {
+					if p.decision.ItemID == "item-a" && p.decision.Position != "landed" {
+						t.Fatalf("skippable exit 77 did not land: %+v", p.decision)
+					}
+				}
+			} else {
+				var outcome string
+				fixtureWrite(t, f, func(tx *store.Tx) error {
+					return tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='probe'`).Scan(&outcome)
+				})
+				if outcome != "fault" {
+					t.Fatalf("unopted 77 outcome = %q, want fault", outcome)
+				}
+				found := false
+				for _, p := range mustPlan(t, l) {
+					if p.decision.ItemID == "item-a" {
+						found = true
+						if p.decision.Action != ActionHold || p.decision.Reason != ReasonCommandFault {
+							t.Fatalf("want %s hold, got %+v", ReasonCommandFault, p.decision)
+						}
+					}
+				}
+				if !found {
+					t.Fatal("faulted item missing from planner")
+				}
+			}
+		})
+	}
+}
+
+func TestCommandPreconditionSkipAndRequiresNodesHoldOnFail(t *testing.T) {
+	t.Run("precondition-skip-zero-agent-launch", func(t *testing.T) {
+		f, l, _ := workflowLoopFixture(t, "")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+			return err
+		})
+		scriptPath := filepath.Join(f.root, "tools/item-a/pre77.py")
+		if err := os.MkdirAll(filepath.Dir(scriptPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, scriptPath, "import sys; sys.exit(77)\n")
+		cmdCfg, _ := json.Marshal(map[string]any{"pre": map[string]any{"argv": []string{"python3", scriptPath}, "flags": map[string]string{}}})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(cmdCfg))
+		raw, _ := json.Marshal(map[string]any{
+			"name":    "scout-then-build",
+			"version": 1,
+			"stages": []map[string]any{
+				{"id": "work", "kind": "agent", "seat": "build", "access": "write", "precondition": map[string]any{"command_ref": "pre"}},
+			},
+			"edges": []any{},
+			"exit":  map[string]any{"requires_nodes": []string{"work"}, "requires_candidate": "commit_optional"},
+		})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "precondition skip fixture")
+		cs := &commandSteps{workflowSteps: workflowSteps{f: f, t: t}}
+		l.cfg.Steps = cs
+
+		result := &LoopResult{}
+		for i := 0; i < 4; i++ {
+			if _, err := l.pass(context.Background(), result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+		}
+		if len(cs.runs) != 1 || cs.runs[0].Backend != "command" {
+			t.Fatalf("expected only precondition command run, got %+v", cs.runs)
+		}
+		var outcome string
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			return tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='work'`).Scan(&outcome)
+		})
+		if outcome != "skipped" {
+			t.Fatalf("work outcome = %q, want skipped; plan=%+v", outcome, mustPlan(t, l))
+		}
+	})
+
+	t.Run("requires-nodes-hold-on-fail", func(t *testing.T) {
+		f, l, _ := workflowLoopFixture(t, "")
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+			return err
+		})
+		prePath := filepath.Join(f.root, "tools/item-a/pre0.py")
+		cmdPath := filepath.Join(f.root, "tools/item-a/cmd1.py")
+		if err := os.MkdirAll(filepath.Dir(prePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, prePath, "import sys; sys.exit(0)\n")
+		writeForkFile(t, cmdPath, "import sys; sys.exit(1)\n")
+		cmdCfg, _ := json.Marshal(map[string]any{
+			"pre": map[string]any{"argv": []string{"python3", prePath}, "flags": map[string]string{}},
+			"cmd": map[string]any{"argv": []string{"python3", cmdPath}, "flags": map[string]string{}},
+		})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(cmdCfg))
+		raw, _ := json.Marshal(map[string]any{
+			"name":    "scout-then-build",
+			"version": 1,
+			"stages": []map[string]any{
+				{"id": "check", "kind": "command", "command_ref": "cmd", "access": "read_only", "skippable": true, "precondition": map[string]any{"command_ref": "pre"}},
+			},
+			"edges": []any{},
+			"exit":  map[string]any{"requires_nodes": []string{"check"}, "requires_candidate": "commit_optional"},
+		})
+		writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
+		runGit(t, f.root, "add", ".")
+		runGit(t, f.root, "commit", "-qm", "precondition 0 command 1 fixture")
+		cs := &commandSteps{workflowSteps: workflowSteps{f: f, t: t}}
+		l.cfg.Steps = cs
+
+		result := &LoopResult{}
+		for i := 0; i < 4; i++ {
+			if _, err := l.pass(context.Background(), result); err != nil {
+				t.Fatal(err)
+			}
+			drainOwned(t, l, result)
+		}
+		found := false
+		for _, p := range mustPlan(t, l) {
+			if p.decision.ItemID == "item-a" {
+				found = true
+				if p.decision.Action != ActionHold || p.decision.Reason != "node-failed: check" {
+					t.Fatalf("want node-failed: check, got %+v", p.decision)
+				}
+			}
+		}
+		if !found {
+			t.Fatal("failed skippable stage missing from planner")
+		}
+	})
+}
+
+func TestCommandSkipPropagationAndOptionalInputBrief(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state='retired' WHERE item_id='item-b'`)
+		return err
+	})
+	prePath := filepath.Join(f.root, "tools/item-a/pre77.py")
+	if err := os.MkdirAll(filepath.Dir(prePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, prePath, "import sys; sys.exit(77)\n")
+	cmdCfg, _ := json.Marshal(map[string]any{"pre": map[string]any{"argv": []string{"python3", prePath}, "flags": map[string]string{}}})
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/commands.json"), string(cmdCfg))
+	raw, _ := json.Marshal(map[string]any{
+		"name":    "scout-then-build",
+		"version": 1,
+		"stages": []map[string]any{
+			{"id": "a", "kind": "command", "command_ref": "pre", "access": "read_only", "skippable": true, "outputs": map[string]string{"info": "json"}},
+			{"id": "b", "kind": "agent", "seat": "scout", "access": "read_only"},
+			{"id": "c", "kind": "agent", "seat": "build", "access": "write", "inputs": map[string]any{"info": map[string]any{"type": "json", "optional": true}}},
+		},
+		"edges": []map[string]any{
+			{"from_node": "a", "to_node": "b", "when_outcome": "pass"},
+			{"from_node": "b", "to_node": "c"},
+			{"from_node": "a", "to_node": "c", "from_output": "info", "to_input": "info"},
+		},
+		"exit": map[string]any{"requires_nodes": []string{"a", "b", "c"}, "requires_candidate": "commit_required"},
+	})
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/workflows/scout-then-build@v1.json"), string(raw))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "A->B->C skip propagation fixture")
+	cs := &commandSteps{workflowSteps: workflowSteps{f: f, t: t}}
+	l.cfg.Steps = cs
+
+	result := &LoopResult{}
+	for i := 0; i < 6; i++ {
+		if _, err := l.pass(context.Background(), result); err != nil {
+			t.Fatal(err)
+		}
+		drainOwned(t, l, result)
+	}
+	if cs.gates != 1 || result.Landed != 1 {
+		t.Fatalf("gates=%d result=%+v", cs.gates, result)
+	}
+	var aOut, bOut, cOut string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_ = tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='a'`).Scan(&aOut)
+		_ = tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='b'`).Scan(&bOut)
+		_ = tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='c'`).Scan(&cOut)
+		return nil
+	})
+	if aOut != "skipped" || bOut != "skipped" || cOut != "passed" {
+		t.Fatalf("outcomes a=%q b=%q c=%q", aOut, bOut, cOut)
+	}
+	if len(cs.runs) != 2 || cs.runs[1].NodeID != "c" {
+		t.Fatalf("expected runs [a, c], got %+v", cs.runs)
+	}
+	briefBytes, err := os.ReadFile(filepath.Join(f.laneRoot, cs.runs[1].LaneID, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(briefBytes), "info: skipped (producer a precondition false)") {
+		t.Fatalf("C brief missing optional skipped line:\n%s", string(briefBytes))
+	}
+}

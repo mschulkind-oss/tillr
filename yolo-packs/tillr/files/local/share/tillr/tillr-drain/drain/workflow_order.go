@@ -104,15 +104,24 @@ func (l *Loop) nextWorkflowNode(ctx context.Context, d Decision) (int, error) {
 				if outcome == "" || outcome == "running" {
 					settled = false
 				}
-				matches := outcome == "passed"
-				if edge.WhenOutcome == "fail" {
+				matches := outcome == "passed" || outcome == "skipped"
+				switch edge.WhenOutcome {
+				case "pass":
+					matches = outcome == "passed"
+				case "fail":
 					matches = outcome == "handled-fail"
+				case "skip":
+					matches = outcome == "skipped"
 				}
 				if planSkippedWork && stage.ID == evaluatorSlot(d.Workflow) && edge.From == "work" && outcome == "skipped" {
 					matches = true
 				}
 				for _, id := range edge.RequiresPassed {
-					matches = matches && outcomes[id] == "passed"
+					if edge.WhenOutcome == "" {
+						matches = matches && (outcomes[id] == "passed" || outcomes[id] == "skipped")
+					} else {
+						matches = matches && outcomes[id] == "passed"
+					}
 					if outcomes[id] == "" || outcomes[id] == "running" {
 						settled = false
 					}

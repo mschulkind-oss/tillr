@@ -258,9 +258,10 @@ func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]Nod
 		return nil, err
 	}
 	defer s.Close()
+	stage := d.Workflow.Stages[d.NodeIndex]
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		for _, e := range d.Workflow.Edges {
-			if e.To != d.Workflow.Stages[d.NodeIndex].ID || e.ToInput == "" {
+			if e.To != stage.ID || e.ToInput == "" {
 				continue
 			}
 			source, err := nodeSourceAttempt(r, d.ItemID, d.Attempt, e.From)
@@ -269,6 +270,13 @@ func (l *Loop) nodeInputPaths(ctx context.Context, d Decision) (map[string][]Nod
 			}
 			var path string
 			if err := r.QueryRow(`SELECT a.location FROM node_artifacts a JOIN node_runs n ON n.item_id=a.item_id AND n.attempt=a.attempt AND n.node_id=a.node_id AND n.run_id=a.run_id WHERE a.item_id=? AND a.attempt=? AND a.node_id=? AND a.name=? AND n.outcome='passed'`, d.ItemID, source, e.From, e.FromOutput).Scan(&path); err != nil {
+				if errors.Is(err, sql.ErrNoRows) && stage.OptionalInputs[e.ToInput] {
+					var outcome string
+					if oErr := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, source, e.From).Scan(&outcome); oErr == nil && outcome == "skipped" {
+						paths[e.ToInput] = append(paths[e.ToInput], NodeInput{Producer: e.From, Skipped: true})
+						continue
+					}
+				}
 				return fmt.Errorf("node-input-missing: %s.%s from %s.%s: %w", e.To, e.ToInput, e.From, e.FromOutput, err)
 			}
 			paths[e.ToInput] = append(paths[e.ToInput], NodeInput{Producer: e.From, Path: path})
