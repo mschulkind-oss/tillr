@@ -72,10 +72,12 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	switch part.Of(req.ItemID) {
 	case statepartition.BucketTerminal:
 		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
-	case statepartition.BucketInvalid:
-		return Retry{}, Usagef("item %q has an invalid cross-table state tuple; resolve the reconciliation fault before retrying", req.ItemID)
 	case statepartition.BucketActive:
-		return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+		// Allow retrying a reclaimed/cut-off evaluator run when the operator explicitly
+		// acknowledges unjudged; reject only when another live run is active.
+		if req.Acknowledge != RetryAckUnjudged {
+			return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+		}
 	}
 
 	var (

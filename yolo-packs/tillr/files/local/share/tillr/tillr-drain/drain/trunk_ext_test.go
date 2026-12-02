@@ -337,6 +337,12 @@ func TestAGateFailureGreenOnTheBaseIsTheCandidatesRefusal(t *testing.T) {
 // Only unrelated gate failures are eligible for base replay.
 func TestAFixerIsNeverAcquittedByItsOwnBase(t *testing.T) {
 	f := newLoopFixture(t, stub(t, "adapter", committingAdapter)).withSeats()
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "gate", "checks"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.root, "tools", "gate", "checks", "unit.json"), `{"id":"unit","kind":"unit"}`)
+	git(t, f.root, "add", "tools/gate/checks/unit.json")
+	git(t, f.root, "commit", "-qm", "add unit check")
 	base := git(t, f.root, "rev-parse", "main")
 	fixer := drain.TrunkFixerID(base)
 	fixtureAt(t, f.store, envelope("item.record", "item-"+fixer, map[string]any{
@@ -346,8 +352,10 @@ func TestAFixerIsNeverAcquittedByItsOwnBase(t *testing.T) {
 			"criterion_id": "trunk-green", "text": "the full gate is green (red: unit)", "state": "not-done",
 		}},
 	}))
+	process := f.steps(t, stub(t, "gate", failingGateBody), always(t, "land", 0), always(t, "verdict", 0))
+	process.FixerGateProgram = always(t, "fixer-gate", 1)
 	steps := &trunkSteps{
-		ProcessSteps: f.steps(t, stub(t, "gate", failingGateBody), always(t, "land", 0), always(t, "verdict", 0)),
+		ProcessSteps: process,
 		replays:      map[string]drain.ReplayOutcome{base: {Red: []string{"unit"}, Known: true}},
 	}
 	result, err := runTrunkLoop(t, f, steps, io.Discard)

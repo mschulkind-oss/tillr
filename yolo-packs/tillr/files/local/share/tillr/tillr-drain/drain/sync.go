@@ -388,12 +388,14 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 	if err := l.flushCommentDeliveries(ctx); err != nil {
 		return err
 	}
+	syncedSHA := ""
 	if !startup {
 		var end func()
 		if !l.actorsActive() {
 			end = l.startPassPhase("refresh_documents")
 		}
-		_, err := l.refreshDocuments(ctx, result)
+		var err error
+		syncedSHA, err = l.refreshDocuments(ctx, result)
 		if end != nil {
 			end()
 		}
@@ -407,7 +409,7 @@ func (l *Loop) runSyncStep(ctx context.Context, result *LoopResult, startup bool
 		l.actors.DocsGen.Add(1)
 		l.signalPassWake()
 	}
-	if startup || l.actorsActive() {
+	if startup || l.actorsActive() || syncedSHA != "" {
 		if changed, err := l.refreshSyncPlannerCaches(ctx); err != nil {
 			return err
 		} else if changed {

@@ -530,7 +530,32 @@ func TestPlannedBuildReadOnlyPlanRefusesDoItNow(t *testing.T) {
 					}
 					return nil
 				})
-			case "quick", "quick-outside-old-fence", "commit-without-choice", "quick-escape":
+			case "quick", "quick-outside-old-fence", "commit-without-choice":
+				// First read-only boundary refusal returns to the agent; the repeat holds.
+				if !reflect.DeepEqual(steps.runs, []string{"plan", "plan"}) {
+					t.Fatalf("runs = %v, want [plan plan]", steps.runs)
+				}
+				if base.gates != 0 || result.Landed != 0 {
+					t.Fatalf("refused run should not gate/land: gates=%d landed=%d", base.gates, result.Landed)
+				}
+				fixtureRead(t, f, func(r *store.Reader) error {
+					var outcome string
+					if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a' AND node_id='plan' ORDER BY attempt DESC LIMIT 1`).Scan(&outcome); err != nil {
+						return err
+					}
+					if outcome != "refused" {
+						t.Fatalf("plan outcome=%s, want refused", outcome)
+					}
+					var refusalCount int
+					if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=?`, RefusalKind).Scan(&refusalCount); err != nil {
+						return err
+					}
+					if refusalCount != 2 {
+						t.Fatalf("refusal events=%d, want 2", refusalCount)
+					}
+					return nil
+				})
+			case "quick-escape":
 				if !reflect.DeepEqual(steps.runs, []string{"plan"}) {
 					t.Fatalf("runs = %v, want [plan]", steps.runs)
 				}

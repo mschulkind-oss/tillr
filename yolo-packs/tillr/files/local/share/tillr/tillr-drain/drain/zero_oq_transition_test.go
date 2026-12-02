@@ -274,10 +274,11 @@ func TestZeroOQTransitionEndToEndMirrored(t *testing.T) {
 			"index": map[string]any{
 				"config": map[string]any{
 					"stages": map[string]string{
-						"SKETCH":  "open",
-						"DESIGN":  "open",
-						"DECIDED": "ready",
-						"BUILT":   "built",
+						"SKETCH":    "open",
+						"DESIGN":    "open",
+						"DECIDED":   "ready",
+						"BUILT":     "built",
+						"GRADUATED": "done",
 					},
 				},
 				"documents": docs,
@@ -372,6 +373,14 @@ depends-on:
 					writeZeroOQFile(t, filepath.Join(target, "part2.txt"), "two\n")
 					runGit(t, target, "add", "part2.txt")
 					runGit(t, target, "commit", "-qm", "feat: part 2")
+				case "item-graduate-design-feat":
+					gradDesign := strings.Replace(designContent, "stage: DECIDED", "stage: GRADUATED", 1)
+					gradPlan := strings.Replace(planContent, "stage: DECIDED", "stage: GRADUATED", 1)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat.md"), gradDesign)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/feat-plan.md"), gradPlan)
+					writeIndex("GRADUATED", "accepted", "GRADUATED")
+					runGit(t, target, "add", "docs/design/feat.md", "docs/design/feat-plan.md")
+					runGit(t, target, "commit", "-qm", "docs: graduate feat")
 				default:
 					t.Fatalf("unexpected run for item %s", req.ItemID)
 				}
@@ -391,7 +400,7 @@ depends-on:
 
 	var logBuf bytes.Buffer
 	l.cfg.Report = &logBuf
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	res, err := l.Run(ctx)
 	if err != nil {
@@ -401,9 +410,12 @@ depends-on:
 		t.Fatalf("stop = %s (%s), want %s\nlog:\n%s", res.Stop, res.Detail, StopQueueDrained, logBuf.String())
 	}
 
-	// Verify order of runs: seed -> design-feat (plan) -> t1 -> t2 -> design-feat (completion BUILT).
+	// Verify order of runs: seed -> design-feat (plan) -> t1 -> t2 -> design-feat (completion BUILT) -> graduate-design-feat.
 	var gotOrder []string
 	for _, r := range steps.runs {
+		if r.ItemID == "item-graduate-design-feat" && len(gotOrder) > 0 && gotOrder[len(gotOrder)-1] == "item-graduate-design-feat" {
+			continue
+		}
 		gotOrder = append(gotOrder, r.ItemID)
 	}
 	wantOrder := []string{
@@ -411,6 +423,7 @@ depends-on:
 		"item-design-design-feat", "item-design-design-feat", "item-design-design-feat",
 		"item-feat-t1", "item-feat-t2",
 		"item-design-design-feat", "item-design-design-feat", "item-design-design-feat",
+		"item-graduate-design-feat",
 	}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
 		var evs string
@@ -440,8 +453,8 @@ depends-on:
 	}
 	docRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/feat.md"))
 	planRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/feat-plan.md"))
-	if !strings.Contains(string(docRaw), "stage: BUILT") || !strings.Contains(string(planRaw), "stage: BUILT") {
-		t.Fatalf("expected stage: BUILT on both feat.md and feat-plan.md:\n%s\n---\n%s", docRaw, planRaw)
+	if !strings.Contains(string(docRaw), "stage: GRADUATED") || !strings.Contains(string(planRaw), "stage: GRADUATED") {
+		t.Fatalf("expected stage: GRADUATED on both feat.md and feat-plan.md:\n%s\n---\n%s", docRaw, planRaw)
 	}
 }
 
@@ -482,10 +495,11 @@ func TestZeroOQTransitionEndToEndStandalone(t *testing.T) {
 			"index": map[string]any{
 				"config": map[string]any{
 					"stages": map[string]string{
-						"SKETCH":  "open",
-						"DESIGN":  "open",
-						"DECIDED": "ready",
-						"BUILT":   "built",
+						"SKETCH":    "open",
+						"DESIGN":    "open",
+						"DECIDED":   "ready",
+						"BUILT":     "built",
+						"GRADUATED": "done",
 					},
 				},
 				"documents": docs,
@@ -568,6 +582,14 @@ depends-on:
 					writeZeroOQFile(t, filepath.Join(target, "standalone.txt"), "done\n")
 					runGit(t, target, "add", "standalone.txt")
 					runGit(t, target, "commit", "-qm", "feat: standalone piece")
+				case "item-graduate-design-standalone":
+					gradDesign := strings.Replace(designContent, "stage: DECIDED", "stage: GRADUATED", 1)
+					gradPlan := strings.Replace(planContent, "stage: DECIDED", "stage: GRADUATED", 1)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone.md"), gradDesign)
+					writeZeroOQFile(t, filepath.Join(target, "docs/design/standalone-plan.md"), gradPlan)
+					writeIndex("GRADUATED", "GRADUATED")
+					runGit(t, target, "add", "docs/design/standalone.md", "docs/design/standalone-plan.md")
+					runGit(t, target, "commit", "-qm", "docs: graduate standalone")
 				default:
 					t.Fatalf("unexpected run for item %s", req.ItemID)
 				}
@@ -587,7 +609,7 @@ depends-on:
 
 	var logBuf bytes.Buffer
 	l.cfg.Report = &logBuf
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	res, err := l.Run(ctx)
 	if err != nil {
@@ -599,6 +621,9 @@ depends-on:
 
 	var gotOrder []string
 	for _, r := range steps.runs {
+		if r.ItemID == "item-graduate-design-standalone" && len(gotOrder) > 0 && gotOrder[len(gotOrder)-1] == "item-graduate-design-standalone" {
+			continue
+		}
 		gotOrder = append(gotOrder, r.ItemID)
 	}
 	wantOrder := []string{
@@ -606,6 +631,7 @@ depends-on:
 		"item-design-design-standalone", "item-design-design-standalone", "item-design-design-standalone",
 		"item-standalone-t1",
 		"item-design-design-standalone", "item-design-design-standalone", "item-design-design-standalone",
+		"item-graduate-design-standalone",
 	}
 	if strings.Join(gotOrder, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("run order = %v, want %v\nlog:\n%s", gotOrder, wantOrder, logBuf.String())
@@ -613,7 +639,7 @@ depends-on:
 
 	docRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/standalone.md"))
 	planRaw, _ := os.ReadFile(filepath.Join(f.root, "docs/design/standalone-plan.md"))
-	if !strings.Contains(string(docRaw), "stage: BUILT") || !strings.Contains(string(planRaw), "stage: BUILT") {
-		t.Fatalf("expected stage: BUILT on both standalone.md and standalone-plan.md:\n%s\n---\n%s", docRaw, planRaw)
+	if !strings.Contains(string(docRaw), "stage: GRADUATED") || !strings.Contains(string(planRaw), "stage: GRADUATED") {
+		t.Fatalf("expected stage: GRADUATED on both standalone.md and standalone-plan.md:\n%s\n---\n%s", docRaw, planRaw)
 	}
 }

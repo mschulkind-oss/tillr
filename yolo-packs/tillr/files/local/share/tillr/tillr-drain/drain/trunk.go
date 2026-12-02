@@ -1528,9 +1528,7 @@ func (l *Loop) openFixerFor(ctx context.Context, checks []string) (string, error
 		return "", nil
 	}
 	greenSHA := ""
-	if l.cfg.Root != "" {
-		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
-	}
+	greenResolved := false
 	found := ""
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		declared, err := definition.ForReader(r)
@@ -1548,6 +1546,12 @@ func (l *Loop) openFixerFor(ctx context.Context, checks []string) (string, error
 				return err
 			}
 			if !finishedState(declared.Parsed, state) && allIn(checks, fixerChecks(text)) {
+				if !greenResolved {
+					greenResolved = true
+					if l.cfg.Root != "" {
+						greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
+					}
+				}
 				if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 					continue
 				}
@@ -1619,9 +1623,7 @@ func (l *Loop) hasOpenFixerOverlappingChecks(ctx context.Context, checks []strin
 		return false, nil
 	}
 	greenSHA := ""
-	if l.cfg.Root != "" {
-		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
-	}
+	greenResolved := false
 	overlaps := false
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		declared, err := definition.ForReader(r)
@@ -1640,6 +1642,12 @@ func (l *Loop) hasOpenFixerOverlappingChecks(ctx context.Context, checks []strin
 			}
 			if finishedState(declared.Parsed, state) {
 				continue
+			}
+			if !greenResolved {
+				greenResolved = true
+				if l.cfg.Root != "" {
+					greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
+				}
 			}
 			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
@@ -1971,11 +1979,15 @@ func trunkFixerOpenInRepo(ctx context.Context, root string, items []itemRow, dec
 		def = declarations[0]
 	}
 	greenSHA := ""
-	if root != "" {
-		greenSHA, _ = resolveCommit(ctx, root, GreenRef)
-	}
+	greenResolved := false
 	for _, item := range items {
 		if IsTrunkFixer(item.ItemID) && !finishedState(def, item.State) {
+			if !greenResolved {
+				greenResolved = true
+				if root != "" {
+					greenSHA, _ = resolveCommit(ctx, root, GreenRef)
+				}
+			}
 			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, root, greenSHA, item.ItemID) {
 				continue
 			}
@@ -1994,7 +2006,7 @@ func fixerSupersededByGreenCommit(ctx context.Context, root, greenSHA, itemID st
 		return false
 	}
 	red, err := resolveCommit(ctx, root, sha)
-	if err != nil || red == "" {
+	if err != nil || red == "" || red == greenSHA {
 		return false
 	}
 	ok, err := containsCommit(ctx, root, red, greenSHA)

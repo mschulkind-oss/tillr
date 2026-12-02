@@ -538,8 +538,10 @@ func TestToolingObstaclesWithSameToolAndErrorTextShareOneDefectItem(t *testing.T
 			t.Fatalf("got %d defect items %v, want 1", len(defects), defects)
 		}
 		defectID := defects[0]
-		if !strings.Contains(allowed, "tools/tillr-run/shims/bin/go") || !strings.Contains(allowed, "tools/tillr-run/shims/lib/go.sh") {
-			t.Fatalf("defect %s allowed_paths = %s, want both shim paths", defectID, allowed)
+		// OQ-TSM1 (R-VO2): joining an open defect does not widen allowed_paths;
+		// whichever reporter created the defect first supplies its shim path(s).
+		if !strings.Contains(allowed, "tools/tillr-run/shims/lib/go.sh") {
+			t.Fatalf("defect %s allowed_paths = %s, want tools/tillr-run/shims/lib/go.sh", defectID, allowed)
 		}
 		for _, id := range []string{idA, idB} {
 			var state string

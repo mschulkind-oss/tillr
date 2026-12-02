@@ -70,6 +70,11 @@ type itemPayload struct {
 	// RequestWords is show's read-through of request_words, accepted on apply for
 	// round-trip compatibility and ignored on write.
 	RequestWords string `json:"request_words,omitempty"`
+	// Unblocks, Followups, and FollowupOrigins are show's read-through projections,
+	// accepted on apply for round-trip compatibility and ignored on write.
+	Unblocks        []string        `json:"unblocks,omitempty"`
+	Followups       json.RawMessage `json:"followups,omitempty"`
+	FollowupOrigins json.RawMessage `json:"followup_origins,omitempty"`
 	// Seat is the role of the work the item asks for — one of the seats in seat.go — and
 	// never a model id. The backend policy maps the seat to a backend, and that backend
 	// names its model, so changing which model fills a seat is a policy edit and touches no
@@ -165,6 +170,9 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	payload.Place = 0
 	payload.RequestWords = ""
+	payload.Unblocks = nil
+	payload.Followups = nil
+	payload.FollowupOrigins = nil
 	if payload.ItemID == "" {
 		return record.Envelope{}, Usagef("an item.record needs an item_id")
 	}

@@ -389,7 +389,11 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		}
 		checks := provableChecks(fixerChecks(o.text))
 		matched := false
+		greenHasProof := false
 		for _, proof := range proofs {
+			if greenSHA != "" && proof.Commit == greenSHA {
+				greenHasProof = true
+			}
 			if !proof.Passed(checks, o.seen) {
 				continue
 			}
@@ -403,7 +407,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				break
 			}
 		}
-		if !matched && !o.finished && greenSHA != "" {
+		if !matched && !o.finished && greenSHA != "" && !greenHasProof && red != greenSHA {
 			contains, err := proofPastRed(ctx, l.cfg.Root, lost, red, greenSHA)
 			if err != nil {
 				return err
