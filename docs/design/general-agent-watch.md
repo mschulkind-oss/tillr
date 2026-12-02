@@ -372,7 +372,7 @@ overturn them)*:
 2. **The blank import goes, and gate events become watchable (`D-GW9`, Task `s6`).** Each utility
    (`tillr`, `tillr-item`, `tillr-run`, `tillr-land`, `tillr-drain`, `tillr-gate`) pins its
    emitted event kinds in a fast unit test in its own module against the shared event contract
-   manifest (extending [`shipped_watch_kinds.json`](../../tools/tillr/watch/testdata/shipped_watch_kinds.json)
+   manifest (extending [`shipped_kinds_test.go`](../../tools/tillr-watch/shipped_kinds_test.go)
    from `e5fef09a`). `TillrStoreSource` validates a rule's kinds against that manifest, `_ "github.com/mschulkind-oss/tillr-drain/drain"`
    is deleted from [`tools/tillr-watch/main.go`](../../tools/tillr-watch/main.go), and `tillr-drain`
    is dropped from [`tools/tillr-watch/go.mod`](../../tools/tillr-watch/go.mod). That clears
