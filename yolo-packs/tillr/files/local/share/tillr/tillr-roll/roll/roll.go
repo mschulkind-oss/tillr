@@ -129,10 +129,14 @@ func Report(old, newFacts map[string]BuildFact, answers map[string]string, roles
 // or an empty map otherwise.
 func Evidence(root, tip string, deps *Deps) map[string]bool {
 	green, err := deps.git(root, "rev-parse", "--verify", "--quiet", "refs/tillr/green^{commit}")
-	if err == nil && green != "" {
-		if _, err := deps.run([]string{"git", "merge-base", "--is-ancestor", tip, green}, RunOpts{Dir: root, CaptureOutput: true}); err == nil {
-			return nil
-		}
+	if err != nil || green == "" {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: green ref %s unreadable (%v); checking modules individually\n", "refs/tillr/green^{commit}", err)
+		return map[string]bool{}
+	}
+	if _, err := deps.run([]string{"git", "merge-base", "--is-ancestor", tip, green}, RunOpts{Dir: root, CaptureOutput: true}); err == nil {
+		return nil
+	} else {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: tip %s is not proved by green %s (%v); checking modules individually\n", tip, green, err)
 	}
 	return map[string]bool{}
 }
@@ -142,10 +146,12 @@ func Evidence(root, tip string, deps *Deps) map[string]bool {
 func GatedModules(root, tip, store string, deps *Deps) map[string]bool {
 	absStore, err := filepath.Abs(store)
 	if err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: store path %s unusable (%v); skipping gated-module proof credit\n", store, err)
 		return map[string]bool{}
 	}
 	db, err := sql.Open("sqlite", "file:"+absStore+"?mode=ro")
 	if err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: store %s unreadable (%v); skipping gated-module proof credit\n", absStore, err)
 		return map[string]bool{}
 	}
 	defer db.Close()
@@ -155,15 +161,26 @@ func GatedModules(root, tip, store string, deps *Deps) map[string]bool {
 		"SELECT gated_tree, landed_tree FROM landings WHERE trunk_after = ? AND result = 'landed'",
 		tip,
 	).Scan(&gatedTree, &landedTree)
-	if err != nil || !gatedTree.Valid || gatedTree.String == "" || gatedTree.String != landedTree.String {
+	if err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: landing proof for %s unreadable (%v); skipping gated-module proof credit\n", tip, err)
+		return map[string]bool{}
+	}
+	if !gatedTree.Valid || gatedTree.String == "" || gatedTree.String != landedTree.String {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: landing proof for %s has mismatched gated/landed tree; skipping gated-module proof credit\n", tip)
 		return map[string]bool{}
 	}
 	tipTree, err := deps.git(root, "rev-parse", tip+"^{tree}")
-	if err != nil || landedTree.String != tipTree {
+	if err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: tree for %s unreadable (%v); skipping gated-module proof credit\n", tip, err)
+		return map[string]bool{}
+	}
+	if landedTree.String != tipTree {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: landed tree %s differs from tip tree %s; skipping gated-module proof credit\n", landedTree.String, tipTree)
 		return map[string]bool{}
 	}
 	changed, err := deps.git(root, "diff", "--name-only", "-z", "--no-renames", tip+"^", tip, "--", "tools")
 	if err != nil {
+		fmt.Fprintf(deps.stderr(), "tillr-roll: diff for %s failed (%v); skipping gated-module proof credit\n", tip, err)
 		return map[string]bool{}
 	}
 	modules := make(map[string]bool)
@@ -210,11 +227,13 @@ func TestCommit(root, source, work, tip, store string, old map[string]BuildFact,
 	for _, role := range []string{"drain", "view"} {
 		fact, ok := old[role]
 		if !ok || fact.Revision == "" || fact.Modified {
+			fmt.Fprintf(deps.stderr(), "tillr-roll: running %s revision unknown or modified; testing all unproved modules\n", role)
 			changedAll = true
 			break
 		}
 		out, err := deps.git(root, "diff", "--name-only", "-z", "--no-renames", fact.Revision, tip, "--", "tools")
 		if err != nil {
+			fmt.Fprintf(deps.stderr(), "tillr-roll: diff %s..%s failed (%v); testing all unproved modules\n", fact.Revision, tip, err)
 			changedAll = true
 			break
 		}

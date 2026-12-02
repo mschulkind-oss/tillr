@@ -1113,3 +1113,52 @@ func TestTestCommitShardsChangedToolsGate(t *testing.T) {
 		t.Fatalf("unexpected sharded command: %v", sharded[0])
 	}
 }
+
+func TestRollBroaderVerificationEmitsDiagnosticLines(t *testing.T) {
+	root := t.TempDir()
+	runGit := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	runGit("init", "-q")
+	runGit("config", "user.name", "Test")
+	runGit("config", "user.email", "test@example.com")
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-qm", "init")
+	tip := runGit("rev-parse", "HEAD")
+
+	var stderr bytes.Buffer
+	deps := &Deps{Stdout: io.Discard, Stderr: &stderr}
+
+	if got := Evidence(root, tip, deps); got == nil || len(got) != 0 {
+		t.Fatalf("Evidence = %v, want empty non-nil map", got)
+	}
+	if !strings.Contains(stderr.String(), "refs/tillr/green") || !strings.Contains(stderr.String(), "checking modules individually") {
+		t.Fatalf("Evidence stderr = %q, want green ref diagnostic", stderr.String())
+	}
+
+	stderr.Reset()
+	if got := GatedModules(root, tip, filepath.Join(root, "missing.db"), deps); len(got) != 0 {
+		t.Fatalf("GatedModules = %v, want empty map", got)
+	}
+	if !strings.Contains(stderr.String(), "skipping gated-module proof credit") {
+		t.Fatalf("GatedModules stderr = %q, want gated-module diagnostic", stderr.String())
+	}
+
+	stderr.Reset()
+	work := t.TempDir()
+	if err := TestCommit(root, root, work, tip, filepath.Join(root, "missing.db"), map[string]BuildFact{}, nil, deps); err != nil {
+		t.Fatalf("TestCommit: %v", err)
+	}
+	if !strings.Contains(stderr.String(), "revision unknown or modified") || !strings.Contains(stderr.String(), "testing all unproved modules") {
+		t.Fatalf("TestCommit stderr = %q, want unknown-revision diagnostic", stderr.String())
+	}
+}

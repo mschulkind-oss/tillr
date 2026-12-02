@@ -1482,6 +1482,9 @@ func (l *Loop) culpritLanding(ctx context.Context, replay ReplayStep, candidate 
 
 func (l *Loop) culpritLandingAttribution(ctx context.Context, replay ReplayStep, candidate Candidate, green, red string, checks []string) (string, string, bool) {
 	if green == "" || green == red {
+		if green == "" && l.cfg.Report != nil {
+			l.reportf("loop: %s red at %s names no landing: no proved green pointer; attributing to tip %s\n", strings.Join(checks, ", "), shortSHA(red), shortSHA(red))
+		}
 		return red, "", false
 	}
 	isRed := func(sha string) (bool, bool) {
@@ -1494,7 +1497,9 @@ func (l *Loop) culpritLandingAttribution(ctx context.Context, replay ReplayStep,
 		return len(out.Red) > 0, true
 	}
 	unattributed := func(why string) (string, string, bool) {
-		l.reportf("loop: %s red at %s names no landing: %s\n", strings.Join(checks, ", "), shortSHA(red), why)
+		if l.cfg.Report != nil {
+			l.reportf("loop: %s red at %s names no landing: %s; attributing to tip %s\n", strings.Join(checks, ", "), shortSHA(red), why, shortSHA(red))
+		}
 		return red, "No single landing is named because " + why, false
 	}
 	if redAtGreen, known := isRed(green); !known {
@@ -2329,6 +2334,9 @@ func (l *Loop) repeatedRollingStalls(ctx context.Context, base, tip string, chec
 func (l *Loop) rangePaths(ctx context.Context, base, tip string) ([]string, error) {
 	args := []string{"log", "--format=", "--name-only", "--no-renames", "--diff-merges=first-parent", base + ".." + tip}
 	if base == "" {
+		if l.cfg.Report != nil {
+			l.reportf("loop: rangePaths at %s has no proved base; widening to all tracked files\n", shortSHA(tip))
+		}
 		args = []string{"ls-tree", "-r", "--name-only", tip}
 	}
 	out, err := l.git(ctx, l.cfg.Root, args...)

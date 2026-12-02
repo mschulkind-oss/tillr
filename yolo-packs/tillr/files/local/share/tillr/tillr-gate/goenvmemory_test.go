@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,5 +180,32 @@ exit 1
 	}
 	if got := strings.Count(string(callsAfterEdit), "mod edit -json"); got != 2 {
 		t.Fatalf("expected 2 `go mod edit -json` calls after go.mod change, got %d:\n%s", got, callsAfterEdit)
+	}
+}
+
+func TestGoModuleIdentityCacheFallbackEmitsDiagnosticLine(t *testing.T) {
+	storeDir := t.TempDir()
+	key := "badkey"
+	if err := os.WriteFile(filepath.Join(storeDir, key+".json"), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	_, ok := readCachedModuleIdentity(storeDir, key)
+	_ = w.Close()
+	os.Stderr = origStderr
+	var buf strings.Builder
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+
+	if ok {
+		t.Fatal("expected ok=false for malformed cached module identity")
+	}
+	if !strings.Contains(buf.String(), "malformed") || !strings.Contains(buf.String(), "recomputing") {
+		t.Fatalf("stderr = %q, want malformed cache diagnostic and recomputing", buf.String())
 	}
 }

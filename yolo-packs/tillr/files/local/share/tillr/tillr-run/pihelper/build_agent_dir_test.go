@@ -3,6 +3,9 @@ package pihelper
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -90,5 +93,32 @@ func TestBuildAgentDirFlagValidation(t *testing.T) {
 	errBuf.Reset()
 	if code := RunBuildAgentDir([]string{"positional"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 for unexpected positional arg, got %d", code)
+	}
+}
+
+func TestCopyTreeHardlinkFallbackEmitsDiagnosticLine(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "dst")
+	if err := os.WriteFile(filepath.Join(src, "file.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Make a fake cp in PATH that always fails so copyTreeHardlinkOrCopyTo falls back to copyFileWithMode.
+	bin := t.TempDir()
+	fakeCP := filepath.Join(bin, "cp")
+	if err := os.WriteFile(fakeCP, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	var errBuf bytes.Buffer
+	if err := copyTreeHardlinkOrCopyTo(src, dst, nil, &errBuf); err != nil {
+		t.Fatalf("copyTreeHardlinkOrCopyTo failed: %v", err)
+	}
+	gotBytes, err := os.ReadFile(filepath.Join(dst, "file.txt"))
+	if err != nil || string(gotBytes) != "hello" {
+		t.Fatalf("copied file = (%q, %v), want hello", string(gotBytes), err)
+	}
+	if got := errBuf.String(); !strings.Contains(got, "hardlink") || !strings.Contains(got, "copying file instead") {
+		t.Fatalf("stderr = %q, want hardlink fallback diagnostic", got)
 	}
 }

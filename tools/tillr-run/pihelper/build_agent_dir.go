@@ -524,6 +524,13 @@ func atomicWriteJSON(path string, data map[string]any) error {
 }
 
 func copyTreeHardlinkOrCopy(src, dst string, exclude map[string]bool) error {
+	return copyTreeHardlinkOrCopyTo(src, dst, exclude, os.Stderr)
+}
+
+func copyTreeHardlinkOrCopyTo(src, dst string, exclude map[string]bool, w io.Writer) error {
+	if w == nil {
+		w = os.Stderr
+	}
 	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
@@ -548,11 +555,12 @@ func copyTreeHardlinkOrCopy(src, dst string, exclude map[string]bool) error {
 				return err
 			}
 		} else if entry.IsDir() {
-			if err := copyTreeHardlinkOrCopy(srcPath, dstPath, nil); err != nil {
+			if err := copyTreeHardlinkOrCopyTo(srcPath, dstPath, nil, w); err != nil {
 				return err
 			}
 		} else {
 			if err := exec.Command("cp", "-al", srcPath, dstPath).Run(); err != nil {
+				fmt.Fprintf(w, "pi-build-agent-dir: hardlink %s -> %s failed (%v); copying file instead\n", srcPath, dstPath, err)
 				if err := copyFileWithMode(srcPath, dstPath); err != nil {
 					return err
 				}

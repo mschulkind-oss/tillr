@@ -728,15 +728,21 @@ type storedResultRecord struct {
 }
 
 func readStoredResult(store, key, verdict, checkID string) *storedResultRecord {
-	data, err := os.ReadFile(filepath.Join(store, key+"."+verdict+".json"))
+	path := filepath.Join(store, key+"."+verdict+".json")
+	data, err := os.ReadFile(path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "documents: stored result %s unreadable (%v); judging again\n", path, err)
+		}
 		return nil
 	}
 	var rec storedResultRecord
 	if err := json.Unmarshal(data, &rec); err != nil {
+		fmt.Fprintf(os.Stderr, "documents: stored result %s malformed (%v); judging again\n", path, err)
 		return nil
 	}
 	if rec.Result == "" || rec.Time == "" || !utf8.ValidString(rec.Result) {
+		fmt.Fprintf(os.Stderr, "documents: stored result %s incomplete; judging again\n", path)
 		return nil
 	}
 	selectedID := checkID

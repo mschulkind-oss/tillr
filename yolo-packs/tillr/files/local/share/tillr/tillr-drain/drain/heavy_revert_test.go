@@ -702,3 +702,23 @@ func (h *revertHarness) exec(q string, args ...any) {
 type syncedRevertSteps struct{ *revertSteps }
 
 func (syncedRevertSteps) Sync(context.Context) (SyncOutcome, error) { return SyncOutcome{}, nil }
+
+func TestRevertLandingConflictEmitsDiagnosticLine(t *testing.T) {
+	h := newRevertHarness(t, fileRed("a"))
+	culprit := h.land("item-broke", "a", "broken\n")
+	tip := h.land("item-later", "a", "later conflicting change\n")
+
+	var report bytes.Buffer
+	h.loop.cfg.Report = &report
+	out, err := h.loop.revertLanding(context.Background(), tip, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail"}}, h.replay())
+	if err != nil {
+		t.Fatalf("revertLanding: %v", err)
+	}
+	if out.Refused == "" {
+		t.Fatal("expected Refused on conflicting revert")
+	}
+	got := report.String()
+	if !strings.Contains(got, "automatic revert not possible") || !strings.Contains(got, "filing a fixer") {
+		t.Fatalf("report = %q, want conflict diagnostic and fixer substitute", got)
+	}
+}

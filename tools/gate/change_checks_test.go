@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2707,5 +2708,32 @@ func TestDocumentsProseHoldInDecidedDocs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReadStoredResultMalformedEmitsDiagnosticLine(t *testing.T) {
+	store := t.TempDir()
+	key := "doc-key"
+	if err := os.WriteFile(filepath.Join(store, key+".pass.json"), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	got := readStoredResult(store, key, "pass", "")
+	_ = w.Close()
+	os.Stderr = origStderr
+	var buf bytes.Buffer
+	_, _ = io.Copy(&buf, r)
+	_ = r.Close()
+
+	if got != nil {
+		t.Fatalf("readStoredResult = %+v, want nil", got)
+	}
+	if !strings.Contains(buf.String(), "malformed") || !strings.Contains(buf.String(), "judging again") {
+		t.Fatalf("stderr = %q, want malformed stored result diagnostic and judging again", buf.String())
 	}
 }

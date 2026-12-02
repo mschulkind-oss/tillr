@@ -109,11 +109,16 @@ func readCachedModuleIdentity(storeDir, key string) (cachedModuleIdentity, bool)
 	if storeDir == "" {
 		return cachedModuleIdentity{}, false
 	}
-	raw, err := os.ReadFile(filepath.Join(storeDir, key+".json"))
+	path := filepath.Join(storeDir, key+".json")
+	raw, err := os.ReadFile(path)
 	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintf(os.Stderr, "tillr-gate: cached module identity %s unreadable (%v); recomputing\n", path, err)
+		}
 		return cachedModuleIdentity{}, false
 	}
 	if err := json.Unmarshal(raw, &cached); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: cached module identity %s malformed (%v); recomputing\n", path, err)
 		return cachedModuleIdentity{}, false
 	}
 	goModMu.Lock()
@@ -129,26 +134,34 @@ func writeCachedModuleIdentity(storeDir, key string, id cachedModuleIdentity) {
 	if storeDir == "" {
 		return
 	}
+	target := filepath.Join(storeDir, key+".json")
 	if err := os.MkdirAll(storeDir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
 		return
 	}
 	raw, err := json.Marshal(id)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
 		return
 	}
 	file, err := os.CreateTemp(storeDir, ".mod-")
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
 		return
 	}
 	defer os.Remove(file.Name())
 	if _, err := file.Write(raw); err != nil {
 		file.Close()
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
 		return
 	}
 	if err := file.Close(); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
 		return
 	}
-	_ = os.Rename(file.Name(), filepath.Join(storeDir, key+".json"))
+	if err := os.Rename(file.Name(), target); err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: could not cache module identity %s (%v); recomputing on next run\n", target, err)
+	}
 }
 
 func goModuleIdentity(modDir string, env []string, storeDir string) (cachedModuleIdentity, bool, error) {
@@ -165,6 +178,7 @@ func goModuleIdentity(modDir string, env []string, storeDir string) (cachedModul
 			cmd.Dir, cmd.Env = modDir, env
 			raw, editErr := cmd.Output()
 			if editErr != nil {
+				fmt.Fprintf(os.Stderr, "tillr-gate: go mod edit -json in %s failed (%v); skipping cached module identity\n", modDir, editErr)
 				return cachedModuleIdentity{}, false, nil
 			}
 			var metadata struct {
@@ -191,6 +205,7 @@ func goModuleIdentity(modDir string, env []string, storeDir string) (cachedModul
 	cmd.Dir, cmd.Env = modDir, env
 	raw, err := cmd.Output()
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "tillr-gate: go mod edit -json in %s failed (%v); skipping module identity\n", modDir, err)
 		return cachedModuleIdentity{}, false, nil
 	}
 	var metadata struct {

@@ -1,9 +1,11 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -608,4 +610,77 @@ func TestWhyFixerPackageBusy_ShowsActiveFixerAndFault(t *testing.T) {
 		}
 	}
 	t.Fatalf("missing why row for %s", fixer2)
+}
+
+func TestBroaderVerificationDiagnosticLinesInTrunkAndSteps(t *testing.T) {
+	t.Run("culpritLanding emits diagnostic line when unattributed (D8)", func(t *testing.T) {
+		var report bytes.Buffer
+		f, l := passFixture(t, "item-a")
+		l.cfg.Report = &report
+		green := runGit(t, f.root, "rev-parse", TrunkRef)
+		runGit(t, f.root, "commit", "--allow-empty", "-qm", "tip")
+		redtip := runGit(t, f.root, "rev-parse", TrunkRef)
+		steps := &obstacleSteps{known: false}
+		sha, note := l.culpritLanding(context.Background(), steps, Candidate{}, green, redtip, []string{"unit"})
+		if sha != redtip || note == "" {
+			t.Fatalf("culpritLanding = (%q, %q), want (%q, non-empty)", sha, note, redtip)
+		}
+		if got := report.String(); !strings.Contains(got, "names no landing") || !strings.Contains(got, "attributing to tip") {
+			t.Fatalf("report = %q, want diagnostic naming unattributed landing and tip substitute", got)
+		}
+	})
+
+	t.Run("rangePaths emits diagnostic line without base (D15)", func(t *testing.T) {
+		root := t.TempDir()
+		runGit := func(args ...string) string {
+			t.Helper()
+			cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+			return strings.TrimSpace(string(out))
+		}
+		runGit("init", "-q")
+		runGit("config", "user.name", "Test")
+		runGit("config", "user.email", "test@example.com")
+		if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("hi\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runGit("add", "a.txt")
+		runGit("commit", "-qm", "init")
+		tip := runGit("rev-parse", "HEAD")
+
+		var report bytes.Buffer
+		l := &Loop{cfg: LoopConfig{Root: root, Report: &report}}
+		paths, err := l.rangePaths(context.Background(), "", tip)
+		if err != nil {
+			t.Fatalf("rangePaths: %v", err)
+		}
+		if len(paths) != 1 || paths[0] != "a.txt" {
+			t.Fatalf("rangePaths = %v, want [a.txt]", paths)
+		}
+		if got := report.String(); !strings.Contains(got, "no proved base") || !strings.Contains(got, "widening to all tracked files") {
+			t.Fatalf("report = %q, want diagnostic naming missing base and tracked-file widening", got)
+		}
+	})
+
+	t.Run("gateCheckReads emits diagnostic line when reads omitted (D20)", func(t *testing.T) {
+		wt := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(wt, "tools/gate/checks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(wt, "tools/gate/checks/no-reads.json"), []byte(`{"id":"no-reads"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var trace bytes.Buffer
+		steps := &ProcessSteps{TraceWriter: &trace}
+		reads := steps.gateCheckReads(Candidate{Worktree: wt}, nil)
+		if !reflect.DeepEqual(reads["no-reads"], []string{"."}) {
+			t.Fatalf("reads[no-reads] = %v, want [.]", reads["no-reads"])
+		}
+		if got := trace.String(); !strings.Contains(got, "no-reads") || !strings.Contains(got, "whole tree [.]") {
+			t.Fatalf("trace = %q, want diagnostic naming check and whole-tree substitute", got)
+		}
+	})
 }

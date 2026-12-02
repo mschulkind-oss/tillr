@@ -1896,6 +1896,7 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 // matching tools/tillr-gate/checkfiles.go.
 func (s *ProcessSteps) gateCheckReads(candidate Candidate, watches map[string][]string) map[string][]string {
 	reads := map[string][]string{}
+	logged := map[string]bool{}
 	for id, w := range watches {
 		if len(w) > 0 {
 			reads[id] = append([]string(nil), w...)
@@ -1914,6 +1915,10 @@ func (s *ProcessSteps) gateCheckReads(candidate Candidate, watches map[string][]
 					if len(check.Reads) > 0 {
 						reads[check.CheckID] = append([]string(nil), check.Reads...)
 					} else {
+						if !logged[check.CheckID] {
+							fmt.Fprintf(s.traceWriter(), "drain: gate check %s declares no reads; assuming whole tree [.]\n", check.CheckID)
+							logged[check.CheckID] = true
+						}
 						reads[check.CheckID] = []string{"."}
 					}
 				}
@@ -1933,6 +1938,10 @@ func (s *ProcessSteps) gateCheckReads(candidate Candidate, watches map[string][]
 			}
 			if err == nil && json.Unmarshal(body, &decl) == nil && decl.ID != "" {
 				if len(decl.Reads) == 0 {
+					if !logged[decl.ID] {
+						fmt.Fprintf(s.traceWriter(), "drain: gate check %s (%s) declares no reads; assuming whole tree [.]\n", decl.ID, path)
+						logged[decl.ID] = true
+					}
 					reads[decl.ID] = []string{"."}
 				} else {
 					reads[decl.ID] = decl.Reads

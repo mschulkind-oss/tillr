@@ -1,6 +1,7 @@
 package heavyrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -234,5 +235,49 @@ func TestHeavyProgressDoesNotCarryUnrememberedCheckAcrossCommits(t *testing.T) {
 	}
 	if _, ok := next.Checks["commit-identity-test"]; ok {
 		t.Fatalf("unremembered check carried across commits: %+v", next.Checks)
+	}
+}
+
+func TestLoadHeavyProgressAndReadHeavyReplayEmitDiagnosticLines(t *testing.T) {
+	root, _ := heavyRepo(t)
+	dir := scratchUnderDurable(t)
+	tip := heavyCommit(t, root, "first")
+
+	var buf bytes.Buffer
+	ctx := withHeavyDiagWriter(context.Background(), &buf)
+	if _, err := LoadHeavyProgress(ctx, root, dir, tip); err != nil {
+		t.Fatalf("LoadHeavyProgress(missing): %v", err)
+	}
+	if !strings.Contains(buf.String(), "missing") || !strings.Contains(buf.String(), "running checks fresh") {
+		t.Fatalf("LoadHeavyProgress missing diag = %q", buf.String())
+	}
+
+	// Write progress at an unrelated commit so TrunkAncestor is false.
+	otherRoot, _ := heavyRepo(t)
+	otherTip := heavyCommit(t, otherRoot, "unrelated")
+	if err := PublishHeavyJSON(dir, "heavy-progress.json", HeavyProgress{
+		TipSHA: otherTip,
+		Checks: map[string]HeavyCheck{"unit": {CheckID: "unit", Result: "pass"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if _, err := LoadHeavyProgress(ctx, root, dir, tip); err != nil {
+		t.Fatalf("LoadHeavyProgress(non-ancestor): %v", err)
+	}
+	if !strings.Contains(buf.String(), "could not compare") || !strings.Contains(buf.String(), "running checks fresh") {
+		t.Fatalf("LoadHeavyProgress non-ancestor diag = %q", buf.String())
+	}
+
+	// Malformed replay file emits diagnostic line and returns ok=false.
+	if err := os.WriteFile(filepath.Join(dir, HeavyReplaysFile), []byte("{not-json"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	buf.Reset()
+	if _, ok := readHeavyReplayWithWriter(dir, tip, "unit", nil, &buf); ok {
+		t.Fatal("expected ok=false on malformed replay file")
+	}
+	if !strings.Contains(buf.String(), "malformed") || !strings.Contains(buf.String(), "replaying unit") {
+		t.Fatalf("readHeavyReplayWithWriter diag = %q", buf.String())
 	}
 }

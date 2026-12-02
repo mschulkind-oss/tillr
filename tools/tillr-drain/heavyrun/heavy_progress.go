@@ -3,6 +3,8 @@ package heavyrun
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +14,21 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr/checkresult"
 )
+
+type heavyDiagWriterKey struct{}
+
+func withHeavyDiagWriter(ctx context.Context, w io.Writer) context.Context {
+	return context.WithValue(ctx, heavyDiagWriterKey{}, w)
+}
+
+func heavyDiagWriter(ctx context.Context) io.Writer {
+	if ctx != nil {
+		if w, ok := ctx.Value(heavyDiagWriterKey{}).(io.Writer); ok && w != nil {
+			return w
+		}
+	}
+	return os.Stderr
+}
 
 // One tip's successful checks survive process replacement. The heavy lock owns
 // this file; attribution uses a context without it and always executes afresh.
@@ -33,8 +50,10 @@ type HeavyProgressKey struct{}
 // loop restarted across unrelated landings does not start every check again.
 func LoadHeavyProgress(ctx context.Context, root, dir, tip string) (*HeavyProgress, error) {
 	p := &HeavyProgress{TipSHA: tip, Checks: map[string]HeavyCheck{}, dir: dir}
-	raw, err := os.ReadFile(filepath.Join(dir, "heavy-progress.json"))
+	progressPath := filepath.Join(dir, "heavy-progress.json")
+	raw, err := os.ReadFile(progressPath)
 	if os.IsNotExist(err) {
+		fmt.Fprintf(heavyDiagWriter(ctx), "heavy: progress file %s missing; running checks fresh at %s\n", progressPath, ShortSHA(tip))
 		return p, nil
 	}
 	if err != nil {
@@ -53,11 +72,17 @@ func LoadHeavyProgress(ctx context.Context, root, dir, tip string) (*HeavyProgre
 		return p, nil
 	}
 	ancestor, err := fixer.TrunkAncestor(ctx, root, prior.TipSHA, tip)
-	if err != nil || !ancestor {
+	if err != nil {
+		fmt.Fprintf(heavyDiagWriter(ctx), "heavy: could not compare prior tip %s with %s (%v); running checks fresh\n", ShortSHA(prior.TipSHA), ShortSHA(tip), err)
+		return p, nil
+	}
+	if !ancestor {
+		fmt.Fprintf(heavyDiagWriter(ctx), "heavy: prior tip %s is not an ancestor of %s; running checks fresh\n", ShortSHA(prior.TipSHA), ShortSHA(tip))
 		return p, nil
 	}
 	raw, err = exec.CommandContext(ctx, "git", "-C", root, "diff", "--name-only", "--no-renames", "-z", prior.TipSHA, tip, "--").Output()
 	if err != nil {
+		fmt.Fprintf(heavyDiagWriter(ctx), "heavy: git diff %s..%s failed (%v); running checks fresh\n", ShortSHA(prior.TipSHA), ShortSHA(tip), err)
 		return p, nil
 	}
 	changed := []string{}
@@ -154,15 +179,29 @@ func ReadHeavyReplay(dir, sha, id string) (red, ok bool) {
 }
 
 func ReadHeavyReplayWith(dir, sha, id string, classify func(checkresult.Observation) checkresult.Result) (red, ok bool) {
+	return readHeavyReplayWithWriter(dir, sha, id, classify, os.Stderr)
+}
+
+func readHeavyReplayWithWriter(dir, sha, id string, classify func(checkresult.Observation) checkresult.Result, w io.Writer) (red, ok bool) {
 	if classify == nil {
 		classify = ClassifyCheck
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, HeavyReplaysFile))
+	if w == nil {
+		w = os.Stderr
+	}
+	replayPath := filepath.Join(dir, HeavyReplaysFile)
+	raw, err := os.ReadFile(replayPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			fmt.Fprintf(w, "heavy: replay file %s missing; replaying %s at %s\n", replayPath, id, ShortSHA(sha))
+		} else {
+			fmt.Fprintf(w, "heavy: replay file %s unreadable (%v); replaying %s at %s\n", replayPath, err, id, ShortSHA(sha))
+		}
 		return false, false
 	}
 	var saved map[string]bool
-	if json.Unmarshal(raw, &saved) != nil {
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		fmt.Fprintf(w, "heavy: replay file %s malformed (%v); replaying %s at %s\n", replayPath, err, id, ShortSHA(sha))
 		return false, false
 	}
 	recorded, ok := saved[sha+" "+id]
