@@ -5,7 +5,7 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-closed-backend-probe.md
-summary: "Companion implementation plan for docs/design/tillr-closed-backend-probe.md. Task s1 (structured drain.backend-probe event, credential redactor and mode-0600 failure evidence file) landed in 2d20dfac; tasks s2 to s6 record their per-step waits on OQ-BP1, OQ-BP2 and OQ-BP3."
+summary: "Companion implementation plan for docs/design/tillr-closed-backend-probe.md. Task s1 (structured drain.backend-probe event, credential redactor and mode-0600 failure evidence file) landed in 2d20dfac; OQ-BP1, OQ-BP2, and OQ-BP3 were settled on 2026-12-02, unblocking tasks s2 to s6."
 ---
 
 # A closed backend is probed and reopened inside tillr — implementation plan
@@ -13,7 +13,7 @@ summary: "Companion implementation plan for docs/design/tillr-closed-backend-pro
 **Design:** [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md)
 **Design stamped at:** `4599d023bc00fd6f052f132849911ccb2e7f3862`
 
-The task cuts, internal package boundaries, and store and event details below are engineering choices made for [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (`D-BP1` to `D-BP9`, designer's decisions); the owner may overturn any of them, and open questions [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1), [`OQ-BP2`](./tillr-closed-backend-probe.md#OQ-BP2), and [`OQ-BP3`](./tillr-closed-backend-probe.md#OQ-BP3) remain open for the owner's ruling. Task `s1` landed in `2d20dfac`; tasks `s2` to `s6` remain held on their open questions.
+The task cuts, internal package boundaries, and store and event details below are engineering choices made for [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (`D-BP1` to `D-BP9`, with `D-BP3` amended by [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1)). Task `s1` landed in `2d20dfac`; [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1), [`OQ-BP2`](./tillr-closed-backend-probe.md#OQ-BP2), and [`OQ-BP3`](./tillr-closed-backend-probe.md#OQ-BP3) were settled on 2026-12-02, unblocking tasks `s2` to `s6`.
 
 ## Standing architecture and mirror rules
 
@@ -64,7 +64,7 @@ Wire deterministic closed-backend probing into `tillr-drain loop` (`D-BP1`, `D-B
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/policy -run 'Probe|Falsif' && go -C tools/tillr-drain test ./drain -run 'ClosedBackendProbe|Falsif'`
 - **Criteria:**
   - **c1:** `tillr-drain loop` runs closed-backend probes serialized per backend and outside SQLite write transactions, testing the closing run's model route when a backend rotates among routes, skipping active quota windows, and recording no failed probe if loop shutdown cancels `ctx` mid-probe.
-  - **c2:** Automatic probe triggers follow `D-BP3` and the ruling on [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1): at most one closing-outcome probe per closing `terminal_seq` (when enabled by [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1)) and at most one `input-change` probe per distinct `inputs_digest` while closed; elapsed time, loop restarts, and unrelated landings never trigger a probe.
+  - **c2:** Automatic probe triggers follow [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1) (amending `D-BP3`): one immediate closing-outcome probe per closing `terminal_seq`, bounded exponential backoff probes (e.g. 15 s → 60 s → 5 m) for transient/external failures while closed (with immediate escalation for auth, quota, or unrepairable failures), and one `input-change` probe per distinct `inputs_digest` while closed; falsified closures (`falsified-by-repeat`), quota windows, and unrelated landings never trigger an automatic probe.
   - **c3:** Before a closing-outcome probe, the back-to-back guard (`D-BP4`) checks the backend's previous outcome: if it also closed the backend, was reopened by an automatic probe under the same `inputs_digest`, and had no non-infrastructure ending in between, the loop runs no subprocess and records `drain.backend-probe` with `success = false` and `trigger = "falsified-by-repeat"` naming both runs.
   - **c4:** Targeted tests prove transient single-closure reopen on the same backend, one-shot persistence across restarts until `inputs_digest` changes, policy-reload `input-change` re-probing, concurrent closures on one backend (`probe_seq < newest_terminal_seq` cannot reopen), and `falsified-by-repeat`; `TestArchitecture` and `pack-sync` pass.
 

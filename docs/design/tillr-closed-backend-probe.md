@@ -1,10 +1,10 @@
 ---
 title: "A closed backend is probed and reopened inside tillr, and only a failed probe escalates"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 tags: [tillr, drain, backends, alarms, watch, triage, design]
-summary: "When an infrastructure failure closes a backend, the drain loop itself tests that same backend once with a minimal single-turn prompt in the backend's own adapter environment. A passing probe reopens the backend; a failing one records scrubbed evidence, names a truthful mover, and routes to a repair item, the operating session or the owner. No model fallback and no timer retry. Automatic probing is not built; Slice 1 (structured probe event, credential redactor and failure evidence file) and the shipped watch rule that alerts on every closure are built, while Slices 2 to 6 await owner rulings on three open questions."
-next: "Rule OQ-BP1 (when a probe runs on a closure), OQ-BP2 (how the smoke check is derived) and OQ-BP3 (who receives a failed probe) to release Slices 2 to 6."
+summary: "When an infrastructure failure closes a backend, the drain loop probes that same backend with a minimal single-turn prompt derived from the backend's own adapter (with optional config override), using bounded exponential backoff for transient outages plus re-probing on input changes and immediate escalation for auth/quota/unrepairable failures. A passing probe reopens the backend; a failing one records scrubbed evidence, names a truthful mover, and routes through alert triage when repair roles are open or escalates immediately when they are not. No model fallback. Slice 1 is built (2d20dfac); Slices 2 to 6 are unblocked for implementation."
+next: "Implement Slices 2 to 6 in docs/design/tillr-closed-backend-probe-plan.md."
 depends-on:
   - landing-principles.md
   - operator-decisions-inside-tillr.md
@@ -18,15 +18,13 @@ vantage:
 
 # A closed backend is probed and reopened inside tillr, and only a failed probe escalates
 
-**Status:** 2026-12-02. Automatic probing (`D-BP1` to `D-BP4`, `D-BP6`, `D-BP7`, and the truthful-mover half of `D-BP5`) is not built, and [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3) are open. What is built is Slice 1 of `D-BP5` (the structured `drain.backend-probe` record, credential redactor and mode-`0600` failure evidence file in [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go) and [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go), landed in `2d20dfac`), the shipped watch rule of `D-BP9` ([`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), routed to `receiver = "triage"`), and [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on. Build tasks and per-step question waits live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md): Slices 2 to 6 wait on the specific questions they need ([per-step question holds](./tillr-per-step-question-holds.md)). Only the owner's dated statements quoted verbatim in [§1](#1-the-rulings-and-the-case) (`R-BP1` to `R-BP5`) are owner rulings; every mechanism here (`D-BP1` to `D-BP9`) is the designer's decision, and the owner may overturn any of them.
+**Status:** 2026-12-02. All three open questions ([`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), [`OQ-BP3`](#OQ-BP3)) are settled in the Decision Ledger below; `D-BP3` is amended to use bounded exponential backoff probing for transient outages alongside input-change re-probing. What is built is Slice 1 of `D-BP5` (the structured `drain.backend-probe` record, credential redactor and mode-`0600` failure evidence file in [`backend_probe_record.go`](../../tools/tillr-drain/internal/policy/backend_probe_record.go) and [`backend_availability.go`](../../tools/tillr-drain/internal/policy/backend_availability.go), landed in `2d20dfac`), the shipped watch rule of `D-BP9` ([`tools/tillr-watch/rules/drain-backend-closed.toml`](../../tools/tillr-watch/rules/drain-backend-closed.toml), routed to `receiver = "triage"`), and [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on. Slices 2 to 6 in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) are unblocked and ready to build.
 
-> **In short.** When an infrastructure outcome closes a backend, `tillr-drain loop` tests that same backend once with a minimal single-turn prompt inside the backend's own adapter environment. If the probe passes, the drain records it and reopens the backend without waking anyone. If it fails, or a reopened backend closes again at once, the backend stays closed on an alarm, the scrubbed failure evidence is recorded, and tillr either files one repair item or escalates.
+> **In short.** When an infrastructure outcome closes a backend, `tillr-drain loop` tests that same backend with a minimal single-turn prompt derived from its own adapter environment, retrying transient external outages on a bounded exponential backoff (and re-probing whenever the backend's non-secret inputs change) while escalating auth, quota, and unrepairable failures immediately. If a probe passes, the drain records it and reopens the backend without waking anyone. If it fails or a reopened backend closes again at once, the backend stays closed on an alarm, the scrubbed failure evidence is recorded, and tillr routes through alert triage when repair roles are open or escalates immediately when they are not.
 
 **Why it matters.** A single run that exits with an infrastructure failure closes its backend, and every seat mapped to that backend holds. In the measured case one such exit closed a backend serving three seats, and a one-word prompt run by hand six minutes later reopened it with nothing changed in between. That step is mechanical, and a mechanical step belongs inside tillr (`R-BP1`).
 
-**Cost.** One minimal model turn per closing event, and one per change of the backend's inputs while it is closed. No worktree, no lane, and no tokens in normal operation.
-
-**Needs your ruling:** [`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2), [`OQ-BP3`](#OQ-BP3).
+**Cost.** One minimal model turn per closing event, bounded backoff probes during transient outages, and one per change of the backend's inputs while closed. No worktree, no lane, and no tokens in normal operation.
 
 **Reads with:** [what the operator settled without the owner is settled inside tillr](./operator-decisions-inside-tillr.md), [the alert triage seat](./tillr-alert-triage-seat.md), [a failure is diagnosed, not waited out](./tillr-judge-and-lifecycle.md#424-diagnosing-a-repeated-failure-the-unbuilt-mechanism), [the judge and lifecycle design](./tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) and [the watch design](./tillr-watch.md).
 
@@ -51,7 +49,7 @@ Five dated statements of the owner bind the design verbatim:
 Probing the same backend is neither a fallback nor a cooldown:
 
 - **No fallback.** No item, step or judge moves off its configured backend. The closed backend is the one probed. If it answers, held work resumes on it; if not, it stays closed on an alarm.
-- **No timer, cooldown or retry count.** A closing run was a full worker session. One minimal prompt against the same adapter and model is an immediate measurement of whether the backend can answer at all ([landing principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out)). Once a probe fails under a given inputs digest, no second automatic probe runs until the digest changes. Elapsed time never triggers one.
+- **Bounded backoff for transient outages; immediate escalation for non-transient faults ([`OQ-BP1`](#OQ-BP1)).** A closing run was a full worker session. A minimal prompt against the same adapter and model tests whether the backend can answer at all. Transient external blips (network errors, 5xx responses, brief rate limits) recover without any local file changing, so the loop probes on a bounded exponential backoff (for example 15 s → 60 s → 5 m, alerting if still closed after the initial window) and also re-probes whenever the inputs digest changes. Auth, quota, and unrepairable failures escalate immediately without waiting out backoff, and the back-to-back guard ([§5.2](#52-the-back-to-back-guard)) stops endless reopen loops.
 
 This amends [`D-JL24`](./tillr-judge-and-lifecycle.md#a-failed-run-holds-with-its-cause-d-jl24), which names the operator as the only mover of a closed backend.
 
@@ -88,18 +86,19 @@ Each adapter gains a `--probe` mode on the same resolution path as a worker run,
 4. **A bounded wall time.** A one-word turn has a known tiny scope, so a timeout keeps a hung connection from stalling the step.
 5. **Exit 0 only with a non-error completion**, so a harness that prints an error envelope and exits 0 does not pass.
 
-The probe uses the closing run's model route where the backend rotates among several. The manual command derives the same check when no command is supplied, so manual and automatic probes are identical. How the derivation is configured is [`OQ-BP2`](#OQ-BP2).
+The probe uses the closing run's model route where the backend rotates among several. The manual command derives the same check from the backend's adapter `--probe` mode when no command is supplied, with an optional configuration override for custom or test setups ([`OQ-BP2`](#OQ-BP2)), so manual and automatic probes are identical.
 
 ## 5. When the smoke probe runs, and when it refuses to repeat
 
-Every trigger is a function of recorded store events and the current inputs digest, never a timer or a counter (`D-BP3`, designer's decision from an operator request; the owner may overturn it).
+Automatic probing is governed by [`OQ-BP1`](#OQ-BP1) (amending `D-BP3`): transient closures are probed immediately and then on a bounded exponential backoff so brief external outages self-heal without human intervention, input changes trigger an immediate re-probe, and auth/quota/unrepairable faults escalate immediately.
 
-### 5.1 The three triggers
+### 5.1 The triggers
 
-| Trigger | Precondition | Why it runs once |
+| Trigger | Precondition | Bound |
 | :--- | :--- | :--- |
-| **Closing outcome** | The backend is closed by an outcome, no probe has been recorded after it, no quota window is active, and the closure is not falsified ([§5.2](#52-the-back-to-back-guard)) | Recording the probe, pass or fail, makes the precondition false |
-| **Input change** | A failed probe exists after the closing outcome, and the current inputs digest differs from every digest already probed | It runs when a relevant input changed, such as a landed repair or a policy edit, and each digest is probed once |
+| **Closing outcome** | The backend is closed by an outcome, no probe has been recorded after it, no quota window is active, and the closure is not falsified ([§5.2](#52-the-back-to-back-guard)) | Runs immediately once for the closure; auth/quota failures escalate directly |
+| **Transient backoff** | A closing-outcome or prior backoff probe failed with a transient/external error (not auth, quota, or falsified-by-repeat) and the backend remains closed | Bounded exponential backoff (e.g. 15 s → 60 s → 5 m cap), alerting once the initial transient window is exceeded |
+| **Input change** | A failed probe exists after the closing outcome, and the current inputs digest differs from every digest already probed | Runs once per distinct inputs digest (such as a landed repair or a policy edit) |
 | **Manual** | A person or the operating session runs the command | Always runs when asked |
 
 ### 5.2 The back-to-back guard
@@ -110,9 +109,9 @@ A provider can answer a ten-token prompt while failing every real run. Without a
 
 ### 5.3 What never triggers an automatic probe
 
-1. Elapsed time.
-2. A loop restart: outcomes and probes are durable, so a restart sees the failed probe and runs none.
-3. A quota window: a refusal with a stated reset is governed by [`D-JL26`](./tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26).
+1. A falsified closure (`falsified-by-repeat`), until the inputs digest changes or a manual probe runs.
+2. A quota window: a refusal with a stated reset is governed by [`D-JL26`](./tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26).
+3. An auth/credential/billing failure, which escalates directly to the owner rather than spinning on backoff.
 4. An unrelated landing, which leaves the inputs digest unchanged.
 
 ## 6. How the probe result is recorded and shown
@@ -176,16 +175,16 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ## 10. The build, in slices that each land alone
 
-`D-BP8` *(designer's decision; the owner may overturn it)*. Slice 1 is built (`2d20dfac`); Slices 2 to 6 are not built and wait on [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3). Concrete task definitions and per-step question waits live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md); [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on is already built.
+`D-BP8` *(designer's decision; the owner may overturn it)*. Slice 1 is built (`2d20dfac`); Slices 2 to 6 are unblocked following the rulings on [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3). Concrete task definitions live in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md); [the alert triage seat](./tillr-alert-triage-seat.md) that Slice 6 builds on is already built.
 
 | Slice | What lands | Follows | Status |
 | ---: | :--- | :--- | :--- |
 | 1 | The structured probe event, the redactor and the evidence file (`internal/policy`) | — | Built (`2d20dfac`) |
-| 2 | The five adapters' `--probe` mode and the derived smoke check, usable from the manual command without a supplied command | 1, [`OQ-BP2`](#OQ-BP2) | Waits on [`OQ-BP2`](#OQ-BP2) |
-| 3 | Automatic probing in the loop on a closing outcome and on an input change, with the back-to-back guard | 1, 2, [`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2) | Waits on [`OQ-BP1`](#OQ-BP1), [`OQ-BP2`](#OQ-BP2) |
-| 4 | Truthful movers and probe status across the hold rules, the alarms, `tillr drain why` and the Observatory | 1, 3, [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) | Waits on [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) |
-| 5 | The shipped watch rule moves from every closure to failed probes only, so a passing probe wakes nobody. Under option C of [`OQ-BP1`](#OQ-BP1) the existing rule stays | 1, 3, [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) | Waits on [`OQ-BP1`](#OQ-BP1), [`OQ-BP3`](#OQ-BP3) |
-| 6 | The reachability check, routing through alert triage or directly, and the escalation packet | 3, 4, 5, [`OQ-BP3`](#OQ-BP3) | Waits on [`OQ-BP3`](#OQ-BP3) |
+| 2 | The five adapters' `--probe` mode and the derived smoke check (with optional config override, [`OQ-BP2`](#OQ-BP2)), usable from the manual command without a supplied command | 1 | Ready |
+| 3 | Automatic probing in the loop on a closing outcome, bounded exponential backoff for transient outages, and input changes ([`OQ-BP1`](#OQ-BP1)), with the back-to-back guard | 1, 2 | Ready |
+| 4 | Truthful movers and probe status across the hold rules, the alarms, `tillr drain why` and the Observatory | 1, 3 | Ready |
+| 5 | The shipped watch rule moves from every closure to failed probes only, so a passing probe wakes nobody | 1, 3 | Ready |
+| 6 | The reachability check, routing through alert triage when repair roles are open or escalating immediately otherwise ([`OQ-BP3`](#OQ-BP3)), and the escalation packet | 3, 4, 5 | Ready |
 
 ## 11. What this does not do
 
@@ -214,60 +213,15 @@ Every upward notice carries what its reader needs without searching logs: the cl
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-BP1: Should tillr automatically test a disabled backend right after a failure, or wait until its setup changes?**
-
-   When a worker run fails because of an infrastructure problem—such as a network blip, a missing program, or an expired key—tillr disables that backend and pauses every task waiting on it. Sometimes the problem was a brief glitch that a single quick test prompt would clear right away, while other times the error message already points to a broken setup or missing credential. Deciding when to run that automatic test determines whether tillr recovers from brief glitches on its own or waits for a configuration change or human help.
-
-   - **A — Test once right after any failure, and again if the setup changes.** Tillr sends one minimal test prompt as soon as a backend is disabled, and retests only if its configuration or runner files change later. This clears brief glitches automatically without maintaining a list of error patterns, and a permanent failure still fails once and escalates. (If a backend passes the test prompt but fails the next real task, tillr stops reopening it automatically.)
-   - **B — Skip the immediate test when the error message already names a setup or credential failure.** Tillr tests immediately only for unclear or possibly temporary failures, and raises an alert right away when the error clearly states a missing key, bad configuration, or missing program. This saves one doomed test call on obvious setup errors, at the cost of maintaining a list of those error patterns.
-   - **C — Never test automatically right after a failure; wait until the setup changes.** Tillr disables the backend and wakes the operating session (the foreground session watching the queue) on every failure, running an automatic test only after a configuration or runner fix lands. This avoids any automatic check after a failure, at the cost of waking the operating session for every brief glitch.
-
-   <!-- vantage: question id=OQ-BP1 leaning="A (Test once right after any failure) — one quick test prompt clears brief glitches without maintaining an error-pattern list, while the repeat guard prevents endless reopenings." -->
-
-   _Leaning:_ A (Test once right after any failure) — one quick test prompt clears brief glitches without maintaining an error-pattern list, while the repeat guard prevents endless reopenings.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-BP2: Should tillr derive the backend test command from each backend's existing runner, or configure a separate command per backend?**
-
-   Each backend already has a runner script that sets up its model, account, environment variables, and flags for real worker tasks. If the health test uses a separate, hand-written command, it can test the wrong environment and pass even when real worker tasks still fail. We need to decide whether the runner scripts themselves should provide a built-in test mode, and whether operators or automated tests should be able to override that command.
-
-   - **A — Derive the test from the backend's existing runner, with an optional override in configuration.** Each backend runner provides a built-in test mode that uses the same model and environment setup as a worker task, while configuration can still supply a custom command when needed. This prevents configuration drift in normal use while keeping a simple hook for automated tests.
-   - **B — Derive the test from the backend's existing runner only, with no override.** Every test runs through the same built-in runner mode, with no way to substitute a different command in configuration. This guarantees that even test setups exercise the real runner path, at the cost of requiring test doubles to implement that mode.
-   - **C — Require an explicit test command in each backend's configuration.** Leave the backend runners unchanged and configure a standalone shell command for each backend's test. This avoids modifying the runners, at the cost of duplicating model, account, and environment settings that can drift out of sync.
-
-   <!-- vantage: question id=OQ-BP2 leaning="A (Derive from the runner, with an optional override) — reusing the backend runner keeps the test faithful to real worker runs while giving automated tests a simple way to plug in a stub." -->
-
-   _Leaning:_ A (Derive from the runner, with an optional override) — reusing the backend runner keeps the test faithful to real worker runs while giving automated tests a simple way to plug in a stub.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-BP3: When an automatic backend test fails, should tillr try automated alert triage first or wake the operating session right away?**
-
-   When an automatic test fails, tillr has already confirmed that the failure is not a brief glitch. Some failures—such as a broken script on a secondary backend—can be diagnosed and queued for repair automatically by the alert-triage role (the automated responder that investigates alerts), as long as that role and the repair roles still have working backends. Other failures—such as an expired credential or an outage that takes down the core repair roles—need the operating session or the owner right away.
-
-   - **A — Route through automated triage when it can still run and file repairs, and wake the operating session immediately otherwise.** If the triage role and the roles needed to build and verify a fix are on working backends, triage investigates and files a repair task inside tillr; if the disabled backend blocks any of them, tillr skips triage and wakes the operating session at once. This keeps routine secondary-backend defects inside tillr without risking a stalled repair.
-   - **B — Wake the operating session directly every time a test fails.** Skip automated triage whenever a backend fails its test and hand the failure straight to the operating session. This treats every confirmed backend outage as urgent and spends no extra model tokens on triage, at the cost of waking the operating session for defects tillr could repair on its own.
-
-   <!-- vantage: question id=OQ-BP3 leaning="A (Route through triage when repair roles are open) — tillr can file and fix secondary backend defects on its own when core roles are healthy, while skipping triage prevents a deadlock when they are not." -->
-
-   _Leaning:_ A (Route through triage when repair roles are open) — tillr can file and fix secondary backend defects on its own when core roles are healthy, while skipping triage prevents a deadlock when they are not.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Rows `R-BP1` to `R-BP5` quote the owner's dated statements verbatim. Rows `D-BP1` to `D-BP9` are the designer's decisions, and the owner may overturn any of them.
+Rows `R-BP1` to `R-BP5` quote the owner's dated statements verbatim; [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3) record the 2026-12-02 rulings that cleared every open question. Rows `D-BP1` to `D-BP9` are the designer's decisions (`D-BP3` amended by [`OQ-BP1`](#OQ-BP1)).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-BP1"></a>[`OQ-BP1`](#OQ-BP1) | **Owner ruling (amends `D-BP3`).** Use standard bounded exponential backoff probing for transient external outages (e.g. 15 s → 60 s → 5 m) plus re-probing on input changes, while escalating auth/quota/unrepairable failures immediately and preserving the back-to-back guard (`D-BP4`). Standard engineering practice; should not have required an OQ. | 2026-12-02, owner | [§1](#1-the-rulings-and-the-case), [§5](#5-when-the-smoke-probe-runs-and-when-it-refuses-to-repeat) | — |
+| <a id="OQ-BP2"></a>[`OQ-BP2`](#OQ-BP2) | **Settled (Option A).** Derive the smoke probe from each backend's existing adapter `--probe` mode, with an optional configuration override for custom or test setups. | 2026-12-02, owner | [§4](#4-what-smoke-check-runs) | — |
+| <a id="OQ-BP3"></a>[`OQ-BP3`](#OQ-BP3) | **Settled by `R-BP1` (Option A).** Route failed probes through automated alert triage when triage and repair seats are on open backends, and escalate immediately to the operating session when any required repair seat is blocked. Already decided by `R-BP1` with no contradiction. | 2026-12-02, owner | [§7](#7-what-is-handed-upward-when-the-probe-fails) | — |
 | R-BP1 | **Owner ruling.** A problem the operating session could solve without the owner goes to a responsible agent, process or item inside tillr (*"I guess a working principle should be that if you ever feel that you as the whale could solve some problem, and it wouldn't need to be escalated to me, then that problem should escalate to... a similarly responsible agent, process, ticket, whatever, within Tiller, rather than popping up to you."*) | 2026-11-21, owner | [§1](#1-the-rulings-and-the-case) | — |
 | R-BP2 | **Owner ruling.** No fallback to another model or backend (*"why does Terra having some error mean that we automatically flip to Sol? I don't like that. I hate fallbacks. Fallbacks are almost always wrong. We need deliberate choices, not fallbacks. We need to fix what's wrong. We don't need to just randomly try something else."*) | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | — |
 | R-BP3 | **Owner ruling.** An unavailable backend or judge raises a visible alarm and is fixed (*"What does it mean for a judge's model to be unavailable? We have never had that. If it's unavailable, you raise a giant alarm and we fix it."*) | 2026-11-20, owner | [§1](#1-the-rulings-and-the-case) | The alarm surfaces |
@@ -275,10 +229,10 @@ Rows `R-BP1` to `R-BP5` quote the owner's dated statements verbatim. Rows `D-BP1
 | R-BP5 | **Owner ruling.** Every alert gets an investigation and a recorded action (*"There shouldn't be a know about and don't file. There also shouldn't be an alert that we don't know why it fired, so we need an investigation and action."*) | 2026-11-22, owner | [§1](#1-the-rulings-and-the-case), [§7](#7-what-is-handed-upward-when-the-probe-fails) | — |
 | D-BP1 | **Designer's decision (from an operator request); the owner may overturn it.** The drain loop probes and reopens a closed backend; the manual command stays. **Rejected:** probing from the watcher, from the triage seat, or by a queued run on a lane | 2026-11-22, designer | [§3](#3-who-inside-tillr-probes-a-closed-backend) | — |
 | D-BP2 | **Designer's decision (from an operator request); the owner may overturn it.** A smoke check is a bounded, tool-free, sessionless single turn in the backend's own adapter environment on the closing run's route. **Rejected:** bare harness calls, quota probes and local profile queries | 2026-11-22, designer | [§4](#4-what-smoke-check-runs) | — |
-| D-BP3 | **Designer's decision (from an operator request); the owner may overturn it.** Automatic probing is driven by events and inputs: at most one probe per closing outcome and one per new inputs digest. **Rejected:** periodic re-probing | 2026-11-22, designer | [§5.1](#51-the-three-triggers), [§5.3](#53-what-never-triggers-an-automatic-probe) | — |
+| D-BP3 | **Amended by [`OQ-BP1`](#OQ-BP1) (2026-12-02).** Originally prohibited timer-based probing; now uses bounded exponential backoff for transient external outages alongside closing-outcome and input-change triggers | 2026-11-22, amended 2026-12-02 | [§5.1](#51-the-triggers), [§5.3](#53-what-never-triggers-an-automatic-probe) | — |
 | D-BP4 | **Designer's decision; the owner may overturn it.** The back-to-back guard: a closure that follows a probe-reopened closure with no good run between is recorded as falsified, without a second probe | 2026-11-22, designer | [§5.2](#52-the-back-to-back-guard) | — |
 | D-BP5 | **Designer's decision (from an operator request); the owner may overturn it.** The probe event carries its provenance and a redacted summary; full output goes to an owner-only file; the mover shown is the actual one | 2026-11-22, designer | [§6](#6-how-the-probe-result-is-recorded-and-shown) | Partly: Slice 1 built (`2d20dfac`, `tools/tillr-drain/internal/policy/backend_probe_record.go` and `backend_availability.go`); truthful movers (Slice 4) unbuilt |
 | D-BP6 | **Designer's decision; the owner may overturn it.** Self-repair reachability is checked before a failed probe is settled inside tillr | 2026-11-22, designer | [§7.1](#71-the-self-repair-reachability-rule) | — |
 | D-BP7 | **Designer's decision (from an operator request); the owner may overturn it.** A failed probe routes to a repair item, the operating session or the owner by failure class | 2026-11-22, designer | [§7.2](#72-routing-the-three-failure-classes), [§7.3](#73-the-failed-probe-escalation-packet) | — |
-| D-BP8 | **Designer's decision; the owner may overturn it.** The build is the six slices of [§10](#10-the-build-in-slices-that-each-land-alone), planned with per-step question holds in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) | 2026-11-22, designer | [§10](#10-the-build-in-slices-that-each-land-alone) | Partly: Slice 1 of 6 built (`2d20dfac`); Slices 2 to 6 await [`OQ-BP1`](#OQ-BP1) to [`OQ-BP3`](#OQ-BP3) |
-| D-BP9 | **Designer's decision; the owner may overturn it.** Until automatic probing is built, and permanently under option C of [`OQ-BP1`](#OQ-BP1), a shipped watch rule alerts on every closing outcome and clears on a passing probe or a non-closing outcome | 2026-11-22, designer | [§2](#2-what-exists-today) | Yes: `tools/tillr-watch/rules/drain-backend-closed.toml` |
+| D-BP8 | **Designer's decision; the owner may overturn it.** The build is the six slices of [§10](#10-the-build-in-slices-that-each-land-alone), planned in [`tillr-closed-backend-probe-plan.md`](./tillr-closed-backend-probe-plan.md) | 2026-11-22, designer | [§10](#10-the-build-in-slices-that-each-land-alone) | Partly: Slice 1 of 6 built (`2d20dfac`); Slices 2 to 6 unblocked |
+| D-BP9 | **Designer's decision; the owner may overturn it.** Until automatic probing is built, a shipped watch rule alerts on every closing outcome and clears on a passing probe or a non-closing outcome | 2026-11-22, designer | [§2](#2-what-exists-today) | Yes: `tools/tillr-watch/rules/drain-backend-closed.toml` |

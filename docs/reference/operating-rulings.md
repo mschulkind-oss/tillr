@@ -116,6 +116,23 @@ never auto-place new or scouted designs in `## Icebox`.
 
 *Enforced by:* design review and `tools/tillr-item` / `tools/tillr-gate` architecture.
 
+### 2.2a Open-question gate for design documents
+*Settled 2026-12-02.* Nothing requires a design document to have open questions; **zero OQs is a
+valid and preferred outcome** when standing rulings and standard engineering practice already decide
+the design.
+
+- **Do not re-ask settled rulings:** When a standing principle (such as Principle Zero / `R-OD1`,
+  generic language-agnostic core, convention over configuration, or no silent fallbacks) decides an
+  option without contradiction, apply it directly instead of escalating an OQ whose alternative
+  violates that principle.
+- **Do not escalate standard engineering:** Well-established operational mechanics (such as bounded
+  exponential backoff probing for transient external outages) do not require an owner OQ.
+- **Escalate genuine product calls and real contradictions only:** Open an OQ only when there is a
+  true unresolved product/policy choice, or when two standing rulings genuinely contradict each
+  other in the document's concrete context (in which case state the exact contradiction).
+
+*Enforced by:* design review and design-seat prompts.
+
 ### 2.3 Edit items in place and publish only proved commits
 *Settled 2026-11-25 and 2026-11-27.*
 
