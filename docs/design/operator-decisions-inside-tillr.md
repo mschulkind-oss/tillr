@@ -396,35 +396,10 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 ## Open Questions
 
 1. *(Settled — see [`OQ-OD1`](#OQ-OD1) in the Decision Ledger below.)*
+2. *(Settled — see [`OQ-OD2`](#OQ-OD2) in the Decision Ledger below.)*
+3. *(Settled — see [`OQ-OD3`](#OQ-OD3) in the Decision Ledger below.)*
 
-2. 💬 **OQ-OD2: What should the drain do when no ordered work remains?**
-
-   When all ready tasks have landed, all known defects are fixed, and the remaining items on the roadmap are waiting on your decisions, every worker lane sits idle. Today, the operator steps in to pick or invent new work to keep the lanes busy. This choice decides whether the system should stay quiet when your queue is empty or spend tokens preparing future work on its own.
-
-   - **A — Stay idle and report what it is waiting on.** The status view reports that no ordered work remains and links directly to the open questions blocking the next roadmap items, spending no tokens until you act.
-   - **B — Draft the next roadmap design automatically.** A design agent picks up the next unstarted roadmap entry and drafts a design document up to its open questions, giving you new drafts to review at the cost of extra design runs.
-   - **C — Pull from a standing list of approved filler tasks.** Idle lanes take low-priority maintenance or cleanup tasks from a pre-approved list you maintain, keeping lanes busy while you control what counts as worth doing.
-
-   <!-- vantage: question id=OQ-OD2 leaning="A (Stay idle and report what it is waiting on) — Choosing what work is worth doing belongs to you, and an idle queue that points straight to the blocking decisions is the clearest signal." -->
-
-   _Leaning:_ A (Stay idle and report what it is waiting on) — Choosing what work is worth doing belongs to you, and an idle queue that points straight to the blocking decisions is the clearest signal.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-OD3: Should the design seat answer technical holds on requests, or should a separate seat do it?**
-
-   When a worker stops on an ambiguity in a request—such as whether touching a database's temporary helper files counts as modifying the store—the task is held waiting for a technical judgment. Today, the operator makes that call by hand. Moving those holds inside tillr means choosing whether to route them to the existing design seat (the role that already interprets requirements and splits work) or to create a dedicated seat with its own model.
-
-   - **A — Use the existing design seat.** The same role that handles design-backed questions and work splits also answers technical holds on filed requests, costing more runs on the design model while keeping one consistent standard for what requests require.
-   - **B — Create a new seat for technical holds.** You configure a separate role and model for answering worker holds and diagnosing faults, keeping design runs for design work at the cost of extra setup and a second place where standards can drift.
-
-   <!-- vantage: question id=OQ-OD3 leaning="A (Use the existing design seat) — Answering a technical hold often clarifies what a request requires, which is already the design seat's job and keeps one consistent standard." -->
-
-   _Leaning:_ A (Use the existing design seat) — Answering a technical hold often clarifies what a request requires, which is already the design seat's job and keeps one consistent standard.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+All open questions in this document are settled.
 
 ## Decision Ledger
 
@@ -434,6 +409,8 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 | :--- | :--- | :--- | :--- | :--- |
 | R-OD1 | **Owner ruling.** A problem the operator could solve without the owner escalates to a similarly responsible agent, process or ticket inside tillr, and not to the operator. His words are quoted in full in [§1](#1-the-ruling) | 2026-11-21, owner | [§1](#1-the-ruling) | — |
 | <a id="OQ-OD1"></a>[`OQ-OD1`](#OQ-OD1) | **Owner ruling (2026-12-02, Option A):** Clear dead worktree locks that the drain owns on startup (unlock and remove missing worktree registrations created by the drain once the owning process is dead, log what was cleared, and keep running while still filing a defect task for the bug that left the lock behind; locks owned by other tools still alert a person). Owner's verbatim words: *"A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed."* | 2026-12-02, owner | [§5.5](#55-a-stuck-state-cleared-by-hand) | Unbuilt (filed) |
+| <a id="OQ-OD2"></a>[`OQ-OD2`](#OQ-OD2) | **Owner ruling (2026-12-02, Option A):** Stay idle when no ordered work remains and report what the drain is waiting on (linking directly to blocking open questions), spending no tokens until the owner acts. Owner's verbatim words: *"A (Stay idle and report what it is waiting on) — Choosing what work is worth doing belongs to you, and an idle queue that points straight to the blocking decisions is the clearest signal."* | 2026-12-02, owner | [§5.7](#57-ready-work-filed-when-no-item-waited-for-a-lane) | Unbuilt (filed) |
+| <a id="OQ-OD3"></a>[`OQ-OD3`](#OQ-OD3) | **Owner ruling (2026-12-02, Option A):** Route technical holds on filed requests to the existing design seat rather than creating a separate seat, keeping one consistent standard for what requests require. Owner's verbatim words: *"A (Use the existing design seat) — Answering a technical hold often clarifies what a request requires, which is already the design seat's job and keeps one consistent standard."* | 2026-12-02, owner | [§5.1](#51-a-hold-answered-with-a-technical-decision) | Unbuilt (filed) |
 | D-OD1 | **Designer's decision; the owner may overturn it.** Three takers, chosen by what decides the matter: the drain for a recorded fact, the design seat for a judgment of an item's words or shape, a defect item where tillr is wrong. **Rejected:** one operator seat inside tillr for all of it | 2026-11-21, designer | [§4](#4-the-rules) | — |
 | D-OD2 | **Designer's decision; the owner may overturn it.** No rule here counts or times, and no taker changes the bar: an item leaves the queue without landing only by a closing check that passes or by the owner's words. On `planned-build@v1`, `verify` passing a worker's `no_change` finding ([`D-JL34`](./tillr-judge-and-lifecycle.md#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34)) is a passing closing check that closes (`closed`) an investigation item whose reproductions show nothing in the repository needs changing | 2026-11-21, designer; amended 2026-11-22 | [§4](#4-the-rules), [§5.3](#53-an-item-whose-fix-already-landed) | The `no_change` close only |
 | D-OD3 | **Designer's decision; the owner may overturn it.** A `definition` or `seat` obstacle on a filed request goes to the design seat, which answers on the item, with a split statement, with a rewrite, or by naming the owner | 2026-11-21, designer | [§5.1](#51-a-hold-answered-with-a-technical-decision) | — |
