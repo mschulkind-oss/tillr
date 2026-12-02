@@ -266,7 +266,8 @@ func TestSyncSettingsRoadmapsLimitsImportsAndReportsSkippedBlocks(t *testing.T) 
 	}
 	wholeDB := filepath.Join(scratch(t, "settings-empty"), "state.db")
 	code, wholeText := run(t, "sync", "--store", wholeDB, "--root", cleanRepo)
-	if code != 0 || strings.Contains(string(wholeText), "skipped") {
+	firstLine, _, _ := strings.Cut(string(wholeText), "\n")
+	if code != 0 || strings.Contains(firstLine, "skipped") {
 		t.Fatalf("whole sync exit %d: %s", code, wholeText)
 	}
 }

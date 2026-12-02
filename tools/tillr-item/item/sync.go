@@ -116,12 +116,15 @@ type SyncReport struct {
 	Frozen        []SyncNote         `json:"frozen"`
 	SkippedBlocks []SyncSkippedBlock `json:"skipped_blocks"`
 
-	CreatedCount     int `json:"created_count"`
-	UpdatedCount     int `json:"updated_count"`
-	UnchangedCount   int `json:"unchanged_count"`
-	FrozenCount      int `json:"frozen_count"`
-	SkippedCount     int `json:"skipped_count"`
-	IceboxWithoutDoc int `json:"icebox_without_doc,omitempty"`
+	CreatedCount          int      `json:"created_count"`
+	UpdatedCount          int      `json:"updated_count"`
+	UnchangedCount        int      `json:"unchanged_count"`
+	FrozenCount           int      `json:"frozen_count"`
+	SkippedCount          int      `json:"skipped_count"`
+	IceboxWithoutDoc      int      `json:"icebox_without_doc,omitempty"`
+	MirroredRoadmaps      []string `json:"mirrored_roadmaps,omitempty"`
+	CompanionPlansRead    int      `json:"companion_plans_read"`
+	CompanionPlansSkipped int      `json:"companion_plans_skipped"`
 
 	Warnings []SyncNote `json:"warnings"`
 	Findings []SyncNote `json:"findings"`
@@ -718,6 +721,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	// Companion plans: the tasks of a DECIDED plan become items beside the design's own.
 	if !(in.Partial && len(in.Roadmaps) == 0) {
 		rd := collectRoutedDesigns(in)
+		report.MirroredRoadmaps = append([]string(nil), rd.mirroredRoadmaps...)
 		if len(companionCandidates(rd, held, finished)) > 0 {
 			var index vantage.VantageIndex
 			if designMirror.index != nil {
@@ -734,6 +738,8 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 				return syncPlan{}, err
 			}
 			designMirror.companion = companion
+			report.CompanionPlansRead = companion.read
+			report.CompanionPlansSkipped = companion.skippedSketch
 			designMirror.creates = append(designMirror.creates, companion.creates...)
 			designMirror.updates = append(designMirror.updates, companion.updates...)
 			designMirror.closes = append(designMirror.closes, companion.closes...)
@@ -1714,6 +1720,12 @@ func SyncText(report SyncReport, at time.Time) string {
 	}
 	fmt.Fprintf(&b, "%s: %d block(s) in %d tracked document(s): created %d, unchanged %d, updated %d, frozen %d%s\n",
 		label, report.Blocks, report.Documents, report.CreatedCount, report.UnchangedCount, report.UpdatedCount, report.FrozenCount, skippedSummary)
+	if len(report.MirroredRoadmaps) > 0 {
+		fmt.Fprintf(&b, "roadmaps: %d (%s)\n", len(report.MirroredRoadmaps), strings.Join(report.MirroredRoadmaps, ", "))
+	} else {
+		b.WriteString("roadmaps: 0\n")
+	}
+	fmt.Fprintf(&b, "companion_plans: %d DECIDED read, %d SKETCH skipped\n", report.CompanionPlansRead, report.CompanionPlansSkipped)
 	oldest := ""
 	if report.UnsharedOpenOldest != "" {
 		if t, err := time.Parse(time.RFC3339, report.UnsharedOpenOldest); err == nil {

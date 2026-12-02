@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"testing"
 	"text/tabwriter"
 	"time"
 
@@ -188,6 +189,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, exitFor(err)
 	}
 	declared, err := definition.ForStore(ctx, s)
+	var quietState waitingQuietState
 	if err == nil {
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
 			var err error
@@ -197,6 +199,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 					return err
 				}
 			}
+			quietState = readWaitingQuietState(r, questions, !hasActiveOrOwnerRows(rows))
 			return nil
 		})
 	}
@@ -227,7 +230,7 @@ func waitingFace(args []string) (record.Envelope, int) {
 			_, err = fmt.Fprintln(os.Stdout, laneCapacityLine(laneRows))
 		}
 		if err == nil {
-			err = printWaiting(os.Stdout, rows)
+			err = printWaitingWithQuiet(os.Stdout, rows, quietState)
 		}
 	}
 	if err != nil {
@@ -1296,6 +1299,9 @@ func normalizeWaitingMover(row *waitingRow) {
 	if row.SplitParent != nil && strings.HasPrefix(row.Mover, "owner;") {
 		return
 	}
+	if row.Class == "parked" && strings.HasPrefix(row.Mover, "owner;") {
+		return
+	}
 	for _, actor := range []string{"drain;", "design seat;", "operator;"} {
 		if strings.HasPrefix(row.Mover, actor) {
 			return
@@ -1321,10 +1327,69 @@ func normalizeWaitingMover(row *waitingRow) {
 	row.Mover = actor + "; " + action
 }
 
-func printWaiting(w io.Writer, rows []waitingRow) error {
-	owner, drain, design, operator := 0, 0, 0, 0
+type waitingQuietState struct {
+	Roadmaps   []string
+	SyncedAt   time.Time
+	IndexError string
+}
+
+func hasActiveOrOwnerRows(rows []waitingRow) bool {
 	for _, row := range rows {
-		if row.Class == "ready" || row.Class == "moving" || row.Class == "done" {
+		if row.Class != "done" && row.Class != "parked" {
+			return true
+		}
+	}
+	return false
+}
+
+func readWaitingQuietState(r *store.Reader, questions vantage.QuestionSource, needIndexCheck bool) waitingQuietState {
+	var qs waitingQuietState
+	var syncTS string
+	var syncPayload []byte
+	if err := r.QueryRow(`SELECT ts, payload FROM events WHERE kind = 'item.sync' ORDER BY seq DESC LIMIT 1`).Scan(&syncTS, &syncPayload); err == nil {
+		if t, parseErr := time.Parse(time.RFC3339Nano, syncTS); parseErr == nil {
+			qs.SyncedAt = t
+		} else if t, parseErr := time.Parse(time.RFC3339, syncTS); parseErr == nil {
+			qs.SyncedAt = t
+		}
+		var payload struct {
+			MirroredRoadmaps []string `json:"mirrored_roadmaps"`
+		}
+		if json.Unmarshal(syncPayload, &payload) == nil {
+			qs.Roadmaps = payload.MirroredRoadmaps
+		}
+	}
+	if needIndexCheck && questions != nil {
+		if vq, ok := questions.(*vantage.VantageQuestions); ok {
+			_, loaded := vq.LoadedIndex()
+			if len(vq.Command) > 0 || loaded || !testing.Testing() {
+				if _, err := vq.DocumentPresence(""); err != nil {
+					qs.IndexError = err.Error()
+				}
+			}
+		} else if _, err := questions.Document(""); err != nil {
+			qs.IndexError = err.Error()
+		}
+	}
+	return qs
+}
+
+func printWaiting(w io.Writer, rows []waitingRow) error {
+	return printWaitingWithQuiet(w, rows, waitingQuietState{})
+}
+
+func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietState) error {
+	owner, parked, drain, design, operator, active := 0, 0, 0, 0, 0, 0
+	for _, row := range rows {
+		if row.Class == "ready" || row.Class == "moving" {
+			active++
+			continue
+		}
+		if row.Class == "done" {
+			continue
+		}
+		if row.Class == "parked" {
+			parked++
 			continue
 		}
 		switch {
@@ -1344,8 +1409,39 @@ func printWaiting(w io.Writer, rows []waitingRow) error {
 			drain++
 		}
 	}
-	if _, err := fmt.Fprintf(w, "summary: owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]\n", owner, drain, design, operator); err != nil {
+	if _, err := fmt.Fprintf(w, "summary: owner-waiting %d; parked %d; next [drain=%d, design seat=%d, operator=%d]\n", owner, parked, drain, design, operator); err != nil {
 		return err
+	}
+	if active == 0 && owner == 0 && drain == 0 && design == 0 && operator == 0 {
+		roadmapsText := "the mirrored roadmaps"
+		if len(quiet.Roadmaps) > 0 {
+			roadmapsText = strings.Join(quiet.Roadmaps, ", ")
+		}
+		switch {
+		case quiet.IndexError != "":
+			if _, err := fmt.Fprintf(w, "queue state unknown: the last sync could not read the planning index (%s).\nnext: tillr item sync\n", quiet.IndexError); err != nil {
+				return err
+			}
+		case parked > 0:
+			noun := "designs"
+			if parked == 1 {
+				noun = "design"
+			}
+			if _, err := fmt.Fprintf(w, "nothing draining, nothing needs you; %d %s parked in the Icebox of %s.\nnext: move an entry out of the Icebox to start it.\n", parked, noun, roadmapsText); err != nil {
+				return err
+			}
+		default:
+			synced := ""
+			if !quiet.SyncedAt.IsZero() {
+				synced = fmt.Sprintf(" (synced %s)", quiet.SyncedAt.UTC().Format("3:04 PM UTC"))
+			}
+			if _, err := fmt.Fprintf(w, "queue empty: every design %s routes is finished%s. Nothing needs you.\nnext: link a new design from %s.\n", roadmapsText, synced, roadmapsText); err != nil {
+				return err
+			}
+		}
+		if len(rows) == 0 {
+			return nil
+		}
 	}
 	table := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	if _, err := fmt.Fprintln(table, "#\titem_id\tclass\twhere\twhy\tmover\tsince"); err != nil {

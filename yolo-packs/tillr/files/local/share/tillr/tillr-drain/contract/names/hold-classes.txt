@@ -2,6 +2,7 @@ alarm
 moving
 needs a cause
 needs you
+parked
 ready
 waits on the loop
 waits on work

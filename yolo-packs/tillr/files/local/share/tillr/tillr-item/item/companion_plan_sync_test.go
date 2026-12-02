@@ -286,3 +286,35 @@ func TestSyncFrontmatterFreeDesignFinishesWhenItsPlanIsBuiltAndStamped(t *testin
 		t.Fatalf("changed design state = %q, want in-queue", st)
 	}
 }
+
+func TestCompanionPlanSyncReportsRoadmapsAndPlanCounts(t *testing.T) {
+	s := syncStore(t)
+	stages := map[string]string{"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+	idx := indexForStages(stages, map[string]string{
+		"docs/design/foo.md":      "DESIGN",
+		"docs/design/foo-plan.md": "DECIDED",
+		"docs/design/bar.md":      "DESIGN",
+		"docs/design/bar-plan.md": "SKETCH",
+	})
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [Foo](design/foo.md)\n- [Bar](design/bar.md)\n"),
+		doc("docs/design/foo.md", companionDesign),
+		doc("docs/design/foo-plan.md", companionPlanDoc("DECIDED", companionTasks)),
+		doc("docs/design/bar.md", "---\nstage: DESIGN\n---\n# Bar\n"),
+		doc("docs/design/bar-plan.md", companionPlanDoc("SKETCH", "")),
+	}
+	report := syncWithIndex(t, s, idx, syncAt, docs...)
+	if len(report.MirroredRoadmaps) != 1 || report.MirroredRoadmaps[0] != "docs/roadmap.md" {
+		t.Fatalf("MirroredRoadmaps = %v, want [docs/roadmap.md]", report.MirroredRoadmaps)
+	}
+	if report.CompanionPlansRead != 1 || report.CompanionPlansSkipped != 1 {
+		t.Fatalf("CompanionPlans read=%d skipped=%d, want 1/1", report.CompanionPlansRead, report.CompanionPlansSkipped)
+	}
+	text := item.SyncText(report, syncAt)
+	if !strings.Contains(text, "roadmaps: 1 (docs/roadmap.md)") {
+		t.Fatalf("SyncText missing roadmaps line:\n%s", text)
+	}
+	if !strings.Contains(text, "companion_plans: 1 DECIDED read, 1 SKETCH skipped") {
+		t.Fatalf("SyncText missing companion_plans line:\n%s", text)
+	}
+}

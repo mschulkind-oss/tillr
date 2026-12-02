@@ -15,17 +15,19 @@ import (
 // the design mirror's, the findings it refuses plans with, and the question waits each
 // imported task records.
 type companionResult struct {
-	creates    []designMirrorTransition
-	updates    []designMirrorTransition
-	closes     []designMirrorTransition
-	unchanged  []string
-	frozen     []SyncNote
-	findings   []SyncNote
-	skipped    []string
-	ids        []string
-	placements []sourcePlacement
-	parked     []string
-	unparked   []string
+	creates       []designMirrorTransition
+	updates       []designMirrorTransition
+	closes        []designMirrorTransition
+	unchanged     []string
+	frozen        []SyncNote
+	findings      []SyncNote
+	skipped       []string
+	ids           []string
+	placements    []sourcePlacement
+	parked        []string
+	unparked      []string
+	read          int
+	skippedSketch int
 	// waits maps every task's item id to its plan-declared waits; a task that waits on
 	// nothing is present with no refs, which releases it from the whole-document hold.
 	waits map[string][]QuestionRef
@@ -51,6 +53,9 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			return out, Externalf("index-unreadable: %v", err)
 		}
 		if planRole != vantage.StageRoleReady {
+			if planRole == vantage.StageRoleOpen || strings.EqualFold(designStage(planDoc.Content), "SKETCH") {
+				out.skippedSketch++
+			}
 			continue
 		}
 		parentRole, err := designRole(index, rd.byPath, parent)
@@ -60,6 +65,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		if parentRole != "" && parentRole != vantage.StageRoleOpen && parentRole != vantage.StageRoleReady {
 			continue
 		}
+		out.read++
 		plan := parseCompanionPlan(planDoc, parent, rd.byPath, &index)
 		if len(plan.findings) > 0 {
 			out.findings = append(out.findings, plan.findings...)

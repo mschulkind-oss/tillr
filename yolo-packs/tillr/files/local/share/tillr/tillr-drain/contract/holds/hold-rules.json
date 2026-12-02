@@ -289,9 +289,9 @@
   },
   {
     "reason": "icebox",
-    "class": "needs you",
+    "class": "parked",
     "where": "queue",
-    "mover": "move the design out of the roadmap Icebox, or close the item"
+    "mover": "owner; move the design out of the roadmap Icebox, or close the item"
   },
   {
     "reason": "idea-no-outcome",

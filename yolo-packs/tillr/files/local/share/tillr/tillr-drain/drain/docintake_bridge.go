@@ -102,6 +102,8 @@ var (
 	s1Holds                          = docintake.S1Holds
 )
 
+type iceboxEntry = docintake.IceboxEntry
+
 // Constants moved down to tools/tillr-drain/internal/drainmodel.
 const (
 	ReasonCompleteItemFault        = drainmodel.ReasonCompleteItemFault

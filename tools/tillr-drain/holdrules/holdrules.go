@@ -12,13 +12,13 @@ package holdrules
 
 import "strings"
 
-// Rule is how one reason is displayed: Class is one of "needs you", "waits on work",
-// "needs a cause", "ready", "moving" or "waits on the loop"; Where is the stage;
-// Mover is what clears it.
+// Rule is how one reason is displayed: Class is one of "alarm", "needs you",
+// "parked", "waits on work", "needs a cause", "ready", "moving" or "waits on the loop";
+// Where is the stage; Mover is what clears it.
 type Rule struct{ Class, Where, Mover string }
 
 // Classes lists the valid Rule.Class spellings.
-var Classes = []string{"alarm", "needs you", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"}
+var Classes = []string{"alarm", "needs you", "parked", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"}
 
 // Unknown is the rule for a recorded reason with no row.
 var Unknown = Rule{"needs a cause", "queue", "add a history rule for this recorded reason"}
@@ -129,7 +129,7 @@ var Rules = map[string]Rule{
 	"run-committed-not-ended":      {"needs you", "lane", "save the lane's commit under a ref, end the run, and retry the item"},
 	"prose-criteria-count":         {"needs you", "queue", "the owner; reconcile the original criteria"},
 	"awaits-rewrite":               {"waits on work", "queue", "the prose rewrite to land"},
-	"icebox":                       {"needs you", "queue", "move the design out of the roadmap Icebox, or close the item"},
+	"icebox":                       {"parked", "queue", "owner; move the design out of the roadmap Icebox, or close the item"},
 	"needs-companion-plan-slice":   {"needs you", "queue", "write the companion plan (<topic>-plan.md) with ### Task <local_id>: <Title> headings, then tillr drain clear-fault or tillr drain retry"},
 	"waits-on-pieces":              {"waits on work", "queue", "the design's companion-plan tasks to land or be answered"},
 	// History only: OQ-QM2 and OQ-QM3 were ruled by the owner on 2026-11-27.

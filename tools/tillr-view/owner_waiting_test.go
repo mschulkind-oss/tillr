@@ -36,7 +36,7 @@ func TestWaitingSummarySeparatesDocumentAnswersFromOtherNextActors(t *testing.T)
 	if err := printWaiting(&out, rows); err != nil {
 		t.Fatal(err)
 	}
-	want := "summary: owner-waiting 1; next [drain=1, design seat=1, operator=2]"
+	want := "summary: owner-waiting 1; parked 0; next [drain=1, design seat=1, operator=2]"
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("summary absent: %s", out.String())
 	}

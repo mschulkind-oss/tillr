@@ -96,9 +96,9 @@ func TestWaitingRetriedConflictStillNeedsYou(t *testing.T) {
 			if err := printWaiting(&text, []waitingRow{row}); err != nil {
 				t.Fatal(err)
 			}
-			want := "owner-waiting 1; next [drain=0, design seat=0, operator=0]"
+			want := "owner-waiting 1; parked 0; next [drain=0, design seat=0, operator=0]"
 			if tc.who == "operator" {
-				want = "owner-waiting 0; next [drain=0, design seat=0, operator=1]"
+				want = "owner-waiting 0; parked 0; next [drain=0, design seat=0, operator=1]"
 			}
 			if !strings.Contains(text.String(), want) {
 				t.Fatalf("want %q in CLI output: %s", want, text.String())

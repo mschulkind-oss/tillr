@@ -631,6 +631,22 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				d = namedWaitHold(def, obstacleHolds[it.ItemID], it.ItemID, *waiting, d.Attempt)
 			}
 		}
+		if d.Action == ActionHold && it.State == def.Blocked && waiting != nil && waiting.Reason == ReasonIcebox {
+			d.Reason = ReasonIcebox
+			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
+				d.Reason = fmt.Sprintf("icebox: %q in %s", entry.Title, entry.Roadmap)
+			}
+			d.DeferredBy = ""
+			d.From = "held"
+		} else if d.Action == ActionHold && strings.HasPrefix(it.ItemID, "item-design-") && isLoopWideHold(d.Reason) {
+			if docHold, ok := details.designDocHolds[it.ItemID]; ok {
+				d.Reason = docHold.Reason
+				d.QuestionID = docHold.QuestionID
+				d.QuestionRefs = docHold.QuestionRefs
+				d.DeferredBy = ""
+				d.From = "held"
+			}
+		}
 		class, where, mover := whyPresentation(d)
 		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
 		if d.Reason == ReasonNotDue && d.DueAt != nil {
@@ -640,6 +656,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 			row.Why = ReasonNotDue + ": " + detail
 			row.tableReason = row.Why
+		}
+		if d.Reason == ReasonIcebox || strings.HasPrefix(d.Reason, "icebox: ") {
+			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
+				row.Mover = fmt.Sprintf("owner; move %q out of the Icebox in %s", entry.Title, entry.Roadmap)
+			} else if title, roadmap, ok := parseIceboxReason(d.Reason); ok {
+				row.Mover = fmt.Sprintf("owner; move %q out of the Icebox in %s", title, roadmap)
+			}
 		}
 		if m, ok := partIndex[it.ItemID]; ok {
 			req := m.Part.Required != nil && *m.Part.Required
@@ -1241,6 +1264,8 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				}
 			} else if d.Reason == ReasonNotDue {
 				// Not-due items wait on the clock and are counted only in Summary.NotDue.
+			} else if row.Class == "parked" {
+				// Parked items count in neither drain nor owner-waiting.
 			} else if d.Reason == ReasonOwnerOnlyOwed || (row.ClassSource == "store" && row.Mover == "owner") {
 				answer.Summary.OwnerWaiting++
 			} else if liveWorker {
@@ -2553,9 +2578,53 @@ func applyQuestionHolds(r *store.Reader, questions QuestionSource, it itemRow, d
 				}
 			}
 			row.WaitingOn, row.Mover = waitingOn, "owner; answer "+strings.Join(refs, ", ")
+		} else if d.Reason == ReasonWaitsOnPieces {
+			var unfinished []string
+			for _, t := range design.Tasks {
+				if t.State != "landed" {
+					unfinished = append(unfinished, t.ItemID)
+				}
+			}
+			if len(unfinished) > 0 {
+				row.Mover = "drain; finish " + strings.Join(unfinished, ", ")
+			}
 		}
 	}
 	return nil
+}
+
+func isLoopWideHold(reason string) bool {
+	switch reason {
+	case ReasonTrunkBroken,
+		ReasonTrunkUnproved,
+		ReasonObstacleTrunk,
+		ReasonNoPolicy,
+		ReasonNoLane,
+		ReasonAgentLimit,
+		ReasonDeskCapacity,
+		ReasonDocumentDeskBusy,
+		ReasonWorktreeBound,
+		ReasonExclusiveActive,
+		ReasonExclusiveWaiting,
+		ReasonExclusiveBusy,
+		ReasonBackendClosed,
+		ReasonBackendWindow,
+		ReasonBackendMissing:
+		return true
+	}
+	return strings.HasPrefix(reason, ReasonRedCap+": ") || strings.HasPrefix(reason, ReasonBackendMissing+": ")
+}
+
+func parseIceboxReason(reason string) (title, roadmap string, ok bool) {
+	rest, has := strings.CutPrefix(reason, `icebox: "`)
+	if !has {
+		return "", "", false
+	}
+	idx := strings.LastIndex(rest, `" in `)
+	if idx < 0 {
+		return "", "", false
+	}
+	return rest[:idx], rest[idx+len(`" in `):], true
 }
 
 func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSummary, origins map[string]*item.DeferralOrigin) {

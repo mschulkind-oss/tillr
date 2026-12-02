@@ -31,4 +31,7 @@ func TestIceboxDetailResolvesToItsRule(t *testing.T) {
 	if got != Rules["icebox"] {
 		t.Fatalf("the detailed reason resolves to %+v, want the icebox rule", got)
 	}
+	if got.Class != "parked" || !strings.HasPrefix(got.Mover, "owner; move ") {
+		t.Fatalf("icebox rule = %+v, want class parked and mover owner; move ...", got)
+	}
 }

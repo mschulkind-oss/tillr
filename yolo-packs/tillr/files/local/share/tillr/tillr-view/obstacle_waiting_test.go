@@ -268,7 +268,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		if err := printWaiting(&out, rows); err != nil {
 			t.Fatal(err)
 		}
-		wantSummary := "summary: owner-waiting 2; next [drain=1, design seat=0, operator=3]"
+		wantSummary := "summary: owner-waiting 2; parked 0; next [drain=1, design seat=0, operator=3]"
 		if !strings.Contains(out.String(), wantSummary) {
 			t.Fatalf("%s summary mismatch:\ngot:\n%s\nwant substring: %s", mode, out.String(), wantSummary)
 		}

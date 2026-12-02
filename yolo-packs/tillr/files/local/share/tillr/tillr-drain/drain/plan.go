@@ -393,6 +393,8 @@ type planDetails struct {
 	pendingRewriteCalls map[string]item.RewriteCall
 	answeredRewriteRuns map[string]bool
 	pendingLeftUndone   map[string][]item.LeftUndoneEntry
+	iceboxDocs          map[string]iceboxEntry
+	designDocHolds      map[string]Decision
 }
 
 func planWithDetails(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, def definition.Definition, details *planDetails) ([]record.Envelope, error) {
@@ -1080,6 +1082,8 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		if details != nil {
 			details.retryLaneWait = p.retryLaneWait
 			details.workerLanes = p.workerLanes
+			details.iceboxDocs = p.iceboxDocs
+			details.designDocHolds = p.designDocumentHolds(items, root, def)
 		}
 		return decisions, nil
 	}
@@ -1378,6 +1382,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 	if err != nil {
 		return nil, nil, err
 	}
+	p.iceboxDocs = iceboxDocs
 	var iceboxSchema versionSchema
 	if len(iceboxDocs) > 0 {
 		if err := p.withReader(func(r *store.Reader) error {
@@ -1388,6 +1393,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			return nil, nil, readFailure(err)
 		}
 	}
+	p.iceboxSchema = iceboxSchema
 	decisions := make([]record.Envelope, 0, len(items))
 	var itemOrder map[string]int
 	for idx, item := range items {
@@ -2218,7 +2224,37 @@ type planner struct {
 	// Independent blocked waits take precedence over conflict routing and new launches.
 	waits map[string]item.WaitingOn
 	// escalated is each item's backend after a seat obstacle (seat_escalation.go).
-	escalated map[string]string
+	escalated    map[string]string
+	iceboxDocs   map[string]iceboxEntry
+	iceboxSchema versionSchema
+}
+
+func (p *planner) designDocumentHolds(items []itemRow, root string, def definition.Definition) map[string]Decision {
+	out := map[string]Decision{}
+	for _, it := range items {
+		if !strings.HasPrefix(it.ItemID, "item-design-") || p.finished(it.State) {
+			continue
+		}
+		if len(p.iceboxDocs) > 0 && holdEnabled(def, ReasonIcebox) {
+			var iceboxReason string
+			_ = p.withReader(func(r *store.Reader) error {
+				var err error
+				iceboxReason, err = checkIceboxHold(r, it, root, def.Ready, true, p.iceboxDocs, p.iceboxSchema)
+				return err
+			})
+			if iceboxReason != "" {
+				out[it.ItemID] = Decision{ItemID: it.ItemID, Action: ActionHold, Reason: iceboxReason, From: "held"}
+				continue
+			}
+		}
+		if it.State == def.Ready {
+			qs := p.questionState(it)
+			if qs.reason == ReasonQuestionOpen || qs.reason == ReasonQuestionsUnknown || qs.reason == ReasonWaitsOnPieces {
+				out[it.ItemID] = Decision{ItemID: it.ItemID, Action: ActionHold, Reason: qs.reason, QuestionID: qs.questionID, QuestionRefs: qs.questionRefs, From: "held"}
+			}
+		}
+	}
+	return out
 }
 
 // firstBackend is the item's first backend: its seat escalation's when it has one, else the
