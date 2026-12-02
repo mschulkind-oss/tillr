@@ -1,8 +1,8 @@
 ---
 title: "Drive all of tillr with any backend through scripted fakes"
-status: in-review
-stage: DESIGN
-stage-since: 2026-11-27
+status: accepted
+stage: DECIDED
+stage-since: 2026-12-02
 updated: 2026-12-02
 tags:
   - tillr
@@ -467,47 +467,15 @@ No scenario or fake test ever touches live credentials, external network hosts, 
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-SF1: Should the one-command throwaway scenario runner be a repository-internal developer command, or a public face on the installed `tillr` CLI?**
-
-   Creating and running a scripted throwaway world in one command can live either inside this repository's developer tooling or on the installed `tillr` dispatcher ([`tools/tillr-cli/main.go`](../../tools/tillr-cli/main.go)), which ships to external consumer workspaces and is governed by the stable command contract in [`tillr-separable-parts.md`](./tillr-separable-parts.md#21-the-stable-surface):
-
-   - **A — Keep it internal to this repository (`go run -C tools/tillr ./cmd/tillr-scenario ...` plus a `just tillr-scenario` recipe in `.justfile`).** Gives humans and lane workers one command to create, run, and inspect throwaway scenarios with the ordinary `tillr` read faces while keeping `tillr`'s public noun list (`store`, `item`, `land`, `drain`, `run`, `gate`, `view`, `watch`, `trace`, `notify`, `doctor`) strictly for production queue operations rather than self-test harnesses.
-   - **B — Expose it on the installed `tillr` CLI (`tillr scenario ...` / `tillr-scenario`, or `tillr drain scenario ...`).** Ships the scenario runner in `yolo-packs/tillr` (`just pack-sync`) so consumer repositories can also run scripted scenarios against their custom `definition.json` charters without checking out tillr's source tree, at the cost of adding a new binary/face to the public contract and `tillrdocs` `--help` suite.
-
-   <!-- vantage: question id=OQ-SF1 leaning="A — keep tillr-scenario as a repository-internal command (go run -C tools/tillr ./cmd/tillr-scenario and just tillr-scenario) so tillr's public CLI surface stays focused on operating queues while developers and lane workers still get a single command." -->
-
-   _Leaning:_ **A** — keep `tillr-scenario` as a repository-internal command (`go run -C tools/tillr ./cmd/tillr-scenario` and `just tillr-scenario`), leaving the installed `tillr` noun list untouched unless you also want external consumer repos to run scripted fake scenarios from an installed pack.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-SF2: In the repository gate, should all ten lifecycle scenarios run across all five adapters on every heavy proof, or should the full matrix run on active adapters (`native`, `pi`, `claude`) while `agy` and parked `muse` run dialect-honesty plus core smoke scenarios?**
-
-   All five adapter fakes (`native`, `pi`, `claude`, `agy`, `muse`) are built and kept honest by `DialectContract`, and `--backend all` runs any scenario across all five on demand. In the automated heavy gate, however, `muse` is parked in the roadmap's Icebox and both `agy` and `muse` are `footer` + `cannot-resume` adapters:
-
-   - **A — Run `DialectContract` honesty checks plus core smoke scenarios (`planned-build-happy`, `gate-refusal-and-repair`, `restart-mid-run`) on all five adapters, and run the full ten-scenario lifecycle matrix on active adapters (`native`, `pi`, `claude` + `mixed`), expanding to the full matrix on `agy` or `muse` whenever `tools/tillr-run/backends/{agy,muse}/` changes.** Keeps every fake honest and runnable against any scenario while saving ~40% of multi-process Git/SQLite drain invocations on unrelated heavy proofs.
-   - **B — Run every compatible scenario in the ten-scenario suite across all five adapters (`native`, `pi`, `claude`, `agy`, `muse`, and `mixed`) on every heavy proof.** Exercises every adapter against every lifecycle path unconditionally, at the cost of ~20 additional multi-run Git/SQLite loop executions when the heavy suite runs.
-
-   <!-- vantage: question id=OQ-SF2 leaning="A — run DialectContract honesty plus core smoke scenarios on all five adapters and run the full ten-scenario lifecycle matrix on active adapters (native, pi, claude, mixed) unless backends/agy or backends/muse changes." -->
-
-   _Leaning:_ **A** — run `DialectContract` honesty plus core smoke scenarios across all five adapters, and run the full ten-scenario lifecycle matrix on active adapters (`native`, `pi`, `claude`, `mixed`) unless `backends/agy/` or `backends/muse/` is touched.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Per [decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`), [`R-SF1`](#R-SF1) quotes the owner's dated words verbatim; [`D-SF1`](#D-SF1) through [`D-SF7`](#D-SF7) are designer's decisions written from the 2026-11-27 operator request and refreshed against `HEAD` (`67e32e5576fa`) on 2026-12-02, and the owner may overturn any of them. Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), open questions [`OQ-SF1`](#OQ-SF1) and [`OQ-SF2`](#OQ-SF2) hold only Slice 8 (`sf8`, operator CLI exposure) and Slice 9 (`sf9`, heavy-gate matrix policy for `agy` and `muse`); Slices 1 through 4 (`sf1`–`sf4`) are built, and Slices 5 through 7 (`sf5`–`sf7` in [`tillr-scripted-fakes-plan.md`](./tillr-scripted-fakes-plan.md)) build without waiting.
+Per [decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`), [`R-SF1`](#R-SF1) quotes the owner's dated words verbatim; [`D-SF1`](#D-SF1)–[`D-SF7`](#D-SF7) and [`OQ-SF1`](#OQ-SF1)–[`OQ-SF2`](#OQ-SF2) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard developer-tooling and test-matrix engineering) are designer's decisions that the owner may overturn, unblocking Slices 8–9 (`sf8`, `sf9`).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-SF1"></a>`R-SF1` | **Owner ruling:** *"I'd like to be able to drive all of this machinery, with any backend, entirely through fakes/mocks/whatever."* | 2026-11-27 | [§1.1](#11-owner-ruling-and-request-scope) | Partial (`sf1`–`sf4`: `47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`; `sf5`–`sf9` remain) |
+| <a id="OQ-SF1"></a>[`OQ-SF1`](#OQ-SF1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard developer-tooling engineering; owner may overturn).** Keep `tillr-scenario` as a repository-internal command (`go run -C tools/tillr ./cmd/tillr-scenario` and `just tillr-scenario`) rather than expanding the public installed `tillr` CLI noun list (Option A). | 2026-12-02, designer | [§3](#3-throwaway-repository-store-and-lane-root-in-one-command), [§8](#8-build-slices) | `sf8` unblocked |
+| <a id="OQ-SF2"></a>[`OQ-SF2`](#OQ-SF2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate test-matrix engineering; owner may overturn).** Run `DialectContract` honesty plus core smoke scenarios on all five adapters and the full ten-scenario lifecycle matrix on active adapters (`native`, `pi`, `claude`, `mixed`), expanding to `agy`/`muse` when `tools/tillr-run/backends/{agy,muse}/` changes (Option A). | 2026-12-02, designer | [§6](#6-keeping-fakes-honest-against-real-recorded-output), [§8](#8-build-slices) | `sf9` unblocked |
 | <a id="D-SF1"></a>`D-SF1` | **Designer's decision; the owner may overturn this.** Preserve `TILLR_NATIVE_MOCK_URL` and `LoopbackProvider`'s SSE wire schema in `tools/tillr-run/native/` verbatim so the landed `TestNativeBackendEndToEndWithFakeProvider` (`tools/tillr-drain/drain/native_e2e_test.go`) stays green, wire `TILLR_BEDROCK_MOCK_URL` directly in Slice 2, and promote `native_e2e_test.go`'s item and turns into the seed `planned-build-happy` and `gate-refusal-and-repair` scenario bundles in Slices 4 and 5. | 2026-11-30, designer | [§1.3](#13-folding-in-the-landed-native-end-to-end-test-without-rework) | Partial (`native_e2e_test.go`, `TILLR_BEDROCK_MOCK_URL` in `c7df7835`, `planned-build-happy` in `ec0b6e17`; `gate-refusal-and-repair` in `sf5`) |
 | <a id="D-SF2"></a>`D-SF2` | **Designer's decision; the owner may overturn this.** Script the model's side of a run once in a backend-neutral JSON `model.script` (`record_version: 1`) matching turn context (`seat`, `node`, `session_mode`, `invocation`, `turn`, prompt/tool-result substrings, `has_refusal`, `worktree_file_contains`) to canonical workspace actions (`read_file`, `write_file`, `edit_file`, `list_files`, `search_files`, `bash`, `report_progress`, `write_output`), abstract capability-lowered endings (`done`, `obstacle`, `no_change`, raw `footer`), and fault/control actions (`refusal`, `repeat_call`, `quota_window`, `pause_barrier`, `stall`, `crash`), failing closed on any unmatched turn. **Rejected:** per-backend raw JSONL scripts in scenarios. | 2026-11-27, designer | [§2.1](#21-why-scripting-model-decisions-per-turn-unifies-provider-fakes-and-cli-fakes), [§2.2](#22-the-modelscript-schema) | Yes (`c7df7835`) |
 | <a id="D-SF3"></a>`D-SF3` | **Designer's decision; the owner may overturn this.** Run every adapter's real `tools/tillr-run/backends/<name>/run-*` wrapper and Go helpers unmodified: sit `native`'s fake behind loopback HTTP (`TILLR_NATIVE_MOCK_URL` for `LoopbackProvider`, plus loopback-checked `TILLR_BEDROCK_MOCK_URL` and future `TILLR_COPILOT_MOCK_URL` for provider wire codecs); sit `pi`, `claude`, `agy`, and `muse` behind one shared Go `tillr-fake-harness` binary placed first on `PATH` (with an empty `TILLR_PI_BUILDS_DIR` directory for `pi` so `pi_resolve_harness` falls back to `PATH`, real `claude-landing` stdio MCP + `PreToolUse` hook execution + `--continue` probe handling and loopback `TILLR_CLAUDE_QUOTA_URL` for `claude`, `--effort`-less model IDs for `agy`, and `model-profile show` preflight support for `muse`). **Rejected:** replacing `backends-dir` with stub shell adapters. | 2026-11-30, designer | [§2.3](#23-where-the-fake-sits-for-each-adapter) | Yes (`c7df7835`, `9f691de9`; `TILLR_COPILOT_MOCK_URL` pending Copilot wire adapter) |

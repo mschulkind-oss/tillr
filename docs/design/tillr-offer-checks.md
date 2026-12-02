@@ -1,8 +1,9 @@
 ---
 title: "Declared cheap checks answer a worker inside its offer call before candidate intake"
-status: in-review
-stage: DESIGN
-stage-since: 2026-11-30
+status: accepted
+stage: DECIDED
+stage-since: 2026-12-02
+updated: 2026-12-02
 tags:
   - tillr
   - gate
@@ -320,23 +321,4 @@ Build waits until the owner rules [`OQ-OCH1`](#OQ-OCH1) and the planner complete
 | <a id="D-OCH2"></a>`D-OCH2` | Designer's decision; the owner may overturn this. When `tillr-gate checks --offer` classifies as `fail`, `tillr-run` leaves `landing-offer.json` unwritten and returns the check IDs, commands, and bounded output (`30,000` chars inline + scratch log path) immediately in the active session (`isError: true` on `pi` and `native`, `PreToolUse` `deny` on Claude Code, stop-hook continuation on `footer`), short-circuiting repeated `land` calls on the identical `HEAD` SHA via `offer_refused` in `landing-state.json`; when `tillr-gate` classifies as `unknown` for reasons outside `.tillr.toml` / `<checks_dir>/` edits in `base..head`, let the offer park for the drain's existing machinery/stall holds ([Landing Principle §8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which)). | 2026-11-30 | [Section 4.3](#43-how-a-failure-reaches-the-worker-across-harnesses-d-och2), [Section 4.4](#44-could-not-judge-never-convicts-the-workers-commit) | No |
 | <a id="D-OCH3"></a>`D-OCH3` | Designer's decision; the owner may overturn this. Record pre-candidate offer-check failures by appending `offer-checks.jsonl` in the run's scratch directory and ingesting each line in `tillr-run exec` (`workerRecords.observeOfferChecks`) as `run.offer-check` (`owner = "run"`), emitting zero `call.offered`, `gate.started`, `gate.verdict`, or `drain.refusal` (`step = "gate"`) events so `itemProgress.GateRefusals` stays `0` and `tillr drain retry` never requires `--acknowledge gate-failed`. | 2026-11-30 | [Section 5](#5-recording-a-pre-candidate-failure-without-counting-a-gate-refusal) | No |
 | <a id="D-OCH4"></a>`D-OCH4` | Designer's decision; the owner may overturn this. Pin the end-to-end invariant in `TestFailingOfferCheckReturnsInSameSessionWithoutStartingGate` (`tools/tillr-drain/drain/offer_check_test.go`), proving in a single worker session (`RunsStarted == 1`) that commit `C1` fails an offer check inside `land` with `landing-offer.json` absent and zero gate invocations, `C2` amends and lands in the same session reusing the cached tree fingerprint, `GateRefusals == 0`, and `run.offer-check` records `C1`. | 2026-11-30 | [Section 6](#6-verification-and-the-named-end-to-end-test) | No |
-
----
-
-## Open Questions
-
-1. 💬 **OQ-OCH1: How should a repository's check files in `[gate] checks_dir` declare which cheap checks run immediately when a worker offers a commit?**
-
-   An operator maintaining a repository has seconds-long lint tests (such as package-boundary or architecture rules) alongside multi-minute test suites. When a worker calls `land`, `tillr` will now run cheap checks right inside that tool call before accepting the commit as a candidate. Today all `16` fast checks in `tillr` already fill the `9,000 ms` whole-repository fast-tier cap, so a `2,500 ms` path-scoped check like `TestArchitecture` cannot simply be marked `tier: "fast"` without either changing the cap rule or adding an `"offer"` field.
-
-   - **A — Run all `tier: "fast"` checks, with no new field.** Every `tier: "fast"` check touching changed paths (including `go-build` and `documents`) runs inside `land`, and the `9,000 ms` cap counts only whole-tree fast checks so path-scoped fast checks fit; repositories cannot keep a fast check gate-only.
-   - **B — Opt in with `"offer": true` on each chosen check (default `false`).** Only declarations setting `"offer": true` (capped at `10,000 ms` each) run inside `land`; existing fast checks stay gate-only until edited.
-   - **C — Run `tier: "fast"` checks by default, with optional `"offer": true | false` overrides.** Existing fast checks run inside `land` automatically, slower fast checks can opt out with `"offer": false`, and path-scoped seconds-long checks outside the `9,000 ms` cap opt in with `"offer": true` (`budget_ms <= 10000`).
-
-   <!-- vantage: question id=OQ-OCH1 leaning="C (Run tier: fast checks by default, with optional offer: true | false overrides) — every repository gets its existing fast checks inside land with zero declaration edits, while path-scoped multi-second lint tests like TestArchitecture opt in without breaking the 9,000 ms unconditional fast-tier cap and slower fast checks can opt out." -->
-
-   _Leaning:_ C (Run `tier: "fast"` checks by default, with optional `"offer": true | false` overrides) — every repository gets its existing fast checks inside `land` with zero declaration edits, while path-scoped multi-second lint tests like `TestArchitecture` opt in without breaking the `9,000 ms` unconditional fast-tier cap and slower fast checks can opt out.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+| <a id="OQ-OCH1"></a>[`OQ-OCH1`](#OQ-OCH1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard convention-over-configuration gate engineering; owner may overturn).** Run `tier: "fast"` checks inside `land` by default, with optional `"offer": true | false` overrides (`budget_ms <= 10000`) for opt-in path-scoped lint checks or opt-outs (Option C). | 2026-12-02, designer | [Section 4.1](#41-division-of-responsibility-d-och1) | No |

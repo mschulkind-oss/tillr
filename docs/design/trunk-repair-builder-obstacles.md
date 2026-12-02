@@ -1,7 +1,7 @@
 ---
 title: "What a builder does on a trunk-repair task when the task text is wrong or the base is red"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -30,7 +30,7 @@ vantage:
 
 **Why it matters.** Across four trunk-recovery tasks measured on 2026-12-01, builders with most named tests already passing stopped to dispute the task text at 104–140 minutes per dispute, three raised `OBSTACLE: trunk` (which the loop sent to `design`), one ran `git checkout -- .` before parking and lost three fixed tests, one task waited 100 minutes in line behind serialized conflict answers, and three of four conflict answers bounced back for one invented function name each.
 
-**The shape.** Five mechanisms: explicit `trunk_repair` item metadata and brief rules ([Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2)), routing all workflow/parallel blocked obstacles through `routeObstacle` so `trunk` returns to the builder ([Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3)), a no-reset rule paired with mandatory pre-park work preservation ([Section 5](#5-preserving-uncommitted-work-and-forbidding-pre-obstacle-resets-d-trb4)), partial-pass verifier acceptance ([Section 6](#6-accepting-partial-pass-commits-on-trunk-repair-tasks-d-trb5)), and two owner questions on in-place symbol correction and conflict-answer concurrency ([Section 7](#7-open-questions)).
+**The shape.** Five mechanisms: explicit `trunk_repair` item metadata and brief rules ([Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2)), routing all workflow/parallel blocked obstacles through `routeObstacle` so `trunk` returns to the builder ([Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3)), a no-reset rule paired with mandatory pre-park work preservation ([Section 5](#5-preserving-uncommitted-work-and-forbidding-pre-obstacle-resets-d-trb4)), partial-pass verifier acceptance ([Section 6](#6-accepting-partial-pass-commits-on-trunk-repair-tasks-d-trb5)), and in-place symbol correction / serialization choices recorded in the [Decision Ledger](#decision-ledger).
 
 **Cost.** One new boolean item attribute (`trunk_repair`), brief and verifier prompt updates, and wiring `routeObstacle` into workflow and parallel settlement paths. No new workflow stage or attempt counter is added.
 
@@ -164,35 +164,7 @@ Committing what passes only works if the workflow verifier (`verify` stage) does
 
 ---
 
-## 7. Open questions
-
-Two questions from the 2026-12-01 operator request touch authority and concurrency boundaries that only the owner can settle:
-
-1. 💬 **OQ-TRB1: May `conflict-answer@v1`'s read-only `check` stage emit mechanical symbol-name corrections that `tillr-drain` applies before gating?**
-
-   <!-- vantage: question id=OQ-TRB1 leaning="Allow bounded mechanical corrections for unambiguous wrong-symbol-or-type mismatches only, applied by tillr-drain on the candidate's changed docs/ files while keeping review read-only." -->
-
-   Three of four measured conflict answers bounced back to `design` solely for one invented function name each. Keeping `check` read-only on `review` ([`OQ-RJ4`](./tillr-review-rules.md#decision-ledger)), `check` could emit an optional `corrections` list in `artifacts/verdict` when every finding is a single unambiguous `wrong-symbol-or-type` substitution with an exact unique match in the diff and a live symbol at `head_sha`. `tillr-drain` would apply those text replacements mechanically as a fixup commit on the changed `docs/` files and proceed to the gate; any structural or ambiguous contradiction still returns to `design`. Alternatively, keep `check` purely reporting and continue bouncing every contradiction to `design`.
-
-   _Leaning:_ Allow bounded mechanical corrections for unambiguous wrong-symbol-or-type mismatches only, applied by tillr-drain on the candidate's changed docs/ files while keeping review read-only.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TRB2: May concurrent `conflict-design` answers targeting distinct item blocks in one companion plan run in parallel?**
-
-   <!-- vantage: question id=OQ-TRB2 leaning="Keep file-level serialization for now and let the trunk-repair obstacle contract eliminate the unnecessary disputes first; revisit block-level concurrency only if multi-conflict queues recur." -->
-
-   On 2026-12-01, four recovery tasks sharing one companion plan serialized in `planner.staticClaims` (`ConflictDocPaths` claims whole `.md` files under [`D-SPS3`](./tillr-shared-path-serialization.md#D-SPS3)), so one task waited 100 minutes in line. **Option A** keeps whole-file serialization, relying on [Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2) and [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) to eliminate unnecessary disputes from trunk-repair tasks. **Option B** keys `ConflictDocPaths` / `planner.staticClaims` on `<file>#<anchor>` for `conflict-design` runs whose `BodyRef` anchors differ, letting `Trunk.Squash` ([§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch)) merge disjoint hunks and routing rare collisions to `conflictFix`.
-
-   _Leaning:_ Keep file-level serialization for now and let the trunk-repair obstacle contract eliminate the unnecessary disputes first; revisit block-level concurrency only if multi-conflict queues recur.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
-## 8. Follow-up build items
+## 7. Follow-up build items
 
 Each slice below is placed as a task in [`trunk-repair-builder-obstacles-plan.md`](./trunk-repair-builder-obstacles-plan.md), scoped for a single worker, independently verifiable with targeted unit/integration tests, and respects `TestArchitecture` (no new domain `.go` file in `tools/tillr-drain/drain/`) and `just pack-sync`:
 
@@ -223,3 +195,5 @@ Every `D-TRB*` row below is a **designer's decision** from the 2026-12-01 operat
 | <a id="D-TRB3"></a>[`D-TRB3`](#D-TRB3) | **Designer's decision (from operator request, the owner may overturn this):** Route all workflow and parallel `RESULT: blocked` reports through `routeObstacle` before `reportedBlock`, and return `OBSTACLE: trunk` on any trunk-repair task (`IsTrunkFixer` or `trunk_repair`) back to the builder via uncounted `RefusalNoOp` (escalating only an identical repeat to `owner`, never `design`). Rejected: routing `OBSTACLE: trunk` to `design` or holding a filed trunk-repair request on an obstacle hold. | 2026-12-01 | [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) | — |
 | <a id="D-TRB4"></a>[`D-TRB4`](#D-TRB4) | **Designer's decision (from operator request, the owner may overturn this):** Forbid destructive worktree resets (`git checkout -- .`, `git restore .`, `git reset --hard`, `git clean`) before raising an obstacle in `ObstacleContract`, brief templates, and `tools/tillr-drain/README.md`, and require every park/blocked exit path to preserve uncommitted work via `abandonFromBase` / `PreserveWorkFromBase` before any lane reset (retaining the lane intact on same-session returns). Rejected: banning `git checkout` in the lane shim during normal editing. | 2026-12-01 | [Section 5](#5-preserving-uncommitted-work-and-forbidding-pre-obstacle-resets-d-trb4) | — |
 | <a id="D-TRB5"></a>[`D-TRB5`](#D-TRB5) | **Designer's decision (from operator request, the owner may overturn this):** Allow `verify` on trunk-repair tasks to pass a partial-pass commit that fixes a non-empty subset of failing tests with zero regressions and accounts for every unmet named test in `REMAINING-TESTS:`, recording remaining tests on the run/landing report for follow-up. Rejected: refusing passing trunk-repair fixes because a secondary test in the task text remained unmet. | 2026-12-01 | [Section 6](#6-accepting-partial-pass-commits-on-trunk-repair-tasks-d-trb5) | — |
+| <a id="OQ-TRB1"></a>[`OQ-TRB1`](#OQ-TRB1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard conflict-check engineering; owner may overturn).** Allow `conflict-answer@v1`'s read-only `check` stage to emit bounded mechanical `wrong-symbol-or-type` substitutions applied by `tillr-drain` on the candidate's changed `docs/` files while keeping review read-only. | 2026-12-02, designer | [Section 7](#7-follow-up-build-items) | `trb5` unblocked |
+| <a id="OQ-TRB2"></a>[`OQ-TRB2`](#OQ-TRB2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard serialization engineering; owner may overturn).** Keep whole-file serialization for `conflict-design` answers for now and let the trunk-repair obstacle contract eliminate unnecessary disputes first (Option A; `trb6` deferred). | 2026-12-02, designer | [Section 7](#7-follow-up-build-items) | `trb6` deferred |

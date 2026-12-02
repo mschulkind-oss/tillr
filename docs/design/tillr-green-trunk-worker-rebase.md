@@ -1,7 +1,8 @@
 ---
 title: "Tell a running worker when the trunk goes green, and let it rebase before landing"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -337,7 +338,7 @@ The companion plan [`tillr-green-trunk-worker-rebase-plan.md`](./tillr-green-tru
 
 ## Decision Ledger
 
-`D-WR1` through `D-WR8` are the designer's proposals from a filed request; none is an owner ruling, and the owner may overturn any of them. Choices that belong to the owner are open in [OQ-WR1](#OQ-WR1) through [OQ-WR3](#OQ-WR3). The Built column is read from the tree.
+`D-WR1` through `D-WR8` and [`OQ-WR1`](#OQ-WR1)–[`OQ-WR3`](#OQ-WR3) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard worker-rebase engineering) are the designer's proposals from a filed request; the owner may overturn any of them. The Built column is read from the tree.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
@@ -349,54 +350,6 @@ The companion plan [`tillr-green-trunk-worker-rebase-plan.md`](./tillr-green-tru
 | <a id="D-WR6"></a>`D-WR6` | **Designer's proposal; the owner may overturn this.** Update `NodeBaseSHA` alongside `ItemBaseSHA` on sequential multi-node rebases (staging `NodeBaseSHA = Ck'` between nodes, and mapping `Ck -> Ck'` via a scratch `post-rewrite` hook mid-node without touching `.git/refs/`), and forbid independent mid-fan-out rebases on parallel writer checkouts (`D-GP16`). **Rejected:** rewriting prior node commits without updating `NodeBaseSHA`, which breaks per-node `write_scope` fence checks. | 2026-11-25, updated 2026-11-30 | [Section 5.2](#52-multi-node-workflows-nodebasesha-and-concurrent-writers-d-wr6) | No |
 | <a id="D-WR7"></a>`D-WR7` | **Designer's proposal; the owner may overturn this.** Apply green-advance and check-repair rebases strictly **before** a candidate's pre-merge gate runs, so `tillr-gate` runs once on `(target_sha, new_head)` and writes one `gate.verdict` binding `(target_sha, new_head^{tree})` for `tillr-land`; never rebase an in-flight or already-gated candidate. **Rejected:** re-gating a candidate that already holds a passing `gate.verdict`, which violates [Landing Principle 3](./landing-principles.md#3-gate-what-will-be-the-tip-once). | 2026-11-25 | [Section 5.3](#53-gate-verdict-binding-gateverdict-and-toolstillr-land-d-wr7) | No |
 | <a id="D-WR8"></a>`D-WR8` | **Designer's proposal; the owner may overturn this.** On an in-run rebase conflict, abort cleanly (`git rebase --abort` + restore `HEAD` and autostash) and let the worker choose between finishing on `effective_base` or reconciling onto `target_sha` (`--reconcile`); on a between-node or pre-gate loop rebase conflict, abort, pin the pre-rebase head at `refs/tillr/runs/<run_id>`, and return `ANSWER: conflict` to the authoring worker session on `target_sha` uncounted, restarting cleanly on `conflictEndingKey` repeat (`restartConflicted`) or escalating to `design` on `obstacle(kind: "definition")`. | 2026-11-25, updated 2026-11-30 | [Section 6](#6-what-happens-when-the-rebase-conflicts) | No |
-
----
-
-## Open Questions
-
-1. 💬 **OQ-WR1: Which trunk updates should notify a running worker and offer a rebase?**
-
-   Because new workers start directly from the latest trunk commit, a worker can begin on a commit that has not yet passed the full test suite or that already carries a broken check. While that worker is busy, an automatic revert or a dedicated trunk-repair task can fix the broken check on the trunk minutes before the full test suite finishes proving the fix. Notifying too early risks moving a worker onto an unproved commit, while notifying on every normal landing would interrupt healthy workers every time a sibling task merges.
-
-   - **A — Notify on both proved repairs and fast check fixes.** Workers on a healthy or quietly proved base hear nothing. A worker whose starting commit had a broken check gets one rebase offer as soon as a revert or repair task fixes that check on the trunk, or once the full test suite proves a commit past the repair.
-   - **B — Notify only after the full test suite proves the repair.** A worker never rebases onto a repair commit that has not yet passed every heavy check, though a blocked worker must wait through the full proof run before receiving the offer.
-   - **C — Notify whenever the proved green pointer moves forward.** Long-running workers stay close to the latest proved commit even on a healthy trunk, at the cost of interrupting every active worker and invalidating local test caches as sibling tasks land.
-
-   <!-- vantage: question id=OQ-WR1 leaning="A (Notify on both proved repairs and fast check fixes) — It unblocks a worker stuck on a broken base as soon as the failing check is fixed on the trunk, while leaving healthy workers undisturbed as trunk traffic grows." -->
-
-   _Leaning:_ A (Notify on both proved repairs and fast check fixes) — It unblocks a worker stuck on a broken base as soon as the failing check is fixed on the trunk, while leaving healthy workers undisturbed as trunk traffic grows.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-WR2: Should a running worker be able to rebase mid-task, or should only the loop rebase between steps?**
-
-   If a worker runs a raw git rebase on its own today, the system's recorded starting commit falls out of sync, causing the landing gate to judge unrelated sibling changes and risk false merge conflicts. Moving a worker's branch safely therefore requires either a guarded rebase tool that updates the recorded starting commit, or waiting until the loop transitions between workflow steps and before the gate.
-
-   - **A — Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps.** An interactive worker can rebase right away when a broken starting commit blocks its own build or tests, while non-interactive workers and unaffected runs still catch up automatically before the gate.
-   - **B — Rebase only between workflow steps and before the gate.** Mid-task notices tell the worker which trunk failures were fixed so it stops debugging them, without rewriting its branch mid-run; a single-step worker whose own tests fail on the broken base must wait until after it offers its work.
-   - **C — Pause interactive workers, rebase from the loop, and resume them.** The loop owns every branch rewrite, at the cost of stopping background shell tasks, restarting the worker process, and leaving non-pausable harnesses without mid-task rebasing.
-
-   <!-- vantage: question id=OQ-WR2 leaning="A (Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps) — It directly lets a worker rebase while working through a safe boundary, with automatic fallback for runs or harnesses that never call it." -->
-
-   _Leaning:_ A (Offer an opt-in rebase tool mid-task, plus automatic loop rebase between steps) — It directly lets a worker rebase while working through a safe boundary, with automatic fallback for runs or harnesses that never call it.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-WR3: Should taking in a repaired trunk commit use a linear rebase or a merge commit?**
-
-   An earlier graph design proposed merging the latest trunk into the item branch before every workflow step, whereas the existing repair helpers and landing gate expect a linear history starting from a single recorded base commit. Choosing between rebasing and merging determines whether every gate check and landing step can continue comparing one linear commit range or must learn to filter out merged trunk history.
-
-   - **A — Rebase linearly onto the repaired commit and advance the recorded base.** The branch stays linear and contains only the item's own commits, so every existing gate check and squash merge works unchanged without judging unrelated trunk history.
-   - **B — Merge the repaired trunk commit into the branch without rewriting earlier commits.** Existing commit hashes on multi-step branches stay intact, but every gate check, scope check, and squash merge must be updated to ignore merged trunk ancestry.
-
-   <!-- vantage: question id=OQ-WR3 leaning="A (Rebase linearly onto the repaired commit and advance the recorded base) — It matches the owner's rebase prompt, the existing repair helpers, and the linear commit range that every gate check expects." -->
-
-   _Leaning:_ A (Rebase linearly onto the repaired commit and advance the recorded base) — It matches the owner's rebase prompt, the existing repair helpers, and the linear commit range that every gate check expects.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+| <a id="OQ-WR1"></a>[`OQ-WR1`](#OQ-WR1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard worker-rebase engineering; owner may overturn).** Notify workers on an unproved/red base on both proved repairs and fast check fixes while leaving healthy workers undisturbed (Option A). | 2026-12-02, designer | [Section 2](#2-which-trunk-events-notify-a-running-worker) | No |
+| <a id="OQ-WR2"></a>[`OQ-WR2`](#OQ-WR2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard worker-rebase engineering; owner may overturn).** Offer an opt-in guarded `lane-rebase` tool mid-task plus automatic loop rebase between steps and before the gate (Option A). | 2026-12-02, designer | [Section 4.2](#42-the-three-options-for-who-performs-the-rebase-oq-wr2) | No |
+| <a id="OQ-WR3"></a>[`OQ-WR3`](#OQ-WR3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard git/gate engineering; owner may overturn).** Rebase linearly onto the repaired trunk commit and advance the recorded base rather than creating a merge commit (Option A). | 2026-12-02, designer | [Section 5](#5-what-base_sha-nodebasesha-and-gateverdict-become-after-a-rebase) | No |

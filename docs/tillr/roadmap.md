@@ -261,10 +261,9 @@ Third by rule 2: each of these is a place where a red check costs more than the 
   overturn). Tasks `fgs1` through `fgs5` wait on no open question.
 
 - **Declared cheap checks that answer a worker inside its offer call before candidate intake**
-  ([design](../design/tillr-offer-checks.md)). Builds wait on
-  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) to settle whether offer checks use existing
-  `tier: "fast"` declarations alone, an explicit `"offer": true` opt-in field, or `tier: "fast"` by
-  default with `"offer": true | false` overrides.
+  ([design](../design/tillr-offer-checks.md)). Settled under
+  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) (pruned under the open-question gate:
+  `tier: "fast"` by default with optional `"offer": true | false` overrides).
 
 - **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
   ([design](../design/tillr-owed-live-proof.md),
@@ -413,11 +412,10 @@ person who did not need to be asked.
   [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
 
 - **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
-  ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb4` wait on no
-  open question; mechanical symbol-name corrections in `conflict-answer@v1` and disjoint-block
-  concurrency for `conflict-design` answers wait on
-  [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
-  [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
+  ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb5` are
+  unblocked after [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
+  [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2) were pruned under the
+  open-question gate (`trb6` deferred).
 
 - **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
   ([design](../design/tillr-trunk-conflict-cost.md),

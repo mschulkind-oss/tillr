@@ -1,11 +1,11 @@
 ---
 title: "tillr watches the hosted CI run of each commit it publishes and acts on the result inside tillr"
-status: in-review
-stage: DESIGN
-updated: 2026-11-30
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags: [tillr, drain, watch, ci, triage, design]
-summary: "Design for publication-driven, host-neutral CI watching in tillr-drain, per-commit drain.ci-run store events and scrubbed failure logs, deduplicated failure alerts routed to the triage seat without reverting or holding proved commits, multi-target trunk and fork observation, and five build slices. Companion plan sequences unheld Slices 1 to 3 while Slices 4 and 5 wait on OQ-CI1, OQ-CI2 and OQ-CI3."
-next: "Rule OQ-CI1, OQ-CI2 and OQ-CI3; companion plan tillr-hosted-ci-watch-plan.md sequences unheld Slices 1 to 3 now while holding Slices 4 and 5 on those rulings."
+summary: "Design for publication-driven, host-neutral CI watching in tillr-drain, per-commit drain.ci-run store events and scrubbed failure logs, deduplicated failure alerts routed to the triage seat without reverting or holding proved commits, multi-target trunk and fork observation, and five build slices. All slices are unblocked after OQ-CI1–OQ-CI3 were pruned under the open-question gate."
+next: "Build the remaining slices in tillr-hosted-ci-watch-plan.md (OQ-CI1–OQ-CI3 pruned under the open-question gate as standard CI-watch engineering; owner may overturn any row)."
 depends-on:
   - landing-principles.md
   - tillr-per-step-question-holds.md
@@ -33,9 +33,9 @@ vantage:
 
 **Cost.** Zero child commands and zero store writes when every published commit has settled; one command poll per active polling interval while a published commit's workflow run is in flight; one SQLite event per completed run; and at most one `scout`-tier `triage` run and one repair item per distinct `failure_signature`.
 
-**Start at** [§2](#2-which-program-watches-how-it-learns-a-runs-result-and-what-it-records), [§3](#3-what-a-hosted-failure-means-and-what-it-does) and [Open Questions](#open-questions).
+**Start at** [§2](#2-which-program-watches-how-it-learns-a-runs-result-and-what-it-records), [§3](#3-what-a-hosted-failure-means-and-what-it-does) and [Decision Ledger](#decision-ledger).
 
-**Needs your ruling:** [OQ-CI1](#OQ-CI1), [OQ-CI2](#OQ-CI2), [OQ-CI3](#OQ-CI3) (`D-CI1` through `D-CI10` in the [Decision Ledger](#decision-ledger) and the task breakdown in [`tillr-hosted-ci-watch-plan.md`](./tillr-hosted-ci-watch-plan.md) are the designer's decisions, which the owner may overturn).
+**Settled under the open-question gate:** [OQ-CI1](#OQ-CI1), [OQ-CI2](#OQ-CI2), and [OQ-CI3](#OQ-CI3) are recorded alongside `D-CI1` through `D-CI10` in the [Decision Ledger](#decision-ledger) as designer's decisions that the owner may overturn.
 
 **Reads with:** [landing principles](./landing-principles.md), [per-step question holds](./tillr-per-step-question-holds.md), [the companion build plan](./tillr-hosted-ci-watch-plan.md), [the tillr-watch design](./tillr-watch.md), [the alert investigation and outcome workflow](./tillr-watch-alert-workflow.md), [the alert triage seat](./tillr-alert-triage-seat.md), [the general agent watch design](./general-agent-watch.md), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), [the gate reference](../reference/gate.md), [the restart reference](../reference/tillr-restart.md), and [refused pushes](../reference/tillr-refused-push.md).
 
@@ -249,55 +249,9 @@ Following [Landing Principle §15](./landing-principles.md#15-land-the-smallest-
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-CI1: When hosted CI fails on a published commit that passed the local after-merge proof, does local proof remain the sole authority for `"green"` and automatic publishing, or may a red hosted run hold publishing?**
-
-   Today `refs/tillr/green` means the last trunk commit whose local after-merge proof passed ([`D-GR5`](../reference/gate.md#D-GR5)), `push.what = "green"` pushes `refs/tillr/green` ([`D-RT10`](../reference/tillr-restart.md#why-its-this-way)), and neither local proof redness nor watch alerts cap landings ([`OQ-GR1`](../reference/gate.md#OQ-GR1), [`D-TW2`](./tillr-watch.md#D-TW2)). Allowing hosted CI to hold pushes or block `refs/tillr/green` / `tillr-roll` would redefine what `"green"` means — and holding trunk pushes while hosted CI is red would prevent `tillr-drain` from automatically pushing the repair commit that turns hosted CI green again.
-
-   - **Option A:** Local proof stays the sole authority for `refs/tillr/green`, binary rolls, and automatic pushes. The CI watcher never reverts a commit and never holds lanes, landings, rolls, or pushes; it records `drain.ci-run` and triggers repair/escalation inside `tillr`.
-   - **Option B:** Never revert and never hold trunk pushes (so repairs can still be pushed to verify on CI), while adding an opt-in per-target `hold_roll_on_red_ci = true` (off by default) that pauses local `tillr-roll` / fork pin rolls while that target's latest completed CI run is red.
-   - **Option C:** Add a new `push.what = "ci-green"` / push-hold mode that blocks further pushes or advances a separate `refs/tillr/ci-green` ref only after hosted CI passes, accepting remote runner latency in the publication loop and requiring an exemption path to push CI-fix commits.
-
-   <!-- vantage: question id=OQ-CI1 leaning="A — local proof is fast, deterministic and owned by the repository; hosted CI failures after a green local proof are environment discrepancies to fix forward (and fold back into local gate checks where possible), whereas holding pushes deadlocks remote verification of the fix." -->
-   _Leaning:_ A — local proof is fast, deterministic and owned by the repository; hosted CI failures after a green local proof are environment discrepancies to fix forward (and fold back into local gate checks where possible), whereas holding pushes deadlocks remote verification of the fix.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-CI2: Should a distinct hosted CI failure route through `tillr-watch` to the `triage` seat, or should `tillr-drain` also/instead file a repair request mechanically without a `triage` turn?**
-
-   The `triage` seat (`scout` tier, read-only, landed through `25ceb253`) already claims unsettled `receiver = "triage"` episodes, inspects logs and open items, files or links one deduplicated `fix-fault` request (`--dedup-key`), and escalates external faults without spending a `build` lane. Alternatively, `tillr-drain` could mechanically file a `request` item on every new `failure_signature` without spending a `scout` turn, at the cost of dispatching a full code-writing `build` lane whenever hosted CI fails from an external runner outage, network flake, or billing limit.
-
-   - **Option A:** Route `ci-run-failed` to `receiver = "triage"`. `SeatTriage` inspects the scrubbed log and open items once per distinct `failure_signature`, files or links one deduplicated `fix-fault` item for repository/workflow/gate-parity defects, and escalates external runner/credential outages to `operator-session` or `owner`.
-   - **Option B:** Have `tillr-drain` mechanically file one deduplicated `request` item per distinct `failure_signature` immediately on `drain.ci-run` failure (and pre-settle the `ci-run-failed` episode against that item), skipping `SeatTriage` even when the failure may be an external host outage.
-   - **Option C:** Make failure action configurable per `[[ci.target]]` (`on_failure = "triage" | "file-request" | "alert-only"`, defaulting to `"triage"`).
-
-   <!-- vantage: question id=OQ-CI2 leaning="A — one cheap scout-tier triage turn per distinct failure signature prevents external GitHub/runner outages from dispatching full build lanes, links existing open items cleanly, and reuses the alert-triage and silence machinery already built." -->
-   _Leaning:_ A — one cheap scout-tier triage turn per distinct failure signature prevents external GitHub/runner outages from dispatching full build lanes, links existing open items cleanly, and reuses the alert-triage and silence machinery already built.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-CI3: Should repair items filed for hosted CI failures enter the queue at express priority or ordinary priority?**
-
-   Under [the operator-decisions design §6](./operator-decisions-inside-tillr.md#6-what-is-the-owners), moving an item ahead of ordinary queued work when no queued item is `blocked_by` it is an ordering policy choice that belongs to the owner. Because local proof is green ([`OQ-CI1`](#OQ-CI1) Option A), no local item is `blocked_by` a red hosted workflow — yet every push to `main` (or the owned fork) continues to fail publicly on the host until the discrepancy lands and is pushed.
-
-   - **Option A:** File hosted-CI repair requests as `--express` (scheduling ahead of ordinary queued work in their own `<lane-root>/<item-id>/worktree` outside the ordinary running-agent limit), so public CI returns to green promptly before many more batches publish on top of the discrepancy.
-   - **Option B:** File hosted-CI repair requests at ordinary priority unless an item explicitly depends on them, keeping `--express` strictly for owner-marked urgent requests and blocking defects.
-   - **Option C:** Default to `--express` on `trunk` and make priority configurable per `[[ci.target]]` (`repair_priority = "express" | "ordinary"`).
-
-   <!-- vantage: question id=OQ-CI3 leaning="A (or C defaulting to express) — express scheduling lets small urgent CI repairs run outside the ordinary running-agent backlog instead of waiting while every green push stays red on the public remote." -->
-   _Leaning:_ A (or C defaulting to express) — express scheduling lets small urgent CI repairs run outside the ordinary running-agent backlog instead of waiting while every green push stays red on the public remote.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Every `D-CI*` row below is the designer's decision answering the 2026-11-26 operator request (`item-request-75251137d9`), not an owner ruling, and the owner may overturn it.
+Every `D-CI*` row and [`OQ-CI1`](#OQ-CI1)–[`OQ-CI3`](#OQ-CI3) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard CI-watch engineering) is a designer's decision answering the 2026-11-26 operator request (`item-request-75251137d9`), not an owner ruling, and the owner may overturn any row.
 
 | ID | Decision | Date | Where | Built? |
 |---|---|---|---|---|
@@ -308,9 +262,9 @@ Every `D-CI*` row below is the designer's decision answering the 2026-11-26 oper
 | <a id="R-CI5"></a>**R-CI5** | **Owner ruling ([D-GR5](../reference/gate.md#D-GR5), [D-GR6](../reference/gate.md#D-GR6), [OQ-GR1](../reference/gate.md#OQ-GR1)).** Local after-merge proof governs `refs/tillr/green` and local `auto_revert`, with no landing count or time red cap. | 2026-11-15, 2026-11-17, 2026-11-18 | [§1](#1-the-request-the-2026-11-26-failures-and-the-standing-rulings), [§3.1](#31-environment-disagreement-when-local-proof-passed-never-a-revert) | Yes |
 | <a id="R-CI6"></a>**R-CI6** | **Owner ruling ([D-RT7](../reference/tillr-restart.md#why-its-this-way), [D-RT10](../reference/tillr-restart.md#why-its-this-way)).** Repository automation in `.tillr.toml` defaults off with unknown keys refused; this repository sets `push.what = "green"`. | 2026-11-15, 2026-11-18 | [§2.2](#22-how-tillr-drain-learns-a-runs-result-the-host-neutral-command-contract), [§4](#4-staying-optional-host-neutral-offline-safe-and-credential-free) | Yes |
 | <a id="R-CI7"></a>**R-CI7** | **Standing landing principles ([Landing Principles §2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch), [§3](./landing-principles.md#3-gate-what-will-be-the-tip-once), [§8](./landing-principles.md#8-a-gate-that-cannot-answer-must-say-which), [§11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [§15](./landing-principles.md#15-land-the-smallest-functional-change)).** Cost must not grow with trunk activity; probe inability and check failure stay distinct classes; failures are diagnosed rather than waited out; changes land in smallest functional slices. | 2026-11-20 to 2026-11-26 | [§1](#1-the-request-the-2026-11-26-failures-and-the-standing-rulings), [§2.2](#22-how-tillr-drain-learns-a-runs-result-the-host-neutral-command-contract), [§5](#5-repeated-failures-and-runs-still-in-progress-when-the-next-commit-is-published), [§8](#8-build-slices-smallest-first) | Yes |
-| <a id="OQ-CI1"></a>[OQ-CI1](#OQ-CI1) | _Open._ Whether local proof stays the sole authority for `"green"`, rolls, and automatic pushes when hosted CI fails (never reverting or holding pushes), or whether an opt-in roll/push hold is added. | — | [§3.1](#31-environment-disagreement-when-local-proof-passed-never-a-revert), [Open Questions](#open-questions) | No |
-| <a id="OQ-CI2"></a>[OQ-CI2](#OQ-CI2) | _Open._ Whether distinct hosted CI failures route via `ci-run-failed` to `SeatTriage` (`receiver = "triage"`), file a repair request mechanically from `tillr-drain`, or make the action configurable per target. | — | [§3.2](#32-failure-action-deduplicated-watch-alert-to-triage-versus-a-trunk-fixer), [Open Questions](#open-questions) | No |
-| <a id="OQ-CI3"></a>[OQ-CI3](#OQ-CI3) | _Open._ Whether repair requests filed for hosted CI failures use `--express` or ordinary queue priority. | — | [§3.2](#32-failure-action-deduplicated-watch-alert-to-triage-versus-a-trunk-fixer), [Open Questions](#open-questions) | No |
+| <a id="OQ-CI1"></a>[`OQ-CI1`](#OQ-CI1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by [`R-CI5`](#R-CI5); owner may overturn).** Local proof stays the sole authority for `refs/tillr/green`, rolls, and automatic pushes; the CI watcher never reverts or holds pushes (Option A). | 2026-12-02, designer | [§3.1](#31-environment-disagreement-when-local-proof-passed-never-a-revert) | No |
+| <a id="OQ-CI2"></a>[`OQ-CI2`](#OQ-CI2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard triage-routing engineering; owner may overturn).** Route `ci-run-failed` to `receiver = "triage"` (`SeatTriage`) once per distinct `failure_signature` (Option A). | 2026-12-02, designer | [§3.2](#32-failure-action-deduplicated-watch-alert-to-triage-versus-a-trunk-fixer) | No |
+| <a id="OQ-CI3"></a>[`OQ-CI3`](#OQ-CI3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — configurable default; owner may overturn).** Default hosted-CI repair requests on `trunk` to `--express` with optional per-target `repair_priority = "express" | "ordinary"` override (Option C). | 2026-12-02, designer | [§3.2](#32-failure-action-deduplicated-watch-alert-to-triage-versus-a-trunk-fixer) | No |
 | <a id="D-CI1"></a>**D-CI1** | **Designer decision (owner may overturn).** Place CI observation inside `tillr-drain` (`tillr-drain loop` post-publication background observer + one-shot `tillr drain ci-status`), keeping `tillr-watch` purely declarative over store events and rejecting both `tillr-watch` command polling and a third long-lived daemon. | 2026-11-26 | [§2.1](#21-why-tillr-drain-watches-rather-than-tillr-watch-or-a-third-daemon) | No |
 | <a id="D-CI2"></a>**D-CI2** | **Designer decision (owner may overturn).** Configure optional `[[ci.target]]` blocks in `.tillr.toml` (all off by default) with shell-less `command` and optional `log_command` argument vectors, zero credentials in `tillr`, JSON stdout status reporting, and a strict exit-`0` vs non-zero boundary between red CI runs and `drain.ci-probe-error` faults, rejecting built-in GitHub/GitLab HTTP clients and shell-string command interpolation. | 2026-11-26 | [§2.2](#22-how-tillr-drain-learns-a-runs-result-the-host-neutral-command-contract), [§4](#4-staying-optional-host-neutral-offline-safe-and-credential-free) | No |
 | <a id="D-CI3"></a>**D-CI3** | **Designer decision (owner may overturn).** Record one `drain.ci-run` event per published commit's workflow run in `events` (with conclusion, failing job/step, `failure_signature`, ancestry flags, and `log_path`), state-change `drain.ci-probe-error` / `drain.ci-probe-ok` events (all registered in [`eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json)), and secret-scrubbed bounded failure logs at `<root>/.tillr/loop/ci-logs/<target>/<commit_sha>-<run_id>.log` (read-only inside `SeatTriage`), rejecting raw multi-megabyte log payloads inside SQLite events. | 2026-11-26 | [§2.3](#23-store-records-and-retained-failure-logs) | No |

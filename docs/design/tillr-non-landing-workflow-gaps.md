@@ -1,8 +1,8 @@
 ---
 title: "What a workflow on a store that does not land still lacks"
-status: in-review
-stage: DESIGN
-updated: 2026-11-30
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -307,46 +307,14 @@ Each item below is scoped to tillr's core, carries its own tests in the same com
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-NLW1: How should a workflow skip a stage cleanly when its precondition is false?**
-
-   A workflow `A -> B -> C` checks a deterministic precondition and finds `B` does not apply; today skipping `B` either bills an agent turn, mislabels the skip as `'handled-fail'`, stalls `C` on missing `node_artifacts`, or weakens `exit.requires_nodes`. Task `t5` in [`tillr-non-landing-workflow-gaps-plan.md`](./tillr-non-landing-workflow-gaps-plan.md) waits on this question; Tasks `t1` and `t2` run unheld.
-
-   - **A.** Add a finite `"skip"` outcome to static graphs (`skippable: true` / `precondition` command exit `77`, `when_outcome: "skip"`, and `"optional": true` inputs), keeping zero expression language on edges.
-   - **B.** Keep `when_outcome` two-valued (`"pass"` / `"fail"`) and express optional stages only through runtime `may_replace` graph proposals ([core and `git-landing` §8.5](./tillr-core-and-git-landing.md#85-the-unbuilt-units), Unit 3).
-
-   <!-- vantage: question id=OQ-NLW1 leaning="A: exit 77 on a registered command keeps domain predicates in testable programs with no edge expression language (honoring D-IG5 and D-IG9), avoids template combinatorics for simple optional stages, and distinguishes skipped from failed in requires_nodes." -->
-
-   _Leaning:_ A: exit `77` on a registered command keeps domain predicates in testable programs with no edge expression language (honoring `D-IG5` and `D-IG9`), avoids template combinatorics for simple optional stages, and distinguishes `'skipped'` from `'failed'` in `requires_nodes`.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-NLW2: Should a charter's hook program (`definition.Hooks`) gain a `release-run` hook called by `tillr-drain` when a run ends or dies?**
-
-   When a run holding an external lock, VM, or testbed dies with `SIGKILL`, `orphan.go` reaps the run and launches `-restart` before an external event-log watcher can release the lease, and an uncertain external release must hold retries (`C4`). Task `t4` in [`tillr-non-landing-workflow-gaps-plan.md`](./tillr-non-landing-workflow-gaps-plan.md) waits on this question; `P6` (`item-tillr-separable-parts-s5`) and Tasks `t1`–`t2` run unheld.
-
-   - **A.** Add an optional, idempotent `release-run` hook to `definition.Hooks` (outside workflow JSON), called by `tillr-drain` before freeing the lane or launching a retry, holding on `run-release-failed` on non-zero exit.
-   - **B.** Add no `release-run` hook to `definition.Hooks`; ship only `P6` (`tillr run status` dead-PID reporting) and leave external cleanup to consumer wrappers, OS-kernel handles, and lease TTLs.
-
-   <!-- vantage: question id=OQ-NLW2 leaning="A: putting release-run on the charter hook program (outside workflow JSON) respects D-IG9 while closing the orphan-reap-to-retry race that no external event poller can close on a single-dispatcher store, and honors C4 when release fails." -->
-
-   _Leaning:_ A: putting `release-run` on the charter hook program (outside workflow JSON) respects `D-IG9` while closing the orphan-reap-to-retry race that no external event poller can close on a single-dispatcher store, and honors `C4` when release fails.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Every row in this ledger is the designer's decision, written in response to the 2026-11-25 filed command-line request without new words from the owner, and the owner may overturn any of them ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)). Inherited owner quotes remain in their home ledgers and are cited in [§2](#2-governing-rulings-and-the-core-boundary-rule).
+Every row in this ledger is the designer's decision, written in response to the 2026-11-25 filed command-line request without new words from the owner, and the owner may overturn any of them ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger)). [`OQ-NLW1`](#OQ-NLW1) and [`OQ-NLW2`](#OQ-NLW2) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard workflow-engine engineering. Inherited owner quotes remain in their home ledgers and are cited in [§2](#2-governing-rulings-and-the-core-boundary-rule).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-NLW1"></a>[`OQ-NLW1`](#OQ-NLW1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard workflow-engine engineering; owner may overturn).** Add a finite `"skip"` outcome to static graphs (`skippable: true` / precondition command exit `77`, `when_outcome: "skip"`, and `"optional": true` inputs) with zero edge expression language (Option A). | 2026-12-02, designer | [§4.3](#43-recommendation-skippable-command-preconditions-when_outcome-skip-and-optional-inputs-d-nlw2-gated-on-oq-nlw1) | No (`t5` unblocked) |
+| <a id="OQ-NLW2"></a>[`OQ-NLW2`](#OQ-NLW2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard lifecycle engineering; owner may overturn).** Add an optional idempotent `release-run` hook to `definition.Hooks` (outside workflow JSON), called by `tillr-drain` before freeing a lane or launching a retry, holding as `run-release-failed` on non-zero exit (Option A). | 2026-12-02, designer | [§5.3](#53-recommendation-charter-level-release-run-hook-before-lane-reclamation-and-retry-plus-p6-d-nlw3-gated-on-oq-nlw2) | No (`t4` unblocked) |
 | <a id="D-NLW1"></a>`D-NLW1` | **Designer's decision; the owner may overturn this.** Remove `workflow-evaluator-requires-landing` in `plan.go`; support `exit.evaluator_slot` on `completes: "hook"` stores by binding `CheckJudge` and `checkEvaluator` to a caller-computed `evaluated_digest` (`sha256:<64-hex>` over canonical `node_artifacts` rows and `<lane>/<working_dir>` entries, mutually exclusive with Git `evaluated_head`/`evaluated_tree`), validating `artifact:` and `work:` locators, settling `not-done`/`blocked`/`defective` before `complete-item`, and recording checked `done` verdicts atomically only when `complete-item` exits `0` (`D-JL5`). Domain citation resolution against external corpora stays in registered consumer `command` stages before `evaluator_slot`. **Rejected:** LLM judging inside `complete-item`; recording `done` verdicts before `complete-item` accepts. | 2026-11-26, designer | [§3.2](#32-core-vs-consumers-own-programs-and-why), [§3.3](#33-recommendation-digest-bound-evaluator_slot-before-complete-item-d-nlw1) | No |
 | <a id="D-NLW2"></a>`D-NLW2` | **Designer's decision; the owner may overturn this.** Subject to [`OQ-NLW1`](#OQ-NLW1) Option A, add clean precondition skip support to the core scheduler without an edge expression language: registered `"command"` exit `77` (`skippable: true` or stage `precondition`) records `node_runs.outcome = 'skipped'` with zero agent launch, `when_outcome` accepts `"skip"` while plain ordering edges pass across `'skipped'`, consumer `inputs` accept `"optional": true` when fed by skippable producers, and `WorkflowExit.requires_nodes` accepts `'skipped'` only on statically skippable non-evaluator stages while still holding on `'failed'`. Domain precondition logic lives solely in registered consumer commands (`config/tillr/commands.json`). **Rejected:** edge predicate DSLs; treating exit `0` with missing outputs as `'skipped'`. | 2026-11-26, designer | [§4.2](#42-core-vs-consumers-own-programs-and-why), [§4.3](#43-recommendation-skippable-command-preconditions-when_outcome-skip-and-optional-inputs-d-nlw2-gated-on-oq-nlw1), [`OQ-NLW1`](#OQ-NLW1) | No |
 | <a id="D-NLW3"></a>`D-NLW3` | **Designer's decision; the owner may overturn this.** Subject to [`OQ-NLW2`](#OQ-NLW2) Option A, add an optional idempotent `release-run` hook to `definition.Hooks` invoked by `tillr-drain` outside store transactions on run settlement and `internal/procguard/orphan.go` reap *before* freeing the lane or launching `-restart`/`-r1`, gated by durable `drain.run-released` (registered in `eventcontract/contract.json`) and holding as `run-release-failed` on non-zero exit (`C4`), alongside extracting `LiveRunProcessIDs` into `tools/tillr-run/run/` for `tillr run status` (`P6`, Task `s5` in [`tillr-separable-parts-plan.md`](./tillr-separable-parts-plan.md)). External lease protocols, kernel-bound local handles (`flock`), and remote lease TTLs remain in the consumer's programs. **Rejected:** workflow undo nodes (`D-IG9`); cleanup only inside `tillr run exec` (missed on `SIGKILL`); asynchronous post-reap cleanup (races `-restart`). | 2026-11-26, designer | [§5.2](#52-core-vs-consumers-own-programs-and-why), [§5.3](#53-recommendation-charter-level-release-run-hook-before-lane-reclamation-and-retry-plus-p6-d-nlw3-gated-on-oq-nlw2), [`OQ-NLW2`](#OQ-NLW2) | No |

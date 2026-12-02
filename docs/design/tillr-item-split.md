@@ -1,10 +1,11 @@
 ---
 title: "An oversized item lands in parts: what is accepted lands, and what is objected to goes back alone"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags: [tillr, drain, verify, landing, split, design]
-summary: "A change too big to land whole is broken up so the accepted parts land without the part objected to, and a broken trunk or other verifier-less item with several causes lands one cause at a time. Five callers may call a split — the operator at filing, the design seat, the planner, the verifier and the gate — and the design seat alone writes the division; each part is an ordinary item under a parent that stays open until a closing check passes. A signal acts on routing only once its trigger is measured from the store; until then it is shown, never acted on. S1 is measured; S11 (a new failing set at a gate refusal) is measured over 102 gate refusals and awaits OQ-SP2 on promotion. Slices 1, 2 and 4 of the build are in the tree; slices 3 and 5 to 15 are not."
-next: "Rule OQ-SP2 (whether gate-refusal signal S11 stays advisory until more test-level refusals accumulate or promotes now). Slices 3 and 5 to 14 of Section 14 do not wait on it; Slice 8 may route on the measured signal S1 alone, and Slice 15 waits on OQ-SP2."
+summary: "A change too big to land whole is broken up so the accepted parts land without the part objected to, and a broken trunk or other verifier-less item with several causes lands one cause at a time. Five callers may call a split — the operator at filing, the design seat, the planner, the verifier and the gate — and the design seat alone writes the division; each part is an ordinary item under a parent that stays open until a closing check passes. A signal acts on routing only once its trigger is measured from the store; until then it is shown, never acted on. S1 is measured; S11 stays advisory under OQ-SP2 (pruned under the open-question gate per R-SP2)."
+next: "Build the remaining slices of Section 14 (S11 remains advisory under OQ-SP2 until test-level refusal records settle a measured trigger)."
 depends-on:
   - landing-principles.md
   - tillr-judge-and-lifecycle.md
@@ -505,29 +506,13 @@ Two slices where neither follows the other may be built at once in separate lane
 
 **Who marks a slice built** (`D-SP14`). A build seat does not edit a design document, so a slice's code is the build seat's and its mark in this table is the design seat's. A slice's build commit changes no line of this document, and neither a build worker nor a verifier treats a request's sentence about the table as unmet.
 
-## Open Questions
-
-1. 💬 **OQ-SP2: Should `S11` stay advisory for now, or promote to a measured trigger?**
-
-   In [§2](#2-the-case-measured), bare `S11` preceded a landing on `6` of `8` items (`13` of `22` pairs), against `1` shrinking pair (`0` landed). Requiring three or more failures in both sets matched only the non-converging trunk fixer (`3` pairs vs `0` on landed items), on one item.
-
-   - **A — Keep `S11` advisory.** Ship slice 13's test-level records first; promote once a larger sample settles a cut-off.
-   - **B — Promote `S11` when both sets have three or more failures.** Route multi-failure swaps now; ignore single-check follow-ups.
-   - **C — Promote bare `S11` on one occurrence.** Route every disjoint consecutive refusal; let the design seat answer "no split".
-
-   <!-- vantage: question id=OQ-SP2 leaning="A (Keep S11 advisory) — P7 and R-SP2 require a measured trigger: bare S11 converged on 6 of 8 items, and the three-failure cut-off rests on one non-converging item and one shrinking baseline pair." -->
-
-   _Leaning:_ A (Keep `S11` advisory) — P7 and `R-SP2` require a measured trigger: bare `S11` converged on `6` of `8` items, and the three-failure cut-off rests on one non-converging item and one shrinking baseline pair.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
 ## Decision Ledger
 
-A row marked "owner" records the owner's verbatim words ([§1](#1-the-ruling)). Every other row is the designer's decision (or from an operator request), made without the owner, who may overturn it.
+A row marked "owner" records the owner's verbatim words ([§1](#1-the-ruling)). Every other row is the designer's decision (or from an operator request), made without the owner, who may overturn it. [`OQ-SP2`](#OQ-SP2) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as already settled by `R-SP2`.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-SP2"></a>[`OQ-SP2`](#OQ-SP2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by `R-SP2`; owner may overturn).** Keep `S11` advisory until Slice 13's test-level refusal records settle a measured trigger (Option A). | 2026-12-02, designer | [§2](#2-the-case-measured), [§6](#6-the-signals) | — |
 | R-SP1 | **Owner ruling.** Oversized changes are broken up past some threshold; the accepted parts land without the part objected to; several seats may say "split"; each has clear guidance | 2026-11-21, owner | [§1](#1-the-ruling) | — |
 | <a id="OQ-SP1"></a>[`OQ-SP1`](#OQ-SP1) | **Owner ruling.** Part of a change may land while a named case of the request is still unmet; the case follows as its own part. A part is refused for making the trunk worse, for an unasked change, for a missing test or for not delivering its share, and not for a case its words leave to a sibling. **Rejected:** only complete behaviors land | 2026-11-21, owner | [§1](#1-the-ruling), [§4](#4-the-rules-a-split-keeps) (P6), [§8.3](#83-why-nothing-is-inherited-and-why-a-part-still-lands) | — |
 | R-SP2 | **Owner ruling.** A threshold whose origin nobody can state must not break work: "we have random thresholds again breaking things?" | 2026-11-23, owner | [§1](#1-the-ruling) | — |
