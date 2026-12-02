@@ -41,14 +41,14 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
 | The five build slices for bringing the fast gate back under its forty-second median (in the [Icebox](#icebox) although the design says it needs no ruling; the only step is the owner releasing them) | [Five build slices](../design/fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget) | Tasks `fgs1` to `fgs5` in the [Icebox](#icebox); the only step is the owner releasing them |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slice of entry 43 |
-| What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 45 |
-| Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 50 |
-| Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 57 |
-| How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 58 |
-| Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 60 |
-| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 69 |
-| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 76 |
+| Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slice of entry 42 |
+| What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 44 |
+| Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
+| Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 56 |
+| How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 57 |
+| Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 59 |
+| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 68 |
+| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 75 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
 ## 1. A clone that builds and tests
@@ -89,7 +89,7 @@ it: patch-series forks of an outside tool, and the report format of a judging pr
 longer exists. Both are removed, and the first needs a seam to move behind.
 
 3. [Let a repository declare its own landing steps and item kinds](../design/tillr-repository-landing-steps-and-item-kinds.md):
-   ahead of fork removal (entry 4) and idea-pipeline item kinds (entry 48), which depend on this
+   ahead of fork removal (entry 4) and idea-pipeline item kinds (entry 47), which depend on this
    seam so repository-specific landing steps and item kinds live in repository files instead of
    the lander and the drain. Planning and builds wait on the owner's choice of what a repository
    may declare and in which file.
@@ -388,14 +388,7 @@ person who did not need to be asked.
     non-converging items and red trunks otherwise wait on a person. Core slices proceed while
     queue-reorder, revert-scope and profile rulings hold the rest.
 
-38. [Carrying the store, unlanded candidates and the proved pointer across a trunk history rewrite](../design/tillr-trunk-history-rewrite.md):
-    after mechanic escalation because a history rewrite is an explicit pre-publish operation
-    rather than an unattended loop fault, and ahead of storage trials because a rewrite without
-    commit-map carry-over or queue export wipes the live store and waiting candidates. Built
-    across all five slices (`t1`–`t5`: `94fb5569`, `013d37ce`, `4db05e40`, `c9c82638`, `4fa4471c`)
-    under Option A of [`OQ-HR1`](../design/tillr-trunk-history-rewrite.md#OQ-HR1)–[`OQ-HR3`](../design/tillr-trunk-history-rewrite.md#OQ-HR3).
-
-39. [Storage](../design/tillr-storage.md): fix the store's usage faults, then compare today's
+38. [Storage](../design/tillr-storage.md): fix the store's usage faults, then compare today's
     store with the proposed structures on one workload. Last here because its trials decide
     whether any change is worth making.
 
@@ -458,47 +451,47 @@ person who did not need to be asked.
 
 Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 
-40. [The item graph is the whole path](../design/tillr-graph-is-the-path.md) and
+39. [The item graph is the whole path](../design/tillr-graph-is-the-path.md) and
     [the vocabulary](../design/tillr-vocabulary.md): every act on an item is a node of its graph,
     and worktrees and scratch belong to items. First because the entries below assume it.
 
-41. [Scheduling and notifications](../design/tillr-scheduling-and-notifications.md): the
+40. [Scheduling and notifications](../design/tillr-scheduling-and-notifications.md): the
     scheduling pass decides only which ready node runs next. Six slices, in order.
 
-42. [An oversized item lands in parts](../design/tillr-item-split.md): the accepted parts of a
+41. [An oversized item lands in parts](../design/tillr-item-split.md): the accepted parts of a
     change land without the part objected to.
 
-43. [A request that is hard to deliver is amended once](../design/tillr-request-amendment.md):
+42. [A request that is hard to deliver is amended once](../design/tillr-request-amendment.md):
     the design seat writes an amendment beside the saved words. Slices 1 to 8 are built; the
     last slice waits on its open question.
 
-44. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
+43. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
 
-45. [A design with no open questions moves straight to planning](../design/tillr-design-to-planning-transition.md):
+44. [A design with no open questions moves straight to planning](../design/tillr-design-to-planning-transition.md):
     five slices wait on neither of its questions.
 
-46. [The queue mirrors the roadmap's outstanding designs](../design/tillr-queue-mirrors-designs.md)
+45. [The queue mirrors the roadmap's outstanding designs](../design/tillr-queue-mirrors-designs.md)
     and [per-step question holds](../design/tillr-per-step-question-holds.md):
     every unfinished design a roadmap routes has one item in the queue, build steps live in a
     companion plan, and an unanswered question holds only the steps that depend on its answer.
 
-47. [Early design landing](../design/tillr-early-design-landing.md): a question and the design
+46. [Early design landing](../design/tillr-early-design-landing.md): a question and the design
     it is about land ahead of the item that raised them.
 
-48. [The idea pipeline](../design/tillr-idea-pipeline.md): item kinds, the typed lineage edge and
+47. [The idea pipeline](../design/tillr-idea-pipeline.md): item kinds, the typed lineage edge and
     the lineage view. Its item kinds wait on entry 3.
 
-49. [Work reaches tillr through several doors](../design/tillr-intake-paths.md): each way work
+48. [Work reaches tillr through several doors](../design/tillr-intake-paths.md): each way work
     enters ends in one stored item record.
 
-50. [Provisional design documents](../design/provisional-design-docs.md): capture a prompt and
+49. [Provisional design documents](../design/provisional-design-docs.md): capture a prompt and
     its first questions on the trunk before the worked design pass.
 
-51. [Scheduled tasks](../design/scheduled-tasks.md): a due time and a recurrence on an item.
+50. [Scheduled tasks](../design/scheduled-tasks.md): a due time and a recurrence on an item.
     Settled and unbuilt; the substrate of the goal monitor in the [Icebox](#icebox).
 
-52. [Multi-agent competition workflows with parallel entries and star judging](../design/tillr-competition-workflow.md):
+51. [Multi-agent competition workflows with parallel entries and star judging](../design/tillr-competition-workflow.md):
     last in this section after the item graph and core intake and repair designs because
     multi-round entrant fan-out and comparative judging build on item graphs to add an optional
     tournament workflow rather than unblocking ordinary queue items. The build waits on the
@@ -542,14 +535,14 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
 section 5 because a review returns to an item through the graph that section builds.
 
-53. [A review before every code landing](../design/tillr-diff-review.md): an agent that did not
+52. [A review before every code landing](../design/tillr-diff-review.md): an agent that did not
     write the change reads the diff as it will land.
 
-54. [One compliance check on what an item is about to commit](../design/tillr-design-document-check.md):
+53. [One compliance check on what an item is about to commit](../design/tillr-design-document-check.md):
     a cheap agent holds a commit to written policies, never to logic.
 
-55. [Review and compliance routing by kind of file](../design/tillr-review-rules.md): which
-    changed files trigger entries 53 and 54, and which rulebook each is checked against.
+54. [Review and compliance routing by kind of file](../design/tillr-review-rules.md): which
+    changed files trigger entries 52 and 53, and which rulebook each is checked against.
 
 - **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
   ([design](../design/shortening-verify-rounds.md)). Settled under designer's decisions
@@ -559,36 +552,36 @@ section 5 because a review returns to an item through the graph that section bui
   the optional per-check `"offer"` manifest override remains owned by
   [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
 
-56. [Review comments on a design](../design/tillr-review-comments.md): the fast track that sends
+55. [Review comments on a design](../design/tillr-review-comments.md): the fast track that sends
     a comment to the session that wrote the document.
 
 ## 7. Seats and models
 
 Seventh because it lowers the cost of every run and stops nothing when it is missing.
 
-57. [Who chooses an item's seat, and what the plan step is for](../design/tillr-plan-step-and-seat-selection.md):
+56. [Who chooses an item's seat, and what the plan step is for](../design/tillr-plan-step-and-seat-selection.md):
     replaces the upfront plan step and the restart after a failed verify.
 
-58. [What a designer reads itself and what goes to scouts](../design/tillr-designer-scouts.md):
+57. [What a designer reads itself and what goes to scouts](../design/tillr-designer-scouts.md):
     design and plan sessions use cheap scouts for search.
 
-59. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
-    items through the planned workflow so its cost can be read. After entries 57 and 58, which
+58. [Planning and model tiering](../design/tillr-planning-node-model-tiering.md): run more build
+    items through the planned workflow so its cost can be read. After entries 56 and 57, which
     change that workflow.
 
-60. [Seat profiles and one-command switching](../design/tillr-seat-profiles.md) and
+59. [Seat profiles and one-command switching](../design/tillr-seat-profiles.md) and
     [live changes to drain capacity](../design/tillr-live-drain-config.md)
     ([build sketch](../design/tillr-live-drain-config.md#8-build-phases-sketch)): named policies an operator
     switches while the drain runs.
 
-61. [The `claude` run adapter](../reference/tillr-claude-backend.md) and
+60. [The `claude` run adapter](../reference/tillr-claude-backend.md) and
     [the landing call](../design/tillr-landing-call.md): the adapter's call-suspending ending
     is the landing call's next build step.
 
-62. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
+61. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
     its first step, copying the shortlisted task records, runs no model.
 
-63. [Driving all of tillr with any backend through scripted fakes](../design/tillr-scripted-fakes.md):
+62. [Driving all of tillr with any backend through scripted fakes](../design/tillr-scripted-fakes.md):
     last in this section after the landing call, seat profiles and quota profile switching
     because its offline scripted harness exercises every run adapter and profile switch end to
     end without live credentials. Core fake and scenario slices proceed while command exposure
@@ -606,15 +599,15 @@ Eighth: these report what sections 3 and 4 repair.
   in slice `B4` waits on
   [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
 
-64. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
+63. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
     [the alert triage seat](../design/tillr-alert-triage-seat.md): every alert gets an
     investigation and one recorded outcome, and triage runs in a seat inside tillr. The triage
     slices are chained behind the workflow's.
 
-65. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
+64. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).
 
-66. [Watching the hosted continuous-integration run of each published commit](../design/tillr-hosted-ci-watch.md):
+65. [Watching the hosted continuous-integration run of each published commit](../design/tillr-hosted-ci-watch.md):
     after the alert workflow, alert triage seat and watch rules because it routes distinct
     hosted failures through them, and ahead of read-face timing, session recording and the
     general non-tillr watch because published commits that fail hosted checks otherwise go
@@ -634,56 +627,56 @@ Eighth: these report what sections 3 and 4 repair.
   are settled; build slices `WO-B1` through `WO-B6` are unblocked (promoted from Icebox by owner
   direction).
 
-67. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
+66. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store.
 
-68. [Session recording](../design/session-recording.md): four owed slices, first the reader
+67. [Session recording](../design/session-recording.md): four owed slices, first the reader
     that reads a Claude run's log and every backend's run record.
 
-69. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
+68. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
     than the drain's own work by the owner's instruction. Seven slices wait on no question.
 
 ## 9. Packaging and contracts
 
 Last because it changes how tillr is delivered and nothing about what it does.
 
-70. [Every tillr utility has a written contract](../design/tillr-utility-contracts.md): what each
+69. [Every tillr utility has a written contract](../design/tillr-utility-contracts.md): what each
     provides and expects, kept by fast tests. Five slices wait on no question.
 
-71. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
+70. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
     holds, so the pack's source copy can go. Related to entry 1, which decides the first build.
 
-72. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
+71. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
     [the unbuilt units of the core and charter split](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units):
     four small pieces of work and ten units are not queued.
 
-73. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
+72. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
     after the consuming-pipeline and core-and-charter split entry because it resolves a
     consuming pipeline's item-kind, move-reason and completion-handoff gaps on top of them, and
     ahead of non-landing workflow gaps because charter item kinds and state transitions sit
     beneath workflow execution. The build items wait on the owner's charter-kind, move-reason
     and handoff-state rulings.
 
-74. [Workflow gaps on a store that does not land](../design/tillr-non-landing-workflow-gaps.md):
+73. [Workflow gaps on a store that does not land](../design/tillr-non-landing-workflow-gaps.md):
     after the consuming-pipeline entry and charter kinds because its non-landing evaluator,
     precondition skip, dead-run release hook and plain-directory boundary check extend
     non-landing charter workflows, and ahead of host installation packaging. Unconditional core
     slices proceed while stage-skip and release-hook rulings hold the rest.
 
-75. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+74. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
     after the utility-contract and consumer-boundary designs and ahead of host installation
     packaging because splitting the drain package into single-job internal packages reshapes
     internal module structure in conflict-free waves without changing external behavior.
     Remaining extraction waves proceed alongside the owner's review and pre-merge selection
     ruling.
 
-76. [Installing tillr without a yolo jail](../design/installing-tillr-outside-yolo.md): install
+75. [Installing tillr without a yolo jail](../design/installing-tillr-outside-yolo.md): install
     prebuilt release archives on a Linux or macOS host through Homebrew or a POSIX install script
     into `<prefix>/bin` and `<prefix>/share/tillr`, with executable-relative sidecar discovery and
     embedded default workflows. One slice waits on no question; public archives and installers wait
     on Python removal, embedded watch rules, and its three questions.
 
-77. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
+76. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
     keeps, overturns or reopens the decisions a designer made. It is last in build order because
     it builds nothing; its questions are listed in
     [Open decisions that block entries](#open-decisions-that-block-entries) above.
