@@ -617,8 +617,9 @@ Eighth: these report what sections 3 and 4 repair.
     after the alert workflow, alert triage seat and watch rules because it routes distinct
     hosted failures through them, and ahead of read-face timing, session recording and the
     general non-tillr watch because published commits that fail hosted checks otherwise go
-    unwatched until a person checks the remote. Observation and event slices proceed ahead of
-    its routing and priority rulings.
+    unwatched until a person checks the remote. Slices 1 and 2 (`s1`–`s2`) are built
+    (`f8847346`, `46d640fa`); [`OQ-CI1`](../design/tillr-hosted-ci-watch.md#OQ-CI1)–[`OQ-CI3`](../design/tillr-hosted-ci-watch.md#OQ-CI3)
+    settled under the open-question gate, unblocking Slices 3–5 (`s3`–`s5`).
 
 - [First-class whale operating model, binary alert remediation, and unified operator briefing](../design/whale-operating-model-and-alert-escalation.md):
   replaces the external `attended-drain` stopgap with a versioned, language-agnostic whale
