@@ -5,15 +5,15 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-closed-backend-probe.md
-summary: "Companion implementation plan for docs/design/tillr-closed-backend-probe.md. Task s1 (structured drain.backend-probe event, credential redactor and mode-0600 failure evidence file) waits on no open question and builds immediately; tasks s2 to s6 record their per-step waits on OQ-BP1, OQ-BP2 and OQ-BP3."
+summary: "Companion implementation plan for docs/design/tillr-closed-backend-probe.md. Task s1 (structured drain.backend-probe event, credential redactor and mode-0600 failure evidence file) landed in 2d20dfac; tasks s2 to s6 record their per-step waits on OQ-BP1, OQ-BP2 and OQ-BP3."
 ---
 
 # A closed backend is probed and reopened inside tillr — implementation plan
 
 **Design:** [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md)
-**Design stamped at:** `870d03026f175f7a39be84027a0e47bfcb46b4ae`
+**Design stamped at:** `4599d023bc00fd6f052f132849911ccb2e7f3862`
 
-The task cuts, internal package boundaries, and store and event details below are engineering choices made for [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (`D-BP1` to `D-BP9`, designer's decisions); the owner may overturn any of them, and open questions [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1), [`OQ-BP2`](./tillr-closed-backend-probe.md#OQ-BP2), and [`OQ-BP3`](./tillr-closed-backend-probe.md#OQ-BP3) remain open for the owner's ruling.
+The task cuts, internal package boundaries, and store and event details below are engineering choices made for [`tillr-closed-backend-probe.md`](./tillr-closed-backend-probe.md) (`D-BP1` to `D-BP9`, designer's decisions); the owner may overturn any of them, and open questions [`OQ-BP1`](./tillr-closed-backend-probe.md#OQ-BP1), [`OQ-BP2`](./tillr-closed-backend-probe.md#OQ-BP2), and [`OQ-BP3`](./tillr-closed-backend-probe.md#OQ-BP3) remain open for the owner's ruling. Task `s1` landed in `2d20dfac`; tasks `s2` to `s6` remain held on their open questions.
 
 ## Standing architecture and mirror rules
 
