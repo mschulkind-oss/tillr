@@ -8,6 +8,7 @@ import (
 )
 
 func TestPlanGuidanceBrief(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := &LaneStager{Root: root}
 	spec := StageSpec{RunID: "run-a", Node: &WorkflowStage{ID: "plan", Seat: "plan", Access: "read_only"}}

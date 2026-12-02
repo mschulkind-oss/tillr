@@ -44,6 +44,7 @@ func conformanceScratch(t *testing.T) string {
 // record kinds is an appendable event kind, and registering one would make that claim
 // false while every other test stayed green.
 func TestTheDrainUtilityComposesItsNeighboursAndRegistersNoEventKind(t *testing.T) {
+	t.Parallel()
 	s, err := store.InitFixture(context.Background(), filepath.Join(conformanceScratch(t), "board.sqlite3"))
 	if err != nil {
 		t.Fatalf("creating a fixture store failed: %v", err)

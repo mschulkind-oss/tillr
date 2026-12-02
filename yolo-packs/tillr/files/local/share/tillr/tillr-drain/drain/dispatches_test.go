@@ -12,6 +12,7 @@ import (
 )
 
 func TestTickDecisionIsImmutableAndReplayKeepsFirstTime(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.sqlite3"))
 	if err != nil {

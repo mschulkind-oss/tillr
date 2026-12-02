@@ -12,6 +12,7 @@ import (
 )
 
 func TestPolicyDeclaresSeatsForWorkflows(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	policyPath := filepath.Join(root, "backend-policy.json")
 	workflowPath := filepath.Join(root, "scout-then-build@v1.json")
@@ -68,6 +69,7 @@ func twoBackends() Policy {
 // request: each refusal names the field, so an operator fixing the document does not have
 // to guess which entry is wrong.
 func TestPolicyCheckRefusesADocumentThatCannotBuildARequest(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		mutate func(*Policy)
 		names  string
@@ -135,6 +137,7 @@ func TestPolicyCheckRefusesADocumentThatCannotBuildARequest(t *testing.T) {
 // lease carries no expiry, design D-RW1), so the policy accepts it and refuses -1 with a
 // refusal that names the backend and the field.
 func TestPolicyCheckRefusesANegativeTimeout(t *testing.T) {
+	t.Parallel()
 	policy := twoBackends()
 	backend := policy.Backends["first"]
 	backend.TimeoutSeconds = -1
@@ -169,6 +172,7 @@ func TestPolicyCheckRefusesANegativeTimeout(t *testing.T) {
 // A policy that passes the check builds a complete request: the timeout in the unit run
 // reads, the backend name, and the adapter's argv with the model id staging supplied.
 func TestPolicyBuildsACompleteRequestFromTheBackend(t *testing.T) {
+	t.Parallel()
 	policy := twoBackends()
 	request := policy.Request("item_042", "lane-1", "run-item_042-20261110T000000Z", "first")
 
@@ -205,6 +209,7 @@ func routeIn(t *testing.T, request *run.Request) string {
 // none for it, and an adapter default would be a value in the tillr tree the policy did
 // not supply.
 func TestPolicyOmitsTheEffortFlagWhenTheBackendNamesNone(t *testing.T) {
+	t.Parallel()
 	policy := twoBackends()
 	request := policy.Request("item_042", "lane-1", "run-item_042-20261110T000000Z", "second")
 	for _, element := range request.Command {
@@ -216,6 +221,7 @@ func TestPolicyOmitsTheEffortFlagWhenTheBackendNamesNone(t *testing.T) {
 
 // Legacy policy keys decode as unknown metadata and are not emitted.
 func TestLegacyPreferenceAndFailoverBudgetAreIgnored(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(twoBackends())
 	if err != nil {
 		t.Fatal(err)
@@ -248,6 +254,7 @@ func TestLegacyPreferenceAndFailoverBudgetAreIgnored(t *testing.T) {
 // override anywhere. An override is the more specific statement and outranks the seat; an
 // item that asks for no seat gets the tick's default.
 func TestSelectionFollowsOverrideThenSeatThenDefault(t *testing.T) {
+	t.Parallel()
 	policy := twoBackends()
 	policy.Seats = map[string]string{"design": "second", "build": "first"}
 
@@ -271,6 +278,7 @@ func TestSelectionFollowsOverrideThenSeatThenDefault(t *testing.T) {
 // backend would make a dispatch's request name a backend the policy does not hold, and a
 // seat name must have the same shape as a seat name on an item.
 func TestPolicyCheckRefusesSeatsItCannotRoute(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		seats map[string]string
 		names string
@@ -332,6 +340,7 @@ func seatListPolicy(t *testing.T) Policy {
 
 // Singleton and shared seats keep their first backend for previews.
 func TestASeatDecodesFromAStringOrAList(t *testing.T) {
+	t.Parallel()
 	policy := seatListPolicy(t)
 	for seat, want := range map[string]string{"design": "designer-a", "build": "builder-a", "review": "builder-a", "scout": "builder-b"} {
 		if got := policy.Seats[seat]; got != want {
@@ -351,6 +360,7 @@ func TestASeatDecodesFromAStringOrAList(t *testing.T) {
 
 // Malformed and unshared lists are refused with the seat's name.
 func TestPolicyCheckRefusesInvalidSeatLists(t *testing.T) {
+	t.Parallel()
 	base := func(seats string) string {
 		return `{"default_backend": "builder-a", "seats": ` + seats + `,
 		  "backends": {"builder-a": {"adapter": "/a", "model": "model-x"}, "builder-b": {"adapter": "/b", "model": "model-y"}}}`
@@ -401,6 +411,7 @@ func TestPolicyCheckRefusesInvalidSeatLists(t *testing.T) {
 }
 
 func TestPolicyStartingSeats(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob("../../../config/tillr/backend-policy*.json")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no backend policies: %v", err)
@@ -438,6 +449,7 @@ func TestPolicyStartingSeats(t *testing.T) {
 }
 
 func TestPolicyRejectsUnmappedSeatMetadata(t *testing.T) {
+	t.Parallel()
 	for _, key := range []string{"read_only_seats", "seat_purposes"} {
 		t.Run(key, func(t *testing.T) {
 			p := twoBackends()
@@ -463,6 +475,7 @@ func TestPolicyRejectsUnmappedSeatMetadata(t *testing.T) {
 }
 
 func TestWorkflowRejectsReadOnlySeatWrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "scout-then-build@v1.json")
 	if err := os.WriteFile(path, []byte(workflowFixture), 0600); err != nil {
@@ -485,6 +498,7 @@ func TestWorkflowRejectsReadOnlySeatWrites(t *testing.T) {
 }
 
 func TestPolicyTriageValidation(t *testing.T) {
+	t.Parallel()
 	// Valid triage policy: read-only, empty escalate["triage"].
 	valid := twoBackends()
 	valid.Seats = map[string]string{"triage": "first"}

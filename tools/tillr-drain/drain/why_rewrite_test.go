@@ -11,6 +11,7 @@ import (
 // `why` says in one line that a trunk rewrite was absorbed, when, and how many commits it
 // mapped, and says nothing before one is recorded.
 func TestWhyNamesAnAbsorbedRewrite(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"))
 	ref := policy(t, "true")
 	args := []string{"why", "--store", path, "--policy", ref, "--lanes", "lane-1", "--now", "2026-11-16T00:00:00Z"}

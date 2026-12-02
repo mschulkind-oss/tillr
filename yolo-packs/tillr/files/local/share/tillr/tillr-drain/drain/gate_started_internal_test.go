@@ -11,6 +11,7 @@ import (
 )
 
 func TestGateStartedNotDuplicatedOnAttach(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	root := filepath.Join(dir, "repo")
 	worktree := filepath.Join(dir, "worktree")

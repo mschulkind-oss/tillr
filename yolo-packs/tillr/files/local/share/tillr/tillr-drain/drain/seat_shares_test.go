@@ -36,6 +36,7 @@ func sharesPolicy(t *testing.T, seat string) Policy {
 }
 
 func TestSeatSharesValidation(t *testing.T) {
+	t.Parallel()
 	for _, seat := range []string{
 		`[{"backend":"builder-a","share":0}]`,
 		`[{"backend":"builder-a","share":-1}]`,
@@ -71,6 +72,7 @@ func TestSeatSharesValidation(t *testing.T) {
 }
 
 func TestSeatSharesPersistedDispatches(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		seat  string
 		total int

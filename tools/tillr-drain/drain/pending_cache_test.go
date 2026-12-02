@@ -69,6 +69,7 @@ func seedPendingHistoryFixture(tb testing.TB, path string, items int) {
 }
 
 func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "board.sqlite3")
 	const itemCount = 200

@@ -7,6 +7,7 @@ import (
 )
 
 func TestRepairHoldReopensForCorrectedTemplateNotUnchangedInputs(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "brief-template.md")
 	if err := os.WriteFile(path, []byte("broken {{placeholder}}"), 0600); err != nil {
 		t.Fatal(err)

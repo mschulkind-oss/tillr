@@ -9,6 +9,7 @@ import (
 )
 
 func TestRepositoryGatePolicyUsesTipLaneBase(t *testing.T) {
+	t.Parallel()
 	const path = "../../../config/tillr/gate-policy.json"
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -49,6 +50,7 @@ func gatePolicyStartup(t *testing.T, raw string) (string, string) {
 }
 
 func TestGatePolicyStartupValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, raw, want string }{
 		{"absent", "", "landing_strategy=before-merge auto_revert=false budget_ms=10000 lane_base=green (file absent)"},
 		{"configured", `{"landing_strategy":"after-merge","auto_revert":false,"budget_ms":10000,"lane_base":"green"}`, "landing_strategy=after-merge auto_revert=false budget_ms=10000 lane_base=green"},
@@ -68,6 +70,7 @@ func TestGatePolicyStartupValues(t *testing.T) {
 }
 
 func TestGatePolicyRefusesInvalidValuesBeforeDispatch(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ key, value string }{
 		{"landing_strategy", `"surprise"`}, {"landing_strategy", `null`},
 		{"auto_revert", `"false"`}, {"auto_revert", `0`}, {"auto_revert", `null`},
@@ -90,6 +93,7 @@ func TestGatePolicyRefusesInvalidValuesBeforeDispatch(t *testing.T) {
 }
 
 func TestGatePolicyRefusesMalformedDocument(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`{`, `[]`, `null`, `{} {}`} {
 		t.Run(raw, func(t *testing.T) {
 			_, detail := gatePolicyStartup(t, raw)

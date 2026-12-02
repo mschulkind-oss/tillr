@@ -13,6 +13,7 @@ import (
 // keep-going extension, which answers a missing output inside the session. Both are tested
 // against the one case file, so the two cannot disagree about what an obstacle is.
 func TestAWorkerEndsWithItsCommitOrACompleteObstacle(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "tillr-run", "backends", "pi", "testdata", "obstacle-cases.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestAWorkerEndsWithItsCommitOrACompleteObstacle(t *testing.T) {
 }
 
 func TestAnObstacleFieldRunsToTheNextField(t *testing.T) {
+	t.Parallel()
 	o := parseObstacle("OBSTACLE: tooling\nCOMMAND: go test ./...\nEVIDENCE:\npanic: timed out\nTestX (10m0s)\nPATHS: a.go, b.go\nRESULT: blocked")
 	if o.Field("EVIDENCE") != "panic: timed out\nTestX (10m0s)" {
 		t.Fatalf("evidence %q", o.Field("EVIDENCE"))
@@ -60,6 +62,7 @@ func TestAnObstacleFieldRunsToTheNextField(t *testing.T) {
 // Each kind the design seat takes is handed over with its own instruction, and the kinds
 // the loop acts on itself need none.
 func TestEachDesignKindCarriesItsOwnInstruction(t *testing.T) {
+	t.Parallel()
 	seen := map[string]bool{}
 	for _, kind := range []string{ObstacleDefinition, ObstacleOwner, ObstacleSeat} {
 		text := obstacleDesignInstruction(Obstacle{Kind: kind, Fields: map[string]string{"QUESTION": "q?", "TRIED": "t", "MISSING": "m"}})
@@ -76,6 +79,7 @@ func TestEachDesignKindCarriesItsOwnInstruction(t *testing.T) {
 }
 
 func TestRequestObstacleDesignInstructionCarriesProvenanceRule(t *testing.T) {
+	t.Parallel()
 	const wantSentence = "A decision the designer or operator made (including a filed request and any mechanism, format, field names, or rejected alternatives the design seat writes) is recorded as theirs — never presented as the owner's ruling, and marked in prose and Decision Ledger rows as the designer's (or from an operator request) that the owner may overturn — and only a quoted owner statement is recorded as an owner ruling (quoting the owner's dated words verbatim)."
 	seen := map[string]bool{}
 	for _, kind := range []string{ObstacleDefinition, ObstacleOwner, ObstacleSeat} {
@@ -101,6 +105,7 @@ func TestRequestObstacleDesignInstructionCarriesProvenanceRule(t *testing.T) {
 // A generated repair has no block to amend, so its obstacles that need a ruling reach the
 // owner with a question written from them, and its other reports go back to its worker.
 func TestAGeneratedRepairsObstacleIsAnOwnerQuestion(t *testing.T) {
+	t.Parallel()
 	def := parseObstacle("OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: the criterion contradicts the tree\nRESULT: blocked")
 	q := generatedQuestion("fixer-main-abc", def)
 	if !strings.Contains(q, "c1") || !strings.Contains(q, "contradicts the tree") {
@@ -122,6 +127,7 @@ func TestAGeneratedRepairsObstacleIsAnOwnerQuestion(t *testing.T) {
 // The defect item is named by its command alone, so two reports of the same defect from
 // two items attach to one item.
 func TestADefectItemIsNamedByItsCommand(t *testing.T) {
+	t.Parallel()
 	a := DefectItemID("go test  ./tools/tillr-drain/...")
 	b := DefectItemID("go test ./tools/tillr-drain/...\n")
 	if a != b || !IsDefectItem(a) || len(a) != len(DefectItemPrefix)+12 {
@@ -135,6 +141,7 @@ func TestADefectItemIsNamedByItsCommand(t *testing.T) {
 // A seat obstacle climbs the seat's list and never returns to a model the item already
 // named a seat obstacle on; past the end the design seat is asked.
 func TestASeatObstacleClimbsTheEscalationList(t *testing.T) {
+	t.Parallel()
 	p := Policy{Escalate: map[string][]string{"build": {"pi-build", "pi"}}}
 	for _, c := range []struct {
 		name, from string
@@ -168,6 +175,7 @@ func TestASeatObstacleClimbsTheEscalationList(t *testing.T) {
 
 // Every shipped policy that names an escalation list passes Check.
 func TestTheShippedPoliciesEscalateThroughTheirOwnBackends(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "config", "tillr", "backend-policy*.json"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("policies %v: %v", paths, err)
@@ -195,6 +203,7 @@ func TestTheShippedPoliciesEscalateThroughTheirOwnBackends(t *testing.T) {
 }
 
 func TestDefinitionObstacleCarriesOptionalDecisions(t *testing.T) {
+	t.Parallel()
 	if got := obstacleRequired[ObstacleDefinition]; !slices.Equal(got, []string{"CRITERIA", "EVIDENCE"}) {
 		t.Fatalf("definition requires %v", got)
 	}
@@ -218,6 +227,7 @@ func TestDefinitionObstacleCarriesOptionalDecisions(t *testing.T) {
 }
 
 func TestRequestObstacleDesignInstructionRespectsSettledDecisions(t *testing.T) {
+	t.Parallel()
 	text := requestObstacleDesignInstruction(Obstacle{Kind: ObstacleDefinition})
 	if strings.Contains(text, "decision ledger under docs/ so the recorded decision matches the request") {
 		t.Fatalf("instruction still overwrites the ledger:\n%s", text)

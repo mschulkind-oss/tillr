@@ -12,6 +12,7 @@ import (
 var inheritedLoopStore = os.Getenv("TILLR_LOOP_STORE")
 
 func TestATestProcessSweepsUnderAStoreNoOtherProcessShares(t *testing.T) {
+	t.Parallel()
 	got := os.Getenv("TILLR_LOOP_STORE")
 	if got == inheritedLoopStore {
 		t.Fatalf("the test process kept the inherited TILLR_LOOP_STORE %q", got)

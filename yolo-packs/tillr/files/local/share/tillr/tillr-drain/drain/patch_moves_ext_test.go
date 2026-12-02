@@ -16,6 +16,7 @@ import (
 )
 
 func TestAcknowledgePatchMoveFaceRecordsOwnerAndTime(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratch(t, "patch-moves"), "state.db")
 	fixtureAt(t, path, itemRecord("item_041", "in-queue"))
 	s, err := store.Open(context.Background(), path, true)

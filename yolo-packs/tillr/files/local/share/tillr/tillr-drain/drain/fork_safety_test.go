@@ -11,6 +11,7 @@ import (
 )
 
 func TestForkDispatchMaterializesAndFencesTheAssignedLane(t *testing.T) {
+	t.Parallel()
 	f := newForkLaneFixture(t)
 	// Staging owns materialization; the stub copies a local delivered fork, not a network upstream.
 	driver := filepath.Join(f.root, "bin", "pi-forks")

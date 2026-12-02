@@ -15,6 +15,7 @@ import (
 // (D-ER4). The negative control is a base with no registry entry: the contract still shows,
 // and it says so rather than naming a failure.
 func TestStageEvidenceFactsCarried(t *testing.T) {
+	t.Parallel()
 	f := newStageFixture(t, fencedItemRecord("item_041", "in-queue", "tools/tillr-drain"))
 	registry := filepath.Join(f.root, ".git", "tillr-gate", "evidence")
 	for _, sub := range []string{"by-commit", "by-key", "logs"} {

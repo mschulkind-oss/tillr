@@ -12,6 +12,7 @@ import (
 )
 
 func TestCheckNodeOutputsBundle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	runID := "run-bundle-1"
 	bundleDir := filepath.Join(nodeOutputsDir(root, runID), "entry")
@@ -56,6 +57,7 @@ func TestCheckNodeOutputsBundle(t *testing.T) {
 }
 
 func TestInputsFileWrittenWhenInputPathsPresent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := &LaneStager{Root: root}
 

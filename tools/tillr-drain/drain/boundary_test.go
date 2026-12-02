@@ -60,6 +60,7 @@ func check(t *testing.T, before, after string) (int, string) {
 // it was given is not a boundary violation. Its own branch ref moves, and that ref is the
 // one ref the check excuses — a check that stopped here would stop every successful run.
 func TestTheBoundaryIsCleanWhenARunOnlyTouchesItsWorktree(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -82,6 +83,7 @@ func TestTheBoundaryIsCleanWhenARunOnlyTouchesItsWorktree(t *testing.T) {
 // compares, it does not demand a clean host: demanding one is the loop's precondition and a
 // different stop reason.
 func TestTheBoundaryDoesNotBlameDirtThatWasThereBeforeTheRun(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	writeFile(t, filepath.Join(f.repo, "already-dirty.txt"), "not this run's\n")
 	before := f.snapshot(t, "before")
@@ -97,6 +99,7 @@ func TestTheBoundaryDoesNotBlameDirtThatWasThereBeforeTheRun(t *testing.T) {
 
 // Main-checkout content belongs to the owner, even when it appears mid-run.
 func TestTheBoundaryIgnoresOwnerContentInTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -113,6 +116,7 @@ func TestTheBoundaryIgnoresOwnerContentInTheMainCheckout(t *testing.T) {
 // And the same write in a sibling lane's worktree, which is the other half of "outside the
 // target": the main checkout is not the only state a run shares the repository with.
 func TestTheBoundaryCatchesAWriteInAnotherWorktree(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -133,6 +137,7 @@ func TestTheBoundaryCatchesAWriteInAnotherWorktree(t *testing.T) {
 // A ref is not a path: a run that plants a branch writes a file nothing in a worktree
 // shows, so the ref half of the snapshot is what catches it.
 func TestTheBoundaryCatchesAMovedRef(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -150,6 +155,7 @@ func TestTheBoundaryCatchesAMovedRef(t *testing.T) {
 
 // An ordinary trunk commit belongs to the owner, not to the run.
 func TestTheBoundaryIgnoresACommitInTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -167,6 +173,7 @@ func TestTheBoundaryIgnoresACommitInTheMainCheckout(t *testing.T) {
 // A stray worktree is lane lifecycle, which the stager owns: a run that creates one has
 // taken a decision that is not its, and it shows up as a path that was not registered before.
 func TestTheBoundaryCatchesAStrayWorktree(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 
@@ -189,6 +196,7 @@ func TestTheBoundaryCatchesAStrayWorktree(t *testing.T) {
 // no snapshot file, and a bracket whose halves cover different spans is refused rather than
 // compared — "could not look" must never read as "nothing changed".
 func TestTheBoundaryRefusesAProbeItCannotTake(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	before := f.snapshot(t, "before")
 

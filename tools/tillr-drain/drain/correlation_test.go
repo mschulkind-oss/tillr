@@ -15,6 +15,7 @@ import (
 // names the item through the run id. The case drives one tick, executes the request it
 // handed over, and joins the two rows by that value alone.
 func TestATickStampsTheCorrelationIdTheRunAllocateEventCarries(t *testing.T) {
+	t.Parallel()
 	const now = "2026-11-10T00:00:00Z"
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, now, []string{"lane-1"}, 1, policy(t, stub(t, "adapter", "exit 0")))

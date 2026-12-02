@@ -46,6 +46,7 @@ func plannerFixtureDefinition(t *testing.T) definition.Definition {
 }
 
 func TestPlannerDefinitionLifecycle(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("blocker", "landed", "b"), itemRecordFenced("ready", "in-queue", "a", nil, "blocker"), itemRecordRanked("old-ready", "in-queue", "c"))
 	d := plannerFixtureDefinition(t)
 	setPlannerDefinition(t, path, d)
@@ -101,6 +102,7 @@ func TestPlannerDefinitionLifecycle(t *testing.T) {
 }
 
 func TestWhyLegacyDefinitionReasonsUnchanged(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"), itemRecordRanked("blocked", "in-queue", "b", "ready"), itemRecordFenced("empty", "in-queue", "c", nil))
 	args := []string{"why", "--store", path, "--policy", policy(t, "true"), "--lanes", "lane-1", "--now", "2026-11-16T00:00:00Z"}
 	code, out := invoke(t, args...)
@@ -145,6 +147,7 @@ func TestWhyLegacyDefinitionReasonsUnchanged(t *testing.T) {
 }
 
 func TestWhyDefinitionHeader(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("a", "in-queue"))
 	d := plannerFixtureDefinition(t)
 	setPlannerDefinition(t, path, d)

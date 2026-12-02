@@ -3,6 +3,7 @@ package drain_test
 import "testing"
 
 func TestPlanPassPrintsEveryPositionAndTransitionWithoutClockOrLanes(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("ready", "in-queue"), itemRecord("blocked", "blocked"), itemRecord("landed", "landed"))
 	input := tickPayload(t, map[string]any{"policy_ref": policy(t, "/bin/true")})
 	records := plan(t, path, input)

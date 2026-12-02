@@ -13,6 +13,7 @@ import (
 // loop's own handler has canceled its context. That child's death is the operator's stop, not
 // a fault, so the decision waits for the cancellation that is certain to follow.
 func TestAChildKilledByTheGroupSignalIsTheOperatorsStopOnceTheContextIsCanceled(t *testing.T) {
+	t.Parallel()
 	childErr := exec.Command("sh", "-c", "kill -TERM $$").Run()
 	if childErr == nil {
 		t.Fatal("the child was not killed by SIGTERM")
@@ -33,6 +34,7 @@ func TestAChildKilledByTheGroupSignalIsTheOperatorsStopOnceTheContextIsCanceled(
 // Without a following cancellation the signal was aimed at the child alone, and a
 // failure, a plain error and a nil error are never the operator's stop.
 func TestAChildKilledAloneAndOrdinaryErrorsAreNotTheOperatorsStop(t *testing.T) {
+	t.Parallel()
 	childErr := exec.Command("sh", "-c", "kill -TERM $$").Run()
 	if stoppedByOperatorWithGrace(context.Background(), childErr, 10*time.Millisecond) {
 		t.Fatal("a child killed alone was taken for the operator's stop")

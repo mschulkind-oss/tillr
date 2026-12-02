@@ -9,6 +9,7 @@ import (
 // A conflict-fix brief for a candidate the loop retired names the pinned prepared head as
 // the loop's commit and tells the worker to re-apply only its own head.
 func TestAConflictBriefForARetiredCandidateSaysNotToReapplyTheRetirement(t *testing.T) {
+	t.Parallel()
 	retired := conflictTask(stagedItem{Title: "t"}, ConflictBrief{HeadSHA: "worker1", TrunkSHA: "trunk1", OriginalRunID: "run-a", PreparedHead: "prepared1"}, false)
 	if !strings.Contains(retired, "Re-apply worker1 only, not the pinned ref") || !strings.Contains(retired, "prepared1") {
 		t.Fatalf("the retired brief does not separate the loop's commit: %s", retired)
@@ -20,6 +21,7 @@ func TestAConflictBriefForARetiredCandidateSaysNotToReapplyTheRetirement(t *test
 }
 
 func TestConflictFactsTellsWorkerToTestResolvedFilesAndKeepVerification(t *testing.T) {
+	t.Parallel()
 	facts := conflictFacts(ConflictBrief{
 		Paths:         []string{"a/list.txt"},
 		HeadSHA:       "worker1",

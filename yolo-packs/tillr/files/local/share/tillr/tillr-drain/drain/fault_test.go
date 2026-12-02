@@ -52,6 +52,7 @@ func clearFault(t *testing.T, path, itemID string) {
 }
 
 func TestClearFaultRequiresTheCurrentEvidenceAndDoesNotEraseIt(t *testing.T) {
+	t.Parallel()
 	path := scratch(t, "fault-store") + "/state.db"
 	fixtureAt(t, path, itemRecord("item_041", "in-queue"))
 	s, err := store.Open(context.Background(), path, true)
@@ -102,6 +103,7 @@ func TestClearFaultRequiresTheCurrentEvidenceAndDoesNotEraseIt(t *testing.T) {
 }
 
 func TestClearFaultPrintsClearedItemAndFault(t *testing.T) {
+	t.Parallel()
 	path := scratch(t, "fault-print-store") + "/state.db"
 	fixtureAt(t, path, itemRecord("item_042", "in-queue"))
 	s, err := store.Open(context.Background(), path, true)

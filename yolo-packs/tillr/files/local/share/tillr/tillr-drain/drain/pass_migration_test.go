@@ -10,6 +10,7 @@ import (
 )
 
 func TestLegacyPassMigrationPreservesEveryColumnAndDoesNotOverwriteNewMeasurements(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratchUnderDurable(t), "legacy-full.db")
 	s, err := store.InitFixture(ctx, path)
@@ -83,6 +84,7 @@ func TestLegacyPassMigrationPreservesEveryColumnAndDoesNotOverwriteNewMeasuremen
 }
 
 func TestPassColumnsMigrateWithoutInventingHistoricalMeasurements(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratchUnderDurable(t), "old.db")
 	s, err := store.InitFixture(ctx, path)

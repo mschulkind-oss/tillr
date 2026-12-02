@@ -12,6 +12,7 @@ import (
 )
 
 func TestPlanOwnerCriterionHoldAndHumanRelease(t *testing.T) {
+	t.Parallel()
 	const text = "Choose the deployment policy.\nThe worker cannot choose it."
 	raw := envelope("item.record", "item-owner", map[string]any{
 		"item_id": "item-owner", "title": "Owner ruling", "state": "in-queue",

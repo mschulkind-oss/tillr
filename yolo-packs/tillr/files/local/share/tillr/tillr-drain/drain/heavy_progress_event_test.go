@@ -78,6 +78,7 @@ func newHeavyProgressStore(t *testing.T) string {
 }
 
 func TestHeavyProgressEventsEmitStartedProgressAndEnded(t *testing.T) {
+	t.Parallel()
 	if !slices.ContainsFunc(event.Kinds(), func(k event.Kind) bool { return k.Name == HeavyProgressKind && k.Owner == Utility }) {
 		t.Fatalf("%s is not registered to %s", HeavyProgressKind, Utility)
 	}
@@ -200,6 +201,7 @@ func TestHeavyProgressEventsEmitStartedProgressAndEnded(t *testing.T) {
 }
 
 func TestHeavyProgressEventsCloseBracketOnCancelFaultAndIgnoreStoreErrors(t *testing.T) {
+	t.Parallel()
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	tip := heavyCommit(t, root, "cancel-me")
@@ -279,6 +281,7 @@ func TestHeavyProgressEventsCloseBracketOnCancelFaultAndIgnoreStoreErrors(t *tes
 }
 
 func TestHeavyProgressEventsSilentWhenUnitsDoNotAdvance(t *testing.T) {
+	t.Parallel()
 	storePath := newHeavyProgressStore(t)
 	work := scratchUnderDurable(t)
 	progressPath := filepath.Join(work, "replay-progress.json")
@@ -328,6 +331,7 @@ func TestHeavyProgressEventsSilentWhenUnitsDoNotAdvance(t *testing.T) {
 }
 
 func TestHeavyProgressEventsWatchDeclarationCheckLogGrowth(t *testing.T) {
+	t.Parallel()
 	t.Run("growing-log", func(t *testing.T) {
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
@@ -567,6 +571,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 }
 
 func TestHeavyProgressEventsWatchDeclarationCheckShardProgress(t *testing.T) {
+	t.Parallel()
 	t.Run("advancing-snapshots", func(t *testing.T) {
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
@@ -830,6 +835,7 @@ printf '{"kind":"gate.verdict","payload":{"checks":[{"check_id":"%s","result":"p
 }
 
 func TestHeavyProgressEventsEndedFailingChecks(t *testing.T) {
+	t.Parallel()
 	root, base := heavyRepo(t)
 	heavyGit(t, root, "update-ref", GreenRef, base)
 	tip := heavyCommit(t, root, "multi-red")

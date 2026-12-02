@@ -10,6 +10,7 @@ import (
 )
 
 func TestWhyLandedCostsLegacyStore(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("legacy", "landed"))
 	s, err := store.Open(context.Background(), path, true)
 	if err != nil {
@@ -33,6 +34,7 @@ func TestWhyLandedCostsLegacyStore(t *testing.T) {
 }
 
 func TestWhyLandedCosts(t *testing.T) {
+	t.Parallel()
 	path := fixture(t)
 	s, err := store.Open(context.Background(), path, true)
 	if err != nil {
@@ -117,6 +119,7 @@ func TestWhyLandedCosts(t *testing.T) {
 }
 
 func TestWhyOpenItemSeatCosts(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("landed-1", "landed"), itemRecord("open-1", "in-queue"))
 	s, err := store.Open(context.Background(), path, true)
 	if err != nil {

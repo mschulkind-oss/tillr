@@ -432,6 +432,7 @@ func scanDrainFunc(fset *token.FileSet, fn *ast.FuncDecl, strictSite bool) []int
 }
 
 func TestClassificationScanDrainSites(t *testing.T) {
+	t.Parallel()
 	moduleRoot := filepath.Clean("..")
 	scanned := map[drainSiteRef]bool{}
 	for _, ref := range scannedDrainSites {
@@ -512,6 +513,7 @@ func TestClassificationScanDrainSites(t *testing.T) {
 }
 
 func TestClassificationScanDrainPositiveControls(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		strict bool
@@ -574,6 +576,7 @@ func TestClassificationScanDrainPositiveControls(t *testing.T) {
 }
 
 func TestDrainClassificationScan(t *testing.T) {
+	t.Parallel()
 	t.Run("sites", TestClassificationScanDrainSites)
 	t.Run("positive_controls", TestClassificationScanDrainPositiveControls)
 }

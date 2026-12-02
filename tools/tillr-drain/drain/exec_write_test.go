@@ -37,6 +37,7 @@ func writeForkSafe(path string, data []byte, perm os.FileMode) error {
 // step returned that error on its own channel, and the poll, which looked only at the
 // file, spun for 55 minutes in a shard that runs with no test deadline.
 func TestAProgramWrittenThenRunNeverMeetsTextFileBusy(t *testing.T) {
+	t.Parallel()
 	dir := scratchUnderDurable(t)
 	stop := make(chan struct{})
 	var forkers sync.WaitGroup
@@ -97,6 +98,7 @@ func (r *recordingTB) Fatalf(format string, args ...any) {
 }
 
 func TestWaitForPathEndsWhenItsProducerEndsFirst(t *testing.T) {
+	t.Parallel()
 	ended := make(chan error, 1)
 	ended <- errors.New("fork/exec: text file busy")
 	recorded := &recordingTB{}
@@ -112,6 +114,7 @@ func TestWaitForPathEndsWhenItsProducerEndsFirst(t *testing.T) {
 }
 
 func TestWaitForPathReturnsOnceThePathExists(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(scratchUnderDurable(t), "written")
 	if err := os.WriteFile(path, nil, 0o644); err != nil {
 		t.Fatal(err)

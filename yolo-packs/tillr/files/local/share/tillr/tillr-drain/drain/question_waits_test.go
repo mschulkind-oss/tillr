@@ -91,6 +91,7 @@ func questionWaitsPlanWith(t *testing.T, doc, plan string, states map[string]str
 const twoOpen = "# D\n\n## Open questions\n\nShould it refresh?\n"
 
 func TestRecordedWaitsHoldOnlyTheNamedQuestion(t *testing.T) {
+	t.Parallel()
 	states := map[string]string{"OQ-1": "open", "OQ-2": "open", "OQ-3": "answered"}
 	got, _ := questionWaitsPlan(t, twoOpen, states, []string{"legacy", "none", "second", "both"},
 		[]waitRow{
@@ -114,6 +115,7 @@ func TestRecordedWaitsHoldOnlyTheNamedQuestion(t *testing.T) {
 }
 
 func TestRecordedWaitsNarrowAndRelease(t *testing.T) {
+	t.Parallel()
 	waits := []waitRow{
 		{item: "a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"},
 		{item: "a", ref: "docs/d.md#OQ-2", doc: "docs/d.md", qid: "OQ-2"},
@@ -138,6 +140,7 @@ func TestRecordedWaitsNarrowAndRelease(t *testing.T) {
 }
 
 func TestRecordedProseWaitHoldsUntilReplanned(t *testing.T) {
+	t.Parallel()
 	sum := sha256.Sum256([]byte("## Open questions\n\nShould it refresh?"))
 	hash := hex.EncodeToString(sum[:])
 	wait := waitRow{item: "p", ref: "docs/d.md#open-questions", doc: "docs/d.md", slug: "open-questions", hash: hash, quote: "Should it refresh?"}
@@ -158,6 +161,7 @@ func TestRecordedProseWaitHoldsUntilReplanned(t *testing.T) {
 
 // A standalone request names no design document, and still holds on the questions it records.
 func TestRecordedWaitsHoldARequestWithNoDesignDoc(t *testing.T) {
+	t.Parallel()
 	got, _ := questionWaitsPlan(t, twoOpen, map[string]string{"OQ-1": "open", "OQ-2": "open"}, []string{"request-held", "request-free"},
 		[]waitRow{{item: "request-held", ref: "docs/d.md#OQ-2", doc: "docs/d.md", qid: "OQ-2"}}, nil)
 	if d := got["request-held"]; d.Reason != "question-open" || !reflect.DeepEqual(d.QuestionRefs, []string{"docs/d.md#OQ-2"}) {
@@ -169,6 +173,7 @@ func TestRecordedWaitsHoldARequestWithNoDesignDoc(t *testing.T) {
 }
 
 func TestAnsweredWaitHoldsAwaitingReplanUntilPlanStamped(t *testing.T) {
+	t.Parallel()
 	wait := []waitRow{{item: "item-d-a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}
 	answered := map[string]string{"OQ-1": "answered"}
 	ids := []string{"item-d-a"}
@@ -188,6 +193,7 @@ func TestAnsweredWaitHoldsAwaitingReplanUntilPlanStamped(t *testing.T) {
 }
 
 func TestAnsweredWaitOnARequestReleasesDespiteStalePlan(t *testing.T) {
+	t.Parallel()
 	wait := []waitRow{{item: "request-a", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}
 	stale := companionPlan("DECIDED", blobSHA("an older design\n"))
 	got, _ := questionWaitsPlanWith(t, twoOpen, stale, map[string]string{"OQ-1": "answered"}, []string{"request-a"}, wait, nil)

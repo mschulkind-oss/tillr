@@ -11,6 +11,7 @@ import (
 )
 
 func TestHeavyProcessRunsAffectedChecksFirst(t *testing.T) {
+	t.Parallel()
 	bin := filepath.Join(scratchUnderDurable(t), "tillr-gate")
 	cmd := exec.Command("go", "build", "-o", bin, ".")
 	cmd.Dir = filepath.Join("..", "..", "tillr-gate")

@@ -10,6 +10,7 @@ import (
 )
 
 func TestFetchAndOrdinaryRefsConvictNoRun(t *testing.T) {
+	t.Parallel()
 	f := newBoundaryFixture(t)
 	remote := filepath.Join(scratch(t, "remote"), "repo")
 	git(t, f.repo, "clone", f.repo, remote)

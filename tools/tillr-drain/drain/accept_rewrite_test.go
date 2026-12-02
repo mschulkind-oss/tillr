@@ -26,6 +26,7 @@ func acceptGit(t *testing.T, dir string, env []string, args ...string) string {
 // The face accepts a re-authored trunk once, and the second time refuses: nothing is
 // recorded as lost any more.
 func TestAcceptRewriteFace(t *testing.T) {
+	t.Parallel()
 	repo := scratch(t, "repo")
 	ident := []string{"GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"}
 	acceptGit(t, repo, nil, "init", "-q", "-b", "main")
@@ -72,6 +73,7 @@ func TestAcceptRewriteFace(t *testing.T) {
 // the rebase, the matched lost commit count, and the current commit's tree without
 // claiming the trees matched or that commits were replaced one for one.
 func TestAcceptRewriteFaceRebase(t *testing.T) {
+	t.Parallel()
 	repo := scratch(t, "repo")
 	ident := []string{"GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid"}
 	commitFile := func(name, body string) string {
@@ -126,6 +128,7 @@ func TestAcceptRewriteFaceRebase(t *testing.T) {
 // landing to its patch-identical replacement on main, refuses mismatched patch ids, and
 // why names `tillr drain accept-rewrite` as the mover on the hold before acceptance.
 func TestAcceptRewriteFaceInteriorLanding(t *testing.T) {
+	t.Parallel()
 	repo := scratch(t, "repo")
 	orig := []string{"GIT_AUTHOR_NAME=old", "GIT_AUTHOR_EMAIL=old@example.invalid", "GIT_COMMITTER_NAME=old", "GIT_COMMITTER_EMAIL=old@example.invalid"}
 	owner := []string{"GIT_AUTHOR_NAME=owner", "GIT_AUTHOR_EMAIL=owner@example.invalid", "GIT_COMMITTER_NAME=owner", "GIT_COMMITTER_EMAIL=owner@example.invalid"}

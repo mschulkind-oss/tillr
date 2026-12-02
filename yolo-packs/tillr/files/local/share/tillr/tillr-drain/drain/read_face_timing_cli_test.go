@@ -8,6 +8,7 @@ import (
 )
 
 func TestReadFaceWhyWritesNothingToTheStore(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	root := t.TempDir()
 	runGit := func(args ...string) {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRollingExecClosesOwnershipBeforeReplacementReusesTheCheckout(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	child := filepath.Join(work, "rolling-child.pid")

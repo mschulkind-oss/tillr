@@ -23,6 +23,7 @@ func declareSiblingInputs(t *testing.T) {
 }
 
 func TestSiblingSourcesAreCacheInputs(t *testing.T) {
+	t.Parallel()
 	declareSiblingInputs(t)
 }
 
@@ -89,6 +90,7 @@ func missingBuildInput(used map[string]bool, listed []string) error {
 }
 
 func TestSiblingBuildInputsCoverEveryChildProgram(t *testing.T) {
+	t.Parallel()
 	if err := testinputs.Track(".."); err != nil {
 		t.Fatal(err)
 	}
@@ -103,6 +105,7 @@ func TestSiblingBuildInputsCoverEveryChildProgram(t *testing.T) {
 }
 
 func TestMissingSiblingBuildInputIsRejected(t *testing.T) {
+	t.Parallel()
 	for _, omitted := range testinputs.Siblings() {
 		t.Run(omitted, func(t *testing.T) {
 			var listed []string

@@ -11,6 +11,7 @@ import (
 // SQLite writer is held. Inspect the callback, not the enclosing function:
 // observation deliberately still pins refs before committing its row.
 func TestTrunkObservationWriteCallbackContainsOnlyStoreWork(t *testing.T) {
+	t.Parallel()
 	source, err := parser.ParseFile(token.NewFileSet(), "trunk_history.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)

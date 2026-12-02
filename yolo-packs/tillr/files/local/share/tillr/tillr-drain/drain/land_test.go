@@ -60,6 +60,7 @@ func landStub(t *testing.T, body string, code int) string {
 
 // The drain forwards its recorded worker head only when document retirement bound one.
 func TestLandForwardsOnlyAnExplicitWorkerHead(t *testing.T) {
+	t.Parallel()
 	for _, worker := range []string{"", "worker-sha"} {
 		t.Run("worker-"+worker, func(t *testing.T) {
 			root := t.TempDir()
@@ -94,6 +95,7 @@ func TestLandForwardsOnlyAnExplicitWorkerHead(t *testing.T) {
 // with no record answers refused, which is what this test fails with if the record is
 // discarded.
 func TestLandReadsTheSquashConflictRecord(t *testing.T) {
+	t.Parallel()
 	step := &ProcessSteps{
 		LandProgram: landStub(t, landRecord(t, "squash-conflict", []string{"CONFLICT (content): Merge conflict in base.txt"}), 1),
 		Root:        t.TempDir(),
@@ -116,6 +118,7 @@ func TestLandReadsTheSquashConflictRecord(t *testing.T) {
 // TestLandReadsALandedRecord is the positive half of the capture: a landed record is read as
 // a landing even though the exit code is the positive one.
 func TestLandReadsALandedRecord(t *testing.T) {
+	t.Parallel()
 	step := &ProcessSteps{
 		LandProgram: landStub(t, landRecord(t, "landed", nil), 0),
 		Root:        t.TempDir(),
@@ -136,6 +139,7 @@ func TestLandReadsALandedRecord(t *testing.T) {
 // explicit: a land program that prints no record is a stub, and its exit code is the whole
 // of what it said. Removing the record read leaves the conflict test above reading refused.
 func TestLandWithoutARecordFallsBackToTheExitCode(t *testing.T) {
+	t.Parallel()
 	step := &ProcessSteps{LandProgram: landStub(t, "", 1), Root: t.TempDir()}
 	_, err := step.Land(context.Background(), Candidate{
 		ItemID: "item_041", LaneID: "lane-1", RunID: "run-1",
@@ -149,6 +153,7 @@ func TestLandWithoutARecordFallsBackToTheExitCode(t *testing.T) {
 // TestConflictPathsNamesThePathInEachReport pins the parse the fix brief's path list is
 // built from, including the modify/delete spelling git uses.
 func TestConflictPathsNamesThePathInEachReport(t *testing.T) {
+	t.Parallel()
 	got := conflictPaths([]string{
 		"CONFLICT (content): Merge conflict in base.txt",
 		"CONFLICT (modify/delete): docs/one.md deleted in HEAD and modified in abc123",

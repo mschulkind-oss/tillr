@@ -11,6 +11,7 @@ import (
 )
 
 func TestPlainStagingValidatesBeforeWriting(t *testing.T) {
+	t.Parallel()
 	for _, problem := range []string{"missing-template", "unknown-placeholder", "absolute-working-dir", "escaping-working-dir", "git-layout", "symlink-parent", "git-target"} {
 		t.Run(problem, func(t *testing.T) {
 			root := scratch(t, "plain-refusal-root")

@@ -9,6 +9,7 @@ import (
 )
 
 func TestReturnedSessionInterruptionIsNotMissingSession(t *testing.T) {
+	t.Parallel()
 	dir := scratchUnderDurable(t)
 	log := filepath.Join(dir, "log")
 	writeForkFile(t, log, "session was interrupted\n")
@@ -23,6 +24,7 @@ func TestReturnedSessionInterruptionIsNotMissingSession(t *testing.T) {
 }
 
 func TestInfrastructureResumeRequiresMissingSessionDiagnostic(t *testing.T) {
+	t.Parallel()
 	const session = "22222222-2222-4222-8222-222222222222"
 	for _, tc := range []struct {
 		name          string

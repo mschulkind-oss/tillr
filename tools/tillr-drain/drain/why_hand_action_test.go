@@ -15,6 +15,7 @@ import (
 // The why summary counts the current UTC day's operator hand actions by kind, and a
 // day boundary leaves out the day before.
 func TestWhySummaryCountsTodaysHandActionsByKind(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"), itemRecord("x", "in-queue"), itemRecord("y", "in-queue"), itemRecord("old", "in-queue"))
 	ctx := context.Background()
 	s, err := store.Open(ctx, path, true)

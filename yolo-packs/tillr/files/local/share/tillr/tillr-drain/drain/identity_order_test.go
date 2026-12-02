@@ -9,6 +9,7 @@ import (
 )
 
 func TestFixedClockRetriesFollowDoubleDigitAttemptOrder(t *testing.T) {
+	t.Parallel()
 	records := []string{itemRecord("item_041", "in-queue")}
 	for i := 1; i <= 9; i++ {
 		records = append(records, runRecord(fmt.Sprintf("run-item_041-a%d", i), "item_041", "lane-9", "first", run.StateFailedToStart, nil, ""))

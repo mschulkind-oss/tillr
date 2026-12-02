@@ -9,6 +9,7 @@ import (
 )
 
 func TestCompletionRequiresItemVerdictFlagAtStartup(t *testing.T) {
+	t.Parallel()
 	for _, supported := range []bool{false, true} {
 		t.Run(map[bool]string{false: "old-item", true: "current-item"}[supported], func(t *testing.T) {
 			hooks, log := hookStub(t, []string{"complete-item"}, "")

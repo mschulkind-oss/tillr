@@ -13,6 +13,7 @@ import (
 // worktree under <lane root>/.replay so neither removes the other's tree
 // while checks are running or when the first finishes and cleans up.
 func TestConcurrentReplaysOfSameCommitUseDistinctWorktrees(t *testing.T) {
+	t.Parallel()
 	root, tip := heavyRepo(t)
 	laneRoot := filepath.Join(scratchUnderDurable(t), "lanes")
 

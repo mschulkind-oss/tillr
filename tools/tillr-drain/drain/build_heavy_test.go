@@ -11,6 +11,7 @@ import (
 )
 
 func TestHeavyExecOwnerHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("TILLR_TEST_HEAVY_EXEC") != "1" {
 		return
 	}
@@ -48,6 +49,7 @@ func TestHeavyExecOwnerHelper(t *testing.T) {
 }
 
 func TestHeavyExecReplacementHelper(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("TILLR_TEST_HEAVY_EXEC") != "1" {
 		return
 	}
@@ -96,6 +98,7 @@ func TestHeavyExecReplacementHelper(t *testing.T) {
 }
 
 func TestHeavyExecClosesOwnershipAndReplacementProvesTipWithoutAnotherLanding(t *testing.T) {
+	t.Parallel()
 	root, _ := heavyRepo(t)
 	work := scratchUnderDurable(t)
 	heavyBuildGate(t, work)

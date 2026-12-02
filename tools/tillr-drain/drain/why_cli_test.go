@@ -19,6 +19,7 @@ import (
 )
 
 func TestWhyUsesPlannerAndWritesNothing(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"), itemRecordRanked("blocked", "in-queue", "b", "ready"), itemRecord("landed", "landed"), itemRecord("closed", "in-queue"), itemRecord("resolved", "resolved-elsewhere"))
 	// An item is closed through the lifecycle face, not by applying a record that says so:
 	// the store has refused that since closing gained a required reason and author.
@@ -130,6 +131,7 @@ func readPolicyForWhyTest(path string) (*drain.Policy, error) {
 }
 
 func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("first", "in-queue", "a"), itemRecordRanked("second", "in-queue", "b"))
 	index := indexStub(t, map[string]any{"path": "docs/design/open.md", "questions": []map[string]any{{"id": "OQ-1", "state": "open"}}})
@@ -151,6 +153,7 @@ func TestWhyNamesQuestionsAndCapacity(t *testing.T) {
 }
 
 func TestWhyEmptyStoreAndMissingStore(t *testing.T) {
+	t.Parallel()
 	path := fixture(t)
 	code, out := invoke(t, "why", "--store", path)
 	if code != 0 || strings.TrimSpace(string(out)) != "definition: "+definition.GitLandingName+"\nlanes (store): none\nworktrees: 0 on disk (0 in use, 0 idle; limit 0), 0 B worktrees + 0 B scratch / 0 B budget, 0 B run logs\nsummary: lanes 0/0 busy; reserved 0; workers 0; examining 0; running 0; could run now 0; owner-waiting 0; next [drain=0, design seat=0, operator=0]; held []; operator hand actions today [none]\nmedian cost, last 20 landed build items: unknown" {
@@ -187,6 +190,7 @@ func closeFixtureItem(t *testing.T, path, id string) {
 // answers with different rules: the server can only refuse that mismatch if the answer
 // says which build it came from (tools/tillr-view/siblings.go).
 func TestWhyJSONNamesThePlannersBuild(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("ready", "in-queue", "a"))
 	code, out := invoke(t, "why", "--store", path, "--json")
 	if code != 0 {
@@ -212,6 +216,7 @@ func TestWhyJSONNamesThePlannersBuild(t *testing.T) {
 // asks, so a planner must read it the same way it reads its own command's output — from a
 // file or from stdin — and refuse being given both.
 func TestWhyReadsAPreloadedQuestionsIndex(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	path := fixture(t, itemRecordWithDoc("question", "in-queue", "docs/design/open.md"), itemRecordRanked("first", "in-queue", "a"), itemRecordRanked("second", "in-queue", "b"))
 	command := indexStub(t, map[string]any{"path": "docs/design/open.md", "questions": []map[string]any{{"id": "OQ-1", "state": "open"}}})
@@ -266,6 +271,7 @@ func TestWhyReadsAPreloadedQuestionsIndex(t *testing.T) {
 }
 
 func TestWhyDefaultsToLiveLoopLanesAndReportsLaneSet(t *testing.T) {
+	t.Parallel()
 	path := fixture(t,
 		itemRecordRanked("first", "in-queue", "a"),
 		itemRecordRanked("second", "in-queue", "b"),
@@ -396,6 +402,7 @@ func TestWhyDefaultsToLiveLoopLanesAndReportsLaneSet(t *testing.T) {
 }
 
 func TestWhyReusesFreshSavedQuestionsIndex(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	git := func(args ...string) string {
 		t.Helper()
@@ -461,6 +468,7 @@ func TestWhyReusesFreshSavedQuestionsIndex(t *testing.T) {
 }
 
 func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	if err := os.WriteFile(filepath.Join(root, ".vantage.toml"), []byte("[planning.stages]\nDESIGN = \"design\"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -576,6 +584,7 @@ func TestWhyUsesStaleSavedQuestionsIndex(t *testing.T) {
 }
 
 func TestWhyCLIPrintsRunAndRetryCommandOnRunLinkMissing(t *testing.T) {
+	t.Parallel()
 	runEnv := envelope("run.record", "run-rec-1", map[string]any{
 		"run_id":        "run-item_041-a1-n1",
 		"item_id":       "item_041",
@@ -612,6 +621,7 @@ func TestWhyCLIPrintsRunAndRetryCommandOnRunLinkMissing(t *testing.T) {
 }
 
 func TestWhyJSONAndTableCarryRequestTitleAndFiler(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := fixture(t, itemRecordRanked("doc-item", "in-queue", "002"))
 	s, err := store.Open(ctx, path, false)
@@ -697,6 +707,7 @@ func TestWhyJSONAndTableCarryRequestTitleAndFiler(t *testing.T) {
 }
 
 func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecord("item-a", "in-queue"))
 	s, err := store.Open(context.Background(), path, true)
 	if err != nil {

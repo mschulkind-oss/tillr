@@ -12,6 +12,7 @@ import (
 // S13 and S14: an orphaned workflow node or parallel reader whose resumable session was
 // not confirmed holds as run-lost, naming the failed confirmation, instead of restarting.
 func TestOrphanedRunWithUnconfirmedSessionHoldsAsRunLost(t *testing.T) {
+	t.Parallel()
 	single := Decision{ItemID: "item-a", LaneID: "lane-1", Workflow: &Workflow{}, RunRequest: &run.Request{RunID: "run-item-a-a1-n1"}}
 	parallel := single
 	parallel.Parallel = []Decision{{ItemID: "item-a", LaneID: "lane-1", RunRequest: &run.Request{RunID: "run-item-a-a1-n2"}}}

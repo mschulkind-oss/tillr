@@ -3,6 +3,7 @@ package drain
 import "testing"
 
 func TestNormalizeEvidenceKeepsWhatTellsFailuresApart(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, a, b string
 		same       bool
@@ -25,6 +26,7 @@ func TestNormalizeEvidenceKeepsWhatTellsFailuresApart(t *testing.T) {
 }
 
 func TestReturnedEndingReturnsRefusalForEveryDefinition(t *testing.T) {
+	t.Parallel()
 	for _, landing := range []bool{true, false} {
 		d := defaultDefinition()
 		if !landing {
@@ -46,6 +48,7 @@ func TestReturnedEndingReturnsRefusalForEveryDefinition(t *testing.T) {
 }
 
 func TestEndingKey(t *testing.T) {
+	t.Parallel()
 	a := []EndingCheck{{CheckID: "go", Digest: "1"}, {CheckID: "documents", Digest: "2"}}
 	b := []EndingCheck{{CheckID: "documents", Digest: "2"}, {CheckID: "go", Digest: "1"}}
 	if endingKey(RefusalGate, a, "", "r1") != endingKey(RefusalGate, b, "", "r2") {
@@ -66,6 +69,7 @@ func TestEndingKey(t *testing.T) {
 }
 
 func TestRepeatedEnding(t *testing.T) {
+	t.Parallel()
 	e := func(run, producer, cause, key string) chainEnding {
 		return chainEnding{RunID: run, Producer: producer, Cause: cause, Key: key}
 	}
@@ -102,6 +106,7 @@ func TestRepeatedEnding(t *testing.T) {
 // path is another (the owner's ruling of 2026-11-17 replaced the one conflict-fix run with
 // this comparison).
 func TestConflictEndingKey(t *testing.T) {
+	t.Parallel()
 	sha1, sha2 := "0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98"
 	hunk := func(sha, body string) string {
 		return "### base.txt\n<<<<<<< " + sha + "\n" + body + "\n=======\ncandidate\n>>>>>>> " + sha + "\n"

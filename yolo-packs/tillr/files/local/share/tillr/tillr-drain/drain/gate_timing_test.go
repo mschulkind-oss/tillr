@@ -68,6 +68,7 @@ func readTimingEvents(t *testing.T, path string) []observedTimingEvent {
 }
 
 func TestGateTimingKeepsFreshAttemptsBeforeJudgment(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	c := Candidate{ItemID: "item-example", RunID: "run-example", Worktree: root, deferGateJudgment: true}
 	dir := RunDir(root, c.RunID)
@@ -205,6 +206,7 @@ exit 2
 }
 
 func TestGateTimingEventMedianUsesLastTwentyObservations(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := ProcessSteps{Root: root, Store: gateTimingStore(t, root)}
 	c := Candidate{ItemID: "item-median", RunID: "run-median"}
@@ -253,6 +255,7 @@ func TestGateTimingEventMedianUsesLastTwentyObservations(t *testing.T) {
 }
 
 func TestGateTimingEventRequiresAppendedMeasuredLine(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := ProcessSteps{Root: root, Store: gateTimingStore(t, root)}
 	c := Candidate{ItemID: "item-missing", RunID: "run-missing"}
@@ -276,6 +279,7 @@ func TestGateTimingEventRequiresAppendedMeasuredLine(t *testing.T) {
 }
 
 func TestGateTimingReadsFastChecksPreservedUnderAStall(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeForkFile(t, filepath.Join(dir, GateFastVerdictFile), `{
   "payload":{"result":"stalled","checks":[{"check_id":"go-tool/drain","duration_ms":100}],
@@ -291,6 +295,7 @@ func TestGateTimingReadsFastChecksPreservedUnderAStall(t *testing.T) {
 }
 
 func TestGateTimingSingleGatePython3PathNamesSlowestCheck(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c := Candidate{ItemID: "item-python3", RunID: "run-python3", Worktree: root, deferGateJudgment: true}
@@ -362,6 +367,7 @@ EOF
 }
 
 func TestSelfSuitePerTestTimingsAreRecordedInGateTiming(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c := Candidate{ItemID: "item-example", RunID: "run-self-suite", Worktree: root, deferGateJudgment: true}
@@ -413,6 +419,7 @@ EOF
 }
 
 func TestGateTimingCountsUnfinishedCheckWithoutFinishRecord(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c := Candidate{ItemID: "fixer-main-example", RunID: "run-fixer-main-example-a1", Worktree: root, deferGateJudgment: true}

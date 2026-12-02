@@ -111,6 +111,7 @@ func onceOK(t *testing.T, storePath, tickPath, runner, sinkPath string) {
 // field and in the same order. A row that disagreed with the decision it records would
 // make the store a second, silently different account of the tick.
 func TestOnceRecordsTheDecisionsPlanMakes(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_041", "in-queue"),
 		itemRecord("item_042", "in-queue"),
@@ -156,6 +157,7 @@ func TestOnceRecordsTheDecisionsPlanMakes(t *testing.T) {
 // branch holds the delivery, so the loop's durable record answers "why wasn't this one run"
 // without the terminal that printed it.
 func TestOnceRecordsTheItemAForkDeferralWaitsBehind(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_041", "in-queue"), itemRecord("item_042", "in-queue"))
 	recordForkDelivery(t, storePath, "item_041", "item_042")
 	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1", "lane-2"}, 2, policy(t, "/bin/true"))
@@ -177,6 +179,7 @@ func TestOnceRecordsTheItemAForkDeferralWaitsBehind(t *testing.T) {
 // The runner is handed exactly the dispatch decisions' requests: one per dispatch, none
 // for a hold, in decision order.
 func TestOnceHandsOverExactlyTheDispatchRequests(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_041", "in-queue"),
 		itemRecord("item_042", "in-queue"),
@@ -216,6 +219,7 @@ func TestOnceHandsOverExactlyTheDispatchRequests(t *testing.T) {
 // bytes: a commit stays in the write-ahead log, so the database file does not move when a
 // face writes (store.Fingerprint).
 func TestPlanWritesNothingNotEvenADispatchRow(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -239,6 +243,7 @@ func TestPlanWritesNothingNotEvenADispatchRow(t *testing.T) {
 // A runner that fails rolls the whole transaction back: a dispatches row for a request
 // that was never handed over is a record asserting a dispatch that did not happen.
 func TestAFailingRunnerRollsTheTransactionBack(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -255,6 +260,7 @@ func TestAFailingRunnerRollsTheTransactionBack(t *testing.T) {
 
 // An unknown runner is a usage error, and the message names the one runner that exists.
 func TestOnceRefusesAnUnknownRunner(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -314,6 +320,7 @@ func lanesIn(t *testing.T, storePath string) []laneRow {
 // call. Without the reap the planner would see a lane held by a run that is gone and
 // hold the item with no-lane.
 func TestOnceReapsAnExpiredLeaseBeforeItPlans(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	expired := time.Date(2026, 11, 9, 23, 0, 0, 0, time.UTC).UnixMilli()
 	seedLease(t, storePath, "lane-1", "run-1", expired)
@@ -344,6 +351,7 @@ func TestOnceReapsAnExpiredLeaseBeforeItPlans(t *testing.T) {
 // The negative control: `once` does not take a live lane away from the run that holds it.
 // Without this case a reap that freed every lane it was shown would pass the case above.
 func TestOnceLeavesALiveLeaseHeldAndTheItemWithoutALane(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	live := time.Date(2026, 11, 10, 1, 0, 0, 0, time.UTC).UnixMilli()
 	seedLease(t, storePath, "lane-1", "run-1", live)
@@ -372,6 +380,7 @@ func TestOnceLeavesALiveLeaseHeldAndTheItemWithoutALane(t *testing.T) {
 // tick records says `retry` with the reason the operator's claim was honoured. The face
 // hands over exactly one request, and it is a new run rather than the one it supersedes.
 func TestOnceHandsOverARetryRequest(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),

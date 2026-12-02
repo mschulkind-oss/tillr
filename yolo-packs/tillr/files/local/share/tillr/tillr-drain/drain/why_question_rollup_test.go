@@ -73,6 +73,7 @@ func rollupWhy(t *testing.T, itemID string, tasks map[string]string, states map[
 }
 
 func TestWhyNamesEveryQuestionATaskWaitsOnWithTitleAndReason(t *testing.T) {
+	t.Parallel()
 	tasks := map[string]string{"item-d-t0": "landed", "item-d-t1": "in-queue", "item-d-t2": "in-queue", "item-d-t3": "in-queue"}
 	row := rollupWhy(t, "item-d-t3", tasks, map[string]string{"OQ-1": "open", "OQ-2": "open"})
 	if got := row["waiting_on"].([]any); len(got) != 2 || got[0] != "docs/d.md#OQ-1" || got[1] != "docs/d.md#OQ-2" {
@@ -95,6 +96,7 @@ func TestWhyNamesEveryQuestionATaskWaitsOnWithTitleAndReason(t *testing.T) {
 }
 
 func TestWhyRollsAPartlyBuiltDesignUpOnItsDesignItem(t *testing.T) {
+	t.Parallel()
 	tasks := map[string]string{"item-d-t0": "landed", "item-d-t2": "in-queue", "item-d-t3": "in-queue"}
 	row := rollupWhy(t, "item-design-d", tasks, map[string]string{"OQ-1": "open", "OQ-2": "open"})
 	if row["reason"] != "question-open" {

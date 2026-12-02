@@ -13,6 +13,7 @@ import (
 )
 
 func TestProcessStepsGateReadsPassInheritedVerdict(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storePath := filepath.Join(root, ".tillr", "state.db")
 	st, err := store.Open(context.Background(), storePath, true)

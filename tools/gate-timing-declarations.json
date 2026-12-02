@@ -27,6 +27,76 @@
       "kind": "backlog",
       "reason": "pre-existing sleep simulating tx read work while a child process contends on the SQLite write lock",
       "repair": "replace with a deterministic lock-contention signal from the child process"
+    },
+    {
+      "file": "tools/tillr-drain/drain/build_hash_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"./...\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestBuildStampCompilesWithoutTheDrainLoop, which explicitly verifies the module builds without the drain loop",
+      "repair": "move the go build into a shared sync.Once helper or dedicated build-verification check"
+    },
+    {
+      "file": "tools/tillr-drain/drain/build_heavy_test.go",
+      "snippet": "time.Sleep(10 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestHeavyExecReplacementHelper touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/gate_started_internal_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestGateStartedNotDuplicatedOnAttach touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_identity_test.go",
+      "snippet": "buildGate := exec.Command(\"go\", \"build\", \"-o\", gateBin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor touched only to add t.Parallel()",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_identity_test.go",
+      "snippet": "buildID := exec.Command(\"go\", \"build\", \"-o\", idBin, \"./cmd/git-identity\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor touched only to add t.Parallel()",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_order_test.go",
+      "snippet": "cmd := exec.Command(\"go\", \"build\", \"-o\", bin, \".\")",
+      "kind": "backlog",
+      "reason": "pre-existing go build in TestHeavyProcessRunsAffectedChecksFirst touched only to add t.Parallel()",
+      "repair": "move the go build into TestMain or a shared sync.Once helper"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
+      "snippet": "time.Sleep(80 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
+      "snippet": "time.Sleep(60 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/heavy_progress_event_test.go",
+      "snippet": "time.Sleep(100 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in heavy_progress_event_test.go touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
+    },
+    {
+      "file": "tools/tillr-drain/drain/stopped_by_operator_test.go",
+      "snippet": "time.Sleep(20 * time.Millisecond)",
+      "kind": "backlog",
+      "reason": "pre-existing polling sleep in TestAChildKilledByTheGroupSignalIsTheOperatorsStopOnceTheContextIsCanceled touched only to add t.Parallel()",
+      "repair": "replace time.Sleep with a deterministic condition wait or channel signal"
     }
   ]
 }

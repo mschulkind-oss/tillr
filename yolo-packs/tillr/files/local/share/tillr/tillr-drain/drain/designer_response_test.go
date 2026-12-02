@@ -9,6 +9,7 @@ import (
 )
 
 func TestFailedDesignerResumeRequiresNoModelResponse(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, stream, reason, state string
 		exit                        int

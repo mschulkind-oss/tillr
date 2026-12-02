@@ -14,6 +14,7 @@ import (
 )
 
 func TestWhyCommandOperatorRetryWaitingForLanes(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordRanked("retry-item", "in-queue", "a"), itemRecordRanked("work-holder", "in-queue", "b"), runRecord("retry-old-run", "retry-item", "lane-1", "fixture", run.StateExited, exitCode(0), ""))
 	at := time.Date(2026, 11, 16, 0, 0, 0, 0, time.UTC)
 	s, err := store.Open(context.Background(), path, true)

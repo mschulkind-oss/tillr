@@ -15,6 +15,7 @@ import (
 )
 
 func TestAnsweredConflictOutranksEarlierRetry(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"none", "answered", "closed"} {
 		t.Run(status, func(t *testing.T) {
 			const (

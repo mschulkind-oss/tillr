@@ -3,6 +3,7 @@ package drain
 import "testing"
 
 func TestFormatProfileStartLine(t *testing.T) {
+	t.Parallel()
 	prefLine := FormatProfileStartLine(PolicyState{
 		Profile:      "claude-sub",
 		Profiles:     []string{"claude-sub", "copilot-gemini"},

@@ -28,6 +28,7 @@ import (
 // no derived path derives NOTHING, so `fencePaths` is a rule about the paths it was given and
 // not a blanket widening of every fence.
 func TestFencePathsDeriveTheGateCompanions(t *testing.T) {
+	t.Parallel()
 	skill := "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
 	docsTest := "tools/tillr/tillrdocs/"
 	docsTestMirror := "yolo-packs/tillr/files/local/share/tillr/tillr/tillrdocs/"
@@ -165,6 +166,7 @@ func TestFencePathsDeriveTheGateCompanions(t *testing.T) {
 // the order the item stated them, and a reader of `fence.txt` sees what the item asked for
 // before it sees what the derivation added.
 func TestFencePathsKeepTheItemsOwnPathsFirst(t *testing.T) {
+	t.Parallel()
 	allowed := []string{"tools/tillr-drain/", "docs/reference/tillr-muse-backend.md"}
 	got := fencePaths(allowed)
 	if len(got) < len(allowed) {
@@ -192,6 +194,7 @@ func sortedCopy(paths []string) []string {
 // item's context carried the first item's transcript. The case fails when staging reads the
 // lane's file back, which is exactly the rule this pins.
 func TestTwoRunsOnOneLaneGetTwoSessions(t *testing.T) {
+	t.Parallel()
 	f := newStagingFixture(t, "candidate.txt")
 	stager := f.stager()
 	laneDir := filepath.Join(f.laneRoot, "lane-1")
@@ -237,6 +240,7 @@ func TestTwoRunsOnOneLaneGetTwoSessions(t *testing.T) {
 // for everything, and a resume would pay for the transcript twice while recording itself as a
 // continuation.
 func TestAResumeStageKeepsTheLanesOwnSession(t *testing.T) {
+	t.Parallel()
 	f := newStagingFixture(t, "candidate.txt")
 	stager := f.stager()
 	laneDir := filepath.Join(f.laneRoot, "lane-1")

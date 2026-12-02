@@ -14,6 +14,7 @@ import (
 )
 
 func TestRetryFaceReplacesAnAuthorizationAfterGateFailure(t *testing.T) {
+	t.Parallel()
 	const (
 		itemID    = "item_042"
 		runID     = "run-item_042-20261109T000000Z"
@@ -57,6 +58,7 @@ func TestRetryFaceReplacesAnAuthorizationAfterGateFailure(t *testing.T) {
 }
 
 func TestRetryAfterCouldNotJudgeVerdictNeedsNoGateFailedAck(t *testing.T) {
+	t.Parallel()
 	const (
 		itemID = "item_043"
 		runID  = "run-item_043-20261127T175000Z"

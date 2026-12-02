@@ -76,6 +76,7 @@ func trunkLines(out []byte) []string {
 const trunkNow = "2026-11-20T00:00:00Z" // 8h15m after the proof
 
 func TestWhyOneLineNamesUnprovedTrunkAndFailingCheck(t *testing.T) {
+	t.Parallel()
 	root, green, tip := trunkRepo(t)
 	writeHeavyReport(t, root, map[string]any{"result": "fail", "tip_sha": tip, "base_sha": green, "checks": []map[string]any{{"check_id": "go-tool/tools-tillr-run-s-whole-suite-passes", "result": "fail"}}})
 	path := fixture(t)
@@ -100,6 +101,7 @@ func TestWhyOneLineNamesUnprovedTrunkAndFailingCheck(t *testing.T) {
 }
 
 func TestWhyOneLineReportsUnprovedTrunkWithNoVerdict(t *testing.T) {
+	t.Parallel()
 	root, _, _ := trunkRepo(t)
 	writeHeavyReport(t, root, map[string]any{"result": "unknown", "detail": "heavy runner\nfaulted:\n  socket closed", "checks": []map[string]any{}})
 	code, out := invoke(t, "why", "--store", fixture(t), "--root", root, "--now", trunkNow)
@@ -115,6 +117,7 @@ func TestWhyOneLineReportsUnprovedTrunkWithNoVerdict(t *testing.T) {
 }
 
 func TestWhyPrintsNoTrunkLineWhenTrunkIsProved(t *testing.T) {
+	t.Parallel()
 	root, _, tip := trunkRepo(t)
 	if out, err := exec.Command("git", "-C", root, "update-ref", "refs/tillr/green", tip).CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -127,6 +130,7 @@ func TestWhyPrintsNoTrunkLineWhenTrunkIsProved(t *testing.T) {
 }
 
 func TestWhyTrunkShowsRunningProofInsteadOfPriorFault(t *testing.T) {
+	t.Parallel()
 	root, _, tip := trunkRepo(t)
 	storePath := fixture(t)
 	ctx := context.Background()

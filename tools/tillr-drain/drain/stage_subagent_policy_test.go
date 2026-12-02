@@ -13,6 +13,7 @@ import (
 )
 
 func TestStageDesignSubagentPolicy(t *testing.T) {
+	t.Parallel()
 	var pol drain.Policy
 	doc := `{"default_backend":"b","seats":{"design":"d","build":"b","scout":"s"},
 	"backends":{"b":{"adapter":"run-pi","model":"v/build","effort":"high"},
@@ -55,6 +56,7 @@ func TestStageDesignSubagentPolicy(t *testing.T) {
 }
 
 func TestStageConflictDesignTriageBrief(t *testing.T) {
+	t.Parallel()
 	var pol drain.Policy
 	doc := `{"default_backend":"b","seats":{"design":"d","build":"b","scout":"s"},
 	"backends":{"b":{"adapter":"run-pi","model":"v/build","effort":"high"},

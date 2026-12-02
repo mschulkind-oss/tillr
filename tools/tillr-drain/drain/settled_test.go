@@ -14,6 +14,7 @@ import (
 )
 
 func TestSettledIdleAttemptIsAnsweredWithRecordedObservations(t *testing.T) {
+	t.Parallel()
 	root := scratch(t, "settled-drain-")
 	log := filepath.Join(root, "report.md")
 	if err := os.WriteFile(log, []byte("verification passed\nRESULT: done\n"), 0600); err != nil {

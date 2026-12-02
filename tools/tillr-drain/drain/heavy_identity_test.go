@@ -11,6 +11,7 @@ import (
 )
 
 func TestTrunkProofNeverReusesCommitIdentityAcrossCommitsAndFailsDisallowedAuthor(t *testing.T) {
+	t.Parallel()
 	rawDecl, err := os.ReadFile(filepath.Join("..", "..", "gate", "checks", "commit-identity-test.json"))
 	if err != nil {
 		t.Fatalf("read commit-identity-test.json: %v", err)

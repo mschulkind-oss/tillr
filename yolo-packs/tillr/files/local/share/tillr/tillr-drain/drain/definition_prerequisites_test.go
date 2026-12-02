@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlannerPrerequisitesAreSelectedIndependently(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, doc, prerequisite, want string }{
 		{"missing document unselected", "docs/missing.md", "", drain.ReasonReady},
 		{"missing document selected", "docs/missing.md", definition.PrerequisiteDesignDocument, drain.ReasonDesignDocMissing},
@@ -49,6 +50,7 @@ func TestPlannerPrerequisitesAreSelectedIndependently(t *testing.T) {
 }
 
 func TestPlannerFenceCheckIsOptionalUnderLanding(t *testing.T) {
+	t.Parallel()
 	path := fixture(t, itemRecordFenced("ready", "in-queue", "a", nil))
 	d, err := definition.GitLanding()
 	if err != nil {

@@ -26,6 +26,7 @@ func openDrainScopedTestStore(t *testing.T) *store.Store {
 }
 
 func TestAnsweredObstacleCountsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -90,6 +91,7 @@ func TestAnsweredObstacleCountsForItems(t *testing.T) {
 }
 
 func TestReadWhyRefusalsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -165,6 +167,7 @@ func TestReadWhyRefusalsForItems(t *testing.T) {
 }
 
 func TestReadItemTitlesAndSplitCallsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -229,6 +232,7 @@ func TestReadItemTitlesAndSplitCallsForItems(t *testing.T) {
 }
 
 func TestReadPendingHistoryAndLiveForksForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -319,6 +323,7 @@ func TestReadPendingHistoryAndLiveForksForItems(t *testing.T) {
 }
 
 func TestReadInfrastructureClosedFromIndexedPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -393,6 +398,7 @@ func TestReadInfrastructureClosedFromIndexedPath(t *testing.T) {
 }
 
 func TestRunLinkMissingHoldUsesItemScopedConflicts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -422,6 +428,7 @@ func TestRunLinkMissingHoldUsesItemScopedConflicts(t *testing.T) {
 }
 
 func TestReadOpenRunIDsIncludesJudgeRefusalsAndRequests(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -477,6 +484,7 @@ func TestReadOpenRunIDsIncludesJudgeRefusalsAndRequests(t *testing.T) {
 }
 
 func TestReadPriorRunsWithOutcomesForItemsClassifiesUnsaved(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openDrainScopedTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)

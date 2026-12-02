@@ -17,6 +17,7 @@ import (
 // The positive decision: a queued item, a free lane and a policy that names a command
 // produce a dispatch carrying a complete run.request — every field run exec reads.
 func TestPlanDispatchesAQueuedItemOntoAnAvailableLane(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -60,6 +61,7 @@ func TestPlanDispatchesAQueuedItemOntoAnAvailableLane(t *testing.T) {
 // An edge is read, not assumed: the same item holds while its blocker is unfinished and
 // dispatches once the blocker lands.
 func TestPlanHoldsAnItemBlockedByAnUnlandedItem(t *testing.T) {
+	t.Parallel()
 	// This tests item edges, not the invoking checkout's proved-trunk pointer.
 	// A private repository with no pointer exercises the bootstrap case equally
 	// in a lane and a fresh clone; lane-base tests cover proof requirements.
@@ -121,6 +123,7 @@ func TestPlanHoldsAnItemBlockedByAnUnlandedItem(t *testing.T) {
 // An item whose own state says blocked holds even with no edge, and an item that is not
 // queued is not dispatched: the drain does not choose work the board has not queued.
 func TestPlanHoldsAnItemWhoseStateIsNotQueued(t *testing.T) {
+	t.Parallel()
 	policyPath := policy(t, "/bin/true")
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policyPath)
 
@@ -148,6 +151,7 @@ func TestPlanHoldsAnItemWhoseStateIsNotQueued(t *testing.T) {
 // conservative half of the retry rule. The authorization is what turns the hold into the
 // retry TestPlanRetriesARunTheHarnessRefused pins; without one, the hold stands.
 func TestPlanHoldsAnItemThatMayBeARetry(t *testing.T) {
+	t.Parallel()
 	// The item has a terminal run: it was dispatched and run before. The run is the
 	// evidence `runs.item_id` carries (D-UT19), not a state the item had to be left in.
 	storePath := fixture(t,
@@ -171,6 +175,7 @@ func TestPlanHoldsAnItemThatMayBeARetry(t *testing.T) {
 // a wall that cut a run short is held with its own reason. A run the store cannot classify
 // falls back to `run-link-missing`, which is the conservative answer.
 func TestAPreviouslyRunItemHoldsWithItsOwnOutcomeReason(t *testing.T) {
+	t.Parallel()
 	const runID = "run-item_042-20261109T000000Z"
 	cases := []struct {
 		name  string
@@ -233,6 +238,7 @@ func TestAPreviouslyRunItemHoldsWithItsOwnOutcomeReason(t *testing.T) {
 // would have something to guess at — and the guess would be a retry planned as a first
 // dispatch, which is the one answer the conservative rule must not produce.
 func TestPlanNeverEmitsAnUnauthorizedRetry(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		runRecord("run-item_042-20261109T000000Z", "item_042", "lane-1", "fixture", run.StateExited, exitCode(0), ""),
@@ -259,6 +265,7 @@ func TestPlanNeverEmitsAnUnauthorizedRetry(t *testing.T) {
 // appends an item event, so the row is written through the substrate's write transaction —
 // this is the one way to construct an item the log says nothing about.
 func TestPlanHoldsAnItemWhoseHistoryIsUnknown(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t)
 	ctx := context.Background()
 	s, err := store.Open(ctx, storePath, false)
@@ -287,6 +294,7 @@ func TestPlanHoldsAnItemWhoseHistoryIsUnknown(t *testing.T) {
 // A tick that names no policy can dispatch nothing, and it says so rather than emitting a
 // run.request no runner would accept.
 func TestPlanHoldsWhenTheTickNamesNoPolicy(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, "")
 
@@ -299,6 +307,7 @@ func TestPlanHoldsWhenTheTickNamesNoPolicy(t *testing.T) {
 // Capacity is the tick's own bound: the first item dispatches and the second holds, in the
 // queue's order, so the same tick always spends the budget the same way.
 func TestPlanHoldsWhenCapacityIsExhausted(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		itemRecord("item_043", "in-queue"),
@@ -320,6 +329,7 @@ func TestPlanHoldsWhenCapacityIsExhausted(t *testing.T) {
 // A tick that offers no lane dispatches nothing, and a lane it did not offer is never
 // assigned.
 func TestPlanHoldsWhenNoLaneIsAvailable(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{}, 1, policy(t, "/bin/true"))
 
@@ -335,6 +345,7 @@ func TestPlanHoldsWhenNoLaneIsAvailable(t *testing.T) {
 // Two items classified to deliver one fork's patch branch cannot run at once,
 // even with disjoint fences. The recorded delivery names the branch they share.
 func TestPlanHoldsASecondItemDeliveringTheSameFork(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_041", "in-queue"), itemRecord("item_042", "in-queue"))
 	recordForkDelivery(t, storePath, "item_041", "item_042")
 	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1", "lane-2"}, 2, policy(t, "/bin/true"))
@@ -356,6 +367,7 @@ func TestPlanHoldsASecondItemDeliveringTheSameFork(t *testing.T) {
 // Two ordinary items with disjoint fences run together, because each has its own worktree and
 // its own land lock. A tick that serialized them would be the batch barrier back as a plan.
 func TestPlanDispatchesTwoItemsWithDisjointFences(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecordFenced("item_041", "in-queue", "", []string{"tools/tillr-view/"}),
 		itemRecordFenced("item_042", "in-queue", "", []string{"tools/tillr-drain/"}),
@@ -372,6 +384,7 @@ func TestPlanDispatchesTwoItemsWithDisjointFences(t *testing.T) {
 
 // An item that names no fence is dispatched: items no longer carry allow-lists (owner ruling 2026-11-19).
 func TestPlanDispatchesAnItemThatNamesNoFence(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecordFenced("item_041", "in-queue", "", nil))
 	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -386,6 +399,7 @@ func TestPlanDispatchesAnItemThatNamesNoFence(t *testing.T) {
 
 // An item whose stored allowed_paths contains "." is still dispatched: existing items' lists are ignored.
 func TestPlanDispatchesAnItemWithRootAllowedPaths(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_041", "in-queue"))
 	setFence(t, storePath, "item_041", ".")
 	tickPath := tick(t, "2026-11-14T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
@@ -400,6 +414,7 @@ func TestPlanDispatchesAnItemWithRootAllowedPaths(t *testing.T) {
 // offered lane is taken. The lease expires after the tick's now, so this is the
 // unexpired case: `plan` writes nothing, so nothing reaps it here.
 func TestPlanDoesNotOfferALaneTheStoreHoldsLeased(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	seedLease(t, storePath, "lane-1", "run-1", time.Date(2026, 11, 10, 0, 10, 0, 0, time.UTC).UnixMilli())
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1", "lane-2"}, 1, policy(t, "/bin/true"))
@@ -415,6 +430,7 @@ func TestPlanDoesNotOfferALaneTheStoreHoldsLeased(t *testing.T) {
 // same rule `once` reaps by, and the boundary is the lease's own instant — "at or
 // before", not "before".
 func TestPlanTreatsAnExpiredLeaseAsAvailable(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	now := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
 	seedLease(t, storePath, "lane-1", "run-1", now.UnixMilli())
@@ -430,6 +446,7 @@ func TestPlanTreatsAnExpiredLeaseAsAvailable(t *testing.T) {
 // the same before and after, and the store is opened read-only so a write is impossible
 // rather than merely absent.
 func TestPlanWritesNothingToTheStore(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
 
@@ -459,6 +476,7 @@ func TestPlanWritesNothingToTheStore(t *testing.T) {
 // plain strings, so `item_042`'s `a` is ahead of `item_043`'s `am` and both are ahead of
 // `item_041`'s `b`.
 func TestPlanAnswersItemsInRankOrder(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecordRanked("item_041", "in-queue", "b"),
 		itemRecordRanked("item_042", "in-queue", "a"),
@@ -486,6 +504,7 @@ func TestPlanAnswersItemsInRankOrder(t *testing.T) {
 // fixture, so a planner that read the column and then ignored it, or that sorted the whole
 // store by id, would put them last instead of first.
 func TestPlanAnswersUnrankedItemsAfterEveryRankedOneInItemIDOrder(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_040", "in-queue"),
 		itemRecordRanked("item_042", "in-queue", "z"),
@@ -511,6 +530,7 @@ func TestPlanAnswersUnrankedItemsAfterEveryRankedOneInItemIDOrder(t *testing.T) 
 // The same store and the same tick produce the same bytes, which is what makes the face a
 // capacity simulator rather than a report on a moment.
 func TestPlanIsDeterministic(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		itemRecord("item_043", "in-queue"),
@@ -551,6 +571,7 @@ func TestPlanIsDeterministic(t *testing.T) {
 // the rest, and each request carries the chosen name and a route drawn from that backend's
 // own rotation — the record, the report header and the retry policy then read one datum.
 func TestPlanSendsEachItemToTheBackendThePolicyNamesForIt(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		itemRecord("item_043", "in-queue"),
@@ -583,6 +604,7 @@ func TestPlanSendsEachItemToTheBackendThePolicyNamesForIt(t *testing.T) {
 }
 
 func TestPlanHoldsAnInfrastructureFailureOnTheFailedBackend(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -601,6 +623,7 @@ func TestPlanHoldsAnInfrastructureFailureOnTheFailedBackend(t *testing.T) {
 // over: spending a second backend on it would pay twice to learn what the gate already
 // said once.
 func TestPlanDoesNotFailOverACandidateFailure(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		state string
 		exit  *int
@@ -639,6 +662,7 @@ func TestPlanDoesNotFailOverACandidateFailure(t *testing.T) {
 
 // Both backends have failed: no open backend exists until a recorded reopening.
 func TestPlanHoldsWhenEveryBackendIsClosed(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		runRecord("run-item_042-20261109T000000Z", "item_042", "lane-8", "first", run.StateFailedToStart, nil, ""),
@@ -657,6 +681,7 @@ func TestPlanHoldsWhenEveryBackendIsClosed(t *testing.T) {
 
 // A legacy zero budget does not change the recorded backend hold.
 func TestPlanIgnoresLegacyZeroFailoverBudget(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		runRecord("run-item_042-20261109T000000Z", "item_042", "lane-9", "first", run.StateFailedToStart, nil, ""),
@@ -672,6 +697,7 @@ func TestPlanIgnoresLegacyZeroFailoverBudget(t *testing.T) {
 // A backend with no wall plans an unbounded request: timeout_ms 0 and no `--timeout` on the
 // adapter's argv.
 func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t, itemRecord("item_042", "in-queue"))
 	policyPath := policyDoc(t, map[string]any{
 		"default_backend": "first",
@@ -707,6 +733,7 @@ func TestPlanDispatchesAnUnboundedRequestWhenThePolicyNamesNoWall(t *testing.T) 
 // This is A-NORETRY's closing test: the same fixture without the authorization holds with
 // `run-link-missing`, and the only difference the retry turns on is the recorded claim.
 func TestPlanRetriesARunTheHarnessRefused(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -743,6 +770,7 @@ func TestPlanRetriesARunTheHarnessRefused(t *testing.T) {
 // exists, but nobody asked for the second attempt, so the item holds. This is the control
 // the retry test above is read against.
 func TestPlanHoldsARefusedRunWithoutAnAuthorization(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -764,6 +792,7 @@ func TestPlanHoldsARefusedRunWithoutAnAuthorization(t *testing.T) {
 // answered run by exit status alone — and only the gate's own `gate.verdict` event tells
 // the two apart.
 func TestPlanHoldsARetryWhoseRunTheGateJudged(t *testing.T) {
+	t.Parallel()
 	const judgedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -790,6 +819,7 @@ func TestPlanHoldsARetryWhoseRunTheGateJudged(t *testing.T) {
 // A run a wall cut short is not the harness refusing: it is unjudged work a person inspects,
 // so the claim is refused with its own reason rather than re-dispatched.
 func TestPlanHoldsARetryWhoseRunAWallCutShort(t *testing.T) {
+	t.Parallel()
 	const cutShort = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -809,6 +839,7 @@ func TestPlanHoldsARetryWhoseRunAWallCutShort(t *testing.T) {
 // worker with the gate's evidence (`returned-with-evidence`), even though the run is also
 // `AttemptUnjudged`: a judged candidate's next act is the gate's.
 func TestPlanHoldsAWalledRunByTheGatesVerdict(t *testing.T) {
+	t.Parallel()
 	const cutShort = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -828,6 +859,7 @@ func TestPlanHoldsAWalledRunByTheGatesVerdict(t *testing.T) {
 // would make every acknowledgment unsatisfiable, which is the deadlock the guard exists to
 // prevent.
 func TestPlanRetriesAWalledRunWithTheGatesAcknowledgment(t *testing.T) {
+	t.Parallel()
 	const cutShort = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -852,6 +884,7 @@ func TestPlanRetriesAWalledRunWithTheGatesAcknowledgment(t *testing.T) {
 // The negative control: the same judged-and-walled run does not accept the wall's own
 // acknowledgment, because the gate's word is the one that governs it.
 func TestRetryFaceRefusesTheWallsAcknowledgmentOnAJudgedRun(t *testing.T) {
+	t.Parallel()
 	const cutShort = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -869,6 +902,7 @@ func TestRetryFaceRefusesTheWallsAcknowledgmentOnAJudgedRun(t *testing.T) {
 // the retry's link, and it no longer speaks: the item routes by its latest run, as with no
 // authorization. It is not held as `retry-stale` (the owner's ruling of 2026-11-17).
 func TestPlanIgnoresAStaleRetryAuthorization(t *testing.T) {
+	t.Parallel()
 	const (
 		older = "run-item_042-20261109T000000Z"
 		newer = "run-item_042-20261109T010000Z"
@@ -891,6 +925,7 @@ func TestPlanIgnoresAStaleRetryAuthorization(t *testing.T) {
 // run, the authorization that named the previous run no longer applies — the retry run's row
 // is what retires it — and the item holds until a person authorizes the new run.
 func TestPlanRetriesOncePerAuthorization(t *testing.T) {
+	t.Parallel()
 	const (
 		failedRun = "run-item_042-20261109T000000Z"
 		retryRun  = "run-item_042-20261109T010000Z"
@@ -919,6 +954,7 @@ func TestPlanRetriesOncePerAuthorization(t *testing.T) {
 // supersedes, a `drain.retry` record is echoed, and a legacy `in-progress` item — a row
 // written before the state was frozen — goes back in the queue.
 func TestRetryFaceRecordsTheAuthorizationAndRequeuesTheItem(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -960,6 +996,7 @@ func TestRetryFaceRecordsTheAuthorizationAndRequeuesTheItem(t *testing.T) {
 // The negative direction the face owns: a run the gate judged is refused at the face, so an
 // operator learns immediately instead of leaving a claim the plan can never honour.
 func TestRetryFaceRefusesAJudgedRun(t *testing.T) {
+	t.Parallel()
 	const judgedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -983,6 +1020,7 @@ func TestRetryFaceRefusesAJudgedRun(t *testing.T) {
 // A wall cut a run short, and that is not the harness refusing: the face refuses it by name
 // so the operator inspects the tree instead of buying the same wall twice.
 func TestRetryFaceRefusesAnUnjudgedRun(t *testing.T) {
+	t.Parallel()
 	const cutShort = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -1005,6 +1043,7 @@ func TestRetryFaceRefusesAnUnjudgedRun(t *testing.T) {
 // The authorization survives: a second retry of the same run is refused rather than
 // overwriting the first record, which is the defect the criterion names.
 func TestRetryFaceRefusesADuplicateAuthorization(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
@@ -1031,6 +1070,7 @@ func TestRetryFaceRefusesADuplicateAuthorization(t *testing.T) {
 // The structural refusals: an item the store does not hold, a run it does not hold, a run
 // that belongs to another item, and a terminal item a retry must not re-open.
 func TestRetryFaceRefusesWhatItCannotLink(t *testing.T) {
+	t.Parallel()
 	const failedRun = "run-item_042-20261109T000000Z"
 	cases := map[string]struct {
 		item string
@@ -1080,6 +1120,7 @@ func TestRetryFaceRefusesWhatItCannotLink(t *testing.T) {
 // would accept, or says that none exists and who moves (docs/design/landing-principles.md,
 // section 13).
 func TestEveryRetryRefusalNamesTheAcceptedCommandOrTheMover(t *testing.T) {
+	t.Parallel()
 	const r = "run-item_042-20261109T000000Z"
 	accepted := func(item, ack string) string {
 		cmd := "tillr drain retry --item " + item + " --run " + r + " --by <who> --why <reason>"
@@ -1160,6 +1201,7 @@ func TestEveryRetryRefusalNamesTheAcceptedCommandOrTheMover(t *testing.T) {
 // Nothing about the item changed between the two plans — the answer did — which is the whole
 // point of reading the index rather than a copy of its state.
 func TestPlanHoldsAnItemWhoseDesignDocumentCarriesAnOpenQuestion(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/open.md"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
@@ -1200,6 +1242,7 @@ func TestPlanHoldsAnItemWhoseDesignDocumentCarriesAnOpenQuestion(t *testing.T) {
 // stays that answer even when the index answers, because the tree is what says the file is
 // not there.
 func TestPlanHoldsAnItemWhoseDesignDocumentIsGone(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t)
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/gone.md"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
@@ -1217,6 +1260,7 @@ func TestPlanHoldsAnItemWhoseDesignDocumentIsGone(t *testing.T) {
 // absent, that fails, or that answers something which is not an index leaves the item held
 // rather than dispatching it on a guess.
 func TestPlanHoldsAnItemWhenTheQuestionIndexCannotBeRead(t *testing.T) {
+	t.Parallel()
 	root := fixtureRepo(t, "docs/design/open.md")
 	storePath := fixture(t, itemRecordWithDoc("item_042", "in-queue", "docs/design/open.md"))
 	tickPath := tick(t, "2026-11-10T00:00:00Z", []string{"lane-1"}, 1, policy(t, "/bin/true"))
@@ -1242,6 +1286,7 @@ func TestPlanHoldsAnItemWhenTheQuestionIndexCannotBeRead(t *testing.T) {
 
 // The unclassifiable fallthrough names the run it found and what that run's record says.
 func TestRunLinkMissingNamesWhatWasFound(t *testing.T) {
+	t.Parallel()
 	storePath := fixture(t,
 		itemRecord("item_042", "in-queue"),
 		runRecord("run-item_042-a1", "item_042", "lane-1", "fixture", run.StateExited, exitCode(0), ""),

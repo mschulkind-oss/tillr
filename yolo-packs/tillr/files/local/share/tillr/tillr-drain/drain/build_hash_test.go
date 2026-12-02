@@ -10,6 +10,7 @@ import (
 // The green-build deployment fixture uses only build.go. Keep the build stamp
 // self-contained so that fixture measures the delivered stamp, not a substitute.
 func TestBuildStampCompilesWithoutTheDrainLoop(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	source, err := os.ReadFile("build.go")
 	if err != nil {
@@ -31,6 +32,7 @@ func TestBuildStampCompilesWithoutTheDrainLoop(t *testing.T) {
 }
 
 func TestBuildHashPreservesTheDispatchFactEncoding(t *testing.T) {
+	t.Parallel()
 	b := BuildStamp{Revision: "revision", Modified: true, Digest: "digest", Executable: "/old/path"}
 	want, err := inputHash([]any{b.Revision, b.Modified, b.Digest})
 	if err != nil {

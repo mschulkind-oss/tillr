@@ -9,6 +9,7 @@ import (
 )
 
 func TestPipelineStartIsVisibleBeforeProgramFinishes(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s := &ProcessSteps{Root: root}
 	path := filepath.Join(RunDir(root, "run-a"), "pipeline.jsonl")

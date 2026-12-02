@@ -9,6 +9,7 @@ import (
 )
 
 func TestWhyReadsDocumentDeskSettings(t *testing.T) {
+	t.Parallel()
 	rows := []string{}
 	for _, name := range []string{"first", "second"} {
 		rows = append(rows, envelope("item.record", "item-"+name, map[string]any{

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRunOutputTailMatchesMemoryTail(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{"", "\n fixture failed\n"} {
 		dir := scratchUnderDurable(t)
 		if err := os.WriteFile(filepath.Join(dir, RunStderrFile), []byte(body), 0o644); err != nil {
@@ -23,6 +24,7 @@ func TestRunOutputTailMatchesMemoryTail(t *testing.T) {
 }
 
 func TestRunOutputTailCutsOnLineBoundaryBeforeFiltering(t *testing.T) {
+	t.Parallel()
 	traceLine := `tillr-sqlite at=2026-11-19T04:46:53.856135402Z pid=3089251 tx=2 store="/workspace/.tillr/state.db" operation="open" phase=end elapsed=1ms error=""` + "\n"
 	t.Run("mid-trace-line", func(t *testing.T) {
 		// Make the suffix after the cut start inside traceLine (at "x=2 store=...").
@@ -98,6 +100,7 @@ func TestRunOutputTailCutsOnLineBoundaryBeforeFiltering(t *testing.T) {
 }
 
 func TestRunOutputMissingIsNotAnError(t *testing.T) {
+	t.Parallel()
 	got, err := runOutputTail(scratchUnderDurable(t))
 	if err != nil || got != "no output recorded" {
 		t.Fatalf("missing output: %q / %v", got, err)
@@ -105,6 +108,7 @@ func TestRunOutputMissingIsNotAnError(t *testing.T) {
 }
 
 func TestRunOutputReadFailureIsNotMissing(t *testing.T) {
+	t.Parallel()
 	dir := scratchUnderDurable(t)
 	if err := os.Mkdir(filepath.Join(dir, RunStderrFile), 0o755); err != nil {
 		t.Fatal(err)

@@ -77,6 +77,7 @@ func openDesignPlan(t *testing.T, designState, plan string, tasks map[string]str
 }
 
 func TestOpenDesignPlansWhenCompanionPlanMissingStaleOrUndecided(t *testing.T) {
+	t.Parallel()
 	stamp := blobSHA(openDesign)
 	for name, plan := range map[string]string{
 		"absent":     "",
@@ -93,6 +94,7 @@ func TestOpenDesignPlansWhenCompanionPlanMissingStaleOrUndecided(t *testing.T) {
 }
 
 func TestOpenDesignWaitsOnPiecesWhileATaskIsFree(t *testing.T) {
+	t.Parallel()
 	plan := companionPlan("DECIDED", blobSHA(openDesign))
 	got := openDesignPlan(t, "in-queue", plan, map[string]string{"item-d-t1": "in-queue", "item-d-t2": "in-queue"},
 		[]waitRow{{item: "item-d-t2", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}}, "item-d-t1")
@@ -108,6 +110,7 @@ func TestOpenDesignWaitsOnPiecesWhileATaskIsFree(t *testing.T) {
 }
 
 func TestOpenDesignRestsOnQuestionWhenEveryTaskIsHeldOrNone(t *testing.T) {
+	t.Parallel()
 	plan := companionPlan("DECIDED", blobSHA(openDesign))
 	got := openDesignPlan(t, "in-queue", plan, map[string]string{"item-d-t2": "in-queue", "item-d-t0": "landed"},
 		[]waitRow{{item: "item-d-t2", ref: "docs/d.md#OQ-1", doc: "docs/d.md", qid: "OQ-1"}})
@@ -122,6 +125,7 @@ func TestOpenDesignRestsOnQuestionWhenEveryTaskIsHeldOrNone(t *testing.T) {
 
 // An Icebox-parked design is not ready, so it never reaches the question read and never plans.
 func TestOpenDesignParkedNeverDispatches(t *testing.T) {
+	t.Parallel()
 	got := openDesignPlan(t, "not-started", "", nil, nil)
 	if d := got["item-design-d"]; d.Action == "dispatch" {
 		t.Fatalf("a parked design must not dispatch: %+v", d)

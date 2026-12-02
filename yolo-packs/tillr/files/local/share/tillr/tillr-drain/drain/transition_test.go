@@ -64,6 +64,7 @@ func transitionPolicy() *drain.Policy {
 // retry, failover, exhausted history, resource holds and terminal items all take part.
 // Decision and run identities, as well as the transition, ignore the clock.
 func TestPlanTransitionIdentityDoesNotReadTheClock(t *testing.T) {
+	t.Parallel()
 	const retryRun = "run-retry-first"
 	storePath := fixture(t,
 		itemRecord("item_dispatch", "in-queue"),
@@ -114,6 +115,7 @@ func TestPlanTransitionIdentityDoesNotReadTheClock(t *testing.T) {
 // carry a destination. Each terminal run counts, even when the recorded backend
 // is still closed and the next attempt is held rather than dispatched.
 func TestPlanTransitionPayloadCountsTerminalRuns(t *testing.T) {
+	t.Parallel()
 	const retryRun = "run-retry-first"
 	storePath := fixture(t,
 		itemRecord("item_dispatch", "in-queue"),

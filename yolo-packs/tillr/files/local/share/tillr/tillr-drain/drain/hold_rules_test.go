@@ -179,6 +179,7 @@ func resolveReasonConstExpr(expr ast.Expr, subpkgs map[string]map[string]string)
 // caught: the view and the history reader read holdrules.Rules, so a Reason constant
 // without a row there fails here, in the module its author runs.
 func TestEveryReasonConstantHasAHoldRule(t *testing.T) {
+	t.Parallel()
 	reasons := allExportedReasons(t)
 	if len(reasons) == 0 {
 		t.Fatal("no exported reasons were enumerated")
@@ -206,6 +207,7 @@ func holdRuleProblems(reasons map[string]string, rules map[string]holdrules.Rule
 
 // The check must itself fail for a reason with no row, or it guards nothing.
 func TestHoldRuleCheckFailsForAnUnlistedReason(t *testing.T) {
+	t.Parallel()
 	reasons := map[string]string{"ReasonDummyForTest": "dummy-for-test"}
 	if got := holdRuleProblems(reasons, holdrules.Rules); len(got) != 1 {
 		t.Fatalf("a reason with no row produced %d problems, want 1: %v", len(got), got)
