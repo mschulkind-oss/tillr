@@ -824,3 +824,54 @@ func TestAlertsTriageOutcomesContract(t *testing.T) {
 		t.Fatalf("item linked_alerts = %+v", itemEnv.Data.LinkedAlerts)
 	}
 }
+
+func TestAlertsOccurrenceCountSurfaced(t *testing.T) {
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	st, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes (
+			alert_id, rule_id, subject_key, episode_num, state, settlement_state, severity, condition_fingerprint,
+			opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, occurrence_count, bundle_json
+		) VALUES (
+			'alrt-occ-1', 'r-occ', 'subj-occ', 1, 'open', 'uninvestigated', 'warning', 'fp-1',
+			1, ?, 10, ?, 10, 7, '{}'
+		)`, now.UnixMilli(), now.UnixMilli())
+		return err
+	}); err != nil {
+		t.Fatalf("seed alert: %v", err)
+	}
+	st.Close()
+
+	code, jsonOut, cliErr := runAlertsCLI(t, "--store", dbPath, "--now", now.Format(time.RFC3339), "--json")
+	if code != record.ExitOK {
+		t.Fatalf("CLI --json exited %d: %s", code, cliErr)
+	}
+	var data alertsData
+	if err := json.Unmarshal([]byte(jsonOut), &data); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(data.Episodes) != 1 || data.Episodes[0].OccurrenceCount != 7 {
+		t.Fatalf("episodes = %+v, want occurrence_count=7", data.Episodes)
+	}
+
+	code, textOut, cliErr := runAlertsCLI(t, "--store", dbPath, "--now", now.Format(time.RFC3339))
+	if code != record.ExitOK {
+		t.Fatalf("CLI text exited %d: %s", code, cliErr)
+	}
+	if !strings.Contains(textOut, "OCC") || !strings.Contains(textOut, "alrt-occ-1") {
+		t.Fatalf("CLI text missing OCC:\n%s", textOut)
+	}
+
+	code, detailOut, cliErr := runAlertsCLI(t, "--store", dbPath, "--now", now.Format(time.RFC3339), "--alert", "alrt-occ-1")
+	if code != record.ExitOK {
+		t.Fatalf("CLI detail exited %d: %s", code, cliErr)
+	}
+	if !strings.Contains(detailOut, "occ 7") {
+		t.Fatalf("CLI detail missing 'occ 7':\n%s", detailOut)
+	}
+}

@@ -47,13 +47,14 @@ type TriageSummary struct {
 
 // StatusSummary counts episodes by settlement state and active silences.
 type StatusSummary struct {
-	Unsettled      int           `json:"unsettled"`
-	Uninvestigated int           `json:"uninvestigated"`
-	Investigating  int           `json:"investigating"`
-	Investigated   int           `json:"investigated"`
-	Settled        int           `json:"settled"`
-	ActiveSilences int           `json:"active_silences"`
-	Triage         TriageSummary `json:"triage"`
+	Unsettled            int           `json:"unsettled"`
+	Uninvestigated       int           `json:"uninvestigated"`
+	Investigating        int           `json:"investigating"`
+	Investigated         int           `json:"investigated"`
+	Settled              int           `json:"settled"`
+	ActiveSilences       int           `json:"active_silences"`
+	HistoricalDuplicates int           `json:"historical_duplicates,omitempty"`
+	Triage               TriageSummary `json:"triage"`
 }
 
 // StatusOptions controls what ReadStatusWithOptions returns.
@@ -83,28 +84,30 @@ type AlertTriageStatus struct {
 }
 
 type AlertStatus struct {
-	ID            string             `json:"alert_id"`
-	RuleID        string             `json:"rule_id"`
-	Subject       string             `json:"subject"`
-	State         string             `json:"state"`
-	Severity      string             `json:"severity"`
-	Opened        string             `json:"opened"`
-	UnsettledAt   string             `json:"unsettled_at,omitempty"`
-	Observed      int64              `json:"observed"`
-	Vars          map[string]string  `json:"vars"`
-	Settlement    string             `json:"settlement,omitempty"`
-	UnsettledFor  string             `json:"unsettled_for,omitempty"`
-	Outcome       string             `json:"outcome,omitempty"`
-	SettledBy     string             `json:"settled_by,omitempty"`
-	SettledRepo   string             `json:"settled_repo,omitempty"`
-	SettledCommit string             `json:"settled_commit,omitempty"`
-	SettledRef    string             `json:"settled_ref,omitempty"`
-	SettledReason string             `json:"settled_reason,omitempty"`
-	EscalatedTo   string             `json:"escalated_to,omitempty"`
-	By            *string            `json:"by,omitempty"`
-	Until         string             `json:"until,omitempty"`
-	ItemID        *string            `json:"item_id,omitempty"`
-	Triage        *AlertTriageStatus `json:"triage,omitempty"`
+	ID                   string             `json:"alert_id"`
+	RuleID               string             `json:"rule_id"`
+	Subject              string             `json:"subject"`
+	State                string             `json:"state"`
+	Severity             string             `json:"severity"`
+	Opened               string             `json:"opened"`
+	UnsettledAt          string             `json:"unsettled_at,omitempty"`
+	Observed             int64              `json:"observed"`
+	OccurrenceCount      int64              `json:"occurrence_count"`
+	HistoricalDuplicates int                `json:"historical_duplicates,omitempty"`
+	Vars                 map[string]string  `json:"vars"`
+	Settlement           string             `json:"settlement,omitempty"`
+	UnsettledFor         string             `json:"unsettled_for,omitempty"`
+	Outcome              string             `json:"outcome,omitempty"`
+	SettledBy            string             `json:"settled_by,omitempty"`
+	SettledRepo          string             `json:"settled_repo,omitempty"`
+	SettledCommit        string             `json:"settled_commit,omitempty"`
+	SettledRef           string             `json:"settled_ref,omitempty"`
+	SettledReason        string             `json:"settled_reason,omitempty"`
+	EscalatedTo          string             `json:"escalated_to,omitempty"`
+	By                   *string            `json:"by,omitempty"`
+	Until                string             `json:"until,omitempty"`
+	ItemID               *string            `json:"item_id,omitempty"`
+	Triage               *AlertTriageStatus `json:"triage,omitempty"`
 	// NextTaker is who is expected to take this unsettled alert next:
 	// "triage", "operator-session", "owner" or the rule's receiver.
 	NextTaker string `json:"next_taker,omitempty"`
@@ -533,7 +536,37 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 	if err != nil {
 		return err
 	}
-	cols := "alert_id, rule_id, subject_key, state, severity, opened_at, observation_count, acked_by, silence_until_ms"
+	hasOccurrence, err := alertEpisodesHasColumn(rd, "occurrence_count")
+	if err != nil {
+		return err
+	}
+	type ruleSubj struct{ ruleID, subject string }
+	dupCounts := map[ruleSubj]int{}
+	if hasSettlement && opts.Recent == 0 {
+		dupRows, err := rd.Query(`SELECT rule_id, subject_key, COUNT(*) - 1 FROM alert_episodes WHERE COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')<>'settled' GROUP BY rule_id, subject_key HAVING COUNT(*) > 1`)
+		if err != nil {
+			return err
+		}
+		for dupRows.Next() {
+			var rID, subj string
+			var n int
+			if err := dupRows.Scan(&rID, &subj, &n); err != nil {
+				dupRows.Close()
+				return err
+			}
+			dupCounts[ruleSubj{rID, subj}] = n
+			s.Summary.HistoricalDuplicates += n
+		}
+		if err := dupRows.Err(); err != nil {
+			dupRows.Close()
+			return err
+		}
+		dupRows.Close()
+	}
+	cols := "alert_id, rule_id, subject_key, episode_num, state, severity, opened_at, observation_count, acked_by, silence_until_ms"
+	if hasOccurrence {
+		cols += ", COALESCE(occurrence_count, 1)"
+	}
 	if hasUnsettledAt {
 		cols += ", COALESCE(unsettled_at, opened_at)"
 	}
@@ -577,15 +610,26 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 		return err
 	}
 	defer rows.Close()
+	type scannedAlert struct {
+		alert      AlertStatus
+		episodeNum int64
+	}
+	var scanned []scannedAlert
 	for rows.Next() {
 		var alert AlertStatus
+		var epNum int64
 		var opened, unsettled int64
 		var until sql.NullInt64
 		var by, itemID *string
 		var rawVars sql.NullString
 		var settlement, escalated string
 		var triageState, triageOutcome, triageOutcomeKind, triageRunID, triageFinding string
-		dest := []any{&alert.ID, &alert.RuleID, &alert.Subject, &alert.State, &alert.Severity, &opened, &alert.Observed, &by, &until}
+		dest := []any{&alert.ID, &alert.RuleID, &alert.Subject, &epNum, &alert.State, &alert.Severity, &opened, &alert.Observed, &by, &until}
+		if hasOccurrence {
+			dest = append(dest, &alert.OccurrenceCount)
+		} else {
+			alert.OccurrenceCount = 1
+		}
 		if hasUnsettledAt {
 			dest = append(dest, &unsettled)
 		}
@@ -664,9 +708,35 @@ func (s *Status) readAlerts(rd StateQuerier, now time.Time, opts StatusOptions) 
 			}
 			alert.Triage = t
 		}
-		s.Alerts = append(s.Alerts, alert)
+		if d := dupCounts[ruleSubj{alert.RuleID, alert.Subject}]; d > 0 {
+			alert.HistoricalDuplicates = d
+		}
+		scanned = append(scanned, scannedAlert{alert: alert, episodeNum: epNum})
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if opts.OnlyUnsettled && opts.Recent == 0 && len(dupCounts) > 0 {
+		maxEp := map[ruleSubj]int64{}
+		for _, item := range scanned {
+			k := ruleSubj{item.alert.RuleID, item.alert.Subject}
+			if item.episodeNum > maxEp[k] {
+				maxEp[k] = item.episodeNum
+			}
+		}
+		for _, item := range scanned {
+			k := ruleSubj{item.alert.RuleID, item.alert.Subject}
+			if dupCounts[k] > 0 && item.alert.State == "resolved" && item.episodeNum < maxEp[k] {
+				continue
+			}
+			s.Alerts = append(s.Alerts, item.alert)
+		}
+		return nil
+	}
+	for _, item := range scanned {
+		s.Alerts = append(s.Alerts, item.alert)
+	}
+	return nil
 }
 
 func (s *Status) readOwners(rd StateQuerier, rules []Rule, hasAlerts bool) error {

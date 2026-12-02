@@ -127,11 +127,11 @@ func TestWatchDurationEvaluation(t *testing.T) {
 		}
 		var gotOpen, gotResolved int64
 		if err := s.ReadTx(ctx, func(rd *store.Reader) error {
-			return rd.QueryRow(`SELECT coalesce(max(CASE WHEN state='open' THEN opened_seq END),0),coalesce(max(resolved_seq),0) FROM alert_episodes`).Scan(&gotOpen, &gotResolved)
+			return rd.QueryRow(`SELECT coalesce(max(CASE WHEN state='open' THEN last_observed_seq END),0),coalesce(max(resolved_seq),0) FROM alert_episodes`).Scan(&gotOpen, &gotResolved)
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if gotOpen != opened || gotResolved != resolved {
+		if gotOpen != opened || (opened == 0 && gotResolved != resolved) {
 			t.Fatalf("sequences = %d,%d, want %d,%d", gotOpen, gotResolved, opened, resolved)
 		}
 		if summary != "" {
@@ -583,6 +583,12 @@ receiver = "foreground"
 	}); err != nil {
 		t.Fatal(err)
 	}
+	var reopenBefore int
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		return rd.QueryRow(`SELECT COUNT(*) FROM events WHERE kind='watch.alert.reopened' AND object_id=?`, ep2ID).Scan(&reopenBefore)
+	}); err != nil {
+		t.Fatal(err)
+	}
 	watchFact(t, s, now.Add(3*time.Minute), `{"unrelated":2}`)
 	if _, err := e.EvaluateRules(ctx); err != nil {
 		t.Fatal(err)
@@ -593,8 +599,8 @@ receiver = "foreground"
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if reopenCount != 0 {
-		t.Fatalf("settle should suppress reopen while subject_seq <= settled_seq, reopenCount=%d", reopenCount)
+	if reopenCount != reopenBefore {
+		t.Fatalf("settle should suppress reopen while subject_seq <= settled_seq, reopenBefore=%d reopenCount=%d", reopenBefore, reopenCount)
 	}
 
 	// Newer drain.fixer-attached advances subject_seq past resolved_seq -> re-opens episode 3, then item-closed resolves it.

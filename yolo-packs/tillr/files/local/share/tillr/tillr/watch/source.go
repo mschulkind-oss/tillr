@@ -151,6 +151,7 @@ type memEpisode struct {
 	lastObservedSeq       int64
 	lastObservedAt        int64
 	observationCount      int64
+	occurrenceCount       int64
 	ackedBy               sql.NullString
 	ackedNote             sql.NullString
 	ackedAt               sql.NullInt64
@@ -413,7 +414,7 @@ func (m *memoryState) activeLocked(ruleID string) map[string]episode {
 	return out
 }
 
-func (m *memoryState) lastEpisodeLocked(ruleID, subjectKey string) (int64, string, int64, int64) {
+func (m *memoryState) lastEpisodeLocked(ruleID, subjectKey string) (*memEpisode, priorEpisodeSnapshot) {
 	var best *memEpisode
 	for _, ep := range m.episodes {
 		if ep.ruleID == ruleID && ep.subjectKey == subjectKey {
@@ -423,13 +424,32 @@ func (m *memoryState) lastEpisodeLocked(ruleID, subjectKey string) (int64, strin
 		}
 	}
 	if best == nil {
-		return 0, "", 0, 0
+		return nil, priorEpisodeSnapshot{}
 	}
-	sinceMS := max(best.openedAt, best.resolvedAt.Int64)
-	if best.settlementState == "settled" {
-		sinceMS = best.openedAt
+	sst := best.settlementState
+	if sst == "" {
+		if best.state == "resolved" {
+			sst = "settled"
+		} else {
+			sst = "uninvestigated"
+		}
 	}
-	return best.episodeNum, best.resolvedReason.String, best.resolvedSeq.Int64, sinceMS
+	occ := best.occurrenceCount
+	if occ < 1 {
+		occ = 1
+	}
+	return best, priorEpisodeSnapshot{
+		Exists:          true,
+		AlertID:         best.alertID,
+		EpisodeNum:      best.episodeNum,
+		State:           best.state,
+		SettlementState: sst,
+		ResolvedReason:  best.resolvedReason.String,
+		ResolvedSeq:     best.resolvedSeq.Int64,
+		OccurrenceCount: occ,
+		OpenedAt:        best.openedAt,
+		ResolvedAt:      best.resolvedAt.Int64,
+	}
 }
 
 func (m *memoryState) findAlertLocked(id string) *memEpisode {
@@ -637,15 +657,20 @@ func (m *memoryState) readStatusInto(s *Status, rules []Rule, opts StatusOptions
 		return strings.Compare(a.alertID, b.alertID)
 	})
 	for _, ep := range activeEps {
+		occ := ep.occurrenceCount
+		if occ < 1 {
+			occ = 1
+		}
 		alert := AlertStatus{
-			ID:       ep.alertID,
-			RuleID:   ep.ruleID,
-			Subject:  ep.subjectKey,
-			State:    ep.state,
-			Severity: ep.severity,
-			Opened:   statusTime(ep.openedAt),
-			Observed: ep.observationCount,
-			Vars:     decodeVariablesJSON(ep.variablesJSON),
+			ID:              ep.alertID,
+			RuleID:          ep.ruleID,
+			Subject:         ep.subjectKey,
+			State:           ep.state,
+			Severity:        ep.severity,
+			Opened:          statusTime(ep.openedAt),
+			Observed:        ep.observationCount,
+			OccurrenceCount: occ,
+			Vars:            decodeVariablesJSON(ep.variablesJSON),
 		}
 		if ep.settlementState != "settled" {
 			unsettledAt := ep.openedAt
@@ -1068,8 +1093,99 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			if r.When.Pattern != LagBehind && !r.isProjectionPredicateMatch() && newest.Seq <= loadedSeq {
 				continue
 			}
-			previous, reason, resolvedSeq, lastEpTime := m.lastEpisodeLocked(r.ID, key)
-			if isSuppressiveResolutionReason(r.When, reason) && newest.Seq <= resolvedSeq {
+			prevEp, prevSnap := m.lastEpisodeLocked(r.ID, key)
+			varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
+			plan := planOpenOrReuse(prevSnap, r, newest, varsJSON, silences)
+			if plan.Action == openActionSkip {
+				continue
+			}
+			var lagPair sql.NullString
+			if r.When.Pattern == LagBehind {
+				lagPair = sql.NullString{String: c.lag.leaderOID + ":" + c.lag.followerOID, Valid: true}
+			}
+			if plan.Action == openActionReuse {
+				id := prevEp.alertID
+				bundle, err := makeBundle(r, key, id, c)
+				if err != nil {
+					return err
+				}
+				prevEp.occurrenceCount = plan.NextOccurrenceCount
+				prevEp.state = plan.NewState
+				prevEp.severity = r.Severity
+				prevEp.conditionFingerprint = newest.fingerprint
+				prevEp.lastObservedSeq = newest.Seq
+				prevEp.lastObservedAt = now.UnixMilli()
+				prevEp.observationCount++
+				prevEp.resolvedSeq = sql.NullInt64{}
+				prevEp.resolvedAt = sql.NullInt64{}
+				prevEp.resolvedReason = sql.NullString{}
+				if lagPair.Valid {
+					prevEp.trackedLagPair = lagPair
+				}
+				prevEp.bundleJSON = string(bundle)
+				prevEp.variablesJSON = varsJSON
+				prevEp.ackedBy = sql.NullString{}
+				prevEp.ackedNote = sql.NullString{}
+				prevEp.ackedAt = sql.NullInt64{}
+				prevEp.ackedSeq = sql.NullInt64{}
+				prevEp.ackedFingerprint = sql.NullString{}
+				prevEp.ackedLagPair = sql.NullString{}
+				reopenedBody := map[string]any{
+					"alert_id": id, "rule_id": r.ID, "subject_key": key,
+					"severity": r.Severity, "receiver": r.Delivery.Receiver,
+					"cause":            "recurred-after-clear",
+					"occurrence_count": plan.NextOccurrenceCount,
+					"reopened_seq":     newest.Seq,
+				}
+				if sil := plan.Silence; sil != nil {
+					prevEp.unsettledAt = sql.NullInt64{}
+					prevEp.silenceID = sql.NullString{String: sil.SilenceID, Valid: true}
+					if sil.SilenceUntilMS != nil {
+						prevEp.silenceUntilMS = sql.NullInt64{Int64: *sil.SilenceUntilMS, Valid: true}
+					} else {
+						prevEp.silenceUntilMS = sql.NullInt64{}
+					}
+					if sil.SilenceOnFingerprint != "" {
+						prevEp.silenceOnFingerprint = sql.NullString{String: sil.SilenceOnFingerprint, Valid: true}
+					} else {
+						prevEp.silenceOnFingerprint = sql.NullString{}
+					}
+					prevEp.trackingItemID = sql.NullString{String: sil.TrackingItemID, Valid: true}
+					prevEp.settlementState = "settled"
+					if !prevEp.investigatedBy.Valid {
+						prevEp.investigatedBy = sql.NullString{String: sil.CreatedBy, Valid: true}
+					}
+					if !prevEp.investigatedAt.Valid {
+						prevEp.investigatedAt = sql.NullInt64{Int64: sil.CreatedAt, Valid: true}
+					}
+					if !prevEp.investigationCause.Valid {
+						prevEp.investigationCause = sql.NullString{String: sil.InvestigationCause, Valid: true}
+					}
+					if !prevEp.investigationEvidence.Valid {
+						prevEp.investigationEvidence = sql.NullString{String: sil.InvestigationEvidence, Valid: true}
+					}
+					prevEp.outcome = sql.NullString{String: "silence", Valid: true}
+					prevEp.settledBy = sql.NullString{String: sil.CreatedBy, Valid: true}
+					prevEp.settledAt = sql.NullInt64{Int64: sil.CreatedAt, Valid: true}
+					prevEp.settledSeq = sql.NullInt64{Int64: newest.Seq, Valid: true}
+					prevEp.settledFingerprint = sql.NullString{String: newest.fingerprint, Valid: true}
+					prevEp.settledLagPair = lagPair
+					reopenedBody["state"] = "silenced"
+					reopenedBody["silence_id"] = sil.SilenceID
+				} else {
+					prevEp.silenceID = sql.NullString{}
+					prevEp.silenceUntilMS = sql.NullInt64{}
+					prevEp.silenceOnFingerprint = sql.NullString{}
+					if !prevEp.unsettledAt.Valid {
+						prevEp.unsettledAt = sql.NullInt64{Int64: now.UnixMilli(), Valid: true}
+					}
+					if plan.ResetSettlement {
+						prevEp.settlementState = "uninvestigated"
+					}
+				}
+				if err := m.appendEventLocked(reopenedKind, id, now, reopenedBody); err != nil {
+					return err
+				}
 				continue
 			}
 			var randomID [16]byte
@@ -1079,18 +1195,13 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			if err != nil {
 				return err
 			}
-			var lagPair sql.NullString
-			if r.When.Pattern == LagBehind {
-				lagPair = sql.NullString{String: c.lag.leaderOID + ":" + c.lag.followerOID, Valid: true}
-			}
-			varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
-			sil := silences.matchActive(r.ID, varsJSON)
+			sil := plan.Silence
 			memEp := &memEpisode{
 				alertID:              id,
 				ruleID:               r.ID,
 				subjectKey:           key,
-				episodeNum:           previous + 1,
-				state:                "open",
+				episodeNum:           plan.NextEpisodeNum,
+				state:                plan.NewState,
 				severity:             r.Severity,
 				conditionFingerprint: newest.fingerprint,
 				openedSeq:            newest.Seq,
@@ -1099,6 +1210,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				lastObservedSeq:      newest.Seq,
 				lastObservedAt:       now.UnixMilli(),
 				observationCount:     1,
+				occurrenceCount:      plan.NextOccurrenceCount,
 				trackedLagPair:       lagPair,
 				bundleJSON:           string(bundle),
 				variablesJSON:        varsJSON,
@@ -1133,8 +1245,8 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				memEp.settledLagPair = lagPair
 				openedBody["state"] = "silenced"
 				openedBody["silence_id"] = sil.SilenceID
-			} else if liftCause := silences.recentItemLiftCause(r.ID, varsJSON, lastEpTime); liftCause != "" {
-				openedBody["cause"] = liftCause
+			} else if plan.LiftCause != "" {
+				openedBody["cause"] = plan.LiftCause
 			}
 			m.episodes = append(m.episodes, memEp)
 			if err := m.appendEventLocked(openedKind, id, now, openedBody); err != nil {

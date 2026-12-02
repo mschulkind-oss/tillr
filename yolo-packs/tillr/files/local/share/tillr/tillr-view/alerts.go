@@ -73,6 +73,7 @@ type alertEpisodeView struct {
 	LastObservedSeq       int64                `json:"last_observed_seq"`
 	LastObservedAt        int64                `json:"last_observed_at"`
 	ObservationCount      int64                `json:"observation_count"`
+	OccurrenceCount       int64                `json:"occurrence_count"`
 	UnsettledForMS        *int64               `json:"unsettled_for_ms,omitempty"`
 	ResolvedSeq           *int64               `json:"resolved_seq,omitempty"`
 	ResolvedAt            *int64               `json:"resolved_at,omitempty"`
@@ -237,6 +238,10 @@ func projectAlertEpisode(ep watch.AlertEpisodeRecord, meta map[string]linkedItem
 			TriagedAt:   ep.TriagedAt,
 		}
 	}
+	occ := ep.OccurrenceCount
+	if occ < 1 {
+		occ = 1
+	}
 	return alertEpisodeView{
 		AlertID:               ep.AlertID,
 		RuleID:                ep.RuleID,
@@ -251,6 +256,7 @@ func projectAlertEpisode(ep watch.AlertEpisodeRecord, meta map[string]linkedItem
 		LastObservedSeq:       ep.LastObservedSeq,
 		LastObservedAt:        ep.LastObservedAt,
 		ObservationCount:      ep.ObservationCount,
+		OccurrenceCount:       occ,
 		UnsettledForMS:        unsettledFor,
 		ResolvedSeq:           ep.ResolvedSeq,
 		ResolvedAt:            ep.ResolvedAt,
@@ -661,7 +667,7 @@ func printAlertsLedger(w io.Writer, data alertsData) error {
 		}
 	} else {
 		tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-		fmt.Fprintln(tw, "ALERT_ID\tRULE\tSUBJECT\tSEVERITY\tSTATE\tSETTLEMENT\tTRIAGE\tEP\tOBS\tLATEST\tITEMS")
+		fmt.Fprintln(tw, "ALERT_ID\tRULE\tSUBJECT\tSEVERITY\tSTATE\tSETTLEMENT\tTRIAGE\tEP\tOCC\tOBS\tLATEST\tITEMS")
 		for _, ep := range data.Episodes {
 			latest := "-"
 			if ep.LatestTransition != nil {
@@ -669,9 +675,9 @@ func printAlertsLedger(w io.Writer, data alertsData) error {
 			}
 			triageText := formatTriageSummary(ep.Triage, ep.EscalatedTo)
 			items := formatLinkedItemsSummary(ep.LinkedItems)
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n",
 				ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.State, ep.SettlementState,
-				triageText, ep.EpisodeNum, ep.ObservationCount, latest, items)
+				triageText, ep.EpisodeNum, ep.OccurrenceCount, ep.ObservationCount, latest, items)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -740,8 +746,8 @@ func formatLinkedItemsSummary(links []alertItemLinkView) string {
 
 func printAlertDetail(w io.Writer, detail alertDetailData) error {
 	ep := detail.Episode
-	if _, err := fmt.Fprintf(w, "alert %s  rule %s  subject %s  severity %s  state %s  settlement %s  episode %d  obs %d\n",
-		ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.State, ep.SettlementState, ep.EpisodeNum, ep.ObservationCount); err != nil {
+	if _, err := fmt.Fprintf(w, "alert %s  rule %s  subject %s  severity %s  state %s  settlement %s  episode %d  occ %d  obs %d\n",
+		ep.AlertID, ep.RuleID, ep.SubjectKey, ep.Severity, ep.State, ep.SettlementState, ep.EpisodeNum, ep.OccurrenceCount, ep.ObservationCount); err != nil {
 		return err
 	}
 	if ep.VariablesJSON != "" && ep.VariablesJSON != "{}" {

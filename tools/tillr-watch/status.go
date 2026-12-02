@@ -59,9 +59,13 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 			Sources  []string              `json:"source_notes,omitempty"`
 		}{s.Summary, rules, s.Alerts, s.Silences, s.Owners, s.SourceNotes})
 	}
-	if _, err := fmt.Fprintf(out, "summary unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d active_silences=%d\n",
+	histDupSuffix := ""
+	if s.Summary.HistoricalDuplicates > 0 {
+		histDupSuffix = fmt.Sprintf(" historical_duplicates=%d", s.Summary.HistoricalDuplicates)
+	}
+	if _, err := fmt.Fprintf(out, "summary unsettled=%d (uninvestigated=%d investigating=%d investigated=%d) settled=%d active_silences=%d%s\n",
 		s.Summary.Unsettled, s.Summary.Uninvestigated, s.Summary.Investigating, s.Summary.Investigated,
-		s.Summary.Settled, s.Summary.ActiveSilences); err != nil {
+		s.Summary.Settled, s.Summary.ActiveSilences, histDupSuffix); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(out, "triage untriaged=%d triaging=%d settled=%d escalated=%d\n",
@@ -133,6 +137,12 @@ func renderStatus(s watch.Status, onlyUnsettled bool, recent time.Duration, asJS
 			if a.Triage.RunID != "" {
 				suffix += " triage_run=" + jsonString(a.Triage.RunID)
 			}
+		}
+		if a.OccurrenceCount > 1 {
+			suffix += fmt.Sprintf(" occurrences=%d", a.OccurrenceCount)
+		}
+		if a.HistoricalDuplicates > 0 {
+			suffix += fmt.Sprintf(" historical_duplicates=%d", a.HistoricalDuplicates)
 		}
 		varsMap := a.Vars
 		if varsMap == nil {

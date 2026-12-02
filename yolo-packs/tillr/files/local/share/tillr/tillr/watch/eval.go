@@ -67,6 +67,7 @@ func init() {
 		{"triage_question", "TEXT"},
 		{"triage_options_json", "TEXT"},
 		{"triaged_at", "INTEGER"},
+		{"occurrence_count", "INTEGER NOT NULL DEFAULT 1"},
 	} {
 		if err := store.RegisterColumn("watch", "alert_episodes", col.name, col.decl); err != nil {
 			panic(err)
@@ -106,6 +107,7 @@ CREATE TABLE IF NOT EXISTS alert_episodes (
  last_observed_seq INTEGER NOT NULL,
  last_observed_at INTEGER NOT NULL,
  observation_count INTEGER NOT NULL DEFAULT 1,
+ occurrence_count INTEGER NOT NULL DEFAULT 1,
  acked_by TEXT,
  acked_note TEXT,
  acked_at INTEGER,
@@ -1947,25 +1949,265 @@ func (changes *episodeChanges) resolveTerminalRemaining(rd StateQuerier, activeS
 	return nil
 }
 
+type openOrReuseAction int
+
+const (
+	openActionNew openOrReuseAction = iota
+	openActionSkip
+	openActionReuse
+)
+
+type priorEpisodeSnapshot struct {
+	Exists          bool
+	AlertID         string
+	EpisodeNum      int64
+	State           string
+	SettlementState string
+	ResolvedReason  string
+	ResolvedSeq     int64
+	OccurrenceCount int64
+	OpenedAt        int64
+	ResolvedAt      int64
+}
+
+type openOrReusePlan struct {
+	Action              openOrReuseAction
+	NextEpisodeNum      int64
+	NextOccurrenceCount int64
+	NewState            string
+	ResetSettlement     bool
+	ClearAcked          bool
+	Silence             *SilenceRecord
+	LiftCause           string
+}
+
+func planOpenOrReuse(prev priorEpisodeSnapshot, r Rule, newest observation, varsJSON string, silences silenceEvalState) openOrReusePlan {
+	if prev.Exists && isSuppressiveResolutionReason(r.When, prev.ResolvedReason) && newest.Seq <= prev.ResolvedSeq {
+		return openOrReusePlan{Action: openActionSkip}
+	}
+	sil := silences.matchActive(r.ID, varsJSON)
+	newState := "open"
+	if sil != nil {
+		newState = "silenced"
+	}
+	if prev.Exists && prev.State == "resolved" && prev.SettlementState != "settled" && !isSuppressiveResolutionReason(r.When, prev.ResolvedReason) {
+		occ := prev.OccurrenceCount
+		if occ < 1 {
+			occ = 1
+		}
+		sinceMS := max(prev.OpenedAt, prev.ResolvedAt)
+		var liftCause string
+		if sil == nil {
+			liftCause = silences.recentItemLiftCause(r.ID, varsJSON, sinceMS)
+		}
+		return openOrReusePlan{
+			Action:              openActionReuse,
+			NextEpisodeNum:      prev.EpisodeNum,
+			NextOccurrenceCount: occ + 1,
+			NewState:            newState,
+			ResetSettlement:     prev.SettlementState == "investigating",
+			ClearAcked:          true,
+			Silence:             sil,
+			LiftCause:           liftCause,
+		}
+	}
+	sinceMS := max(prev.OpenedAt, prev.ResolvedAt)
+	if prev.SettlementState == "settled" {
+		sinceMS = prev.OpenedAt
+	}
+	var liftCause string
+	if sil == nil {
+		liftCause = silences.recentItemLiftCause(r.ID, varsJSON, sinceMS)
+	}
+	return openOrReusePlan{
+		Action:              openActionNew,
+		NextEpisodeNum:      prev.EpisodeNum + 1,
+		NextOccurrenceCount: 1,
+		NewState:            newState,
+		Silence:             sil,
+		LiftCause:           liftCause,
+	}
+}
+
 func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *condition, newest observation, now time.Time, silences silenceEvalState) error {
 	hasPrevSettlement, err := alertEpisodesHasColumn(rd, "settlement_state")
 	if err != nil {
 		return err
 	}
-	prevSettlementExpr := "''"
-	if hasPrevSettlement {
-		prevSettlementExpr = "COALESCE(settlement_state,'')"
-	}
-	var previous, prevOpenedAt, prevResolvedAt int64
-	var reason sql.NullString
-	var prevSettlement string
-	var resolvedSeq sql.NullInt64
-	err = rd.QueryRow(`SELECT episode_num,resolved_reason,resolved_seq,opened_at,COALESCE(resolved_at,0),`+prevSettlementExpr+` FROM alert_episodes WHERE rule_id=? AND subject_key=? ORDER BY episode_num DESC LIMIT 1`, r.ID, key).Scan(&previous, &reason, &resolvedSeq, &prevOpenedAt, &prevResolvedAt, &prevSettlement)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	hasPrevOcc, err := alertEpisodesHasColumn(rd, "occurrence_count")
+	if err != nil {
 		return err
 	}
-	if isSuppressiveResolutionReason(r.When, reason.String) && newest.Seq <= resolvedSeq.Int64 {
+	prevSettlementExpr := "CASE WHEN state='resolved' THEN 'settled' ELSE 'uninvestigated' END"
+	if hasPrevSettlement {
+		prevSettlementExpr = "COALESCE(NULLIF(settlement_state, ''), 'uninvestigated')"
+	}
+	prevOccExpr := "1"
+	if hasPrevOcc {
+		prevOccExpr = "COALESCE(occurrence_count, 1)"
+	}
+	var prev priorEpisodeSnapshot
+	var reason sql.NullString
+	var resolvedSeq sql.NullInt64
+	err = rd.QueryRow(`SELECT alert_id,episode_num,state,`+prevSettlementExpr+`,resolved_reason,resolved_seq,`+prevOccExpr+`,opened_at,COALESCE(resolved_at,0) FROM alert_episodes WHERE rule_id=? AND subject_key=? ORDER BY episode_num DESC LIMIT 1`, r.ID, key).
+		Scan(&prev.AlertID, &prev.EpisodeNum, &prev.State, &prev.SettlementState, &reason, &resolvedSeq, &prev.OccurrenceCount, &prev.OpenedAt, &prev.ResolvedAt)
+	if err == nil {
+		prev.Exists = true
+		prev.ResolvedReason = reason.String
+		prev.ResolvedSeq = resolvedSeq.Int64
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
+	plan := planOpenOrReuse(prev, r, newest, varsJSON, silences)
+	switch plan.Action {
+	case openActionSkip:
 		return nil
+	case openActionReuse:
+		id := prev.AlertID
+		bundle, err := makeBundle(r, key, id, c)
+		if err != nil {
+			return err
+		}
+		var lagPair any
+		if r.When.Pattern == LagBehind {
+			lagPair = c.lag.leaderOID + ":" + c.lag.followerOID
+		}
+		reopenedPayload := map[string]any{
+			"cause":            "recurred-after-clear",
+			"occurrence_count": plan.NextOccurrenceCount,
+			"reopened_seq":     newest.Seq,
+		}
+		if plan.Silence != nil {
+			reopenedPayload["state"] = "silenced"
+			reopenedPayload["silence_id"] = plan.Silence.SilenceID
+		}
+		return changes.transitionAfter(r, key, id, reopenedKind, now, reopenedPayload, func(tx StateWriter) error {
+			hasOccCol, err := alertEpisodesHasColumn(tx, "occurrence_count")
+			if err != nil {
+				return err
+			}
+			hasLagCol, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
+			if err != nil {
+				return err
+			}
+			hasVarsCol, err := alertEpisodesHasColumn(tx, "variables_json")
+			if err != nil {
+				return err
+			}
+			hasSilenceIDCol, err := alertEpisodesHasColumn(tx, "silence_id")
+			if err != nil {
+				return err
+			}
+			hasSettleCols, err := hasSettlementColumns(tx)
+			if err != nil {
+				return err
+			}
+			hasAckCols, err := alertEpisodesHasColumn(tx, "acked_seq")
+			if err != nil {
+				return err
+			}
+			hasUnsettledAt, err := alertEpisodesHasColumn(tx, "unsettled_at")
+			if err != nil {
+				return err
+			}
+			hasReminded, err := alertEpisodesHasColumn(tx, "last_reminded_at")
+			if err != nil {
+				return err
+			}
+			sets := []string{
+				"state=?",
+				"severity=?",
+				"condition_fingerprint=?",
+				"last_observed_seq=?",
+				"last_observed_at=?",
+				"observation_count=observation_count+1",
+				"resolved_seq=NULL",
+				"resolved_at=NULL",
+				"resolved_reason=NULL",
+				"acked_by=NULL",
+				"acked_note=NULL",
+				"acked_at=NULL",
+				"bundle_json=?",
+			}
+			args := []any{plan.NewState, r.Severity, newest.fingerprint, newest.Seq, now.UnixMilli(), string(bundle)}
+			if hasOccCol {
+				sets = append(sets, "occurrence_count=?")
+				args = append(args, plan.NextOccurrenceCount)
+			}
+			if hasAckCols {
+				sets = append(sets, "acked_seq=NULL", "acked_fingerprint=NULL", "acked_lag_pair=NULL")
+			}
+			if hasReminded {
+				sets = append(sets, "last_reminded_at=NULL")
+			}
+			if hasLagCol && r.When.Pattern == LagBehind {
+				sets = append(sets, "tracked_lag_pair=?")
+				args = append(args, lagPair)
+			}
+			if hasVarsCol {
+				sets = append(sets, "variables_json=?")
+				args = append(args, varsJSON)
+			}
+			if plan.Silence != nil {
+				sil := plan.Silence
+				var untilArg, fpArg any
+				if sil.SilenceUntilMS != nil {
+					untilArg = *sil.SilenceUntilMS
+				}
+				if sil.SilenceOnFingerprint != "" {
+					fpArg = sil.SilenceOnFingerprint
+				}
+				sets = append(sets, "silence_until_ms=?", "silence_on_fingerprint=?", "tracking_item_id=?")
+				args = append(args, untilArg, fpArg, sil.TrackingItemID)
+				if hasSilenceIDCol {
+					sets = append(sets, "silence_id=?")
+					args = append(args, sil.SilenceID)
+				}
+				if hasUnsettledAt {
+					sets = append(sets, "unsettled_at=NULL")
+				}
+				if hasSettleCols {
+					sets = append(sets,
+						"settlement_state='settled'",
+						"investigated_by=COALESCE(investigated_by,?)",
+						"investigated_at=COALESCE(investigated_at,?)",
+						"investigation_cause=COALESCE(investigation_cause,?)",
+						"investigation_evidence=COALESCE(investigation_evidence,?)",
+						"outcome='silence'",
+						"settled_by=?",
+						"settled_at=?",
+						"settled_seq=?",
+						"settled_fingerprint=?",
+						"settled_lag_pair=?",
+					)
+					args = append(args,
+						sil.CreatedBy, sil.CreatedAt, sil.InvestigationCause, sil.InvestigationEvidence,
+						sil.CreatedBy, sil.CreatedAt, newest.Seq, newest.fingerprint, lagPair,
+					)
+				}
+			} else {
+				sets = append(sets, "silence_until_ms=NULL", "silence_on_fingerprint=NULL")
+				if hasSilenceIDCol {
+					sets = append(sets, "silence_id=NULL")
+				}
+				if hasUnsettledAt {
+					sets = append(sets, "unsettled_at=COALESCE(unsettled_at, ?)")
+					args = append(args, now.UnixMilli())
+				}
+				if hasSettleCols && plan.ResetSettlement {
+					sets = append(sets, "settlement_state='uninvestigated'")
+				}
+			}
+			args = append(args, id)
+			_, err = tx.Exec("UPDATE alert_episodes SET "+strings.Join(sets, ",")+" WHERE alert_id=?", args...)
+			return err
+		}, func(tx StateWriter, seq int64) error {
+			if plan.Silence == nil {
+				return nil
+			}
+			return upsertAlertItemLink(tx, id, plan.Silence.TrackingItemID, LinkRelationSilence, plan.Silence.CreatedBy, plan.Silence.Reason, now.UnixMilli(), seq)
+		})
 	}
 	var randomID [16]byte
 	rand.Read(randomID[:])
@@ -1978,20 +2220,19 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 	if r.When.Pattern == LagBehind {
 		lagPair = c.lag.leaderOID + ":" + c.lag.followerOID
 	}
-	varsJSON := encodeVariablesJSON(extractVariables(r, key, c))
-	sil := silences.matchActive(r.ID, varsJSON)
+	sil := plan.Silence
 	openedPayload := map[string]any{"opened_seq": newest.Seq}
-	sinceMS := max(prevOpenedAt, prevResolvedAt)
-	if prevSettlement == "settled" {
-		sinceMS = prevOpenedAt
-	}
 	if sil != nil {
 		openedPayload["state"] = "silenced"
 		openedPayload["silence_id"] = sil.SilenceID
-	} else if liftCause := silences.recentItemLiftCause(r.ID, varsJSON, sinceMS); liftCause != "" {
-		openedPayload["cause"] = liftCause
+	} else if plan.LiftCause != "" {
+		openedPayload["cause"] = plan.LiftCause
 	}
 	return changes.transitionAfter(r, key, id, openedKind, now, openedPayload, func(tx StateWriter) error {
+		hasOccCol, err := alertEpisodesHasColumn(tx, "occurrence_count")
+		if err != nil {
+			return err
+		}
 		hasLagCol, err := alertEpisodesHasColumn(tx, "tracked_lag_pair")
 		if err != nil {
 			return err
@@ -2013,12 +2254,13 @@ func (changes *episodeChanges) open(rd StateQuerier, r Rule, key string, c *cond
 			return err
 		}
 		cols := []string{"alert_id", "rule_id", "subject_key", "episode_num", "state", "severity", "condition_fingerprint", "opened_seq", "opened_at", "last_observed_seq", "last_observed_at"}
-		epState := "open"
-		if sil != nil {
-			epState = "silenced"
-		}
-		vals := []any{id, r.ID, key, previous + 1, epState, r.Severity, newest.fingerprint, newest.Seq, now.UnixMilli(), newest.Seq, now.UnixMilli()}
+		vals := []any{id, r.ID, key, plan.NextEpisodeNum, plan.NewState, r.Severity, newest.fingerprint, newest.Seq, now.UnixMilli(), newest.Seq, now.UnixMilli()}
 		placeholders := []string{"?", "?", "?", "?", "?", "?", "?", "?", "?", "?", "?"}
+		if hasOccCol {
+			cols = append(cols, "occurrence_count")
+			vals = append(vals, plan.NextOccurrenceCount)
+			placeholders = append(placeholders, "?")
+		}
 		if hasUnsettledAt && sil == nil {
 			cols = append(cols, "unsettled_at")
 			vals = append(vals, now.UnixMilli())

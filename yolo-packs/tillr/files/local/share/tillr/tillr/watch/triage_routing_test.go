@@ -248,8 +248,9 @@ func TestPerOwnerDeliveryIsolationAndNoTimerPromotion(t *testing.T) {
 		t.Fatalf("expected seen-but-unsettled escalated alert %s in operator-session reminders, got %+v", triageAlertID, opsReminders)
 	}
 
-	// Auto-resolved uninvestigated triage episode is still delivered to tillr-triage,
-	// and never promoted to operator-session even after hours elapse.
+	// Settle the escalated episode, then test an auto-resolved uninvestigated triage episode
+	// that is still delivered to tillr-triage and never promoted to operator-session.
+	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id=?`, triageAlertID)
 	now = now.Add(time.Minute)
 	watchFactKind(t, s, now, "watch-test.triage-clear", `{}`)
 	evaluateLifecycle(t, &e)

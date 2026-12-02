@@ -508,3 +508,46 @@ receiver = "foreground"
 		t.Fatalf("status mutated unmigrated store: %v", err)
 	}
 }
+
+func TestWatchStatusOccurrenceCountAndHistoricalDuplicates(t *testing.T) {
+	ctx := t.Context()
+	s, rulesPath := fixture(t, false)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO alert_episodes(
+			alert_id, rule_id, subject_key, episode_num, state, severity, condition_fingerprint,
+			opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, occurrence_count,
+			resolved_seq, resolved_at, resolved_reason, bundle_json, settlement_state)
+			VALUES
+			('alrt-d1', 'refusals', 'subj-dup', 1, 'resolved', 'warning', 'fp1', 1, 1000, 1, 1000, 1, 1, 2, 2000, 'condition-cleared', '{}', 'uninvestigated'),
+			('alrt-d2', 'refusals', 'subj-dup', 2, 'resolved', 'warning', 'fp2', 3, 3000, 3, 3000, 1, 1, 4, 4000, 'condition-cleared', '{}', 'uninvestigated'),
+			('alrt-d3', 'refusals', 'subj-dup', 3, 'open', 'warning', 'fp3', 5, 5000, 5, 5000, 10, 10, NULL, NULL, NULL, '{}', 'uninvestigated')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, stderr bytes.Buffer
+	args := []string{"status", "--store", s.Path(), "--rules", rulesPath, "--unsettled"}
+	if code := run(ctx, args, &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled = %d, stderr=%s", code, &stderr)
+	}
+	text := out.String()
+	for _, want := range []string{"historical_duplicates=2", "occurrences=10", "alert alrt-d3"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("status --unsettled text missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "alrt-d1") || strings.Contains(text, "alrt-d2") {
+		t.Fatalf("status --unsettled should collapse older resolved duplicates:\n%s", text)
+	}
+
+	out.Reset()
+	if code := run(ctx, append(args, "--json"), &out, &stderr); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("status --unsettled --json = %d, stderr=%s", code, &stderr)
+	}
+	for _, want := range []string{`"historical_duplicates":2`, `"occurrence_count":10`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("status --unsettled --json missing %q:\n%s", want, out.String())
+		}
+	}
+}

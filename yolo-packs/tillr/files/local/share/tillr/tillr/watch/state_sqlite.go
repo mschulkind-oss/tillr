@@ -251,6 +251,15 @@ func (s *SQLiteState) initialize(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, agentWatchesDDL); err != nil {
 			return fmt.Errorf("watch: adding agent_watches to state %s: %w", s.path, err)
 		}
+		var hasOcc int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pragma_table_info('alert_episodes') WHERE name='occurrence_count'`).Scan(&hasOcc); err != nil {
+			return fmt.Errorf("watch: checking occurrence_count on state %s: %w", s.path, err)
+		}
+		if hasOcc == 0 {
+			if _, err := tx.ExecContext(ctx, `ALTER TABLE alert_episodes ADD COLUMN occurrence_count INTEGER NOT NULL DEFAULT 1`); err != nil {
+				return fmt.Errorf("watch: adding occurrence_count to state %s: %w", s.path, err)
+			}
+		}
 		return tx.Commit()
 	}
 	if tables > 0 {

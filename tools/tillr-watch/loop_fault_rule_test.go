@@ -129,7 +129,7 @@ func TestDrainLoopFaultRule(t *testing.T) {
 	now = now.Add(2*time.Hour + 23*time.Minute)
 	loopEnded("sess-1751", wire.StopFault, "later loop fault at 5:51 PM ET", 1, now)
 	reopened := pending()
-	if len(reopened) != 1 || reopened[0].AlertID == first[0].AlertID {
-		t.Fatalf("later fault after resolution should open a new episode: first %+v, reopened %+v", first[0], reopened)
+	if len(reopened) != 1 || reopened[0].AlertID != first[0].AlertID {
+		t.Fatalf("later fault after resolution while unsettled should reuse episode in place: first %+v, reopened %+v", first[0], reopened)
 	}
 }

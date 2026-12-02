@@ -247,13 +247,13 @@ func TestDrainBackendClosedRule(t *testing.T) {
 	}
 	var piSecond watch.Notice
 	for _, n := range afterSecondClose {
-		if n.Bundle.Subject == primaryBack && n.AlertID != piFirst.AlertID {
+		if n.Bundle.Subject == primaryBack && n.AlertID == piFirst.AlertID {
 			piSecond = n
 			break
 		}
 	}
 	if piSecond.AlertID == "" {
-		t.Fatalf("second %s close did not open a fresh episode: first=%q notices=%+v", primaryBack, piFirst.AlertID, afterSecondClose)
+		t.Fatalf("second %s close did not reuse unsettled episode: first=%q notices=%+v", primaryBack, piFirst.AlertID, afterSecondClose)
 	}
 	if !strings.Contains(piSecond.Bundle.Guidance.Summary, primaryBack) ||
 		!strings.Contains(piSecond.Bundle.Guidance.Summary, "run-item-2-a1") ||

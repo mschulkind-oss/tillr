@@ -180,8 +180,8 @@ func TestLandSquashConflictRule(t *testing.T) {
 	for _, a := range stReopened.Alerts {
 		alertBySubject[a.Subject] = a
 	}
-	if len(stReopened.Alerts) != 2 || alertBySubject["item-a"].ID == "" || alertBySubject["item-a"].ID == first[0].AlertID {
-		t.Fatalf("later squash conflict after landing should open a new episode: first=%s, got=%+v", first[0].AlertID, stReopened.Alerts)
+	if len(stReopened.Alerts) != 2 || alertBySubject["item-a"].ID != first[0].AlertID || alertBySubject["item-a"].OccurrenceCount != 2 {
+		t.Fatalf("later squash conflict while unsettled should reuse episode in place: first=%s, got=%+v", first[0].AlertID, stReopened.Alerts)
 	}
 
 	// Episodes that do not land resolve once their squash conflicts age past the 1h window.

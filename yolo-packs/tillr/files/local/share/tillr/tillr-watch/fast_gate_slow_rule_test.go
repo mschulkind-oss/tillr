@@ -169,8 +169,8 @@ func TestFastGateSlowRules(t *testing.T) {
 		}
 		appendTiming(now, map[string]any{"wall_ms": 1, "slowest_check": "x", "median20_wall_ms": 90001})
 		alerts := openAlerts()
-		if len(alerts) != 1 || alerts[0].ID == firstID {
-			t.Fatalf("subsequent rise should open a new episode: %+v", alerts)
+		if len(alerts) != 1 || alerts[0].ID != firstID || alerts[0].OccurrenceCount != 2 {
+			t.Fatalf("subsequent rise should reuse unsettled episode in place: first=%s got=%+v", firstID, alerts)
 		}
 	})
 }

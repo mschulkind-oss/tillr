@@ -175,14 +175,14 @@ func TestInMemorySourceAllSixPatternsClearingSkipsGitRefsAndTruncation(t *testin
 			t.Fatalf("clearing event did not resolve episode: %+v (err=%v)", status, err)
 		}
 
-		// A fresh failure after resolution opens a distinct episode and notifies again.
+		// A fresh failure after resolution while unsettled reuses the episode in place and notifies again.
 		src.append("test.failed", now, map[string]any{"pkg": "watch", "line": "boom-3"})
 		if _, err := e.EvaluateRules(ctx); err != nil {
 			t.Fatal(err)
 		}
 		notices, err = e.Pending(ctx, "foreground")
-		if err != nil || len(notices) != 1 || notices[0].AlertID == firstAlertID {
-			t.Fatalf("expected new episode after clear, got %+v (err=%v)", notices, err)
+		if err != nil || len(notices) != 1 || notices[0].AlertID != firstAlertID {
+			t.Fatalf("expected reused episode after clear, got %+v (err=%v)", notices, err)
 		}
 
 		// Composite group_by + prefix clearing without any tillr store open:

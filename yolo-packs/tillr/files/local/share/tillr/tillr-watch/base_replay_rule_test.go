@@ -265,12 +265,12 @@ func TestDrainBaseReplayRules(t *testing.T) {
 			t.Fatalf("want overlap resolved at active_replays=1, got %+v", notices)
 		}
 
-		// Starting R5 while R1 is still running opens a fresh overlap episode.
+		// Starting R5 while R1 is still running reuses the unsettled overlap episode in place.
 		*now = now.Add(time.Minute)
 		appendStarted(ctx, t, st, "run-5", "item-5", "dddd4444", []string{"unit"}, 2, *now)
 		reopened := pending()
-		if len(reopened) != 1 || reopened[0].AlertID == firstEpisode {
-			t.Fatalf("want new episode on second overlap (prev %s), got %+v", firstEpisode, reopened)
+		if len(reopened) != 1 || reopened[0].AlertID != firstEpisode {
+			t.Fatalf("want reused episode on second overlap (prev %s), got %+v", firstEpisode, reopened)
 		}
 
 		// Self-heal if a crashed loop's next solo start reports active_replays == 1.

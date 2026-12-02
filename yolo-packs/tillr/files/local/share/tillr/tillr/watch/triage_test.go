@@ -73,7 +73,8 @@ func TestTriageClaimSerializationOpenAndAutoResolved(t *testing.T) {
 		t.Fatalf("expected 1 triage-started event, got %d", startedCount)
 	}
 
-	// Open a second episode and auto-resolve it before claiming.
+	// Settle the first episode and open a second episode, then auto-resolve it before claiming.
+	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id=?`, openID)
 	now = now.Add(time.Minute)
 	watchFactKind(t, s, now, "watch-test.clear", `{}`)
 	evaluateLifecycle(t, &e)
@@ -252,6 +253,7 @@ func TestTriageRefusesExpectedAndRecordsThreeOutcomes(t *testing.T) {
 	}
 
 	// 4. Outcome: escalated to owner -> does NOT wake Pending for operating session.
+	watchSQL(t, s, `UPDATE alert_episodes SET settlement_state='settled' WHERE alert_id=?`, escID)
 	now = now.Add(time.Minute)
 	watchFact(t, s, now, `{}`)
 	evaluateLifecycle(t, &e)

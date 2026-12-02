@@ -387,8 +387,8 @@ func TestDrainCheckpointNotRestartedRule(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(reopened) != 1 || reopened[0].AlertID == firstAlertID {
-			t.Fatalf("want fresh episode after post-restart climb to %d, got %+v (first=%s)", threshold, reopened, firstAlertID)
+		if len(reopened) != 1 || reopened[0].AlertID != firstAlertID {
+			t.Fatalf("want reused episode after post-restart climb to %d, got %+v (first=%s)", threshold, reopened, firstAlertID)
 		}
 	})
 

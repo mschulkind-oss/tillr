@@ -89,6 +89,7 @@ type AlertEpisodeRecord struct {
 	LastObservedSeq       int64             `json:"last_observed_seq"`
 	LastObservedAt        int64             `json:"last_observed_at"`
 	ObservationCount      int64             `json:"observation_count"`
+	OccurrenceCount       int64             `json:"occurrence_count"`
 	ResolvedSeq           *int64            `json:"resolved_seq,omitempty"`
 	ResolvedAt            *int64            `json:"resolved_at,omitempty"`
 	ResolvedReason        string            `json:"resolved_reason,omitempty"`
@@ -448,7 +449,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 
 	query := fmt.Sprintf(`SELECT
 		alert_id, rule_id, subject_key, episode_num, state, %s, severity, condition_fingerprint,
-		opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count,
+		opened_seq, opened_at, last_observed_seq, last_observed_at, observation_count, %s,
 		resolved_seq, resolved_at, COALESCE(resolved_reason, ''),
 		%s, %s, %s, %s, %s,
 		%s, %s, %s, %s,
@@ -459,6 +460,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		bundle_json
 		FROM alert_episodes %s`,
 		colOrNull("settlement_state", "'uninvestigated'"),
+		colOrNull("occurrence_count", "1"),
 		colOrNull("variables_json", "'{}'"),
 		colOrNull("outcome", "NULL"),
 		colOrNull("item_link_kind", "NULL"),
@@ -498,7 +500,7 @@ func scanEpisodeRecords(rd StateQuerier, whereClause string, args ...any) ([]Ale
 		)
 		if err := rows.Scan(
 			&ep.AlertID, &ep.RuleID, &ep.SubjectKey, &ep.EpisodeNum, &ep.State, &ep.SettlementState, &ep.Severity, &ep.ConditionFingerprint,
-			&ep.OpenedSeq, &ep.OpenedAt, &ep.LastObservedSeq, &ep.LastObservedAt, &ep.ObservationCount,
+			&ep.OpenedSeq, &ep.OpenedAt, &ep.LastObservedSeq, &ep.LastObservedAt, &ep.ObservationCount, &ep.OccurrenceCount,
 			&resSeq, &resAt, &ep.ResolvedReason,
 			&ep.VariablesJSON, &outcome, &linkKind, &tracking, &silID,
 			&invBy, &invAt, &invCause, &invEv,
