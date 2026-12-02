@@ -2,6 +2,8 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -387,6 +389,156 @@ cat "$STUB_STREAM"
 		}
 		if !strings.Contains(string(gotChosen), "marker=installed\n") {
 			t.Fatalf("did not fall back to installed pi:\n%s", gotChosen)
+		}
+	})
+
+	t.Run("records exact symlink target and package version for PATH pi", func(t *testing.T) {
+		dir := scratch(t, "pi-resolve-symlink")
+		repoRoot, _ := initPatchPiRepo(t, dir, "series without builds")
+		durable := filepath.Join(dir, "durable")
+		buildsDir := filepath.Join(durable, "pi-builds")
+		if err := os.MkdirAll(buildsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pkgDir := filepath.Join(dir, "opt", "pi-coding-agent")
+		if err := os.MkdirAll(filepath.Join(pkgDir, "dist"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), []byte("{\n  \"name\": \"@earendil-works/pi-coding-agent\",\n  \"version\": \"2.3.4\"\n}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		targetPi := filepath.Join(pkgDir, "dist", "cli.js")
+		writeExecutable(t, targetPi, "#!/bin/sh\necho 'marker=symlink-target' > \"$STUB_CHOSEN\"\ncat \"$STUB_STREAM\"\n")
+
+		pathBin := filepath.Join(dir, "path-bin")
+		if err := os.MkdirAll(pathBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(targetPi, filepath.Join(pathBin, "pi")); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PATH", pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("YOLO_DURABLE_DIR", durable)
+		unsetEnvForTest(t, "TILLR_PI_BUILDS_DIR")
+		t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
+		t.Setenv("TILLR_SESSION_MODE", "new")
+
+		laneRoot := filepath.Join(dir, "lanes")
+		laneDir := filepath.Join(laneRoot, "lane-1")
+		worktree := filepath.Join(laneDir, "worktree")
+		if out, err := exec.Command("git", "-C", repoRoot, "worktree", "add", "-q", "-b", "lane-branch", worktree, "main").CombinedOutput(); err != nil {
+			t.Fatalf("git worktree add: %v: %s", err, out)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		chosen := filepath.Join(dir, "chosen.txt")
+		t.Setenv("STUB_CHOSEN", chosen)
+		t.Setenv("STUB_STREAM", stream)
+
+		s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		req := runner.Request{
+			RunID:      "run-symlink",
+			LaneID:     "lane-1",
+			Backend:    "pi",
+			WorkingDir: "worktree",
+			Command:    []string{adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "low"},
+		}
+		env, err := runner.Exec(context.Background(), s, req, runner.ExecOptions{LaneRoot: laneRoot, BackendsDir: backends, Now: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec runner.Record
+		if err := json.Unmarshal(env.Payload, &rec); err != nil {
+			t.Fatal(err)
+		}
+		realTarget, _ := filepath.EvalSymlinks(targetPi)
+		wantHarness := realTarget + " (installed 2.3.4)"
+		if rec.Harness != wantHarness {
+			t.Fatalf("record harness = %q, want %q", rec.Harness, wantHarness)
+		}
+	})
+
+	t.Run("records content digest instead of bare installed when PATH pi has no version metadata", func(t *testing.T) {
+		dir := scratch(t, "pi-resolve-digest")
+		repoRoot, _ := initPatchPiRepo(t, dir, "series without builds")
+		durable := filepath.Join(dir, "durable")
+		buildsDir := filepath.Join(durable, "pi-builds")
+		if err := os.MkdirAll(buildsDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		pathBin := filepath.Join(dir, "path-bin")
+		installedPi := filepath.Join(pathBin, "pi")
+		body := "#!/bin/sh\necho 'marker=unversioned' > \"$STUB_CHOSEN\"\ncat \"$STUB_STREAM\"\n"
+		writeExecutable(t, installedPi, body)
+		sum := sha256.Sum256([]byte(body))
+		wantDigest := "sha256:" + hex.EncodeToString(sum[:])[:12]
+
+		t.Setenv("PATH", pathBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		t.Setenv("YOLO_DURABLE_DIR", durable)
+		unsetEnvForTest(t, "TILLR_PI_BUILDS_DIR")
+		t.Setenv("TILLR_RESUME_PROMPT_FILE", "")
+		t.Setenv("TILLR_SESSION_MODE", "new")
+
+		laneRoot := filepath.Join(dir, "lanes")
+		laneDir := filepath.Join(laneRoot, "lane-1")
+		worktree := filepath.Join(laneDir, "worktree")
+		if out, err := exec.Command("git", "-C", repoRoot, "worktree", "add", "-q", "-b", "lane-branch", worktree, "main").CombinedOutput(); err != nil {
+			t.Fatalf("git worktree add: %v: %s", err, out)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		chosen := filepath.Join(dir, "chosen.txt")
+		t.Setenv("STUB_CHOSEN", chosen)
+		t.Setenv("STUB_STREAM", stream)
+
+		s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+
+		req := runner.Request{
+			RunID:      "run-digest",
+			LaneID:     "lane-1",
+			Backend:    "pi",
+			WorkingDir: "worktree",
+			Command:    []string{adapter, "--backend", "pi", "--model", "fixture-model", "--effort", "low"},
+		}
+		env, err := runner.Exec(context.Background(), s, req, runner.ExecOptions{LaneRoot: laneRoot, BackendsDir: backends, Now: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rec runner.Record
+		if err := json.Unmarshal(env.Payload, &rec); err != nil {
+			t.Fatal(err)
+		}
+		realInstalled, _ := filepath.EvalSymlinks(installedPi)
+		wantHarness := realInstalled + " (installed " + wantDigest + ")"
+		if rec.Harness != wantHarness {
+			t.Fatalf("record harness = %q, want %q", rec.Harness, wantHarness)
 		}
 	})
 

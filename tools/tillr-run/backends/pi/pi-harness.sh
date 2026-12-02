@@ -166,6 +166,25 @@ _pi_installed_version() {
             return 0
         fi
     fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        _pi_sum=$(sha256sum "$_pi_real" 2>/dev/null | awk '{print $1}' || true)
+        if [ -n "$_pi_sum" ]; then
+            printf 'sha256:%.12s' "$_pi_sum"
+            return 0
+        fi
+    elif command -v shasum >/dev/null 2>&1; then
+        _pi_sum=$(shasum -a 256 "$_pi_real" 2>/dev/null | awk '{print $1}' || true)
+        if [ -n "$_pi_sum" ]; then
+            printf 'sha256:%.12s' "$_pi_sum"
+            return 0
+        fi
+    elif command -v git >/dev/null 2>&1; then
+        _pi_sum=$(git hash-object "$_pi_real" 2>/dev/null || true)
+        if [ -n "$_pi_sum" ]; then
+            printf 'blob:%.12s' "$_pi_sum"
+            return 0
+        fi
+    fi
     return 0
 }
 
@@ -215,20 +234,23 @@ pi_resolve_harness() {
     if [ -z "$PI_HARNESS_BIN" ]; then
         _pi_installed=$(command -v pi 2>/dev/null || true)
         [ -n "$_pi_installed" ] || refuse "required harness 'pi' is not on PATH"
-        case $_pi_installed in
-            */*)
-                _pi_canon=$(cd "$(dirname -- "$_pi_installed")" 2>/dev/null && pwd -P)/$(basename -- "$_pi_installed") || _pi_canon=$_pi_installed
-                ;;
-            *)
-                _pi_canon=$_pi_installed
-                ;;
-        esac
+        _pi_canon=$(readlink -f "$_pi_installed" 2>/dev/null || true)
+        if [ -z "$_pi_canon" ]; then
+            case $_pi_installed in
+                */*)
+                    _pi_canon=$(cd "$(dirname -- "$_pi_installed")" 2>/dev/null && pwd -P)/$(basename -- "$_pi_installed") || _pi_canon=$_pi_installed
+                    ;;
+                *)
+                    _pi_canon=$_pi_installed
+                    ;;
+            esac
+        fi
         _pi_ver=$(_pi_installed_version "$_pi_installed" || true)
         PI_HARNESS_BIN=$_pi_installed
         if [ -n "$_pi_ver" ]; then
             PI_HARNESS_RECORD="$_pi_canon (installed $_pi_ver)"
         else
-            PI_HARNESS_RECORD="$_pi_canon (installed)"
+            PI_HARNESS_RECORD="$_pi_canon (installed unversioned)"
         fi
     fi
 }
