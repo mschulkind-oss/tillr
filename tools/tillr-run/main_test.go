@@ -1543,6 +1543,7 @@ func TestExecResumeContinuesTheSameRunAndAppendsItsLog(t *testing.T) {
 
 func TestPiHelperFacesHelp(t *testing.T) {
 	faces := []string{
+		"claude-quota",
 		"pi-build-agent-dir",
 		"pi-stop-at-gap",
 		"pi-compact",
@@ -1557,6 +1558,22 @@ func TestPiHelperFacesHelp(t *testing.T) {
 			if !strings.Contains(string(out), face) {
 				t.Fatalf("%s %s stdout %q does not name %s", face, flag, string(out), face)
 			}
+			if face == "pi-compact" && strings.Count(string(out), "usage: tillr-run pi-compact") != 1 {
+				t.Fatalf("pi-compact %s printed duplicate usage:\n%s", flag, string(out))
+			}
+		}
+	}
+	for _, tc := range []struct {
+		face string
+		want string
+	}{
+		{face: "exec", want: "default <install-root>/tillr-run/backends"},
+		{face: "pause", want: "default 120"},
+		{face: "pi-compact", want: "default: TILLR_PI_ADAPTER_DIR, checkout, or install root"},
+	} {
+		code, out := run(t, tc.face, "--help")
+		if code != 0 || !strings.Contains(string(out), tc.want) {
+			t.Errorf("%s --help (exit %d) missing %q:\n%s", tc.face, code, tc.want, string(out))
 		}
 	}
 }

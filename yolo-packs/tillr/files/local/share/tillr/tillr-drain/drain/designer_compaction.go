@@ -203,6 +203,9 @@ func (l *Loop) ensureDesignerCompaction(ctx context.Context, d Decision) (*compa
 		compactBin, compactPrefix := compactCommand(d.RunRequest, runBin)
 		args := append([]string{}, compactPrefix...)
 		args = append(args, d.RunRequest.Command[1:]...)
+		if len(compactPrefix) > 0 && compactPrefix[0] == "pi-compact" && len(d.RunRequest.Command) > 0 && d.RunRequest.Command[0] != "" {
+			args = append(args, "--pi-dir", filepath.Dir(d.RunRequest.Command[0]))
+		}
 		args = append(args, "--session-id", d.DesignerSessionID)
 		cmd := exec.CommandContext(ctx, compactBin, args...)
 		cmd.Dir = l.laneTarget(d.LaneID)

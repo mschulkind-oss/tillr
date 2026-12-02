@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +351,9 @@ func TestDesignerCompactRunPiInvokesTillrRunPiCompact(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(argvBytes)), "\n")
 	if len(lines) < 2 || lines[0] != "pi-compact" {
 		t.Fatalf("expected pi-compact as first arg, got %q", lines)
+	}
+	piDirIdx := slices.Index(lines, "--pi-dir")
+	if piDirIdx < 0 || piDirIdx+1 >= len(lines) || lines[piDirIdx+1] != filepath.Dir(runPi) {
+		t.Fatalf("expected explicit --pi-dir %q in pi-compact argv, got %q", filepath.Dir(runPi), lines)
 	}
 }

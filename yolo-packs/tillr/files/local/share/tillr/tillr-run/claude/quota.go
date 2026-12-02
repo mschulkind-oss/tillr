@@ -271,6 +271,10 @@ func ReadQuota(ctx context.Context, client *http.Client, endpoint string) (Quota
 
 // RunQuota is the CLI entry point for `tillr-run claude-quota`.
 func RunQuota(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(stdout, "usage: tillr-run claude-quota (reads Claude subscription usage; no model tokens)")
+		return 0
+	}
 	if len(args) != 0 {
 		fmt.Fprintln(stderr, "usage: quota (reads Claude subscription usage; no model tokens)")
 		return 2

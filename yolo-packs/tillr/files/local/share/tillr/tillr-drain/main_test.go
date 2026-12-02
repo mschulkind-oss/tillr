@@ -581,3 +581,38 @@ func TestRetryRegateCLIFace(t *testing.T) {
 		t.Fatalf("retry --re-gate missing item: code=%d out=%s", code, out)
 	}
 }
+
+func TestLoopAndRetryHelpDocumentImplementedDefaults(t *testing.T) {
+	code, out := invoke(t, "loop", "--help")
+	if code != 0 {
+		t.Fatalf("loop --help exited %d: %s", code, out)
+	}
+	help := string(out)
+	for _, want := range []string{
+		"(default <root>/.tillr/state.db)",
+		"(default <root>/.tillr/items, or <root>/.tillr/lanes if it exists)",
+		"(default <root>/config/tillr/backend-policy.json)",
+		"(default 2)",
+		`(default "tillr-run")`,
+		`(default "tillr-item")`,
+		`-item-bin string`,
+		`-rolling string`,
+	} {
+		if !strings.Contains(help, want) {
+			t.Errorf("loop --help missing %q:\n%s", want, help)
+		}
+	}
+	for _, bad := range []string{"-item-bin landed", "-rolling --since"} {
+		if strings.Contains(help, bad) {
+			t.Errorf("loop --help has broken flag placeholder %q:\n%s", bad, help)
+		}
+	}
+
+	code, out = invoke(t, "retry", "--help")
+	if code != 0 {
+		t.Fatalf("retry --help exited %d: %s", code, out)
+	}
+	if !strings.Contains(string(out), "with --re-gate, default <root>/.tillr/state.db") {
+		t.Errorf("retry --help missing --re-gate store default:\n%s", out)
+	}
+}

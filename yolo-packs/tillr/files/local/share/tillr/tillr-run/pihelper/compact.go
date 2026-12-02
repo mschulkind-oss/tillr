@@ -28,14 +28,15 @@ func RunCompact(args []string, stdout, stderr io.Writer) int {
 	effort := fs.String("effort", "", "thinking effort level")
 	timeout := fs.Int("timeout", 0, "compaction timeout in seconds (0 for none)")
 	sessionID := fs.String("session-id", "", "pi session id")
-	piDirFlag := fs.String("pi-dir", "", "directory holding pi-harness.sh")
+	piDirFlag := fs.String("pi-dir", "", "directory holding pi-harness.sh (default: TILLR_PI_ADAPTER_DIR, checkout, or install root)")
 	fs.Usage = func() {
 		fmt.Fprintln(stdout, "usage: tillr-run pi-compact --backend <pi|pi-*> --model <model> --session-id <id> [--effort <level>] [--timeout <sec>] [--pi-dir <dir>]")
+		fs.SetOutput(stdout)
+		fs.PrintDefaults()
 	}
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fs.Usage()
 			return 0
 		}
 		fmt.Fprintf(stderr, "compact: %v\n", err)
