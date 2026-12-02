@@ -148,12 +148,14 @@ func resolveCommit(ctx context.Context, root, sha string) (string, error) {
 
 // provedFixer is one open fixer a proof covers, and the proof that covers it.
 type provedFixer struct {
-	id       string
-	seen     int64
-	checks   []string
-	proof    checkProof
-	finished bool
-	keepLive bool
+	id              string
+	seen            int64
+	checks          []string
+	proof           checkProof
+	red             string
+	greenSuperseded bool
+	finished        bool
+	keepLive        bool
 }
 
 func provableChecks(checks []string) []string {
@@ -271,13 +273,20 @@ func readProgressCheckProof(dir, rev string) (checkProof, error) {
 // way — because the trunk-broken hold it carries is about the trunk, and the proof shows
 // its check green. An older proof that does not list its passed checks resolves nothing.
 func (l *Loop) resolveProvedFixers(ctx context.Context) error {
-	if l.cfg.Root == "" {
+	if l.cfg.Root == "" || l.cfg.Store == "" {
 		return nil
 	}
 	registerRewriteStore(l.cfg.Root, l.cfg.Store)
 	proofs, err := readCheckProofs(ctx, l.cfg.Root)
-	if err != nil || len(proofs) == 0 {
+	if err != nil {
 		return err
+	}
+	greenSHA, err := resolveCommit(ctx, l.cfg.Root, GreenRef)
+	if err != nil {
+		return err
+	}
+	if len(proofs) == 0 && greenSHA == "" {
+		return nil
 	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -285,8 +294,8 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 	}
 	defer s.Close()
 	type open struct {
-		id, text string
-		seen     int64
+		id, state, text string
+		seen            int64
 		// finished is a fixer someone closed (or another route ended) without a landing
 		// while items are still acquitted behind it. A proof of its checks is recorded for
 		// it, so those items are released (repairedTrunkWaiter); its state is not touched.
@@ -310,14 +319,13 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 		found := []open{}
 		for rows.Next() {
 			var o open
-			var state string
-			if err := rows.Scan(&o.id, &state, &o.text); err != nil {
+			if err := rows.Scan(&o.id, &o.state, &o.text); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if !finishedState(declared, state) {
+			if !finishedState(declared, o.state) {
 				found = append(found, o)
-			} else if state != StateLanded && awaited[o.id] {
+			} else if o.state != StateLanded && awaited[o.id] {
 				o.finished = true
 				found = append(found, o)
 			}
@@ -347,7 +355,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				return nil, err
 			}
 			found[i].seen = seen.Int64
-			if !found[i].finished {
+			if !found[i].finished && found[i].state != StateBlocked {
 				keep, err := fixerKeepsLive(r, found[i].id)
 				if err != nil {
 					return nil, err
@@ -380,6 +388,7 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 			continue
 		}
 		checks := provableChecks(fixerChecks(o.text))
+		matched := false
 		for _, proof := range proofs {
 			if !proof.Passed(checks, o.seen) {
 				continue
@@ -389,8 +398,27 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				return err
 			}
 			if contains {
-				covered = append(covered, provedFixer{id: o.id, seen: o.seen, checks: checks, proof: proof, finished: o.finished, keepLive: o.keepLive})
+				covered = append(covered, provedFixer{id: o.id, seen: o.seen, checks: checks, proof: proof, red: red, finished: o.finished, keepLive: o.keepLive})
+				matched = true
 				break
+			}
+		}
+		if !matched && !o.finished && greenSHA != "" {
+			contains, err := proofPastRed(ctx, l.cfg.Root, lost, red, greenSHA)
+			if err != nil {
+				return err
+			}
+			if contains {
+				covered = append(covered, provedFixer{
+					id:              o.id,
+					seen:            o.seen,
+					checks:          checks,
+					proof:           checkProof{Commit: greenSHA, ProvedAt: l.cfg.Now().UTC()},
+					red:             red,
+					greenSuperseded: true,
+					finished:        o.finished,
+					keepLive:        o.keepLive,
+				})
 			}
 		}
 	}
@@ -410,6 +438,9 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 				return err
 			}
 			reason := f.proof.Describe(f.checks)
+			if f.greenSuperseded {
+				reason = fmt.Sprintf("%s (%s) contains %s", GreenRef, shortSHA(f.proof.Commit), shortSHA(f.red))
+			}
 			if f.finished {
 				if state == StateLanded || !finishedState(declared, state) {
 					continue
@@ -431,9 +462,12 @@ func (l *Loop) resolveProvedFixers(ctx context.Context) error {
 			if finishedState(declared, state) {
 				continue
 			}
-			keep, err := fixerKeepsLive(tx.Reader(), f.id)
-			if err != nil {
-				return err
+			keep := false
+			if state != StateBlocked {
+				keep, err = fixerKeepsLive(tx.Reader(), f.id)
+				if err != nil {
+					return err
+				}
 			}
 			if f.checks == nil {
 				f.checks = []string{}

@@ -1527,6 +1527,10 @@ func (l *Loop) openFixerFor(ctx context.Context, checks []string) (string, error
 	if len(checks) == 0 {
 		return "", nil
 	}
+	greenSHA := ""
+	if l.cfg.Root != "" {
+		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
+	}
 	found := ""
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		declared, err := definition.ForReader(r)
@@ -1544,6 +1548,9 @@ func (l *Loop) openFixerFor(ctx context.Context, checks []string) (string, error
 				return err
 			}
 			if !finishedState(declared.Parsed, state) && allIn(checks, fixerChecks(text)) {
+				if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
+					continue
+				}
 				found = id
 				return nil
 			}
@@ -1611,6 +1618,10 @@ func (l *Loop) hasOpenFixerOverlappingChecks(ctx context.Context, checks []strin
 	if len(checks) == 0 {
 		return false, nil
 	}
+	greenSHA := ""
+	if l.cfg.Root != "" {
+		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
+	}
 	overlaps := false
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		declared, err := definition.ForReader(r)
@@ -1628,6 +1639,9 @@ func (l *Loop) hasOpenFixerOverlappingChecks(ctx context.Context, checks []strin
 				return err
 			}
 			if finishedState(declared.Parsed, state) {
+				continue
+			}
+			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
 			for _, named := range fixerChecks(text) {
@@ -1731,6 +1745,15 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 		CreatedAt:     l.cfg.Now().UTC(),
 		Payload:       payload,
 	}
+	if l.cfg.Root != "" && l.cfg.Store != "" {
+		if err := l.resolveProvedFixers(ctx); err != nil {
+			return "", err
+		}
+	}
+	greenSHA := ""
+	if l.cfg.Root != "" {
+		greenSHA, _ = resolveCommit(ctx, l.cfg.Root, GreenRef)
+	}
 	checkLogs := l.snapshotCheckLogs(filepath.Join(".fixers", fixerID), filterCheckLogs(gate.CheckLogs, failing))
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
@@ -1757,6 +1780,9 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 				return err
 			}
 			if finishedState(declared.Parsed, state) {
+				continue
+			}
+			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
 			if id == fixerID {
@@ -1936,16 +1962,43 @@ func containsString(list []string, want string) bool {
 // work onto a red trunk would stage it from a base whose checks never passed, which is
 // the defect the whole file exists to prevent.
 func trunkFixerOpen(items []itemRow, declarations ...definition.Definition) string {
+	return trunkFixerOpenInRepo(context.Background(), "", items, declarations...)
+}
+
+func trunkFixerOpenInRepo(ctx context.Context, root string, items []itemRow, declarations ...definition.Definition) string {
 	def := defaultDefinition()
 	if len(declarations) != 0 {
 		def = declarations[0]
 	}
+	greenSHA := ""
+	if root != "" {
+		greenSHA, _ = resolveCommit(ctx, root, GreenRef)
+	}
 	for _, item := range items {
 		if IsTrunkFixer(item.ItemID) && !finishedState(def, item.State) {
+			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, root, greenSHA, item.ItemID) {
+				continue
+			}
 			return item.ItemID
 		}
 	}
 	return ""
+}
+
+func fixerSupersededByGreenCommit(ctx context.Context, root, greenSHA, itemID string) bool {
+	if root == "" || greenSHA == "" || !IsTrunkFixer(itemID) {
+		return false
+	}
+	sha := TrunkFixerSHA(itemID)
+	if sha == "" {
+		return false
+	}
+	red, err := resolveCommit(ctx, root, sha)
+	if err != nil || red == "" {
+		return false
+	}
+	ok, err := containsCommit(ctx, root, red, greenSHA)
+	return err == nil && ok
 }
 
 // maybeRolling runs the rolling tier when its cadence says so, and files the same fixer

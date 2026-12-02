@@ -1,10 +1,16 @@
 package drain
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 // The item id a red sha names is `fixer-main-<red_sha12>`: twelve hex characters, lower
@@ -175,5 +181,86 @@ func TestGateDeclarationReadsDoNotFallBackOnInvalidChecksDir(t *testing.T) {
 	reads := steps.gateCheckReads(Candidate{Worktree: wt}, nil)
 	if len(watches) != 0 || len(reads) != 0 {
 		t.Fatalf("watches = %v, reads = %v; want none", watches, reads)
+	}
+}
+
+func TestBlockedSupersededFixerAutoResolvesAndAllowsNewFixer(t *testing.T) {
+	ctx := context.Background()
+	f, l, oldFixer, oldRed := fixerRoutingFixture(t)
+	now := l.cfg.Now().UTC()
+
+	// Park the old fixer in blocked (conflict-owner) with a prior RefusalKind whose
+	// HeadSHA != BaseSHA (the exact state fixerKeepsLive used to treat as live).
+	runID := "run-" + oldFixer + "-a1"
+	recordFixerRunExit(t, f, runID, oldFixer, "lane-1", "fixture", now, now.Add(time.Second), 0, run.EndNormalExit, "fixture/test", 10, 0.01)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if err := appendEffect(tx, RefusalKind, runID, refusalPayload{
+			Step:    RefusalConflict,
+			ItemID:  oldFixer,
+			LaneID:  "lane-1",
+			BaseSHA: oldRed,
+			HeadSHA: oldRed + "head",
+		}, now); err != nil {
+			return err
+		}
+		if err := item.RecordConflict(tx, item.Conflict{
+			ConflictID: "conflict-" + runID,
+			ItemID:     oldFixer,
+			RunID:      runID,
+			Status:     "owner",
+			WaitingOn:  "owner",
+			Text:       "conflict-owner",
+		}, now); err != nil {
+			return err
+		}
+		_, err := item.SetState(ctx, tx, oldFixer, StateBlocked, now, item.WaitingOn{
+			Waiter: "owner",
+			Reason: "conflict-owner",
+		})
+		return err
+	})
+
+	// Advance trunk and refs/tillr/green past oldRed, then add a newer red tip.
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "green tip")
+	greenTip := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, greenTip)
+
+	runGit(t, f.root, "commit", "--allow-empty", "-qm", "newer red tip")
+	newRed := runGit(t, f.root, "rev-parse", TrunkRef)
+	newFixer := TrunkFixerID(newRed)
+
+	// trunkFixerOpenInRepo ignores the superseded blocked fixer, while still
+	// reporting a non-superseded fixer.
+	if got := trunkFixerOpenInRepo(ctx, f.root, []itemRow{{ItemID: oldFixer, State: StateBlocked}}); got != "" {
+		t.Fatalf("trunkFixerOpenInRepo returned superseded blocked fixer %q, want empty", got)
+	}
+	if got := trunkFixerOpenInRepo(ctx, f.root, []itemRow{
+		{ItemID: oldFixer, State: StateBlocked},
+		{ItemID: newFixer, State: StateBlocked},
+	}); got != newFixer {
+		t.Fatalf("trunkFixerOpenInRepo = %q, want non-superseded %q", got, newFixer)
+	}
+
+	// openFixerFor ignores the superseded blocked fixer as well.
+	if open, err := l.openFixerFor(ctx, []string{"go-tool/unit"}); err != nil {
+		t.Fatalf("openFixerFor: %v", err)
+	} else if open != "" {
+		t.Fatalf("openFixerFor = %q, want empty for superseded fixer", open)
+	}
+
+	// Filing a fixer for the newer red tip on the same check auto-resolves oldFixer
+	// and creates a fresh fixer-main-<new> without requiring a separate pass first.
+	filed, err := l.fileTrunkFixer(ctx, newRed, []string{"go-tool/unit"}, GateOutcome{SuspectPaths: []string{"base.txt"}})
+	if err != nil {
+		t.Fatalf("fileTrunkFixer: %v", err)
+	}
+	if filed != newFixer {
+		t.Fatalf("fileTrunkFixer = %q, want %q", filed, newFixer)
+	}
+	if got := fixerState(t, f, oldFixer); got != StateResolvedElsewhere {
+		t.Fatalf("oldFixer state = %q, want %q", got, StateResolvedElsewhere)
+	}
+	if got := fixerState(t, f, newFixer); got != StateInQueue {
+		t.Fatalf("newFixer state = %q, want %q", got, StateInQueue)
 	}
 }
