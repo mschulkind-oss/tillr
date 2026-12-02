@@ -45,21 +45,22 @@ const (
 
 	runSupersededKind = runhistory.RunSupersededKind
 
-	examinationClaimedKind  = runhistory.ExaminationClaimedKind
-	examinationReleasedKind = runhistory.ExaminationReleasedKind
-	dispatchStartedKind     = runhistory.DispatchStartedKind
-	dispatchStagedKind      = runhistory.DispatchStagedKind
-	candidateReadyKind      = runhistory.CandidateReadyKind
-	candidateCarriedKind    = runhistory.CandidateCarriedKind
-	candidateRetirementKind = runhistory.CandidateRetirementKind
-	candidatePreparedKind   = runhistory.CandidatePreparedKind
-	examinationDoneKind     = runhistory.ExaminationDoneKind
-	designQuotaRefusedKind  = runhistory.DesignQuotaRefusedKind
-	examinationOwnerKind    = runhistory.ExaminationOwnerKind
-	loopOrphanedKind        = runhistory.LoopOrphanedKind
-	laneReleasedKind        = runhistory.LaneReleasedKind
-	ActionSettle            = runhistory.ActionSettle
-	ActionJudge             = runhistory.ActionJudge
+	examinationClaimedKind       = runhistory.ExaminationClaimedKind
+	examinationReleasedKind      = runhistory.ExaminationReleasedKind
+	dispatchStartedKind          = runhistory.DispatchStartedKind
+	dispatchStagedKind           = runhistory.DispatchStagedKind
+	candidateReadyKind           = runhistory.CandidateReadyKind
+	candidateCarriedKind         = runhistory.CandidateCarriedKind
+	candidateRewriteConflictKind = runhistory.CandidateRewriteConflictKind
+	candidateRetirementKind      = runhistory.CandidateRetirementKind
+	candidatePreparedKind        = runhistory.CandidatePreparedKind
+	examinationDoneKind          = runhistory.ExaminationDoneKind
+	designQuotaRefusedKind       = runhistory.DesignQuotaRefusedKind
+	examinationOwnerKind         = runhistory.ExaminationOwnerKind
+	loopOrphanedKind             = runhistory.LoopOrphanedKind
+	laneReleasedKind             = runhistory.LaneReleasedKind
+	ActionSettle                 = runhistory.ActionSettle
+	ActionJudge                  = runhistory.ActionJudge
 
 	RetryKind          = runhistory.RetryKind
 	RetryAckKind       = runhistory.RetryAckKind

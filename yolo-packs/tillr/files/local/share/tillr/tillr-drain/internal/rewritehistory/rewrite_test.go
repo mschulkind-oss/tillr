@@ -1,0 +1,290 @@
+package rewritehistory
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func runGitTest(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func setupRewriteTestRepo(t *testing.T) (root, storePath, c0, c1, c2, c2New, c1New string) {
+	t.Helper()
+	root = t.TempDir()
+	runGitTest(t, root, "init", "-b", "main")
+	runGitTest(t, root, "config", "user.name", "Test Owner")
+	runGitTest(t, root, "config", "user.email", "owner@example.com")
+
+	if err := os.WriteFile(filepath.Join(root, "secret.txt"), []byte("secret\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "secret.txt")
+	runGitTest(t, root, "commit", "-m", "c0: secret only")
+	c0 = runGitTest(t, root, "rev-parse", "HEAD")
+
+	if err := os.WriteFile(filepath.Join(root, "app.txt"), []byte("v1\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "add", "app.txt")
+	runGitTest(t, root, "commit", "-m", "c1: add app")
+	c1 = runGitTest(t, root, "rev-parse", "HEAD")
+
+	runGitTest(t, root, "rm", "secret.txt")
+	runGitTest(t, root, "commit", "-m", "c2: remove secret")
+	c2 = runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Rewritten history: c0 pruned (0000...), c1 -> c1New (no secret.txt), c2 pruned to c1New.
+	c1New = runGitTest(t, root, "commit-tree", c2+"^{tree}", "-m", "c1New: add app without secret")
+	c2New = c1New
+	runGitTest(t, root, "update-ref", "refs/heads/main", c2New)
+	runGitTest(t, root, "checkout", "--force", "main")
+
+	storeDir := filepath.Join(root, ".tillr")
+	if err := os.MkdirAll(storeDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	storePath = filepath.Join(storeDir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS trunk_history (id INTEGER PRIMARY KEY, observed_tip TEXT NOT NULL DEFAULT '', lost_tip TEXT NOT NULL DEFAULT '')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO trunk_history(id, observed_tip, lost_tip) VALUES (1, ?, '')`, c2); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS rolling_state (id INTEGER PRIMARY KEY, watermark_sha TEXT NOT NULL DEFAULT '', landings_since INTEGER NOT NULL DEFAULT 0, last_run_at INTEGER NOT NULL DEFAULT 0, last_tip_sha TEXT NOT NULL DEFAULT '', last_outcome TEXT NOT NULL DEFAULT '')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO rolling_state(id, watermark_sha, last_tip_sha) VALUES (1, ?, ?)`, c2, c2); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return root, storePath, c0, c1, c2, c2New, c1New
+}
+
+func TestRewriteHistoryOptionARefHygieneAndAllowOldRefs(t *testing.T) {
+	root, storePath, c0, c1, c2, c2New, c1New := setupRewriteTestRepo(t)
+	ctx := context.Background()
+
+	// Create refs across all Option A namespaces.
+	runGitTest(t, root, "update-ref", "refs/tillr/trunk-history/accepted/"+c2, c2)
+	runGitTest(t, root, "update-ref", "refs/tillr/trunk-history/lost", c2)
+	runGitTest(t, root, "update-ref", "refs/tillr/landed/run-old", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/published/origin/main", c2)
+	runGitTest(t, root, "update-ref", "refs/tillr/runs/run-settled", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/runs-long/abcdef", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/items/item-settled", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/items-long/abcdef", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/item-nodes/item-settled/n1", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/item-nodes-long/abcdef", c1)
+	runGitTest(t, root, "update-ref", "refs/tillr/preserved/run-settled", c1)
+	runGitTest(t, root, "update-ref", "refs/heads/tillr/items/idle-lane", c1)
+
+	// Create an unmapped custody ref under refs/tillr/ended/ that cannot replay cleanly
+	// (e.g. a commit touching secret.txt with parent c0 which was pruned to 0000...).
+	if err := os.WriteFile(filepath.Join(root, "only-secret-edit.txt"), []byte("x\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	unmappedTree := runGitTest(t, root, "commit-tree", c0+"^{tree}", "-p", c0, "-m", "ended on pruned c0")
+	runGitTest(t, root, "update-ref", "refs/tillr/ended/run-ended-old", unmappedTree)
+
+	// Also test held/*, recovery/*, refs/heads/recovery/*, owner-recovery/* refusal.
+	mapPath := filepath.Join(t.TempDir(), "commit-map")
+	mapBody := c0 + " " + strings.Repeat("0", 40) + "\n" +
+		c1 + " " + c1New + "\n" +
+		c2 + " " + strings.Repeat("0", 40) + "\n"
+	if err := os.WriteFile(mapPath, []byte(mapBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default (AllowOldRefs = false) must refuse BEFORE mutating any ref!
+	if _, err := RewriteHistory(ctx, Request{
+		Root: root, Store: storePath, CommitMapPath: mapPath, Now: time.Now().UTC(),
+	}); err == nil {
+		t.Fatal("expected refusal when refs/tillr/ended/run-ended-old reaches unmapped pre-rewrite commit")
+	}
+	if got := runGitTest(t, root, "rev-parse", "refs/tillr/trunk-history/lost"); got != c2 {
+		t.Fatalf("lost ref mutated on refusal: got %s, want %s", got, c2)
+	}
+
+	// Delete ended ref and test each of the other custody namespaces refuses when unmapped.
+	runGitTest(t, root, "update-ref", "-d", "refs/tillr/ended/run-ended-old")
+	for _, ref := range []string{
+		"refs/tillr/held/h1",
+		"refs/tillr/recovery/r1",
+		"refs/heads/recovery/r2",
+		"refs/tillr/owner-recovery/o1",
+	} {
+		runGitTest(t, root, "update-ref", ref, unmappedTree)
+		if _, err := RewriteHistory(ctx, Request{
+			Root: root, Store: storePath, CommitMapPath: mapPath, Now: time.Now().UTC(),
+		}); err == nil {
+			t.Fatalf("expected refusal for unmapped %s", ref)
+		}
+		runGitTest(t, root, "update-ref", "-d", ref)
+	}
+
+	// Now run RewriteHistory with zero unmapped custody refs.
+	res, err := RewriteHistory(ctx, Request{
+		Root: root, Store: storePath, CommitMapPath: mapPath, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("RewriteHistory: %v", err)
+	}
+	if res.NewTip != c2New || !res.SameTipTree {
+		t.Fatalf("unexpected tip/tree: %+v", res)
+	}
+
+	// Verify deleted refs are gone.
+	for _, gone := range []string{
+		"refs/tillr/trunk-history/accepted/" + c2,
+		"refs/tillr/trunk-history/lost",
+		"refs/tillr/runs/run-settled",
+		"refs/tillr/runs-long/abcdef",
+		"refs/tillr/items/item-settled",
+		"refs/tillr/items-long/abcdef",
+		"refs/tillr/item-nodes/item-settled/n1",
+		"refs/tillr/item-nodes-long/abcdef",
+		"refs/tillr/preserved/run-settled",
+	} {
+		if oid, _ := (Repo{Dir: root}).RevParse(ctx, gone); oid != "" {
+			t.Errorf("expected %s to be deleted, still points to %s", gone, oid)
+		}
+	}
+
+	// Verify moved refs point to c1New / c2New.
+	for _, moved := range []string{
+		"refs/tillr/landed/run-old",
+		"refs/tillr/published/origin/main",
+		"refs/heads/tillr/items/idle-lane",
+	} {
+		if got := runGitTest(t, root, "rev-parse", moved); got != c2New {
+			t.Errorf("%s = %s, want %s", moved, got, c2New)
+		}
+	}
+
+	// Verify git for-each-ref holds zero pre-rewrite commits and git gc --prune=now purges them.
+	allRefs := runGitTest(t, root, "for-each-ref", "--format=%(objectname)")
+	for _, oid := range strings.Fields(allRefs) {
+		if oid == c0 || oid == c1 || oid == c2 || oid == unmappedTree {
+			t.Errorf("git for-each-ref still holds pre-rewrite commit %s", oid)
+		}
+	}
+	runGitTest(t, root, "reflog", "expire", "--expire=now", "--all")
+	runGitTest(t, root, "gc", "--prune=now")
+	if (Repo{Dir: root}).Exists(ctx, c0) {
+		t.Errorf("pre-rewrite commit c0 %s survived git gc --prune=now", c0)
+	}
+	_ = drainmodel.PinRef
+	_ = preserved.Prefix
+}
+
+func TestRewriteHistoryChainedRewritesAndPrunedEmptyCommits(t *testing.T) {
+	root, storePath, c0, c1, c2, c1New, _ := setupRewriteTestRepo(t)
+	ctx := context.Background()
+
+	// Rewrite 1: S_0 -> S_1 (c0 pruned, c1 -> c1New, c2 pruned to c1New).
+	map1Path := filepath.Join(t.TempDir(), "map1")
+	if err := os.WriteFile(map1Path, []byte(
+		"old new\n"+
+			c0+" "+strings.Repeat("0", 40)+"\n"+
+			c1+" "+c1New+"\n"+
+			c2+" "+strings.Repeat("0", 40)+"\n",
+	), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RewriteHistory(ctx, Request{
+		Root: root, Store: storePath, CommitMapPath: map1Path, Now: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("rewrite 1: %v", err)
+	}
+
+	// Rewrite 2: S_1 -> S_2 (c1New -> c1Final).
+	c1Final := runGitTest(t, root, "commit-tree", c1New+"^{tree}", "-m", "c1Final: second rewrite")
+	runGitTest(t, root, "update-ref", "refs/heads/main", c1Final)
+	map2Path := filepath.Join(t.TempDir(), "map2")
+	if err := os.WriteFile(map2Path, []byte(c1New+" "+c1Final+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	res2, err := RewriteHistory(ctx, Request{
+		Root: root, Store: storePath, CommitMapPath: map2Path, Now: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("rewrite 2: %v", err)
+	}
+	if res2.NewTip != c1Final {
+		t.Fatalf("NewTip = %s, want %s", res2.NewTip, c1Final)
+	}
+
+	sr, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Close()
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		resolved, err := heavy.RewriteResolve(r, c1)
+		if err != nil {
+			return err
+		}
+		if resolved != c1Final {
+			t.Fatalf("RewriteResolve(%s) = %s, want %s", c1, resolved, c1Final)
+		}
+		resolvedPruned, err := heavy.RewriteResolve(r, c2)
+		if err != nil {
+			return err
+		}
+		if resolvedPruned != c1Final {
+			t.Fatalf("RewriteResolve(pruned %s) = %s, want %s", c2, resolvedPruned, c1Final)
+		}
+		aliases, err := heavy.RewriteAliases(r, c1Final)
+		if err != nil {
+			return err
+		}
+		if len(aliases) < 3 {
+			t.Fatalf("RewriteAliases(%s) = %v, want at least 3 entries", c1Final, aliases)
+		}
+		var wm string
+		if err := r.QueryRow(`SELECT watermark_sha FROM rolling_state WHERE id = 1`).Scan(&wm); err != nil {
+			return err
+		}
+		if wm != c1Final {
+			t.Fatalf("rolling_state.watermark_sha = %s, want %s", wm, c1Final)
+		}
+		var auditCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, runhistory.TrunkHistoryRewrittenKind).Scan(&auditCount); err != nil {
+			return err
+		}
+		if auditCount != 2 {
+			t.Fatalf("auditCount = %d, want 2", auditCount)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

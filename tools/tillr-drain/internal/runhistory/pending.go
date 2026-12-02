@@ -27,11 +27,16 @@ const (
 	// CandidateCarriedKind re-binds a waiting candidate to a rewritten trunk: its base, head,
 	// worker head and observed trunk are the replayed ones, and the candidate is examined
 	// again without a worker run.
-	CandidateCarriedKind   = "drain.candidate-carried"
-	ExaminationDoneKind    = "drain.examined"
-	DesignQuotaRefusedKind = "drain.design-quota-refused"
-	ExaminationOwnerKind   = "drain.examination.owner"
-	LoopOrphanedKind       = "drain.orphaned"
+	CandidateCarriedKind = "drain.candidate-carried"
+	// CandidateRewriteConflictKind records a waiting candidate that could not replay cleanly
+	// onto a rewritten trunk and was returned to a worker on the new trunk.
+	CandidateRewriteConflictKind = "drain.candidate-rewrite-conflict"
+	// TrunkHistoryRewrittenKind records an in-place trunk history rewrite carry-over.
+	TrunkHistoryRewrittenKind = "drain.trunk-history-rewritten"
+	ExaminationDoneKind       = "drain.examined"
+	DesignQuotaRefusedKind    = "drain.design-quota-refused"
+	ExaminationOwnerKind      = "drain.examination.owner"
+	LoopOrphanedKind          = "drain.orphaned"
 	// LaneReleasedKind records a lane released after its run was examined, for every run,
 	// not only a workflow node (whose drain.examination-released also clears its claim).
 	LaneReleasedKind = "drain.lane-released"
@@ -49,6 +54,8 @@ func init() {
 		CandidateRetirementKind,
 		CandidatePreparedKind,
 		CandidateCarriedKind,
+		CandidateRewriteConflictKind,
+		TrunkHistoryRewrittenKind,
 		ExaminationDoneKind,
 		DesignQuotaRefusedKind,
 		ExaminationOwnerKind,

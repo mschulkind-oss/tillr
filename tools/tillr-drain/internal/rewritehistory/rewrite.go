@@ -1,0 +1,1291 @@
+package rewritehistory
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
+	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+const (
+	observedTrunkRef    = "refs/tillr/trunk-history/observed"
+	lostTrunkRef        = "refs/tillr/trunk-history/lost"
+	acceptedTrunkPrefix = "refs/tillr/trunk-history/accepted/"
+	landedPrefix        = "refs/tillr/landed/"
+	publishedPrefix     = "refs/tillr/published/"
+	runsPrefix          = "refs/tillr/runs/"
+	runsLongPrefix      = "refs/tillr/runs-long/"
+	heldPrefix          = "refs/tillr/held/"
+	recoveryPrefix      = "refs/tillr/recovery/"
+	headsRecoveryPrefix = "refs/heads/recovery/"
+	ownerRecoveryPrefix = "refs/tillr/owner-recovery/"
+	tillrBranchPrefix   = "refs/heads/tillr/"
+)
+
+// Request configures `tillr drain rewrite-history`.
+type Request struct {
+	Root                  string
+	Store                 string
+	LaneRoot              string
+	CommitMapPath         string
+	TrunkRef              string
+	OldTip                string
+	KeepRefsPrefix        string
+	By                    string
+	Why                   string
+	Now                   time.Time
+	AllowOldRefs          bool
+	DropMissingCandidates bool
+}
+
+// CarriedCandidate records one waiting candidate carried onto B_new.
+type CarriedCandidate struct {
+	ItemID        string `json:"item_id"`
+	RunID         string `json:"run_id"`
+	LaneID        string `json:"lane_id"`
+	BaseOld       string `json:"base_old"`
+	BaseNew       string `json:"base_new"`
+	HeadOld       string `json:"head_old"`
+	HeadNew       string `json:"head_new"`
+	WorkerHeadNew string `json:"worker_head_new,omitempty"`
+	Adopted       bool   `json:"adopted,omitempty"`
+}
+
+// ConflictedCandidate records one waiting candidate that conflicted on replay.
+type ConflictedCandidate struct {
+	ItemID  string   `json:"item_id"`
+	RunID   string   `json:"run_id"`
+	LaneID  string   `json:"lane_id"`
+	BaseOld string   `json:"base_old"`
+	HeadOld string   `json:"head_old"`
+	BaseNew string   `json:"base_new"`
+	Paths   []string `json:"paths,omitempty"`
+	Reason  string   `json:"reason"`
+}
+
+// PreservedRun records an interrupted run's dirty worktree snapshotted onto B_new.
+type PreservedRun struct {
+	RunID  string `json:"run_id"`
+	ItemID string `json:"item_id"`
+	Ref    string `json:"ref"`
+	Commit string `json:"commit"`
+}
+
+// Result summarizes what `RewriteHistory` carried, reset, and recorded.
+type Result struct {
+	OldTip               string                `json:"old_tip"`
+	NewTip               string                `json:"new_tip"`
+	OldTree              string                `json:"old_tree,omitempty"`
+	NewTree              string                `json:"new_tree"`
+	SameTipTree          bool                  `json:"same_tip_tree"`
+	MappedCommits        int                   `json:"mapped_commits"`
+	CarriedCandidates    []CarriedCandidate    `json:"carried_candidates,omitempty"`
+	ConflictedCandidates []ConflictedCandidate `json:"conflicted_candidates,omitempty"`
+	DroppedCandidates    []string              `json:"dropped_candidates,omitempty"`
+	PreservedRuns        []PreservedRun        `json:"preserved_runs,omitempty"`
+	DeletedRefs          []string              `json:"deleted_refs,omitempty"`
+	MovedRefs            []string              `json:"moved_refs,omitempty"`
+	ReplayedCustodyRefs  []string              `json:"replayed_custody_refs,omitempty"`
+	GreenFrom            string                `json:"green_from,omitempty"`
+	GreenTo              string                `json:"green_to,omitempty"`
+	OrphanedDocCitations []Citation            `json:"orphaned_doc_citations,omitempty"`
+	LoopDiffNotice       bool                  `json:"loop_diff_notice,omitempty"`
+}
+
+type pendingCandidateInfo struct {
+	ItemID        string
+	RunID         string
+	LaneID        string
+	Worktree      string
+	BaseSHA       string
+	HeadSHA       string
+	WorkerHeadSHA string
+	ObservedTrunk string
+	HasCandidate  bool
+	Done          bool
+	CandidateRaw  map[string]any
+}
+
+// RewriteHistory carries the store, waiting candidates, worktrees, and refs across a
+// trunk history rewrite using `--commit-map` and Option A scrub-safe ref hygiene.
+func RewriteHistory(ctx context.Context, req Request) (Result, error) {
+	var res Result
+	if strings.TrimSpace(req.Root) == "" {
+		return res, fmt.Errorf("rewrite-history needs --root <repository>")
+	}
+	if strings.TrimSpace(req.CommitMapPath) == "" {
+		return res, fmt.Errorf("rewrite-history needs --commit-map <path>")
+	}
+	if req.Store == "" {
+		req.Store = filepath.Join(req.Root, ".tillr", "state.db")
+	}
+	if req.LaneRoot == "" {
+		lanesDir := filepath.Join(req.Root, ".tillr", "lanes")
+		if _, err := os.Stat(lanesDir); err == nil {
+			req.LaneRoot = lanesDir
+		} else {
+			req.LaneRoot = filepath.Join(req.Root, ".tillr", "items")
+		}
+	}
+	if req.By == "" {
+		req.By = "operator"
+	}
+	if req.Why == "" {
+		req.Why = "rewrite-history"
+	}
+	if req.Now.IsZero() {
+		req.Now = time.Now().UTC()
+	} else {
+		req.Now = req.Now.UTC()
+	}
+	if req.TrunkRef == "" {
+		req.TrunkRef = "refs/heads/main"
+	}
+
+	mapFile, err := os.Open(req.CommitMapPath)
+	if err != nil {
+		return res, fmt.Errorf("opening commit-map %s: %w", req.CommitMapPath, err)
+	}
+	commitMap, err := ParseCommitMap(mapFile)
+	mapFile.Close()
+	if err != nil {
+		return res, err
+	}
+
+	repo := Repo{Dir: req.Root}
+	commonDir, err := repo.CommonDir(ctx)
+	if err != nil {
+		return res, fmt.Errorf("resolving git-common-dir: %w", err)
+	}
+
+	// 1. Refuse before mutating Git refs or SQLite if loop, worker, or heavy-running.lock is live.
+	if err := checkPreconditions(ctx, req.Store, commonDir, req.Now); err != nil {
+		return res, err
+	}
+
+	// 2. Acquire land.lock before any Git mutation or s.WriteTx.
+	unlock, err := acquireLandLock(ctx, commonDir)
+	if err != nil {
+		return res, err
+	}
+	defer unlock()
+
+	// Re-check preconditions under land.lock in case a process started right before lock.
+	if err := checkPreconditions(ctx, req.Store, commonDir, req.Now); err != nil {
+		return res, err
+	}
+
+	newTip, err := repo.RevParse(ctx, req.TrunkRef)
+	if err != nil {
+		return res, fmt.Errorf("resolving trunk %s: %w", req.TrunkRef, err)
+	}
+	if newTip == "" {
+		return res, fmt.Errorf("trunk ref %s does not resolve", req.TrunkRef)
+	}
+	newTree, err := repo.TreeOf(ctx, newTip)
+	if err != nil {
+		return res, fmt.Errorf("resolving tree of %s: %w", newTip, err)
+	}
+
+	// 3. Read store state read-only.
+	sr, err := store.OpenRead(ctx, req.Store)
+	if err != nil {
+		return res, fmt.Errorf("opening store %s: %w", req.Store, err)
+	}
+	var observedTip, watermarkSHA, lastTipSHA string
+	var hasRolling bool
+	var pendingByRun map[string]*pendingCandidateInfo
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		var exists bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='trunk_history')`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			err := r.QueryRow(`SELECT observed_tip FROM trunk_history WHERE id = 1`).Scan(&observedTip)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='rolling_state')`).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			err := r.QueryRow(`SELECT watermark_sha, last_tip_sha FROM rolling_state WHERE id = 1`).Scan(&watermarkSHA, &lastTipSHA)
+			if err == nil {
+				hasRolling = true
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
+		pendingByRun, err = readPendingCandidates(r)
+		return err
+	})
+	sr.Close()
+	if err != nil {
+		return res, err
+	}
+
+	oldTip := req.OldTip
+	if oldTip == "" {
+		oldTip = observedTip
+	}
+	if oldTip == "" {
+		oldTip, _ = repo.RevParse(ctx, observedTrunkRef)
+	}
+	var oldTree string
+	if oldTip != "" && repo.Exists(ctx, oldTip) {
+		oldTree, _ = repo.TreeOf(ctx, oldTip)
+	}
+
+	res.OldTip = oldTip
+	res.NewTip = newTip
+	res.OldTree = oldTree
+	res.NewTree = newTree
+	res.SameTipTree = oldTree != "" && oldTree == newTree
+
+	// 4. Resolve commit map entries onto T_new (including pruned-to-ancestor).
+	effectiveMap := make(map[string]string, commitMap.Len())
+	effectiveEvidence := make(map[string]string, commitMap.Len())
+	for _, oldSHA := range commitMap.Olds() {
+		mapped, ev, rerr := commitMap.Resolve(ctx, repo.FirstParent, oldSHA)
+		if rerr != nil {
+			// If oldSHA was pruned and its parent is missing from git objects, only fail
+			// if it was directly needed; otherwise skip unresolvable pruned entries.
+			newDirect, wasPruned, _ := commitMap.Lookup(oldSHA)
+			if !wasPruned && newDirect != "" {
+				effectiveMap[oldSHA] = newDirect
+				effectiveEvidence[oldSHA] = EvidenceMapped
+			}
+			continue
+		}
+		if mapped != "" {
+			effectiveMap[oldSHA] = mapped
+			effectiveEvidence[oldSHA] = ev
+		}
+	}
+	res.MappedCommits = len(effectiveMap)
+
+	resolveSHA := func(sha string) (string, error) {
+		if sha == "" {
+			return newTip, nil
+		}
+		if m, ok := effectiveMap[sha]; ok && m != "" {
+			return m, nil
+		}
+		if m, _, err := commitMap.Resolve(ctx, repo.FirstParent, sha); err == nil && m != "" {
+			return m, nil
+		}
+		if repo.IsAncestor(ctx, sha, newTip) {
+			return sha, nil
+		}
+		return "", fmt.Errorf("commit %s is neither in commit-map nor an ancestor of %s", sha, newTip)
+	}
+
+	keepByRun := map[string]string{}
+	if req.KeepRefsPrefix != "" {
+		keepRefs, err := repo.ListRefs(ctx, req.KeepRefsPrefix)
+		if err != nil {
+			return res, err
+		}
+		for _, kr := range keepRefs {
+			id := strings.TrimPrefix(kr.Name, req.KeepRefsPrefix)
+			id = strings.TrimPrefix(id, "/")
+			if id != "" {
+				keepByRun[id] = kr.OID
+			}
+		}
+	}
+
+	// 5. Plan candidate carries & conflicts (no ref mutations yet).
+	type plannedCarry struct {
+		info    *pendingCandidateInfo
+		carried CarriedCandidate
+		raw     map[string]any
+	}
+	type plannedConflict struct {
+		info     *pendingCandidateInfo
+		conflict ConflictedCandidate
+		dropped  bool
+	}
+	var carries []plannedCarry
+	var conflicts []plannedConflict
+	activeRunIDs := map[string]bool{}
+	activeItemIDs := map[string]bool{}
+
+	// Sort run IDs for deterministic processing.
+	runIDs := make([]string, 0, len(pendingByRun))
+	for id := range pendingByRun {
+		runIDs = append(runIDs, id)
+	}
+	sort.Strings(runIDs)
+
+	for _, runID := range runIDs {
+		info := pendingByRun[runID]
+		if info.Done {
+			continue
+		}
+		activeRunIDs[info.RunID] = true
+		activeItemIDs[info.ItemID] = true
+		if !info.HasCandidate {
+			continue
+		}
+		bNew, err := resolveSHA(info.BaseSHA)
+		if err != nil {
+			if req.DropMissingCandidates {
+				conflicts = append(conflicts, plannedConflict{
+					info: info,
+					conflict: ConflictedCandidate{
+						ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+						BaseOld: info.BaseSHA, HeadOld: info.HeadSHA, BaseNew: newTip,
+						Reason: "missing-base",
+					},
+					dropped: true,
+				})
+				continue
+			}
+			return res, fmt.Errorf("candidate %s (%s): %w", info.RunID, info.ItemID, err)
+		}
+
+		// Check keep-refs or commit-map or three-way replay.
+		if keptOID, ok := keepByRun[info.RunID]; ok && keptOID != "" {
+			if mapped, _, _ := commitMap.Lookup(info.HeadSHA); mapped == "" {
+				// Adopt kept commit; re-parent onto bNew if its parent differs.
+				parent, _ := repo.FirstParent(ctx, keptOID)
+				hNew := keptOID
+				if parent != bNew && repo.Exists(ctx, keptOID) {
+					replayed, rerr := repo.ReplayCandidate(ctx, nil, Candidate{
+						BaseOld: parent, HeadOld: keptOID, BaseNew: bNew,
+					})
+					if rerr == nil && replayed.Conflict == nil && replayed.HeadNew != "" {
+						hNew = replayed.HeadNew
+					}
+				}
+				raw := copyMap(info.CandidateRaw)
+				raw["base_sha"] = bNew
+				raw["head_sha"] = hNew
+				raw["observed_trunk"] = newTip
+				carries = append(carries, plannedCarry{
+					info: info,
+					carried: CarriedCandidate{
+						ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+						BaseOld: info.BaseSHA, BaseNew: bNew, HeadOld: info.HeadSHA, HeadNew: hNew,
+						Adopted: true,
+					},
+					raw: raw,
+				})
+				continue
+			}
+		}
+
+		if !repo.Exists(ctx, info.HeadSHA) {
+			if mapped, _, ok := commitMap.Lookup(info.HeadSHA); !ok || mapped == "" {
+				if req.DropMissingCandidates {
+					conflicts = append(conflicts, plannedConflict{
+						info: info,
+						conflict: ConflictedCandidate{
+							ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+							BaseOld: info.BaseSHA, HeadOld: info.HeadSHA, BaseNew: newTip,
+							Reason: "missing-head",
+						},
+						dropped: true,
+					})
+					continue
+				}
+				return res, fmt.Errorf("candidate %s (%s) head %s is missing from git objects and not in commit-map (pass --drop-missing-candidates to reset to in-queue)", info.RunID, info.ItemID, info.HeadSHA)
+			}
+		}
+
+		replayed, err := repo.ReplayCandidate(ctx, commitMap, Candidate{
+			BaseOld:       info.BaseSHA,
+			HeadOld:       info.HeadSHA,
+			WorkerHeadOld: info.WorkerHeadSHA,
+			BaseNew:       bNew,
+		})
+		if err != nil {
+			return res, fmt.Errorf("replaying candidate %s (%s): %w", info.RunID, info.ItemID, err)
+		}
+		if replayed.Conflict != nil {
+			conflicts = append(conflicts, plannedConflict{
+				info: info,
+				conflict: ConflictedCandidate{
+					ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+					BaseOld: info.BaseSHA, HeadOld: info.HeadSHA, BaseNew: newTip,
+					Paths: replayed.Conflict.Paths, Reason: "rewrite-merge-conflict",
+				},
+			})
+			continue
+		}
+		raw := copyMap(info.CandidateRaw)
+		raw["base_sha"] = replayed.BaseNew
+		raw["head_sha"] = replayed.HeadNew
+		raw["observed_trunk"] = newTip
+		if replayed.WorkerHeadNew != "" {
+			raw["worker_head_sha"] = replayed.WorkerHeadNew
+		}
+		carries = append(carries, plannedCarry{
+			info: info,
+			carried: CarriedCandidate{
+				ItemID: info.ItemID, RunID: info.RunID, LaneID: info.LaneID,
+				BaseOld: info.BaseSHA, BaseNew: replayed.BaseNew,
+				HeadOld: info.HeadSHA, HeadNew: replayed.HeadNew,
+				WorkerHeadNew: replayed.WorkerHeadNew,
+				Adopted:       replayed.Adopted,
+			},
+			raw: raw,
+		})
+	}
+
+	// 6. Snapshot any dirty stopped worktrees for interrupted runs onto B_new.
+	type plannedPreserve struct {
+		runID  string
+		itemID string
+		ref    string
+		commit string
+	}
+	var preserves []plannedPreserve
+	activePreservedRefs := map[string]bool{}
+	for _, runID := range runIDs {
+		info := pendingByRun[runID]
+		if info.Done || info.HasCandidate {
+			continue
+		}
+		wtDir := ResolveDir(req.Root, info.Worktree)
+		if wtDir == "" {
+			wtDir = filepath.Join(req.LaneRoot, info.ItemID, "worktree")
+		}
+		if _, err := os.Stat(wtDir); err != nil {
+			continue
+		}
+		dirty, err := repo.HasDirtyWorktree(ctx, wtDir)
+		if err != nil {
+			continue
+		}
+		wtHead, _ := Repo{Dir: wtDir}.RevParse(ctx, "HEAD")
+		if !dirty && (wtHead == "" || wtHead == info.BaseSHA || repo.IsAncestor(ctx, wtHead, newTip)) {
+			continue
+		}
+		bNew, err := resolveSHA(info.BaseSHA)
+		if err != nil || bNew == "" {
+			bNew = newTip
+		}
+		snapCommit, _, err := repo.SnapshotWorktreeOnto(ctx, wtDir, info.BaseSHA, bNew, info.RunID, info.ItemID)
+		if err != nil {
+			return res, fmt.Errorf("snapshotting worktree for %s: %w", info.RunID, err)
+		}
+		if snapCommit != "" {
+			ref := preserved.Prefix + info.RunID
+			activePreservedRefs[ref] = true
+			preserves = append(preserves, plannedPreserve{
+				runID: info.RunID, itemID: info.ItemID, ref: ref, commit: snapCommit,
+			})
+		}
+	}
+
+	// 7. Inspect custody/recovery refs (ended/*, held/*, recovery/*, refs/heads/recovery/*, owner-recovery/*)
+	// BEFORE mutating any Git ref or SQLite.
+	custodyRefs, err := repo.ListRefs(ctx, preserved.EndedPrefix, heldPrefix, recoveryPrefix, headsRecoveryPrefix, ownerRecoveryPrefix)
+	if err != nil {
+		return res, err
+	}
+	type refMove struct {
+		name string
+		oid  string
+	}
+	var custodyMoves []refMove
+	var unmappedOldRefs []string
+	for _, cr := range custodyRefs {
+		if repo.IsAncestor(ctx, cr.OID, newTip) {
+			continue
+		}
+		if mapped, err := resolveSHA(cr.OID); err == nil && mapped != "" {
+			custodyMoves = append(custodyMoves, refMove{name: cr.Name, oid: mapped})
+			continue
+		}
+		if repo.Exists(ctx, cr.OID) {
+			parent, err := repo.FirstParent(ctx, cr.OID)
+			if err == nil && parent != "" {
+				if pNew, perr := resolveSHA(parent); perr == nil && pNew != "" {
+					replayedOID, conflict, rerr := repo.replayOne(ctx, parent, pNew, cr.OID)
+					if rerr == nil && conflict == nil && replayedOID != "" {
+						custodyMoves = append(custodyMoves, refMove{name: cr.Name, oid: replayedOID})
+						continue
+					}
+				}
+			}
+		}
+		unmappedOldRefs = append(unmappedOldRefs, cr.Name)
+	}
+	if len(unmappedOldRefs) > 0 && !req.AllowOldRefs {
+		sort.Strings(unmappedOldRefs)
+		return res, fmt.Errorf("refusing rewrite-history: %d custody/recovery ref(s) still reach unmapped pre-rewrite commits (dispose them or pass --allow-old-refs): %s",
+			len(unmappedOldRefs), strings.Join(unmappedOldRefs, ", "))
+	}
+
+	// 8. Inspect refs/tillr/green (t4 conservative rewind/clear until t5).
+	greenOID, err := repo.RevParse(ctx, heavy.GreenRef)
+	if err != nil {
+		return res, err
+	}
+	var greenTarget string
+	greenChange := false
+	if greenOID != "" && !repo.IsAncestor(ctx, greenOID, newTip) {
+		greenChange = true
+		greenTarget = findNewestValidGreenAncestor(ctx, repo, commonDir, newTip)
+	}
+
+	// 9. Mutate Git refs & worktrees (still under land.lock, before s.WriteTx).
+	if err := repo.UpdateRef(ctx, observedTrunkRef, newTip); err != nil {
+		return res, err
+	}
+	res.MovedRefs = append(res.MovedRefs, observedTrunkRef)
+
+	if lostOID, _ := repo.RevParse(ctx, lostTrunkRef); lostOID != "" {
+		if err := repo.DeleteRef(ctx, lostTrunkRef); err != nil {
+			return res, err
+		}
+		res.DeletedRefs = append(res.DeletedRefs, lostTrunkRef)
+	}
+	acceptedRefs, err := repo.ListRefs(ctx, acceptedTrunkPrefix)
+	if err != nil {
+		return res, err
+	}
+	for _, ar := range acceptedRefs {
+		if err := repo.DeleteRef(ctx, ar.Name); err != nil {
+			return res, err
+		}
+		res.DeletedRefs = append(res.DeletedRefs, ar.Name)
+	}
+
+	if greenChange {
+		res.GreenFrom = greenOID
+		if greenTarget != "" {
+			if err := repo.UpdateRef(ctx, heavy.GreenRef, greenTarget); err != nil {
+				return res, err
+			}
+			res.GreenTo = greenTarget
+			res.MovedRefs = append(res.MovedRefs, heavy.GreenRef)
+		} else {
+			if err := repo.DeleteRef(ctx, heavy.GreenRef); err != nil {
+				return res, err
+			}
+			res.DeletedRefs = append(res.DeletedRefs, heavy.GreenRef)
+		}
+	}
+
+	// Move landed/* and published/* onto rewritten commits, or delete if pruned rootless/unmapped.
+	markerRefs, err := repo.ListRefs(ctx, landedPrefix, publishedPrefix)
+	if err != nil {
+		return res, err
+	}
+	for _, mr := range markerRefs {
+		if repo.IsAncestor(ctx, mr.OID, newTip) {
+			continue
+		}
+		if mapped, err := resolveSHA(mr.OID); err == nil && mapped != "" {
+			if err := repo.UpdateRef(ctx, mr.Name, mapped); err != nil {
+				return res, err
+			}
+			res.MovedRefs = append(res.MovedRefs, mr.Name)
+		} else {
+			if err := repo.DeleteRef(ctx, mr.Name); err != nil {
+				return res, err
+			}
+			res.DeletedRefs = append(res.DeletedRefs, mr.Name)
+		}
+	}
+
+	// Move custody/recovery refs that replayed or mapped cleanly.
+	for _, cm := range custodyMoves {
+		if err := repo.UpdateRef(ctx, cm.name, cm.oid); err != nil {
+			return res, err
+		}
+		res.ReplayedCustodyRefs = append(res.ReplayedCustodyRefs, cm.name)
+		res.MovedRefs = append(res.MovedRefs, cm.name)
+	}
+
+	// Update active run/item/node pins for carried candidates and preserved refs.
+	activePinRefs := map[string]bool{}
+	carriedByItem := map[string]plannedCarry{}
+	carriedByBranch := map[string]plannedCarry{}
+	laneScope := filepath.Base(filepath.Clean(req.LaneRoot))
+	for _, pc := range carries {
+		carriedByItem[pc.info.ItemID] = pc
+		runPin := drainmodel.PinRef(pc.info.RunID)
+		itemPin := drainmodel.ItemPinRef(pc.info.ItemID)
+		activePinRefs[runPin] = true
+		activePinRefs[itemPin] = true
+		if err := repo.UpdateRef(ctx, runPin, pc.carried.HeadNew); err != nil {
+			return res, err
+		}
+		if err := repo.UpdateRef(ctx, itemPin, pc.carried.HeadNew); err != nil {
+			return res, err
+		}
+		res.MovedRefs = append(res.MovedRefs, runPin, itemPin)
+		if pc.info.LaneID != "" {
+			carriedByBranch["refs/heads/tillr/"+laneScope+"/"+pc.info.LaneID] = pc
+		}
+		carriedByBranch["refs/heads/tillr/"+laneScope+"/"+pc.info.ItemID] = pc
+		for _, runDir := range []string{
+			filepath.Join(req.Root, ".tillr", "runs", pc.info.RunID),
+			filepath.Join(req.Root, ".tillr", "loop", pc.info.RunID),
+		} {
+			if _, serr := os.Stat(runDir); serr == nil {
+				for _, name := range []string{"base_sha", "item_base_sha"} {
+					p := filepath.Join(runDir, name)
+					if _, berr := os.Stat(p); berr == nil {
+						_ = os.WriteFile(p, []byte(pc.carried.BaseNew+"\n"), 0644)
+					}
+				}
+				verdictPath := filepath.Join(runDir, "gate.verdict.json")
+				if _, verr := os.Stat(verdictPath); verr == nil {
+					_ = os.Rename(verdictPath, filepath.Join(runDir, "gate.verdict.pre-rewrite.json"))
+				}
+			}
+		}
+	}
+	for _, pr := range preserves {
+		if err := repo.UpdateRef(ctx, pr.ref, pr.commit); err != nil {
+			return res, err
+		}
+		res.PreservedRuns = append(res.PreservedRuns, PreservedRun{
+			RunID: pr.runID, ItemID: pr.itemID, Ref: pr.ref, Commit: pr.commit,
+		})
+		res.MovedRefs = append(res.MovedRefs, pr.ref)
+	}
+
+	// Delete settled pre-rewrite runs/*, runs-long/*, items/*, items-long/*, item-nodes/*,
+	// item-nodes-long/*, and preserved/* pins.
+	pinRefs, err := repo.ListRefs(ctx, runsPrefix, runsLongPrefix, drainmodel.ItemPinPrefix, drainmodel.ItemPinLongPrefix, drainmodel.NodePinPrefix, drainmodel.NodePinLongPrefix, preserved.Prefix)
+	if err != nil {
+		return res, err
+	}
+	for _, pr := range pinRefs {
+		if activePinRefs[pr.Name] || activePreservedRefs[pr.Name] {
+			continue
+		}
+		if repo.IsAncestor(ctx, pr.OID, newTip) {
+			continue
+		}
+		if err := repo.DeleteRef(ctx, pr.Name); err != nil {
+			return res, err
+		}
+		res.DeletedRefs = append(res.DeletedRefs, pr.Name)
+	}
+
+	// Reset worktrees and refs/heads/tillr/* branches.
+	worktrees, err := repo.Worktrees(ctx)
+	if err != nil {
+		return res, err
+	}
+	handledBranches := map[string]bool{}
+	for _, wt := range worktrees {
+		if filepath.Clean(wt.Path) == filepath.Clean(req.Root) {
+			continue
+		}
+		isTillrWT := strings.HasPrefix(wt.Branch, tillrBranchPrefix) || strings.HasPrefix(filepath.Clean(wt.Path), filepath.Clean(req.LaneRoot)+string(filepath.Separator))
+		if !isTillrWT {
+			continue
+		}
+		if wt.Branch != "" {
+			handledBranches[wt.Branch] = true
+		}
+		if pc, ok := carriedByBranch[wt.Branch]; ok {
+			if err := repo.ResetWorktree(ctx, wt.Path, wt.Branch, pc.carried.HeadNew); err != nil {
+				return res, err
+			}
+			writeBaseFiles(wt.Path, pc.carried.BaseNew)
+			continue
+		}
+		// Check if wt.Path belongs to a carried item by worktree path, item-owned path, or pool lane path.
+		var matchedCarry *plannedCarry
+		for itemID, pc := range carriedByItem {
+			cleanWT := filepath.Clean(wt.Path)
+			candWT := filepath.Clean(ResolveDir(req.Root, pc.info.Worktree))
+			if (pc.info.Worktree != "" && cleanWT == candWT) ||
+				cleanWT == filepath.Clean(filepath.Join(req.LaneRoot, itemID, "worktree")) ||
+				(pc.info.LaneID != "" && cleanWT == filepath.Clean(filepath.Join(req.LaneRoot, pc.info.LaneID, "worktree"))) {
+				c := pc
+				matchedCarry = &c
+				break
+			}
+		}
+		if matchedCarry != nil {
+			if err := repo.ResetWorktree(ctx, wt.Path, wt.Branch, matchedCarry.carried.HeadNew); err != nil {
+				return res, err
+			}
+			writeBaseFiles(wt.Path, matchedCarry.carried.BaseNew)
+			continue
+		}
+		// Idle, conflicted, or pool worktree: reset cleanly to newTip.
+		if err := repo.ResetWorktree(ctx, wt.Path, wt.Branch, newTip); err != nil {
+			return res, err
+		}
+		writeBaseFiles(wt.Path, newTip)
+	}
+	// Any remaining refs/heads/tillr/* branch not attached to a worktree.
+	tillrBranches, err := repo.ListRefs(ctx, tillrBranchPrefix)
+	if err != nil {
+		return res, err
+	}
+	for _, tb := range tillrBranches {
+		if handledBranches[tb.Name] {
+			continue
+		}
+		if pc, ok := carriedByBranch[tb.Name]; ok {
+			if err := repo.UpdateRef(ctx, tb.Name, pc.carried.HeadNew); err != nil {
+				return res, err
+			}
+			res.MovedRefs = append(res.MovedRefs, tb.Name)
+			continue
+		}
+		if !repo.IsAncestor(ctx, tb.OID, newTip) {
+			if err := repo.UpdateRef(ctx, tb.Name, newTip); err != nil {
+				return res, err
+			}
+			res.MovedRefs = append(res.MovedRefs, tb.Name)
+		}
+	}
+
+	// Scan for orphaned doc citations in tracked Markdown (informational in t4).
+	if len(effectiveMap) > 0 {
+		olds := make([]string, 0, len(effectiveMap))
+		for k := range effectiveMap {
+			olds = append(olds, k)
+		}
+		res.OrphanedDocCitations, _ = repo.ScanOrphanedDocCitations(ctx, newTip, olds)
+	}
+
+	// 10. Open s.WriteTx to update store atomically.
+	s, err := store.Open(ctx, req.Store, true)
+	if err != nil {
+		return res, fmt.Errorf("opening store for write: %w", err)
+	}
+	defer s.Close()
+
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(heavy.RewritesDDL); err != nil {
+			return err
+		}
+		atStr := req.Now.Format(time.RFC3339)
+		// Update trunk_rewrites transitively.
+		for oldSHA, newSHA := range effectiveMap {
+			ev := effectiveEvidence[oldSHA]
+			if _, err := tx.Exec(`UPDATE trunk_rewrites SET new_sha = ?, recorded_at = ?, evidence = ? WHERE new_sha = ?`,
+				newSHA, atStr, ev, oldSHA); err != nil {
+				return err
+			}
+		}
+		for oldSHA, newSHA := range effectiveMap {
+			ev := effectiveEvidence[oldSHA]
+			if _, err := tx.Exec(`INSERT INTO trunk_rewrites(old_sha, new_sha, recorded_at, evidence) VALUES(?, ?, ?, ?) ON CONFLICT(old_sha) DO UPDATE SET new_sha=excluded.new_sha, recorded_at=excluded.recorded_at, evidence=excluded.evidence`,
+				oldSHA, newSHA, atStr, ev); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DELETE FROM trunk_rewrite_unmatched`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO trunk_history(id, observed_tip, lost_tip) VALUES(1, ?, '') ON CONFLICT(id) DO UPDATE SET observed_tip=excluded.observed_tip, lost_tip=excluded.lost_tip`, newTip); err != nil {
+			return err
+		}
+
+		if hasRolling {
+			newWatermark := translateRollingWatermark(ctx, repo, commitMap, watermarkSHA, newTip)
+			newLastTip := ""
+			if lastTipSHA != "" {
+				if m, err := resolveSHA(lastTipSHA); err == nil {
+					newLastTip = m
+				}
+			}
+			if _, err := tx.Exec(`UPDATE rolling_state SET watermark_sha = ?, last_tip_sha = ? WHERE id = 1`, newWatermark, newLastTip); err != nil {
+				return err
+			}
+		}
+
+		for _, pc := range carries {
+			body, err := json.Marshal(pc.raw)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       runhistory.CandidateCarriedKind,
+				ObjectType: "run",
+				ObjectID:   &pc.info.RunID,
+				Payload:    body,
+				At:         req.Now,
+			}); err != nil {
+				return err
+			}
+			res.CarriedCandidates = append(res.CarriedCandidates, pc.carried)
+		}
+
+		for _, cf := range conflicts {
+			body, err := json.Marshal(cf.conflict)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       runhistory.CandidateRewriteConflictKind,
+				ObjectType: "run",
+				ObjectID:   &cf.info.RunID,
+				Payload:    body,
+				At:         req.Now,
+			}); err != nil {
+				return err
+			}
+			refusalBody, err := json.Marshal(struct {
+				Step          string   `json:"step"`
+				ItemID        string   `json:"item_id"`
+				LaneID        string   `json:"lane_id"`
+				Detail        string   `json:"detail"`
+				ConflictPaths []string `json:"conflict_paths,omitempty"`
+				Restart       bool     `json:"restart"`
+			}{
+				Step:          "conflict",
+				ItemID:        cf.info.ItemID,
+				LaneID:        cf.info.LaneID,
+				Detail:        strings.Join(cf.conflict.Paths, "\n"),
+				ConflictPaths: cf.conflict.Paths,
+				Restart:       true,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Append(event.Event{
+				Kind:       storelog.RefusalKind,
+				ObjectType: "run",
+				ObjectID:   &cf.info.RunID,
+				Payload:    refusalBody,
+				At:         req.Now,
+			}); err != nil {
+				return err
+			}
+			if cf.info.LaneID != "" {
+				if _, err := run.ReleaseLaneByRun(tx, cf.info.LaneID, cf.info.RunID, false, req.Now); err != nil {
+					return err
+				}
+			}
+			if cf.dropped {
+				res.DroppedCandidates = append(res.DroppedCandidates, cf.info.RunID)
+			} else {
+				res.ConflictedCandidates = append(res.ConflictedCandidates, cf.conflict)
+			}
+		}
+
+		auditPayload, err := json.Marshal(struct {
+			OldTip               string     `json:"old_tip"`
+			NewTip               string     `json:"new_tip"`
+			OldTree              string     `json:"old_tree,omitempty"`
+			NewTree              string     `json:"new_tree"`
+			SameTipTree          bool       `json:"same_tip_tree"`
+			MappedCommits        int        `json:"mapped_commits"`
+			CarriedCandidates    int        `json:"carried_candidates"`
+			ConflictedCandidates int        `json:"conflicted_candidates"`
+			GreenFrom            string     `json:"green_from,omitempty"`
+			GreenTo              string     `json:"green_to,omitempty"`
+			OrphanedDocCitations []Citation `json:"orphaned_doc_citations,omitempty"`
+			By                   string     `json:"by"`
+			Why                  string     `json:"why"`
+		}{
+			OldTip:               res.OldTip,
+			NewTip:               res.NewTip,
+			OldTree:              res.OldTree,
+			NewTree:              res.NewTree,
+			SameTipTree:          res.SameTipTree,
+			MappedCommits:        res.MappedCommits,
+			CarriedCandidates:    len(res.CarriedCandidates),
+			ConflictedCandidates: len(res.ConflictedCandidates),
+			GreenFrom:            res.GreenFrom,
+			GreenTo:              res.GreenTo,
+			OrphanedDocCitations: res.OrphanedDocCitations,
+			By:                   req.By,
+			Why:                  req.Why,
+		})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{
+			Kind:       runhistory.TrunkHistoryRewrittenKind,
+			ObjectType: "trunk",
+			ObjectID:   &newTip,
+			Payload:    auditPayload,
+			At:         req.Now,
+		})
+		return err
+	})
+	if err != nil {
+		return res, err
+	}
+
+	if matches, _ := filepath.Glob(filepath.Join(req.Root, ".tillr", "loop", "*", "diff.patch")); len(matches) > 0 {
+		res.LoopDiffNotice = true
+	}
+	return res, nil
+}
+
+func checkPreconditions(ctx context.Context, storePath, commonDir string, now time.Time) error {
+	// 1. Check heavy-running.lock first.
+	lockPath := filepath.Join(commonDir, "tillr-gate", heavy.RunningLockFile)
+	if f, err := os.Open(lockPath); err == nil {
+		flockErr := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
+		if flockErr == nil {
+			_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+			f.Close()
+		} else {
+			f.Close()
+			if errors.Is(flockErr, syscall.EWOULDBLOCK) || errors.Is(flockErr, syscall.EAGAIN) {
+				return fmt.Errorf("refusing rewrite-history: detached heavy proof holds %s; wait for it to finish or stop it before rewriting history", lockPath)
+			}
+			return fmt.Errorf("checking %s: %w", lockPath, flockErr)
+		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("opening %s: %w", lockPath, err)
+	}
+
+	// 2. Check live loop sessions and active worker leases in store.
+	if _, err := os.Stat(storePath); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	sr, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return err
+	}
+	defer sr.Close()
+
+	hereHost, _ := os.Hostname()
+	hereUID := uint32(os.Getuid())
+	var liveErr error
+	err = sr.ReadTx(ctx, func(r *store.Reader) error {
+		var hasSessions bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='drain_sessions')`).Scan(&hasSessions); err != nil {
+			return err
+		}
+		if hasSessions {
+			rows, err := r.Query(`SELECT session_id, loop_owner, next_pass_at FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var sid string
+				var raw []byte
+				var nextPassAt int64
+				if err := rows.Scan(&sid, &raw, &nextPassAt); err != nil {
+					return err
+				}
+				var owner procguard.LoopOwner
+				if json.Unmarshal(raw, &owner) != nil {
+					continue
+				}
+				if owner.Domain == hereHost && owner.UID == hereUID {
+					if owner.PID > 0 && pidAlive(owner.PID) {
+						liveErr = fmt.Errorf("refusing rewrite-history: live loop session %s (pid %d) is running; run `tillr-drain stop` first", sid, owner.PID)
+						return nil
+					}
+				} else if now.UnixMilli() <= nextPassAt+60_000 {
+					liveErr = fmt.Errorf("refusing rewrite-history: live foreign loop session %s is active; run `tillr-drain stop` first", sid)
+					return nil
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+
+		var hasLanes bool
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='lanes')`).Scan(&hasLanes); err != nil {
+			return err
+		}
+		if hasLanes {
+			rows, err := r.Query(`SELECT lane_id, COALESCE(run_id, ''), leased_until FROM lanes WHERE state = 'leased' AND run_id IS NOT NULL AND run_id != ''`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var laneID, runID string
+				var leasedUntil sql.NullInt64
+				if err := rows.Scan(&laneID, &runID, &leasedUntil); err != nil {
+					return err
+				}
+				if leasedUntil.Valid && leasedUntil.Int64 > now.UnixMilli() {
+					liveErr = fmt.Errorf("refusing rewrite-history: active worker run %s holds lane %s; stop it before rewriting history", runID, laneID)
+					return nil
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if liveErr != nil {
+		return liveErr
+	}
+
+	// 3. Check live worker processes in /proc for this store.
+	if live, faces, err := procguard.LiveRunProcessIDs(storePath); err == nil {
+		for id := range live {
+			return fmt.Errorf("refusing rewrite-history: active worker process %s is running; stop it before rewriting history", id)
+		}
+		for id := range faces {
+			return fmt.Errorf("refusing rewrite-history: active run face %s is running; stop it before rewriting history", id)
+		}
+	}
+	return nil
+}
+
+func pidAlive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+func acquireLandLock(ctx context.Context, commonDir string) (func(), error) {
+	path := filepath.Join(commonDir, "land.lock")
+	for {
+		guard, err := os.OpenFile(path+".guard", os.O_CREATE|os.O_RDWR, 0644)
+		if err != nil {
+			return nil, fmt.Errorf("opening history lock guard: %w", err)
+		}
+		guardErr := syscall.Flock(int(guard.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if guardErr == nil {
+			file, acquired, err := fixer.AcquireHistoryLock(path)
+			guard.Close()
+			if err != nil {
+				return nil, fmt.Errorf("locking land.lock: %w", err)
+			}
+			if acquired {
+				return func() { file.Close() }, nil
+			}
+		} else {
+			guard.Close()
+			if !fixer.LockContended(guardErr) {
+				return nil, fmt.Errorf("locking land.lock.guard: %w", guardErr)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+var pendingCandidateKinds = []string{
+	runhistory.DispatchStartedKind,
+	runhistory.DispatchStagedKind,
+	runhistory.CandidateReadyKind,
+	runhistory.CandidatePreparedKind,
+	runhistory.CandidateCarriedKind,
+	runhistory.CandidateRewriteConflictKind,
+	runhistory.ExaminationDoneKind,
+	"drain.gated",
+	"drain.judge.landed",
+	"drain.candidate-assigned",
+	"drain.candidate-discarded",
+	"drain.candidate-regate",
+	"drain.node-advanced",
+	"drain.graph-changed",
+}
+
+func readPendingCandidates(r *store.Reader) (map[string]*pendingCandidateInfo, error) {
+	events, err := r.EventsOfKind(0, pendingCandidateKinds...)
+	if err != nil {
+		return nil, err
+	}
+	byRun := map[string]*pendingCandidateInfo{}
+	for _, e := range events {
+		if e.ObjectID == nil {
+			continue
+		}
+		switch e.Kind {
+		case runhistory.DispatchStartedKind, "drain.node-advanced", "drain.graph-changed":
+			var w struct {
+				BaseSHA  string `json:"base_sha"`
+				Decision struct {
+					ItemID     string `json:"item_id"`
+					LaneID     string `json:"lane_id"`
+					RunRequest *struct {
+						RunID    string `json:"run_id"`
+						Worktree string `json:"worktree"`
+					} `json:"run_request"`
+				} `json:"decision"`
+			}
+			if json.Unmarshal(e.Payload, &w) != nil || w.Decision.RunRequest == nil {
+				continue
+			}
+			byRun[*e.ObjectID] = &pendingCandidateInfo{
+				ItemID:   w.Decision.ItemID,
+				RunID:    w.Decision.RunRequest.RunID,
+				LaneID:   w.Decision.LaneID,
+				Worktree: w.Decision.RunRequest.Worktree,
+				BaseSHA:  w.BaseSHA,
+			}
+		case runhistory.DispatchStagedKind:
+			if info := byRun[*e.ObjectID]; info != nil {
+				var st struct {
+					BaseSHA      string `json:"base_sha"`
+					WorktreePath string `json:"worktree_path"`
+				}
+				if json.Unmarshal(e.Payload, &st) == nil {
+					if st.BaseSHA != "" {
+						info.BaseSHA = st.BaseSHA
+					}
+					if st.WorktreePath != "" {
+						info.Worktree = st.WorktreePath
+					}
+				}
+			}
+		case runhistory.CandidateReadyKind, runhistory.CandidatePreparedKind, runhistory.CandidateCarriedKind, "drain.gated", "drain.judge.landed":
+			if info := byRun[*e.ObjectID]; info != nil {
+				var raw map[string]any
+				if json.Unmarshal(e.Payload, &raw) == nil {
+					applyCandidateMap(info, raw)
+				}
+			}
+		case "drain.candidate-regate":
+			if info := byRun[*e.ObjectID]; info != nil {
+				info.Done = false
+			}
+		case "drain.candidate-assigned":
+			if info := byRun[*e.ObjectID]; info != nil {
+				var wrap struct {
+					Candidate map[string]any `json:"candidate"`
+				}
+				if json.Unmarshal(e.Payload, &wrap) == nil && wrap.Candidate != nil {
+					applyCandidateMap(info, wrap.Candidate)
+				}
+			}
+		case runhistory.ExaminationDoneKind, runhistory.CandidateRewriteConflictKind, "drain.candidate-discarded":
+			if info := byRun[*e.ObjectID]; info != nil {
+				info.Done = true
+			}
+		}
+	}
+	return byRun, nil
+}
+
+func applyCandidateMap(info *pendingCandidateInfo, raw map[string]any) {
+	info.HasCandidate = true
+	info.CandidateRaw = raw
+	if v, ok := raw["base_sha"].(string); ok && v != "" {
+		info.BaseSHA = v
+	}
+	if v, ok := raw["head_sha"].(string); ok && v != "" {
+		info.HeadSHA = v
+	}
+	if v, ok := raw["worker_head_sha"].(string); ok {
+		info.WorkerHeadSHA = v
+	}
+	if v, ok := raw["observed_trunk"].(string); ok {
+		info.ObservedTrunk = v
+	}
+	if v, ok := raw["worktree"].(string); ok && v != "" {
+		info.Worktree = v
+	}
+	if v, ok := raw["lane_id"].(string); ok && v != "" {
+		info.LaneID = v
+	}
+	if v, ok := raw["item_id"].(string); ok && v != "" {
+		info.ItemID = v
+	}
+}
+
+func copyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func writeBaseFiles(wtPath, baseSHA string) {
+	for _, dir := range []string{wtPath, filepath.Dir(wtPath)} {
+		for _, name := range []string{"base_sha", "item_base_sha"} {
+			p := filepath.Join(dir, name)
+			if _, err := os.Stat(p); err == nil {
+				_ = os.WriteFile(p, []byte(baseSHA+"\n"), 0644)
+			}
+		}
+	}
+}
+
+func findNewestValidGreenAncestor(ctx context.Context, repo Repo, commonDir, newTip string) string {
+	out, err := repo.must(ctx, "rev-list", "--first-parent", "-n", "128", newTip)
+	if err != nil || out == "" {
+		return ""
+	}
+	for _, sha := range strings.Fields(out) {
+		proofPath := filepath.Join(commonDir, "tillr-gate", "green-"+sha+".json")
+		if _, err := os.Stat(proofPath); err == nil {
+			return sha
+		}
+	}
+	return ""
+}
+
+func translateRollingWatermark(ctx context.Context, repo Repo, commitMap *CommitMap, oldWatermark, newTip string) string {
+	if oldWatermark == "" {
+		return ""
+	}
+	if repo.IsAncestor(ctx, oldWatermark, newTip) {
+		return oldWatermark
+	}
+	if commitMap != nil {
+		if mapped, _, err := commitMap.Resolve(ctx, repo.FirstParent, oldWatermark); err == nil && mapped != "" {
+			if repo.IsAncestor(ctx, mapped, newTip) {
+				oldTree, oerr := repo.TreeOf(ctx, oldWatermark)
+				newTree, nerr := repo.TreeOf(ctx, mapped)
+				if oerr == nil && nerr == nil && oldTree == newTree {
+					return mapped
+				}
+			}
+		}
+	}
+	// Rewind to newest unrewritten ancestor of newTip that existed before (or "" on root rewrite).
+	out, err := repo.must(ctx, "rev-list", "--first-parent", "-n", "128", newTip)
+	if err != nil || out == "" {
+		return ""
+	}
+	mappedTargets := map[string]bool{}
+	if commitMap != nil {
+		for _, o := range commitMap.Olds() {
+			if n, pruned, ok := commitMap.Lookup(o); ok && !pruned && n != "" {
+				mappedTargets[n] = true
+			}
+		}
+	}
+	for _, sha := range strings.Fields(out) {
+		if !mappedTargets[sha] {
+			return sha
+		}
+	}
+	return ""
+}
+
+var _ = sha256.Size

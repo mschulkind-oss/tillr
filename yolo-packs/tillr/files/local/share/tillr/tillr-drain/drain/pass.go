@@ -108,6 +108,7 @@ var pendingHistoryKinds = []string{
 	examinationClaimedKind,
 	examinationReleasedKind,
 	candidateReadyKind, candidateRetirementKind, candidatePreparedKind, candidateCarriedKind,
+	candidateRewriteConflictKind,
 	judgeLandedKind,
 	candidateGatedKind,
 	BoundaryCheckKind,
@@ -468,6 +469,15 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				c.Request, c.Seat = work.Decision.RunRequest, work.Decision.Seat
 				work.BaseSHA = c.BaseSHA
 				work.Candidate = &c
+				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
+				work.examinationStartedAt = time.Time{}
+			}
+		case candidateRewriteConflictKind:
+			// A candidate that conflicted during trunk-history rewrite replay is discarded
+			// so only that item returns to a worker on the new trunk.
+			if work := byRun[*e.ObjectID]; work != nil {
+				work.Done = true
+				work.Candidate = nil
 				work.Gated, work.JudgeLanded, work.Examining, work.Examiner = false, false, false, nil
 				work.examinationStartedAt = time.Time{}
 			}

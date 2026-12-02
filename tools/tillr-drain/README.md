@@ -54,7 +54,7 @@ The faces, each of which prints its own flags with `--help`:
   held item. `split` files a design seat's division of a request into parts.
 - `stop`, `restart` and `scale` act on a running loop. `resume` continues one run in its own
   session.
-- `push`, `ci-status`, `accept-rewrite`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
+- `push`, `ci-status`, `accept-rewrite`, `rewrite-history`, `acknowledge-patch-move` and `sweep-refs` act on the trunk's
   publication, its hosted CI status, its history and tillr's refs. `probe-backend` records a smoke check of a
   backend.
 - `boundary snapshot` and `boundary check` record the write boundary before and after a run
@@ -934,6 +934,17 @@ ancestor of the trunk:
 - **`tillr drain accept-rewrite`** accepts a rewrite it can prove kept the content: the same
   tree and commit count, or a patch match (`git cherry`) for every lost commit. Run it with
   the loop stopped.
+- **`tillr drain rewrite-history --root <repository> --commit-map <path>`** carries `.tillr/state.db`,
+  waiting candidates, worktrees, and `refs/tillr/*` across a content-scrubbing or root-rewriting
+  trunk rewrite (including pruned empty commits and chained rewrites) using the `<old-sha> <new-sha>`
+  commit map written by `git filter-repo`. Run it with the loop, workers, and detached heavy proof
+  stopped. It updates `trunk_rewrites` transitively, replays waiting candidates onto their rewritten
+  bases via `drain.candidate-carried` (re-entering the fast gate without worker runs, or returning
+  conflicted candidates to a worker via `drain.candidate-rewrite-conflict`), snapshots dirty stopped
+  worktrees under `refs/tillr/preserved/<run_id>`, deletes pre-rewrite `accepted/*`, `lost`, and
+  settled pins by default, moves `landed/*`, `published/*`, and `refs/heads/tillr/*`, and refuses
+  (unless `--allow-old-refs`) if any `ended/*`, `held/*`, `recovery/*`, `refs/heads/recovery/*`, or
+  `owner-recovery/*` ref still reaches unmapped pre-rewrite commits.
 
 A landed commit left unmapped holds its dependents as `blocker-landing-not-on-trunk`.
 
