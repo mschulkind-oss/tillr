@@ -2907,7 +2907,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 			// Settlement must retain the candidate's worktree too. A terminal record
 			// released the run's lease, so reclaim it before inspecting or gating it.
 			if !releasedUnstaged {
-				if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, d.RunRequest.RunID); err != nil {
+				if _, err := run.LeaseLane(tx, d.LaneID, d.RunRequest.RunID, nil, at); err != nil {
 					return err
 				}
 			}
@@ -3042,12 +3042,11 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 			// The old examiner must not clear that same-run successor's lease.
 			return nil
 		}
-		res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, d.LaneID, d.RunRequest.RunID)
-		if err != nil {
-			return err
+		var rowsErr error
+		releasedLane, rowsErr = run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, false, l.cfg.Now().UTC())
+		if rowsErr != nil {
+			return rowsErr
 		}
-		n, rowsErr := res.RowsAffected()
-		releasedLane = rowsErr == nil && n > 0
 		if d.Workflow != nil {
 			if err := appendEffect(tx, examinationReleasedKind, d.RunRequest.RunID, struct{}{}, l.cfg.Now().UTC()); err != nil {
 				return err
@@ -3062,8 +3061,8 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 				return err
 			}
 		}
-		if rowsErr != nil || n == 0 {
-			return rowsErr
+		if !releasedLane {
+			return nil
 		}
 		return appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseEnded}, l.cfg.Now().UTC())
 	})
@@ -3142,13 +3141,9 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 		// The examination's own lease — the claim's, with no expiry — is released in the
 		// write that records the examination, so no path can record it examined and leave
 		// its lane leased. A run's own lease (with an expiry) is the run face's to release.
-		res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`, run.LaneStateIdle, d.LaneID, d.RunRequest.RunID, run.LaneStateLeased)
-		if err != nil {
+		if released, err := run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, true, at); err != nil {
 			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n > 0 {
+		} else if released {
 			if err := appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseExamined}, at); err != nil {
 				return err
 			}

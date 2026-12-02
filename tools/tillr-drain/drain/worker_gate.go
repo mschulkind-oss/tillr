@@ -206,7 +206,7 @@ func (l *Loop) claimWorkerSettlement(ctx context.Context, itemID, runID string, 
 		}
 		// Settlement must retain the candidate's worktree too. A terminal record
 		// released the run's lease, so reclaim it before inspecting or gating it.
-		if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, d.RunRequest.RunID); err != nil {
+		if _, err := run.LeaseLane(tx, d.LaneID, d.RunRequest.RunID, nil, at); err != nil {
 			return err
 		}
 		if err := recordPassDecision(tx, d, at); err != nil {

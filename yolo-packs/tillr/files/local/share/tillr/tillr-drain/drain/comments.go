@@ -297,7 +297,7 @@ func (l *Loop) stageComment(ctx context.Context, d *Decision, spec *StageSpec) e
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec("INSERT INTO lanes(lane_id,state) VALUES(?,?) ON CONFLICT(lane_id) DO NOTHING", d.LaneID, run.LaneStateIdle); err != nil {
+		if err := run.EnsureLaneFree(tx, d.LaneID); err != nil {
 			return err
 		}
 		session, err := sessionIDFor(d.DesignerSessionID)

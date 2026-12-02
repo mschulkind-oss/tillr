@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -132,7 +133,7 @@ func retractClaim(tx *store.Tx, d Decision, at time.Time, markExamined bool) err
 	if _, err := tx.Exec(`DELETE FROM dispatches WHERE decision_id=? AND item_id=? AND run_id=?`, d.DecisionID, d.ItemID, runID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND (run_id=? OR run_id=?)`, "idle", d.LaneID, runID, d.RunRequest.ReadOnlyGroup); err != nil {
+	if _, err := run.ReleaseLaneAnyRun(tx, d.LaneID, []string{runID, d.RunRequest.ReadOnlyGroup}, false, false, at); err != nil {
 		return err
 	}
 	_, err = undoClaimedConflict(tx, d, at)

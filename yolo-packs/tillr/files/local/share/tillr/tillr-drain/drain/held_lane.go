@@ -145,7 +145,7 @@ func (l *Loop) claimCandidateRelease(ctx context.Context, work *pendingWork, rea
 			if state != run.LaneStateIdle || runID != nil {
 				return nil
 			}
-			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=NULL WHERE lane_id=?`, run.LaneStateLeased, c.RunID, c.LaneID); err != nil {
+			if _, err := run.LeaseLane(tx, c.LaneID, c.RunID, nil, l.cfg.Now()); err != nil {
 				return err
 			}
 			if err := appendEffect(tx, examinationOwnerKind, c.RunID, owner, l.cfg.Now()); err != nil {
@@ -186,7 +186,7 @@ func candidateReleaseOwned(r *store.Reader, c Candidate, owner *LoopOwner) (bool
 }
 
 func clearCandidateRelease(tx *store.Tx, c Candidate, at time.Time) error {
-	if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, c.LaneID, c.RunID); err != nil {
+	if _, err := run.ReleaseLaneByRun(tx, c.LaneID, c.RunID, true, at); err != nil {
 		return err
 	}
 	return appendEffect(tx, examinationOwnerKind, c.RunID, (*LoopOwner)(nil), at)
@@ -540,7 +540,7 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 						if err := appendEffect(tx, candidateLaneKind, c.RunID, candidateLane{Candidate: c, Released: true, Reason: kept, Fence: fence, Stage: stage}, now); err != nil {
 							return err
 						}
-						if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, c.LaneID, c.RunID); err != nil {
+						if _, err := run.ReleaseLaneByRun(tx, c.LaneID, c.RunID, true, now); err != nil {
 							return err
 						}
 					} else {
@@ -565,7 +565,7 @@ func (l *Loop) releaseCandidateMode(ctx context.Context, work *pendingWork, reas
 					}
 				}
 				if released && keepExaminer {
-					if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, c.LaneID, c.RunID); err != nil {
+					if _, err := run.ReleaseLaneByRun(tx, c.LaneID, c.RunID, true, now); err != nil {
 						return err
 					}
 				} else if released || !examining {

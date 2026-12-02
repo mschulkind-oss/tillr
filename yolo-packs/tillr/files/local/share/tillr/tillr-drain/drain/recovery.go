@@ -270,7 +270,7 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 			return err
 		}
 		if !releasedUnstaged {
-			if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state,run_id,leased_until) VALUES(?,?,?,NULL) ON CONFLICT(lane_id) DO UPDATE SET state=excluded.state,run_id=excluded.run_id,leased_until=NULL`, d.LaneID, run.LaneStateLeased, runID); err != nil {
+			if _, err := run.LeaseLane(tx, d.LaneID, runID, nil, at); err != nil {
 				return err
 			}
 		}
@@ -502,7 +502,7 @@ func (l *Loop) SetAside(ctx context.Context, itemID, why string) (string, error)
 			return err
 		}
 		if !laneReleased {
-			_, err = tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=?`, run.LaneStateIdle, c.LaneID)
+			_, err = run.ReleaseLaneAnyRun(tx, c.LaneID, nil, true, false, at)
 		}
 		return err
 	})

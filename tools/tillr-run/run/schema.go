@@ -84,10 +84,12 @@ const Version = "0.1.0"
 // fill.
 const RunDDL = `
 CREATE TABLE IF NOT EXISTS lanes (
-  lane_id      TEXT PRIMARY KEY,
-  state        TEXT NOT NULL,
-  run_id       TEXT,
-  leased_until INTEGER
+  lane_id         TEXT PRIMARY KEY,
+  state           TEXT NOT NULL,
+  retention_state TEXT NOT NULL DEFAULT 'free',
+  lease_epoch     INTEGER NOT NULL DEFAULT 0,
+  run_id          TEXT,
+  leased_until    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS read_only_runs (
@@ -122,6 +124,9 @@ CREATE TABLE IF NOT EXISTS runs (
   workflow      TEXT,
   node          TEXT,
   state         TEXT NOT NULL,
+  machine_state TEXT NOT NULL DEFAULT 'staged',
+  generation    INTEGER NOT NULL DEFAULT 0,
+  lease_epoch   INTEGER NOT NULL DEFAULT 0,
   exit_code     INTEGER,
   end_cause     TEXT,
   started_at    INTEGER NOT NULL,
@@ -208,12 +213,17 @@ func init() {
 	// are the run's total (parent plus known child); these are the children's share and
 	// the parent's own read and non-check shell call counts. All are nullable: NULL is
 	// "not reported", 0 is a measurement.
-	for _, col := range []struct{ name, decl string }{
-		{"child_runs", "INTEGER"}, {"child_tokens", "INTEGER"}, {"child_cost_usd", "REAL"},
-		{"parent_read_calls", "INTEGER"}, {"parent_search_bash_calls", "INTEGER"},
-		{"runner_pid", "INTEGER"}, {"runner_start", "TEXT"},
+	for _, col := range []struct{ table, name, decl string }{
+		{"lanes", "retention_state", "TEXT NOT NULL DEFAULT 'free'"},
+		{"lanes", "lease_epoch", "INTEGER NOT NULL DEFAULT 0"},
+		{"runs", "machine_state", "TEXT NOT NULL DEFAULT 'staged'"},
+		{"runs", "generation", "INTEGER NOT NULL DEFAULT 0"},
+		{"runs", "lease_epoch", "INTEGER NOT NULL DEFAULT 0"},
+		{"runs", "child_runs", "INTEGER"}, {"runs", "child_tokens", "INTEGER"}, {"runs", "child_cost_usd", "REAL"},
+		{"runs", "parent_read_calls", "INTEGER"}, {"runs", "parent_search_bash_calls", "INTEGER"},
+		{"runs", "runner_pid", "INTEGER"}, {"runs", "runner_start", "TEXT"},
 	} {
-		if err := store.RegisterColumn(Utility, "runs", col.name, col.decl); err != nil {
+		if err := store.RegisterColumn(Utility, col.table, col.name, col.decl); err != nil {
 			panic(err)
 		}
 	}

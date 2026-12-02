@@ -134,7 +134,7 @@ func (l *Loop) releaseRestartExaminations(ctx context.Context) error {
 				keepLease = awaits
 			}
 			if !keepLease {
-				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?`, run.LaneStateIdle, w.Decision.LaneID, id); err != nil {
+				if _, err := run.ReleaseLaneByRun(tx, w.Decision.LaneID, id, false, l.cfg.Now().UTC()); err != nil {
 					return err
 				}
 			}
@@ -532,7 +532,7 @@ func (l *Loop) reclaimDetachedGateExaminationsWith(ctx context.Context, stopChec
 				if !laneLeased {
 					return nil
 				}
-				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, run.LaneStateIdle, w2.Decision.LaneID, lane.runID); err != nil {
+				if _, err := run.ReleaseLaneByRun(tx, w2.Decision.LaneID, lane.runID, true, now); err != nil {
 					return err
 				}
 				return appendEffect(tx, laneReleasedKind, lane.runID, laneReleased{LaneID: w2.Decision.LaneID, Cause: laneReleaseReap}, now)

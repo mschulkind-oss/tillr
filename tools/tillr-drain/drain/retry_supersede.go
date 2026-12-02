@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -281,7 +282,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 			return nil
 		}
 		if err := tx.QueryRow(`SELECT state,run_id,leased_until FROM lanes WHERE lane_id=?`, lane).Scan(&prevState, &prevRunID, &prevUntil); err == nil {
-			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=NULL WHERE lane_id=? AND (run_id IS NULL OR run_id=?)`, run.LaneStateLeased, runID, lane, runID); err != nil {
+			if _, err := run.LeaseLane(tx, lane, runID, nil, at); err != nil {
 				return err
 			}
 			claimedLane = true
@@ -296,8 +297,7 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		if err := l.resetLaneTo(ctx, lane, trunk); err != nil {
 			if claimedLane {
 				_ = st.WriteTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
-					_, err := tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=? WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, prevState, prevRunID, prevUntil, lane, runID)
-					return err
+					return restoreClaimedLane(tx, lane, runID, prevState, prevRunID, prevUntil, l.cfg.Now().UTC())
 				})
 			}
 			return err
@@ -317,13 +317,13 @@ func (l *Loop) supersedeCandidate(ctx context.Context, s supersession) error {
 		}
 		if !still {
 			if claimedLane {
-				_, _ = tx.Exec(`UPDATE lanes SET state=?,run_id=?,leased_until=? WHERE lane_id=? AND run_id=? AND leased_until IS NULL`, prevState, prevRunID, prevUntil, lane, runID)
+				_ = restoreClaimedLane(tx, lane, runID, prevState, prevRunID, prevUntil, at)
 			}
 			return nil
 		}
 		if willReset {
 			record.LaneReset = trunk
-			if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND (run_id IS NULL OR run_id=?)`, run.LaneStateIdle, lane, runID); err != nil {
+			if _, err := run.ReleaseLaneAnyRun(tx, lane, []string{runID}, true, false, at); err != nil {
 				return err
 			}
 		}
@@ -388,4 +388,13 @@ func laneSupersedable(r *store.Reader, lane, runID string) (string, error) {
 		}
 	}
 	return "", nil
+}
+
+func restoreClaimedLane(tx *store.Tx, lane, runID, prevState string, prevRunID *string, prevUntil *int64, at time.Time) error {
+	if prevState == run.LaneStateLeased && prevRunID != nil {
+		_, err := run.LeaseLane(tx, lane, *prevRunID, prevUntil, at)
+		return err
+	}
+	_, err := run.ReleaseLaneByRun(tx, lane, runID, true, at)
+	return err
 }

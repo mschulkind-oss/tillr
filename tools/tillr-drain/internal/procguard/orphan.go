@@ -683,11 +683,8 @@ func OffRotationClaimGone[W any](owner, examiner *LoopOwner, here *LoopOwner, ev
 // rotation, guarded by the exact lease the evidence saw, and clears the claim that kept it.
 func ReclaimOffRotationLease[W any](tx *store.Tx, work PendingWorkView[W], at time.Time, h ReapTxHost[W]) error {
 	id, lane := work.RunID, work.LaneID
-	res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`, run.LaneStateIdle, lane, id, run.LaneStateLeased)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	released, err := run.ReleaseLaneByRun(tx, lane, id, true, at)
+	if err != nil || !released {
 		return err
 	}
 	if work.Examiner != nil {
@@ -755,11 +752,8 @@ func ReclaimOrphanedResume[W any](tx *store.Tx, work PendingWorkView[W], at time
 	if open, err := ResumeUnfinished(tx, id); err != nil || !open {
 		return err
 	}
-	res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`, run.LaneStateIdle, lane, id, run.LaneStateLeased)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	released, err := run.ReleaseLaneByRun(tx, lane, id, true, at)
+	if err != nil || !released {
 		return err
 	}
 	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{LaneID: lane, Cause: LaneReleaseReap}, at); err != nil {
@@ -805,11 +799,8 @@ func StuckExaminationLease[W any](examiner *LoopOwner, faceLive bool, here *Loop
 // by the exact lease the evidence saw, and records it as drain.lane-released with cause reap.
 func ReclaimStuckLease[W any](tx *store.Tx, work PendingWorkView[W], at time.Time, ev ReapEvidence[W], h ReapTxHost[W]) error {
 	id, lane := work.RunID, work.LaneID
-	res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`, run.LaneStateIdle, lane, id, run.LaneStateLeased)
-	if err != nil {
-		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	released, err := run.ReleaseLaneByRun(tx, lane, id, true, at)
+	if err != nil || !released {
 		return err
 	}
 	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{LaneID: lane, Cause: LaneReleaseReap}, at); err != nil {
@@ -910,13 +901,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 						}
 					}
 					if !work.AwaitsPreservation && !ev.DetachedGates[work.RunID] {
-						res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, work.LaneID, work.RunID)
+						released, err := run.ReleaseLaneByRun(tx, work.LaneID, work.RunID, false, at)
 						if err != nil {
 							return err
 						}
-						if n, err := res.RowsAffected(); err != nil {
-							return err
-						} else if n > 0 {
+						if released {
 							if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{LaneID: work.LaneID, Cause: LaneReleaseReap}, at); err != nil {
 								return err
 							}
@@ -962,7 +951,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				continue
 			}
 			if !work.AwaitsPreservation && !ev.DetachedGates[id] {
-				if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id IN (?,?,?) AND state=?`, run.LaneStateIdle, work.LaneID, id, work.ParentRunID, work.ReadOnlyGroup, run.LaneStateLeased); err != nil {
+				if _, err := run.ReleaseLaneAnyRun(tx, work.LaneID, []string{id, work.ParentRunID, work.ReadOnlyGroup}, false, true, at); err != nil {
 					return err
 				}
 			}
@@ -991,15 +980,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				return err
 			}
 			if resumed {
-				result, err := tx.Exec(`UPDATE lanes SET leased_until = ? WHERE lane_id = ? AND run_id = ? AND state = ?`, at.UnixMilli(), work.LaneID, id, run.LaneStateLeased)
+				ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
 				if err != nil {
 					return err
 				}
-				n, err := result.RowsAffected()
-				if err != nil {
-					return err
-				}
-				if n > 0 {
+				if ok {
 					if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
 						return err
 					}
@@ -1125,15 +1110,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		// Reap under the same transaction and guarded by this exact claim. No
 		// unbounded lease becomes expiring merely because another loop started.
-		result, err := tx.Exec(`UPDATE lanes SET leased_until = ? WHERE lane_id = ? AND run_id = ? AND state = ?`, at.UnixMilli(), work.LaneID, id, run.LaneStateLeased)
+		ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
 		if err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+		if !ok {
 			continue
 		}
 		if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
@@ -1155,16 +1136,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		} else if !ok {
 			continue
 		}
-		res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`,
-			run.LaneStateIdle, stale.LaneID, stale.RunID, run.LaneStateLeased)
+		released, err := run.ReleaseLaneByRun(tx, stale.LaneID, stale.RunID, true, at)
 		if err != nil {
 			return err
 		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if n == 0 {
+		if !released {
 			continue
 		}
 		if err := h.AppendEffect(tx, LaneReleasedKind, stale.RunID, laneReleasedPayload{

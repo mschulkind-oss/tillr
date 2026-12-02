@@ -451,7 +451,7 @@ func (l *Loop) replaceQuotaMissingConversation(ctx context.Context, old Decision
 		if err != nil {
 			return err
 		}
-		if _, err = tx.Exec("UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE lane_id=? AND run_id=?", run.LaneStateIdle, next.LaneID, rec.RunID); err != nil {
+		if _, err = run.ReleaseLaneByRun(tx, next.LaneID, rec.RunID, false, l.cfg.Now().UTC()); err != nil {
 			return err
 		}
 		if _, err = run.ClaimLease(ctx, tx, req, next.LaneID, l.cfg.Now().UTC()); err != nil {

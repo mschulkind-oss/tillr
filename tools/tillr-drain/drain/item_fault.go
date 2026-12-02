@@ -344,11 +344,7 @@ func releaseRetainedRunProcessesLease(tx *store.Tx, f ItemFault, at time.Time) e
 			}
 		}
 	}
-	res, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ? AND state = ? AND leased_until IS NULL`, run.LaneStateIdle, laneID, runID, run.LaneStateLeased)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
+	released, err := run.ReleaseLaneByRun(tx, laneID, runID, true, at)
 	if err != nil {
 		return err
 	}
@@ -362,7 +358,7 @@ func releaseRetainedRunProcessesLease(tx *store.Tx, f ItemFault, at time.Time) e
 			return err
 		}
 	}
-	if n > 0 {
+	if released {
 		if err := appendEffect(tx, laneReleasedKind, runID, laneReleased{LaneID: laneID, Cause: laneReleaseEnded}, at); err != nil {
 			return err
 		}

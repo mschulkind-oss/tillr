@@ -5,11 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -132,13 +134,17 @@ func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, s
 			return 0, Usagef("run already belongs to another read-only group")
 		}
 	}
-	if _, err := tx.Exec(
-		`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, ?)
-		 ON CONFLICT(lane_id) DO UPDATE SET
-		   state = excluded.state, run_id = excluded.run_id, leased_until = excluded.leased_until`,
-		laneID, LaneStateLeased, leaseID, leasedUntil,
-	); err != nil {
+	if _, err := LeaseLane(tx, laneID, leaseID, leasedUntil, startedAt); err != nil {
+		var refusal *statemachine.RefusalError
+		if errors.As(err, &refusal) {
+			return 0, err
+		}
 		return 0, Internalf("leasing lane %q to %q: %v", laneID, req.RunID, err)
+	}
+	if req.Resume {
+		if err := ResumeRunIfNeeded(tx, req.RunID, startedAt); err != nil {
+			return 0, err
+		}
 	}
 	memberAllocated := false
 	if req.ReadOnlyGroup != "" {
@@ -334,17 +340,19 @@ func refused(laneID, reason string, now time.Time) Release {
 
 // lease is one lane row as the lease faces read it.
 type lease struct {
-	laneID      string
-	state       string
-	runID       *string
-	leasedUntil *int64
+	laneID         string
+	state          string
+	retentionState string
+	leaseEpoch     int64
+	runID          *string
+	leasedUntil    *int64
 }
 
 // expiredLeases answers the lanes whose lease is at or before now, in lane-id order so
 // two reaps over one store do the same work in the same order.
 func expiredLeases(r *store.Reader, now time.Time) ([]lease, error) {
 	rows, err := r.Query(
-		`SELECT lane_id, state, run_id, leased_until FROM lanes
+		`SELECT lane_id, state, retention_state, lease_epoch, run_id, leased_until FROM lanes
 		  WHERE state = ? AND leased_until IS NOT NULL AND leased_until <= ?
 		  ORDER BY lane_id`,
 		LaneStateLeased, now.UnixMilli(),
@@ -356,13 +364,15 @@ func expiredLeases(r *store.Reader, now time.Time) ([]lease, error) {
 	lanes := []lease{}
 	for rows.Next() {
 		var (
-			lane lease
-			run  sql.NullString
-			from sql.NullInt64
+			lane     lease
+			retState string
+			run      sql.NullString
+			from     sql.NullInt64
 		)
-		if err := rows.Scan(&lane.laneID, &lane.state, &run, &from); err != nil {
+		if err := rows.Scan(&lane.laneID, &lane.state, &retState, &lane.leaseEpoch, &run, &from); err != nil {
 			return nil, readFailure(err)
 		}
+		lane.retentionState = effectiveLaneRetentionState(lane.state, retState)
 		lane.runID, lane.leasedUntil = nullableString(run), nullableInt(from)
 		lanes = append(lanes, lane)
 	}
@@ -375,19 +385,21 @@ func expiredLeases(r *store.Reader, now time.Time) ([]lease, error) {
 // readLane answers one lane row, and whether the store holds it.
 func readLane(r *store.Reader, laneID string) (lease, bool, error) {
 	var (
-		l    lease
-		run  sql.NullString
-		from sql.NullInt64
+		l        lease
+		retState string
+		run      sql.NullString
+		from     sql.NullInt64
 	)
 	err := r.QueryRow(
-		`SELECT lane_id, state, run_id, leased_until FROM lanes WHERE lane_id = ?`, laneID,
-	).Scan(&l.laneID, &l.state, &run, &from)
+		`SELECT lane_id, state, retention_state, lease_epoch, run_id, leased_until FROM lanes WHERE lane_id = ?`, laneID,
+	).Scan(&l.laneID, &l.state, &retState, &l.leaseEpoch, &run, &from)
 	if err == sql.ErrNoRows {
 		return lease{laneID: laneID}, false, nil
 	}
 	if err != nil {
 		return lease{}, false, readFailure(err)
 	}
+	l.retentionState = effectiveLaneRetentionState(l.state, retState)
 	l.runID, l.leasedUntil = nullableString(run), nullableInt(from)
 	return l, true, nil
 }
@@ -470,15 +482,20 @@ func freeLane(ctx context.Context, tx *store.Tx, lane lease, reason string, now 
 		}
 		release.TerminalRecord = closed
 	}
-	// The clear is guarded by the run the lease was read with, so a release can only ever
-	// free the lane it decided about: a lane another run has since claimed is left alone,
-	// which is the same rule the terminal record's own release follows.
-	if _, err := tx.Exec(
-		`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL
-		  WHERE lane_id = ? AND state = ? AND run_id IS ?`,
-		LaneStateIdle, lane.laneID, LaneStateLeased, lane.runID,
-	); err != nil {
-		return Release{}, Internalf("releasing lane %q: %v", lane.laneID, err)
+	// The clear is guarded by the run and lease_epoch the lease was read with, so a release
+	// can only ever free the lane it decided about: a lane another run has since claimed is
+	// left alone, which is the same rule the terminal record's own release follows.
+	if lane.runID != nil {
+		if _, err := ReleaseLaneByRun(tx, lane.laneID, *lane.runID, false, now); err != nil {
+			return Release{}, Internalf("releasing lane %q: %v", lane.laneID, err)
+		}
+	} else {
+		if _, err := TransitionLane(tx, lane.laneID, lane.retentionState, LaneRetentionFree, lane.leaseEpoch, nil, nil, now); err != nil {
+			var refusal *statemachine.RefusalError
+			if !errors.As(err, &refusal) {
+				return Release{}, Internalf("releasing lane %q: %v", lane.laneID, err)
+			}
+		}
 	}
 	body, err := json.Marshal(release)
 	if err != nil {

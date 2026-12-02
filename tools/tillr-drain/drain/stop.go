@@ -756,7 +756,7 @@ func endRuns(ctx context.Context, path string, finishItems map[string]bool) ([]s
 					if len(laneIDs) == 0 {
 						continue
 					}
-					if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE run_id = ? AND state = ?`, run.LaneStateIdle, id, run.LaneStateLeased); err != nil {
+					if err := run.ReleaseAllLanesForRun(tx, id, at); err != nil {
 						return err
 					}
 					for _, laneID := range laneIDs {

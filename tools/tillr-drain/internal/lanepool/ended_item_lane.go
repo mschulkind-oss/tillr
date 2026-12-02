@@ -480,16 +480,9 @@ func DeleteIdleItemLaneRow(ctx context.Context, storePath, lane string) (bool, e
 	defer s.Close()
 	var deleted bool
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		res, err := tx.Exec(`DELETE FROM lanes WHERE lane_id = ? AND state != ?`, lane, run.LaneStateLeased)
-		if err != nil {
-			return err
-		}
-		n, err := res.RowsAffected()
-		if err != nil {
-			return err
-		}
-		deleted = n > 0
-		return nil
+		var reclaimErr error
+		deleted, reclaimErr = run.ReclaimIdleLane(tx, lane, time.Now().UTC())
+		return reclaimErr
 	})
 	return deleted, err
 }

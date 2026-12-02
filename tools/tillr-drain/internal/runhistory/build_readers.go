@@ -213,7 +213,7 @@ func AwaitBuildReader(ctx context.Context, storePath, id string, now func() time
 							return err
 						}
 					}
-					if _, err := tx.Exec(`UPDATE lanes SET state=?,run_id=NULL,leased_until=NULL WHERE run_id=? AND state=?`, run.LaneStateIdle, id, run.LaneStateLeased); err != nil {
+					if err := run.ReleaseAllLanesForRun(tx, id, now().UTC()); err != nil {
 						return err
 					}
 					if rec != nil && !IsTerminalRunState(rec.State) {

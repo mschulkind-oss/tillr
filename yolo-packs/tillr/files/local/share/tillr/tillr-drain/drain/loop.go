@@ -3114,7 +3114,7 @@ func (l *Loop) releaseMigratedPoolLane(ctx context.Context, decision Decision) {
 					busyByOther = true
 					return nil
 				}
-				if _, err := tx.Exec(`UPDATE lanes SET state = ?, run_id = NULL, leased_until = NULL WHERE lane_id = ? AND run_id = ?`, run.LaneStateIdle, oldLane, runID.String); err != nil {
+				if _, err := run.ReleaseLaneByRun(tx, oldLane, runID.String, false, l.cfg.Now().UTC()); err != nil {
 					return err
 				}
 			}
@@ -6166,7 +6166,7 @@ func (l *Loop) registerLaneSet(ctx context.Context, lanes []string) error {
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, lane := range lanes {
-			if _, err := tx.Exec(`INSERT INTO lanes(lane_id,state) VALUES(?,?) ON CONFLICT(lane_id) DO NOTHING`, lane, run.LaneStateIdle); err != nil {
+			if err := run.EnsureLaneFree(tx, lane); err != nil {
 				return err
 			}
 		}
