@@ -291,12 +291,14 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 
 - **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
   ([design](../design/tillr-owed-live-proof.md),
-  [plan seed](../design/tillr-owed-live-proof-plan.md)). Adds `claim_class: "live-run"` so an item
+  [build plan](../design/tillr-owed-live-proof-plan.md)). Adds `claim_class: "live-run"` so an item
   lands once its pre-merge criteria are met while staying on an owed-proof surface in `tillr-view
   waiting` and the Web Observatory, and runs declared `tier: "live"` checks post-landing under a
-  single per-environment lease outside worker lanes. The `tillr-gate --live` runner and queue-view
-  owed-proof projection wait on no open question; mechanical verdict authority, default dependent
-  holding vs. flagging, and clean-tip revert vs. forward-only repair wait on
+  single per-environment lease outside worker lanes. Tasks `lp1` through `lp4` (`tillr-gate --live`,
+  `tillr-item` `live-run` class with `human`/`agent` provenance, `tillr-view` owed-proof surfaces,
+  and `tillr-drain/internal/liverun` lease/bisection) wait on no open question; Tasks `lp5` through
+  `lp7` (mechanical verdict authority, default dependent holding vs. flagging, and clean-tip revert
+  vs. forward-only repair) wait on
   [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1) through
   [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
 

@@ -3,6 +3,7 @@ title: "An item can land owing a live-environment proof, stay visible until prov
 status: in-review
 stage: DESIGN
 stage-since: 2026-11-30
+updated: 2026-12-02
 tags:
   - tillr
   - item
@@ -12,7 +13,7 @@ tags:
   - live-proof
   - design
 summary: "Adds a fifth criterion claim class (live-run) that lets an item land on the trunk once its pre-merge criteria are met while keeping the item on a visible owed-proof list across tillr-view waiting and the Web Observatory, holding or flagging downstream dependents until the proof is recorded, and executing declared tier: live checks post-landing under a single per-environment lease outside worker lanes so a failed live run reopens the same item with its failure log instead of filing a second item."
-next: "Rule OQ-LP1, OQ-LP2, and OQ-LP3; once placed on the roadmap, complete tillr-owed-live-proof-plan.md and build the slices in Section 7.4."
+next: "Build Tasks lp1 through lp4 in tillr-owed-live-proof-plan.md (no open-question wait under OQ-PR8); rule OQ-LP1 (mechanical verdict authority, Task lp5), OQ-LP2 (default dependent holding vs. flagging, Task lp6), and OQ-LP3 (clean-tip revert vs. forward-only repair, Task lp7)."
 depends-on:
   - landing-principles.md
   - tillr-judge-and-lifecycle.md
@@ -28,7 +29,7 @@ vantage:
 
 # An item can land owing a live-environment proof, stay visible until proved, and take its own failure back
 
-**Status:** 2026-11-30. Proposed; nothing specified here is built at `5c08bc2ea4ea` (`rg -n 'ClaimLiveRun|owed_proofs|live-proof-owed|drain\.live-run' tools/` returns nothing on 2026-11-30). [`D-LP1`](#D-LP1) through [`D-LP7`](#D-LP7) in the [Decision Ledger](#decision-ledger) are designer's decisions answering a filed operator request — not owner rulings, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Status:** 2026-12-02. Proposed; nothing specified here is built at `2127d3a570d1` (`rg -n 'ClaimLiveRun|owed_proofs|live-proof-owed|drain\.live-run' tools/` returns nothing on 2026-12-02). [`D-LP1`](#D-LP1) through [`D-LP7`](#D-LP7) in the [Decision Ledger](#decision-ledger) are designer's decisions answering a filed operator request — not owner rulings, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Companion build plan: [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md) (Tasks `lp1`–`lp4` wait on no open question under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); Tasks `lp5`–`lp7` wait on [`OQ-LP1`](#OQ-LP1)–[`OQ-LP3`](#OQ-LP3)).
 
 > **In short.** Separate pre-merge landing readiness from post-merge live-environment proof: an item whose criterion carries `claim_class: "live-run"` lands at stand-in speed, stays on a per-item owed-proof surface until a serialized post-landing live check proves a commit containing that landing, and returns to `in-queue` under its own item identifier if the live run fails.
 
@@ -42,7 +43,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-LP1`](#OQ-LP1), [`OQ-LP2`](#OQ-LP2), [`OQ-LP3`](#OQ-LP3) (plus designer's decisions [`D-LP1`](#D-LP1) through [`D-LP7`](#D-LP7) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
 
-**Reads with:** [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md) (companion implementation-plan seed, `stage: SKETCH` while [`OQ-LP1`](#OQ-LP1)–[`OQ-LP3`](#OQ-LP3) are open), [landing principles](./landing-principles.md) (throughput, verdicts, and named movers), [authority, not approval](../reference/authority-not-approval.md) (mechanical vs. delegated vs. owner verdicts), [item states](../reference/tillr-item-states.md) (`landed` terminal evidence), and [hosted CI watch](./tillr-hosted-ci-watch.md) (post-publication remote observation).
+**Reads with:** [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md) (companion implementation plan: Tasks `lp1`–`lp4` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `lp5`–`lp7` held on [`OQ-LP1`](#OQ-LP1)–[`OQ-LP3`](#OQ-LP3)), [landing principles](./landing-principles.md) (throughput, verdicts, and named movers), [authority, not approval](../reference/authority-not-approval.md) (mechanical vs. delegated vs. owner verdicts), [item states](../reference/tillr-item-states.md) (`landed` terminal evidence), and [hosted CI watch](./tillr-hosted-ci-watch.md) (post-publication remote observation).
 
 ---
 
@@ -50,10 +51,10 @@ vantage:
 
 ### 1.1 Why stand-in disagreements escape the gate and fragment into extra items today
 
-Verified against `5c08bc2ea4ea` on 2026-11-30:
+Verified against `2127d3a570d1` on 2026-12-02:
 
 1. **Every criterion class must settle at or before landing.** `claimClasses` in [`claim_class.go`](../../tools/tillr-item/item/claim_class.go) defines a closed four-class set (`verification-only`, `red-gate-triage`, `direction`, `owner-only`), and `checkLandedCriteria` in [`terminal_evidence.go`](../../tools/tillr-item/item/terminal_evidence.go) refuses `SetState` into `landed` (`landed-criteria-unmet`) unless every criterion on the item has `state == "done"`. Because `tillr-loop verdict` in [`loop.go`](../../tools/tillr-loop/loop/loop.go) retires `verification-only` criteria from pre-merge `gate.verdict.json`, any test that cannot run inside a worker lane or pre-merge gate has no representation on the item.
-2. **Landed items disappear from the active queue view as if nothing is owed.** `ProjectItemState` in [`serveread.go`](../../tools/tillr-view/serveread.go) maps `state == "landed"` to `"finished"`, moving the item out of `QueueRail.tsx`'s active spine into [`FinishedBand.tsx`](../../tools/tillr-view/web/src/components/FinishedBand.tsx) and omitting it from [`waiting.go`](../../tools/tillr-view/waiting.go). Meanwhile `unmetBlocker` in [`counts.go`](../../tools/tillr-view/counts.go) treats every `landed` target on a `blocked_by` or `after` edge as satisfied; only `unprovedBlockersPure` in [`lane_base.go`](../../tools/tillr-drain/drain/lane_base.go) holds dependents on `refs/tillr/green`, which covers local heavy checks and knows nothing about an external live environment.
+2. **Landed items disappear from the active queue view as if nothing is owed.** `ProjectItemState` in [`serveread.go`](../../tools/tillr-view/serveread.go) maps `state == "landed"` to `"finished"`, moving the item out of `QueueRail.tsx`'s active spine into [`FinishedBand.tsx`](../../tools/tillr-view/web/src/components/FinishedBand.tsx) and omitting it from [`waiting.go`](../../tools/tillr-view/waiting.go). Meanwhile `unmetBlocker` in [`counts.go`](../../tools/tillr-view/counts.go) treats every `landed` target on a `blocked_by` or `after` edge as satisfied; only `UnprovedBlockersPure` in [`lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go) (wrapped by `unprovedBlockersPure` in [`lanepool_bridge.go`](../../tools/tillr-drain/drain/lanepool_bridge.go)) holds dependents on `refs/tillr/green`, which covers local heavy checks and knows nothing about an external live environment.
 3. **Late post-landing failures cannot return to the item that caused them.** `revertLanding` in [`heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go) refuses automatic revert once any landed item declares a dependency on the offending landing (`landedDependents`) or when later commits conflict with the inverse. Once downstream work has landed, only a human or foreground operator running the live build outside `tillr` discovers the stand-in mismatch, and every failure has to be filed as a brand-new item — paying a fresh item record, cold worker context, and full gate cycle on each round trip.
 
 ### 1.2 Governing principles
@@ -154,7 +155,7 @@ As the designer's decision ([`D-LP3`](#D-LP3); owner may overturn), `ProjectItem
 
 ### 3.4 Holding versus flagging dependent items while the proof is owed
 
-When upstream item $A$ is `landed` at $L_A$ with an owed `live-run` proof and downstream item $B$ declares `blocked_by: [A]` or `after: [A]`, `tillr-drain` supports two deterministic mechanisms in `liveProofBlockersPure` (modeled directly on `unprovedBlockersPure` in [`lane_base.go`](../../tools/tillr-drain/drain/lane_base.go)):
+When upstream item $A$ is `landed` at $L_A$ with an owed `live-run` proof and downstream item $B$ declares `blocked_by: [A]` or `after: [A]`, `tillr-drain` supports two deterministic mechanisms in `liveProofBlockersPure` (modeled directly on `UnprovedBlockersPure` in [`lane_base.go`](../../tools/tillr-drain/internal/lanepool/lane_base.go)):
 
 - **Hold (`ReasonLiveProofOwed`):** $B$ stays in `in-queue` without consuming a worker lane until $A$'s `live-run` criterion is recorded `done`. Unrelated items in the queue are unaffected and keep draining at full lane capacity.
 - **Flag (`live_proof_flags` without dispatch hold):** $B$ is visibly badged in `QueueRail` and `tillr-view waiting` (`status: "owed"`) while remaining eligible to stage, gate, and land ahead of $A$'s 10-minute live build.
@@ -327,7 +328,7 @@ Alongside it, `TestFailedLiveRunReopensLandedItemAndReconcilesDependents` in `to
 
 ### 7.4 Sequencing
 
-Once placed on [`roadmap.md`](../tillr/roadmap.md), build proceeds in four slices (seeded in [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md)). Under [per-step question holds](./tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)), Slice 1's `tillr-gate` `--live` runner and Slice 2's read-only queue-view owed-proof projection can build ahead of [`OQ-LP2`](#OQ-LP2) and [`OQ-LP3`](#OQ-LP3), while mechanical verdict authority waits on [`OQ-LP1`](#OQ-LP1), default dependent scheduling waits on [`OQ-LP2`](#OQ-LP2), and failure reopen/revert behavior waits on [`OQ-LP3`](#OQ-LP3):
+Placed on [`roadmap.md`](../tillr/roadmap.md), build proceeds in four slices expanded into seven tasks (`lp1`–`lp7`) in [`tillr-owed-live-proof-plan.md`](./tillr-owed-live-proof-plan.md). Under [per-step question holds](./tillr-per-step-question-holds.md) ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)), Tasks `lp1` through `lp4` (`tillr-gate --live`, `tillr-item` `live-run` class with `human`/`agent` provenance, `tillr-view` owed-proof and dependent-flag surfaces, and `tillr-drain/internal/liverun` single-environment lease/bisection) wait on no open question, while Task `lp5` (mechanical verdict authority) waits on [`OQ-LP1`](#OQ-LP1), Task `lp6` (default dependent holding vs. flagging) waits on [`OQ-LP2`](#OQ-LP2), and Task `lp7` (failure reopen and clean-tip revert vs. forward-only repair) waits on [`OQ-LP3`](#OQ-LP3):
 
 1. **Slice 1 (`tillr-gate` `--live` tier + `tillr-item` `live-run` class and verdict rules):** Add `tier: "live"` (`environment`, `--live --only <id>`) in `tillr-gate` (standalone first for [`D-GR32`](../reference/gate.md#result-classification)), add `ClaimLiveRun = "live-run"` and `live_check` in `tillr-item`, relax `checkLandedCriteria` for unproved `live-run` criteria, and enforce [`OQ-LP1`](#OQ-LP1) in `RecordVerdict`.
 2. **Slice 2 (`tillr-view` owed-proof and dependent-flag surfaces):** Compute `owed_proofs` and `live_proof_flags` from the landing watermark, add `ReasonLiveProofOwed` and `ReasonUpstreamLiveFailed` to [`holdrules.go`](../../tools/tillr-drain/holdrules/holdrules.go), render `OwedProofBand`, `QueueRow` chips, `FinishedBand` badges, `ItemDetailPane` status, and `tillr-view waiting` owed-proof output, and land `TestDependentItemFlaggedWhileLiveProofOwedAndReleasedWhenRecorded`.
@@ -388,7 +389,7 @@ Once placed on [`roadmap.md`](../tillr/roadmap.md), build proceeds in four slice
 
 ## Decision Ledger
 
-`D-LP1` through `D-LP7` are designer's decisions answering a filed operator request; none is an owner ruling, and the owner may overturn any of them. The `Built` column is verified against the tree at `5c08bc2ea4ea`.
+`D-LP1` through `D-LP7` are designer's decisions answering a filed operator request; none is an owner ruling, and the owner may overturn any of them. The `Built` column is verified against the tree at `2127d3a570d1`.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
