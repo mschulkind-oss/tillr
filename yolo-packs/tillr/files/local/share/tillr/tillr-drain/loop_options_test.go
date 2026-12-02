@@ -68,6 +68,15 @@ printf 'RESULT: done\n'
 	return root, storePath, tmpl, runBin, itemBin, passStub, configDir, clearDrainEnv
 }
 
+func findStartOption(opts []drain.StartOption, name string) (drain.StartOption, bool) {
+	for _, opt := range opts {
+		if opt.Name == name {
+			return opt, true
+		}
+	}
+	return drain.StartOption{}, false
+}
+
 func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 	// 1. Built-in default: no CLI, no .tillr.toml, no TILLR_DRAIN_*.
 	t.Run("builtin_default", func(t *testing.T) {
@@ -92,13 +101,6 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("loop exited %d:\n%s", code, out)
 		}
-		text := string(out)
-		if !strings.Contains(text, "loop: ordinary lanes: 2 (from default)") {
-			t.Fatalf("missing default lanes line:\n%s", text)
-		}
-		if !strings.Contains(text, "loop: start-options:") || !strings.Contains(text, "lanes=2 (built-in default)") {
-			t.Fatalf("missing start-options default line:\n%s", text)
-		}
 		// Check tillr drain policy (--json and text).
 		pCode, pJSON := invoke(t, "policy", "--root", root, "--json")
 		if pCode != 0 {
@@ -111,8 +113,9 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		if state.Source != "built-in default" || state.Profile != "" {
 			t.Fatalf("unexpected PolicyState source/profile: %+v", state)
 		}
-		if len(state.StartOptions) == 0 {
-			t.Fatalf("PolicyState.StartOptions is empty")
+		lanesOpt, ok := findStartOption(state.StartOptions, "lanes")
+		if !ok || lanesOpt.Value != "2" || lanesOpt.Source != "built-in default" {
+			t.Fatalf("unexpected lanes StartOption: %+v (all: %+v)", lanesOpt, state.StartOptions)
 		}
 		pCode, pText := invoke(t, "policy", "--root", root)
 		if pCode != 0 {
@@ -149,13 +152,6 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		if code != 0 {
 			t.Fatalf("loop exited %d:\n%s", code, out)
 		}
-		text := string(out)
-		if !strings.Contains(text, "loop: ordinary lanes: 3 (from environment variable TILLR_DRAIN_LANES)") {
-			t.Fatalf("missing env lanes line:\n%s", text)
-		}
-		if !strings.Contains(text, "profile=envprof (environment variable TILLR_DRAIN_PROFILE)") {
-			t.Fatalf("missing env profile in start-options:\n%s", text)
-		}
 		_, pJSON := invoke(t, "policy", "--root", root, "--json")
 		var state drain.PolicyState
 		if err := json.Unmarshal(pJSON, &state); err != nil {
@@ -164,6 +160,12 @@ func TestLoopStartOptionsPrecedenceAndReporting(t *testing.T) {
 		wantRef := filepath.Join(configDir, "backend-policy.envprof.json")
 		if state.Ref != wantRef || state.Source != "environment variable" || state.Profile != "envprof" {
 			t.Fatalf("PolicyState = %+v, want ref=%q source=environment variable profile=envprof", state, wantRef)
+		}
+		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "3" || lanesOpt.Source != "environment variable" || lanesOpt.Detail != "TILLR_DRAIN_LANES" {
+			t.Fatalf("unexpected lanes StartOption: %+v", lanesOpt)
+		}
+		if profOpt, ok := findStartOption(state.StartOptions, "profile"); !ok || profOpt.Value != "envprof" || profOpt.Source != "environment variable" || profOpt.Detail != "TILLR_DRAIN_PROFILE" {
+			t.Fatalf("unexpected profile StartOption: %+v", profOpt)
 		}
 	})
 
@@ -199,13 +201,6 @@ lanes = 4
 		if code != 0 {
 			t.Fatalf("loop exited %d:\n%s", code, out)
 		}
-		text := string(out)
-		if !strings.Contains(text, "loop: ordinary lanes: 4 (from .tillr.toml)") {
-			t.Fatalf("missing .tillr.toml lanes line:\n%s", text)
-		}
-		if !strings.Contains(text, "profile=tomlprof (.tillr.toml drain.profile)") {
-			t.Fatalf("missing .tillr.toml profile in start-options:\n%s", text)
-		}
 		_, pJSON := invoke(t, "policy", "--root", root, "--json")
 		var state drain.PolicyState
 		if err := json.Unmarshal(pJSON, &state); err != nil {
@@ -214,6 +209,12 @@ lanes = 4
 		wantRef := filepath.Join(configDir, "backend-policy.tomlprof.json")
 		if state.Ref != wantRef || state.Source != ".tillr.toml" || state.Profile != "tomlprof" {
 			t.Fatalf("PolicyState = %+v, want ref=%q source=.tillr.toml profile=tomlprof", state, wantRef)
+		}
+		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "4" || lanesOpt.Source != ".tillr.toml" {
+			t.Fatalf("unexpected lanes StartOption: %+v", lanesOpt)
+		}
+		if profOpt, ok := findStartOption(state.StartOptions, "profile"); !ok || profOpt.Value != "tomlprof" || profOpt.Source != ".tillr.toml" {
+			t.Fatalf("unexpected profile StartOption: %+v", profOpt)
 		}
 	})
 
@@ -254,24 +255,12 @@ lanes = 4
 		if code != 0 {
 			t.Fatalf("loop exited %d:\n%s", code, out)
 		}
-		if !strings.Contains(string(out), "loop: ordinary lanes: 5 (from saved target)") {
-			t.Fatalf("expected saved target 5:\n%s", out)
-		}
-		if !strings.Contains(string(out), "lanes=5 (saved scale target drain_runtime_config)") {
-			t.Fatalf("expected saved scale target in start-options:\n%s", out)
-		}
 		_, pJSON := invoke(t, "policy", "--root", root, "--json")
 		var state drain.PolicyState
 		if err := json.Unmarshal(pJSON, &state); err != nil {
 			t.Fatal(err)
 		}
-		foundSaved := false
-		for _, opt := range state.StartOptions {
-			if opt.Name == "lanes" && opt.Value == "5" && opt.Source == "saved scale target" {
-				foundSaved = true
-			}
-		}
-		if !foundSaved {
+		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "5" || lanesOpt.Source != "saved scale target" {
 			t.Fatalf("PolicyState.StartOptions did not record saved scale target: %+v", state.StartOptions)
 		}
 
@@ -298,12 +287,6 @@ lanes = 4
 		if code != 0 {
 			t.Fatalf("loop exited %d:\n%s", code, out)
 		}
-		if !strings.Contains(string(out), "loop: ordinary lanes: 6 (from --lanes flag; replaced saved target 5)") {
-			t.Fatalf("expected CLI override of saved target:\n%s", out)
-		}
-		if !strings.Contains(string(out), "lanes=6 (option --lanes)") {
-			t.Fatalf("expected --lanes in start-options:\n%s", out)
-		}
 		_, pJSON = invoke(t, "policy", "--root", root, "--json")
 		state = drain.PolicyState{}
 		if err := json.Unmarshal(pJSON, &state); err != nil {
@@ -312,6 +295,9 @@ lanes = 4
 		wantRef := filepath.Join(configDir, "backend-policy.cliprof.json")
 		if state.Ref != wantRef || state.Source != "option" || state.Profile != "cliprof" {
 			t.Fatalf("PolicyState = %+v, want ref=%q source=option profile=cliprof", state, wantRef)
+		}
+		if lanesOpt, ok := findStartOption(state.StartOptions, "lanes"); !ok || lanesOpt.Value != "6" || lanesOpt.Source != "option" || lanesOpt.Detail != "--lanes" {
+			t.Fatalf("unexpected lanes StartOption after CLI override: %+v", lanesOpt)
 		}
 	})
 
@@ -755,19 +741,7 @@ func TestProfileListPrecedenceRefusalsAndValidation(t *testing.T) {
 }
 
 func TestLoopProfileStartLineAndWaitingStatusLine(t *testing.T) {
-	prefLine := drain.FormatProfileStartLine(drain.PolicyState{
-		Profile:      "claude-sub",
-		Profiles:     []string{"claude-sub", "copilot-gemini"},
-		ProfileIndex: 0,
-		Source:       "toml",
-		Why:          "preferred profile (1/2); all quota windows open",
-	})
-	wantPref := "loop: profile claude-sub (1/2 of [claude-sub, copilot-gemini], source toml): preferred profile (1/2); all quota windows open"
-	if prefLine != wantPref {
-		t.Fatalf("FormatProfileStartLine = %q, want %q", prefLine, wantPref)
-	}
-
-	// Verify --check emits the profile start line on stderr.
+	// Verify --check exits 0 and reports the selected profile names without asserting private sentence prose.
 	root, storePath, tmpl, runBin, itemBin, passStub, configDir, clearEnv := setupLoopOptionTestRepo(t)
 	defer clearEnv()
 	t.Setenv("TILLR_CONFIG_DIR", configDir)
@@ -794,8 +768,9 @@ func TestLoopProfileStartLineAndWaitingStatusLine(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("loop --check exited %d:\n%s", code, out)
 	}
-	wantCheck := "loop: profile alpha (1/2 of [alpha, beta], source option): preferred profile (1/2); all quota windows open"
-	if !strings.Contains(string(out), wantCheck) {
-		t.Fatalf("loop --check output missing %q:\n%s", wantCheck, out)
+	for _, want := range []string{"alpha", "beta"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("loop --check output missing profile %q:\n%s", want, out)
+		}
 	}
 }

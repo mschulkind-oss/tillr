@@ -1,0 +1,8 @@
+{
+  "retry_id": "retry-item_042-run-1",
+  "item_id": "item_042",
+  "supersedes_run_id": "run-1",
+  "requested_by": "operator",
+  "reason": "contract example retry",
+  "requested_at": "2026-11-16T00:00:00Z"
+}

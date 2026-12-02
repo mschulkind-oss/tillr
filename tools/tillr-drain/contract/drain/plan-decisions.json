@@ -1,0 +1,63 @@
+[
+  {
+    "record_version": 1,
+    "kind": "drain.decision",
+    "id": "decision-ready-a1-queued-running",
+    "producer": {
+      "system": "tillr",
+      "utility": "drain",
+      "version": "0.1.0"
+    },
+    "created_at": "2026-11-16T00:00:00Z",
+    "subject": {
+      "kind": "item",
+      "id": "ready"
+    },
+    "payload": {
+      "selected_workflow": "single-worker@v1",
+      "workflow_source": "implicit",
+      "inputs": {
+        "item_block": "4bde1d47a81257f5154b404bbcbe27a876a7ac3362996674b9243026a1e2b359",
+        "workflow_definition": "439083f38956ba51ece90631552c6ea23c5c29570d3d5710e408e77e01ba7375",
+        "allowed_paths": "0cf4daedf9562d45076a6bd7641eb37a04b2366eca09eb972594fd8ca41b85c8",
+        "backend_policy": "1b1a879af4cd068f828e257cece8c3b7aa64208b0be534bdcdccdc2587c611d5",
+        "tillr_build": "fixed-build"
+      },
+      "position": "queued",
+      "transition": "dispatch",
+      "transition_id": "transition-ready-a1-queued-running",
+      "attempt": 1,
+      "from": "queued",
+      "to": "running",
+      "decision_id": "decision-ready-a1-queued-running",
+      "item_id": "ready",
+      "action": "dispatch",
+      "reason": "ready",
+      "lane_id": "ready",
+      "run_request": {
+        "run_id": "run-ready-a1",
+        "item_id": "ready",
+        "attempt": 1,
+        "workflow": "single-worker@v1",
+        "node": "worker",
+        "lane_id": "ready",
+        "backend": "fixture",
+        "command": [
+          "true",
+          "--backend",
+          "fixture",
+          "--model",
+          "fixture-model",
+          "--effort",
+          "low",
+          "--timeout",
+          "60"
+        ],
+        "working_dir": "worktree",
+        "timeout_ms": 60000,
+        "env_refs": []
+      },
+      "select_seat": true
+    }
+  }
+]

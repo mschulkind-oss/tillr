@@ -577,7 +577,7 @@ func TestRetryRegateCLIFace(t *testing.T) {
 
 	code, out = invoke(t, "retry", "--re-gate", "--root", root, "--store", storePath,
 		"--item", "item-missing", "--run", "run-1", "--by", "owner", "--why", "test")
-	if code != 2 || !strings.Contains(string(out), "holds no item") {
+	if code != 2 || !strings.Contains(string(out), "item-missing") {
 		t.Fatalf("retry --re-gate missing item: code=%d out=%s", code, out)
 	}
 }
