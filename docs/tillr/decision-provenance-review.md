@@ -4,7 +4,7 @@ status: in-review
 stage: DESIGN
 tags: [tillr, review, provenance, decisions, design]
 summary: "The owner's rulings on decisions that agents made in the tillr designs without the owner's words, the nine questions of that kind still open, and the rule for how such decisions are recorded from here on (OQ-PR21 and OQ-PR22)."
-next: "The owner answers the nine open questions (OQ-PR6, OQ-PR7, OQ-PR9 to OQ-PR11, OQ-PR15, OQ-PR16, OQ-PR18 and OQ-PR19); meanwhile build the Section 6 provenance gate check (D-PR3) and turn off [prose] rewrite in .tillr.toml (OQ-PR14), which wait on none of those nine questions."
+next: "The owner answers the nine open questions (OQ-PR6, OQ-PR7, OQ-PR9 to OQ-PR11, OQ-PR15, OQ-PR16, OQ-PR18 and OQ-PR19). All settled work owned by this document — including the Section 6 provenance gate check (D-PR3, 6564b02d) and turning off [prose] rewrite in .tillr.toml (OQ-PR14, b21feee7) — is built."
 depends-on:
   - ../design/tillr-queue-mirrors-designs.md
 ---
@@ -12,9 +12,11 @@ depends-on:
 # Who made the decisions recorded in the tillr designs, and which of them the owner should now rule on
 
 **Status:** Awaiting the owner's rulings on nine open questions. Thirteen are settled in
-[the ledger](#decision-ledger), whose Built column says what each ruling still owes. The rule
-in [Section 6](#6-how-this-stops-happening) is not enforced by any check:
-`rg 'Needs your ruling' tools/gate` returns nothing.
+[the ledger](#decision-ledger), whose Built column says what each ruling still owes. All
+settled work owned by this document is built: the [Section 6](#6-how-this-stops-happening)
+provenance check (`D-PR3`) runs in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)
+(`6564b02d`), and `[prose] rewrite = true` is removed from `.tillr.toml` ([OQ-PR14](#OQ-PR14),
+`b21feee7`).
 
 > **In short.** A review of 380 recorded decisions in the tillr designs found 303 that carry
 > no words of the owner's, 64 of them of high significance. This page puts the ones that
@@ -306,10 +308,14 @@ It refuses:
 - a question closed in a change whose ledger row carries no dated quotation of the owner's
   words.
 
-**What has to be built:** the gate check of `D-PR3` and its tests, and turning off
-`[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14)). The sync and planner rules for
-[OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8) ([per-step question holds](../design/tillr-per-step-question-holds.md))
-are built (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb`).
+**What is built:** the gate check of `D-PR3` and its tests (`6564b02d` in
+[`tools/gate/provenance.go`](../../tools/gate/provenance.go) and
+[`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json)), turning off
+`[prose] rewrite` in `.tillr.toml` ([OQ-PR14](#OQ-PR14), `b21feee7`), and the sync and planner
+rules for [OQ-PR21](#OQ-PR21) and [OQ-PR8](#OQ-PR8)
+([per-step question holds](../design/tillr-per-step-question-holds.md), `bc481231`, `c3aa9b2a`,
+`d1d56756`, `99bdb8cb`). Nothing else in this document waits to be built until the owner
+answers one of the nine open questions.
 
 ## Decision Ledger
 
@@ -325,12 +331,12 @@ are built (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb`).
 | <a id="OQ-PR8"></a>[OQ-PR8](#OQ-PR8) | **Owner ruling:** An unanswered question holds only the work that depends on its answer; the other steps of the design are built, and the owner accepts that an answer may cause some of that work to be redone. The owner took option B on 2026-11-27: *"B: today a step waits on a question that is not about it."* (*"B — Only what the question touches waits. The steps that name the question wait, and the other four are built. If your answer changes something they assumed, that work is redone."*) | 2026-11-27 | [Per-step question holds](../design/tillr-per-step-question-holds.md) | Yes (`bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb` in `companion_plan.go`, `companion_sync.go` and `plan.go`) |
 | OQ-PR12 | **Owner ruling:** Comments on a design in Vantage become work for that document's design agent, and while that comment work is open, unstarted steps of that design wait. The owner took option A: *"A: comment work closes quickly, and building on a design you have just objected to wastes runs."* | 2026-11-20 | [Designer sessions](../reference/tillr-designer-sessions.md) | Yes |
 | OQ-PR13 | **Owner ruling:** *"database only."* The hand-dragged queue order lives only in the store (`.tillr/state.db`), never in a tracked file. | 2026-11-20 | [Observatory actions](../reference/observatory-actions.md) | Yes: no tracked order file or setting remains, and `retired_order.go` in the drain retires an in-flight order record without landing it |
-| <a id="OQ-PR14"></a>[OQ-PR14](#OQ-PR14) | **Owner ruling:** No cheap model rewrites wording inside the owner's human-read design documents; prose shaping happens only on tillr's side or inside the agent-only companion `<topic>-plan.md`. The owner took option B: *"B, already settled by [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them."* | 2026-11-20 | [Section 2](#2-questions-for-the-owner) | No: `[prose] rewrite = true` is still set in `.tillr.toml` |
+| <a id="OQ-PR14"></a>[OQ-PR14](#OQ-PR14) | **Owner ruling:** No cheap model rewrites wording inside the owner's human-read design documents; prose shaping happens only on tillr's side or inside the agent-only companion `<topic>-plan.md`. The owner took option B: *"B, already settled by [OQ-QM1](../design/tillr-queue-mirrors-designs.md#OQ-QM1); confirm: human-read design documents hold no build steps, so no cheap model rewrites wording inside them."* | 2026-11-20 | [Section 2](#2-questions-for-the-owner) | Yes (`b21feee7` removed `[prose] rewrite = true` from `.tillr.toml`) |
 | OQ-PR17 | **Owner ruling:** An agent judges as the judging step of the work's flow, with that step's instructions and references; no permission is issued to it and nothing about it expires: *"It's not a temporary grant. It's not a thing that will change on a whim. It's encoded for a purpose. ... here is the flow. There is a judge at this point, and they judge based on this."* | 2026-11-20 | [The judge design](../design/tillr-judge-and-lifecycle.md#6-the-judge-is-a-step-in-the-flow) | Yes for intake: a verdict that cites a grant is rejected as `grant-retired` in [`verdict.go`](../../tools/tillr-item/item/verdict.go) |
 | OQ-PR20 | **Owner ruling (closed under [OQ-PR22](#OQ-PR22) on the owner's ruling of [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)):** There is no cap on landings while a check is failing on the trunk; work that does not touch what the failing check reads keeps landing, and work that touches it waits for the repair. The owner asked *"why does a red check hold a queue?"* and took the stated leaning: *"C, weakly: it lets through exactly the items that cannot have made the red worse, so nothing is hidden and no 20-landing stop is needed; it is weak because a red on one of the eight whole-tree checks still holds the queue, and only B moves it then."* | 2026-11-18 | [Graph is the path](../design/tillr-graph-is-the-path.md#OQ-GP7) | Yes, as a drain rule (`pass-inherited`, `trunk-already-red`; see [OQ-GP7](../design/tillr-graph-is-the-path.md#OQ-GP7)) |
 | <a id="OQ-PR21"></a>[OQ-PR21](#OQ-PR21) | **Owner ruling:** A decision that touches the owner's documents, repository, money, models or what the owner sees is put to the owner as a question, and nothing is built on that design until the owner answers; engineering detail is marked as the agent's and may be built on. The owner took option A, the stated leaning: *"A: it matches what you said on 2026-11-18, that you decide product direction and trade-offs and the agent decides engineering detail."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes: per-step question holds in sync and planner ([OQ-PR8](#OQ-PR8)) and provenance brief rules in `node_brief.go` |
-| <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | No: awaits the `D-PR3` gate check |
-| D-PR1 | **Designer's decision; the owner may overturn this.** Only the owner's quoted, dated words are recorded as a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | No: awaits the `D-PR3` gate check |
-| D-PR2 | **Designer's decision; the owner may overturn this.** A designer's decision says so in its row, and its document never claims that nothing needs a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | No: awaits the `D-PR3` gate check |
-| D-PR3 | **Designer's decision; the owner may overturn this.** A gate check refuses an unquoted "ruled" row, a question closed without a dated quotation of the owner's words, and a false "Needs your ruling: None", on added lines only. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | No |
+| <a id="OQ-PR22"></a>[OQ-PR22](#OQ-PR22) | **Owner ruling:** An agent closes a question addressed to the owner only when a dated ruling of the owner's answers it in so many words, and the record carries the quote; everything else stays open for the owner, and an agent's own leaning never counts as a principle. The owner took option A, the stated leaning: *"A: it keeps what you wanted, not being asked the same thing twice, and stops an agent's own leaning from counting as a principle."* | 2026-11-19 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
+| D-PR1 | **Designer's decision; the owner may overturn this.** Only the owner's quoted, dated words are recorded as a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
+| D-PR2 | **Designer's decision; the owner may overturn this.** A designer's decision says so in its row, and its document never claims that nothing needs a ruling. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go)) |
+| D-PR3 | **Designer's decision; the owner may overturn this.** A gate check refuses an unquoted "ruled" row, a question closed without a dated quotation of the owner's words, and a false "Needs your ruling: None", on added lines only. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (`6564b02d` in [`tools/gate/provenance.go`](../../tools/gate/provenance.go) and [`tools/gate/checks/provenance.json`](../../tools/gate/checks/provenance.json)) |
 | D-PR4 | **Designer's decision; the owner may overturn this.** Where two audits rate a decision differently, this review uses the higher rating. | 2026-11-18 | [Section 6](#6-how-this-stops-happening) | Yes (applied in [Section 2](#2-questions-for-the-owner)) |

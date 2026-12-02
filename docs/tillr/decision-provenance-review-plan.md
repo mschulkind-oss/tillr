@@ -4,14 +4,14 @@ status: accepted
 stage: DECIDED
 planning-actions: none
 tags: [tillr, review, provenance, decisions, plan]
-summary: "Companion implementation plan for docs/tillr/decision-provenance-review.md: builds the settled D-PR3 decision-provenance gate check and retires [prose] rewrite = true in .tillr.toml while the nine open owner questions wait on the owner's answers."
+summary: "Companion implementation plan for docs/tillr/decision-provenance-review.md: both settled tasks (the D-PR3 decision-provenance gate check and retiring [prose] rewrite = true in .tillr.toml) are built on HEAD, and the nine open owner questions wait on the owner's answers."
 depends-on:
   - decision-provenance-review.md
 ---
 
 # Implementation plan: Who made the decisions recorded in the tillr designs
 
-**Design stamped at:** `6b9f8edf35a0156581a84052c8d7f72e6f5c8525`
+**Design stamped at:** `2af7fe91c63ae2fb7d3d45cc40c109d3149dab1e`
 
 This companion implementation plan pairs with [`decision-provenance-review.md`](./decision-provenance-review.md) (`planning-actions: none` per [`OQ-QM1`](../design/tillr-queue-mirrors-designs.md#OQ-QM1) and [`tillr-per-step-question-holds.md`](../design/tillr-per-step-question-holds.md)).
 
@@ -20,14 +20,14 @@ This companion implementation plan pairs with [`decision-provenance-review.md`](
 - **Already built on `HEAD`:**
   - [`OQ-PR8`](./decision-provenance-review.md#OQ-PR8) and [`OQ-PR21`](./decision-provenance-review.md#OQ-PR21): per-step question holds (`companion_plan.go`, `companion_sync.go`, `question_waits.go` in `tools/tillr-item/item/`, `openDesignState` and `recordedQuestionState` in `tools/tillr-drain/drain/plan.go`, built in `bc481231`, `c3aa9b2a`, `d1d56756`, `99bdb8cb`) and provenance instructions in `tools/tillr-drain/drain/node_brief.go`.
   - [`OQ-PR3`](./decision-provenance-review.md#decision-ledger), [`OQ-PR4`](./decision-provenance-review.md#decision-ledger), [`OQ-PR5`](./decision-provenance-review.md#decision-ledger), [`OQ-PR12`](./decision-provenance-review.md#decision-ledger), [`OQ-PR13`](./decision-provenance-review.md#decision-ledger), [`OQ-PR17`](./decision-provenance-review.md#decision-ledger) (intake `grant-retired` in `tools/tillr-item/item/verdict.go`), and [`OQ-PR20`](./decision-provenance-review.md#decision-ledger) (`pass-inherited` / `trunk-already-red` in `tools/tillr-drain`).
+  - Task `provenance-gate-check` (`D-PR3`, enforcing `D-PR1`, `D-PR2`, and [`OQ-PR22`](./decision-provenance-review.md#OQ-PR22)): built in `6564b02d` (`tools/gate/provenance.go`, `tools/gate/checks/provenance.json`, `tools/gate/change_checks_test.go`, and `docs/reference/gate-check-rules.md`).
+  - Task `retire-prose-rewrite-setting` ([`OQ-PR14`](./decision-provenance-review.md#OQ-PR14)): built in `b21feee7` (removed `[prose] rewrite = true` from `.tillr.toml`).
 - **Tracked in dedicated companion plans elsewhere:**
   - [`OQ-PR2`](./decision-provenance-review.md#decision-ledger): [`tillr-diff-review-plan.md`](../design/tillr-diff-review-plan.md).
   - [`OQ-PR1`](./decision-provenance-review.md#decision-ledger) (final deletion of legacy HTML block retirement) and full code deletion of `prose_rewrite.go`: [`tillr-queue-mirrors-designs.md`](../design/tillr-queue-mirrors-designs.md) Slice 5.
-- **Unbuilt settled work owned by [`decision-provenance-review.md`](./decision-provenance-review.md) (`Waits on questions: none`):**
-  1. **Task `provenance-gate-check`** (`D-PR3`, enforcing `D-PR1`, `D-PR2`, and [`OQ-PR22`](./decision-provenance-review.md#OQ-PR22) in `tools/gate`). Note that Task `s1` in [`tillr-design-to-planning-transition-plan.md`](../design/tillr-design-to-planning-transition-plan.md) checks `stage: DECIDED` files for non-`None` owner holds, whereas `D-PR3` checks all changed Markdown documents under `docs/` for unquoted/undated owner rulings, questions closed without a dated owner quotation, and `Needs your ruling: None` lines or `ruling` titles over uncounted designer decisions. Putting `D-PR3` in its own `tools/gate/provenance.go` file and `tools/gate/checks/provenance.json` check keeps it fast (`< 50 ms`, pure `git` reads, skipped whenever `docs/` is untouched) and avoids merge conflicts with `documents` edits.
-  2. **Task `retire-prose-rewrite-setting`** ([`OQ-PR14`](./decision-provenance-review.md#OQ-PR14)): `.tillr.toml` still sets `[prose] rewrite = true`, which causes `tillr item sync` to file cheap-model `rewrite-*` items on legacy un-opted blocks; removing `[prose] rewrite = true` from `.tillr.toml` hot-reloads via `reloadSettingsOnLanding` in `tools/tillr-drain/drain/settings_reload.go`.
+- **Unbuilt settled work owned by [`decision-provenance-review.md`](./decision-provenance-review.md):** none on `HEAD`.
 - **Deferred until the owner answers the nine open questions ([`OQ-PR6`](./decision-provenance-review.md#OQ-PR6), [`OQ-PR7`](./decision-provenance-review.md#OQ-PR7), [`OQ-PR9`](./decision-provenance-review.md#OQ-PR9), [`OQ-PR10`](./decision-provenance-review.md#OQ-PR10), [`OQ-PR11`](./decision-provenance-review.md#OQ-PR11), [`OQ-PR15`](./decision-provenance-review.md#OQ-PR15), [`OQ-PR16`](./decision-provenance-review.md#OQ-PR16), [`OQ-PR18`](./decision-provenance-review.md#OQ-PR18), [`OQ-PR19`](./decision-provenance-review.md#OQ-PR19)):**
-  - Each of the nine open questions in [`decision-provenance-review.md`](./decision-provenance-review.md#2-questions-for-the-owner) is a fork between keeping current `HEAD` behavior (`no_change`) and changing or removing an existing behavior. Rather than declaring speculative tasks that guess one branch of an unruled fork, `item-design-tillr-decision-provenance-review` rests on `question-open` once the two settled tasks below land; when the owner answers any of those nine questions in [`decision-provenance-review.md`](./decision-provenance-review.md), its git blob SHA moves past `Design stamped at` and `openDesignState` dispatches a reconciliation plan run to append any tasks the owner's ruling calls for.
+  - Each of the nine open questions in [`decision-provenance-review.md`](./decision-provenance-review.md#2-questions-for-the-owner) is a fork between keeping current `HEAD` behavior (`no_change`) and changing or removing an existing behavior. Rather than declaring speculative tasks that guess one branch of an unruled fork, `item-design-tillr-decision-provenance-review` rests on `question-open` now that both settled tasks below have landed; when the owner answers any of those nine questions in [`decision-provenance-review.md`](./decision-provenance-review.md), its git blob SHA moves past `Design stamped at` and `openDesignState` dispatches a reconciliation plan run to append any tasks the owner's ruling calls for.
 
 ## Tasks
 
