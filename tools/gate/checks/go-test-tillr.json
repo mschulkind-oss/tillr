@@ -10,9 +10,13 @@
   "tier": "heavy",
   "timeout_ms": 3600000,
   "reads": [
+    ".justfile",
     ".tillr.toml",
     "bin/hooks-install",
     "config/tillr/",
+    "docs/design/tillr-judge-and-lifecycle.md",
+    "docs/reference/tillr-consumer-contract.md",
+    "docs/reference/tillr-item-graphs.md",
     "hooks/",
     "tools/gate/checks/go-test-tillr.json",
     "tools/gate/disabled-tests.json",
@@ -31,7 +35,10 @@
     "tools/tillr-view/",
     "tools/tillr-watch/",
     "tools/tillr-watch/rules/",
-    "tools/tillr/"
+    "tools/tillr/",
+    "yolo-packs/tillr/README.md",
+    "yolo-packs/tillr/skills/",
+    "yolo-packs/tillr/tasks/"
   ],
   "tools": [
     "sh",

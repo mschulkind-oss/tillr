@@ -1504,5 +1504,147 @@
         "TestReadFacesOnThrowawayWorld"
       ]
     }
+  },
+  "github.com/mschulkind-oss/tillr/tillrdocs": {
+    "builds": [],
+    "reads": [
+      ".justfile",
+      "config/tillr/brief-template.md",
+      "docs/design/tillr-judge-and-lifecycle.md",
+      "docs/reference/tillr-consumer-contract.md",
+      "docs/reference/tillr-item-graphs.md",
+      "tools/tillr-cli/",
+      "tools/tillr-drain/",
+      "tools/tillr-gate/",
+      "tools/tillr-item/",
+      "tools/tillr-land/",
+      "tools/tillr-loop/",
+      "tools/tillr-roll/",
+      "tools/tillr-run/",
+      "tools/tillr-store/",
+      "tools/tillr-trace/",
+      "tools/tillr-view/",
+      "tools/tillr-watch/",
+      "yolo-packs/tillr/README.md",
+      "yolo-packs/tillr/skills/",
+      "yolo-packs/tillr/tasks/"
+    ],
+    "read_tests": {
+      ".justfile": [
+        "TestCheckRollingEnabled"
+      ],
+      "config/tillr/brief-template.md": [
+        "TestCacheSafeWorkingLoopDocumented",
+        "TestCheckRollingEnabled"
+      ],
+      "docs/design/tillr-judge-and-lifecycle.md": [
+        "TestWorkerRefusalSessionDocumented"
+      ],
+      "docs/reference/tillr-consumer-contract.md": [
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
+      "docs/reference/tillr-item-graphs.md": [
+        "TestWorkflowJudgeDocumented"
+      ],
+      "tools/tillr-cli/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable"
+      ],
+      "tools/tillr-drain/": [
+        "TestCacheSafeWorkingLoopDocumented",
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestDesignerSessionSelectionDocumented",
+        "TestDocumentFedPrerequisiteDocumented",
+        "TestNoFlagTable",
+        "TestRefusedPushDocumented",
+        "TestSeedRetirementDocumented",
+        "TestWorkerRefusalSessionDocumented"
+      ],
+      "tools/tillr-gate/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable",
+        "TestSeedRetirementDocumented"
+      ],
+      "tools/tillr-item/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestCommentIntakeDocumented",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable",
+        "TestSeedRetirementDocumented"
+      ],
+      "tools/tillr-land/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable",
+        "TestRefusedPushDocumented"
+      ],
+      "tools/tillr-loop/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
+      "tools/tillr-roll/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
+      "tools/tillr-run/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable",
+        "TestRunEnvironmentDocumented"
+      ],
+      "tools/tillr-store/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable"
+      ],
+      "tools/tillr-trace/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
+      "tools/tillr-view/": [
+        "TestCallout",
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative",
+        "TestNoFlagTable",
+        "TestRefusedPushDocumented",
+        "TestRunTimingAndScheduleDocumented",
+        "TestSeedRetirementDocumented"
+      ],
+      "tools/tillr-watch/": [
+        "TestCheckRollingEnabled",
+        "TestConsumerContractStaticPositiveAndNegative"
+      ],
+      "yolo-packs/tillr/README.md": [
+        "TestCheckRollingEnabled",
+        "TestWorkflowJudgeDocumented"
+      ],
+      "yolo-packs/tillr/skills/": [
+        "TestCacheSafeWorkingLoopDocumented",
+        "TestCheckRollingEnabled",
+        "TestCommentIntakeDocumented",
+        "TestDesignerSessionSelectionDocumented",
+        "TestDocumentFedPrerequisiteDocumented",
+        "TestNoFlagTable",
+        "TestRecovery",
+        "TestRefusedPushDocumented",
+        "TestRunTimingAndScheduleDocumented",
+        "TestSeedRetirementDocumented",
+        "TestWorkflowJudgeDocumented"
+      ],
+      "yolo-packs/tillr/tasks/": [
+        "TestCheckRollingEnabled",
+        "TestWorkflowJudgeDocumented"
+      ]
+    }
   }
 }

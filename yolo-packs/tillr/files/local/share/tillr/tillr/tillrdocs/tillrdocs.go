@@ -280,8 +280,8 @@ func CheckCommentIntakeDocumented(root string) (string, error) {
 	return "hand-driven comment intake is documented in the item README and operating skill", nil
 }
 
-// CheckDesignerSessionSelectionDocumented verifies session selection and Pi compact step.
-func CheckDesignerSessionSelectionDocumented(root string) (string, error) {
+// CheckDesignerSessionSelectionStatic verifies session selection policy in the drain README and operating skill.
+func CheckDesignerSessionSelectionStatic(root string) (string, error) {
 	for _, p := range []string{filepath.Join(root, "tools/tillr-drain/README.md"), filepath.Join(root, SkillRelPath)} {
 		txt, err := textOf(root, p)
 		if err != nil {
@@ -290,6 +290,14 @@ func CheckDesignerSessionSelectionDocumented(root string) (string, error) {
 		if !strings.Contains(txt, "#choosing-at-dispatch") || !strings.Contains(txt, "40,000") {
 			return "", fmt.Errorf("%s omits the session selection policy", relPath(root, p))
 		}
+	}
+	return "session selection policy is documented in the drain README and operating skill", nil
+}
+
+// CheckDesignerSessionSelectionDocumented verifies session selection and Pi compact step.
+func CheckDesignerSessionSelectionDocumented(root string) (string, error) {
+	if _, err := CheckDesignerSessionSelectionStatic(root); err != nil {
+		return "", err
 	}
 	scratch, err := os.MkdirTemp(os.Getenv("YOLO_DURABLE_DIR"), "tillr-docs-compact-*")
 	if err != nil {

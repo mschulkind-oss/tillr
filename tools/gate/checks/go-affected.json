@@ -21,6 +21,9 @@
     "config/tillr/gate-policy.json",
     "config/tillr/plan-guidance.md",
     "config/tillr/workflows/",
+    "docs/design/tillr-judge-and-lifecycle.md",
+    "docs/reference/tillr-consumer-contract.md",
+    "docs/reference/tillr-item-graphs.md",
     "hooks/",
     "mise.toml",
     "tools/gate/checks/",
@@ -44,9 +47,12 @@
     "tools/tillr/",
     "tools/tillr/examples/",
     "tools/tillr/watch/testdata/",
+    "yolo-packs/tillr/README.md",
     "yolo-packs/tillr/pack.json",
     "yolo-packs/tillr/programs/",
-    "yolo-packs/tillr/skills/tillr-operating/SKILL.md"
+    "yolo-packs/tillr/skills/",
+    "yolo-packs/tillr/skills/tillr-operating/SKILL.md",
+    "yolo-packs/tillr/tasks/"
   ],
   "tools": [
     "sh",

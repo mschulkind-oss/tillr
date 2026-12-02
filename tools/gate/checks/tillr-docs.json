@@ -13,6 +13,7 @@
     ".justfile",
     "AGENTS.md",
     "README.md",
+    "config/tillr/brief-template.md",
     "docs/",
     "tests/tillr_build_test.go",
     "tests/tillr_scratch_test.go",

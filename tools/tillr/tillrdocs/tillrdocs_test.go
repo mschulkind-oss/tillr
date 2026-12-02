@@ -8,6 +8,8 @@ import (
 	"testing"
 )
 
+var _ = os.Getenv("TILLR_GATE_EDGE_INPUTS")
+
 func repoRootForTest(t *testing.T) string {
 	t.Helper()
 	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
@@ -127,6 +129,97 @@ func TestCheckRollingEnabled(t *testing.T) {
 	}
 	if !strings.Contains(msg, "tracked loop invocations keep the after-merge check on") {
 		t.Fatalf("unexpected message: %q", msg)
+	}
+}
+
+func TestCallout(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckCallout(root); err != nil {
+		t.Fatalf("CheckCallout: %v", err)
+	}
+}
+
+func TestNoFlagTable(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckNoFlagTable(root); err != nil {
+		t.Fatalf("CheckNoFlagTable: %v", err)
+	}
+}
+
+func TestRecovery(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckRecovery(root); err != nil {
+		t.Fatalf("CheckRecovery: %v", err)
+	}
+}
+
+func TestCommentIntakeDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckCommentIntakeDocumented(root); err != nil {
+		t.Fatalf("CheckCommentIntakeDocumented: %v", err)
+	}
+}
+
+func TestDesignerSessionSelectionDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckDesignerSessionSelectionStatic(root); err != nil {
+		t.Fatalf("CheckDesignerSessionSelectionStatic: %v", err)
+	}
+}
+
+func TestWorkerRefusalSessionDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckWorkerRefusalSessionDocumented(root); err != nil {
+		t.Fatalf("CheckWorkerRefusalSessionDocumented: %v", err)
+	}
+}
+
+func TestCacheSafeWorkingLoopDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckCacheSafeWorkingLoopDocumented(root); err != nil {
+		t.Fatalf("CheckCacheSafeWorkingLoopDocumented: %v", err)
+	}
+}
+
+func TestRunEnvironmentDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckRunEnvironmentDocumented(root); err != nil {
+		t.Fatalf("CheckRunEnvironmentDocumented: %v", err)
+	}
+}
+
+func TestDocumentFedPrerequisiteDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if err := CheckDocumentFedPrerequisiteDocumented(root); err != nil {
+		t.Fatalf("CheckDocumentFedPrerequisiteDocumented: %v", err)
+	}
+}
+
+func TestRunTimingAndScheduleDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckRunTimingAndScheduleDocumented(root); err != nil {
+		t.Fatalf("CheckRunTimingAndScheduleDocumented: %v", err)
+	}
+}
+
+func TestSeedRetirementDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckSeedRetirementDocumented(root); err != nil {
+		t.Fatalf("CheckSeedRetirementDocumented: %v", err)
+	}
+}
+
+func TestWorkflowJudgeDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckWorkflowJudgeDocumented(root); err != nil {
+		t.Fatalf("CheckWorkflowJudgeDocumented: %v", err)
+	}
+}
+
+func TestRefusedPushDocumented(t *testing.T) {
+	root := repoRootForTest(t)
+	if _, err := CheckRefusedPushDocumented(root); err != nil {
+		t.Fatalf("CheckRefusedPushDocumented: %v", err)
 	}
 }
 
