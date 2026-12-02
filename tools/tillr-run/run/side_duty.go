@@ -1,0 +1,169 @@
+package run
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func recordRunSideDuties(ctx context.Context, s *store.Store, at time.Time, backend, state, sideDutyDir string, usage *Usage, spendNote string, reportBody []byte, harnessErr, extSetErr error) {
+	if s == nil {
+		return
+	}
+	failed := map[string]string{}
+	if raw, err := os.ReadFile(filepath.Join(sideDutyDir, "failures.tsv")); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			duty, detail, ok := strings.Cut(line, "\t")
+			if !ok || duty == "" {
+				continue
+			}
+			if prev := failed[duty]; prev != "" {
+				failed[duty] = prev + "; " + detail
+			} else {
+				failed[duty] = detail
+			}
+		}
+	}
+
+	if backend != "command" && state != StateFailedToStart {
+		if spendNote != "" || usage == nil {
+			detail := spendNote
+			if detail == "" {
+				detail = "backend reported no spend measurement"
+			}
+			failed["spend-extract"] = detail
+		} else {
+			failed["spend-extract"] = ""
+		}
+
+		if _, exists := failed["shell-trace"]; !exists {
+			failed["shell-trace"] = ""
+		}
+	}
+
+	if state != StateFailedToStart {
+		var evidenceErrs []string
+		if harnessErr != nil && (!os.IsNotExist(harnessErr) || backend == "pi") {
+			evidenceErrs = append(evidenceErrs, fmt.Sprintf("harness: %v", harnessErr))
+		}
+		if extSetErr != nil && (!os.IsNotExist(extSetErr) || backend == "pi") {
+			evidenceErrs = append(evidenceErrs, fmt.Sprintf("extension-set: %v", extSetErr))
+		}
+		if len(evidenceErrs) > 0 {
+			failed["run-evidence"] = strings.Join(evidenceErrs, "; ")
+		} else if backend == "pi" {
+			failed["run-evidence"] = ""
+		}
+	}
+
+	if backend == "pi" && state != StateFailedToStart {
+		if _, exists := failed["harness-record"]; !exists {
+			failed["harness-record"] = ""
+		}
+		if _, exists := failed["compile-cache"]; !exists {
+			failed["compile-cache"] = ""
+		}
+	}
+
+	if len(reportBody) > 0 {
+		unparseable, unknownFields := inspectReportSideDuties(string(reportBody), backend)
+		if unparseable > 0 {
+			failed["stream-parse"] = fmt.Sprintf("stream had %d unparseable line(s)", unparseable)
+		} else {
+			failed["stream-parse"] = ""
+		}
+		if len(unknownFields) > 0 {
+			failed["usage-extract"] = fmt.Sprintf("report missing %s", strings.Join(unknownFields, ", "))
+		} else if backend != "command" {
+			failed["usage-extract"] = ""
+		}
+	}
+
+	if len(failed) == 0 {
+		return
+	}
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		for duty, detail := range failed {
+			if err := appendRunSideDuty(tx, at, duty, detail); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func inspectReportSideDuties(report, backend string) (unparseable int, unknownFields []string) {
+	header, _, _ := strings.Cut(report, "\n---")
+	for _, line := range strings.Split(header, "\n") {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(strings.ToLower(key))
+		val = strings.TrimSpace(val)
+		switch key {
+		case "unparseable lines":
+			if n, err := strconv.Atoi(val); err == nil && n > 0 {
+				unparseable = n
+			}
+		case "tokens", "cost usd", "model":
+			if backend != "command" && val == "unknown" {
+				unknownFields = append(unknownFields, key)
+			}
+		}
+	}
+	return unparseable, unknownFields
+}
+
+func appendRunSideDuty(tx *store.Tx, at time.Time, duty, detail string) error {
+	var activeDetail string
+	err := tx.Reader().QueryRow(`SELECT coalesce(json_extract(payload,'$.detail'), '')
+FROM events
+WHERE kind = ? AND coalesce(object_id, '') = ?
+ AND seq > COALESCE((
+   SELECT MAX(c.seq) FROM events c
+   WHERE c.kind = ? AND coalesce(c.object_id, '') = ?
+ ), 0)
+ORDER BY seq DESC LIMIT 1`, SideDutyFailedKind, duty, SideDutyClearedKind, duty).Scan(&activeDetail)
+	active := err == nil
+	if detail == "" {
+		if !active {
+			return nil
+		}
+		_, err = tx.Append(event.Event{
+			Kind:       SideDutyClearedKind,
+			ObjectType: "duty",
+			ObjectID:   &duty,
+			At:         at,
+			Payload:    []byte("{}"),
+		})
+		return err
+	}
+	if active && activeDetail == detail {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{"duty": duty, "detail": detail})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Append(event.Event{
+		Kind:       SideDutyFailedKind,
+		ObjectType: "duty",
+		ObjectID:   &duty,
+		At:         at,
+		Payload:    payload,
+	})
+	return err
+}

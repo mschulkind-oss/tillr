@@ -49,6 +49,8 @@ const (
 	// EndingCallFailedKind is the event appended whenever a land or obstacle call in a
 	// run returns an error, naming the run, the tool, and the error's first line.
 	EndingCallFailedKind = "run.ending-call-failed"
+	SideDutyFailedKind   = "run.side-duty-failed"
+	SideDutyClearedKind  = "run.side-duty-cleared"
 )
 
 // Utility is the producer name every record this utility emits carries.
@@ -227,7 +229,7 @@ func init() {
 			panic(err)
 		}
 	}
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, SideDutyFailedKind, SideDutyClearedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}

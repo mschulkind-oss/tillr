@@ -100,7 +100,26 @@ func (b BuildStamp) String() string {
 // ReadBuildStamp reads the running program's stamp. It never fails: a build with no module
 // or VCS information answers an empty revision, because a loop that refuses to say what it
 // is running answers the question by not answering at all.
-var readBuildDigest = fileDigest
+var (
+	readBuildDigest     = fileDigest
+	readBuildStamp      = ReadBuildStamp
+	buildStampTestCheck bool
+)
+
+// MissingMetadata returns the non-digest build stamp fields that could not be populated.
+func (b BuildStamp) MissingMetadata() []string {
+	var missing []string
+	if b.Revision == "" {
+		missing = append(missing, "revision")
+	}
+	if b.Time == "" {
+		missing = append(missing, "time")
+	}
+	if b.Executable == "" {
+		missing = append(missing, "executable")
+	}
+	return missing
+}
 
 func ReadBuildStamp() BuildStamp {
 	stamp := BuildStamp{Revision: greenRevision, GreenCommit: greenRevision}

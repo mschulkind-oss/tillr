@@ -44,7 +44,6 @@
         "drain.backend-outcome",
         "drain.backend-probe",
         "drain.backend-quota-reopened",
-        "drain.base-advanced",
         "drain.base-replay-ended",
         "drain.base-replay-started",
         "drain.build-started",
@@ -185,6 +184,8 @@
         "drain.set-aside",
         "drain.settings-current",
         "drain.settings-drift",
+        "drain.side-duty-cleared",
+        "drain.side-duty-failed",
         "drain.split-closing-finding",
         "drain.split-closing-held",
         "drain.split-closing-refused",
@@ -305,6 +306,8 @@
         "run.release",
         "run.reprompt",
         "run.resume",
+        "run.side-duty-cleared",
+        "run.side-duty-failed",
         "run.usage",
         "run.usage.copied"
       ]

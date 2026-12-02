@@ -209,6 +209,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				HeavyProgressReport(ctx, "%s\n", line)
 				if len(silent) > 0 {
 					HeavyProgressReport(ctx, "loop: heavy DEFECT: failed legacy check %s left no output, so the fixer has nothing to read; the legacy program must write its failure to stdout or stderr\n", strings.Join(silent, ", "))
+					HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("failed legacy check %s left no output", strings.Join(silent, ", ")))
 				}
 				for _, check := range legacy {
 					HeavyCheckEnded(ctx, check)
@@ -331,18 +332,27 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			return nil, drainmodel.Externalf("heavy declaration judge gave no verdict: %v (%v): %s", err, runErr, stderr.String())
 		}
 		errTail := strings.TrimSpace(stderr.String())
+		var outputReadErrs []string
 		for i := range env {
 			meta := declared[env[i].CheckID]
 			if only != "" && len(env) == 1 {
 				env[i].Disabled = disabled
 			}
 			env[i].Reads, env[i].Needs, env[i].Tools, env[i].Remember = meta.Reads, meta.Needs, meta.Tools, meta.Remember
+			if env[i].OutputReadError != "" {
+				outputReadErrs = append(outputReadErrs, env[i].CheckID+": "+env[i].OutputReadError)
+			}
 			if env[i].Detail == "" && env[i].LogRef == "" && env[i].LogPath == "" && errTail != "" {
 				c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
 				if c.Outcome == checkresult.Unavailable || (c.Outcome == checkresult.Unknown && (c.Detail == checkresult.DetailError || c.Detail == checkresult.DetailStalled)) {
 					env[i].Detail = errTail
 				}
 			}
+		}
+		if len(outputReadErrs) > 0 {
+			HeavySideDutyReport(ctx, "watchdog-output", strings.Join(outputReadErrs, "; "))
+		} else {
+			HeavySideDutyReport(ctx, "watchdog-output", "")
 		}
 		result = append(result, env...)
 		if only != "" {
@@ -434,14 +444,20 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	// The program's whole output goes to a file under the proof's log directory for
 	// this commit, so a failure that cannot be reproduced still leaves something to read.
 	logPath := LegacyLogPath(ctx, cfg.LaneRoot, dir, only)
+	logFailed := false
 	if logPath != "" {
-		if logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		if logFile, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o644); openErr == nil {
 			defer logFile.Close()
 			cmd.Stdout = logFile
 			cmd.Stderr = io.MultiWriter(logFile, &stderr)
 		} else {
+			logFailed = true
+			HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("could not open heavy log %s: %v", logPath, openErr))
 			logPath = ""
 		}
+	} else if cfg.LaneRoot != "" {
+		logFailed = true
+		HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("could not resolve or create heavy log directory under %s", cfg.LaneRoot))
 	}
 	stopReplayWatch := StartHeavyReplayProgressWatcher(ctx, replayProgressPath, only)
 	stopLogWatch := func() {}
@@ -476,6 +492,9 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		kept := LegacyKeptLog(logPath, verdict)
 		if exitClassified.Outcome == checkresult.Fail && kept == "" {
 			HeavyProgressReport(ctx, "loop: heavy DEFECT: the replay of legacy check %s failed and left no output\n", only)
+			HeavySideDutyReport(ctx, "heavy-log", fmt.Sprintf("replay of legacy check %s failed and left no output", only))
+		} else if !logFailed {
+			HeavySideDutyReport(ctx, "heavy-log", "")
 		}
 		return []HeavyCheck{{CheckID: only, Result: verdict, Detail: stderr.String(), LogPath: kept}}, nil
 	}

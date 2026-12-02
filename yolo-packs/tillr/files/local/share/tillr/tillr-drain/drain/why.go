@@ -1565,6 +1565,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		return answer, readFailure(err)
 	}
 	if tick.StorePath != "" {
+		if sideFallbacks, sideErr := alarms.ReadSideDutyFallbacks(tick.StorePath); sideErr == nil {
+			answer.Alarms = append(answer.Alarms, sideFallbacks...)
+		}
 		if !lookedForLoop {
 			runningLoop, err = findLiveLoopSession(r, tick.StorePath, at)
 			if err != nil && !errors.Is(err, ErrLoopPresenceUnknown) {

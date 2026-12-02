@@ -183,6 +183,7 @@ func runGateProgram(program GateProgram, root, logDir string) gateRun {
 	out.check.CPUTimeMS = state.previous.CPUTimeMS
 	out.check.CPUSource = state.previous.CPUSource
 	out.check.LastOutputLine = state.previous.LastLine
+	out.check.OutputReadError = state.OutputReadError
 	out.check.SilentSamples = state.SilentSamples
 	out.check.WatchdogUnavailable = state.Unavailable
 	triage.flush()

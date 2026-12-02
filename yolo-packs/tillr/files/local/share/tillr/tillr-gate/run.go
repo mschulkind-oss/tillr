@@ -99,6 +99,7 @@ type VerdictCheck struct {
 	StartUnixNano       int64  `json:"start_unix_nano,omitempty"`
 	EndUnixNano         int64  `json:"end_unix_nano,omitempty"`
 	LastOutputLine      string `json:"last_output_line,omitempty"`
+	OutputReadError     string `json:"output_read_error,omitempty"`
 	CPUTimeMS           int64  `json:"cpu_time_ms"`
 	CPUSource           string `json:"cpu_source,omitempty"`
 	SilentSamples       int    `json:"silent_samples,omitempty"`
@@ -657,6 +658,7 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	outcome.CPUTimeMS = state.previous.CPUTimeMS
 	outcome.CPUSource = state.previous.CPUSource
 	outcome.LastOutputLine = state.previous.LastLine
+	outcome.OutputReadError = state.OutputReadError
 	outcome.SilentSamples = state.SilentSamples
 	outcome.WatchdogUnavailable = state.Unavailable
 	if evidencePath != "" {

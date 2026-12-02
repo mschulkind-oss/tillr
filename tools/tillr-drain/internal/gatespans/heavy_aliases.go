@@ -35,6 +35,7 @@ type (
 	HeavyUnownedKey        = heavyrun.HeavyUnownedKey
 	HeavyInverseKey        = heavyrun.HeavyInverseKey
 	HeavyProgressReportKey = heavyrun.HeavyProgressReportKey
+	HeavySideDutyKey       = heavyrun.HeavySideDutyKey
 	HeavyCheckEndedKey     = heavyrun.HeavyCheckEndedKey
 	HeavyOwnershipKey      = heavyrun.HeavyOwnershipKey
 	HeavyOwnership         = heavyrun.HeavyOwnership
@@ -55,6 +56,7 @@ var (
 	AcquireLoopLock                   = heavyrun.AcquireLoopLock
 	CleanupLost                       = heavyrun.CleanupLost
 	HeavyProgressReport               = heavyrun.HeavyProgressReport
+	HeavySideDutyReport               = heavyrun.HeavySideDutyReport
 	HeavyCheckEnded                   = heavyrun.HeavyCheckEnded
 	ReuseHeavyCheck                   = heavyrun.ReuseHeavyCheck
 	SaveHeavyCheck                    = heavyrun.SaveHeavyCheck

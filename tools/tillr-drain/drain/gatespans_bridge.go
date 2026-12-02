@@ -77,6 +77,7 @@ type (
 	heavyUnownedKey        = gatespans.HeavyUnownedKey
 	heavyInverseKey        = gatespans.HeavyInverseKey
 	heavyProgressReportKey = gatespans.HeavyProgressReportKey
+	heavySideDutyKey       = gatespans.HeavySideDutyKey
 	heavyCheckEndedKey     = gatespans.HeavyCheckEndedKey
 	heavyOwnershipKey      = gatespans.HeavyOwnershipKey
 	heavyOwnership         = gatespans.HeavyOwnership

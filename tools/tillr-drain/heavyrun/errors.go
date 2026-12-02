@@ -163,6 +163,17 @@ func HeavyProgressReport(ctx context.Context, format string, args ...any) {
 	}
 }
 
+// HeavySideDutyKey carries a callback func(duty, detail string) into the heavy judge
+// so auxiliary log failures raise a standing alarm without discarding the judgment.
+// An empty detail clears the named duty's alarm.
+type HeavySideDutyKey struct{}
+
+func HeavySideDutyReport(ctx context.Context, duty, detail string) {
+	if report, ok := ctx.Value(HeavySideDutyKey{}).(func(string, string)); ok && report != nil {
+		report(duty, detail)
+	}
+}
+
 type HeavyCheckEndedKey struct{}
 
 // HeavyCheckEnded reports one check of a whole-tier judge the moment it ends, so a red

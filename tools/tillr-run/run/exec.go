@@ -503,6 +503,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, Internalf("clearing prior extension-set record: %v", err)
 	}
+	sideDutyDir := filepath.Join(durableDir, "side-duties")
+	if err := os.RemoveAll(sideDutyDir); err != nil {
+		logFile.Close()
+		return record.Envelope{}, Internalf("clearing prior side-duty records: %v", err)
+	}
 	env = withoutEnv(env, "TILLR_PI_AGENT_DIRS_DIR")
 	if hasAgentDirsDir {
 		env = append(env, "TILLR_PI_AGENT_DIRS_DIR="+agentDirsDir)
@@ -573,6 +578,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		"TILLR_RESUME_PROMPT_FILE="+prompt,
 		"TILLR_PAUSE_REQUEST="+pausePath,
 		"TILLR_HARNESS_RECORD_FILE="+harnessPath,
+		"TILLR_SIDE_DUTY_DIR="+sideDutyDir,
 		"TILLR_PROGRESS_FILE="+filepath.Join(durableDir, "progress"),
 		"TILLR_CHILD_SESSIONS_ROOT="+filepath.Join(durableDir, "pi-subagents"),
 		"TILLR_CHILD_SESSIONS_MARKER="+filepath.Join(durableDir, "child-sessions-recorded"),
@@ -932,7 +938,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	payload.StartedAt = startedAt.Format(time.RFC3339)
 	payload.FinishedAt = finishedAt.Format(time.RFC3339)
-	if rawHarness, err := os.ReadFile(harnessPath); err == nil {
+	rawHarness, harnessErr := os.ReadFile(harnessPath)
+	if harnessErr == nil {
 		payload.Harness = strings.TrimSpace(string(rawHarness))
 	}
 	// The spend is read after the process is done and before the record is written, so
@@ -955,22 +962,27 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// Keep a pinned copy beside the run's log (outside scratch so it survives scratch
 	// deletion) for settlement and history, and the conventional copy the lane driver
 	// reads. Never attach a report left by a previous extraction.
-	if body, err := os.ReadFile(reportPath); err == nil {
+	reportBody, reportErr := os.ReadFile(reportPath)
+	if reportErr == nil {
 		pinnedReportPath := filepath.Join(artifactDir, req.RunID+".report.md")
-		if err := os.WriteFile(pinnedReportPath, body, 0o644); err != nil {
+		if err := os.WriteFile(pinnedReportPath, reportBody, 0o644); err != nil {
 			return record.Envelope{}, Internalf("writing the run report: %v", err)
 		}
 		payload.ArtifactRefs = append(payload.ArtifactRefs, ArtifactRef{Kind: "report", Ref: pinnedReportPath})
-		if err := os.WriteFile(filepath.Join(artifactDir, "report.md"), body, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(artifactDir, "report.md"), reportBody, 0o644); err != nil {
 			return record.Envelope{}, Internalf("writing the lane report: %v", err)
 		}
 	}
-	if rawExtSet, err := os.ReadFile(extSetPath); err == nil {
+	rawExtSet, extSetErr := os.ReadFile(extSetPath)
+	if extSetErr == nil {
 		payload.ExtensionSet = strings.TrimSpace(string(rawExtSet))
 	}
 	stored, terminalErr := writeTerminal(writeCtx, s, payload, finishedAt, note)
 	if terminalErr != nil {
 		return stored, terminalErr
+	}
+	if s != nil {
+		recordRunSideDuties(writeCtx, s, finishedAt, req.Backend, payload.State, sideDutyDir, payload.Usage, note, reportBody, harnessErr, extSetErr)
 	}
 	return stored, pauseErr
 }

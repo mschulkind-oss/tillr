@@ -339,15 +339,30 @@ pi_prepare_harness_env() {
             . "$_yolo_entry_dir/provider-keys/pi.sh"
         fi
         unset _yolo_entry_dir
-        if [ -z "${NODE_COMPILE_CACHE:-}" ] && mkdir -p "$HOME/.local/state/yolo/compile-cache/node" 2>/dev/null; then
-            NODE_COMPILE_CACHE="$HOME/.local/state/yolo/compile-cache/node"
-            export NODE_COMPILE_CACHE
+        if [ -z "${NODE_COMPILE_CACHE:-}" ]; then
+            _cache_dir="$HOME/.local/state/yolo/compile-cache/node"
+            if _cache_err=$(mkdir -p -- "$_cache_dir" 2>&1); then
+                NODE_COMPILE_CACHE="$_cache_dir"
+                export NODE_COMPILE_CACHE
+            elif command -v record_side_duty_failure >/dev/null 2>&1; then
+                record_side_duty_failure "compile-cache" "mkdir $_cache_dir failed: ${_cache_err:-permission or io error}"
+            else
+                printf 'tillr-run: side-duty compile-cache failed: mkdir %s: %s\n' "$_cache_dir" "${_cache_err:-error}" >&2
+            fi
+            unset _cache_dir _cache_err
         fi
         PI_SUBAGENT_PI_BINARY=$PI_HARNESS_BIN
         export PI_SUBAGENT_PI_BINARY
     fi
     if [ -n "${TILLR_HARNESS_RECORD_FILE:-}" ]; then
-        printf '%s\n' "$PI_HARNESS_RECORD" > "$TILLR_HARNESS_RECORD_FILE" 2>/dev/null || true
+        if ! _harness_err=$((printf '%s\n' "$PI_HARNESS_RECORD" > "$TILLR_HARNESS_RECORD_FILE") 2>&1); then
+            if command -v record_side_duty_failure >/dev/null 2>&1; then
+                record_side_duty_failure "harness-record" "writing $TILLR_HARNESS_RECORD_FILE failed: ${_harness_err:-write error}"
+            else
+                printf 'tillr-run: side-duty harness-record failed: writing %s: %s\n' "$TILLR_HARNESS_RECORD_FILE" "${_harness_err:-error}" >&2
+            fi
+        fi
+        unset _harness_err
     fi
     unset TILLR_PI_BUILDS_DIR TILLR_HARNESS_RECORD_FILE
 }

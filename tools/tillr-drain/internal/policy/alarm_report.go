@@ -54,6 +54,22 @@ func ReportAlarms(ctx context.Context, storePath string, at time.Time, currentPo
 			active = append(active, *fallback)
 		}
 	}
+	if sideFallbacks, sideErr := alarms.ReadSideDutyFallbacks(storePath); sideErr != nil {
+		reportf("loop: could not read side-duty alarm file: %v\n", sideErr)
+	} else {
+		for _, fb := range sideFallbacks {
+			found := false
+			for _, a := range active {
+				if a.Key() == fb.Key() {
+					found = true
+					break
+				}
+			}
+			if !found {
+				active = append(active, fb)
+			}
+		}
+	}
 	if err == nil || len(active) > 0 {
 		ReportAlarmChanges(active, reported, reportf)
 	}

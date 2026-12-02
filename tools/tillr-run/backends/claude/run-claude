@@ -142,14 +142,25 @@ shim=
 if trace_parent=$(cd -- "$SELF_DIR/../../../tillr-trace" 2>/dev/null && pwd -P); then
     shim=$trace_parent/bash-shim.sh
 fi
-if [ -n "$trace_dir" ] && [ -r "$shim" ] && mkdir -p -- "$trace_dir" 2>/dev/null && [ -w "$trace_dir" ]; then
-    TILLR_TRACE_DIR=$trace_dir
-    BASH_ENV=$shim
-    export TILLR_TRACE_DIR BASH_ENV
-    if [ -n "$repo_root" ]; then
-        TILLR_REPO_ROOT=$repo_root
-        export TILLR_REPO_ROOT
+if [ -n "$trace_dir" ]; then
+    if [ -z "$shim" ] || [ ! -r "$shim" ]; then
+        record_side_duty_failure "shell-trace" "trace shim ${shim:-<unset>} is missing or unreadable"
+    elif ! _trace_err=$(mkdir -p -- "$trace_dir" 2>&1); then
+        record_side_duty_failure "shell-trace" "could not create trace dir $trace_dir: $_trace_err"
+    elif [ ! -w "$trace_dir" ]; then
+        record_side_duty_failure "shell-trace" "trace dir $trace_dir is not writable"
+    else
+        TILLR_TRACE_DIR=$trace_dir
+        BASH_ENV=$shim
+        export TILLR_TRACE_DIR BASH_ENV
+        if [ -n "$repo_root" ]; then
+            TILLR_REPO_ROOT=$repo_root
+            export TILLR_REPO_ROOT
+        fi
     fi
+    unset _trace_err
+elif [ -n "${TILLR_RUN_ID:-}" ] && [ -z "$repo_root" ]; then
+    record_side_duty_failure "shell-trace" "TILLR_RUN_ID is set but repo root could not be resolved for trace dir"
 fi
 
 # The lane markers, exactly as run-pi exports them, so an extension or hook can tell a

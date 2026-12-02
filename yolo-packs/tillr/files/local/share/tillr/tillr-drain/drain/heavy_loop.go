@@ -74,6 +74,13 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 	}
 	// A heavy goroutine never owns its caller's mechanical-step place.
 	heavyCtx = context.WithValue(heavyCtx, restartMechanicalKey{}, nil)
+	heavyCtx = context.WithValue(heavyCtx, heavySideDutyKey{}, func(duty, detail string) {
+		if detail == "" {
+			l.clearSideDutyFailure(heavyCtx, duty)
+			return
+		}
+		l.recordSideDutyFailure(heavyCtx, duty, detail)
+	})
 	l.heavyWG.Add(1)
 	go func() {
 		defer l.heavyWG.Done()
@@ -302,11 +309,13 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 	landings, countErr := heavy.Landings(ctx, l.cfg.Root, l.cfg.Store, run.BaseSHA, run.TipSHA)
 	if countErr != nil {
 		l.reportf("loop: landings per heavy run=unavailable: %v\n", countErr)
+		l.recordSideDutyFailure(ctx, "heavy-landing-count", fmt.Sprintf("heavy landing count unavailable for %s..%s: %v", shortSHA(run.BaseSHA), shortSHA(run.TipSHA), countErr))
 	} else {
 		l.heavyMu.Lock()
 		l.heavyLandingCounts = append(l.heavyLandingCounts, len(landings))
 		l.heavyMu.Unlock()
 		l.reportf("loop: heavy %s landings per heavy run=%d\n", shortSHA(run.TipSHA), len(landings))
+		l.clearSideDutyFailure(ctx, "heavy-landing-count")
 	}
 	for _, check := range run.Checks {
 		if check.OverBudgetMS > 0 {
@@ -536,6 +545,7 @@ func (l *Loop) heavyCheckLogs(tip string, checks []HeavyCheck) map[string]string
 		}
 		if err != nil {
 			l.reportf("loop: could not keep heavy output for %s: %v\n", check.CheckID, err)
+			l.recordSideDutyFailure(context.Background(), "heavy-log", fmt.Sprintf("could not keep heavy output for %s: %v", check.CheckID, err))
 		}
 	}
 	return logs

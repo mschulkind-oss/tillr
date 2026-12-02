@@ -164,6 +164,28 @@ type rollFailedFact struct {
 	Ts     int64  `json:"ts,omitempty"`
 }
 
+type rollSideDutyAlarm struct {
+	Duty   string `json:"duty"`
+	Commit string `json:"commit"`
+	Step   string `json:"step"`
+	Detail string `json:"detail"`
+	Error  string `json:"error"`
+	Ts     int64  `json:"ts"`
+}
+
+func writeAlarmFile(store, suffix string, body []byte) error {
+	tmpDir, err := os.MkdirTemp(filepath.Dir(store), ".roll-alarm-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmpDir)
+	alarmPath := filepath.Join(tmpDir, "alarm.json")
+	if err := os.WriteFile(alarmPath, body, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(alarmPath, store+suffix)
+}
+
 // RecordFailure appends a drain.roll-failed event to the store (best effort).
 func RecordFailure(store, commit, step, detail string, stderr io.Writer) {
 	if stderr == nil {
@@ -201,22 +223,30 @@ func RecordFailure(store, commit, step, detail string, stderr io.Writer) {
 				fmt.Fprintf(stderr, "tillr-roll: could not save the store roll alarm: %v; mover: operator\n", mErr)
 				return
 			}
-			tmpDir, mkErr := os.MkdirTemp(filepath.Dir(store), ".roll-alarm-")
-			if mkErr != nil {
-				fmt.Fprintf(stderr, "tillr-roll: could not save the store roll alarm: %v; mover: operator\n", mkErr)
-				return
-			}
-			defer os.RemoveAll(tmpDir)
-			alarmPath := filepath.Join(tmpDir, "alarm.json")
-			if wErr := os.WriteFile(alarmPath, alarmBytes, 0o644); wErr != nil {
+			if wErr := writeAlarmFile(store, ".roll-alarm.json", alarmBytes); wErr != nil {
 				fmt.Fprintf(stderr, "tillr-roll: could not save the store roll alarm: %v; mover: operator\n", wErr)
-				return
 			}
-			if rErr := os.Rename(alarmPath, store+".roll-alarm.json"); rErr != nil {
-				fmt.Fprintf(stderr, "tillr-roll: could not save the store roll alarm: %v; mover: operator\n", rErr)
-			}
+			return
 		}
+		sideAlarm := rollSideDutyAlarm{
+			Duty:   "roll-failure-record",
+			Commit: commit,
+			Step:   step,
+			Detail: fact.Detail,
+			Error:  err.Error(),
+			Ts:     at,
+		}
+		sideBytes, mErr := json.Marshal(sideAlarm)
+		if mErr != nil {
+			fmt.Fprintf(stderr, "tillr-roll: could not save the roll side-duty alarm: %v\n", mErr)
+			return
+		}
+		if wErr := writeAlarmFile(store, ".roll-side-duty-alarm.json", sideBytes); wErr != nil {
+			fmt.Fprintf(stderr, "tillr-roll: could not save the roll side-duty alarm: %v\n", wErr)
+		}
+		return
 	}
+	_ = os.Remove(store + ".roll-side-duty-alarm.json")
 }
 
 func insertRollFailed(store string, at int64, commit, payload string) error {

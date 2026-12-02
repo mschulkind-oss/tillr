@@ -71,7 +71,8 @@ type HeavyCheck struct {
 	Memory      string `json:"memory,omitempty"`
 	UnboundPath string `json:"unbound_path,omitempty"`
 	// GoTimedOut prevents replay of a test that timed out or deadlocked, or its suite.
-	GoTimedOut bool `json:"go_timed_out,omitempty"`
+	GoTimedOut      bool   `json:"go_timed_out,omitempty"`
+	OutputReadError string `json:"output_read_error,omitempty"`
 	// RevertedBy is the trunk commit that reverted FirstRedLanding automatically, and
 	// RevertRefused is why the automatic revert ended "not possible" so a fixer was filed
 	// instead (docs/reference/gate.md#a-red-proof, graph design OQ-GP1). Both are empty when the

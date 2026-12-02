@@ -30,7 +30,7 @@ const (
 )
 
 func init() {
-	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, baseAdvancedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
+	for _, kind := range []string{judgeRequestKind, judgeLandedKind, verifyTriageResetKind, "drain.graph-completed", nodeOutputAcceptedKind, RevertKind, callOffered, callAnswered, callLanded, callDelivered, callClosed, endingCapabilitiesKind, piFeaturesKind, splitClosingStartedKind, splitClosingFindingKind, splitClosingRefusedKind, splitClosingHeldKind} {
 		if err := event.Register(kind, Utility); err != nil {
 			panic(err)
 		}
@@ -605,8 +605,38 @@ func (s *ProcessSteps) recordGateJudgment(ctx context.Context, candidate Candida
 	if err != nil {
 		return err
 	}
-	return appendJudgmentWithSpans(ctx, s.Store, GateVerdictKind, "run", candidate.RunID,
-		verdictPayload, at, spans, judgment.FirstStallHold)
+	if err := appendJudgmentWithSpans(ctx, s.Store, GateVerdictKind, "run", candidate.RunID,
+		verdictPayload, at, spans, judgment.FirstStallHold); err != nil {
+		return err
+	}
+	if s.Store != "" {
+		if spansState != GateSpansRead {
+			_ = recordSideDutyEvent(ctx, s.Store, at, "gate-spans",
+				fmt.Sprintf("gate spans %s for run %s (verdict %s)", spansState, candidate.RunID, verdictID), true)
+		} else {
+			_ = recordSideDutyEvent(ctx, s.Store, at, "gate-spans", "", false)
+		}
+		var parsed struct {
+			Checks []struct {
+				CheckID         string `json:"check_id"`
+				OutputReadError string `json:"output_read_error"`
+			} `json:"checks"`
+		}
+		if json.Unmarshal(verdictPayload, &parsed) == nil {
+			var errs []string
+			for _, c := range parsed.Checks {
+				if c.OutputReadError != "" {
+					errs = append(errs, c.CheckID+": "+c.OutputReadError)
+				}
+			}
+			if len(errs) > 0 {
+				_ = recordSideDutyEvent(ctx, s.Store, at, "watchdog-output", strings.Join(errs, "; "), true)
+			} else if len(parsed.Checks) > 0 {
+				_ = recordSideDutyEvent(ctx, s.Store, at, "watchdog-output", "", false)
+			}
+		}
+	}
+	return nil
 }
 
 // appendJudgmentWithSpans appends one judgment event and inserts its gate spans in the

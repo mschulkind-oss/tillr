@@ -453,6 +453,34 @@ func TestMissingKernelCounterNeverUsesSnapshots(t *testing.T) {
 	}
 }
 
+func TestWatchdogOutputTailReadErrorRecordsSideDuty(t *testing.T) {
+	p := filepath.Join(scratch(t, "watchdog-output-err"), "out.log")
+	if err := os.WriteFile(p, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wonly, err := os.OpenFile(p, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wonly.Close()
+
+	sample, err := sampleOutput(wonly, 1000, nil)
+	if err != nil {
+		t.Fatalf("sampleOutput returned error %v, want nil (keep check work)", err)
+	}
+	if !strings.Contains(sample.OutputReadError, "reading check output tail:") {
+		t.Fatalf("OutputReadError = %q, want reading check output tail error", sample.OutputReadError)
+	}
+	var state watchdogState
+	state.observe(sample, nil)
+	if state.Unavailable != "" {
+		t.Fatalf("Unavailable = %q, want empty", state.Unavailable)
+	}
+	if state.OutputReadError != sample.OutputReadError {
+		t.Fatalf("state.OutputReadError = %q, want %q", state.OutputReadError, sample.OutputReadError)
+	}
+}
+
 func TestStallDetectorConfig(t *testing.T) {
 	t.Run("defaults_to_process_accounting_when_unset", func(t *testing.T) {
 		t.Setenv(stallDetectorEnv, "")

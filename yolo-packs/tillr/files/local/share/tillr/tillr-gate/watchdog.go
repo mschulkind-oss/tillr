@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,6 +71,7 @@ type watchSample struct {
 	LastLine         string
 	CPUSource        string
 	CPUChanged       bool // read-only process samples saw runtime or membership change
+	OutputReadError  string
 }
 
 func (s watchSample) cpuProgress() uint64 {
@@ -80,13 +82,17 @@ func (s watchSample) cpuProgress() uint64 {
 }
 
 type watchdogState struct {
-	previous      watchSample
-	initialized   bool
-	SilentSamples int
-	Unavailable   string
+	previous        watchSample
+	initialized     bool
+	SilentSamples   int
+	Unavailable     string
+	OutputReadError string
 }
 
 func (s *watchdogState) observe(sample watchSample, err error) bool {
+	if sample.OutputReadError != "" && s.OutputReadError == "" {
+		s.OutputReadError = sample.OutputReadError
+	}
 	if s.Unavailable != "" {
 		return false
 	}
@@ -227,7 +233,10 @@ func sampleOutput(log *os.File, cpuNS uint64, cpuError error) (watchSample, erro
 	if offset < 0 {
 		offset = 0
 	}
-	n, _ := log.ReadAt(tail, offset)
+	n, readErr := log.ReadAt(tail, offset)
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		sample.OutputReadError = fmt.Sprintf("reading check output tail: %v", readErr)
+	}
 	lines := strings.Split(strings.TrimRight(string(tail[:n]), "\n"), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		if !strings.HasPrefix(lines[i], "watchdog CPU source: ") {

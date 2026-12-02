@@ -2351,18 +2351,25 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	var stderr stderrTail
 	cmd.Stderr = &stderr
 	rollingLog := ""
+	rollingLogErr := ""
 	if s.LaneRoot != "" && tipSHA != "" {
 		logDir := filepath.Join(s.LaneRoot, ".rolling", "logs", tipSHA)
-		if os.MkdirAll(logDir, 0o755) == nil {
+		if mkErr := os.MkdirAll(logDir, 0o755); mkErr == nil {
 			rollingLog = filepath.Join(logDir, "rolling.log")
 			if logFile, openErr := os.OpenFile(rollingLog, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o644); openErr == nil {
 				defer logFile.Close()
 				cmd.Stdout = logFile
 				cmd.Stderr = io.MultiWriter(logFile, &stderr)
 			} else {
+				rollingLogErr = fmt.Sprintf("could not open rolling log %s: %v", rollingLog, openErr)
 				rollingLog = ""
 			}
+		} else {
+			rollingLogErr = fmt.Sprintf("could not create rolling log dir %s: %v", logDir, mkErr)
 		}
+	}
+	if rollingLogErr != "" {
+		_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", rollingLogErr, true)
 	}
 	runErr := runOwnedHeavy(ctx, cmd, "legacy")
 	if ctx.Err() != nil {
@@ -2386,6 +2393,9 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	switch {
 	case classified.Outcome == checkresult.Pass:
+		if rollingLogErr == "" && rollingLog != "" {
+			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", "", false)
+		}
 		return RollingOutcome{Green: true, Known: true, ExitCode: exitNum, Coverage: coverage}, nil
 	case classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled:
 		stalled, watches, err := readMatchingSpansWithClassifier(spans, checkresult.Unknown, checkresult.DetailStalled, declared, s.ClassifyCheck)
@@ -2404,6 +2414,7 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 				Detail: "it named no failing check. " + stderr.String()}, nil
 		}
 		var checkLogs map[string]string
+		var missingLogs []string
 		if s.LaneRoot != "" && tipSHA != "" {
 			logDir := filepath.Join(s.LaneRoot, ".rolling", "logs", tipSHA)
 			perCheck := extractForkCheckLogs(ctx, dir, tipSHA, spans, rollingLog, "", logDir)
@@ -2418,8 +2429,15 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 						checkLogs = map[string]string{}
 					}
 					checkLogs[id] = ref
+				} else {
+					missingLogs = append(missingLogs, id)
 				}
 			}
+		}
+		if len(missingLogs) > 0 {
+			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", fmt.Sprintf("rolling checks failed with no log output: %s", strings.Join(missingLogs, ", ")), true)
+		} else if rollingLogErr == "" && rollingLog != "" {
+			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", "", false)
 		}
 		return RollingOutcome{Green: false, Known: true, ExitCode: exitNum, FailingChecks: failing, CheckWatches: watches, CheckLogs: checkLogs, Coverage: coverage}, nil
 	default:

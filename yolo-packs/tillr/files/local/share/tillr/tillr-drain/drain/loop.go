@@ -1025,7 +1025,7 @@ func NewLoop(cfg LoopConfig) (*Loop, error) {
 	if err := CheckTrunkBranchStore(context.Background(), cfg.Store, cfg.TrunkBranch); err != nil {
 		return nil, err
 	}
-	buildStamp := ReadBuildStamp()
+	buildStamp := readBuildStamp()
 	if buildStamp.Digest == "" {
 		return nil, Externalf("loop startup refused: executable digest is unavailable")
 	}
@@ -1334,8 +1334,17 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	// cannot withhold work that the planner would otherwise dispatch.
 	if window, err := spend.Read(ctx, l.cfg.Store, l.cfg.Now()); err != nil {
 		l.reportf("loop: spend, last 24h: unavailable: %v\n", err)
+		l.recordSideDutyFailure(ctx, "spend-report", fmt.Sprintf("loop 24h spend report unavailable: %v", err))
 	} else {
 		l.reportf("loop: %s\n", window)
+		l.clearSideDutyFailure(ctx, "spend-report")
+	}
+	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") || buildStampTestCheck {
+		if missing := l.build.MissingMetadata(); len(missing) > 0 {
+			l.recordSideDutyFailure(ctx, "build-metadata", fmt.Sprintf("build stamp missing metadata: %s", strings.Join(missing, ", ")))
+		} else {
+			l.clearSideDutyFailure(ctx, "build-metadata")
+		}
 	}
 	if err := l.startDefinition(ctx); err != nil {
 		return faultResult(result, err)
@@ -3940,10 +3949,6 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA)}
 	}
 	target := l.laneTarget(lane)
-	rebasedFromHead, rbErr := l.settleRebasedBase(ctx, lane, request.ItemID, request.RunID, mainSHA, at)
-	if rbErr != nil {
-		return laneOutcome{err: rbErr}
-	}
 	baseSHA := l.settleBase(lane, mainSHA)
 	baseRef := l.lanePatchRef(lane)
 	headSHA, err := l.revParse(ctx, target, "HEAD")
@@ -4127,7 +4132,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
-		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, RebasedFromHead: rebasedFromHead,
+		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
 		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {

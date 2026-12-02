@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -380,6 +381,67 @@ WHERE kind = ?
 			ObjectID:   &id,
 			At:         l.cfg.Now().UTC(),
 			Payload:    []byte("{}"),
+		})
+		return err
+	})
+}
+
+func (l *Loop) recordSideDutyFailure(ctx context.Context, duty, detail string) {
+	if err := recordSideDutyEvent(ctx, l.cfg.Store, l.cfg.Now().UTC(), duty, detail, true); err != nil {
+		l.reportf("loop: could not record side-duty %s alarm: %v\n", duty, err)
+	}
+}
+
+func (l *Loop) clearSideDutyFailure(ctx context.Context, duty string) {
+	_ = recordSideDutyEvent(ctx, l.cfg.Store, l.cfg.Now().UTC(), duty, "", false)
+}
+
+func recordSideDutyEvent(ctx context.Context, storePath string, at time.Time, duty, detail string, failed bool) error {
+	if storePath == "" || duty == "" {
+		return nil
+	}
+	s, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error {
+		var activeDetail string
+		err := tx.Reader().QueryRow(`SELECT coalesce(json_extract(payload,'$.detail'), '')
+FROM events
+WHERE kind = ? AND coalesce(object_id, '') = ?
+ AND seq > COALESCE((
+   SELECT MAX(c.seq) FROM events c
+   WHERE c.kind = ? AND coalesce(c.object_id, '') = ?
+ ), 0)
+ORDER BY seq DESC LIMIT 1`, alarms.SideDutyFailedKind, duty, alarms.SideDutyClearedKind, duty).Scan(&activeDetail)
+		active := err == nil
+		if !failed {
+			if !active {
+				return nil
+			}
+			_, err = tx.Append(event.Event{
+				Kind:       alarms.SideDutyClearedKind,
+				ObjectType: "duty",
+				ObjectID:   &duty,
+				At:         at,
+				Payload:    []byte("{}"),
+			})
+			return err
+		}
+		if active && activeDetail == detail {
+			return nil
+		}
+		payload, err := json.Marshal(map[string]any{"duty": duty, "detail": detail})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(event.Event{
+			Kind:       alarms.SideDutyFailedKind,
+			ObjectType: "duty",
+			ObjectID:   &duty,
+			At:         at,
+			Payload:    payload,
 		})
 		return err
 	})

@@ -16,8 +16,7 @@
 `tillr-run` executes one run request to a terminal run record under a caller-named lane
 root, and reads the lane and run state back. `exec` is the run itself; `request` builds the
 request; `pause` requests a restart interruption; `lanes`, `status` and `release` inspect
-and clean up what a tick left behind; `lane-rebase` rebases an active lane onto an
-authorized `<lane>/trunk-green.json` target and records `rebased-base.json`. `copied-usage` detects repeated usage pairs;
+and clean up what a tick left behind. `copied-usage` detects repeated usage pairs;
 `mark-copied-usage` corrects one run whose usage came from an earlier run. Four Pi
 adapter helper faces — `pi-build-agent-dir`, `pi-stop-at-gap`, `pi-compact`, and
 `pi-landing-call-held` — back the Pi adapter and drain compaction. `native-agent` backs
@@ -74,7 +73,6 @@ the shared adapter, brief, report, and policy contract is
 ```sh
 tillr-run exec
 tillr-run lanes
-tillr-run lane-rebase
 tillr-run wall <seconds> -- <program> [args...]
 ```
 
@@ -184,6 +182,7 @@ TILLR_EVIDENCE_FILE       Only when the drain staged a snapshot: the path of evi
 TILLR_CHILD_SESSIONS_ROOT Always: the pi-subagents directory in this run's scratch directory, where the pi adapter's child sessions are discovered and where the Claude adapter writes the claude-session file naming Claude Code's subagent transcripts.
 TILLR_CHILD_SESSIONS_MARKER Always: the child-sessions-recorded marker path in this run's scratch directory; its content is pi-subagents-v1 or claude-subagents-v1, its presence reports child-session recording, and its absence means not recorded. Each recorded child carries its model, tokens, tool-call count and cost, and the run's spend totals include the known child spend.
 TILLR_HARNESS_RECORD_FILE Always: the harness-record file in this run's scratch directory; an adapter writes one line naming the chosen binary, recorded on runs.harness.
+TILLR_SIDE_DUTY_DIR       Always: the side-duties directory in this run's scratch directory; an adapter appends non-fatal auxiliary duty failures (`duty\tdetail`) to `failures.tsv` so `tillr-run exec` raises a standing alarm without discarding finished work.
 TILLR_PI_BUILDS_DIR       When set on the caller or when the caller's scratch directory is set: the shared pi-builds directory snapshotted before per-run scratch isolation; otherwise unset, and the Pi adapter refuses in a series checkout rather than defaulting to a scratch or repository path.
 TILLR_READ_ONLY_GROUP     Only when read_only_group is nonempty: the group sharing a lane lease; otherwise unset.
 TILLR_PI_AGENT_DIRS_DIR   When set in the caller's environment or derivable from the caller's durable directory: the shared directory holding content-keyed trunk Pi agent directories; otherwise unset, and the Pi adapter and `pi-build-agent-dir` refuse `agent directories root not set`.

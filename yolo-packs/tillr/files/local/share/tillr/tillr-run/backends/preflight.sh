@@ -181,3 +181,16 @@ resolve_target() {
 lane_path() {
     printf '%s/%s' "$(dirname -- "$1")" "$2"
 }
+
+# record_side_duty_failure <duty> <detail> -- records an auxiliary side-duty failure
+# without aborting the worker run, so finished work is kept and a standing alarm is raised.
+record_side_duty_failure() {
+    _duty=$1
+    _detail=$(printf '%s' "$2" | tr '\t\r\n' '   ')
+    printf 'tillr-run: side-duty %s failed: %s\n' "$_duty" "$_detail" >&2
+    if [ -n "${TILLR_SIDE_DUTY_DIR:-}" ]; then
+        mkdir -p -- "$TILLR_SIDE_DUTY_DIR" 2>/dev/null || true
+        printf '%s\t%s\n' "$_duty" "$_detail" >> "$TILLR_SIDE_DUTY_DIR/failures.tsv" 2>/dev/null || true
+    fi
+    unset _duty _detail
+}
