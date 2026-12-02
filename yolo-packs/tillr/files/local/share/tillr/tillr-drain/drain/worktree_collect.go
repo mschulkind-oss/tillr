@@ -382,8 +382,14 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					})
 					return nil
 				}
-				var state, waitingOn string
-				itemErr := l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				var state, waitingOn, kind string
+				hasKind, _ := hasItemsKindColumn(r)
+				var itemErr error
+				if hasKind {
+					itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, ''), COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn, &kind)
+				} else {
+					itemErr = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				}
 				if itemErr == sql.ErrNoRows {
 					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 						laneID:       ps.lane,
@@ -400,7 +406,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					return itemErr
 				}
 				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
-				if waitReason == "" && finishedState(declaredDef, state) && state != StateLanded {
+				if waitReason == "" && lifecycleFor(declaredDef, kind).IsFinished(state) && state != StateLanded {
 					waitReason = "ended-item"
 				}
 				poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
@@ -457,15 +463,20 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					}
 					return nil
 				}
-				var state, waitingOn string
-				err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				var state, waitingOn, kind string
+				hasKind, _ := hasItemsKindColumn(r)
+				if hasKind {
+					err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, ''), COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn, &kind)
+				} else {
+					err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				}
 				if err == sql.ErrNoRows {
 					return nil // ended/removed item: handled by reclaimEndedItemLanes
 				}
 				if err != nil {
 					return err
 				}
-				if finishedState(declaredDef, state) && state != StateLanded {
+				if lifecycleFor(declaredDef, kind).IsFinished(state) && state != StateLanded {
 					return nil // ended item: handled by reclaimEndedItemLanes
 				}
 
@@ -673,13 +684,17 @@ func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, wai
 	}
 
 	// Check open dependencies on another item.
-	depRows, depErr := l.queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, '') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`, itemID)
+	depKindCol := "''"
+	if hasKind, err := hasItemsKindColumn(r); err == nil && hasKind {
+		depKindCol = "COALESCE(i.kind, '')"
+	}
+	depRows, depErr := l.queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, ''), `+depKindCol+` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`, itemID)
 	if depErr == nil {
 		hasOpenDep := false
 		for depRows.Next() {
-			var depID, depState string
-			if err := depRows.Scan(&depID, &depState); err == nil {
-				if depState == "" || !finishedState(def, depState) {
+			var depID, depState, depKind string
+			if err := depRows.Scan(&depID, &depState, &depKind); err == nil {
+				if depState == "" || !lifecycleFor(def, depKind).IsFinished(depState) {
 					hasOpenDep = true
 				}
 			}

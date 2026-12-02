@@ -82,7 +82,7 @@ func (l *Loop) releaseGeneratedTriage(ctx context.Context) error {
 			if err := rows.Scan(&id, &state); err != nil {
 				return nil, nil, err
 			}
-			if IsGateBudgetItem(id) && !finishedState(def, state) && state != def.Closed {
+			if IsGateBudgetItem(id) && !finishedState(def, state) && !closedState(def, state) {
 				alarms = append(alarms, id)
 			}
 		}

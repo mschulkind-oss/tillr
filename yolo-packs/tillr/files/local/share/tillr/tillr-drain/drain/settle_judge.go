@@ -258,14 +258,14 @@ func (l *Loop) claimSettledCandidateDirect(ctx context.Context, d Decision, timi
 		if err != nil {
 			return readFailure(err)
 		}
-		var itemState string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, d.ItemID).Scan(&itemState); err != nil {
+		itemState, itemKind, err := readItemStateAndKind(r, d.ItemID)
+		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil
 			}
 			return readFailure(err)
 		}
-		if !pendingWorkStateEligible(declared.Parsed, w, itemState) {
+		if !pendingWorkStateEligible(declared.Parsed, w, itemState, itemKind) {
 			return nil
 		}
 		exclByID, err := readExclusiveByID(r)
@@ -394,14 +394,19 @@ func pendingEligibility(work *pendingWork) gateland.Eligibility {
 // Finished items settle as terminal in the planner; ready items advance; blocked
 // items advance only when the pending work carries a block conflict (such as a
 // design answer or conflict-answer@v1 run).
-func pendingWorkStateEligible(d definition.Definition, work *pendingWork, itemState string) bool {
-	if itemState == "" || finishedState(d, itemState) {
+func pendingWorkStateEligible(d definition.Definition, work *pendingWork, itemState string, itemKind ...string) bool {
+	kind := ""
+	if len(itemKind) > 0 {
+		kind = itemKind[0]
+	}
+	lc := lifecycleFor(d, kind)
+	if itemState == "" || lc.IsFinished(itemState) {
 		return false
 	}
-	if itemState == d.Ready {
+	if itemState == lc.Ready {
 		return true
 	}
-	if itemState != d.Blocked || work == nil {
+	if itemState != lc.Blocked || work == nil {
 		return false
 	}
 	return work.Decision.BlockConflict != nil || (work.Candidate != nil && work.Candidate.BlockConflict != nil)
@@ -600,7 +605,8 @@ func (l *Loop) findGateableCandidates(ctx context.Context) ([]gateland.GateCandi
 			if _, faulted := faults[itemID]; faulted {
 				continue
 			}
-			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID]) {
+			_, kind, _ := readItemStateAndKind(r, itemID)
+			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID], kind) {
 				continue
 			}
 			if work.GateStall != nil && !work.GateStall.canRetry(gates) {
@@ -697,14 +703,14 @@ func (l *Loop) claimCandidateGate(ctx context.Context, itemID, runID string, at 
 		if err != nil {
 			return readFailure(err)
 		}
-		var itemState string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState); err != nil {
+		itemState, itemKind, err := readItemStateAndKind(r, itemID)
+		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil
 			}
 			return readFailure(err)
 		}
-		if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
+		if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 			return nil
 		}
 		if policy := l.currentPolicy(); policy != nil {

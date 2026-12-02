@@ -79,7 +79,7 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 	if err != nil {
 		return "", err
 	}
-	if state == declared.Parsed.Closed || state == "closed" {
+	if closedState(declared.Parsed, state) {
 		// Closing a fixer or defect item is the operator's ruling that it no longer stands
 		// in the way (including when its fix was landed by hand): release every item held
 		// behind it on the next pass without an operator retry.
@@ -168,7 +168,7 @@ func (l *Loop) closedBlockerLandedFix(ctx context.Context, r *store.Reader, bloc
 	if err != nil {
 		return "", false, err
 	}
-	if state != declared.Parsed.Closed && state != "closed" {
+	if !closedState(declared.Parsed, state) {
 		return "", false, nil
 	}
 	reason := strings.TrimSpace(closeReason)

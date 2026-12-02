@@ -79,6 +79,7 @@ type WhySplitPart struct {
 type WhyRow struct {
 	Place            int                      `json:"place,omitempty"`
 	ItemID           string                   `json:"item_id"`
+	Kind             string                   `json:"kind,omitempty"`
 	Title            string                   `json:"title"`
 	FiledBy          string                   `json:"filed_by,omitempty"`
 	RequestWords     string                   `json:"request_words,omitempty"`
@@ -516,7 +517,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	var lookedForLoop bool
 	for i, env := range envs {
 		it := items[i]
-		if finishedState(def, it.State) && it.ItemID != namedItem {
+		if lifecycleFor(def, it.Kind).IsFinished(it.State) && it.ItemID != namedItem {
 			continue
 		}
 		var d Decision
@@ -632,8 +633,9 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		}
 		planned := d
+		lc := lifecycleFor(def, it.Kind)
 		var waiting *item.WaitingOn
-		if it.State == def.Blocked {
+		if it.State == lc.Blocked {
 			waiting, _, err = item.ReadWaitingOn(r, it.ItemID)
 			if err != nil {
 				return answer, err
@@ -644,7 +646,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				d = namedWaitHold(def, obstacleHolds[it.ItemID], it.ItemID, *waiting, d.Attempt)
 			}
 		}
-		if d.Action == ActionHold && it.State == def.Blocked && waiting != nil && waiting.Reason == ReasonIcebox {
+		if d.Action == ActionHold && it.State == lc.Blocked && waiting != nil && waiting.Reason == ReasonIcebox {
 			d.Reason = ReasonIcebox
 			if entry, ok := details.iceboxDocs[plannerDocumentKey(tick.Root, it.DesignDoc)]; ok {
 				d.Reason = fmt.Sprintf("icebox: %q in %s", entry.Title, entry.Roadmap)
@@ -661,7 +663,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			}
 		}
 		class, where, mover := whyPresentation(d)
-		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
+		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
 		if d.Reason == ReasonNotDue && d.DueAt != nil {
 			detail := "due " + time.UnixMilli(*d.DueAt).UTC().Format(time.RFC3339)
 			if it.RecurIntervalMs != nil {
@@ -1128,7 +1130,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				}
 				if waiting.Waiter == "owner" {
 					row.Class = "needs you"
-				} else if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok && (states[depID] == def.Closed || states[depID] == "closed") {
+				} else if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok && closedState(def, states[depID]) {
 					row.Class = "needs you"
 					row.Why = depID + " closed without landing"
 					if strings.TrimSpace(waiting.Reason) != "" {

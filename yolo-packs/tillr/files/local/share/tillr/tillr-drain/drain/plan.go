@@ -293,6 +293,7 @@ type itemRow struct {
 	WorkflowArgs map[string]any
 	Command      *WorkflowStage
 	ItemID       string
+	Kind         string
 	Title        string
 	State        string
 	Rank         string
@@ -608,7 +609,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	readyRows := make([]itemRow, 0)
 	for _, row := range items {
-		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != def.Ready || unshared[row.ItemID] {
+		if !tick.plansItem(row.ItemID, works[row.ItemID]) || row.State != lifecycleFor(def, row.Kind).Ready || unshared[row.ItemID] {
 			continue
 		}
 		readyRows = append(readyRows, row)
@@ -837,7 +838,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var nodeMaxByItem map[string]int
 	if err := readTx(func(r *store.Reader) error {
 		for _, row := range items {
-			if row.State != def.Blocked {
+			if row.State != lifecycleFor(def, row.Kind).Blocked {
 				continue
 			}
 			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
@@ -883,7 +884,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		}
 		if details == nil || details.itemIDs == nil {
 			for _, row := range items {
-				if finishedState(def, row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
+				if lifecycleFor(def, row.Kind).IsFinished(row.State) && tick.plansItem(row.ItemID, works[row.ItemID]) {
 					finishedIDs = append(finishedIDs, row.ItemID)
 				}
 			}
@@ -1099,7 +1100,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 func (p *planner) reserveWorkerLanes(items []itemRow, released map[string]bool) {
 	p.workerLanes = map[string]string{}
 	for _, row := range items {
-		if row.State != p.rules().Ready {
+		if row.State != lifecycleFor(p.rules(), row.Kind).Ready {
 			continue
 		}
 		if c, ok := p.conflicts[row.ItemID]; ok && c.Status != "answered" {
@@ -1128,7 +1129,7 @@ func (p *planner) reserveWorkerLanes(items []itemRow, released map[string]bool) 
 		}
 	}
 	for _, row := range items {
-		if row.State != p.rules().Blocked || p.waits[row.ItemID].Waiter != "" {
+		if row.State != lifecycleFor(p.rules(), row.Kind).Blocked || p.waits[row.ItemID].Waiter != "" {
 			continue
 		}
 		c := p.conflicts[row.ItemID]
@@ -1278,7 +1279,7 @@ func (p *planner) reserveDrainingWork(items []itemRow, edges map[string][]itemEd
 		if (d.Action != ActionSettle && d.Action != ActionJudge) || d.WorkflowRelease {
 			continue
 		}
-		if row.State == p.rules().Ready && p.dependencyBlocked(edges[row.ItemID]) && d.Action == ActionJudge {
+		if row.State == lifecycleFor(p.rules(), row.Kind).Ready && p.dependencyBlocked(edges[row.ItemID]) && d.Action == ActionJudge {
 			continue
 		}
 		if p.tick.ItemWorktrees && lane == row.ItemID {
@@ -1511,7 +1512,8 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			// A dependency added while a step is running blocks after that step:
 			// the running or finished step still settles, and only a next dispatch
 			// or candidate judgment waits on the dependency.
-			depBlocked := item.State == def.Ready && p.dependencyBlocked(edges[item.ItemID])
+			lc := lifecycleFor(def, item.Kind)
+			depBlocked := item.State == lc.Ready && p.dependencyBlocked(edges[item.ItemID])
 			depHold := depBlocked && (work.Ready || isDispatch(decision) || decision.Action == ActionJudge)
 			// An unmapped item seat bars another launch, not settlement of work
 			// already started under an earlier policy.
@@ -1541,8 +1543,8 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				// next step below instead of discarding the settled workflow.
 				// An answer-and-check workflow runs while its item is blocked on the conflict
 				// it answers; that is not a reason to release it.
-				conflictLive := work.Decision.BlockConflict != nil && item.State == def.Blocked && p.conflicts[item.ItemID].WaitingOn == "design"
-				invalid := ownerNextNode || (item.State != def.Ready && !conflictLive) || p.questionState(item).reason != ""
+				conflictLive := work.Decision.BlockConflict != nil && item.State == lc.Blocked && p.conflicts[item.ItemID].WaitingOn == "design"
+				invalid := ownerNextNode || (item.State != lc.Ready && !conflictLive) || p.questionState(item).reason != ""
 				// The persisted graph, including source digests, owns this attempt.
 				// Editing its source does not invalidate or replace an in-flight node, and
 				// neither does an edit to the item's block or fence: the owner ruled on
@@ -1734,26 +1736,26 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			if p.captureStart == nil && p.lands() && fork != "" && isDispatch(decision) {
 				p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: fork})
 			}
-		} else if item.State == def.Ready && p.notDue(item) {
+		} else if lc := lifecycleFor(def, item.Kind); item.State == lc.Ready && p.notDue(item) {
 			decision = p.decide(item, edges[item.ItemID])
 			identifyDecision(&decision)
 		} else if ownerOwed {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if held && !p.finished(item.State) && holdEnabled(def, obsHold.ReasonCode()) && !(item.State == def.Ready && retries[item.ItemID].SupersedesRunID == obsHold.RunID && p.latest[item.ItemID] == obsHold.RunID) {
+		} else if held && !lc.IsFinished(item.State) && holdEnabled(def, obsHold.ReasonCode()) && !(item.State == lc.Ready && retries[item.ItemID].SupersedesRunID == obsHold.RunID && p.latest[item.ItemID] == obsHold.RunID) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: obsHold.ReasonCode(), From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if rewriteOwnerHolds[item.ItemID] != "" && !p.finished(item.State) {
+		} else if rewriteOwnerHolds[item.ItemID] != "" && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: rewriteOwnerHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if rewriteHolds[item.ItemID] != "" && !p.finished(item.State) {
+		} else if rewriteHolds[item.ItemID] != "" && !lc.IsFinished(item.State) {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonAwaitsRewrite, DeferredBy: rewriteHolds[item.ItemID], From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
 		} else if iceboxReason, iceboxErr := func() (string, error) {
 			var reason string
 			if err := p.withReader(func(r *store.Reader) error {
 				var iErr error
-				reason, iErr = checkIceboxHold(r, item, root, def.Ready, holdEnabled(def, ReasonIcebox), iceboxDocs, iceboxSchema)
+				reason, iErr = checkIceboxHold(r, item, root, lc.Ready, holdEnabled(def, ReasonIcebox), iceboxDocs, iceboxSchema)
 				return iErr
 			}); err != nil {
 				return "", err
@@ -1764,7 +1766,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		} else if iceboxReason != "" {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: iceboxReason, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
-		} else if unshared[item.ItemID] && !p.finished(item.State) {
+		} else if unshared[item.ItemID] && !lc.IsFinished(item.State) {
 			// Only an open item needs triage. A cached unshared set (DocPrereqsCache) can
 			// predate the landing that retired the item's block, so it is re-read against
 			// the item's state here rather than trusted.
@@ -1777,7 +1779,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		} else {
 			_, hasSplit := p.splitCalls[item.ItemID]
 			_, hasRewrite := p.rewriteCalls[item.ItemID]
-			if hold, ok := unmappedSeatHold(policy, item, p.nextAttempt(item.ItemID)); !hasSplit && !hasRewrite && ok && !p.finished(item.State) {
+			if hold, ok := unmappedSeatHold(policy, item, p.nextAttempt(item.ItemID)); !hasSplit && !hasRewrite && ok && !lc.IsFinished(item.State) {
 				decision = hold
 				goto decisionReady
 			}
@@ -1787,7 +1789,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				loadErr          error
 			)
 			_, hasSplit = p.splitCalls[item.ItemID]
-			if (!hasSplit && !hasRewrite) || !p.lands() || item.State != def.Ready {
+			if (!hasSplit && !hasRewrite) || !p.lands() || item.State != lc.Ready {
 				_ = p.withReader(func(r *store.Reader) error {
 					w, selected, source, loadErr = selectWorkflow(r, root, item, tick.WorkflowDefaults, policy)
 					return nil
@@ -2246,14 +2248,15 @@ type activeFixerClaim struct {
 func (p *planner) designDocumentHolds(items []itemRow, root string, def definition.Definition) map[string]Decision {
 	out := map[string]Decision{}
 	for _, it := range items {
-		if !strings.HasPrefix(it.ItemID, "item-design-") || p.finished(it.State) {
+		lc := lifecycleFor(def, it.Kind)
+		if !strings.HasPrefix(it.ItemID, "item-design-") || lc.IsFinished(it.State) {
 			continue
 		}
 		if len(p.iceboxDocs) > 0 && holdEnabled(def, ReasonIcebox) {
 			var iceboxReason string
 			_ = p.withReader(func(r *store.Reader) error {
 				var err error
-				iceboxReason, err = checkIceboxHold(r, it, root, def.Ready, true, p.iceboxDocs, p.iceboxSchema)
+				iceboxReason, err = checkIceboxHold(r, it, root, lc.Ready, true, p.iceboxDocs, p.iceboxSchema)
 				return err
 			})
 			if iceboxReason != "" {
@@ -2261,7 +2264,7 @@ func (p *planner) designDocumentHolds(items []itemRow, root string, def definiti
 				continue
 			}
 		}
-		if it.State == def.Ready {
+		if it.State == lc.Ready {
 			qs := p.questionState(it)
 			if qs.reason == ReasonQuestionOpen || qs.reason == ReasonQuestionsUnknown || qs.reason == ReasonWaitsOnPieces {
 				out[it.ItemID] = Decision{ItemID: it.ItemID, Action: ActionHold, Reason: qs.reason, QuestionID: qs.questionID, QuestionRefs: qs.questionRefs, From: "held"}
@@ -2370,8 +2373,9 @@ func (p *planner) notDue(item itemRow) bool {
 }
 
 func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
+	lc := lifecycleFor(p.rules(), item.Kind)
 	decision := Decision{ItemID: item.ItemID, Seat: item.Seat}
-	if item.State == p.rules().Ready && p.notDue(item) {
+	if item.State == lc.Ready && p.notDue(item) {
 		due := *item.DueAt
 		decision.Action = ActionHold
 		decision.Reason = ReasonNotDue
@@ -2383,16 +2387,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	conflict, hasConflict := p.conflicts[item.ItemID]
 	// An explicit owner disposition (apply/state) can release a blocked item.
 	// Historical conflicts do not undo that act or hold terminal items.
-	if !p.lands() || (item.State != p.rules().Blocked && conflict.Status != "answered" && conflict.Status != "question") || (conflict.Status == "question" && item.State != p.rules().Ready && item.State != p.rules().Blocked) {
+	if !p.lands() || (item.State != lc.Blocked && conflict.Status != "answered" && conflict.Status != "question") || (conflict.Status == "question" && item.State != lc.Ready && item.State != lc.Blocked) {
 		hasConflict = false
 	}
 	if hasConflict && conflict.Status != "closed" && conflict.Status != "answered" {
 		return p.conflictDecision(item, conflict)
 	}
-	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == p.rules().Ready && !p.dependencyBlocked(edges) {
+	if sc, ok := p.splitCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
 		return p.splitCallDecision(item, sc)
 	}
-	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == p.rules().Ready && !p.dependencyBlocked(edges) {
+	if rc, ok := p.rewriteCalls[item.ItemID]; ok && p.lands() && item.State == lc.Ready && !p.dependencyBlocked(edges) {
 		return p.rewriteCallDecision(item, rc, nil)
 	}
 	// Resolve the last run's disposition and any operator retry before testing resources.
@@ -2514,7 +2518,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	// problem a ruling solves. Skip the read for items already decided by an earlier hold
 	// (especially finished items, whose design documents never affect readiness).
 	var questions questionState
-	if !p.isBlocked(item, edges) && !(p.lands() && p.unproved[item.ItemID] != "") && item.State == p.rules().Ready &&
+	if !p.isBlocked(item, edges) && !(p.lands() && p.unproved[item.ItemID] != "") && item.State == lc.Ready &&
 		!(hasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !itemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.documentRoot, item.DesignDoc)] != "") {
 		questions = p.questionState(item)
 	}
@@ -2523,7 +2527,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		decision.Action, decision.Reason = ActionHold, ReasonBlocked
 	case p.lands() && p.unproved[item.ItemID] != "":
 		decision.Action, decision.Reason = ActionHold, p.unproved[item.ItemID]
-	case item.State != p.rules().Ready:
+	case item.State != lc.Ready:
 		decision.Action, decision.Reason = ActionHold, ReasonNotReady
 	case hasPrerequisite(p.rules(), definition.PrerequisiteDesignQuestions) && !itemIsComment(item.ItemID) && p.commentHolds[plannerDocumentKey(p.documentRoot, item.DesignDoc)] != "":
 		decision.Action, decision.Reason = ActionHold, ReasonDesignUnderComment
@@ -3020,12 +3024,11 @@ func (p *planner) decidedDesignState(item itemRow) questionState {
 		return questionState{}
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
-	finished := p.rules().Finished
 	for _, row := range p.items {
 		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
 			continue
 		}
-		if slices.Contains(finished, row.State) {
+		if p.finishedFor(row.Kind, row.State) {
 			continue
 		}
 		return questionState{reason: ReasonWaitsOnPieces}
@@ -3048,12 +3051,11 @@ func (p *planner) openDesignState(item itemRow, open Question) questionState {
 		return questionState{}
 	}
 	prefix := "item-" + companionSlug(item.DesignDoc) + "-"
-	finished := p.rules().Finished
 	for _, row := range p.items {
 		if row.DesignDoc != item.DesignDoc || row.ItemID == item.ItemID || !strings.HasPrefix(row.ItemID, prefix) || strings.HasPrefix(row.ItemID, "item-design-") {
 			continue
 		}
-		if slices.Contains(finished, row.State) {
+		if p.finishedFor(row.Kind, row.State) {
 			continue
 		}
 		if held := p.questionState(row).reason; held == ReasonQuestionOpen || held == ReasonQuestionRemoved {
@@ -3308,7 +3310,7 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		}
 		_, faulted := faults[it.ItemID]
 		_, obstructed := p.obstacleHolds[it.ItemID]
-		parked := faulted || obstructed || waiting || it.State == p.rules().Blocked || p.tick.loopHolds[it.ItemID] != "" || it.OwnerOwed != nil
+		parked := faulted || obstructed || waiting || it.State == lifecycleFor(p.rules(), it.Kind).Blocked || p.tick.loopHolds[it.ItemID] != "" || it.OwnerOwed != nil
 		if parked && !live {
 			continue
 		}
@@ -3577,7 +3579,7 @@ func (p *planner) dependencyBlocked(edges []itemEdge) bool {
 // isBlocked answers whether the item is held by a blocker: its own state says so, or
 // something it depends on is not yet satisfied.
 func (p *planner) isBlocked(item itemRow, edges []itemEdge) bool {
-	return item.State == p.rules().Blocked || p.dependencyBlocked(edges)
+	return item.State == lifecycleFor(p.rules(), item.Kind).Blocked || p.dependencyBlocked(edges)
 }
 
 func (p *planner) waitReleased(itemID string) bool {
@@ -4784,6 +4786,7 @@ const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHE
 func itemSelect(r *store.Reader) (string, error) {
 	dueCols := "NULL, NULL"
 	findingCol := "0"
+	kindCol := "''"
 	if r != nil {
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
@@ -4799,8 +4802,15 @@ func itemSelect(r *store.Reader) (string, error) {
 		if hasFinding {
 			findingCol = "COALESCE(finding, '') != ''"
 		}
+		hasKind, err := hasItemsKindColumn(r)
+		if err != nil {
+			return "", readFailure(err)
+		}
+		if hasKind {
+			kindCol = "COALESCE(kind, '')"
+		}
 	}
-	return `SELECT item_id, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
+	return `SELECT item_id, ` + kindCol + `, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
 	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + ` FROM items `, nil
 }
 
@@ -4808,7 +4818,7 @@ func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Kind, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}
@@ -4907,7 +4917,7 @@ func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEd
 	in := make([]dispatchorder.Item, len(items))
 	waits := map[string][]string{}
 	for i, row := range items {
-		finished := finishedState(def, row.State)
+		finished := lifecycleFor(def, row.Kind).IsFinished(row.State)
 		conflictReturn := false
 		if !finished && !row.Express && r != nil {
 			var err error
@@ -4922,7 +4932,7 @@ func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEd
 				waits[row.ItemID] = append(waits[row.ItemID], e.Target)
 			}
 		}
-		if row.State == def.Blocked {
+		if row.State == lifecycleFor(def, row.Kind).Blocked {
 			waiting, _, err := item.ReadWaitingOn(r, row.ItemID)
 			if err != nil {
 				return nil, readFailure(err)
@@ -5013,9 +5023,10 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 	}
 	var whereParts []string
 	var args []any
-	if len(def.Finished) > 0 {
-		whereParts = append(whereParts, `state NOT IN (`+strings.TrimSuffix(strings.Repeat("?,", len(def.Finished)), ",")+`)`)
-		for _, s := range def.Finished {
+	allFinished := def.AllFinished()
+	if len(allFinished) > 0 {
+		whereParts = append(whereParts, `state NOT IN (`+strings.TrimSuffix(strings.Repeat("?,", len(allFinished)), ",")+`)`)
+		for _, s := range allFinished {
 			args = append(args, s)
 		}
 	}

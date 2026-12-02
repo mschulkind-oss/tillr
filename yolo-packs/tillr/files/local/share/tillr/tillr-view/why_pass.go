@@ -121,10 +121,14 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		if err != nil {
 			return err
 		}
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
 		mark("pass_items")
 		var open []storeItem
 		for _, it := range items {
-			if !waitingTerminal(it.State) {
+			if !waitingTerminalFor(&declared.Parsed, it.Kind, it.State) {
 				open = append(open, it)
 			}
 		}
@@ -163,10 +167,6 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		}
 		sortPassRows(rows)
 		if err := decorateWhyPassSplits(r, rows); err != nil {
-			return err
-		}
-		declared, err := definition.ForReader(r)
-		if err != nil {
 			return err
 		}
 		active, err := readAlarms(r, s.root, s.policyRef, now)
@@ -387,7 +387,7 @@ func whyPassItemRow(it storeItem, place int, d whyPassDecisionRow, lanes passLan
 		return whyPassRecordedRow(it, place, d)
 	}
 	row := whyPassRow{State: it.State, WaitingOn: []string{}}
-	row.Place, row.ItemID, row.ClassSource = place, it.ItemID, "rule"
+	row.Place, row.ItemID, row.Kind, row.ClassSource = place, it.ItemID, it.Kind, "rule"
 	if it.State == "in-queue" && !docshare.IsCommentItem(it.ItemID) && it.UpdatedAtMS <= lanes.lastLookedAt {
 		usable, poolPlural, poolSingular := usablePassLanes(lanes.offered, lanes.refused, lanes.express[it.ItemID])
 		allBusy := len(usable) > 0
@@ -424,7 +424,7 @@ func whyPassItemRow(it storeItem, place int, d whyPassDecisionRow, lanes passLan
 
 func whyPassRecordedRow(it storeItem, place int, d whyPassDecisionRow) whyPassRow {
 	row := whyPassRow{State: it.State, WaitingOn: []string{}}
-	row.Place, row.ItemID, row.ClassSource = place, it.ItemID, "pass"
+	row.Place, row.ItemID, row.Kind, row.ClassSource = place, it.ItemID, it.Kind, "pass"
 	position := "held"
 	if d.Action == "hold" {
 		rule := waitingRuleFor(d.Reason)

@@ -42,6 +42,7 @@ type waitingRow struct {
 	GraphChanges     []string               `json:"graph_changes,omitempty"`
 	Place            int                    `json:"place,omitempty"`
 	ItemID           string                 `json:"item_id"`
+	Kind             string                 `json:"kind,omitempty"`
 	FiledBy          string                 `json:"filed_by,omitempty"`
 	RequestWords     string                 `json:"request_words,omitempty"`
 	CitedDecisions   []waitingCitedDecision `json:"cited_decisions,omitempty"`
@@ -495,12 +496,22 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		return nil, err
 	}
 	places := itemPlaces(items)
+	var defPtr *definition.Definition
+	if def, hasDef := definitionForReader(r); hasDef {
+		defPtr = &def
+	}
+	itemKinds := make(map[string]string, len(items))
+	for _, it := range items {
+		if it.Kind != "" {
+			itemKinds[it.ItemID] = it.Kind
+		}
+	}
 	out := []waitingRow{}
 	for _, item := range items {
-		if waitingTerminal(item.State) {
+		if waitingTerminalFor(defPtr, item.Kind, item.State) {
 			continue
 		}
-		row := waitingRow{Place: places[item.ItemID], ItemID: item.ItemID, Class: "waits on the loop", Where: "queue", Why: "not yet planned", Mover: "the next pass", Since: "no pass yet", ClassSource: "rule"}
+		row := waitingRow{Place: places[item.ItemID], ItemID: item.ItemID, Kind: item.Kind, Class: "waits on the loop", Where: "queue", Why: "not yet planned", Mover: "the next pass", Since: "no pass yet", ClassSource: "rule"}
 		var latestRun *storeRun
 		var active *storeRun
 		for i := range runs {
@@ -598,18 +609,22 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				var blockers, closedBlockers []string
 				for _, edge := range edges {
 					state := states[edge.BlockedBy]
+					targetKind := itemKinds[edge.BlockedBy]
 					if edge.Kind == edgeKindAfter {
-						if terminalItemStates[state] {
+						if waitingTerminalFor(defPtr, targetKind, state) {
 							continue
 						}
 						blockers = append(blockers, edge.BlockedBy)
 						continue
 					}
-					if state == itemmeta.StateLanded || state == itemmeta.StateResolvedElsewhere || (state == itemmeta.StateClosed && findings[edge.BlockedBy]) {
+					if waitingClosedFor(defPtr, targetKind, state) {
+						if findings[edge.BlockedBy] {
+							continue
+						}
+						closedBlockers = append(closedBlockers, edge.BlockedBy)
 						continue
 					}
-					if state == itemmeta.StateClosed {
-						closedBlockers = append(closedBlockers, edge.BlockedBy)
+					if waitingTerminalFor(defPtr, targetKind, state) {
 						continue
 					}
 					blockers = append(blockers, edge.BlockedBy)
@@ -778,7 +793,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 						if req {
 							sp.RequiredLanded++
 						}
-					case waitingTerminal(partState):
+					case waitingTerminalFor(defPtr, splitMeta[partID].Kind, partState):
 						sp.Closed++
 						if req {
 							if isDefectiveClose(partState, splitMeta[partID].CloseReason) {
@@ -855,18 +870,22 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			var blockers, closedBlockers []string
 			for _, edge := range edges {
 				state := states[edge.BlockedBy]
+				targetKind := itemKinds[edge.BlockedBy]
 				if edge.Kind == edgeKindAfter {
-					if terminalItemStates[state] {
+					if waitingTerminalFor(defPtr, targetKind, state) {
 						continue
 					}
 					blockers = append(blockers, edge.BlockedBy)
 					continue
 				}
-				if state == itemmeta.StateLanded || state == itemmeta.StateResolvedElsewhere || (state == itemmeta.StateClosed && findings[edge.BlockedBy]) {
+				if waitingClosedFor(defPtr, targetKind, state) {
+					if findings[edge.BlockedBy] {
+						continue
+					}
+					closedBlockers = append(closedBlockers, edge.BlockedBy)
 					continue
 				}
-				if state == itemmeta.StateClosed {
-					closedBlockers = append(closedBlockers, edge.BlockedBy)
+				if waitingTerminalFor(defPtr, targetKind, state) {
 					continue
 				}
 				blockers = append(blockers, edge.BlockedBy)
@@ -1196,6 +1215,23 @@ func waitingStoppedRun(r *store.Reader, runID string) (int64, bool, error) {
 
 func waitingTerminal(state string) bool {
 	return itemmeta.IsFinished(state)
+}
+
+func waitingTerminalFor(def *definition.Definition, kind, state string) bool {
+	if def != nil {
+		lc := lifecycleFor(*def, kind)
+		if lc.IsFinished(state) || (lc.Closed != "" && state == lc.Closed) {
+			return true
+		}
+	}
+	return waitingTerminal(state)
+}
+
+func waitingClosedFor(def *definition.Definition, kind, state string) bool {
+	if def != nil {
+		return isClosedState(*def, kind, state)
+	}
+	return state == "closed"
 }
 
 // Each decision query returns at most one row for one displayed item. SQL finds

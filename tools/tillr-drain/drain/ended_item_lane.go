@@ -51,7 +51,8 @@ func (l *Loop) terminalItemState(ctx context.Context, itemID string) (string, bo
 		if err != nil {
 			return err
 		}
-		err = r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+		var kind string
+		state, kind, err = readItemStateAndKind(r, itemID)
 		if err == sql.ErrNoRows {
 			state, ended = "removed", true
 			return nil
@@ -59,7 +60,7 @@ func (l *Loop) terminalItemState(ctx context.Context, itemID string) (string, bo
 		if err != nil {
 			return err
 		}
-		ended = finishedState(declared.Parsed, state)
+		ended = lifecycleFor(declared.Parsed, kind).IsFinished(state)
 		return nil
 	})
 	return state, ended, err
@@ -629,22 +630,31 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 		}
 
 		states := map[string]string{}
+		kinds := map[string]string{}
 		existsByItem := map[string]bool{}
 		trunkAfterByItem := map[string]string{}
-		lookupItem := func(itemID string) (state string, exists bool, err error) {
+		hasKindCol, kindColErr := hasItemsKindColumn(r)
+		if kindColErr != nil {
+			return kindColErr
+		}
+		lookupItem := func(itemID string) (state, kind string, exists bool, err error) {
 			if st, seen := states[itemID]; seen {
-				return st, existsByItem[itemID], nil
+				return st, kinds[itemID], existsByItem[itemID], nil
 			}
-			err = l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+			if hasKindCol {
+				err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &kind)
+			} else {
+				err = l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+			}
 			if err == sql.ErrNoRows {
 				exists = false
 			} else if err != nil {
-				return "", false, err
+				return "", "", false, err
 			} else {
 				exists = true
 			}
-			states[itemID], existsByItem[itemID] = state, exists
-			return state, exists, nil
+			states[itemID], kinds[itemID], existsByItem[itemID] = state, kind, exists
+			return state, kind, exists, nil
 		}
 		lookupTrunkAfter := func(itemID string) (string, error) {
 			if ta, ok := trunkAfterByItem[itemID]; ok {
@@ -774,11 +784,11 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 				}
 				for _, lane := range unchecked {
 					owner := owners[lane]
-					state, exists, err := lookupItem(owner.itemID)
+					state, kind, exists, err := lookupItem(owner.itemID)
 					if err != nil {
 						return err
 					}
-					if exists && !finishedState(declared.Parsed, state) {
+					if exists && !lifecycleFor(declared.Parsed, kind).IsFinished(state) {
 						continue
 					}
 					if !exists {
@@ -821,11 +831,11 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			if err := loadDeclared(); err != nil {
 				return err
 			}
-			state, exists, err := lookupItem(itemID)
+			state, kind, exists, err := lookupItem(itemID)
 			if err != nil {
 				return err
 			}
-			if exists && !finishedState(declared.Parsed, state) {
+			if exists && !lifecycleFor(declared.Parsed, kind).IsFinished(state) {
 				continue
 			}
 			if !exists {

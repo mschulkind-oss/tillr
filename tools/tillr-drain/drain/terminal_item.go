@@ -139,8 +139,7 @@ func asItemTerminal(err error) *itemTerminalError {
 // runs inside the caller's read or write transaction, so a write guarded by it cannot
 // commit against an item that went terminal before that transaction began.
 func refuseTerminalItem(r *store.Reader, itemID, step string) error {
-	var state string
-	err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+	state, kind, err := readItemStateAndKind(r, itemID)
 	if err == sql.ErrNoRows {
 		return nil
 	}
@@ -151,7 +150,7 @@ func refuseTerminalItem(r *store.Reader, itemID, step string) error {
 	if err != nil {
 		return err
 	}
-	if finishedState(declared.Parsed, state) {
+	if lifecycleFor(declared.Parsed, kind).IsFinished(state) {
 		return &itemTerminalError{ItemID: itemID, State: state, Step: step}
 	}
 	return nil

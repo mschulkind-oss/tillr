@@ -52,7 +52,8 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	at := req.At.UTC()
 
 	var state string
-	if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, req.ItemID).Scan(&state); err != nil {
+	state, kind, err := readItemStateAndKind(tx.Reader(), req.ItemID)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Retry{}, Usagef("the store holds no item %q. %s", req.ItemID, noRetryCommand("the owner moves: tillr item apply records the item from its document block"))
 		}
@@ -62,7 +63,8 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	if err != nil {
 		return Retry{}, readFailure(err)
 	}
-	if finishedState(declared.Parsed, state) {
+	lc := lifecycleFor(declared.Parsed, kind)
+	if lc.IsFinished(state) {
 		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
 	}
 	part, partErr := statepartition.PartitionSnapshotForItems(tx.Reader(), []string{req.ItemID})
@@ -346,7 +348,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	}
 	releaseBlocked := false
-	if state == declared.Parsed.Blocked {
+	if state == lc.Blocked {
 		conflicts, err := item.ReadConflicts(tx.Reader())
 		if err != nil {
 			return Retry{}, readFailure(err)
@@ -379,7 +381,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	}
 	if state == StateInProgress || releaseBlocked {
-		if _, err := item.SetState(ctx, tx, req.ItemID, declared.Parsed.Ready, at); err != nil {
+		if _, err := item.SetState(ctx, tx, req.ItemID, lc.Ready, at); err != nil {
 			return Retry{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
 		}
 	}
@@ -455,8 +457,8 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 	}
 	at := req.At.UTC()
 
-	var state string
-	if err := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, req.ItemID).Scan(&state); err != nil {
+	state, kind, err := readItemStateAndKind(tx.Reader(), req.ItemID)
+	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Regate{}, Usagef("the store holds no item %q", req.ItemID)
 		}
@@ -466,7 +468,8 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 	if err != nil {
 		return Regate{}, readFailure(err)
 	}
-	if finishedState(declared.Parsed, state) {
+	lc := lifecycleFor(declared.Parsed, kind)
+	if lc.IsFinished(state) {
 		return Regate{}, Usagef("item %q is %q: a re-gate does not re-open a terminal item", req.ItemID, state)
 	}
 
@@ -599,8 +602,8 @@ func AuthorizeRegate(ctx context.Context, tx *store.Tx, req RegateRequest) (Rega
 			return Regate{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
 		}
 	}
-	if state == declared.Parsed.Blocked {
-		if _, err := item.SetState(ctx, tx, req.ItemID, declared.Parsed.Ready, at); err != nil {
+	if state == lc.Blocked {
+		if _, err := item.SetState(ctx, tx, req.ItemID, lc.Ready, at); err != nil {
 			return Regate{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
 		}
 	}

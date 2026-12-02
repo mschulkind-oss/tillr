@@ -305,7 +305,8 @@ func (l *Loop) findLandableCandidates(ctx context.Context) ([]gateland.LandCandi
 			if _, faulted := faults[itemID]; faulted {
 				continue
 			}
-			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID]) {
+			_, kind, _ := readItemStateAndKind(r, itemID)
+			if !pendingWorkStateEligible(declared.Parsed, work, states[itemID], kind) {
 				continue
 			}
 			if work.RedCapHold != nil {
@@ -415,14 +416,14 @@ func (l *Loop) claimCandidateLand(ctx context.Context, itemID, runID string, at 
 		if err != nil {
 			return readFailure(err)
 		}
-		var itemState string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState); err != nil {
+		itemState, itemKind, err := readItemStateAndKind(r, itemID)
+		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil
 			}
 			return readFailure(err)
 		}
-		if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
+		if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 			return nil
 		}
 

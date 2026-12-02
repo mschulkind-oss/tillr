@@ -115,16 +115,22 @@ func HasPrerequisite(d definition.Definition, name string) bool {
 }
 
 func FinishedState(d definition.Definition, state string) bool {
-	for _, finished := range d.Finished {
-		if finished == state {
-			return true
-		}
-	}
-	return false
+	return d.IsFinished(state)
 }
 
 func ClosedState(d definition.Definition, state string) bool {
-	return (d.Closed != "" && state == d.Closed) || state == "closed"
+	if state == "closed" {
+		return true
+	}
+	if len(d.Kinds) == 0 {
+		return d.Closed != "" && state == d.Closed
+	}
+	for name := range d.Kinds {
+		if lc, ok := d.LifecycleFor(name); ok && lc.Closed != "" && state == lc.Closed {
+			return true
+		}
+	}
+	return d.Closed != "" && state == d.Closed
 }
 
 // BlockerSatisfied reports whether a dependency in state (with optional no_change finding)

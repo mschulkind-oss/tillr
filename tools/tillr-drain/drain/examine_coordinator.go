@@ -218,14 +218,14 @@ func (l *Loop) findExaminableRuns(ctx context.Context) ([]examinableRun, error) 
 			if brackets[runID] || examining[runID] {
 				continue
 			}
-			var itemState string
-			if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState); err != nil {
+			itemState, itemKind, err := readItemStateAndKind(r, itemID)
+			if err != nil {
 				if err == sql.ErrNoRows {
 					continue
 				}
 				return readFailure(err)
 			}
-			if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
+			if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 				continue
 			}
 			if len(work.resumes) != 0 {

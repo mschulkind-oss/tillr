@@ -207,7 +207,7 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 			lands = declared.Parsed.Completes == "landing"
 			payload.Completes = declared.Parsed.Completes
 			if v.domain != nil {
-				payload.FinishedByState = finishedByStateOf(declared.Parsed.Finished, v.domain.items)
+				payload.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), v.domain.items)
 			}
 			counts, err := handaction.CountDay(r, now)
 			if err != nil {

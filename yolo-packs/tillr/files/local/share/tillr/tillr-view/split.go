@@ -269,6 +269,7 @@ type splitLeafView struct {
 }
 
 type splitItemMeta struct {
+	Kind        string
 	Title       string
 	State       string
 	CloseReason string
@@ -502,7 +503,25 @@ func readSplitItemMeta(r *store.Reader) (map[string]splitItemMeta, error) {
 		}
 		out[id] = splitItemMeta{Title: title, State: state, CloseReason: closeReason}
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if hasKind, err := hasItemsColumn(r, "kind"); err == nil && hasKind {
+		kRows, kErr := r.Query(`SELECT item_id, COALESCE(kind, '') FROM items WHERE COALESCE(kind, '') != ''`)
+		if kErr == nil {
+			defer kRows.Close()
+			for kRows.Next() {
+				var id, kind string
+				if scanErr := kRows.Scan(&id, &kind); scanErr == nil {
+					if m, ok := out[id]; ok {
+						m.Kind = kind
+						out[id] = m
+					}
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func readSplitItemMetaFor(r *store.Reader, itemIDs []string) (map[string]splitItemMeta, error) {
@@ -559,6 +578,30 @@ func readSplitItemMetaFor(r *store.Reader, itemIDs []string) (map[string]splitIt
 			return nil, err
 		}
 		rows.Close()
+	}
+	if hasKind, err := hasItemsColumn(r, "kind"); err == nil && hasKind {
+		for start := 0; start < len(itemIDs); start += chunk {
+			end := min(start+chunk, len(itemIDs))
+			batch := itemIDs[start:end]
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			kRows, kErr := r.Query(`SELECT item_id, COALESCE(kind, '') FROM items WHERE item_id IN (`+placeholders+`) AND COALESCE(kind, '') != ''`, args...)
+			if kErr == nil {
+				for kRows.Next() {
+					var id, kind string
+					if scanErr := kRows.Scan(&id, &kind); scanErr == nil {
+						if m, ok := out[id]; ok {
+							m.Kind = kind
+							out[id] = m
+						}
+					}
+				}
+				kRows.Close()
+			}
+		}
 	}
 	return out, nil
 }
@@ -845,13 +888,14 @@ func decorateWhyPassSplits(r *store.Reader, rows []whyPassRow) error {
 				sp.RequiredParts++
 			}
 			partState := meta[partID].State
+			partLC := lifecycleFor(def, meta[partID].Kind)
 			switch {
 			case partState == "landed":
 				sp.Landed++
 				if req {
 					sp.RequiredLanded++
 				}
-			case def.IsFinished(partState) || partState == def.Closed || partState == "closed":
+			case partLC.IsFinished(partState) || isClosedState(def, meta[partID].Kind, partState):
 				sp.Closed++
 				if req {
 					if isDefectiveClose(partState, meta[partID].CloseReason) {
@@ -887,7 +931,8 @@ func decorateWhyPassSplits(r *store.Reader, rows []whyPassRow) error {
 		}
 		sp.ProgressSummary = fmt.Sprintf("%d of %d required parts landed", sp.RequiredLanded, sp.RequiredParts)
 		row.SplitParent = sp
-		if def.IsFinished(row.State) || row.State == def.Closed || row.State == "closed" {
+		rowLC := lifecycleFor(def, row.Kind)
+		if rowLC.IsFinished(row.State) || isClosedState(def, row.Kind, row.State) {
 			continue
 		}
 		summary := formatSplitCounts(sp.TotalParts, sp.Landed, sp.Working, sp.Held, sp.Queued, sp.Closed)

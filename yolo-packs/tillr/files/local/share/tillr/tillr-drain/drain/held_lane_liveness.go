@@ -163,8 +163,7 @@ func itemEndedInStore(r *store.Reader, itemID string, declared **definition.Reco
 		}
 		*declared = &rec
 	}
-	var state string
-	err := r.QueryRow(`SELECT state FROM items WHERE item_id=?`, itemID).Scan(&state)
+	state, kind, err := readItemStateAndKind(r, itemID)
 	if err == sql.ErrNoRows {
 		cache[itemID] = false
 		return false, nil
@@ -172,7 +171,8 @@ func itemEndedInStore(r *store.Reader, itemID string, declared **definition.Reco
 	if err != nil {
 		return false, err
 	}
-	ended := state == StateLanded || finishedState((*declared).Parsed, state) || closedState((*declared).Parsed, state)
+	lc := lifecycleFor((*declared).Parsed, kind)
+	ended := state == StateLanded || lc.IsFinished(state) || (lc.Closed != "" && state == lc.Closed) || state == "closed"
 	cache[itemID] = ended
 	return ended, nil
 }

@@ -1135,7 +1135,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		return nil, unreadable(err)
 	}
 	out.Completes = declared.Parsed.Completes
-	out.FinishedByState = finishedByStateOf(declared.Parsed.Finished, items)
+	out.FinishedByState = finishedByStateOf(declared.Parsed.AllFinished(), items)
 	stored, err := alarms.ReadStored(r)
 	if err != nil {
 		return nil, unreadable(err)
@@ -1348,7 +1348,9 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 			summary := summarizeRun(*latest)
 			view.LatestRun = &summary
 		}
-		if ideas[it.ItemID] {
+		if it.Kind != "" {
+			view.Kind = it.Kind
+		} else if ideas[it.ItemID] {
 			view.Kind = "idea"
 		}
 		if prog, ok := splitProgress[it.ItemID]; ok {
@@ -1811,6 +1813,7 @@ type itemDetail struct {
 	SelectedWorkflow string   `json:"selected_workflow,omitempty"`
 	WorkflowSource   string   `json:"workflow_source,omitempty"`
 	ItemID           string   `json:"item_id"`
+	Kind             string   `json:"kind,omitempty"`
 	Title            string   `json:"title"`
 	BodyRef          string   `json:"body_ref"`
 	DesignDoc        string   `json:"design_doc"`
@@ -1860,7 +1863,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	}
 	places := itemPlaces(items)
 	out := itemData{
-		Item: itemDetail{ItemID: it.ItemID, Title: it.Title, BodyRef: it.BodyRef,
+		Item: itemDetail{ItemID: it.ItemID, Kind: it.Kind, Title: it.Title, BodyRef: it.BodyRef,
 			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
 		Criteria:       []criterionView{},
 		BlockedBy:      []string{},
@@ -3368,7 +3371,8 @@ func readRunOutsideWork(r *store.Reader, runID string) ([]outsideWorkView, strin
 func unblocksCountsForItems(def definition.Definition, items []storeItem, edgesByItem map[string][]storeEdge) map[string]int {
 	counts := make(map[string]int)
 	for _, it := range items {
-		if def.IsFinished(it.State) || it.State == def.Closed || it.State == "abandoned" || it.State == "deleted" {
+		lc := lifecycleFor(def, it.Kind)
+		if lc.IsFinished(it.State) || isClosedState(def, it.Kind, it.State) || it.State == "abandoned" || it.State == "deleted" {
 			continue
 		}
 		seen := make(map[string]bool)

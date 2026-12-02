@@ -369,11 +369,12 @@ func (l *Loop) settleHookWithEvaluator(ctx context.Context, d Decision, slot, ar
 				return err
 			}
 		}
+		_, kind, _ := readItemStateAndKind(tx.Reader(), d.ItemID)
 		_, err := item.SetStateWithReceipt(ctx, tx, d.ItemID, answer.State, now, item.MoveReceipt{
 			Reason:          answer.Reason,
 			By:              "definition:" + declared.Name,
 			ResolvesVia:     answer.ResolvesVia,
-			RequireVerdicts: declared.IsFinished(answer.State),
+			RequireVerdicts: lifecycleFor(declared, kind).IsFinished(answer.State),
 		})
 		return err
 	})

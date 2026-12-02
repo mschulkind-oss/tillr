@@ -66,6 +66,7 @@ func isMissingColumn(err error) bool {
 type storeItem struct {
 	OwnerOwed    *ownercriteria.OwnerCriterion
 	ItemID       string
+	Kind         string
 	Title        string
 	BodyRef      string
 	State        string
@@ -191,13 +192,47 @@ func nullableString(v sql.NullString) string {
 // answer the same order. The queue's rank is selected with it: the board's order is
 // rank first, and a store too old to carry the column answers the same rows unranked
 // rather than refusing the whole board.
-func definitionFinished(r *store.Reader) map[string]bool {
+func definitionForReader(r *store.Reader) (definition.Definition, bool) {
+	if r == nil {
+		return definition.Definition{}, false
+	}
 	declared, err := definition.ForReader(r)
 	if err != nil {
+		return definition.Definition{}, false
+	}
+	return declared.Parsed, true
+}
+
+func lifecycleFor(d definition.Definition, kind string) definition.Lifecycle {
+	if lc, ok := d.LifecycleFor(kind); ok {
+		return lc
+	}
+	return definition.Lifecycle{
+		States:      d.States,
+		Ready:       d.Ready,
+		Blocked:     d.Blocked,
+		Closed:      d.Closed,
+		Finished:    d.Finished,
+		Transitions: d.Transitions,
+	}
+}
+
+func isClosedState(d definition.Definition, kind, state string) bool {
+	if state == "closed" {
+		return true
+	}
+	lc := lifecycleFor(d, kind)
+	return lc.Closed != "" && state == lc.Closed
+}
+
+func definitionFinished(r *store.Reader) map[string]bool {
+	declared, ok := definitionForReader(r)
+	if !ok {
 		return nil
 	}
-	out := make(map[string]bool, len(declared.Parsed.Finished))
-	for _, state := range declared.Parsed.Finished {
+	all := declared.AllFinished()
+	out := make(map[string]bool, len(all))
+	for _, state := range all {
 		out[state] = true
 	}
 	return out
@@ -225,14 +260,22 @@ func readItems(r *store.Reader) ([]storeItem, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := fillItemKinds(r, items); err != nil {
+		return nil, err
+	}
 	finished := definitionFinished(r)
+	def, hasDef := definitionForReader(r)
 	owed, err := ownercriteria.ReadOwnerCriteria(r)
 	if err != nil {
 		return nil, err
 	}
 	for i := range items {
 		items[i].OwnerOwed = owed[items[i].ItemID]
-		items[i].Finished = finished[items[i].State]
+		if hasDef {
+			items[i].Finished = lifecycleFor(def, items[i].Kind).IsFinished(items[i].State)
+		} else {
+			items[i].Finished = finished[items[i].State]
+		}
 	}
 	waiting, err := itemmeta.ReadBlockedWaitingOn(r)
 	if err != nil {
@@ -312,6 +355,9 @@ func readOpenItems(r *store.Reader) ([]storeItem, error) {
 	if err := fillItemFindings(r, items); err != nil {
 		return nil, err
 	}
+	if err := fillItemKinds(r, items); err != nil {
+		return nil, err
+	}
 	return enrichOpenItems(r, items, finished)
 }
 
@@ -358,15 +404,55 @@ func fillItemFindings(r *store.Reader, items []storeItem) error {
 	return nil
 }
 
+func fillItemKinds(r *store.Reader, items []storeItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	hasKind, err := hasItemsColumn(r, "kind")
+	if err != nil || !hasKind {
+		return err
+	}
+	rows, err := r.Query(`SELECT item_id, COALESCE(kind, '') FROM items WHERE COALESCE(kind, '') != ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	kinds := map[string]string{}
+	for rows.Next() {
+		var id, kind string
+		if err := rows.Scan(&id, &kind); err != nil {
+			return err
+		}
+		kinds[id] = kind
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range items {
+		if k, ok := kinds[items[i].ItemID]; ok {
+			items[i].Kind = k
+		}
+	}
+	return nil
+}
+
 func enrichOpenItems(r *store.Reader, items []storeItem, finished map[string]bool) ([]storeItem, error) {
 	if len(items) == 0 {
 		return items, nil
 	}
+	if err := fillItemKinds(r, items); err != nil {
+		return nil, err
+	}
+	def, hasDef := definitionForReader(r)
 	itemIDs := make([]string, len(items))
 	var blockedIDs []string
 	for i, it := range items {
 		itemIDs[i] = it.ItemID
-		items[i].Finished = finished[it.State]
+		if hasDef {
+			items[i].Finished = lifecycleFor(def, it.Kind).IsFinished(it.State)
+		} else {
+			items[i].Finished = finished[it.State]
+		}
 		if it.State == "blocked" {
 			blockedIDs = append(blockedIDs, it.ItemID)
 		}
@@ -425,6 +511,9 @@ func readItemsBase(r *store.Reader) ([]storeItem, error) {
 		out[i].IntakeSource = resolved
 	}
 	if err := fillItemFindings(r, out); err != nil {
+		return nil, err
+	}
+	if err := fillItemKinds(r, out); err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -517,7 +606,18 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 	} else {
 		it.IntakeSource = resolved
 	}
-	it.Finished = definitionFinished(r)[it.State]
+	if hasKind, err := hasItemsColumn(r, "kind"); err != nil {
+		return storeItem{}, false, err
+	} else if hasKind {
+		if err := r.QueryRow(`SELECT COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&it.Kind); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return storeItem{}, false, err
+		}
+	}
+	if def, ok := definitionForReader(r); ok {
+		it.Finished = lifecycleFor(def, it.Kind).IsFinished(it.State)
+	} else {
+		it.Finished = definitionFinished(r)[it.State]
+	}
 	if hasFinding, err := hasItemsColumn(r, "finding"); err != nil {
 		return storeItem{}, false, err
 	} else if hasFinding {

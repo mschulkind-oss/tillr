@@ -153,14 +153,14 @@ func (l *Loop) claimWorkerSettlement(ctx context.Context, itemID, runID string, 
 		if err != nil {
 			return readFailure(err)
 		}
-		var itemState string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&itemState); err != nil {
+		itemState, itemKind, err := readItemStateAndKind(r, itemID)
+		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil
 			}
 			return readFailure(err)
 		}
-		if !pendingWorkStateEligible(declared.Parsed, work, itemState) {
+		if !pendingWorkStateEligible(declared.Parsed, work, itemState, itemKind) {
 			return nil
 		}
 		if held, err := l.settlementHeldByBackendOrWait(r, d, rec, byRun, at); err != nil || held {
@@ -317,14 +317,14 @@ func (l *Loop) holdUnsettledExamination(ctx context.Context, d Decision, work *p
 		if err != nil {
 			return readFailure(err)
 		}
-		var itemState string
-		if err := r.QueryRow(`SELECT state FROM items WHERE item_id = ?`, d.ItemID).Scan(&itemState); err != nil {
+		itemState, itemKind, err := readItemStateAndKind(r, d.ItemID)
+		if err != nil {
 			if err == sql.ErrNoRows {
 				return nil
 			}
 			return readFailure(err)
 		}
-		if !pendingWorkStateEligible(declared.Parsed, w, itemState) {
+		if !pendingWorkStateEligible(declared.Parsed, w, itemState, itemKind) {
 			return nil
 		}
 		if len(w.resumes) != 0 {
