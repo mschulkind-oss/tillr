@@ -704,6 +704,9 @@ func TestLeftUndoneRoutesToDesignBeforeVerifyAndSettles(t *testing.T) {
 		if d.Action != ActionDispatch || d.Seat != "design" || d.Reason != ReasonLeftUndoneDesign {
 			t.Fatalf("expected ActionDispatch on design for ReasonLeftUndoneDesign, got %+v", d)
 		}
+		if d.RunRequest == nil || d.RunRequest.ReadOnlyGroup == "" || d.RunRequest.NodeID == "" {
+			t.Fatalf("left-undone read-only group request must set ReadOnlyGroup and NodeID, got %+v", d.RunRequest)
+		}
 
 		// Settle design run with amendment-statement.json -> every entry stands.
 		durableDir := run.DurableDir(l.laneDirPath("lane-1"), d.RunRequest.RunID)
