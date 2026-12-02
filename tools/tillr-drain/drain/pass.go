@@ -3517,6 +3517,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 			return l.waitForTrigger(ctx, nil, l.cfg.Now().UTC(), result)
 		}
 		l.idleState = nil
+		l.idleWait.nextExpiry = time.Time{}
 	}
 	var mainSHA string
 	var splitClosingWorked bool
@@ -3913,8 +3914,10 @@ plans:
 	}
 	if timing.Applied > 0 || timing.TickID != "" {
 		l.idleWait.detail = ""
+		l.idleWait.nextExpiry = time.Time{}
 		return "", nil
 	}
+	l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
 	if len(restartWaiting) > 0 || len(restartConflictWaiting) > 0 {
 		l.reportRestartWaiting(restartWaiting, restartConflictWaiting, result)
 		return l.waitForTrigger(ctx, leases, at, result)

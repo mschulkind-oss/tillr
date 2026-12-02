@@ -321,13 +321,20 @@ func (l *Loop) captureIdleState(ctx context.Context, holds []Decision, at time.T
 			nextExpiry = exp
 		}
 	}
+	sawBackendHold := false
 	for _, h := range holds {
-		if h.BackendHoldCause != "" || h.Reason == ReasonBackendWindow {
+		if h.Reason == ReasonNotDue && h.DueAt != nil {
+			dueAt := time.UnixMilli(*h.DueAt).UTC()
+			if dueAt.After(at) && (nextExpiry.IsZero() || dueAt.Before(nextExpiry)) {
+				nextExpiry = dueAt
+			}
+		}
+		if !sawBackendHold && (h.BackendHoldCause != "" || h.Reason == ReasonBackendWindow) {
+			sawBackendHold = true
 			probeAt := at.Add(QuotaProbeInterval)
 			if nextExpiry.IsZero() || probeAt.Before(nextExpiry) {
 				nextExpiry = probeAt
 			}
-			break
 		}
 	}
 	if !l.nonLanding && l.gatePolicy.LandingStrategy != "after-merge" && trunkSHA != "" {

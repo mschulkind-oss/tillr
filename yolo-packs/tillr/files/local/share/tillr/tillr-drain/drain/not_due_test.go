@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -302,5 +303,201 @@ func TestNotDueWhySummaryAndDetail(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestNotDueIdleStateNextExpiryAndInvalidation(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	later := now.Add(2 * time.Hour).UnixMilli()
+	sooner := now.Add(30 * time.Minute).UnixMilli()
+	past := now.Add(-5 * time.Minute).UnixMilli()
+
+	f, l := passFixture(t, "item-a")
+	l.cfg.ExitWhenDrained = false
+	l.cfg.Now = func() time.Time { return now }
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET due_at = ? WHERE item_id = 'item-a'`, sooner)
+		return err
+	})
+
+	ctx := context.Background()
+	holds := []Decision{
+		{ItemID: "item-past", Action: ActionHold, Reason: ReasonNotDue, DueAt: &past},
+		{ItemID: "item-later", Action: ActionHold, Reason: ReasonNotDue, DueAt: &later},
+		{ItemID: "item-a", Action: ActionHold, Reason: ReasonNotDue, DueAt: &sooner},
+	}
+	l.idleState = l.captureIdleState(ctx, holds, now)
+	if l.idleState == nil {
+		t.Fatal("captureIdleState returned nil, want non-nil")
+	}
+	wantExpiry := time.UnixMilli(sooner).UTC()
+	if !l.idleState.nextExpiry.Equal(wantExpiry) {
+		t.Fatalf("idleState.nextExpiry = %v, want %v", l.idleState.nextExpiry, wantExpiry)
+	}
+	if !l.idleUnchanged(ctx, now.Add(29*time.Minute)) {
+		t.Fatal("idleUnchanged returned false before nextExpiry")
+	}
+	if l.idleUnchanged(ctx, wantExpiry) {
+		t.Fatal("idleUnchanged returned true at now == nextExpiry without store event")
+	}
+	if l.idleUnchanged(ctx, wantExpiry.Add(time.Second)) {
+		t.Fatal("idleUnchanged returned true after nextExpiry without store event")
+	}
+}
+
+func TestNotDueTriggerWaitClamping(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	dueIn := 4 * time.Second
+	dueMS := now.Add(dueIn).UnixMilli()
+
+	f, l := passFixture(t, "item-a")
+	l.cfg.NoNotify = true
+	l.cfg.StorePollInterval = 15 * time.Second
+	l.cfg.Now = func() time.Time { return now }
+
+	var gotWaits []time.Duration
+	l.triggerTimer = func(d time.Duration) (<-chan time.Time, func()) {
+		gotWaits = append(gotWaits, d)
+		ch := make(chan time.Time, 1)
+		ch <- now.Add(d)
+		return ch, func() {}
+	}
+
+	// Case 1: idleState.nextExpiry precedes StorePollInterval.
+	l.idleState = &idlePlanState{nextExpiry: now.Add(dueIn)}
+	if stop, err := l.waitForTrigger(context.Background(), nil, now, &LoopResult{}); stop != "" || err != nil {
+		t.Fatalf("waitForTrigger (idleState): stop=%q err=%v", stop, err)
+	}
+	if len(gotWaits) != 1 || gotWaits[0] != dueIn {
+		t.Fatalf("wait durations (idleState) = %v, want [%v]", gotWaits, dueIn)
+	}
+
+	// Case 2: lane lease expires earlier than nextExpiry -> lease wins.
+	leaseAt := now.Add(2 * time.Second)
+	if stop, err := l.waitForTrigger(context.Background(), []LaneLease{{LaneID: "lane-1", LeasedUntil: &leaseAt}}, now, &LoopResult{}); stop != "" || err != nil {
+		t.Fatalf("waitForTrigger (lease): stop=%q err=%v", stop, err)
+	}
+	if len(gotWaits) != 2 || gotWaits[1] != 2*time.Second {
+		t.Fatalf("wait durations (lease) = %v, want [4s, 2s]", gotWaits)
+	}
+
+	// Case 3: planNothing under ExitWhenDrained with ReasonNotDue clamps via idleWait.nextExpiry.
+	l.idleState = nil
+	l.cfg.ExitWhenDrained = true
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET due_at = ? WHERE item_id = 'item-a'`, dueMS)
+		return err
+	})
+	stop, err := l.planNothing(context.Background(), []Decision{{ItemID: "item-a", Action: ActionHold, Reason: ReasonNotDue, DueAt: &dueMS}}, nil, now, &LoopResult{})
+	if stop != "" || err != nil {
+		t.Fatalf("planNothing(not-due, ExitWhenDrained): stop=%q err=%v", stop, err)
+	}
+	if len(gotWaits) != 3 || gotWaits[2] != dueIn {
+		t.Fatalf("wait durations (planNothing) = %v, want [4s, 2s, 4s]", gotWaits)
+	}
+}
+
+func TestNotDueHeldDetailClause(t *testing.T) {
+	got := heldDetail([]Decision{
+		{ItemID: "item-blocked", Action: ActionHold, Reason: ReasonBlocked},
+		{ItemID: "item-nolane", Action: ActionHold, Reason: ReasonNoLane},
+		{ItemID: "item-notdue", Action: ActionHold, Reason: ReasonNotDue},
+	})
+	for _, want := range []string{
+		"1 held item(s): item-blocked (blocked)",
+		"1 deferred item(s): item-nolane (no-lane)",
+		"1 not-due item(s): item-notdue (not-due)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("heldDetail = %q, want substring %q", got, want)
+		}
+	}
+
+	onlyNotDue := heldDetail([]Decision{{ItemID: "item-notdue", Action: ActionHold, Reason: ReasonNotDue}})
+	if !strings.Contains(onlyNotDue, "0 held item(s):") || !strings.Contains(onlyNotDue, "0 deferred item(s):") || !strings.Contains(onlyNotDue, "1 not-due item(s): item-notdue (not-due)") {
+		t.Fatalf("heldDetail(only not-due) = %q", onlyNotDue)
+	}
+}
+
+func TestNotDueExitWhenDrainedWaitsUntilDue(t *testing.T) {
+	t0 := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	dueIn := 10 * time.Second
+	dueAt := t0.Add(dueIn)
+
+	var clockMu sync.Mutex
+	now := t0
+	f, l := passFixture(t, "item-scheduled")
+	l.cfg.ExitWhenDrained = true
+	l.cfg.NoNotify = true
+	l.cfg.StorePollInterval = time.Hour
+	l.cfg.Now = func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET due_at = ? WHERE item_id = 'item-scheduled'`, dueAt.UnixMilli()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle')`)
+		return err
+	})
+
+	var waits []time.Duration
+	l.triggerTimer = func(d time.Duration) (<-chan time.Time, func()) {
+		waits = append(waits, d)
+		clockMu.Lock()
+		now = now.Add(d)
+		firedAt := now
+		clockMu.Unlock()
+		ch := make(chan time.Time, 1)
+		ch <- firedAt
+		return ch, func() {}
+	}
+
+	ctx := context.Background()
+	var res LoopResult
+	// Pass 1 at t0: item-scheduled is not-due; --exit-when-drained must wait (clamped to dueIn)
+	// rather than returning StopQueueDrained.
+	stop, err := l.pass(ctx, &res)
+	if err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	if stop != "" {
+		t.Fatalf("pass 1 stop = %q, want empty (wait on not-due under --exit-when-drained)", stop)
+	}
+	if len(waits) != 1 || waits[0] != dueIn {
+		t.Fatalf("triggerTimer waits = %v, want [%v] (clamped, not StorePollInterval=1h)", waits, dueIn)
+	}
+	if res.Dispatched != 0 {
+		t.Fatalf("pass 1 Dispatched = %d, want 0", res.Dispatched)
+	}
+
+	// Pass 2 at t0+dueIn: item-scheduled is now due and dispatches.
+	stop, err = l.pass(ctx, &res)
+	if err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	if stop != "" {
+		t.Fatalf("pass 2 stop = %q, want empty", stop)
+	}
+	if res.Dispatched != 1 {
+		t.Fatalf("pass 2 Dispatched = %d, want 1", res.Dispatched)
+	}
+
+	// Once no ReasonNotDue hold remains (e.g. only a blocked hold), --exit-when-drained returns StopQueueDrained.
+	f2, l2 := passFixture(t, "item-blocked")
+	l2.cfg.ExitWhenDrained = true
+	l2.cfg.NoNotify = true
+	fixtureWrite(t, f2, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-blocked'`)
+		return err
+	})
+	stop, err = l2.pass(ctx, &LoopResult{})
+	if err != nil {
+		t.Fatalf("pass 3: %v", err)
+	}
+	if stop != StopQueueDrained {
+		t.Fatalf("pass 3 stop = %q, want %q", stop, StopQueueDrained)
 	}
 }

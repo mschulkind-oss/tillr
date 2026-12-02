@@ -346,6 +346,14 @@ func (l *Loop) waitForTrigger(ctx context.Context, leases []LaneLease, at time.T
 			}
 		}
 	}
+	for _, expiry := range []time.Time{l.idleWait.nextExpiry, l.idleStateNextExpiry()} {
+		if !expiry.IsZero() && expiry.After(at) {
+			until := expiry.Sub(at)
+			if until < wait {
+				wait = until
+			}
+		}
+	}
 	if wait < 0 {
 		wait = 0
 	}

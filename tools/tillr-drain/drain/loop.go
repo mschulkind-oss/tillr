@@ -805,8 +805,9 @@ type Loop struct {
 	// idleWait.planRows is the idle fingerprint's item, lane and run rows as the
 	// latest full plan read them, guarded by mu.
 	idleWait struct {
-		detail   string
-		planRows *idleStoreRows
+		detail     string
+		planRows   *idleStoreRows
+		nextExpiry time.Time
 	}
 	idleState                *idlePlanState
 	nextCommentPoll          time.Time
@@ -2090,7 +2091,8 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 	leases = unaccounted
 	if len(leases) == 0 {
 		detail := fmt.Sprintf("a full tick planned nothing dispatchable: %s", held)
-		if !l.cfg.ExitWhenDrained {
+		l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
+		if !l.cfg.ExitWhenDrained || hasNotDueHold(holds) {
 			if l.idleWait.detail != detail {
 				l.reportf("loop: a full tick planned nothing dispatchable: %s; waiting for a trigger%s\n", waitingHolds(holds), l.profileStatusSuffix())
 			}
@@ -2119,6 +2121,7 @@ func (l *Loop) planNothing(ctx context.Context, holds []Decision, leases []LaneL
 			return StopLanesLeased, nil
 		}
 	}
+	l.idleWait.nextExpiry = earliestNotDueExpiry(holds, at)
 	l.reportf("loop: %s; waiting for a lease expiry or new store fact before re-planning%s\n", held, l.profileStatusSuffix())
 	return l.waitForTrigger(ctx, leases, at, result)
 }
@@ -2272,6 +2275,35 @@ func waitingHolds(holds []Decision) string {
 	return fmt.Sprintf("%d held item(s): %s", len(holds), strings.Join(examples, ", "))
 }
 
+func (l *Loop) idleStateNextExpiry() time.Time {
+	if l.idleState == nil {
+		return time.Time{}
+	}
+	return l.idleState.nextExpiry
+}
+
+func hasNotDueHold(holds []Decision) bool {
+	for _, h := range holds {
+		if h.Reason == ReasonNotDue {
+			return true
+		}
+	}
+	return false
+}
+
+func earliestNotDueExpiry(holds []Decision, at time.Time) time.Time {
+	var earliest time.Time
+	for _, h := range holds {
+		if h.Reason == ReasonNotDue && h.DueAt != nil {
+			dueAt := time.UnixMilli(*h.DueAt).UTC()
+			if dueAt.After(at) && (earliest.IsZero() || dueAt.Before(earliest)) {
+				earliest = dueAt
+			}
+		}
+	}
+	return earliest
+}
+
 // heldDetail is one tick's holds as the operator reads them: each item, and the plan's own
 // reason for holding it. The reasons are the closed vocabulary plan emits, so the detail
 // says which rule held which item rather than repeating the rule's prose eight ways.
@@ -2279,16 +2311,22 @@ func heldDetail(holds []Decision) string {
 	if len(holds) == 0 {
 		return "the store holds no item, so there was nothing to plan"
 	}
-	var held, deferred []string
+	var held, deferred, notDue []string
 	for _, hold := range holds {
 		text := holdText(hold)
 		if hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit || hold.Reason == ReasonExclusiveBusy || hold.Reason == ReasonExclusiveActive || hold.Reason == ReasonExclusiveWaiting || hold.Reason == ReasonForkHeld || hold.Reason == ReasonPathHeld {
 			deferred = append(deferred, text)
+		} else if hold.Reason == ReasonNotDue {
+			notDue = append(notDue, text)
 		} else {
 			held = append(held, text)
 		}
 	}
-	return fmt.Sprintf("%d held item(s): %s; %d deferred item(s): %s", len(held), strings.Join(held, ", "), len(deferred), strings.Join(deferred, ", "))
+	base := fmt.Sprintf("%d held item(s): %s; %d deferred item(s): %s", len(held), strings.Join(held, ", "), len(deferred), strings.Join(deferred, ", "))
+	if len(notDue) > 0 {
+		return fmt.Sprintf("%s; %d not-due item(s): %s", base, len(notDue), strings.Join(notDue, ", "))
+	}
+	return base
 }
 
 // laneOutcome is one lane's pipeline as its goroutine reports it: the stop the lane
