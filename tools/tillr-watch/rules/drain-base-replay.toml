@@ -50,12 +50,14 @@ severity = "warning"
 
 [rule.reads]
 events = ["drain.base-replay-started", "drain.base-replay-ended"]
+projections = ["items", "charter"]
 
 [rule.when]
 group_by = ["run_id", "base_sha"]
 pattern = "duration_without_event"
 after = 'event.kind == "drain.base-replay-started"'
 match = 'event.kind == "drain.base-replay-ended"'
+clear_when = 'item.state == charter.closed or item.state in charter.finished'
 threshold_duration = "50m"
 window = "24h"
 

@@ -79,6 +79,8 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		slowRule.Delivery.Receiver != "foreground" ||
 		!slices.Equal(slowRule.Delivery.AlsoNotify, []string{"subscribers"}) ||
 		!slices.Equal(slowRule.Reads.Events, wantEvents) ||
+		!slices.Equal(slowRule.Reads.Projections, []string{"items", "charter"}) ||
+		slowRule.When.ClearWhen == nil ||
 		!slices.Equal(slowRule.When.GroupByList, []string{"run_id", "base_sha"}) ||
 		slowRule.When.Pattern != watch.DurationWithoutEvent ||
 		slowRule.When.ThresholdDuration != 50*time.Minute ||
@@ -333,6 +335,48 @@ func TestDrainBaseReplayRules(t *testing.T) {
 		*now = t0.Add(90 * time.Minute)
 		if notices := pending(); len(notices) != 0 {
 			t.Fatalf("expected no slow alert after owner-loop-gone end event, got %+v", notices)
+		}
+	})
+
+	t.Run("landing a candidate with an unended base replay prevents and resolves drain-base-replay-slow while running replay still opens", func(t *testing.T) {
+		ctx, st, now, pending := newHarness(t, []watch.Rule{slowRule}, t0)
+
+		setItemState := func(itemID, state string) {
+			t.Helper()
+			if err := st.WriteTx(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(
+					`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, ?, ?, ?)
+					 ON CONFLICT(item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`,
+					itemID, itemID, state, now.UnixMilli(),
+				)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		setItemState("item-landed", "in-queue")
+		setItemState("item-running", "in-queue")
+
+		appendStarted(ctx, t, st, "run-landed", "item-landed", "aaaa1111", []string{"change-checks-test"}, 1, t0)
+		appendStarted(ctx, t, st, "run-running", "item-running", "bbbb2222", []string{"change-checks-test"}, 2, t0)
+
+		// Candidate lands while its base replay has a start record and no finish.
+		*now = t0.Add(3 * time.Minute)
+		setItemState("item-landed", "landed")
+
+		// Past the 50m limit: landed candidate stays quiet; truly running replay opens.
+		*now = t0.Add(50 * time.Minute)
+		opened := pending()
+		if len(opened) != 1 || opened[0].Bundle.RuleID != slowID || opened[0].Bundle.Subject != "run-running/bbbb2222" {
+			t.Fatalf("want only running replay run-running/bbbb2222 to open, got %+v", opened)
+		}
+
+		// Landing the running item later resolves its open slow episode.
+		*now = t0.Add(55 * time.Minute)
+		setItemState("item-running", "landed")
+		if notices := pending(); len(notices) != 0 {
+			t.Fatalf("landing item-running should resolve %s, got %+v", slowID, notices)
 		}
 	})
 
