@@ -57,7 +57,17 @@ func (l *Loop) runCandidateExamination(ctx context.Context, work *pendingWork, l
 			err = trunkErr
 		} else if mainSHA == work.ConflictTrunkSHA {
 			endConflict := timeHandoffPhase(ctx, "conflict_fix")
-			stop, landed, err = l.conflictFix(ctx, c, LandOutcome{Result: LandSquashConflict, TrunkAfter: mainSHA, ConflictPaths: work.ConflictPaths}, local, timing)
+			if c.LandingKind == "early" && c.BlockConflict != nil && c.Request != nil {
+				l.cleanupCutWorktree(ctx, c.LaneID)
+				branchHead := c.BlockConflict.DesignBranchHeadSHA
+				if branchHead == "" {
+					branchHead = l.headOf(ctx, c.LaneID)
+				}
+				outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: c.ItemID, LaneID: c.LaneID, ConflictID: c.BlockConflict.ConflictID, BlockConflict: c.BlockConflict}, *c.Request, c.LaneID, l.laneTarget(c.LaneID), branchHead, mainSHA, work.ConflictPaths)
+				stop, landed, err = outcome.stop, false, outcome.err
+			} else {
+				stop, landed, err = l.conflictFix(ctx, c, LandOutcome{Result: LandSquashConflict, TrunkAfter: mainSHA, ConflictPaths: work.ConflictPaths}, local, timing)
+			}
 			endConflict()
 		} else if work.DirtyHold != nil || work.Gated {
 			stop, landed, err = l.landCandidate(ctx, c, local, timing)
@@ -124,7 +134,19 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 	var pinErr *runPinError
 	if (err != nil || stop != "") && !errors.As(err, &pinErr) && !c.laneReleasedForReplay() {
 		endPin := timeHandoffPhase(ctx, "pin_candidate_head")
-		pinFail := l.pinCandidateHead(ctx, *c)
+		pinCand := *c
+		if c.LandingKind == "early" {
+			l.cleanupCutWorktree(ctx, c.LaneID)
+			if c.BlockConflict != nil && c.BlockConflict.DesignBranchHeadSHA != "" {
+				pinCand.HeadSHA = c.BlockConflict.DesignBranchHeadSHA
+			} else if h := l.headOf(ctx, c.LaneID); h != "" {
+				pinCand.HeadSHA = h
+			}
+			if target := l.laneTarget(c.LaneID); target != "" {
+				pinCand.Worktree = target
+			}
+		}
+		pinFail := l.pinCandidateHead(ctx, pinCand)
 		endPin()
 		if pinFail != nil {
 			if err == nil {
@@ -136,7 +158,19 @@ func (l *Loop) finishCandidateOutcome(ctx context.Context, work *pendingWork, c 
 	}
 	if err == nil && stop == "" && !held {
 		endCleanup := timeHandoffPhase(ctx, "lane_cleanup")
-		if c.laneReleasedForReplay() {
+		if c.LandingKind == "early" {
+			l.cleanupCutWorktree(ctx, c.LaneID)
+			branchHead := ""
+			if c.BlockConflict != nil && c.BlockConflict.DesignBranchHeadSHA != "" {
+				branchHead = c.BlockConflict.DesignBranchHeadSHA
+			} else {
+				branchHead = l.headOf(ctx, c.LaneID)
+			}
+			stop = l.releaseItemLaneWithoutReset(ctx, c.LaneID, work.Decision, c.RunID, branchHead)
+			if landed {
+				l.reportRefSweepFailure(l.prunePreservedWork(ctx))
+			}
+		} else if c.laneReleasedForReplay() {
 			if landed {
 				l.reportRefSweepFailure(l.prunePreservedWork(ctx))
 			}

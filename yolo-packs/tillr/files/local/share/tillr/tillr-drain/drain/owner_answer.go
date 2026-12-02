@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -85,6 +86,9 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		}
 		removedHead := ""
 		if !found && !answered {
+			if sha == c.QuestionHead {
+				continue
+			}
 			removedHead = c.QuestionRemovedHead
 			if removedHead == "" {
 				removedHead = sha
@@ -93,6 +97,45 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		if !answered && removedHead == c.QuestionRemovedHead {
 			l.ownerAnswerBlobs[c.ConflictID] = blob
 			continue
+		}
+		var answerText string
+		if answered {
+			if rawDoc, readErr := os.ReadFile(filepath.Join(committed.Root, filepath.FromSlash(file))); readErr == nil {
+				_, answerText, _ = extractVantageAnswer(rawDoc, id)
+			}
+		}
+		var (
+			mergedHead     string
+			mergedConflict []string
+			didMergeTakeIn bool
+		)
+		if answered && l.cfg.LaneRoot != "" {
+			if target := l.ownerAnswerItemTarget(ctx, c); target != "" {
+				var recordedHeads []string
+				if c.ObjectorHeadSHA != "" {
+					recordedHeads = append(recordedHeads, c.ObjectorHeadSHA)
+				}
+				if c.DesignBranchHeadSHA != "" && c.DesignBranchHeadSHA != c.ObjectorHeadSHA {
+					recordedHeads = append(recordedHeads, c.DesignBranchHeadSHA)
+				}
+				if c.QuestionHead != "" && c.QuestionHead != sha {
+					if err := l.ensureCommitInTarget(ctx, target, c.QuestionHead); err == nil {
+						_, _ = earlycut.TakeInMerge(ctx, target, c.QuestionHead, recordedHeads)
+					}
+				}
+				if err := l.ensureCommitInTarget(ctx, target, sha); err == nil {
+					if mergeRes, mergeErr := earlycut.TakeInMerge(ctx, target, sha, recordedHeads); mergeErr == nil {
+						if mergeRes.Outcome == earlycut.OutcomeMerged {
+							if h, hErr := l.revParse(ctx, target, "HEAD"); hErr == nil && h != "" {
+								mergedHead = h
+								didMergeTakeIn = true
+							}
+						} else if mergeRes.Outcome == earlycut.OutcomeConflict {
+							mergedConflict = mergeRes.ConflictPaths
+						}
+					}
+				}
+			}
 		}
 		// A moved trunk is refreshed on the next pass rather than joining its answer
 		// to the revision whose index was just read.
@@ -125,7 +168,31 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 			} // An explicit disposition is not undone.
 			latest.QuestionRemovedHead = removedHead
 			if answered {
-				latest.Status, latest.WaitingOn, latest.AnswerHead = "answered", "build", sha
+				latest.AnswerHead = sha
+				if answerText != "" {
+					latest.AnswerDetail = answerText
+				}
+				if didMergeTakeIn {
+					latest.LastTakeInSHA = sha
+					if latest.DesignBranchHeadSHA != "" {
+						latest.DesignBranchHeadSHA = mergedHead
+					} else if latest.ObjectorHeadSHA != "" {
+						latest.ObjectorHeadSHA = mergedHead
+					}
+				}
+				if len(mergedConflict) > 0 {
+					latest.Text += fmt.Sprintf("\n\nTake-in merge of %s conflicted on: %s.", shortSHA(sha), strings.Join(mergedConflict, ", "))
+				}
+				if latest.DesignBranchHeadSHA != "" && latest.DesignRunID != "" && latest.ObjectorHeadSHA != "" {
+					latest.Status, latest.WaitingOn = "raised", "design"
+					if answerText != "" {
+						latest.Text += fmt.Sprintf("\n\nOwner answered %s at %s:\n%s\n\nFold this ruling into the design on the item branch before releasing build.", latest.QuestionRef, shortSHA(sha), answerText)
+					} else {
+						latest.Text += fmt.Sprintf("\n\nOwner answered %s at %s. Fold this ruling into the design on the item branch before releasing build.", latest.QuestionRef, shortSHA(sha))
+					}
+				} else {
+					latest.Status, latest.WaitingOn = "answered", "build"
+				}
 			}
 			if err := item.RecordConflict(tx, latest, l.cfg.Now().UTC()); err != nil {
 				return err
@@ -156,4 +223,31 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		}
 	}
 	return nil
+}
+
+func (l *Loop) ownerAnswerItemTarget(ctx context.Context, c item.Conflict) string {
+	if l.cfg.ItemWorktrees {
+		t := l.laneTarget(c.ItemID)
+		if _, err := os.Stat(filepath.Join(t, ".git")); err == nil {
+			return t
+		}
+		return ""
+	}
+	runID := c.DesignRunID
+	if runID == "" {
+		runID = c.RunID
+	}
+	if runID != "" && l.cfg.Store != "" {
+		var laneID string
+		_ = l.readStore(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT lane_id FROM runs WHERE run_id = ?`, runID).Scan(&laneID)
+		})
+		if laneID != "" {
+			t := l.laneTarget(laneID)
+			if _, err := os.Stat(filepath.Join(t, ".git")); err == nil {
+				return t
+			}
+		}
+	}
+	return ""
 }

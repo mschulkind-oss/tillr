@@ -626,7 +626,7 @@ type postGateRoute struct {
 // (docs/design/tillr-early-design-landing.md) has no cut node in the drain yet, so a design
 // item's own landing is the designer's cut; every other landing is an item's final merge.
 func postGateStage(c Candidate) string {
-	if strings.HasPrefix(c.ItemID, "item-design-") {
+	if c.LandingKind == "early" || strings.HasPrefix(c.ItemID, "item-design-") {
 		return reviewrules.StageEarlyCut
 	}
 	return reviewrules.StageFinalMerge

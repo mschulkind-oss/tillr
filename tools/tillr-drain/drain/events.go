@@ -310,11 +310,21 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 		TickID: candidate.TickID,
 	}
 	if step == RefusalGate && candidate.BlockConflict != nil && candidate.BlockConflict.TriageVersion == "" {
+		pinCand := candidate
+		if candidate.LandingKind == "early" && candidate.BlockConflict.DesignBranchHeadSHA != "" {
+			pinCand.HeadSHA = candidate.BlockConflict.DesignBranchHeadSHA
+			if target := l.laneTarget(candidate.LaneID); target != "" {
+				pinCand.Worktree = target
+			}
+			if candidate.BlockConflict.LastTakeInSHA != "" {
+				pinCand.BaseSHA = candidate.BlockConflict.LastTakeInSHA
+			}
+		}
 		// Do not publish continuation feedback before its candidate is reachable.
-		if err := l.pinCandidateHead(ctx, candidate); err != nil {
+		if err := l.pinCandidateHead(ctx, pinCand); err != nil {
 			return err
 		}
-		payload.DesignBaseSHA, payload.DesignHeadSHA = candidate.BaseSHA, candidate.HeadSHA
+		payload.DesignBaseSHA, payload.DesignHeadSHA = pinCand.BaseSHA, pinCand.HeadSHA
 	}
 	if returnedCauses[step] {
 		payload.Checks, payload.Evidence = l.endingEvidence(ctx, candidate, step)

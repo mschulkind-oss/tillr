@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -20,6 +22,21 @@ import (
 func designAnswerFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, string) {
 	t.Helper()
 	f, l := designQuotaFixture(t)
+	def := defaultDefinition()
+	def.DocumentPaths = []string{"docs/**/*.md", "briefs/*.md"}
+	defRaw, err := json.Marshal(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := store.Open(context.Background(), f.storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(context.Background(), s, defRaw); err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	s.Close()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE items SET body_ref = 'briefs/item-a.md' WHERE item_id = 'item-a'`)
 		return err

@@ -229,10 +229,10 @@ func TestOwnerQuestionRecoversAfterCommitBeforeCandidateRecord(t *testing.T) {
 			steps := &ownerQuestionSteps{t: t, f: f, l: l}
 			l.cfg.Steps = steps
 			c := settleDesignReport(t, f, l, d, base, ownerChoiceReport)
-			if c.QuestionRef != expectedRef || c.QuestionRunID != d.RunRequest.RunID || c.QuestionHead != owned || c.AnswerHead != "" || c.DesignRunID != d.RunRequest.RunID || !strings.Contains(c.Text, "Owner question: "+expectedRef) {
+			if c.QuestionRef != expectedRef || c.QuestionRunID != d.RunRequest.RunID || c.DesignBranchHeadSHA != owned || c.QuestionHead == "" || c.AnswerHead != "" || c.DesignRunID != d.RunRequest.RunID || !strings.Contains(c.Text, "Owner question: "+expectedRef) {
 				t.Fatalf("recovered commit lost provenance: %+v", c)
 			}
-			if steps.gates != 1 || steps.lands != 1 || runGit(t, f.root, "rev-parse", TrunkRef) != owned {
+			if steps.gates != 1 || steps.lands != 1 || runGit(t, f.root, "rev-parse", TrunkRef) != c.QuestionHead {
 				t.Fatal("recovery authored or gated another question commit")
 			}
 		})

@@ -94,6 +94,18 @@ func (l *Loop) prepareDesignContinuation(ctx context.Context, r *store.Reader, d
 	if refusal.DesignHeadSHA != "" {
 		repairBase, expectedHead = refusal.DesignBaseSHA, refusal.DesignHeadSHA
 	}
+	if c.DesignBranchHeadSHA != "" && (refusal.DesignHeadSHA == "" || c.AnswerHead != "" || c.CutSHA != "") {
+		expectedHead = c.DesignBranchHeadSHA
+		if c.LastTakeInSHA != "" {
+			repairBase = c.LastTakeInSHA
+		}
+		d.DesignContinuationHead = expectedHead
+		if repairBase != "" {
+			*base = repairBase
+		}
+		d.BlockConflict = &next
+		return nil
+	}
 	if repairBase != "" {
 		pinRef := "refs/tillr/runs/" + origin + "^{commit}"
 		pin, pinErr := l.git(ctx, l.cfg.Root, "rev-parse", "--verify", "--quiet", pinRef)

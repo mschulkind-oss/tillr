@@ -237,6 +237,7 @@ type Candidate struct {
 	RebasedFromHead string `json:"rebased_from_head,omitempty"`
 	// ObservedTrunk is the last observed trunk tip, checked under the land lock.
 	ObservedTrunk string `json:"observed_trunk,omitempty"`
+	LandingKind   string `json:"landing_kind,omitempty"`
 	BaseSHA       string `json:"base_sha"`
 	HeadSHA       string `json:"head_sha"`
 	// WorkerHeadSHA and RetirementTreeSHA bind loop-owned maintenance to the
@@ -3685,6 +3686,72 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 		}
 	}
+	if decision.BlockConflict != nil && designNextActor(log) == DesignNextOwner {
+		target := l.laneTarget(lane)
+		nodeBase := l.settleBase(lane, mainSHA)
+		if decision.DesignContinuationHead != "" {
+			nodeBase = decision.DesignContinuationHead
+		} else if decision.BlockConflict.ObjectorHeadSHA != "" {
+			nodeBase = decision.BlockConflict.ObjectorHeadSHA
+		}
+		headSHA := l.headOf(ctx, lane)
+		qFile := ""
+		if recoveredOwnerQuestion && decision.BlockConflict.QuestionRef != "" {
+			qFile, _, _ = strings.Cut(decision.BlockConflict.QuestionRef, "#")
+		} else if headSHA != "" && nodeBase != "" && headSHA != nodeBase {
+			def, defErr := l.readDefinition(ctx)
+			if defErr != nil {
+				return laneOutcome{err: defErr}
+			}
+			committedFile, committedID, _, nonDocChanged, findErr := l.findCommittedOwnerQuestion(ctx, target, nodeBase, headSHA, def)
+			if findErr != nil {
+				return laneOutcome{err: findErr}
+			}
+			if len(nonDocChanged) > 0 {
+				c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: fmt.Sprintf("owner question commit modified non-document_paths: %s", strings.Join(nonDocChanged, ", "))}
+				if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+					return laneOutcome{err: err}
+				}
+				return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, c.RefusalDetail)}
+			}
+			if committedFile != "" && committedID != "" {
+				decorateOwnerQuestion(&decision, log, committedFile, committedID)
+				decision.BlockConflict.DesignBranchHeadSHA = headSHA
+				qFile = committedFile
+			}
+		}
+		if qFile == "" && !recoveredOwnerQuestion {
+			written, prepErr := l.prepareOwnerQuestion(ctx, &decision, log)
+			if prepErr != nil {
+				var refErr ownerQuestionRefusalError
+				if errors.As(prepErr, &refErr) {
+					c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: refErr.Detail}
+					if err := l.refuse(ctx, c, result, refErr.Step); err != nil {
+						return laneOutcome{err: err}
+					}
+					return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, refErr.Detail)}
+				}
+				return laneOutcome{err: prepErr}
+			}
+			if written {
+				qFile, _, _ = strings.Cut(decision.BlockConflict.QuestionRef, "#")
+				headSHA = l.headOf(ctx, lane)
+			} else if headSHA != "" && nodeBase != "" && headSHA != nodeBase && request.Backend != "command" {
+				detail := missingOutputDetail("NEXT-ACTOR: owner without a vantage question anchor in any changed document_paths file")
+				c := Candidate{ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick, Worktree: target, BaseSHA: nodeBase, HeadSHA: headSHA, Request: &request, Seat: decision.Seat, RefusalDetail: detail}
+				if err := l.refuse(ctx, c, result, RefusalNodeOutput); err != nil {
+					return laneOutcome{err: err}
+				}
+				return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, headSHA, detail)}
+			}
+		}
+		if qFile != "" {
+			if !l.nonLanding && l.cfg.Root != "" {
+				return l.settleOwnerQuestionCut(ctx, decision, request, lane, tick, mainSHA, nodeBase, headSHA, qFile, result, timing, deferJudge, &prepared)
+			}
+			class = AttemptAnswered
+		}
+	}
 	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead || (decision.BlockConflict.ObjectorHeadSHA != "" && l.headOf(ctx, lane) == decision.BlockConflict.ObjectorHeadSHA))) {
 		// A report from a run staged on a base that lacked what made the item ready is
 		// about the staging, which neither the design seat nor the owner can change.
@@ -4353,7 +4420,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	var runnerChange bool
 	if !reattaching {
 		// A prepared maintenance tree is already bound; do not rebase it on rejudgment.
-		if candidate.WorkerHeadSHA == "" {
+		if candidate.WorkerHeadSHA == "" && candidate.LandingKind != "early" {
 			if rebased, err := l.preRebaseFixer(ctx, candidate); err != nil {
 				if conflict := asFixerRebaseConflict(err); conflict != nil {
 					return l.fixerRebaseConflicted(ctx, candidate, conflict, result, timing)
@@ -4506,7 +4573,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, l.saveBlockConflict(ctx, c)
 			}
 		}
-		if candidate.BlockConflict != nil {
+		if candidate.BlockConflict != nil && candidate.LandingKind != "early" {
 			answerCand := candidate
 			if candidate.BlockConflict.ObjectorHeadSHA != "" {
 				answerCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
@@ -4567,13 +4634,13 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				changed = true
 			}
 		}
-		if candidate.BlockConflict != nil && !changed {
+		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && !changed {
 			c := *candidate.BlockConflict
 			c.Status, c.WaitingOn = "owner", "owner"
 			c.Text += "\nDesign run " + candidate.RunID + " did not amend the blocked item block " + ref
 			return "", false, l.saveBlockConflict(ctx, c)
 		}
-		if candidate.BlockConflict != nil && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" {
+		if candidate.BlockConflict != nil && candidate.LandingKind != "early" && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" {
 			if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
 				return "", false, err
 			}
@@ -4585,7 +4652,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			l.reportf("loop: recorded branch design answer for %s (%s)\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
 			return "", true, nil
 		}
-		if candidate.BlockConflict == nil {
+		if candidate.BlockConflict == nil && candidate.LandingKind != "early" {
 			var accepted bool
 			candidate, accepted, err = l.judgeCandidate(ctx, candidate, result)
 			if err != nil || !accepted {
@@ -4594,10 +4661,12 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		// A design answer amends the block for the next worker, but still gets the
 		// generated mirror before the gate binds a verdict to the prepared tree.
-		retireBlock := candidate.BlockConflict == nil && item.ProseRewriteOriginal(candidate.ItemID) == ""
-		candidate, err = l.prepareCandidate(ctx, candidate, retireBlock)
-		if err != nil {
-			return "", false, err
+		retireBlock := candidate.LandingKind != "early" && candidate.BlockConflict == nil && item.ProseRewriteOriginal(candidate.ItemID) == ""
+		if candidate.LandingKind != "early" {
+			candidate, err = l.prepareCandidate(ctx, candidate, retireBlock)
+			if err != nil {
+				return "", false, err
+			}
 		}
 		runnerChange, err = l.runnerProofChange(ctx, candidate)
 		if err != nil {
@@ -4646,6 +4715,14 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
 			endConflict := timeHandoffPhase(ctx, "conflict_fix")
 			defer endConflict()
+			if candidate.LandingKind == "early" && candidate.BlockConflict != nil && candidate.Request != nil {
+				branchHead := candidate.BlockConflict.DesignBranchHeadSHA
+				if branchHead == "" {
+					branchHead = l.headOf(ctx, candidate.LaneID)
+				}
+				outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: candidate.ItemID, LaneID: candidate.LaneID, ConflictID: candidate.BlockConflict.ConflictID, BlockConflict: candidate.BlockConflict}, *candidate.Request, candidate.LaneID, l.laneTarget(candidate.LaneID), branchHead, conflictTip, conflicts)
+				return outcome.stop, false, outcome.err
+			}
 			return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
 		}
 		defer l.unregisterActiveGate(active)
@@ -4941,6 +5018,11 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		if err := l.refuse(ctx, candidate, result, RefusalGate); err != nil {
 			return "", false, err
 		}
+		if candidate.LandingKind == "early" {
+			if err := l.handleEarlyCutGateRefusal(ctx, candidate, candidate.RefusalDetail); err != nil {
+				return "", false, err
+			}
+		}
 		return "", false, nil
 	case GateErrored:
 		// The gate ran and reached no verdict: nothing was judged, so the same candidate is
@@ -5038,6 +5120,11 @@ func (l *Loop) settleBase(lane, mainSHA string) string {
 // lane still read a fork item's leftover target (lane-9, 2026-11-17) names a trunk range
 // in a fork checkout that no git there can diff: a mismatch to hold, not a loop fault.
 func (l *Loop) candidateInItsLane(ctx context.Context, candidate Candidate) error {
+	if candidate.LandingKind == "early" {
+		if candidate.Worktree == l.cutWorktreePath(candidate.LaneID) || (l.cfg.Root == "" && candidate.Worktree == l.laneTarget(candidate.LaneID)) {
+			return nil
+		}
+	}
 	if target := l.laneTarget(candidate.LaneID); candidate.Worktree != target {
 		return l.candidateFault(ctx, candidate, fmt.Sprintf("recorded candidate worktree %s is not lane %s's target %s", candidate.Worktree, candidate.LaneID, target))
 	}
@@ -5131,6 +5218,21 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 			finishPreLand()
 			endConflict := timeHandoffPhase(ctx, "conflict_fix")
 			defer endConflict()
+			if candidate.LandingKind == "early" && candidate.BlockConflict != nil && candidate.Request != nil {
+				l.cleanupCutWorktree(ctx, candidate.LaneID)
+				branchHead := candidate.BlockConflict.DesignBranchHeadSHA
+				if branchHead == "" {
+					branchHead = l.headOf(ctx, candidate.LaneID)
+				}
+				tip := h.Observed
+				if l.cfg.Root != "" {
+					if cur, rErr := l.revParse(ctx, l.cfg.Root, l.trunkRef()); rErr == nil && cur != "" {
+						tip = cur
+					}
+				}
+				outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: candidate.ItemID, LaneID: candidate.LaneID, ConflictID: candidate.BlockConflict.ConflictID, BlockConflict: candidate.BlockConflict}, *candidate.Request, candidate.LaneID, l.laneTarget(candidate.LaneID), branchHead, tip, prior.ConflictPaths)
+				return outcome.stop, false, outcome.err
+			}
 			return l.conflictFix(ctx, candidate, prior, result, timing)
 		}
 	}
@@ -5211,6 +5313,22 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
 	}
 	if landed.Result == LandSquashConflict {
+		if candidate.LandingKind == "early" && candidate.BlockConflict != nil && candidate.Request != nil {
+			l.cleanupCutWorktree(ctx, candidate.LaneID)
+			branchHead := candidate.BlockConflict.DesignBranchHeadSHA
+			if branchHead == "" {
+				branchHead = l.headOf(ctx, candidate.LaneID)
+			}
+			var tip string
+			if l.cfg.Root != "" {
+				tip, _ = l.revParse(ctx, l.cfg.Root, l.trunkRef())
+			}
+			if tip == "" {
+				tip = candidate.ObservedTrunk
+			}
+			outcome := l.handleEarlyCutConflict(ctx, Decision{ItemID: candidate.ItemID, LaneID: candidate.LaneID, ConflictID: candidate.BlockConflict.ConflictID, BlockConflict: candidate.BlockConflict}, *candidate.Request, candidate.LaneID, l.laneTarget(candidate.LaneID), branchHead, tip, landed.ConflictPaths)
+			return outcome.stop, false, outcome.err
+		}
 		// A conflict is not a refusal: the trunk moved and the candidate no longer squashes
 		// onto it. It is the one negative outcome the next run can resolve, so it becomes
 		// one bounded fix request instead of a failing verdict.
@@ -5330,6 +5448,9 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		if err := l.consumeNeedsHelpItems(ctx, candidate.ItemID); err != nil {
 			l.reportf("loop: consume needs_help for %s: %v\n", candidate.ItemID, err)
 		}
+	}
+	if candidate.LandingKind == "early" {
+		l.cleanupCutWorktree(ctx, candidate.LaneID)
 	}
 	l.syncPostLanding(ctx, candidate, landed.TrunkAfter, result)
 	return "", true, nil

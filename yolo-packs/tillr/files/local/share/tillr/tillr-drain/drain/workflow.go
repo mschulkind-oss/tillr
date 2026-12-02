@@ -1015,6 +1015,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 				return true, l.markExamined(ctx, d)
 			}
 		}
+		if handled, err := l.settleWorkflowOwnerQuestion(ctx, d, rec, target, nodeBase, base, head, log, result); handled || err != nil {
+			return true, err
+		}
 		if footer != "done" && footer != "failed" && !noChangeAllowed {
 			if footer == "blocked" {
 				if obs := parseObstacle(log); obs.Kind == ObstacleDelivery && obs.Problem == "" && effectiveAccess == "write" {
