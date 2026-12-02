@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	_ "modernc.org/sqlite"
@@ -531,14 +532,27 @@ func boardStore(t *testing.T) string {
 	if _, err := db.Exec(string(schema)); err != nil {
 		t.Fatalf("creating the fixture tables: %v", err)
 	}
+	if err := item.SeedItems(db,
+		item.SeedItem{
+			ItemID:    "item-board-01",
+			Title:     "the first board item",
+			BodyRef:   "items/01.md",
+			State:     "in-queue",
+			UpdatedAt: 1000,
+			Criteria:  []item.SeedCriterion{{CriterionID: "ac-1", Text: "it works", State: "pending"}},
+		},
+		item.SeedItem{
+			ItemID:    "item-board-02",
+			Title:     "the second board item",
+			BodyRef:   "items/02.md",
+			State:     "blocked",
+			UpdatedAt: 2000,
+			BlockedBy: []string{"item-board-01"},
+		},
+	); err != nil {
+		t.Fatalf("seeding items: %v", err)
+	}
 	for _, stmt := range []string{
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-board-01', 'the first board item', 'items/01.md', 'in-queue', '', 1000)`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-board-02', 'the second board item', 'items/02.md', 'blocked', '', 2000)`,
-		`INSERT INTO item_criteria (item_id, criterion_id, text, state)
-		 VALUES ('item-board-01', 'ac-1', 'it works', 'pending')`,
-		`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-board-02', 'item-board-01')`,
 		`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at)
 		 VALUES ('cand-board-1', 'item-board-01', 'main', 'base1', 'head1', 'tree1', 'enqueued', 2500)`,
 		`INSERT INTO landing_attempts (attempt_id, candidate_id, verdict_id, result, reason, trunk_before, trunk_after)
@@ -582,23 +596,14 @@ func rankedStore(t *testing.T) string {
 	if _, err := db.Exec(string(schema)); err != nil {
 		t.Fatalf("creating the fixture tables: %v", err)
 	}
-	// The fixture's copy of the item DDL predates schema 5's rank column.
-	for _, stmt := range []string{
-		`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank)
-		 VALUES ('item-seed-06', 'sixth', 'items/06.md', 'in-queue', '', 6000, '')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank)
-		 VALUES ('item-seed-02', 'second', 'items/02.md', 'in-queue', '', 2000, 'b')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank)
-		 VALUES ('item-seed-04', 'fourth', 'items/04.md', 'in-queue', '', 4000, 'a')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank)
-		 VALUES ('item-seed-08', 'eighth', 'items/08.md', 'in-queue', '', 8000, 'am')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, rank)
-		 VALUES ('item-seed-01', 'first', 'items/01.md', 'blocked', '', 1000, '')`,
-	} {
-		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("seeding the fixture with %q: %v", stmt[:40], err)
-		}
+	if err := item.SeedItems(db,
+		item.SeedItem{ItemID: "item-seed-06", Title: "sixth", BodyRef: "items/06.md", State: "in-queue", UpdatedAt: 6000},
+		item.SeedItem{ItemID: "item-seed-02", Title: "second", BodyRef: "items/02.md", State: "in-queue", UpdatedAt: 2000, Rank: "b"},
+		item.SeedItem{ItemID: "item-seed-04", Title: "fourth", BodyRef: "items/04.md", State: "in-queue", UpdatedAt: 4000, Rank: "a"},
+		item.SeedItem{ItemID: "item-seed-08", Title: "eighth", BodyRef: "items/08.md", State: "in-queue", UpdatedAt: 8000, Rank: "am"},
+		item.SeedItem{ItemID: "item-seed-01", Title: "first", BodyRef: "items/01.md", State: "blocked", UpdatedAt: 1000},
+	); err != nil {
+		t.Fatalf("seeding ranked items: %v", err)
 	}
 	return path
 }
@@ -660,23 +665,20 @@ func countsStore(t *testing.T) string {
 	if _, err := db.Exec(string(schema)); err != nil {
 		t.Fatalf("creating the fixture tables: %v", err)
 	}
-	for _, stmt := range []string{
+	if err := item.SeedItems(db,
 		// Working: in-queue, its candidate is still enqueued and its run is still live.
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-a', 'working', 'items/a.md', 'in-queue', '', 1000)`,
+		item.SeedItem{ItemID: "item-a", Title: "working", BodyRef: "items/a.md", State: "in-queue", UpdatedAt: 1000},
 		// Blocked by an unmet blocker: item-a is in-queue, so the edge is not met.
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-b', 'blocked by an unmet blocker', 'items/b.md', 'in-queue', '', 2000)`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-c', 'landed', 'items/c.md', 'landed', '', 3000)`,
+		item.SeedItem{ItemID: "item-b", Title: "blocked by an unmet blocker", BodyRef: "items/b.md", State: "in-queue", UpdatedAt: 2000, BlockedBy: []string{"item-a"}},
+		item.SeedItem{ItemID: "item-c", Title: "landed", BodyRef: "items/c.md", State: "landed", UpdatedAt: 3000},
 		// Blocked by a met blocker: the projection renders any blocked_by edge as blocked,
 		// while the drain planner would still dispatch it. That divergence is the point.
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-d', 'blocked by a met blocker', 'items/d.md', 'in-queue', '', 4000)`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at)
-		 VALUES ('item-e', 'the store marks it blocked', 'items/e.md', 'blocked', '', 5000)`,
-		`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-b', 'item-a')`,
-		`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-d', 'item-c')`,
+		item.SeedItem{ItemID: "item-d", Title: "blocked by a met blocker", BodyRef: "items/d.md", State: "in-queue", UpdatedAt: 4000, BlockedBy: []string{"item-c"}},
+		item.SeedItem{ItemID: "item-e", Title: "the store marks it blocked", BodyRef: "items/e.md", State: "blocked", UpdatedAt: 5000},
+	); err != nil {
+		t.Fatalf("seeding items: %v", err)
+	}
+	for _, stmt := range []string{
 		`INSERT INTO candidates (candidate_id, item_id, base_ref, base_sha, head_sha, tree_sha, state, enqueued_at)
 		 VALUES ('cand-a', 'item-a', 'main', 'base-a', 'head-a', 'tree-a', 'enqueued', 1500)`,
 		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at)

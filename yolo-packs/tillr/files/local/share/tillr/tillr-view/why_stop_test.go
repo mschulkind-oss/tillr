@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingDefaultStoppedRunKeepsPlannerAnswer(t *testing.T) {
@@ -21,8 +23,8 @@ func TestWaitingDefaultStoppedRunKeepsPlannerAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO items(item_id,title,state,rank,allowed_paths,updated_at) VALUES ('stopped-item','stopped','in-queue','a','["tools/a/"]',0);
-INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('stopped-run','stopped-item','lane-1','pi','exited',1000,2000,'[]',1);
+	seedItems(t, db, item.SeedItem{ItemID: "stopped-item", Title: "stopped", State: "in-queue", Rank: "a", AllowedPaths: []string{"tools/a/"}})
+	if _, err := db.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('stopped-run','stopped-item','lane-1','pi','exited',1000,2000,'[]',1);
 INSERT INTO dispatches(decision_id,item_id,run_id,action,reason,dispatched_at) VALUES ('dispatch','stopped-item','stopped-run','dispatch','ready',1000);
 INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (2000,'drain.orphaned','run','stopped-run','{}')`); err != nil {
 		t.Fatal(err)

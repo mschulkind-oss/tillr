@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-item/intakemeta"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -233,33 +234,8 @@ func readItems(r *store.Reader) ([]storeItem, error) {
 		items[i].OwnerOwed = owed[items[i].ItemID]
 		items[i].Finished = finished[items[i].State]
 	}
-	rows, err := r.Query(`SELECT item_id, waiting_on FROM items WHERE state = 'blocked'`)
-	if isMissingColumn(err) {
-		return items, nil
-	}
+	waiting, err := itemmeta.ReadBlockedWaitingOn(r)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	waiting := map[string]struct {
-		Waiter string `json:"waiter"`
-		Reason string `json:"reason"`
-	}{}
-	for rows.Next() {
-		var id, raw string
-		if err := rows.Scan(&id, &raw); err != nil {
-			return nil, err
-		}
-		if raw == "" {
-			continue
-		}
-		w := waiting[id]
-		if err := json.Unmarshal([]byte(raw), &w); err != nil {
-			return nil, fmt.Errorf("item %s blocked metadata: %w", id, err)
-		}
-		waiting[id] = w
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	for i := range items {
@@ -403,50 +379,9 @@ func enrichOpenItems(r *store.Reader, items []storeItem, finished map[string]boo
 		items[i].OwnerOwed = owed[items[i].ItemID]
 	}
 	if len(blockedIDs) > 0 {
-		waiting := map[string]struct {
-			Waiter string `json:"waiter"`
-			Reason string `json:"reason"`
-		}{}
-		const chunk = 400
-		for start := 0; start < len(blockedIDs); start += chunk {
-			end := start + chunk
-			if end > len(blockedIDs) {
-				end = len(blockedIDs)
-			}
-			batch := blockedIDs[start:end]
-			args := make([]any, len(batch))
-			for i, id := range batch {
-				args[i] = id
-			}
-			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-			rows, err := r.Query(`SELECT item_id, waiting_on FROM items WHERE item_id IN (`+placeholders+`) AND state = 'blocked'`, args...)
-			if isMissingColumn(err) {
-				return items, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			for rows.Next() {
-				var id, raw string
-				if err := rows.Scan(&id, &raw); err != nil {
-					rows.Close()
-					return nil, err
-				}
-				if raw == "" {
-					continue
-				}
-				w := waiting[id]
-				if err := json.Unmarshal([]byte(raw), &w); err != nil {
-					rows.Close()
-					return nil, fmt.Errorf("item %s blocked metadata: %w", id, err)
-				}
-				waiting[id] = w
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			rows.Close()
+		waiting, err := itemmeta.ReadBlockedWaitingOnForItems(r, blockedIDs)
+		if err != nil {
+			return nil, err
 		}
 		for i := range items {
 			items[i].Waiter, items[i].WaitingReason = waiting[items[i].ItemID].Waiter, waiting[items[i].ItemID].Reason
@@ -590,24 +525,13 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 			return storeItem{}, false, err
 		}
 	}
-	if it.State == "blocked" {
-		var raw string
-		err := r.QueryRow(`SELECT COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&raw)
-		if isMissingColumn(err) {
-			return it, true, nil // Legacy stores did not record structured waiters.
-		}
+	if it.State == itemmeta.StateBlocked {
+		w, _, err := itemmeta.ReadWaitingOn(r, itemID)
 		if err != nil {
 			return storeItem{}, false, err
 		}
-		if raw != "" {
-			var waiting struct {
-				Waiter string `json:"waiter"`
-				Reason string `json:"reason"`
-			}
-			if err := json.Unmarshal([]byte(raw), &waiting); err != nil {
-				return storeItem{}, false, fmt.Errorf("item %s blocked metadata: %w", itemID, err)
-			}
-			it.Waiter, it.WaitingReason = waiting.Waiter, waiting.Reason
+		if w != nil {
+			it.Waiter, it.WaitingReason = w.Waiter, w.Reason
 		}
 	}
 	return it, true, nil
@@ -1485,11 +1409,11 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 				return p
 			}
 			switch item.State {
-			case "landed":
+			case itemmeta.StateLanded:
 				p.State = "landed"
-			case "resolved-elsewhere":
+			case itemmeta.StateResolvedElsewhere:
 				p.State = "resolved_elsewhere"
-			case "closed":
+			case itemmeta.StateClosed:
 				p.State = "closed"
 			default:
 				p.State = "finished"
@@ -1546,11 +1470,11 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 	}
 	p := itemProjection{State: "not_started", RawState: item.State}
 	switch item.State {
-	case "landed":
+	case itemmeta.StateLanded:
 		p.State = "landed"
-	case "resolved-elsewhere":
+	case itemmeta.StateResolvedElsewhere:
 		p.State = "resolved_elsewhere"
-	case "closed":
+	case itemmeta.StateClosed:
 		p.State = "closed"
 	case "completed":
 		// The legacy spelling stays readable: it is Landed only when a landing attempt
@@ -1558,7 +1482,7 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 		if enqueued != nil {
 			p.State = "landed"
 		}
-	case "blocked":
+	case itemmeta.StateBlocked:
 		p.State = "blocked"
 		p.Underlying = "waiter not recorded"
 		p.WaitingOn = waitingOn
@@ -1566,7 +1490,7 @@ func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *stor
 			p.Underlying = item.Waiter + ": " + item.WaitingReason
 			p.WaitingOn = []string{item.Waiter}
 		}
-	case "in-queue":
+	case itemmeta.StateInQueue:
 		p.State = "in_queue"
 	case "in-progress":
 		// The store's `in-progress` is a retired spelling: it is evidence the item was

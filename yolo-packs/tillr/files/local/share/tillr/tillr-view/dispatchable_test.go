@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -394,14 +395,6 @@ func dispatchStore(t *testing.T, outcomes []dispatchFixture) string {
 	// The planner's own reads name the queue's rank and the item's seat, and the store's
 	// retry authorizations. The serve fixture predates both, and a plan that could not read
 	// them could not decide against this store at all.
-	exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
-	exec(`ALTER TABLE items ADD COLUMN seat TEXT NOT NULL DEFAULT ''`)
-	exec(`ALTER TABLE items ADD COLUMN workflow TEXT NOT NULL DEFAULT ''`)
-	exec(`ALTER TABLE items ADD COLUMN judge_mode TEXT NOT NULL DEFAULT ''`)
-	exec(`ALTER TABLE items ADD COLUMN express INTEGER NOT NULL DEFAULT 0`)
-	exec(`ALTER TABLE items ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0`)
-	exec(`ALTER TABLE items ADD COLUMN workflow_args TEXT NOT NULL DEFAULT ''`)
-	exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
 	exec(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words TEXT NOT NULL DEFAULT '')`)
 	exec(`CREATE TABLE retries (
 	        retry_id          TEXT PRIMARY KEY,
@@ -432,15 +425,15 @@ func dispatchStore(t *testing.T, outcomes []dispatchFixture) string {
 
 	// One fence per item, none overlapping: this case is about the planner's attempt rules,
 	// not about two lanes contending for a directory.
-	fence := func(i int) string {
-		return `["tools/` + string(rune('a'+i)) + `/"]`
-	}
-	// Every item's state is in the log, as a real `tillr item apply` leaves it. An item the
-	// log does not name reads to the planner as an unknown history rather than a first
-	// attempt, and holds.
 	seedItem := func(i int, itemID, state string) {
-		exec(`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		      VALUES (?, ?, ?, ?, '', ?, ?)`, itemID, "the item "+itemID, "items/"+itemID+".md", state, 1000+i, fence(i))
+		seedItems(t, db, item.SeedItem{
+			ItemID:       itemID,
+			Title:        "the item " + itemID,
+			BodyRef:      "items/" + itemID + ".md",
+			State:        state,
+			UpdatedAt:    int64(1000 + i),
+			AllowedPaths: []string{"tools/" + string(rune('a'+i)) + "/"},
+		})
 		exec(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 		      VALUES (?, 'item.record', 'item', ?, ?)`, 1000+i, itemID, `{"state":"`+state+`"}`)
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 )
 
@@ -25,17 +26,19 @@ func TestLanesSeatPrecedenceHistoryAndNodes(t *testing.T) {
 	if _, err = db.Exec(string(schema)); err != nil {
 		t.Fatal(err)
 	}
+	if err := item.SeedItems(db,
+		item.SeedItem{ItemID: "item-1", Title: "t1", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-1"},
+		item.SeedItem{ItemID: "item-2", Title: "t2", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-2"},
+		item.SeedItem{ItemID: "item-3", Title: "t3", BodyRef: "b", State: "queued", UpdatedAt: 1, Seat: "item-seat-3"},
+	); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = db.Exec(`
-		ALTER TABLE items ADD COLUMN seat TEXT;
 		ALTER TABLE runs ADD COLUMN seat TEXT;
 		ALTER TABLE runs ADD COLUMN workflow TEXT;
 		ALTER TABLE runs ADD COLUMN node TEXT;
 		ALTER TABLE dispatches ADD COLUMN seat TEXT;
 		CREATE TABLE node_runs(item_id TEXT, node_id TEXT, run_id TEXT, attempt INTEGER, outcome TEXT);
-		INSERT INTO items(item_id,title,body_ref,state,design_doc,updated_at,seat)
-		VALUES ('item-1','t1','b','queued','',1,'item-seat-1'),
-		       ('item-2','t2','b','queued','',1,'item-seat-2'),
-		       ('item-3','t3','b','queued','',1,'item-seat-3');
 		INSERT INTO lanes(lane_id,state,run_id,leased_until)
 		VALUES ('lane-run','idle','',NULL),
 		       ('lane-dispatch','idle','',NULL),

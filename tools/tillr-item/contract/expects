@@ -1,0 +1,22 @@
+# tillr-item contract: expects (docs/design/tillr-utility-contracts.md, P1)
+# What tillr-item reads from other utilities.
+#
+# package <utility> <pkg>    a library package imported from another utility
+# table <utility> <name>     a foreign SQL table queried
+# event <utility> <kind>     a foreign event kind queried
+package tillr definition
+package tillr event
+package tillr handaction
+package tillr record
+package tillr settings
+package tillr store
+table tillr-run runs
+table tillr-land landings
+table tillr-land landing_claims
+table tillr-drain trunk_rewrites
+table tillr-drain retries
+table tillr-drain workflow_selections
+event tillr-drain drain.revert
+event tillr-drain drain.graph-completed
+event tillr-drain drain.refusal
+event tillr-drain gate.verdict

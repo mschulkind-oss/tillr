@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -20,22 +21,22 @@ func TestSharedPartitionProjection(t *testing.T) {
 
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 		for _, stmt := range []string{
-			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, lane_id TEXT NOT NULL, backend TEXT NOT NULL, state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL)`,
 			`CREATE TABLE IF NOT EXISTS holds (hold_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, state TEXT NOT NULL, generation INTEGER NOT NULL, cause TEXT NOT NULL, authorized_mover TEXT NOT NULL, release_after_attempt INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
-			`INSERT INTO items (item_id, title, state, created_at, updated_at) VALUES ('item-ready', 'ready', 'in-queue', 1, 1)`,
-			`INSERT INTO items (item_id, title, state, created_at, updated_at) VALUES ('item-active', 'active', 'in-queue', 1, 1)`,
 			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-1', 'item-active', 'lane-1', 'pi', 'running', 1, 0)`,
-			`INSERT INTO items (item_id, title, state, created_at, updated_at) VALUES ('item-held', 'held', 'in-queue', 1, 1)`,
 			`INSERT INTO holds (hold_id, item_id, state, generation, cause, authorized_mover, created_at, updated_at) VALUES ('hold-1', 'item-held', 'active', 1, 'gate-stall', 'operator', 1, 1)`,
-			`INSERT INTO items (item_id, title, state, created_at, updated_at) VALUES ('item-bad', 'bad', 'blocked', 1, 1)`,
 			`INSERT INTO runs (run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES ('run-2', 'item-bad', 'lane-2', 'pi', 'running', 1, 0)`,
 		} {
 			if _, err := tx.Exec(stmt); err != nil {
 				return err
 			}
 		}
-		return nil
+		return item.SeedItems(tx,
+			item.SeedItem{ItemID: "item-ready", Title: "ready", State: "in-queue", UpdatedAt: 1},
+			item.SeedItem{ItemID: "item-active", Title: "active", State: "in-queue", UpdatedAt: 1},
+			item.SeedItem{ItemID: "item-held", Title: "held", State: "in-queue", UpdatedAt: 1},
+			item.SeedItem{ItemID: "item-bad", Title: "bad", State: "blocked", UpdatedAt: 1},
+		)
 	}); err != nil {
 		t.Fatal(err)
 	}

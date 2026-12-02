@@ -4,15 +4,21 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingHeldQueueNamesFixerCheckAndOwner(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT NOT NULL DEFAULT ''`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('fixer-main-red','fix trunk','blocked',1000)`)
-	h.exec(`CREATE TABLE IF NOT EXISTS item_criteria(item_id TEXT,criterion_id TEXT,text TEXT,state TEXT)`)
-	h.exec(`INSERT INTO item_criteria VALUES('fixer-main-red','trunk-green','the full gate is green (red: unit)', 'not-done')`)
+	h.seed(item.SeedItem{
+		ItemID:    "fixer-main-red",
+		Title:     "fix trunk",
+		State:     "blocked",
+		UpdatedAt: 1000,
+		Criteria:  []item.SeedCriterion{{CriterionID: "trunk-green", Text: "the full gate is green (red: unit)", State: "not-done"}},
+	})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at,deferred_by) VALUES('red','item-seed-02','hold','trunk-broken',1000,'fixer-main-red')`)
 	for _, owner := range []bool{false, true} {
 		if owner {
@@ -45,10 +51,16 @@ func TestWaitingFixerPackageBusyNamesActiveFixerAndFault(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT NOT NULL DEFAULT ''`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('fixer-main-active','fix trunk','in-progress',1000)`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('fixer-main-queued','fix trunk 2','in-queue',1000)`)
-	h.exec(`CREATE TABLE IF NOT EXISTS item_criteria(item_id TEXT,criterion_id TEXT,text TEXT,state TEXT)`)
-	h.exec(`INSERT INTO item_criteria VALUES('fixer-main-active','trunk-green','the full gate is green (red: go-test:tools/tillr-drain:./drain:TestA)', 'not-done')`)
+	h.seed(
+		item.SeedItem{
+			ItemID:    "fixer-main-active",
+			Title:     "fix trunk",
+			State:     "in-progress",
+			UpdatedAt: 1000,
+			Criteria:  []item.SeedCriterion{{CriterionID: "trunk-green", Text: "the full gate is green (red: go-test:tools/tillr-drain:./drain:TestA)", State: "not-done"}},
+		},
+		item.SeedItem{ItemID: "fixer-main-queued", Title: "fix trunk 2", State: "in-queue", UpdatedAt: 1000},
+	)
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at,deferred_by) VALUES('pkg-busy','fixer-main-queued','hold','fixer-package-busy',1000,'fixer-main-active')`)
 
 	rows, err := readWaiting(context.Background(), h.store, nil)

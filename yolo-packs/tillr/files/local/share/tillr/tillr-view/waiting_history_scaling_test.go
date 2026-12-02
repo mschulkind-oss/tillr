@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -79,10 +80,13 @@ func seedWaitingHistoryStore(t *testing.T, finishedCount int) string {
 				closeReason = "superseded"
 			}
 			at := baseAt.Add(time.Duration(i) * time.Minute)
-			if _, err := tx.Exec(
-				`INSERT INTO items(item_id, title, state, updated_at, close_reason) VALUES (?, ?, ?, ?, ?)`,
-				itemID, "Finished "+itemID, state, at.UnixMilli(), closeReason,
-			); err != nil {
+			if err := item.SeedItems(tx, item.SeedItem{
+				ItemID:      itemID,
+				Title:       "Finished " + itemID,
+				State:       state,
+				CloseReason: closeReason,
+				UpdatedAt:   at.UnixMilli(),
+			}); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(
@@ -185,16 +189,11 @@ func seedWaitingHistoryStore(t *testing.T, finishedCount int) string {
 		}
 
 		openAt := baseAt.Add(24 * time.Hour)
-		if _, err := tx.Exec(
-			`INSERT INTO items(item_id, title, state, updated_at, rank) VALUES
-			 ('open-ready', 'Open Ready', 'in-queue', ?, '001'),
-			 ('open-blocked', 'Open Blocked', 'blocked', ?, '002'),
-			 ('open-held', 'Open Held', 'in-queue', ?, '003')`,
-			openAt.UnixMilli(), openAt.UnixMilli(), openAt.UnixMilli(),
+		if err := item.SeedItems(tx,
+			item.SeedItem{ItemID: "open-ready", Title: "Open Ready", State: "in-queue", Rank: "001", UpdatedAt: openAt.UnixMilli()},
+			item.SeedItem{ItemID: "open-blocked", Title: "Open Blocked", State: "blocked", Rank: "002", WaitingOn: &item.WaitingOn{Waiter: "owner", Reason: "owner review"}, UpdatedAt: openAt.UnixMilli()},
+			item.SeedItem{ItemID: "open-held", Title: "Open Held", State: "in-queue", Rank: "003", UpdatedAt: openAt.UnixMilli()},
 		); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`UPDATE items SET waiting_on='{"waiter":"owner","reason":"owner review"}' WHERE item_id='open-blocked'`); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(

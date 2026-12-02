@@ -49,8 +49,6 @@ func TestRunningWorkSummaryAndEndpoint(t *testing.T) {
 	h.exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`)
 	h.exec(`INSERT INTO drain_runtime_config(key,value_json,source,updated_at,updated_by) VALUES('ordinary_lanes','3','operator',1000,'owner')`)
 
-	// Add express column on items and mark item-seed-04 express=1.
-	h.exec(`ALTER TABLE items ADD COLUMN express INTEGER NOT NULL DEFAULT 0`)
 	h.exec(`UPDATE items SET express = 1 WHERE item_id = 'item-seed-04'`)
 
 	// Seed 3 active runs: ordinary agent (lane-1), express agent (express-1), and command (lane-cmd).

@@ -10,15 +10,18 @@ import (
 	"reflect"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestReadFacesCountPlacesBeforeAndAfterKeying(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
 	h.exec(`UPDATE items SET rank='secretkey' WHERE item_id='item-seed-02'`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,rank) VALUES('item-a','A','in-queue',0,''),('item-z','Z','not-started',0,'')`)
+	h.seed(
+		item.SeedItem{ItemID: "item-a", Title: "A", State: "in-queue"},
+		item.SeedItem{ItemID: "item-z", Title: "Z", State: "not-started"},
+	)
 	check := func() {
 		_, body, raw := h.get("/api/v1/snapshot")
 		for _, value := range body["data"].(map[string]any)["items"].([]any) {
@@ -65,9 +68,11 @@ func TestReadFacesCountPlacesBeforeAndAfterKeying(t *testing.T) {
 
 func TestWaitingOrderSurvivesSyncMissingKeys(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec("ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''")
 	h.exec("UPDATE items SET rank='k' WHERE item_id='item-seed-02'")
-	h.exec("INSERT INTO items(item_id,title,state,updated_at,rank) VALUES('item-z','Z','in-queue',0,''),('item-a','A','in-queue',0,'')")
+	h.seed(
+		item.SeedItem{ItemID: "item-z", Title: "Z", State: "in-queue"},
+		item.SeedItem{ItemID: "item-a", Title: "A", State: "in-queue"},
+	)
 	before := map[string]int{}
 	read := func() map[string]int {
 		t.Helper()

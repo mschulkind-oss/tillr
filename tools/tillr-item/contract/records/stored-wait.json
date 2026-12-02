@@ -1,0 +1,29 @@
+{
+  "fields": [
+    "reason",
+    "source",
+    "waiter"
+  ],
+  "examples": {
+    "design": {
+      "waiter": "design",
+      "reason": "needs design update",
+      "source": "state"
+    },
+    "item": {
+      "waiter": "item:item-dep",
+      "reason": "waiting on item-dep",
+      "source": "state"
+    },
+    "owner": {
+      "waiter": "owner",
+      "reason": "needs owner decision",
+      "source": "state"
+    },
+    "plan": {
+      "waiter": "plan",
+      "reason": "needs plan split",
+      "source": "state"
+    }
+  }
+}

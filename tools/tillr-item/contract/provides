@@ -1,0 +1,16 @@
+# tillr-item contract: provides (docs/design/tillr-utility-contracts.md, P1)
+# One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
+# pinned by a test in tools/tillr-item/contract_test.go (or item/contract_test.go).
+name-set item-states names/states.txt
+name-set rejection-rules names/rejection-rules.txt
+record stored-wait records/stored-wait.json
+record item-record records/item-record.json
+face place faces/place.json
+face idea faces/idea.json
+place idea-words places/idea-words.txt
+package docshare readers/docshare.txt
+package intakemeta readers/intakemeta.txt
+package itemmeta readers/itemmeta.txt
+package requestmeta readers/requestmeta.txt
+package rollup readers/rollup.txt
+package workflowmeta readers/workflowmeta.txt

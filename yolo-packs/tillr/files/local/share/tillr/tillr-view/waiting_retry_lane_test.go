@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingShowsOperatorRetryLaneAndHolder(t *testing.T) {
@@ -74,8 +76,8 @@ VALUES ('retry-b','b','old-run','operator','fence widened',3000)`); err != nil {
 
 func TestWaitingResolvesHistoricalHarnessRefusedDecision(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('legacy-retry','legacy retry','in-queue',1);
-INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at)
+	h.seed(item.SeedItem{ItemID: "legacy-retry", Title: "legacy retry", State: "in-queue", UpdatedAt: 1})
+	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at)
 VALUES ('old-decision','legacy-retry','retry','harness-refused',1000)`)
 	rows, err := readWaiting(context.Background(), h.store, nil)
 	if err != nil {

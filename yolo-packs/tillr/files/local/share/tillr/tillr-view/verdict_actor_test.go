@@ -83,7 +83,6 @@ func TestItemClosedStructuredWaiter(t *testing.T) {
 				}
 				defer db.Close()
 				for _, query := range []string{
-					`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`,
 					`UPDATE items SET waiting_on = '{"waiter":"item:item-seed-02","reason":"finish prerequisite"}' WHERE item_id = 'item-seed-06'`,
 				} {
 					if _, err := db.Exec(query); err != nil {

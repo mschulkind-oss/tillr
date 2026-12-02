@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingDirtyPathsAndElapsedStreak(t *testing.T) {
@@ -18,14 +20,14 @@ func TestWaitingDirtyPathsAndElapsedStreak(t *testing.T) {
 	defer db.Close()
 	now := time.Date(2026, 11, 23, 12, 0, 0, 0, time.UTC)
 	h.setNow(now)
-	for _, q := range []string{
-		`DELETE FROM dispatches`,
-		`INSERT INTO items(item_id,title,state,updated_at) VALUES ('one','one','in-queue',0),('two','two','in-queue',0),('landed','landed','landed',0)`,
-	} {
-		if _, err := db.Exec(q); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := db.Exec(`DELETE FROM dispatches`); err != nil {
+		t.Fatal(err)
 	}
+	seedItems(t, db,
+		item.SeedItem{ItemID: "one", Title: "one", State: "in-queue"},
+		item.SeedItem{ItemID: "two", Title: "two", State: "in-queue"},
+		item.SeedItem{ItemID: "landed", Title: "landed", State: "landed"},
+	)
 	for i, d := range []struct {
 		id, reason string
 		at         time.Time

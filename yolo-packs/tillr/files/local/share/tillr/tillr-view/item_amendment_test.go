@@ -3,22 +3,24 @@ package main
 import (
 	"net/http"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestItemRouteCarriesAmendmentsNewestFirstAndNoChangeCalls(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-am-1','Amend test','in-queue',0)`)
-	h.exec(`CREATE TABLE request_rewrite_calls (
+	h.seed(item.SeedItem{ItemID: "item-am-1", Title: "Amend test", State: "in-queue"})
+	h.exec(`CREATE TABLE IF NOT EXISTS request_rewrite_calls (
 		call_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, caller TEXT NOT NULL, flaws_json TEXT NOT NULL,
 		evidence TEXT NOT NULL, status TEXT NOT NULL, design_run_id TEXT NOT NULL DEFAULT '',
 		amendment_id TEXT NOT NULL DEFAULT '', no_change_reason TEXT NOT NULL DEFAULT '',
 		created_at TEXT NOT NULL, answered_at TEXT NOT NULL DEFAULT ''
 	)`)
-	h.exec(`CREATE TABLE request_amendments (
+	h.exec(`CREATE TABLE IF NOT EXISTS request_amendments (
 		amendment_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, seq INTEGER NOT NULL, design_run_id TEXT NOT NULL,
 		call_ids_json TEXT NOT NULL, statement_json TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL
 	)`)
-	h.exec(`CREATE TABLE request_criterion_replacements (
+	h.exec(`CREATE TABLE IF NOT EXISTS request_criterion_replacements (
 		amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, criterion_id TEXT NOT NULL, action TEXT NOT NULL,
 		old_text TEXT NOT NULL, new_text TEXT NOT NULL DEFAULT '', followup_id TEXT NOT NULL DEFAULT '', reason TEXT NOT NULL,
 		PRIMARY KEY(amendment_id, criterion_id)
@@ -79,20 +81,24 @@ func TestItemRouteCarriesAmendmentsNewestFirstAndNoChangeCalls(t *testing.T) {
 
 func TestItemRouteCarriesDeferralsOriginNeedsOwnerAndGaps(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-orig','Origin','landed',0),('item-f1','Followup 1','landed',0),('item-f2','Followup 2','closed',0)`)
-	h.exec(`CREATE TABLE request_amendments (
+	h.seed(
+		item.SeedItem{ItemID: "item-orig", Title: "Origin", State: "landed"},
+		item.SeedItem{ItemID: "item-f1", Title: "Followup 1", State: "landed"},
+		item.SeedItem{ItemID: "item-f2", Title: "Followup 2", State: "closed"},
+	)
+	h.exec(`CREATE TABLE IF NOT EXISTS request_amendments (
 		amendment_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, seq INTEGER NOT NULL, design_run_id TEXT NOT NULL,
 		call_ids_json TEXT NOT NULL, statement_json TEXT NOT NULL, content_hash TEXT NOT NULL, created_at TEXT NOT NULL
 	)`)
-	h.exec(`CREATE TABLE request_amendment_deferrals (
+	h.exec(`CREATE TABLE IF NOT EXISTS request_amendment_deferrals (
 		amendment_id TEXT NOT NULL, item_id TEXT NOT NULL, label TEXT NOT NULL,
 		is_remaining INTEGER NOT NULL DEFAULT 0, case_text TEXT NOT NULL, followup_id TEXT NOT NULL,
 		existing INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (amendment_id, label)
 	)`)
-	h.exec(`CREATE TABLE request_deferred_releases (
+	h.exec(`CREATE TABLE IF NOT EXISTS request_deferred_releases (
 		followup_id TEXT PRIMARY KEY, owner_words TEXT NOT NULL, released_by TEXT NOT NULL, released_at TEXT NOT NULL
 	)`)
-	h.exec(`CREATE TABLE request_amendment_gaps (
+	h.exec(`CREATE TABLE IF NOT EXISTS request_amendment_gaps (
 		gap_id TEXT PRIMARY KEY, amendment_id TEXT NOT NULL, item_id TEXT NOT NULL,
 		followup_id TEXT NOT NULL, followup_label TEXT NOT NULL, case_text TEXT NOT NULL,
 		evidence TEXT NOT NULL, evaluated_head TEXT NOT NULL, actor TEXT NOT NULL, recorded_at INTEGER NOT NULL
@@ -131,8 +137,8 @@ func TestItemRouteCarriesDeferralsOriginNeedsOwnerAndGaps(t *testing.T) {
 
 func TestItemRouteCarriesLeftUndoneListsAndAnswers(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-lu-1','Left undone test','in-queue',0)`)
-	h.exec(`CREATE TABLE request_left_undone (
+	h.seed(item.SeedItem{ItemID: "item-lu-1", Title: "Left undone test", State: "in-queue"})
+	h.exec(`CREATE TABLE IF NOT EXISTS request_left_undone (
 		entry_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, run_id TEXT NOT NULL, head_sha TEXT NOT NULL,
 		seq INTEGER NOT NULL, quote TEXT NOT NULL DEFAULT '', criterion_id TEXT NOT NULL DEFAULT '',
 		reason TEXT NOT NULL, evidence TEXT NOT NULL, status TEXT NOT NULL,

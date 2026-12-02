@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func conflictFixture(t *testing.T, h *serveHarness) {
@@ -64,7 +66,7 @@ func TestLiveWaitingKeepsConflictTransitions(t *testing.T) {
 	dir, path := whyFixture(t)
 	view, drain := viewWithPlanner(t, dir, "obstacle-owner", func(a map[string]any) { renameExampleItem(a, "held", "item-seed-02") })
 	h := &serveHarness{t: t, store: path}
-	h.exec(`INSERT INTO items(item_id,title,state,rank,allowed_paths,updated_at) VALUES('item-seed-02','Conflict','in-queue','c','[]',0)`)
+	h.seed(item.SeedItem{ItemID: "item-seed-02", Title: "Conflict", State: "in-queue", Rank: "c", AllowedPaths: []string{}})
 	conflictFixture(t, h)
 	out, err := exec.Command(view, "waiting", "--store", path, "--root", dir, "--tillr-drain", drain, "--json").CombinedOutput()
 	if err != nil {

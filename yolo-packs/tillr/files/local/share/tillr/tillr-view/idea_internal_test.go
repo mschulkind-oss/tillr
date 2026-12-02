@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func ideaGet(t *testing.T, url string) map[string]any {
@@ -57,12 +59,7 @@ func TestIdeasHTTPValidation(t *testing.T) {
 	}
 }
 func TestIdeasHTTPSavesWordsAndShowsIntake(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "tillr-item")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	cmd.Dir = "../tillr-item"
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v %s", err, out)
-	}
+	bin := builtItemBinary(t)
 	h, srv := placeServer(t, true, bin)
 	if err := os.WriteFile(filepath.Join(h.dir, ".tillr.toml"), []byte("[intake]\ndir='docs/ideas'\npaths=['docs/design/']\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -95,7 +92,10 @@ func TestIdeasHTTPSavesWordsAndShowsIntake(t *testing.T) {
 	if idea["words"] != words || idea["in_tree"] != false {
 		t.Fatal(idea)
 	}
-	h.exec(`INSERT INTO items(item_id,title,state,rank,updated_at) VALUES ('item-outcome-a','Build the first change','in-queue','am',0),('item-outcome-b','Settle the question','landed','amm',0)`)
+	h.seed(
+		item.SeedItem{ItemID: "item-outcome-a", Title: "Build the first change", State: "in-queue", Rank: "am"},
+		item.SeedItem{ItemID: "item-outcome-b", Title: "Settle the question", State: "landed", Rank: "amm"},
+	)
 	h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (0,'item.update','item','item-outcome-a',?), (0,'item.update','item','item-outcome-b',?)`, fmt.Sprintf(`{"item_id":"item-outcome-a","placed_from":%q}`, id), fmt.Sprintf(`{"item_id":"item-outcome-b","placed_from":%q}`, id))
 	outcomesPage := ideaGet(t, srv.URL+"/api/v1/items/"+id)
 	outcomes := outcomesPage["data"].(map[string]any)["idea"].(map[string]any)["outcomes"]

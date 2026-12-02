@@ -1,0 +1,37 @@
+{
+  "record_version": 1,
+  "kind": "item.record",
+  "id": "rec-item-example",
+  "producer": {
+    "system": "tillr",
+    "utility": "item",
+    "version": ""
+  },
+  "created_at": "2026-11-16T00:00:00Z",
+  "payload": {
+    "item_id": "item-example",
+    "title": "Example item",
+    "body_ref": "docs/example.md",
+    "state": "in-queue",
+    "criteria": [
+      {
+        "criterion_id": "c1",
+        "text": "example passes",
+        "state": "pending",
+        "claim_class": "verification-only"
+      }
+    ],
+    "blocked_by": null,
+    "design_doc": "docs/example.md",
+    "allowed_paths": [
+      "tools/tillr-item/"
+    ],
+    "rank": "m",
+    "workflow": "",
+    "judge_mode": "",
+    "express": false,
+    "exclusive": false,
+    "updated_at": "2026-11-16T00:00:00Z",
+    "event_seq": 1
+  }
+}

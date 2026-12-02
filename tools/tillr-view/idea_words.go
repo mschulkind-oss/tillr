@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -72,7 +73,7 @@ func (s *server) readIdeaWords(r *store.Reader, id string) (*ideaWords, error) {
 	if !inTree {
 		// The path is derived from the served store, never a request or a store row
 		// that could trick the server into reading an unrelated file.
-		raw, err = os.ReadFile(filepath.Join(filepath.Dir(s.storePath), "intake", id+".txt"))
+		raw, err = os.ReadFile(itemmeta.IdeaWordsPath(s.storePath, id))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot read idea words for %s: %w", id, err)

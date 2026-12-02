@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
@@ -23,11 +24,11 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	seedItems(t, db, item.SeedItem{ItemID: "judged", Title: "Finished change", State: "in-progress", UpdatedAt: 1000})
 	for _, q := range []string{
 		`CREATE TABLE backend_outcomes(terminal_seq INTEGER PRIMARY KEY, class TEXT NOT NULL, closes INTEGER NOT NULL)`,
 		`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`,
 		`ALTER TABLE dispatches ADD COLUMN seat TEXT`,
-		`INSERT INTO items(item_id,title,state,updated_at) VALUES ('judged','Finished change','in-progress',1000)`,
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795248000000,'run.finish','run','down','{"run_id":"down","backend":"fixture","state":"exited","exit_code":2}')`,
 		`INSERT INTO backend_outcomes SELECT seq,'infrastructure',1 FROM events WHERE object_id='down'`,
 		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (1795247999999,'drain.candidate','run','candidate-run','{"item_id":"judged","run_id":"candidate-run","lane_id":"lane-2"}')`,

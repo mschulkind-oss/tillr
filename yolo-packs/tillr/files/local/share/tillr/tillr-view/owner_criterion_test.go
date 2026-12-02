@@ -8,7 +8,6 @@ import (
 
 func TestWaitingOwnerCriterionDoesNotMaskFault(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE item_criteria ADD COLUMN claim_class TEXT NOT NULL DEFAULT 'verification-only'`)
 	h.exec(`UPDATE items SET state='in-queue' WHERE item_id='item-seed-02'`)
 	h.exec(`INSERT INTO item_criteria (item_id,criterion_id,text,state,claim_class) VALUES ('item-seed-02','c-owner','Choose the policy.','not-done','owner-only')`)
 	h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(3000,'drain.item-fault','item','item-seed-02','{"item_id":"item-seed-02","run_id":"run-fault","lane_id":"lane-a","reason":"gate-stalled","detail":"fixture diagnosis"}')`)
@@ -26,7 +25,6 @@ func TestWaitingOwnerCriterionAndDispatchableCount(t *testing.T) {
 	}
 	defer db.Close()
 	for _, statement := range []string{
-		`ALTER TABLE item_criteria ADD COLUMN claim_class TEXT NOT NULL DEFAULT 'verification-only'`,
 		`UPDATE items SET state='in-queue' WHERE item_id='item-seed-02'`,
 		`INSERT INTO item_criteria (item_id,criterion_id,text,state,claim_class) VALUES ('item-seed-02','c-owner','Choose the policy.' || char(10) || 'Details are not a first line.','not-done','owner-only')`,
 		`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES (1000,'item.record','item','item-seed-02','{"state":"in-queue"}')`,

@@ -15,6 +15,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -42,7 +43,7 @@ func PreserveIdea(dir, id string, words []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, id+".txt")
+	path := filepath.Join(dir, itemmeta.IdeaWordsFileName(id))
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(err, os.ErrExist) {
 		raw, readErr := os.ReadFile(path)
@@ -104,7 +105,7 @@ func PreserveIdea(dir, id string, words []byte) (string, error) {
 func PreserveUnassignedIdea(dir, hash string, words []byte) (string, error) {
 	for n := 10; n <= len(hash); n++ {
 		id := "item-idea-" + hash[:n]
-		raw, err := os.ReadFile(filepath.Join(dir, id+".txt"))
+		raw, err := os.ReadFile(filepath.Join(dir, itemmeta.IdeaWordsFileName(id)))
 		if errors.Is(err, os.ErrNotExist) || err == nil && bytes.Equal(raw, words) {
 			return PreserveIdea(dir, id, words)
 		}

@@ -4,12 +4,14 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingTrunkUnprovedNamesHeavyRunner(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES ('proof-item','proof item','in-queue',0);
- INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES ('proof-hold','proof-item','hold','trunk-unproved',1000)`)
+	h.seed(item.SeedItem{ItemID: "proof-item", Title: "proof item", State: "in-queue"})
+	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES ('proof-hold','proof-item','hold','trunk-unproved',1000)`)
 	status, body, raw := h.get("/api/v1/waiting")
 	if status != 200 {
 		t.Fatalf("%d: %s", status, raw)
@@ -33,8 +35,8 @@ func TestWaitingRedCapNamesFixer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	h.seed(item.SeedItem{ItemID: "cap-item", Title: "cap item", State: "in-queue"})
 	_, err = db.Exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT;
- INSERT INTO items(item_id,title,state,updated_at) VALUES ('cap-item','cap item','in-queue',0);
  INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('cap-hold','cap-item','hold','red-cap: red_cap.landings=2 (2 since green); checks: unit; waiting on fixer-main-123456789012','fixer-main-123456789012',1000)`)
 	if err != nil {
 		t.Fatal(err)
@@ -62,8 +64,8 @@ func TestWaitingRedCapDisplaysChecksPathsAndFixers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	h.seed(item.SeedItem{ItemID: "cap-scoped", Title: "cap scoped", State: "in-queue"})
 	_, err = db.Exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT;
- INSERT INTO items(item_id,title,state,updated_at) VALUES ('cap-scoped','cap scoped','in-queue',0);
  INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES (
    'cap-hold-scoped',
    'cap-scoped',

@@ -113,3 +113,41 @@ store-write restart-build restart.PublishBuild
 delegate tillr-item POST /api/v1/items/{id}/place
 delegate tillr-item POST /api/v1/ideas
 delegate tillr-item POST /api/v1/items/{id}/question-wait
+
+# What tillr-view reads from and runs on tillr-item (tools/tillr-item/contract/, Slice 2).
+item-name-set item-states
+item-record stored-wait records/stored-wait.json
+item-record item-record records/item-record.json
+item-face place faces/place.json
+item-face idea faces/idea.json
+item-place idea-words places/idea-words.txt
+item-rejection-rule unknown-item
+item-rejection-rule not-in-order
+item-rejection-rule store-busy
+item-rejection-rule words-empty
+item-rejection-rule words-not-text
+item-rejection-rule words-too-large
+item-rejection-rule intake-not-configured
+item-rejection-rule intake-store-failed
+item-symbol docshare IsCommentItem
+item-symbol docshare ReadTracked
+item-symbol intakemeta Resolve
+item-symbol itemmeta IdeaWordsPath
+item-symbol itemmeta InOrder
+item-symbol itemmeta IsFinished
+item-symbol itemmeta ReadBlockedWaitingOn
+item-symbol itemmeta ReadBlockedWaitingOnForItems
+item-symbol itemmeta ReadWaitingOn
+item-symbol itemmeta StateBlocked
+item-symbol itemmeta StateClosed
+item-symbol itemmeta StateInQueue
+item-symbol itemmeta StateLanded
+item-symbol itemmeta StateResolvedElsewhere
+item-symbol requestmeta Filer
+item-symbol requestmeta Words
+item-symbol rollup Design
+item-symbol rollup Item
+item-symbol rollup Question
+item-symbol rollup Task
+item-symbol rollup Up
+item-symbol workflowmeta ReadSelection

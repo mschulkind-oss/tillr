@@ -1,0 +1,71 @@
+{
+  "face": "place",
+  "flags": [
+    "--store",
+    "--item",
+    "--to",
+    "--before",
+    "--after",
+    "--by",
+    "--via",
+    "--why",
+    "--now"
+  ],
+  "exit_codes": {
+    "ok": 0,
+    "rejection": 1,
+    "usage": 2
+  },
+  "moved": {
+    "record_version": 1,
+    "kind": "item.place",
+    "id": "place-item-b",
+    "producer": {
+      "system": "tillr",
+      "utility": "item",
+      "version": "0.1.0"
+    },
+    "created_at": "2026-11-16T00:00:00Z",
+    "payload": {
+      "count": 2,
+      "event_head_seq": 1,
+      "event_seq": 1,
+      "item_id": "item-b",
+      "place": 1
+    }
+  },
+  "rejected": [
+    {
+      "record_version": 1,
+      "kind": "item.rejection",
+      "id": "rejection-unknown-item",
+      "producer": {
+        "system": "tillr",
+        "utility": "item",
+        "version": "0.1.0"
+      },
+      "created_at": "2026-11-16T00:00:00Z",
+      "payload": {
+        "item_id": "item-missing",
+        "reason": "no item \"item-missing\" in this store",
+        "rule": "unknown-item"
+      }
+    },
+    {
+      "record_version": 1,
+      "kind": "item.rejection",
+      "id": "rejection-not-in-order",
+      "producer": {
+        "system": "tillr",
+        "utility": "item",
+        "version": "0.1.0"
+      },
+      "created_at": "2026-11-16T00:00:00Z",
+      "payload": {
+        "item_id": "item-parked",
+        "reason": "item \"item-parked\" is terminal or parked",
+        "rule": "not-in-order"
+      }
+    }
+  ]
+}

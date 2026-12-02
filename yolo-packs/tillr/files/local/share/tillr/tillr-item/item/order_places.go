@@ -4,12 +4,13 @@ import (
 	"context"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // InOrder is the place command's membership rule: parked and finished items have no place.
 func InOrder(state string) bool {
-	return state != "not-started" && state != "landed" && state != "closed" && state != "resolved-elsewhere"
+	return itemmeta.InOrder(state)
 }
 
 // OrderPlaces counts the full order, including empty keys at the end in item id order.

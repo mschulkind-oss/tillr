@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 
@@ -604,10 +605,10 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 						blockers = append(blockers, edge.BlockedBy)
 						continue
 					}
-					if state == "landed" || state == "resolved-elsewhere" || (state == "closed" && findings[edge.BlockedBy]) {
+					if state == itemmeta.StateLanded || state == itemmeta.StateResolvedElsewhere || (state == itemmeta.StateClosed && findings[edge.BlockedBy]) {
 						continue
 					}
-					if state == "closed" {
+					if state == itemmeta.StateClosed {
 						closedBlockers = append(closedBlockers, edge.BlockedBy)
 						continue
 					}
@@ -861,10 +862,10 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					blockers = append(blockers, edge.BlockedBy)
 					continue
 				}
-				if state == "landed" || state == "resolved-elsewhere" || (state == "closed" && findings[edge.BlockedBy]) {
+				if state == itemmeta.StateLanded || state == itemmeta.StateResolvedElsewhere || (state == itemmeta.StateClosed && findings[edge.BlockedBy]) {
 					continue
 				}
-				if state == "closed" {
+				if state == itemmeta.StateClosed {
 					closedBlockers = append(closedBlockers, edge.BlockedBy)
 					continue
 				}
@@ -1194,7 +1195,7 @@ func waitingStoppedRun(r *store.Reader, runID string) (int64, bool, error) {
 }
 
 func waitingTerminal(state string) bool {
-	return state == "landed" || state == "closed" || state == "resolved-elsewhere"
+	return itemmeta.IsFinished(state)
 }
 
 // Each decision query returns at most one row for one displayed item. SQL finds

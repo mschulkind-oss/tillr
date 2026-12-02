@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-item/docshare"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -241,13 +242,13 @@ func latestDecisions(r *store.Reader) (map[string]whyPassDecisionRow, error) {
 		}
 		return "''"
 	}
-	rows, err := r.Query(`SELECT item_id, decision_id, action, reason, dispatched_at, ` + column("lane_id") + `, ` + column("run_id") + `,
- ` + column("seat") + `, ` + column("pass_id") + `, ` + column("deferred_by") + ` FROM (
+	rows, err := r.Query(`SELECT item_id, decision_id, action, reason, dispatched_at, `+column("lane_id")+`, `+column("run_id")+`,
+ `+column("seat")+`, `+column("pass_id")+`, `+column("deferred_by")+` FROM (
   SELECT d.*, ROW_NUMBER() OVER (PARTITION BY d.item_id ORDER BY d.dispatched_at DESC, d.decision_id DESC) AS n
-  FROM dispatches d WHERE d.item_id IN (SELECT item_id FROM items WHERE state NOT IN ('landed','closed','resolved-elsewhere'))
+  FROM dispatches d WHERE d.item_id IN (SELECT item_id FROM items WHERE state NOT IN (?, ?, ?))
    AND d.reason <> 'judge-grant-absent'
    AND NOT (d.action = 'hold' AND (d.reason = 'trunk-foreign-identity' OR d.reason GLOB 'trunk-foreign-identity: *'))
- ) WHERE n = 1`)
+ ) WHERE n = 1`, itemmeta.StateLanded, itemmeta.StateClosed, itemmeta.StateResolvedElsewhere)
 	if isMissingTable(err) {
 		return nil, nil
 	}
@@ -316,7 +317,7 @@ func passExpressItems(r *store.Reader, open []storeItem) (map[string]bool, error
 		return nil, err
 	}
 	if hasExpress {
-		rows, err := r.Query(`SELECT item_id FROM items WHERE COALESCE(express, 0) <> 0 AND state NOT IN ('landed','closed','resolved-elsewhere')`)
+		rows, err := r.Query(`SELECT item_id FROM items WHERE COALESCE(express, 0) <> 0 AND state NOT IN (?, ?, ?)`, itemmeta.StateLanded, itemmeta.StateClosed, itemmeta.StateResolvedElsewhere)
 		if err != nil {
 			return nil, err
 		}

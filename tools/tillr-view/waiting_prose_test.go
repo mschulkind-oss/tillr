@@ -1,11 +1,15 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
+)
 
 func TestWaitingProseRewriteNamesReasonAndMover(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT NOT NULL DEFAULT ''`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-prose','prose','in-queue',0)`)
+	h.seed(item.SeedItem{ItemID: "item-prose", Title: "prose", State: "in-queue"})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES('prose','item-prose','hold','awaits-rewrite','rewrite-item-prose',1000)`)
 	status, body, raw := h.get("/api/v1/waiting")
 	if status != 200 {

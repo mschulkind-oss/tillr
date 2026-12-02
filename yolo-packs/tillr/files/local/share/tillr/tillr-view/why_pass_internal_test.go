@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 // /why shows the loop's last recorded pass. These cases count planner runs with a decoy
@@ -129,8 +131,6 @@ func TestWhyQueuedItemsBehindBusyLanesShowLaneWaitInsteadOfNotYetPlanned(t *test
 	// Configure 2 ordinary lanes and 1 express lane on the live session, plus rank and express columns on items.
 	h.exec(`ALTER TABLE drain_sessions ADD COLUMN lanes TEXT`)
 	h.exec(fmt.Sprintf(`UPDATE drain_sessions SET refreshed_at = %d, next_pass_at = %d, lanes = '["lane-1","lane-2","express-1"]' WHERE session_id = 'live'`, now, now+3600_000))
-	h.exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
-	h.exec(`ALTER TABLE items ADD COLUMN express INTEGER NOT NULL DEFAULT 0`)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN pass_id TEXT NOT NULL DEFAULT ''`)
 
 	h.exec(`DELETE FROM dispatches; DELETE FROM item_edges; DELETE FROM runs; DELETE FROM lanes; DELETE FROM items; DELETE FROM drain_passes`)
@@ -147,17 +147,17 @@ func TestWhyQueuedItemsBehindBusyLanesShowLaneWaitInsteadOfNotYetPlanned(t *test
 	//   #8 item-unseen (in-queue, added after the loop's latest pass and refresh — never looked at yet)
 	//   parked item-parked (not-started — never looked at yet)
 	queuedAt := now - 60_000
-	h.exec(fmt.Sprintf(`INSERT INTO items(item_id, title, state, updated_at, rank, express) VALUES
-		('item-run-1',       'Running one',         'in-queue',    %d, 'a', 0),
-		('item-run-2',       'Running two',         'in-queue',    %d, 'b', 0),
-		('item-idea-run-3',  'Running express',     'in-queue',    %d, 'c', 0),
-		('item-ord-wait-1',  'Queued ordinary one', 'in-queue',    %d, 'd', 0),
-		('item-ord-wait-2',  'Queued ordinary two', 'in-queue',    %d, 'e', 0),
-		('item-exp-wait-1',  'Queued express col',  'in-queue',    %d, 'f', 1),
-		('item-idea-wait-2', 'Queued idea express', 'in-queue',    %d, 'g', 0),
-		('item-unseen',      'Filed after refresh', 'in-queue',    %d, 'h', 0),
-		('item-parked',      'Parked draft',        'not-started', %d, 'i', 0)`,
-		queuedAt, queuedAt, queuedAt, queuedAt+1000, queuedAt+2000, queuedAt+3000, queuedAt+4000, now+500, queuedAt))
+	h.seed(
+		item.SeedItem{ItemID: "item-run-1", Title: "Running one", State: "in-queue", UpdatedAt: queuedAt, Rank: "a"},
+		item.SeedItem{ItemID: "item-run-2", Title: "Running two", State: "in-queue", UpdatedAt: queuedAt, Rank: "b"},
+		item.SeedItem{ItemID: "item-idea-run-3", Title: "Running express", State: "in-queue", UpdatedAt: queuedAt, Rank: "c"},
+		item.SeedItem{ItemID: "item-ord-wait-1", Title: "Queued ordinary one", State: "in-queue", UpdatedAt: queuedAt + 1000, Rank: "d"},
+		item.SeedItem{ItemID: "item-ord-wait-2", Title: "Queued ordinary two", State: "in-queue", UpdatedAt: queuedAt + 2000, Rank: "e"},
+		item.SeedItem{ItemID: "item-exp-wait-1", Title: "Queued express col", State: "in-queue", UpdatedAt: queuedAt + 3000, Rank: "f", Express: true},
+		item.SeedItem{ItemID: "item-idea-wait-2", Title: "Queued idea express", State: "in-queue", UpdatedAt: queuedAt + 4000, Rank: "g"},
+		item.SeedItem{ItemID: "item-unseen", Title: "Filed after refresh", State: "in-queue", UpdatedAt: now + 500, Rank: "h"},
+		item.SeedItem{ItemID: "item-parked", Title: "Parked draft", State: "not-started", UpdatedAt: queuedAt, Rank: "i"},
+	)
 
 	h.exec(fmt.Sprintf(`INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES
 		('lane-1',    'leased', 'run-1', %d),
@@ -249,9 +249,10 @@ func TestWhyQueuedItemsBehindBusyLanesShowLaneWaitInsteadOfNotYetPlanned(t *test
 
 	// Singular queue counts (0 items ahead, 1 item ahead) and single-lane pool labels.
 	h.exec(fmt.Sprintf(`UPDATE drain_sessions SET lanes = '["lane-1"]' WHERE session_id = 'live'; DELETE FROM dispatches; DELETE FROM items; DELETE FROM lanes; INSERT INTO lanes(lane_id, state, run_id, leased_until) VALUES ('lane-1', 'leased', 'run-settling', %d)`, now+600_000))
-	h.exec(fmt.Sprintf(`INSERT INTO items(item_id, title, state, updated_at, rank, express) VALUES
-		('item-first',  'First queued',  'in-queue', %d, 'a', 0),
-		('item-second', 'Second queued', 'in-queue', %d, 'b', 0)`, queuedAt, queuedAt+1000))
+	h.seed(
+		item.SeedItem{ItemID: "item-first", Title: "First queued", State: "in-queue", UpdatedAt: queuedAt, Rank: "a"},
+		item.SeedItem{ItemID: "item-second", Title: "Second queued", State: "in-queue", UpdatedAt: queuedAt + 1000, Rank: "b"},
+	)
 	_, body, raw = h.get("/api/v1/why")
 	rows = map[string]map[string]any{}
 	for _, v := range body["data"].(map[string]any)["rows"].([]any) {

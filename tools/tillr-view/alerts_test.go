@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -81,12 +82,11 @@ func TestAlertsEmptyStoreSafe(t *testing.T) {
 		rawDB.Close()
 		t.Fatalf("apply fixture schema: %v", err)
 	}
+	seedItems(t, rawDB, item.SeedItem{ItemID: "item-empty", Title: "Empty store item", State: "in-queue", AllowedPaths: []string{}, UpdatedAt: 1000})
 	for _, stmt := range []string{
 		`DROP TABLE IF EXISTS alert_item_links`,
 		`DROP TABLE IF EXISTS watch_silences`,
 		`DROP TABLE IF EXISTS alert_episodes`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		 VALUES ('item-empty', 'Empty store item', '', 'in-queue', '', 1000, '[]')`,
 	} {
 		if _, err := rawDB.Exec(stmt); err != nil {
 			rawDB.Close()
@@ -220,20 +220,14 @@ func TestAlertsCLIAndHTTPParity(t *testing.T) {
 		t.Fatalf("apply fixture schema: %v", err)
 	}
 
+	seedItems(t, rawDB,
+		item.SeedItem{ItemID: "item-fix-1", Title: "Fix flaky gate check", State: "in-queue", AllowedPaths: []string{}, UpdatedAt: baseMS},
+		item.SeedItem{ItemID: "item-sil-2", Title: "Track silenced package", State: "landed", AllowedPaths: []string{}, UpdatedAt: baseMS},
+	)
 	stmts := []struct {
 		q    string
 		args []any
 	}{
-		{
-			`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-			 VALUES ('item-fix-1', 'Fix flaky gate check', '', 'in-queue', '', ?, '[]')`,
-			[]any{baseMS},
-		},
-		{
-			`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-			 VALUES ('item-sil-2', 'Track silenced package', '', 'landed', '', ?, '[]')`,
-			[]any{baseMS},
-		},
 		// Episode 1: resolved, settled, with multiple transitions including unrecorded actors
 		{
 			`INSERT INTO alert_episodes (
@@ -626,16 +620,11 @@ func TestAlertsTriageOutcomesContract(t *testing.T) {
 	now := t0.Add(20 * time.Minute)
 
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
-		for _, it := range []struct{ id, title, state string }{
-			{"item-triage-filed", "Fix go-build stall", "in-queue"},
-			{"item-triage-esc", "Fix lane leftover", "in-queue"},
-			{"item-silence-1", "Deflake test", "in-queue"},
-		} {
-			if _, err := tx.Exec(`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-				VALUES (?, ?, '', ?, '', ?, '[]')`, it.id, it.title, it.state, t0.UnixMilli()); err != nil {
-				return err
-			}
-		}
+		seedItems(t, tx,
+			item.SeedItem{ItemID: "item-triage-filed", Title: "Fix go-build stall", State: "in-queue", AllowedPaths: []string{}, UpdatedAt: t0.UnixMilli()},
+			item.SeedItem{ItemID: "item-triage-esc", Title: "Fix lane leftover", State: "in-queue", AllowedPaths: []string{}, UpdatedAt: t0.UnixMilli()},
+			item.SeedItem{ItemID: "item-silence-1", Title: "Deflake test", State: "in-queue", AllowedPaths: []string{}, UpdatedAt: t0.UnixMilli()},
+		)
 
 		// 1. Triage-settled episode (newest opened_at, settled inside tillr).
 		if _, err := tx.Exec(`INSERT INTO alert_episodes (

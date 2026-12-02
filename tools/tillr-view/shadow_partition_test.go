@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -15,11 +16,23 @@ func TestShadowStatePartition(t *testing.T) {
 	shadowDigest = ""
 	shadowMu.Unlock()
 	path := filepath.Join(t.TempDir(), "state.db")
+	s0, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s0.WriteTx(context.Background(), func(tx *store.Tx) error {
+		return item.SeedItems(tx,
+			item.SeedItem{ItemID: "stuck", State: "blocked"},
+			item.SeedItem{ItemID: "fine", State: "in-queue"},
+		)
+	}); err != nil {
+		s0.Close()
+		t.Fatal(err)
+	}
+	s0.Close()
 	writeStore(t, path, func(db *sql.DB) {
 		for _, q := range []string{
-			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, updated_at INTEGER NOT NULL DEFAULT 0)`,
 			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT NOT NULL, backend TEXT NOT NULL, state TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL)`,
-			`INSERT INTO items (item_id, state) VALUES ('stuck','blocked'), ('fine','in-queue')`,
 			`INSERT INTO runs VALUES ('r1','stuck','l1','b','running',1,0)`,
 		} {
 			mustExec(t, db, q)

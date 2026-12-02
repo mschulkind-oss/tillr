@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -57,10 +58,7 @@ func TestOutsideWorkViewAndRunSurfaces(t *testing.T) {
 		)`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(
-			`INSERT INTO items(item_id, title, state, updated_at) VALUES(?, ?, 'in-queue', 1000)`,
-			targetItemID, "Broken shared prerequisite",
-		); err != nil {
+		if err := item.SeedItems(tx, item.SeedItem{ItemID: targetItemID, Title: "Broken shared prerequisite", State: "in-queue", UpdatedAt: 1000}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(

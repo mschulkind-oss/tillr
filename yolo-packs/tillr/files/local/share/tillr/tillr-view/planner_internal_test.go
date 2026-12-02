@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 // writeScript writes an executable shell script.
@@ -149,7 +151,11 @@ func whyFixture(t *testing.T) (dir, path string) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO items(item_id,title,state,rank,allowed_paths,updated_at) VALUES ('a','ready','in-queue','a','["tools/a/"]',0),('b','blocked','in-queue','b','["tools/b/"]',0); INSERT INTO item_edges(item_id,blocked_by) VALUES ('b','a'); INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`); err != nil {
+	seedItems(t, db,
+		item.SeedItem{ItemID: "a", Title: "ready", State: "in-queue", Rank: "a", AllowedPaths: []string{"tools/a/"}},
+		item.SeedItem{ItemID: "b", Title: "blocked", State: "in-queue", Rank: "b", AllowedPaths: []string{"tools/b/"}, BlockedBy: []string{"a"}},
+	)
+	if _, err := db.Exec(`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`); err != nil {
 		t.Fatal(err)
 	}
 	return dir, path
@@ -316,7 +322,7 @@ func TestLanesReadFromAnotherMount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`ALTER TABLE dispatches ADD COLUMN seat TEXT; ALTER TABLE items ADD COLUMN seat TEXT NOT NULL DEFAULT '';
+	if _, err := db.Exec(`ALTER TABLE dispatches ADD COLUMN seat TEXT;
 		INSERT INTO dispatches (decision_id, item_id, lane_id, run_id, action, reason, dispatched_at, seat)
 		VALUES ('decision-run-2', 'item-seed-04', 'lane-a', 'run-2', 'dispatch', 'ready', 2900, 'builder')`); err != nil {
 		t.Fatal(err)

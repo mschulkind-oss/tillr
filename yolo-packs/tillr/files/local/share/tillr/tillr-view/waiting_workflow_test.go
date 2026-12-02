@@ -3,11 +3,13 @@ package main
 import (
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingWorkflowInvalidNamesFile(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('workflow','workflow','in-queue',0)`)
+	h.seed(item.SeedItem{ItemID: "workflow", Title: "workflow", State: "in-queue"})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES('workflow','workflow','hold','workflow-invalid: config/tillr/workflows/broken@v1.json: workflow-cycle',1000)`)
 	status, body, raw := h.get("/api/v1/waiting")
 	if status != 200 {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -41,24 +42,18 @@ func TestUnmetBlockerAfterVsBlockedBy(t *testing.T) {
 
 func TestAfterEdgeWaitingAndClosedBlockers(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`DELETE FROM item_edges`)
-	h.exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES
-  ('dep-closed','closed dep','closed',1000),
-  ('dep-landed','landed dep','landed',1000),
-  ('dep-resolved','resolved dep','resolved-elsewhere',1000),
-  ('dep-queued','queued dep','in-queue',1000),
-  ('wait-after-closed','after closed','in-queue',1000),
-  ('wait-after-queued','after queued','in-queue',1000),
-  ('wait-blocked-closed','blocked closed','in-queue',1000),
-  ('wait-mixed','after closed plus blocked queued','in-queue',1000)`)
-	h.exec(`INSERT INTO item_edges (item_id,blocked_by,kind) VALUES
-  ('wait-after-closed','dep-closed','after'),
-  ('wait-after-queued','dep-queued','after'),
-  ('wait-blocked-closed','dep-closed','blocked_by'),
-  ('wait-mixed','dep-closed','after'),
-  ('wait-mixed','dep-queued','blocked_by')`)
+	h.seed(
+		item.SeedItem{ItemID: "dep-closed", Title: "closed dep", State: "closed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-landed", Title: "landed dep", State: "landed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-resolved", Title: "resolved dep", State: "resolved-elsewhere", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-queued", Title: "queued dep", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "wait-after-closed", Title: "after closed", State: "in-queue", UpdatedAt: 1000, After: []string{"dep-closed"}},
+		item.SeedItem{ItemID: "wait-after-queued", Title: "after queued", State: "in-queue", UpdatedAt: 1000, After: []string{"dep-queued"}},
+		item.SeedItem{ItemID: "wait-blocked-closed", Title: "blocked closed", State: "in-queue", UpdatedAt: 1000, BlockedBy: []string{"dep-closed"}},
+		item.SeedItem{ItemID: "wait-mixed", Title: "after closed plus blocked queued", State: "in-queue", UpdatedAt: 1000, After: []string{"dep-closed"}, BlockedBy: []string{"dep-queued"}},
+	)
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES
   ('d1','wait-after-closed','hold','blocked',1000),
   ('d2','wait-after-queued','hold','blocked',1000),
@@ -138,25 +133,19 @@ func TestAfterEdgeWaitingAndClosedBlockers(t *testing.T) {
 
 func TestAfterEdgeSnapshotAndItemDetailProjection(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`DELETE FROM item_edges`)
-	h.exec(`INSERT INTO items (item_id,title,state,updated_at,allowed_paths) VALUES
-  ('dep-closed','closed dep','closed',1000,''),
-  ('dep-landed','landed dep','landed',1000,''),
-  ('dep-resolved','resolved dep','resolved-elsewhere',1000,''),
-  ('dep-queued','queued dep','in-queue',1000,''),
-  ('after-closed','after closed','in-queue',2000,''),
-  ('after-landed','after landed','in-queue',2000,''),
-  ('after-resolved','after resolved','in-queue',2000,''),
-  ('after-queued','after queued','in-queue',2000,''),
-  ('blocked-closed','blocked closed','in-queue',2000,'')`)
-	h.exec(`INSERT INTO item_edges (item_id,blocked_by,kind) VALUES
-  ('after-closed','dep-closed','after'),
-  ('after-landed','dep-landed','after'),
-  ('after-resolved','dep-resolved','after'),
-  ('after-queued','dep-queued','after'),
-  ('blocked-closed','dep-closed','blocked_by')`)
+	h.seed(
+		item.SeedItem{ItemID: "dep-closed", Title: "closed dep", State: "closed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-landed", Title: "landed dep", State: "landed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-resolved", Title: "resolved dep", State: "resolved-elsewhere", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-queued", Title: "queued dep", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "after-closed", Title: "after closed", State: "in-queue", UpdatedAt: 2000, After: []string{"dep-closed"}},
+		item.SeedItem{ItemID: "after-landed", Title: "after landed", State: "in-queue", UpdatedAt: 2000, After: []string{"dep-landed"}},
+		item.SeedItem{ItemID: "after-resolved", Title: "after resolved", State: "in-queue", UpdatedAt: 2000, After: []string{"dep-resolved"}},
+		item.SeedItem{ItemID: "after-queued", Title: "after queued", State: "in-queue", UpdatedAt: 2000, After: []string{"dep-queued"}},
+		item.SeedItem{ItemID: "blocked-closed", Title: "blocked closed", State: "in-queue", UpdatedAt: 2000, BlockedBy: []string{"dep-closed"}},
+	)
 	h.exec(`INSERT INTO events (ts,kind,object_type,object_id,payload) VALUES
   (1000,'item.record','item','dep-queued','{"state":"in-queue"}'),
   (2000,'item.record','item','after-closed','{"state":"in-queue"}'),
@@ -242,18 +231,14 @@ func TestDeliverableOutcomesUnblockBlockedBy(t *testing.T) {
 	}
 
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
-	h.exec(`ALTER TABLE items ADD COLUMN finding TEXT NOT NULL DEFAULT ''`)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`DELETE FROM item_edges`)
-	h.exec(`INSERT INTO items (item_id,title,state,finding,updated_at) VALUES
-  ('dep-nochange','nochange dep','closed','{"cause":"ok","evidence":"ok","why_no_change":"ok","evaluated_head":"abc","worker_run":"run-1"}',1000),
-  ('dep-manual-closed','manual closed dep','closed','',1000),
-  ('wait-nochange','waits on nochange','in-queue','',1000),
-  ('wait-manual-closed','waits on manual closed','in-queue','',1000)`)
-	h.exec(`INSERT INTO item_edges (item_id,blocked_by,kind) VALUES
-  ('wait-nochange','dep-nochange','blocked_by'),
-  ('wait-manual-closed','dep-manual-closed','blocked_by')`)
+	h.seed(
+		item.SeedItem{ItemID: "dep-nochange", Title: "nochange dep", State: "closed", Finding: `{"cause":"ok","evidence":"ok","why_no_change":"ok","evaluated_head":"abc","worker_run":"run-1"}`, UpdatedAt: 1000},
+		item.SeedItem{ItemID: "dep-manual-closed", Title: "manual closed dep", State: "closed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "wait-nochange", Title: "waits on nochange", State: "in-queue", UpdatedAt: 1000, BlockedBy: []string{"dep-nochange"}},
+		item.SeedItem{ItemID: "wait-manual-closed", Title: "waits on manual closed", State: "in-queue", UpdatedAt: 1000, BlockedBy: []string{"dep-manual-closed"}},
+	)
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES
   ('d1','wait-nochange','hold','blocked',1000),
   ('d2','wait-manual-closed','hold','blocked',1000)`)

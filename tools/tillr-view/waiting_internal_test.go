@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 // The CLI and API must answer the same moment without modifying any table or
@@ -23,17 +25,17 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	seedItems(t, db,
+		item.SeedItem{ItemID: "item-closed", Title: "closed", State: "closed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-resolved", Title: "resolved", State: "resolved-elsewhere", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-unknown", Title: "unknown", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-moving", Title: "moving", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-land", Title: "landing conflict", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-fence", Title: "fence refusal", State: "in-queue", UpdatedAt: 1000},
+	)
 	statements := []string{
-		`ALTER TABLE items ADD COLUMN rank TEXT`,
 		`UPDATE items SET rank = 'a' WHERE item_id = 'item-seed-02'`,
 		`DELETE FROM dispatches`,
-		`INSERT INTO items (item_id,title,state,updated_at) VALUES
-   ('item-closed','closed','closed',1000),
-   ('item-resolved','resolved','resolved-elsewhere',1000),
-   ('item-unknown','unknown','in-queue',1000),
-   ('item-moving','moving','in-queue',1000),
-   ('item-land','landing conflict','in-queue',1000),
-   ('item-fence','fence refusal','in-queue',1000)`,
 		`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES
    ('d1','item-seed-02','hold','gate-failed',1000),
    ('d2','item-seed-02','hold','blocked',2000),
@@ -63,10 +65,7 @@ func TestWaitingCLIAndAPI(t *testing.T) {
 	}
 	beforeCounts := waitingTableCounts(t, db)
 	before := storeFingerprint(t, h.store)
-	bin := filepath.Join(t.TempDir(), "tillr-view")
-	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
-	}
+	bin := builtViewBinary(t)
 	cmd := exec.Command(bin, "waiting", "--history", "--store", h.store, "--json")
 	cli, err := cmd.Output()
 	if err != nil {
@@ -244,7 +243,7 @@ func TestWaitingAbsenceAndReadFailures(t *testing.T) {
 		t.Fatalf("empty store must answer []: %v, %v", rows, err)
 	}
 	h.exec(`DROP TABLE dispatches`)
-	h.exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES ('fresh','fresh','in-queue',1)`)
+	h.seed(item.SeedItem{ItemID: "fresh", Title: "fresh", State: "in-queue", UpdatedAt: 1})
 	rows, err = readWaiting(context.Background(), h.store, nil)
 	if err != nil || len(rows) != 1 || rows[0].Since != "no pass yet" {
 		t.Fatalf("no decision table: %v, %v", rows, err)
@@ -289,7 +288,7 @@ func TestWaitingExclusiveRulesNameRunningWork(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
-	h.exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES ('item-excl','solo item','in-queue',1000)`)
+	h.seed(item.SeedItem{ItemID: "item-excl", Title: "solo item", State: "in-queue", UpdatedAt: 1000})
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES ('d-excl','item-excl','hold','exclusive-busy','run-active-a1',2000)`)
 
 	rows, err := readWaiting(context.Background(), h.store, nil)
@@ -313,12 +312,11 @@ func TestWaitingExclusiveRulesNameRunningWork(t *testing.T) {
 func TestWaitingClosedBlockerNamesItemAndMover(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
-	h.exec(`INSERT INTO items (item_id,title,state,updated_at) VALUES
-  ('dep-closed','closed dep','closed',1000),
-  ('item-unplanned','unplanned blocked','in-queue',1000)`)
-	h.exec(`INSERT INTO item_edges (item_id,blocked_by) VALUES
-  ('item-seed-06','dep-closed'),
-  ('item-unplanned','dep-closed')`)
+	h.seed(
+		item.SeedItem{ItemID: "dep-closed", Title: "closed dep", State: "closed", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-unplanned", Title: "unplanned blocked", State: "in-queue", UpdatedAt: 1000, BlockedBy: []string{"dep-closed"}},
+	)
+	h.exec(`INSERT INTO item_edges (item_id,blocked_by) VALUES ('item-seed-06','dep-closed')`)
 	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES
   ('b1','item-seed-06','hold','blocked',1000)`)
 
@@ -399,13 +397,14 @@ func TestWaitingBlockedWaiterParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	seedItems(t, db,
+		item.SeedItem{ItemID: "item-dep-open", Title: "open dep", State: "in-queue", Rank: "a", AllowedPaths: []string{"tools/a/"}, UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-wait-owner", Title: "owner wait", State: "blocked", Rank: "b", AllowedPaths: []string{}, WaitingOn: &item.WaitingOn{Waiter: "owner", Reason: "owner ruling needed"}, UpdatedAt: 2000},
+		item.SeedItem{ItemID: "item-wait-design", Title: "design wait", State: "blocked", Rank: "c", AllowedPaths: []string{}, WaitingOn: &item.WaitingOn{Waiter: "design", Reason: "design answer needed"}, UpdatedAt: 3000},
+		item.SeedItem{ItemID: "item-wait-item", Title: "item wait", State: "blocked", Rank: "d", AllowedPaths: []string{}, WaitingOn: &item.WaitingOn{Waiter: "item:item-dep-open", Reason: "waits on item-dep-open"}, UpdatedAt: 4000},
+	)
 	statements := []string{
 		`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`,
-		`INSERT INTO items(item_id,title,state,rank,allowed_paths,waiting_on,updated_at) VALUES
-			('item-dep-open','open dep','in-queue','a','["tools/a/"]','',1000),
-			('item-wait-owner','owner wait','blocked','b','[]','{"waiter":"owner","reason":"owner ruling needed"}',2000),
-			('item-wait-design','design wait','blocked','c','[]','{"waiter":"design","reason":"design answer needed"}',3000),
-			('item-wait-item','item wait','blocked','d','[]','{"waiter":"item:item-dep-open","reason":"waits on item-dep-open"}',4000)`,
 		`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES
 			('d-owner','item-wait-owner','hold','blocked',2000),
 			('d-design','item-wait-design','hold','blocked',3000),

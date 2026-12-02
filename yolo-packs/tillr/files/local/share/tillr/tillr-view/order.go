@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"sort"
 	"strconv"
+
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 // inOrder follows the place command: parked and finished items have no place.
 func inOrder(state string) bool {
-	return state != "not-started" && state != "landed" && state != "closed" && state != "resolved-elsewhere"
+	return itemmeta.InOrder(state)
 }
 
 // itemPlaces counts the full order before any face filters it. Empty keys sort

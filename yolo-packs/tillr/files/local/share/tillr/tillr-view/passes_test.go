@@ -16,8 +16,7 @@ import (
 
 func seedPasses(t *testing.T, h *serveHarness) {
 	t.Helper()
-	perfExec(t, h, `ALTER TABLE items ADD COLUMN rank TEXT;
- UPDATE items SET rank = 'b' WHERE item_id = 'item-seed-02';
+	perfExec(t, h, `UPDATE items SET rank = 'b' WHERE item_id = 'item-seed-02';
  UPDATE items SET rank = 'a' WHERE item_id = 'item-seed-04';
  DELETE FROM dispatches;
  ALTER TABLE dispatches ADD COLUMN pass_id TEXT;

@@ -31,11 +31,6 @@ func TestWaitingTriageAndOwnerKeepTheirNextMoverAndReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, query := range []string{`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`, `ALTER TABLE items ADD COLUMN underlying_state TEXT NOT NULL DEFAULT ''`} {
-		if _, err := db.Exec(query); err != nil {
-			t.Fatal(err)
-		}
-	}
 	for _, seat := range []string{"design", "owner"} {
 		c := map[string]any{"conflict_id": "triage-request", "item_id": "item-seed-02", "run_id": "triage", "body_ref": "docs/request.md", "text": "Request has no block.\nThe report says it duplicates item-other.", "status": "awaiting", "waiting_on": seat, "triage_version": "version"}
 		if seat == "owner" {

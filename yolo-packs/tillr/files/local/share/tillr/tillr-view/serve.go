@@ -31,6 +31,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-drain/stop"
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
 	"github.com/mschulkind-oss/tillr-view/internal/frontmatter"
@@ -940,7 +941,7 @@ type boardCounts struct {
 // them is a met blocker, not an unmet one. They are the store's spellings, because the
 // edge names an item and the projection is what reads it.
 var terminalItemStates = map[string]bool{
-	"landed": true, "closed": true, "resolved-elsewhere": true,
+	itemmeta.StateLanded: true, itemmeta.StateClosed: true, itemmeta.StateResolvedElsewhere: true,
 }
 
 // liveRunState is the projected state of a run whose lane is still leased. It is the

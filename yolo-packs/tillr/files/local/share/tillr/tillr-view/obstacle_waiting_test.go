@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -42,16 +43,6 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 		}
 	}
 	execSQL(string(schema))
-	execSQL(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN seat TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN underlying_state TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN workflow TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN judge_mode TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE items ADD COLUMN express INTEGER NOT NULL DEFAULT 0`)
-	execSQL(`ALTER TABLE items ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0`)
-	execSQL(`ALTER TABLE items ADD COLUMN workflow_args TEXT NOT NULL DEFAULT ''`)
-	execSQL(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
 	execSQL(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words TEXT NOT NULL DEFAULT '')`)
 	execSQL(`CREATE TABLE retries (
 		retry_id          TEXT PRIMARY KEY,
@@ -164,22 +155,27 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 
 	zero := 0
 	for i, sp := range specs {
-		fence := `["tools/item-` + sp.kind + `/"]`
 		state := "in-queue"
-		waitingJSON := ""
+		var waiting *item.WaitingOn
 		underlying := ""
 		if sp.kind == "owner" {
 			state = "blocked"
-			waitingJSON = `{"waiter":"owner","reason":"Should unknown flags exit 2 or 64?"}`
+			waiting = &item.WaitingOn{Waiter: "owner", Reason: "Should unknown flags exit 2 or 64?"}
 			underlying = "in-queue"
 		} else if sp.kind == "access" {
 			state = "blocked"
-			waitingJSON = `{"waiter":"owner","reason":"AWS_PROFILE host credential (exit 253: no credentials)"}`
+			waiting = &item.WaitingOn{Waiter: "owner", Reason: "AWS_PROFILE host credential (exit 253: no credentials)"}
 			underlying = "in-queue"
 		}
-		execSQL(`INSERT INTO items (item_id, title, body_ref, state, waiting_on, underlying_state, design_doc, updated_at, allowed_paths)
-			VALUES (?, ?, '', ?, ?, ?, '', ?, ?)`,
-			sp.itemID, "request "+sp.kind, state, waitingJSON, underlying, 1000+i, fence)
+		seedItems(t, db, item.SeedItem{
+			ItemID:          sp.itemID,
+			Title:           "request " + sp.kind,
+			State:           state,
+			WaitingOn:       waiting,
+			UnderlyingState: underlying,
+			UpdatedAt:       int64(1000 + i),
+			AllowedPaths:    []string{"tools/item-" + sp.kind + "/"},
+		})
 		execSQL(`INSERT INTO events (ts, kind, object_type, object_id, payload)
 			VALUES (?, 'item.record', 'item', ?, ?)`, 1000+i, sp.itemID, `{"state":"in-queue","allowed_paths":["tools/item-`+sp.kind+`/"]}`)
 		execSQL(`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at, artifact_refs, event_seq)

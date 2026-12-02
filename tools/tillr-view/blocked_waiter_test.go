@@ -15,8 +15,6 @@ func TestBlockedItemProjectionNamesStoredWaiterAndReason(t *testing.T) {
 	}
 	defer db.Close()
 	for _, query := range []string{
-		`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE items ADD COLUMN underlying_state TEXT NOT NULL DEFAULT ''`,
 		`UPDATE items SET state = 'blocked', waiting_on = '{"waiter":"owner","reason":"choose the contract"}', underlying_state = 'in-queue' WHERE item_id = 'item-seed-02'`,
 	} {
 		if _, err := db.Exec(query); err != nil {
@@ -59,7 +57,7 @@ func TestBlockedItemLegacyWaiterIsExplicitAndReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`UPDATE items SET state = 'blocked' WHERE item_id = 'item-seed-02'`); err != nil {
+	if _, err := db.Exec(`ALTER TABLE items DROP COLUMN waiting_on; UPDATE items SET state = 'blocked' WHERE item_id = 'item-seed-02'`); err != nil {
 		t.Fatal(err)
 	}
 	s, err := openStore(context.Background(), h.store, 0)

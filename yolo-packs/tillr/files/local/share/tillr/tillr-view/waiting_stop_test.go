@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func historyItem(t *testing.T, h *serveHarness, id string) waitingRow {
@@ -22,7 +24,8 @@ func historyItem(t *testing.T, h *serveHarness, id string) waitingRow {
 
 func TestWaitingHistoryNotYetPlanned(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`DELETE FROM dispatches; INSERT INTO items(item_id,title,state,updated_at) VALUES ('fresh','fresh','in-queue',1)`)
+	h.exec(`DELETE FROM dispatches`)
+	h.seed(item.SeedItem{ItemID: "fresh", Title: "fresh", State: "in-queue", UpdatedAt: 1})
 	row := historyItem(t, h, "fresh")
 	if row.Class != "waits on the loop" || row.Why != "not yet planned" || row.Mover != "drain; the next pass" {
 		t.Fatalf("unplanned row: %+v", row)
@@ -31,7 +34,9 @@ func TestWaitingHistoryNotYetPlanned(t *testing.T) {
 
 func TestWaitingHistoryMissingReason(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`DELETE FROM dispatches; INSERT INTO items(item_id,title,state,updated_at) VALUES ('fresh','fresh','in-queue',1); INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES ('empty','fresh','hold','',1000)`)
+	h.exec(`DELETE FROM dispatches`)
+	h.seed(item.SeedItem{ItemID: "fresh", Title: "fresh", State: "in-queue", UpdatedAt: 1})
+	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES ('empty','fresh','hold','',1000)`)
 	row := historyItem(t, h, "fresh")
 	if row.Class != "needs a cause" || row.Why != "reason not recorded" || row.Mover != "operator; add a history rule for this recorded reason" {
 		t.Fatalf("empty reason: %+v", row)
@@ -40,7 +45,7 @@ func TestWaitingHistoryMissingReason(t *testing.T) {
 
 func TestWaitingHistoryStoredWaitMissingReason(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''; UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":""}' WHERE item_id='item-seed-02'`)
+	h.exec(`UPDATE items SET state='blocked', waiting_on='{"waiter":"owner","reason":""}' WHERE item_id='item-seed-02'`)
 	row := historyItem(t, h, "item-seed-02")
 	if row.Class != "needs you" || row.Why != "waiting reason not recorded" || row.Mover != "operator; resolve the recorded hold; end cause not recorded" {
 		t.Fatalf("empty stored reason: %+v", row)
@@ -67,8 +72,9 @@ func TestWaitingHistoryStoppedRun(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newServeHarness(t)
-			h.exec(`DELETE FROM dispatches; INSERT INTO items(item_id,title,state,updated_at) VALUES ('fresh','fresh','in-queue',1);
-INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('stopped','fresh','lane-b','pi','finished',1000,2000,'[]',20);
+			h.exec(`DELETE FROM dispatches`)
+			h.seed(item.SeedItem{ItemID: "fresh", Title: "fresh", State: "in-queue", UpdatedAt: 1})
+			h.exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('stopped','fresh','lane-b','pi','finished',1000,2000,'[]',20);
 INSERT INTO dispatches(decision_id,item_id,run_id,action,reason,dispatched_at) VALUES ('dispatch','fresh','stopped','dispatch','ready',1000);
 INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (2000,'drain.orphaned','run','stopped','{}')`)
 			if tc.extra != "" {

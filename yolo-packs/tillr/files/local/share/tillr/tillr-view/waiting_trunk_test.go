@@ -1,6 +1,10 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
+)
 
 func TestWaitingUnprovedTrunkNamesTheHeavyRunner(t *testing.T) {
 	rule := waitingRuleFor("trunk-unproved")
@@ -17,7 +21,7 @@ func TestWaitingBrokenTrunkNamesTheFixer(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`DELETE FROM dispatches`)
 	h.exec(`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('tree-red','tree red','in-queue',0)`)
+	h.seed(item.SeedItem{ItemID: "tree-red", Title: "tree red", State: "in-queue"})
 	h.exec(`INSERT INTO dispatches(decision_id,item_id,action,reason,deferred_by,dispatched_at) VALUES('tree-red','tree-red','hold','trunk-broken','fixer-main-abcdef',1000)`)
 	status, body, raw := h.get("/api/v1/waiting")
 	if status != 200 {

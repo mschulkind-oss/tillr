@@ -12,7 +12,7 @@ import (
 func TestItemHistoryWithoutCandidates(t *testing.T) {
 	h := newServeHarness(t)
 	h.exec(`ALTER TABLE runs ADD COLUMN end_cause TEXT`)
-	h.exec(`CREATE TABLE decisions (decision_id TEXT PRIMARY KEY, text TEXT, scope_kind TEXT, scope_ref TEXT, decided_by TEXT, decided_at INTEGER, status TEXT, supersedes TEXT, session_id TEXT)`)
+	h.exec(`CREATE TABLE IF NOT EXISTS decisions (decision_id TEXT PRIMARY KEY, text TEXT, scope_kind TEXT, scope_ref TEXT, decided_by TEXT, decided_at INTEGER, status TEXT, supersedes TEXT, session_id TEXT)`)
 	h.exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,exit_code,started_at,finished_at,artifact_refs,event_seq,usage_tokens,usage_cost_usd,end_cause) VALUES
  ('history-b','item-seed-06','lane-b','claude','finished',1,2000,2500,'[]',0,NULL,NULL,'failed-to-start'),
  ('history-a','item-seed-06','lane-b','pi','finished',0,1000,1500,'[]',0,42,0.5,'normal-exit')`)

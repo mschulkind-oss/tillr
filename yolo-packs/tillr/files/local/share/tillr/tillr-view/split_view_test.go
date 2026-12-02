@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -69,14 +70,33 @@ func TestSplitViewAPIsAndSurfaces(t *testing.T) {
 		{`CREATE TABLE IF NOT EXISTS item_splits (parent_id TEXT PRIMARY KEY, statement BLOB NOT NULL)`, nil},
 		{`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words BLOB NOT NULL)`, nil},
 		{`CREATE TABLE IF NOT EXISTS landings (landing_id TEXT PRIMARY KEY, item_id TEXT, run_id TEXT, verdict_id TEXT, result TEXT, reason TEXT, base_sha TEXT, head_sha TEXT, trunk_before TEXT, trunk_after TEXT, gated_tree TEXT, landed_tree TEXT, conflict_paths TEXT, gate_skipped_reason TEXT, event_seq INT)`, nil},
-		{`INSERT OR REPLACE INTO items (item_id, title, state, updated_at) VALUES (?, 'Parent Ask', 'blocked', 1900)`, []any{parentID}},
-		{`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, 'Part A', 'landed', 2000)`, []any{partAID}},
-		{`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, 'Part B', 'blocked', 2100)`, []any{partBID}},
-		{`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, 'Part B1', 'in-queue', 2200)`, []any{nestedPartID}},
-		{`INSERT INTO items (item_id, title, state, updated_at) VALUES (?, 'Part B2', 'in-queue', 2300)`, []any{nestedPart2ID}},
+	} {
+		if _, err := db.Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("%s: %v", q.sql, err)
+		}
+	}
+	seedItems(t, db,
+		item.SeedItem{
+			ItemID:    parentID,
+			Title:     "Parent Ask",
+			State:     "blocked",
+			UpdatedAt: 1900,
+			Replace:   true,
+			Criteria: []item.SeedCriterion{
+				{CriterionID: "c5", Text: "A works; B works.", State: "not-done"},
+				{CriterionID: "c6", Text: "Together they work.", State: "not-done"},
+			},
+		},
+		item.SeedItem{ItemID: partAID, Title: "Part A", State: "landed", UpdatedAt: 2000},
+		item.SeedItem{ItemID: partBID, Title: "Part B", State: "blocked", UpdatedAt: 2100},
+		item.SeedItem{ItemID: nestedPartID, Title: "Part B1", State: "in-queue", UpdatedAt: 2200},
+		item.SeedItem{ItemID: nestedPart2ID, Title: "Part B2", State: "in-queue", UpdatedAt: 2300},
+	)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
 		{`INSERT INTO request_words (item_id, words) VALUES (?, ?)`, []any{parentID, []byte("Owner's original words.")}},
-		{`INSERT INTO item_criteria (item_id, criterion_id, text, state) VALUES (?, 'c5', 'A works; B works.', 'not-done')`, []any{parentID}},
-		{`INSERT INTO item_criteria (item_id, criterion_id, text, state) VALUES (?, 'c6', 'Together they work.', 'not-done')`, []any{parentID}},
 		{`INSERT INTO item_splits (parent_id, statement) VALUES (?, ?)`, []any{parentID, parentJSON}},
 		{`INSERT INTO item_splits (parent_id, statement) VALUES (?, ?)`, []any{partBID, nestedJSON}},
 		{`INSERT INTO landings (landing_id, item_id, run_id, verdict_id, result, reason, base_sha, head_sha, trunk_before, trunk_after, gated_tree, landed_tree, conflict_paths, gate_skipped_reason, event_seq) VALUES ('land-a', ?, 'run-a', 'ver-a', 'landed', '', 'base', 'head', 'tb', 'sha-landed-a', 'gt', 'lt', '[]', '', 99)`, []any{partAID}},
@@ -298,10 +318,11 @@ func TestItemSplitDonorAndCarvingFields(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS item_splits (parent_id TEXT PRIMARY KEY, statement BLOB NOT NULL)`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at) VALUES (?,?,?,?)`, wholeID, "Whole Part", "in-queue", "2026-11-27T09:00:00Z"); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO items(item_id,title,state,updated_at) VALUES (?,?,?,?)`, namedID, "Named Part", "in-queue", "2026-11-27T09:00:00Z"); err != nil {
+		if err := item.SeedItems(tx,
+			item.SeedItem{ItemID: parentID, Title: "Parent", State: "blocked", Ignore: true},
+			item.SeedItem{ItemID: wholeID, Title: "Whole Part", State: "in-queue", Ignore: true},
+			item.SeedItem{ItemID: namedID, Title: "Named Part", State: "in-queue", Ignore: true},
+		); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO item_splits(parent_id, statement) VALUES (?,?)`, parentID, raw)
@@ -374,20 +395,11 @@ func TestSplitViewDefectiveRequiredPartAndWaiting(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS item_splits (parent_id TEXT PRIMARY KEY, statement BLOB NOT NULL)`); err != nil {
 			return err
 		}
-		_, _ = tx.Exec(`ALTER TABLE items ADD COLUMN close_reason TEXT NOT NULL DEFAULT ''`)
-		for _, it := range []struct {
-			id, title, state, closeReason string
-		}{
-			{parentID, "Parent Ask", "blocked", ""},
-			{partAID, "Part A", "closed", "defective: part words forbid test change"},
-			{partBID, "Part B", "in-queue", ""},
-		} {
-			if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,close_reason,updated_at) VALUES (?,?,?,?,?)`,
-				it.id, it.title, it.state, it.closeReason, int64(1795770000000)); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.Exec(`INSERT INTO item_edges(item_id, blocked_by) VALUES (?,?)`, partBID, partAID); err != nil {
+		if err := item.SeedItems(tx,
+			item.SeedItem{ItemID: parentID, Title: "Parent Ask", State: "blocked", UpdatedAt: 1795770000000},
+			item.SeedItem{ItemID: partAID, Title: "Part A", State: "closed", CloseReason: "defective: part words forbid test change", UpdatedAt: 1795770000000},
+			item.SeedItem{ItemID: partBID, Title: "Part B", State: "in-queue", UpdatedAt: 1795770000000, BlockedBy: []string{partAID}},
+		); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO item_splits(parent_id, statement) VALUES (?,?)`, parentID, rawStmt)
@@ -449,8 +461,7 @@ func TestSplitViewDefectiveRequiredPartAndWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,close_reason,updated_at) VALUES (?,?,?,?,?)`,
-			partAV2ID, "Part A v2", "landed", "", int64(1795770300000)); err != nil {
+		if err := item.SeedItems(tx, item.SeedItem{ItemID: partAV2ID, Title: "Part A v2", State: "landed", UpdatedAt: 1795770300000}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`UPDATE items SET state='closed', close_reason='obsolete' WHERE item_id=?`, partBID); err != nil {
@@ -532,13 +543,10 @@ func TestWaitingAndWhyPassShowHeldSplitClosingReasonAndActionableMover(t *testin
 		if _, err := tx.Exec(`INSERT OR REPLACE INTO item_splits(parent_id, statement) VALUES (?, ?)`, parentID, rawStmt); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`); err != nil && !strings.Contains(err.Error(), "duplicate column") {
-			return err
-		}
 		if _, err := tx.Exec(`UPDATE items SET state='blocked', waiting_on=? WHERE item_id=?`, string(waitingJSON), parentID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO items(item_id,title,state,updated_at) VALUES (?,?,?,?)`, partAID, "Part A", "landed", int64(1795770300000)); err != nil {
+		if err := item.SeedItems(tx, item.SeedItem{ItemID: partAID, Title: "Part A", State: "landed", UpdatedAt: 1795770300000, Replace: true}); err != nil {
 			return err
 		}
 		_, err := tx.Exec(

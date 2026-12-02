@@ -953,8 +953,20 @@
       ]
     },
     "reads": [
-      "config/tillr/workflows/"
-    ]
+      "config/tillr/workflows/",
+      "tools/tillr-item/contract/"
+    ],
+    "read_tests": {
+      "tools/tillr-item/contract/": [
+        "TestContractIdeaFaceAndWordsPlace",
+        "TestContractItemRecord",
+        "TestContractItemStates",
+        "TestContractPlaceFace",
+        "TestContractReaderSymbols",
+        "TestContractRejectionRules",
+        "TestContractStoredWaits"
+      ]
+    }
   },
   "github.com/mschulkind-oss/tillr-item/item": {
     "builds": [],
@@ -1181,6 +1193,7 @@
     },
     "reads": [
       "tools/gate/go-test-edges.json",
+      "tools/tillr-item/contract/",
       "tools/tillr-trace/",
       "tools/tillr-view/",
       "yolo-packs/tillr/programs/"
@@ -1188,6 +1201,9 @@
     "read_tests": {
       "tools/gate/go-test-edges.json": [
         "TestArchitecture"
+      ],
+      "tools/tillr-item/contract/": [
+        "TestContractItemExpectations"
       ],
       "tools/tillr-view/": [
         "TestArchitecture"

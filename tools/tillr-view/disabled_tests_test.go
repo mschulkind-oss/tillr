@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func runGitFixture(t *testing.T, dir string, args ...string) {
@@ -66,10 +68,11 @@ func TestDisabledTestsStatusAndAPI(t *testing.T) {
 	}
 
 	h := newServeHarness(t)
-	h.exec(`INSERT INTO items (item_id, title, state, updated_at) VALUES
-		('flaky-fast-sample', 're-enable fast-sample', 'in-queue', 1000),
-		('item-fix-alpha', 'fix TestAlpha flake', 'in-queue', 1000),
-		('item-closed-beta', 'fix TestBeta', 'closed', 1000)`)
+	h.seed(
+		item.SeedItem{ItemID: "flaky-fast-sample", Title: "re-enable fast-sample", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-fix-alpha", Title: "fix TestAlpha flake", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-closed-beta", Title: "fix TestBeta", State: "closed", UpdatedAt: 1000},
+	)
 	storePath := h.store
 
 	// Check statusFace JSON and text output.

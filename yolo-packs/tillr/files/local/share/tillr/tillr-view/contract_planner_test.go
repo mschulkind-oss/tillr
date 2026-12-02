@@ -239,10 +239,6 @@ func currentStore(t *testing.T, path string) {
 	defer db.Close()
 	for _, stmt := range []string{
 		string(schema),
-		`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE items ADD COLUMN seat TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE items ADD COLUMN waiting_on TEXT NOT NULL DEFAULT ''`,
-		`ALTER TABLE items ADD COLUMN underlying_state TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE runs ADD COLUMN end_cause TEXT`,
 		`CREATE TABLE IF NOT EXISTS retries (retry_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, supersedes_run_id TEXT NOT NULL, requested_by TEXT NOT NULL, reason TEXT NOT NULL, requested_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS backend_windows (backend TEXT PRIMARY KEY, kind TEXT, fraction REAL, status TEXT, reset_at INTEGER, run_id TEXT)`,

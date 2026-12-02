@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func parallelViewScratch(t *testing.T) {
@@ -108,15 +110,14 @@ func TestRunningViewDoesNotHideUnsettledReadersOrNonTerminalRuns(t *testing.T) {
 		laneID     = "lane-4"
 	)
 
+	h.seed(
+		item.SeedItem{ItemID: "item-doc-triage-2026-11-18-tillr-roadmap-designs", Title: "Triage roadmap designs", BodyRef: "items/triage.md", State: "landed", UpdatedAt: 2000},
+		item.SeedItem{ItemID: "item-live-holder", Title: "Live holder", BodyRef: "items/live.md", State: "in-queue", UpdatedAt: 3000},
+	)
 	h.exec(`
 		CREATE TABLE IF NOT EXISTS read_only_runs(run_id TEXT PRIMARY KEY, group_id TEXT, item_id TEXT, lane_id TEXT, settled INTEGER);
 		CREATE TABLE IF NOT EXISTS workflow_selections(item_id TEXT PRIMARY KEY, workflow TEXT, source TEXT, graph TEXT);
 		CREATE TABLE IF NOT EXISTS node_runs(item_id TEXT, attempt INTEGER, node_id TEXT, run_id TEXT, outcome TEXT);
-
-		INSERT INTO items(item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		VALUES
-			('item-doc-triage-2026-11-18-tillr-roadmap-designs', 'Triage roadmap designs', 'items/triage.md', 'landed', '', 2000, ''),
-			('item-live-holder', 'Live holder', 'items/live.md', 'in-queue', '', 3000, '');
 
 		INSERT INTO lanes(lane_id, state, run_id, leased_until)
 		VALUES ('lane-4', 'leased', 'run-live-holder', 1763460000000);

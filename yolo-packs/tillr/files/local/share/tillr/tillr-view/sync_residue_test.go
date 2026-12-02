@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -44,11 +45,10 @@ func TestSyncResidueStatusFromBuiltSync(t *testing.T) {
 	}
 	at := time.Now().UTC().Truncate(time.Second)
 	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		if _, err := tx.Exec(`CREATE TABLE items(item_id TEXT PRIMARY KEY,title TEXT NOT NULL,body_ref TEXT,state TEXT NOT NULL,design_doc TEXT,updated_at INTEGER,event_seq INTEGER NOT NULL DEFAULT 0)`); err != nil {
-			return err
-		}
-		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-private','Private','in-queue',?),('item-done','Done','landed',?)`, at.Add(-10*time.Minute).UnixMilli(), at.UnixMilli())
-		return err
+		return item.SeedItems(tx,
+			item.SeedItem{ItemID: "item-private", Title: "Private", State: "in-queue", UpdatedAt: at.Add(-10 * time.Minute).UnixMilli()},
+			item.SeedItem{ItemID: "item-done", Title: "Done", State: "landed", UpdatedAt: at.UnixMilli()},
+		)
 	})
 	s.Close()
 	if err != nil {
@@ -100,7 +100,7 @@ func TestSyncResidueStatusAbsent(t *testing.T) {
 		}
 		if emptyTable {
 			err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
-				_, err := tx.Exec(`CREATE TABLE item_sync_residue(singleton INTEGER PRIMARY KEY,synced_at TEXT,unshared_open_ids TEXT,unshared_open_oldest TEXT,stale_doc_block_ids TEXT)`)
+				_, err := tx.Exec(`CREATE TABLE IF NOT EXISTS item_sync_residue(singleton INTEGER PRIMARY KEY,synced_at TEXT,unshared_open_ids TEXT,unshared_open_oldest TEXT,stale_doc_block_ids TEXT)`)
 				return err
 			})
 			if err != nil {

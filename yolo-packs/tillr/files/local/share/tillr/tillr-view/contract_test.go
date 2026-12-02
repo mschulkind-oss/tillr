@@ -17,9 +17,15 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
-const drainImportRoot = "github.com/mschulkind-oss/tillr-drain/"
+const (
+	drainImportRoot = "github.com/mschulkind-oss/tillr-drain/"
+	itemImportRoot  = "github.com/mschulkind-oss/tillr-item/"
+	itemContractDir = "../tillr-item/contract"
+)
 
 // contractEntries reads a contract file: one entry per line, comments and blanks skipped.
 func contractEntries(t *testing.T, path string) [][]string {
@@ -376,4 +382,136 @@ func dedupe(in []string) []string {
 		}
 	}
 	return out
+}
+
+// TestContractItemExpectations pins tillr-view's expectations against tools/tillr-item/contract/
+// (Slice 2, RI-09 through RI-12).
+func TestContractItemExpectations(t *testing.T) {
+	provided := map[string]bool{}
+	for _, e := range contractEntries(t, filepath.Join(itemContractDir, "provides")) {
+		provided[e[0]+" "+e[1]+" "+strings.Join(e[2:], " ")] = true
+	}
+
+	// 1. Reader symbols used in production code match item-symbol expectations and tillr-item/contract/readers/.
+	used := map[string]bool{}
+	for _, f := range sourceFiles(t) {
+		local := map[string]string{}
+		for _, imp := range f.Imports {
+			path, _ := strconv.Unquote(imp.Path.Value)
+			if rest, ok := strings.CutPrefix(path, itemImportRoot); ok && !strings.Contains(rest, "/") {
+				name := rest
+				if imp.Name != nil {
+					name = imp.Name.Name
+				}
+				local[name] = rest
+			}
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			id, ok := sel.X.(*ast.Ident)
+			if !ok || id.Obj != nil {
+				return true
+			}
+			if pkg, ok := local[id.Name]; ok {
+				used[pkg+" "+sel.Sel.Name] = true
+			}
+			return true
+		})
+	}
+	var gotSyms []string
+	for s := range used {
+		gotSyms = append(gotSyms, s)
+	}
+	sort.Strings(gotSyms)
+	sameStrings(t, "tillr-item reader symbols", entriesOf(t, "contract/expects", "item-symbol"), gotSyms)
+	for _, entry := range gotSyms {
+		pkg, sym, _ := strings.Cut(entry, " ")
+		listed := entriesFile(t, filepath.Join(itemContractDir, "readers", pkg+".txt"))
+		if !listed[sym] {
+			t.Errorf("tillr-item/contract/readers/%s.txt does not list %s", pkg, sym)
+		}
+	}
+
+	// 2. Name sets, faces, and places exist in tillr-item's contract.
+	for _, name := range entriesOf(t, "contract/expects", "item-name-set") {
+		if !provided["name-set "+name+" names/states.txt"] {
+			t.Errorf("tillr-item provides no name-set %q", name)
+		}
+	}
+	for _, face := range entriesOf(t, "contract/expects", "item-face") {
+		name, path, _ := strings.Cut(face, " ")
+		if !provided["face "+name+" "+path] {
+			t.Errorf("tillr-item provides no face %q at %s", name, path)
+		}
+	}
+	for _, place := range entriesOf(t, "contract/expects", "item-place") {
+		name, path, _ := strings.Cut(place, " ")
+		if !provided["place "+name+" "+path] {
+			t.Errorf("tillr-item provides no place %q at %s", name, path)
+		}
+	}
+
+	// 3. Stored-wait and item-record examples decode cleanly into view/itemmeta types.
+	for _, rec := range entriesOf(t, "contract/expects", "item-record") {
+		kind, path, _ := strings.Cut(rec, " ")
+		if !provided["record "+kind+" "+path] {
+			t.Errorf("tillr-item provides no record %q at %s", kind, path)
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(itemContractDir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch kind {
+		case "stored-wait":
+			var doc struct {
+				Fields   []string                   `json:"fields"`
+				Examples map[string]json.RawMessage `json:"examples"`
+			}
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			for k, ex := range doc.Examples {
+				var w itemmeta.WaitingOn
+				if err := json.Unmarshal(ex, &w); err != nil {
+					t.Errorf("stored-wait %s: %v", k, err)
+				}
+				if w.Waiter == "" || w.Reason == "" {
+					t.Errorf("stored-wait %s missing waiter/reason: %+v", k, w)
+				}
+			}
+		case "item-record":
+			var env struct {
+				Payload json.RawMessage `json:"payload"`
+			}
+			if err := json.Unmarshal(raw, &env); err != nil {
+				t.Fatal(err)
+			}
+			var ir itemRecord
+			if err := json.Unmarshal(env.Payload, &ir); err != nil {
+				t.Fatal(err)
+			}
+			if ir.ItemID == "" || ir.Title == "" || ir.State == "" || len(ir.Criteria) == 0 {
+				t.Errorf("item-record lost a required field: %+v", ir)
+			}
+		}
+	}
+
+	// 4. Rejection rules shared with tillr-item are in tillr-item's closed set and apiCodes.
+	rules := entriesFile(t, filepath.Join(itemContractDir, "names", "rejection-rules.txt"))
+	apiSet := map[string]bool{}
+	for _, c := range apiCodes {
+		apiSet[c.Code] = true
+	}
+	for _, rule := range entriesOf(t, "contract/expects", "item-rejection-rule") {
+		if !rules[rule] {
+			t.Errorf("rejection rule %q is not in tillr-item/contract/names/rejection-rules.txt", rule)
+		}
+		if !apiSet[rule] {
+			t.Errorf("rejection rule %q is not in apiCodes", rule)
+		}
+	}
 }

@@ -1,0 +1,6 @@
+blocked
+closed
+in-queue
+landed
+not-started
+resolved-elsewhere

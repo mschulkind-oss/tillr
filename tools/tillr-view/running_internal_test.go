@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -81,14 +82,14 @@ func (h *runningHarness) seed() {
 	if err != nil {
 		h.t.Fatalf("encoding the verdict: %v", err)
 	}
+	seedItems(h.t, db,
+		item.SeedItem{ItemID: "item-live", Title: "live item", State: "in-queue", UpdatedAt: 1000},
+		item.SeedItem{ItemID: "item-done", Title: "done item", State: "in-queue", UpdatedAt: 2000},
+	)
 	statements := []struct {
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO items (item_id, title, body_ref, state, updated_at)
-		  VALUES ('item-live', 'live item', '', 'in-queue', 1000)`, nil},
-		{`INSERT INTO items (item_id, title, body_ref, state, updated_at)
-		  VALUES ('item-done', 'done item', '', 'in-queue', 2000)`, nil},
 		{`INSERT INTO lanes (lane_id, state, run_id, leased_until)
 		  VALUES ('lane-1', 'leased', 'run-live', ?)`, []any{h.now.Add(115 * time.Second).UnixMilli()}},
 		{`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-2', 'idle', NULL, NULL)`, nil},

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -34,7 +35,8 @@ func TestWhyAPIAndWaitingBeforeAnyPass(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec(`INSERT INTO items(item_id,title,state,rank,allowed_paths,updated_at) VALUES ('done','landed','landed','c','[]',0); INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (0,'item.record','item','a','{"state":"in-queue"}'),(0,'item.record','item','b','{"state":"in-queue"}')`); err != nil {
+	seedItems(t, db, item.SeedItem{ItemID: "done", Title: "landed", State: "landed", Rank: "c", AllowedPaths: []string{}})
+	if _, err := db.Exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (0,'item.record','item','a','{"state":"in-queue"}'),(0,'item.record','item','b','{"state":"in-queue"}')`); err != nil {
 		t.Fatal(err)
 	}
 	before := storeFingerprint(t, path)

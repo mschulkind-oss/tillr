@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -132,19 +133,37 @@ func (h *serveHarness) seedStore() {
 	if _, err := tx.Exec(string(schema)); err != nil {
 		h.t.Fatalf("creating the fixture tables: %v", err)
 	}
+	seedItems(h.t, tx,
+		item.SeedItem{
+			ItemID:       "item-seed-02",
+			Title:        "second seed",
+			BodyRef:      "items/02.md",
+			State:        "in-queue",
+			AllowedPaths: []string{"tools/a/", "tools/b/", "tools/c/"},
+			UpdatedAt:    1000,
+			Criteria: []item.SeedCriterion{
+				{CriterionID: "ac-1", Text: "it works", State: "pending"},
+				{CriterionID: "ac-2", Text: "it is tested", State: "pending"},
+			},
+		},
+		item.SeedItem{
+			ItemID:       "item-seed-04",
+			Title:        "fourth seed",
+			BodyRef:      "items/04.md",
+			State:        "landed",
+			AllowedPaths: []string{"tools/c/"},
+			UpdatedAt:    2000,
+		},
+		item.SeedItem{
+			ItemID:    "item-seed-06",
+			Title:     "sixth seed",
+			BodyRef:   "items/06.md",
+			State:     "blocked",
+			UpdatedAt: 3000,
+			BlockedBy: []string{"item-seed-02"},
+		},
+	)
 	statements := []string{
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		 VALUES ('item-seed-02', 'second seed', 'items/02.md', 'in-queue', '', 1000,
-		   '["tools/a/","tools/b/","tools/c/"]')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		 VALUES ('item-seed-04', 'fourth seed', 'items/04.md', 'landed', '', 2000, '["tools/c/"]')`,
-		`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-		 VALUES ('item-seed-06', 'sixth seed', 'items/06.md', 'blocked', '', 3000, '')`,
-		`INSERT INTO item_criteria (item_id, criterion_id, text, state)
-		 VALUES ('item-seed-02', 'ac-1', 'it works', 'pending')`,
-		`INSERT INTO item_criteria (item_id, criterion_id, text, state)
-		 VALUES ('item-seed-02', 'ac-2', 'it is tested', 'pending')`,
-		`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-seed-06', 'item-seed-02')`,
 		`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES ('lane-a', 'leased', 'run-2', 900000)`,
 		`INSERT INTO runs (run_id, item_id, lane_id, backend, state, exit_code, started_at, finished_at,
 		   artifact_refs, event_seq, usage_tokens, usage_cost_usd)
@@ -785,12 +804,10 @@ var serveCases = []serveCase{
 		// insertion between `a` and `b` that the alphabet exists for.
 		// The fixture's copy of the item DDL predates schema 5's rank column, so the column the
 		// real store has is added here before the rows are ranked.
-		h.exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
 		h.exec(`UPDATE items SET rank = 'b' WHERE item_id = 'item-seed-02'`)
 		h.exec(`UPDATE items SET rank = 'a' WHERE item_id = 'item-seed-04'`)
 		// item-seed-06 keeps the empty rank: it is the unranked one.
-		h.exec(`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths, rank)
-			 VALUES ('item-seed-08', 'eighth seed', 'items/08.md', 'blocked', '', 4000, '', 'am')`)
+		h.seed(item.SeedItem{ItemID: "item-seed-08", Title: "eighth seed", BodyRef: "items/08.md", State: "blocked", UpdatedAt: 4000, Rank: "am"})
 		status, body, raw := h.get("/api/v1/snapshot")
 		if status != http.StatusOK {
 			t.Fatalf("snapshot answered %d: %s", status, raw)
@@ -910,13 +927,10 @@ var serveCases = []serveCase{
 		// blocker has reached a terminal state. The projection is more conservative — any
 		// blocked_by edge renders as blocked — so the two differ exactly here, and the header
 		// must follow the planner, which is what the queue will actually do.
-		h.exec(`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-			 VALUES ('item-seed-10', 'tenth seed', 'items/10.md', 'in-queue', '', 5000, '')`)
-		h.exec(`INSERT INTO items (item_id, title, body_ref, state, design_doc, updated_at, allowed_paths)
-			 VALUES ('item-seed-12', 'twelfth seed', 'items/12.md', 'in-queue', '', 6000, '')`)
-		// item-seed-04 landed, so it is a met blocker; item-seed-06 is blocked, so it is not.
-		h.exec(`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-seed-10', 'item-seed-04')`)
-		h.exec(`INSERT INTO item_edges (item_id, blocked_by) VALUES ('item-seed-12', 'item-seed-06')`)
+		h.seed(
+			item.SeedItem{ItemID: "item-seed-10", Title: "tenth seed", BodyRef: "items/10.md", State: "in-queue", UpdatedAt: 5000, BlockedBy: []string{"item-seed-04"}},
+			item.SeedItem{ItemID: "item-seed-12", Title: "twelfth seed", BodyRef: "items/12.md", State: "in-queue", UpdatedAt: 6000, BlockedBy: []string{"item-seed-06"}},
+		)
 		// Their state events, so neither is held as an unknown history: this case is about
 		// the blockers.
 		h.exec(`INSERT INTO events (ts, kind, object_type, object_id, payload)

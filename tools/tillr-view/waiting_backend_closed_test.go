@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestWaitingBackendClosedNamesBackendAndReopeningMover(t *testing.T) {
@@ -14,10 +16,10 @@ func TestWaitingBackendClosedNamesBackendAndReopeningMover(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	h.seed(item.SeedItem{ItemID: "item-backend", Title: "backend wait", State: "in-queue", UpdatedAt: 1000})
 	for _, q := range []string{
 		`ALTER TABLE dispatches ADD COLUMN deferred_by TEXT`,
 		`DELETE FROM dispatches`,
-		`INSERT INTO items(item_id,title,state,updated_at) VALUES ('item-backend','backend wait','in-queue',1000)`,
 		`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at,deferred_by) VALUES ('closed-backend','item-backend','hold','backend-closed',1000,'fixture')`,
 	} {
 		if _, err := db.Exec(q); err != nil {

@@ -7,24 +7,26 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	item "github.com/mschulkind-oss/tillr-item/itemmeta"
 )
 
 func TestItemRouteExposesIntakeSourceStampedAndBackfilled(t *testing.T) {
 	h := newServeHarness(t)
-	h.exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
-	h.exec(`ALTER TABLE items ADD COLUMN intake_source TEXT NOT NULL DEFAULT ''`)
-	h.exec(`CREATE TABLE request_words (item_id TEXT PRIMARY KEY, words_hash TEXT NOT NULL UNIQUE, words BLOB NOT NULL, input_hash TEXT NOT NULL, filed_by TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT '')`)
-	h.exec(`CREATE TABLE idea_intake (item_id TEXT PRIMARY KEY, words_hash TEXT NOT NULL UNIQUE, words_size INTEGER NOT NULL, words_path TEXT NOT NULL, intake_path TEXT NOT NULL)`)
+	h.exec(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words_hash TEXT NOT NULL UNIQUE, words BLOB NOT NULL, input_hash TEXT NOT NULL, filed_by TEXT NOT NULL DEFAULT '', dedup_key TEXT NOT NULL DEFAULT '')`)
+	h.exec(`CREATE TABLE IF NOT EXISTS idea_intake (item_id TEXT PRIMARY KEY, words_hash TEXT NOT NULL UNIQUE, words_size INTEGER NOT NULL, words_path TEXT NOT NULL, intake_path TEXT NOT NULL)`)
 
-	// Stamped rows.
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-stamped-req','Stamped Request','in-queue',0,'request')`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-stamped-split','Stamped Split','in-queue',0,'split')`)
-
-	// Legacy empty rows resolved by the single backfill rule.
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-legacy-req','Legacy Request','in-queue',0,'')`)
+	// Stamped rows and legacy empty rows resolved by the single backfill rule.
+	h.seed(
+		item.SeedItem{ItemID: "item-stamped-req", Title: "Stamped Request", State: "in-queue", IntakeSource: "request"},
+		item.SeedItem{ItemID: "item-stamped-split", Title: "Stamped Split", State: "in-queue", IntakeSource: "split"},
+		item.SeedItem{ItemID: "item-legacy-req", Title: "Legacy Request", State: "in-queue"},
+		item.SeedItem{ItemID: "item-legacy-idea", Title: "Legacy Idea", State: "in-queue"},
+		item.SeedItem{ItemID: "item-design-legacy", Title: "Legacy Design", State: "in-queue"},
+		item.SeedItem{ItemID: "item-legacy-bare", Title: "Legacy Bare", State: "in-queue"},
+	)
 	h.exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash) VALUES ('item-legacy-req','h-req','Do something','i-req')`)
 
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-legacy-idea','Legacy Idea','in-queue',0,'')`)
 	if err := os.MkdirAll(filepath.Join(h.dir, "intake"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -34,9 +36,6 @@ func TestItemRouteExposesIntakeSourceStampedAndBackfilled(t *testing.T) {
 	}
 	sum := sha256.Sum256(ideaWords)
 	h.exec(`INSERT INTO idea_intake(item_id, words_hash, words_size, words_path, intake_path) VALUES ('item-legacy-idea','` + hex.EncodeToString(sum[:]) + `',20,'intake/item-legacy-idea.txt','intake/item-legacy-idea.txt')`)
-
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-design-legacy','Legacy Design','in-queue',0,'')`)
-	h.exec(`INSERT INTO items(item_id,title,state,updated_at,intake_source) VALUES ('item-legacy-bare','Legacy Bare','in-queue',0,'')`)
 
 	for _, tc := range []struct {
 		id   string
