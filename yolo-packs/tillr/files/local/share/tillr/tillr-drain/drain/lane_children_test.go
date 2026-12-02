@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -158,7 +160,12 @@ func TestEndedRunChildrenHoldOnlyTheirLaneDirectory(t *testing.T) {
 			}
 			child := exec.Command("sleep", "300")
 			child.Dir = dir
-			child.Env = append(os.Environ(), "TILLR_RUN_ID="+d.RunRequest.RunID, "TILLR_LOOP_STORE="+l.cfg.Store)
+			if inside {
+				child.Env = append(os.Environ(), "TILLR_RUN_ID="+d.RunRequest.RunID, "TILLR_LOOP_STORE="+l.cfg.Store)
+			} else {
+				// An env-scrubbed process in lane-X-other must not match lane-X on path prefix.
+				child.Env = []string{}
+			}
 			if err := child.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -336,4 +343,121 @@ func TestActiveRejudgmentUnderEndedRunIDDoesNotHoldLane(t *testing.T) {
 	}
 	_ = child.Process.Kill()
 	_ = child.Wait()
+}
+
+func TestLaneChildrenRootLineageTmpAndAutoRestore(t *testing.T) {
+	f, l := passFixture(t, "item-a", "item-b")
+	d, _ := examinedSettle(t, f, l)
+	if err := l.releaseExamination(context.Background(), d); err != nil {
+		t.Fatal(err)
+	}
+	resolvedStore, err := processStoreIdentity(l.cfg.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTmp := filepath.Join(t.TempDir(), "tr-run-1")
+	if err := os.MkdirAll(runTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var otherLane string
+	for _, lane := range l.cfg.Lanes {
+		if lane != d.LaneID {
+			otherLane = lane
+			break
+		}
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		id := d.RunRequest.RunID
+		if _, err := tx.Append(event.Event{
+			Kind:       run.AllocateKind,
+			ObjectType: "run",
+			ObjectID:   &id,
+			At:         l.cfg.Now(),
+			Payload:    []byte(fmt.Sprintf(`{"run_id":%q,"lane_id":%q,"exec_id":"exec-lc-1","run_tmpdir":%q}`, d.RunRequest.RunID, d.LaneID, runTmp)),
+		}); err != nil {
+			return err
+		}
+		_, err := run.ClaimLease(context.Background(), tx, run.Request{RunID: "run-10", ItemID: "item-b", Backend: "fixture"}, otherLane, l.cfg.Now())
+		return err
+	})
+
+	pRoot := exec.Command("sleep", "60")
+	pRoot.Dir = "/tmp"
+	pRoot.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TILLR_RUN_ID=inner-override",
+		"TILLR_LOOP_STORE=/nonexistent/override.db",
+		"TILLR_ROOT_RUN_ID=" + d.RunRequest.RunID,
+		"TILLR_ROOT_LOOP_STORE=" + resolvedStore,
+	}
+	if err := pRoot.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pRoot.Process.Kill(); _ = pRoot.Wait() })
+
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pScrubbed := exec.Command("sh", "-c", `trap 'kill $c 2>/dev/null; exit 0' TERM; "`+sleepBin+`" 60 & c=$!; wait $c`, "_", runTmp)
+	pScrubbed.Dir = "/tmp"
+	pScrubbed.Env = []string{}
+	if err := pScrubbed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pScrubbed.Process.Signal(syscall.SIGTERM); _ = pScrubbed.Wait() })
+
+	pLive := exec.Command("sleep", "60")
+	pLive.Dir = "/tmp"
+	pLive.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TILLR_RUN_ID=run-10",
+		"TILLR_LOOP_STORE=" + resolvedStore,
+	}
+	if err := pLive.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pLive.Process.Kill(); _ = pLive.Wait() })
+
+	if err := l.recheckLanes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c := l.laneConditions[d.LaneID]
+	if c == nil || !c.out || c.reason != ReasonLaneChildren {
+		t.Fatalf("expected %s to hold %s, got %+v", ReasonLaneChildren, d.LaneID, c)
+	}
+	pid1, pid2 := pRoot.Process.Pid, pScrubbed.Process.Pid
+	if pid1 > pid2 {
+		pid1, pid2 = pid2, pid1
+	}
+	wantKill := fmt.Sprintf("kill %d %d", pid1, pid2)
+	for _, want := range []string{"ppid=", strconv.Itoa(pid1), strconv.Itoa(pid2)} {
+		if !strings.Contains(c.detail, want) {
+			t.Fatalf("lane refusal detail %q missing %q", c.detail, want)
+		}
+	}
+	if strings.Contains(c.detail, strconv.Itoa(pLive.Process.Pid)) {
+		t.Fatalf("lane refusal detail %q unexpectedly included live run PID %d", c.detail, pLive.Process.Pid)
+	}
+	if !strings.Contains(c.remedy, wantKill) {
+		t.Fatalf("lane refusal remedy %q missing %q", c.remedy, wantKill)
+	}
+	if other := l.laneConditions[otherLane]; other != nil && other.out {
+		t.Fatalf("live run lane %s unexpectedly held: %+v", otherLane, other)
+	}
+
+	_ = pRoot.Process.Kill()
+	_ = pRoot.Wait()
+	_ = pScrubbed.Process.Signal(syscall.SIGTERM)
+	_ = pScrubbed.Wait()
+
+	if err := l.recheckLanes(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if c := l.laneConditions[d.LaneID]; c != nil && c.out {
+		t.Fatalf("lane %s remained held after survivors exited: %+v", d.LaneID, c)
+	}
+	if laneEvents(t, f, laneRestoredKind, d.LaneID) != 1 {
+		t.Fatal("expected drain.lane-restored after survivors exited")
+	}
 }

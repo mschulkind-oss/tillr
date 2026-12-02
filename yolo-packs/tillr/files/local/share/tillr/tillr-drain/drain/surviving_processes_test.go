@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -698,5 +700,94 @@ func TestExitingRunFaceWaitRespectsContextCancel(t *testing.T) {
 		}
 	case <-time.After(hangGuard):
 		t.Fatal("timed out waiting for canceled checkSurvivingRunProcesses")
+	}
+}
+
+func TestSurvivingRunProcessesRootLineageAndEnvScrubbedTmp(t *testing.T) {
+	f, l, d, rec := savedFixture(t)
+	resolvedStore, err := processStoreIdentity(f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runTmp := filepath.Join(t.TempDir(), "tr-run-1")
+	if err := os.MkdirAll(runTmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		id := rec.RunID
+		_, err := tx.Append(event.Event{
+			Kind:       run.AllocateKind,
+			ObjectType: "run",
+			ObjectID:   &id,
+			At:         l.cfg.Now(),
+			Payload:    []byte(fmt.Sprintf(`{"run_id":%q,"lane_id":%q,"exec_id":"exec-root-1","run_tmpdir":%q}`, rec.RunID, d.LaneID, runTmp)),
+		})
+		return err
+	})
+
+	pRoot := exec.Command("sleep", "60")
+	pRoot.Dir = "/tmp"
+	pRoot.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"TILLR_RUN_ID=inner-override",
+		"TILLR_LOOP_STORE=/nonexistent/override.db",
+		"TILLR_ROOT_RUN_ID=" + rec.RunID,
+		"TILLR_ROOT_LOOP_STORE=" + resolvedStore,
+	}
+	if err := pRoot.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pRoot.Process.Kill(); _ = pRoot.Wait() })
+
+	sleepBin, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pScrubbed := exec.Command("sh", "-c", `trap 'kill $c 2>/dev/null; exit 0' TERM; "`+sleepBin+`" 60 & c=$!; wait $c`, "_", runTmp)
+	pScrubbed.Dir = "/tmp"
+	pScrubbed.Env = []string{}
+	if err := pScrubbed.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pScrubbed.Process.Signal(syscall.SIGTERM); _ = pScrubbed.Wait() })
+
+	_, held := l.checkSurvivingRunProcesses(context.Background(), d.ItemID, d.LaneID, rec.RunID)
+	if !held {
+		t.Fatal("expected checkSurvivingRunProcesses to hold item for TILLR_ROOT_* and env={} /tmp/tr-* survivors")
+	}
+
+	s, err := store.OpenRead(context.Background(), f.storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		answer, err := Why(r, Pass{Now: l.cfg.Now().Format(time.RFC3339), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			if row.ItemID != d.ItemID {
+				continue
+			}
+			if row.Reason != ReasonRunProcessesLive {
+				t.Fatalf("why reason = %q, want %q", row.Reason, ReasonRunProcessesLive)
+			}
+			pid1, pid2 := pRoot.Process.Pid, pScrubbed.Process.Pid
+			if pid1 > pid2 {
+				pid1, pid2 = pid2, pid1
+			}
+			wantKill := fmt.Sprintf("kill %d %d", pid1, pid2)
+			for _, want := range []string{"ppid=", strconv.Itoa(pid1), strconv.Itoa(pid2), wantKill} {
+				if !strings.Contains(row.Why, want) {
+					t.Fatalf("why detail %q missing %q", row.Why, want)
+				}
+			}
+			return nil
+		}
+		t.Fatalf("Why did not report %s", d.ItemID)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -153,7 +153,7 @@ func parallelRunIDs(d Decision) []string {
 }
 
 func (l *Loop) checkSurvivingRunProcesses(ctx context.Context, itemID, lane string, runIDs ...string) (laneOutcome, bool) {
-	runID, procs, err := procguard.FindSurvivingRunProcesses(ctx, l.cfg.Store, runIDs...)
+	runID, procs, err := procguard.FindSurvivingRunProcessesWithLaneRoot(ctx, l.cfg.Store, l.cfg.LaneRoot, runIDs...)
 	if err != nil {
 		return laneOutcome{err: err}, true
 	}
@@ -172,8 +172,8 @@ func (l *Loop) retainSurvivingProcesses(ctx context.Context, itemID, lane, runID
 }
 
 func survivingOutcome(lane, runID, itemID string, res procguard.RetainSurvivingOutcome) laneOutcome {
-	if len(res.TerminalPIDs) > 0 {
-		return laneOutcome{stop: stopLaneRetained, laneRefusal: holdLaneChildrenRefusal(lane, res.TerminalPIDs, formatLeftBy(runID, itemID))}
+	if len(res.TerminalProcs) > 0 {
+		return laneOutcome{stop: stopLaneRetained, laneRefusal: holdLaneChildrenRefusalProcs(lane, res.TerminalProcs, formatLeftBy(runID, itemID))}
 	}
 	if res.Fault {
 		return laneOutcome{stop: StopFault}
@@ -184,9 +184,9 @@ func survivingOutcome(lane, runID, itemID string, res procguard.RetainSurvivingO
 func (l *Loop) recheckLaneChildren(ctx context.Context) error {
 	return procguard.RecheckLaneChildren(ctx, l.cfg.Store, l.cfg.LaneRoot, procguard.LaneChildrenHooks{
 		LoadLaneConditions: l.loadLaneConditions, Lanes: l.lanes,
-		HeldChildrenLanes: l.heldChildrenLanes,
-		ResolveRunLeftBy:  l.resolveRunLeftBy,
-		HoldLaneChildren:  l.holdLaneChildren, RestoreLane: l.restoreLane,
+		HeldChildrenLanes: l.heldChildrenLanes, ResolveRunLeftBy: l.resolveRunLeftBy,
+		HoldLaneChildren: l.holdLaneChildren, HoldLaneChildrenProcs: l.holdLaneChildrenProcs,
+		RestoreLane:      l.restoreLane,
 		HasLaneCondition: func(lane string) bool { return l.hasLaneCondition(lane, ReasonLaneChildren) },
 	})
 }
@@ -211,6 +211,17 @@ func holdLaneChildrenRefusal(lane string, pids []int, leftBy string) *LaneRefusa
 	refusal := asLaneRefusal(laneRefusalf(lane, ReasonLaneChildren, remediation, "%s", message))
 	refusal.LeftBy = leftBy
 	return refusal
+}
+
+func holdLaneChildrenRefusalProcs(lane string, procs []survivingProcess, leftBy string) *LaneRefusalError {
+	remediation, message := procguard.FormatLaneChildrenRefusalProcs(lane, procs)
+	refusal := asLaneRefusal(laneRefusalf(lane, ReasonLaneChildren, remediation, "%s", message))
+	refusal.LeftBy = leftBy
+	return refusal
+}
+
+func (l *Loop) holdLaneChildrenProcs(ctx context.Context, lane string, procs []survivingProcess, leftBy string) error {
+	return l.takeLaneOutOfRotation(ctx, holdLaneChildrenRefusalProcs(lane, procs, leftBy))
 }
 
 func (l *Loop) holdLaneChildren(ctx context.Context, lane string, pids []int, leftBy string) error {
