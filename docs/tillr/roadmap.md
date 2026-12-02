@@ -41,7 +41,7 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Whether a worker's surfaced outside-work items enforce default caps, how they enter the queue, whether `surface-and-block-self` bypasses full caps, and how preserved partial progress is handed back on auto-resume | [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) to [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4) | Slice 4 of worker outside-work surfacing in section 4; slices 1 to 3 do not wait |
 | Whether candidates keep landing while a heavy check is red on the trunk | [`OQ-TRM1`](../design/trunk-repair-on-moving-trunk.md#OQ-TRM1) | Task `s3` of entry 12; tasks `s1` and `s2` do not wait |
 | Whether a closed blocker releases the items it blocks | [`OQ-IP5`](../design/tillr-idea-pipeline.md#OQ-IP5) | Closing-blocker release on `blocked_by` items in entry 48 |
-| Whether an operator may edit the saved words of a set of open items in one command | [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) | Multi-item operator request-word edits in entry 43; slices 1 to 8 do not wait |
+| Whether an operator may edit the saved words of a set of open items in one command | [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) | Multi-item operator request-word edits in entry 43; slices 1 to 8 are built |
 | Automatic red-trunk rescue entry, default express intake during a rescue, and post-filing lane-class edits, plus releasing queue rescue from the [Icebox](#icebox) (itself the owner's step) | [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](../design/tillr-queue-rescue.md#OQ-QR2) and [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step; once placed, four slices wait on no question and the remaining slices wait on [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1), [`OQ-QR2`](../design/tillr-queue-rescue.md#OQ-QR2) and [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) |
 | Whether a program may repair its own stuck state, what tillr does with no ordered work left, and which seat takes the operator's judgments | [`OQ-OD1`](../design/operator-decisions-inside-tillr.md#OQ-OD1), [`OQ-OD2`](../design/operator-decisions-inside-tillr.md#OQ-OD2) and [`OQ-OD3`](../design/operator-decisions-inside-tillr.md#OQ-OD3) | Three slices of entry 30 |
 | What a repository may declare: landing steps, item kinds, or both, and in which file | [`OQ-RL1`](../design/tillr-repository-landing-steps-and-item-kinds.md#OQ-RL1) | Entries 3, 4 and 48 |
@@ -402,7 +402,8 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     change land without the part objected to.
 
 43. [A request that is hard to deliver is amended once](../design/tillr-request-amendment.md):
-    the design seat writes an amendment beside the saved words. Eight slices wait on no question.
+    the design seat writes an amendment beside the saved words. Slices 1 to 8 are built; the
+    last slice waits on its open question.
 
 44. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
