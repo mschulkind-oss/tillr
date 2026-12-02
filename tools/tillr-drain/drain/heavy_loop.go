@@ -737,9 +737,10 @@ func (l *Loop) runDetachedHeavyLoop(heavyCtx context.Context, procSteps *Process
 		if err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted {
 			l.heavyAttempted = attempted
 		}
-		if heavyCtx.Err() == nil && !l.isRestartReplaced() && err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted {
+		superseded := heavyrun.IsHeavySuperseded(err) || heavyrun.IsHeavySupersededReason(done.CancelReason)
+		if heavyCtx.Err() == nil && !l.isRestartReplaced() && ((err == nil && !done.Attempt.Busy && done.Error == "" && !done.Interrupted) || superseded) {
 			newest, tipErr := heavy.GitOutput(heavyCtx, l.cfg.Root, "rev-parse", l.trunkRef()+"^{commit}")
-			needMore := (l.heavyWanted != requested && l.heavyWanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
+			needMore := superseded || (l.heavyWanted != requested && l.heavyWanted != attempted) || (tipErr == nil && newest != "" && newest != attempted)
 			if needMore {
 				l.heavyMu.Unlock()
 				if stop, stopErr := l.restartStopsNextHeavyProof(heavyCtx); stopErr == nil && stop {

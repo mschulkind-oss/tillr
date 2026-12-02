@@ -119,6 +119,9 @@ func LoadWatermarkState(ctx context.Context, root, dir, storePath, tip string, n
 // SaveWatermarkCheck updates check-watermarks.json atomically for one completed check
 // when ctx carries a loop-lock-authorized WatermarkState.
 func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
+	if supersede := heavySupersedeFromContext(ctx); supersede != nil {
+		supersede.observeCheck(check)
+	}
 	ws, _ := ctx.Value(WatermarkStateKey{}).(*WatermarkState)
 	if ws == nil || check.CheckID == "" {
 		return nil

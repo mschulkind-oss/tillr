@@ -59,6 +59,10 @@ type HeavyRunner struct {
 	// DeferSettlement leaves refs/tillr/green update and heavy.json publication to the
 	// caller (used by --tillr-heavy-proof so Loop owns authoritative settlement).
 	DeferSettlement bool
+	// SupersedePoll overrides the interval for checking whether a known-failing proof
+	// has been superseded by a newer trunk commit (0 uses defaultSupersedePoll).
+	SupersedePoll   time.Duration
+	onSupersedeTick func()
 }
 
 // HeavyReplay judges one check on one commit, in the runner's own checkout and under
@@ -327,18 +331,52 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 		attemptCtx = WithHeavyDisabling(attemptCtx)
 		attemptCtx = context.WithValue(attemptCtx, HeavyProgressKey{}, progress)
 		attemptCtx = context.WithValue(attemptCtx, WatermarkStateKey{}, wmState)
+		supersede := newHeavySupersedeState(ctx, r, tip, wmState)
+		attemptCtx = withHeavySupersede(attemptCtx, supersede)
+		priorEnded, _ := attemptCtx.Value(HeavyCheckEndedKey{}).(func(HeavyCheck))
+		attemptCtx = context.WithValue(attemptCtx, HeavyCheckEndedKey{}, func(check HeavyCheck) {
+			supersede.observeCheck(check)
+			if priorEnded != nil {
+				priorEnded(check)
+			}
+		})
+		attemptCtx, cancelAttempt := context.WithCancelCause(attemptCtx)
+		stopSupersede := r.startSupersedeWatcher(attemptCtx, cancelAttempt, tip, supersede)
+		attemptCtx = context.WithValue(attemptCtx, stopSupersedeKey{}, stopSupersede)
 		run, e = r.judgeTip(attemptCtx, run)
+		stopSupersede()
+		attemptErr := attemptCtx.Err()
+		attemptCause := context.Cause(attemptCtx)
+		cancelAttempt(nil)
 		run.ReusedChecks = progress.reused
-		if ctx.Err() != nil || IsHeavyCancelled(e) {
+		if ctx.Err() != nil || attemptErr != nil || IsHeavyCancelled(e) {
 			stopRunning()
 			cancelErr := e
 			if ctx.Err() != nil {
 				cancelErr = context.Cause(ctx)
+			} else if attemptErr != nil {
+				if attemptCause != nil {
+					cancelErr = attemptCause
+				} else {
+					cancelErr = attemptErr
+				}
 			}
-			reason := HeavyCancelReason(ctx, cancelErr)
+			reason := HeavyCancelReason(attemptCtx, cancelErr)
+			if reason == "" {
+				reason = HeavyCancelReason(ctx, cancelErr)
+			}
 			storeProgress.FinishWithReason("cancelled", reason)
 			if !IsHeavyCancelled(cancelErr) && reason != "" {
 				cancelErr = &HeavyCancelError{Reason: reason, Err: cancelErr}
+			}
+			if ctx.Err() == nil && IsHeavySuperseded(cancelErr) {
+				r.progressf("loop: heavy proof at %s cancelled: %s\n", ShortSHA(tip), reason)
+				if !r.DeferSettlement {
+					if nextTip := supersede.supersededBy(); nextTip != "" {
+						out.PendingTip = nextTip
+					}
+					continue
+				}
 			}
 			return out, cancelErr
 		}
@@ -725,6 +763,9 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		storeProgress, _ := ctx.Value(heavyStoreProgressKey{}).(*heavyStoreProgress)
 		wholeBefore := storeProgress.WholeStepCount()
 		checks, err := r.Judge(ctx, dir, "")
+		if stopSupersede, _ := ctx.Value(stopSupersedeKey{}).(func()); stopSupersede != nil {
+			stopSupersede()
+		}
 		if err != nil {
 			return err
 		}

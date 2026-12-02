@@ -51,6 +51,9 @@ var (
 	// ErrHeavyTipMoved is returned or passed as a context cancel cause when a
 	// trunk proof is cancelled because the trunk tip moved.
 	ErrHeavyTipMoved = errors.New("trunk moved beyond the proved commit")
+	// ErrHeavySuperseded is the cancel cause when an obsolete red trunk proof
+	// is cancelled because a newer commit landed on trunk.
+	ErrHeavySuperseded = errors.New("superseded by newer trunk commit")
 )
 
 // HeavyCancelError wraps an intentional trunk-proof cancellation with the
@@ -93,6 +96,18 @@ func IsHeavyCancelled(err error) bool {
 	}
 	var ce *HeavyCancelError
 	return errors.As(err, &ce) || errors.Is(err, ErrHeavyTipMoved) || errors.Is(err, ErrRestartPending)
+}
+
+// IsHeavySuperseded reports whether err represents cancellation because an
+// obsolete red trunk proof was superseded by a newer trunk commit.
+func IsHeavySuperseded(err error) bool {
+	return errors.Is(err, ErrHeavySuperseded)
+}
+
+// IsHeavySupersededReason reports whether a cancellation reason string names
+// supersession by a newer trunk commit.
+func IsHeavySupersededReason(reason string) bool {
+	return strings.HasPrefix(strings.TrimSpace(reason), "superseded by ")
 }
 
 // HeavyCancelReason returns the human-readable reason for a cancelled trunk proof,
