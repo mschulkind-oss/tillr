@@ -1027,3 +1027,186 @@ func TestLandingAnswerForMissingSessionGoesInBrief(t *testing.T) {
 		t.Fatalf("answer staged as a call answer for a session that is not reopened: %v", err)
 	}
 }
+
+func TestClearStaleLandingOfferOnResumeAndRestage(t *testing.T) {
+	t.Run("runContinuation clears stale offer after base_sha change", func(t *testing.T) {
+		ctx := context.Background()
+		f, l, _, d := continuationDispatchFixture(t, "echo continuation\n", false)
+		req := *d.RunRequest
+		laneDir := l.laneDirPath(d.LaneID)
+		durableDir := run.DurableDir(laneDir, req.RunID)
+		runDir := RunDir(f.root, req.RunID)
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		oldBase := l.laneBase(d.LaneID)
+		oldHead := l.headOf(ctx, d.LaneID)
+		writeForkFile(t, filepath.Join(durableDir, landingOfferFile), mustJSON(landingOffer{
+			CallID: "stale-call",
+			Commit: oldHead,
+			Base:   oldBase,
+		})+"\n")
+		writeForkFile(t, filepath.Join(runDir, landingOfferFile), mustJSON(landingOffer{
+			CallID: "stale-call",
+			Commit: oldHead,
+			Base:   oldBase,
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-state.json"), `{
+  "open": [{"call_id":"stale-call","tool":"land","base":"`+oldBase+`","commit":"`+oldHead+`"}],
+  "refused": [{"commit":"keep-refusal","answer":"keep"}]
+}
+`)
+
+		// Advance base_sha on disk (simulating a rebase/restage before clear-fault resume).
+		target := l.laneTarget(d.LaneID)
+		writeForkFile(t, filepath.Join(target, "base.txt"), "new base\n")
+		runGit(t, target, "add", "base.txt")
+		runGit(t, target, "commit", "-qm", "new base commit")
+		newBase := runGit(t, target, "rev-parse", "HEAD")
+		writeForkFile(t, filepath.Join(target, "work.txt"), "rebased work\n")
+		runGit(t, target, "add", "work.txt")
+		runGit(t, target, "commit", "-qm", "rebased commit")
+		newHead := runGit(t, target, "rev-parse", "HEAD")
+		writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), newBase+"\n")
+
+		// Wrap steps so we can verify stale files were cleared BEFORE the resumed run executes,
+		// and then write a fresh offer with the updated base_sha.
+		origSteps := l.cfg.Steps
+		var sawStaleDuringRun bool
+		l.cfg.Steps = stepFunc{
+			Steps: origSteps,
+			runFn: func(ctx context.Context, r run.Request) (run.Record, string, error) {
+				if _, err := os.Stat(filepath.Join(durableDir, landingOfferFile)); !os.IsNotExist(err) {
+					sawStaleDuringRun = true
+				}
+				if err := writeLandingArtifact(durableDir, landingOfferFile, landingOffer{
+					CallID: "fresh-call",
+					Commit: newHead,
+					Base:   newBase,
+				}); err != nil {
+					return run.Record{}, "", err
+				}
+				return run.Record{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID, Backend: r.Backend, State: run.StateExited}, "", nil
+			},
+		}
+
+		resumed, _, stop, err := l.runContinuation(ctx, d.LaneID, req, l.lanePath(d.LaneID), run.Record{RunID: req.RunID, State: run.StatePaused}, "tick", l.cfg.Now(), &LoopResult{}, nil, "clear-fault resume")
+		if err != nil || stop != "" {
+			t.Fatalf("runContinuation: stop=%q err=%v", stop, err)
+		}
+		if sawStaleDuringRun {
+			t.Fatal("stale landing-offer.json was still present when resumed run started")
+		}
+		if _, err := os.Stat(filepath.Join(runDir, landingOfferFile)); !os.IsNotExist(err) {
+			t.Fatalf("stale runDir landing-offer.json was not removed: %v", err)
+		}
+		stateRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-state.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var state struct {
+			Open    []map[string]any `json:"open"`
+			Refused []map[string]any `json:"refused"`
+		}
+		if err := json.Unmarshal(stateRaw, &state); err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Open) != 0 {
+			t.Fatalf("landing-state.json open = %+v, want empty", state.Open)
+		}
+		if len(state.Refused) != 1 || state.Refused[0]["commit"] != "keep-refusal" {
+			t.Fatalf("landing-state.json refused = %+v, want preserved entry", state.Refused)
+		}
+		got, err := l.intakeLandingOffer(ctx, d, resumed, newBase)
+		if err != nil || got != landingOfferSubmitted {
+			t.Fatalf("intakeLandingOffer after resume = (%v, %v), want (%v, nil)", got, err, landingOfferSubmitted)
+		}
+	})
+
+	t.Run("stageSpec clears stale offer on restage with new base_sha", func(t *testing.T) {
+		ctx := context.Background()
+		f, l := passFixture(t, "item-a")
+		laneDir := l.laneDirPath("lane-1")
+		runID := "run-restage-1"
+		durableDir := run.DurableDir(laneDir, runID)
+		runDir := RunDir(f.root, runID)
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		oldBase := runGit(t, f.root, "rev-parse", TrunkRef)
+		writeForkFile(t, filepath.Join(durableDir, landingOfferFile), mustJSON(landingOffer{
+			CallID: "stale-restage-call",
+			Commit: "deadbeef",
+			Base:   oldBase,
+		})+"\n")
+		writeForkFile(t, filepath.Join(runDir, landingOfferFile), mustJSON(landingOffer{
+			CallID: "stale-restage-call",
+			Commit: "deadbeef",
+			Base:   oldBase,
+		})+"\n")
+		writeForkFile(t, filepath.Join(durableDir, "landing-state.json"), `{
+  "open": [{"call_id":"stale-restage-call","tool":"land","base":"`+oldBase+`"}]
+}
+`)
+
+		writeForkFile(t, filepath.Join(f.root, "trunk-advance.txt"), "advance\n")
+		runGit(t, f.root, "add", "trunk-advance.txt")
+		runGit(t, f.root, "commit", "-qm", "advance trunk")
+		newBase := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		stager := &LaneStager{
+			Root:     f.root,
+			LaneRoot: f.laneRoot,
+			Store:    f.storePath,
+			Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"),
+			Now:      l.cfg.Now,
+		}
+		if err := stager.Stage(ctx, StageSpec{
+			ItemID:     "item-a",
+			LaneID:     "lane-1",
+			RunID:      runID,
+			BaseSHA:    newBase,
+			Backend:    "stub",
+			WorkingDir: WorktreeDir,
+		}); err != nil {
+			t.Fatalf("Stage: %v", err)
+		}
+		for _, p := range []string{filepath.Join(durableDir, landingOfferFile), filepath.Join(runDir, landingOfferFile)} {
+			if _, err := os.Stat(p); !os.IsNotExist(err) {
+				t.Fatalf("expected stale %s to be removed on restage, err=%v", p, err)
+			}
+		}
+	})
+
+	t.Run("matching base_sha is preserved", func(t *testing.T) {
+		dir := t.TempDir()
+		runDir := t.TempDir()
+		offerBody := mustJSON(landingOffer{CallID: "keep-call", Commit: "abc123", Base: "samebase"}) + "\n"
+		writeForkFile(t, filepath.Join(dir, landingOfferFile), offerBody)
+		writeForkFile(t, filepath.Join(runDir, landingOfferFile), offerBody)
+		if err := clearStaleLandingOffer(dir, runDir, "samebase"); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{filepath.Join(dir, landingOfferFile), filepath.Join(runDir, landingOfferFile)} {
+			if _, err := os.Stat(p); err != nil {
+				t.Fatalf("expected matching %s to be preserved: %v", p, err)
+			}
+		}
+	})
+}
+
+type stepFunc struct {
+	Steps
+	runFn func(context.Context, run.Request) (run.Record, string, error)
+}
+
+func (s stepFunc) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if s.runFn != nil {
+		return s.runFn(ctx, req)
+	}
+	return s.Steps.Run(ctx, req)
+}

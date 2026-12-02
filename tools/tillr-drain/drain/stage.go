@@ -1130,6 +1130,9 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 			}
 		}
 	}
+	if err := clearStaleLandingOffer(durableDir, runDir, baseSHA); err != nil {
+		return Externalf("clearing stale landing offer for %s: %v", spec.RunID, err)
+	}
 	return nil
 }
 

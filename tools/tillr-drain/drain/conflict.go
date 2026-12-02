@@ -879,6 +879,11 @@ func (l *Loop) recordMirrorRebasedCandidate(ctx context.Context, candidate Candi
 				}
 			}
 		}
+		if candidate.RunID != "" {
+			if err := clearStaleLandingOffer(run.DurableDir(laneDir, candidate.RunID), RunDir(l.cfg.Root, candidate.RunID), candidate.BaseSHA); err != nil {
+				return Externalf("clearing stale landing offer for %s: %v", candidate.RunID, err)
+			}
+		}
 	}
 	if l.cfg.Store != "" {
 		s, err := store.Open(ctx, l.cfg.Store, true)

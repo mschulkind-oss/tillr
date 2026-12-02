@@ -4272,6 +4272,9 @@ func (l *Loop) runContinuation(ctx context.Context, lane string, request run.Req
 	} else {
 		l.reportf("loop: %s hit the wall before committing; continuing its session once on %s\n", request.ItemID, lane)
 	}
+	if err := clearStaleLandingOffer(run.DurableDir(l.laneDirPath(lane), request.RunID), RunDir(l.cfg.Root, request.RunID), l.laneFile(lane, BaseSHAFile)); err != nil {
+		return run.Record{}, "", "", err
+	}
 	record, log, err := l.runRestartable(ctx, resumed)
 	if err != nil {
 		return run.Record{}, "", "", err

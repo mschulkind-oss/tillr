@@ -12,6 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -137,6 +138,11 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 				}
 			}
 		}
+		if candidate.RunID != "" {
+			if err := clearStaleLandingOffer(run.DurableDir(laneDir, candidate.RunID), RunDir(l.cfg.Root, candidate.RunID), mainSHA); err != nil {
+				return candidate, Externalf("clearing stale landing offer for %s: %v", candidate.RunID, err)
+			}
+		}
 	}
 	if l.cfg.Store != "" {
 		s, err := store.Open(ctx, l.cfg.Store, true)
@@ -197,6 +203,11 @@ func (l *Loop) rebaseCandidateOntoTip(ctx context.Context, candidate Candidate, 
 				if err := os.WriteFile(path, []byte(tip+"\n"), 0o644); err != nil {
 					return candidate, Externalf("recording lane %s's base: %v", candidate.LaneID, err)
 				}
+			}
+		}
+		if candidate.RunID != "" {
+			if err := clearStaleLandingOffer(run.DurableDir(laneDir, candidate.RunID), RunDir(l.cfg.Root, candidate.RunID), tip); err != nil {
+				return candidate, Externalf("clearing stale landing offer for %s: %v", candidate.RunID, err)
 			}
 		}
 	}

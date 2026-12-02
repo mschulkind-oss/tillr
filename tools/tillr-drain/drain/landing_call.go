@@ -1045,6 +1045,85 @@ func (l *Loop) stageLandingAnswer(ctx context.Context, d Decision, spec *StageSp
 	return writeLandingArtifact(dir, landingAnswerFile, answer)
 }
 
+// clearStaleLandingOffer removes any landing-offer.json (and any matching open
+// entry in landing-state.json) whose recorded base differs from wantBase. When a
+// run is resumed or restaged after the lane's base_sha changed, a leftover
+// landing-offer.json from the earlier base would otherwise block the adapter from
+// writing a fresh offer or cause validateLandingOffer to fail settle with a base
+// mismatch.
+func clearStaleLandingOffer(durableDir, runDir, wantBase string) error {
+	wantBase = strings.TrimSpace(wantBase)
+	if wantBase == "" {
+		return nil
+	}
+	staleCallIDs := map[string]bool{}
+	for _, dir := range []string{durableDir, runDir} {
+		if dir == "" {
+			continue
+		}
+		offerPath := filepath.Join(dir, landingOfferFile)
+		raw, err := os.ReadFile(offerPath)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var offer landingOffer
+		if err := json.Unmarshal(raw, &offer); err != nil {
+			continue
+		}
+		if offer.Base != "" && offer.Base != wantBase {
+			if offer.CallID != "" {
+				staleCallIDs[offer.CallID] = true
+			}
+			if err := os.Remove(offerPath); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	}
+	if durableDir == "" {
+		return nil
+	}
+	statePath := filepath.Join(durableDir, "landing-state.json")
+	stateRaw, err := os.ReadFile(statePath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var state map[string]any
+	if err := json.Unmarshal(stateRaw, &state); err != nil {
+		return nil
+	}
+	openRaw, ok := state["open"].([]any)
+	if !ok || len(openRaw) == 0 {
+		return nil
+	}
+	kept := make([]any, 0, len(openRaw))
+	changed := false
+	for _, item := range openRaw {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			kept = append(kept, item)
+			continue
+		}
+		callID, _ := entry["call_id"].(string)
+		entryBase, _ := entry["base"].(string)
+		if staleCallIDs[callID] || (entryBase != "" && entryBase != wantBase) {
+			changed = true
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !changed {
+		return nil
+	}
+	state["open"] = kept
+	return writeLandingArtifact(durableDir, "landing-state.json", state)
+}
+
 // Reconcile from the adapter's delivery marker or Pi's persisted transcript.
 // Settlement can be retried after the result is saved but before this transaction.
 func (l *Loop) reconcileLandingDelivery(ctx context.Context, d Decision) error {
