@@ -277,6 +277,37 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 19. [The trunk fixer's gate](../reference/gate.md#the-trunk-fixers-gate): the fixer gets the gate any candidate
     gets plus the checks it names. Its fork-release reporting leaves with entry 4.
 
+- **Bringing the fast gate back under its forty-second median**
+  ([design](../design/fast-gate-runtime.md),
+  [build plan](../design/fast-gate-runtime-plan.md)). Settled under designer's decisions
+  [`D-FGS1`](../design/fast-gate-runtime.md#D-FGS1) through
+  [`D-FGS6`](../design/fast-gate-runtime.md#D-FGS6) from an operator request (which the owner may
+  overturn). Tasks `fgs1` through `fgs5` wait on no open question.
+
+- **Declared cheap checks that answer a worker inside its offer call before candidate intake**
+  ([design](../design/tillr-offer-checks.md)). Builds wait on
+  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) to settle whether offer checks use existing
+  `tier: "fast"` declarations alone, an explicit `"offer": true` opt-in field, or `tier: "fast"` by
+  default with `"offer": true | false` overrides.
+
+- **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
+  ([design](../design/tillr-owed-live-proof.md),
+  [plan seed](../design/tillr-owed-live-proof-plan.md)). Adds `claim_class: "live-run"` so an item
+  lands once its pre-merge criteria are met while staying on an owed-proof surface in `tillr-view
+  waiting` and the Web Observatory, and runs declared `tier: "live"` checks post-landing under a
+  single per-environment lease outside worker lanes. The `tillr-gate --live` runner and queue-view
+  owed-proof projection wait on no open question; mechanical verdict authority, default dependent
+  holding vs. flagging, and clean-tip revert vs. forward-only repair wait on
+  [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1) through
+  [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
+
+- **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
+  ([design](../design/tillr-verifier-judgment-across-rebase.md),
+  [build plan](../design/tillr-verifier-judgment-across-rebase-plan.md)). Settled under designer's
+  decisions [`D-VJR1`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
+  [`D-VJR2`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR2) from an operator request
+  (which the owner may overturn). Tasks `s1` and `s2` wait on no open question.
+
 ## 4. A drain that runs unattended
 
 Fourth by rule 2. Each design here removes a way one item's trouble stops the loop or reaches a
@@ -393,6 +424,57 @@ person who did not need to be asked.
   cases, and bounded cross-fixer brief handoff with narrow reproduction commands (promoted from
   Icebox by owner direction).
 
+- **One clean way to run only the rescue work, hold the rest, and put it all back**
+  ([design](../design/tillr-queue-rescue.md)). Four slices of `tillr drain rescue` and non-closing
+  `tillr drain hold` wait on no question; automatic red-trunk rescue entry, default express intake
+  during a rescue, and post-filing lane-class edits wait on
+  [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to
+  [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3).
+
+- **Counting process slots, stopping shim loops, and reaping or holding run survivors**
+  ([design](../design/process-slot-bounds-and-run-reaping.md)). Tasks `s1` through `s4` wait on no
+  question; delegating writable per-run cgroup v2 subtrees with hard `pids.max` caps waits on
+  [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
+
+- **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
+  ([design](../design/trunk-repair-builder-obstacles.md)). Slices `trb1` through `trb4` wait on no
+  open question; mechanical symbol-name corrections in `conflict-answer@v1` and disjoint-block
+  concurrency for `conflict-design` answers wait on
+  [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
+  [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
+
+- **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
+  ([design](../design/tillr-trunk-conflict-cost.md)). Settled under designer's decisions
+  [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
+  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
+  owner may overturn). Slices `TCC-B1` through `TCC-B3` wait on no open question; structural splits
+  of [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
+  (`TCC-B4`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
+  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
+  [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
+
+- **Started-item step dispatch order and pass-over recording**
+  ([design](../design/started-item-step-dispatch-order.md)). Proposes dispatching dispatchable ready
+  later steps ahead of unstarted first steps within the same priority class
+  ([`D-SSD1`](../design/started-item-step-dispatch-order.md#D-SSD1)) alongside transition-only
+  pass-over recording ([`D-SSD2`](../design/started-item-step-dispatch-order.md#D-SSD2),
+  [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). Slices `S1` and `S2` wait on no
+  open question; slice `S3` waits on [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1)
+  and optional slice `S4` waits on [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
+
+- **A repository declares once the environment variables every lane run receives**
+  ([design](../design/tillr-lane-env.md)). Settled under designer's decisions
+  [`D-LEV1`](../design/tillr-lane-env.md#D-LEV1) through
+  [`D-LEV5`](../design/tillr-lane-env.md#D-LEV5) from an operator request (which the owner may
+  overturn). All slices wait on no open question.
+
+- **A working method one run finds reaches later runs before they hold on the same tool**
+  ([design](../design/tillr-working-methods.md)). Slices 1 through 3 wait on no question under
+  explicit `[working_methods]` configuration; worker activation and tracked promotion, default
+  cold-brief inclusion scope, and informed-failure demotion wait on
+  [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1) through
+  [`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3).
+
 ## 5. Items: how work enters, is sized and is repaired
 
 Fifth by rule 3: the item model is the substrate of sections 6 and 7.
@@ -444,6 +526,41 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     owner's rulings on round bounds, retention, checkpoints, backend selection, presentation and
     run-count confirmation.
 
+- **Several items hold on one named outside condition and leave it on one answer or probe**
+  ([design](../design/tillr-outside-condition-holds.md)). Slice 1 waits on no question; `why` /
+  `waiting` unprobed mover routing, worker `condition` obstacles, and repository-declared shell-less
+  probes wait on [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1) through
+  [`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3).
+
+- **An item names a tracked checklist, and each required step becomes a criterion at filing**
+  ([design](../design/tillr-item-checklists.md)). Slices 1 and 2 wait on no open question; whether
+  `RecordAmendment` may replace or defer an unjudged checklist-derived criterion waits on
+  [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1).
+
+- **Acting on document dependencies and question blockers without holding on whole documents**
+  ([design](../design/tillr-document-dependencies-and-question-blockers.md),
+  [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Tasks `ddq1`
+  and `ddq3` wait on no open question; waking resting or `DECIDED` dependents on whole-document
+  changes, whether answering a `blockedOn` target lifts the hold immediately, whether external
+  blockers gain a store-level clearance command, and whether missing targets route to `design` or
+  hold for the owner wait on
+  [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
+  [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
+
+- **Removing the design workflow's upfront `open` step**
+  ([design](../design/design-workflow-open-step.md)). Settled under designer's decision
+  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) from an operator request (which the
+  owner may overturn via existing [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)), routing
+  the follow-up build to
+  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
+  once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) is ruled.
+
+- **When the plan step is skipped, and what a split proposal with overlapping write pieces does**
+  ([design](../design/plan-step-skip-and-overlapping-pieces.md)). Settled under designer's decisions
+  [`D-PS1`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS1) through
+  [`D-PS3`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS3) from a 2026-12-01 operator
+  request (which the owner may overturn). All three slices wait on no open question.
+
 ## 6. Review before landing
 
 Sixth: no agent reads a change before tillr lands it, and these designs add that reading. Behind
@@ -457,6 +574,14 @@ section 5 because a review returns to an item through the graph that section bui
 
 55. [Review and compliance routing by kind of file](../design/tillr-review-rules.md): which
     changed files trigger entries 53 and 54, and which rulebook each is checked against.
+
+- **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
+  ([design](../design/shortening-verify-rounds.md)). Settled under designer's decisions
+  [`D-VRS1`](../design/shortening-verify-rounds.md#D-VRS1) through
+  [`D-VRS3`](../design/shortening-verify-rounds.md#D-VRS3) from the 2026-12-01 request (which the
+  owner may overturn). Seven follow-on build items (`B1` through `B7`) wait on no new open question;
+  the optional per-check `"offer"` manifest override remains owned by
+  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
 
 56. [Review comments on a design](../design/tillr-review-comments.md): the fast track that sends
     a comment to the session that wrote the document.
@@ -627,45 +752,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   small design that says whether work waits on a capped backend or spills to another, ruled
   before it is built.
 
-- **One clean way to run only the rescue work, hold the rest, and put it all back**
-  ([design](../design/tillr-queue-rescue.md)). Listed here unplaced until the owner sets its
-  roadmap order above. Four slices of `tillr drain rescue` and non-closing `tillr drain hold` wait
-  on no question once placed; automatic red-trunk rescue entry, default express intake during a
-  rescue, and post-filing lane-class edits wait on
-  [`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1) to
-  [`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3).
-
-- **Counting process slots, stopping shim loops, and reaping or holding run survivors**
-  ([design](../design/process-slot-bounds-and-run-reaping.md)). Listed here unplaced until the
-  owner sets its roadmap order above. Tasks `s1` through `s4` (skipping all lane shim directories
-  in `shim_resolve` and enforcing `go/whole-suite` on scratch clones, recording 1-minute cgroup v2
-  task counts in `drain.cgroup-pids` with `drain-cgroup-pids-high`, enabling `PR_SET_CHILD_SUBREAPER`
-  and immutable `TILLR_ROOT_*` lineage in `tillr-run exec`, and widening `run-processes-live` and
-  `lane-run-children-live` to catch and name `PPID = 1` and `/tmp` survivors) wait on no question
-  once placed; delegating writable per-run cgroup v2 subtrees with hard `pids.max` caps waits on
-  [`OQ-PSB1`](../design/process-slot-bounds-and-run-reaping.md#OQ-PSB1).
-
-- **Declared cheap checks that answer a worker inside its offer call before candidate intake**
-  ([design](../design/tillr-offer-checks.md)). Listed here unplaced until the owner sets its
-  roadmap order above. Builds wait on [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1) to
-  settle whether offer checks use existing `tier: "fast"` declarations alone, an explicit
-  `"offer": true` opt-in field, or `tier: "fast"` by default with `"offer": true | false`
-  overrides.
-
-- **An item can land owing a live-environment proof, stay visible until proved, and take its own failure back**
-  ([design](../design/tillr-owed-live-proof.md),
-  [plan seed](../design/tillr-owed-live-proof-plan.md)). Listed here unplaced until the owner sets
-  its roadmap order above. Adds `claim_class: "live-run"` so an item lands once its pre-merge
-  criteria are met while staying on an owed-proof surface in `tillr-view waiting` and the Web
-  Observatory, flags or holds dependents until the proof is recorded, and runs declared
-  `tier: "live"` checks post-landing under a single per-environment lease outside worker lanes so a
-  failed live run reopens the same item with its failure log. The `tillr-gate --live` runner and
-  queue-view owed-proof projection wait on no open question once placed; mechanical verdict
-  authority waits on [`OQ-LP1`](../design/tillr-owed-live-proof.md#OQ-LP1), default dependent
-  holding vs. flagging waits on [`OQ-LP2`](../design/tillr-owed-live-proof.md#OQ-LP2), and
-  clean-tip revert vs. forward-only repair waits on
-  [`OQ-LP3`](../design/tillr-owed-live-proof.md#OQ-LP3).
-
 - **A repository can declare shared install paths that lane workers may not write**
   ([design](../design/tillr-shared-install-paths.md)). Built under designer's decision
   [`D-SIP1`](../design/tillr-shared-install-paths.md#D-SIP1) (which the owner may overturn) and
@@ -675,163 +761,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   shared directories naming the setting, while per-run Linux mount confinement
   ([`tillr-lane-shims-plan.md` Task `t4`](../design/tillr-lane-shims-plan.md#task-t4-add-per-run-linux-pid-and-mount-namespace-confinement-and-authority-side-ref-directory-setup))
   can bind-mount the same `LaneShimSpec.ProtectedPaths` entries read-only once placed.
-
-- **Several items hold on one named outside condition and leave it on one answer or probe**
-  ([design](../design/tillr-outside-condition-holds.md)). Listed here unplaced until the owner sets
-  its roadmap order above. Slice 1 (store schema, canonical condition-key normalization, filing and
-  hand wait commands, and atomic single-answer multi-item release) waits on no question once
-  placed; `why` / `waiting` unprobed mover routing, worker `condition` obstacles, and
-  repository-declared shell-less probes wait on
-  [`OQ-OC1`](../design/tillr-outside-condition-holds.md#OQ-OC1) through
-  [`OQ-OC3`](../design/tillr-outside-condition-holds.md#OQ-OC3).
-
-- **A passing verifier judgment survives a clean loop rebase onto a newer trunk**
-  ([design](../design/tillr-verifier-judgment-across-rebase.md),
-  [build plan](../design/tillr-verifier-judgment-across-rebase-plan.md)). Listed here unplaced
-  until the owner sets its roadmap order above, and settled under designer's decisions
-  [`D-VJR1`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR1) and
-  [`D-VJR2`](../design/tillr-verifier-judgment-across-rebase.md#D-VJR2) from an operator request
-  (which the owner may overturn). Tasks `s1` and `s2` (worktree-free three-way `merge-tree`
-  rebase-equivalence verification in `tools/tillr-drain/internal/joinmerge` and `JudgeReceipt`
-  carry-over plus pre-landing and landing-record checks in `tools/tillr-drain/drain`) wait on no
-  open question once placed.
-
-- **An item names a tracked checklist, and each required step becomes a criterion at filing**
-  ([design](../design/tillr-item-checklists.md)). Listed here unplaced until the owner sets its
-  roadmap order above. Slices 1 and 2 (pre-transaction `config/tillr/checklists/<name>.json`
-  loading and `checklist-missing` refusal, copy-at-filing into `item_criteria` with
-  `item_checklist_criteria` provenance, separate checklist and filer criteria caps with numeric
-  `c<N>` ordering, and `tillr item show` plus `verify-not-done` end-to-end tests) wait on no open
-  question once placed; whether `RecordAmendment` may replace or defer an unjudged
-  checklist-derived criterion waits on [`OQ-IC1`](../design/tillr-item-checklists.md#OQ-IC1).
-
-- **A repository declares once the environment variables every lane run receives**
-  ([design](../design/tillr-lane-env.md)). Listed here unplaced until the owner sets its roadmap
-  order above, and settled under designer's decisions
-  [`D-LEV1`](../design/tillr-lane-env.md#D-LEV1) through
-  [`D-LEV5`](../design/tillr-lane-env.md#D-LEV5) from an operator request (which the owner may
-  overturn). Trunk-only `.tillr.toml` `[lanes.env]` parsing and denylist validation in
-  `tools/tillr/settings`, caller-environment snapshotting and pre-claim enforcement in
-  `tools/tillr-run/run`, `TILLR_REPO_ROOT` propagation plus live settings reload and `{{FACTS}}`
-  brief rendering in `tools/tillr-drain/drain`, and the two-run loop test wait on no open question
-  once placed.
-
-- **A working method one run finds reaches later runs before they hold on the same tool**
-  ([design](../design/tillr-working-methods.md)). Listed here unplaced until the owner sets its
-  roadmap order above. Slices 1 through 3 (`config/tillr/working-methods.md` sync projection and
-  epoch staging in `tools/tillr-item`, `working_methods` ending transport in `tools/tillr-run`, and
-  bounded brief injection plus pre-hold `OBSTACLE: tooling` interception in `tools/tillr-drain`)
-  wait on no question under explicit `[working_methods]` configuration once placed; worker
-  activation and tracked promotion, default cold-brief inclusion scope, and informed-failure
-  demotion wait on [`OQ-WM1`](../design/tillr-working-methods.md#OQ-WM1) through
-  [`OQ-WM3`](../design/tillr-working-methods.md#OQ-WM3).
-
-- **Bringing the fast gate back under its forty-second median**
-  ([design](../design/fast-gate-runtime.md),
-  [build plan](../design/fast-gate-runtime-plan.md)). Listed here unplaced until the owner sets its
-  roadmap order above, and settled under designer's decisions
-  [`D-FGS1`](../design/fast-gate-runtime.md#D-FGS1) through
-  [`D-FGS6`](../design/fast-gate-runtime.md#D-FGS6) from an operator request (which the owner may
-  overturn). Tasks `fgs1` through `fgs5` (sharing prebuilt `repo-gate` and `tillr-gate` binaries,
-  applying `BypassGitShimEnv` in `tillr-gate` `checkEnv`, and parallelizing `change-checks-test`;
-  unthrottling `go-affected` toolchain builds, deduplicating multi-shard links with
-  `-ldflags="-s -w" -vet=off`, and building suite CLI binaries lazily once; replacing full-module
-  `tillr-drain` compiles in `TestDrainNameParity` and `TestHookDispatchMatchesDrainFlagCases`;
-  extracting leaf `schema` packages for `tillr-store` and narrowing `go-test-edges.json` and
-  `change-checks-test.json`; and refreshing `tools/go-test-durations.json` across all `14` Go
-  modules with duration-based shard sizing) wait on no open question once placed.
-
-- **What a builder does on a trunk-repair task when the task text is wrong or the base is red**
-  ([design](../design/trunk-repair-builder-obstacles.md)). Listed here unplaced until the owner sets
-  its roadmap order above. Slices `trb1` through `trb4` (`trunk_repair` item metadata and brief
-  suppression of `unprovedBaseNotice`, routing workflow and parallel `RESULT: blocked` reports
-  through `routeObstacle` so `OBSTACLE: trunk` returns to the builder rather than `design`,
-  forbidding pre-obstacle worktree resets while preserving uncommitted work on every park path, and
-  accepting partial-pass trunk-repair commits with `REMAINING-TESTS:`) wait on no open question once
-  placed; mechanical symbol-name corrections in `conflict-answer@v1` and disjoint-block concurrency
-  for `conflict-design` answers wait on
-  [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
-  [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
-
-- **Acting on document dependencies and question blockers without holding on whole documents**
-  ([design](../design/tillr-document-dependencies-and-question-blockers.md),
-  [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Listed here
-  unplaced until the owner sets its roadmap order above. Tasks `ddq1` and `ddq3` (structured
-  `vantage.Blocker`, `AnchorIDs`, prefix-agnostic question-fragment matching, and whole-document
-  `document_dependencies` / `document_change_notices` store projection) wait on no open question
-  once placed; waking resting or `DECIDED` dependents on whole-document changes, whether answering
-  a `blockedOn` target lifts the hold immediately, whether external blockers gain a store-level
-  clearance command, and whether missing targets route to `design` or hold for the owner wait on
-  [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
-  [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
-
-- **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
-  ([design](../design/tillr-trunk-conflict-cost.md)). Listed here unplaced until the owner sets
-  its roadmap order above, and settled under designer's decisions
-  [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
-  [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
-  owner may overturn). Slices `TCC-B1` through `TCC-B3` (in-place workflow conflict repair via
-  `conflictBuildReturn` plus non-`-cfix` Go package verdict inheritance, pre-verify `merge-tree`
-  checks and detached-gate `activeGates` re-registration, and interim shared-document `livePaths`
-  claim coverage) wait on no open question once placed; structural splits of
-  [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
-  (`TCC-B4`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
-  [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
-  [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
-
-- **Removing the design workflow's upfront `open` step**
-  ([design](../design/design-workflow-open-step.md)). Listed here unplaced until the owner sets its
-  roadmap order above, and settled under designer's decision
-  [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) from an operator request (which the
-  owner may overturn via existing [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)). Measures
-  all `110` `scouted-design@v1` `open` runs (`3` proposals overall, `0` of `96` in the primary
-  window, `0` of `68` open/write pairs sharing a session ID), decides to remove `open` from the
-  default `design`-seat request workflow (`RequestDefaultWorkflow["design"] = "single-worker@v1"`),
-  and routes the follow-up build to
-  [Task `rs4`](../design/tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)
-  (or its standalone default-switch slice) once [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)
-  is ruled.
-
-- **Shortening verify rounds: cheap checks first, rebase carry-over, and automatic escalation**
-  ([design](../design/shortening-verify-rounds.md)). Listed here unplaced until the owner sets its
-  roadmap order above, and settled under designer's decisions
-  [`D-VRS1`](../design/shortening-verify-rounds.md#D-VRS1) through
-  [`D-VRS3`](../design/shortening-verify-rounds.md#D-VRS3) from the 2026-12-01 request (which the
-  owner may overturn). Seven follow-on build items (`B1` through `B7`: `tillr-gate checks --offer`
-  selecting `tier: "fast"` checks, in-session `tillr-run offer-check` plus pre-verify drain
-  backstop, `joinmerge.RebasePreservesTree` and `JudgeReceipt` carry-over across clean loop
-  rebases including `rebaseCandidateOntoTip`, automatic `design` escalation on twice-refused
-  unfixed criteria retiring operator `verify-triage` holds, pre-verify and refusal-time `S1`
-  split calls across all item kinds, and the post-settlement `mechanic`/`design` router for
-  `distinct_failing_causes` and `non_converging_refusals`) wait on no new open question once
-  placed; the optional per-check `"offer"` manifest override remains owned by
-  [`OQ-OCH1`](../design/tillr-offer-checks.md#OQ-OCH1).
-
-- **When the plan step is skipped, and what a split proposal with overlapping write pieces does**
-  ([design](../design/plan-step-skip-and-overlapping-pieces.md)). Listed here unplaced until the
-  owner sets its roadmap order above, and settled under designer's decisions
-  [`D-PS1`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS1) through
-  [`D-PS3`](../design/plan-step-skip-and-overlapping-pieces.md#D-PS3) from a 2026-12-01 operator
-  request (which the owner may overturn). Three slices (pinning `item-part-*` to `single-worker@v1`
-  with exact-file static path claims, retiring `needs-companion-plan-slice` while extending
-  `companionPlanCurrent` to hold zero-question `DECIDED` designs on `waits-on-pieces` once planned,
-  and refusing overlapping `build-pieces@v1` proposals in `settleProposal` as
-  `proposal-overlapping-write-scope` so `planned-build@v1` runs `work` as one `build`) wait on no
-  open question once placed.
-
-- **Started-item step dispatch order and pass-over recording**
-  ([design](../design/started-item-step-dispatch-order.md)). Listed here unplaced until the owner
-  sets its roadmap order above. Explains from the planner code and 2026-11-29 to 2026-11-30 store
-  forensics why ready `work` steps waited 188 to 342 minutes while other items started first steps;
-  proposes dispatching dispatchable ready later steps ahead of unstarted first steps within the
-  same priority class ([`D-SSD1`](../design/started-item-step-dispatch-order.md#D-SSD1)) alongside
-  transition-only pass-over recording ([`D-SSD2`](../design/started-item-step-dispatch-order.md#D-SSD2),
-  [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). Slices `S1` and `S2`
-  (transition-only `drain.ready-step-held` recording and `tillr-view why` surfacing) wait on no
-  open question once placed; slice `S3` (started-item precedence across owner rank) waits on
-  [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and optional slice `S4`
-  (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
-  [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
 
 ## What this page does not cover
 
