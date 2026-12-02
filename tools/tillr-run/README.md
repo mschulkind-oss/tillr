@@ -190,6 +190,7 @@ TILLR_EXTENSION_SET_RECORD_FILE Always: the file path in this run's scratch dire
 TILLR_RUN_BIN             When unset on the caller and os.Executable resolves: the active tillr-run binary path; otherwise inherited.
 TILLR_LOOP_STORE          When unset on the caller and --store is set: the canonicalized store path; otherwise inherited.
 GIT_CEILING_DIRECTORIES   Always: the parent directory of the lane root, stopping Git from walking up into an enclosing repository.
+TMPDIR                    When scratch_env is omitted or true: <run scratch>/tmp (with lifeline cleanup); false preserves the caller's value or absence.
 YOLO_DURABLE_DIR          When scratch_env is omitted or true: <lane dir>/scratch/<run_id> (or an existing <lane dir>/durable/<run_id> from before the rename); false preserves the caller's value or absence.
 ```
 
