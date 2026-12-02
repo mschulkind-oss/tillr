@@ -3,11 +3,11 @@ title: "Collapse repeat watch episodes, pause reminders during active fixes, and
 author: "Agent"
 date: 2026-12-01
 status: accepted
-stage: DESIGN
-stage-since: 2026-12-01
+stage: DECIDED
+stage-since: 2026-12-02
 tags: [tillr, watch, alerting, deduplication, reminders, lifecycle, design]
 summary: "Deduplicate repeat episodes per (rule_id, subject_key) by reopening the existing unsettled episode in place, pause unsettled-alert reminders while a linked fix item is actively progressing with immediate re-wake on block, stall, close, or post-landing recurrence, and route resolved uninvestigated episodes into auto-filed queue items so every alert is investigated while coalescing live wakes into a single owner-level batch."
-next: "Both OQ-TWAF1 and OQ-TWAF2 are settled; all four build slices (B1 through B4) are unblocked."
+next: "Write the companion implementation plan and build slices B1 through B4 (OQ-TWAF1 and OQ-TWAF2 are settled)."
 depends-on:
   - ../tillr-watch.md
   - ../tillr-watch.md#D-TW5
@@ -37,7 +37,7 @@ vantage:
 
 # Collapse repeat watch episodes, pause reminders during active fixes, and keep resolved history off the live wake channel
 
-**Status:** 2026-12-01, verified at `76198a1a66e8`. Nothing specified in [`D-TW-AF1`](#D-TW-AF1) through [`D-TW-AF5`](#D-TW-AF5) is built yet (`rg -n 'occurrence_count|last_reminder_batch_at|fix_stall_after' tools` returns nothing; `(episodeChanges).open` in [`tools/tillr/watch/eval.go`](../../../tools/tillr/watch/eval.go) inserts `episode_num = previous + 1` after every clear, and `(Evaluator).UnsettledReminders` in [`tools/tillr/watch/delivery.go`](../../../tools/tillr/watch/delivery.go) queries all `settlement_state <> 'settled'` rows including `state = 'resolved'` on per-episode timers). Per owner ruling [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1) and [`D-TW-DR1`](./decision-record-files.md#D-TW-DR1), this standalone record amends [`D-TW5`](../tillr-watch.md#D-TW5), [`D-AW5`](../tillr-watch-alert-workflow.md#D-AW5), and [`D-AW6`](../tillr-watch-alert-workflow.md#D-AW6) backward-only with zero edits to [`../tillr-watch.md`](../tillr-watch.md) or any existing file under `docs/design/tillr-watch/`.
+**Status:** 2026-12-02, verified at `e3d5b1b7f448`. Nothing specified in [`D-TW-AF1`](#D-TW-AF1) through [`D-TW-AF5`](#D-TW-AF5) is built yet (`rg -n 'occurrence_count|last_reminder_batch_at|fix_stall_after' tools` returns nothing; `(episodeChanges).open` in [`tools/tillr/watch/eval.go`](../../../tools/tillr/watch/eval.go) inserts `episode_num = previous + 1` after every clear, and `(Evaluator).UnsettledReminders` in [`tools/tillr/watch/delivery.go`](../../../tools/tillr/watch/delivery.go) queries all `settlement_state <> 'settled'` rows including `state = 'resolved'` on per-episode timers). Per owner ruling [`R-TW-DR1`](./decision-record-files.md#R-TW-DR1) and [`D-TW-DR1`](./decision-record-files.md#D-TW-DR1), this standalone record amends [`D-TW5`](../tillr-watch.md#D-TW5), [`D-AW5`](../tillr-watch-alert-workflow.md#D-AW5), and [`D-AW6`](../tillr-watch-alert-workflow.md#D-AW6) backward-only with zero edits to [`../tillr-watch.md`](../tillr-watch.md) or any existing file under `docs/design/tillr-watch/`.
 
 > **In short.** Alert fatigue in `tillr-watch` comes from three compounding flaws: spawning a fresh unsettled `alert_id` every time an intermittent condition clears and re-fires, firing reminders for alerts already linked to an active open fix item, and waking `tillr watch wait` on staggered per-episode timers for resolved historical episodes. Reusing one unsettled episode per `(rule_id, subject_key)`, pausing reminders while a linked fix item is actively progressing with immediate re-wake on stall/block/close/post-landing recurrence, and reserving live `wait` wakes for coalesced actionable conditions keeps audit history intact while restoring the whale's trust in every wake.
 
@@ -78,7 +78,7 @@ Six standing owner rulings bound this design and are not silently overwritten:
 - **[`R-AW6`](../tillr-watch-alert-workflow.md#R-AW6) (2026-11-22):** Alerts, their status, when they fired, and linked items are visible in the Observatory; no separate action log.
 - **[`R-TW-DR1`](./decision-record-files.md#R-TW-DR1) & [`R-TW-DR2`](./decision-record-files.md#R-TW-DR2):** Standalone decision record with zero shared watch-doc edits, and no silent fallbacks.
 
-**Authority split:** [`D-TW-AF1`](#D-TW-AF1) through [`D-TW-AF5`](#D-TW-AF5) are designer decisions answering the 2026-12-01 operator request that work within those rulings (and may be overturned by the owner). The two policy choices that touch [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1) and [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) directly are left open for the owner in [OQ-TWAF1](#OQ-TWAF1) and [OQ-TWAF2](#OQ-TWAF2).
+**Authority split:** [`D-TW-AF1`](#D-TW-AF1) through [`D-TW-AF5`](#D-TW-AF5) are designer decisions answering the 2026-12-01 operator request that work within those rulings (and may be overturned by the owner). The two policy choices that touch [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1) and [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) directly are settled by owner rulings in [`OQ-TWAF1`](#OQ-TWAF1) and [`OQ-TWAF2`](#OQ-TWAF2).
 
 ---
 
@@ -123,7 +123,7 @@ When `planOpenOrReuse` selects **reuse `prev` in place**, the effectful write tr
 
 ## 3. Item-Linked Quiet Period and Exact Re-Wake Triggers ([`D-TW-AF2`](#D-TW-AF2), [`OQ-TWAF1`](#OQ-TWAF1))
 
-*Designer's decision ([`D-TW-AF2`](#D-TW-AF2)) from the 2026-12-01 operator request, bounded by [`OQ-TWAF1`](#OQ-TWAF1) where it interacts with [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1); not an owner ruling, and the owner may overturn it.*
+*Designer's decision ([`D-TW-AF2`](#D-TW-AF2)) from the 2026-12-01 operator request, bounded by owner ruling [`OQ-TWAF1`](#OQ-TWAF1) where it interacts with [`OQ-AW1`](../tillr-watch-alert-workflow.md#OQ-AW1); `D-TW-AF2` is not an owner ruling, and the owner may overturn it.*
 
 ### 3.1 Which alerts enter a fix-linked quiet period
 
@@ -150,20 +150,19 @@ On every evaluation and reminder pass, a pure function `evaluateItemQuietState(i
 | **`state IN ('landed', 'resolved-elsewhere')`** AND condition **still firing** on a post-landing observation (`newest.Seq > item.event_seq`, or post-landing window satisfied per [`D-TW-WAR1`](./windowed-ack-reopen.md#D-TW-WAR1), or changed fingerprint per [`D-TW-SFR3`](./settled-fingerprint-reopen.md#D-TW-SFR3)) | **No** | `recurred-after-item-<state>` | Quiet period ends immediately; reopens episode as `open` / `uninvestigated` with `cause = "recurred-after-item-<state>"` and wakes `wait` immediately. |
 | **`state IN ('landed', 'resolved-elsewhere')`** AND condition **cleared** (or only pre-landing observations remain in window) | **No** (no wake needed) | None | Pre-landing observations stay covered under [`D-AW15`](../tillr-watch-alert-workflow.md#D-AW15); if `resolved` and `investigated`, auto-settles under [`D-TW-AF5`](#D-TW-AF5). |
 | **Item row missing from `items`** | **No** | `linked-item-missing` | Quiet period ends immediately; wakes whale (`recurred-after-item-missing`). |
-| **Wall-clock quiet ceiling reached** *(only if [OQ-TWAF1](#OQ-TWAF1) chooses Option B)* | **No** | `quiet-ceiling-expired` | Quiet period ends; wakes whale to re-verify or extend bound. |
 
 **Exact definitions of inputs to `evaluateItemQuietState`:**
 
 - **`hasActiveLease`:** `true` when `runs` (or the active run lease table in `.tillr/state.db`) holds a live non-expired lease for `item_id`.
 - **`lastActivityAt`:** `max(items.updated_at, max(events.ts WHERE object_id = item_id))` across item, run, gate, and landing events for `item_id`.
-- **Defaults with units:** `fix_stall_after = 2h` (configurable via watch settings or CLI flag `--fix-stall-after <duration>`); `unqueued_grace = 10m` (allows `tillr item request --alert` followed by immediate queueing without a spurious wake).
+- **Defaults with units:** `fix_stall_after = 2h` (configurable via watch settings or CLI flag `--fix-stall-after <duration>`); `unqueued_grace = 10m` (allows `tillr item request --alert` followed by immediate queueing without a spurious wake). Per owner ruling [`OQ-TWAF1`](#OQ-TWAF1), no separate wall-clock quiet ceiling applies while the governing fix item remains actively `in-queue`; explicit `--until` bounds remain on `watch_silences`.
 - **One-shot wake transition:** When `quiet_wake_cause` transitions from `""` to a non-empty cause (for example, `linked-item-blocked` or `linked-item-stalled`) on an `open` episode, the evaluator records `quiet_wake_cause` on `alert_episodes`, clears `last_reminded_at`, and appends `watch.alert.reopened` with `{"cause": <quiet_wake_cause>, "item_id": <item_id>, "item_state": <state>}` so `Pending` wakes `tillr watch wait` immediately rather than waiting for the next reminder tick. If the item returns to active `in-queue` (unblocked or new run started), `quiet_wake_cause` clears back to `""` and the quiet period resumes cleanly.
 
 ---
 
 ## 4. Lifecycle Transitions for Resolved Historical Alerts and Coalesced Reminders ([`D-TW-AF3`](#D-TW-AF3)–[`D-TW-AF5`](#D-TW-AF5), [`OQ-TWAF2`](#OQ-TWAF2))
 
-*Designer's decisions ([`D-TW-AF3`](#D-TW-AF3)–[`D-TW-AF5`](#D-TW-AF5)) from the 2026-12-01 operator request, amending [`D-AW6`](../tillr-watch-alert-workflow.md#D-AW6) backward-only while preserving [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) pending [OQ-TWAF2](#OQ-TWAF2); not owner rulings, and the owner may overturn them.*
+*Designer's decisions ([`D-TW-AF3`](#D-TW-AF3)–[`D-TW-AF5`](#D-TW-AF5)) from the 2026-12-01 operator request, amending [`D-AW6`](../tillr-watch-alert-workflow.md#D-AW6) backward-only and bounded by owner rulings [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2) and [`OQ-TWAF2`](#OQ-TWAF2); `D-TW-AF3`–`D-TW-AF5` are not owner rulings, and the owner may overturn them.*
 
 ### 4.1 Complete episode lifecycle and live-wake boundary
 
@@ -206,7 +205,7 @@ Even with only live `state = 'open'` unsettled alerts eligible, per-episode `las
 Under [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1) and [`D-AW15`](../tillr-watch-alert-workflow.md#D-AW15), an episode that already has **both** a recorded investigation (`settlement_state == 'investigated'`) **and** a linked local fix item (`tracking_item_id` or `alert_item_links` with `relation IN ('filed', 'fix-fault', 'fix-rule')`) has already satisfied every requirement of investigation and action.
 
 - **Transition:** During `EvaluateRules` reconciliation, whenever a `state == 'resolved'`, `settlement_state == 'investigated'` episode has a governing linked fix item that has reached a non-closed terminal state (`landed` or `resolved-elsewhere`), the evaluator transitions the episode to `settlement_state = 'settled'`, `outcome = <fix-rule if link relation is fix-rule else fix-fault>`, `settled_by = 'evaluator'`, `settled_at = now`, `settled_seq = max(last_observed_seq, item.event_seq)`, and appends `watch.alert.settled` (`by: "evaluator"`, `item_id`, `item_state`).
-- **Boundary:** If the episode was **never investigated** (`settlement_state IN ('uninvestigated', 'investigating')`), or has **no linked fix item**, or its linked item **closed without landing**, the evaluator does **not** auto-settle it — preserving [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1) and [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2). Whether long-cleared resolved episodes without a landed fix item should eventually auto-archive is left to the owner in [OQ-TWAF2](#OQ-TWAF2).
+- **Boundary:** If the episode was **never investigated** (`settlement_state IN ('uninvestigated', 'investigating')`), or has **no linked fix item**, or its linked item **closed without landing**, the evaluator does **not** auto-settle it — preserving [`R-AW1`](../tillr-watch-alert-workflow.md#R-AW1) and [`OQ-AW2`](../tillr-watch-alert-workflow.md#OQ-AW2). Per owner ruling [`OQ-TWAF2`](#OQ-TWAF2), uninvestigated resolved episodes are never auto-archived and are not parked in a dead ledger: every raised alert is routed into an auto-filed deduplicated queue item so investigation is forced on the active queue, and settles when that item completes.
 
 ---
 
