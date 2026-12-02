@@ -22,7 +22,7 @@ vantage:
 
 # Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self — companion build plan
 
-**Design:** [`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md) | **Design stamped at:** `962a297eb8d49ae4246449595ae420a9245034ec`
+**Design:** [`tillr-worker-outside-work.md`](./tillr-worker-outside-work.md) | **Design stamped at:** `99d85be5cc7ff119de00ea1f6aaa12e4521eba5a`
 
 Companion build plan for [Lane workers surface broken work with two choices: surface-and-continue or surface-and-block-self](./tillr-worker-outside-work.md). Every task cut, package path, schema layout, CLI flag, and verification command below is a **designer's decision** implementing [`D-OW1`](./tillr-worker-outside-work.md#D-OW1) through [`D-OW8`](./tillr-worker-outside-work.md#D-OW8) (under the verbatim 2026-12-01 owner direction in [§1](./tillr-worker-outside-work.md#1-why-workers-need-a-two-choice-out-and-what-exists-today) and owner rulings [`OQ-OW1`](./tillr-worker-outside-work.md#OQ-OW1) through [`OQ-OW4`](./tillr-worker-outside-work.md#OQ-OW4)), never an owner ruling, and the owner may overturn any of them. Tasks `ow1` (`d8140c14`), `ow2` (`b97001ff`), and `ow3` (`c01b6a26`) are built on `HEAD`; Task `ow4` waits on no open question and is ready to build.
 
