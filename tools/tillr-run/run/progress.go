@@ -19,19 +19,24 @@ import (
 
 // Worker claims are observations of the worker, never criterion verdicts.
 type workerRecords struct {
-	s             *store.Store
-	req           Request
-	dir, log      string
-	line          int
-	logOffset     int64
-	timeoutOffset int64
-	modelTimeouts int
-	recorded      bool
-	children      map[string]string
-	merged        map[string]childSession
-	childOrder    []string
-	sessions      map[string]*sessionObservation
-	lastError     string
+	s                  *store.Store
+	req                Request
+	dir, log           string
+	line               int
+	logOffset          int64
+	timeoutOffset      int64
+	stuckOffset        int64
+	modelTimeouts      int
+	reprompts          int
+	endingCallFailures int
+	itemTitle          string
+	endingToolCalls    map[string]string
+	recorded           bool
+	children           map[string]string
+	merged             map[string]childSession
+	childOrder         []string
+	sessions           map[string]*sessionObservation
+	lastError          string
 }
 
 type sessionObservation struct {
@@ -238,17 +243,24 @@ func mergeChild(old, c childSession) childSession {
 
 func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log string) (*workerRecords, error) {
 	w := &workerRecords{
-		s:        s,
-		req:      req,
-		dir:      dir,
-		log:      log,
-		children: map[string]string{},
-		merged:   map[string]childSession{},
-		sessions: map[string]*sessionObservation{},
+		s:               s,
+		req:             req,
+		dir:             dir,
+		log:             log,
+		endingToolCalls: map[string]string{},
+		children:        map[string]string{},
+		merged:          map[string]childSession{},
+		sessions:        map[string]*sessionObservation{},
 	}
 	err := waitBusy(ctx, func() error {
 		return s.ReadTx(ctx, func(r *store.Reader) error {
-			rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout') ORDER BY seq`, req.RunID)
+			if req.ItemID != "" {
+				var title string
+				if err := r.QueryRow(`SELECT COALESCE(title, '') FROM items WHERE item_id = ?`, req.ItemID).Scan(&title); err == nil && title != "" {
+					w.itemTitle = title
+				}
+			}
+			rows, err := r.Query(`SELECT kind,payload FROM events WHERE object_type='run' AND object_id=? AND kind IN ('run.progress','run.child-session','run.children-recorded','run.model-timeout','run.reprompt','run.ending-call-failed') ORDER BY seq`, req.RunID)
 			if err != nil {
 				return err
 			}
@@ -295,6 +307,26 @@ func newWorkerRecords(ctx context.Context, s *store.Store, req Request, dir, log
 					}
 					if mt.Count > w.modelTimeouts {
 						w.modelTimeouts = mt.Count
+					}
+				case RepromptKind:
+					var rp struct {
+						Count int `json:"count"`
+					}
+					if err := json.Unmarshal([]byte(body), &rp); err != nil {
+						return err
+					}
+					if rp.Count > w.reprompts {
+						w.reprompts = rp.Count
+					}
+				case EndingCallFailedKind:
+					var ef struct {
+						Count int `json:"count"`
+					}
+					if err := json.Unmarshal([]byte(body), &ef); err != nil {
+						return err
+					}
+					if ef.Count > w.endingCallFailures {
+						w.endingCallFailures = ef.Count
 					}
 				}
 			}
@@ -354,6 +386,9 @@ func (w *workerRecords) observe(ctx context.Context, final bool) error {
 		w.line = i + 1
 	}
 	if err := w.observeModelTimeouts(ctx); err != nil {
+		return err
+	}
+	if err := w.observeRunStuckEvents(ctx); err != nil {
 		return err
 	}
 	marker, err := os.ReadFile(filepath.Join(w.dir, "child-sessions-recorded"))
@@ -681,6 +716,223 @@ func (w *workerRecords) observeModelTimeouts(ctx context.Context) error {
 			w.modelTimeouts = count
 		}
 		w.timeoutOffset += int64(len(raw))
+	}
+	return nil
+}
+
+func normalizeEndingToolName(name string) string {
+	switch name {
+	case "land", "mcp__tillr__land":
+		return "land"
+	case "obstacle", "mcp__tillr__obstacle":
+		return "obstacle"
+	default:
+		return ""
+	}
+}
+
+func firstNonEmptyLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func extractJSONText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if json.Unmarshal(raw, &blocks) == nil {
+		var parts []string
+		for _, b := range blocks {
+			if (b.Type == "" || b.Type == "text") && b.Text != "" {
+				parts = append(parts, b.Text)
+			}
+		}
+		return strings.Join(parts, "\n")
+	}
+	return ""
+}
+
+func (w *workerRecords) baseRunEventPayload() map[string]any {
+	payload := map[string]any{
+		"run_id": w.req.RunID,
+	}
+	if w.req.ItemID != "" {
+		payload["item_id"] = w.req.ItemID
+		if w.itemTitle != "" {
+			payload["item_title"] = w.itemTitle
+		} else {
+			payload["item_title"] = w.req.ItemID
+		}
+	}
+	if w.req.LaneID != "" {
+		payload["lane_id"] = w.req.LaneID
+	}
+	if w.req.Backend != "" {
+		payload["backend"] = w.req.Backend
+	}
+	if w.req.Node != "" {
+		payload["node"] = w.req.Node
+	}
+	return payload
+}
+
+// observeRunStuckEvents scans complete JSONL stream lines appended to w.log since
+// w.stuckOffset and records run.reprompt and run.ending-call-failed events.
+func (w *workerRecords) observeRunStuckEvents(ctx context.Context) error {
+	if w.log == "" {
+		return nil
+	}
+	f, err := os.Open(w.log)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err = f.Seek(w.stuckOffset, io.SeekStart); err != nil {
+		return err
+	}
+	reader := bufio.NewReader(f)
+	for {
+		raw, err := reader.ReadBytes('\n')
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		var entry struct {
+			Type       string          `json:"type"`
+			ToolName   string          `json:"toolName"`
+			IsError    bool            `json:"isError"`
+			Error      string          `json:"error"`
+			Content    json.RawMessage `json:"content"`
+			ResultText string          `json:"result_text"`
+			HookOutput string          `json:"hook_output"`
+			Result     struct {
+				Content json.RawMessage `json:"content"`
+				Text    string          `json:"text"`
+			} `json:"result"`
+			Message struct {
+				Role       string          `json:"role"`
+				CustomType string          `json:"customType"`
+				Content    json.RawMessage `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(raw, &entry) == nil {
+			switch entry.Type {
+			case "message_end":
+				if entry.Message.Role != "assistant" && (entry.Message.CustomType == "tillr-goal" || entry.Message.Role == "custom" || entry.Message.Role == "user") {
+					if text := extractJSONText(entry.Message.Content); strings.Contains(text, "ended without calling") {
+						count := w.reprompts + 1
+						payload := w.baseRunEventPayload()
+						payload["count"] = count
+						payload["message"] = firstNonEmptyLine(text)
+						if err := w.append(ctx, RepromptKind, payload); err != nil {
+							return err
+						}
+						w.reprompts = count
+					}
+				}
+			case "tool_execution_end":
+				if entry.IsError {
+					if tool := normalizeEndingToolName(entry.ToolName); tool != "" {
+						errText := extractJSONText(entry.Result.Content)
+						if errText == "" {
+							errText = entry.Result.Text
+						}
+						if errText == "" {
+							errText = entry.Error
+						}
+						count := w.endingCallFailures + 1
+						payload := w.baseRunEventPayload()
+						payload["tool"] = tool
+						payload["error"] = firstNonEmptyLine(errText)
+						payload["count"] = count
+						if err := w.append(ctx, EndingCallFailedKind, payload); err != nil {
+							return err
+						}
+						w.endingCallFailures = count
+					}
+				}
+			case "assistant":
+				var blocks []struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				}
+				if json.Unmarshal(entry.Message.Content, &blocks) == nil {
+					for _, b := range blocks {
+						if b.Type == "tool_use" && b.ID != "" {
+							if tool := normalizeEndingToolName(b.Name); tool != "" {
+								w.endingToolCalls[b.ID] = tool
+							}
+						}
+					}
+				}
+			case "user", "system":
+				if entry.Type == "user" {
+					var blocks []struct {
+						Type      string          `json:"type"`
+						ToolUseID string          `json:"tool_use_id"`
+						IsError   bool            `json:"is_error"`
+						Content   json.RawMessage `json:"content"`
+					}
+					if json.Unmarshal(entry.Message.Content, &blocks) == nil {
+						for _, b := range blocks {
+							if b.Type == "tool_result" && b.IsError {
+								if tool := w.endingToolCalls[b.ToolUseID]; tool != "" {
+									errText := extractJSONText(b.Content)
+									count := w.endingCallFailures + 1
+									payload := w.baseRunEventPayload()
+									payload["tool"] = tool
+									payload["error"] = firstNonEmptyLine(errText)
+									payload["count"] = count
+									if err := w.append(ctx, EndingCallFailedKind, payload); err != nil {
+										return err
+									}
+									w.endingCallFailures = count
+								}
+							}
+						}
+					}
+				}
+				if entry.Message.Role != "assistant" {
+					for _, candidate := range []string{
+						extractJSONText(entry.Message.Content),
+						extractJSONText(entry.Content),
+						entry.HookOutput,
+						entry.ResultText,
+					} {
+						if strings.Contains(candidate, "ended without calling") {
+							count := w.reprompts + 1
+							payload := w.baseRunEventPayload()
+							payload["count"] = count
+							payload["message"] = firstNonEmptyLine(candidate)
+							if err := w.append(ctx, RepromptKind, payload); err != nil {
+								return err
+							}
+							w.reprompts = count
+							break
+						}
+					}
+				}
+			}
+		}
+		w.stuckOffset += int64(len(raw))
 	}
 	return nil
 }

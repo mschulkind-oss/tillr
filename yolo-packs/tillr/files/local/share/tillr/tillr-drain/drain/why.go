@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -579,6 +580,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				} else {
 					d.From, d.Reason = "held", whyRunAwaitsRecovery
 				}
+				identifyDecision(&d)
+			}
+		}
+		if d.Reason == ReasonRunLive && d.RunRequest != nil {
+			if stuck, err := stuckRunReason(r, d.RunRequest.RunID, at); err != nil {
+				return answer, err
+			} else if stuck != "" {
+				d.From, d.Reason = "held", stuck
 				identifyDecision(&d)
 			}
 		}
@@ -2520,4 +2529,63 @@ func decorateDeferrals(answer *WhyAnswer, summaries map[string]*item.DeferralSum
 			}
 		}
 	}
+}
+
+func stuckRunReason(r *store.Reader, runID string, at time.Time) (string, error) {
+	if runID == "" {
+		return "", nil
+	}
+	rows, err := r.Query(`SELECT kind, ts, payload FROM events
+WHERE object_type = 'run' AND object_id = ? AND kind IN (?, ?, ?, ?) ORDER BY seq`,
+		runID, run.EndingCallFailedKind, run.RepromptKind, holdalert.RunCommittedKind, holdalert.RunCommittedClearedKind)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var (
+		endingFailed bool
+		reprompts    int
+		committed    bool
+		commitAtMS   int64
+	)
+	for rows.Next() {
+		var kind string
+		var tsMS int64
+		var raw []byte
+		if err := rows.Scan(&kind, &tsMS, &raw); err != nil {
+			return "", err
+		}
+		switch kind {
+		case run.EndingCallFailedKind:
+			endingFailed = true
+		case run.RepromptKind:
+			var p struct {
+				Count int `json:"count"`
+			}
+			if json.Unmarshal(raw, &p) == nil && p.Count > reprompts {
+				reprompts = p.Count
+			} else {
+				reprompts++
+			}
+		case holdalert.RunCommittedKind:
+			committed = true
+			commitAtMS = tsMS
+		case holdalert.RunCommittedClearedKind:
+			committed = false
+			commitAtMS = 0
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	if endingFailed {
+		return ReasonRunEndingCallFailed, nil
+	}
+	if reprompts >= 3 {
+		return ReasonRunReprompted, nil
+	}
+	if committed && commitAtMS > 0 && at.Sub(time.UnixMilli(commitAtMS)) >= holdalert.CommittedGrace {
+		return ReasonRunCommittedNotEnded, nil
+	}
+	return "", nil
 }

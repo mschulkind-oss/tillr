@@ -43,6 +43,12 @@ const (
 	// AdapterFaultKind is the event appended once when a run's adapter writes its fault
 	// record and the runner ends the run for it. It carries the record's fields.
 	AdapterFaultKind = "run.adapter-fault"
+	// RepromptKind is the event appended whenever a worker is re-prompted to end
+	// (e.g. "You ended without calling land or obstacle"), naming the run and count.
+	RepromptKind = "run.reprompt"
+	// EndingCallFailedKind is the event appended whenever a land or obstacle call in a
+	// run returns an error, naming the run, the tool, and the error's first line.
+	EndingCallFailedKind = "run.ending-call-failed"
 )
 
 // Utility is the producer name every record this utility emits carries.
@@ -208,7 +214,7 @@ func init() {
 			panic(err)
 		}
 	}
-	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
+	for _, kind := range []string{RecordKind, AllocateKind, FinishKind, UsageKind, CopiedUsageKind, ReleaseKind, ResumeKind, PauseRequestKind, ModelTimeoutKind, AdapterFaultKind, RepromptKind, EndingCallFailedKind, "run.progress", "run.child-session", "run.children-recorded", "run.observation-error"} {
 		if err := event.Register(kind, "run"); err != nil {
 			panic(err)
 		}

@@ -63,6 +63,9 @@ const (
 	ReasonExclusiveWaiting          = drainmodel.ReasonExclusiveWaiting
 	ReasonWorktreeBound             = drainmodel.ReasonWorktreeBound
 	ReasonRunLive                   = drainmodel.ReasonRunLive
+	ReasonRunReprompted             = drainmodel.ReasonRunReprompted
+	ReasonRunEndingCallFailed       = drainmodel.ReasonRunEndingCallFailed
+	ReasonRunCommittedNotEnded      = drainmodel.ReasonRunCommittedNotEnded
 	ReasonRunLost                   = drainmodel.ReasonRunLost
 	ReasonResumeFailed              = drainmodel.ReasonResumeFailed
 	ReasonSessionLost               = drainmodel.ReasonSessionLost

@@ -1,0 +1,88 @@
+# On 2026-12-01 two build runs finished their commits and then could not end for
+# about four hours each: each land call failed with an error the worker could not act
+# on, the loop re-prompted the session with "You ended without calling `land` or
+# `obstacle`" thousands of times, and tillr drain why showed both as run-live.
+# Measured the same day: 400 other run logs under the lane root contained zero such
+# re-prompts.
+
+[[rule]]
+id = "run-reprompted"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["run.reprompt", "run.finish"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "count_in_window"
+match = 'event.kind == "run.reprompt"'
+threshold = 3
+window = "24h"
+clear_when = 'event.kind == "run.finish" and event.state != "paused"'
+
+[rule.guidance]
+summary = "{{event.item_title}} ({{event.item_id}}): run {{subject}} on {{event.lane_id}} was re-prompted to end {{count}} times over {{elapsed}}."
+check = [
+  "Run tillr drain why {{event.item_id}} and inspect the run log (.tillr/lanes/{{event.lane_id}}/{{subject}}.log) to see why the ending call could not settle.",
+]
+do = [
+  "Save the lane's commit under a ref, end the run, and retry the item.",
+]
+
+[rule.delivery]
+receiver = "foreground"
+
+[[rule]]
+id = "run-ending-call-failed"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["run.ending-call-failed", "run.finish"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "predicate_match"
+match = 'event.kind == "run.ending-call-failed"'
+clear_when = 'event.kind == "run.finish" and event.state != "paused"'
+
+[rule.guidance]
+summary = "{{event.item_title}} ({{event.item_id}}): run {{subject}} {{event.tool}} call failed ({{event.error}}; held {{elapsed}})."
+check = [
+  "Run tillr drain why {{event.item_id}} and inspect {{subject}}'s log on {{event.lane_id}} to see why {{event.tool}} returned an error.",
+]
+do = [
+  "Save the lane's commit under a ref, end the run, and retry the item.",
+]
+
+[rule.delivery]
+receiver = "foreground"
+
+[[rule]]
+id = "drain-run-committed-not-ended"
+scope = "core"
+severity = "high"
+
+[rule.reads]
+events = ["drain.run-committed", "drain.run-committed-cleared", "run.finish"]
+
+[rule.when]
+group_by = "run_id"
+pattern = "duration_without_event"
+after = 'event.kind == "drain.run-committed"'
+match = 'event.kind == "drain.run-committed-cleared" or (event.kind == "run.finish" and event.state != "paused")'
+threshold_duration = "15m"
+window = "24h"
+
+[rule.guidance]
+summary = "{{event.item_title}} ({{event.item_id}}): run {{subject}} on {{event.lane_id}} has a clean commit {{event.commit_sha}} and has not ended for {{elapsed}} (limit {{when.threshold_duration}})."
+check = [
+  "Run tillr drain why {{event.item_id}} and inspect {{event.lane_id}} worktree and {{subject}}'s log to see why the run has not ended after committing.",
+]
+do = [
+  "Save the lane's commit under a ref, end the run, and retry the item.",
+]
+
+[rule.delivery]
+receiver = "foreground"

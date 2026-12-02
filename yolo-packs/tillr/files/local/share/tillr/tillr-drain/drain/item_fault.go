@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -180,6 +183,58 @@ func (l *Loop) observeRunningWithoutRun(ctx context.Context) error {
 	}
 	defer s.Close()
 	return s.WriteTx(ctx, func(tx *store.Tx) error { return holdalert.Apply(tx, changes, at) })
+}
+
+func (l *Loop) observeRunCommitted(ctx context.Context) error {
+	if l.cfg.Store == "" || l.cfg.LaneRoot == "" {
+		return nil
+	}
+	at := l.cfg.Now().UTC()
+	inspectLane := func(laneID string) (holdalert.LaneCommitState, error) {
+		wt := filepath.Join(l.cfg.LaneRoot, laneID, "worktree")
+		base := strings.TrimSpace(l.laneFile(laneID, BaseSHAFile))
+		if base == "" {
+			return holdalert.LaneCommitState{}, nil
+		}
+		headOut, err := exec.CommandContext(ctx, "git", "-C", wt, "rev-parse", "--verify", "HEAD").Output()
+		if err != nil {
+			return holdalert.LaneCommitState{}, err
+		}
+		head := strings.TrimSpace(string(headOut))
+		statusOut, err := exec.CommandContext(ctx, "git", "-C", wt, "status", "--porcelain=v1", "--untracked-files=all").Output()
+		if err != nil {
+			return holdalert.LaneCommitState{}, err
+		}
+		clean := strings.TrimSpace(string(statusOut)) == ""
+		tsOut, err := exec.CommandContext(ctx, "git", "-C", wt, "show", "-s", "--format=%ct", "HEAD").Output()
+		if err != nil {
+			return holdalert.LaneCommitState{}, err
+		}
+		sec, err := strconv.ParseInt(strings.TrimSpace(string(tsOut)), 10, 64)
+		if err != nil {
+			return holdalert.LaneCommitState{}, err
+		}
+		return holdalert.LaneCommitState{
+			BaseSHA:  base,
+			HeadSHA:  head,
+			Clean:    clean,
+			CommitAt: time.Unix(sec, 0).UTC(),
+		}, nil
+	}
+	var changes []holdalert.CommittedChange
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		var err error
+		changes, err = holdalert.PlanCommitted(r, inspectLane, at)
+		return err
+	}); err != nil || len(changes) == 0 {
+		return err
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	return s.WriteTx(ctx, func(tx *store.Tx) error { return holdalert.ApplyCommitted(tx, changes, at) })
 }
 
 // ClearItemFault acknowledges a diagnosed fault, binding the act to the latest

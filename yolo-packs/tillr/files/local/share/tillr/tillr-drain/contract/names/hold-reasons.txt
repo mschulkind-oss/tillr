@@ -108,11 +108,14 @@ retry-stale
 retry-unjudged
 returned-with-evidence
 rewrite-call-design
+run-committed-not-ended
+run-ending-call-failed
 run-infra-exhausted
 run-link-missing
 run-live
 run-lost
 run-processes-live
+run-reprompted
 run-unjudged
 seat-degraded
 seat-unmapped

@@ -3431,6 +3431,9 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("observe_running_without_run", func() error { return l.observeRunningWithoutRun(ctx) }); err != nil {
 		l.reportf("loop: running-without-run check failed: %v\n", err)
 	}
+	if err := l.timePassPhase("observe_run_committed", func() error { return l.observeRunCommitted(ctx) }); err != nil {
+		l.reportf("loop: run-committed check failed: %v\n", err)
+	}
 	purePass := l.actorsActive()
 	if l.idleState != nil {
 		if err := l.timePassPhase("refresh_lane_count", func() error { return l.refreshLaneCount(ctx, false) }); err != nil {

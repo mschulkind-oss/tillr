@@ -1,0 +1,112 @@
+package holdalert
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestPlanCommitted(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, stmt := range []string{
+			`CREATE TABLE IF NOT EXISTS items (item_id TEXT PRIMARY KEY, title TEXT)`,
+			`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT, lane_id TEXT, state TEXT)`,
+			`INSERT INTO items (item_id, title) VALUES ('item-1', 'My Item Title')`,
+			`INSERT INTO runs (run_id, item_id, lane_id, state) VALUES ('run-1', 'item-1', 'lane-1', 'running')`,
+		} {
+			if _, err := tx.Exec(stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	commitAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	now := commitAt.Add(2 * time.Minute)
+	state := LaneCommitState{BaseSHA: "base111", HeadSHA: "base111", Clean: true, CommitAt: commitAt}
+	inspect := func(string) (LaneCommitState, error) { return state, nil }
+
+	plan := func() []CommittedChange {
+		t.Helper()
+		var out []CommittedChange
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			var err error
+			out, err = PlanCommitted(r, inspect, now)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	apply := func(changes []CommittedChange) {
+		t.Helper()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return ApplyCommitted(tx, changes, now)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Still at base SHA: nothing emitted.
+	if got := plan(); len(got) != 0 {
+		t.Fatalf("at base SHA: got %+v, want empty", got)
+	}
+
+	// Dirty worktree with commit: nothing emitted.
+	state = LaneCommitState{BaseSHA: "base111", HeadSHA: "head222", Clean: false, CommitAt: commitAt}
+	if got := plan(); len(got) != 0 {
+		t.Fatalf("dirty worktree: got %+v, want empty", got)
+	}
+
+	// Clean worktree with own commit: emits drain.run-committed.
+	state.Clean = true
+	got := plan()
+	if len(got) != 1 || got[0].Clear || got[0].CommitSHA != "head222" || got[0].ItemTitle != "My Item Title" {
+		t.Fatalf("clean commit: got %+v", got)
+	}
+	apply(got)
+
+	// Re-planning with same commit: idempotent, nothing emitted.
+	if got := plan(); len(got) != 0 {
+		t.Fatalf("idempotent: got %+v, want empty", got)
+	}
+
+	// New commit: emits new drain.run-committed with updated sha.
+	state.HeadSHA = "head333"
+	state.CommitAt = commitAt.Add(5 * time.Minute)
+	got = plan()
+	if len(got) != 1 || got[0].Clear || got[0].CommitSHA != "head333" {
+		t.Fatalf("new commit: got %+v", got)
+	}
+	apply(got)
+
+	// Run finishes: emits drain.run-committed-cleared.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE runs SET state = 'exited' WHERE run_id = 'run-1'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got = plan()
+	if len(got) != 1 || !got[0].Clear || got[0].RunID != "run-1" {
+		t.Fatalf("exited run: got %+v, want clear", got)
+	}
+	apply(got)
+
+	// Re-planning after clear: nothing emitted.
+	if got := plan(); len(got) != 0 {
+		t.Fatalf("after clear: got %+v, want empty", got)
+	}
+}

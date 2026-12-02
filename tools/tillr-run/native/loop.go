@@ -338,6 +338,15 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 			if !pauseRequested(cfg.PauseRequestPath) {
 				if nudge, ok := keepGoingNudge(endingCfg, stopReason, extractAssistantText(resp.Content), nudges, cfg.MaxKeepGoingNudges); ok {
 					nudges++
+					_ = emit.emit(map[string]any{
+						"type":      "message_end",
+						"timestamp": nowMillis(),
+						"message": map[string]any{
+							"role":       "custom",
+							"customType": "tillr-goal",
+							"content":    nudge,
+						},
+					})
 					if err := sess.AppendMessage(Message{
 						Role:    RoleUser,
 						Content: []ContentBlock{{Type: BlockText, Text: nudge}},
@@ -412,13 +421,19 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 			} else {
 				resText, isErr = executor.Execute(ctx, call)
 			}
-			_ = emit.emit(map[string]any{
+			endPayload := map[string]any{
 				"type":       "tool_execution_end",
 				"toolCallId": call.ID,
 				"toolName":   call.Name,
 				"isError":    isErr,
 				"timestamp":  nowMillis(),
-			})
+			}
+			if isErr && resText != "" {
+				endPayload["result"] = map[string]any{
+					"content": []map[string]any{{"type": "text", "text": resText}},
+				}
+			}
+			_ = emit.emit(endPayload)
 			results = append(results, ContentBlock{
 				Type:      BlockToolResult,
 				ToolUseID: call.ID,

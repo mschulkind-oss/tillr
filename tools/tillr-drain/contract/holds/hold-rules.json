@@ -660,6 +660,18 @@
     "mover": "design"
   },
   {
+    "reason": "run-committed-not-ended",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "save the lane's commit under a ref, end the run, and retry the item"
+  },
+  {
+    "reason": "run-ending-call-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "save the lane's commit under a ref, end the run, and retry the item"
+  },
+  {
     "reason": "run-infra-exhausted",
     "class": "waits on work",
     "where": "backend",
@@ -688,6 +700,12 @@
     "class": "needs you",
     "where": "lane",
     "mover": "end the surviving processes the detail lists, then tillr drain clear-fault"
+  },
+  {
+    "reason": "run-reprompted",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "save the lane's commit under a ref, end the run, and retry the item"
   },
   {
     "reason": "run-unjudged",
