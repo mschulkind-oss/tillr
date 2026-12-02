@@ -231,11 +231,7 @@ func TestTrackedTillrRefusesTrackedPathUnderDotTillr(t *testing.T) {
 }
 
 func TestTreeMissingGitIsCouldNotJudge(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "repo-gate")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v: %s", err, out)
-	}
+	bin := buildRepoGateForTest(t)
 	root := initTempRepo(t)
 	for _, name := range []string{"scratch", "tracked-tillr", "design-citations"} {
 		cmd := exec.Command(bin, name)

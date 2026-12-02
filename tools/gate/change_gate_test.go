@@ -13,6 +13,7 @@ import (
 )
 
 func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	_, id := loadTestContext(t)
 	personal := id[0]
@@ -115,6 +116,7 @@ func TestChangeGateProbesInstalledRunnerBeforeOptionalFlag(t *testing.T) {
 }
 
 func TestChangeGateStallRecordAndExitSurviveAdapter(t *testing.T) {
+	t.Parallel()
 	bin := buildRepoGateForTest(t)
 	_, id := loadTestContext(t)
 	personal := id[0]
@@ -277,6 +279,7 @@ func TestTreeCheckRejectsMissingOrInvalidRunnerOutput(t *testing.T) {
 }
 
 func TestChangeCommonCachedRecordAndUnencodableWord(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	_ = os.WriteFile(filepath.Join(store, "key.pass.json"), []byte(`{"result":"pass","time":"now"}`), 0o644)
 	_ = os.WriteFile(filepath.Join(store, "key.fail.json"), []byte(`{"result":"pass","time":"now"}`), 0o644)
@@ -295,6 +298,7 @@ func TestChangeCommonCachedRecordAndUnencodableWord(t *testing.T) {
 }
 
 func TestChangeCommonStoredResultSendsRecordedCheckID(t *testing.T) {
+	t.Parallel()
 	store := t.TempDir()
 	writeStoredResult(store, "mod", "pass", 3, "tree", "go-build-module-1", "go-build")
 	rec := readStoredResult(store, "mod", "pass", "")
@@ -304,6 +308,7 @@ func TestChangeCommonStoredResultSendsRecordedCheckID(t *testing.T) {
 }
 
 func TestCheckResultClassifyProtocolsForGate(t *testing.T) {
+	t.Parallel()
 	zero, one, four := 0, 1, 4
 	if r := checkresult.Classify(checkresult.Observation{Check: "go-build", Source: checkresult.JudgingProgram, ExitCode: &zero}); r.Outcome != checkresult.Pass {
 		t.Fatalf("judging-program 0: %+v", r)

@@ -936,15 +936,29 @@ func checkEnvWithStripped(check PlanCheck) ([]string, []string) {
 			}
 		}
 		if currentPath != pathVal {
-			for i, entry := range env {
-				if strings.HasPrefix(entry, "PATH=") {
-					env[i] = "PATH=" + currentPath
-					break
-				}
-			}
+			envMap["PATH"] = currentPath
+			setEnvEntry(&env, "PATH", currentPath)
 		}
 	}
+	bypassed := shards.BypassGitShimEnv(envMap, shards.SharedCacheDir(envMap), envMap["YOLO_DURABLE_DIR"], envMap["TMPDIR"], os.TempDir())
+	if pathVal, ok := bypassed["PATH"]; ok && pathVal != envMap["PATH"] {
+		setEnvEntry(&env, "PATH", pathVal)
+	}
+	if bypassVal, ok := bypassed["YOLO_BYPASS_SHIMS"]; ok && bypassVal != envMap["YOLO_BYPASS_SHIMS"] {
+		setEnvEntry(&env, "YOLO_BYPASS_SHIMS", bypassVal)
+	}
 	return env, stripped
+}
+
+func setEnvEntry(env *[]string, key, value string) {
+	prefix := key + "="
+	for i, entry := range *env {
+		if strings.HasPrefix(entry, prefix) {
+			(*env)[i] = prefix + value
+			return
+		}
+	}
+	*env = append(*env, prefix+value)
 }
 
 var checkTmpSeq atomic.Uint64

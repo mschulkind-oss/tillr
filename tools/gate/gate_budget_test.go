@@ -3,23 +3,65 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
+var (
+	testBinDirsMu sync.Mutex
+	testBinDirs   []string
+
+	repoGateBuildOnce sync.Once
+	repoGateBinPath   string
+	repoGateBuildErr  error
+)
+
+func registerTestBinDir(dir string) {
+	testBinDirsMu.Lock()
+	testBinDirs = append(testBinDirs, dir)
+	testBinDirsMu.Unlock()
+}
+
+func cleanupTestBinaries() {
+	testBinDirsMu.Lock()
+	dirs := append([]string(nil), testBinDirs...)
+	testBinDirs = nil
+	testBinDirsMu.Unlock()
+	for _, dir := range dirs {
+		_ = os.RemoveAll(dir)
+	}
+}
+
 func buildRepoGateForTest(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "repo-gate")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v: %s", err, out)
+	root, _ := loadTestContext(t)
+	repoGateBuildOnce.Do(func() {
+		var dir string
+		dir, repoGateBuildErr = os.MkdirTemp("", "repo-gate-test-*")
+		if repoGateBuildErr != nil {
+			return
+		}
+		registerTestBinDir(dir)
+		bin := filepath.Join(dir, "repo-gate")
+		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", bin, ".")
+		cmd.Dir = filepath.Join(root, "tools", "gate")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			repoGateBuildErr = fmt.Errorf("go build repo-gate: %w: %s", err, out)
+			return
+		}
+		repoGateBinPath = bin
+	})
+	if repoGateBuildErr != nil {
+		t.Fatal(repoGateBuildErr)
 	}
-	return bin
+	return repoGateBinPath
 }
 
 func invokeGateBudgetFixture(t *testing.T, bin string, budgets []struct {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,12 @@ import (
 	"sync"
 	"testing"
 )
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	cleanupTestBinaries()
+	os.Exit(code)
+}
 
 var (
 	repoRootOnce sync.Once
@@ -50,10 +57,45 @@ type changeFixture struct {
 	renderLog string
 }
 
+var (
+	vantageCheckOnce sync.Once
+	vantageCheckBin  string
+	uvxBinPath       string
+)
+
+func resolveVantageCheck() (string, string) {
+	vantageCheckOnce.Do(func() {
+		if p, err := exec.LookPath("vantage-check"); err == nil {
+			vantageCheckBin = p
+		}
+		if p, err := exec.LookPath("uvx"); err == nil {
+			uvxBinPath = p
+			if vantageCheckBin == "" {
+				out, err := exec.Command(p, "--from", "vantage-check", "sh", "-c", "command -v vantage-check").Output()
+				if err == nil {
+					cand := strings.TrimSpace(string(out))
+					if cand != "" {
+						if _, statErr := os.Stat(cand); statErr == nil {
+							vantageCheckBin = cand
+						}
+					}
+				}
+			}
+		}
+	})
+	return vantageCheckBin, uvxBinPath
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
 func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 	t.Helper()
+	var directVantageCheck, realUVX string
 	if !withStubUVX {
-		if _, err := exec.LookPath("uvx"); err != nil {
+		directVantageCheck, realUVX = resolveVantageCheck()
+		if directVantageCheck == "" && realUVX == "" {
 			t.Skip("uvx not installed on PATH; skipping real vantage-check renderer test")
 		}
 	}
@@ -66,11 +108,7 @@ func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 		t.Fatal(err)
 	}
 
-	gateBin := filepath.Join(t.TempDir(), "repo-gate")
-	build := exec.Command("go", "build", "-o", gateBin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v: %s", err, out)
-	}
+	gateBin := buildRepoGateForTest(t)
 
 	envMap := make(map[string]string)
 	for _, e := range os.Environ() {
@@ -79,6 +117,7 @@ func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 			envMap[k] = v
 		}
 	}
+	delete(envMap, "TILLR_RUN_ID")
 	envMap["GIT_CONFIG_COUNT"] = "2"
 	envMap["GIT_CONFIG_KEY_0"] = "user.name"
 	envMap["GIT_CONFIG_VALUE_0"] = personal[0]
@@ -89,29 +128,82 @@ func newChangeFixture(t *testing.T, withStubUVX bool) *changeFixture {
 
 	if withStubUVX {
 		uvx := filepath.Join(bin, "uvx")
-		uvxScript := `#!/usr/bin/env python3
-import json, os, sys
-env = os.environ.get
-args = sys.argv[2:]
-if args == ["version"]:
-    print("vantage-check " + env("RENDER_VERSION", "0.0.0"))
-    sys.exit(int(env("RENDER_VERSION_RC", "0")))
-files = [arg for arg in args if arg not in ("check", "--format", "json")]
-with open(env("RENDER_LOG"), "a") as log:
-    log.writelines("vantage-check " + name + "\n" for name in files)
-rc = int(env("RENDER_RC", "0"))
-sys.stderr.write(env("RENDER_ERR", ""))
-if rc == 127:
-    sys.exit(rc)
-failing = env("RENDER_FAIL", "").split(",") if env("RENDER_FAIL") else files
-spell = env("RENDER_FINDING_FILE", "{}")
-findings = [{"rule": "stub/finding", "severity": "error", "message": env("RENDER_FINDING"),
-             "file": spell.format(name), "line": 1, "column": 1} for name in failing if env("RENDER_FINDING")]
-failures = [{"file": name, "message": "stub"} for name in env("RENDER_UNCHECKED", "").split(",") if name]
-print(json.dumps({"tool": "vantage-check", "version": env("RENDER_VERSION", "0.0.0"),
-                  "findings": findings, "failures": failures}))
-sys.exit(rc)
+		uvxScript := `#!/bin/sh
+set -eu
+shift 1 2>/dev/null || true
+if [ "$#" -eq 1 ] && [ "$1" = "version" ]; then
+    printf 'vantage-check %s\n' "${RENDER_VERSION-0.0.0}"
+    exit "${RENDER_VERSION_RC:-0}"
+fi
+files=""
+for arg in "$@"; do
+    case "$arg" in
+        check|--format|json) continue ;;
+    esac
+    printf 'vantage-check %s\n' "$arg" >> "$RENDER_LOG"
+    if [ -z "$files" ]; then
+        files="$arg"
+    else
+        files="$files,$arg"
+    fi
+done
+rc="${RENDER_RC:-0}"
+if [ -n "${RENDER_ERR:-}" ]; then
+    printf '%s' "$RENDER_ERR" >&2
+fi
+if [ "$rc" -eq 127 ]; then
+    exit "$rc"
+fi
+failing="${RENDER_FAIL:-$files}"
+spell="${RENDER_FINDING_FILE:-{}}"
+findings=""
+if [ -n "${RENDER_FINDING:-}" ] && [ -n "$failing" ]; then
+    old_ifs="$IFS"
+    IFS=","
+    for name in $failing; do
+        [ -z "$name" ] && continue
+        case "$spell" in
+            *"{}"*) file="${spell%%\{\}*}${name}${spell#*\{\}}" ;;
+            *) file="$spell" ;;
+        esac
+        item=$(printf '{"rule":"stub/finding","severity":"error","message":"%s","file":"%s","line":1,"column":1}' "$RENDER_FINDING" "$file")
+        if [ -z "$findings" ]; then
+            findings="$item"
+        else
+            findings="$findings,$item"
+        fi
+    done
+    IFS="$old_ifs"
+fi
+failures=""
+if [ -n "${RENDER_UNCHECKED:-}" ]; then
+    old_ifs="$IFS"
+    IFS=","
+    for name in $RENDER_UNCHECKED; do
+        [ -z "$name" ] && continue
+        item=$(printf '{"file":"%s","message":"stub"}' "$name")
+        if [ -z "$failures" ]; then
+            failures="$item"
+        else
+            failures="$failures,$item"
+        fi
+    done
+    IFS="$old_ifs"
+fi
+printf '{"tool":"vantage-check","version":"%s","findings":[%s],"failures":[%s]}\n' "${RENDER_VERSION-0.0.0}" "$findings" "$failures"
+exit "$rc"
 `
+		if err := os.WriteFile(uvx, []byte(uvxScript), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		envMap["PATH"] = bin + string(os.PathListSeparator) + envMap["PATH"]
+	} else if directVantageCheck != "" {
+		uvx := filepath.Join(bin, "uvx")
+		fallback := "exit 127\n"
+		if realUVX != "" {
+			fallback = "exec " + shellSingleQuote(realUVX) + " \"$@\"\n"
+		}
+		uvxScript := "#!/bin/sh\nif [ \"${1:-}\" = \"vantage-check\" ]; then\n    shift\n    exec " + shellSingleQuote(directVantageCheck) + " \"$@\"\nfi\n" + fallback
 		if err := os.WriteFile(uvx, []byte(uvxScript), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -225,6 +317,7 @@ func (f *changeFixture) renders() []string {
 }
 
 func TestDocumentsRoadmapRemembersUnchangedSectionsButNotChangedHeadings(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	text := "# Roadmap\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n"
 	f.roadmap(text)
@@ -255,6 +348,7 @@ func TestDocumentsRoadmapRemembersUnchangedSectionsButNotChangedHeadings(t *test
 }
 
 func TestDocumentsRoadmapCrossSectionMarkupGetsFullRenderer(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	f.roadmap("# Roadmap\n\n## First\n\n[shared][ref]\n\n## Second\n\n[ref]: target.md\n")
 	code, _, errOut := f.check("documents", "", "")
@@ -271,6 +365,7 @@ func TestDocumentsRoadmapCrossSectionMarkupGetsFullRenderer(t *testing.T) {
 }
 
 func TestDocumentsRealRendererCatchesBrokenRoadmapLinkAndChangedTarget(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	target := filepath.Join(f.repo, "docs", "tillr", "target.md")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -301,6 +396,7 @@ func TestDocumentsRealRendererCatchesBrokenRoadmapLinkAndChangedTarget(t *testin
 }
 
 func TestDocumentsRoadmapDoesNotRememberMutableSymlinkTarget(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	target := filepath.Join(t.TempDir(), "target.md")
 	if err := os.WriteFile(target, []byte("# Target\n\n## Live\n"), 0o644); err != nil {
@@ -330,6 +426,7 @@ func TestDocumentsRoadmapDoesNotRememberMutableSymlinkTarget(t *testing.T) {
 }
 
 func TestDocumentsRealRendererCatchesHeaderOnlyInvalidFrontmatter(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	f.roadmap("---\ntitle: [\n---\n")
 	code, out, errOut := f.check("documents", "", "")
@@ -339,6 +436,7 @@ func TestDocumentsRealRendererCatchesHeaderOnlyInvalidFrontmatter(t *testing.T) 
 }
 
 func TestDocumentsRealRendererInvalidatesIndentedAndTabbedHeadingLinks(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	for _, prefix := range []string{"  ### ", "###\t"} {
 		text := "# Roadmap\n\n## First\n\n[Hidden](#hidden).\n\n## Second\n\n" + prefix + "Hidden\n"
@@ -355,6 +453,7 @@ func TestDocumentsRealRendererInvalidatesIndentedAndTabbedHeadingLinks(t *testin
 }
 
 func TestDocumentsRealRendererDoesNotSplitCrossSectionMath(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	f.roadmap("# Roadmap\n\n## First\n\n$$\nx\n## Second\ny\n$$\n")
 	code, out, errOut := f.check("documents", "", "")
@@ -364,6 +463,7 @@ func TestDocumentsRealRendererDoesNotSplitCrossSectionMath(t *testing.T) {
 }
 
 func TestDocumentsRealRendererInvalidatesSelfLineLinksWhenPageLengthChanges(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	text := "# Roadmap\n\n## First\n\n[Tail](#L25).\n\n## Second\n\n" + strings.Repeat("Padding.\n\n", 15)
 	f.roadmap(text)
@@ -378,6 +478,7 @@ func TestDocumentsRealRendererInvalidatesSelfLineLinksWhenPageLengthChanges(t *t
 }
 
 func TestDocumentsRealRendererInvalidatesHeaderOnlyDependencyTargets(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, false)
 	target := filepath.Join(f.repo, "docs", "design", "target.md")
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -403,6 +504,7 @@ func TestDocumentsRealRendererInvalidatesHeaderOnlyDependencyTargets(t *testing.
 }
 
 func TestChangeRequiresBaseAndAncestor(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Future\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -426,6 +528,7 @@ func TestChangeRequiresBaseAndAncestor(t *testing.T) {
 }
 
 func TestFileSizeAddedRefusalAndTreeDebt(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	giant := filepath.Join(f.repo, "tools", "giant.ts")
 	if err := os.WriteFile(giant, []byte(strings.Repeat("line\n", 3001)), 0o644); err != nil {
@@ -446,6 +549,7 @@ func TestFileSizeAddedRefusalAndTreeDebt(t *testing.T) {
 }
 
 func TestCitationsMarkersFencesAndUpstreamPins(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	f.git("checkout", "-qb", "lane-only")
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Side\n"), 0o644); err != nil {
@@ -482,6 +586,7 @@ func TestCitationsMarkersFencesAndUpstreamPins(t *testing.T) {
 }
 
 func TestCommitIdentityPolicyForEachRole(t *testing.T) {
+	t.Parallel()
 	_, id := loadTestContext(t)
 	personal, professional := id[0], id[1]
 	unrelated := [2]string{"Fixture", "fixture@example.invalid"}
@@ -547,6 +652,7 @@ func TestCommitIdentityPolicyForEachRole(t *testing.T) {
 }
 
 func TestCommitIdentityLocalAndWorktreeOverridesRefused(t *testing.T) {
+	t.Parallel()
 	_, id := loadTestContext(t)
 	personal := id[0]
 	f := newChangeFixture(t, true)
@@ -570,6 +676,7 @@ func TestCommitIdentityLocalAndWorktreeOverridesRefused(t *testing.T) {
 }
 
 func TestCommitIdentityUnreadableIsCouldNotJudge(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	actualGit, err := exec.LookPath("git")
 	if err != nil {
@@ -587,6 +694,7 @@ func TestCommitIdentityUnreadableIsCouldNotJudge(t *testing.T) {
 }
 
 func TestDocumentsRendererFindingsAndUnavailableToolDistinct(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Changed\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -612,6 +720,7 @@ func TestDocumentsRendererFindingsAndUnavailableToolDistinct(t *testing.T) {
 }
 
 func TestDocumentsUnchangedPassIsRemembered(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "other.md"), []byte("# Other\n\n## Target\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -647,6 +756,7 @@ func TestDocumentsUnchangedPassIsRemembered(t *testing.T) {
 }
 
 func TestDocumentsChangedOrChangedTargetRenderedAgain(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "other.md"), []byte("# Other\n\n## Target\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -675,6 +785,7 @@ func TestDocumentsChangedOrChangedTargetRenderedAgain(t *testing.T) {
 }
 
 func TestDocumentsRememberedFailNeverReusedAsPass(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nBroken.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -699,6 +810,7 @@ func TestDocumentsRememberedFailNeverReusedAsPass(t *testing.T) {
 }
 
 func TestDocumentsPassFromAnotherRendererVersionJudgedAgain(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nEdited.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -723,6 +835,7 @@ func TestDocumentsPassFromAnotherRendererVersionJudgedAgain(t *testing.T) {
 }
 
 func TestDocumentsReportWithoutVersionRemembersNothing(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nEdited.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -740,6 +853,7 @@ func TestDocumentsReportWithoutVersionRemembersNothing(t *testing.T) {
 }
 
 func TestDocumentsFailingRunRemembersOnlyWhatItJudged(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	for name, body := range map[string]string{
 		"other.md":  "# Other\n",
@@ -770,6 +884,7 @@ func TestDocumentsFailingRunRemembersOnlyWhatItJudged(t *testing.T) {
 }
 
 func TestDocumentsFailingRunAttributesFindingsBeforeRemembering(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Fixture\n\nEdited.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -794,6 +909,7 @@ func TestDocumentsFailingRunAttributesFindingsBeforeRemembering(t *testing.T) {
 }
 
 func TestDocumentsPassRestingOnWorkingTreeNotRemembered(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, ".gitignore"), []byte("scratch/\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -855,15 +971,34 @@ func TestDocumentsPassRestingOnWorkingTreeNotRemembered(t *testing.T) {
 	}
 }
 
+var (
+	tillrGateBuildOnce sync.Once
+	tillrGateBinPath   string
+	tillrGateBuildErr  error
+)
+
 func buildTillrGateForTest(t *testing.T, root string) string {
 	t.Helper()
-	runner := filepath.Join(t.TempDir(), "tillr-gate")
-	cmd := exec.Command("go", "build", "-o", runner, ".")
-	cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-gate: %v: %s", err, out)
+	tillrGateBuildOnce.Do(func() {
+		var dir string
+		dir, tillrGateBuildErr = os.MkdirTemp("", "tillr-gate-test-*")
+		if tillrGateBuildErr != nil {
+			return
+		}
+		registerTestBinDir(dir)
+		runner := filepath.Join(dir, "tillr-gate")
+		cmd := exec.Command("go", "build", "-ldflags=-s -w", "-o", runner, ".")
+		cmd.Dir = filepath.Join(root, "tools", "tillr-gate")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			tillrGateBuildErr = fmt.Errorf("build tillr-gate: %w: %s", err, out)
+			return
+		}
+		tillrGateBinPath = runner
+	})
+	if tillrGateBuildErr != nil {
+		t.Fatal(tillrGateBuildErr)
 	}
-	return runner
+	return tillrGateBinPath
 }
 
 func copyChecksAndStubTree(t *testing.T, root, repo, gateBin string) {
@@ -915,6 +1050,7 @@ func copyChecksAndStubTree(t *testing.T, root, repo, gateBin string) {
 }
 
 func TestChangeMarkdownOnlyRemembersGoBuildWithoutStartingCompile(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1013,6 +1149,7 @@ func jsonQuote(s string) string {
 }
 
 func TestChangeWorktreeSelectsOwnDefaultDeclarations(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1054,6 +1191,7 @@ func TestChangeWorktreeSelectsOwnDefaultDeclarations(t *testing.T) {
 }
 
 func TestChangeMarkdownRunsAllDeclaredChecksAgainstCallerBase(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1101,6 +1239,7 @@ func TestChangeMarkdownRunsAllDeclaredChecksAgainstCallerBase(t *testing.T) {
 }
 
 func TestChangeIdentityRangeMissingDeployedAndOutranks(t *testing.T) {
+	t.Parallel()
 	root, id := loadTestContext(t)
 	personal, professional := id[0], id[1]
 	unrelated := [2]string{"Fixture", "fixture@example.invalid"}
@@ -1164,6 +1303,7 @@ func TestChangeIdentityRangeMissingDeployedAndOutranks(t *testing.T) {
 }
 
 func TestDocumentsUnavailableRendererIsNotRejection(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1192,6 +1332,7 @@ func TestDocumentsUnavailableRendererIsNotRejection(t *testing.T) {
 }
 
 func TestChangeAdapterRecordsCompleteFastInventoryIncludingSkips(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1254,6 +1395,7 @@ func TestChangeAdapterRecordsCompleteFastInventoryIncludingSkips(t *testing.T) {
 }
 
 func TestChangeRealFormatDeclarationsExecuteOnCleanTree(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1304,6 +1446,7 @@ func TestChangeRealFormatDeclarationsExecuteOnCleanTree(t *testing.T) {
 }
 
 func TestChangeLoopProgramVerdictAndRendererUnavailable(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -1334,6 +1477,7 @@ func TestChangeLoopProgramVerdictAndRendererUnavailable(t *testing.T) {
 }
 
 func TestChangeLoopProgramKeepsVerdictOfSlowTreeCheck(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Changed\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1370,6 +1514,7 @@ func TestChangeLoopProgramKeepsVerdictOfSlowTreeCheck(t *testing.T) {
 }
 
 func TestChangeLoopProgramWarmsTrimmedGoCacheOnceOutsideCeilings(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte("# Changed\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -1410,6 +1555,7 @@ func TestChangeLoopProgramWarmsTrimmedGoCacheOnceOutsideCeilings(t *testing.T) {
 }
 
 func TestChangeGoModuleAdditionAndRemovalSelectInventoryChecksInCandidateGate(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
@@ -1686,6 +1832,7 @@ func validWatchRecordDoc(dependsOnYAML string) string {
 }
 
 func TestDocumentsWatchDecisionRecordClause1Anchors(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	mainPath := "docs/design/tillr-watch.md"
 
@@ -1757,6 +1904,7 @@ func TestDocumentsWatchDecisionRecordClause1Anchors(t *testing.T) {
 }
 
 func TestDocumentsWatchDecisionRecordClause2MixedEdits(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	mainPath := "docs/design/tillr-watch.md"
 	existingRec := "docs/design/tillr-watch/existing.md"
@@ -1825,6 +1973,7 @@ func TestDocumentsWatchDecisionRecordClause2MixedEdits(t *testing.T) {
 }
 
 func TestDocumentsWatchDecisionRecordClause3DependsOn(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	writeFixtureFile(t, f.repo, "docs/design/tillr-watch.md", "# Watch\n")
 	base := f.commit()
@@ -1866,6 +2015,7 @@ func TestDocumentsWatchDecisionRecordClause3DependsOn(t *testing.T) {
 }
 
 func TestDocumentsWatchDecisionRecordMultiViolationDegenerateAndCacheProof(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	mainPath := "docs/design/tillr-watch.md"
 	existingRec := "docs/design/tillr-watch/existing.md"
@@ -1933,7 +2083,8 @@ func TestDocumentsWatchDecisionRecordMultiViolationDegenerateAndCacheProof(t *te
 	}
 }
 
-func TestChangeGateSuitesRunPreMergeOnGateEditsOutsideFastBudget(t *testing.T) {
+func TestChangeSuitesRunPreMergeOnGateEditsOutsideFastBudget(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	checksDir := filepath.Join(root, "tools", "gate", "checks")
@@ -1982,6 +2133,7 @@ func TestChangeGateSuitesRunPreMergeOnGateEditsOutsideFastBudget(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newChangeFixture(t, true)
 			markerFile := filepath.Join(f.repo, ".suite-markers")
 			dstChecks := filepath.Join(f.repo, "tools", "gate", "checks")
@@ -2058,6 +2210,7 @@ func TestChangeGateSuitesRunPreMergeOnGateEditsOutsideFastBudget(t *testing.T) {
 }
 
 func TestChangeLandingGateRefusesBrokenGateAdapterBeforeMerge(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	runner := buildTillrGateForTest(t, root)
 	f := newChangeFixture(t, true)
@@ -2133,6 +2286,7 @@ func TestChangeLandingGateRefusesBrokenGateAdapterBeforeMerge(t *testing.T) {
 }
 
 func TestDocumentsUnroutedQuestionRefusedUntilRoadmapLinksIt(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	f := newChangeFixture(t, false)
 	rawCfg, err := os.ReadFile(filepath.Join(root, ".vantage.toml"))
@@ -2165,6 +2319,7 @@ func TestDocumentsUnroutedQuestionRefusedUntilRoadmapLinksIt(t *testing.T) {
 }
 
 func TestDocumentsUnroutedBacklogAllowedAndCannotGrow(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	f := newChangeFixture(t, false)
 	rawCfg, err := os.ReadFile(filepath.Join(root, ".vantage.toml"))
@@ -2213,6 +2368,7 @@ func TestDocumentsUnroutedBacklogAllowedAndCannotGrow(t *testing.T) {
 }
 
 func TestDocumentsDesignWorkflowPromptsRequireRoadmapLinkWithoutPriority(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	cases := []struct {
 		file    string
@@ -2255,6 +2411,7 @@ func TestDocumentsDesignWorkflowPromptsRequireRoadmapLinkWithoutPriority(t *test
 }
 
 func TestDocumentsPlanningIndexExcludesScratch(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
 	f := newChangeFixture(t, false)
 	rawCfg, err := os.ReadFile(filepath.Join(root, ".vantage.toml"))
@@ -2317,6 +2474,7 @@ func (f *changeFixture) provenanceDoc(text string) string {
 const provenanceLedgerHead = "# Fixture\n\n## Decision Ledger\n\n| ID | Ruling / Decision | Date |\n| :--- | :--- | :--- |\n"
 
 func TestProvenanceCheckLedgerRows(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	for _, tc := range []struct {
 		name string
@@ -2350,6 +2508,7 @@ func TestProvenanceCheckLedgerRows(t *testing.T) {
 }
 
 func TestProvenanceCheckFencedAndUnchangedLinesPass(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	bad := "| OQ-1 | **Owner ruling:** yes. | 2026-11-20 |\n"
 	f.provenanceDoc(provenanceLedgerHead + bad)
@@ -2365,6 +2524,7 @@ func TestProvenanceCheckFencedAndUnchangedLinesPass(t *testing.T) {
 }
 
 func TestProvenanceCheckOutsideDocsIsIgnored(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	base := f.git("rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(f.repo, "README.md"), []byte(provenanceLedgerHead+"| OQ-1 | **Owner ruling:** yes. | |\n"), 0o644); err != nil {
@@ -2381,6 +2541,7 @@ const provenanceQuestionDoc = "# Fixture\n\n## 2. Questions\n\n" +
 	"2. **OQ-B: Second?**\n\n   <!-- vantage: question id=OQ-B leaning=\"A\" -->\n\n   **Answer:**\n\n   > _(empty — fill in when decided)_\n\n"
 
 func TestProvenanceCheckQuestionClosure(t *testing.T) {
+	t.Parallel()
 	ledger := func(rows string) string {
 		return "\n## Decision Ledger\n\n| ID | Ruling | Date |\n| :--- | :--- | :--- |\n" + rows
 	}
@@ -2406,6 +2567,7 @@ func TestProvenanceCheckQuestionClosure(t *testing.T) {
 		{"unchanged questions", provenanceQuestionDoc + "\nExtra line.\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newChangeFixture(t, true)
 			f.provenanceDoc(provenanceQuestionDoc)
 			base := f.git("rev-parse", "HEAD")
@@ -2422,6 +2584,7 @@ func TestProvenanceCheckQuestionClosure(t *testing.T) {
 }
 
 func TestProvenanceCheckFencedDirectiveIsASpecimen(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	spec := "# Fixture\n\n```\n<!-- vantage: question id=OQ-S leaning=\"A\" -->\n```\n"
 	f.provenanceDoc(spec)
@@ -2433,6 +2596,7 @@ func TestProvenanceCheckFencedDirectiveIsASpecimen(t *testing.T) {
 }
 
 func TestProvenanceCheckDesignerDecisionsDisclosed(t *testing.T) {
+	t.Parallel()
 	ledger := "\n## Decision Ledger\n\n| ID | Ruling | Date |\n| :--- | :--- | :--- |\n| D-1 | Designer's decision: x. | 2026-11-20 |\n| D-2 | Designer decision: y. | 2026-11-20 |\n"
 	for _, tc := range []struct {
 		name string
@@ -2453,6 +2617,7 @@ func TestProvenanceCheckDesignerDecisionsDisclosed(t *testing.T) {
 		{"no designer rows", "# Fixture\n\n**Needs your ruling:** None.\n\n## Decision Ledger\n\n| ID | Ruling |\n| :--- | :--- |\n| D-1 | Done. |\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newChangeFixture(t, true)
 			base := f.git("rev-parse", "HEAD")
 			f.provenanceDoc(tc.doc)
@@ -2468,6 +2633,7 @@ func TestProvenanceCheckDesignerDecisionsDisclosed(t *testing.T) {
 }
 
 func TestProvenanceCheckPreExistingNeedsLineIsNotJudged(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	ledger := "\n## Decision Ledger\n\n| ID | Ruling |\n| :--- | :--- |\n| D-1 | Designer's decision: x. |\n"
 	f.provenanceDoc("# Fixture\n\n**Needs your ruling:** None.\n" + ledger)
@@ -2479,6 +2645,7 @@ func TestProvenanceCheckPreExistingNeedsLineIsNotJudged(t *testing.T) {
 }
 
 func TestDocumentsProseHoldInDecidedDocs(t *testing.T) {
+	t.Parallel()
 	const remedy = "convert the proposal to a question directive and set stage: DESIGN"
 	const docPath = "docs/design/sample.md"
 	cases := []struct {
@@ -2524,6 +2691,7 @@ func TestDocumentsProseHoldInDecidedDocs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newChangeFixture(t, true)
 			base := f.git("rev-parse", "HEAD")
 			writeFixtureFile(t, f.repo, docPath, tc.body)

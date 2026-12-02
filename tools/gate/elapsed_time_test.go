@@ -11,6 +11,7 @@ import (
 )
 
 func TestElapsedTimeDetectsGoJsPyAndIgnoresDeclaredOrNonTest(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	goTest := "package pkg\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestTiming(t *testing.T) {\n\tbegan := time.Now()\n\twaited := time.Since(began)\n\tbound := time.Second\n\tif waited > bound {\n\t\tt.Fatal(waited)\n\t}\n}\n"
 	if err := os.MkdirAll(filepath.Join(f.repo, "pkg"), 0o755); err != nil {
@@ -57,6 +58,7 @@ func TestElapsedTimeDetectsGoJsPyAndIgnoresDeclaredOrNonTest(t *testing.T) {
 }
 
 func TestElapsedTimeScopesToChangedTestsAndValidatesDeclarations(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.MkdirAll(filepath.Join(f.repo, "pkg"), 0o755); err != nil {
 		t.Fatal(err)
@@ -153,13 +155,9 @@ func TestElapsedTimeScopesToChangedTestsAndValidatesDeclarations(t *testing.T) {
 }
 
 func TestElapsedTimeCandidateAssertionRefusedAndDeclaredPasses(t *testing.T) {
+	t.Parallel()
 	root, _ := loadTestContext(t)
-	runner := filepath.Join(t.TempDir(), "tillr-gate")
-	build := exec.Command("go", "build", "-o", runner, ".")
-	build.Dir = filepath.Join(root, "tools", "tillr-gate")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build tillr-gate: %v: %s", err, out)
-	}
+	runner := buildTillrGateForTest(t, root)
 
 	f := newChangeFixture(t, true)
 	copyChecksAndStubTree(t, root, f.repo, f.gateBin)
@@ -238,6 +236,7 @@ func TestElapsedTimeCandidateAssertionRefusedAndDeclaredPasses(t *testing.T) {
 }
 
 func TestElapsedTimeRefusesShortPositiveDeadlinesAndAllowsWaitsAndGuards(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.MkdirAll(filepath.Join(f.repo, "pkg"), 0o755); err != nil {
 		t.Fatal(err)
@@ -369,6 +368,7 @@ func TestElapsedTimeRefusesShortPositiveDeadlinesAndAllowsWaitsAndGuards(t *test
 }
 
 func TestElapsedTimeRefusesShortPollingDeadlinesAndAllowsNonPollingWaits(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.MkdirAll(filepath.Join(f.repo, "pkg"), 0o755); err != nil {
 		t.Fatal(err)
@@ -493,6 +493,7 @@ func TestElapsedTimeRefusesShortPollingDeadlinesAndAllowsNonPollingWaits(t *test
 }
 
 func TestElapsedTimeReportsMalformedBaseDeclarations(t *testing.T) {
+	t.Parallel()
 	f := newChangeFixture(t, true)
 	if err := os.MkdirAll(filepath.Join(f.repo, "tools"), 0o755); err != nil {
 		t.Fatal(err)

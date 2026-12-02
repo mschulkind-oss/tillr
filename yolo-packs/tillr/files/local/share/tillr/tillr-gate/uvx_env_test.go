@@ -49,6 +49,42 @@ func TestCheckEnvStripsUvxUnlessDeclaredInTools(t *testing.T) {
 	})
 }
 
+func TestCheckEnvBypassesGitShim(t *testing.T) {
+	shimDir := t.TempDir()
+	realDir := t.TempDir()
+	shimGit := filepath.Join(shimDir, "git")
+	realGit := filepath.Join(realDir, "git")
+	if err := os.WriteFile(shimGit, []byte("#!/bin/sh\n_yg_tool=git\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(realGit, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", shimDir+string(os.PathListSeparator)+realDir)
+	t.Setenv("GOCACHE", t.TempDir())
+
+	env := shards.EnvSliceToMap(checkEnv(PlanCheck{
+		CheckID: "go-test-example",
+		Tools:   []string{"sh", "go", "git"},
+	}))
+	t.Setenv("PATH", env["PATH"])
+	got, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("expected real git on check PATH: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(got)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", got, err)
+	}
+	wantReal, err := filepath.EvalSymlinks(realGit)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", realGit, err)
+	}
+	if resolved != wantReal {
+		t.Fatalf("expected git shim bypassed to %q, got %q (resolved %q)", wantReal, got, resolved)
+	}
+}
+
 func TestRunReportsToolNotDeclaredWhenStrippedToolOmittedAndRunsWhenDeclared(t *testing.T) {
 	binDir := t.TempDir()
 	uvxPath := filepath.Join(binDir, "uvx")
