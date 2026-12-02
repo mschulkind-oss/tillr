@@ -176,6 +176,8 @@ exit 0
 		adapterPath: adapterAbs,
 		storePath:   f.storePath,
 	}
+	var report syncBuffer
+	l.cfg.Report = &report
 	l.cfg.Steps = steps
 	l.cfg.ExitWhenDrained = true
 	l.cfg.StorePollInterval = 25 * time.Millisecond
@@ -213,15 +215,9 @@ exit 0
 		}
 	}
 
-	// While the roll is in progress, wait until the loop has planned against the active roll.
+	// While the roll is in progress, wait until the loop has held item-b-after behind the active roll.
 	for {
-		held := false
-		for _, p := range mustPlan(t, l) {
-			if p.decision.ItemID == "item-b-after" && p.decision.Action == ActionHold {
-				held = true
-			}
-		}
-		if held {
+		if strings.Contains(report.String(), "waiting for the restart: item-b-after") {
 			break
 		}
 		select {
@@ -230,7 +226,7 @@ exit 0
 		case <-poll.C:
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for item-b-after to be held during roll")
+			t.Fatalf("timed out waiting for item-b-after to be held during roll; report:\n%s", report.String())
 		}
 	}
 	if got := steps.countFor("item-b-after"); got != 0 {
