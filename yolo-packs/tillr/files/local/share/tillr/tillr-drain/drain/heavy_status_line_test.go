@@ -13,7 +13,11 @@ func TestHeavyStatusLineShowsGreenCommitAndProofAge(t *testing.T) {
 		t.Fatal(line)
 	}
 	status.GreenProvedAt = time.Time{}
-	if line := heavyStatusLine(status); !strings.Contains(line, "proved_age=unknown") {
+	if line := heavyStatusLine(status); !strings.Contains(line, "proved_age=unknown") || !strings.Contains(line, "disabled=0") {
+		t.Fatal(line)
+	}
+	status.DisabledCount = 3
+	if line := heavyStatusLine(status); !strings.Contains(line, "disabled=3") {
 		t.Fatal(line)
 	}
 }

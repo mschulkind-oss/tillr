@@ -648,7 +648,6 @@ type Loop struct {
 	extRollAction               landingAction
 	lastHeavyStatus             string // pass-owned status; cap zero still reports distance from green
 	restartMu                   sync.Mutex
-	flakySweepMu                sync.Mutex
 	restartReplaced             atomic.Bool
 	stopInheritedReaper         func()
 	restartMechanical           sync.RWMutex
@@ -4878,7 +4877,6 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 	}
 	defer finishPostGate()
-	l.sweepDisabledMarkers(ctx)
 	if err != nil {
 		var judgmentErr *gateJudgmentRecordError
 		if ctx.Err() != nil || errors.As(err, &judgmentErr) {
@@ -5435,9 +5433,6 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		return l.completeItem(txCtx, candidate)
 	}); err != nil {
 		return "", false, err
-	}
-	if IsFlakyRepairItem(candidate.ItemID) {
-		l.sweepDisabledMarkers(context.WithoutCancel(ctx))
 	}
 	if IsTrunkFixer(candidate.ItemID) && l.cfg.Root != "" {
 		repaired := landed.TrunkAfter

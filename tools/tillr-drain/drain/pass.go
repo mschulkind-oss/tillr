@@ -1688,7 +1688,7 @@ func (l *Loop) passPlansMode(ctx context.Context, at time.Time, generation *stri
 	}
 
 	if !l.nonLanding {
-		l.sweepDisabledMarkers(ctx)
+		l.migrateDisabledMarkers(ctx)
 	}
 	if err := l.refreshQuotas(ctx); err != nil {
 		return nil, nil, err

@@ -145,3 +145,54 @@ func TestReadStatusReportsLiveRunningProofOnlyWhileLocked(t *testing.T) {
 		t.Fatalf("locked status = %+v, want running proving %s", status, tip[:12])
 	}
 }
+
+func TestReadStatusPopulatesDisabledCount(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	for _, args := range [][]string{
+		{"init", "-b", "main"},
+		{"config", "user.name", "Test"},
+		{"config", "user.email", "test@example.com"},
+		{"commit", "--allow-empty", "-m", "init"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+
+	status, err := ReadStatus(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.DisabledCount != 0 {
+		t.Fatalf("DisabledCount without file = %d, want 0", status.DisabledCount)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, ".tillr.toml"), []byte("[gate]\ndisabled_tests = \"tools/gate/disabled-tests.json\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "tools", "gate"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tools", "gate", "disabled-tests.json"), []byte(`{"version":1,"disabled":[{"selector":"fast-sample","source":"hand"},{"selector":"go-test:tools/m:example.com/m:TestA","source":"trunk-proof"}]}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"add", "."},
+		{"commit", "-m", "add disabled tests"},
+	} {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+
+	status, err = ReadStatus(ctx, root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.DisabledCount != 2 {
+		t.Fatalf("DisabledCount = %d, want 2", status.DisabledCount)
+	}
+}

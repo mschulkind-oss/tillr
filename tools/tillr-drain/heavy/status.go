@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
 	"os"
@@ -153,6 +154,7 @@ type HeavyStatus struct {
 	FailingChecks     []HeavyCheck            `json:"failing_checks"`
 	UnavailableChecks []HeavyCheck            `json:"unavailable_checks"`
 	Overruns          []HeavyCheck            `json:"overruns"`
+	DisabledCount     int                     `json:"disabled_count"`
 	Watermarks        []CheckWatermarkSummary `json:"watermarks,omitempty"`
 	Result            string                  `json:"result"`
 	Detail            string                  `json:"detail,omitempty"`
@@ -323,6 +325,7 @@ func ReadStatusForBranch(ctx context.Context, root, storePath, trunkBranch strin
 	if err != nil {
 		return status, err
 	}
+	status.DisabledCount = readDisabledCount(ctx, root, status.TipCommit)
 	head, err := GitOutput(ctx, root, "rev-parse", "HEAD")
 	if err != nil {
 		return status, err
@@ -492,4 +495,42 @@ func rewriteLine(ctx context.Context, storePath string) (string, error) {
 		return err
 	})
 	return line, err
+}
+
+func readDisabledCount(ctx context.Context, root, tipCommit string) int {
+	if root == "" {
+		return 0
+	}
+	if tipCommit == "" {
+		cfg, err := settings.Read(root)
+		if err != nil {
+			return 0
+		}
+		list, err := disabledtests.Load(filepath.Join(root, filepath.FromSlash(cfg.DisabledTestsPath())))
+		if err != nil {
+			return 0
+		}
+		return len(list.Disabled)
+	}
+	relPath := (settings.Settings{}).DisabledTestsPath()
+	if toml, err := GitOutput(ctx, root, "show", tipCommit+":.tillr.toml"); err == nil {
+		if dir, derr := os.MkdirTemp("", "heavy-status-cfg-"); derr == nil {
+			defer os.RemoveAll(dir)
+			if os.WriteFile(filepath.Join(dir, ".tillr.toml"), []byte(toml), 0o644) == nil {
+				if cfg, rerr := settings.Read(dir); rerr == nil {
+					relPath = cfg.DisabledTestsPath()
+				}
+			}
+		}
+	}
+	cmd := gitCommandContext(ctx, root, "show", tipCommit+":"+filepath.ToSlash(relPath))
+	raw, err := cmd.Output()
+	if err != nil {
+		return 0
+	}
+	list, err := disabledtests.Parse(raw)
+	if err != nil {
+		return 0
+	}
+	return len(list.Disabled)
 }

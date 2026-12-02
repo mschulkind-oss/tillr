@@ -84,9 +84,7 @@ func (l *Loop) startHeavy(ctx context.Context, tip string) error {
 			requested := l.heavyWanted
 			l.heavyMu.Unlock()
 			runner := HeavyRunner{Root: l.cfg.Root, Store: l.cfg.Store, Work: filepath.Join(l.cfg.LaneRoot, ".rolling", "worktree"), Trunk: l.trunkRef(), Judge: func(jctx context.Context, dir, only string) ([]HeavyCheck, error) {
-				checks, err := step.JudgeHeavy(jctx, dir, only)
-				l.sweepDisabledMarkers(jctx)
-				return checks, err
+				return step.JudgeHeavy(jctx, dir, only)
 			}, OnUnrecorded: func(uctx context.Context, sha string) {
 				l.recordUnrecordedTrunkCommit(uctx, sha)
 			}, Report: func(run HeavyRun) {
@@ -287,6 +285,13 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 	if run.Result == "green" {
 		l.offerGreenAdvance(ctx, run.TipSHA)
 	}
+	if disabled := disabledByRun(run); len(disabled) > 0 {
+		selectors := make([]string, 0, len(disabled))
+		for _, d := range disabled {
+			selectors = append(selectors, d.Selector)
+		}
+		l.reportf("loop: heavy %s disabled tests=%s\n", shortSHA(run.TipSHA), strings.Join(selectors, ","))
+	}
 	if len(run.ReusedChecks) > 0 {
 		l.reportf("loop: heavy %s reused checks=%s\n", shortSHA(run.TipSHA), strings.Join(run.ReusedChecks, ","))
 	}
@@ -429,7 +434,7 @@ func (l *Loop) heavyInFlight() bool {
 	return l.heavyRunning
 }
 func heavyStatusLine(status HeavyStatus) string {
-	return fmt.Sprintf("green=%s proved_age=%s landings_since=%d heavy=%s unavailable=%s failing=%s", shortSHA(status.GreenCommit), heavy.ProofAge(status, time.Now()), status.LandingsSince, status.Result, strings.Join(heavyIDs(status.UnavailableChecks), ","), strings.Join(heavyIDs(status.FailingChecks), ","))
+	return fmt.Sprintf("green=%s proved_age=%s landings_since=%d heavy=%s unavailable=%s failing=%s disabled=%d", shortSHA(status.GreenCommit), heavy.ProofAge(status, time.Now()), status.LandingsSince, status.Result, strings.Join(heavyIDs(status.UnavailableChecks), ","), strings.Join(heavyIDs(status.FailingChecks), ","), status.DisabledCount)
 }
 func heavyIDs(checks []HeavyCheck) []string {
 	ids := []string{}
@@ -1097,7 +1102,7 @@ func (l *Loop) runTrunkProofStep(ctx context.Context, result *LoopResult, startu
 	l.actors.TrunkProof.Runs.Add(1)
 
 	if !l.nonLanding {
-		l.sweepDisabledMarkers(ctx)
+		l.migrateDisabledMarkers(ctx)
 	}
 	if err := l.observeTrunkCoreWorktree(ctx); err != nil {
 		l.reportf("loop: could not record trunk core.worktree observation: %v\n", err)
