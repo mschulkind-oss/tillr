@@ -443,12 +443,13 @@ person who did not need to be asked.
   [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
 
 - **Cutting trunk-conflict cost: stale bases, post-verify repair, pre-gate checks, and shared documents**
-  ([design](../design/tillr-trunk-conflict-cost.md)). Settled under designer's decisions
+  ([design](../design/tillr-trunk-conflict-cost.md),
+  [build plan](../design/tillr-trunk-conflict-cost-plan.md)). Settled under designer's decisions
   [`D-TCC1`](../design/tillr-trunk-conflict-cost.md#D-TCC1) through
   [`D-TCC4`](../design/tillr-trunk-conflict-cost.md#D-TCC4) from an operator request (which the
-  owner may overturn). Slices `TCC-B1` through `TCC-B3` wait on no open question; structural splits
-  of [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
-  (`TCC-B4`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
+  owner may overturn). Tasks `tcc1` and `tcc2` wait on no open question; structural splits of
+  [`docs/tillr/roadmap.md`](./roadmap.md) and [`docs/reference/gate.md`](../reference/gate.md)
+  (`tcc3`) wait on [`OQ-TCC1`](../design/tillr-trunk-conflict-cost.md#OQ-TCC1) (alongside
   [`OQ-CAR1`](../design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1) for
   [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
 
