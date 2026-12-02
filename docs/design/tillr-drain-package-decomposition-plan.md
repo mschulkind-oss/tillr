@@ -21,7 +21,7 @@ depends-on:
 
 **Status:** 2026-12-01. Companion implementation plan for [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md). Waves 1–4 (`E01`–`E07`) and `e09`, `e10`, `e12` are built on `main`, and `E21` (`internal/startfast`) was superseded in `1827b94d`. [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) is settled as **Option A** (all extracted `tools/tillr-drain/internal/*` packages run in pre-merge `go-affected`; `DeferredProofPackages` keeps only `tillr-drain/drain`), unblocking [`e08`](#task-e08-extract-internalsteps), [`e18`](#task-e18-extract-internalheavyproof), [`e19`](#task-e19-extract-internalremotepush), [`e23`](#task-e23-apply-deferredproofpackages-policy-and-graduate-the-design), and all downstream tasks.
 
-**Design stamped at:** `797d473281c95764451b1a7f9e91bcfb8e97e7c7`
+**Design stamped at:** `1027209b61660d5a834fa029ac9a4d59a1e854c5`
 
 **Owner rulings vs. designer decisions.** Inherited owner rulings live in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) ([`R-DPD1`](./tillr-drain-package-decomposition.md#R-DPD1), [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) Option A), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR47`](../reference/gate.md#D-GR47), [`D-GR54`](../reference/gate.md#D-GR54), [`D-FG1`](../reference/gate.md#D-FG1)), [`fast-gate-tillr-drain-options.md`](../reference/fast-gate-tillr-drain-options.md) ([`OQ-DFG1`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1) Option C), and [`landing-principles.md`](./landing-principles.md). Every concrete package boundary, integer layer assignment, file split, wave edge, and criterion in [`D-DPD1`](./tillr-drain-package-decomposition.md#D-DPD1)–[`D-DPD14`](./tillr-drain-package-decomposition.md#D-DPD14), [`D-DPD16`](./tillr-drain-package-decomposition.md#D-DPD16)–[`D-DPD17`](./tillr-drain-package-decomposition.md#D-DPD17), and this companion plan is a **designer's decision that the owner may overturn**.
 
@@ -168,13 +168,14 @@ Implement `E13` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - Move the `10` loop-free whole test files (`brief_ending_test.go`, `brief_worker_text_test.go`, `fence_test.go`, `fork_leftover_test.go`, `fork_safety_test.go`, `gate_refusal_detail_test.go`, `install_defaults_test.go`, `patch_moves_test.go`, `plain_stage_refusal_test.go`, `stage_questions_context_test.go`; `20` `Test*` functions) to `tools/tillr-drain/internal/stager/`, keeping `fork_test.go`, `heartbeat_busy_test.go`, `stage_conflict_brief_test.go`, and `startup_owner_test.go` in `tools/tillr-drain/drain/`.
 - Update `fork_drift.go` path and symbol entries across all three `classification_scan_test.go` files.
 
+- **Creates:** `tools/tillr-drain/internal/stager/`
 - **Seat:** `build`
 - **After:** `e11`
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/stager && go -C tools/tillr-drain test ./drain -run '^TestClassification' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/stager` compiles and passes all `10` moved test files (`20` `Test*` functions) at `// tillr-arch: layer=6` with zero `drain` or `flowgraph` imports, and `drain/stager_bridge.go` passes `TestArchitecture`.
-  - **c2:** All three `classification_scan_test.go` suites pass for `internal/stager/fork_drift.go`, zero `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
+  - **c2:** All three `classification_scan_test.go` suites pass for `tools/tillr-drain/internal/stager/fork_drift.go`, zero `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
 
 ### Task e14: Extract internal/flowgraph
 
@@ -219,7 +220,7 @@ Implement `E16` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/fixerloop && go -C tools/tillr-drain test ./drain -run '^TestClassification' && go -C tools/tillr-gate test . -run '^TestClassification' && go -C tools/gate test . -run '^TestClassification'`
 - **Criteria:**
   - **c1:** `tools/tillr-drain/internal/fixerloop` compiles and passes its unit tests at `// tillr-arch: layer=8` with zero `drain` or `judgesettle` imports and zero shared files with `e15`, and `drain/fixerloop_bridge.go` passes `TestArchitecture`.
-  - **c2:** All three `classification_scan_test.go` suites pass for `internal/fixerloop/fixer_gate.go` and `internal/fixerloop/fixer_resolve.go`, zero existing `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
+  - **c2:** All three `classification_scan_test.go` suites pass for `tools/tillr-drain/internal/fixerloop/fixer_gate.go` and `tools/tillr-drain/internal/fixerloop/fixer_resolve.go`, zero existing `Test*` functions are dropped across `tools/tillr-drain/...`, and `just format` + `just pack-sync` are clean.
 
 ### Task e17: Extract internal/trunkland
 
@@ -288,7 +289,7 @@ Implement `E19` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 Implement `E22` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-extraction-queue-items-e01e22) item 22, [`D-DPD4`](./tillr-drain-package-decomposition.md#D-DPD4), [`D-DPD8`](./tillr-drain-package-decomposition.md#D-DPD8), and [`D-DPD16`](./tillr-drain-package-decomposition.md#D-DPD16)) by extracting `tools/tillr-drain/internal/whyview/` at `layer=13` and locking the final `architecture_test.go` ceilings:
 
 - Create `tools/tillr-drain/internal/whyview/doc.go` declaring `// tillr-arch: layer=13 imports=drainmodel,worktreebudget,questionwhy,storelog,runhistory,policy,splitclosing,docintake,triage,lanepool,stager,trunkland,heavyproof,planner` (trimming to referenced packages `< 13`), move `why.go` and `why_refusals.go` into `tools/tillr-drain/internal/whyview/`, and re-export `Why(...)` and diagnosis types via `tools/tillr-drain/drain/whyview_bridge.go`.
-- Move the `3` loop-free whole test files (`why_fault_mover_test.go`, `why_perf_test.go`, `why_refusals_test.go`; `6` `Test*` functions) to `tools/tillr-drain/internal/whyview/`, keeping `adapter_designer_test.go`, `adapter_policy_test.go`, `fixer_fence_test.go`, `triage_questions_test.go`, `why_retry_lane_test.go`, and `why_rotation_test.go` in `tools/tillr-drain/drain/`, and update `tools/tillr-drain/drain/whole_log_test.go` for `internal/whyview/why.go`.
+- Move the `3` loop-free whole test files (`why_fault_mover_test.go`, `why_perf_test.go`, `why_refusals_test.go`; `6` `Test*` functions) to `tools/tillr-drain/internal/whyview/`, keeping `adapter_designer_test.go`, `adapter_policy_test.go`, `fixer_fence_test.go`, `triage_questions_test.go`, `why_retry_lane_test.go`, and `why_rotation_test.go` in `tools/tillr-drain/drain/`, and update `tools/tillr-drain/drain/whole_log_test.go` for `tools/tillr-drain/internal/whyview/why.go`.
 - Consolidate remaining subsystem state off `struct Loop` (`drain/loop.go`) and ratchet [`tools/tillr-drain/architecture_test.go`](../../tools/tillr-drain/architecture_test.go) permanently: shrink `drainAllowlist` to the exact remaining non-bridge coordinator `.go` files in `tools/tillr-drain/drain/` (`<= 45` files, removing all extracted and retired filenames), lower `maxLoopFields` from `159` to `<= 45` (matching the actual post-extraction count), and lower `maxLoopMutexes` from `26` to `<= 8`.
 
 - **Seat:** `build`
@@ -296,7 +297,7 @@ Implement `E22` ([Section 3.3](./tillr-drain-package-decomposition.md#33-the-22-
 - **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^Test(Architecture|Contract)$' && go -C tools/tillr-drain test ./internal/whyview && go -C tools/tillr-drain test ./drain -run '^Test(WholeLog|EveryHoldReason|HoldReasons)'`
 - **Criteria:**
-  - **c1:** `tools/tillr-drain/internal/whyview` compiles and passes all `3` moved test files (`6` `Test*` functions) at `// tillr-arch: layer=13` with zero `drain` imports, and `whole_log_test.go` covers `internal/whyview/why.go`.
+  - **c1:** `tools/tillr-drain/internal/whyview` compiles and passes all `3` moved test files (`6` `Test*` functions) at `// tillr-arch: layer=13` with zero `drain` imports, and `whole_log_test.go` covers `tools/tillr-drain/internal/whyview/why.go`.
   - **c2:** `tools/tillr-drain/architecture_test.go` enforces `len(drainAllowlist) <= 45` (matching only live non-bridge coordinator `.go` files in `drain/`), `maxLoopFields <= 45`, and `maxLoopMutexes <= 8`, with `TestArchitecture` passing in `< 0.2 s`, zero dropped `Test*` functions across `tools/tillr-drain/...`, and clean `just format` + `just pack-sync`.
 
 ### Task e23: Apply DeferredProofPackages policy and graduate the design
