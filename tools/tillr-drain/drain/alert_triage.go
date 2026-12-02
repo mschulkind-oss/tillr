@@ -76,7 +76,14 @@ func (l *Loop) releaseTriageRun(runID, slot string) {
 	if slot != "" {
 		delete(l.triageSlots, slot)
 	}
+	if l.triageWake != nil {
+		select {
+		case l.triageWake <- struct{}{}:
+		default:
+		}
+	}
 	l.triageMu.Unlock()
+	l.signalGCWake()
 }
 
 func (l *Loop) signalTriageWake() {

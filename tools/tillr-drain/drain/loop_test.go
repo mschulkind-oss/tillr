@@ -353,7 +353,11 @@ func writeFence(laneRoot, lane string, entries []string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "fence.txt"), []byte(strings.Join(entries, "\n")+"\n"), 0o644)
+	body := []byte(strings.Join(entries, "\n") + "\n")
+	if err := os.WriteFile(filepath.Join(dir, drain.FenceFile), body, 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, drain.ItemFenceFile), body, 0o644)
 }
 
 // newLoop answers the loop this fixture describes, staging the fence the stub adapter's one

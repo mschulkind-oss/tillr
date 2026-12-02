@@ -1667,6 +1667,7 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 		}
 		l.mu.Lock()
 		l.syncedSHA = sha
+		result.SyncedSHA = sha
 		l.mu.Unlock()
 		l.syncClearSeq = clearSeq
 		l.idleWait.detail = ""
@@ -1674,7 +1675,6 @@ func (l *Loop) refreshDocuments(ctx context.Context, result *LoopResult) (string
 		if err := l.settleOwnerAnswers(ctx, sha); err != nil {
 			return "", err
 		}
-		result.SyncedSHA = sha
 		l.reportf("loop: synced documents at %s\n", sha)
 		return sha, nil
 	}

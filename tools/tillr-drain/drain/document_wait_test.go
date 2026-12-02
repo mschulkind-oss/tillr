@@ -25,6 +25,9 @@ type triggerReport struct {
 	dispatch     chan struct{}
 	waitOnce     sync.Once
 	dispatchOnce sync.Once
+	mu           sync.Mutex
+	synced       map[string]bool
+	syncedNotify chan struct{}
 }
 
 func (r *triggerReport) Write(p []byte) (int, error) {
@@ -35,7 +38,33 @@ func (r *triggerReport) Write(p []byte) (int, error) {
 	if strings.Contains(text, "dispatch item-during-wait ->") {
 		r.dispatchOnce.Do(func() { close(r.dispatch) })
 	}
+	const syncedPrefix = "loop: synced documents at "
+	for _, line := range strings.Split(text, "\n") {
+		if idx := strings.Index(line, syncedPrefix); idx >= 0 {
+			sha := strings.TrimSpace(line[idx+len(syncedPrefix):])
+			if sha != "" {
+				r.mu.Lock()
+				if r.synced == nil {
+					r.synced = map[string]bool{}
+				}
+				r.synced[sha] = true
+				r.mu.Unlock()
+				if r.syncedNotify != nil {
+					select {
+					case r.syncedNotify <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}
+	}
 	return len(p), nil
+}
+
+func (r *triggerReport) hasSynced(sha string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.synced[sha]
 }
 
 // emptyLoopArgs names all required programs without changing the default wait.
@@ -143,7 +172,7 @@ func TestDefaultLoopDispatchesADocumentCommittedDuringTriggerWait(t *testing.T) 
 	f := newLoopFixture(t, stub(t, "adapter", counting+"printf 'RESULT: done\\n'"))
 	fixtureAt(t, f.store)
 	steps := f.steps(t, always(t, "gate", 0), always(t, "land", 0), always(t, "verdict", 0))
-	report := &triggerReport{wait: make(chan struct{}), dispatch: make(chan struct{})}
+	report := &triggerReport{wait: make(chan struct{}), dispatch: make(chan struct{}), syncedNotify: make(chan struct{}, 1)}
 	pollInterval := time.Millisecond
 	loop, err := drain.NewLoop(drain.LoopConfig{
 		StorePollInterval: pollInterval,
@@ -197,6 +226,7 @@ func TestDefaultLoopDispatchesADocumentCommittedDuringTriggerWait(t *testing.T) 
 	case <-time.After(3 * pollInterval):
 	}
 	commitDocument(t, f, "docs/plan.md", "# Plan\n\n### Work during wait\n\n<!-- tillr: item id=\"item-during-wait\" paths=\"candidate.txt\" -->\n\n- **c1:** candidate.txt exists.\n")
+	wantSHA := git(t, f.root, "rev-parse", "main")
 	select {
 	case <-report.dispatch:
 	case out := <-finished:
@@ -204,5 +234,17 @@ func TestDefaultLoopDispatchesADocumentCommittedDuringTriggerWait(t *testing.T) 
 		t.Fatalf("default loop exited before dispatch: %+v / %v", out.result, out.err)
 	case <-time.After(hangGuard):
 		t.Fatal("committed block was not dispatched")
+	}
+	deadline := time.NewTimer(hangGuard)
+	defer deadline.Stop()
+	for !report.hasSynced(wantSHA) {
+		select {
+		case <-report.syncedNotify:
+		case out := <-finished:
+			exited = true
+			t.Fatalf("default loop exited before sync completed: %+v / %v", out.result, out.err)
+		case <-deadline.C:
+			t.Fatalf("sync did not complete for %s", wantSHA)
+		}
 	}
 }

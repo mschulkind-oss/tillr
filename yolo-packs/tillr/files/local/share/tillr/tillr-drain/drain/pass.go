@@ -3876,6 +3876,11 @@ plans:
 		l.idleWait.detail = ""
 		return l.waitForTrigger(ctx, leases, at, result)
 	}
+	if l.consumeTriageWake() {
+		l.dispatchAlertTriage(ctx)
+		l.idleWait.detail = ""
+		return "", nil
+	}
 	for _, hold := range holds {
 		if hold.RunRequest != nil && hold.From == "running" && hold.Reason == ReasonBackendWindow {
 			paused, err := l.quotaInterrupted(ctx, hold.RunRequest.RunID)

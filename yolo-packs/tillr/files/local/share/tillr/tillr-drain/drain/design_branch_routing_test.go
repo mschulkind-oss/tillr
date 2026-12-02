@@ -226,7 +226,23 @@ func TestDesignConflictRoutesOntoItemBranchAndPreservesObjectorSession(t *testin
 
 		ok, work3, err := l.applyPlan(ctx, p3, base, l.cfg.Now())
 		if err != nil || !ok {
-			t.Fatalf("applyPlan resumed build: ok=%v err=%v", ok, err)
+			var declined []string
+			fixtureRead(t, f, func(r *store.Reader) error {
+				rows, qerr := r.Query(`SELECT payload FROM events WHERE kind = 'drain.dispatch-declined' ORDER BY seq DESC LIMIT 3`)
+				if qerr != nil {
+					return qerr
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var p string
+					if err := rows.Scan(&p); err == nil {
+						declined = append(declined, p)
+					}
+				}
+				return nil
+			})
+			cFail, _ := conflictOf(t, f, "item-a")
+			t.Fatalf("applyPlan resumed build: ok=%v err=%v conflict=%+v declined=%v report=%s", ok, err, cFail, declined, reportBuf.String())
 		}
 		if staged, err := l.stageDispatches(ctx, []Decision{work3.Decision}, base, &LoopResult{}); err != nil || len(staged) != 1 {
 			t.Fatalf("stageDispatches resumed build: staged=%d err=%v report=%s", len(staged), err, reportBuf.String())
