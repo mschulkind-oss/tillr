@@ -22,6 +22,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -1325,6 +1326,12 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	l.syncTriageReceiver()
 	l.recoverStaleTriageClaims(ctx)
 	l.reconcileOrphanedBaseReplays(ctx)
+	if l.cfg.Store != "" && l.cfg.Root != "" {
+		if db, err := store.Open(ctx, l.cfg.Store, false); err == nil {
+			_, _ = candland.RecoverPublishingClaims(ctx, db, l.cfg.Root, l.cfg.Now())
+			_ = db.Close()
+		}
+	}
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item

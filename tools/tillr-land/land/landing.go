@@ -1071,7 +1071,7 @@ func claimLanding(ctx context.Context, s *store.Store, p preparedLanding, req La
 			return Externalf("%s already carries %s, the landing of run %s, but item %s was closed while the receipt was being prepared: nothing was recorded or moved; decide by hand whether the item stays closed with its change on the trunk, or revert %s",
 				req.BaseRef, landing.TrunkAfter, req.RunID, req.ItemID, landing.TrunkAfter)
 		}
-		if err := dropStaleClaims(tx, p.staleClaims); err != nil {
+		if err := dropStaleClaims(tx, p.staleClaims, req.At); err != nil {
 			return err
 		}
 		if notLandable {
@@ -1101,13 +1101,8 @@ func claimLanding(ctx context.Context, s *store.Store, p preparedLanding, req La
 		if p.recovered {
 			commit, before = landing.TrunkAfter, landing.TrunkBefore
 		}
-		if _, err := tx.Exec(`INSERT INTO landing_claims (run_id, item_id, base_ref, head_sha, commit_sha, trunk_before, claimed_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT(run_id) DO UPDATE SET item_id = excluded.item_id, base_ref = excluded.base_ref,
-			  head_sha = excluded.head_sha, commit_sha = excluded.commit_sha,
-			  trunk_before = excluded.trunk_before, claimed_at = excluded.claimed_at`,
-			req.RunID, req.ItemID, req.BaseRef, req.HeadSHA, commit, before, req.At.UnixMilli()); err != nil {
-			return Internalf("claiming the landing of run %s: %v", req.RunID, err)
+		if err := claimPrepareAndPublishTx(tx, req, commit, before, landing.Kind); err != nil {
+			return err
 		}
 		claimed = true
 		return nil
@@ -1133,7 +1128,7 @@ func recordPublished(ctx context.Context, s *store.Store, p preparedLanding, req
 		recorded, saveHistory := landing, p.history != nil
 		saved = false
 		if !claimed {
-			if err := dropStaleClaims(tx, p.staleClaims); err != nil {
+			if err := dropStaleClaims(tx, p.staleClaims, req.At); err != nil {
 				return err
 			}
 			notLandable, err := itemNotLandable(tx, req.ItemID)
@@ -1169,8 +1164,8 @@ func recordPublished(ctx context.Context, s *store.Store, p preparedLanding, req
 			return err
 		}
 		if claimed {
-			if _, err := tx.Exec(`DELETE FROM landing_claims WHERE run_id = ?`, req.RunID); err != nil {
-				return Internalf("releasing the claim of run %s: %v", req.RunID, err)
+			if err := settleClaimRecordedTx(tx, req.RunID, req.At); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -1204,8 +1199,7 @@ func (t *Trunk) abandonClaim(ctx context.Context, s *store.Store, p preparedLand
 		return err
 	}
 	return s.WriteTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM landing_claims WHERE run_id = ? AND commit_sha = ?`, req.RunID, commit)
-		return err
+		return settleClaimAbandonedTx(tx, req.RunID, commit, req.At)
 	})
 }
 
@@ -1255,12 +1249,12 @@ func (t *Trunk) staleClaims(ctx context.Context, s *store.Store) ([]landingClaim
 	return stale, nil
 }
 
-// dropStaleClaims deletes the claims staleClaims found, each only if it still names the
-// commit it was judged by.
-func dropStaleClaims(tx *store.Tx, stale []landingClaim) error {
+// dropStaleClaims settles and deletes the claims staleClaims found, each only if it still
+// names the commit it was judged by.
+func dropStaleClaims(tx *store.Tx, stale []landingClaim, at time.Time) error {
 	for _, c := range stale {
-		if _, err := tx.Exec(`DELETE FROM landing_claims WHERE run_id = ? AND commit_sha = ?`, c.runID, c.commit); err != nil {
-			return Internalf("clearing the stale claim of run %s: %v", c.runID, err)
+		if err := settleClaimAbandonedTx(tx, c.runID, c.commit, at); err != nil {
+			return err
 		}
 	}
 	return nil

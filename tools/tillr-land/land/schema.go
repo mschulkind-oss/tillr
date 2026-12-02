@@ -76,11 +76,36 @@ CREATE TABLE IF NOT EXISTS landing_claims (
   head_sha     TEXT NOT NULL,
   commit_sha   TEXT NOT NULL,
   trunk_before TEXT NOT NULL,
-  claimed_at   INTEGER NOT NULL
+  claimed_at   INTEGER NOT NULL,
+  kind         TEXT NOT NULL DEFAULT 'final',
+  state        TEXT NOT NULL DEFAULT 'prepared',
+  generation   INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS landing_claims_item ON landing_claims (item_id);
 CREATE INDEX IF NOT EXISTS landings_trunk ON landings (trunk_before, trunk_after);
+
+-- Revision-bound Candidate machine rows keyed by (item_id, base_sha, tree_sha, kind).
+-- Retired candidates and landing_attempts below remain read-only history (D4).
+CREATE TABLE IF NOT EXISTS candidate_records (
+  candidate_id      TEXT PRIMARY KEY,
+  item_id           TEXT NOT NULL,
+  run_id            TEXT NOT NULL DEFAULT '',
+  base_sha          TEXT NOT NULL,
+  head_sha          TEXT NOT NULL DEFAULT '',
+  tree_sha          TEXT NOT NULL,
+  kind              TEXT NOT NULL DEFAULT 'final' CHECK (kind IN ('final', 'early')),
+  state             TEXT NOT NULL,
+  generation        INTEGER NOT NULL DEFAULT 1,
+  gate_verdict_id   TEXT NOT NULL DEFAULT '',
+  verify_verdict_id TEXT NOT NULL DEFAULT '',
+  reason            TEXT NOT NULL DEFAULT '',
+  created_at        INTEGER NOT NULL DEFAULT 0,
+  updated_at        INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (item_id, base_sha, tree_sha, kind)
+);
+
+CREATE INDEX IF NOT EXISTS candidate_records_item_kind ON candidate_records (item_id, kind, state);
 
 -- Legacy: the retired candidate queue. Read-only; nothing writes it.
 CREATE TABLE IF NOT EXISTS candidates (
@@ -132,6 +157,15 @@ func init() {
 	// Every earlier row is a final landing.
 	if err := store.RegisterColumn(Utility, "landings", "kind", "TEXT NOT NULL DEFAULT 'final'"); err != nil {
 		panic(err)
+	}
+	for _, col := range []struct{ name, def string }{
+		{"kind", "TEXT NOT NULL DEFAULT 'final'"},
+		{"state", "TEXT NOT NULL DEFAULT 'prepared'"},
+		{"generation", "INTEGER NOT NULL DEFAULT 0"},
+	} {
+		if err := store.RegisterColumn(Utility, "landing_claims", col.name, col.def); err != nil {
+			panic(err)
+		}
 	}
 	if err := event.Register(LandingKind, "land"); err != nil {
 		panic(err)

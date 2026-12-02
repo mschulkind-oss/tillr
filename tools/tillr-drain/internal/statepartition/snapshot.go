@@ -199,7 +199,15 @@ func ReadSnapshot(r Reader) (Snapshot, error) {
 		}
 	}
 	if have["landing_claims"] {
-		if err := each(`SELECT item_id, run_id FROM landing_claims`, func(rows *sql.Rows) error {
+		query := `SELECT item_id, run_id FROM landing_claims`
+		hasState, err := hasColumn(r, "landing_claims", "state")
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if hasState {
+			query += ` WHERE state IN ('prepared', 'publishing')`
+		}
+		if err := each(query, func(rows *sql.Rows) error {
 			var item, run string
 			err := rows.Scan(&item, &run)
 			s.Claims[item] = run
