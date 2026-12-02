@@ -864,7 +864,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			}
 		}
 		fixer := ""
-		if found && last.Reason == "trunk-broken" {
+		if found && (last.Reason == "trunk-broken" || last.Reason == "fixer-package-busy") {
 			fixer = deferredBy
 		}
 		if strings.HasPrefix(item.Waiter, "item:fixer-main-") {

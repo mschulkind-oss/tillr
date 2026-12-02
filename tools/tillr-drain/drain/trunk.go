@@ -17,6 +17,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -113,7 +114,11 @@ func TrunkFixerSHA(itemID string) string {
 	if !IsTrunkFixer(itemID) {
 		return ""
 	}
-	return strings.TrimPrefix(itemID, TrunkFixerPrefix)
+	rest := strings.TrimPrefix(itemID, TrunkFixerPrefix)
+	if sha, _, ok := strings.Cut(rest, "-"); ok && len(sha) >= TrunkFixerIDLength {
+		return sha
+	}
+	return rest
 }
 
 // GateCode reports whether a repo-relative path is the gate's own code.
@@ -1703,7 +1708,80 @@ func (l *Loop) fileTrunkFixerNoted(ctx context.Context, redSHA string, failing [
 }
 
 func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
-	fixerID := TrunkFixerID(redSHA)
+	if len(failing) == 0 {
+		id := TrunkFixerID(redSHA)
+		return l.fileSingleScopedFixer(ctx, id, "", redSHA, nil, nil, gate, note, waitingCandidate)
+	}
+	inputs := make([]fixer.FailureInput, 0, len(failing))
+	for _, id := range failing {
+		logText := ""
+		if logPath := strings.TrimSpace(gate.CheckLogs[id]); logPath != "" {
+			if raw, err := os.ReadFile(logPath); err == nil {
+				logText = string(raw)
+			}
+			if _, ok := fixer.ExtractFailingLine(logText, gate.RepairDetail, ""); !ok {
+				l.recordUnextractableRedAlarm(ctx, redSHA, id)
+				continue
+			}
+		}
+		inputs = append(inputs, fixer.FailureInput{
+			CheckID: id,
+			LogText: logText,
+			Detail:  gate.RepairDetail,
+		})
+	}
+	scopes := fixer.GroupFailureScopes(inputs)
+	if len(scopes) == 0 {
+		return "", nil
+	}
+	firstID := ""
+	for _, sc := range scopes {
+		scopedID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, len(scopes))
+		fallbackID := fixer.ScopedTrunkFixerID(redSHA, sc.Key, 2)
+		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, redSHA, sc.Checks, sc.Checks, gate, note, waitingCandidate)
+		if err != nil {
+			return "", err
+		}
+		if firstID == "" || (waitingCandidate != "" && id == waitingCandidate) {
+			firstID = id
+		}
+	}
+	return firstID, nil
+}
+
+func (l *Loop) recordUnextractableRedAlarm(ctx context.Context, sha, checkID string) {
+	if l.cfg.Store == "" {
+		return
+	}
+	detail := fmt.Sprintf("red check %s at %s had no extractable failing line in log or detail", checkID, shortSHA(sha))
+	l.recordAlarmEvent(ctx, alarms.TrunkReplayUnknown, "replay", "replay",
+		alarms.TrunkReplayUnknownKind, alarms.TrunkReplayClearedKind,
+		detail, map[string]any{"check_id": checkID, "tip": sha})
+	l.reportf("loop: %s; recorded %s alarm instead of filing a fixer\n", detail, alarms.TrunkReplayUnknown)
+}
+
+func fixerTextOverlapsChecks(text string, checks []string, root string) bool {
+	if len(checks) == 0 {
+		return false
+	}
+	existing := fixerChecks(text)
+	for _, check := range checks {
+		if mechanicjob.Covers(text, check) {
+			return true
+		}
+		for _, old := range existing {
+			if old == check || fixerCheckOverlaps(old, check, root) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, redSHA string, failing, scopeChecks []string, gate GateOutcome, note, waitingCandidate string) (string, error) {
+	if fixerID == "" {
+		fixerID = TrunkFixerID(redSHA)
+	}
 	paths, err := l.expandFixerPaths(ctx, redSHA, append(append([]string{}, gate.SuspectPaths...), CheckWatches(gate.CheckWatches, failing)...))
 	if err != nil {
 		return "", err
@@ -1730,30 +1808,32 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 	if len(dropped) > 0 {
 		criteria += ". Paths omitted from the repair hints: " + strings.Join(dropped, ", ")
 	}
-	payload, err := json.Marshal(map[string]any{
-		"item_id":       fixerID,
-		"title":         "fix the broken trunk at " + shortSHA(redSHA),
-		"state":         StateInQueue,
-		"blocked_by":    []string{},
-		"rank":          TrunkFixerRank,
-		"allowed_paths": fence,
-		"seat":          TrunkFixerSeat,
-		"criteria": []map[string]string{{
-			"criterion_id": "trunk-green",
-			"text":         criteria,
-			"state":        "not-done",
-		}},
-	})
-	if err != nil {
-		return "", Internalf("encoding the fixer item: %v", err)
-	}
-	env := record.Envelope{
-		RecordVersion: 1,
-		Kind:          item.RecordKind,
-		ID:            "item-" + fixerID,
-		Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
-		CreatedAt:     l.cfg.Now().UTC(),
-		Payload:       payload,
+	buildEnv := func(id string) (record.Envelope, error) {
+		payload, err := json.Marshal(map[string]any{
+			"item_id":       id,
+			"title":         "fix the broken trunk at " + shortSHA(redSHA),
+			"state":         StateInQueue,
+			"blocked_by":    []string{},
+			"rank":          TrunkFixerRank,
+			"allowed_paths": fence,
+			"seat":          TrunkFixerSeat,
+			"criteria": []map[string]string{{
+				"criterion_id": "trunk-green",
+				"text":         criteria,
+				"state":        "not-done",
+			}},
+		})
+		if err != nil {
+			return record.Envelope{}, Internalf("encoding the fixer item: %v", err)
+		}
+		return record.Envelope{
+			RecordVersion: 1,
+			Kind:          item.RecordKind,
+			ID:            "item-" + id,
+			Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
+			CreatedAt:     l.cfg.Now().UTC(),
+			Payload:       payload,
+		}, nil
 	}
 	if l.cfg.Root != "" && l.cfg.Store != "" {
 		if err := l.resolveProvedFixers(ctx); err != nil {
@@ -1778,7 +1858,7 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 		}
 		// Check identity outlives a red tip. Reuse an unresolved repair, preserving
 		// its blocked/owner state, and retain the newly observed tip as evidence.
-		rows, err := tx.Query(`SELECT i.item_id,i.state,i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
+		rows, err := tx.Query(`SELECT i.item_id,i.state,i.allowed_paths,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE (i.item_id LIKE 'fixer-main-%' OR i.item_id LIKE 'repair-disabled-%') AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
 		if err != nil {
 			return err
 		}
@@ -1792,18 +1872,13 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 			if finishedState(declared.Parsed, state) {
 				continue
 			}
-			if greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
+			if IsTrunkFixer(id) && greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
-			if id == fixerID {
+			if id == fixerID && (len(scopeChecks) == 0 || id == waitingCandidate) {
 				attached, oldFence, oldText = id, paths, text
-			}
-			for _, old := range fixerChecks(text) {
-				for _, check := range failing {
-					if old == check {
-						attached, oldFence, oldText = id, paths, text
-					}
-				}
+			} else if fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+				attached, oldFence, oldText = id, paths, text
 			}
 			if attached != "" {
 				break
@@ -1877,12 +1952,24 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 		scanErr := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, fixerID).Scan(&state)
 		switch {
 		case scanErr == nil:
-			// A fixer for this sha already exists. Open or landed, it is the one fixer for
-			// the sha; filing a second would be two writers on one repair.
-			return nil
+			if fallbackID != "" && fallbackID != fixerID {
+				fixerID = fallbackID
+				scanErr = tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, fixerID).Scan(&state)
+			}
+			if scanErr == nil {
+				// A fixer for this sha and scope already exists.
+				return nil
+			}
+			if !errors.Is(scanErr, sql.ErrNoRows) {
+				return readFailure(scanErr)
+			}
 		case errors.Is(scanErr, sql.ErrNoRows):
 		default:
 			return readFailure(scanErr)
+		}
+		env, err := buildEnv(fixerID)
+		if err != nil {
+			return err
 		}
 		if _, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated); err != nil {
 			return err

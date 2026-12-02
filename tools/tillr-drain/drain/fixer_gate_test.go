@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -96,19 +97,42 @@ func (s *fixerGateFixtureSteps) Verdict(ctx context.Context, c Candidate, verdic
 	return (&fixerLandSteps{storePath: s.Store}).Verdict(ctx, c, verdict)
 }
 
+var (
+	fixerGateToolsOnce sync.Once
+	fixerGateToolsPath string
+	fixerGateToolsErr  error
+)
+
+func fixerGateToolsDir(t *testing.T, repo string) string {
+	t.Helper()
+	fixerGateToolsOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "fixer-gate-tools-")
+		if err != nil {
+			fixerGateToolsErr = err
+			return
+		}
+		for _, tool := range []string{"tillr-land", "tillr-gate"} {
+			bin := filepath.Join(dir, tool)
+			cmd := exec.Command("go", "build", "-o", bin, ".")
+			cmd.Dir = filepath.Join(repo, "tools", tool)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				fixerGateToolsErr = fmt.Errorf("build %s: %v: %s", tool, err, out)
+				return
+			}
+		}
+		fixerGateToolsPath = dir
+	})
+	if fixerGateToolsErr != nil {
+		t.Fatal(fixerGateToolsErr)
+	}
+	return fixerGateToolsPath
+}
+
 func TestFixerGateJudgesOwnDiffThenNamedChecksAndLands(t *testing.T) {
 	ctx := context.Background()
 	repo, _ := repositoryFile(t, "tools/tillr-loop/go.mod")
-	tmp := scratchUnderDurable(t)
 	declareSiblingInputs(t)
-	for _, tool := range []string{"tillr-land", "tillr-gate"} {
-		bin := filepath.Join(tmp, tool)
-		cmd := exec.Command("go", "build", "-o", bin, ".")
-		cmd.Dir = filepath.Join(repo, "tools", tool)
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v: %s", tool, err, out)
-		}
-	}
+	tmp := fixerGateToolsDir(t, repo)
 	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TILLR_LOOP_REGISTRY", "")
 	const testPath = "tools/tillr-drain/repair_test.go"
@@ -194,7 +218,7 @@ func TestVariants(t *testing.T) {
 			if out, err := red.CombinedOutput(); err == nil || !strings.Contains(string(out), "TestBroken") {
 				t.Fatalf("fixture must start with a red named test: %v\n%s", err, out)
 			}
-			id, err := l.fileTrunkFixer(ctx, base, tc.names, GateOutcome{SuspectPaths: []string{testPath}})
+			id, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, tc.names, tc.names, GateOutcome{SuspectPaths: []string{testPath}}, "", "")
 			if err != nil {
 				t.Fatal(err)
 			}

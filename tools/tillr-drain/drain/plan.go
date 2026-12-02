@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -296,8 +297,9 @@ type itemRow struct {
 	State        string
 	Rank         string
 	// Allowed is the item's allowed_paths, the source of the fence its run is held to.
-	Allowed  []string
-	Delivery deliveryDecision
+	Allowed       []string
+	FixerPackages []string
+	Delivery      deliveryDecision
 	// DesignDoc is the design document the item names, relative to the repository or
 	// absolute. It is empty for an item that names none, and such an item has no question
 	// state to read: an item with no document is not an item whose document is missing.
@@ -1374,6 +1376,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 	}
 	p.items = items
 	p.seedLivePaths(items, works, faults, root)
+	p.seedActiveFixers(items, works, faults)
 	known, err := deliveryCatalog(root)
 	if err != nil {
 		return nil, nil, err
@@ -2227,6 +2230,13 @@ type planner struct {
 	escalated    map[string]string
 	iceboxDocs   map[string]iceboxEntry
 	iceboxSchema versionSchema
+	activeFixers []activeFixerClaim
+}
+
+type activeFixerClaim struct {
+	itemID   string
+	packages []string
+	allowed  []string
 }
 
 func (p *planner) designDocumentHolds(items []itemRow, root string, def definition.Definition) map[string]Decision {
@@ -2557,6 +2567,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			}
 			break
 		}
+		if IsTrunkFixer(item.ItemID) || IsDisabledRepair(item.ItemID) {
+			if busyBy := p.fixerPackageBusy(item); busyBy != "" {
+				decision.Action, decision.Reason = ActionHold, ReasonFixerPackageBusy
+				decision.DeferredBy = busyBy
+				if retry != nil && p.retryLaneWait != nil {
+					p.retryLaneWait[item.ItemID] = true
+				}
+				break
+			}
+		}
 		isCommand := item.Command != nil
 		isMechanic := isMechanicDecision(decision, item)
 		runKey := attemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
@@ -2638,6 +2658,13 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		}
 		p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
 		p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
+		if p.captureStart == nil && (IsTrunkFixer(item.ItemID) || IsDisabledRepair(item.ItemID)) {
+			p.activeFixers = append(p.activeFixers, activeFixerClaim{
+				itemID:   item.ItemID,
+				packages: item.FixerPackages,
+				allowed:  item.Allowed,
+			})
+		}
 		if p.captureStart == nil {
 			p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: item.Delivery.ActiveFork()})
 		}
@@ -2844,7 +2871,7 @@ func stampDecisionRequest(d Decision, req *run.Request) {
 func identifyDecision(decision *Decision) {
 	// A resource deferral does not move an otherwise queued item into held.
 	// Pending runs and candidates retain their independently derived positions.
-	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonExclusiveBusy || decision.Reason == ReasonExclusiveActive || decision.Reason == ReasonExclusiveWaiting || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonPathHeld || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
+	if decision.Action == ActionHold && decision.From == "held" && (decision.Reason == ReasonNoLane || decision.Reason == ReasonAgentLimit || decision.Reason == ReasonExclusiveBusy || decision.Reason == ReasonExclusiveActive || decision.Reason == ReasonExclusiveWaiting || decision.Reason == ReasonWorktreeBound || decision.Reason == ReasonForkHeld || decision.Reason == ReasonPathHeld || decision.Reason == ReasonFixerPackageBusy || decision.Reason == ReasonDeskCapacity || decision.Reason == ReasonDocumentDeskBusy) {
 		decision.From = "queued"
 	}
 	decision.Position, decision.Transition = decision.From, decision.Action
@@ -3289,6 +3316,50 @@ func (p *planner) seedLivePaths(items []itemRow, works map[string]*pendingWork, 
 		p.committedBase[it.ItemID] = base != ""
 		p.livePaths.Add(pathclaims.Holder{Item: it.ItemID, Live: live, Order: idx}, paths)
 	}
+}
+
+func (p *planner) seedActiveFixers(items []itemRow, works map[string]*pendingWork, faults map[string]ItemFault) {
+	p.activeFixers = nil
+	for _, it := range items {
+		if p.finished(it.State) || !(IsTrunkFixer(it.ItemID) || IsDisabledRepair(it.ItemID)) {
+			continue
+		}
+		work := works[it.ItemID]
+		_, waiting := p.waits[it.ItemID]
+		_, faulted := faults[it.ItemID]
+		active := (work != nil && !work.Done && p.movingWork(it.ItemID, work, waiting)) ||
+			it.State == StateInProgress ||
+			faulted ||
+			it.State == StateBlocked
+		if active {
+			p.activeFixers = append(p.activeFixers, activeFixerClaim{
+				itemID:   it.ItemID,
+				packages: it.FixerPackages,
+				allowed:  it.Allowed,
+			})
+		}
+	}
+}
+
+func (p *planner) fixerPackageBusy(row itemRow) string {
+	for _, claim := range p.activeFixers {
+		if claim.itemID == row.ItemID {
+			continue
+		}
+		if packagesOverlap(row.FixerPackages, claim.packages) || fixer.PathsOverlap(row.Allowed, claim.allowed) {
+			return claim.itemID
+		}
+	}
+	return ""
+}
+
+func packagesOverlap(a, b []string) bool {
+	for _, pa := range a {
+		if slices.Contains(b, pa) {
+			return true
+		}
+	}
+	return false
 }
 
 // movingWork answers whether an item's work is actively moving, so its claim is live: an
@@ -4761,6 +4832,10 @@ func readItems(r *store.Reader) ([]itemRow, error) {
 	if err != nil {
 		return nil, readFailure(err)
 	}
+	fixerPackages, err := readFixerPackages(r)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	query, err := itemSelect(r)
 	if err != nil {
 		return nil, err
@@ -4778,12 +4853,35 @@ func readItems(r *store.Reader) ([]itemRow, error) {
 		}
 		row.OwnerOwed = owed[row.ItemID]
 		row.Delivery = deliveries[row.ItemID]
+		row.FixerPackages = fixerPackages[row.ItemID]
 		if w, ok := waits[row.ItemID]; ok {
 			row.QuestionWaits = &w
 		}
 		items = append(items, row)
 	}
 	return items, nil
+}
+
+func readFixerPackages(r *store.Reader) (map[string][]string, error) {
+	out := map[string][]string{}
+	if r == nil {
+		return out, nil
+	}
+	rows, err := r.Query(`SELECT item_id, text FROM item_criteria WHERE criterion_id='trunk-green' AND (item_id LIKE 'fixer-main-%' OR item_id LIKE 'repair-disabled-%')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, text string
+		if err := rows.Scan(&id, &text); err != nil {
+			return nil, err
+		}
+		if pkgs := fixer.FixerTargetPackages(text); len(pkgs) > 0 {
+			out[id] = pkgs
+		}
+	}
+	return out, rows.Err()
 }
 
 // promoteBlockers returns items in dispatch order: each item blocking unfinished items,
@@ -4957,9 +5055,14 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 	if err != nil {
 		return nil, readFailure(err)
 	}
+	fixerPackages, err := readFixerPackages(r)
+	if err != nil {
+		return nil, readFailure(err)
+	}
 	for i := range items {
 		items[i].OwnerOwed = owed[items[i].ItemID]
 		items[i].Delivery = deliveries[items[i].ItemID]
+		items[i].FixerPackages = fixerPackages[items[i].ItemID]
 		if w, ok := waits[items[i].ItemID]; ok {
 			items[i].QuestionWaits = &w
 		}

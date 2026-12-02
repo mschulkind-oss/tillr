@@ -88,6 +88,7 @@ const (
 	ReasonWaitsOnPieces             = "waits-on-pieces"
 	ReasonDesignDocMissing          = "design-doc-missing"
 	ReasonTrunkBroken               = "trunk-broken"
+	ReasonFixerPackageBusy          = "fixer-package-busy"
 	ReasonConflictFix               = "conflict-fix"
 	ReasonConflictExhausted         = "conflict-exhausted"
 	ReasonItemUnstagleable          = "item-unstagleable"
@@ -110,9 +111,10 @@ const RefusalDeliveryOrder = "delivery-order"
 
 // Generated repair item prefixes.
 const (
-	TrunkFixerPrefix  = "fixer-main-"
-	FlakyRepairPrefix = "flaky-"
-	RevertItemPrefix  = "revert-main-"
+	TrunkFixerPrefix     = "fixer-main-"
+	DisabledRepairPrefix = "repair-disabled-"
+	FlakyRepairPrefix    = "flaky-"
+	RevertItemPrefix     = "revert-main-"
 	// DisableItemPrefix is the landing id of the commit that lists the tests a trunk proof
 	// disabled; it is the `disable` landing kind (design trunk-proof-per-test-flaky-judgment, D-TPF9).
 	DisableItemPrefix = "disable-main-"
@@ -122,6 +124,11 @@ const (
 // IsTrunkFixer answers whether an item is a trunk fixer.
 func IsTrunkFixer(itemID string) bool {
 	return strings.HasPrefix(itemID, TrunkFixerPrefix)
+}
+
+// IsDisabledRepair answers whether an item is a generated repair item for a disabled test.
+func IsDisabledRepair(itemID string) bool {
+	return strings.HasPrefix(itemID, DisabledRepairPrefix)
 }
 
 // IsFlakyRepairItem answers whether itemID is a generated repair item for a disabled check.

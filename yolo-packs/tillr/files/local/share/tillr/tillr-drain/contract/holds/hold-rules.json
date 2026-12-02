@@ -234,6 +234,12 @@
     "mover": "the item holding the overlapping fence to land"
   },
   {
+    "reason": "fixer-package-busy",
+    "class": "waits on work",
+    "where": "queue",
+    "mover": "the active trunk fixer on the same package or fence; the next pass"
+  },
+  {
     "reason": "fork-held",
     "class": "waits on work",
     "where": "queue",

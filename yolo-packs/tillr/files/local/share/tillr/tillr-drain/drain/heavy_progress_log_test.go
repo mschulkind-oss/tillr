@@ -62,7 +62,7 @@ func TestHeavyReplayWithNoVerdictSaysWhy(t *testing.T) {
 	h.loop.cfg.Steps = h.steps
 	runner := heavyFixture(t, h.root, h.steps.judge)
 	runner.Progress = func(line string) { h.loop.reportf("%s", line) }
-	check := HeavyCheck{CheckID: "unit", Result: "fail", Reads: []string{"a"}}
+	check := HeavyCheck{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a"}}
 	firstRed, fault, _, err := runner.FindFirstRed(ctx, HeavyRun{BaseSHA: h.base, TipSHA: tip, Result: "red", Checks: []HeavyCheck{check}}, check)
 	if err == nil || fault || firstRed != "" {
 		t.Fatalf("FindFirstRed = (%q, %v, %v), want error", firstRed, fault, err)

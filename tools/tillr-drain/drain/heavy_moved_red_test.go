@@ -87,7 +87,7 @@ func TestHeavyRevertConflictOnAdvancedTrunkFilesTheFixer(t *testing.T) {
 	if err != nil || out.Refused == "" {
 		t.Fatalf("revertLanding = (%+v, %v), want refused", out, err)
 	}
-	if err := h.loop.fixHeavyChecks(ctx, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Reads: []string{"a", "b"}, FirstRedLanding: culprit, RevertRefused: out.Refused}}); err != nil {
+	if err := h.loop.fixHeavyChecks(ctx, culprit, []HeavyCheck{{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a", "b"}, FirstRedLanding: culprit, RevertRefused: out.Refused}}); err != nil {
 		t.Fatalf("fixHeavyChecks: %v", err)
 	}
 	if other == "" {
@@ -148,19 +148,37 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 		{Package: "example/pkg", Name: "TestA", Log: "test-a.log"},
 		{Package: "example/pkg", Name: "TestB", Log: "test-b.log"},
 	}}, suite)
+	for i := range failures {
+		failures[i].Detail = "--- FAIL: " + failures[i].CheckID
+	}
 	if len(failures) != 2 {
 		t.Fatalf("expected two package-qualified failures, got %+v", failures)
 	}
 	fixerNames := func(sha, check string) error {
 		return s.ReadTx(ctx, func(r *store.Reader) error {
-			var text string
-			if err := r.QueryRow(`SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='trunk-green'`, TrunkFixerID(sha)).Scan(&text); err != nil {
+			rows, err := r.Query(`SELECT text FROM item_criteria WHERE item_id LIKE 'fixer-main-%' AND criterion_id='trunk-green'`)
+			if err != nil {
 				return fmt.Errorf("no repair for %s before the next proof: %w", check, err)
 			}
-			if !strings.Contains(text, check) {
-				return fmt.Errorf("repair for %s omits %s: %s", sha, check, text)
+			defer rows.Close()
+			var texts []string
+			for rows.Next() {
+				var text string
+				if err := rows.Scan(&text); err != nil {
+					return err
+				}
+				if strings.Contains(text, check) {
+					return nil
+				}
+				texts = append(texts, text)
 			}
-			return nil
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if len(texts) == 0 {
+				return fmt.Errorf("no repair for %s before the next proof: sql: no rows in result set", check)
+			}
+			return fmt.Errorf("repair for %s omits %s: %s", sha, check, strings.Join(texts, "\n"))
 		})
 	}
 	inputVerdict := func(dir, input string) string {
@@ -232,8 +250,8 @@ func TestHeavyFilesNamedTestRepairsWhileTrunkKeepsMoving(t *testing.T) {
 		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE state=?`, StateResolvedElsewhere).Scan(&count); err != nil {
 			return err
 		}
-		if count != 1 {
-			return fmt.Errorf("newest proof should withdraw the named-test repair, withdrew %d", count)
+		if count != 2 {
+			return fmt.Errorf("newest proof should withdraw the named-test repairs, withdrew %d", count)
 		}
 		return nil
 	}); err != nil {

@@ -340,24 +340,6 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	if len(checks) == 0 {
 		return nil
 	}
-	ids := []string{}
-	watches := map[string][]string{}
-	notes := []string{}
-	for _, check := range checks {
-		ids = append(ids, check.CheckID)
-		watches[check.CheckID] = check.Reads
-		if check.FirstRedLanding == "" && strings.TrimSpace(check.Detail) != "" {
-			notes = append(notes, "No landing is named for "+check.CheckID+" ("+heavyBrief(check.Detail)+"); start from the tip and run the check there")
-		} else if strings.HasPrefix(check.CheckID, goTestPrefix) && check.Detail != "" {
-			notes = append(notes, check.CheckID+": "+check.Detail)
-		}
-		if check.LogPath != "" {
-			notes = append(notes, "Full output of "+check.CheckID+" is in "+check.LogPath+"; its failing lines and end: "+heavyBrief(legacyLogTail(check.LogPath)))
-		}
-		if check.RevertRefused != "" {
-			notes = append(notes, "Automatic revert of "+shortSHA(check.FirstRedLanding)+" for "+check.CheckID+" was not possible: "+heavyBrief(check.RevertRefused))
-		}
-	}
 	green, err := heavyGreen(ctx, l.cfg.Root)
 	if err != nil {
 		return err
@@ -366,21 +348,86 @@ func (l *Loop) fixHeavyChecks(ctx context.Context, sha string, checks []HeavyChe
 	if err != nil {
 		return err
 	}
+	readCheckLog := func(check HeavyCheck) string {
+		for _, ref := range []string{check.LogRef, check.LogPath, l.heavyLog(tip, check.CheckID)} {
+			if ref == "" {
+				continue
+			}
+			p := ref
+			if !filepath.IsAbs(p) && l.cfg.Root != "" {
+				if _, statErr := os.Stat(p); statErr != nil {
+					p = filepath.Join(l.cfg.Root, p)
+				}
+			}
+			if raw, readErr := os.ReadFile(p); readErr == nil && strings.TrimSpace(string(raw)) != "" {
+				return string(raw)
+			}
+		}
+		return ""
+	}
+	byID := make(map[string]HeavyCheck, len(checks))
+	var inputs []fixer.FailureInput
+	for _, check := range checks {
+		logText := readCheckLog(check)
+		if _, ok := fixer.ExtractFailingLine(logText, check.Detail, ""); !ok {
+			l.recordUnextractableRedAlarm(ctx, sha, check.CheckID)
+			continue
+		}
+		byID[check.CheckID] = check
+		inputs = append(inputs, fixer.FailureInput{
+			CheckID: check.CheckID,
+			LogText: logText,
+			Detail:  check.Detail,
+		})
+	}
+	scopes := fixer.GroupFailureScopes(inputs)
+	if len(scopes) == 0 {
+		return nil
+	}
 	paths, err := l.rangePaths(ctx, green, tip)
 	if err != nil {
 		return err
 	}
 	// The job names the landings since the last pass, as the disabled-test job does
 	// (design D-TPF7): an unpinnable failure has no culprit, so these are the suspects.
-	notes = append(notes, mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha)))
-	detail := []string{}
-	for _, check := range checks {
-		if check.FirstRedLanding == "" {
-			detail = append(detail, check.Detail)
+	landingsNote := mechanicjob.LandingsNote(green, sha, l.landingsSince(ctx, green, sha))
+	for _, sc := range scopes {
+		var scopeChecks []HeavyCheck
+		watches := map[string][]string{}
+		notes := []string{}
+		detail := []string{}
+		for _, id := range sc.Checks {
+			check := byID[id]
+			scopeChecks = append(scopeChecks, check)
+			watches[check.CheckID] = check.Reads
+			if check.FirstRedLanding == "" && strings.TrimSpace(check.Detail) != "" {
+				notes = append(notes, "No landing is named for "+check.CheckID+" ("+heavyBrief(check.Detail)+"); start from the tip and run the check there")
+			} else if strings.HasPrefix(check.CheckID, goTestPrefix) && check.Detail != "" {
+				notes = append(notes, check.CheckID+": "+check.Detail)
+			}
+			if check.LogPath != "" {
+				notes = append(notes, "Full output of "+check.CheckID+" is in "+check.LogPath+"; its failing lines and end: "+heavyBrief(legacyLogTail(check.LogPath)))
+			}
+			if check.RevertRefused != "" {
+				notes = append(notes, "Automatic revert of "+shortSHA(check.FirstRedLanding)+" for "+check.CheckID+" was not possible: "+heavyBrief(check.RevertRefused))
+			}
+			if check.FirstRedLanding == "" && strings.TrimSpace(check.Detail) != "" {
+				detail = append(detail, check.Detail)
+			}
+		}
+		notes = append(notes, landingsNote)
+		scopedID := fixer.ScopedTrunkFixerID(sha, sc.Key, len(scopes))
+		fallbackID := fixer.ScopedTrunkFixerID(sha, sc.Key, 2)
+		if _, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, sha, sc.Checks, sc.Checks, GateOutcome{
+			SuspectPaths: paths,
+			CheckWatches: watches,
+			RepairDetail: strings.Join(detail, "; "),
+			CheckLogs:    l.heavyCheckLogs(tip, scopeChecks),
+		}, strings.Join(notes, ". "), ""); err != nil {
+			return err
 		}
 	}
-	_, err = l.fileTrunkFixerNoted(ctx, sha, ids, GateOutcome{SuspectPaths: paths, CheckWatches: watches, RepairDetail: strings.Join(detail, "; "), CheckLogs: l.heavyCheckLogs(tip, checks)}, strings.Join(notes, ". "))
-	return err
+	return nil
 }
 
 func (l *Loop) recordFixerWatermarkProof(ctx context.Context, candidate Candidate, commit string) {

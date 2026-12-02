@@ -241,10 +241,9 @@ func TestARedProofCheckRepairedAtTheTipFilesNoFixer(t *testing.T) {
 	}
 }
 
-// The proof files one repair job for the tests it disabled, before the list commit lands.
-// The job names each selector with its first line, its output slice and the landings since
-// the last proof that passed, sits at the head of the queue on the fixer seat, and is
-// one job for many tests.
+// Under D-TFS1, tests in the same package with distinct failure signatures file
+// separate scoped repair jobs (fixer-main-<sha12>-<scope6>), each naming its selector,
+// first line, output slice, and landings since the last proof that passed.
 func TestTheProofFilesOneRepairJobForEveryTestItDisabled(t *testing.T) {
 	const a, b = "go-test:tools/m:example.com/m:TestA", "go-test:tools/m:example.com/m:TestB/sub"
 	judge := func(context.Context, string, string) ([]HeavyCheck, error) {
@@ -264,25 +263,43 @@ func TestTheProofFilesOneRepairJobForEveryTestItDisabled(t *testing.T) {
 	h.proof()
 
 	jobs := h.fixers()
-	if len(jobs) != 1 || jobs[0] != TrunkFixerID(proved) {
-		t.Fatalf("one job per proof run, not one per test: %v", jobs)
+	if len(jobs) != 2 {
+		t.Fatalf("distinct failure signatures should file two scoped jobs: %v", jobs)
 	}
-	text := h.fixerText(jobs[0])
+	prefix := TrunkFixerID(proved) + "-"
+	var textA, textB string
+	for _, jobID := range jobs {
+		if !strings.HasPrefix(jobID, prefix) || len(jobID) != len(prefix)+6 {
+			t.Fatalf("scoped job ID = %q, want %s<scope6>", jobID, prefix)
+		}
+		text := h.fixerText(jobID)
+		if strings.Contains(text, "Disabled test: "+a) {
+			textA = text
+		}
+		if strings.Contains(text, "Disabled test: "+b) {
+			textB = text
+		}
+		if got := h.query(`SELECT rank||'/'||seat FROM items WHERE item_id=?`, jobID); len(got) != 1 || got[0] != TrunkFixerRank+"/"+TrunkFixerSeat {
+			t.Fatalf("the job dispatches ahead of other work on the fixer seat: %v", got)
+		}
+	}
+	if textA == "" || textB == "" {
+		t.Fatalf("expected one job for %s and one for %s; got %v", a, b, jobs)
+	}
 	for _, want := range []string{
 		"disabled these failed tests", "passed in the proof of " + green[:7],
 		"Landing: " + proved[:7] + " feat: item-c", "Landing: ", " feat: item-b",
 		"Disabled test: " + a, "First line: a_test.go:1: broke", "more of a",
-		"Disabled test: " + b,
 	} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("job text lacks %q:\n%s", want, text)
+		if !strings.Contains(textA, want) {
+			t.Fatalf("job A text lacks %q:\n%s", want, textA)
 		}
 	}
-	if strings.Contains(text, "feat: item-a") {
-		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", text)
+	if strings.Contains(textA, "Disabled test: "+b) || strings.Contains(textB, "Disabled test: "+a) {
+		t.Fatalf("distinct signatures bundled together:\nA:\n%s\nB:\n%s", textA, textB)
 	}
-	if got := h.query(`SELECT rank||'/'||seat FROM items WHERE item_id=?`, jobs[0]); len(got) != 1 || got[0] != TrunkFixerRank+"/"+TrunkFixerSeat {
-		t.Fatalf("the job dispatches ahead of other work on the fixer seat: %v", got)
+	if strings.Contains(textA, "feat: item-a") {
+		t.Fatalf("a landing at or before the last pass is not a suspect:\n%s", textA)
 	}
 }
 
@@ -343,8 +360,8 @@ func TestAFailureThatRepeatsExtendsTheOpenJob(t *testing.T) {
 	}
 }
 
-// A red check the same proof could not pin to a test is part of the same job, whichever
-// of the two filings comes first: the proof finds one job, not a repair job and a fixer.
+// Under D-TFS1, a red unpinnable check and a disabled test in the same proof never
+// bundle into one job: each gets its own scoped fixer.
 func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
 	const sel = "go-test:tools/m:example.com/m:TestFlaky"
 	judge := func(_ context.Context, _, only string) ([]HeavyCheck, error) {
@@ -360,12 +377,24 @@ func TestAnUnpinnableFailureAndADisabledTestShareOneJob(t *testing.T) {
 	h.proof()
 
 	jobs := h.fixers()
-	if len(jobs) != 1 || jobs[0] != TrunkFixerID(proved) {
-		t.Fatalf("one job covers the disabled test and the red check: %v", jobs)
+	if len(jobs) != 2 {
+		t.Fatalf("expected separate jobs for disabled test and red check, got %v", jobs)
 	}
-	text := h.fixerText(jobs[0])
-	if !strings.Contains(text, "Disabled test: "+sel) || !strings.Contains(text, "(red: build)") {
-		t.Fatalf("the job should name both:\n%s", text)
+	var hasDisabled, hasBuild bool
+	for _, jobID := range jobs {
+		if !strings.HasPrefix(jobID, TrunkFixerID(proved)) {
+			t.Fatalf("unexpected job ID %q", jobID)
+		}
+		text := h.fixerText(jobID)
+		if strings.Contains(text, "Disabled test: "+sel) && !strings.Contains(text, "(red: build)") {
+			hasDisabled = true
+		}
+		if strings.Contains(text, "(red: build)") && !strings.Contains(text, "Disabled test: "+sel) {
+			hasBuild = true
+		}
+	}
+	if !hasDisabled || !hasBuild {
+		t.Fatalf("expected one job for %s and one for build; got %v", sel, jobs)
 	}
 }
 

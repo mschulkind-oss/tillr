@@ -86,6 +86,7 @@ const (
 	ReasonWaitsOnPieces             = drainmodel.ReasonWaitsOnPieces
 	ReasonDesignDocMissing          = drainmodel.ReasonDesignDocMissing
 	ReasonTrunkBroken               = drainmodel.ReasonTrunkBroken
+	ReasonFixerPackageBusy          = drainmodel.ReasonFixerPackageBusy
 	ReasonConflictFix               = drainmodel.ReasonConflictFix
 	ReasonConflictExhausted         = drainmodel.ReasonConflictExhausted
 	ReasonItemUnstagleable          = drainmodel.ReasonItemUnstagleable
@@ -286,6 +287,8 @@ func chooseLandingCallAnswer(outcome string) landingCallChoice {
 }
 
 func IsTrunkFixer(itemID string) bool { return drainmodel.IsTrunkFixer(itemID) }
+
+func IsDisabledRepair(itemID string) bool { return drainmodel.IsDisabledRepair(itemID) }
 
 func IsFlakyRepairItem(itemID string) bool { return drainmodel.IsFlakyRepairItem(itemID) }
 

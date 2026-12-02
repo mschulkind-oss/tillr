@@ -37,6 +37,7 @@ exclusive-waiting
 failover
 failover: the earlier sessions repeated one identical call
 fence-overlap
+fixer-package-busy
 fork-held
 gate-failed
 gate-harness-error

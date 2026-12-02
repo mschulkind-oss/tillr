@@ -745,7 +745,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			row.WaitingOn = append(row.WaitingOn, d.QuestionID)
 		case (d.Reason == ReasonBackendClosed || strings.HasPrefix(d.Reason, ReasonBackendMissing) || d.BackendHoldCause != "") && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
-		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
+		case (d.Reason == ReasonDeskCapacity || d.Reason == ReasonDocumentDeskBusy || d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonTrunkBroken || d.Reason == ReasonFixerPackageBusy || d.Reason == "awaits-rewrite" || strings.HasPrefix(d.Reason, ReasonRedCap+": ")) && d.DeferredBy != "":
 			row.WaitingOn = append(row.WaitingOn, d.DeferredBy)
 		case d.Reason == ReasonOwnerOnlyOwed && it.OwnerOwed != nil:
 			row.Why, row.Mover = it.OwnerOwed.Explanation(), it.OwnerOwed.Mover()
@@ -1193,7 +1193,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				row.Why += ": " + row.LaneReason
 			}
 		}
-		if d.Reason == ReasonTrunkBroken && d.DeferredBy != "" {
+		if (d.Reason == ReasonTrunkBroken || d.Reason == ReasonFixerPackageBusy) && d.DeferredBy != "" {
 			detail, owner, err := TrunkFixerWait(r, d.DeferredBy)
 			if err != nil {
 				return answer, err
@@ -1270,7 +1270,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 				answer.Summary.OwnerWaiting++
 			} else if liveWorker {
 				// The worker has the next move, not drain.
-			} else if ((d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld) && d.DeferredBy != "") || (d.Reason == ReasonWorktreeBound && d.DeferredBy != "") || (row.ClassSource == "store" && row.Class == "waits on work" && row.Mover != "plan" && row.Mover != "design") {
+			} else if ((d.Reason == ReasonForkHeld || d.Reason == ReasonPathHeld || d.Reason == ReasonFixerPackageBusy) && d.DeferredBy != "") || (d.Reason == ReasonWorktreeBound && d.DeferredBy != "") || (row.ClassSource == "store" && row.Class == "waits on work" && row.Mover != "plan" && row.Mover != "design") {
 				// A fork holder or named waiter is the mover, not the drain.
 				// Planning waits still use their existing design-seat action below.
 			} else {
@@ -1613,7 +1613,7 @@ func whyPresentation(d Decision) (class, where, mover string) {
 		return "waits on work", where, "the owner; clear the item's blocked state"
 	case ReasonDeskCapacity, ReasonDocumentDeskBusy:
 		return "waits on work", "desk", d.DeferredBy
-	case ReasonForkHeld, ReasonPathHeld:
+	case ReasonForkHeld, ReasonPathHeld, ReasonFixerPackageBusy:
 		return "waits on work", where, d.DeferredBy
 	case ReasonNoLane:
 		return "waits on work", where, "the next pass"

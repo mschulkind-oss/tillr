@@ -2314,7 +2314,7 @@ func heldDetail(holds []Decision) string {
 	var held, deferred, notDue []string
 	for _, hold := range holds {
 		text := holdText(hold)
-		if hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit || hold.Reason == ReasonExclusiveBusy || hold.Reason == ReasonExclusiveActive || hold.Reason == ReasonExclusiveWaiting || hold.Reason == ReasonForkHeld || hold.Reason == ReasonPathHeld {
+		if hold.Reason == ReasonNoLane || hold.Reason == ReasonAgentLimit || hold.Reason == ReasonExclusiveBusy || hold.Reason == ReasonExclusiveActive || hold.Reason == ReasonExclusiveWaiting || hold.Reason == ReasonForkHeld || hold.Reason == ReasonPathHeld || hold.Reason == ReasonFixerPackageBusy {
 			deferred = append(deferred, text)
 		} else if hold.Reason == ReasonNotDue {
 			notDue = append(notDue, text)

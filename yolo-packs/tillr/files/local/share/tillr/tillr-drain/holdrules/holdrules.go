@@ -170,6 +170,7 @@ var Rules = map[string]Rule{
 	"trunk-path-dirty":   {"waits on work", "land", "commit, restore, or change your edit; the landing proceeds as soon as it no longer conflicts"},
 	"trunk-rewritten":    {"needs you", "trunk", "restore the trunk's history"},
 	"trunk-broken":       {"waits on work", "trunk", "the trunk fixer to land, or a heavy proof green past its red commit"},
+	"fixer-package-busy": {"waits on work", "queue", "the active trunk fixer on the same package or fence; the next pass"},
 	"trunk-unproved":     {"waits on work", "trunk", "the heavy runner; prove the trunk"},
 	"obstacle-access":    {"needs you", "queue", "the owner; grant the access or answer with tillr drain retry, or close the item"},
 	"obstacle-owner":     {"needs you", "queue", "the owner; answer the question with tillr drain retry, or close the item"},

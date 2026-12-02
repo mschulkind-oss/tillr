@@ -36,7 +36,7 @@ func TestHeavyNamesRebaseOfMainWhenLandedShaChanged(t *testing.T) {
 
 	runner := heavyFixture(t, h.root, h.steps.judge)
 	runner.Progress = func(line string) { h.loop.reportf("%s", line) }
-	check := HeavyCheck{CheckID: "unit", Result: "fail", Reads: []string{"a"}}
+	check := HeavyCheck{CheckID: "unit", Result: "fail", Detail: "unit output: fail", Reads: []string{"a"}}
 	firstRed, fault, reason, err := runner.FindFirstRed(ctx, HeavyRun{BaseSHA: rebasedBase, TipSHA: tip, Result: "red", Checks: []HeavyCheck{check}}, check)
 	if err != nil || fault || reason != "" || firstRed != rebased {
 		t.Fatalf("FindFirstRed = (%q, %v, %q, %v), want (%q, false, \"\", nil)", firstRed, fault, reason, err, rebased)

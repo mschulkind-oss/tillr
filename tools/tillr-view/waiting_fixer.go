@@ -27,6 +27,21 @@ func waitingTrunkFixer(r *store.Reader, id string, conflicts map[string]waitingC
 	mover := "waiting on repair (not waiting on owner)"
 	if owner {
 		mover = "waiting on owner: " + strings.Join(strings.Fields(c.Text), " ")
+	} else {
+		var faultReason, faultDetail string
+		ferr := r.QueryRow(`SELECT COALESCE(json_extract(payload,'$.reason'),''), COALESCE(json_extract(payload,'$.detail'),'') FROM events
+ WHERE kind='drain.item-fault' AND object_type='item' AND object_id=? AND json_valid(payload)
+   AND seq > COALESCE((SELECT MAX(seq) FROM events WHERE kind='drain.item-fault-cleared' AND object_type='item' AND object_id=?), 0)
+ ORDER BY seq DESC LIMIT 1`, id, id).Scan(&faultReason, &faultDetail)
+		if ferr == nil && (faultReason != "" || faultDetail != "") {
+			owner = true
+			msg := strings.TrimSpace(faultReason + ": " + faultDetail)
+			msg = strings.TrimPrefix(msg, ": ")
+			msg = strings.TrimSuffix(msg, ":")
+			mover = "fault on " + id + ": " + msg
+		} else if ferr != nil && !errors.Is(ferr, sql.ErrNoRows) && !isMissingTable(ferr) {
+			return "", false, ferr
+		}
 	}
 	return id + "; " + checks + "; " + mover, owner, nil
 }

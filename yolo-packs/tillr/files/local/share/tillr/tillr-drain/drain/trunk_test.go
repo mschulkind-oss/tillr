@@ -2,14 +2,18 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -297,4 +301,311 @@ func TestOrdinaryItemsDispatchWhileTrunkFixerOpen(t *testing.T) {
 			t.Fatalf("%s decision while fixer running = %+v, want dispatch (not %s)", id, d, d.Reason)
 		}
 	}
+}
+
+func TestFixHeavyChecks_MultiPackageAndSharedSignatureScoping(t *testing.T) {
+	h := newRevertHarness(t, nil)
+	ctx := context.Background()
+	tip := h.land("item-a", "a", "a")
+	logDir := t.TempDir()
+	writeLog := func(name, body string) string {
+		p := filepath.Join(logDir, name)
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	checks := []HeavyCheck{
+		{
+			CheckID: "go-test:tools/tillr-drain:./drain:TestAlpha",
+			Result:  "fail",
+			Reads:   []string{"tools/tillr-drain/drain/"},
+			LogPath: writeLog("alpha.log", "=== RUN   TestAlpha\n    helper_test.go:42: got 1, want 2\n--- FAIL: TestAlpha (0.01s)\n"),
+		},
+		{
+			CheckID: "go-test:tools/tillr-drain:./drain:TestBeta",
+			Result:  "fail",
+			Reads:   []string{"tools/tillr-drain/drain/"},
+			LogPath: writeLog("beta.log", "=== RUN   TestBeta\n    helper_test.go:42: got 1, want 2\n--- FAIL: TestBeta (0.02s)\n"),
+		},
+		{
+			CheckID: "go-test:tools/tillr-drain:./drain:TestGamma",
+			Result:  "fail",
+			Reads:   []string{"tools/tillr-drain/drain/"},
+			LogPath: writeLog("gamma.log", "=== RUN   TestGamma\n    gamma_test.go:9: distinct failure\n--- FAIL: TestGamma (0.01s)\n"),
+		},
+		{
+			CheckID: "go-test:tools/tillr-drain:./fixer:TestDelta",
+			Result:  "fail",
+			Reads:   []string{"tools/tillr-drain/fixer/"},
+			LogPath: writeLog("delta.log", "=== RUN   TestDelta\n    helper_test.go:42: got 1, want 2\n--- FAIL: TestDelta (0.01s)\n"),
+		},
+		{
+			CheckID: "tillr-docs",
+			Result:  "fail",
+			Reads:   []string{"docs/"},
+			Detail:  "broken anchor in docs/readme.md",
+		},
+	}
+	if err := h.loop.fixHeavyChecks(ctx, tip, checks); err != nil {
+		t.Fatalf("fixHeavyChecks: %v", err)
+	}
+	fixers := h.fixers()
+	if len(fixers) != 4 {
+		t.Fatalf("got %d fixers %v, want 4 (shared drain helper, distinct drain, fixer pkg, tillr-docs)", len(fixers), fixers)
+	}
+	prefix := TrunkFixerID(tip) + "-"
+	var sharedText string
+	for _, id := range fixers {
+		if !strings.HasPrefix(id, prefix) || len(id) != len(prefix)+6 {
+			t.Fatalf("multi-scope fixer id = %q, want %s<scope6>", id, prefix)
+		}
+		txt := h.fixerText(id)
+		if strings.Contains(txt, "TestAlpha") {
+			sharedText = txt
+		}
+	}
+	if !strings.Contains(sharedText, "TestAlpha") || !strings.Contains(sharedText, "TestBeta") {
+		t.Fatalf("expected TestAlpha and TestBeta grouped together, got: %s", sharedText)
+	}
+	if strings.Contains(sharedText, "TestGamma") || strings.Contains(sharedText, "TestDelta") || strings.Contains(sharedText, "tillr-docs") {
+		t.Fatalf("unrelated checks bundled into shared fixer: %s", sharedText)
+	}
+}
+
+func TestFixHeavyChecks_EmptyLogGuardRecordsAlarmInsteadOfFixer(t *testing.T) {
+	h := newRevertHarness(t, nil)
+	ctx := context.Background()
+	tip := h.land("item-a", "a", "a")
+	emptyLog := filepath.Join(t.TempDir(), "empty.log")
+	if err := os.WriteFile(emptyLog, []byte("=== RUN   TestPass\n--- PASS: TestPass (0.00s)\nPASS\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checks := []HeavyCheck{
+		{CheckID: "unit-empty-detail", Result: "fail", Reads: []string{"a"}},
+		{CheckID: "unit-passing-log", Result: "fail", Reads: []string{"b"}, LogPath: emptyLog},
+	}
+	if err := h.loop.fixHeavyChecks(ctx, tip, checks); err != nil {
+		t.Fatalf("fixHeavyChecks: %v", err)
+	}
+	if fixers := h.fixers(); len(fixers) != 0 {
+		t.Fatalf("empty/unextractable red checks must not file fixers, got %v", fixers)
+	}
+	gotAlarms := activeAlarmKinds(t, h.loop.cfg.Store)
+	if _, ok := gotAlarms[alarms.TrunkReplayUnknown]; !ok {
+		t.Fatalf("expected %s alarm, got %+v", alarms.TrunkReplayUnknown, gotAlarms)
+	}
+}
+
+func TestRouteTrunkFixer_DeduplicatesAgainstRepairDisabledAndEmptyLogGuard(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	const sel = "go-test:tools/tillr-drain:./drain:TestDisabledDup"
+	const repairID = "repair-disabled-abcdef123456"
+
+	// Seed an open repair-disabled-* item covering sel.
+	payload, err := json.Marshal(map[string]any{
+		"item_id":       repairID,
+		"title":         "repair disabled test",
+		"state":         StateInQueue,
+		"blocked_by":    []string{},
+		"rank":          TrunkFixerRank,
+		"allowed_paths": []string{"tools/tillr-drain/drain/"},
+		"seat":          TrunkFixerSeat,
+		"criteria": []map[string]string{{
+			"criterion_id": "trunk-green",
+			"text":         "Disabled test: " + sel,
+			"state":        "not-done",
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := record.Envelope{
+		RecordVersion: 1,
+		Kind:          item.RecordKind,
+		ID:            "item-" + repairID,
+		Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
+		CreatedAt:     l.cfg.Now().UTC(),
+		Payload:       payload,
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated)
+		return err
+	})
+
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+	emptyLog := filepath.Join(t.TempDir(), "empty.log")
+	if err := os.WriteFile(emptyLog, []byte("PASS\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	failLog := filepath.Join(t.TempDir(), "fail.log")
+	if err := os.WriteFile(failLog, []byte("--- FAIL: TestDisabledDup (0.01s)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	gotID, err := l.routeTrunkFixer(ctx, red, []string{sel, "chk-empty"}, GateOutcome{
+		SuspectPaths: []string{"tools/tillr-drain/drain/"},
+		CheckLogs:    map[string]string{sel: failLog, "chk-empty": emptyLog},
+	}, "", "")
+	if err != nil {
+		t.Fatalf("routeTrunkFixer: %v", err)
+	}
+	if gotID != repairID {
+		t.Fatalf("routeTrunkFixer = %q, want deduplicated %q", gotID, repairID)
+	}
+	s, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var count int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%'`).Scan(&count); err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Fatalf("expected 0 new fixer-main-* items, got %d", count)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFixerPackageBusy_SerializesOverlapAndAllowsDisjointConcurrent(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	l.cfg.Policy = &Policy{
+		Backends: map[string]Backend{"fixture": {}},
+		Seats:    map[string]string{TrunkFixerSeat: "fixture"},
+	}
+	l.cfg.Lanes = []string{"lane-1", "lane-2", "lane-3"}
+
+	seedFixer := func(id, pkgSelector string, allowed []string) {
+		payload, err := json.Marshal(map[string]any{
+			"item_id":       id,
+			"title":         "fix " + id,
+			"state":         StateInQueue,
+			"blocked_by":    []string{},
+			"rank":          TrunkFixerRank,
+			"allowed_paths": allowed,
+			"seat":          TrunkFixerSeat,
+			"criteria": []map[string]string{{
+				"criterion_id": "trunk-green",
+				"text":         "the full gate is green (red: " + pkgSelector + ")",
+				"state":        "not-done",
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := record.Envelope{
+			RecordVersion: 1,
+			Kind:          item.RecordKind,
+			ID:            "item-" + id,
+			Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
+			CreatedAt:     l.cfg.Now().UTC(),
+			Payload:       payload,
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated)
+			return err
+		})
+	}
+
+	// Fixer 1 and Fixer 2 share package tools/tillr-drain/drain (even with disjoint paths);
+	// Fixer 3 is in a disjoint package and disjoint fence.
+	seedFixer("fixer-main-111111111111", "go-test:tools/tillr-drain:./drain:TestA", []string{"tools/tillr-drain/drain/a.go"})
+	seedFixer("fixer-main-222222222222", "go-test:tools/tillr-drain:./drain:TestB", []string{"tools/tillr-drain/drain/b.go"})
+	seedFixer("fixer-main-333333333333", "go-test:tools/tillr-view:.:TestView", []string{"tools/tillr-view/waiting.go"})
+
+	decisions := mustPlan(t, l)
+	byItem := map[string]Decision{}
+	for _, p := range decisions {
+		byItem[p.decision.ItemID] = p.decision
+	}
+	if d := byItem["fixer-main-111111111111"]; d.Action != ActionDispatch {
+		t.Fatalf("fixer-1 = %+v, want dispatch", d)
+	}
+	if d := byItem["fixer-main-222222222222"]; d.Action != ActionHold || d.Reason != ReasonFixerPackageBusy || d.DeferredBy != "fixer-main-111111111111" {
+		t.Fatalf("fixer-2 = %+v, want hold(%s) deferred_by=fixer-main-111111111111", d, ReasonFixerPackageBusy)
+	}
+	if d := byItem["fixer-main-333333333333"]; d.Action != ActionDispatch {
+		t.Fatalf("fixer-3 (disjoint pkg) = %+v, want dispatch", d)
+	}
+}
+
+func TestWhyFixerPackageBusy_ShowsActiveFixerAndFault(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+	l.cfg.Policy = &Policy{
+		Backends: map[string]Backend{"fixture": {}},
+		Seats:    map[string]string{TrunkFixerSeat: "fixture"},
+	}
+	l.cfg.Lanes = []string{"lane-1", "lane-2"}
+
+	fixer1, err := l.fileTrunkFixer(ctx, "111111111111", []string{"go-test:tools/tillr-drain:./drain:TestA"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixer2, err := l.fileTrunkFixer(ctx, "222222222222", []string{"go-test:tools/tillr-drain:./drain:TestB"}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/b.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Mark fixer1 as blocked on owner so it cannot progress.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`UPDATE items SET state=? WHERE item_id=?`, StateBlocked, fixer1); err != nil {
+			return err
+		}
+		return appendEffectOn(tx, "item.conflict", "item", fixer1, map[string]any{
+			"conflict_id": "repair",
+			"item_id":     fixer1,
+			"run_id":      "run-fixer1",
+			"text":        "needs tools/tillr-drain/fixer/outside.go outside fence",
+			"status":      "owner",
+			"waiting_on":  "owner",
+		}, l.cfg.Now())
+	})
+
+	plans, _, err := l.passPlans(ctx, l.cfg.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range plans {
+		if p.decision.ItemID == fixer2 {
+			if p.decision.Action != ActionHold || p.decision.Reason != ReasonFixerPackageBusy || p.decision.DeferredBy != fixer1 {
+				t.Fatalf("fixer2 decision = %+v, want hold(%s) deferred_by=%s", p.decision, ReasonFixerPackageBusy, fixer1)
+			}
+		}
+	}
+	// Record the hold decision so Why reads it from the store.
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, action, reason, dispatched_at, deferred_by) VALUES('pkg-busy-1', ?, 'hold', ?, ?, ?)`,
+			fixer2, ReasonFixerPackageBusy, l.cfg.Now().UnixMilli(), fixer1)
+		return err
+	})
+	s, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var answer WhyAnswer
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		answer, err = Why(r, Pass{StorePath: f.storePath, Now: l.cfg.Now().UTC().Format(time.RFC3339), AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range answer.Rows {
+		if row.ItemID == fixer2 {
+			if row.Class != "needs you" || !strings.Contains(row.Mover, fixer1) {
+				t.Fatalf("why row for %s = %+v, want class='needs you' naming %s", fixer2, row, fixer1)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing why row for %s", fixer2)
 }

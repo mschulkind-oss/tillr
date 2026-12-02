@@ -8,12 +8,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -1120,7 +1122,7 @@ func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []hea
 		for _, f := range failures {
 			covered := ""
 			for _, job := range jobs {
-				if mechanicjob.Covers(job.text, f.Selector) {
+				if mechanicjob.Covers(job.text, f.Selector) || slices.Contains(fixer.FixerChecks(job.text), f.Selector) {
 					covered = job.id
 					break
 				}
@@ -1157,46 +1159,68 @@ func (l *Loop) fileMechanicJob(ctx context.Context, run HeavyRun, disabled []hea
 	if len(uncovered) == 0 {
 		return nil
 	}
-	proof.Failures = uncovered
-	section := mechanicjob.Section(proof)
-	id, err := l.fileTrunkFixerNoted(ctx, run.TipSHA, nil, GateOutcome{}, section)
-	if err != nil {
-		return fail(err)
+	bySelector := make(map[string]mechanicjob.Failure, len(uncovered))
+	inputs := make([]fixer.FailureInput, 0, len(uncovered))
+	for _, f := range uncovered {
+		bySelector[f.Selector] = f
+		inputs = append(inputs, fixer.FailureInput{
+			CheckID:   f.Selector,
+			LogText:   f.Output,
+			FirstLine: f.FirstLine,
+		})
 	}
-	// An unresolved job for this tip, filed first for a red check of the same proof,
-	// keeps its brief: its text gains the section here. A finished one is left alone.
-	err = s.WriteTx(ctx, func(tx *store.Tx) error {
-		declared, err := definition.ForReader(tx.Reader())
-		if err != nil {
-			return err
+	scopes := fixer.GroupFailureScopes(inputs)
+	var filedIDs []string
+	for _, sc := range scopes {
+		scopeFailures := make([]mechanicjob.Failure, 0, len(sc.Checks))
+		for _, sel := range sc.Checks {
+			if f, ok := bySelector[sel]; ok {
+				scopeFailures = append(scopeFailures, f)
+			}
 		}
-		var state, text string
-		if err := tx.QueryRow(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, id).Scan(&state, &text); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
+		scopeProof := proof
+		scopeProof.Failures = scopeFailures
+		section := mechanicjob.Section(scopeProof)
+		scopedID := fixer.ScopedTrunkFixerID(run.TipSHA, sc.Key, len(scopes))
+		fallbackID := fixer.ScopedTrunkFixerID(run.TipSHA, sc.Key, 2)
+		id, err := l.fileSingleScopedFixer(ctx, scopedID, fallbackID, run.TipSHA, nil, sc.Checks, GateOutcome{}, section, "")
+		if err != nil {
+			return fail(err)
+		}
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			declared, err := definition.ForReader(tx.Reader())
+			if err != nil {
+				return err
+			}
+			var state, text string
+			if err := tx.QueryRow(`SELECT i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id=? AND c.criterion_id='trunk-green'`, id).Scan(&state, &text); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			if finishedState(declared.Parsed, state) {
 				return nil
 			}
-			return err
-		}
-		if finishedState(declared.Parsed, state) {
-			return nil
-		}
-		var missing []mechanicjob.Failure
-		for _, f := range uncovered {
-			if !mechanicjob.Covers(text, f.Selector) {
-				missing = append(missing, f)
+			var missing []mechanicjob.Failure
+			for _, f := range scopeFailures {
+				if !mechanicjob.Covers(text, f.Selector) {
+					missing = append(missing, f)
+				}
 			}
+			if len(missing) == 0 {
+				return nil
+			}
+			scopeProof.Failures = missing
+			_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(scopeProof), id)
+			return err
+		})
+		if err != nil {
+			return fail(classifyWrite(err))
 		}
-		if len(missing) == 0 {
-			return nil
-		}
-		proof.Failures = missing
-		_, err = tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text+". "+mechanicjob.Section(proof), id)
-		return err
-	})
-	if err != nil {
-		return fail(classifyWrite(err))
+		filedIDs = append(filedIDs, id)
 	}
-	l.reportf("loop: heavy %s disabled %d failed tests: their repair job is %s\n", shortSHA(run.TipSHA), len(uncovered), id)
+	l.reportf("loop: heavy %s disabled %d failed tests: their repair job is %s\n", shortSHA(run.TipSHA), len(uncovered), strings.Join(filedIDs, ", "))
 	return nil
 }
 
@@ -1204,7 +1228,7 @@ type openFixerText struct{ id, text string }
 
 // openFixerTexts reads the unresolved trunk fixers' brief text in queue order.
 func (l *Loop) openFixerTexts(tx *store.Tx, d definition.Definition) ([]openFixerText, error) {
-	rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id LIKE 'fixer-main-%' AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
+	rows, err := tx.Query(`SELECT i.item_id,i.state,c.text FROM items i JOIN item_criteria c USING(item_id) WHERE (i.item_id LIKE 'fixer-main-%' OR i.item_id LIKE 'repair-disabled-%') AND c.criterion_id='trunk-green' ORDER BY i.rank,i.item_id`)
 	if err != nil {
 		return nil, err
 	}
