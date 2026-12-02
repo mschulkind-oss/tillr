@@ -1073,6 +1073,7 @@ func (p *planner) leftUndoneDecision(row itemRow, work *pendingWork, entries []i
 		d.SelectSeat = true
 		d.RunRequest = p.request(row.ItemID, lane, backend)
 		d.RunRequest.ReadOnlyGroup = d.RunRequest.RunID
+		d.RunRequest.NodeID = ReasonLeftUndoneDesign
 		stampDecisionRequest(d, d.RunRequest)
 		if p.tick.ItemWorktrees {
 			p.claimOrdinaryAgentSlot(row.Express, false, lane, d.RunRequest.RunID)
