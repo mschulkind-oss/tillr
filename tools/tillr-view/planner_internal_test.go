@@ -5,13 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -129,7 +127,7 @@ func TestCheckPlannerBuild(t *testing.T) {
 	}
 }
 
-// whyFixture is a current-schema store, initialized by the real planner, holding two
+// whyFixture is a current-schema store holding two
 // unlanded items and one lane: the TestWhyAPIAndWaitingBeforeAnyPass fixture.
 // gitRoot makes dir a repository. The planner reads refs/tillr/green under --root, and
 // git exits 128 (a fault, not an absent pointer) outside a repository.
@@ -140,19 +138,12 @@ func gitRoot(t *testing.T, dir string) {
 	}
 }
 
-func whyFixture(t *testing.T, drainBin string) (dir, path string) {
+func whyFixture(t *testing.T) (dir, path string) {
 	t.Helper()
 	dir = plannerFixtureDir(t)
 	gitRoot(t, dir)
 	path = filepath.Join(dir, "state.db")
-	input := filepath.Join(dir, "pass.json")
-	raw := `{"record_version":1,"kind":"drain.pass","id":"fixture","producer":{"system":"tillr","utility":"drain","version":"0.1.0"},"created_at":"2026-11-16T00:00:00Z","payload":{}}`
-	if err := os.WriteFile(input, []byte(raw), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command(drainBin, "once", "--store", path, "--input", input, "--runner", "record-sink", "--runner-output", filepath.Join(dir, "sink.json")).CombinedOutput(); err != nil {
-		t.Fatalf("init: %v %s", err, out)
-	}
+	currentStore(t, path)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -164,106 +155,15 @@ func whyFixture(t *testing.T, drainBin string) (dir, path string) {
 	return dir, path
 }
 
-// buildPair builds tillr-view and tillr-drain from this tree into one directory, the layout
-// `just observatory` produces.
-func buildPair(t *testing.T) (view, drain string) {
-	t.Helper()
-	return buildPairInto(t, plannerFixtureDir(t))
-}
-
-// buildPairInto builds tillr-view and tillr-drain into bin in one `go build` invocation
-// over a scratch go.work spanning the sibling tillr modules. Within one `go build`
-// process, cmd/go/internal/load's vcsStatusCache runs `git status --porcelain` once for
-// the repository root and stamps both binaries from that single snapshot, so a concurrent
-// transient file in a shared checkout cannot stamp one binary `+dirty` and the other clean.
-func buildPairInto(t *testing.T, bin string) (view, drain string) {
-	t.Helper()
-	return buildPairWithFlagsInto(t, bin)
-}
-
-func buildPairWithFlagsInto(t *testing.T, bin string, buildFlags ...string) (view, drain string) {
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	goVersion := goModVersion(t, "go.mod")
-	parent, err := filepath.Abs("..")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entries, err := os.ReadDir(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var work strings.Builder
-	fmt.Fprintf(&work, "go %s\n\nuse (\n", goVersion)
-	for _, entry := range entries {
-		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), "tillr") {
-			continue
-		}
-		modDir := filepath.Join(parent, entry.Name())
-		if _, err := os.Stat(filepath.Join(modDir, "go.mod")); err == nil {
-			fmt.Fprintf(&work, "\t%s\n", strconv.Quote(modDir))
-		}
-	}
-	work.WriteString(")\n")
-	workFile := filepath.Join(plannerFixtureDir(t), "go.work")
-	if err := os.WriteFile(workFile, []byte(work.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	args := append([]string{"build"}, buildFlags...)
-	args = append(args, "-o", bin+string(filepath.Separator), ".", "github.com/mschulkind-oss/tillr-drain")
-	cmd := exec.Command("go", args...)
-	cmd.Env = append(withoutEnv(os.Environ(), "CGO_ENABLED", "GOWORK"), "CGO_ENABLED=0", "GOWORK="+workFile)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("%v: %v %s", cmd.Args, err, out)
-	}
-	return filepath.Join(bin, "tillr-view"), filepath.Join(bin, "tillr-drain")
-}
-
-func goModVersion(t *testing.T, path string) string {
-	t.Helper()
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if rest, ok := strings.CutPrefix(line, "go "); ok {
-			if fields := strings.Fields(rest); len(fields) > 0 {
-				return fields[0]
-			}
-		}
-	}
-	t.Fatalf("%s declares no go directive", path)
-	return ""
-}
-
-func withoutEnv(env []string, keys ...string) []string {
-	out := make([]string, 0, len(env))
-	for _, entry := range env {
-		name, _, _ := strings.Cut(entry, "=")
-		drop := false
-		for _, k := range keys {
-			if name == k {
-				drop = true
-				break
-			}
-		}
-		if !drop {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
 // The screenshot of 2026-11-17: a server whose PATH held no tillr-drain answered every
 // Waiting read with `exec: "tillr-drain": executable file not found in $PATH`. And the
 // other half of the same defect: a PATH whose stale copy came first ran that copy.
 // The planner now needs Git to read the proved lane base; PATH supplies Git but
 // deliberately no tillr-drain, so this still proves sibling resolution.
 func TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds(t *testing.T) {
-	view, drain := buildPair(t)
-	dir, path := whyFixture(t, drain)
+	view, _ := viewWithPlanner(t, plannerFixtureDir(t), "full-queue")
+	dir, path := whyFixture(t)
+	want := exampleWaitingRows(t, drainExample(t, "full-queue"))
 	decoyDir := t.TempDir()
 	_, marker := decoyPlanner(t, decoyDir, `{"revision":"0000000000000000000000000000000000000000"}`)
 	gitPath, err := exec.LookPath("git")
@@ -291,8 +191,8 @@ func TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds(t *testing.T) {
 			if err := json.Unmarshal(out, &rows); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
-			if len(rows) != 2 || rows[0].ItemID != "a" || rows[1].Mover != "drain; a" {
-				t.Fatalf("not the real planner's answer: %s", out)
+			if !sameContractedRows(rows, want) {
+				t.Fatalf("not the sibling planner's answer: %s", out)
 			}
 			if _, err := os.Stat(marker); err == nil {
 				t.Fatal("the decoy on PATH was run")
@@ -307,18 +207,20 @@ func TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds(t *testing.T) {
 // digest in its file name, so waiting must compare the launcher digests in their names.
 func TestLauncherBuildsWithNoRevisionRunWaiting(t *testing.T) {
 	bin := plannerFixtureDir(t)
-	rawView, rawDrain := buildPairWithFlagsInto(t, bin, "-buildvcs=false")
 	digest := strings.Repeat("ab", 32)
 	view := filepath.Join(bin, "tillr-view-"+digest)
 	drain := filepath.Join(bin, "tillr-drain-"+digest)
-	if err := os.Rename(rawView, view); err != nil {
-		t.Fatal(err)
+	copyExecutable(t, unstampedView(t), view)
+	// The real drain reports its own executable in build.executable; the stub does too.
+	named := func(path string) func(map[string]any) {
+		return func(a map[string]any) {
+			a["build"] = map[string]any{"executable": path, "digest": strings.Repeat("00", 32)}
+		}
 	}
-	if err := os.Rename(rawDrain, drain); err != nil {
-		t.Fatal(err)
-	}
+	stubPlannerAnswering(t, drain, withEdit(drainExample(t, "full-queue"), named(drain)))
+	want := exampleWaitingRows(t, drainExample(t, "full-queue"))
 
-	dir, path := whyFixture(t, drain)
+	dir, path := whyFixture(t)
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -343,19 +245,13 @@ func TestLauncherBuildsWithNoRevisionRunWaiting(t *testing.T) {
 	if err := json.Unmarshal(out, &rows); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if len(rows) != 2 || rows[0].ItemID != "a" || rows[1].Mover != "drain; a" {
-		t.Fatalf("not the real planner's answer: %s", out)
+	if !sameContractedRows(rows, want) {
+		t.Fatalf("not the planner's answer: %s", out)
 	}
 
 	otherDigest := strings.Repeat("cd", 32)
 	otherDrain := filepath.Join(t.TempDir(), "tillr-drain-"+otherDigest)
-	rawBytes, err := os.ReadFile(drain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(otherDrain, rawBytes, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	stubPlannerAnswering(t, otherDrain, withEdit(drainExample(t, "full-queue"), named(otherDrain)))
 	mismatchCmd := exec.Command(view, "waiting", "--store", path, "--root", dir, "--json", "--tillr-drain", otherDrain)
 	mismatchCmd.Env = []string{"PATH=" + gitDir, "HOME=" + t.TempDir()}
 	if out, err := mismatchCmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "was built from no revision") {
@@ -364,8 +260,8 @@ func TestLauncherBuildsWithNoRevisionRunWaiting(t *testing.T) {
 }
 
 func TestWaitingRefusesAPlannerOfAnotherBuild(t *testing.T) {
-	view, drain := buildPair(t)
-	dir, path := whyFixture(t, drain)
+	view := stampedView(t)
+	dir, path := whyFixture(t)
 	for name, tc := range map[string]struct{ build, want string }{
 		"another revision": {`{"revision":"0000000000000000000000000000000000000000"}`, "was built from 000000000000"},
 		"no build at all":  {"", "names no build"},
@@ -379,70 +275,6 @@ func TestWaitingRefusesAPlannerOfAnotherBuild(t *testing.T) {
 				t.Fatalf("a planner of another build must be refused (%q): %v %s", tc.want, err, out)
 			}
 		})
-	}
-}
-
-// On 2026-11-20, the after-merge proof of 1d79a4e3b failed TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds
-// with exit status 3 (`tillr-drain ... was built from 1d79a4e3bab2, and this server from 1d79a4e3bab2+dirty`):
-// a concurrent check transiently dirtied `git status --porcelain` between two separate `go build` calls.
-// Building the pair must sample the checkout's VCS status once so the server and its sibling never disagree.
-func TestBuildPairSharesOneVCSStampWhenWorkingTreeChangesMidBuild(t *testing.T) {
-	realGit, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wrapDir := plannerFixtureDir(t)
-	countFile := filepath.Join(wrapDir, "status-calls")
-	wrapper := filepath.Join(wrapDir, "git")
-	script := "#!/bin/sh\n" +
-		"if [ \"$1\" = \"status\" ] && [ \"$2\" = \"--porcelain\" ]; then\n" +
-		"  n=0\n" +
-		"  [ -f \"" + countFile + "\" ] && n=$(cat \"" + countFile + "\")\n" +
-		"  n=$((n + 1))\n" +
-		"  printf '%d' \"$n\" > \"" + countFile + "\"\n" +
-		"  if [ \"$n\" -eq 1 ]; then\n" +
-		"    printf '?? tools/__pycache__/pack_docs.cpython-312.pyc.12345\\n'\n" +
-		"  fi\n" +
-		"  exit 0\n" +
-		"fi\n" +
-		"exec \"" + realGit + "\" \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	origPath := os.Getenv("PATH")
-	t.Setenv("PATH", wrapDir+string(os.PathListSeparator)+origPath)
-	view, drain := buildPair(t)
-	t.Setenv("PATH", origPath)
-
-	dir, path := whyFixture(t, drain)
-	gitDir := plannerFixtureDir(t)
-	if err := os.Symlink(realGit, filepath.Join(gitDir, "git")); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(view, "waiting", "--store", path, "--root", dir, "--json")
-	cmd.Env = []string{"PATH=" + gitDir, "HOME=" + plannerFixtureDir(t)}
-	out, err := cmd.Output()
-	if err != nil {
-		stderr := ""
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			stderr = string(exit.Stderr)
-		}
-		t.Fatalf("waiting: %v %s %s", err, out, stderr)
-	}
-	var rows []waitingRow
-	if err := json.Unmarshal(out, &rows); err != nil {
-		t.Fatalf("%v: %s", err, out)
-	}
-	if len(rows) != 2 || rows[0].ItemID != "a" {
-		t.Fatalf("unexpected waiting rows: %s", out)
-	}
-	rawCalls, err := os.ReadFile(countFile)
-	if err != nil {
-		t.Fatalf("git status --porcelain was never called (%v): VCS stamping was disabled instead of shared", err)
-	}
-	if string(rawCalls) != "1" {
-		t.Fatalf("git status --porcelain called %s times, want 1", string(rawCalls))
 	}
 }
 

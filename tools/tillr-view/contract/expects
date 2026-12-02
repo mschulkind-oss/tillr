@@ -1,0 +1,113 @@
+# tillr-view contract: expects (docs/design/tillr-utility-contracts.md, P1)
+# What tillr-view reads from and writes through other utilities. Every entry is pinned by
+# tools/tillr-view/contract_test.go against the provider's own contract: tools/tillr-drain/contract/.
+#
+# name-set <name>                the closed list in tillr-drain/contract/names/<name>.txt
+# record <kind> <example>        a record example under tillr-drain/contract/ the view's tests replay
+# field <kind> <name>            a field of that record the view reads
+# symbol <package> <Name>        an exported name of a tillr-drain reader package the view calls
+# store-write <what> <symbol>    a write the view makes to the store, through the named restart symbol
+# delegate <utility> <route>     a route whose POST the view hands to another utility's binary
+name-set hold-classes
+name-set hold-reasons
+name-set mover-owners
+name-set obstacle-kinds
+record why-answer why/full-queue/why.json
+record why-answer why/no-policy/why.json
+record why-answer why/obstacle-access/why.json
+record why-answer why/obstacle-definition/why.json
+record why-answer why/obstacle-owner/why.json
+record why-answer why/obstacle-seat/why.json
+record why-answer why/obstacle-tooling/why.json
+record why-answer why/obstacle-trunk/why.json
+field why-answer rows
+field why-answer summary
+field why-answer-row item_id
+field why-answer-row reason
+field why-answer-row why
+field why-answer-row class
+field why-answer-row where
+field why-answer-row mover
+field why-answer-row position
+symbol alarms Alarm
+symbol alarms Closed
+symbol alarms Print
+symbol alarms Read
+symbol alarms ReadPolicy
+symbol alarms ReadStored
+symbol alarms Stored
+symbol alarms Window
+symbol competition VerifyBundle
+symbol faults Hold
+symbol faults Read
+symbol faults ReadForItems
+symbol heavy Green
+symbol heavy HeavyStatus
+symbol heavy ProofAge
+symbol heavy ReadStatus
+symbol heavy UnprovedLine
+symbol holdrules For
+symbol holdrules Rules
+symbol lanestate HeldByLane
+symbol lanestate HeldLane
+symbol lanestate ReadForItems
+symbol obstacles Hold
+symbol obstacles Read
+symbol obstacles ReadForItems
+symbol ownercriteria OwnerCriterion
+symbol ownercriteria ReadOwnerCriteria
+symbol ownercriteria ReadOwnerCriteriaForItems
+symbol patchmoves Pending
+symbol presence DeadRuns
+symbol presence Owner
+symbol presence SessionOwnerGone
+symbol preserved EndedWorkSaved
+symbol preserved Kind
+symbol preserved PreservedWork
+symbol preserved PrunedKind
+symbol preserved ReadEndedWork
+symbol preserved ReadPreservedWork
+symbol quota ProbeInterval
+symbol quota QuotaStatus
+symbol quota QuotaWindow
+symbol quota ReadStatuses
+symbol restart Answer
+symbol restart AnswerRefused
+symbol restart AwaitAnswer
+symbol restart Build
+symbol restart BuildFact
+symbol restart ErrSuperseded
+symbol restart File
+symbol restart FileDigest
+symbol restart InvokedExecutable
+symbol restart LauncherCandidate
+symbol restart NewRestarter
+symbol restart PublishBuild
+symbol restart ReadBuild
+symbol restart ReadState
+symbol restart Request
+symbol restart Restarter
+symbol restart RoleDrain
+symbol restart RoleView
+symbol shadowpartition BucketActive
+symbol shadowpartition BucketHeld
+symbol shadowpartition BucketInvalid
+symbol shadowpartition BucketNotReady
+symbol shadowpartition BucketReady
+symbol shadowpartition BucketSettling
+symbol shadowpartition BucketTerminal
+symbol shadowpartition Diagnose
+symbol shadowpartition Diagnostic
+symbol shadowpartition Partition
+symbol shadowpartition PartitionSnapshot
+symbol spend Read
+symbol stop Explain
+symbol stop Explanation
+# tillr-view is not read-only everywhere: serve and restart write to the store (RI-06).
+# restart files a request and awaits the answer; the serving process answers it and records its build.
+store-write restart-request restart.File
+store-write restart-answer restart.Restarter
+store-write restart-build restart.PublishBuild
+delegate tillr-item POST /api/v1/items/{id}/place
+delegate tillr-item POST /api/v1/ideas
+delegate tillr-item POST /api/v1/items/{id}/question-wait

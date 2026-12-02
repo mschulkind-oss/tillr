@@ -1161,25 +1161,8 @@
         "TestWebSocketAutoSpawnsDetachedRelayOnENOENTAndStaleSocket"
       ],
       "github.com/mschulkind-oss/tillr-drain": [
-        "TestBackendAlarmsLeadQueueFacesAndClearOnEvidence",
-        "TestBuildPairSharesOneVCSStampWhenWorkingTreeChangesMidBuild",
-        "TestBuiltServerAsksItsOwnSiblingWhateverPATHHolds",
         "TestEveryNonLandingOutcomeRecoversAndAgreesWithView",
-        "TestLiveWaitingKeepsConflictTransitions",
-        "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan",
-        "TestQueueReadsOmitOrderRecordStatus",
-        "TestViewCheckRefusesAMissingFrontEnd",
-        "TestViewRestartKeepsServingWhenTheExecFailsAfterTheCheck",
-        "TestViewRestartRefusesABinaryThatFailsItsCheck",
-        "TestViewRestartReplacesTheServerInPlaceAndTheHeaderReportsIt",
-        "TestViewRestartThroughALauncherReachesTheLaunchersBuild",
-        "TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource",
-        "TestWaitingDefaultShowsTheStageFaultClearCommand",
-        "TestWaitingDefaultStoppedRunKeepsPlannerAnswer",
-        "TestWaitingRefusesAPlannerOfAnotherBuild",
-        "TestWaitingShowsOperatorRetryLaneAndHolder",
-        "TestWhyAPIAndWaitingBeforeAnyPass",
-        "TestWhyAPIAndWaitingShowTheLiveResumedWorker"
+        "TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan"
       ],
       "github.com/mschulkind-oss/tillr-item": [
         "TestActualSyncToStoreStatusShowsUnsharedCount",

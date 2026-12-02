@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/alarms"
 )
 
 func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
@@ -36,7 +38,10 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 	} {
 		sqlRun(q)
 	}
-	view, planner := buildPair(t)
+	// The planner's answer carries the active alarms (a contracted field of its why record).
+	view, _ := viewWithPlanner(t, plannerFixtureDir(t), "full-queue", func(a map[string]any) {
+		a["alarms"] = []any{map[string]any{"kind": alarms.Window, "backend": "quota-peer", "since": "now", "cause": "c", "clears": "r", "command": "x", "items": []any{}, "lanes": []any{}}}
+	})
 	clock := "2026-11-21T08:00:00Z"
 	check := func(want int, args ...string) string {
 		t.Helper()
@@ -67,17 +72,9 @@ func TestBackendAlarmsLeadQueueFacesAndClearOnEvidence(t *testing.T) {
 			t.Errorf("%v starts with %q", args, out)
 		}
 	}
-	root, modern := whyFixture(t, planner)
-	current, err := sql.Open("sqlite", "file:"+modern)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer current.Close()
-	if _, err := current.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES ('quota-peer','five_hour',1,'rejected',1795248120000,'limited')`); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(view, "waiting", "--store", modern, "--root", root, "--now", clock)
-	if out, err := cmd.Output(); err != nil || !strings.HasPrefix(string(out), "ALARM backend-window (quota-peer)") {
+	// Live waiting asks the sibling planner and still leads with the alarms.
+	cmd := exec.Command(view, "waiting", "--store", h.store, "--root", h.dir, "--now", clock)
+	if out, err := cmd.Output(); err != nil || !strings.HasPrefix(string(out), "ALARM "+alarms.Window+" (quota-peer)") {
 		t.Fatalf("live waiting: %v %s", err, out)
 	}
 	var waiting []waitingRow

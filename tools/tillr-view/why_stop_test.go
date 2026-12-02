@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -14,15 +13,9 @@ import (
 func TestWaitingDefaultStoppedRunKeepsPlannerAnswer(t *testing.T) {
 	dir := plannerFixtureDir(t)
 	gitRoot(t, dir)
-	viewBin, drainBin := buildPairInto(t, dir)
-	input := filepath.Join(dir, "pass.json")
-	if err := os.WriteFile(input, []byte(`{"record_version":1,"kind":"drain.pass","id":"fixture","producer":{"system":"tillr","utility":"drain","version":"0.1.0"},"created_at":"2026-11-16T00:00:00Z","payload":{}}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	viewBin, drainBin := viewWithPlanner(t, dir, "no-policy", func(a map[string]any) { renameExampleItem(a, "ready", "stopped-item") })
 	path := filepath.Join(dir, "state.db")
-	if out, err := exec.Command(drainBin, "once", "--store", path, "--input", input, "--runner", "record-sink", "--runner-output", filepath.Join(dir, "sink.json")).CombinedOutput(); err != nil {
-		t.Fatalf("init: %v %s", err, out)
-	}
+	currentStore(t, path)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -38,9 +31,11 @@ INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES (2000,'drain.or
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(want) != 1 || want[0].Class != "needs you" || want[0].Why != "no-policy" || want[0].Mover != "operator; supply the loop's --policy file" {
+	example := exampleRows(drainExample(t, "no-policy"))[0]
+	if len(want) != 1 || want[0].Class != example["class"] || want[0].Why != example["why"] || want[0].Mover != example["mover"] {
 		t.Fatalf("planner answer: %+v", want)
 	}
+	assertContractedHold(t, want[0].Why, want[0].Class, want[0].Mover)
 
 	out, err := exec.Command(viewBin, "waiting", "--store", path, "--root", dir, "--tillr-drain", drainBin, "--json").CombinedOutput()
 	if err != nil {

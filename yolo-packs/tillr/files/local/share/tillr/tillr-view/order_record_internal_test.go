@@ -13,8 +13,8 @@ import (
 )
 
 func TestQueueReadsOmitOrderRecordStatus(t *testing.T) {
-	_, drainBin := buildPair(t)
-	dir, path := whyFixture(t, drainBin)
+	dir, path := whyFixture(t)
+	drainBin := contractPlanner(t, dir, "full-queue")
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()

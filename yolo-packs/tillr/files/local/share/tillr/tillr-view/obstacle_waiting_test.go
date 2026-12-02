@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,17 +14,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
-
-func buildFreshDrainBinary(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "tillr-drain")
-	cmd := exec.Command("go", "build", "-o", path, ".")
-	cmd.Dir = filepath.Join("..", "tillr-drain")
-	if raw, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building tillr-drain: %v\n%s", err, raw)
-	}
-	return path
-}
 
 func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing.T) {
 	ctx := context.Background()
@@ -93,84 +81,84 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 	)`)
 
 	type spec struct {
-		itemID     string
-		runID      string
-		kind       string
-		fields     map[string]string
-		checks     []string
-		wantReason string
-		wantClass  string
-		wantWhere  string
-		wantWhySub []string
-		wantMover  string
+		itemID         string
+		runID          string
+		kind           string
+		fields         map[string]string
+		checks         []string
+		wantReason     string
+		wantClass      string
+		wantWhere      string
+		wantWhySub     []string
+		wantMoverOwner string
 	}
 	specs := []spec{
 		{
-			itemID:     "item-request-access",
-			runID:      "run-access-1",
-			kind:       "access",
-			fields:     map[string]string{"MISSING": "AWS_PROFILE host credential", "EVIDENCE": "exit 253: no credentials"},
-			wantReason: "obstacle-access",
-			wantClass:  "needs you",
-			wantWhere:  "queue",
-			wantWhySub: []string{"obstacle-access:", "AWS_PROFILE host credential (exit 253: no credentials)"},
-			wantMover:  "owner; grant the access or answer with tillr drain retry",
+			itemID:         "item-request-access",
+			runID:          "run-access-1",
+			kind:           "access",
+			fields:         map[string]string{"MISSING": "AWS_PROFILE host credential", "EVIDENCE": "exit 253: no credentials"},
+			wantReason:     "obstacle-access",
+			wantClass:      "needs you",
+			wantWhere:      "queue",
+			wantWhySub:     []string{"obstacle-access:", "AWS_PROFILE host credential (exit 253: no credentials)"},
+			wantMoverOwner: "owner",
 		},
 		{
-			itemID:     "item-request-owner",
-			runID:      "run-owner-1",
-			kind:       "owner",
-			fields:     map[string]string{"QUESTION": "Should unknown flags exit 2 or 64?"},
-			wantReason: "obstacle-owner",
-			wantClass:  "needs you",
-			wantWhere:  "queue",
-			wantWhySub: []string{"obstacle-owner:", "Should unknown flags exit 2 or 64?"},
-			wantMover:  "owner; answer the question",
+			itemID:         "item-request-owner",
+			runID:          "run-owner-1",
+			kind:           "owner",
+			fields:         map[string]string{"QUESTION": "Should unknown flags exit 2 or 64?"},
+			wantReason:     "obstacle-owner",
+			wantClass:      "needs you",
+			wantWhere:      "queue",
+			wantWhySub:     []string{"obstacle-owner:", "Should unknown flags exit 2 or 64?"},
+			wantMoverOwner: "owner",
 		},
 		{
-			itemID:     "item-request-trunk",
-			runID:      "run-trunk-1",
-			kind:       "trunk",
-			fields:     map[string]string{"CHECKS": "go-tool/unit, tillr-docs", "BASE": "0123456"},
-			checks:     []string{"go-tool/unit", "tillr-docs"},
-			wantReason: "obstacle-trunk",
-			wantClass:  "waits on work",
-			wantWhere:  "trunk",
-			wantWhySub: []string{"obstacle-trunk:", "go-tool/unit, tillr-docs"},
-			wantMover:  "drain; returns when checks go-tool/unit, tillr-docs are green",
+			itemID:         "item-request-trunk",
+			runID:          "run-trunk-1",
+			kind:           "trunk",
+			fields:         map[string]string{"CHECKS": "go-tool/unit, tillr-docs", "BASE": "0123456"},
+			checks:         []string{"go-tool/unit", "tillr-docs"},
+			wantReason:     "obstacle-trunk",
+			wantClass:      "waits on work",
+			wantWhere:      "trunk",
+			wantWhySub:     []string{"obstacle-trunk:", "go-tool/unit, tillr-docs"},
+			wantMoverOwner: "drain",
 		},
 		{
-			itemID:     "item-request-tooling",
-			runID:      "run-tooling-1",
-			kind:       "tooling",
-			fields:     map[string]string{"COMMAND": "go test ./...", "EVIDENCE": "exec: gcc: executable file not found"},
-			wantReason: "obstacle-tooling",
-			wantClass:  "needs you",
-			wantWhere:  "queue",
-			wantWhySub: []string{"obstacle-tooling:", "go test ./...: exec: gcc: executable file not found"},
-			wantMover:  "operator; exec: gcc: executable file not found",
+			itemID:         "item-request-tooling",
+			runID:          "run-tooling-1",
+			kind:           "tooling",
+			fields:         map[string]string{"COMMAND": "go test ./...", "EVIDENCE": "exec: gcc: executable file not found"},
+			wantReason:     "obstacle-tooling",
+			wantClass:      "needs you",
+			wantWhere:      "queue",
+			wantWhySub:     []string{"obstacle-tooling:", "go test ./...: exec: gcc: executable file not found"},
+			wantMoverOwner: "operator",
 		},
 		{
-			itemID:     "item-request-seat",
-			runID:      "run-seat-1",
-			kind:       "seat",
-			fields:     map[string]string{"TRIED": "two parser rewrites", "MISSING": "context-sensitive grammar proof"},
-			wantReason: "obstacle-seat",
-			wantClass:  "needs you",
-			wantWhere:  "queue",
-			wantWhySub: []string{"obstacle-seat:", "tried: two parser rewrites; missing: context-sensitive grammar proof"},
-			wantMover:  "operator; tried: two parser rewrites; missing: context-sensitive grammar proof",
+			itemID:         "item-request-seat",
+			runID:          "run-seat-1",
+			kind:           "seat",
+			fields:         map[string]string{"TRIED": "two parser rewrites", "MISSING": "context-sensitive grammar proof"},
+			wantReason:     "obstacle-seat",
+			wantClass:      "needs you",
+			wantWhere:      "queue",
+			wantWhySub:     []string{"obstacle-seat:", "tried: two parser rewrites; missing: context-sensitive grammar proof"},
+			wantMoverOwner: "operator",
 		},
 		{
-			itemID:     "item-request-definition",
-			runID:      "run-def-1",
-			kind:       "definition",
-			fields:     map[string]string{"CRITERIA": "request", "EVIDENCE": "named command was retired"},
-			wantReason: "obstacle-definition",
-			wantClass:  "needs you",
-			wantWhere:  "queue",
-			wantWhySub: []string{"obstacle-definition:", "named command was retired"},
-			wantMover:  "operator; named command was retired",
+			itemID:         "item-request-definition",
+			runID:          "run-def-1",
+			kind:           "definition",
+			fields:         map[string]string{"CRITERIA": "request", "EVIDENCE": "named command was retired"},
+			wantReason:     "obstacle-definition",
+			wantClass:      "needs you",
+			wantWhere:      "queue",
+			wantWhySub:     []string{"obstacle-definition:", "named command was retired"},
+			wantMoverOwner: "operator",
 		},
 	}
 
@@ -223,11 +211,6 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 			1500+i, sp.itemID, `{"item_id":"`+sp.itemID+`","action":"hold","reason":"`+sp.wantReason+`"}`)
 	}
 
-	drainBin := buildFreshDrainBinary(t)
-	origDrainBin := sharedDrainBin
-	sharedDrainBin = drainBin
-	defer func() { sharedDrainBin = origDrainBin }()
-
 	// 1. Dispatchable count in tillr-view agrees with tillr-drain plan across all 6 obstacle holds.
 	wantHolds := make(map[string]string, len(specs))
 	for _, sp := range specs {
@@ -235,7 +218,7 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 	}
 	assertAgreesWithPlan(t, storePath, "all five obstacle holds active", wantHolds, 0)
 
-	checkRows := func(mode string, rows []waitingRow) {
+	checkRows := func(mode string, rows []waitingRow, live bool) {
 		t.Helper()
 		byItem := make(map[string]waitingRow, len(rows))
 		for i := range rows {
@@ -255,13 +238,20 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 					t.Fatalf("%s %s leaked %q: why=%q mover=%q", mode, sp.itemID, bad, row.Why, row.Mover)
 				}
 			}
-			for _, sub := range sp.wantWhySub {
-				if !strings.Contains(row.Why, sub) {
-					t.Fatalf("%s %s: why=%q lacks %q", mode, sp.itemID, row.Why, sub)
+			if !strings.HasPrefix(row.Why, sp.wantReason+":") {
+				t.Fatalf("%s %s: why=%q does not lead with its reason %q", mode, sp.itemID, row.Why, sp.wantReason)
+			}
+			if !live {
+				// The stored hold's own fields are the store's data, not the drain's wording.
+				for _, sub := range sp.wantWhySub[1:] {
+					if !strings.Contains(row.Why, sub) {
+						t.Fatalf("%s %s: why=%q lacks %q", mode, sp.itemID, row.Why, sub)
+					}
 				}
 			}
-			if !strings.HasPrefix(row.Mover, sp.wantMover) {
-				t.Fatalf("%s %s: mover=%q, want prefix %q", mode, sp.itemID, row.Mover, sp.wantMover)
+			assertContractedHold(t, sp.wantReason, row.Class, row.Mover)
+			if moverOwner(row.Mover) != sp.wantMoverOwner {
+				t.Fatalf("%s %s: mover owner %q, want %q", mode, sp.itemID, moverOwner(row.Mover), sp.wantMoverOwner)
 			}
 		}
 		var out bytes.Buffer
@@ -276,18 +266,28 @@ func TestObstacleHoldsShowRealReasonAndMoverInWaitingAndAgreeWithPlan(t *testing
 
 	// 2. Live `tillr view waiting` via `tillr-drain why`.
 	rootDir := t.TempDir()
+	// The stub planner replays the drain's obstacle-<kind> examples, one per item.
+	answer := drainExample(t, "obstacle-owner")
+	var planned []any
+	for _, sp := range specs {
+		row := exampleRows(drainExample(t, "obstacle-"+sp.kind))[0]
+		row["item_id"] = sp.itemID
+		planned = append(planned, row)
+	}
+	answer["rows"] = planned
+	drainBin := stubPlannerAnswering(t, filepath.Join(rootDir, "tillr-drain"), answer)
 	_, liveRows, err := askPlanner(ctx, drainBin, buildStamp{}, storePath, rootDir, "", "", []string{"/bin/true"}, nil)
 	if err != nil {
 		t.Fatalf("askPlanner failed: %v", err)
 	}
-	checkRows("live", liveRows)
+	checkRows("live", liveRows, true)
 
 	// 3. Stored `tillr view waiting --history` via readWaiting.
 	histRows, err := readWaiting(ctx, storePath, &vantage.VantageQuestions{Root: rootDir, Command: []string{"/bin/true"}, Context: ctx})
 	if err != nil {
 		t.Fatalf("readWaiting failed: %v", err)
 	}
-	checkRows("history", histRows)
+	checkRows("history", histRows, false)
 
 	// 4. ProjectItemState shows owner's QUESTION on the blocked item and ready on non-owner holds.
 	rs, err := store.OpenRead(ctx, storePath)

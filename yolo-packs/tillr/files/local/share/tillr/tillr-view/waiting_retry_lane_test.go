@@ -7,13 +7,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
 func TestWaitingShowsOperatorRetryLaneAndHolder(t *testing.T) {
-	_, drainBin := buildPair(t)
-	dir, path := whyFixture(t, drainBin)
+	dir, path := whyFixture(t)
+	drainBin := contractPlanner(t, dir, "full-queue", func(a map[string]any) { renameExampleItem(a, "second-ready", "b") })
 	policy := filepath.Join(dir, "policy.json")
 	if err := os.WriteFile(policy, []byte(`{"version":1,"backends":{"pi":{"adapter":"pi","model":"m"}},"seats":{"build":["pi"]},"default_backend":"pi"}`), 0600); err != nil {
 		t.Fatal(err)
@@ -62,12 +61,12 @@ VALUES ('retry-b','b','old-run','operator','fence widened',3000)`); err != nil {
 		if row.ItemID != "b" {
 			continue
 		}
-		if row.Reason != "agent-limit" || !strings.Contains(row.Why, "operator retry waiting for running-agent limit: examined-run") || !strings.Contains(row.Mover, "examined-run") {
-			t.Errorf("Waiting lost the retry explanation or its mover: %+v", row)
+		// The drain's agent-limit row for a retry held behind a leased lane is shown as it
+		// answered it: its contracted reason and class, with a mover owned by the drain.
+		if row.Reason != "agent-limit" || row.Class != "waits on work" || moverOwner(row.Mover) != "drain" {
+			t.Errorf("Waiting lost the planner's agent-limit row or its mover owner: %+v", row)
 		}
-		if strings.Contains(row.Reason+row.Why+row.Mover, "harness-refused") {
-			t.Errorf("Waiting reported a refusal for an undispatched operator retry: %+v", row)
-		}
+		assertContractedHold(t, row.Reason, row.Class, row.Mover)
 		return
 	}
 	t.Fatalf("retry item missing from Waiting: %s", raw)

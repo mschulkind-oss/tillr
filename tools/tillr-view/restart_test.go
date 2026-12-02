@@ -66,10 +66,7 @@ func startServedViewEnv(t *testing.T, env []string) *servedView {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { out.Close() })
-	planner := filepath.Join(dir, "tillr-drain")
-	if out, err := exec.Command("go", "-C", "../tillr-drain", "build", "-o", planner, ".").CombinedOutput(); err != nil {
-		t.Fatalf("building the planner: %v: %s", err, out)
-	}
+	planner := stubPlanner(t, dir)
 	v.cmd = exec.Command(v.exe, "serve", "--store", v.store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "TILLR_LAUNCHER=") {
@@ -223,10 +220,7 @@ func TestViewRestartKeepsServingWhenTheExecFailsAfterTheCheck(t *testing.T) {
 // --check refuses what a launch would refuse: here a front-end directory that is missing.
 func TestViewCheckRefusesAMissingFrontEnd(t *testing.T) {
 	dir := viewScratch(t)
-	planner := filepath.Join(dir, "tillr-drain")
-	if out, err := exec.Command("go", "-C", "../tillr-drain", "build", "-o", planner, ".").CombinedOutput(); err != nil {
-		t.Fatalf("building the planner: %v: %s", err, out)
-	}
+	planner := stubPlanner(t, dir)
 	args := []string{"serve", "--store", fixture(t), "--tillr-drain", planner, "--check"}
 	if out, err := exec.Command(viewBin, append(args, "--ui-at", "vite")...).CombinedOutput(); err != nil {
 		t.Fatalf("a valid configuration failed its check: %v: %s", err, out)

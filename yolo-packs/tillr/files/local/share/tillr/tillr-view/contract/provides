@@ -1,0 +1,57 @@
+# tillr-view contract: provides (docs/design/tillr-utility-contracts.md, P1)
+# One entry per line: <kind> <name>. A face is a command-line face of the tillr-view binary;
+# a route is an HTTP route of its serve face. Every entry is pinned by a test in
+# tools/tillr-view/contract_test.go. Sentences are never contract (P5).
+face status
+face events
+face heavy-misses
+face waiting
+face alarms
+face alerts
+face passes
+face lanes
+face running
+face run
+face trace
+face serve
+face restart
+face perf-log
+route GET /api/v1/
+route GET /api/v1/admin/tables
+route GET /api/v1/admin/tables/{table}
+route GET /api/v1/admin/tables/{table}/rows/{rowid}
+route GET /api/v1/alerts
+route GET /api/v1/alerts/{id}
+route GET /api/v1/checks/{id}
+route GET /api/v1/designs
+route GET /api/v1/disabled-tests
+route GET /api/v1/items/{id}
+route GET /api/v1/items/{id}/detail
+route GET /api/v1/items/{id}/doc
+route GET /api/v1/landings
+route GET /api/v1/landings/{id}
+route GET /api/v1/lanes
+route GET /api/v1/outside-work
+route GET /api/v1/passes
+route GET /api/v1/perf/checks
+route GET /api/v1/perf/items
+route GET /api/v1/questions
+route GET /api/v1/roadmap
+route GET /api/v1/running-work
+route GET /api/v1/runs/{id}
+route GET /api/v1/runs/{id}/artifacts/{kind}
+route GET /api/v1/runs/{id}/exchanges
+route GET /api/v1/runs/{id}/gate
+route GET /api/v1/runs/{id}/slow
+route GET /api/v1/runs/{id}/timeline
+route GET /api/v1/runs/{id}/trace
+route GET /api/v1/runs/{id}/transcript
+route GET /api/v1/runs/{id}/transcript/{seq}
+route GET /api/v1/snapshot
+route GET /api/v1/waiting
+route GET /api/v1/why
+route GET /api/v1/ws
+route POST /api/v1/client-timing
+route POST /api/v1/ideas
+route POST /api/v1/items/{id}/place
+route POST /api/v1/items/{id}/question-wait

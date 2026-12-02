@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -275,22 +277,32 @@ func planDecisions(t *testing.T, path string) []plannedDecision {
 // the view's test binary links no write face's materializer into itself.
 func drainBinary(t *testing.T) string {
 	t.Helper()
-	if sharedDrainBin != "" {
-		return sharedDrainBin
+	sharedDrainOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "tillr-drain-shared-")
+		if err != nil {
+			sharedDrainErr = err
+			return
+		}
+		path := filepath.Join(dir, "tillr-drain")
+		cmd := exec.Command("go", "build", "-o", path, ".")
+		cmd.Dir = filepath.Join("..", "tillr-drain")
+		if raw, err := cmd.CombinedOutput(); err != nil {
+			sharedDrainErr = fmt.Errorf("building tillr-drain: %v\n%s", err, raw)
+			return
+		}
+		sharedDrainBin = path
+	})
+	if sharedDrainErr != nil {
+		t.Fatal(sharedDrainErr)
 	}
-	path := filepath.Join(t.TempDir(), "tillr-drain")
-	cmd := exec.Command("go", "build", "-o", path, ".")
-	cmd.Dir = filepath.Join("..", "tillr-drain")
-	if raw, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building tillr-drain: %v\n%s", err, raw)
-	}
-	sharedDrainBin = path
-	return path
+	return sharedDrainBin
 }
 
-// sharedDrainBin is the binary the first case built. It lives in one case's temp directory
-// and is removed with it, so the variable is only reused while that directory exists.
-var sharedDrainBin string
+var (
+	sharedDrainOnce sync.Once
+	sharedDrainBin  string
+	sharedDrainErr  error
+)
 
 // decisionFor answers the planner's decision for one item.
 func decisionFor(t *testing.T, path, itemID string) plannedDecision {

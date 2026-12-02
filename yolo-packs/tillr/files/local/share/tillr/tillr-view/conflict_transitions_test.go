@@ -61,8 +61,8 @@ func TestWaitingKeepsConflictTransitionsWithOtherHolds(t *testing.T) {
 }
 
 func TestLiveWaitingKeepsConflictTransitions(t *testing.T) {
-	view, drain := buildPair(t)
-	dir, path := whyFixture(t, drain)
+	dir, path := whyFixture(t)
+	view, drain := viewWithPlanner(t, dir, "obstacle-owner", func(a map[string]any) { renameExampleItem(a, "held", "item-seed-02") })
 	h := &serveHarness{t: t, store: path}
 	h.exec(`INSERT INTO items(item_id,title,state,rank,allowed_paths,updated_at) VALUES('item-seed-02','Conflict','in-queue','c','[]',0)`)
 	conflictFixture(t, h)

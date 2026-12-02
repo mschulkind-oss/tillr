@@ -6,7 +6,9 @@ BuildFact
 ErrSuperseded
 File
 FileDigest
+InvokedExecutable
 LauncherCandidate
+NewRestarter
 PublishBuild
 ReadBuild
 ReadState

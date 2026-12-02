@@ -19,6 +19,7 @@ record hold-rules holds/hold-rules.json
 record plan-decisions drain/plan-decisions.json
 record retry-record drain/retry-record.json
 package alarms readers/alarms.txt
+package competition readers/competition.txt
 package drain drain/symbols.txt
 package faults readers/faults.txt
 package heavy readers/heavy.txt
@@ -31,5 +32,6 @@ package presence readers/presence.txt
 package preserved readers/preserved.txt
 package quota readers/quota.txt
 package restart readers/restart.txt
+package shadowpartition readers/shadowpartition.txt
 package spend readers/spend.txt
 package stop readers/stop.txt

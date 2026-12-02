@@ -10,8 +10,7 @@ import (
 )
 
 func TestWaitingDefaultShowsTheStageFaultClearCommand(t *testing.T) {
-	viewBin, drainBin := buildPair(t)
-	dir, path := whyFixture(t, drainBin)
+	dir, path := whyFixture(t)
 	db, err := sql.Open("sqlite", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +24,13 @@ func TestWaitingDefaultShowsTheStageFaultClearCommand(t *testing.T) {
 	if err != nil || seq <= 0 {
 		t.Fatalf("fault sequence: %d, %v", seq, err)
 	}
+	// The drain names the fault and its clearing command in its mover (the contracted
+	// owner is "operator"); the view shows the planner's row, whole, on both forms.
 	want := fmt.Sprintf("tillr drain clear-fault --store '%s' --item 'a' --fault %d", path, seq)
+	viewBin, drainBin := viewWithPlanner(t, dir, "obstacle-tooling", func(a map[string]any) {
+		renameExampleItem(a, "held", "a")
+		exampleRows(a)[0]["mover"] = "operator; " + want
+	})
 	args := []string{"waiting", "--store", path, "--root", dir, "--tillr-drain", drainBin}
 	out, err := exec.Command(viewBin, args...).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), want) {
@@ -41,8 +46,8 @@ func TestWaitingDefaultShowsTheStageFaultClearCommand(t *testing.T) {
 	}
 	for _, row := range rows {
 		if row.ItemID == "a" {
-			if !strings.HasSuffix(row.Mover, want) || !strings.Contains(row.Why, "fixture staging fault") {
-				t.Fatalf("waiting row = %+v, want fault detail and mover ending in %q", row, want)
+			if !strings.HasSuffix(row.Mover, want) || moverOwner(row.Mover) != "operator" {
+				t.Fatalf("waiting row = %+v, want an operator mover ending in %q", row, want)
 			}
 			return
 		}

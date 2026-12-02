@@ -1,7 +1,12 @@
 // Architecture and invariants: docs/reference/observatory-redesign.md
 // Command tillr-view renders a board's status and event log from a store snapshot or
-// from a stream of records, and writes nothing anywhere: it is safe to point at the
-// live store while writers run (design §5.8).
+// from a stream of records. Its read faces write nothing: they are safe to point at the
+// live store while writers run (design §5.8). Two things write. The `restart` face files
+// a restart request in the store and waits for the answer, and the serving process
+// records its restart answer and its build in the store (the drain's restart package,
+// listed in contract/expects). With --write, `serve` hands idea saving, item placement
+// and question waits to the tillr-item binary through HTTP POST routes; the server's own
+// store handle stays read-only.
 package main
 
 import (

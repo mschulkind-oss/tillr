@@ -12,8 +12,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/mschulkind-oss/tillr-drain/holdrules"
 )
 
 // The CLI and API must answer the same moment without modifying any table or
@@ -163,39 +161,6 @@ func waitingTableCounts(t *testing.T, db *sql.DB) map[string]int {
 		counts[table] = n
 	}
 	return counts
-}
-
-// Every row of the shared holdrules table must read back as an explained history row.
-// The table is the single place a reason's rule is declared, and the drain module's own
-// TestEveryReasonConstantHasAHoldRule requires a row for every exported Reason constant,
-// so this test cannot fail for a missing rule; it checks that each row is displayable.
-func TestWaitingEveryDrainReasonHasARule(t *testing.T) {
-	h := newServeHarness(t)
-	h.exec(`DELETE FROM dispatches; DELETE FROM items`)
-	checked := 0
-	for reason := range holdrules.Rules {
-		checked++
-		id := "reason-" + reason
-		h.exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES (?,'hold','in-queue',1); INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES (?,?,'hold',?,1000)`, id, id, id, reason)
-	}
-	if checked == 0 {
-		t.Fatal("no hold rules were enumerated")
-	}
-	rows, err := readWaiting(context.Background(), h.store, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != checked {
-		t.Fatalf("got %d held rows, want %d", len(rows), checked)
-	}
-	for _, row := range rows {
-		t.Run(row.ItemID, func(t *testing.T) {
-			if row.Class == "unclassified" || row.Class == "" || strings.TrimSpace(row.Why) == "" || row.Mover == "" || strings.HasPrefix(row.Mover, "—") {
-				t.Fatalf("unexplained hold %q: %+v", row.Why, row)
-			}
-		})
-	}
-	t.Logf("all %d hold rules read back as explained history rows", checked)
 }
 
 func TestWaitingMoversAndLeaseOnlyRun(t *testing.T) {
@@ -406,17 +371,29 @@ func TestWaitingClosedBlockerNamesItemAndMover(t *testing.T) {
 func TestWaitingBlockedWaiterParity(t *testing.T) {
 	dir := plannerFixtureDir(t)
 	gitRoot(t, dir)
-	viewBin, drainBin := buildPairInto(t, dir)
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	viewBin, drainBin := viewWithPlanner(t, dir, "obstacle-owner", func(a map[string]any) {
+		base := exampleRows(a)[0]
+		clone := func(id, class, where, reason, mover string) map[string]any {
+			m := make(map[string]any, len(base))
+			for k, v := range base {
+				m[k] = v
+			}
+			m["item_id"] = id
+			m["class"] = class
+			m["where"] = where
+			m["reason"] = reason
+			m["why"] = reason
+			m["mover"] = mover
+			return m
+		}
+		a["rows"] = []any{
+			clone("item-wait-owner", "needs you", "queue", "blocked", "operator; blocked"),
+			clone("item-wait-design", "waits on work", "queue", "blocked", "drain; blocked"),
+			clone("item-wait-item", "waits on work", "queue", "blocked", "drain; blocked"),
+		}
+	})
 	storePath := filepath.Join(dir, "state.db")
-	input := filepath.Join(dir, "pass.json")
-	passRaw := `{"record_version":1,"kind":"drain.pass","id":"fixture","producer":{"system":"tillr","utility":"drain","version":"0.1.0"},"created_at":"2026-11-16T00:00:00Z","payload":{}}`
-	if err := os.WriteFile(input, []byte(passRaw), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := exec.Command(drainBin, "once", "--store", storePath, "--input", input, "--runner", "record-sink", "--runner-output", filepath.Join(dir, "sink.json")).CombinedOutput(); err != nil {
-		t.Fatalf("init: %v %s", err, out)
-	}
+	currentStore(t, storePath)
 	db, err := sql.Open("sqlite", "file:"+storePath)
 	if err != nil {
 		t.Fatal(err)
@@ -529,6 +506,13 @@ func TestWaitingBlockedWaiterParity(t *testing.T) {
 			}
 			if pair.row.Where != w.where {
 				t.Errorf("%s %s where = %q, want %q", id, pair.name, pair.row.Where, w.where)
+			}
+			if pair.name == "cli-live" {
+				assertContractedHold(t, pair.row.Why, pair.row.Class, pair.row.Mover)
+				if pair.row.ClassSource != "planner" {
+					t.Errorf("%s %s class_source = %q, want planner", id, pair.name, pair.row.ClassSource)
+				}
+				continue
 			}
 			if pair.row.Why != w.why {
 				t.Errorf("%s %s why = %q, want %q", id, pair.name, pair.row.Why, w.why)

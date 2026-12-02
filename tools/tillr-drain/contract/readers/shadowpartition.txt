@@ -1,0 +1,11 @@
+BucketActive
+BucketHeld
+BucketInvalid
+BucketNotReady
+BucketReady
+BucketSettling
+BucketTerminal
+Diagnose
+Diagnostic
+Partition
+PartitionSnapshot
