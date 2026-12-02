@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/procgroup"
 	"github.com/mschulkind-oss/tillr/settings"
 )
 
@@ -179,7 +180,7 @@ func runProbeCmd(ctx context.Context, root string, argv []string, timeoutSeconds
 		if cmd.Process == nil {
 			return nil
 		}
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if err := procgroup.Kill(cmd.Process.Pid); err != nil && !errors.Is(err, os.ErrProcessDone) {
 			return err
 		}
 		return nil
