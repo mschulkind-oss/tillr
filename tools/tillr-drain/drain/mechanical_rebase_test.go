@@ -166,10 +166,10 @@ func TestNonZeroConflictMarkersStillEnterConflictFix(t *testing.T) {
 	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 
 	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || spec.Continue {
-		t.Fatalf("expected real conflict to stage fresh -cfix run on %s, got %+v", tip, spec)
+	if spec.BaseSHA != tip || !spec.Continue || spec.SessionID == "" {
+		t.Fatalf("expected real conflict on warm footer session to resume on %s, got %+v", tip, spec)
 	}
-	if spec.Conflict == nil || len(spec.Conflict.Paths) == 0 {
-		t.Fatalf("expected conflict brief paths, got %+v", spec.Conflict)
+	if spec.Conflict == nil || len(spec.Conflict.Paths) == 0 || !spec.Conflict.ResetToTrunk {
+		t.Fatalf("expected conflict brief paths and ResetToTrunk=true, got %+v", spec.Conflict)
 	}
 }

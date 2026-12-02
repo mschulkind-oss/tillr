@@ -61,3 +61,32 @@ func TestWaitCycleOrderInheritsNothing(t *testing.T) {
 		t.Fatalf("order = %v", got.Order)
 	}
 }
+
+func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T) {
+	in := []Item{
+		{ID: "ord-1"},
+		{ID: "exp-1", Express: true},
+		{ID: "ord-2"},
+		{ID: "cfix-1", ConflictReturn: true},
+		{ID: "blocker-1"},
+		{ID: "cfix-2", ConflictReturn: true},
+	}
+	waits := map[string][]string{"ord-2": {"blocker-1"}}
+	got := Promote(in, waits)
+	want := []string{"exp-1", "blocker-1", "cfix-1", "cfix-2", "ord-1", "ord-2"}
+	if !reflect.DeepEqual(got.Order, want) {
+		t.Fatalf("order = %v, want %v", got.Order, want)
+	}
+}
+
+func TestFinishedConflictReturnIsNotPromoted(t *testing.T) {
+	in := []Item{
+		{ID: "ord-1"},
+		{ID: "cfix-done", ConflictReturn: true, Finished: true},
+	}
+	got := Promote(in, nil)
+	want := []string{"ord-1", "cfix-done"}
+	if !reflect.DeepEqual(got.Order, want) {
+		t.Fatalf("order = %v, want %v", got.Order, want)
+	}
+}

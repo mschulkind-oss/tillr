@@ -82,8 +82,8 @@ func TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn(t *testing.T) {
 	l, c, oldBase, stager := conflictBaseFixture(t, true)
 	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 	spec := conflictFixStaged(t, l, c, stager)
-	if spec.BaseSHA != tip || spec.BaseSHA == oldBase || spec.Continue {
-		t.Fatalf("staged base=%s continue=%v, want a fresh run on %s (old base %s)", spec.BaseSHA, spec.Continue, tip, oldBase)
+	if spec.BaseSHA != tip || spec.BaseSHA == oldBase || !spec.Continue {
+		t.Fatalf("staged base=%s continue=%v, want warm resume on %s (old base %s)", spec.BaseSHA, spec.Continue, tip, oldBase)
 	}
 	target := c.Worktree
 	if head := runGit(t, target, "rev-parse", "HEAD"); head != tip {

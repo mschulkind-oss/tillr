@@ -1314,6 +1314,48 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 		(*hook)()
 	}
 	claimed := map[string]string{}
+	if len(items) > 1 {
+		hasConflict := false
+		conflictRet := make(map[string]bool, len(items))
+		for _, it := range items {
+			if p.finished(it.State) || it.Express {
+				continue
+			}
+			if w := works[it.ItemID]; w != nil && !w.Done && w.Decision.Reason == ReasonConflictFix {
+				conflictRet[it.ItemID] = true
+				hasConflict = true
+				continue
+			}
+			if ret := p.returnedEnding(it.ItemID); ret != nil && ret.Cause == RefusalConflict {
+				conflictRet[it.ItemID] = true
+				hasConflict = true
+			}
+		}
+		if hasConflict {
+			in := make([]dispatchorder.Item, len(items))
+			waits := map[string][]string{}
+			for i, row := range items {
+				in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: p.finished(row.State), ConflictReturn: conflictRet[row.ItemID]}
+				for _, e := range edges[row.ItemID] {
+					if e.Kind == item.EdgeKindBlockedBy {
+						waits[row.ItemID] = append(waits[row.ItemID], e.Target)
+					}
+				}
+			}
+			res := dispatchorder.Promote(in, waits)
+			byID := make(map[string]itemRow, len(items))
+			for _, row := range items {
+				byID[row.ItemID] = row
+			}
+			reordered := make([]itemRow, 0, len(items))
+			for _, id := range res.Order {
+				row := byID[id]
+				row.Express = res.Express[id]
+				reordered = append(reordered, row)
+			}
+			items = reordered
+		}
+	}
 	p.items = items
 	p.seedLivePaths(items, works, faults, root)
 	known, err := deliveryCatalog(root)
@@ -4594,7 +4636,16 @@ func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEd
 	in := make([]dispatchorder.Item, len(items))
 	waits := map[string][]string{}
 	for i, row := range items {
-		in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: finishedState(def, row.State)}
+		finished := finishedState(def, row.State)
+		conflictReturn := false
+		if !finished && !row.Express && r != nil {
+			var err error
+			conflictReturn, err = hasConflictReturnEvidence(r, row.ItemID)
+			if err != nil {
+				return nil, readFailure(err)
+			}
+		}
+		in[i] = dispatchorder.Item{ID: row.ItemID, Express: row.Express, Finished: finished, ConflictReturn: conflictReturn}
 		for _, e := range edges[row.ItemID] {
 			if e.Kind == item.EdgeKindBlockedBy {
 				waits[row.ItemID] = append(waits[row.ItemID], e.Target)
@@ -4624,6 +4675,51 @@ func promoteBlockers(r *store.Reader, items []itemRow, edges map[string][]itemEd
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+func hasConflictReturnEvidence(r *store.Reader, itemID string) (bool, error) {
+	var runID, runState string
+	err := r.QueryRow(`SELECT run_id, COALESCE(state, '') FROM runs WHERE item_id = ? ORDER BY rowid DESC LIMIT 1`, itemID).Scan(&runID, &runState)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if runID != "" {
+		if isConflictFixRun(runID) {
+			switch runState {
+			case run.StateInterrupted, run.StatePaused, run.StateRunning, run.StateFailedToStart, run.StateTimedOut:
+				return true, nil
+			}
+			var orphaned int
+			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_id = ?)`, loopOrphanedKind, runID).Scan(&orphaned); err != nil {
+				return false, err
+			}
+			if orphaned != 0 {
+				return true, nil
+			}
+		}
+		var conflictRefusal int
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ? AND json_extract(payload, '$.step') = ?)`, RefusalKind, runID, RefusalConflict).Scan(&conflictRefusal); err != nil {
+			return false, err
+		}
+		if conflictRefusal != 0 {
+			return true, nil
+		}
+	}
+	var startedID, reason string
+	err = r.QueryRow(`SELECT object_id, COALESCE(json_extract(payload, '$.decision.reason'), '') FROM events WHERE kind = ? AND object_type = 'run' AND json_extract(payload, '$.decision.item_id') = ? ORDER BY seq DESC LIMIT 1`, dispatchStartedKind, itemID).Scan(&startedID, &reason)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if startedID != "" && startedID != runID && (reason == ReasonConflictFix || isConflictFixRun(startedID)) {
+		var examined int
+		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind = ? AND object_type = 'run' AND object_id = ?)`, examinationDoneKind, startedID).Scan(&examined); err != nil {
+			return false, err
+		}
+		if examined == 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func overrideIDs(policy *Policy) []string {

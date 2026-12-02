@@ -86,13 +86,15 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if err != nil {
 		return "", false, err
 	}
+	mergeBase := candidate.BaseSHA
 	tree, mergeReports, markersErr := "", []string(nil), error(nil)
 	if mainSHA != "" && candidate.BaseSHA != "" && reapplyHead != "" {
 		mergeRepo := l.cfg.Root
 		if candidate.Worktree != "" {
 			mergeRepo = candidate.Worktree
 		}
-		mergeBase, baseErr := effectivebase.EffectiveBase(ctx, mergeRepo, candidate.BaseSHA, reapplyHead, mainSHA)
+		var baseErr error
+		mergeBase, baseErr = effectivebase.EffectiveBase(ctx, mergeRepo, candidate.BaseSHA, reapplyHead, mainSHA)
 		if baseErr != nil {
 			return "", false, baseErr
 		}
@@ -295,8 +297,19 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	// with them); when they do not replay cleanly, which is the usual shape of a squash
 	// conflict, the session is not resumed and the lane is restaged on the trunk instead.
 	// Either way no recorded base is older than the trunk the conflict was read on.
+	candidateDiff := ""
+	if mergeBase != "" && reapplyHead != "" && mergeBase != reapplyHead {
+		diffRepo := l.cfg.Root
+		if candidate.Worktree != "" {
+			diffRepo = candidate.Worktree
+		}
+		if d, dErr := l.git(ctx, diffRepo, "diff", mergeBase+".."+reapplyHead); dErr == nil {
+			candidateDiff = d
+		}
+	}
 	base := mainSHA
 	keepBranch := false
+	resetToTrunk := false
 	answerAsToolResult := false
 	if reason == "resumed-worker" {
 		suspends, err := l.offeredSuspendingCall(ctx, candidate.RunID)
@@ -304,6 +317,14 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			return "", false, l.holdRepair(ctx, basis, err)
 		}
 		answerAsToolResult = suspends
+		if !answerAsToolResult && isConflictFixRun(candidate.RunID) {
+			if prevDec, ok, decErr := l.startedDecision(ctx, candidate.RunID); decErr != nil {
+				return "", false, l.holdRepair(ctx, basis, decErr)
+			} else if ok && prevDec.RunRequest != nil && prevDec.RunRequest.SessionTurn {
+				// A warm -cfix turn failed to resolve the conflict: fall back to a fresh session.
+				reason = "trunk-conflict"
+			}
+		}
 	}
 	if reason == "resumed-worker" {
 		if preparedHead != "" && reapplyHead != preparedHead {
@@ -319,11 +340,12 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			if moved == "" {
 				// A parked landing call is answered where it waits: the worker keeps its
 				// own branch at its candidate commit and reconciles it with the trunk.
-				// Otherwise the lane is restaged on the trunk with the conflict brief.
+				// A footer session resets cleanly onto the trunk with conflict evidence
+				// and continues the same warm session.
 				if answerAsToolResult {
 					base, keepBranch = mainSHA, true
 				} else {
-					reason = "trunk-conflict"
+					base, resetToTrunk = mainSHA, true
 				}
 			} else {
 				reapplyHead, preparedHead = moved, ""
@@ -337,7 +359,24 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		fix.SessionTurn = true
 	} else if reason == "resumed-worker" {
 		fix.SessionTurn = true
-		fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
+		if resetToTrunk {
+			if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
+				return "", false, l.holdRepair(ctx, basis, err)
+			}
+			durableDir := run.DurableDir(l.laneDirPath(candidate.LaneID), fixRunID)
+			var rp strings.Builder
+			rp.WriteString(returnedBrief(*ending))
+			fmt.Fprintf(&rp, "\nThe trunk is %s and this lane's base is now %s. Your worktree has been reset to %s; reapply and resolve your change from the conflict evidence.\n", mainSHA, base, mainSHA)
+			if candidateDiff != "" {
+				fmt.Fprintf(&rp, "Candidate diff: %s\n", filepath.Join(durableDir, "candidate.diff"))
+			}
+			if markers != "" {
+				fmt.Fprintf(&rp, "Conflict markers file: %s\n\n%s", filepath.Join(durableDir, "conflict-markers.txt"), markers)
+			}
+			fix.ResumePrompt = rp.String()
+		} else {
+			fix.ResumePrompt = returnedBrief(*ending) + fmt.Sprintf("\nThe trunk is %s and this lane's base is now %s. Reconcile your branch with it; the staged brief describes the conflict evidence.\n", mainSHA, base)
+		}
 	} else if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
 		return "", false, l.holdRepair(ctx, basis, err)
 	}
@@ -353,9 +392,11 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 			Paths:         conflictPaths(landed.ConflictPaths),
 			Reports:       landed.ConflictPaths,
 			Markers:       markers,
+			CandidateDiff: candidateDiff,
 			HeadSHA:       reapplyHead,
 			TrunkSHA:      mainSHA,
 			OriginalRunID: candidate.RunID,
+			ResetToTrunk:  resetToTrunk,
 			PreparedHead:  preparedHead,
 			MirrorOmitted: mirrorOmitted,
 		},

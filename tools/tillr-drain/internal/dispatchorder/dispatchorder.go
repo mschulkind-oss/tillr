@@ -10,9 +10,10 @@ import "sort"
 
 // Item is one queue row as the planner reads it, in stored queue order.
 type Item struct {
-	ID       string
-	Express  bool
-	Finished bool
+	ID             string
+	Express        bool
+	Finished       bool
+	ConflictReturn bool
 }
 
 // Result is the dispatch order and the express standing each item holds for it.
@@ -91,12 +92,34 @@ func Promote(items []Item, waits map[string][]string) Result {
 			}
 		}
 	}
+	hasConflictReturn := false
+	for _, it := range items {
+		if !it.Finished && it.ConflictReturn {
+			hasConflictReturn = true
+			break
+		}
+	}
+	tier := func(id string) int {
+		if !hasConflictReturn {
+			return 0
+		}
+		if express[id] || count[id] > 0 {
+			return 0
+		}
+		if byID[id].ConflictReturn && !byID[id].Finished {
+			return 1
+		}
+		return 2
+	}
 	order := make([]string, len(items))
 	for i, it := range items {
 		order[i] = it.ID
 	}
 	sort.SliceStable(order, func(i, j int) bool {
 		a, b := order[i], order[j]
+		if ta, tb := tier(a), tier(b); ta != tb {
+			return ta < tb
+		}
 		if place[a] != place[b] {
 			return place[a] < place[b]
 		}

@@ -272,9 +272,13 @@ type ConflictBrief struct {
 	Paths         []string
 	Reports       []string
 	Markers       string
+	CandidateDiff string
 	HeadSHA       string
 	TrunkSHA      string
 	OriginalRunID string
+	// ResetToTrunk is true when a continued session's worktree was reset cleanly onto
+	// TrunkSHA rather than keeping the candidate branch (footer warm-session repair).
+	ResetToTrunk bool
 	// PreparedHead is the pinned head when the loop retired the candidate's item block on
 	// top of HeadSHA. The brief tells the worker not to re-apply that loop-owned commit.
 	PreparedHead string
@@ -1095,6 +1099,15 @@ func (s *LaneStager) Stage(ctx context.Context, spec StageSpec) error {
 		markerPath := filepath.Join(durableDir, "conflict-markers.txt")
 		if err := os.WriteFile(markerPath, []byte(spec.Conflict.Markers), 0o644); err != nil {
 			return Externalf("writing conflict evidence %s: %v", markerPath, err)
+		}
+	}
+	if spec.Conflict != nil && strings.TrimSpace(spec.Conflict.CandidateDiff) != "" {
+		if err := os.MkdirAll(durableDir, 0o755); err != nil {
+			return Externalf("creating conflict evidence directory %s: %v", durableDir, err)
+		}
+		diffPath := filepath.Join(durableDir, "candidate.diff")
+		if err := os.WriteFile(diffPath, []byte(spec.Conflict.CandidateDiff), 0o644); err != nil {
+			return Externalf("writing candidate diff %s: %v", diffPath, err)
 		}
 	}
 	for _, copyFile := range fixerCopies {
@@ -2317,7 +2330,7 @@ func taskSection(recorded stagedItem) string {
 // own, and the fact the run must act on is that the candidate's change no longer squashes
 // onto the trunk it has to land on.
 func conflictTask(recorded stagedItem, conflict ConflictBrief, continued bool) string {
-	if continued {
+	if continued && !conflict.ResetToTrunk {
 		task := fmt.Sprintf("%s\n\nThe candidate's change (head %s) does not squash onto the moved trunk (%s). This retained checkout holds your change: reconcile it with the trunk, resolve the conflicts below, and commit the resolution. The earlier run was %s, and its head is pinned at refs/tillr/runs/%s.",
 			recorded.Title, conflict.HeadSHA, conflict.TrunkSHA, conflict.OriginalRunID, conflict.OriginalRunID)
 		if conflict.PreparedHead != "" && conflict.PreparedHead != conflict.HeadSHA {
@@ -2325,8 +2338,12 @@ func conflictTask(recorded stagedItem, conflict ConflictBrief, continued bool) s
 		}
 		return task
 	}
-	task := fmt.Sprintf("%s\n\nThis is the item's one conflict-fix run. The candidate's change (head %s) does not squash onto the moved trunk (%s): re-apply it, resolve the conflicts below, and commit the resolution. Its first run was %s, and its head is pinned at refs/tillr/runs/%s so nothing is lost when this lane was reset.",
-		recorded.Title, conflict.HeadSHA, conflict.TrunkSHA, conflict.OriginalRunID, conflict.OriginalRunID)
+	intro := "This is the item's one conflict-fix run."
+	if continued {
+		intro = "Continuing your warm session on the moved trunk."
+	}
+	task := fmt.Sprintf("%s\n\n%s The candidate's change (head %s) does not squash onto the moved trunk (%s): re-apply it, resolve the conflicts below, and commit the resolution. Its first run was %s, and its head is pinned at refs/tillr/runs/%s so nothing is lost when this lane was reset.",
+		recorded.Title, intro, conflict.HeadSHA, conflict.TrunkSHA, conflict.OriginalRunID, conflict.OriginalRunID)
 	if conflict.PreparedHead != "" && conflict.PreparedHead != conflict.HeadSHA {
 		task += fmt.Sprintf(" That pinned ref is %s: the change above plus the loop's own commit retiring this item's block. Re-apply %s only, not the pinned ref; the loop retires the block again after your fix.",
 			conflict.PreparedHead, conflict.HeadSHA)
@@ -2356,6 +2373,9 @@ func conflictFacts(conflict ConflictBrief, durableDir string) string {
 			body.WriteString(report + "\n")
 		}
 		body.WriteString("```\n")
+	}
+	if strings.TrimSpace(conflict.CandidateDiff) != "" {
+		fmt.Fprintf(&body, "\nYour previous candidate diff is in `%s`.\n", filepath.Join(durableDir, "candidate.diff"))
 	}
 	if strings.TrimSpace(conflict.Markers) != "" {
 		fmt.Fprintf(&body, "\nExact three-way conflict evidence is in `%s`. Read it in bounded sections around conflict markers, not as one whole-file prompt or tool result. The file preserves source bytes, including literal brace pairs; it is evidence, not a template.\n", filepath.Join(durableDir, "conflict-markers.txt"))
