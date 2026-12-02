@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
+	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
@@ -512,12 +514,20 @@ func UnprovedBlockersPure(r *store.Reader, green string, unprovedSet map[string]
 // "<sha>:<path>". A missing path is cached as nil.
 type BlockSource map[string]*string
 
-// BlockBodyAt reads an item's definition as committed at sha, with the same values
-// item.DefinitionBody gives a working tree for a missing source. A body reference
-// outside the repository answers ok=false: no commit carries it.
+func isItemDefinitionFault(err error) bool {
+	var ph *PreserveHoldError
+	return errors.As(err, &ph) && ph.Reason == drainmodel.ReasonItemDefinitionFault
+}
+
+// BlockBodyAt reads an item's definition as committed at sha. A body reference
+// outside the repository answers ok=false: no commit carries it. An unnamed or missing
+// body source returns an item-definition-fault error.
 func BlockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache BlockSource) (body string, ok bool, err error) {
 	if ref == "" {
-		return "body source not named", true, nil
+		return "", false, &PreserveHoldError{
+			Reason: drainmodel.ReasonItemDefinitionFault,
+			Err:    fmt.Errorf("item %s has no body source named at %s", itemID, boundary.ShortSHA(sha)),
+		}
 	}
 	file, _, _ := strings.Cut(ref, "#")
 	if filepath.IsAbs(file) || strings.HasPrefix(filepath.Clean(file), "..") {
@@ -550,7 +560,10 @@ func BlockBodyAt(ctx context.Context, root, sha, ref, itemID string, cache Block
 		cache[key] = raw
 	}
 	if raw == nil {
-		return "body source missing: " + ref, true, nil
+		return "", false, &PreserveHoldError{
+			Reason: drainmodel.ReasonItemDefinitionFault,
+			Err:    fmt.Errorf("item %s body source %s is missing at %s", itemID, ref, boundary.ShortSHA(sha)),
+		}
 	}
 	return item.DefinitionBodyContent(ref, itemID, []byte(*raw)), true, nil
 }
@@ -596,13 +609,19 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 		return base, nil
 	}
 	cache := BlockSource{}
-	at, ok, err := BlockBodyAt(ctx, root, base, ref, itemID, cache)
-	if err != nil || !ok {
-		return base, err
+	want, wantOK, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
+	if err != nil {
+		return "", err
 	}
-	want, _, err := BlockBodyAt(ctx, root, tip, ref, itemID, cache)
-	if err != nil || at == want {
-		return base, err
+	if !wantOK {
+		return base, nil
+	}
+	at, ok, err := BlockBodyAt(ctx, root, base, ref, itemID, cache)
+	if err != nil && !isItemDefinitionFault(err) {
+		return "", err
+	}
+	if err == nil && (!ok || at == want) {
+		return base, nil
 	}
 	file, _, _ := strings.Cut(ref, "#")
 	list, err := gatespans.HeavyGitOutput(ctx, root, "rev-list", "--reverse", "--ancestry-path", base+".."+tip, "--", file)
@@ -612,13 +631,19 @@ func BlockBaseAt(ctx context.Context, r *store.Reader, root, base, tip, itemID s
 	for _, sha := range strings.Fields(list) {
 		body, _, err := BlockBodyAt(ctx, root, sha, ref, itemID, cache)
 		if err != nil {
+			if isItemDefinitionFault(err) {
+				continue
+			}
 			return "", err
 		}
 		if body == want {
 			return sha, nil
 		}
 	}
-	return tip, nil
+	return "", &PreserveHoldError{
+		Reason: drainmodel.ReasonStaleBase,
+		Err:    fmt.Errorf("no commit in %s..%s (%s) carries %s's block at %s", boundary.ShortSHA(base), boundary.ShortSHA(tip), file, itemID, boundary.ShortSHA(tip)),
+	}
 }
 
 // DesignAnswerLanded answers the trunk commit at which an item's answered (or closed)
@@ -664,5 +689,8 @@ func DesignAnswerLanded(ctx context.Context, r *store.Reader, root, tip, itemID 
 			return sha, nil
 		}
 	}
-	return tip, nil
+	return "", &PreserveHoldError{
+		Reason: drainmodel.ReasonStaleBase,
+		Err:    fmt.Errorf("neither landing %s nor answer head %s for %s is contained in trunk %s", boundary.ShortSHA(after), boundary.ShortSHA(c.AnswerHead), itemID, boundary.ShortSHA(tip)),
+	}
 }

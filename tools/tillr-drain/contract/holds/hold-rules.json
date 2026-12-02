@@ -318,6 +318,12 @@
     "mover": "the next pass settles the run without judging it"
   },
   {
+    "reason": "item-definition-fault",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "design seat; inspect the missing item body source in the hold detail and restore or name it, then tillr drain clear-fault"
+  },
+  {
     "reason": "item-unstagleable",
     "class": "needs a cause",
     "where": "queue",
@@ -528,10 +534,28 @@
     "mover": "the next extension or patch-branch landing, or tillr-run pi-build-agent-dir"
   },
   {
+    "reason": "predecessor-unstaged",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "operator; inspect the unstaged predecessor run named in the hold detail, then tillr drain retry"
+  },
+  {
     "reason": "preserve-failed",
     "class": "needs you",
     "where": "lane",
     "mover": "correct the preservation failure named in the detail"
+  },
+  {
+    "reason": "preserve-incomplete",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "operator; inspect the incomplete staged index in the hold detail and resolve or reset the lane deliberately, then tillr drain clear-fault"
+  },
+  {
+    "reason": "preserved-work-missing",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "operator; restore the missing preserved ref named in the hold detail or start fresh with tillr drain retry"
   },
   {
     "reason": "prose-criteria-count",
@@ -718,6 +742,12 @@
     "class": "needs you",
     "where": "lane",
     "mover": "correct the reported staging cause on the named lane; then tillr drain retry or clear the lane condition"
+  },
+  {
+    "reason": "stale-base",
+    "class": "needs you",
+    "where": "queue",
+    "mover": "design seat; inspect what was searched in the hold detail and update the item's base or landing, then tillr drain clear-fault"
   },
   {
     "reason": "store-read-failed",

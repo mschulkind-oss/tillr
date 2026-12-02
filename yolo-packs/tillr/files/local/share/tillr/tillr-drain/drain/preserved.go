@@ -104,7 +104,7 @@ func (l *Loop) workflowPredecessorRun(ctx context.Context, d Decision) (string, 
 	if d.RunRequest != nil {
 		current = d.RunRequest.RunID
 	}
-	var fallback, staged string
+	var latest string
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		var hasNodes bool
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil || !hasNodes {
@@ -118,26 +118,29 @@ func (l *Loop) workflowPredecessorRun(ctx context.Context, d Decision) (string, 
 			if n.RunID == "" || n.RunID == current {
 				continue
 			}
-			fallback = n.RunID
-			if _, statErr := os.Stat(RunDir(l.cfg.Root, n.RunID)); statErr == nil {
-				staged = n.RunID
-			}
+			latest = n.RunID
 		}
 		return nil
 	})
-	if staged != "" {
-		return staged, err
+	if err != nil {
+		return "", err
 	}
-	return fallback, err
+	if latest == "" {
+		return "", nil
+	}
+	runDir := RunDir(l.cfg.Root, latest)
+	if _, statErr := os.Stat(runDir); statErr != nil {
+		return "", &lanepool.PreserveHoldError{
+			Reason: ReasonPredecessorUnstaged,
+			Err:    fmt.Errorf("latest predecessor run %s has no staged files at %s: %w", latest, runDir, statErr),
+		}
+	}
+	return latest, nil
 }
 
-func (l *Loop) preservedWorkForDecision(ctx context.Context, d Decision, runID string) (*PreservedWork, error) {
-	if l.cfg.Store == "" {
+func (l *Loop) preservedWorkForDecision(ctx context.Context, _ Decision, runID string) (*PreservedWork, error) {
+	if l.cfg.Store == "" || runID == "" {
 		return nil, nil
-	}
-	itemID := d.ItemID
-	if itemID == "" && d.RunRequest != nil {
-		itemID = d.RunRequest.RunID
 	}
 	s, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
@@ -150,59 +153,11 @@ func (l *Loop) preservedWorkForDecision(ctx context.Context, d Decision, runID s
 		if err != nil {
 			return err
 		}
-		findByRun := func(targetRun string) *PreservedWork {
-			if targetRun == "" {
-				return nil
-			}
-			var match *PreservedWork
-			for i := range saved {
-				p := saved[i]
-				if !p.Pruned && p.RunID == targetRun {
-					copy := p
-					match = &copy
-				}
-			}
-			return match
-		}
-		if found = findByRun(runID); found != nil {
-			return nil
-		}
-		if found = findByRun(d.SupersedesRunID); found != nil {
-			return nil
-		}
-		if d.Workflow != nil && d.Attempt > 0 {
-			var hasNodes bool
-			if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodes); err != nil {
-				return err
-			}
-			if hasNodes {
-				rows, err := effectiveNodeRuns(r, itemID, d.Attempt)
-				if err != nil {
-					return err
-				}
-				attemptRuns := make(map[string]bool, len(rows))
-				for _, n := range rows {
-					if n.RunID != "" {
-						attemptRuns[n.RunID] = true
-					}
-				}
-				for i := range saved {
-					p := saved[i]
-					if !p.Pruned && attemptRuns[p.RunID] {
-						copy := p
-						found = &copy
-					}
-				}
-				return nil
-			}
-		}
-		if runID == "" && d.Attempt == 0 {
-			for i := range saved {
-				p := saved[i]
-				if !p.Pruned && p.ItemID == itemID {
-					copy := p
-					found = &copy
-				}
+		for i := range saved {
+			p := saved[i]
+			if !p.Pruned && p.RunID == runID {
+				copy := p
+				found = &copy
 			}
 		}
 		return nil

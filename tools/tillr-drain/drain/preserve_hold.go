@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/procguard"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -17,8 +18,13 @@ func (l *Loop) retainUnpreserved(ctx context.Context, lane, runID, headSHA strin
 	if err == nil && itemID == "" {
 		err = errors.New("no item to hold for the retained lane")
 	}
+	reason := ReasonPreserveFailed
+	var ph *lanepool.PreserveHoldError
+	if errors.As(cause, &ph) && ph.Reason != "" {
+		reason = ph.Reason
+	}
 	if err == nil {
-		err = l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: lane}, ReasonPreserveFailed, cause.Error())
+		err = l.holdItemFault(ctx, Candidate{ItemID: itemID, RunID: runID, LaneID: lane}, reason, cause.Error())
 	}
 	if terminal := asItemTerminal(err); terminal != nil {
 		return l.discardTerminalLane(ctx, lane, runID, headSHA, terminal, cause)
@@ -107,7 +113,7 @@ func runAwaitsPreservation(r *store.Reader, w *pendingWork, faults map[string]It
 	if w == nil || w.Done || w.LaneReleased || w.Decision.RunRequest == nil || w.Decision.RunRequest.RunID == "" {
 		return false, nil
 	}
-	if f, ok := faults[w.Decision.ItemID]; ok && f.Reason == ReasonPreserveFailed {
+	if f, ok := faults[w.Decision.ItemID]; ok && lanepool.IsPreserveHoldReason(f.Reason) {
 		return true, nil
 	}
 	if w.Candidate != nil {
@@ -170,7 +176,7 @@ func (l *Loop) releaseMissingWorktreePreserveFaults(ctx context.Context) error {
 		}
 		var out []ItemFault
 		for _, f := range faults {
-			if f.Reason != ReasonPreserveFailed {
+			if !lanepool.IsPreserveHoldReason(f.Reason) {
 				continue
 			}
 			lane := f.LaneID

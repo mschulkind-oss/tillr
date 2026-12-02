@@ -60,6 +60,7 @@ func TestContinuedStepPreservedConflictStagesCleanPinnedTrunk(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeForkFile(t, filepath.Join(RunDir(f.root, "run-prev"), ItemBaseSHAFile), itemBase+"\n")
+			writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				if _, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES('dec-prev', 'item-a', 'lane-1', 'run-prev', 'dispatch', 'ready', 1)`); err != nil {
 					return err

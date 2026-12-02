@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -240,7 +241,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				return fErr
 			} else {
 				for itemID, f := range faults {
-					if f.Reason != ReasonPreserveFailed {
+					if !lanepool.IsPreserveHoldReason(f.Reason) {
 						continue
 					}
 					busyItems[itemID] = true
@@ -697,7 +698,7 @@ func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn str
 	if evErr == nil && len(payload) > 0 {
 		var dec Decision
 		if err := json.Unmarshal(payload, &dec); err == nil && dec.Action == ActionHold {
-			if dec.Reason == ReasonPreserveFailed {
+			if lanepool.IsPreserveHoldReason(dec.Reason) {
 				return ""
 			}
 			switch dec.Reason {
@@ -794,7 +795,7 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 			return fErr
 		} else {
 			for fItemID, f := range faults {
-				if f.Reason != ReasonPreserveFailed {
+				if !lanepool.IsPreserveHoldReason(f.Reason) {
 					continue
 				}
 				if (itemID != "" && fItemID == itemID) || (laneID != "" && (f.LaneID == laneID || fItemID == laneID)) {

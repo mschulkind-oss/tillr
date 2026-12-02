@@ -24,9 +24,13 @@ func preservationFixture(t *testing.T) (refusalLoopFixture, *Loop, string) {
 		if _, err := tx.Exec(`INSERT INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO dispatches (decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES ('dec-a','item-a','lane-1','run-a','dispatch','ready',1)`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('run-a','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
 		return err
 	})
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	return f, l, filepath.Join(f.laneRoot, "lane-1", WorktreeDir)
 }
 
@@ -54,11 +58,8 @@ func preservedRecord(t *testing.T, f refusalLoopFixture) map[string]any {
 	return out
 }
 
-// A worker that resolved a conflict in the working copy but never added it leaves the
-// lane's index unmerged, and `git write-tree` on that index fails (lane-14, 2026-11-18).
-// The snapshot is written from temporary indexes, so the work is preserved, the record
-// names the unmerged path, and the lane's own index is untouched until the reset.
-func TestPreservationSnapshotsALaneWhoseIndexIsUnmerged(t *testing.T) {
+// An unmerged staged index holds preserve-incomplete without resetting the lane.
+func TestPreservationHoldsPreserveIncompleteWhenIndexIsUnmerged(t *testing.T) {
 	f, l, lane := preservationFixture(t)
 	runGit(t, lane, "config", "user.name", "Fixture")
 	runGit(t, lane, "config", "user.email", "fixture@example.invalid")
@@ -75,33 +76,19 @@ func TestPreservationSnapshotsALaneWhoseIndexIsUnmerged(t *testing.T) {
 		t.Fatalf("the fixture's cherry-pick did not conflict: %s", out)
 	}
 	runGit(t, lane, "cherry-pick", "--quit")
-	// The worker resolves the file by hand and never adds it.
 	writeForkFile(t, filepath.Join(lane, "base.txt"), "resolved\n")
-	writeForkFile(t, filepath.Join(lane, "staged.txt"), "staged\n")
-	runGit(t, lane, "add", "staged.txt")
-	writeForkFile(t, filepath.Join(lane, "staged.txt"), "staged\nand edited after\n")
 	if unmerged := runGit(t, lane, "ls-files", "-u"); unmerged == "" {
 		t.Fatal("the fixture's index is not unmerged")
 	}
-	if out, err := exec.Command("git", "-C", lane, "write-tree").CombinedOutput(); err == nil {
-		t.Fatalf("write-tree took an unmerged index: %s", out)
+	if stop := l.abandon(context.Background(), "lane-1", "run-a", head); stop != stopLaneRetained {
+		t.Fatalf("abandon = %q, want %q", stop, stopLaneRetained)
 	}
-	if stop := l.abandon(context.Background(), "lane-1", "run-a", head); stop != "" {
-		t.Fatalf("an unmerged index blocked the preservation: %s", stop)
+	fault, ok := faultOf(t, f, "item-a")
+	if !ok || fault.Reason != ReasonPreserveIncomplete || !strings.Contains(fault.Detail, "unmerged") {
+		t.Fatalf("fault = %+v (%v), want preserve-incomplete naming unmerged", fault, ok)
 	}
-	ref := "refs/tillr/preserved/run-a"
-	if got := runGit(t, f.root, "show", ref+":base.txt"); got != "resolved" {
-		t.Fatalf("preserved base.txt = %q, want the working copy's resolution", got)
-	}
-	if got := runGit(t, f.root, "show", ref+"^2:staged.txt"); got != "staged" {
-		t.Fatalf("the staged snapshot lost the staged file: %q", got)
-	}
-	p := preservedRecord(t, f)
-	if unmerged, _ := json.Marshal(p["unmerged"]); string(unmerged) != `["base.txt"]` {
-		t.Fatalf("the record does not name the unmerged path: %v", p)
-	}
-	if summary, _ := p["summary"].(string); !strings.Contains(summary, "unmerged in the lane's index: base.txt") {
-		t.Fatalf("summary %q", summary)
+	if got := runGit(t, lane, "status", "--porcelain"); got == "" {
+		t.Fatal("lane was reset despite preserve-incomplete")
 	}
 }
 

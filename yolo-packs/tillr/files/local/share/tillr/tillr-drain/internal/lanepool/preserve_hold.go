@@ -61,6 +61,22 @@ type LaneDiscarded struct {
 	Cause     string   `json:"cause"`
 }
 
+// PreserveHoldError carries a specific hold reason (such as preserve-incomplete,
+// preserved-work-missing, item-definition-fault, or stale-base) for the caller to hold.
+type PreserveHoldError struct {
+	Reason string
+	Err    error
+}
+
+func (e *PreserveHoldError) Error() string { return e.Err.Error() }
+func (e *PreserveHoldError) Unwrap() error { return e.Err }
+
+// IsPreserveHoldReason reports whether reason holds an item for preservation without
+// resetting its lane.
+func IsPreserveHoldReason(reason string) bool {
+	return reason == drainmodel.ReasonPreserveFailed || reason == drainmodel.ReasonPreserveIncomplete
+}
+
 // LaneRetainedError is a settlement step's answer when abandon retained its lane.
 type LaneRetainedError struct{ Lane string }
 

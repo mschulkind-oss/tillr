@@ -24,12 +24,19 @@ func TestACandidateWhoseBaseIsNotInItsCheckoutHoldsTheItem(t *testing.T) {
 	}
 }
 
-// The same foreign base reached the preservation of a lane's work, where `git diff
-// --numstat` failed with "bad object" and ended the loop (2026-11-20 22:24 UTC). A base the
-// checkout does not hold is replaced by the lane's own recorded base.
-func TestPreservingWorkFromABaseTheCheckoutLacksUsesTheLaneBase(t *testing.T) {
-	_, l, c := heldCandidateFixture(t)
-	if err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, "a89b3767732c5642733b81e1b872dd4e6a2ed9c8", "orphaned workflow released"); err != nil {
-		t.Fatalf("preserveWorkFromBase = %v, want the lane's work preserved", err)
+// A recorded base that the checkout does not hold returns git's error and holds preserve-failed.
+func TestPreservingWorkFromABaseTheCheckoutLacksHoldsPreserveFailed(t *testing.T) {
+	f, l, c := heldCandidateFixture(t)
+	missingBase := "a89b3767732c5642733b81e1b872dd4e6a2ed9c8"
+	err := l.preserveWorkFromBase(context.Background(), c.LaneID, c.RunID, missingBase, "orphaned workflow released")
+	if err == nil || !strings.Contains(err.Error(), missingBase) {
+		t.Fatalf("preserveWorkFromBase = %v, want git error naming %s", err, missingBase)
+	}
+	if stop := l.retainUnpreserved(context.Background(), c.LaneID, c.RunID, c.HeadSHA, err); stop != stopLaneRetained {
+		t.Fatalf("retainUnpreserved = %q, want %q", stop, stopLaneRetained)
+	}
+	fault, ok := faultOf(t, f, c.ItemID)
+	if !ok || fault.Reason != ReasonPreserveFailed || !strings.Contains(fault.Detail, missingBase) {
+		t.Fatalf("fault = %+v (%v), want preserve-failed naming %s", fault, ok, missingBase)
 	}
 }

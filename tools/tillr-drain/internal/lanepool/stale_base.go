@@ -204,8 +204,14 @@ func RunBaseLacks(ctx context.Context, r *store.Reader, root, runID, trunk strin
 func BlockCarrier(ctx context.Context, root, base, trunk, itemID string, f runhistory.BlockFields, want string, cache BlockSource) (string, error) {
 	matches := func(sha string) (bool, error) {
 		body, ok, err := BlockBodyAt(ctx, root, sha, f.BodyRef, itemID, cache)
-		if err != nil || !ok {
+		if err != nil {
+			if isItemDefinitionFault(err) {
+				return false, nil
+			}
 			return false, err
+		}
+		if !ok {
+			return false, nil
 		}
 		got, err := runhistory.ItemBlockHash(f, body)
 		return got == want, err

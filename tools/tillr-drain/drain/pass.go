@@ -16,7 +16,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -1574,6 +1576,8 @@ type plannedStart struct {
 	tip, green, base string
 	purePass         bool
 	unprovedSet      map[string]bool
+	holdReason       string
+	holdDetail       string
 }
 
 type startRefs struct {
@@ -2034,6 +2038,12 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 						err = readTx(func(r *store.Reader) error {
 							var bErr error
 							start.base, bErr = blockBaseAt(ctx, r, l.cfg.Root, start.green, refs.tip, d.ItemID)
+							var ph *lanepool.PreserveHoldError
+							if errors.As(bErr, &ph) && ph.Reason != "" {
+								start.holdReason = ph.Reason
+								start.holdDetail = ph.Error()
+								return nil
+							}
 							return bErr
 						})
 					}
@@ -2609,6 +2619,12 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					}
 				}
 			}
+			if p.start != nil && p.start.holdReason != "" {
+				if err := l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, p.start.holdReason, p.start.holdDetail); err != nil {
+					return err
+				}
+				return decline(p.start.holdReason, holdrules.For(p.start.holdReason).Mover)
+			}
 			base := trunkSHA
 			if p.start != nil {
 				base = p.start.base
@@ -2663,6 +2679,13 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 						base = green
 						if !purePass && (work == nil || !(work.Ready || d.WorkflowRestart)) {
 							base, err = blockBase(ctx, tx.Reader(), l.cfg.Root, green, d.ItemID)
+							var ph *lanepool.PreserveHoldError
+							if errors.As(err, &ph) && ph.Reason != "" {
+								if holdErr := l.holdItemFaultTx(tx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID}, ph.Reason, ph.Error()); holdErr != nil {
+									return holdErr
+								}
+								return decline(ph.Reason, holdrules.For(ph.Reason).Mover)
+							}
 							if err != nil {
 								return err
 							}

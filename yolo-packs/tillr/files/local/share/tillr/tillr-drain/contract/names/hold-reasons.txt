@@ -51,6 +51,7 @@ idea-no-outcome
 infrastructure-repeat
 inputs-changed
 item-already-terminal
+item-definition-fault
 item-unstagleable
 judge-backend-unavailable
 judge-blocked
@@ -86,7 +87,10 @@ operator-retry
 owner-only-owed
 pack-sync-failed
 pi-extensions-build-failed
+predecessor-unstaged
 preserve-failed
+preserve-incomplete
+preserved-work-missing
 prose-criteria-count
 question-open
 question-removed
@@ -118,6 +122,7 @@ shared-path-held
 split-call-design
 stage-failed
 staging-failed
+stale-base
 store-read-failed
 tooling-defect
 triage-no-block

@@ -131,6 +131,11 @@ const (
 	ReasonBlockerLandingNotOnTrunk = drainmodel.ReasonBlockerLandingNotOnTrunk
 	ReasonPiExtensionsBuildFailed  = drainmodel.ReasonPiExtensionsBuildFailed
 	ReasonPreserveFailed           = drainmodel.ReasonPreserveFailed
+	ReasonPreserveIncomplete       = drainmodel.ReasonPreserveIncomplete
+	ReasonPreservedWorkMissing     = drainmodel.ReasonPreservedWorkMissing
+	ReasonPredecessorUnstaged      = drainmodel.ReasonPredecessorUnstaged
+	ReasonItemDefinitionFault      = drainmodel.ReasonItemDefinitionFault
+	ReasonStaleBase                = drainmodel.ReasonStaleBase
 	ReasonRedCap                   = drainmodel.ReasonRedCap
 	ReasonRepairStagingFailed      = drainmodel.ReasonRepairStagingFailed
 	ReasonTrunkPathDirty           = drainmodel.ReasonTrunkPathDirty

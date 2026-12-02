@@ -23,6 +23,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -2496,6 +2497,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				l.mu.Unlock()
 				return nil
 			}
+			var ph *lanepool.PreserveHoldError
+			if errors.As(stepErr, &ph) && ph.Reason != "" {
+				if stoppedByOperator(ctx, stepErr) || ctx.Err() != nil || l.cfg.Store == "" {
+					return stepErr
+				}
+				return l.holdItemFault(ctx, Candidate{ItemID: request.ItemID, RunID: request.RunID, LaneID: decision.LaneID}, ph.Reason, stepErr.Error())
+			}
 			return l.holdStageFailed(ctx, decision, step, stepErr)
 		}
 		endPrepare := timeHandoffPhase(ctx, "stage_prepare")
@@ -2633,7 +2641,13 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 				} else if spec.PreviousRunID == "" {
 					if prev, prevErr := l.stagedNodeRun(decision); prevErr == nil && prev != "" {
 						spec.PreviousRunID = prev
-					} else if pred, predErr := l.workflowPredecessorRun(ctx, decision); predErr == nil && pred != "" {
+					} else if pred, predErr := l.workflowPredecessorRun(ctx, decision); predErr != nil {
+						endPrepare()
+						if holdErr := failStage("read workflow predecessor", predErr); holdErr != nil {
+							return nil, holdErr
+						}
+						continue
+					} else if pred != "" {
 						spec.PreviousRunID = pred
 					}
 				}
@@ -2914,7 +2928,15 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 						if spec.preservedConflict != nil || decision.NodeBaseSHA == "" || (decision.NodeIndex == 0 && !request.SessionTurn && !resumeCommitted && spec.KeptHeadSHA == "") || revertedSession {
 							decision.NodeBaseSHA = l.laneBase(decision.LaneID)
 						}
-						decision.NodeBaseSHA = l.baseInCheckout(ctx, decision.LaneID, decision.NodeBaseSHA)
+						var baseErr error
+						decision.NodeBaseSHA, baseErr = l.baseInCheckout(ctx, decision.LaneID, decision.NodeBaseSHA)
+						if baseErr != nil {
+							endRecordStaged()
+							if holdErr := failStage("read node base", &lanepool.PreserveHoldError{Reason: ReasonPreserveFailed, Err: baseErr}); holdErr != nil {
+								return nil, holdErr
+							}
+							continue
+						}
 						if !l.nonLanding && decision.NodeBaseSHA != "" {
 							decision.NodeBaseSHA = l.nodeBaseOnCandidate(ctx, l.laneTarget(decision.LaneID), l.laneBase(decision.LaneID), l.headOf(ctx, decision.LaneID), decision.NodeBaseSHA)
 						}

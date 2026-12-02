@@ -1,0 +1,159 @@
+package drain
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestWorkflowPredecessorRunHoldsPredecessorUnstaged(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	if err := os.MkdirAll(RunDir(f.root, "run-1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'scout', 'run-1', 'completed')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'plan', 'run-2', 'completed')`)
+		return err
+	})
+
+	d := Decision{
+		ItemID: "item-a", Attempt: 1, NodeIndex: 2,
+		Workflow: &Workflow{
+			Name: "scout-plan-build", Version: 1,
+			Stages: []WorkflowStage{
+				{ID: "scout", Seat: "scout", Kind: "agent", Access: "read-only"},
+				{ID: "plan", Seat: "plan", Kind: "agent", Access: "read-only"},
+				{ID: "build", Seat: "build", Kind: "agent", Access: "write"},
+			},
+		},
+		RunRequest: &run.Request{ItemID: "item-a", RunID: "run-3"},
+	}
+
+	_, err := l.workflowPredecessorRun(ctx, d)
+	var ph *lanepool.PreserveHoldError
+	if !errors.As(err, &ph) || ph.Reason != ReasonPredecessorUnstaged || !strings.Contains(err.Error(), "run-2") {
+		t.Fatalf("workflowPredecessorRun = %v, want %s naming latest predecessor run-2", err, ReasonPredecessorUnstaged)
+	}
+}
+
+func TestPreservedWorkForDecisionLooksUpNamedRunIDAlone(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	if err := appendJudgment(ctx, f.storePath, workPreservedKind, "run", "run-other", PreservedWork{
+		RunID:      "run-other",
+		ItemID:     "item-a",
+		LaneID:     "lane-1",
+		Ref:        "refs/tillr/preserved/run-other",
+		Repository: f.root,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO node_runs(item_id, attempt, node_id, run_id, outcome) VALUES('item-a', 1, 'build', 'run-other', 'failed')`)
+		return err
+	})
+
+	d := Decision{
+		ItemID:          "item-a",
+		Attempt:         1,
+		SupersedesRunID: "run-other",
+		Workflow:        &Workflow{Name: "w", Version: 1},
+	}
+	for _, runID := range []string{"", "run-missing"} {
+		got, err := l.preservedWorkForDecision(ctx, d, runID)
+		if err != nil || got != nil {
+			t.Fatalf("preservedWorkForDecision(runID=%q) = (%+v, %v), want (nil, nil)", runID, got, err)
+		}
+	}
+	got, err := l.preservedWorkForDecision(ctx, d, "run-other")
+	if err != nil || got == nil || got.RunID != "run-other" {
+		t.Fatalf("preservedWorkForDecision(run-other) = (%+v, %v), want run-other", got, err)
+	}
+}
+
+func TestDesignAnswerLandedHoldsStaleBaseWhenNotInTip(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	runGit(t, f.root, "checkout", "-q", "-b", "side-answer")
+	writeRepoFile(t, f.root, "side.txt", "answer\n")
+	runGit(t, f.root, "add", "side.txt")
+	runGit(t, f.root, "commit", "-qm", "side answer")
+	orphan := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "checkout", "-q", "main")
+	if err := appendJudgment(ctx, f.storePath, item.ConflictKind, "item", "item-a", item.Conflict{
+		ConflictID:  "c-1",
+		ItemID:      "item-a",
+		Status:      "answered",
+		WaitingOn:   "design",
+		DesignRunID: "run-design",
+		AnswerHead:  orphan,
+	}, l.cfg.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO landings(item_id, run_id, verdict_id, base_sha, head_sha, trunk_before, trunk_after, result, event_seq) VALUES('item-a', 'run-design', 'v-1', ?, ?, ?, ?, 'landed', 1)`,
+			tip, orphan, tip, orphan)
+		return err
+	})
+
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		_, dErr := designAnswerLanded(ctx, r, f.root, tip, "item-a")
+		var ph *lanepool.PreserveHoldError
+		if !errors.As(dErr, &ph) || ph.Reason != ReasonStaleBase || !strings.Contains(dErr.Error(), orphan[:7]) {
+			t.Fatalf("designAnswerLanded = %v, want %s naming %s", dErr, ReasonStaleBase, orphan[:7])
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPlanHoldsItemDefinitionFaultWhenBodySourceMissing(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l.gatePolicy.LaneBase = "green"
+	green := runGit(t, f.root, "rev-parse", TrunkRef)
+	runGit(t, f.root, "update-ref", GreenRef, green)
+	writeRepoFile(t, f.root, "other.txt", "advance\n")
+	runGit(t, f.root, "add", "other.txt")
+	runGit(t, f.root, "commit", "-qm", "advance tip")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET body_ref = ? WHERE item_id = 'item-a'`, filepath.Join("briefs", "missing.md"))
+		return err
+	})
+	plans := mustPlan(t, l)
+	if len(plans) != 1 {
+		t.Fatalf("plans = %d, want 1", len(plans))
+	}
+	ok, _, err := l.applyPlan(ctx, plans[0], tip, l.cfg.Now())
+	if err != nil || ok {
+		t.Fatalf("applyPlan = (ok=%v, err=%v), want (false, nil)", ok, err)
+	}
+	fault, held := faultOf(t, f, "item-a")
+	if !held || fault.Reason != ReasonItemDefinitionFault {
+		t.Fatalf("fault = %+v (%v), want %s", fault, held, ReasonItemDefinitionFault)
+	}
+}

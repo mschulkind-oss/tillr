@@ -1,0 +1,228 @@
+package lanepool
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr-drain/preserved"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func initGuardRepo(t *testing.T) (string, string, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	root := filepath.Join(tmp, "repo")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "init", "-b", "main")
+	runGitTest(t, root, "config", "user.name", "Test")
+	runGitTest(t, root, "config", "user.email", "test@example.com")
+	writeTestFile(t, filepath.Join(root, "base.txt"), "base\n")
+	runGitTest(t, root, "add", "base.txt")
+	runGitTest(t, root, "commit", "-qm", "init")
+	laneRoot := filepath.Join(tmp, "lanes")
+	wt := filepath.Join(laneRoot, "lane-1", "worktree")
+	if err := os.MkdirAll(filepath.Dir(wt), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGitTest(t, root, "worktree", "add", "-q", "-b", "tillr/test/lane-1", wt, "main")
+	storePath := filepath.Join(tmp, "tillr.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	return root, laneRoot, storePath
+}
+
+func guardHost(root, laneRoot, storePath string) RepoHost {
+	return RepoHost{
+		Root:     root,
+		LaneRoot: laneRoot,
+		Store:    storePath,
+		Now:      func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
+		Git: func(ctx context.Context, dir string, args ...string) (string, error) {
+			cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				return "", drainmodel.Externalf("git %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			}
+			return string(out), nil
+		},
+	}
+}
+
+func TestSnapshotAndPreserveFailOnMissingFenceFile(t *testing.T) {
+	ctx := context.Background()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+	wt := filepath.Join(laneRoot, "lane-1", "worktree")
+	writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+
+	if _, err := h.SnapshotWork(ctx, "lane-1", "run-1"); err == nil || !strings.Contains(err.Error(), FenceFile) {
+		t.Fatalf("SnapshotWork = %v, want missing fence file error", err)
+	}
+	if err := h.PreserveWorkFromBase(ctx, "lane-1", "run-1", "", "test"); err == nil || !strings.Contains(err.Error(), FenceFile) {
+		t.Fatalf("PreserveWorkFromBase = %v, want missing fence file error", err)
+	}
+}
+
+func TestStagedSnapshotHoldsPreserveIncompleteOnAbsentOrUnreadableIndex(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []string{"absent", "corrupt"} {
+		t.Run(tc, func(t *testing.T) {
+			root, laneRoot, storePath := initGuardRepo(t)
+			h := guardHost(root, laneRoot, storePath)
+			writeTestFile(t, filepath.Join(laneRoot, "lane-1", FenceFile), "")
+			wt := filepath.Join(laneRoot, "lane-1", "worktree")
+			writeTestFile(t, filepath.Join(wt, "base.txt"), "edited\n")
+			indexPath := runGitTest(t, wt, "rev-parse", "--path-format=absolute", "--git-path", "index")
+			if tc == "absent" {
+				if err := os.Remove(indexPath); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writeTestFile(t, indexPath, "not-a-git-index")
+			}
+
+			_, err := h.SnapshotWork(ctx, "lane-1", "run-1")
+			var ph *PreserveHoldError
+			if !errors.As(err, &ph) || ph.Reason != drainmodel.ReasonPreserveIncomplete {
+				t.Fatalf("SnapshotWork = %v, want PreserveHoldError(%s)", err, drainmodel.ReasonPreserveIncomplete)
+			}
+		})
+	}
+}
+
+func TestApplyPreservedWorkHoldsMissingRefs(t *testing.T) {
+	ctx := context.Background()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+	wt := filepath.Join(laneRoot, "lane-1", "worktree")
+
+	_, err := h.ApplyPreservedWork(ctx, "lane-1", wt, preserved.PreservedWork{Ref: "refs/tillr/preserved/missing"})
+	var ph *PreserveHoldError
+	if !errors.As(err, &ph) || ph.Reason != drainmodel.ReasonPreservedWorkMissing || !strings.Contains(err.Error(), "refs/tillr/preserved/missing") {
+		t.Fatalf("ApplyPreservedWork(missing Ref) = %v, want %s naming ref", err, drainmodel.ReasonPreservedWorkMissing)
+	}
+
+	head := runGitTest(t, wt, "rev-parse", "HEAD")
+	_, err = h.ApplyPreservedWork(ctx, "lane-1", wt, preserved.PreservedWork{
+		Ref:      head,
+		IndexRef: "refs/tillr/preserved/missing-index",
+	})
+	if !errors.As(err, &ph) || ph.Reason != drainmodel.ReasonPreservedWorkMissing || !strings.Contains(err.Error(), "refs/tillr/preserved/missing-index") {
+		t.Fatalf("ApplyPreservedWork(missing IndexRef) = %v, want %s naming index ref", err, drainmodel.ReasonPreservedWorkMissing)
+	}
+}
+
+func TestSnapshotSummaryFailsOnNonNumericNumstat(t *testing.T) {
+	for _, line := range []string{
+		"abc\t1\tfoo.txt\x00",
+		"1\tdef\tfoo.txt\x00",
+		"-\t1\tfoo.txt\x00",
+	} {
+		_, _, err := SnapshotSummary(line, "", nil)
+		wantQuoted := strconv.Quote(strings.TrimSuffix(line, "\x00"))
+		if err == nil || !strings.Contains(err.Error(), wantQuoted) {
+			t.Fatalf("SnapshotSummary(%q) = %v, want error naming %s", line, err, wantQuoted)
+		}
+	}
+}
+
+func TestPreservationItemReadsDispatchesAlone(t *testing.T) {
+	ctx := context.Background()
+	root, laneRoot, storePath := initGuardRepo(t)
+	h := guardHost(root, laneRoot, storePath)
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items(item_id,title,state,updated_at) VALUES('item-a','Item A','open',1)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO runs(run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES('run-only-in-runs','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	if _, err := h.PreservationItem(ctx, "run-only-in-runs"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("PreservationItem(run-only-in-runs) = %v, want sql.ErrNoRows", err)
+	}
+}
+
+func TestBlockBodyAtAndStaleBaseGuards(t *testing.T) {
+	ctx := context.Background()
+	root, _, storePath := initGuardRepo(t)
+	base := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// S26: unnamed body_ref and missing file at commit both return item-definition-fault.
+	for _, ref := range []string{"", "briefs/missing.md"} {
+		_, _, err := BlockBodyAt(ctx, root, base, ref, "item-a", BlockSource{})
+		var ph *PreserveHoldError
+		if !errors.As(err, &ph) || ph.Reason != drainmodel.ReasonItemDefinitionFault {
+			t.Fatalf("BlockBodyAt(ref=%q) = %v, want %s", ref, err, drainmodel.ReasonItemDefinitionFault)
+		}
+	}
+
+	// S27: BlockBaseAt holds stale-base when no commit in base..tip carries tip's block.
+	writeTestFile(t, filepath.Join(root, "briefs", "item-a.md"), "# item-a\n\n<!-- tillr: item id=\"item-a\" -->\nfirst\n")
+	runGitTest(t, root, "add", "briefs/item-a.md")
+	runGitTest(t, root, "commit", "-qm", "first")
+	firstSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Amend/rewrite on a side branch or commit an unrelated change at tip, then test
+	// BlockBaseAt with a base that is not an ancestor of a commit carrying tip's block
+	// (e.g. a disjoint commit as base so base..tip is empty).
+	writeTestFile(t, filepath.Join(root, "briefs", "item-a.md"), "# item-a\n\n<!-- tillr: item id=\"item-a\" -->\nsecond\n")
+	runGitTest(t, root, "add", "briefs/item-a.md")
+	runGitTest(t, root, "commit", "-qm", "second")
+	tipSHA := runGitTest(t, root, "rev-parse", "HEAD")
+
+	// Use an orphan commit as base so rev-list base..tip finds no commit carrying tip's block.
+	runGitTest(t, root, "checkout", "--orphan", "other-base")
+	runGitTest(t, root, "rm", "-rf", "--quiet", ".")
+	writeTestFile(t, filepath.Join(root, "briefs", "item-a.md"), "# item-a\n\n<!-- tillr: item id=\"item-a\" -->\nother\n")
+	runGitTest(t, root, "add", "briefs/item-a.md")
+	runGitTest(t, root, "commit", "-qm", "orphan")
+	orphanBase := runGitTest(t, root, "rev-parse", "HEAD")
+	runGitTest(t, root, "checkout", "-q", "main")
+	_ = firstSHA
+
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items(item_id,title,state,body_ref,updated_at) VALUES('item-a','Item A','in-queue','briefs/item-a.md',1)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		_, bErr := BlockBaseAt(ctx, r, root, orphanBase, tipSHA, "item-a")
+		var ph *PreserveHoldError
+		if !errors.As(bErr, &ph) || ph.Reason != drainmodel.ReasonStaleBase || !strings.Contains(bErr.Error(), "briefs/item-a.md") {
+			t.Fatalf("BlockBaseAt = %v, want %s naming searched path", bErr, drainmodel.ReasonStaleBase)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

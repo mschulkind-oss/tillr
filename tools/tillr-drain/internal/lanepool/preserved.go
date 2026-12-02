@@ -18,7 +18,6 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
 	"github.com/mschulkind-oss/tillr-drain/internal/endeddispose"
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
-	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/storelog"
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -208,16 +207,16 @@ type WorkSnapshot struct {
 	Untracked preserved.UntrackedInventory
 }
 
-// BaseInCheckout answers base when the lane's checkout holds it as a commit, and the
-// lane's own recorded base otherwise.
-func (h RepoHost) BaseInCheckout(ctx context.Context, lane, base string) string {
+// BaseInCheckout answers base when the lane's checkout holds it as a commit, and
+// returns an error naming git's failure otherwise.
+func (h RepoHost) BaseInCheckout(ctx context.Context, lane, base string) (string, error) {
 	if base == "" {
-		return base
+		return base, nil
 	}
 	if _, err := h.git(ctx, h.laneTarget(lane), "cat-file", "-e", base+"^{commit}"); err != nil {
-		return h.laneBase(lane)
+		return "", fmt.Errorf("reading recorded base %s in %s: %w", base, h.laneTarget(lane), err)
 	}
-	return base
+	return base, nil
 }
 
 // NodeBaseOnCandidate returns nodeBase when it lies on the candidate's current
@@ -286,7 +285,10 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		return nil
 	}
 	target := h.laneTarget(lane)
-	base = h.BaseInCheckout(ctx, lane, base)
+	base, err = h.BaseInCheckout(ctx, lane, base)
+	if err != nil {
+		return err
+	}
 	base = h.WorkStartBase(ctx, lane, runID, target, base)
 	ref := PreservedPrefix + runID
 	refs, err := h.git(ctx, target, "for-each-ref", "--format=%(refname)", ref)
@@ -341,7 +343,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		} else {
 			if base != "" && base != snapshot.Head {
 				fenceBody, err := os.ReadFile(filepath.Join(h.laneDirPath(lane), FenceFile))
-				if err != nil && !os.IsNotExist(err) {
+				if err != nil {
 					return err
 				}
 				fence := FenceEntries(string(fenceBody))
@@ -394,7 +396,7 @@ func (h RepoHost) PreserveWorkFromBase(ctx context.Context, lane, runID, base, r
 		}
 		if head != base {
 			fenceBody, err := os.ReadFile(filepath.Join(h.laneDirPath(lane), FenceFile))
-			if err != nil && !os.IsNotExist(err) {
+			if err != nil {
 				return err
 			}
 			fence := FenceEntries(string(fenceBody))
@@ -444,20 +446,7 @@ func (h RepoHost) PreservationItem(ctx context.Context, runID string) (string, e
 	defer s.Close()
 	var itemID string
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
-		err := r.QueryRow(`SELECT item_id FROM runs WHERE run_id = ?`, runID).Scan(&itemID)
-		if err == sql.ErrNoRows {
-			err = r.QueryRow(`SELECT item_id FROM dispatches WHERE run_id = ? ORDER BY dispatched_at DESC LIMIT 1`, runID).Scan(&itemID)
-		}
-		if err == sql.ErrNoRows {
-			var hasNodeRuns bool
-			if tableErr := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_runs')`).Scan(&hasNodeRuns); tableErr == nil && hasNodeRuns {
-				err = r.QueryRow(`SELECT item_id FROM node_runs WHERE run_id = ? LIMIT 1`, runID).Scan(&itemID)
-			}
-		}
-		if err == sql.ErrNoRows {
-			err = r.QueryRow(`SELECT json_extract(payload, '$.decision.item_id') FROM events WHERE kind IN (?, ?) AND object_type = 'run' AND object_id = ? AND json_extract(payload, '$.decision.item_id') IS NOT NULL ORDER BY seq DESC LIMIT 1`, runhistory.DispatchStartedKind, "drain.node-advanced", runID).Scan(&itemID)
-		}
-		return err
+		return r.QueryRow(`SELECT item_id FROM dispatches WHERE run_id = ? ORDER BY dispatched_at DESC LIMIT 1`, runID).Scan(&itemID)
 	})
 	if err != nil {
 		return "", fmt.Errorf("identifying dirty run %s: %w", runID, err)
@@ -608,7 +597,7 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	}
 	snapshot.Tree = strings.TrimSpace(tree)
 	fenceBody, err := os.ReadFile(filepath.Join(h.laneDirPath(lane), FenceFile))
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil {
 		return snapshot, err
 	}
 	fence := FenceEntries(string(fenceBody))
@@ -621,9 +610,6 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 	if err != nil {
 		return snapshot, err
 	}
-	if snapshot.IndexTree == "" {
-		snapshot.IndexTree = snapshot.Tree
-	}
 	stats, err = git("diff", "--numstat", "-z", "--no-renames", snapshot.Head, snapshot.IndexTree)
 	if err != nil {
 		return snapshot, err
@@ -633,17 +619,14 @@ func (h RepoHost) SnapshotWork(ctx context.Context, lane, runID string) (WorkSna
 }
 
 func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapshot *WorkSnapshot, withIndex func(string, ...string) (string, error)) error {
-	snapshot.IndexTree = snapshot.Head
 	out, err := h.git(ctx, target, "rev-parse", "--path-format=absolute", "--git-path", "index")
 	if err != nil {
-		return err
+		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("locating staged index: %w", err)}
 	}
-	body, err := os.ReadFile(strings.TrimSpace(out))
-	if os.IsNotExist(err) {
-		return nil
-	}
+	indexPath := strings.TrimSpace(out)
+	body, err := os.ReadFile(indexPath)
 	if err != nil {
-		return err
+		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("reading staged index %s: %w", indexPath, err)}
 	}
 	copied, err := os.CreateTemp(dir, "preserve-staged-")
 	if err != nil {
@@ -659,14 +642,9 @@ func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapsh
 	if err := copied.Close(); err != nil {
 		return err
 	}
-	unreadable := func(err error) error {
-		snapshot.IndexTree = ""
-		snapshot.IndexNote = "the lane's index could not be read (" + gatespans.HeavyBrief(err.Error()) + "), so no staged snapshot was kept apart from the working copy's"
-		return nil
-	}
 	listed, err := withIndex(name, "ls-files", "-u", "-z")
 	if err != nil {
-		return unreadable(err)
+		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("reading staged index %s: %w", indexPath, err)}
 	}
 	seen := map[string]bool{}
 	for _, entry := range strings.Split(listed, "\x00") {
@@ -676,13 +654,11 @@ func (h RepoHost) StagedSnapshot(ctx context.Context, target, dir string, snapsh
 		}
 	}
 	if len(snapshot.Unmerged) > 0 {
-		if _, err := withIndex(name, append([]string{"--literal-pathspecs", "add", "-A", "--"}, snapshot.Unmerged...)...); err != nil {
-			return unreadable(err)
-		}
+		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("staged index %s has unmerged paths: %s", indexPath, strings.Join(snapshot.Unmerged, ", "))}
 	}
 	tree, err := withIndex(name, "write-tree")
 	if err != nil {
-		return unreadable(err)
+		return &PreserveHoldError{Reason: drainmodel.ReasonPreserveIncomplete, Err: fmt.Errorf("writing staged index %s: %w", indexPath, err)}
 	}
 	snapshot.IndexTree = strings.TrimSpace(tree)
 	return nil
@@ -704,11 +680,17 @@ func SnapshotSummary(stats, prefix string, fence []string) ([]preserved.Preserve
 		if file.OutsideFence {
 			outside++
 		}
-		if file.Added == "-" {
+		if file.Added == "-" && file.Deleted == "-" {
 			binary++
 		} else {
-			a, _ := strconv.Atoi(file.Added)
-			d, _ := strconv.Atoi(file.Deleted)
+			a, err := strconv.Atoi(file.Added)
+			if err != nil {
+				return nil, "", fmt.Errorf("invalid preservation numstat %q: %w", line, err)
+			}
+			d, err := strconv.Atoi(file.Deleted)
+			if err != nil {
+				return nil, "", fmt.Errorf("invalid preservation numstat %q: %w", line, err)
+			}
 			added += a
 			deleted += d
 		}
@@ -810,7 +792,7 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 		return nil, nil
 	}
 	if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.Ref); err != nil {
-		return nil, nil
+		return nil, &PreserveHoldError{Reason: drainmodel.ReasonPreservedWorkMissing, Err: fmt.Errorf("preserved work ref %s is missing in %s: %w", p.Ref, target, err)}
 	}
 	status, err := h.git(ctx, target, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
@@ -854,13 +836,14 @@ func (h RepoHost) ApplyPreservedWork(ctx context.Context, lane, target string, p
 
 	from := p.Ref + "^1"
 	if p.IndexRef != "" {
-		if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.IndexRef); err == nil {
-			paths, err := h.ApplyPreservedDiff(ctx, target, p.IndexRef+"^1", p.IndexRef, true)
-			if err != nil || len(paths) > 0 {
-				return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err)
-			}
-			from = p.IndexRef
+		if _, err := h.git(ctx, target, "rev-parse", "--verify", "--quiet", p.IndexRef); err != nil {
+			return nil, &PreserveHoldError{Reason: drainmodel.ReasonPreservedWorkMissing, Err: fmt.Errorf("preserved staged ref %s is missing in %s: %w", p.IndexRef, target, err)}
 		}
+		paths, err := h.ApplyPreservedDiff(ctx, target, p.IndexRef+"^1", p.IndexRef, true)
+		if err != nil || len(paths) > 0 {
+			return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err)
+		}
+		from = p.IndexRef
 	}
 	paths, err := h.ApplyPreservedDiff(ctx, target, from, p.Ref, false)
 	return h.FinishPreservedReplay(ctx, target, p.Ref, paths, err)
@@ -884,26 +867,20 @@ func (h RepoHost) ApplyPreservedDiff(ctx context.Context, target, from, to strin
 	if err != nil || patch == "" {
 		return nil, err
 	}
-	args := []string{"-C", target, "apply"}
+	args := []string{"-C", target, "apply", "--3way"}
 	if index {
 		args = append(args, "--index")
 	}
-	apply := func(args []string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", args...)
-		cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
-		cmd.Stdin = strings.NewReader(patch)
-		var stderr strings.Builder
-		cmd.Stderr = &stderr
-		err := cmd.Run()
-		return stderr.String(), err
-	}
-	if _, err := apply(args); err == nil {
-		return nil, nil
-	}
-	stderr, err := apply(append(args, "--3way"))
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd.Stdin = strings.NewReader(patch)
+	var stderrBuf strings.Builder
+	cmd.Stderr = &stderrBuf
+	err = cmd.Run()
 	if err == nil {
 		return nil, nil
 	}
+	stderr := stderrBuf.String()
 	paths, contentFailure := ApplyMismatchPaths(stderr)
 	if ctx.Err() == nil && contentFailure {
 		unmerged, err := h.git(ctx, target, "diff", "--name-only", "--diff-filter=U", "-z")

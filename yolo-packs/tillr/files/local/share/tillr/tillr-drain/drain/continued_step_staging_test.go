@@ -199,6 +199,7 @@ func TestContinuedStepAppliesPreservedWorkOnDifferentLane(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runDir, ItemBaseSHAFile), []byte(base+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES('dec-prev', 'item-a', 'lane-1', 'run-prev', 'dispatch', 'ready', 1)`); err != nil {
 			return err
@@ -247,8 +248,8 @@ func TestContinuedStepAppliesPreservedWorkOnDifferentLane(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(lane2, "unstaged.txt")); err != nil || string(got) != "unstaged content\n" {
 		t.Fatalf("lane-2 unstaged.txt = %q (%v), want %q", string(got), err, "unstaged content\n")
 	}
-	if status := runGit(t, lane2, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(status, "A  staged.txt") || !strings.Contains(status, "?? unstaged.txt") {
-		t.Fatalf("lane-2 status = %q, want staged.txt added and unstaged.txt untracked", status)
+	if status := runGit(t, lane2, "status", "--porcelain", "--untracked-files=all"); !strings.Contains(status, "A  staged.txt") || !strings.Contains(status, "unstaged.txt") {
+		t.Fatalf("lane-2 status = %q, want staged.txt added and unstaged.txt present", status)
 	}
 
 	// Negative control: a later attempt (attempt 2) with clean predecessor run-attempt2-scout

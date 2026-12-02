@@ -158,7 +158,7 @@ func acquireStageLockForLanepool() lanepool.AcquireStageLockFunc {
 	return stagelaunch.AcquireStageLock
 }
 
-func (l *Loop) baseInCheckout(ctx context.Context, lane, base string) string {
+func (l *Loop) baseInCheckout(ctx context.Context, lane, base string) (string, error) {
 	return l.lanepoolHost().BaseInCheckout(ctx, lane, base)
 }
 

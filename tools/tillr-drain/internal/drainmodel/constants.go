@@ -211,8 +211,13 @@ const (
 	// that the loop could not preserve. The lane is retained as it stands — not reset, and not
 	// released for the next staging to clear — and the item waits for the operator, who
 	// repairs the cause and clears the fault so the next pass settles the run again.
-	ReasonPreserveFailed = "preserve-failed"
-	ReasonRedCap         = "red-cap"
+	ReasonPreserveFailed       = "preserve-failed"
+	ReasonPreserveIncomplete   = "preserve-incomplete"
+	ReasonPreservedWorkMissing = "preserved-work-missing"
+	ReasonPredecessorUnstaged  = "predecessor-unstaged"
+	ReasonItemDefinitionFault  = "item-definition-fault"
+	ReasonStaleBase            = "stale-base"
+	ReasonRedCap               = "red-cap"
 	// ReasonRepairStagingFailed means a retained candidate's conflict repair cannot be
 	// staged. Only changed definition, policy, template, or executable inputs reopen it.
 	ReasonRepairStagingFailed = "conflict-repair-staging-failed"
