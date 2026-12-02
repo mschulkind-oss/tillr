@@ -505,47 +505,47 @@ Why a **compound** threshold (`unproved_landings >= 20` **and** open trunk repai
 
 ## 10. Open Questions
 
-1. 💬 **OQ-QR1: Should the drain ever enter whole-queue rescue mode on its own when a red trunk is not converging, or enter only when the operator (or mechanic) invokes it?**
+1. 💬 **OQ-QR1: Should the drain ever pause the rest of the queue on its own when trunk stays red, or only when an operator or mechanic triggers a rescue?**
 
-   On 2026-11-27, you said automatic fixed thresholds are fine when they escalate repairs without bothering you or stopping other progress. Escalating a stuck repair to a stronger repair agent keeps unrelated items moving, whereas whole-queue rescue deliberately pauses all unrelated ordinary items so new commits stop piling onto a broken trunk (on 2026-11-27, unproved landings grew to `20` across `4` deferred proofs, and later to `30` across `15` failed repair attempts).
+   Whole-queue rescue pauses all unrelated ordinary tasks so new commits stop piling onto a broken main branch while repairs run. Earlier you said automatic thresholds are fine when they escalate repairs without stopping unrelated work, so the choice here is whether pausing the whole queue should stay a deliberate command or also have an automatic trigger.
 
-   - **A — Explicit operator command only (`tillr drain rescue`).** Automatic thresholds escalate stuck repairs to stronger repair and split seats while keeping unrelated items running; whole-queue rescue happens only when the operator runs `tillr drain rescue`, and still clears itself automatically when the trunk turns green.
-   - **B — Enter automatically on a compound red-trunk stall threshold in `.tillr.toml`, and exit automatically when the trunk is green.** When unproved commits past the green pointer reach `20` **and** an open trunk repair has failed `5` candidate verdicts (or `3` consecutive trunk proofs have deferred repair without proving green), the loop enters `trunk-red` rescue on its own, pauses unrelated ordinary runs, and restores everything automatically once `refs/tillr/green` catches up.
-   - **C — Let the repair mechanic seat invoke `tillr drain rescue --trunk-red` (with `--until trunk-green`), with no count trigger in the loop itself.** Ordinary thresholds escalate to the mechanic without stopping the queue, and the mechanic enters a temporary `trunk-green` rescue only when its log diagnosis shows concurrent landings are actively breaking or deferring the trunk proof.
+   - **A — Manual operator command only.** Automatic thresholds escalate stuck repairs to stronger repair agents while unrelated tasks keep running; pausing the rest of the queue happens only when an operator starts a rescue, and it still clears automatically once the main branch is proved green.
+   - **B — Automatic trigger on a stall threshold, with automatic exit when green.** When 20 unproved commits pile up past the last green commit and a trunk repair has repeatedly failed (or three consecutive trunk proofs were deferred), the drain enters rescue mode on its own, pauses unrelated tasks, and resumes everything once the main branch is proved green.
+   - **C — Let the repair mechanic seat trigger a rescue after diagnosing the logs, with no fixed count trigger.** Ordinary escalations never pause the queue; the mechanic starts a temporary rescue only when its diagnosis shows concurrent landings are actively interfering with recovery, and the rescue clears automatically once the main branch is proved green.
 
-   <!-- vantage: question id=OQ-QR1 leaning="A (or C once the mechanic seat lands) — keep automatic thresholds non-stopping by escalating to split and mechanic first, and reserve pausing unrelated ordinary items for an explicit operator or mechanic diagnosis, with automatic restoration on trunk-green." -->
+   <!-- vantage: question id=OQ-QR1 leaning="A now (and C once the mechanic seat is built) — keep automatic thresholds non-stopping by escalating repairs first, and pause unrelated work only on an explicit operator or mechanic diagnosis, with automatic restoration once green." -->
 
-   _Leaning:_ **A** now (and **C** once the mechanic seat is built) — automatic non-stopping escalation plus fixing moving-trunk proof deferrals removes most pileups without freezing unrelated work, while keeping `tillr drain rescue` one clean command away whenever the operator or mechanic sees concurrent landings interfering with recovery. Choose **B** if you want an unattended safety valve at `20` unproved landings + `5` failed repair attempts even when no operator session is watching.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-QR2: While a queue rescue is active, should owner-facing express intake (new ideas and Vantage design comments) keep running by default or wait with the rest of the queue?**
-
-   During a rescue, `--hold-express` and `--allow-express` let the operator override behavior per episode, and this question sets the default when neither flag is passed. Letting idea intake (`item-idea-*`) and Vantage design-comment replies run keeps your interactive document feedback responsive in seconds and touches only Markdown files, whereas holding them stops every non-repair commit on the trunk completely until the rescue clears.
-
-   - **A — Keep owner-facing express intake (`item-idea-*` and Vantage design comments) running by default, while holding express code/build requests unless `--rescue` or `--allow-express` is passed.** Answering your comments and triaging ideas stays live during a red-trunk code rescue without running competing code builds or Go test gates; `--hold-express` still pauses everything when total trunk stillness is wanted.
-   - **B — Hold every non-admitted item, including ideas and Vantage design comments, by default unless `--allow-express` is passed.** `"Only these items run"` means literally zero non-admitted commits or agent runs of any kind until the rescue ends, at the cost of your design comments waiting in `rescue-held` until the trunk is green.
-
-   <!-- vantage: question id=OQ-QR2 leaning="A — let owner-facing Markdown intake (ideas and Vantage comments) keep answering by default while holding all non-admitted build and code requests, with --hold-express available for total trunk stillness." -->
-
-   _Leaning:_ **A** — Vantage comment replies and idea intake touch only docs, never trigger heavy Go test deferrals, and keep the system responsive to you during a multi-hour code repair, while `--hold-express` remains available whenever a rescue targets document checks themselves.
+   _Leaning:_ **A** now (and **C** once the mechanic seat is built) — Keeps automatic thresholds non-stopping while leaving whole-queue rescue one command away whenever concurrent landings are actually interfering with recovery. Choose **B** if you want an unattended safety valve even when no operator session is watching.
 
    **Answer:**
 
    > _(empty — fill in when decided)_
 
-3. 💬 **OQ-QR3: Outside of rescues, should `tillr item` add a command to switch an existing open item between `ordinary` and `express`?**
+2. 💬 **OQ-QR2: During a queue rescue, should your interactive document work (new ideas and Vantage comments) keep running by default or pause too?**
 
-   Because `tillr drain rescue` runs admitted repairs directly in the ordinary pool while holding non-admitted ordinary items, rescues no longer need to flip items from `ordinary` to `express`. Outside of rescues, however, an item filed with `--ordinary` by mistake (or a batch filed as `express` by default that is crowding the express slots) still has no CLI command to flip its lane class without closing and refiling it.
+   An operator can always override this per rescue, so this question sets the default. Letting ideas and Vantage design comments keep running keeps your document feedback responsive in seconds and only touches Markdown files, whereas pausing them stops every non-repair commit on the main branch completely.
 
-   - **A — Keep lane class fixed at filing (add no new `tillr item` subcommand).** Rescues use `tillr drain rescue`, urgent blockers already inherit express standing through dependency edges, and `tillr-item`'s surface stays smaller.
-   - **B — Add `tillr item class --id <id> --express | --ordinary --why <text>` for any non-terminal item.** Updates `items.express` in place and records an `item.update` event while preserving all prior runs, attempts, and criteria intact.
+   - **A — Keep ideas and Vantage design comments running by default, while pausing unrelated code tasks.** Your document feedback stays responsive during a code rescue without running competing builds or Go tests; an operator can still pause everything when a rescue targets documentation checks themselves.
+   - **B — Pause every non-rescue task by default, including ideas and Vantage design comments.** A rescue means zero non-rescue commits or agent runs of any kind until it ends, at the cost of your design comments waiting until the main branch is green.
 
-   <!-- vantage: question id=OQ-QR3 leaning="B — add a small tillr item class command for non-terminal items so genuine filing mistakes never tempt anyone to close and refile an item with run history." -->
+   <!-- vantage: question id=OQ-QR2 leaning="A (Keep ideas and Vantage design comments running by default) — document replies touch only Markdown, never interfere with code tests, and keep the system responsive to you during a long code rescue." -->
 
-   _Leaning:_ **B** — even though rescues no longer need it, a ten-line `tillr item class` mutation on non-terminal items removes the last reason anyone would ever close and refile an item just to change its lane pool.
+   _Leaning:_ **A (Keep ideas and Vantage design comments running by default)** — Document replies touch only Markdown, never interfere with Go test proofs, and keep the system responsive to you during a multi-hour code repair.
+
+   **Answer:**
+
+   > _(empty — fill in when decided)_
+
+3. 💬 **OQ-QR3: Outside of rescues, should there be a command to switch an existing open task between ordinary and express lanes?**
+
+   Rescues no longer need to move repairs into the express pool, because admitted rescue tasks use the ordinary pool directly. Outside of rescues, however, if a task is filed in the wrong lane pool by mistake, there is currently no way to switch it without closing and refiling it.
+
+   - **A — Keep a task's lane pool fixed at filing.** Urgent blockers already inherit express priority through dependencies, and the CLI stays smaller.
+   - **B — Add a command to switch any open task between ordinary and express lanes in place.** Changes the lane pool while keeping the task's ID, attempt history, and criteria intact.
+
+   <!-- vantage: question id=OQ-QR3 leaning="B (Add a command to switch an open task's lane pool in place) — a small mutation that removes any reason to close and refile a task with run history just to fix a filing mistake." -->
+
+   _Leaning:_ **B (Add a command to switch an open task's lane pool in place)** — Removes the last reason anyone would close and refile an open task with run history just to fix a lane-pool mistake.
 
    **Answer:**
 
