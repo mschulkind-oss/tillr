@@ -14,6 +14,18 @@
       "first_line": "fast_checks_test.go:152: ../base_sha: code=4 out=fast-checks: checking d0df44996c72..fe9ef0deb396 (base: ../base_sha)"
     },
     {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
+      "source": "trunk-proof",
+      "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
+      "first_line": "scenario_test.go:64: RunScenario(agy) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1567577829): item \"greet_item\" (item-scen-01): state = \"blocked\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done"
+    },
+    {
+      "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/mixed",
+      "source": "trunk-proof",
+      "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",
+      "first_line": "scenario_test.go:64: RunScenario(mixed) failed: scenario check failed (world kept at /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-209165902): item \"greet_item\" (item-scen-01): state = \"in-queue\", want \"landed\"; item \"greet_item\" (item-scen-01): 1 criteria not done"
+    },
+    {
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/native-bedrock",
       "source": "trunk-proof",
       "failed_on": "fc777405416fdb8fd5939839383abf251f2e7d83",
