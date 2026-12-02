@@ -2,7 +2,7 @@
 title: "What a builder does on a trunk-repair task when the task text is wrong or the base is red"
 status: in-review
 stage: DESIGN
-updated: 2026-12-01
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -11,7 +11,7 @@ tags:
   - conflict
   - design
 summary: "Defines the builder obstacle contract for trunk-repair tasks: which obstacles remain open, which task-text or partial-failure discrepancies must be resolved by committing passing fixes and listing remaining tests, why a trunk obstacle on a trunk-repair task returns to the builder rather than the design seat, how uncommitted work is preserved before parking while forbidding pre-obstacle resets, and six single-worker build slices."
-next: "Rule OQ-TRB1 and OQ-TRB2; slices trb1 through trb4 wait on no open question once placed."
+next: "Build Tasks trb1 through trb4 in trunk-repair-builder-obstacles-plan.md (no open-question wait); rule OQ-TRB1 (mechanical symbol-name corrections, Task trb5) and OQ-TRB2 (concurrent conflict-design answers on distinct anchors, Task trb6)."
 depends-on:
   - landing-principles.md
   - tillr-judge-and-lifecycle.md
@@ -24,7 +24,7 @@ vantage:
 
 # What a builder does on a trunk-repair task when the task text is wrong or the base is red
 
-**Status:** 2026-12-01. Nothing built; verified against `3d64b5fbad54`. Decisions [`D-TRB1`](#D-TRB1) through [`D-TRB5`](#D-TRB5) in the [Decision Ledger](#decision-ledger) are designer's decisions from a 2026-12-01 operator request, which the owner may overturn.
+**Status:** 2026-12-02. Nothing built; verified against `2127d3a570d1` (`rg -n 'trunk_repair|REMAINING-TESTS' tools/ config/` returns nothing). Decisions [`D-TRB1`](#D-TRB1) through [`D-TRB5`](#D-TRB5) in the [Decision Ledger](#decision-ledger) are designer's decisions from a 2026-12-01 operator request, which the owner may overturn. Companion build plan: [`trunk-repair-builder-obstacles-plan.md`](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb4` wait on no open question; Tasks `trb5`–`trb6` wait on [`OQ-TRB1`](#OQ-TRB1) and [`OQ-TRB2`](#OQ-TRB2)).
 
 > **In short.** On a trunk-repair task, a red base is the work and stale task prose is normal: a builder must commit every passing fix that leaves the trunk better and list remaining or misattributed tests in its report, rather than stopping to dispute the task text or raising `OBSTACLE: trunk`. Any `trunk` obstacle raised on a trunk-repair task returns to the builder (never to the `design` seat), and every park path preserves uncommitted work while briefs forbid resetting the worktree before an obstacle.
 
@@ -38,7 +38,7 @@ vantage:
 
 **Needs your ruling:** [OQ-TRB1](#OQ-TRB1), [OQ-TRB2](#OQ-TRB2).
 
-**Reads with:** [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`conflictPathHolder`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
+**Reads with:** [implementation plan](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb4` ready; `trb5`–`trb6` held on [`OQ-TRB1`](#OQ-TRB1)–[`OQ-TRB2`](#OQ-TRB2)), [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`planner.staticClaims` / `ConflictDocPaths`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
 
 ---
 
@@ -53,13 +53,13 @@ Measured on 2026-12-01 across four trunk-recovery tasks (filed from an operator 
 - Conflict-design answers ran one at a time, so one task waited **100 minutes** in line.
 - Three of four conflict answers were bounced back by the answer checker for a single invented function name each.
 
-Five concrete code paths in [`tools/tillr-drain`](../../tools/tillr-drain/) at `3d64b5fbad54` explain every observed failure:
+Five concrete code paths in [`tools/tillr-drain`](../../tools/tillr-drain/) at `2127d3a570d1` explain every observed failure:
 
 1. **Non-fixer trunk-recovery items receive `unprovedBaseNotice`.** In [`stage.go`](../../tools/tillr-drain/drain/stage.go), `unprovedBaseNotice` is omitted only when `IsTrunkFixer(spec.ItemID)` (`fixer-*`) or `IsRemoteSyncItem(spec.ItemID)` holds. Document-backed recovery tasks (such as `item-drain-suite-trunk-recovery-rc*`) and filed trunk-repair requests carry ordinary `item-*` IDs, so their briefs instruct them to report unrelated failing tests as `OBSTACLE: trunk`.
 2. **Workflow and parallel `RESULT: blocked` paths bypass `routeObstacle`.** In [`loop.go`](../../tools/tillr-drain/drain/loop.go), single-worker settlement calls `l.routeObstacle` before `l.reportedBlock`. In [`workflow.go`](../../tools/tillr-drain/drain/workflow.go) and [`parallel.go`](../../tools/tillr-drain/drain/parallel.go), a `RESULT: blocked` node (other than `ObstacleDelivery` or `needsCompanionPlanSliceHold`) skips `l.routeObstacle` and calls `l.reportedBlock` directly. In [`blocked.go`](../../tools/tillr-drain/drain/blocked.go), `reportedBlock` saves `item.Conflict{Status: "raised", WaitingOn: "design"}` for any document-backed item (`c.BodyRef != ""`), sending `OBSTACLE: trunk` straight to the `design` seat.
 3. **`RouteObstacle` only blocks `ObstacleTrunk` for `fixer-*` and `remote-sync-*`.** Even on the single-worker path, `RouteObstacle` in [`obstacle_route.go`](../../tools/tillr-drain/internal/triage/obstacle_route.go) checks `drainmodel.IsTrunkFixer(in.ItemID)` and `drainmodel.IsRemoteSyncItem(in.ItemID)`, and returns early (`RouteOutcome{}`) for non-generated filed requests (`deps.HasRequestWords`), so non-`fixer-*` trunk-repair items are never told that `trunk` is closed to them.
 4. **Nothing forbids a builder from resetting its worktree before parking.** `abandonFromBase` in [`loop.go`](../../tools/tillr-drain/drain/loop.go) calls `preserveWorkFromBase` ([`preserved.go`](../../tools/tillr-drain/internal/lanepool/preserved.go)) *after* the worker exits, which cannot recover edits the worker already wiped with `git checkout -- .`. Neither `ObstacleContract` ([`obstacle.go`](../../tools/tillr-drain/internal/triage/obstacle.go)) nor the brief template forbids a pre-obstacle reset.
-5. **Shared-file serialization and read-only answer checking.** `conflictPathHolder` ([`blocked.go`](../../tools/tillr-drain/drain/blocked.go)) claims `ConflictDocPaths` ([`static.go`](../../tools/tillr-drain/internal/pathclaims/static.go)) at whole-file granularity, so four recovery tasks sharing one companion plan serialize one conflict answer at a time. Meanwhile, `check` in [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) is `access: "read_only"` and emits `verdict: "contradiction"` for any `CategoryWrongSymbolOrType` mismatch ([`conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go)), forcing another `design` turn and a second `review` pass.
+5. **Shared-file serialization and read-only answer checking.** `planner.staticClaims` ([`plan.go`](../../tools/tillr-drain/drain/plan.go)) claims `ConflictDocPaths` ([`static.go`](../../tools/tillr-drain/internal/pathclaims/static.go)) at whole-file granularity, so four recovery tasks sharing one companion plan serialize one conflict answer at a time. Meanwhile, `check` in [`conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) is `access: "read_only"` and emits `verdict: "contradiction"` for any `CategoryWrongSymbolOrType` mismatch ([`conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go)), forcing another `design` turn and a second `review` pass.
 
 ---
 
@@ -130,7 +130,7 @@ When a builder on a trunk-repair task (`IsTrunkFixer(itemID) || item.TrunkRepair
 
 1. **Wrong authority and wrong tools.** The `design` seat edits `docs/` to resolve specification contradictions (`definition`) or answer policy questions (`owner`). It cannot run full suites, cannot repair Go code, and has no design ruling to write when a builder complains that the trunk is red on a task created to repair the red trunk.
 2. **Violates [§13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act).** Sending a `trunk` obstacle to `design` parks the item behind a mover that cannot resolve the underlying red check; the best `design` can do is bounce `NEXT-ACTOR: build` after wasting a full run.
-3. **Amplifies contention.** Routing a recovery task's `trunk` obstacle to `design` enters `conflict-answer@v1`, claims the shared companion plan in `conflictPathHolder`, and blocks every sibling recovery task behind a 100-minute serial queue.
+3. **Amplifies contention.** Routing a recovery task's `trunk` obstacle to `design` enters `conflict-answer@v1`, claims the shared companion plan in `planner.staticClaims` (`ConflictDocPaths`), and blocks every sibling recovery task behind a 100-minute serial queue.
 
 ---
 
@@ -183,7 +183,7 @@ Two questions from the 2026-12-01 operator request touch authority and concurren
 
    <!-- vantage: question id=OQ-TRB2 leaning="Keep file-level serialization for now and let the trunk-repair obstacle contract eliminate the unnecessary disputes first; revisit block-level concurrency only if multi-conflict queues recur." -->
 
-   On 2026-12-01, four recovery tasks sharing one companion plan serialized in `conflictPathHolder` (`ConflictDocPaths` claims whole `.md` files under [`D-SPS3`](./tillr-shared-path-serialization.md#D-SPS3)), so one task waited 100 minutes in line. **Option A** keeps whole-file serialization, relying on [Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2) and [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) to eliminate unnecessary disputes from trunk-repair tasks. **Option B** keys `conflictPathHolder` on `<file>#<anchor>` for `conflict-design` runs whose `BodyRef` anchors differ, letting `Trunk.Squash` ([§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch)) merge disjoint hunks and routing rare collisions to `conflictFix`.
+   On 2026-12-01, four recovery tasks sharing one companion plan serialized in `planner.staticClaims` (`ConflictDocPaths` claims whole `.md` files under [`D-SPS3`](./tillr-shared-path-serialization.md#D-SPS3)), so one task waited 100 minutes in line. **Option A** keeps whole-file serialization, relying on [Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2) and [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) to eliminate unnecessary disputes from trunk-repair tasks. **Option B** keys `ConflictDocPaths` / `planner.staticClaims` on `<file>#<anchor>` for `conflict-design` runs whose `BodyRef` anchors differ, letting `Trunk.Squash` ([§2](./landing-principles.md#2-re-application-preserves-the-change-not-the-patch)) merge disjoint hunks and routing rare collisions to `conflictFix`.
 
    _Leaning:_ Keep file-level serialization for now and let the trunk-repair obstacle contract eliminate the unnecessary disputes first; revisit block-level concurrency only if multi-conflict queues recur.
 
@@ -194,7 +194,7 @@ Two questions from the 2026-12-01 operator request touch authority and concurren
 
 ## 8. Follow-up build items
 
-Each slice below is scoped for a single worker, independently verifiable with targeted unit/integration tests, and respects `TestArchitecture` (no new domain `.go` file in `tools/tillr-drain/drain/`) and `just pack-sync`:
+Each slice below is placed as a task in [`trunk-repair-builder-obstacles-plan.md`](./trunk-repair-builder-obstacles-plan.md), scoped for a single worker, independently verifiable with targeted unit/integration tests, and respects `TestArchitecture` (no new domain `.go` file in `tools/tillr-drain/drain/`) and `just pack-sync`:
 
 | Slice | Title | Primary packages | Depends on |
 | :--- | :--- | :--- | :--- |
@@ -203,7 +203,7 @@ Each slice below is scoped for a single worker, independently verifiable with ta
 | **`trb3`** | Forbid pre-obstacle worktree resets in briefs and enforce `abandonFromBase` pre-park preservation on every blocked path | `tools/tillr-drain/internal/triage/obstacle.go`, `tools/tillr-drain/drain/{stage,workflow,parallel}.go`, `tools/tillr-drain/README.md` | None |
 | **`trb4`** | Accept partial-pass commits with `REMAINING-TESTS:` on trunk-repair tasks in `verify` and record remaining tests on landing | `tools/tillr-drain/drain/{judge,node_brief}.go` | `trb1` |
 | **`trb5`** | Apply bounded mechanical `wrong-symbol-or-type` corrections emitted by `conflict-answer@v1`'s `check` stage | `tools/tillr-drain/internal/conflictcheck`, `config/tillr/workflows/conflict-answer@v1.json`, `tools/tillr-drain/drain/` | [OQ-TRB1](#OQ-TRB1) (if approved) |
-| **`trb6`** | Allow concurrent `conflict-design` answers on distinct `BodyRef` anchors within one companion plan | `tools/tillr-drain/internal/pathclaims`, `tools/tillr-drain/drain/{blocked,plan}.go` | [OQ-TRB2](#OQ-TRB2) (if Option B chosen) |
+| **`trb6`** | Allow concurrent `conflict-design` answers on distinct `BodyRef` anchors within one companion plan | `tools/tillr-drain/internal/pathclaims`, `tools/tillr-drain/drain/plan.go` | [OQ-TRB2](#OQ-TRB2) (if Option B chosen) |
 
 **What done looks like (observable outcomes):**
 - A trunk-repair item's brief contains no `Unproved base warning:` and states both the commit-what-passes rule and the no-reset rule.
