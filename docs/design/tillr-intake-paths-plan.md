@@ -6,7 +6,7 @@ updated: 2026-12-02
 planning-actions: none
 depends-on:
   - tillr-intake-paths.md
-summary: "Five-task implementation plan (in1–in5) for docs/design/tillr-intake-paths.md: stamp items.intake_source with immutability and backfill (in1), surface the door in tillr item show and Observatory (in2), replace surviving id-prefix door checks with intake_source (in3), retire the missing-block triage route and update the saved-idea turn's finishing rule (in4), and enforce charter intake_sources allowlists held on OQ-IN1 (in5)."
+summary: "Five-task implementation plan (in1–in5) for docs/design/tillr-intake-paths.md: Tasks in1 (364f5ad2) and in2 (23e4a8c5) are built on HEAD; Tasks in3 (replace surviving id-prefix door checks), in4 (retire the missing-block triage route and update the saved-idea turn's finishing rule), and in5 (enforce charter intake_sources allowlists excluding bare apply in landing.json, unblocked after OQ-IN1 was pruned as Option A) wait on zero open questions."
 vantage:
   status-chip: true
 ---
@@ -14,11 +14,11 @@ vantage:
 # Work reaches tillr through several doors, and every door ends in the same shape — implementation plan
 
 **Design:** [`tillr-intake-paths.md`](./tillr-intake-paths.md)
-**Design stamped at:** `7e36c0cdb777bad15ae52743a5d16bc372cb9e96`
+**Design stamped at:** `fc534989ca0d7905d9d13615fb9b23ebabedb02d`
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN6`](./tillr-intake-paths.md#D-IN6)) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Under [per-step question holds](./tillr-per-step-question-holds.md), tasks `in1` through `in4` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; task `in5` (`D-IN3`) waits on [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) and is empty if the owner selects option B.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`in1` through `in5`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-IN1`](./tillr-intake-paths.md#D-IN1)–[`D-IN6`](./tillr-intake-paths.md#D-IN6), plus [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) settled as Option A under the open-question gate) translating [Section 6 of the parent design](./tillr-intake-paths.md#6-how-this-lands). Tasks `in1` (`364f5ad2`) and `in2` (`23e4a8c5`) are built on `HEAD`. Under [per-step question holds](./tillr-per-step-question-holds.md), all remaining tasks (`in3`, `in4`, and `in5`) wait on zero open questions (`Waits on questions: none`) and are dispatchable per their `After:` edges.
 
-Sequential `After:` edges (`in1 -> in2 -> in3 -> in4`, plus `in1 -> in5` held on [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1)) keep commits small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr/definition/`.
+Sequential `After:` edges (`in1 -> in2 -> in3 -> in4`, plus `in1 -> in5`) keep commits small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/tillr-drain/`, `tools/tillr-view/`, and `tools/tillr/definition/`.
 
 ## Shared repository and architecture constraints
 
@@ -86,9 +86,9 @@ Every task below modifies `tools/tillr*` and must honor four repository invarian
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** in1
-- **Waits on questions:** [`docs/design/tillr-intake-paths.md#OQ-IN1`](./tillr-intake-paths.md#OQ-IN1)
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr test ./definition ./watch -run 'IntakeSources|Definition|Charter|Lint' && go -C tools/tillr-item test ./item . -run 'IntakeSource|Apply' && go run -C tools/tillr ./cmd/tillr-docs-check && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Built only if the owner selects option A of [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) (empty/cancelled under option B). [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go) adds an optional `intake_sources` list validated against the closed ten-value set of [Section 4](./tillr-intake-paths.md#4-one-field-records-the-door); a charter omitting `intake_sources` accepts all values (`D-IN3`).
+  - **c1:** Implements Option A of [`OQ-IN1`](./tillr-intake-paths.md#OQ-IN1) (pruned under the open-question gate as a designer's decision; owner may overturn). [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go) adds an optional `intake_sources` list validated against the closed ten-value set of [Section 4](./tillr-intake-paths.md#4-one-field-records-the-door); a charter omitting `intake_sources` accepts all values (`D-IN3`).
   - **c2:** `tillr-item` refuses creating a new item whose `intake_source` is absent from the active charter's `intake_sources` list as `intake-source-not-allowed`, naming the commands the charter accepts, while leaving already-stored rows untouched.
   - **c3:** [`tools/tillr/definition/landing.json`](../../tools/tillr/definition/landing.json) sets `intake_sources` to every value except `apply`, [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md) documents `intake_sources` without a flag table, and targeted tests in `tools/tillr/definition` and `tools/tillr-item` cover both an omitted list and an allowlist rejecting bare `apply`; `just format` and `just pack-sync` pass.
