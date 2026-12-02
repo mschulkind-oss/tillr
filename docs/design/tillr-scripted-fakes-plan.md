@@ -3,7 +3,7 @@ title: "Implementation plan: driving all of tillr with any backend through scrip
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 planning-actions: none
 tags:
   - tillr
@@ -13,8 +13,8 @@ tags:
   - fakes
   - scenarios
   - plan
-summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-scripted-fakes.md: unblocked tasks sf1 to sf7 build the five DialectContract validators, the model.script engine and loopback fake provider (including TILLR_BEDROCK_MOCK_URL), the shared tillr-fake-harness CLI (including TILLR_CLAUDE_QUOTA_URL), the hermetic throwaway world and internal tillr-scenario command, all ten multi-run lifecycle scenario bundles, and the attended capture-backend-fixture helper, while sf8 waits on OQ-SF1 and sf9 waits on OQ-SF2."
-next: "Dispatch unblocked tasks sf1 through sf7 in order; unhold and reconcile sf8 and sf9 when the owner rules on OQ-SF1 and OQ-SF2."
+summary: "Stages nine ordered build tasks (sf1 to sf9) implementing tillr-scripted-fakes.md: sf1 to sf4 (DialectContract validators, model.script + loopback fake provider + TILLR_BEDROCK_MOCK_URL, tillr-fake-harness + TILLR_CLAUDE_QUOTA_URL, and hermetic throwaway world + internal tillr-scenario + planned-build-happy) are built at 67e32e5576fa, unblocked tasks sf5 to sf7 remain for the other nine multi-run lifecycle scenario bundles and attended capture-backend-fixture helper, while sf8 waits on OQ-SF1 and sf9 waits on OQ-SF2."
+next: "sf1 through sf4 (47835c68, c7df7835, 9f691de9, ec0b6e17, baa90e1e) are built; dispatch remaining unblocked tasks sf5 through sf7 in order; unhold and reconcile sf8 and sf9 when the owner rules on OQ-SF1 and OQ-SF2."
 depends-on:
   - ./tillr-scripted-fakes.md
   - ./tillr-design-to-planning-transition.md
@@ -27,9 +27,9 @@ vantage:
 
 # Implementation plan: driving all of tillr with any backend through scripted fakes
 
-**Design stamped at:** `17180f05e372cd53cce4d2f2d438dfc404c78484`
+**Design stamped at:** `718cf1837f5e6e5bdf793ab058b9ef23b1435e35`
 
-**Status:** Staged companion plan for [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md) ([`D-SF7`](./tillr-scripted-fakes.md#D-SF7), designer's sequencing decision; the owner may overturn this). Tasks `sf1` through `sf7` depend on no open question ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)) and dispatch immediately; `sf8` waits on [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and `sf9` waits on [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2), allowing `item-design-design-tillr-scripted-fakes` to rest cleanly on `question-open` until the owner rules.
+**Status:** 2026-12-02. Staged companion plan for [`tillr-scripted-fakes.md`](./tillr-scripted-fakes.md) ([`D-SF7`](./tillr-scripted-fakes.md#D-SF7), designer's sequencing decision; the owner may overturn this). Tasks `sf1` through `sf4` are built at `67e32e5576fa` (`47835c68`, `c7df7835`, `9f691de9`, `ec0b6e17`, `baa90e1e`); remaining unblocked tasks `sf5` through `sf7` depend on no open question ([`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8)) and dispatch in order; `sf8` waits on [`OQ-SF1`](./tillr-scripted-fakes.md#OQ-SF1) and `sf9` waits on [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2), allowing `item-design-design-tillr-scripted-fakes` to rest cleanly on `question-open` until the owner rules.
 
 > **In short.** Nine tasks (`sf1`–`sf9`) implement [§8 of `tillr-scripted-fakes.md`](./tillr-scripted-fakes.md#8-build-slices) 1-to-1 while keeping each candidate comfortably within repository file and line limits and serializing edits to [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and `yolo-packs/tillr/`. Tasks `sf1`–`sf7` build every fake, contract validator, throwaway sandbox, internal runner, and ten-scenario suite over the common adapter set required under both options of [`OQ-SF2`](./tillr-scripted-fakes.md#OQ-SF2), so neither owner ruling requires rolling back completed work.
 
