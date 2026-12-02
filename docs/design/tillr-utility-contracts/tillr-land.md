@@ -131,7 +131,25 @@ In `tools/tillr-land`, in its fast suite.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- As provider: RI-29 (the drain implements the lock a second time), RI-30 (results and reasons typed again; unnamed decodes), RI-31 (ref prefixes typed as literals), RI-32 (`landings` read with raw SQL from about twenty files), RI-33 (the item utility reads `landing_claims` and `landings`), RI-39 (the view models two records nothing writes), RI-51 (the roller reads `landings`).
-- As consumer: RI-27 (the module cycle with the drain), RI-28 (it reads and writes drain tables), RI-33 (it reads `items`), RI-34 (its own copy of the gate's verdict type), RI-35 (it recomputes the gate's registry digest).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-27 | The land and drain modules require each other. Land's only use of the drain is one struct, the red-cap hold | Removed: the type moves or goes | 8 |
+| RI-28 | Land reads and writes the drain's `trunk_history` and reads `trunk_rewrites`; the reason `trunk-rewritten` and two ref names are typed in both | Removed: one owner for the table, a function for the other | 8 |
+| RI-29 | The drain implements the land lock's protocol a second time in `trunk_lock.go` | Removed: the `land` package's lock, which the drain already links | 8 |
+| RI-30 | Land's results and reasons are typed again in the drain and the view; the drain decodes `land.landing` into unnamed structs and keeps its own copy of the lock observation | Removed: land's types and name sets | 8 |
+| RI-31 | Ref prefixes typed as literals outside their owner: landed, owner-recovery, published, patch-history, runs, and `refs/tillr/green` in several utilities. The published prefix is declared in land and written only by the drain | Listed as place entries, each with one owner | 8 |
+| RI-32 | `landings` is read with raw SQL from the drain, the view, the item utility and the roller, and consumer test files write landing rows by hand | Listed; tests use land's builder | 8, 13 |
+| RI-33 | Land reads `items` to refuse a closed item; the item utility reads `landing_claims` and `landings` | Listed | 8 |
+
+Cross-references to reach-ins owned in other contracts:
+
+- As provider: `RI-51` ([`tillr-roll.md`](./tillr-roll.md#5-reach-ins-to-fix)).
+- As consumer: `RI-34`, `RI-35`, and `RI-39` ([`tillr-gate.md`](./tillr-gate.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 8 | `tillr-land` ↔ `tillr-drain`, and land ↔ item | Land's `contract/`: the landing record, results, reasons, ref prefixes, the lock, a builder for landing rows. The module cycle removed. Clears RI-27 to RI-33 | `tillr-land`'s `go.mod` does not name `tillr-drain` |

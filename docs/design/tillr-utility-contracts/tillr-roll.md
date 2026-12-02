@@ -95,6 +95,28 @@ The roller's suite is in Go (`tools/tillr-roll/roll/roll_test.go` and `tools/til
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- As consumer: RI-51 (reads `drain.build-started` and `landings` with `sqlite3`, and inserts an event without the event log's write path), RI-52 (the roller and the drain match each other's printed lines), RI-53 (file names typed in both; exit code 3 copied), RI-54 (the keeper finds the loop under `/proc` and accepts two exits from `stop`), RI-44 (its own list of programs), RI-58 (its suite types other utilities' DDL).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-51 | The roller reads `drain.build-started` rows and `landings` with `sqlite3`, and inserts a `drain.roll-failed` event without the event log's write path | Removed: a drain face writes the event; reads are listed | 12 |
+| RI-52 | The roller and the drain match each other's printed lines: `tillr-drain: schema migration required`, the two-line answer of `restart --wait`, the `tillr-roll: ` prefix | Removed: exit codes and record fields | 12 |
+| RI-53 | Files shared by the roller and the drain with names typed in both: `roll.json`, `tillr-roll.commit`, the roll-alarm file. The roller copies exit code 3 and the list of sharded modules | Listed as place entries; name sets read from their owner | 12 |
+| RI-54 | The keeper finds the loop by reading process names and arguments under `/proc`, and accepts exit 0 or 2 from `stop` | Listed: the process name and `stop`'s codes become entries | 12 |
+| RI-58 | The scripts' test suites type other utilities' DDL: `tillr-trace`'s `test.py` and the roller's test | Removed: seed files the owners provide | 12, 13 |
+
+Cross-references to reach-ins owned in other contracts: `RI-44` ([`tillr-cli.md`](./tillr-cli.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 12 | `tillr-roll` ↔ the drain and the view | Faces and exit codes in place of matched lines; one writer for the roll event. Clears RI-51 to RI-54 | The roller opens no store |
+
+## 7. Decision Ledger
+
+`D-UC17` is a designer decision made from an operator request, not an owner ruling; the owner may overturn it.
+
+| ID | Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="D-UC17"></a>`D-UC17` | **From an operator request; the designer's decision, not an owner ruling.** `tools/tillr-roll/tillr-roll.py` and `tests/tillr-roll.test.py` are ported to Go with identical CLI, file, event and environment behavior, and the Python files are deleted (`tillr-keep` already moved to `tillr-drain keep`). Settling `tillr-watch.retire` ignores only `os.ErrNotExist` when unlinking the marker and restores both `tillr-watch` and `tillr-watch.retire` on any marker- or backup-unlink error, as pinned by `TestNamedRollWatchInstallation` in `tools/tillr-drain/drain/watch_roll_test.go`. **Rejected:** discarding non-`os.ErrNotExist` marker-unlink errors, dropping the unlink-failure test case, keeping Python tests | 2026-11-25, designer, from an operator request | [§8.2 of the overview](../tillr-utility-contracts.md#82-the-roller-moves-to-go) | `48b1589f` |

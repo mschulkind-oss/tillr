@@ -100,7 +100,27 @@ In the Go test suite under `tools/tillr-loop/` (`go test ./...`), which runs in 
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- As consumer: RI-47 (it types three programs' flags and tests against stand-ins that accept anything), RI-48 (it parses `show`, writes a verdict record by hand, and copies the hash rule and the claim classes), RI-36 (the stall code typed again), RI-50 (its Python suite compiles a test into the drain's package with an overlay; removed when `D-UC20` ports the suite to Go).
-- As provider: RI-49 (the synced copy in the drain; removed when `D-UC20` ports the adapter to Go).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-47 | The adapter types the flags of `tillr-gate`, `tillr-land` and `tillr-item`, and its suite runs shell stand-ins that accept anything, so a renamed flag passes | Removed: each provider's face examples | 11 |
+| RI-48 | The adapter parses `tillr-item show`, writes an `item.verdict` record by hand, and holds its own copies of the criterion hash and the claim classes | Removed: the item utility's examples and name sets | 11 |
+| RI-49 | The drain embeds a byte-for-byte copy of the adapter, kept equal by a script a person runs | Cleared on `HEAD` under `D-UC20` (`19f56bb8`): `sync-adapter.py` and `drain/tillr-loop.py` deleted | 11 |
+| RI-50 | The adapter's suite compiles a Go test into the drain's package with an overlay and uses the drain's unexported helpers | Cleared on `HEAD` under `D-UC20` (`19f56bb8`): `test.py` and `drain-hooks_test.go` replaced by Go tests in `tools/tillr-loop` | 11 |
+
+Cross-references to reach-ins owned in other contracts: `RI-36` ([`tillr-gate.md`](./tillr-gate.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 11 | `tillr-loop` ↔ the drain, gate, land, item | Face examples the adapter's suite replays in place of stand-ins that accept anything. Clears RI-47 to RI-50 | A renamed flag in `tillr-land pass` fails land's contract test and the adapter's |
+
+## 7. Decision Ledger
+
+`D-UC20` is a designer decision made from an operator request, not an owner ruling; the owner may overturn it.
+
+| ID | Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="D-UC20"></a>`D-UC20` | **From an operator request; the designer's decision, not an owner ruling.** `tools/tillr-loop/tillr-loop` and `tools/tillr-loop/test.py` (with `tools/tillr-loop/testdata/drain-hooks_test.go`) are ported to Go (in `tools/tillr-loop` or `tools/tillr-drain`, as chosen in the plan step) with identical eight-face CLI flags, `--check-argv`, exit codes `0`/`1`/`2`/`4`/`6`, record artifacts, `tillr-gate classify` delegation, `TILLR_INSTALL_ROOT` runner resolution (**amended by `D-UC24`** to invoke compiled `tillr-gate change-gate` and `tillr-gate tree-check` faces rather than `python3` on `change-gate.py` and `tree-check.py`), and environment variables; `tools/tillr-loop/tillr-loop`, `tools/tillr-loop/test.py`, `tools/tillr-loop/testdata/drain-hooks_test.go`, `tools/tillr-loop/sync-adapter.py`, and the synced `tools/tillr-drain/drain/tillr-loop.py` copy are deleted in the same change alongside updates to the loop's `--gate`, `--land` and `--verdict` values in `tools/tillr-drain/keep/` and documents (stating in the commit body that a running loop must be restarted with the new values), `tools/tillr-drain/`, `tools/tillr-roll/`, `tools/tillr-gate/change_test.go`, `tools/gate/classification-scan.test.py`, gate declarations and module-inventory edges, linked documents, and `just pack-sync` (preserving `snapshot.json` parity), with coupled callers, scans and suites kept inside matching plan piece fences. **Rejected:** keeping `tillr-loop.py` and `sync-adapter.py`, deleting `tillr-loop` outside `classification-scan.test.py` or `pack-sync.test.py` fences, clobbering `tillr-loop/README.md` in the pack snapshot, keeping Python files | 2026-11-25, designer, from an operator request; amended 2026-11-26 | [§8.5 of the overview](../tillr-utility-contracts.md#85-the-loop-adapter-moves-to-go), [§8.9 of the overview](../tillr-utility-contracts.md#89-the-remaining-python-files-move-to-go-and-a-gate-check-prevents-reintroduction) | `19f56bb8` |

@@ -88,7 +88,16 @@ In `tools/tillr-trace/*_test.go`.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- As consumer: RI-55 (raw SQL on `runs` and `dispatches`, with every error read as empty), RI-56 (reads a manifest nothing writes), RI-34 (its own reading of the gate's records), RI-58 (its suite types other utilities' DDL).
-- As provider: RI-18 (the adapters find the shim by a relative path), RI-57 (the view decodes the document with an unnamed struct and parses the shim's file again).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-55 | `tillr-trace` reads `runs` and `dispatches` with `sqlite3` and treats every SQL error as an empty result, so a renamed column shows as "no store row for this run" | Listed, and the error is reported | 13 |
+| RI-56 | `tillr-trace` reads a `manifest.json` that nothing in the repository writes (`rg -n 'manifest\.json' tools/tillr-* -g '!tools/tillr-view/web/**' -g '!tools/tillr-trace/test.py'` finds only the reader) | Removed | 13 |
+| RI-57 | The view decodes `tillr-trace run` with an unnamed struct and parses the shim's `proc-exec.jsonl` a second time | Removed: the trace's examples | 13 |
+
+Cross-references to reach-ins owned in other contracts: `RI-18` ([`tillr-run.md`](./tillr-run.md#5-reach-ins-to-fix)), `RI-34` ([`tillr-gate.md`](./tillr-gate.md#5-reach-ins-to-fix)), `RI-58` ([`tillr-roll.md`](./tillr-roll.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+`tillr-trace` participates in Slice 13 (see [`tillr-view.md`](./tillr-view.md#6-build-slices)): settling `runs` / `dispatches` reads and `tillr-trace` examples and clearing `RI-55`–`RI-58`.

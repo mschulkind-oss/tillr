@@ -98,7 +98,13 @@ In `tools/tillr-store`, in its fast suite, in process.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- RI-42: four packages imported only for what loading them registers.
-- RI-43: the inventory types other utilities' table, ref and file names, and the schema test builds other utilities' programs and passes the drain's flags.
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-42 | The store and watch programs, and one file of the drain, import other utilities' packages only so that loading them registers tables and kinds | Listed: each package's registration is an entry, and the import names it | 14 |
+| RI-43 | `tillr-store`'s inventory types other utilities' table, ref and file names, and its schema test builds other utilities' binaries | Removed: the owners' place and table entries | 14 |
+
+## 6. Build slices
+
+`tillr-store` participates in Slice 14 (see [`tillr.md`](./tillr.md#6-build-slices)): registering table/kind entries and clearing `RI-42` and `RI-43`.

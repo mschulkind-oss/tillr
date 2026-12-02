@@ -90,7 +90,14 @@ In `tools/tillr-watch`, in its fast suite.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- RI-42: the drain package is imported only for what loading it registers.
-- RI-46: no envelope, no binary conformance suite, and the gate's kinds cannot be linked. The exit-code half is cleared: every exit is `0` to `5`.
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-46 | `tillr-watch` prints no envelope, answers 1 for every error and 2 for a wait that timed out, and has no conformance test. The gate's event kinds cannot be linked into it, so a rule that names one is refused. Its tables are not made by `tillr-store init` | Brought under the four pieces, or the difference written as its contract (exit codes `0`–`5` aligned in `94ca672e`) | 14 |
+
+Cross-references to reach-ins owned in other contracts: `RI-42` ([`tillr-store.md`](./tillr-store.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+`tillr-watch` participates in Slice 14 (see [`tillr.md`](./tillr.md#6-build-slices)): bringing `tillr-watch` under the four pieces and clearing `RI-46`.

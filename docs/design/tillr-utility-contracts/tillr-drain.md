@@ -179,7 +179,30 @@ All pins live in `tools/tillr-drain` and run in its fast suite, in process.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract (between `tillr-drain`'s `drain` package and its command package):
 
-- As provider: RI-01 to RI-08 (the view), RI-13 and RI-14 (its own command package), RI-24 (the item utility), RI-28 (land), RI-51 to RI-54 (the roller and keeper), RI-55 (`tillr-trace`).
-- As consumer: RI-16 to RI-19 and RI-21 (the runner), RI-22, RI-23, RI-25, RI-26 (the item utility), RI-27, RI-29 to RI-32 (land), RI-34, RI-36 to RI-38 (the gate), RI-42 (registrations), RI-49 (the adapter copy).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-13 | The drain's command-package tests build the binary and compare text the `drain` package prints | Cleared on `HEAD` (`028fde80`): root command tests read `drain/plan-decisions.json` and `drain/retry-record.json` examples and structured names instead of compiling `tillr-drain` to compare report prose | 3 |
+| RI-14 | The command package and its tests use exported names of `drain`, and nothing says which of the package's names are its surface | Cleared on `HEAD` (`028fde80`): exported `drain` symbols called by root `tillr-drain/*.go` are listed in `tools/tillr-drain/contract/drain/symbols.txt` and pinned by `tools/tillr-drain/drain_contract_test.go` | 3 |
+
+Cross-references to reach-ins owned in other contracts:
+
+- As provider: `RI-01`–`RI-08` ([`tillr-view.md`](./tillr-view.md#5-reach-ins-to-fix)), `RI-24` ([`tillr-item.md`](./tillr-item.md#5-reach-ins-to-fix)), `RI-28` ([`tillr-land.md`](./tillr-land.md#5-reach-ins-to-fix)), `RI-51`–`RI-54` ([`tillr-roll.md`](./tillr-roll.md#5-reach-ins-to-fix)), `RI-55` ([`tillr-trace.md`](./tillr-trace.md#5-reach-ins-to-fix)).
+- As consumer: `RI-16`–`RI-19` and `RI-21` ([`tillr-run.md`](./tillr-run.md#5-reach-ins-to-fix)), `RI-22`, `RI-23`, `RI-25`, and `RI-26` ([`tillr-item.md`](./tillr-item.md#5-reach-ins-to-fix)), `RI-27` and `RI-29`–`RI-32` ([`tillr-land.md`](./tillr-land.md#5-reach-ins-to-fix)), `RI-34` and `RI-36`–`RI-38` ([`tillr-gate.md`](./tillr-gate.md#5-reach-ins-to-fix)), `RI-42` ([`tillr-store.md`](./tillr-store.md#5-reach-ins-to-fix)), `RI-49` ([`tillr-loop.md`](./tillr-loop.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 3 | The drain's `drain` package → its command package | Landed in `028fde80`: the engine's entries for the names the command package uses (`drain/symbols.txt`, `drain/plan-decisions.json`, `drain/retry-record.json`), and structured names beside command outputs (`drain_contract_test.go`). Cleared RI-13, RI-14 | A changed report sentence in `drain` fails no command-package test |
+
+Cross-utility slices involving `tillr-drain`: Slice 1 ([`tillr-view.md`](./tillr-view.md#6-build-slices)), Slice 6 ([`tillr-run.md`](./tillr-run.md#6-build-slices)), Slice 7 ([`tillr-item.md`](./tillr-item.md#6-build-slices)), Slice 8 ([`tillr-land.md`](./tillr-land.md#6-build-slices)), Slice 9 ([`tillr-gate.md`](./tillr-gate.md#6-build-slices)), Slice 11 ([`tillr-loop.md`](./tillr-loop.md#6-build-slices)), Slice 12 ([`tillr-roll.md`](./tillr-roll.md#6-build-slices)).
+
+## 7. Decision Ledger
+
+`D-UC25` is a designer decision made from an operator request, not an owner ruling; the owner may overturn it.
+
+| ID | Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="D-UC25"></a>`D-UC25` | **From an operator request; the designer's decision, not an owner ruling.** Answering the first build run's definition obstacle on `c6` and `c7` and amending `D-UC16` and `D-UC11`: `packmirror.Sync` writes the deterministic SHA-256 `SupportRevision` (`sha256:<64-hex>`) over tillr's runtime support files (`tillr-run/backends/**` excluding `testdata/`, `README.md` and build outputs; `tillr-trace/bash-shim.sh`; non-test `tillr-gate/*.py` until `D-UC24` deletes them; and `workflows/*.json`) to `tools/tillr/buildstamp/support-revision` and mirrors it to `yolo-packs/tillr/files/local/share/tillr/tillr/buildstamp/support-revision`, `tools/tillr/buildstamp` embeds it via `//go:embed support-revision` (overridable via `-ldflags "-X github.com/mschulkind-oss/tillr/buildstamp.supportRevision=..."`) on `buildstamp.Read()` and `drain.ReadBuildStamp()`, `yolo-packs/tillr/programs/*/run` includes `-o -name 'support-revision'` in its cache-key hash, `packsync` verifies parity on non-`--candidate` runs, and `stagePackMirror` / `filterMirrorConflictReports` / `restorePackMirrorPaths` regenerate and repair `tools/tillr/buildstamp/support-revision` and its mirror whenever a candidate changes any runtime support file; `tillr-drain loop` and `tillr-drain loop --check` verify before dispatching lanes or passing `tillr-roll`'s pre-swap check that every support file read from the installation exists and that `<install_root>/tillr/buildstamp/support-revision` matches `drain.ReadBuildStamp().SupportRevision` whenever any support file resolves from the installation, refusing with `record.ExitUsage` (`2`) and naming both the binary (`os.Executable()`, build stamp, `SupportRevision`) and the missing file path or `<install_root>` with its recorded/`unrecorded` revision; and explicit `TILLR_INSTALL_ROOT` overrides are preserved via `TILLR_INSTALL_ROOT=${TILLR_INSTALL_ROOT:-$root}` in `yolo-packs/tillr/programs/*/run` (updating `TestPackLaunchersPassInstallRootOnColdAndWarmPaths`), `TILLR_LAUNCHER` / `os.Executable()` child resolution in `tools/tillr-drain/keep/keep.go`, and `<checkout>/config/tillr/workflows` fallback in `setupcheck.ResolveWorkflowsDir` and `item.ResolveWorkflowsDir` when `TILLR_INSTALL_ROOT` is `<checkout>/tools`. **Rejected:** comparing `vcs.revision` against a `pack-sync` file, re-hashing support files on disk at loop startup instead of reading `support-revision`, overwriting caller `TILLR_INSTALL_ROOT` in pack launchers or crossing `PATH` in `keep`, omitting `support-revision` from launcher cache keys | 2026-11-26, designer, from an operator request | [§8.10 of the overview](../tillr-utility-contracts.md#810-the-loop-verifies-support-files-and-install-root-revision-at-startup) | `94f6eef2` |

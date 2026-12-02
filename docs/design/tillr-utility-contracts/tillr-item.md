@@ -156,7 +156,25 @@ A change to what a stored wait means changes the blocked-item examples, so it fa
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract (`tillr-item` ↔ `tillr-drain`):
 
-- As provider: RI-09 to RI-12 (the view), RI-22 (the drain writes its tables), RI-23 (the drain reads its tables with its own SQL), RI-25 (the drain matches kinds it never registers), RI-26 (the drain searches `--help` text), RI-33 (land reads `items`), RI-41 (the library reads `items`), RI-48 (the adapter parses `show` and builds a verdict record by hand).
-- As consumer: RI-20 (its list of run states omits `paused`), RI-24 (it reads drain tables and events and copies the retry command), RI-32 and RI-33 (it reads `landings` and `landing_claims`).
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-22 | The drain writes the item utility's tables with its own SQL, with no item event: `items.allowed_paths`, `items.title`, `item_criteria.text`, `comment_intake`, `comment_intake_documents` | Removed: writes go through the `item` package | 7 |
+| RI-23 | The drain reads item tables with its own SQL in many files, with item states typed as constants of its own | Listed for plain rows; the rest through the `item` package it already links | 7 |
+| RI-24 | The item utility reads `retries`, `workflow_selections` and three drain event kinds, and holds copies of the drain's retry command, its two acknowledgment names and exit code 124 | Listed; the copies become name-set reads | 7 |
+| RI-25 | The drain matches six item event kinds the item utility never registers, and one record kind that is never an event | Removed | 7 |
+| RI-26 | The drain reads `tillr-item state --help` and searches the text for flag names; what `sync`'s exit codes mean is written only in the drain | Listed as a face entry with its flags and codes | 7 |
+
+Cross-references to reach-ins owned in other contracts:
+
+- As provider: `RI-09`–`RI-12` ([`tillr-view.md`](./tillr-view.md#5-reach-ins-to-fix)), `RI-33` ([`tillr-land.md`](./tillr-land.md#5-reach-ins-to-fix)), `RI-41` ([`tillr.md`](./tillr.md#5-reach-ins-to-fix)), `RI-48` ([`tillr-loop.md`](./tillr-loop.md#5-reach-ins-to-fix)).
+- As consumer: `RI-20` ([`tillr-run.md`](./tillr-run.md#5-reach-ins-to-fix)), `RI-32` and `RI-33` ([`tillr-land.md`](./tillr-land.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 7 | `tillr-item` ↔ `tillr-drain` | Entries for the `item` names the drain uses, for `state` and `sync` with their codes, and for writes. The drain's retry names as entries the item utility reads. Clears RI-22 to RI-26 | No drain file writes an item table |
+
+Cross-utility slices involving `tillr-item`: Slice 2 and Slice 13 ([`tillr-view.md`](./tillr-view.md#6-build-slices)), Slice 8 ([`tillr-land.md`](./tillr-land.md#6-build-slices)).

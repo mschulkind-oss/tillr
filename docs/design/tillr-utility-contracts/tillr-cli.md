@@ -77,6 +77,12 @@ In `tools/tillr-cli`, in its fast suite.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- RI-44: the list of programs is typed here, in the drain's `schema_roll.go`, in the roller's `MODULES` and in the pack mirror, and the lists differ. After slice 14 there is one list, and the other three read it.
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-44 | The list of programs is typed in the dispatcher, the drain's schema roll, the roller and the pack mirror, and the lists differ | Removed: one name set in the library | 14 |
+
+## 6. Build slices
+
+`tillr-cli` participates in Slice 14 (see [`tillr.md`](./tillr.md#6-build-slices)): reading the single program list from the library and clearing `RI-44`.

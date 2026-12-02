@@ -124,8 +124,28 @@ All pins live in `tools/tillr` and run in its fast suite.
 
 ## 5. Reach-ins to fix
 
-Listed with their fixes in [the overview](../tillr-utility-contracts.md#10-reach-ins-today).
+Owned in this contract:
 
-- As provider: RI-40 (no typed read of any table), RI-45 (the recovery wording typed twice).
-- As consumer: RI-41 (the library reads tables of utilities above it, and holds a drain workflow rewriter).
-- The contract check itself answers RI-42 and RI-44, which are about lists the library should hold: which owners a program must link, and which programs exist.
+| ID | Reach-in | Fix | Slice |
+| :--- | :--- | :--- | :--- |
+| RI-40 | The library provides no typed read of any table, so every reader is a string of SQL typed where it is used | Fixed pair by pair, as each owner gains readers | every slice |
+| RI-41 | The library reads tables of utilities above it: `store/judge_migration.go` names `items`, `workflow_selections`, `node_runs` and `graph_revisions`, and `definition/store.go` reads `items` | Removed: the owner provides the migration step and the check | 10 |
+| RI-45 | The store-recovery wording is typed in the library and in the view | Removed: a name beside the sentence | 10 |
+
+Cross-references to reach-ins owned in other contracts: `RI-42` ([`tillr-store.md`](./tillr-store.md#5-reach-ins-to-fix)) and `RI-44` ([`tillr-cli.md`](./tillr-cli.md#5-reach-ins-to-fix)).
+
+## 6. Build slices
+
+| Slice | Pair | What it builds | Done when |
+| :--- | :--- | :--- | :--- |
+| 5 | The contract check | The check of [§7.2 of the overview](../tillr-utility-contracts.md#72-the-contract-check) in the conformance suite, with its list of allowed exceptions equal to what is left of [§10 of the overview](../tillr-utility-contracts.md#10-reach-ins-today), and the gate's selection rule of [§7.1 of the overview](../tillr-utility-contracts.md#71-the-steps) | A new import of another utility's package with no expectation fails the check. A change under a `contract/` path selects its consumers' contract tests |
+| 10 | `tillr` → every utility | The library's entries: the names each utility uses of each package. The library stops reading tables above it. Clears RI-41, RI-45 | `rg 'FROM items' tools/tillr` finds nothing outside tests |
+| 14 | The store, the watch and the dispatcher | The registrations as entries, one program list, the watch under the four pieces. Clears RI-42 to RI-44, RI-46 | The contract check's list of allowed exceptions is empty, and the check has no such list |
+
+## 7. Decision Ledger
+
+`D-UC26` is a designer decision made from an operator request, not an owner ruling; the owner may overturn it.
+
+| ID | Decision | Date | Settled in | Built |
+| :--- | :--- | :--- | :--- | :--- |
+| <a id="D-UC26"></a>`D-UC26` | **From an operator request; the designer's decision, not an owner ruling.** Answering the first build run's definition obstacle on `c1`, `c5`, `c6` and `c7` and amending `D-UC23`, `D-UC24` and `D-UC11`: `settings.Read` and `settings.ReadWithoutLanding` stay strict (`D-RT7`), refusing unknown tables, unknown keys, wrong types, invalid values and unreadable/malformed `.tillr.toml` at `tillr-drain loop` startup, `tillr-drain loop --check`, `reloadSettingsOnLanding`, `tillr-cli doctor` and `tillr-item`; `tools/tillr/settings` adds `ReadChecksDir(root)` and `ParseChecksDir(path, raw)`, which validate TOML syntax, table `[gate]` when present, and `gate.checks_dir` when present with the same clean relative-subdirectory refusal rule (never falling back to `"tools/gate/checks"` on unreadable/malformed `.tillr.toml`, non-table `[gate]`, or invalid `gate.checks_dir`) while ignoring all other keys in `[gate]` and all other tables; every candidate, gate, classification and trunk-proof check-declaration reader (`UnformattedRepoFiles` in `internal/boundary/format_check.go`, `checkNodeTasks` in `workflow/workflow_task_check.go`, `composeGate` and `revisionCheck` in `tools/tillr-loop/loop/loop.go`, `resolveChecksDir` in `tools/tillr-gate/change_gate.go`, `checksFace` in `checks.go`, `commitSet` and `worktreeSet` in `classify.go`, `gateFailureContext` and `gateCheckReads` in `drain/steps.go`, `runDirectGateChecks` in `drain/gate_recovery.go`, `fixerCheck` in `drain/fixer_gate.go`, `FixerHeavyDeclaration` in `fixer/fixer_gate.go`, `HeavyCheckDeclarations` and `JudgeHeavy` in `internal/gatespans/heavy_steps.go`, `gateCheckInventory` in `drain/obstacle_hold.go`, and `fixerGateCodePaths` in `drain/trunk.go`) switches from `settings.Read` to `ReadChecksDir` / `ParseChecksDir` (skipping `<checks_dir>` scanning in `steps.go` and `workflow_task_check.go` on `ReadChecksDir` error rather than falling back to `DefaultChecksDir`, and keeping `l.settingsUnreadable()` on trunk drift), while `tillr-land` and the non-format settlement checks read no candidate `.tillr.toml` at all, and the build commit message states the rule (`StagePackMirror` updates `yolo-packs/tillr/` on settlement). **Rejected:** relaxing `settings.Read` at loop startup, ignoring candidate `[gate] checks_dir` and reading only trunk's `checks_dir`, decoding unrelated `.tillr.toml` tables in a permissive full-`Settings` reader, falling back to `"tools/gate/checks"` on malformed TOML or invalid `gate.checks_dir` | 2026-11-28, designer, from an operator request | [§8.8 of the overview](../tillr-utility-contracts.md#88-the-check-declarations-directory-is-configured-in-tillrtoml), [§8.11 of the overview](../tillr-utility-contracts.md#811-candidate-and-check-declaration-reads-tolerate-unknown-tillrtoml-tables-and-keys) | `00d3ef1c` |
