@@ -97,6 +97,18 @@ func (l *Loop) restartRepeatingNode(ctx context.Context, d Decision, base string
 	if policy == nil {
 		return Usagef("workflow seat %s has no backend route", d.Seat)
 	}
+	if err := l.ensureRunReleased(ctx, releaseRunRequest{
+		ItemID:   d.ItemID,
+		RunID:    rec.RunID,
+		NodeID:   d.Workflow.Stages[d.NodeIndex].ID,
+		LaneID:   d.LaneID,
+		EndCause: rec.EndCause,
+	}); err != nil {
+		if isRunReleaseFailed(err) {
+			return nil
+		}
+		return err
+	}
 	request := policy.Request(d.ItemID, d.LaneID, markRunID(d.RunRequest.RunID, "fresh"), rc.NextBackend)
 	request.NodeID = d.Workflow.Stages[d.NodeIndex].ID
 	request.WorkingDir = d.RunRequest.WorkingDir

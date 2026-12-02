@@ -97,6 +97,7 @@ var Rules = map[string]Rule{
 	"node-scope-outside-fence":     {"needs you", "fence", "correct the named node's write_scope"},
 	"candidate-no-op":              {"needs a cause", "lane", "inspect the run's report for why it committed nothing, then authorize a retry"},
 	"complete-item-fault":          {"needs a cause", "lane", "repair the fault the detail names, then authorize a retry"},
+	"run-release-failed":           {"needs you", "lane", "repair the external resource release failure and run tillr drain retry naming the held run"},
 	"criteria-unjudged":            {"needs a cause", "lane", "the judge seat; inspect the judge run and authorize a retry"},
 	"run-unjudged":                 {"needs a cause", "lane", "authorize a retry acknowledging the unjudged run: `tillr drain retry --item <item> --run <the held run>`"},
 	"judge-unreadable":             {"needs a cause", "judge", "inspect the judge run"},

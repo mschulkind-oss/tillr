@@ -624,6 +624,30 @@ func retryFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if !*reGate {
+		var releaseTarget string
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			faults, err := drain.ReadItemFaults(r)
+			if err != nil {
+				return err
+			}
+			if f, ok := faults[*itemID]; ok && f.Reason == drain.ReasonRunReleaseFailed {
+				releaseTarget = f.RunID
+				if releaseTarget == "" {
+					releaseTarget = *runID
+				}
+			}
+			return nil
+		}); err != nil {
+			return fail(err)
+		}
+		if releaseTarget != "" {
+			resolvedLaneRoot, _ := resolveLaneRoot(*root, *laneRoot)
+			if err := drain.ReleaseRunForRetry(ctx, *path, *root, resolvedLaneRoot, *itemID, releaseTarget, at.UTC()); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	if *reGate {
 		if *acknowledge != "" && *acknowledge != drain.RetryAckGateFailed {
 			return fail(drain.Usagef("--re-gate does not accept --acknowledge %q", *acknowledge))

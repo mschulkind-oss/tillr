@@ -68,6 +68,7 @@ const (
 	ReasonRunEndingCallFailed       = drainmodel.ReasonRunEndingCallFailed
 	ReasonRunCommittedNotEnded      = drainmodel.ReasonRunCommittedNotEnded
 	ReasonRunLost                   = drainmodel.ReasonRunLost
+	ReasonRunReleaseFailed          = drainmodel.ReasonRunReleaseFailed
 	ReasonResumeFailed              = drainmodel.ReasonResumeFailed
 	ReasonSessionLost               = drainmodel.ReasonSessionLost
 	ReasonCandidateRecordIncomplete = drainmodel.ReasonCandidateRecordIncomplete

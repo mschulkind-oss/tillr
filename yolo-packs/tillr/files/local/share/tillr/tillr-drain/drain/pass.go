@@ -3120,6 +3120,16 @@ func (l *Loop) releaseExamination(ctx context.Context, d Decision) error {
 		}
 		strays = append(strays, strconv.Itoa(p.PID))
 	}
+	if d.RunRequest != nil && d.RunRequest.RunID != "" {
+		if releaseErr := l.ensureRunReleased(ctx, releaseRunRequest{
+			ItemID: d.ItemID,
+			RunID:  d.RunRequest.RunID,
+			NodeID: d.RunRequest.NodeID,
+			LaneID: d.LaneID,
+		}); isRunReleaseFailed(releaseErr) {
+			return nil
+		}
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
@@ -3193,6 +3203,21 @@ func (l *Loop) recordWorkflowReleased(ctx context.Context, runID, reason string)
 }
 
 func (l *Loop) markExamined(ctx context.Context, d Decision) error {
+	releaseFailed := false
+	if d.RunRequest != nil && d.RunRequest.RunID != "" {
+		if releaseErr := l.ensureRunReleased(ctx, releaseRunRequest{
+			ItemID: d.ItemID,
+			RunID:  d.RunRequest.RunID,
+			NodeID: d.RunRequest.NodeID,
+			LaneID: d.LaneID,
+		}); releaseErr != nil {
+			if isRunReleaseFailed(releaseErr) {
+				releaseFailed = true
+			} else {
+				return releaseErr
+			}
+		}
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err
@@ -3211,7 +3236,7 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 	if policy := l.currentPolicy(); routed != nil && (policy == nil || len(policy.SeatList("design")) == 0) {
 		routed.noDesignSeat = true
 	}
-	if routed != nil && routed.WorkerSession != nil {
+	if !releaseFailed && routed != nil && routed.WorkerSession != nil {
 		// Release only this still-pending worker, before releasing its
 		// examination claim. Replayed examinations never reset a new owner.
 		session, err := ReadSessionID(l.laneDirPath(d.LaneID))
@@ -3235,11 +3260,13 @@ func (l *Loop) markExamined(ctx context.Context, d Decision) error {
 		// The examination's own lease — the claim's, with no expiry — is released in the
 		// write that records the examination, so no path can record it examined and leave
 		// its lane leased. A run's own lease (with an expiry) is the run face's to release.
-		if released, err := run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, true, at); err != nil {
-			return err
-		} else if released {
-			if err := appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseExamined}, at); err != nil {
+		if !releaseFailed {
+			if released, err := run.ReleaseLaneByRun(tx, d.LaneID, d.RunRequest.RunID, true, at); err != nil {
 				return err
+			} else if released {
+				if err := appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, laneReleased{LaneID: d.LaneID, Cause: laneReleaseExamined}, at); err != nil {
+					return err
+				}
 			}
 		}
 		return recordSecondFailure(tx, routed, at)

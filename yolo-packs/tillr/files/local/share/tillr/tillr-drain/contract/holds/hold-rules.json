@@ -720,6 +720,12 @@
     "mover": "end the surviving processes the detail lists, then tillr drain clear-fault"
   },
   {
+    "reason": "run-release-failed",
+    "class": "needs you",
+    "where": "lane",
+    "mover": "repair the external resource release failure and run tillr drain retry naming the held run"
+  },
+  {
     "reason": "run-reprompted",
     "class": "needs you",
     "where": "lane",

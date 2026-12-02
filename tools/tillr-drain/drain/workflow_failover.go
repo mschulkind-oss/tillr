@@ -79,6 +79,18 @@ func (l *Loop) restartWorkflowNode(ctx context.Context, d Decision, base string,
 }
 
 func (l *Loop) recordWorkflowRestart(ctx context.Context, d Decision, base string, rec run.Record, reason, preserveReason string, released bool) error {
+	if err := l.ensureRunReleased(ctx, releaseRunRequest{
+		ItemID:   d.ItemID,
+		RunID:    rec.RunID,
+		NodeID:   d.Workflow.Stages[d.NodeIndex].ID,
+		LaneID:   d.LaneID,
+		EndCause: rec.EndCause,
+	}); err != nil {
+		if isRunReleaseFailed(err) {
+			return nil
+		}
+		return err
+	}
 	if !l.nonLanding && !released {
 		head, err := l.headOfErr(ctx, d.LaneID)
 		if err != nil {

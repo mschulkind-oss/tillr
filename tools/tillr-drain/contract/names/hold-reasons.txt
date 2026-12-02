@@ -118,6 +118,7 @@ run-link-missing
 run-live
 run-lost
 run-processes-live
+run-release-failed
 run-reprompted
 run-unjudged
 seat-degraded

@@ -59,14 +59,17 @@ PushOutcome
 QuestionSource
 ReadBuildStamp
 ReadGatePolicy
+ReadItemFaults
 ReadPolicyState
 ReadSeatProfile
 ReasonQuestionsUnknown
+ReasonRunReleaseFailed
 RecordStartupFault
 RefSweepRequest
 Regate
 RegateEnvelope
 RegateRequest
+ReleaseRunForRetry
 RepeatedRefusalLine
 ResolveConfigDir
 ResolveProfilePath

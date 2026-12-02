@@ -176,6 +176,7 @@ func IsDefectItem(itemID string) bool {
 // classify them by name.
 const (
 	ReasonCompleteItemFault      = "complete-item-fault"
+	ReasonRunReleaseFailed       = "run-release-failed"
 	ReasonConflictDesign         = "conflict-design"
 	ReasonConflictOwner          = "conflict-owner"
 	ReasonCriteriaUnjudged       = "criteria-unjudged"

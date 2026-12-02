@@ -250,6 +250,9 @@ type ReapEvidence[W any] struct {
 	// DetachedGates names candidate runs whose live or finished detached gate preserves
 	// their unbounded lane lease across a dead loop.
 	DetachedGates map[string]bool
+	// ReleaseFailed names runs whose charter release-run hook failed or timed out,
+	// so their lanes must remain leased/quarantined until retry succeeds.
+	ReleaseFailed map[string]bool
 	StaleLeases   []StaleLease
 	Reclaimed     *[]string
 	// ReapedSingle collects single-worker runs reaped from a dead loop so the caller
@@ -874,21 +877,21 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		return err
 	}
 	for _, work := range works {
-		if work.RunID != "" {
+		if work.RunID != "" && !ev.ReleaseFailed[work.RunID] {
 			if lane, ok := ev.ResumeStuck[work.RunID]; ok && lane == work.LaneID {
 				if err := ReclaimOrphanedResume(tx, work, at, h); err != nil {
 					return err
 				}
 			}
 		}
-		if work.RunID != "" {
+		if work.RunID != "" && !ev.ReleaseFailed[work.RunID] {
 			if lane, ok := ev.OffRotation[work.RunID]; ok && lane == work.LaneID {
 				if err := ReclaimOffRotationLease(tx, work, at, h); err != nil {
 					return err
 				}
 			}
 		}
-		if work.Done && work.RunID != "" {
+		if work.Done && work.RunID != "" && !ev.ReleaseFailed[work.RunID] {
 			if lane, ok := ev.Stuck[work.RunID]; ok && lane == work.LaneID {
 				if err := ReclaimStuckLease(tx, work, at, ev, h); err != nil {
 					return err
@@ -926,7 +929,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							return err
 						}
 					}
-					if !work.AwaitsPreservation && !ev.DetachedGates[work.RunID] {
+					if !work.AwaitsPreservation && !ev.DetachedGates[work.RunID] && !ev.ReleaseFailed[work.RunID] {
 						released, err := run.ReleaseLaneByRun(tx, work.LaneID, work.RunID, false, at)
 						if err != nil {
 							return err
@@ -984,7 +987,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			if work.ParentRunID != "" && ev.Live[work.ParentRunID] {
 				continue
 			}
-			if !work.AwaitsPreservation && !ev.DetachedGates[id] {
+			if !work.AwaitsPreservation && !ev.DetachedGates[id] && !ev.ReleaseFailed[id] {
 				released, err := run.ReleaseLaneAnyRun(tx, work.LaneID, []string{id, work.ParentRunID, work.ReadOnlyGroup}, false, true, at)
 				if err != nil {
 					return err
@@ -1031,13 +1034,15 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				return err
 			}
 			if resumed {
-				ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
-				if err != nil {
-					return err
-				}
-				if ok {
-					if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
+				if !ev.ReleaseFailed[id] {
+					ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
+					if err != nil {
 						return err
+					}
+					if ok {
+						if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
+							return err
+						}
 					}
 				}
 				prev, err := h.TerminalRecord(tx.Reader(), id)
@@ -1161,15 +1166,22 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		// Reap under the same transaction and guarded by this exact claim. No
 		// unbounded lease becomes expiring merely because another loop started.
-		ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
-			return err
+		if !ev.ReleaseFailed[id] {
+			ok, err := run.ExpireLaneLease(tx, work.LaneID, id, at)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			if _, err := run.ReapExpiredLeases(ctx, tx, at); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.Exec(`UPDATE runs SET state=?, end_cause=?, finished_at=? WHERE run_id=? AND state=?`,
+				run.StateTimedOut, run.EndLeaseReclaimed, at.UTC().UnixMilli(), id, run.StateRunning); err != nil {
+				return err
+			}
 		}
 		if err := markOrphaned(); err != nil {
 			return err
@@ -1182,6 +1194,9 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 	}
 	for _, stale := range ev.StaleLeases {
+		if ev.ReleaseFailed[stale.RunID] {
+			continue
+		}
 		if _, ok, err := staleRunRowEvidence(tx, stale.RunID); err != nil {
 			return err
 		} else if !ok {

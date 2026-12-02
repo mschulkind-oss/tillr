@@ -91,9 +91,13 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		}
 	case statepartition.BucketActive:
 		// Allow retrying a reclaimed/cut-off evaluator run when the operator explicitly
-		// acknowledges unjudged; reject only when another live run is active.
+		// acknowledges unjudged, or a run held on run-release-failed whose release-run
+		// hook just succeeded; reject only when another live run is active.
 		if req.Acknowledge != RetryAckUnjudged {
-			return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+			faults, fErr := ReadItemFaults(tx.Reader())
+			if fErr != nil || faults[req.ItemID].Reason != ReasonRunReleaseFailed {
+				return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
+			}
 		}
 	}
 
@@ -119,6 +123,21 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 				}
 				return authorizeStageRetry(tx, req, f, at)
 			}
+			if f.RunID == req.RunID && f.Reason == ReasonRunReleaseFailed {
+				var released bool
+				if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, f.RunID, runReleasedKind).Scan(&released); err != nil {
+					return Retry{}, readFailure(err)
+				}
+				if !released {
+					return Retry{}, Usagef("item %q is held by %s for run %q; release-run has not succeeded yet", req.ItemID, ReasonRunReleaseFailed, f.RunID)
+				}
+				if f.LaneID != "" {
+					if _, err := run.ReleaseLaneAnyRun(tx, f.LaneID, []string{f.RunID, req.RunID}, true, false, at); err != nil {
+						return Retry{}, Internalf("releasing quarantined lane %q for %q: %v", f.LaneID, req.ItemID, err)
+					}
+				}
+				return authorizeStageRetry(tx, req, f, at)
+			}
 			if f.RunID == req.RunID && execSetupRefused(f) {
 				return Retry{}, Usagef("the store holds no run %q: the run face refused before the worker started. No retry command is accepted. After repairing the cause, run:\n%s", req.RunID, f.ClearCommand(req.StorePath))
 			}
@@ -140,6 +159,19 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 		return Retry{}, readFailure(err)
 	}
 	triage := faults[req.ItemID]
+	if triage.Reason == ReasonRunReleaseFailed {
+		targetRun := triage.RunID
+		if targetRun == "" {
+			targetRun = req.RunID
+		}
+		var released bool
+		if err := tx.Reader().QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE object_type='run' AND object_id=? AND kind=?)`, targetRun, runReleasedKind).Scan(&released); err != nil {
+			return Retry{}, readFailure(err)
+		}
+		if !released {
+			return Retry{}, Usagef("item %q is held by %s for run %q; release-run has not succeeded yet", req.ItemID, ReasonRunReleaseFailed, targetRun)
+		}
+	}
 	if triage.Reason == reasonVerifyTriage && triage.RunID != req.RunID {
 		return Retry{}, Usagef("item %q needs an operator retry of its held run: %s", req.ItemID, retryCommand(req.ItemID, triage.RunID, triage.RetryAck))
 	}
@@ -209,7 +241,7 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	// once a `gate.verdict` exists the gate's word is the one a retry follows (design
 	// D-RW2). Without the guard both branches demand an acknowledgment and neither accepts
 	// the other's.
-	if !judged && class == AttemptUnjudged && req.Acknowledge != RetryAckUnjudged {
+	if !judged && class == AttemptUnjudged && req.Acknowledge != RetryAckUnjudged && triage.Reason != ReasonRunReleaseFailed {
 		return Retry{}, Usagef("run %q was cut short by a wall: an unjudged run is inspected, not retried. An operator who has inspected the tree acknowledges it: %s", req.RunID, retryCommand(req.ItemID, req.RunID, RetryAckUnjudged))
 	}
 
@@ -291,9 +323,14 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}); err != nil {
 		return Retry{}, Internalf("resetting verifier triage for %q: %v", req.ItemID, err)
 	}
-	if triage.Reason == reasonVerifyTriage || triage.Reason == ReasonAdapterRefused || triage.Reason == ReasonStageFailed {
+	if triage.Reason == reasonVerifyTriage || triage.Reason == ReasonAdapterRefused || triage.Reason == ReasonStageFailed || triage.Reason == ReasonRunReleaseFailed {
 		if err := clearItemFault(tx, triage, at); err != nil {
 			return Retry{}, Internalf("releasing %s hold for %q: %v", triage.Reason, req.ItemID, err)
+		}
+	}
+	if triage.Reason == ReasonRunReleaseFailed && triage.LaneID != "" {
+		if _, err := run.ReleaseLaneAnyRun(tx, triage.LaneID, []string{triage.RunID, req.RunID}, true, false, at); err != nil {
+			return Retry{}, Internalf("releasing quarantined lane %q for %q: %v", triage.LaneID, req.ItemID, err)
 		}
 	}
 

@@ -75,7 +75,7 @@ var LandingHolds = map[string]string{
 // GeneralHolds covers execution, capacity, item readiness and optional design
 // checks. These are not landing-specific; the value names an optional prerequisite.
 var GeneralHolds = map[string]string{
-	drainmodel.ReasonCompleteItemFault: "", drainmodel.ReasonCriteriaUnjudged: "", drainmodel.ReasonCandidateNoOp: "",
+	drainmodel.ReasonCompleteItemFault: "", drainmodel.ReasonRunReleaseFailed: "", drainmodel.ReasonCriteriaUnjudged: "", drainmodel.ReasonCandidateNoOp: "",
 	drainmodel.ReasonBackendWindow: "", drainmodel.ReasonBackendClosed: "", drainmodel.ReasonBackendMissing: "", drainmodel.ReasonSeatUnmapped: "", drainmodel.ReasonInfrastructureRepeat: "", drainmodel.ReasonBlocked: "", drainmodel.ReasonNotReady: "",
 	drainmodel.ReasonRunLinkMissing: "", drainmodel.ReasonRunLost: "", drainmodel.ReasonResumeFailed: "", drainmodel.ReasonSessionLost: "", drainmodel.ReasonCandidateRecordIncomplete: "", drainmodel.ReasonCandidateLost: "", drainmodel.ReasonLandRecordMissing: "", drainmodel.ReasonRunUnjudged: "", drainmodel.ReasonNoPolicy: "", drainmodel.ReasonOwnerOnlyOwed: "",
 	drainmodel.ReasonNoLane: "", drainmodel.ReasonAgentLimit: "", drainmodel.ReasonExclusiveBusy: "", drainmodel.ReasonExclusiveActive: "", drainmodel.ReasonExclusiveWaiting: "", drainmodel.ReasonWorktreeBound: "", drainmodel.ReasonRunLive: "", drainmodel.ReasonRunReprompted: "", drainmodel.ReasonRunEndingCallFailed: "", drainmodel.ReasonRunCommittedNotEnded: "", drainmodel.ReasonInfraExhausted: "", drainmodel.ReasonCommandFault: "",

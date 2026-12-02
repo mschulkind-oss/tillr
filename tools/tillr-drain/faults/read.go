@@ -198,8 +198,9 @@ func Resolve(byItem map[string]map[string]Hold) map[string]Hold {
 }
 
 const (
-	clearFault            = "tillr drain clear-fault"
-	stageRetryPlaceholder = "tillr drain retry naming the held run"
+	clearFault             = "tillr drain clear-fault"
+	stageRetryPlaceholder  = "tillr drain retry naming the held run"
+	RunReleaseFailedReason = "run-release-failed"
 )
 
 // CompleteMover binds a rule's trailing clear-fault instruction (and stage-failed
@@ -230,6 +231,9 @@ func StageRetryCommand(storePath, itemID, runID string) string {
 func (f Hold) ClearCommand(storePath string) string {
 	if f.Reason == VerifyTriageReason {
 		return "operator; " + VerifyTriageCommand(storePath, f.ItemID, f.RunID, f.RetryAck)
+	}
+	if f.Reason == RunReleaseFailedReason && f.RunID != "" {
+		return "operator; " + StageRetryCommand(storePath, f.ItemID, f.RunID)
 	}
 	return fmt.Sprintf("%s --store %s --item %s --fault %s", clearFault, storeArgument(storePath), quote(f.ItemID), strconv.FormatInt(f.Seq, 10))
 }

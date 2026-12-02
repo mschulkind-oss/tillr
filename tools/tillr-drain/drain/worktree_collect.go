@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -856,6 +857,11 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 	if inUse, err := l.isItemLaneInUseNow(ctx, c.laneID, c.itemID); err != nil || inUse {
 		return false
 	}
+	if c.latestRunID != "" {
+		if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: c.itemID, RunID: c.latestRunID, LaneID: c.laneID}); err != nil {
+			return false
+		}
+	}
 	var deleted []string
 	target := l.laneTarget(c.laneID)
 	if _, statErr := os.Stat(target); statErr == nil {
@@ -929,6 +935,11 @@ func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandi
 	}
 	if l.dirHasLiveChildProcess(runScratchPath) {
 		return false
+	}
+	if c.latestRunID != "" {
+		if err := l.ensureRunReleased(ctx, releaseRunRequest{ItemID: c.itemID, RunID: c.latestRunID, LaneID: c.laneID}); err != nil {
+			return false
+		}
 	}
 	if err := preserveRunScratchFiles(l.cfg.Root, runScratchPath, c.latestRunID); err != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, err)
@@ -1357,6 +1368,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		nextGeneration = *generation
 	}
 	var reapedSingle []*pendingWork
+	var releaseFailed map[string]bool
 	reapedAny := false
 	// The process-table evidence is gathered with no transaction open. The run-start
 	// lock spans it and the write, so no run face starts between the scan and the reap.
@@ -1370,6 +1382,10 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 				l.reportf("%s", line)
 			}
 		}()
+		if err := l.releaseReapedRuns(ctx, s, at, &ev); err != nil {
+			return err
+		}
+		releaseFailed = ev.ReleaseFailed
 		pendingBusy := l.takeBusyWrites()
 		err = s.WriteTx(ctx, func(tx *store.Tx) error {
 			var before, after int64
@@ -1379,7 +1395,7 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 			if err := l.reapDeadLoopRuns(ctx, tx, at, ev); err != nil {
 				return err
 			}
-			released, err := run.ReapExpiredLeases(ctx, tx, at)
+			released, err := reapAllowedExpiredLeases(ctx, tx, at, ev.ReleaseFailed)
 			if err != nil {
 				return err
 			}
@@ -1411,6 +1427,9 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 	for _, work := range reapedSingle {
 		d := work.Decision
 		id := d.RunRequest.RunID
+		if releaseFailed[id] {
+			continue
+		}
 		if err := pipelineCloseGraph(l.cfg.Root, id); err != nil {
 			return reapedAny, err
 		}
@@ -1471,4 +1490,160 @@ func (l *Loop) reapDeadAndExpired(ctx context.Context, at time.Time, generation 
 		}
 	}
 	return reapedAny, nil
+}
+
+func (l *Loop) releaseReapedRuns(ctx context.Context, s *store.Store, at time.Time, ev *reapEvidence) error {
+	if known, declared := l.releaseRunDeclaredFastCheck(); known && !declared {
+		return nil
+	}
+	var candidates []releaseRunRequest
+	seen := map[string]bool{}
+	alreadyFailed := map[string]bool{}
+	err := s.ReadTx(ctx, func(r *store.Reader) error {
+		declared, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		if declared.Parsed.Hooks == nil || !slices.Contains(declared.Parsed.Hooks.Names, "release-run") {
+			return nil
+		}
+		faults, err := ReadItemFaults(r)
+		if err != nil {
+			return err
+		}
+		for _, f := range faults {
+			if f.Reason == ReasonRunReleaseFailed && f.RunID != "" {
+				alreadyFailed[f.RunID] = true
+			}
+		}
+		add := func(itemID, runID, nodeID, laneID, endCause string) {
+			if runID == "" || seen[runID] {
+				return
+			}
+			seen[runID] = true
+			candidates = append(candidates, releaseRunRequest{
+				ItemID:   itemID,
+				RunID:    runID,
+				NodeID:   nodeID,
+				LaneID:   laneID,
+				EndCause: endCause,
+			})
+		}
+		works, err := readPending(r)
+		if err != nil {
+			return err
+		}
+		for _, work := range works {
+			if work.Decision.RunRequest == nil {
+				continue
+			}
+			id := work.Decision.RunRequest.RunID
+			if id == "" {
+				continue
+			}
+			nodeID := work.Decision.RunRequest.NodeID
+			if _, ok := ev.ResumeStuck[id]; ok {
+				add(work.Decision.ItemID, id, nodeID, work.Decision.LaneID, "")
+			}
+			if _, ok := ev.OffRotation[id]; ok {
+				add(work.Decision.ItemID, id, nodeID, work.Decision.LaneID, "")
+			}
+			if work.Done {
+				if _, ok := ev.Stuck[id]; ok {
+					add(work.Decision.ItemID, id, nodeID, work.Decision.LaneID, "")
+				}
+			}
+			if work.Done && !work.Examining {
+				continue
+			}
+			priorSession := ev.Prior[id] != "" && ev.Prior[id] == work.LoopID && !work.Ready && !work.Examining && work.Examiner == nil
+			if !ev.OwnerDead(work.Owner) && !priorSession {
+				continue
+			}
+			if ev.Live[id] || (!work.Examining && priorSession && ev.Unlaunched[id]) {
+				continue
+			}
+			add(work.Decision.ItemID, id, nodeID, work.Decision.LaneID, "")
+			for _, p := range work.Decision.Parallel {
+				if p.RunRequest != nil && p.RunRequest.RunID != "" && !ev.Live[p.RunRequest.RunID] {
+					add(work.Decision.ItemID, p.RunRequest.RunID, p.RunRequest.NodeID, work.Decision.LaneID, "")
+				}
+			}
+		}
+		for _, stale := range ev.StaleLeases {
+			add("", stale.RunID, "", stale.LaneID, "")
+		}
+		rows, err := r.Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased' AND leased_until IS NOT NULL AND leased_until <= ?`, at.UTC().UnixMilli())
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var laneID, runID string
+			if err := rows.Scan(&laneID, &runID); err != nil {
+				return err
+			}
+			add("", runID, "", laneID, "")
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return err
+	}
+	if len(alreadyFailed) == 0 && len(candidates) == 0 {
+		return nil
+	}
+	failed := map[string]bool{}
+	for id := range alreadyFailed {
+		failed[id] = true
+	}
+	for _, c := range candidates {
+		if failed[c.RunID] {
+			continue
+		}
+		if err := l.ensureRunReleased(ctx, c); err != nil {
+			failed[c.RunID] = true
+		}
+	}
+	if len(failed) > 0 {
+		ev.ReleaseFailed = failed
+	}
+	return nil
+}
+
+func reapAllowedExpiredLeases(ctx context.Context, tx *store.Tx, at time.Time, releaseFailed map[string]bool) ([]run.Release, error) {
+	if len(releaseFailed) == 0 {
+		return run.ReapExpiredLeases(ctx, tx, at)
+	}
+	rows, err := tx.Reader().Query(`SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased' AND leased_until IS NOT NULL AND leased_until <= ?`, at.UTC().UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	type expiredLane struct{ laneID, runID string }
+	var expired []expiredLane
+	for rows.Next() {
+		var el expiredLane
+		if err := rows.Scan(&el.laneID, &el.runID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		expired = append(expired, el)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	var releases []run.Release
+	for _, el := range expired {
+		if el.runID != "" && releaseFailed[el.runID] {
+			continue
+		}
+		rel, err := run.ReleaseLaneInTx(ctx, tx, el.laneID, run.ReasonLeaseExpired, at)
+		if err != nil {
+			return nil, err
+		}
+		releases = append(releases, rel)
+	}
+	return releases, nil
 }

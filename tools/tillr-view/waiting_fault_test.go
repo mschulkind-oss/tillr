@@ -92,6 +92,35 @@ func TestWaitingFaultHasEvidenceAndOneClearCommand(t *testing.T) {
 			}
 		})
 	}
+	t.Run("run-release-failed", func(t *testing.T) {
+		h := newServeHarness(t)
+		h.exec(`DELETE FROM dispatches`)
+		h.exec(`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES(3000,'drain.item-fault','item','item-seed-02','{"item_id":"item-seed-02","run_id":"run-fault","lane_id":"lane-a","reason":"run-release-failed","detail":"release-run exited 1"}')`)
+		status, body, raw := h.get("/api/v1/waiting")
+		if status != 200 {
+			t.Fatalf("waiting %d %s", status, raw)
+		}
+		var held map[string]any
+		for _, v := range body["data"].([]any) {
+			row := v.(map[string]any)
+			if row["item_id"] == "item-seed-02" {
+				held = row
+			}
+		}
+		if held == nil || held["class"] != "needs you" || held["where"] != "lane" {
+			t.Fatalf("run-release-failed not shown: %s", raw)
+		}
+		why := held["why"].(string)
+		mover := held["mover"].(string)
+		for _, want := range []string{"run-release-failed", "release-run exited 1", "run-fault", "lane-a"} {
+			if !strings.Contains(why, want) {
+				t.Errorf("why %q missing %q", why, want)
+			}
+		}
+		if !strings.HasPrefix(mover, "operator; tillr drain retry --store ") || !strings.Contains(mover, "--item 'item-seed-02' --run 'run-fault'") {
+			t.Fatalf("expected tillr drain retry mover, got %q", mover)
+		}
+	})
 }
 
 func TestWaitingReadsHistoricalBoundaryConvictionWithoutANewPass(t *testing.T) {

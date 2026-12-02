@@ -405,6 +405,17 @@ func (l *Loop) advanceNode(ctx context.Context, d Decision, base, report string)
 	next.RunRequest.WorkingDir = d.RunRequest.WorkingDir
 	stampDecisionRequest(next, next.RunRequest)
 	identifyDecision(&next)
+	if err := l.ensureRunReleased(ctx, releaseRunRequest{
+		ItemID: d.ItemID,
+		RunID:  d.RunRequest.RunID,
+		NodeID: d.Workflow.Stages[d.NodeIndex].ID,
+		LaneID: d.LaneID,
+	}); err != nil {
+		if isRunReleaseFailed(err) {
+			return nil
+		}
+		return err
+	}
 	s, err := store.Open(ctx, l.cfg.Store, true)
 	if err != nil {
 		return err

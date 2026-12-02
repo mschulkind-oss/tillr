@@ -604,3 +604,14 @@ func TestKindsRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestReadAcceptsReleaseRunHook(t *testing.T) {
+	raw := strings.Replace(sample, `"names":["complete-item"]`, `"names":["complete-item","release-run"]`, 1)
+	d, err := Read(strings.NewReader(raw))
+	if err != nil {
+		t.Fatalf("Read with release-run hook: %v", err)
+	}
+	if !reflect.DeepEqual(d.Hooks.Names, []string{"complete-item", "release-run"}) {
+		t.Fatalf("Hooks.Names = %v", d.Hooks.Names)
+	}
+}
