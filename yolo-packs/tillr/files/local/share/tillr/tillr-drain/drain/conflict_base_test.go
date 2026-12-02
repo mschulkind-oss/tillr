@@ -108,10 +108,11 @@ func TestConflictFixRunIsBasedOnTheTrunkTheConflictWasReadOn(t *testing.T) {
 	}
 }
 
-// When the worker's commits replay cleanly the session is kept, on the tip, with the base
-// advanced to match.
+// When the mechanical rebase pass bound is exhausted and the worker's commits replay
+// cleanly, the session is kept on the tip with the base advanced to match.
 func TestConflictFixResumesTheSessionOnTheTrunkTip(t *testing.T) {
 	l, c, _, stager := conflictBaseFixture(t, false)
+	c.mechanicalRebaseCount = 2
 	tip := runGit(t, l.cfg.Root, "rev-parse", TrunkRef)
 	spec := conflictFixStaged(t, l, c, stager)
 	if spec.BaseSHA != tip || !spec.Continue || spec.SessionID == "" {

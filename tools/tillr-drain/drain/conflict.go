@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -91,7 +92,11 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		if candidate.Worktree != "" {
 			mergeRepo = candidate.Worktree
 		}
-		tree, mergeReports, markersErr = l.mergeTree(ctx, mergeRepo, candidate.BaseSHA, mainSHA, reapplyHead)
+		mergeBase, baseErr := effectivebase.EffectiveBase(ctx, mergeRepo, candidate.BaseSHA, reapplyHead, mainSHA)
+		if baseErr != nil {
+			return "", false, baseErr
+		}
+		tree, mergeReports, markersErr = l.mergeTree(ctx, mergeRepo, mergeBase, mainSHA, reapplyHead)
 	}
 	mirrorOmitted := false
 	if hasManifest {
@@ -108,6 +113,19 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 		} else if len(filteredReports) > 0 && len(mirrorModules) > 0 {
 			landed.ConflictPaths = filteredReports
 			mirrorOmitted = true
+		}
+	}
+	if !resetCheckout && candidate.Worktree != "" && candidate.BaseSHA != "" && reapplyHead != "" &&
+		mainSHA != "" && mainSHA != candidate.BaseSHA &&
+		candidate.BaseRef == "" && !IsRemoteSyncItem(candidate.ItemID) &&
+		l.laneBasedOnTrunk(candidate.LaneID) && candidate.mechanicalRebaseCount < 2 {
+		if markersErr == nil && tree != "" && len(mergeReports) == 0 {
+			return l.mechanicalRebaseFromTree(ctx, candidate, mainSHA, reapplyHead, tree, result, timing)
+		}
+		if moved, moveErr := l.tryMechanicalMoveLaneOntoTip(ctx, candidate, mainSHA, reapplyHead); moveErr != nil {
+			return "", false, moveErr
+		} else if moved != "" {
+			return l.finishMechanicalRebase(ctx, candidate, mainSHA, reapplyHead, moved, result, timing)
 		}
 	}
 	markers := ""
@@ -673,6 +691,80 @@ func (l *Loop) repairMirrorOnlyConflict(ctx context.Context, candidate Candidate
 	l.reportf("loop: %s conflicted only on pack mirror paths (%s); repaired mechanically onto %s without a worker run\n",
 		candidate.ItemID, strings.Join(mirrorModules, ", "), shortSHA(mainSHA))
 	return l.verify(ctx, &repaired, result, timing)
+}
+
+func (l *Loop) mechanicalRebaseFromTree(ctx context.Context, candidate Candidate, mainSHA, reapplyHead, tree string, result *LoopResult, timing *PassTiming) (string, bool, error) {
+	if err := l.pinCandidateHead(ctx, candidate); err != nil {
+		return "", false, err
+	}
+	if err := l.preserveWork(ctx, candidate.LaneID, candidate.RunID, "candidate mechanically rebased onto trunk"); err != nil {
+		return "", false, err
+	}
+	if err := l.resetLaneTo(ctx, candidate.LaneID, mainSHA); err != nil {
+		return "", false, err
+	}
+	if _, err := l.git(ctx, candidate.Worktree, "read-tree", "--reset", "-u", tree); err != nil {
+		return "", false, Externalf("applying merged tree for mechanical rebase of %s: %v", candidate.ItemID, err)
+	}
+	changed, err := l.git(ctx, candidate.Worktree, "diff", "--cached", "--name-only")
+	if err != nil {
+		return "", false, err
+	}
+	if strings.TrimSpace(changed) == "" {
+		l.reportf("loop: %s change is already on %s\n", candidate.ItemID, shortSHA(mainSHA))
+		return "", false, l.settleAlreadyOnTrunk(ctx, candidate)
+	}
+	var commitArgs []string
+	if author, aErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%an <%ae>", reapplyHead); aErr == nil && strings.TrimSpace(author) != "" {
+		commitArgs = append(commitArgs, "--author", strings.TrimSpace(author))
+	}
+	if date, dErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%aI", reapplyHead); dErr == nil && strings.TrimSpace(date) != "" {
+		commitArgs = append(commitArgs, "--date", strings.TrimSpace(date))
+	}
+	if _, err := l.git(ctx, candidate.Worktree, append([]string{"commit", "-C", reapplyHead}, commitArgs...)...); err != nil {
+		msg, logErr := l.git(ctx, candidate.Worktree, "log", "-1", "--format=%B", reapplyHead)
+		if logErr != nil || strings.TrimSpace(msg) == "" {
+			msg = "chore: reapply candidate onto trunk"
+		} else {
+			msg = strings.TrimRight(msg, "\n")
+		}
+		if _, commitErr := l.git(ctx, candidate.Worktree, append([]string{"commit", "-m", msg}, commitArgs...)...); commitErr != nil {
+			return "", false, Externalf("committing mechanical rebase for %s: %v", candidate.ItemID, err)
+		}
+	}
+	newHead, err := l.revParse(ctx, candidate.Worktree, "HEAD")
+	if err != nil {
+		return "", false, err
+	}
+	return l.finishMechanicalRebase(ctx, candidate, mainSHA, reapplyHead, newHead, result, timing)
+}
+
+func (l *Loop) tryMechanicalMoveLaneOntoTip(ctx context.Context, candidate Candidate, mainSHA, reapplyHead string) (string, error) {
+	if err := l.pinCandidateHead(ctx, candidate); err != nil {
+		return "", err
+	}
+	if err := l.preserveWork(ctx, candidate.LaneID, candidate.RunID, "candidate mechanically rebased onto trunk"); err != nil {
+		return "", err
+	}
+	return l.moveLaneOntoTip(ctx, candidate.LaneID, reapplyHead, mainSHA)
+}
+
+func (l *Loop) finishMechanicalRebase(ctx context.Context, candidate Candidate, mainSHA, reapplyHead, newHead string, result *LoopResult, timing *PassTiming) (string, bool, error) {
+	rebased := candidate
+	rebased.BaseSHA = mainSHA
+	rebased.HeadSHA = newHead
+	rebased.WorkerHeadSHA = ""
+	rebased.RetirementTreeSHA = ""
+	rebased.mechanicalRebaseCount = candidate.mechanicalRebaseCount + 1
+	if rebased.RebasedFromHead == "" && reapplyHead != "" && reapplyHead != newHead {
+		rebased.RebasedFromHead = reapplyHead
+	}
+	if err := l.recordMirrorRebasedCandidate(ctx, rebased); err != nil {
+		return "", false, err
+	}
+	l.reportf("loop: %s rebased mechanically onto %s without a worker run\n",
+		candidate.ItemID, shortSHA(mainSHA))
+	return l.verify(ctx, &rebased, result, timing)
 }
 
 func (l *Loop) restorePackMirrorPaths(ctx context.Context, worktree, mainSHA string) error {

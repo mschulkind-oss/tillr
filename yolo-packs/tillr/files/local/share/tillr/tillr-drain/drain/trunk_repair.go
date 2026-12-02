@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
+	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -75,6 +76,10 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	if err != nil {
 		return candidate, err
 	}
+	mergeBase, err := effectivebase.EffectiveBase(ctx, candidate.Worktree, candidate.BaseSHA, candidate.HeadSHA, mainSHA)
+	if err != nil {
+		return candidate, err
+	}
 	reason := ""
 	if repairedSHA != "" && repairedSHA != candidate.BaseSHA {
 		older, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, repairedSHA)
@@ -87,12 +92,12 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 	}
 	if reason == "" {
 		// Trunk moved but no repair is newer: rebase only when trunk touched this candidate's files.
-		behind, err := trunkAncestor(ctx, l.cfg.Root, candidate.BaseSHA, mainSHA)
+		behind, err := trunkAncestor(ctx, l.cfg.Root, mergeBase, mainSHA)
 		if err != nil || !behind {
 			return candidate, err
 		}
-		paths := pathclaims.CandidatePaths(l.cfg.Root, candidate.BaseSHA, candidate.HeadSHA, nil)
-		if !pathclaims.TrunkOverlaps(l.cfg.Root, candidate.BaseSHA, mainSHA, paths) {
+		paths := pathclaims.CandidatePaths(l.cfg.Root, mergeBase, candidate.HeadSHA, nil)
+		if !pathclaims.TrunkOverlaps(l.cfg.Root, mergeBase, mainSHA, paths) {
 			return candidate, nil
 		}
 		reason = "trunk modified the candidate's files since base " + shortSHA(candidate.BaseSHA)
@@ -103,7 +108,7 @@ func (l *Loop) preRebaseRepairedTrunk(ctx context.Context, candidate Candidate) 
 		return candidate, err
 	}
 	rebase := func() error {
-		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, candidate.BaseSHA)
+		_, err := l.git(ctx, candidate.Worktree, "rebase", "--onto", mainSHA, mergeBase)
 		if err != nil && boundary.IsIndexLockError(err) {
 			_, _ = l.git(ctx, candidate.Worktree, "rebase", "--abort")
 		}

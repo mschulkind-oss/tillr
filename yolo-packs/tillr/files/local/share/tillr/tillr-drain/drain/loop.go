@@ -270,6 +270,7 @@ type Candidate struct {
 	trunkAcquitted        bool               // runtime-only: acquitted as trunk-already-red; keep candidate for re-gate
 	trunkFixer            *trunkFixerHold    // runtime-only: trunk fixer hold recorded for kept-candidate attribution
 	mirrorRepairCount     int                // runtime-only: bounds mechanical mirror-only conflict repairs in one pass
+	mechanicalRebaseCount int                // runtime-only: bounds mechanical conflict/pre-gate rebases in one pass
 }
 
 type trunkFixerHold struct {
@@ -4379,7 +4380,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	// A candidate reaching this point is a run that committed, and the count is taken here
 	// rather than at the dispatch so a run that produced no commit is never read as a
 	// candidate the loop refused.
-	if candidate.mirrorRepairCount == 0 {
+	if candidate.mirrorRepairCount == 0 && candidate.mechanicalRebaseCount == 0 {
 		l.mu.Lock()
 		result.Candidates++
 		l.mu.Unlock()
