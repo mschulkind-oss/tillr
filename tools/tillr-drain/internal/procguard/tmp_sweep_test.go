@@ -88,3 +88,27 @@ func TestSweepStaleTmpDirsRealProcLeavesCurrentPID(t *testing.T) {
 		t.Fatalf("expected live current-PID dir %q to remain, got err=%v", liveDir, err)
 	}
 }
+
+func TestSweepStaleTmpDirsSkipsInsideWorkerRun(t *testing.T) {
+	t.Setenv("TILLR_RUN_ID", "run-test-worker-1")
+	tmpRoot := t.TempDir()
+	outerDir := filepath.Join(tmpRoot, "tc-99999999-1")
+	if err := os.Mkdir(outerDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := SweepStaleTmpDirs(tmpRoot); err != nil {
+		t.Fatalf("SweepStaleTmpDirs: %v", err)
+	}
+	if _, err := os.Stat(outerDir); err != nil {
+		t.Fatalf("expected outer-namespace dir %q to remain untouched inside worker run, got err=%v", outerDir, err)
+	}
+}
+
+func TestStatusHasNestedPIDNamespace(t *testing.T) {
+	if statusHasNestedPIDNamespace("Name:\ttillr-drain\nNSpid:\t12345\n") {
+		t.Fatalf("single NSpid should not be treated as nested")
+	}
+	if !statusHasNestedPIDNamespace("Name:\tgo\nNSpid:\t12345\t42\n") {
+		t.Fatalf("two NSpid columns must be treated as nested PID namespace")
+	}
+}

@@ -1338,8 +1338,10 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			_ = db.Close()
 		}
 	}
-	if err := sweepStaleTmpDirs("/tmp"); err != nil {
-		l.reportf("loop: tmp sweep: %v\n", err)
+	if len(os.Args) == 0 || !strings.HasSuffix(os.Args[0], ".test") {
+		if err := sweepStaleTmpDirs("/tmp"); err != nil {
+			l.reportf("loop: tmp sweep: %v\n", err)
+		}
 	}
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since

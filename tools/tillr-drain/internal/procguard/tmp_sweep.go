@@ -12,8 +12,34 @@ import (
 // SweepStaleTmpDirs removes /tmp/t[chr]-<pid>-* directories owned by the current UID
 // whose <pid> is no longer present under /proc, leaving live-PID and foreign-UID
 // directories untouched.
+//
+// Inside a lane worker (TILLR_RUN_ID set) or any nested Linux PID namespace
+// (/proc/self/status NSpid has more than one column), /proc only lists PIDs from
+// the inner namespace while /tmp is shared with outer processes; sweeping there
+// would delete live outer /tmp/t[chr]-<pid>-* directories and is skipped.
 func SweepStaleTmpDirs(tmpRoot string) error {
+	if os.Getenv("TILLR_RUN_ID") != "" || inNestedPIDNamespace("/proc/self/status") {
+		return nil
+	}
 	return SweepStaleTmpDirsWith(tmpRoot, "/proc", os.Getuid(), nil)
+}
+
+func inNestedPIDNamespace(statusPath string) bool {
+	data, err := os.ReadFile(statusPath)
+	if err != nil {
+		return false
+	}
+	return statusHasNestedPIDNamespace(string(data))
+}
+
+func statusHasNestedPIDNamespace(status string) bool {
+	for _, line := range strings.Split(status, "\n") {
+		if !strings.HasPrefix(line, "NSpid:") {
+			continue
+		}
+		return len(strings.Fields(strings.TrimPrefix(line, "NSpid:"))) > 1
+	}
+	return false
 }
 
 // SweepStaleTmpDirsWith is the testable form of SweepStaleTmpDirs. When ownerUID
