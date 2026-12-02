@@ -127,7 +127,7 @@ func probeCleanup(t *testing.T, path string, fset *token.FileSet, file *ast.File
 	var source bytes.Buffer
 	source.WriteString(`package main
 import ("os"; "os/exec"; "path/filepath")
-var bin, binDir, gateBin, wrapperBin, viewBin, testBinPath, testDefaultTraceDir, testRepoRoot string
+var bin, binDir, gateBin, itemBin, wrapperBin, viewBin, testBinPath, testDefaultTraceDir, testRepoRoot string
 type suite struct{}
 func (*suite) Run() int {
     switch os.Getenv("PROBE_MODE") {
