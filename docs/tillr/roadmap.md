@@ -41,7 +41,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
 | The five build slices for bringing the fast gate back under its forty-second median (in the [Icebox](#icebox) although the design says it needs no ruling; the only step is the owner releasing them) | [Five build slices](../design/fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget) | Tasks `fgs1` to `fgs5` in the [Icebox](#icebox); the only step is the owner releasing them |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slice of entry 42 |
 | What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 44 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 49 |
 | Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 56 |
@@ -462,8 +461,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
     change land without the part objected to.
 
 42. [A request that is hard to deliver is amended once](../design/tillr-request-amendment.md):
-    the design seat writes an amendment beside the saved words. Slices 1 to 8 are built; the
-    last slice waits on its open question.
+    the design seat writes an amendment beside the saved words (with in-place editing + audit
+    history per [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) and planner-integrated /
+    pre-worker flaw review per [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1)). Slices 1
+    to 8 are built; Slice 9 and in-place editing are unblocked.
 
 43. [Criterion repair](../design/criterion-repair.md): a criterion that was wrong when written is
     superseded with a reason, instead of closing its item.
