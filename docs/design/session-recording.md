@@ -1,22 +1,26 @@
 ---
 title: "Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?"
-status: in-review
+status: accepted
 stage: DECIDED
-next: "Write the implementation plan for the four owed slices in Section 10.2, starting with reading a Claude run's log and run record."
+updated: 2026-12-02
+next: "Build the four slices in session-recording-plan.md (sr1 through sr4); no question is open."
 tags: [design, tillr, observability, recording, provenance]
 summary: "A recording layer that fills two missing observation seams (a fail-open shell command shim and per-run preservation of staged inputs), correlates the stores a run already writes, and checks a lane's report against the commands that actually ran."
 vantage:
   status-chip: true
+related:
+  - ./session-recording-plan.md
 ---
 
 # Session Recording — How Do We Record Agent Work Once and Query Every Claim, Cost, and Tick Later?
 
-**Status:** 2026-11-27. Every decision is made; no question is open. The command shim, the per-run
-record directory and the [`tillr-trace`](../../tools/tillr-trace/README.md) query commands are
-built, and they answer in full only for a run on the `pi` backend. Four slices are owed and seven
-earlier proposals are dropped; [Section 10.2](#102-what-is-not-built) lists both. The decisions
-of 2026-11-27 (`D-SR2` to `D-SR6`) are the designer's, and the owner may overturn any of them.
-Where this document and the tillr-trace README differ, the README describes what runs.
+**Status:** Decided and planned in [`session-recording-plan.md`](./session-recording-plan.md) (`sr1`
+through `sr4`, 2026-12-02). Every decision is made; no question is open. The command shim, the
+per-run record directory and the [`tillr-trace`](../../tools/tillr-trace/README.md) query commands
+are built, and they answer in full only for a run on the `pi` backend. Four slices are owed and
+seven earlier proposals are dropped; [Section 10.2](#102-what-is-not-built) lists both. The
+decisions of 2026-11-27 (`D-SR2` to `D-SR6`) are the designer's, and the owner may overturn any of
+them. Where this document and the tillr-trace README differ, the README describes what runs.
 
 > **In short.** Do not build a network proxy and do not duplicate the stores a run already writes.
 > Add the two observations nothing else makes — every shell command a run starts, and the exact
@@ -31,7 +35,7 @@ commands a run made, or what each lane cost.
 for the mechanisms and
 [Section 8.3](#83-mechanical-claim-verification-tillr-trace-verify-claims) for claim verification.
 
-**Reads with:** the [tillr-trace README](../../tools/tillr-trace/README.md) (what is built) and
+**Reads with:** [implementation plan](./session-recording-plan.md) (concrete build tasks `sr1` through `sr4`), the [tillr-trace README](../../tools/tillr-trace/README.md) (what is built) and
 [the observatory reference](../reference/observatory-redesign.md) (where a run's record is shown).
 
 **Terms.** Three are coined here, and one is tillr's own:
