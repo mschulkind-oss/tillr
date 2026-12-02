@@ -331,7 +331,11 @@ person who did not need to be asked.
 26. [Telling a running worker when the trunk goes green and letting it rebase before landing](../design/tillr-green-trunk-worker-rebase.md):
     after preventative command shims and shared-path serialization, and ahead of conflict
     avoidance and repair because that design's in-run overlap notice builds on this turn-gap
-    notice and bounded rebase helper. The build waits on the owner's trigger and rebase rulings.
+    notice and bounded rebase helper. Task `wr1` (preventative lane `git rebase` shim) landed in
+    `edea0bec`; Tasks `wr2` through `wr5` are unblocked after
+    [`OQ-WR1`](../design/tillr-green-trunk-worker-rebase.md#OQ-WR1) through
+    [`OQ-WR3`](../design/tillr-green-trunk-worker-rebase.md#OQ-WR3) were pruned under the
+    open-question gate (Option A).
 
 27. [Heading off landing conflicts early and repairing each at the lowest cost](../design/tillr-conflict-avoidance-and-repair.md):
     after worker rebase, which its turn-gap notice depends on, and ahead of conflict-answer
