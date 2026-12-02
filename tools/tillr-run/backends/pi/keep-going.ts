@@ -219,7 +219,6 @@ export function obstacleProblem(text: string): string {
 		if (current) value.push(line);
 	}
 	flush();
-	if (!kind && footerOf(text) === "trunk-broken") kind = "trunk";
 	const kinds = Object.keys(OBSTACLE_REQUIRED).sort().join(", ");
 	if (!kind) return `the report names no obstacle: a \`OBSTACLE: <kind>\` line is missing, where the kind is one of ${kinds}`;
 	const required = OBSTACLE_REQUIRED[kind];

@@ -4369,10 +4369,6 @@ func readRunIDs(r *store.Reader, itemID string) ([]string, error) {
 // readRequestIDs answers the ids of filed requests, which have no item block.
 func readRequestIDs(r *store.Reader) (map[string]bool, error) {
 	out := map[string]bool{}
-	var present int
-	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='request_words'`).Scan(&present); err != nil || present == 0 {
-		return out, err
-	}
 	rows, err := r.Query(`SELECT item_id FROM request_words`)
 	if err != nil {
 		return nil, err
@@ -4392,10 +4388,6 @@ func readRequestIDsForItems(r *store.Reader, itemIDs []string) (map[string]bool,
 	out := map[string]bool{}
 	if len(itemIDs) == 0 {
 		return out, nil
-	}
-	var present int
-	if err := r.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='request_words'`).Scan(&present); err != nil || present == 0 {
-		return out, err
 	}
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
@@ -4530,49 +4522,9 @@ func decisionEnvelope(decision Decision, at time.Time) (record.Envelope, error) 
 const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHEN item_id LIKE 'rewrite-item-%' THEN 1 ELSE 2 END,
 		  COALESCE(rank, '') = '', COALESCE(rank, ''), item_id`
 
-func itemSelect(r *store.Reader) (string, error) {
-	var hasWorkflow bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='workflow')`).Scan(&hasWorkflow); err != nil {
-		return "", readFailure(err)
-	}
-	var hasExpress bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='express')`).Scan(&hasExpress); err != nil {
-		return "", readFailure(err)
-	}
-	expressColumn := "0"
-	if hasExpress {
-		expressColumn = "COALESCE(express, 0)"
-	}
-	var hasExclusive bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='exclusive')`).Scan(&hasExclusive); err != nil {
-		return "", readFailure(err)
-	}
-	exclusiveColumn := "0"
-	if hasExclusive {
-		exclusiveColumn = "COALESCE(exclusive, 0)"
-	}
-	workflowColumn := "''"
-	if hasWorkflow {
-		workflowColumn = "COALESCE(workflow, '')"
-	}
-	var hasArgs bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='workflow_args')`).Scan(&hasArgs); err != nil {
-		return "", readFailure(err)
-	}
-	argsColumn := "''"
-	if hasArgs {
-		argsColumn = "COALESCE(workflow_args, '')"
-	}
-	var hasJudge bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name='judge_mode')`).Scan(&hasJudge); err != nil {
-		return "", readFailure(err)
-	}
-	judgeColumn := "''"
-	if hasJudge {
-		judgeColumn = "COALESCE(judge_mode, '')"
-	}
+func itemSelect(_ *store.Reader) (string, error) {
 	return `SELECT item_id, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), ` + workflowColumn + `, ` + judgeColumn + `, ` + expressColumn + `, ` + exclusiveColumn + `, ` + argsColumn + `, COALESCE(body_ref, '') FROM items `, nil
+	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, '') FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
@@ -4867,24 +4819,9 @@ type itemEdge struct {
 	Kind   string
 }
 
-func hasItemEdgesKindColumn(r *store.Reader) (bool, error) {
-	var exists bool
-	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&exists); err != nil {
-		return false, readFailure(err)
-	}
-	return exists, nil
-}
-
 // readEdges answers every scheduling edge in the store, keyed by the dependent item.
 func readEdges(r *store.Reader) (map[string][]itemEdge, error) {
-	hasKind, err := hasItemEdgesKindColumn(r)
-	if err != nil {
-		return nil, err
-	}
-	query := `SELECT item_id, blocked_by, '` + item.EdgeKindBlockedBy + `' FROM item_edges ORDER BY item_id, blocked_by`
-	if hasKind {
-		query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges ORDER BY item_id, blocked_by`
-	}
+	query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges ORDER BY item_id, blocked_by`
 	rows, err := r.Query(query)
 	if err != nil {
 		return nil, readFailure(err)
@@ -4910,10 +4847,6 @@ func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge
 	if len(itemIDs) == 0 {
 		return edges, nil
 	}
-	hasKind, err := hasItemEdgesKindColumn(r)
-	if err != nil {
-		return nil, err
-	}
 	const chunk = 400
 	for start := 0; start < len(itemIDs); start += chunk {
 		end := start + chunk
@@ -4926,10 +4859,7 @@ func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		query := `SELECT item_id, blocked_by, '` + item.EdgeKindBlockedBy + `' FROM item_edges WHERE item_id IN (` + placeholders + `) ORDER BY item_id, blocked_by`
-		if hasKind {
-			query = `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id IN (` + placeholders + `) ORDER BY item_id, blocked_by`
-		}
+		query := `SELECT item_id, blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id IN (` + placeholders + `) ORDER BY item_id, blocked_by`
 		rows, err := r.Query(query, args...)
 		if err != nil {
 			return nil, readFailure(err)
@@ -4952,14 +4882,7 @@ func readEdgesForItems(r *store.Reader, itemIDs []string) (map[string][]itemEdge
 	return edges, nil
 }
 func readItemEdges(r *store.Reader, itemID string) ([]itemEdge, error) {
-	hasKind, err := hasItemEdgesKindColumn(r)
-	if err != nil {
-		return nil, err
-	}
-	query := `SELECT blocked_by, '` + item.EdgeKindBlockedBy + `' FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
-	if hasKind {
-		query = `SELECT blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
-	}
+	query := `SELECT blocked_by, COALESCE(NULLIF(kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges WHERE item_id = ? ORDER BY blocked_by`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return nil, readFailure(err)

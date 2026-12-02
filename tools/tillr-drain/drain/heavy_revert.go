@@ -504,14 +504,7 @@ func (l *Loop) landingRecord(ctx context.Context, sha string) (landingOf, bool, 
 func (l *Loop) landedDependents(ctx context.Context, itemID string) ([]string, error) {
 	var out []string
 	err := l.readStore(ctx, func(r *store.Reader) error {
-		hasKind, err := hasItemEdgesKindColumn(r)
-		if err != nil {
-			return err
-		}
-		query := `SELECT e.item_id FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND i.state = ? ORDER BY e.item_id`
-		if hasKind {
-			query = `SELECT e.item_id FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND i.state = ? AND COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') = '` + item.EdgeKindBlockedBy + `' ORDER BY e.item_id`
-		}
+		query := `SELECT e.item_id FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND i.state = ? AND COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') = '` + item.EdgeKindBlockedBy + `' ORDER BY e.item_id`
 		rows, err := r.Query(query, itemID, StateLanded)
 		if err != nil {
 			if strings.Contains(err.Error(), "no such table") {

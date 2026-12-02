@@ -121,3 +121,67 @@ func TestReturnedRetirementRestoresWorkerHead(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestLegacyRecordReadersRemoved(t *testing.T) {
+	t.Run("S9 landedWorkerSession and retainedWorkerSession refuse missing worker_session", func(t *testing.T) {
+		f, l, _, _ := returnedSessionFixture(t, RefusalGate)
+		ctx := context.Background()
+		if _, err := l.landedWorkerSession(ctx, "missing-run"); err == nil {
+			t.Fatal("landedWorkerSession succeeded for missing candidate.gated, want error")
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'run', 'legacy-gated', '{"run_id":"legacy-gated"}', 1)`, candidateGatedKind)
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`INSERT INTO events(kind, object_type, object_id, payload, ts) VALUES(?, 'run', 'legacy-refused', '{"run_id":"legacy-refused","step":"gate"}', 2)`, RefusalKind)
+			return err
+		})
+		if _, err := l.landedWorkerSession(ctx, "legacy-gated"); err == nil {
+			t.Fatal("landedWorkerSession succeeded without worker_session, want error")
+		}
+		if _, err := l.retainedWorkerSession(ctx, "legacy-refused"); err == nil {
+			t.Fatal("retainedWorkerSession succeeded on refusal without worker_session, want error")
+		}
+	})
+
+	t.Run("S11 nodeSourceAttempt drops absent-table fallback but keeps absent-row as this attempt", func(t *testing.T) {
+		f, _ := passFixture(t, "item-a")
+		fixtureRead(t, f, func(r *store.Reader) error {
+			got, err := nodeSourceAttempt(r, "item-a", 3, "build")
+			if err != nil || got != 3 {
+				t.Fatalf("absent row = (%d, %v), want (3, nil)", got, err)
+			}
+			return nil
+		})
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`DROP TABLE node_reused`)
+			return err
+		})
+		fixtureRead(t, f, func(r *store.Reader) error {
+			if _, err := nodeSourceAttempt(r, "item-a", 3, "build"); err == nil {
+				t.Fatal("nodeSourceAttempt succeeded with missing node_reused table, want error")
+			}
+			return nil
+		})
+	})
+
+	t.Run("D23 itemFencePath does not fall back to lane fence", func(t *testing.T) {
+		_, l := passFixture(t, "item-a")
+		laneDir := l.laneDirPath("lane-1")
+		if err := os.MkdirAll(laneDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, FenceFile), []byte("old/\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := l.itemFencePath("lane-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := filepath.Join(laneDir, ItemFenceFile)
+		if got != want {
+			t.Fatalf("itemFencePath = %q, want %q", got, want)
+		}
+	})
+}

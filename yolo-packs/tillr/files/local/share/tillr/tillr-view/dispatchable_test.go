@@ -384,6 +384,13 @@ func dispatchStore(t *testing.T, outcomes []dispatchFixture) string {
 	// them could not decide against this store at all.
 	exec(`ALTER TABLE items ADD COLUMN rank TEXT NOT NULL DEFAULT ''`)
 	exec(`ALTER TABLE items ADD COLUMN seat TEXT NOT NULL DEFAULT ''`)
+	exec(`ALTER TABLE items ADD COLUMN workflow TEXT NOT NULL DEFAULT ''`)
+	exec(`ALTER TABLE items ADD COLUMN judge_mode TEXT NOT NULL DEFAULT ''`)
+	exec(`ALTER TABLE items ADD COLUMN express INTEGER NOT NULL DEFAULT 0`)
+	exec(`ALTER TABLE items ADD COLUMN exclusive INTEGER NOT NULL DEFAULT 0`)
+	exec(`ALTER TABLE items ADD COLUMN workflow_args TEXT NOT NULL DEFAULT ''`)
+	exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
+	exec(`CREATE TABLE IF NOT EXISTS request_words (item_id TEXT PRIMARY KEY, words TEXT NOT NULL DEFAULT '')`)
 	exec(`CREATE TABLE retries (
 	        retry_id          TEXT PRIMARY KEY,
 	        item_id           TEXT NOT NULL,
@@ -391,6 +398,24 @@ func dispatchStore(t *testing.T, outcomes []dispatchFixture) string {
 	        requested_by      TEXT NOT NULL,
 	        reason            TEXT NOT NULL,
 	        requested_at      INTEGER NOT NULL
+	      )`)
+	exec(`CREATE TABLE IF NOT EXISTS backend_windows (
+	        backend  TEXT PRIMARY KEY,
+	        kind     TEXT NOT NULL,
+	        fraction REAL NOT NULL,
+	        status   TEXT NOT NULL,
+	        reset_at INTEGER NOT NULL,
+	        run_id   TEXT NOT NULL
+	      )`)
+	exec(`CREATE TABLE IF NOT EXISTS drain_sessions (
+	        session_id       TEXT PRIMARY KEY,
+	        started_at       INTEGER NOT NULL,
+	        refreshed_at     INTEGER NOT NULL,
+	        next_pass_at     INTEGER NOT NULL,
+	        ended_at         INTEGER,
+	        loop_owner       TEXT,
+	        lanes            TEXT,
+	        process_priority TEXT
 	      )`)
 
 	// One fence per item, none overlapping: this case is about the planner's attempt rules,

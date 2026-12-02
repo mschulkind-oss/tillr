@@ -417,20 +417,22 @@ func (l *Loop) captureLandedWorkerSession(ctx context.Context, c Candidate) (*Wo
 }
 
 // landedWorkerSession reads the snapshot made before the landing released its lane.
-// Legacy gated candidates have no snapshot and must start a fresh session.
 func (l *Loop) landedWorkerSession(ctx context.Context, runID string) (*WorkerSession, error) {
 	var candidate Candidate
 	err := l.readStore(ctx, func(r *store.Reader) error {
 		var raw []byte
 		if err := r.QueryRow(`SELECT payload FROM events WHERE kind=? AND object_type='run' AND object_id=? ORDER BY seq DESC LIMIT 1`, candidateGatedKind, runID).Scan(&raw); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil
-			}
 			return err
 		}
 		return json.Unmarshal(raw, &candidate)
 	})
-	return candidate.WorkerSession, err
+	if err != nil {
+		return nil, err
+	}
+	if candidate.WorkerSession == nil {
+		return nil, fmt.Errorf("candidate.gated for %s has no worker_session", runID)
+	}
+	return candidate.WorkerSession, nil
 }
 
 // retainedWorkerSession reports whether the refusal still needs its checkout.
@@ -466,7 +468,7 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 		}
 		session = p.WorkerSession
 		if session == nil {
-			return nil
+			return fmt.Errorf("refusal for %s has no worker_session", runID)
 		}
 		if p.Step == RefusalGate && session.SessionID == "" {
 			// No resumable session is held on the lane; the refused candidate is pinned
@@ -495,19 +497,9 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 	return nil, nil
 }
 
-func reusedNodesExist(r *store.Reader) (bool, error) {
-	var exists bool
-	err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_reused')`).Scan(&exists)
-	return exists, err
-}
-
 func nodeSourceAttempt(r *store.Reader, itemID string, attempt int, node string) (int, error) {
-	exists, err := reusedNodesExist(r)
-	if err != nil || !exists {
-		return attempt, err
-	}
 	source := attempt
-	err = r.QueryRow(`SELECT source_attempt FROM node_reused WHERE item_id=? AND attempt=? AND node_id=?`, itemID, attempt, node).Scan(&source)
+	err := r.QueryRow(`SELECT source_attempt FROM node_reused WHERE item_id=? AND attempt=? AND node_id=?`, itemID, attempt, node).Scan(&source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return attempt, nil
 	}
@@ -517,17 +509,9 @@ func nodeSourceAttempt(r *store.Reader, itemID string, attempt int, node string)
 type workflowNodeRow struct{ NodeID, RunID, Outcome string }
 
 func effectiveNodeRuns(r *store.Reader, itemID string, attempt int) ([]workflowNodeRow, error) {
-	exists, err := reusedNodesExist(r)
-	if err != nil {
-		return nil, err
-	}
-	query := `SELECT node_id,run_id,outcome,rowid AS position FROM node_runs WHERE item_id=? AND attempt=?`
-	args := []any{itemID, attempt}
-	if exists {
-		query += ` UNION ALL SELECT n.node_id,n.run_id,n.outcome,n.rowid AS position FROM node_runs n JOIN node_reused x ON x.item_id=n.item_id AND x.source_attempt=n.attempt AND x.node_id=n.node_id WHERE x.item_id=? AND x.attempt=?`
-		args = append(args, itemID, attempt)
-	}
-	rows, err := r.Query(query+` ORDER BY position`, args...)
+	query := `SELECT node_id,run_id,outcome,rowid AS position FROM node_runs WHERE item_id=? AND attempt=?` +
+		` UNION ALL SELECT n.node_id,n.run_id,n.outcome,n.rowid AS position FROM node_runs n JOIN node_reused x ON x.item_id=n.item_id AND x.source_attempt=n.attempt AND x.node_id=n.node_id WHERE x.item_id=? AND x.attempt=?`
+	rows, err := r.Query(query+` ORDER BY position`, itemID, attempt, itemID, attempt)
 	if err != nil {
 		return nil, err
 	}

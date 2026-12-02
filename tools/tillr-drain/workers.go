@@ -36,6 +36,9 @@ func workersFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if err := checkStoreSchemaVersion(s, *path); err != nil {
+		return fail(err)
+	}
 	loopDir := filepath.Join(filepath.Dir(*path), "loop")
 	var workers []drain.Worker
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {

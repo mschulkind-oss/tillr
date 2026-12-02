@@ -444,6 +444,9 @@ func planFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if err := checkStoreSchemaVersion(s, *path); err != nil {
+		return fail(err)
+	}
 
 	var decisions []record.Envelope
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -1709,6 +1712,20 @@ func verifyInstallSupport(root string, briefFromInstall, adaptersFromInstall boo
 	stamp := drain.ReadBuildStamp()
 	if installedRev != stamp.SupportRevision {
 		return drain.Usagef("%s does not match install root %s: binary support-revision %s != install-root support-revision %s (%s)", binaryDesc, installRoot, stamp.SupportRevision, installedRev, revPath)
+	}
+	return nil
+}
+
+func checkStoreSchemaVersion(s *store.Store, path string) error {
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return drain.Incompatiblef("the store %s: %v", path, err)
+	}
+	if version < store.SchemaVersion {
+		return drain.Incompatiblef("the store %s: schema version %d is older than binary schema version %d", path, version, store.SchemaVersion)
+	}
+	if version > store.SchemaVersion {
+		return drain.Incompatiblef("the store %s: schema version %d; expected %d", path, version, store.SchemaVersion)
 	}
 	return nil
 }

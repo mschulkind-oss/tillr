@@ -148,16 +148,23 @@ func TestLegacyEndCauseIsNotInferred(t *testing.T) {
 		}
 	}
 	check()
-	// A read of an unmigrated store must also be honest without writing a migration.
+	// A read of an unmigrated store missing end_cause must fail rather than fall back.
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`ALTER TABLE runs DROP COLUMN end_cause`); return err }); err != nil {
 		t.Fatal(err)
 	}
-	check()
-	// Write-open adds the nullable column back and leaves the old cause unknown.
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if _, found, err := run.StatusRecord(r, "run-old"); err == nil || found {
+			t.Fatalf("StatusRecord without end_cause column succeeded (found=%v), want error", found)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Write-open with create=true adds the nullable column back and leaves the old cause unknown.
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err = store.Open(ctx, filepath.Join(root, "board.sqlite3"), false)
+	s, err = store.Open(ctx, filepath.Join(root, "board.sqlite3"), true)
 	if err != nil {
 		t.Fatal(err)
 	}

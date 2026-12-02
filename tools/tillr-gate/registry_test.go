@@ -284,18 +284,18 @@ func TestAnInProcessCheckCarriesItsDeclaredTierIntoThePlan(t *testing.T) {
 //
 // Negative control: `rolling` must stay rolling, so a reader that answered landing for
 // every input fails here.
-func TestAnUnnamedTierIsTheLandingTier(t *testing.T) {
-	if got := tierOf(""); got != TierLanding {
-		t.Fatalf("an unnamed tier reads as %q, want %q", got, TierLanding)
+func TestUnnamedOrUnknownTierIsRejected(t *testing.T) {
+	if got, err := tierOf(""); err == nil {
+		t.Fatalf("an unnamed tier succeeded as %q, want error", got)
 	}
-	if got := tierOf("nonsense"); got != TierLanding {
-		t.Fatalf("an unknown tier reads as %q, want %q", got, TierLanding)
+	if got, err := tierOf("nonsense"); err == nil {
+		t.Fatalf("an unknown tier succeeded as %q, want error", got)
 	}
-	if got := tierOf("rolling"); got != TierRolling {
-		t.Fatalf("the rolling tier reads as %q", got)
+	if got, err := tierOf("rolling"); err != nil || got != TierRolling {
+		t.Fatalf("the rolling tier reads as (%q, %v)", got, err)
 	}
-	if got := tierOf("landing"); got != TierLanding {
-		t.Fatalf("the landing tier reads as %q", got)
+	if got, err := tierOf("landing"); err != nil || got != TierLanding {
+		t.Fatalf("the landing tier reads as (%q, %v)", got, err)
 	}
 }
 

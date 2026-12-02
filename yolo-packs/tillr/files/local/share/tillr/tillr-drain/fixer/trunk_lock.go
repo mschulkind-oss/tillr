@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -73,7 +72,7 @@ func AcquireHistoryLock(path string) (*os.File, bool, error) {
 }
 
 // HistoryHolderDead returns true only for a provably dead local holder.
-// Matches the lander's JSON and legacy plain-PID records, including its treatment of zombies as dead.
+// Matches the lander's JSON records, including its treatment of zombies as dead.
 func HistoryHolderDead(path string) bool {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -84,7 +83,7 @@ func HistoryHolderDead(path string) bool {
 		Host string `json:"host"`
 	}
 	if err := json.Unmarshal(raw, &record); err != nil {
-		record.PID, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+		return false
 	}
 	host, err := os.Hostname()
 	if err != nil || record.PID <= 0 || (record.Host != "" && record.Host != host) {

@@ -450,6 +450,9 @@ func releaseFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if err := checkStoreSchemaVersion(s, *path); err != nil {
+		return fail(err)
+	}
 
 	release, err := run.ReleaseLane(ctx, s, *laneID, *reason, at)
 	if err != nil {
@@ -478,6 +481,9 @@ func readStore(path string, face func(*store.Reader) (record.Envelope, error)) (
 		return record.Envelope{}, openFailure(err)
 	}
 	defer s.Close()
+	if err := checkStoreSchemaVersion(s, path); err != nil {
+		return record.Envelope{}, err
+	}
 	var env record.Envelope
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
@@ -487,6 +493,20 @@ func readStore(path string, face func(*store.Reader) (record.Envelope, error)) (
 		return record.Envelope{}, err
 	}
 	return env, nil
+}
+
+func checkStoreSchemaVersion(s *store.Store, path string) error {
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return run.Incompatiblef("the store %s: %v", path, err)
+	}
+	if version < store.SchemaVersion {
+		return run.Incompatiblef("the store %s: schema version %d is older than binary schema version %d", path, version, store.SchemaVersion)
+	}
+	if version > store.SchemaVersion {
+		return run.Incompatiblef("the store %s: schema version %d is newer than binary schema version %d", path, version, store.SchemaVersion)
+	}
+	return nil
 }
 
 // printRecord writes one record to stdout and answers the exit code of the write.

@@ -61,6 +61,11 @@ func copiedUsageFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if !*apply {
+		if err := checkStoreSchemaVersion(s, *path); err != nil {
+			return fail(err)
+		}
+	}
 	var matches []run.CopiedUsage
 	if *apply {
 		matches, err = run.CorrectCopiedUsage(ctx, s, *reason, time.Now().UTC())

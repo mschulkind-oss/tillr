@@ -105,7 +105,7 @@ func TestStatusRecordWithLivenessRejectsRecycledPIDAndPreservesStoreBytes(t *tes
 	}
 }
 
-func TestStatusRecordWithLivenessUnmigratedRunsTable(t *testing.T) {
+func TestStatusRecordWithLivenessMissingColumnsRefused(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "legacy.db")
 	s, err := store.Open(ctx, dbPath, true)
@@ -152,19 +152,9 @@ func TestStatusRecordWithLivenessUnmigratedRunsTable(t *testing.T) {
 	defer rs.Close()
 
 	if err := rs.ReadTx(ctx, func(r *store.Reader) error {
-		env, found, err := run.StatusRecordWithLiveness(r, dbPath, "run-legacy-running")
-		if err != nil || !found {
-			t.Fatalf("StatusRecordWithLiveness on unmigrated store: found=%v err=%v", found, err)
-		}
-		var payload struct {
-			Run run.Record `json:"run"`
-		}
-		if err := json.Unmarshal(env.Payload, &payload); err != nil {
-			return err
-		}
-		if payload.Run.State != run.StateInterrupted || payload.Run.EndCause != run.EndInterrupted {
-			t.Fatalf("unmigrated running row = (state=%q, end_cause=%q), want (%q, %q)",
-				payload.Run.State, payload.Run.EndCause, run.StateInterrupted, run.EndInterrupted)
+		_, found, err := run.StatusRecordWithLiveness(r, dbPath, "run-legacy-running")
+		if err == nil || found {
+			t.Fatalf("StatusRecordWithLiveness on unmigrated store: found=%v err=%v, want error", found, err)
 		}
 		return nil
 	}); err != nil {

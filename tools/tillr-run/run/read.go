@@ -144,23 +144,6 @@ func StatusRecordWithLiveness(r *store.Reader, storePath, runID string) (record.
 	return statusRecord(r, storePath, runID, true)
 }
 
-func runsTableColumns(r *store.Reader) (map[string]bool, error) {
-	rows, err := r.Query(`SELECT name FROM pragma_table_info('runs')`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	cols := map[string]bool{}
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		cols[name] = true
-	}
-	return cols, rows.Err()
-}
-
 func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) (record.Envelope, bool, error) {
 	var (
 		payload     Record
@@ -181,19 +164,9 @@ func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) 
 		runnerPID   sql.NullInt64
 		runnerStart sql.NullString
 	)
-	existingCols, err := runsTableColumns(r)
-	if err != nil {
-		return record.Envelope{}, false, readFailure(err)
-	}
-	colExpr := func(name string) string {
-		if existingCols[name] {
-			return name
-		}
-		return "NULL"
-	}
-	err = r.QueryRow(
-		`SELECT run_id, item_id, lane_id, backend, route, `+colExpr("harness")+`, `+colExpr("seat")+`, `+colExpr("workflow")+`, `+colExpr("node")+`, state, exit_code, started_at, finished_at, artifact_refs, event_seq,
-		        usage_tokens, usage_cost_usd, `+colExpr("end_cause")+`, `+colExpr("extension_set")+`, `+colExpr("runner_pid")+`, `+colExpr("runner_start")+`
+	err := r.QueryRow(
+		`SELECT run_id, item_id, lane_id, backend, route, harness, seat, workflow, node, state, exit_code, started_at, finished_at, artifact_refs, event_seq,
+		        usage_tokens, usage_cost_usd, end_cause, extension_set, runner_pid, runner_start
 		   FROM runs WHERE run_id = ?`, runID,
 	).Scan(&payload.RunID, &itemID, &payload.LaneID, &payload.Backend, &route, &harness, &seat, &workflow, &node, &payload.State, &exitCode,
 		&startedAt, &finishedAt, &refs, &payload.EventSeq, &tokens, &costUSD, &endCause, &extSet, &runnerPID, &runnerStart)

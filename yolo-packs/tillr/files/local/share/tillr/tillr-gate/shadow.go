@@ -53,13 +53,14 @@ const (
 	TierRolling = "rolling"
 )
 
-// tierOf is a check's tier. A declaration that names neither tier -- an in-process check
-// the registry does not tier, an older registry -- is the landing tier.
-func tierOf(tier string) string {
-	if tier == TierRolling {
-		return TierRolling
+// tierOf is a check's tier. It rejects any declaration that names neither tier.
+func tierOf(tier string) (string, error) {
+	switch tier {
+	case TierLanding, TierRolling:
+		return tier, nil
+	default:
+		return "", usagef("check has no declared tier %q (want %q or %q)", tier, TierLanding, TierRolling)
 	}
-	return TierLanding
 }
 
 // ShadowCheck is one planned check as the shadow record carries it: the tier it belongs
@@ -119,11 +120,15 @@ type ShadowPayload struct {
 
 // tier answers the aggregate for one tier, so the counting and the wall have one
 // spelling each.
-func (payload *ShadowPayload) tier(tier string) *ShadowTier {
-	if tierOf(tier) == TierRolling {
-		return &payload.Rolling
+func (payload *ShadowPayload) tier(tier string) (*ShadowTier, error) {
+	resolved, err := tierOf(tier)
+	if err != nil {
+		return nil, err
 	}
-	return &payload.Landing
+	if resolved == TierRolling {
+		return &payload.Rolling, nil
+	}
+	return &payload.Landing, nil
 }
 
 // shadowID is the record's identity: a hash of the plan it measured, the tree it ran in
@@ -166,16 +171,27 @@ func Shadow(planRecord record.Envelope, worktree, logDir string) (record.Envelop
 	// landing tier's, and the face cannot measure them, so the landing wall must never be
 	// read as the whole tier.
 	for _, check := range plan.InProcess {
-		tier := tierOf(check.Tier)
+		tier, err := tierOf(check.Tier)
+		if err != nil {
+			return record.Envelope{}, err
+		}
 		payload.InProcess = append(payload.InProcess, ShadowInProcess{
 			CheckID: check.CheckID, Kind: check.Kind, Tier: tier,
 		})
-		payload.tier(tier).InProcess++
+		agg, err := payload.tier(tier)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		agg.InProcess++
 	}
 
 	measured := 0
 	for _, check := range plan.Checks {
-		if tierOf(check.Tier) == TierLanding {
+		tier, err := tierOf(check.Tier)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		if tier == TierLanding {
 			measured++
 		}
 	}
@@ -188,9 +204,15 @@ func Shadow(planRecord record.Envelope, worktree, logDir string) (record.Envelop
 	}
 
 	for index, check := range plan.Checks {
-		tier := tierOf(check.Tier)
+		tier, err := tierOf(check.Tier)
+		if err != nil {
+			return record.Envelope{}, err
+		}
 		entry := ShadowCheck{CheckID: check.CheckID, Kind: check.Kind, Tier: tier}
-		aggregate := payload.tier(tier)
+		aggregate, err := payload.tier(tier)
+		if err != nil {
+			return record.Envelope{}, err
+		}
 		aggregate.Checks++
 		if tier == payload.Tier {
 			outcome := runCheck(check, root, logs, index)

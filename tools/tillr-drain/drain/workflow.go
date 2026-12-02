@@ -451,14 +451,7 @@ func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	hasKind, err := hasItemEdgesKindColumn(r)
-	if err != nil {
-		return false, err
-	}
-	query := `SELECT COALESCE(i.state, ''), '` + item.EdgeKindBlockedBy + `' FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
-	if hasKind {
-		query = `SELECT COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
-	}
+	query := `SELECT COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return false, err

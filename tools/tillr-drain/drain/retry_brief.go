@@ -296,39 +296,36 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			itemID,
 		)
 		if err != nil {
-			if !strings.Contains(err.Error(), "no such table: retries") {
-				return readFailure(err)
-			}
-		} else {
-			for rRows.Next() {
-				var (
-					retryID, supersedes, by, reason string
-					atMS                            int64
-				)
-				if err := rRows.Scan(&retryID, &supersedes, &by, &reason, &atMS); err != nil {
-					rRows.Close()
-					return readFailure(err)
-				}
-				buildRetries = append(buildRetries, struct {
-					RetryID         string
-					SupersedesRunID string
-					RequestedBy     string
-					Reason          string
-					RequestedAt     time.Time
-				}{
-					RetryID:         retryID,
-					SupersedesRunID: supersedes,
-					RequestedBy:     by,
-					Reason:          reason,
-					RequestedAt:     time.UnixMilli(atMS).UTC(),
-				})
-			}
-			if err := rRows.Err(); err != nil {
+			return readFailure(err)
+		}
+		for rRows.Next() {
+			var (
+				retryID, supersedes, by, reason string
+				atMS                            int64
+			)
+			if err := rRows.Scan(&retryID, &supersedes, &by, &reason, &atMS); err != nil {
 				rRows.Close()
 				return readFailure(err)
 			}
-			rRows.Close()
+			buildRetries = append(buildRetries, struct {
+				RetryID         string
+				SupersedesRunID string
+				RequestedBy     string
+				Reason          string
+				RequestedAt     time.Time
+			}{
+				RetryID:         retryID,
+				SupersedesRunID: supersedes,
+				RequestedBy:     by,
+				Reason:          reason,
+				RequestedAt:     time.UnixMilli(atMS).UTC(),
+			})
 		}
+		if err := rRows.Err(); err != nil {
+			rRows.Close()
+			return readFailure(err)
+		}
+		rRows.Close()
 
 		for _, br := range buildRetries {
 			if _, ok := questionByRun[br.SupersedesRunID]; ok {
@@ -404,40 +401,37 @@ func itemGuidanceBrief(ctx context.Context, storePath, itemID, worktree string) 
 			  ORDER BY decided_at ASC, rowid ASC`,
 		)
 		if err != nil {
-			if !strings.Contains(err.Error(), "no such table: decisions") {
-				return readFailure(err)
-			}
-		} else {
-			for decRows.Next() {
-				var (
-					decID, text, scopeRef, by string
-					atMS                      int64
-				)
-				if err := decRows.Scan(&decID, &text, &scopeRef, &by, &atMS); err != nil {
-					decRows.Close()
-					return readFailure(err)
-				}
-				if !scopeRefNamesItem(scopeRef, itemID) {
-					continue
-				}
-				itemDecisions = append(itemDecisions, struct {
-					DecisionID string
-					Text       string
-					DecidedBy  string
-					DecidedAt  time.Time
-				}{
-					DecisionID: decID,
-					Text:       text,
-					DecidedBy:  by,
-					DecidedAt:  time.UnixMilli(atMS).UTC(),
-				})
-			}
-			if err := decRows.Err(); err != nil {
+			return readFailure(err)
+		}
+		for decRows.Next() {
+			var (
+				decID, text, scopeRef, by string
+				atMS                      int64
+			)
+			if err := decRows.Scan(&decID, &text, &scopeRef, &by, &atMS); err != nil {
 				decRows.Close()
 				return readFailure(err)
 			}
-			decRows.Close()
+			if !scopeRefNamesItem(scopeRef, itemID) {
+				continue
+			}
+			itemDecisions = append(itemDecisions, struct {
+				DecisionID string
+				Text       string
+				DecidedBy  string
+				DecidedAt  time.Time
+			}{
+				DecisionID: decID,
+				Text:       text,
+				DecidedBy:  by,
+				DecidedAt:  time.UnixMilli(atMS).UTC(),
+			})
 		}
+		if err := decRows.Err(); err != nil {
+			decRows.Close()
+			return readFailure(err)
+		}
+		decRows.Close()
 		return nil
 	})
 	if err != nil {

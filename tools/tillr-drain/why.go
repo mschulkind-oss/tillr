@@ -82,6 +82,9 @@ func whyFace(args []string) int {
 		return fail(openFailure(err))
 	}
 	defer s.Close()
+	if err := checkStoreSchemaVersion(s, *path); err != nil {
+		return fail(err)
+	}
 	questions := &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
 	questionsIndexLine := ""
 	if *questionsIndex != "" {

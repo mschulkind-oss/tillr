@@ -2033,10 +2033,6 @@ func LiveLoopProcessPriority(r *store.Reader, storePath string, now time.Time) (
 func findLiveLoopSession(r *store.Reader, storePath string, now time.Time) (*liveLoopSession, error) {
 	rows, err := r.Query(`SELECT session_id, started_at, loop_owner, next_pass_at, COALESCE(lanes, ''), COALESCE(process_priority, '') FROM drain_sessions WHERE ended_at IS NULL AND loop_owner IS NOT NULL ORDER BY started_at DESC, rowid DESC`)
 	if err != nil {
-		msg := err.Error()
-		if strings.Contains(msg, "no such table") || strings.Contains(msg, "no such column") {
-			return nil, nil
-		}
 		return nil, readFailure(err)
 	}
 	type candidate struct {

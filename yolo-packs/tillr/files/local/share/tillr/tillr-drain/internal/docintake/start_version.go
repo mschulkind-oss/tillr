@@ -19,35 +19,25 @@ type VersionSchema struct {
 	HasEdgeKind   bool
 }
 
-// Older stores may not have every column or relationship table yet. Read the
-// schema in the same transaction as the content, without migrating the store.
+// ReadVersionSchema returns the current schema capabilities without probing legacy tables.
 func ReadVersionSchema(r *store.Reader) (VersionSchema, error) {
-	s := VersionSchema{ItemColumns: map[string]bool{}}
-	rows, err := r.Query(`SELECT 'items', name FROM pragma_table_info('items')
-		UNION ALL SELECT 'item_criteria', name FROM pragma_table_info('item_criteria')
-		UNION ALL SELECT 'item_edges', name FROM pragma_table_info('item_edges')
-		UNION ALL SELECT name, '' FROM sqlite_master WHERE type='table' AND name='item_edges'`)
-	if err != nil {
-		return s, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var table, column string
-		if err := rows.Scan(&table, &column); err != nil {
-			return s, err
-		}
-		switch table {
-		case "items":
-			s.ItemColumns[column] = true
-		case "item_criteria":
-			s.HasCriteria = true
-			s.HasClaimClass = s.HasClaimClass || column == "claim_class"
-		case "item_edges":
-			s.HasEdges = true
-			s.HasEdgeKind = s.HasEdgeKind || column == "kind"
-		}
-	}
-	return s, rows.Err()
+	return VersionSchema{
+		ItemColumns: map[string]bool{
+			"allowed_paths": true,
+			"seat":          true,
+			"express":       true,
+			"exclusive":     true,
+			"workflow":      true,
+			"workflow_args": true,
+			"judge_mode":    true,
+			"prose":         true,
+			"waiting_on":    true,
+		},
+		HasCriteria:   true,
+		HasClaimClass: true,
+		HasEdges:      true,
+		HasEdgeKind:   true,
+	}, nil
 }
 
 type itemContent struct {
@@ -85,18 +75,14 @@ func ReadItemContentVersion(r *store.Reader, schema VersionSchema, itemID string
 // Single and bulk reads share the projection, ordering and hash. In particular,
 // Place may rewrite rank, updated_at and event_seq even on neighboring rows;
 // none is evidence that an already planned start's content changed.
-func readItemContentVersions(r *store.Reader, schema VersionSchema, only *string) (map[string]string, error) {
+func readItemContentVersions(r *store.Reader, _ VersionSchema, only *string) (map[string]string, error) {
 	fields := []string{"i.state", "i.title", "COALESCE(i.body_ref,'')", "COALESCE(i.design_doc,'')"}
 	for _, col := range []string{"allowed_paths", "seat", "express", "exclusive", "workflow", "workflow_args", "judge_mode", "prose", "waiting_on"} {
 		fallback := "''"
 		if col == "express" || col == "exclusive" {
 			fallback = "0"
 		}
-		if schema.ItemColumns[col] {
-			fields = append(fields, "COALESCE(i."+col+","+fallback+")")
-		} else {
-			fields = append(fields, fallback)
-		}
+		fields = append(fields, "COALESCE(i."+col+","+fallback+")")
 	}
 	var where string
 	var args []any
@@ -124,48 +110,37 @@ func readItemContentVersions(r *store.Reader, schema VersionSchema, only *string
 	if err != nil {
 		return nil, err
 	}
-	if schema.HasCriteria {
-		claimClass := "''"
-		if schema.HasClaimClass {
-			claimClass = "COALESCE(i.claim_class,'')"
+	err = readContentRows(r, `SELECT i.item_id, json_array(i.criterion_id, i.text, i.state, COALESCE(i.claim_class,''))
+		FROM item_criteria i`+where+` ORDER BY i.item_id, i.criterion_id`, args, func(rows *sql.Rows) error {
+		var id string
+		var value []byte
+		if err := rows.Scan(&id, &value); err != nil {
+			return err
 		}
-		err := readContentRows(r, `SELECT i.item_id, json_array(i.criterion_id, i.text, i.state, `+claimClass+`)
-			FROM item_criteria i`+where+` ORDER BY i.item_id, i.criterion_id`, args, func(rows *sql.Rows) error {
-			var id string
-			var value []byte
-			if err := rows.Scan(&id, &value); err != nil {
-				return err
-			}
-			if content := items[id]; content != nil {
-				content.Criteria = append(content.Criteria, value)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		if content := items[id]; content != nil {
+			content.Criteria = append(content.Criteria, value)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if schema.HasEdges {
-		edgeSelect := `json_array(i.blocked_by, COALESCE(b.state,''))`
-		if schema.HasEdgeKind {
-			edgeSelect = `json_array(i.blocked_by, COALESCE(b.state,''), COALESCE(NULLIF(i.kind,''),'` + item.EdgeKindBlockedBy + `'))`
+	edgeSelect := `json_array(i.blocked_by, COALESCE(b.state,''), COALESCE(NULLIF(i.kind,''),'` + item.EdgeKindBlockedBy + `'))`
+	err = readContentRows(r, `SELECT i.item_id, `+edgeSelect+`
+		FROM item_edges i LEFT JOIN items b ON b.item_id = i.blocked_by`+where+`
+		ORDER BY i.item_id, i.blocked_by`, args, func(rows *sql.Rows) error {
+		var id string
+		var value []byte
+		if err := rows.Scan(&id, &value); err != nil {
+			return err
 		}
-		err := readContentRows(r, `SELECT i.item_id, `+edgeSelect+`
-			FROM item_edges i LEFT JOIN items b ON b.item_id = i.blocked_by`+where+`
-			ORDER BY i.item_id, i.blocked_by`, args, func(rows *sql.Rows) error {
-			var id string
-			var value []byte
-			if err := rows.Scan(&id, &value); err != nil {
-				return err
-			}
-			if content := items[id]; content != nil {
-				content.Edges = append(content.Edges, value)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+		if content := items[id]; content != nil {
+			content.Edges = append(content.Edges, value)
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	versions := make(map[string]string, len(items))
 	for id, content := range items {

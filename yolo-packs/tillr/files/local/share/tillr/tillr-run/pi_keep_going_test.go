@@ -148,6 +148,12 @@ func TestKeepGoingAnswersAnEndingThatMissesTheGoal(t *testing.T) {
 		if !strings.Contains(c.Report, "RESULT: blocked") && !strings.Contains(c.Report, "RESULT: trunk-broken") {
 			continue
 		}
+		if c.Name == "legacy trunk-broken with fields" {
+			if problem == "" {
+				t.Errorf("case %q: keep-going accepted legacy trunk-broken footer without OBSTACLE:", c.Name)
+			}
+			continue
+		}
 		if (problem == "") != c.Ending {
 			t.Errorf("case %q: complete=%v, want %v (%s)", c.Name, problem == "", c.Ending, problem)
 		}

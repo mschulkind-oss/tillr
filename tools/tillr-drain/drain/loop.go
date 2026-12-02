@@ -5458,13 +5458,7 @@ func (l *Loop) fenceViolation(ctx context.Context, candidate Candidate) (string,
 }
 
 func (l *Loop) itemFencePath(lane string) (string, error) {
-	fencePath := filepath.Join(l.laneDirPath(lane), ItemFenceFile)
-	if _, err := os.Stat(fencePath); errors.Is(err, os.ErrNotExist) {
-		fencePath = filepath.Join(l.laneDirPath(lane), FenceFile)
-	} else if err != nil {
-		return "", err
-	}
-	return fencePath, nil
+	return filepath.Join(l.laneDirPath(lane), ItemFenceFile), nil
 }
 
 func (l *Loop) fenceViolationAt(ctx context.Context, candidate Candidate, fencePath string) (string, error) {

@@ -37,7 +37,7 @@ func TestExecRecordsSeatWorkflowAndNode(t *testing.T) {
 			wantNode: "work/piece-a",
 		},
 		{
-			name: "fallback-to-node-id",
+			name: "does-not-fallback-to-node-id",
 			req: run.Request{
 				RunID:    "run-seat-nodeid",
 				ItemID:   "item-2",
@@ -48,7 +48,7 @@ func TestExecRecordsSeatWorkflowAndNode(t *testing.T) {
 				NodeID:   "verify/review",
 			},
 			command:  []string{"/bin/true"},
-			wantNode: "verify/review",
+			wantNode: "",
 		},
 		{
 			name: "failed-to-start",
@@ -271,22 +271,9 @@ func TestLegacyRecordsAndUnmigratedRunsTableReadable(t *testing.T) {
 	}
 	defer ro.Close()
 	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
-		status, found, err := run.StatusRecord(r, "run-legacy-seat")
-		if err != nil {
-			return err
-		}
-		if !found {
-			t.Fatal("StatusRecord did not find legacy run")
-		}
-		var payload struct {
-			Run run.Record `json:"run"`
-		}
-		if err := json.Unmarshal(status.Payload, &payload); err != nil {
-			return err
-		}
-		if payload.Run.Seat != "" || payload.Run.Workflow != "" || payload.Run.Node != "" {
-			t.Errorf("legacy run unexpectedly carried (%q, %q, %q)",
-				payload.Run.Seat, payload.Run.Workflow, payload.Run.Node)
+		_, found, err := run.StatusRecord(r, "run-legacy-seat")
+		if err == nil || found {
+			t.Fatalf("StatusRecord on unmigrated runs table succeeded (found=%v), want error", found)
 		}
 		return nil
 	}); err != nil {

@@ -125,19 +125,21 @@ fi
 		}
 	})
 
-	t.Run("unmigrated read-only store without harness column stays readable", func(t *testing.T) {
+	t.Run("missing harness column is refused", func(t *testing.T) {
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			_, err := tx.Exec(`ALTER TABLE runs DROP COLUMN harness`)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
-		stored, found := storedRun(t, s, "run-rebuilt")
-		if !found {
-			t.Fatal("run-rebuilt missing after dropping harness column")
-		}
-		if stored.Harness != "/workspace/.yolo/durable/pi-builds/9f4cb487c31b/home/.local/bin/pi (series 9f4cb487c31b)" {
-			t.Fatalf("status harness from finish event = %q", stored.Harness)
+		if err := s.ReadTx(ctx, func(r *store.Reader) error {
+			_, found, err := run.StatusRecord(r, "run-rebuilt")
+			if err == nil || found {
+				t.Fatalf("StatusRecord without harness column succeeded (found=%v), want error", found)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
 	})
 }

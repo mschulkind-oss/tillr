@@ -131,6 +131,9 @@ func FileWithReason(ctx context.Context, storePath, role, by, why string, at tim
 		return Request{}, err
 	}
 	defer s.Close()
+	if err := checkSchemaVersion(s, storePath); err != nil {
+		return Request{}, err
+	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return Request{}, err
@@ -265,6 +268,20 @@ func PendingAfterBuild(r *store.Reader, role string) (Request, bool, error) {
 	return Request{}, false, nil
 }
 
+func checkSchemaVersion(s *store.Store, path string) error {
+	version, err := s.SchemaVersion()
+	if err != nil {
+		return fmt.Errorf("the store %s: %w", path, err)
+	}
+	if version < store.SchemaVersion {
+		return fmt.Errorf("the store %s: schema version %d is older than binary schema version %d", path, version, store.SchemaVersion)
+	}
+	if version > store.SchemaVersion {
+		return fmt.Errorf("the store %s: schema version %d is newer than binary schema version %d", path, version, store.SchemaVersion)
+	}
+	return nil
+}
+
 // ReadAnswers answers the latest answer of each role that has one.
 func ReadAnswers(ctx context.Context, storePath string) (map[string]Answer, error) {
 	s, err := store.OpenRead(ctx, storePath)
@@ -272,6 +289,9 @@ func ReadAnswers(ctx context.Context, storePath string) (map[string]Answer, erro
 		return nil, err
 	}
 	defer s.Close()
+	if err := checkSchemaVersion(s, storePath); err != nil {
+		return nil, err
+	}
 	out := map[string]Answer{}
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		for _, role := range []string{RoleDrain, RoleView} {
@@ -312,6 +332,9 @@ func readAnswer(ctx context.Context, storePath, id string) (*Answer, error) {
 		return nil, err
 	}
 	defer s.Close()
+	if err := checkSchemaVersion(s, storePath); err != nil {
+		return nil, err
+	}
 	var found *Answer
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		var payload []byte
@@ -526,10 +549,10 @@ func (rs *Restarter) Owing(ctx context.Context) (bool, error) {
 	if state.LatestRestarted == nil {
 		return false, nil
 	}
-	if state.LatestRestarted.ToDigest != "" {
-		return state.LatestRestarted.ToDigest == rs.Running.Digest, nil
+	if state.LatestRestarted.ToDigest == "" {
+		return false, fmt.Errorf("restart answer %s has no to_digest", state.LatestRestarted.RequestID)
 	}
-	return state.LatestRestarted.ToBuild == rs.Running.Line, nil
+	return state.LatestRestarted.ToDigest == rs.Running.Digest, nil
 }
 
 // Refuse answers a request refused after Settle said to replace, when the exec itself failed.

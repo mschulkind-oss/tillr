@@ -150,22 +150,8 @@ func (p *planner) retryCandidate(itemID, runID string) *RetryCandidate {
 			c.WorkerSession = &WorkerSession{RunID: writer, Workflow: d.Workflow, NodeIndex: d.NodeIndex, NodeBaseSHA: d.NodeBaseSHA, Attempt: d.Attempt, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA}
 		}
 	}
-	if held {
-		// Legacy obstacle holds recorded only a base; abandon kept their commit pinned.
-		if c.BaseSHA == "" {
-			c.BaseSHA = hold.BaseSHA
-		}
-		if c.HeadSHA == "" {
-			if raw, err := exec.Command("git", "-C", p.documentRoot, "rev-parse", "--verify", pinRef(runID)).Output(); err == nil {
-				c.HeadSHA = strings.TrimSpace(string(raw))
-			}
-		}
-		for _, name := range []string{ItemBaseSHAFile, BaseSHAFile} {
-			if raw, err := os.ReadFile(filepath.Join(RunDir(p.documentRoot, runID), name)); err == nil && strings.TrimSpace(string(raw)) != "" {
-				c.BaseSHA = strings.TrimSpace(string(raw))
-				break
-			}
-		}
+	if held && c.BaseSHA == "" {
+		c.BaseSHA = hold.BaseSHA
 	}
 	if c.BaseSHA != "" && c.HeadSHA != "" && c.BaseSHA != c.HeadSHA {
 		baseErr := exec.Command("git", "-C", p.documentRoot, "cat-file", "-e", c.BaseSHA+"^{commit}").Run()

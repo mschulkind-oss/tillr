@@ -1560,3 +1560,37 @@ func TestPiHelperFacesHelp(t *testing.T) {
 		}
 	}
 }
+
+func TestOlderSchemaVersionRefusedWithBothVersions(t *testing.T) {
+	dir := scratch(t, "older-schema")
+	path := filepath.Join(dir, "board.sqlite3")
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM schema_migrations WHERE version > 1`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	wantBinary := strconv.Itoa(store.SchemaVersion)
+	for _, args := range [][]string{
+		{"lanes", "--store", path},
+		{"status", "--store", path, "--run", "run-1"},
+		{"release", "--store", path, "--lane", "lane-1", "--reason", "done"},
+		{"copied-usage", "--store", path},
+	} {
+		cmd := exec.Command(bin, args...)
+		cmd.Env = append(os.Environ(), "BOARD_DB=", "XDG_STATE_HOME="+scratch(t, "state"))
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%v succeeded on schema version 1, want refusal", args)
+		}
+		if !strings.Contains(string(out), "1") || !strings.Contains(string(out), wantBinary) {
+			t.Fatalf("%v output %q does not name both versions (1 and %s)", args, string(out), wantBinary)
+		}
+	}
+}

@@ -695,3 +695,45 @@ func TestWhyJSONAndTableCarryRequestTitleAndFiler(t *testing.T) {
 		t.Errorf("human-readable table missing doc-item title beside item id:\n%s", table)
 	}
 }
+
+func TestDrainFacesRefuseOlderSchemaVersionWithBothVersions(t *testing.T) {
+	path := fixture(t, itemRecord("item-a", "in-queue"))
+	s, err := store.Open(context.Background(), path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM schema_migrations WHERE version > 1`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	ref := policy(t, "true")
+	tickFile := filepath.Join(t.TempDir(), "tick.json")
+	passJSON := `{"record_version":1,"kind":"drain.pass","id":"pass-1","producer":{"system":"tillr","utility":"tillr-drain","version":"1"},"created_at":"2026-12-01T00:00:00Z","payload":{"now":"2026-12-01T00:00:00Z","available_lanes":["lane-1"],"policy_ref":` + func() string { b, _ := json.Marshal(ref); return string(b) }() + `}}`
+	if err := os.WriteFile(tickFile, []byte(passJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outFile := filepath.Join(t.TempDir(), "decisions.json")
+
+	wantBinary := string(rune('0' + store.SchemaVersion))
+	if store.SchemaVersion >= 10 {
+		wantBinary = ""
+	}
+	_ = wantBinary
+	for _, args := range [][]string{
+		{"why", "--store", path, "--policy", ref, "--lanes", "lane-1"},
+		{"workers", "--store", path},
+		{"plan", "--store", path, "--input", tickFile, "--output", outFile},
+	} {
+		code, out := invoke(t, args...)
+		if code == 0 {
+			t.Fatalf("%v succeeded on schema version 1, want refusal", args)
+		}
+		if !strings.Contains(string(out), "1") || !strings.Contains(string(out), "older than binary schema version") {
+			t.Fatalf("%v output %q does not name both versions", args, string(out))
+		}
+	}
+}

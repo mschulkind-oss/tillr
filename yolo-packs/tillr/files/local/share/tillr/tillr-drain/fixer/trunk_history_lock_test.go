@@ -117,3 +117,13 @@ func TestReadTrunkHistoryAndTrunkAncestor(t *testing.T) {
 		t.Fatalf("TrunkAncestor(c2, c1) = (%v, %v)", ok, err)
 	}
 }
+
+func TestHistoryHolderDeadRejectsBarePID(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "land.lock")
+	if err := os.WriteFile(lockPath, []byte("99999999\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if HistoryHolderDead(lockPath) {
+		t.Fatal("HistoryHolderDead returned true for bare-PID non-JSON lock file")
+	}
+}

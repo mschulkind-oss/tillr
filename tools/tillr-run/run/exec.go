@@ -89,10 +89,7 @@ type Request struct {
 }
 
 func (r Request) effectiveNode() string {
-	if r.Node != "" {
-		return r.Node
-	}
-	return r.NodeID
+	return r.Node
 }
 
 // ExecOptions is what the face supplies that the request does not: where the lane root

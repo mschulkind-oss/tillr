@@ -166,10 +166,6 @@ func ReadShutBackends(r *store.Reader, at time.Time) (map[string]bool, error) {
 
 func ReadBackendWindows(r *store.Reader, at time.Time) (map[string]time.Time, error) {
 	rows, err := r.Query(`SELECT backend, reset_at FROM backend_windows WHERE reset_at > ?`, at.UnixMilli())
-	// A read-only planner can inspect stores created before windows were added.
-	if err != nil && strings.Contains(err.Error(), "no such table: backend_windows") {
-		return map[string]time.Time{}, nil
-	}
 	if err != nil {
 		return nil, err
 	}

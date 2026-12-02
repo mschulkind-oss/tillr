@@ -333,7 +333,7 @@ func TestWorkflowPlanningWithoutPolicy(t *testing.T) {
 	}
 }
 
-func TestWorkflowLegacyReadOnlyPlan(t *testing.T) {
+func TestWorkflowPlanRefusesMissingColumns(t *testing.T) {
 	f, l, _ := workflowLoopFixture(t, "")
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		if _, err := tx.Exec(`ALTER TABLE items DROP COLUMN workflow`); err != nil {
@@ -348,23 +348,9 @@ func TestWorkflowLegacyReadOnlyPlan(t *testing.T) {
 	}
 	defer s.Close()
 	err = s.ReadTx(context.Background(), func(r *store.Reader) error {
-		envs, err := Plan(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
-		if err != nil {
-			return err
-		}
-		var d Decision
-		if err := json.Unmarshal(envs[0].Payload, &d); err != nil {
-			return err
-		}
-		if d.RunRequest == nil || d.RunRequest.RunID != "run-item-a-a1" || d.Workflow != nil {
-			t.Fatalf("legacy decision %+v", d)
-		}
-		var n int
-		if err := r.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name='workflow'`).Scan(&n); err != nil {
-			return err
-		}
-		if n != 0 {
-			t.Fatal("read migrated store")
+		_, err := Plan(r, Pass{AvailableLanes: &l.cfg.Lanes}, l.cfg.Policy, &VantageQuestions{Root: f.root})
+		if err == nil {
+			t.Fatal("Plan succeeded on store missing workflow column, want error")
 		}
 		return nil
 	})

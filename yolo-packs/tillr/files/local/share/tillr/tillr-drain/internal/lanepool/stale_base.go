@@ -166,7 +166,7 @@ func RunBaseLacks(ctx context.Context, r *store.Reader, root, runID, trunk strin
 		err := r.QueryRow(`SELECT l.trunk_after, COALESCE(json_extract(e.payload, '$.base_ref'), '')
 			FROM landings l LEFT JOIN events e ON e.seq=l.event_seq AND e.kind='land.landing'
 			WHERE l.item_id=? AND l.result='landed' AND l.event_seq<? ORDER BY l.event_seq DESC LIMIT 1`, blocker, d.Seq).Scan(&landed, &ref)
-		if errors.Is(err, sql.ErrNoRows) || (err != nil && strings.Contains(err.Error(), "no such table")) {
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
