@@ -147,6 +147,7 @@
         "drain.process-cpu",
         "drain.profile-switched",
         "drain.quota-updated",
+        "drain.read-face-timing",
         "drain.red-cap",
         "drain.refusal",
         "drain.remote-roll-claimed",

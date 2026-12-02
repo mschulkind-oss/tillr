@@ -43,6 +43,7 @@ const (
 	TrunkFailureLinkedKind = storelog.TrunkFailureLinkedKind
 	HeavyFaultKind         = storelog.HeavyFaultKind
 	FastGateTimingKind     = storelog.FastGateTimingKind
+	ReadFaceTimingKind     = storelog.ReadFaceTimingKind
 	CandidateRegateKind    = storelog.CandidateRegateKind
 
 	BoundaryScopeRun        = storelog.BoundaryScopeRun

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
+	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
@@ -776,6 +777,61 @@ func (l *Loop) startCIWatchActor(ctx context.Context, _ *LoopResult) func() {
 	return func() {
 		cancel()
 		l.actors.SetCIWatchCancel(nil)
+		<-done
+	}
+}
+
+func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
+	actorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	l.actors.Ensure()
+	l.mu.Lock()
+	l.actors.ReadFaceTiming.Slot.Active = true
+	faces := l.actors.ReadFaceTiming.Faces
+	initialDelay := l.actors.ReadFaceTiming.InitialDelay
+	cycleInterval := l.actors.ReadFaceTiming.CycleInterval
+	ceiling := l.actors.ReadFaceTiming.Ceiling
+	timerFn := l.actors.ReadFaceTiming.Slot.Timer
+	executable := l.actors.ReadFaceTiming.Executable
+	stderrOut := l.actors.ReadFaceTiming.Stderr
+	onSample := l.actors.ReadFaceTiming.OnSample
+	l.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		defer func() {
+			l.mu.Lock()
+			l.actors.ReadFaceTiming.Slot.Active = false
+			l.mu.Unlock()
+		}()
+		if l.cfg.Store == "" {
+			<-actorCtx.Done()
+			return
+		}
+		readfacetiming.Run(actorCtx, readfacetiming.Config{
+			StorePath:     l.cfg.Store,
+			Root:          l.cfg.Root,
+			PolicyRef:     l.cfg.PolicyRef,
+			Faces:         faces,
+			InitialDelay:  initialDelay,
+			CycleInterval: cycleInterval,
+			Ceiling:       ceiling,
+			Now:           l.cfg.Now,
+			Timer:         timerFn,
+			Executable:    executable,
+			Stderr:        stderrOut,
+			OnSample: func(face string) {
+				l.actors.ReadFaceTiming.Slot.Runs.Add(1)
+				if onSample != nil {
+					onSample(face)
+				}
+			},
+		})
+	}()
+
+	return func() {
+		cancel()
 		<-done
 	}
 }

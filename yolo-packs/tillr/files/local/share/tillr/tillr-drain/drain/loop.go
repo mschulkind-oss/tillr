@@ -1387,6 +1387,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopTrunkProof := func() {}
 	stopGC := func() {}
 	stopCIWatch := func() {}
+	stopReadFaceTiming := func() {}
 	if !l.pollOnly && l.ownerMigrationItem == "" {
 		if err := l.seedActorCaches(ctx, &result); err != nil {
 			if stoppedByOperator(ctx, err) {
@@ -1404,6 +1405,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		stopGC = l.startGCActor(ctx, &result)
 		stopCIWatch = l.startCIWatchActor(ctx, &result)
+		stopReadFaceTiming = l.startReadFaceTimingActor(ctx)
 		stopStage = l.startStageCoordinator(ctx, &result)
 		stopLaunch = l.startLaunchCoordinator(ctx, &result)
 		stopExamine = l.startExamineCoordinator(ctx, &result)
@@ -1422,6 +1424,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 	stopTrunkProof()
 	stopGC()
 	stopCIWatch()
+	stopReadFaceTiming()
 	stopStage()
 	stopLaunch()
 	stopExamine()

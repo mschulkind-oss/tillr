@@ -1,0 +1,183 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestReadFaceTimingLoopActorWiring(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	bin := filepath.Join(dir, "tillr-drain")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho '{\"ok\":true}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	sampled := make(chan struct{}, 1)
+	l := &Loop{
+		cfg: LoopConfig{
+			Store: storePath,
+			Root:  dir,
+			Now:   time.Now,
+		},
+	}
+	l.actors.ReadFaceTiming.Executable = func() (string, error) { return bin, nil }
+	l.actors.ReadFaceTiming.Slot.Timer = func(d time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		return ch, func() {}
+	}
+	l.actors.ReadFaceTiming.OnSample = func(face string) {
+		select {
+		case sampled <- struct{}{}:
+		default:
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := l.startReadFaceTimingActor(ctx)
+	defer func() {
+		cancel()
+		stop()
+	}()
+
+	select {
+	case <-sampled:
+	case <-time.After(hangGuard):
+		t.Fatal("timed out waiting for loop read-face timing sample")
+	}
+	cancel()
+	stop()
+
+	if got := l.actors.ReadFaceTiming.Slot.Runs.Load(); got < 1 {
+		t.Fatalf("Runs = %d, want >= 1", got)
+	}
+
+	rs, err := store.OpenRead(context.Background(), storePath)
+	if err != nil {
+		t.Fatalf("open read: %v", err)
+	}
+	defer rs.Close()
+	var count int
+	var payload readfacetiming.Payload
+	err = rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT payload FROM events WHERE kind = ? AND object_type = 'read_face' AND object_id = 'drain.why'`, ReadFaceTimingKind)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			if err := rows.Scan(&raw); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+				return err
+			}
+			count++
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatalf("query events: %v", err)
+	}
+	if count == 0 {
+		t.Fatal("expected at least one drain.read-face-timing event")
+	}
+	if payload.Face != "drain.why" || payload.ExitCode != 0 || payload.OutputBytes == 0 {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+}
+
+func TestReadFaceTimingLoopShutdownKillsChildAndWritesNoEvent(t *testing.T) {
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "state.db")
+	s, err := store.Open(context.Background(), storePath, true)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
+
+	pidFile := filepath.Join(dir, "child.pid")
+	bin := filepath.Join(dir, "tillr-drain")
+	script := fmt.Sprintf("#!/bin/sh\nsleep 30 &\necho $! > %q\nwait\n", pidFile)
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l := &Loop{
+		cfg: LoopConfig{
+			Store: storePath,
+			Root:  dir,
+			Now:   time.Now,
+		},
+	}
+	l.actors.ReadFaceTiming.Executable = func() (string, error) { return bin, nil }
+	l.actors.ReadFaceTiming.Ceiling = 10 * time.Second
+	l.actors.ReadFaceTiming.Slot.Timer = func(d time.Duration) (<-chan time.Time, func()) {
+		ch := make(chan time.Time, 1)
+		ch <- time.Now()
+		return ch, func() {}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := l.startReadFaceTimingActor(ctx)
+
+	deadline := time.Now().Add(hangGuard)
+	var pid int
+	for time.Now().Before(deadline) {
+		if raw, err := os.ReadFile(pidFile); err == nil {
+			if p, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && p > 0 {
+				pid = p
+				break
+			}
+		}
+		runtime.Gosched()
+	}
+	if pid == 0 {
+		cancel()
+		stop()
+		t.Fatal("child process did not start")
+	}
+
+	cancel()
+	stop()
+
+	rs, err := store.OpenRead(context.Background(), storePath)
+	if err != nil {
+		t.Fatalf("open read: %v", err)
+	}
+	defer rs.Close()
+	var count int
+	if err := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind = ?`, ReadFaceTimingKind).Scan(&count)
+	}); err != nil {
+		t.Fatalf("query count: %v", err)
+	}
+	if count != 0 {
+		t.Fatalf("got %d events on shutdown, want 0", count)
+	}
+
+	waitForProcessDead(t, pid)
+}

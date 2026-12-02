@@ -2,6 +2,7 @@ package bgactors
 
 import (
 	"context"
+	"io"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -55,10 +56,11 @@ type State struct {
 	Active   atomic.Bool
 	PassWake chan struct{}
 
-	Sync       Slot
-	TrunkProof Slot
-	GC         Slot
-	CIWatch    Slot
+	Sync           Slot
+	TrunkProof     Slot
+	GC             Slot
+	CIWatch        Slot
+	ReadFaceTiming ReadFaceTimingState
 
 	ciWatchCancelMu sync.Mutex
 	ciWatchCancel   context.CancelFunc
@@ -97,6 +99,19 @@ func (s *State) Ensure() {
 	s.TrunkProof.Ensure()
 	s.GC.Ensure()
 	s.CIWatch.Ensure()
+	s.ReadFaceTiming.Slot.Ensure()
+}
+
+// ReadFaceTimingState holds the read-face timing actor's slot and optional test overrides.
+type ReadFaceTimingState struct {
+	Slot          Slot
+	Faces         []string
+	InitialDelay  time.Duration
+	CycleInterval time.Duration
+	Ceiling       time.Duration
+	Executable    func() (string, error)
+	Stderr        io.Writer
+	OnSample      func(face string)
 }
 
 // PassWakeChan returns the pass wake channel, initializing it if needed.

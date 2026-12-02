@@ -43,6 +43,8 @@ const (
 	HeavyFaultKind = "drain.heavy-fault"
 	// FastGateTimingKind records one measured ordinary fast-gate invocation.
 	FastGateTimingKind = "drain.fast-gate-timing"
+	// ReadFaceTimingKind records one measured read-face subprocess invocation.
+	ReadFaceTimingKind = "drain.read-face-timing"
 	// CandidateRegateKind records an operator's authorization to gate a refused
 	// candidate's same head again without a worker run.
 	CandidateRegateKind = "drain.candidate-regate"
@@ -88,6 +90,7 @@ func init() {
 		TrunkFailureLinkedKind,
 		HeavyFaultKind,
 		FastGateTimingKind,
+		ReadFaceTimingKind,
 		CandidateRegateKind,
 	} {
 		if err := event.Register(kind, drainmodel.Utility); err != nil {
