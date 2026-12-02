@@ -120,6 +120,7 @@
         "drain.lane-restored",
         "drain.loop-ended",
         "drain.loop-pass",
+        "drain.mechanic-action",
         "drain.missing-worktree-settled",
         "drain.no-change",
         "drain.no-change-closed",

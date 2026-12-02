@@ -5819,7 +5819,7 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 			return detail, nil, err
 		}
 	}
-	if fencePath == "" {
+	if fencePath == "" || l.isMechanicCandidate(ctx, candidate) {
 		return "", nil, nil
 	}
 	body, err := os.ReadFile(fencePath)
@@ -5863,6 +5863,24 @@ func (l *Loop) changeFenceEscapeAt(ctx context.Context, candidate Candidate, fen
 	}
 	return fmt.Sprintf("%s: %s is outside node write_scope (the scope file is %s)",
 		ScopeEscape, escaped[0], fencePath), escaped, nil
+}
+
+func (l *Loop) isMechanicCandidate(ctx context.Context, c Candidate) bool {
+	if c.Seat == item.SeatMechanic || (c.Request != nil && c.Request.Seat == item.SeatMechanic) {
+		return true
+	}
+	if c.Seat == "" && c.ItemID != "" && l.cfg.Store != "" {
+		if r, err := store.OpenRead(ctx, l.cfg.Store); err == nil {
+			defer r.Close()
+			var seat string
+			_ = r.ReadTx(ctx, func(rd *store.Reader) error {
+				_ = rd.QueryRow(`SELECT COALESCE(seat, '') FROM items WHERE item_id = ?`, c.ItemID).Scan(&seat)
+				return nil
+			})
+			return seat == item.SeatMechanic
+		}
+	}
+	return false
 }
 
 // fenceDiffBase skips landings already in a candidate that moved onto newer trunk.

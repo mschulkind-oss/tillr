@@ -127,6 +127,10 @@ func dispatch(args []string) int {
 		return loopFace(rest)
 	case "restart":
 		return restartFace(rest)
+	case "mechanic-logs":
+		return mechanicLogsFace(rest)
+	case "mechanic-suite":
+		return mechanicSuiteFace(rest)
 	case "keep":
 		return keep.Run(rest, os.Stdout, os.Stderr)
 	case "fork-gate":
@@ -906,7 +910,7 @@ func failLoopStartup(root string, at time.Time, err error) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, keep, fork-gate, loop-adapter or loop"
+const faceList = "probe-backend, workflow, why, workers, policy, profile, plan, once, split, retry, clear-fault, accept-rewrite, acknowledge-patch-move, push, ci-status, sweep-refs, dispose-ended, acquit, examine, set-aside, boundary, resume, scale, stop, restart, mechanic-logs, mechanic-suite, keep, fork-gate, loop-adapter or loop"
 
 func scaleFace(args []string) int {
 	fs := newFlagSet("scale")

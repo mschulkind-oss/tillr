@@ -937,7 +937,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if !l.nonLanding && effectiveAccess == "write" {
-		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, BlockConflict: d.BlockConflict}
+		seat := stage.Seat
+		if seat == "" {
+			seat = d.Seat
+		}
+		if seat == "" {
+			seat = rec.Seat
+		}
+		c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head, Seat: seat, BlockConflict: d.BlockConflict}
 		blocked := stage.Kind == "agent" && footer == "blocked" && parseObstacle(log).Problem == ""
 		// An inherited scope on an ordinary node no longer uses the legacy
 		// fence file, including for already dispatched runs.

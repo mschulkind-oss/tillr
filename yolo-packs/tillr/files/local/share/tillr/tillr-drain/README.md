@@ -95,6 +95,8 @@ tillr-drain once
 tillr-drain loop
 tillr-drain resume --run <run-id>
 tillr-drain push --root <repository>
+tillr-drain mechanic-logs --proof
+tillr-drain mechanic-suite --item <item-id> --module <module>
 ```
 
 `plan` is the read-only half an external caller composes against its own reporter. `loop`
@@ -1383,6 +1385,16 @@ line stating whether `cgroup v2` (`repair=400`, `proof=200`, `gate=100`, `worker
 is in force. Every worker, gate, replay,
 and trunk-proof child process is placed into its class at spawn and inherits it across
 all child processes.
+
+## Mechanic abilities
+
+```sh
+tillr drain mechanic-logs [--run <id>] [--item <id>] [--proof] [--check <id>] [--file <path>] [--after-byte <n>] [--max-bytes <n>]
+tillr drain mechanic-suite [--item <id>] [--mechanic-run-id <run-id>] [--commit <sha>] [--module <path>] [--check <pattern>]
+```
+
+- **`mechanic-logs`:** Provides read-only paged inspection (`--max-bytes <= 262144`, byte cursor `--after-byte`) over `<lane-root>/*/scratch/`, `<lane-root>/.rolling/logs/`, `.tillr/loop/run-*/`, and `.tillr/heavy/`. Each invocation records `drain.mechanic-action` (`ability: "inspect-logs"`), refusing out-of-bounds paths or `--max-bytes > 262144`. Where `CLONE_NEWNS` is active, sibling lane and heavy directories are bind-mounted `MS_RDONLY`, and `CompareRunObserved` convicts any cross-lane write.
+- **`mechanic-suite`:** Stages an isolated node worktree at `<lane-root>/<item-id>/nodes/suite-<seq>/worktree`, enforces the `3`-invocations-per-run cap, runs sharded tests with `GOMAXPROCS=1` / `-p 1` per shard and `repair` (`fixer-main-*`) vs `worker` cgroup/`nice` placement, never writes `gate.verdict` or `refs/tillr/green`, records `drain.mechanic-action` (`ability: "run-suite"`), and removes `suite-<seq>` on pass, fail, or cancellation.
 
 ### Adding a hold reason
 
