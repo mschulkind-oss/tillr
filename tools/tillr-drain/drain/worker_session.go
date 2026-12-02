@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -57,6 +58,26 @@ func workerSessionReason(s *WorkerSession, req *run.Request) string {
 		return ReasonSessionLost
 	}
 	if s.Backend != req.Backend || s.Route != req.Route() {
+		return "seat-changed"
+	}
+	if len(req.Command) > 0 {
+		body, err := os.ReadFile(filepath.Join(filepath.Dir(req.Command[0]), "pause-kind"))
+		if err == nil {
+			switch strings.TrimSpace(string(body)) {
+			case run.PauseAtGap, run.PauseWhereItStands:
+				return "resumed-worker"
+			}
+		}
+		return "cannot-resume"
+	}
+	return "cannot-resume"
+}
+
+func objectorSessionReason(c item.Conflict, req *run.Request) string {
+	if c.ObjectorSessionID == "" {
+		return "no-worker-session"
+	}
+	if req == nil || c.ObjectorBackend != req.Backend || c.ObjectorRoute != req.Route() {
 		return "seat-changed"
 	}
 	if len(req.Command) > 0 {
@@ -651,7 +672,7 @@ func (l *Loop) stageWorkerSession(d *Decision, spec *StageSpec) error {
 	// A landed lane was released and reset; a revert or squash-conflict return
 	// continues the conversation on the current trunk, not the now-stale checkout
 	// of the earlier candidate.
-	if d.Returned.Cause != RefusalReverted && d.Returned.Cause != RefusalConflict {
+	if d.Returned.Cause != RefusalReverted && d.Returned.Cause != RefusalConflict && !(d.ConflictID != "" && spec.KeptHeadSHA != "") {
 		spec.Continue = true
 		spec.BaseSHA = s.BaseSHA
 		if judgedCandidateReturn(*d) != nil || verifyBuildReturn(d.Returned) || verifyNoVerdictReturn(d.Returned) {

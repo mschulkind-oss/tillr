@@ -1194,7 +1194,7 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		return false, nil
 	}
 	if !l.nonLanding && isConflictAnswerNode(d, "answer") && stage.Kind == "agent" {
-		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead)
+		noNewCommit := head == base || head == nodeBase || (d.DesignContinuationHead != "" && head == d.DesignContinuationHead) || (d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" && head == d.BlockConflict.ObjectorHeadSHA)
 		if noNewCommit {
 			if d.BlockConflict.TriageVersion == "" && d.BlockConflict.BodyRef == "" && designNextActor(log) == "" && d.RunRequest != nil {
 				if outcome, handled := l.settleFiledRequestConflictNoCommit(ctx, d, *d.RunRequest, d.LaneID, head, base, log, l.cfg.Now().UTC()); handled {
@@ -1251,7 +1251,11 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 		}
 	}
 	if isConflictAnswerNode(d, "check") {
-		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, base, head, rec.RunID, outputErr)
+		checkBase := base
+		if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" {
+			checkBase = d.BlockConflict.ObjectorHeadSHA
+		}
+		verdict, verdictErr := l.validateConflictCheckVerdict(ctx, target, checkBase, head, rec.RunID, outputErr)
 		if verdictErr != nil {
 			if !rec.Resumed && d.RunRequest != nil {
 				var cErr error
@@ -1846,12 +1850,16 @@ func (l *Loop) settleConflictAnswerMechanical(ctx context.Context, d Decision, r
 	if err != nil {
 		return true, err
 	}
+	candBase := base
+	if d.BlockConflict != nil && d.BlockConflict.ObjectorHeadSHA != "" {
+		candBase = d.BlockConflict.ObjectorHeadSHA
+	}
 	cand := Candidate{
 		ItemID:        d.ItemID,
 		LaneID:        d.LaneID,
 		RunID:         rec.RunID,
 		Worktree:      target,
-		BaseSHA:       base,
+		BaseSHA:       candBase,
 		HeadSHA:       head,
 		Request:       d.RunRequest,
 		Seat:          d.Seat,

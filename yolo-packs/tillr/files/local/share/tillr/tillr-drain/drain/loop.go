@@ -2533,6 +2533,44 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 		if decision.DesignContinuationFrom != "" {
 			spec.SessionID = decision.DesignerSessionID
 			spec.DesignContinuationHead = decision.DesignContinuationHead
+		} else if decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && decision.BlockConflict.ObjectorHeadSHA != "" {
+			spec.KeptHeadSHA = decision.BlockConflict.ObjectorHeadSHA
+			spec.KeptItemBaseSHA = decision.BlockConflict.LastTakeInSHA
+			if spec.KeptItemBaseSHA == "" {
+				spec.KeptItemBaseSHA = mainSHA
+			}
+		} else if decision.ConflictID != "" && decision.BlockConflict == nil && l.cfg.Store != "" {
+			if conflict, ok, err := l.conflictForItem(ctx, request.ItemID); err != nil {
+				if holdErr := failStage("read answered conflict", err); holdErr != nil {
+					return nil, holdErr
+				}
+				continue
+			} else if ok && conflict.ObjectorHeadSHA != "" {
+				resumeHead := conflict.DesignBranchHeadSHA
+				if resumeHead == "" {
+					resumeHead = conflict.ObjectorHeadSHA
+				}
+				spec.KeptHeadSHA = resumeHead
+				if conflict.LastTakeInSHA != "" {
+					spec.KeptItemBaseSHA = conflict.LastTakeInSHA
+				}
+				if request.SessionTurn && conflict.ObjectorSessionID != "" {
+					spec.SessionID = conflict.ObjectorSessionID
+					laneDir := l.laneDirPath(decision.LaneID)
+					if mkErr := os.MkdirAll(laneDir, 0o755); mkErr != nil {
+						if holdErr := failStage("create item lane directory", mkErr); holdErr != nil {
+							return nil, holdErr
+						}
+						continue
+					}
+					if wErr := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte(conflict.ObjectorSessionID+"\n"), 0o644); wErr != nil {
+						if holdErr := failStage("restore objector session", wErr); holdErr != nil {
+							return nil, holdErr
+						}
+						continue
+					}
+				}
+			}
 		}
 		if err := l.stageWorkerSession(&decision, &spec); err != nil {
 			if holdErr := failStage("stage worker session", err); holdErr != nil {
@@ -3647,7 +3685,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			}
 		}
 	}
-	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead)) {
+	if (request.Backend != "command" && (footer == "blocked" || (contract && footer == "trunk-broken")) && (!contract || endingNote == "")) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion != "" && l.headOf(ctx, lane) == l.laneBase(lane)) || (decision.BlockConflict != nil && decision.BlockConflict.TriageVersion == "" && designNextActor(log) != "" && (l.headOf(ctx, lane) == l.settleBase(lane, mainSHA) || l.headOf(ctx, lane) == decision.DesignContinuationHead || (decision.BlockConflict.ObjectorHeadSHA != "" && l.headOf(ctx, lane) == decision.BlockConflict.ObjectorHeadSHA))) {
 		// A report from a run staged on a base that lacked what made the item ready is
 		// about the staging, which neither the design seat nor the owner can change.
 		if stale, err := l.staleBlockedReport(ctx, decision); err != nil {
@@ -3691,7 +3729,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	if err != nil {
 		return laneOutcome{err: &runPinError{Ref: pinRef(request.RunID), Err: fmt.Errorf("reading lane %s HEAD: %w", lane, err)}}
 	}
-	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead
+	noNewCommit := headSHA == baseSHA || headSHA == decision.DesignContinuationHead || (decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" && headSHA == decision.BlockConflict.ObjectorHeadSHA)
 	if decision.Returned != nil && decision.Returned.WorkerSession != nil && !verifyNoVerdictReturn(decision.Returned) && decision.Returned.Cause != RefusalPlanOutput {
 		previous := decision.Returned.WorkerSession.HeadSHA
 		// An evaluator can ask for evidence without asking for a code change.
@@ -4469,6 +4507,10 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			}
 		}
 		if candidate.BlockConflict != nil {
+			answerCand := candidate
+			if candidate.BlockConflict.ObjectorHeadSHA != "" {
+				answerCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
+			}
 			triage := candidate.BlockConflict.TriageVersion != ""
 			if !triage && candidate.BlockConflict.BodyRef == "" {
 				amendRaw, splitRaw := l.readRewriteAnswerFiles(candidate.LaneID, candidate.RunID)
@@ -4489,10 +4531,10 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			exists, answered := true, false
 			if !triage && ref == "" {
 				// A filed request has no item block to compare: a commit is the answer.
-				answered = candidate.HeadSHA != candidate.BaseSHA
+				answered = answerCand.HeadSHA != answerCand.BaseSHA
 			} else {
 				var err error
-				if exists, answered, err = l.designBlockAnswer(ctx, candidate, ref); err != nil {
+				if exists, answered, err = l.designBlockAnswer(ctx, answerCand, ref); err != nil {
 					return "", false, err
 				}
 			}
@@ -4530,6 +4572,18 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 			c.Status, c.WaitingOn = "owner", "owner"
 			c.Text += "\nDesign run " + candidate.RunID + " did not amend the blocked item block " + ref
 			return "", false, l.saveBlockConflict(ctx, c)
+		}
+		if candidate.BlockConflict != nil && candidate.BlockConflict.TriageVersion == "" && candidate.BlockConflict.ObjectorHeadSHA != "" {
+			if err := l.pinLane(ctx, candidate.LaneID, candidate.ItemID, candidate.RunID, candidate.HeadSHA); err != nil {
+				return "", false, err
+			}
+			branchCand := candidate
+			branchCand.BaseSHA = candidate.BlockConflict.ObjectorHeadSHA
+			if err := l.recordBlockAnswer(ctx, branchCand); err != nil {
+				return "", false, err
+			}
+			l.reportf("loop: recorded branch design answer for %s (%s)\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
+			return "", true, nil
 		}
 		if candidate.BlockConflict == nil {
 			var accepted bool
@@ -5684,6 +5738,13 @@ func (l *Loop) abandonFromBase(ctx context.Context, lane, runID, headSHA, base s
 					return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
 				}
 			}
+			return ""
+		}
+		retain, err := l.conflictRetainsItemBranch(ctx, runID)
+		if err != nil {
+			return l.retainUnpreserved(ctx, lane, runID, headSHA, err)
+		}
+		if retain {
 			return ""
 		}
 	}

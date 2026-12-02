@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -443,6 +444,9 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 		}
 	}
+	if c.WaitingOn == "design" && c.Status == "raised" && !IsGeneratedItem(c.ItemID) {
+		l.pinConflictObjectorLineage(ctx, d, &c)
+	}
 	l.reportf("loop: %s conflict %s waits on %s: %s\n", c.ItemID, c.ConflictID, c.WaitingOn, c.Text)
 	if err := l.saveBlockConflict(ctx, c); err != nil {
 		return err
@@ -717,8 +721,16 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 	// gate), so there is no document to read or sync for its answer.
 	var raw string
 	if file != "" {
+		showRef := l.trunkRef()
+		repoDir := l.cfg.Root
+		if candidate.BlockConflict != nil && candidate.BlockConflict.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+			showRef = candidate.HeadSHA
+			if candidate.Worktree != "" {
+				repoDir = candidate.Worktree
+			}
+		}
 		var err error
-		if raw, err = l.git(ctx, l.cfg.Root, "show", l.trunkRef()+":"+file); err != nil {
+		if raw, err = l.git(ctx, repoDir, "show", showRef+":"+file); err != nil {
 			return err
 		}
 	}
@@ -766,6 +778,10 @@ func (l *Loop) recordBlockAnswerThen(ctx context.Context, candidate Candidate, t
 				c = updated
 			}
 		} else {
+			if c.ObjectorHeadSHA != "" && candidate.HeadSHA != "" {
+				c.DesignRunID = candidate.RunID
+				c.DesignBranchHeadSHA = candidate.HeadSHA
+			}
 			c.Status, c.WaitingOn, c.AnswerHead, c.AnswerDetail = "answered", "build", candidate.HeadSHA, answerDetail
 			if err := item.RecordConflict(tx, c, l.cfg.Now().UTC()); err != nil {
 				return err
@@ -1123,4 +1139,75 @@ func (l *Loop) settleFiledRequestConflictNoCommit(ctx context.Context, decision 
 	default:
 		return laneOutcome{}, false
 	}
+}
+
+func (l *Loop) pinConflictObjectorLineage(ctx context.Context, d Decision, c *item.Conflict) {
+	if !l.nonLanding && d.LaneID != "" && l.cfg.LaneRoot != "" {
+		c.ObjectorHeadSHA = l.headOf(ctx, d.LaneID)
+	}
+	var lastTakeIn string
+	if d.LaneID != "" {
+		lastTakeIn = l.laneBase(d.LaneID)
+	}
+	if lastTakeIn == "" {
+		lastTakeIn = d.NodeBaseSHA
+	}
+	c.LastTakeInSHA = lastTakeIn
+	if d.RunRequest != nil {
+		c.ObjectorBackend = d.RunRequest.Backend
+		c.ObjectorRoute = d.RunRequest.Route()
+		if d.RunRequest.RunID != "" && l.cfg.Root != "" {
+			if id, err := ReadSessionID(RunDir(l.cfg.Root, d.RunRequest.RunID)); err == nil && id != "" {
+				c.ObjectorSessionID = id
+			}
+		}
+	}
+	if c.ObjectorSessionID == "" && d.LaneID != "" {
+		if id, err := ReadSessionID(l.laneDirPath(d.LaneID)); err == nil && id != "" {
+			c.ObjectorSessionID = id
+		}
+	}
+}
+
+func (l *Loop) conflictRetainsItemBranch(ctx context.Context, runID string) (bool, error) {
+	if l.cfg.Store == "" || runID == "" {
+		return false, nil
+	}
+	var retain bool
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		var raw []byte
+		err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item'
+ AND object_id = (SELECT object_id FROM events WHERE kind = ? AND object_type = 'item' AND json_extract(payload, '$.run_id') = ? ORDER BY seq DESC LIMIT 1)
+ ORDER BY seq DESC LIMIT 1`, item.ConflictKind, item.ConflictKind, runID).Scan(&raw)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var c item.Conflict
+		if err := json.Unmarshal(raw, &c); err != nil {
+			return err
+		}
+		retain = c.RunID == runID && c.Status == "raised" && c.WaitingOn == "design" && c.ObjectorHeadSHA != ""
+		return nil
+	})
+	return retain, err
+}
+
+func (l *Loop) conflictForItem(ctx context.Context, itemID string) (item.Conflict, bool, error) {
+	if l.cfg.Store == "" || itemID == "" {
+		return item.Conflict{}, false, nil
+	}
+	var c item.Conflict
+	var found bool
+	err := l.readStore(ctx, func(r *store.Reader) error {
+		m, err := item.ReadConflictsForItems(r, []string{itemID})
+		if err != nil {
+			return err
+		}
+		c, found = m[itemID]
+		return nil
+	})
+	return c, found, err
 }

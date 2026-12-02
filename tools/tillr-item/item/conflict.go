@@ -65,6 +65,16 @@ type Conflict struct {
 	CitedDecisionIDs    []string        `json:"cited_decision_ids,omitempty"`
 	CitedDecisions      []CitedDecision `json:"cited_decisions,omitempty"`
 	UnverifiedDecisions []string        `json:"unverified_decisions,omitempty"`
+
+	// Optional item-branch lineage fields for early design landing and session preservation.
+	ObjectorHeadSHA     string `json:"objector_head_sha,omitempty"`
+	LastTakeInSHA       string `json:"last_take_in_sha,omitempty"`
+	ObjectorSessionID   string `json:"objector_session_id,omitempty"`
+	ObjectorBackend     string `json:"objector_backend,omitempty"`
+	ObjectorRoute       string `json:"objector_route,omitempty"`
+	DesignBranchHeadSHA string `json:"design_branch_head_sha,omitempty"`
+	CutSHA              string `json:"cut_sha,omitempty"`
+	CutTrunkSHA         string `json:"cut_trunk_sha,omitempty"`
 }
 
 func init() {

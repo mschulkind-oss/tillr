@@ -1772,6 +1772,14 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					retainedGraph = true
 				}
 			}
+			if !retainedGraph && e == nil {
+				if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" && conflict.RunID != "" {
+					if orig := p.inputDecision(conflict.RunID); orig.Workflow != nil && orig.NodeIndex >= 0 && orig.NodeIndex < len(orig.Workflow.Stages) {
+						w, resumeNode, loadErr = orig.Workflow, orig.NodeIndex, nil
+						retainedGraph = true
+					}
+				}
+			}
 			var reused []string
 			reusedFrom := 0
 			if _, retrying := retries[item.ItemID]; retrying && !retainedGraph && w != nil && loadErr == nil && hasNodes {
@@ -1934,8 +1942,23 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 							}
 						}
 					}
-					if decision.RunRequest.SessionTurn && decision.Returned.WorkerSession.Workflow != nil {
+					if decision.RunRequest.SessionTurn && decision.Returned != nil && decision.Returned.WorkerSession != nil && decision.Returned.WorkerSession.Workflow != nil {
 						decision.NodeBaseSHA = decision.Returned.WorkerSession.NodeBaseSHA
+					}
+					if conflictWorkflow && decision.BlockConflict != nil && decision.BlockConflict.ObjectorHeadSHA != "" {
+						if decision.DesignContinuationHead != "" {
+							decision.NodeBaseSHA = decision.DesignContinuationHead
+						} else {
+							decision.NodeBaseSHA = decision.BlockConflict.ObjectorHeadSHA
+						}
+					} else if decision.ConflictID != "" && decision.BlockConflict == nil {
+						if conflict, ok := p.conflicts[item.ItemID]; ok && conflict.Status == "answered" && conflict.ObjectorHeadSHA != "" {
+							resumeHead := conflict.DesignBranchHeadSHA
+							if resumeHead == "" {
+								resumeHead = conflict.ObjectorHeadSHA
+							}
+							decision.NodeBaseSHA = resumeHead
+						}
 					}
 					if verifyBuildReturn(decision.Returned) || verifyNoVerdictReturn(decision.Returned) || pieceScopeReturn(decision.Returned) ||
 						(gateBuildReturn(decision.Returned) && !decision.RunRequest.SessionTurn) {
@@ -2316,6 +2339,9 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	}
 	if hasConflict && conflict.Status == "answered" && p.policy != nil {
 		attempt.backend = p.firstBackend(item)
+		if conflict.ObjectorHeadSHA != "" && conflict.ObjectorSessionID != "" && conflict.ObjectorBackend != "" && policyHasBackend(p.policy, conflict.ObjectorBackend) {
+			attempt.backend = conflict.ObjectorBackend
+		}
 		attempt.infrastructureFailure = false
 		decision.ConflictID = conflict.ConflictID
 	}
@@ -2562,8 +2588,12 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			}
 			decision.Returned = returned
 			decision.Reason = ReasonReturned
-			decision.WorkerSessionReason = workerSessionReason(returned.WorkerSession, decision.RunRequest)
-			if returned.WorkerSession != nil && lane != returned.WorkerSession.LaneID {
+			if decision.ConflictID != "" && conflict.ObjectorHeadSHA != "" {
+				decision.WorkerSessionReason = objectorSessionReason(conflict, decision.RunRequest)
+			} else {
+				decision.WorkerSessionReason = workerSessionReason(returned.WorkerSession, decision.RunRequest)
+			}
+			if returned.WorkerSession != nil && lane != returned.WorkerSession.LaneID && !(decision.ConflictID != "" && conflict.ObjectorHeadSHA != "") {
 				decision.WorkerSessionReason = "lane-unavailable"
 			}
 			if decision.WorkerSessionReason == ReasonSessionLost {
@@ -2583,6 +2613,16 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			if returned != nil && answeredObstacle != nil && decision.WorkerSessionReason == "resumed-worker" {
 				decision.RunRequest.SessionTurn = true
 				decision.RunRequest.ResumePrompt = conflict.Text
+			} else if conflict.ObjectorHeadSHA != "" {
+				reason := objectorSessionReason(conflict, decision.RunRequest)
+				decision.WorkerSessionReason = reason
+				if reason == "resumed-worker" {
+					decision.RunRequest.SessionTurn = true
+					decision.RunRequest.ResumePrompt = conflict.Text
+				} else {
+					decision.RunRequest.SessionTurn = false
+					decision.RunRequest.ResumePrompt = ""
+				}
 			}
 		}
 	}
