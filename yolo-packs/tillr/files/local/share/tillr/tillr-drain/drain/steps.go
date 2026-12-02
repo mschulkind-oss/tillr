@@ -99,6 +99,11 @@ type ProcessSteps struct {
 	BackendsDir string
 	// Now is the injected clock `run exec` stamps the claim with.
 	Now func() time.Time
+	// TraceWriter receives forwarded SQLite/Git trace lines from child processes.
+	// Nil defaults to os.Stderr.
+	TraceWriter io.Writer
+	// ClassifyCheck overrides the check-result classifier for this ProcessSteps.
+	ClassifyCheck func(checkresult.Observation) checkresult.Result
 	// GateProgram, LandProgram and VerdictProgram are the programs the loop runs, each in
 	// the directory its judgment is about: the gate in the lane worktree, land and verdict
 	// in the root.
@@ -119,6 +124,27 @@ type ProcessSteps struct {
 	FixerGateProgram string
 	priority         *ProcessPriority
 	selfExe          string
+}
+
+func (s *ProcessSteps) traceWriter() io.Writer {
+	if s != nil && s.TraceWriter != nil {
+		return s.TraceWriter
+	}
+	return os.Stderr
+}
+
+func (s *ProcessSteps) classifyCtx(ctx context.Context) context.Context {
+	if s != nil && s.ClassifyCheck != nil {
+		return withClassifyCheck(ctx, s.ClassifyCheck)
+	}
+	return ctx
+}
+
+func (s *ProcessSteps) classify(ctx context.Context, obs checkresult.Observation) checkresult.Result {
+	if s != nil && s.ClassifyCheck != nil {
+		return s.ClassifyCheck(obs)
+	}
+	return classifyCheckFromContext(ctx, obs)
 }
 
 // candidateArgs is the candidate as the three programs read it: one flag per field, so a
@@ -541,11 +567,18 @@ func (s *ProcessSteps) hasDetachedGate(candidate Candidate) (live bool, done boo
 }
 
 func detachedGateSettled(candidate Candidate, done detachedGateDone) bool {
+	return detachedGateSettledWith(candidate, done, nil)
+}
+
+func detachedGateSettledWith(candidate Candidate, done detachedGateDone, classify func(checkresult.Observation) checkresult.Result) bool {
 	if done.NotStarted || done.Interrupted || done.ExitCode < 0 || done.ExitCode == record.ExitUsage {
 		return false
 	}
+	if classify == nil {
+		classify = classifyCheck
+	}
 	code := done.ExitCode
-	outcome := classifyCheck(checkresult.Observation{
+	outcome := classify(checkresult.Observation{
 		Commit:   candidate.HeadSHA,
 		Worktree: candidate.Worktree,
 		Source:   checkresult.JudgingProgram,
@@ -919,7 +952,7 @@ func (s *ProcessSteps) finishDetachedGate(ctx context.Context, candidate Candida
 	}
 
 	code := done.ExitCode
-	classified := classifyCheck(checkresult.Observation{
+	classified := s.classify(ctx, checkresult.Observation{
 		Commit:   candidate.HeadSHA,
 		Worktree: candidate.Worktree,
 		Source:   checkresult.JudgingProgram,
@@ -1535,7 +1568,7 @@ func (s *ProcessSteps) programWithEnv(ctx context.Context, step, dir, program st
 	cmd.Stderr = &stderr
 	if os.Getenv("TILLR_SQLITE_TRACE") == "1" {
 		// The tail keeps what the step said; its trace goes where every other trace is.
-		traces := &sqliteTraceForwarder{Output: os.Stderr}
+		traces := &sqliteTraceForwarder{Output: s.traceWriter()}
 		cmd.Stderr = io.MultiWriter(&stderr, traces)
 		defer traces.Flush()
 	}
@@ -1751,7 +1784,7 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 				if check.CheckID == "" {
 					continue
 				}
-				if classifyCheck(checkresult.Observation{
+				if s.classify(context.Background(), checkresult.Observation{
 					Check:    check.CheckID,
 					Commit:   candidate.HeadSHA,
 					Worktree: candidate.Worktree,
@@ -1803,7 +1836,7 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 				if check.CheckID == "" {
 					continue
 				}
-				if classifyCheck(checkresult.Observation{
+				if s.classify(context.Background(), checkresult.Observation{
 					Check:    check.CheckID,
 					Commit:   candidate.HeadSHA,
 					Worktree: candidate.Worktree,
@@ -1815,7 +1848,7 @@ func (s *ProcessSteps) gateFailureContextChecked(candidate Candidate, requireRec
 			}
 		}
 		spansPath := filepath.Join(runDir, GateSpansFile)
-		remaining, remainingWatches, err := readMatchingSpans(spansPath, checkresult.Fail, "", nil)
+		remaining, remainingWatches, err := readMatchingSpansWithClassifier(spansPath, checkresult.Fail, "", nil, s.ClassifyCheck)
 		if err != nil {
 			if !os.IsNotExist(err) {
 				return nil, nil, nil, Externalf("unreadable gate spans %s: %v", spansPath, err)
@@ -2049,7 +2082,7 @@ func (s *ProcessSteps) Replay(ctx context.Context, candidate Candidate, rev stri
 				check, shortSHA(rev), runErr, stderr.String())
 		}
 		code := cmd.ProcessState.ExitCode()
-		classified := classifyCheck(checkresult.Observation{
+		classified := s.classify(ctx, checkresult.Observation{
 			Check:    check,
 			Commit:   rev,
 			Worktree: dir,
@@ -2328,12 +2361,12 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	}
 	var notStarted *heavyCommandNotStarted
 	if cmd.ProcessState == nil || errors.As(runErr, &notStarted) {
-		_ = classifyCheck(checkresult.Observation{Source: checkresult.JudgingProgram})
+		_ = s.classify(ctx, checkresult.Observation{Source: checkresult.JudgingProgram})
 		return RollingOutcome{Known: false, ExitCode: -1,
 			Detail: fmt.Sprintf("rolling program did not start: %v: %s", runErr, stderr.String())}, nil
 	}
 	exitNum := cmd.ProcessState.ExitCode()
-	classified := classifyCheck(checkresult.Observation{Source: checkresult.JudgingProgram, ExitCode: &exitNum})
+	classified := s.classify(ctx, checkresult.Observation{Source: checkresult.JudgingProgram, ExitCode: &exitNum})
 	coverage := readRollingCoverage(spans)
 	var declared map[string][]string
 	if classified.Outcome == checkresult.Fail || (classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled) {
@@ -2346,14 +2379,14 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	case classified.Outcome == checkresult.Pass:
 		return RollingOutcome{Green: true, Known: true, ExitCode: exitNum, Coverage: coverage}, nil
 	case classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled:
-		stalled, watches, err := readSpansWithWatches(spans, "STALLED", declared)
+		stalled, watches, err := readMatchingSpansWithClassifier(spans, checkresult.Unknown, checkresult.DetailStalled, declared, s.ClassifyCheck)
 		if err != nil {
 			return RollingOutcome{Known: false, ExitCode: exitNum, Detail: err.Error() + "; " + stderr.String(), Coverage: coverage}, nil
 		}
 		return RollingOutcome{Stalled: len(stalled) > 0, Known: false, ExitCode: exitNum,
 			FailingChecks: stalled, CheckWatches: watches, Coverage: coverage, Detail: stderr.String()}, nil
 	case classified.Outcome == checkresult.Fail:
-		failing, watches, err := readSpansWithWatches(spans, "FAIL", declared)
+		failing, watches, err := readMatchingSpansWithClassifier(spans, checkresult.Fail, "", declared, s.ClassifyCheck)
 		if err != nil {
 			return RollingOutcome{Known: false, ExitCode: exitNum, Detail: err.Error() + "; " + stderr.String(), Coverage: coverage}, nil
 		}

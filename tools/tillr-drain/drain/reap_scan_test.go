@@ -3,6 +3,7 @@ package drain
 import (
 	"context"
 	"os/exec"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -49,11 +50,13 @@ func TestAPassReapsDeadClaimsFromOneScanOutsideTheWriter(t *testing.T) {
 		}
 		return appendEffect(tx, examinationOwnerKind, id, &dead, l.cfg.Now())
 	})
-	before := procScans.Load()
+	var scans atomic.Int64
+	l.cfg.ProcScans = &scans
+	before := scans.Load()
 	if _, _, err := l.passPlans(context.Background(), l.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if n := procScans.Load() - before; n != 1 {
+	if n := scans.Load() - before; n != 1 {
 		t.Fatalf("a pass scanned the process table %d time(s), want 1", n)
 	}
 	var state string
@@ -64,11 +67,11 @@ func TestAPassReapsDeadClaimsFromOneScanOutsideTheWriter(t *testing.T) {
 		t.Fatal("the dead examiner's lease was not released")
 	}
 	// Inside the writer, the reap only reads the evidence it was handed.
-	before = procScans.Load()
+	before = scans.Load()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		return l.reapDeadLoopRuns(context.Background(), tx, l.cfg.Now(), reapEvidence{Dead: map[LoopOwner]bool{dead: true}, Live: map[string]bool{}})
 	})
-	if n := procScans.Load() - before; n != 0 {
+	if n := scans.Load() - before; n != 0 {
 		t.Fatalf("the reap scanned the process table %d time(s) inside the writer", n)
 	}
 }

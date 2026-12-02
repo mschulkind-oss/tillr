@@ -82,6 +82,7 @@ var (
 	HeavyDirectory                    = heavyrun.HeavyDirectory
 	LoadHeavyProgress                 = heavyrun.LoadHeavyProgress
 	ReadHeavyReplay                   = heavyrun.ReadHeavyReplay
+	ReadHeavyReplayWith               = heavyrun.ReadHeavyReplayWith
 	PublishHeavy                      = heavyrun.PublishHeavy
 	PrepareHeavyTree                  = heavyrun.PrepareHeavyTree
 	FinishHeavyTree                   = heavyrun.FinishHeavyTree

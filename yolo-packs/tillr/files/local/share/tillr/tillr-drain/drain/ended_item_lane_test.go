@@ -491,10 +491,9 @@ func TestReclaimEndedItemLanesSkipsPendingFoldAndTempSorts(t *testing.T) {
 	}
 
 	var recorded []recordedSQLQuery
-	endedLaneQueryHook = func(query string, args []any) {
+	l.cfg.EndedLaneQuery = func(query string, args []any) {
 		recorded = append(recorded, recordedSQLQuery{query: query, args: args})
 	}
-	t.Cleanup(func() { endedLaneQueryHook = nil })
 
 	// 1. Idle lane belongs to active item-a (in-queue): must skip readPending.
 	before := pendingFolds.Load()

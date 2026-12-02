@@ -74,6 +74,10 @@ type OwnerInstall struct {
 	origIndex []byte
 	indexed   bool
 	oldIdx    map[string]entry
+
+	// BeforeLastRead is an optional per-instance test seam run immediately before the
+	// last read in Finish. When non-nil, it supersedes OwnerHooks.BeforeLastRead.
+	BeforeLastRead func()
 }
 
 // InstallFailure is an install that failed for a reason other than the owner's change. Fault is
@@ -911,7 +915,9 @@ func (in *OwnerInstall) Finish() []string {
 	if in == nil {
 		return nil
 	}
-	if OwnerHooks.BeforeLastRead != nil {
+	if in.BeforeLastRead != nil {
+		in.BeforeLastRead()
+	} else if OwnerHooks.BeforeLastRead != nil {
 		OwnerHooks.BeforeLastRead()
 	}
 	saved := in.changedNodes()

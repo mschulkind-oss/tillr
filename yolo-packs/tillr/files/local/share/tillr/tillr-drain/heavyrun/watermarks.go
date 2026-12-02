@@ -126,7 +126,7 @@ func SaveWatermarkCheck(ctx context.Context, check HeavyCheck) error {
 	if ws == nil || check.CheckID == "" {
 		return nil
 	}
-	classified := ClassifyCheck(checkresult.Observation{
+	classified := classifyCheckCtx(ctx, checkresult.Observation{
 		Check:  check.CheckID,
 		Source: checkresult.HeavyCheckWord,
 		Word:   check.Result,
@@ -187,7 +187,7 @@ func (r HeavyRunner) RecordCheckProof(ctx context.Context, commit string, checks
 		if check.CheckID == "" {
 			continue
 		}
-		classified := ClassifyCheck(checkresult.Observation{
+		classified := classifyCheckCtx(ctx, checkresult.Observation{
 			Check:  check.CheckID,
 			Source: checkresult.HeavyCheckWord,
 			Word:   check.Result,

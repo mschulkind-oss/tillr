@@ -466,7 +466,9 @@ func TestAnApplicationFoldsPendingHistoryWithoutBlockingAnotherWriter(t *testing
 	defer writer.Close()
 	var contentionErr error
 	foldsUnderWrite := 0
-	pendingHistoryFoldHook = func() {
+	folds := 0
+	l.cfg.PendingHistoryFoldHook = func() {
+		folds++
 		if store.HoldsWrite() {
 			foldsUnderWrite++
 		}
@@ -484,16 +486,14 @@ func TestAnApplicationFoldsPendingHistoryWithoutBlockingAnotherWriter(t *testing
 			contentionErr = err
 		}
 	}
-	t.Cleanup(func() { pendingHistoryFoldHook = nil })
-	before := pendingFolds.Load()
 	if ok, _, err := l.applyPlan(context.Background(), p, base, l.cfg.Now()); err != nil || !ok {
 		t.Fatalf("dispatch claim: %v %v", ok, err)
 	}
 	if contentionErr != nil || foldsUnderWrite != 0 {
 		t.Fatalf("writer could not commit during the paused fold: %v; folds under write: %d", contentionErr, foldsUnderWrite)
 	}
-	if n := pendingFolds.Load() - before; n != 1 {
-		t.Fatalf("application folded pending history %d times, want one read-phase fold", n)
+	if folds != 1 {
+		t.Fatalf("application folded pending history %d times, want one read-phase fold", folds)
 	}
 }
 
@@ -512,19 +512,19 @@ func TestAnApplicationThreadsPendingHistoryToParallelAvailability(t *testing.T) 
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	unsavedApplicationOutcome(t, f, l)
 	underWrite := 0
-	pendingHistoryFoldHook = func() {
+	folds := 0
+	l.cfg.PendingHistoryFoldHook = func() {
+		folds++
 		if store.HoldsWrite() {
 			underWrite++
 		}
 	}
-	t.Cleanup(func() { pendingHistoryFoldHook = nil })
-	before := pendingFolds.Load()
 	ok, work, err := l.applyPlan(context.Background(), p, base, l.cfg.Now())
 	if err != nil || !ok || work == nil || len(work.Decision.Parallel) == 0 {
 		t.Fatalf("parallel claim: %v %+v %v", ok, work, err)
 	}
-	if n := pendingFolds.Load() - before; n != 1 || underWrite != 0 {
-		t.Fatalf("parallel claim folded history %d times, %d under write; want one outside write", n, underWrite)
+	if folds != 1 || underWrite != 0 {
+		t.Fatalf("parallel claim folded history %d times, %d under write; want one outside write", folds, underWrite)
 	}
 }
 
@@ -591,22 +591,25 @@ func TestAnApplicationSkipsStalePendingHistory(t *testing.T) {
 					return appendEffect(tx, dispatchStartedKind, r.RunID, pendingWork{Decision: d, BaseSHA: base}, l.cfg.Now())
 				})
 			}
-			if phase == "fold" {
-				pendingHistoryFoldHook = compete
-			} else {
-				writeGatheredHooks.Record = func(string) { compete() }
+			folds := 0
+			l.cfg.PendingHistoryFoldHook = func() {
+				folds++
+				if phase == "fold" {
+					compete()
+				}
 			}
-			t.Cleanup(func() { pendingHistoryFoldHook = nil; writeGatheredHooks.Record = nil })
-			before := pendingFolds.Load()
+			if phase != "fold" {
+				l.cfg.GatheredHooks.Record = func(string) { compete() }
+			}
 			generation := ""
 			ok, work, err := l.applyPlanRecorded(context.Background(), p, &base, l.cfg.Now(), &generation)
 			if err != nil || ok || work != nil || generation != "" || !changed {
 				t.Fatalf("stale claim: applied=%v work=%+v generation=%q changed=%v err=%v", ok, work, generation, changed, err)
 			}
-			if n := pendingFolds.Load() - before; n != 1 {
-				t.Fatalf("stale application refolded history %d times", n)
+			if folds != 1 {
+				t.Fatalf("stale application refolded history %d times", folds)
 			}
-			pendingHistoryFoldHook, writeGatheredHooks.Record = nil, nil
+			l.cfg.PendingHistoryFoldHook, l.cfg.GatheredHooks.Record = nil, nil
 			fixtureWrite(t, f, func(tx *store.Tx) error {
 				var claimed int
 				if err := tx.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id=?`, dispatchStartedKind, p.decision.RunRequest.RunID).Scan(&claimed); err != nil {

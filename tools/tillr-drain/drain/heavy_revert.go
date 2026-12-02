@@ -772,7 +772,7 @@ func (l *Loop) judgeRequired(ctx context.Context, candidate *Candidate) (string,
 			l.reportf("loop: %s required check %s gave no verdict: %v\n", candidate.ItemID, id, err)
 			continue
 		}
-		classified := classifyCheck(checkresult.Observation{
+		classified := classifyCheckFromContext(ctx, checkresult.Observation{
 			Check:    id,
 			Commit:   candidate.HeadSHA,
 			Worktree: candidate.Worktree,

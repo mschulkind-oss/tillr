@@ -45,6 +45,36 @@ func SetSQLiteTraceSlowSpan(wait time.Duration) (func(), error) {
 	return func() { sqliteTraceSlowSpan.Store(previous) }, nil
 }
 
+var (
+	sqliteTraceSinkOverrideMu sync.RWMutex
+	sqliteTraceSinkOverride   io.Writer
+)
+
+// SetSQLiteTraceSink configures where new traced operations write their records.
+// Nil restores the default os.Stderr sink. The returned function restores the
+// previous sink.
+func SetSQLiteTraceSink(w io.Writer) func() {
+	sqliteTraceSinkOverrideMu.Lock()
+	previous := sqliteTraceSinkOverride
+	sqliteTraceSinkOverride = w
+	sqliteTraceSinkOverrideMu.Unlock()
+	return func() {
+		sqliteTraceSinkOverrideMu.Lock()
+		sqliteTraceSinkOverride = previous
+		sqliteTraceSinkOverrideMu.Unlock()
+	}
+}
+
+func currentSQLiteTraceSink() io.Writer {
+	sqliteTraceSinkOverrideMu.RLock()
+	w := sqliteTraceSinkOverride
+	sqliteTraceSinkOverrideMu.RUnlock()
+	if w != nil {
+		return w
+	}
+	return os.Stderr
+}
+
 var sqliteTrace = newSQLiteTraceObserver(sqliteTraceQueueLimit)
 var writerSequence atomic.Uint64
 
@@ -182,7 +212,7 @@ func startSQLiteTrace(path, operation string) *sqliteTraceSpan {
 		go o.deliver()
 		go o.sample()
 	})
-	sink := io.Writer(os.Stderr)
+	sink := currentSQLiteTraceSink()
 	o.mu.Lock()
 	if len(o.active) == sqliteTraceActiveLimit {
 		o.mu.Unlock()

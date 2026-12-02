@@ -33,11 +33,8 @@ func TestAChildKilledByTheGroupSignalIsTheOperatorsStopOnceTheContextIsCanceled(
 // Without a following cancellation the signal was aimed at the child alone, and a
 // failure, a plain error and a nil error are never the operator's stop.
 func TestAChildKilledAloneAndOrdinaryErrorsAreNotTheOperatorsStop(t *testing.T) {
-	old := signalGrace
-	signalGrace = 10 * time.Millisecond
-	defer func() { signalGrace = old }()
 	childErr := exec.Command("sh", "-c", "kill -TERM $$").Run()
-	if stoppedByOperator(context.Background(), childErr) {
+	if stoppedByOperatorWithGrace(context.Background(), childErr, 10*time.Millisecond) {
 		t.Fatal("a child killed alone was taken for the operator's stop")
 	}
 	if stoppedByOperator(context.Background(), errors.New("store would not open")) {

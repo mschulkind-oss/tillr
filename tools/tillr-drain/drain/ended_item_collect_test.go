@@ -368,13 +368,12 @@ func TestCollectUnremovableDirectoryReportedAndDeletedOnLaterPass(t *testing.T) 
 
 	scratchRoot := filepath.Join(itemDir, "scratch")
 	failErr := errors.New("simulated busy directory")
-	removeEndedDirHook = func(path string) error {
+	l.cfg.RemoveEndedDir = func(path string) error {
 		if path == scratchRoot {
 			return failErr
 		}
 		return nil
 	}
-	t.Cleanup(func() { removeEndedDirHook = nil })
 
 	// Pass 1: worktree is removed, scratch removal fails, is left in place, and is reported.
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
@@ -404,7 +403,7 @@ func TestCollectUnremovableDirectoryReportedAndDeletedOnLaterPass(t *testing.T) 
 	})
 
 	// Pass 2: clear the failure and verify the later pass deletes scratch and the idle lane row.
-	removeEndedDirHook = nil
+	l.cfg.RemoveEndedDir = nil
 	if err := l.reclaimEndedItemLanes(ctx); err != nil {
 		t.Fatalf("pass 2 reclaimEndedItemLanes: %v", err)
 	}

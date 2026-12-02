@@ -27,6 +27,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
+	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/restart"
@@ -34,6 +35,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/notify"
@@ -537,6 +539,22 @@ type LoopConfig struct {
 	// when a trunk landing changes .tillr.toml or the compliance directory.
 	reviewBooks       []reviewrules.Rulebook
 	reviewBooksLoaded bool
+
+	// Per-instance test seams (nil in production).
+	RemoveEndedDir         func(path string) error
+	EndedLaneQuery         func(query string, args []any)
+	GatheredHooks          runhistory.GatheredHooks
+	PendingHistoryFoldHook func()
+	RepeatReading          func()
+	ClassifyCheck          func(checkresult.Observation) checkresult.Result
+	ProcScans              *atomic.Int64
+}
+
+func (l *Loop) classifyCtx(ctx context.Context) context.Context {
+	if l != nil && l.cfg.ClassifyCheck != nil {
+		return withClassifyCheck(ctx, l.cfg.ClassifyCheck)
+	}
+	return ctx
 }
 
 // LoopResult is what the loop did and why it stopped.
@@ -1878,9 +1896,9 @@ func operatorStopped(ctx context.Context) bool {
 	return ctx.Err() != nil && !errors.Is(context.Cause(ctx), errHeartbeatFailed)
 }
 
-// signalGrace is how long an error that reads as a child killed by SIGINT or SIGTERM waits
-// for the loop's own context to be canceled before it is reported as a fault.
-var signalGrace = 5 * time.Second
+// defaultSignalGrace is how long an error that reads as a child killed by SIGINT or SIGTERM
+// waits for the loop's own context to be canceled before it is reported as a fault.
+const defaultSignalGrace = 5 * time.Second
 
 // stoppedByOperator answers whether err is the operator's stop. A terminal or supervisor
 // signal goes to the loop's whole process group, so a child the loop is running (a `git
@@ -1890,13 +1908,17 @@ var signalGrace = 5 * time.Second
 // ctx to be canceled. If it never is, the signal was aimed at the child alone and the error
 // is a fault after all.
 func stoppedByOperator(ctx context.Context, err error) bool {
+	return stoppedByOperatorWithGrace(ctx, err, defaultSignalGrace)
+}
+
+func stoppedByOperatorWithGrace(ctx context.Context, err error, grace time.Duration) bool {
 	if operatorStopped(ctx) || errors.Is(err, errStopRequested) {
 		return true
 	}
 	if err == nil || !diedOfStopSignal(err) {
 		return false
 	}
-	timer := time.NewTimer(signalGrace)
+	timer := time.NewTimer(grace)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():

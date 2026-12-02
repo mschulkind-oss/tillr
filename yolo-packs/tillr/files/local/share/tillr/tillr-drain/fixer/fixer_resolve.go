@@ -172,7 +172,7 @@ func ReadCheckProofs(ctx context.Context, root string) ([]CheckProof, error) {
 	if green.Commit != "" && !green.ProvedAt.IsZero() && green.Passed != nil {
 		at := map[string]time.Time{}
 		for _, id := range green.Passed {
-			if ClassifyCheck(checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: "pass"}).Outcome == checkresult.Pass {
+			if classifyCheckCtx(ctx, checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: "pass"}).Outcome == checkresult.Pass {
 				at[id] = green.ProvedAt
 			}
 		}
@@ -182,7 +182,7 @@ func ReadCheckProofs(ctx context.Context, root string) ([]CheckProof, error) {
 	if err != nil {
 		return nil, err
 	}
-	progress, err := ReadProgressCheckProof(dir, "")
+	progress, err := ReadProgressCheckProofContext(ctx, dir, "")
 	if err != nil {
 		return nil, err
 	}
@@ -195,6 +195,11 @@ func ReadCheckProofs(ctx context.Context, root string) ([]CheckProof, error) {
 // ReadProgressCheckProof reads the tip run's passes. When rev is set, ignore progress
 // made on any other commit, including when native and legacy checks report different tips.
 func ReadProgressCheckProof(dir, rev string) (CheckProof, error) {
+	return ReadProgressCheckProofContext(context.Background(), dir, rev)
+}
+
+// ReadProgressCheckProofContext is ReadProgressCheckProof with context for classifier overrides.
+func ReadProgressCheckProofContext(ctx context.Context, dir, rev string) (CheckProof, error) {
 	tip, at := "", map[string]time.Time{}
 	add := func(sha, id string, when time.Time) {
 		if sha == "" || when.IsZero() || (rev != "" && sha != rev) || (tip != "" && sha != tip) {
@@ -211,7 +216,7 @@ func ReadProgressCheckProof(dir, rev string) (CheckProof, error) {
 			return CheckProof{}, err
 		}
 		for id, check := range progress.Checks {
-			if ClassifyCheck(checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: check.Result}).Outcome == checkresult.Pass {
+			if classifyCheckCtx(ctx, checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: check.Result}).Outcome == checkresult.Pass {
 				add(progress.TipSHA, id, progress.PassedAt[id])
 			}
 		}
@@ -230,7 +235,7 @@ func ReadProgressCheckProof(dir, rev string) (CheckProof, error) {
 		}
 		for id, check := range legacy.Checks {
 			if when, err := time.Parse(time.RFC3339, check.ProvedAt); err == nil &&
-				ClassifyCheck(checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: "pass"}).Outcome == checkresult.Pass {
+				classifyCheckCtx(ctx, checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: "pass"}).Outcome == checkresult.Pass {
 				add(legacy.TipSHA, id, when)
 			}
 		}

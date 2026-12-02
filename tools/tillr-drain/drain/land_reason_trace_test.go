@@ -1,6 +1,7 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -41,17 +42,9 @@ func TestALandFailureCarriesTheLandersReasonAndNotTheStoreTrace(t *testing.T) {
 		t.Run("trace="+trace, func(t *testing.T) {
 			t.Setenv("TILLR_SQLITE_TRACE", trace)
 			root := t.TempDir()
-			captured := filepath.Join(root, "loop-stderr")
-			capture, err := os.Create(captured)
-			if err != nil {
-				t.Fatal(err)
-			}
-			original := os.Stderr
-			os.Stderr = capture
-			steps := &ProcessSteps{Root: root, LandProgram: landTraceStub(t), Store: filepath.Join(root, "s.db")}
+			var capture bytes.Buffer
+			steps := &ProcessSteps{Root: root, LandProgram: landTraceStub(t), Store: filepath.Join(root, "s.db"), TraceWriter: &capture}
 			_, landErr := steps.Land(context.Background(), Candidate{ItemID: "item-request-cfae4676fc", RunID: "run-item-request-cfae4676fc-a2"})
-			os.Stderr = original
-			capture.Close()
 			if landErr == nil {
 				t.Fatal("a land program that exited 4 was read as an answer")
 			}
@@ -77,10 +70,7 @@ func TestALandFailureCarriesTheLandersReasonAndNotTheStoreTrace(t *testing.T) {
 			}
 			// The trace is not lost: with tracing on it reaches the loop's own stderr, which
 			// is where every other process's trace lines already are.
-			log, err := os.ReadFile(captured)
-			if err != nil {
-				t.Fatal(err)
-			}
+			log := capture.String()
 			if trace == "" {
 				if len(log) != 0 {
 					t.Fatalf("trace-off forwarded output: %s", log)

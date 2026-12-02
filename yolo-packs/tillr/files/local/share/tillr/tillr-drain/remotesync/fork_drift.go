@@ -81,6 +81,14 @@ type forkSpansFile struct {
 // ReadForkConflicts reads only the check's own observation. An INV-2 failure without this
 // evidence is not replayable as a drift verdict, including when an older checker wrote the span.
 func ReadForkConflicts(path string) (observations map[string]ForkObservation, unfinished, unansweredFork bool) {
+	return ReadForkConflictsWith(path, nil)
+}
+
+// ReadForkConflictsWith is ReadForkConflicts using classify when non-nil.
+func ReadForkConflictsWith(path string, classify func(checkresult.Observation) checkresult.Result) (observations map[string]ForkObservation, unfinished, unansweredFork bool) {
+	if classify == nil {
+		classify = ClassifyCheck
+	}
 	body, err := os.ReadFile(path)
 	var file forkSpansFile
 	if err != nil || json.Unmarshal(body, &file) != nil {
@@ -92,7 +100,7 @@ func ReadForkConflicts(path string) (observations map[string]ForkObservation, un
 		unansweredFork = unansweredFork || (skip.Kind == ForkDriftCheck && skip.Planned && skip.Owed)
 	}
 	for _, check := range file.CheckSpans {
-		res := ClassifyCheck(checkresult.Observation{
+		res := classify(checkresult.Observation{
 			Check:  check.CheckID,
 			Source: checkresult.CheckSpan,
 			Word:   check.Status,

@@ -457,7 +457,8 @@ func TestPendingHistoryCacheReopensPausedJudgeUnreadableWithoutMutatingCachedBas
 		t.Fatalf("expected reopened paused-judge work for item-a, got %+v", w)
 	}
 
-	beforeFolded := pendingEventsFolded.Load()
+	eventsFolded := &pendingHistoryCacheFor(f.storePath).eventsFolded
+	beforeFolded := eventsFolded.Load()
 	fixtureRead(t, f, func(r *store.Reader) error {
 		again, err := readPendingHistoryState(r)
 		if err != nil {
@@ -468,7 +469,7 @@ func TestPendingHistoryCacheReopensPausedJudgeUnreadableWithoutMutatingCachedBas
 		}
 		return nil
 	})
-	if folded := pendingEventsFolded.Load() - beforeFolded; folded != 0 {
+	if folded := eventsFolded.Load() - beforeFolded; folded != 0 {
 		t.Fatalf("second ReadTx folded %d events, want 0", folded)
 	}
 

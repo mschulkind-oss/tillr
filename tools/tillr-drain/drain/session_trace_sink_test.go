@@ -54,12 +54,11 @@ func TestBlockedTraceSinkDoesNotRetainRealSessionMutex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := os.Stderr
-	os.Stderr = writer
+	restoreSink := store.SetSQLiteTraceSink(writer)
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { go io.Copy(io.Discard, reader) }) }
 	defer release()
-	t.Cleanup(func() { release(); os.Stderr = original; writer.Close(); reader.Close() })
+	t.Cleanup(func() { release(); restoreSink(); writer.Close(); reader.Close() })
 	t.Setenv("TILLR_SQLITE_TRACE", "1")
 	operation := runtime.FuncForPC(reflect.ValueOf(storelog.WriteTxWithBusyFacts).Pointer()).Name()
 	result := make(chan error, 1)

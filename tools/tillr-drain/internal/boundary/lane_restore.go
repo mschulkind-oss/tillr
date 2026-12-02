@@ -32,11 +32,29 @@ type LaneRestored struct {
 }
 
 // IndexLockWait bounds how long a git step waits for a live process to release a lane's
-// index.lock, and how often it looks. They are variables so a test can shorten them.
-var (
+// index.lock, and how often it looks.
+const (
 	IndexLockWait         = 2 * time.Minute
 	IndexLockPollInterval = 500 * time.Millisecond
 )
+
+type indexLockTiming struct {
+	wait   time.Duration
+	poll   time.Duration
+	onPoll func()
+}
+
+type indexLockTimingKey struct{}
+
+// WithIndexLockTiming returns a context that overrides IndexLockWait and
+// IndexLockPollInterval for WithIndexLock calls using ctx.
+func WithIndexLockTiming(ctx context.Context, wait, poll time.Duration, onPoll ...func()) context.Context {
+	var fn func()
+	if len(onPoll) > 0 {
+		fn = onPoll[0]
+	}
+	return context.WithValue(ctx, indexLockTimingKey{}, indexLockTiming{wait: wait, poll: poll, onPoll: fn})
+}
 
 // IsIndexLockError reports whether err is git refusing because index.lock exists.
 func IsIndexLockError(err error) bool {
@@ -53,7 +71,18 @@ func WithIndexLock(
 	git func(ctx context.Context, dir string, args ...string) (string, error),
 	op func() error,
 ) error {
-	deadline := time.Now().Add(IndexLockWait)
+	wait, poll := IndexLockWait, IndexLockPollInterval
+	var onPoll func()
+	if timing, ok := ctx.Value(indexLockTimingKey{}).(indexLockTiming); ok {
+		if timing.wait > 0 {
+			wait = timing.wait
+		}
+		if timing.poll > 0 {
+			poll = timing.poll
+		}
+		onPoll = timing.onPoll
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		err := op()
 		if !IsIndexLockError(err) {
@@ -68,12 +97,15 @@ func WithIndexLock(
 			cleared = err
 		}
 		if !time.Now().Before(deadline) {
-			return drainmodel.Externalf("lane %s's index.lock is still held after %s: %v", lane, IndexLockWait, err)
+			return drainmodel.Externalf("lane %s's index.lock is still held after %s: %v", lane, wait, err)
+		}
+		if onPoll != nil {
+			onPoll()
 		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(IndexLockPollInterval):
+		case <-time.After(poll):
 		}
 	}
 }

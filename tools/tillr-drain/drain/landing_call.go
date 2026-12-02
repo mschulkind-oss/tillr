@@ -783,22 +783,26 @@ const (
 	piFeaturesKind         = "drain.pi-features"
 )
 
-var (
-	piFeaturesProbeTimeout = 10 * time.Second
-	piFeaturesWaitDelay    = time.Second
+const (
+	defaultPiFeaturesProbeTimeout = 10 * time.Second
+	defaultPiFeaturesWaitDelay    = time.Second
 )
 
 // Probe the executable, not its version or an adapter declaration: a rejected or
 // malformed feature response means the original footer protocol remains in force.
 func probePiEndingCapability(ctx context.Context) (string, string, []string) {
+	return probePiEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay)
+}
+
+func probePiEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration) (string, string, []string) {
 	path, err := exec.LookPath("pi")
 	if err != nil {
 		return run.EndingFooter, "", nil
 	}
-	probe, cancel := context.WithTimeout(ctx, piFeaturesProbeTimeout)
+	probe, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "--features")
-	cmd.WaitDelay = piFeaturesWaitDelay
+	cmd.WaitDelay = waitDelay
 	out, err := cmd.Output()
 	var features []string
 	if err == nil && json.Unmarshal(out, &features) == nil {
@@ -819,6 +823,10 @@ const claudeDeferredMarker = "No deferred tool marker found in the resumed sessi
 // `--continue` in an empty directory has no session to continue, so the probe starts no
 // model turn; a binary that knows deferred-tool resume names its marker on standard error.
 func probeClaudeEndingCapability(ctx context.Context) (string, string) {
+	return probeClaudeEndingCapabilityWithTiming(ctx, defaultPiFeaturesProbeTimeout, defaultPiFeaturesWaitDelay)
+}
+
+func probeClaudeEndingCapabilityWithTiming(ctx context.Context, probeTimeout, waitDelay time.Duration) (string, string) {
 	path, err := exec.LookPath("claude")
 	if err != nil || os.Getenv("CLAUDE_CODE_DISABLE_DEFERRED_TOOL_RESUME") != "" {
 		return run.EndingFooter, ""
@@ -828,13 +836,13 @@ func probeClaudeEndingCapability(ctx context.Context) (string, string) {
 		return run.EndingFooter, path
 	}
 	defer os.RemoveAll(dir)
-	probe, cancel := context.WithTimeout(ctx, piFeaturesProbeTimeout)
+	probe, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(probe, path, "-p", "--setting-sources", "", "--continue")
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "YOLO_NO_LAUNCH_FLAGS=1")
 	cmd.Stdin = strings.NewReader("")
-	cmd.WaitDelay = piFeaturesWaitDelay
+	cmd.WaitDelay = waitDelay
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	_ = cmd.Run()

@@ -192,7 +192,14 @@ func LiveRunIDs(storePath string) (map[string]bool, error) {
 // LiveRunProcessIDs is LiveRunIDs and, from the same scan, the run IDs whose run face
 // itself is alive (IsRunFaceArgv), as opposed to only an adapter or a stray child of one.
 func LiveRunProcessIDs(storePath string) (live, faces map[string]bool, err error) {
+	return liveRunProcessIDs(storePath, nil)
+}
+
+func liveRunProcessIDs(storePath string, scans *atomic.Int64) (live, faces map[string]bool, err error) {
 	ProcScans.Add(1)
+	if scans != nil {
+		scans.Add(1)
+	}
 	return run.LiveRunProcessIDs(storePath)
 }
 
@@ -289,6 +296,7 @@ type GatherHost[W any] struct {
 	// session that failed (session_id, log, brief or worktree); "" means confirmed.
 	FailedSessionConfirmation func(ctx context.Context, raw W) (string, error)
 	RunOutputFiles            func(runID string) []string
+	ProcScans                 *atomic.Int64
 }
 
 // ReapTxHost provides the transactional capabilities needed by ReapDeadLoopRuns.
@@ -532,7 +540,7 @@ func GatherReapEvidence[W any](ctx context.Context, s *store.Store, h GatherHost
 		anyDead = anyDead || dead
 	}
 	if anyDead || len(ev.Prior) > 0 || len(stuck) > 0 || len(resumed) > 0 || len(stranded) > 0 || len(staleCandidates) > 0 {
-		if ev.Live, ev.Faces, err = LiveRunProcessIDs(h.StorePath); err != nil {
+		if ev.Live, ev.Faces, err = liveRunProcessIDs(h.StorePath, h.ProcScans); err != nil {
 			return ev, err
 		}
 		// A run started from another domain is live, and its face counted live, while

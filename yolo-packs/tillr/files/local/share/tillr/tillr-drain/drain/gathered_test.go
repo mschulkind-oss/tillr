@@ -166,8 +166,7 @@ func TestApplyPlanRecordedPregathersDispatchInputs(t *testing.T) {
 		t.Fatal("no dispatch plan for target")
 	}
 	var fetches []string
-	writeGatheredHooks.Fetch = func(key string) { fetches = append(fetches, key) }
-	t.Cleanup(func() { writeGatheredHooks.Fetch = nil })
+	l.cfg.GatheredHooks.Fetch = func(key string) { fetches = append(fetches, key) }
 	tip := runGit(t, f.root, "rev-parse", TrunkRef)
 	generation := ""
 	ok, work, err := l.applyPlanRecorded(context.Background(), target, &tip, l.cfg.Now(), &generation)

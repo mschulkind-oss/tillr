@@ -228,18 +228,16 @@ func (l *Loop) saveEndedItemWork(ctx context.Context, lane, runID, itemID, itemS
 	return true, nil
 }
 
-var endedLaneQueryHook func(query string, args []any)
-
-func queryEndedLaneRows(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
-	if endedLaneQueryHook != nil {
-		endedLaneQueryHook(query, args)
+func (l *Loop) queryEndedLaneRows(r *store.Reader, query string, args ...any) (*sql.Rows, error) {
+	if l != nil && l.cfg.EndedLaneQuery != nil {
+		l.cfg.EndedLaneQuery(query, args)
 	}
 	return r.Query(query, args...)
 }
 
-func queryEndedLaneRow(r *store.Reader, query string, args ...any) *sql.Row {
-	if endedLaneQueryHook != nil {
-		endedLaneQueryHook(query, args)
+func (l *Loop) queryEndedLaneRow(r *store.Reader, query string, args ...any) *sql.Row {
+	if l != nil && l.cfg.EndedLaneQuery != nil {
+		l.cfg.EndedLaneQuery(query, args)
 	}
 	return r.QueryRow(query, args...)
 }
@@ -316,12 +314,9 @@ type poolScratchCandidate struct {
 	trunkAfter string
 }
 
-// removeEndedDirHook is a test seam for simulating a directory that cannot be removed.
-var removeEndedDirHook func(path string) error
-
-func removeEndedDir(path string) error {
-	if removeEndedDirHook != nil {
-		return removeEndedDirHook(path)
+func (l *Loop) removeEndedDir(path string) error {
+	if l != nil && l.cfg.RemoveEndedDir != nil {
+		return l.cfg.RemoveEndedDir(path)
 	}
 	return os.RemoveAll(path)
 }
@@ -426,8 +421,8 @@ func (l *Loop) deleteEndedItemWorktree(ctx context.Context, c endedLaneCandidate
 		return fmt.Errorf("restoring fork checkout before collection: %w", err)
 	}
 	worktree := l.laneTarget(c.lane)
-	if removeEndedDirHook != nil {
-		if err := removeEndedDirHook(worktree); err != nil {
+	if l.cfg.RemoveEndedDir != nil {
+		if err := l.cfg.RemoveEndedDir(worktree); err != nil {
 			return err
 		}
 	}
@@ -575,7 +570,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		busy := map[string]bool{}
 		leasedRunIDs := map[string]bool{}
-		rows, err := queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+		rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
 		if err != nil {
 			return err
 		}
@@ -640,7 +635,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			if st, seen := states[itemID]; seen {
 				return st, existsByItem[itemID], nil
 			}
-			err = queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+			err = l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
 			if err == sql.ErrNoRows {
 				exists = false
 			} else if err != nil {
@@ -680,7 +675,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			}
 			if head > since {
 				for _, kind := range []string{dispatchStartedKind, nodeAdvancedKind} {
-					rows, err = queryEndedLaneRows(r, `SELECT seq, object_id, payload FROM events WHERE kind = ? AND seq > ? AND object_type = 'run'`, kind, since)
+					rows, err = l.queryEndedLaneRows(r, `SELECT seq, object_id, payload FROM events WHERE kind = ? AND seq > ? AND object_type = 'run'`, kind, since)
 					if err != nil {
 						return err
 					}
@@ -721,7 +716,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 				if owner, ok := nextEventOwners[lane]; ok {
 					owners[lane] = owner
 				}
-				rows, err = queryEndedLaneRows(r, `SELECT run_id, COALESCE(item_id, ''), lane_id, event_seq, finished_at, started_at FROM runs WHERE lane_id = ?`, lane)
+				rows, err = l.queryEndedLaneRows(r, `SELECT run_id, COALESCE(item_id, ''), lane_id, event_seq, finished_at, started_at FROM runs WHERE lane_id = ?`, lane)
 				if err != nil {
 					return err
 				}
@@ -813,7 +808,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 				continue
 			}
 			var itemID, runState string
-			err := queryEndedLaneRow(r, `SELECT COALESCE(item_id, ''), state FROM runs WHERE run_id = ?`, ps.runID).Scan(&itemID, &runState)
+			err := l.queryEndedLaneRow(r, `SELECT COALESCE(item_id, ''), state FROM runs WHERE run_id = ?`, ps.runID).Scan(&itemID, &runState)
 			if err == sql.ErrNoRows {
 				continue
 			}
@@ -871,7 +866,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 			}
 		}
 
-		roRows, err := queryEndedLaneRows(r, `SELECT item_id FROM read_only_runs WHERE settled = 0`)
+		roRows, err := l.queryEndedLaneRows(r, `SELECT item_id FROM read_only_runs WHERE settled = 0`)
 		if err != nil {
 			return err
 		}
@@ -889,7 +884,7 @@ func (l *Loop) reclaimEndedItemLanes(ctx context.Context) error {
 		}
 		roRows.Close()
 
-		qpRows, err := queryEndedLaneRows(r, `SELECT item_id FROM quota_pauses`)
+		qpRows, err := l.queryEndedLaneRows(r, `SELECT item_id FROM quota_pauses`)
 		if err != nil {
 			return err
 		}
@@ -1070,7 +1065,7 @@ func (l *Loop) collectEndedItemDir(ctx context.Context, c endedLaneCandidate, ep
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, subPath, err)
 			return
 		}
-		if err := removeEndedDir(subPath); err != nil {
+		if err := l.removeEndedDir(subPath); err != nil {
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.lane, subPath, err)
 			return
 		}
@@ -1115,7 +1110,7 @@ func (l *Loop) collectPoolRunScratch(ctx context.Context, ps poolScratchCandidat
 		l.recordCollectionFailed(ctx, ps.itemID, ps.itemState, ps.lane, runScratchPath, err)
 		return
 	}
-	if err := removeEndedDir(runScratchPath); err != nil {
+	if err := l.removeEndedDir(runScratchPath); err != nil {
 		l.recordCollectionFailed(ctx, ps.itemID, ps.itemState, ps.lane, runScratchPath, err)
 		return
 	}

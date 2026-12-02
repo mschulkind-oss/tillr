@@ -35,13 +35,6 @@ func TestPiEndingCapabilityProbe(t *testing.T) {
 }
 
 func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T) {
-	oldTimeout, oldDelay := piFeaturesProbeTimeout, piFeaturesWaitDelay
-	piFeaturesProbeTimeout = 100 * time.Millisecond
-	piFeaturesWaitDelay = 100 * time.Millisecond
-	t.Cleanup(func() {
-		piFeaturesProbeTimeout, piFeaturesWaitDelay = oldTimeout, oldDelay
-	})
-
 	dir := t.TempDir()
 	pi := filepath.Join(dir, "pi")
 	if err := writeForkSafe(pi, []byte("#!/bin/sh\nsleep 30 &\nsleep 30\n"), 0755); err != nil {
@@ -57,7 +50,7 @@ func TestPiEndingCapabilityProbeBoundsSleeperAndChildHoldingOutput(t *testing.T)
 	)
 	go func() {
 		defer close(done)
-		got, path, features = probePiEndingCapability(context.Background())
+		got, path, features = probePiEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond)
 	}()
 	select {
 	case <-done:
@@ -94,12 +87,6 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 	}
 
 	// A hung binary or child holding stderr is bounded by the probe timeout.
-	oldTimeout, oldDelay := piFeaturesProbeTimeout, piFeaturesWaitDelay
-	piFeaturesProbeTimeout = 100 * time.Millisecond
-	piFeaturesWaitDelay = 100 * time.Millisecond
-	t.Cleanup(func() {
-		piFeaturesProbeTimeout, piFeaturesWaitDelay = oldTimeout, oldDelay
-	})
 	hungDir := t.TempDir()
 	claudeBin := filepath.Join(hungDir, "claude")
 	if err := writeForkSafe(claudeBin, []byte("#!/bin/sh\necho 'No deferred tool marker found in the resumed session' >&2\nsleep 30 &\nsleep 30\n"), 0755); err != nil {
@@ -111,7 +98,7 @@ func TestClaudeEndingCapabilityProbe(t *testing.T) {
 	var got, path string
 	go func() {
 		defer close(done)
-		got, path = probeClaudeEndingCapability(context.Background())
+		got, path = probeClaudeEndingCapabilityWithTiming(context.Background(), 100*time.Millisecond, 100*time.Millisecond)
 	}()
 	select {
 	case <-done:

@@ -60,7 +60,7 @@ func (l *Loop) landRemoteSync(ctx context.Context, c Candidate, result *LoopResu
 	if err != nil {
 		return "", false, err
 	}
-	verdictOK := verdict.Result == land.VerdictPassInherited || classifyCheck(checkresult.Observation{
+	verdictOK := verdict.Result == land.VerdictPassInherited || classifyCheckFromContext(ctx, checkresult.Observation{
 		Commit: c.HeadSHA,
 		Source: checkresult.ResultWord,
 		Word:   verdict.Result,

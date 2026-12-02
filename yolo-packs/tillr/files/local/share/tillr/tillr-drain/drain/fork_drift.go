@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -39,6 +40,10 @@ var forkCommitPattern = remotesync.ForkCommitPattern
 
 func readForkConflicts(path string) (observations map[string]forkObservation, unfinished, unansweredFork bool) {
 	return remotesync.ReadForkConflicts(path)
+}
+
+func readForkConflictsWith(path string, classify func(checkresult.Observation) checkresult.Result) (observations map[string]forkObservation, unfinished, unansweredFork bool) {
+	return remotesync.ReadForkConflictsWith(path, classify)
 }
 
 func replayForkConflict(check, text string) (forkObservation, bool) {

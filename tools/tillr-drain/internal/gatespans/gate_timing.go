@@ -169,6 +169,14 @@ func MedianFastGateTiming(tx *store.Tx, wallMS int64) (*int64, error) {
 // handoffs. The outer verdict judges the wrapper, not an individual check, and may be
 // deferred or later rewritten.
 func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[string]GateCheckMeasurement {
+	return ReadGateTimingChecksWith(dir, nil, gateSpans...)
+}
+
+// ReadGateTimingChecksWith is ReadGateTimingChecks using classify when non-nil.
+func ReadGateTimingChecksWith(dir string, classify func(checkresult.Observation) checkresult.Result, gateSpans ...drainmodel.StepSpan) map[string]GateCheckMeasurement {
+	if classify == nil {
+		classify = drainmodel.ClassifyCheck
+	}
 	var gateSpan drainmodel.StepSpan
 	if len(gateSpans) > 0 {
 		gateSpan = gateSpans[0]
@@ -249,12 +257,12 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 				for _, c := range group {
 					m := c.GateCheckMeasurement
 					if m.Execution == "" {
-						memRes := drainmodel.ClassifyCheck(checkresult.Observation{
+						memRes := classify(checkresult.Observation{
 							Check:  c.ID,
 							Source: checkresult.ResultWord,
 							Word:   c.Memory,
 						})
-						res := drainmodel.ClassifyCheck(checkresult.Observation{
+						res := classify(checkresult.Observation{
 							Check:  c.ID,
 							Source: checkresult.ResultWord,
 							Word:   c.Result,
@@ -308,7 +316,7 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 				}
 			}
 			if attrs.Execution == "" {
-				res := drainmodel.ClassifyCheck(checkresult.Observation{
+				res := classify(checkresult.Observation{
 					Check:  span.CheckID,
 					Source: checkresult.CheckSpan,
 					Word:   span.Status,

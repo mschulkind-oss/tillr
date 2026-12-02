@@ -1,11 +1,13 @@
 package drain
 
 import (
+	"fmt"
 	boundaryPkg "github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/mschulkind-oss/tillr-loop/loop"
 	"github.com/mschulkind-oss/tillr/store"
@@ -85,6 +87,9 @@ func runDrainTests(m *testing.M) int {
 			}
 		}
 	}
+	// Give this test process a run-process identity of its own before any test runs so
+	// tillr-run sweeps only match this process's own runs.
+	_ = os.Setenv("TILLR_LOOP_STORE", fmt.Sprintf("/nonexistent/tillr-test-process-%d-%d/state.db", os.Getpid(), time.Now().UnixNano()))
 	store.CacheSelectedEvents()
 	defer runTestCleanups()
 	return m.Run()

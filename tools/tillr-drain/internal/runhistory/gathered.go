@@ -64,14 +64,31 @@ type Gathered struct {
 	// fact fetched whatever fn returned, so code that swallows or rewraps an error cannot
 	// commit a decision made without the fact.
 	missed *GatherMiss
+	// Hooks overrides WriteGatheredHooks for this Gathered instance when fields are non-nil.
+	Hooks GatheredHooks
 }
 
 type gatheredKey struct{}
+type gatheredHooksKey struct{}
+
+// WithGatheredHooks returns a context that supplies per-instance GatheredHooks to
+// GatheringFor and WriteGathered*.
+func WithGatheredHooks(ctx context.Context, hooks GatheredHooks) context.Context {
+	return context.WithValue(ctx, gatheredHooksKey{}, hooks)
+}
+
+func gatheredHooksFromContext(ctx context.Context) GatheredHooks {
+	if ctx == nil {
+		return GatheredHooks{}
+	}
+	h, _ := ctx.Value(gatheredHooksKey{}).(GatheredHooks)
+	return h
+}
 
 // GatheringFor answers a context in which the drain's wrappers run their I/O and keep each
 // answer in g, for a read phase that precedes WriteGatheredFrom(g).
 func GatheringFor(ctx context.Context) (context.Context, *Gathered) {
-	g := &Gathered{answers: map[string]gatheredAnswer{}, recording: true}
+	g := &Gathered{answers: map[string]gatheredAnswer{}, recording: true, Hooks: gatheredHooksFromContext(ctx)}
 	return context.WithValue(ctx, gatheredKey{}, g), g
 }
 
@@ -119,7 +136,9 @@ func Gather(ctx context.Context, key string, run func(context.Context) (string, 
 		g.mu.Lock()
 		g.answers[key] = gatheredAnswer{out: out, err: err}
 		g.mu.Unlock()
-		if WriteGatheredHooks.Record != nil {
+		if record := g.Hooks.Record; record != nil {
+			record(key)
+		} else if WriteGatheredHooks.Record != nil {
 			WriteGatheredHooks.Record(key)
 		}
 		return out, err
@@ -133,8 +152,8 @@ func Gather(ctx context.Context, key string, run func(context.Context) (string, 
 	return "", miss
 }
 
-// WriteGatheredHooks lets a test see each attempt, record, and fetch.
-var WriteGatheredHooks struct {
+// GatheredHooks lets a test see each attempt, record, and fetch.
+type GatheredHooks struct {
 	// Record runs after a fact was gathered in the unlocked read phase.
 	Record func(key string)
 	// Fetch runs after a missing fact was fetched with no write open.
@@ -145,10 +164,15 @@ var WriteGatheredHooks struct {
 	Yield func(d time.Duration)
 }
 
+// WriteGatheredHooks lets a test see each attempt, record, and fetch.
+var WriteGatheredHooks GatheredHooks
+
 // yieldAfterMiss waits d with the lock released, so another writer is served in the gap. It
 // answers the context's error when the context ends first.
-func yieldAfterMiss(ctx context.Context, d time.Duration) error {
-	if WriteGatheredHooks.Yield != nil {
+func yieldAfterMiss(ctx context.Context, d time.Duration, hook func(time.Duration)) error {
+	if hook != nil {
+		hook(d)
+	} else if WriteGatheredHooks.Yield != nil {
 		WriteGatheredHooks.Yield(d)
 	}
 	if d <= 0 {
@@ -168,13 +192,13 @@ func yieldAfterMiss(ctx context.Context, d time.Duration) error {
 // write open. fn may run more than once, so it must start each run from nothing: every
 // value it assigns outside the transaction is assigned again by the run that commits.
 func WriteGathered(ctx context.Context, s *store.Store, fn func(context.Context, *store.Tx) error) error {
-	return WriteGatheredFromWithGate(ctx, s, &Gathered{answers: map[string]gatheredAnswer{}}, nil, fn)
+	return WriteGatheredFromWithGate(ctx, s, &Gathered{answers: map[string]gatheredAnswer{}, Hooks: gatheredHooksFromContext(ctx)}, nil, fn)
 }
 
 // WriteGatheredWithGate runs WriteGathered, calling waitClaimGate (when non-nil) before each
 // attempt so freshly launched runs claiming their lanes go first.
 func WriteGatheredWithGate(ctx context.Context, s *store.Store, waitClaimGate func(context.Context) error, fn func(context.Context, *store.Tx) error) error {
-	return WriteGatheredFromWithGate(ctx, s, &Gathered{answers: map[string]gatheredAnswer{}}, waitClaimGate, fn)
+	return WriteGatheredFromWithGate(ctx, s, &Gathered{answers: map[string]gatheredAnswer{}, Hooks: gatheredHooksFromContext(ctx)}, waitClaimGate, fn)
 }
 
 // WriteGatheredFrom is WriteGathered starting from the answers a read phase gathered
@@ -218,7 +242,9 @@ func WriteGatheredFromWithGate(ctx context.Context, s *store.Store, g *Gathered,
 		if !errors.As(err, &miss) {
 			return err
 		}
-		if WriteGatheredHooks.Held != nil {
+		if heldHook := g.Hooks.Held; heldHook != nil {
+			heldHook(held)
+		} else if WriteGatheredHooks.Held != nil {
 			WriteGatheredHooks.Held(held)
 		}
 		if err := store.CheckIO(miss.key); err != nil {
@@ -233,10 +259,12 @@ func WriteGatheredFromWithGate(ctx context.Context, s *store.Store, g *Gathered,
 		g.mu.Lock()
 		g.answers[miss.key] = gatheredAnswer{out: out, err: rerr}
 		g.mu.Unlock()
-		if WriteGatheredHooks.Fetch != nil {
+		if fetchHook := g.Hooks.Fetch; fetchHook != nil {
+			fetchHook(miss.key)
+		} else if WriteGatheredHooks.Fetch != nil {
 			WriteGatheredHooks.Fetch(miss.key)
 		}
-		if err := yieldAfterMiss(ctx, held); err != nil {
+		if err := yieldAfterMiss(ctx, held, g.Hooks.Yield); err != nil {
 			return err
 		}
 	}

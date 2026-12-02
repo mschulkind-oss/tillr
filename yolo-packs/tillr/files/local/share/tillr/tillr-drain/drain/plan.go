@@ -2140,7 +2140,8 @@ func plannerDocumentKey(root, doc string) string {
 
 type planner struct {
 	// items is every item row of this tick, for reading one design's companion tasks.
-	items []itemRow
+	items         []itemRow
+	classifyCheck func(checkresult.Observation) checkresult.Result
 	// Shadow evaluation shares routing without consuming lanes, desks or forks.
 	captureStart  func(itemRow, Decision) error
 	workerLanes   map[string]string
@@ -3677,7 +3678,11 @@ func (p *planner) retryHoldReason(itemID string) string {
 	// committed, and a committed candidate is judged before its wall status (design
 	// D-RW2): once `gate.verdict` exists for the run, `gate-failed` is the hold, because
 	// that is the action a person takes.
-	if raw := p.history.gateResults[latest]; raw != "" && classifyCheck(checkresult.Observation{
+	classify := p.classifyCheck
+	if classify == nil {
+		classify = classifyCheck
+	}
+	if raw := p.history.gateResults[latest]; raw != "" && classify(checkresult.Observation{
 		Source: checkresult.ResultWord,
 		Word:   raw,
 	}).Outcome == checkresult.Fail {

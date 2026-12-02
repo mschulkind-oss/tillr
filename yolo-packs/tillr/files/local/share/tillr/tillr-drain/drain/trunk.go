@@ -684,7 +684,7 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 			if green, err := readGreenProofFile(dir, rev); err == nil && !green.ProvedAt.IsZero() {
 				greenPassed := map[string]bool{}
 				for _, id := range green.Passed {
-					if classifyCheck(checkresult.Observation{
+					if classifyCheckFromContext(ctx, checkresult.Observation{
 						Check:  id,
 						Commit: rev,
 						Source: checkresult.CachedRecord,
@@ -696,7 +696,7 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 				}
 				if !passed[goAffectedCheckID] && slices.Contains(checks, goAffectedCheckID) &&
 					l.goAffectedCoveredByGreenProof(ctx, rev, candidate, greenPassed) &&
-					classifyCheck(checkresult.Observation{
+					classifyCheckFromContext(ctx, checkresult.Observation{
 						Check:  goAffectedCheckID,
 						Commit: rev,
 						Source: checkresult.CachedRecord,
@@ -707,7 +707,7 @@ func (l *Loop) judgeTrunkChecks(ctx context.Context, replay ReplayStep, candidat
 			}
 			if progress, err := readProgressCheckProof(dir, rev); err == nil {
 				for id := range progress.At {
-					if classifyCheck(checkresult.Observation{
+					if classifyCheckFromContext(ctx, checkresult.Observation{
 						Check:  id,
 						Commit: rev,
 						Source: checkresult.CachedRecord,
@@ -1232,7 +1232,7 @@ func readsCoverPath(reads []string, path string) bool {
 // "fail" to "pass-inherited" so tillr-land accepts the candidate with inherited failures
 // recorded. If no verdict file exists (e.g. a stubbed test without verdict files), it is
 // a no-op.
-func (l *Loop) promoteVerdictPassInherited(_ context.Context, candidate Candidate, tipSHA string, redChecks []string) error {
+func (l *Loop) promoteVerdictPassInherited(ctx context.Context, candidate Candidate, tipSHA string, redChecks []string) error {
 	if l.cfg.Root == "" || candidate.RunID == "" {
 		return nil
 	}
@@ -1253,7 +1253,7 @@ func (l *Loop) promoteVerdictPassInherited(_ context.Context, candidate Candidat
 		return err
 	}
 	res, _ := payload["result"].(string)
-	if res == "" || res == GatePassedInherited || classifyCheck(checkresult.Observation{
+	if res == "" || res == GatePassedInherited || classifyCheckFromContext(ctx, checkresult.Observation{
 		Commit:   candidate.HeadSHA,
 		Worktree: candidate.Worktree,
 		Source:   checkresult.ResultWord,
@@ -1280,7 +1280,7 @@ func (l *Loop) promoteVerdictPassInherited(_ context.Context, candidate Candidat
 			if m, ok := item.(map[string]any); ok {
 				if id, _ := m["check_id"].(string); redSet[id] {
 					r, _ := m["result"].(string)
-					if r != "" && r != "inherited" && classifyCheck(checkresult.Observation{
+					if r != "" && r != "inherited" && classifyCheckFromContext(ctx, checkresult.Observation{
 						Check:    id,
 						Commit:   candidate.HeadSHA,
 						Worktree: candidate.Worktree,

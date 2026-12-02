@@ -70,7 +70,7 @@ func (s *ProcessSteps) fixerCheck(ctx context.Context, c Candidate, id string) (
 	if err != nil {
 		return "error", strings.TrimSpace(output + "\n" + err.Error())
 	}
-	classified := classifyCheck(checkresult.Observation{
+	classified := classifyCheckFromContext(ctx, checkresult.Observation{
 		Check:    id,
 		Commit:   c.HeadSHA,
 		Worktree: c.Worktree,
@@ -236,7 +236,7 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
 		}
-		classified := classifyCheck(checkresult.Observation{
+		classified := classifyCheckFromContext(ctx, checkresult.Observation{
 			Check:    id,
 			Commit:   c.HeadSHA,
 			Worktree: c.Worktree,

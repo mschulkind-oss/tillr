@@ -123,6 +123,7 @@ var (
 	heavyDirectory                    = gatespans.HeavyDirectory
 	loadHeavyProgress                 = gatespans.LoadHeavyProgress
 	readHeavyReplay                   = gatespans.ReadHeavyReplay
+	readHeavyReplayWith               = gatespans.ReadHeavyReplayWith
 	publishHeavy                      = gatespans.PublishHeavy
 	prepareHeavyTree                  = gatespans.PrepareHeavyTree
 	finishHeavyTree                   = gatespans.FinishHeavyTree
@@ -157,6 +158,9 @@ func readSpansWithWatches(path, status string, declared map[string][]string) ([]
 func readMatchingSpans(path string, wantOutcome checkresult.Outcome, wantDetail string, declared map[string][]string) ([]string, map[string][]string, error) {
 	return gatespans.ReadMatchingSpans(path, wantOutcome, wantDetail, declared)
 }
+func readMatchingSpansWithClassifier(path string, wantOutcome checkresult.Outcome, wantDetail string, declared map[string][]string, classify func(checkresult.Observation) checkresult.Result) ([]string, map[string][]string, error) {
+	return gatespans.ReadMatchingSpansWithClassifier(path, wantOutcome, wantDetail, declared, classify)
+}
 func readRollingCoverage(path string) RollingCoverage { return gatespans.ReadRollingCoverage(path) }
 func readGateSpans(root, runID, verdictID, passID string) ([]gateSpanRow, string) {
 	return gatespans.ReadGateSpans(root, runID, verdictID, passID)
@@ -177,6 +181,9 @@ func medianFastGateTiming(tx *store.Tx, wallMS int64) (*int64, error) {
 }
 func readGateTimingChecks(dir string, spans ...StepSpan) map[string]gateCheckMeasurement {
 	return gatespans.ReadGateTimingChecks(dir, spans...)
+}
+func readGateTimingChecksWith(dir string, classify func(checkresult.Observation) checkresult.Result, spans ...StepSpan) map[string]gateCheckMeasurement {
+	return gatespans.ReadGateTimingChecksWith(dir, classify, spans...)
 }
 
 func gateUsageError(stderr string) bool                { return gatespans.GateUsageError(stderr) }
@@ -200,29 +207,35 @@ func heavyCheckDeclarations(dir string) (map[string]heavyDeclaration, error) {
 	return gatespans.HeavyCheckDeclarations(dir)
 }
 func (s *ProcessSteps) JudgeHeavy(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
-	return gatespans.JudgeHeavy(ctx, s.heavyJudgeConfig(), dir, only)
+	return gatespans.JudgeHeavy(s.classifyCtx(ctx), s.heavyJudgeConfig(), dir, only)
 }
 func heavyChangedPaths(ctx context.Context, dir string) ([]string, error) {
 	return gatespans.HeavyChangedPaths(ctx, dir)
 }
 func (s *ProcessSteps) runHeavyLegacy(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
-	return gatespans.RunHeavyLegacy(ctx, s.heavyJudgeConfig(), dir, only)
+	return gatespans.RunHeavyLegacy(s.classifyCtx(ctx), s.heavyJudgeConfig(), dir, only)
 }
 func legacyLogPath(ctx context.Context, laneRoot, dir, only string) string {
 	return gatespans.LegacyLogPath(ctx, laneRoot, dir, only)
 }
 func legacyKeptLog(path, verdict string) string { return gatespans.LegacyKeptLog(path, verdict) }
+func legacyKeptLogWith(path, verdict string, classify func(checkresult.Observation) checkresult.Result) string {
+	return gatespans.LegacyKeptLogWithClassifier(path, verdict, classify)
+}
 func runHeavyDeclarationGroup(cmd *exec.Cmd) error {
 	return gatespans.RunHeavyDeclarationGroup(cmd)
 }
 func decodeHeavyVerdict(raw []byte) ([]HeavyCheck, error) { return gatespans.DecodeHeavyVerdict(raw) }
+func decodeHeavyVerdictWith(raw []byte, classify func(checkresult.Observation) checkresult.Result) ([]HeavyCheck, error) {
+	return gatespans.DecodeHeavyVerdictWithClassifier(raw, classify)
+}
 
 func goSuiteProofID(id string) string { return gatespans.GoSuiteProofID(id) }
 func goSuiteFailures(label string, evidence legacyFailure, suite HeavyCheck) []HeavyCheck {
 	return gatespans.GoSuiteFailures(label, evidence, suite)
 }
 func (s *ProcessSteps) judgeHeavyGo(ctx context.Context, dir, id string) ([]HeavyCheck, error) {
-	return gatespans.JudgeHeavyGo(ctx, s.heavyJudgeConfig(), dir, id)
+	return gatespans.JudgeHeavyGo(s.classifyCtx(ctx), s.heavyJudgeConfig(), dir, id)
 }
 func privateGoReplayGitConfig(ctx context.Context, dir, dest string) error {
 	return gatespans.PrivateGoReplayGitConfig(ctx, dir, dest)
@@ -278,7 +291,7 @@ func (s *ProcessSteps) runNamedGoTestsInReplay(ctx context.Context, dir string, 
 }
 
 func (s *ProcessSteps) gateStallContext(c Candidate) ([]StallObservation, error) {
-	return gatespans.GateStallContext(s.Root, c.RunID, c.HeadSHA, c.Worktree)
+	return gatespans.GateStallContextWithClassifier(s.Root, c.RunID, c.HeadSHA, c.Worktree, s.ClassifyCheck)
 }
 
 type ChangedPackageAttribution = gatespans.ChangedPackageAttribution

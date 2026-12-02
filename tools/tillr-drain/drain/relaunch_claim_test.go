@@ -39,7 +39,7 @@ func TestFirstPassDispatchAcrossSiblingHistoryAfterRestart(t *testing.T) {
 	// gathers Git/file facts with the writer unlocked. The pending snapshot
 	// changes, but the recovered item's lane and claim inputs do not.
 	changed := false
-	writeGatheredHooks.Record = func(string) {
+	next.cfg.GatheredHooks.Record = func(string) {
 		if changed {
 			return
 		}
@@ -48,10 +48,9 @@ func TestFirstPassDispatchAcrossSiblingHistoryAfterRestart(t *testing.T) {
 			return appendEffect(tx, dispatchStartedKind, b.decision.RunRequest.RunID, pendingWork{Decision: b.decision, BaseSHA: base}, next.cfg.Now())
 		})
 	}
-	t.Cleanup(func() { writeGatheredHooks.Record = nil })
 	var result LoopResult
 	stop, err := next.pass(ctx, &result)
-	writeGatheredHooks.Record = nil
+	next.cfg.GatheredHooks.Record = nil
 	if err != nil || stop != "" {
 		t.Fatalf("first pass stopped: %q, %v", stop, err)
 	}

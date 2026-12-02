@@ -82,8 +82,10 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}
 	defer ro.Close()
 
+	eventsFolded := &pendingHistoryCacheFor(path).eventsFolded
+
 	// 1. Cold read folds the seeded pending-history events once.
-	before := pendingEventsFolded.Load()
+	before := eventsFolded.Load()
 	var snap1 *pendingHistoryState
 	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
@@ -103,7 +105,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	coldFolded := pendingEventsFolded.Load() - before
+	coldFolded := eventsFolded.Load() - before
 	if want := int64(itemCount*4 - 1); coldFolded != want {
 		t.Fatalf("cold fold processed %d events, want %d", coldFolded, want)
 	}
@@ -112,7 +114,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}
 
 	// 2. Subsequent ReadTxs with unchanged history fold zero events.
-	before = pendingEventsFolded.Load()
+	before = eventsFolded.Load()
 	for range 10 {
 		if err := ro.ReadTx(ctx, func(r *store.Reader) error {
 			got, err := readPendingHistoryState(r)
@@ -127,7 +129,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 			t.Fatal(err)
 		}
 	}
-	if folded := pendingEventsFolded.Load() - before; folded != 0 {
+	if folded := eventsFolded.Load() - before; folded != 0 {
 		t.Fatalf("10 unchanged ReadTxs folded %d events, want 0", folded)
 	}
 
@@ -150,7 +152,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	before = pendingEventsFolded.Load()
+	before = eventsFolded.Load()
 	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
 		got, err := readPendingHistoryState(r)
 		if err != nil {
@@ -163,7 +165,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if folded := pendingEventsFolded.Load() - before; folded != 0 {
+	if folded := eventsFolded.Load() - before; folded != 0 {
 		t.Fatalf("read after non-pending event folded %d events, want 0", folded)
 	}
 
@@ -205,7 +207,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	before = pendingEventsFolded.Load()
+	before = eventsFolded.Load()
 	var snap2 *pendingHistoryState
 	if err := ro.ReadTx(ctx, func(r *store.Reader) error {
 		var err error
@@ -214,7 +216,7 @@ func TestPendingHistoryCacheSkipsUnchangedHistoryAndExtendsIncrementally(t *test
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if folded := pendingEventsFolded.Load() - before; folded != 1 {
+	if folded := eventsFolded.Load() - before; folded != 1 {
 		t.Fatalf("incremental update folded %d events, want 1", folded)
 	}
 	if !snap2.byRun[lastRunID].Done || !snap2.works[lastItemID].Done {

@@ -118,7 +118,7 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 		rel = "./" + suffix
 	}
 	if _, err := os.Stat(filepath.Join(root, rel)); os.IsNotExist(err) {
-		classified := drainmodel.ClassifyCheck(checkresult.Observation{Check: id, Source: checkresult.FocusedGoTest, PackageAbsent: true})
+		classified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: id, Source: checkresult.FocusedGoTest, PackageAbsent: true})
 		switch classified.Outcome {
 		case checkresult.Pass:
 			return []HeavyCheck{{CheckID: id, Result: "pass", Detail: classified.Detail}}, nil
@@ -190,7 +190,7 @@ func JudgeHeavyGo(ctx context.Context, cfg HeavyJudgeConfig, dir, id string) ([]
 		exitPtr = &v
 	}
 	processErr := cmd.ProcessState == nil || (exitPtr != nil && *exitPtr == 0 && runErr != nil)
-	classified := drainmodel.ClassifyCheck(checkresult.Observation{
+	classified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{
 		Check:        id,
 		Source:       checkresult.FocusedGoTest,
 		ExitCode:     exitPtr,

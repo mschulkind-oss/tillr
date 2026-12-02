@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -20,6 +21,7 @@ type pendingHistoryCacheEntry struct {
 	lastPending   int64
 	anchor        event.Event
 	state         *pendingHistoryState
+	eventsFolded  atomic.Int64
 }
 
 var pendingHistoryCaches sync.Map // cleaned absolute store path -> *pendingHistoryCacheEntry

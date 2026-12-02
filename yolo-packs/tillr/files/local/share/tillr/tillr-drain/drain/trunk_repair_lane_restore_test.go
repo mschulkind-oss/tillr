@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -118,21 +119,25 @@ func TestPreRebaseWaitsOutAnIndexLockALiveProcessHolds(t *testing.T) {
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
+	releaseNow := make(chan struct{})
 	released := make(chan struct{})
 	go func() {
 		defer close(released)
-		time.Sleep(300 * time.Millisecond)
+		<-releaseNow
 		_ = holder.Process.Kill()
 		_ = holder.Wait()
 		_ = os.Remove(lock)
 	}()
 	t.Cleanup(func() { <-released })
-	oldWait, oldPoll := boundary.IndexLockWait, boundary.IndexLockPollInterval
-	boundary.IndexLockWait, boundary.IndexLockPollInterval = 30*time.Second, 20*time.Millisecond
-	t.Cleanup(func() { boundary.IndexLockWait, boundary.IndexLockPollInterval = oldWait, oldPoll })
+	var polls atomic.Int32
+	ctx := boundary.WithIndexLockTiming(context.Background(), 30*time.Second, 20*time.Millisecond, func() {
+		if polls.Add(1) == 2 {
+			close(releaseNow)
+		}
+	})
 
 	var result LoopResult
-	if _, landed, err := l.Verify(context.Background(), c, &result, nil); err != nil || !landed {
+	if _, landed, err := l.Verify(ctx, c, &result, nil); err != nil || !landed {
 		t.Fatalf("Verify = %v, %v\n%s", landed, err, report.String())
 	}
 	if len(steps.gated) != 1 || steps.gated[0].BaseSHA == c.BaseSHA {

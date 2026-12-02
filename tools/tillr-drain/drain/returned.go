@@ -167,6 +167,13 @@ func (l *Loop) endingEvidence(ctx context.Context, c Candidate, step string) ([]
 // gateFailingChecks answers the failing checks of a run's gate verdicts, each with its log
 // and the digest of that log's normalized content, sorted by check id.
 func gateFailingChecks(runDir, runID string) []EndingCheck {
+	return gateFailingChecksWith(runDir, runID, nil)
+}
+
+func gateFailingChecksWith(runDir, runID string, classify func(checkresult.Observation) checkresult.Result) []EndingCheck {
+	if classify == nil {
+		classify = classifyCheck
+	}
 	byID := map[string]EndingCheck{}
 	for _, name := range []string{GateFastVerdictFile, "gate.verdict.json"} {
 		body, err := os.ReadFile(filepath.Join(runDir, name))
@@ -188,7 +195,7 @@ func gateFailingChecks(runDir, runID string) []EndingCheck {
 			continue
 		}
 		for _, check := range file.Payload.Checks {
-			if check.CheckID == "" || classifyCheck(checkresult.Observation{
+			if check.CheckID == "" || classify(checkresult.Observation{
 				Check:  check.CheckID,
 				Source: checkresult.ResultWord,
 				Word:   check.Result,

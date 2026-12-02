@@ -192,15 +192,6 @@ func TestARealLandingWithTheOwnersStashPresentDoesNotConvictTheRun(t *testing.T)
 		t.Fatal(err)
 	}
 	var during *Boundary
-	land.OwnerHooks.BeforeLastRead = func() {
-		if refs := runGit(t, f.root, "for-each-ref", land.RecoveryPrefix); strings.TrimSpace(refs) == "" {
-			t.Error("the recovery copy is absent while the landing is in flight")
-		}
-		if during, err = l.snapshot(ctx, []string{own}, watched); err != nil {
-			t.Error(err)
-		}
-	}
-	t.Cleanup(land.ResetOwnerHooks)
 	trunk, err := land.OpenTrunk(f.root)
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +203,14 @@ func TestARealLandingWithTheOwnersStashPresentDoesNotConvictTheRun(t *testing.T)
 	install, err := trunk.MoveOwner(plan, TrunkRef, landed, tip)
 	if err != nil {
 		t.Fatal(err)
+	}
+	install.BeforeLastRead = func() {
+		if refs := runGit(t, f.root, "for-each-ref", land.RecoveryPrefix); strings.TrimSpace(refs) == "" {
+			t.Error("the recovery copy is absent while the landing is in flight")
+		}
+		if during, err = l.snapshot(ctx, []string{own}, watched); err != nil {
+			t.Error(err)
+		}
 	}
 	if faults := install.Finish(); len(faults) != 0 {
 		t.Fatalf("faults: %v", faults)

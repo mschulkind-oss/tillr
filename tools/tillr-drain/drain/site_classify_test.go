@@ -11,11 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mschulkind-oss/tillr-drain/fixer"
 	"github.com/mschulkind-oss/tillr-drain/heavy"
-	"github.com/mschulkind-oss/tillr-drain/heavyrun"
-	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
-	"github.com/mschulkind-oss/tillr-drain/remotesync"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/checkresult"
@@ -30,27 +26,6 @@ type processStepsWithStoreState struct {
 
 func (s *processStepsWithStoreState) ItemState(ctx context.Context, itemID, runID, state string, waiting ...item.WaitingOn) error {
 	return (&oqgp7ReplaySteps{storePath: s.storePath}).ItemState(ctx, itemID, runID, state, waiting...)
-}
-
-func withClassifier(t *testing.T, fn func(checkresult.Observation) checkresult.Result) {
-	t.Helper()
-	prev := classifyCheck
-	prevModel := drainmodel.ClassifyCheck
-	prevRemote := remotesync.ClassifyCheck
-	prevFixer := fixer.ClassifyCheck
-	prevHeavyRun := heavyrun.ClassifyCheck
-	classifyCheck = fn
-	drainmodel.ClassifyCheck = fn
-	remotesync.ClassifyCheck = fn
-	fixer.ClassifyCheck = fn
-	heavyrun.ClassifyCheck = fn
-	t.Cleanup(func() {
-		classifyCheck = prev
-		drainmodel.ClassifyCheck = prevModel
-		remotesync.ClassifyCheck = prevRemote
-		fixer.ClassifyCheck = prevFixer
-		heavyrun.ClassifyCheck = prevHeavyRun
-	})
 }
 
 func writeVerdictRecord(t *testing.T, path string, payload map[string]any) {
@@ -93,7 +68,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 
 	var mu sync.Mutex
 	var seen []checkresult.Observation
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		mu.Lock()
 		seen = append(seen, o)
 		mu.Unlock()
@@ -101,7 +76,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
 	out, err := steps.Gate(ctx, c)
 	if err != nil {
@@ -115,7 +90,7 @@ func TestSiteD1GateUsesClassifier(t *testing.T) {
 	}
 
 	// Also verify pass-inherited settlement stays intact when JudgingProgram answers Pass.
-	withClassifier(t, checkresult.Classify)
+	steps.ClassifyCheck = checkresult.Classify
 	c2 := Candidate{ItemID: "item-d1b", RunID: "run-d1b", Worktree: root, HeadSHA: "deadbeef1234", skipFastGateTiming: true}
 	writeVerdictRecord(t, filepath.Join(RunDir(root, c2.RunID), GateVerdictRecord), map[string]any{
 		"result":             GatePassedInherited,
@@ -163,15 +138,15 @@ func TestSiteD2FailureContextAndSpansUseClassifier(t *testing.T) {
 	}
 	writeVerdictRecord(t, filepath.Join(runDir, GatePlanRecord), map[string]any{"checks": []any{}})
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		switch o.Check {
 		case "verdict-pass", "fast-pass", "span-ok":
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	steps := &ProcessSteps{Root: root}
+	steps := &ProcessSteps{Root: root, ClassifyCheck: classify}
 	checks, _, watches := steps.gateFailureContext(c)
 	if !slices.Equal(checks, []string{"fast-pass", "span-ok"}) {
 		t.Fatalf("gateFailureContext checks = %v, want [fast-pass span-ok]", checks)
@@ -179,7 +154,7 @@ func TestSiteD2FailureContextAndSpansUseClassifier(t *testing.T) {
 	if !slices.Equal(watches["span-ok"], []string{"docs/a.md"}) {
 		t.Fatalf("span-ok watches = %v, want [docs/a.md]", watches["span-ok"])
 	}
-	ending := gateFailingChecks(runDir, c.RunID)
+	ending := gateFailingChecksWith(runDir, c.RunID, classify)
 	if len(ending) != 2 || ending[0].CheckID != "fast-pass" || ending[1].CheckID != "verdict-pass" {
 		t.Fatalf("gateFailingChecks = %+v, want [fast-pass verdict-pass]", ending)
 	}
@@ -198,6 +173,7 @@ func TestSiteD3VerifySettlesClassifierGateOutcome(t *testing.T) {
 	head := runGit(t, target, "rev-parse", "HEAD")
 
 	script := executable(t, "exit 0")
+	// Flip exit 0 into Fail via ClassifyCheck so D3 (`verify`) takes the GateFailed refusal branch.
 	l.cfg.Steps = &processStepsWithStoreState{
 		ProcessSteps: &ProcessSteps{
 			Root:        f.root,
@@ -205,17 +181,15 @@ func TestSiteD3VerifySettlesClassifierGateOutcome(t *testing.T) {
 			Store:       f.storePath,
 			GateProgram: script,
 			Now:         l.cfg.Now,
+			ClassifyCheck: func(o checkresult.Observation) checkresult.Result {
+				if o.Source == checkresult.JudgingProgram {
+					return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
+				}
+				return checkresult.Classify(o)
+			},
 		},
 		storePath: f.storePath,
 	}
-
-	// Flip exit 0 into Fail via classifyCheck so D3 (`verify`) takes the GateFailed refusal branch.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
-		if o.Source == checkresult.JudgingProgram {
-			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
-		}
-		return checkresult.Classify(o)
-	})
 
 	c := Candidate{
 		ItemID:             "item-d3",
@@ -246,14 +220,14 @@ func TestSiteD4StallContextAndPendingHistoryUseClassifier(t *testing.T) {
 		},
 	})
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.ResultWord {
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailStalled}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	steps := &ProcessSteps{Root: f.root}
+	steps := &ProcessSteps{Root: f.root, ClassifyCheck: classify}
 	obs, err := steps.gateStallContext(c)
 	if err != nil || len(obs) != 1 || obs[0].CheckID != "slow-check" {
 		t.Fatalf("gateStallContext = %+v, err = %v", obs, err)
@@ -284,7 +258,7 @@ func TestSiteD4StallContextAndPendingHistoryUseClassifier(t *testing.T) {
 	}
 	defer s.Close()
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		_, byRun, err := readPendingHistory(r)
+		_, byRun, err := readPendingHistoryWithClassifier(r, classify)
 		if err != nil {
 			return err
 		}
@@ -323,7 +297,7 @@ func TestSiteD5ReadForkConflictsUsesClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		switch o.Check {
 		case "patch-branch-inv2:pi":
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
@@ -331,9 +305,9 @@ func TestSiteD5ReadForkConflictsUsesClassifier(t *testing.T) {
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailStale}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	obs, unfinished, unanswered := readForkConflicts(spansPath)
+	obs, unfinished, unanswered := readForkConflictsWith(spansPath, classify)
 	if !unfinished || !unanswered || len(obs) != 1 || obs["patch-branch-inv2:pi"].Fork != "pi" {
 		t.Fatalf("readForkConflicts = (%+v, unfinished=%v, unanswered=%v)", obs, unfinished, unanswered)
 	}
@@ -352,7 +326,7 @@ func TestSiteD6SettleGateFailureUsesClassifier(t *testing.T) {
 
 	// Replay exits 0, so without the classifier override settleGateFailure would treat it as candidate-only ("");
 	// overriding BinaryProgram to Fail makes settleGateFailure promote disjoint drift to GatePassedInherited.
-	withClassifier(t, func(obs checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(obs checkresult.Observation) checkresult.Result {
 		if obs.Source == checkresult.BinaryProgram {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -396,7 +370,7 @@ func TestSiteD7JudgeRequiredUsesClassifier(t *testing.T) {
 		result:         HeavyCheck{Result: "pass", Detail: "suite output"},
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "go-suite" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -434,7 +408,7 @@ func TestSiteD8FixerCheckAndSettleFixerGateUseClassifier(t *testing.T) {
 
 	// Script exits 0, but JudgingProgram -> Fail and FixerCheckWord -> Fail routes settleFixerGate to refusal.
 	var sources []checkresult.Source
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		sources = append(sources, o.Source)
 		if o.Source == checkresult.JudgingProgram || o.Source == checkresult.FixerCheckWord {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
@@ -488,20 +462,21 @@ func TestSiteD9RetryHoldAndRemoteSyncUseClassifier(t *testing.T) {
 	}
 	s.Close()
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.ResultWord {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
-	detail := gateRefusalDetail(runDir, "", gateFailingChecks(runDir, "run-d9"))
+	}
+	detail := gateRefusalDetail(runDir, "", gateFailingChecksWith(runDir, "run-d9", classify))
 	if !strings.Contains(detail, "lint") || !strings.Contains(detail, logPath) {
 		t.Fatalf("gateRefusalDetail = %q, want lint and %s", detail, logPath)
 	}
 	pl := &planner{
-		latest:  map[string]string{"item-d9": "run-d9"},
-		history: hist,
-		classes: map[string]AttemptClass{},
+		latest:        map[string]string{"item-d9": "run-d9"},
+		history:       hist,
+		classes:       map[string]AttemptClass{},
+		classifyCheck: classify,
 	}
 	if got := pl.retryHoldReason("item-d9"); got != ReasonGateFailed {
 		t.Fatalf("retryHoldReason = %q, want %q from classifier", got, ReasonGateFailed)
@@ -510,7 +485,8 @@ func TestSiteD9RetryHoldAndRemoteSyncUseClassifier(t *testing.T) {
 	// 2. landRemoteSync refuses a passing verdict when ResultWord classifies it as Fail.
 	p, _, syncCandidate := stagedReplay(t)
 	var syncRes LoopResult
-	if _, ok, err := p.l.landRemoteSync(ctx, syncCandidate, &syncRes); err != nil || ok || syncRes.Rejected != 1 {
+	syncCtx := withClassifyCheck(ctx, classify)
+	if _, ok, err := p.l.landRemoteSync(syncCtx, syncCandidate, &syncRes); err != nil || ok || syncRes.Rejected != 1 {
 		t.Fatalf("landRemoteSync ok=%v rejected=%d err=%v, want rejected via classifier", ok, syncRes.Rejected, err)
 	}
 }
@@ -534,12 +510,14 @@ func TestSiteD10TrunkAlreadyRedAndRouteObstacleUseClassifier(t *testing.T) {
 
 	// Replay script exits 0, but BinaryProgram override returns Fail, making trunkAlreadyRed,
 	// redOnTip, and routeObstacle confirm trunk red.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	replaySteps.ClassifyCheck = classify
+	ctx = withClassifyCheck(ctx, classify)
 
 	c := Candidate{ItemID: "item-d10", LaneID: "lane-1", RunID: "run-d10", BaseSHA: base, HeadSHA: base}
 	reading, err := l.trunkAlreadyRed(ctx, c, GateOutcome{Outcome: GateFailed, FailingChecks: []string{"unit"}})
@@ -606,7 +584,7 @@ func TestSiteD11JudgeTrunkChecksUsesClassifier(t *testing.T) {
 
 	// When CachedRecord classifies as Fail instead of Pass, judgeTrunkChecks refuses the cached
 	// green proof and falls through to replay.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.CachedRecord && o.Check == "cached-check" {
 			replayed = true
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
@@ -632,13 +610,13 @@ func TestSiteD12ReplayUsesClassifier(t *testing.T) {
 	}
 
 	var seen []checkresult.Observation
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		seen = append(seen, o)
 		if o.Source == checkresult.BinaryProgram {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
 	out, err := steps.Replay(ctx, Candidate{}, rev, []string{"unit-check"})
 	if err != nil || !out.Known || !slices.Equal(out.Red, []string{"unit-check"}) {
@@ -665,12 +643,14 @@ func TestSiteD13SettleTrunkAlreadyRedUsesClassifier(t *testing.T) {
 		storePath: f.storePath,
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	l.cfg.Steps.(*processStepsWithStoreState).ClassifyCheck = classify
+	ctx = withClassifyCheck(ctx, classify)
 
 	// Disjoint path promotes to GatePassedInherited; intersecting path holds on trunk fixer.
 	cDisjoint := Candidate{ItemID: "item-d13", RunID: "run-d13-a", BaseSHA: base, HeadSHA: base}
@@ -712,7 +692,7 @@ func TestSiteD14PromoteVerdictPassInheritedUsesClassifier(t *testing.T) {
 		},
 	})
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.ResultWord && o.Word == "custom-red" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -758,12 +738,14 @@ func TestSiteD15CulpritLandingUsesClassifier(t *testing.T) {
 	replay := &ProcessSteps{Root: f.root, LaneRoot: f.laneRoot, ReplayProgram: script}
 
 	// Classify green and c1 as Pass, and c2 as Fail: culpritLanding bisects to c2.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram && o.Commit == c2 {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	replay.ClassifyCheck = classify
+	ctx = withClassifyCheck(ctx, classify)
 
 	culprit, note := l.culpritLanding(ctx, replay, Candidate{}, green, c2, []string{"unit"})
 	if culprit != c2 || note != "" {
@@ -788,12 +770,14 @@ func TestSiteD16FixerRoutingAndMatchingUseClassifier(t *testing.T) {
 	}
 
 	// Only "tillr-docs:every face" is classified Fail on replay; "other-check" stays Pass.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram && o.Check == "tillr-docs:every face" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	l.cfg.Steps.(*processStepsWithStoreState).ClassifyCheck = classify
+	ctx = withClassifyCheck(ctx, classify)
 
 	c := Candidate{ItemID: "item-d16", RunID: "run-d16", BaseSHA: base, HeadSHA: base}
 	gate := GateOutcome{
@@ -839,7 +823,8 @@ func TestSiteD34OpenTrunkRedNoticeUsesClassifier(t *testing.T) {
 	}
 
 	// Pass 1: BinaryProgram classifies as Pass -> no trunk fixer filed -> openTrunkRedNotice is empty.
-	withClassifier(t, checkresult.Classify)
+	l.cfg.Steps.(*processStepsWithStoreState).ClassifyCheck = checkresult.Classify
+	ctx1 := withClassifyCheck(ctx, checkresult.Classify)
 	c := Candidate{ItemID: "item-d34", RunID: "run-d34-a", BaseSHA: base, HeadSHA: base}
 	gate := GateOutcome{
 		Outcome:               GateFailed,
@@ -847,7 +832,7 @@ func TestSiteD34OpenTrunkRedNoticeUsesClassifier(t *testing.T) {
 		CandidateChangedPaths: []string{"src/app.go"},
 		CheckReads:            map[string][]string{"lint-check": {"src/"}},
 	}
-	if _, _, err := l.settleTrunkAlreadyRed(ctx, &c, gate, &LoopResult{}); err != nil {
+	if _, _, err := l.settleTrunkAlreadyRed(ctx1, &c, gate, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := openTrunkRedNotice(ctx, f.storePath); err != nil || got != "" {
@@ -855,14 +840,16 @@ func TestSiteD34OpenTrunkRedNoticeUsesClassifier(t *testing.T) {
 	}
 
 	// Pass 2: BinaryProgram classifies as Fail -> trunk fixer filed -> openTrunkRedNotice reports lint-check.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify2 := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram && o.Check == "lint-check" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	l.cfg.Steps.(*processStepsWithStoreState).ClassifyCheck = classify2
+	ctx2 := withClassifyCheck(ctx, classify2)
 	c2 := Candidate{ItemID: "item-d34", RunID: "run-d34-b", BaseSHA: base, HeadSHA: base}
-	if _, _, err := l.settleTrunkAlreadyRed(ctx, &c2, gate, &LoopResult{}); err != nil {
+	if _, _, err := l.settleTrunkAlreadyRed(ctx2, &c2, gate, &LoopResult{}); err != nil {
 		t.Fatal(err)
 	}
 	notice, err := openTrunkRedNotice(ctx, f.storePath)
@@ -894,7 +881,7 @@ func TestSiteGateTimingReadsThroughClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		switch o.Word {
 		case "custom-mem":
 			return checkresult.Result{Outcome: checkresult.Pass, Detail: checkresult.DetailRemembered}
@@ -908,9 +895,9 @@ func TestSiteGateTimingReadsThroughClassifier(t *testing.T) {
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailNotRun}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	got := readGateTimingChecks(dir)
+	got := readGateTimingChecksWith(dir, classify)
 	if got["fast-a"].Execution != gateExecutionReused ||
 		got["fast-b"].Execution != gateExecutionNotRun ||
 		got["fast-c"].Execution != gateExecutionRan ||

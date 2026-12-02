@@ -142,6 +142,13 @@ func ReadSpansWithWatches(path, status string, declared map[string][]string) ([]
 }
 
 func ReadMatchingSpans(path string, wantOutcome checkresult.Outcome, wantDetail string, declared map[string][]string) ([]string, map[string][]string, error) {
+	return ReadMatchingSpansWithClassifier(path, wantOutcome, wantDetail, declared, nil)
+}
+
+func ReadMatchingSpansWithClassifier(path string, wantOutcome checkresult.Outcome, wantDetail string, declared map[string][]string, classify func(checkresult.Observation) checkresult.Result) ([]string, map[string][]string, error) {
+	if classify == nil {
+		classify = drainmodel.ClassifyCheck
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -158,7 +165,7 @@ func ReadMatchingSpans(path string, wantOutcome checkresult.Outcome, wantDetail 
 		}
 		// Legacy spans record `FAIL` for a check that ran and failed its tree; `ERR`,
 		// `STALE` and `not-run` reach no verdict and classify as `unknown` with detail `error`.
-		got := drainmodel.ClassifyCheck(checkresult.Observation{
+		got := classify(checkresult.Observation{
 			Check:  span.CheckID,
 			Source: checkresult.LegacySpan,
 			Word:   span.Status,

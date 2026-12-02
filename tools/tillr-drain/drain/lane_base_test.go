@@ -351,13 +351,12 @@ func TestApplyPlannedChecksOnlyDispatchedItemsBlockers(t *testing.T) {
 	}
 
 	var fetches []string
-	writeGatheredHooks.Fetch = func(key string) { fetches = append(fetches, key) }
-	t.Cleanup(func() { writeGatheredHooks.Fetch = nil })
+	l.cfg.GatheredHooks.Fetch = func(key string) { fetches = append(fetches, key) }
 
 	tip := targetBlockerSHA
 	generation := ""
 	ok, work, err := l.applyPlanRecorded(context.Background(), targetPlan, &tip, l.cfg.Now(), &generation)
-	writeGatheredHooks.Fetch = nil
+	l.cfg.GatheredHooks.Fetch = nil
 	if err != nil || !ok || work == nil {
 		t.Fatalf("applyPlanRecorded failed: ok=%v work=%+v err=%v", ok, work, err)
 	}

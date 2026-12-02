@@ -4,6 +4,7 @@ package checkresult
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,30 @@ import (
 // Source identifies the protocol that produced the raw result. Equal values
 // from different protocols do not necessarily have the same meaning.
 type Source string
+
+type classifierKey struct{}
+
+// WithClassifier returns a context carrying a per-instance check classifier.
+func WithClassifier(ctx context.Context, fn func(Observation) Result) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, classifierKey{}, fn)
+}
+
+// ClassifyFromContextOr classifies obs using the per-instance classifier in ctx when
+// present, otherwise calling fallback (or Classify if fallback is nil).
+func ClassifyFromContextOr(ctx context.Context, obs Observation, fallback func(Observation) Result) Result {
+	if ctx != nil {
+		if fn, ok := ctx.Value(classifierKey{}).(func(Observation) Result); ok && fn != nil {
+			return fn(obs)
+		}
+	}
+	if fallback != nil {
+		return fallback(obs)
+	}
+	return Classify(obs)
+}
 
 const (
 	CheckCommand   Source = "check-command"

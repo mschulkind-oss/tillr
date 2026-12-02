@@ -40,6 +40,10 @@ const (
 // Drain tests override it via site_classify_test.go's withClassifier.
 var ClassifyCheck = checkresult.Classify
 
+func classifyCheckCtx(ctx context.Context, obs checkresult.Observation) checkresult.Result {
+	return checkresult.ClassifyFromContextOr(ctx, obs, ClassifyCheck)
+}
+
 // CodeError is a structured error carrying a record.Exit* code and message.
 // It intentionally defines no ExitCode() method (classification scan rule).
 type CodeError struct {

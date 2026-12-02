@@ -216,15 +216,14 @@ func TestWorktreeCollectUnremovableDirRetriesWithoutFailingItem(t *testing.T) {
 		return err
 	})
 
-	// Simulate an unremovable scratch directory via removeEndedDirHook.
+	// Simulate an unremovable scratch directory via l.cfg.RemoveEndedDir.
 	scratchRoot := filepath.Dir(scBlocked)
-	removeEndedDirHook = func(path string) error {
+	l.cfg.RemoveEndedDir = func(path string) error {
 		if path == scratchRoot {
 			return errors.New("simulated busy directory")
 		}
 		return nil
 	}
-	t.Cleanup(func() { removeEndedDirHook = nil })
 
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
 		t.Fatalf("collectIdleWorktrees pass 1: %v", err)
@@ -238,7 +237,7 @@ func TestWorktreeCollectUnremovableDirRetriesWithoutFailingItem(t *testing.T) {
 	}
 
 	// Clear hook and retry: next collection cleans it up.
-	removeEndedDirHook = nil
+	l.cfg.RemoveEndedDir = nil
 	if _, err := l.collectIdleWorktrees(ctx); err != nil {
 		t.Fatalf("collectIdleWorktrees pass 2: %v", err)
 	}

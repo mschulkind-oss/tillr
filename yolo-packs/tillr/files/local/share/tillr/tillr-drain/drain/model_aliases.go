@@ -137,12 +137,14 @@ var (
 
 // Variables re-exported from internal/drainmodel.
 var (
-	classifyCheck          = checkresult.Classify
-	runIDMarker            = drainmodel.RunIDMarker
-	runIDContinuationKinds = drainmodel.RunIDContinuationKinds
-	traceLinePrefixes      = drainmodel.TraceLinePrefixes
-	traceLinePrefixLen     = drainmodel.TraceLinePrefixLen
-	legacyPassMigrationDDL = drainmodel.LegacyPassMigrationDDL
+	withClassifyCheck        = drainmodel.WithClassifyCheck
+	classifyCheckFromContext = drainmodel.ClassifyCheckFromContext
+	classifyCheck            = checkresult.Classify
+	runIDMarker              = drainmodel.RunIDMarker
+	runIDContinuationKinds   = drainmodel.RunIDContinuationKinds
+	traceLinePrefixes        = drainmodel.TraceLinePrefixes
+	traceLinePrefixLen       = drainmodel.TraceLinePrefixLen
+	legacyPassMigrationDDL   = drainmodel.LegacyPassMigrationDDL
 )
 
 func wrapFixerError(err error) error { return drainmodel.WrapFixerError(err) }

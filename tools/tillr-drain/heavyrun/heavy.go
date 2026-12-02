@@ -416,7 +416,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 					// a refused compare-and-swap cannot replace the old pointer's time.
 					passed := []string{}
 					for _, check := range run.Checks {
-						if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
+						if classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
 							passed = append(passed, check.CheckID)
 						}
 					}
@@ -448,7 +448,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			if pe := PublishHeavy(dir, run); pe != nil {
 				stopRunning()
 				endedOutcome := heavyEndedOutcome(ctx, run.Result, pe)
-				storeProgress.FinishWithReason(endedOutcome, HeavyCancelReason(ctx, pe), heavyEndedFailingChecks(endedOutcome, run.Checks)...)
+				storeProgress.FinishWithReason(endedOutcome, HeavyCancelReason(ctx, pe), heavyEndedFailingChecks(ctx, endedOutcome, run.Checks)...)
 				return out, pe
 			}
 		}
@@ -461,7 +461,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 			r.Report(run)
 		}
 		endedOutcome := heavyEndedOutcome(ctx, run.Result, e)
-		storeProgress.FinishWithReason(endedOutcome, HeavyCancelReason(ctx, e), heavyEndedFailingChecks(endedOutcome, run.Checks)...)
+		storeProgress.FinishWithReason(endedOutcome, HeavyCancelReason(ctx, e), heavyEndedFailingChecks(ctx, endedOutcome, run.Checks)...)
 		if e != nil {
 			return out, e
 		}
@@ -480,7 +480,7 @@ func (r HeavyRunner) RunAttempt(ctx context.Context, requested string) (out Heav
 	}
 }
 
-func heavyEndedFailingChecks(endedOutcome string, checks []HeavyCheck) []string {
+func heavyEndedFailingChecks(ctx context.Context, endedOutcome string, checks []HeavyCheck) []string {
 	if endedOutcome != "red" {
 		return nil
 	}
@@ -490,7 +490,7 @@ func heavyEndedFailingChecks(endedOutcome string, checks []HeavyCheck) []string 
 		if check.CheckID == "" {
 			continue
 		}
-		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
+		if classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
 			continue
 		}
 		if _, ok := seen[check.CheckID]; ok {
@@ -828,7 +828,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 			if check.BudgetMS > 0 && check.DurationMS > check.BudgetMS {
 				check.OverBudgetMS = check.DurationMS - check.BudgetMS
 			}
-			classified := ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
+			classified := classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 			if classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled {
 				check.Stalls = 1
 				retry, err := r.Judge(ctx, dir, check.CheckID)
@@ -839,12 +839,12 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 					return Externalf("stall retry for %s gave no verdict", check.CheckID)
 				}
 				HeavyStoreStepProgress(ctx, retry[0].CheckID, retry[0].Result)
-				retryClassified := ClassifyCheck(checkresult.Observation{Check: retry[0].CheckID, Source: checkresult.HeavyCheckWord, Word: retry[0].Result})
+				retryClassified := classifyCheckCtx(ctx, checkresult.Observation{Check: retry[0].CheckID, Source: checkresult.HeavyCheckWord, Word: retry[0].Result})
 				if retryClassified.Outcome == checkresult.Unknown && retryClassified.Detail == checkresult.DetailStalled {
 					check.Stalls = 2
 					check.Result = "fail"
 					check.Detail = "second stall on the same tip"
-					classified = ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
+					classified = classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 				} else {
 					// A green retry does not erase the first stall, but it is not a failing verdict.
 					original := *check
@@ -886,7 +886,7 @@ func (r HeavyRunner) judgeTip(ctx context.Context, run HeavyRun) (HeavyRun, erro
 		if earlyFixed[check.CheckID] {
 			continue
 		}
-		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
+		if classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome != checkresult.Fail {
 			continue
 		}
 		if len(byLanding[run.TipSHA]) == 0 {
@@ -947,7 +947,7 @@ func (r HeavyRunner) OneLogged(ctx context.Context, sha, id string, removed ...s
 		if len(checks) != 1 || checks[0].CheckID != id {
 			return Externalf("attribution for %s at %s gave no verdict", id, sha)
 		}
-		classified := ClassifyCheck(checkresult.Observation{Check: checks[0].CheckID, Source: checkresult.HeavyCheckWord, Word: checks[0].Result})
+		classified := classifyCheckCtx(ctx, checkresult.Observation{Check: checks[0].CheckID, Source: checkresult.HeavyCheckWord, Word: checks[0].Result})
 		switch classified.Outcome {
 		case checkresult.Pass:
 		case checkresult.Fail:
@@ -1083,7 +1083,9 @@ func (r HeavyRunner) Replay(ctx context.Context, sha, id, why string) (bool, err
 	// a restart that cut the culprit search short. The heavy lock owns the file.
 	fresh, _ := ctx.Value(freshHeavyAttributionKey{}).(bool)
 	if dir, derr := HeavyDirectory(ctx, r.Root); !fresh && derr == nil {
-		if saved, ok := ReadHeavyReplay(dir, sha, id); ok {
+		if saved, ok := ReadHeavyReplayWith(dir, sha, id, func(obs checkresult.Observation) checkresult.Result {
+			return classifyCheckCtx(ctx, obs)
+		}); ok {
 			r.progressf("loop: heavy %s reused replay at %s (%s): %s\n", id, ShortSHA(sha), why, map[bool]string{true: "red", false: "green"}[saved])
 			return saved, nil
 		}

@@ -190,7 +190,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 				logs := []string{}
 				silent := []string{}
 				for _, check := range legacy {
-					if drainmodel.ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
+					if drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Fail {
 						failed = append(failed, check.CheckID)
 						if check.LogPath == "" {
 							silent = append(silent, check.CheckID)
@@ -338,7 +338,7 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 			}
 			env[i].Reads, env[i].Needs, env[i].Tools, env[i].Remember = meta.Reads, meta.Needs, meta.Tools, meta.Remember
 			if env[i].Detail == "" && env[i].LogRef == "" && env[i].LogPath == "" && errTail != "" {
-				c := drainmodel.ClassifyCheck(checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
+				c := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: env[i].CheckID, Source: checkresult.HeavyCheckWord, Word: env[i].Result})
 				if c.Outcome == checkresult.Unavailable || (c.Outcome == checkresult.Unknown && (c.Detail == checkresult.DetailError || c.Detail == checkresult.DetailStalled)) {
 					env[i].Detail = errTail
 				}
@@ -464,7 +464,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		return nil, drainmodel.Externalf("legacy heavy program did not start: %v: %s", runErr, stderr.String())
 	}
 	exitNum := cmd.ProcessState.ExitCode()
-	exitClassified := drainmodel.ClassifyCheck(checkresult.Observation{Check: only, Source: checkresult.BinaryProgram, ExitCode: &exitNum})
+	exitClassified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: only, Source: checkresult.BinaryProgram, ExitCode: &exitNum})
 	if only != "" {
 		verdict := "error"
 		switch exitClassified.Outcome {
@@ -504,7 +504,7 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 		if span.CheckID == "" {
 			continue
 		}
-		spanClassified := drainmodel.ClassifyCheck(checkresult.Observation{Check: span.CheckID, Source: checkresult.LegacySpan, Word: span.Status})
+		spanClassified := drainmodel.ClassifyCheckFromContext(ctx, checkresult.Observation{Check: span.CheckID, Source: checkresult.LegacySpan, Word: span.Status})
 		verdict := "error"
 		detail := ""
 		switch spanClassified.Outcome {
@@ -614,7 +614,14 @@ func LegacyLogPath(ctx context.Context, laneRoot, dir, only string) string {
 // LegacyKeptLog answers the log path for a failing verdict, or "" when the file is
 // missing or empty: a path to nothing would send the fixer to read nothing.
 func LegacyKeptLog(path, verdict string) string {
-	if path == "" || drainmodel.ClassifyCheck(checkresult.Observation{Source: checkresult.HeavyCheckWord, Word: verdict}).Outcome == checkresult.Pass {
+	return LegacyKeptLogWithClassifier(path, verdict, nil)
+}
+
+func LegacyKeptLogWithClassifier(path, verdict string, classify func(checkresult.Observation) checkresult.Result) string {
+	if classify == nil {
+		classify = drainmodel.ClassifyCheck
+	}
+	if path == "" || classify(checkresult.Observation{Source: checkresult.HeavyCheckWord, Word: verdict}).Outcome == checkresult.Pass {
 		return ""
 	}
 	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
@@ -631,6 +638,13 @@ func RunHeavyDeclarationGroup(cmd *exec.Cmd) error {
 }
 
 func DecodeHeavyVerdict(raw []byte) ([]HeavyCheck, error) {
+	return DecodeHeavyVerdictWithClassifier(raw, nil)
+}
+
+func DecodeHeavyVerdictWithClassifier(raw []byte, classify func(checkresult.Observation) checkresult.Result) ([]HeavyCheck, error) {
+	if classify == nil {
+		classify = drainmodel.ClassifyCheck
+	}
 	var env struct {
 		Kind    string `json:"kind"`
 		Payload struct {
@@ -645,24 +659,24 @@ func DecodeHeavyVerdict(raw []byte) ([]HeavyCheck, error) {
 	}
 	for i := range env.Payload.Checks {
 		c := &env.Payload.Checks[i]
-		classified := drainmodel.ClassifyCheck(checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result})
+		classified := classify(checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result})
 		if classified.Outcome == checkresult.Fail && c.UnboundPath != "" {
 			// The gate ran the command in a worktree that no longer matched the tip, so
 			// the failure is not evidence about the tree. The runner stopped trusting
 			// it; record that, with its reason, and file no trunk fixer.
 			c.Result = checkresult.DetailError
 			c.Detail = "stopped by the runner: " + c.UnboundPath + " differs from the judged tree, so the failure is not the tree's"
-			classified = drainmodel.ClassifyCheck(checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result})
+			classified = classify(checkresult.Observation{Check: c.CheckID, Source: checkresult.HeavyCheckWord, Word: c.Result})
 		}
 		if (classified.Outcome == checkresult.Fail || (classified.Outcome == checkresult.Unknown && (classified.Detail == checkresult.DetailError || classified.Detail == checkresult.DetailStalled))) && c.LogPath == "" && c.LogRef != "" {
 			whole := strings.TrimSuffix(c.LogRef, ".triage.log")
 			if whole != c.LogRef {
-				if kept := LegacyKeptLog(whole+".log", c.Result); kept != "" {
+				if kept := LegacyKeptLogWithClassifier(whole+".log", c.Result, classify); kept != "" {
 					c.LogPath = kept
 				}
 			}
 			if c.LogPath == "" {
-				c.LogPath = LegacyKeptLog(c.LogRef, c.Result)
+				c.LogPath = LegacyKeptLogWithClassifier(c.LogRef, c.Result, classify)
 			}
 		}
 	}

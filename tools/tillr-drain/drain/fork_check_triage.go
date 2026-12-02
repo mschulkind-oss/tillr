@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/remotesync"
+	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -25,6 +26,10 @@ func forkCheckDeclID(kind, label, root string) string {
 
 func readFailingSpanMeta(spansPath string) []forkCheckSpanMeta {
 	return remotesync.ReadFailingSpanMeta(spansPath)
+}
+
+func readFailingSpanMetaWith(spansPath string, classify func(checkresult.Observation) checkresult.Result) []forkCheckSpanMeta {
+	return remotesync.ReadFailingSpanMetaWith(spansPath, classify)
 }
 
 func spanMatchesKindLabel(span forkCheckSpanMeta, kind, label, dir string) bool {

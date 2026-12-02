@@ -78,6 +78,14 @@ type ForkCheckSpanMeta struct {
 
 // ReadFailingSpanMeta returns failing/errored/stalled check spans from spansPath.
 func ReadFailingSpanMeta(spansPath string) []ForkCheckSpanMeta {
+	return ReadFailingSpanMetaWith(spansPath, nil)
+}
+
+// ReadFailingSpanMetaWith is ReadFailingSpanMeta using classify when non-nil.
+func ReadFailingSpanMetaWith(spansPath string, classify func(checkresult.Observation) checkresult.Result) []ForkCheckSpanMeta {
+	if classify == nil {
+		classify = ClassifyCheck
+	}
 	if spansPath == "" {
 		return nil
 	}
@@ -96,7 +104,7 @@ func ReadFailingSpanMeta(spansPath string) []ForkCheckSpanMeta {
 		if s.CheckID == "" {
 			continue
 		}
-		classified := ClassifyCheck(checkresult.Observation{Check: s.CheckID, Source: checkresult.TriageSpan, Word: s.Status})
+		classified := classify(checkresult.Observation{Check: s.CheckID, Source: checkresult.TriageSpan, Word: s.Status})
 		if classified.Outcome == checkresult.Fail || (classified.Outcome == checkresult.Unknown && (classified.Detail == checkresult.DetailError || classified.Detail == checkresult.DetailStalled)) {
 			out = append(out, s)
 		}

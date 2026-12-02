@@ -200,7 +200,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 		busyItems := map[string]bool{}
 		var declaredDef definition.Definition
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
-			rows, err := queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+			rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
 			if err != nil {
 				return err
 			}
@@ -252,7 +252,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 			}
 
-			roRows, err := queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
+			roRows, err := l.queryEndedLaneRows(r, `SELECT item_id, COALESCE(run_id, '') FROM read_only_runs WHERE settled = 0`)
 			if err != nil {
 				return err
 			}
@@ -274,7 +274,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 			}
 			roRows.Close()
 
-			qpRows, err := queryEndedLaneRows(r, `SELECT item_id FROM quota_pauses`)
+			qpRows, err := l.queryEndedLaneRows(r, `SELECT item_id FROM quota_pauses`)
 			if err != nil {
 				return err
 			}
@@ -352,7 +352,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 
 		for _, ps := range poolScratchToCheck {
 			err = s.ReadTx(ctx, func(r *store.Reader) error {
-				collectable, orphaned, itemID, runState, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+				collectable, orphaned, itemID, runState, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 				if runErr != nil {
 					return runErr
 				}
@@ -382,7 +382,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					return nil
 				}
 				var state, waitingOn string
-				itemErr := queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				itemErr := l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 				if itemErr == sql.ErrNoRows {
 					poolScratchMeta = append(poolScratchMeta, idleWorktreeCandidate{
 						laneID:       ps.lane,
@@ -398,7 +398,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				if itemErr != nil {
 					return itemErr
 				}
-				waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 				if waitReason == "" && finishedState(declaredDef, state) && state != StateLanded {
 					waitReason = "ended-item"
 				}
@@ -433,12 +433,12 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				}
 				if inUse[laneID] {
 					var state string
-					itemErr := queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
+					itemErr := l.queryEndedLaneRow(r, `SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&state)
 					if itemErr != nil && itemErr != sql.ErrNoRows {
 						return itemErr
 					}
 					for _, ps := range itemScratchByLane[laneID] {
-						collectable, _, _, _, lastActive, runErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						collectable, _, _, _, lastActive, runErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 						if runErr != nil {
 							return runErr
 						}
@@ -457,7 +457,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					return nil
 				}
 				var state, waitingOn string
-				err = queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
+				err = l.queryEndedLaneRow(r, `SELECT state, COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&state, &waitingOn)
 				if err == sql.ErrNoRows {
 					return nil // ended/removed item: handled by reclaimEndedItemLanes
 				}
@@ -471,7 +471,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 				// Determine latest run and last activity timestamp for LRU ordering.
 				var latestRunID string
 				var finishedAt, startedAt int64
-				runErr := queryEndedLaneRow(r,
+				runErr := l.queryEndedLaneRow(r,
 					`SELECT run_id, COALESCE(finished_at, 0), COALESCE(started_at, 0) FROM runs WHERE item_id = ? ORDER BY event_seq DESC, rowid DESC LIMIT 1`,
 					itemID,
 				).Scan(&latestRunID, &finishedAt, &startedAt)
@@ -483,7 +483,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 					lastActive = startedAt
 				}
 
-				waitReason := classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
+				waitReason := l.classifyItemWaitForCollection(r, itemID, state, waitingOn, declaredDef)
 				idleMeta[laneID] = idleWorktreeCandidate{
 					laneID:       laneID,
 					itemID:       itemID,
@@ -497,7 +497,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 						if ps.runID == latestRunID {
 							continue
 						}
-						collectable, _, _, _, psLastActive, psErr := isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
+						collectable, _, _, _, psLastActive, psErr := l.isEndedRunScratchCollectable(r, ps.runID, leasedRunIDs, activeRunIDs)
 						if psErr != nil {
 							return psErr
 						}
@@ -650,7 +650,7 @@ func (l *Loop) collectIdleWorktrees(ctx context.Context) (worktreebudget.Snapsho
 	return snap, nil
 }
 
-func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition) string {
+func (l *Loop) classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn string, def definition.Definition) string {
 	if waitingOn != "" {
 		var w struct {
 			Waiter string `json:"waiter"`
@@ -672,7 +672,7 @@ func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn str
 	}
 
 	// Check open dependencies on another item.
-	depRows, depErr := queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, '') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`, itemID)
+	depRows, depErr := l.queryEndedLaneRows(r, `SELECT e.blocked_by, COALESCE(i.state, '') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`, itemID)
 	if depErr == nil {
 		hasOpenDep := false
 		for depRows.Next() {
@@ -691,7 +691,7 @@ func classifyItemWaitForCollection(r *store.Reader, itemID, state, waitingOn str
 
 	// Check latest recorded drain.decision for this item.
 	var payload []byte
-	evErr := queryEndedLaneRow(r,
+	evErr := l.queryEndedLaneRow(r,
 		`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq DESC LIMIT 1`,
 		DecisionKind, itemID,
 	).Scan(&payload)
@@ -756,7 +756,7 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 	defer s.Close()
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
 		leasedRunIDs := map[string]bool{}
-		rows, err := queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
+		rows, err := l.queryEndedLaneRows(r, `SELECT lane_id, COALESCE(run_id, '') FROM lanes WHERE state = 'leased'`)
 		if err != nil {
 			return err
 		}
@@ -808,14 +808,14 @@ func (l *Loop) isItemLaneInUseNow(ctx context.Context, laneID, itemID string) (b
 			return nil
 		}
 		var count int
-		if err := queryEndedLaneRow(r, `SELECT COUNT(*) FROM read_only_runs WHERE settled = 0 AND item_id = ?`, itemID).Scan(&count); err != nil {
+		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM read_only_runs WHERE settled = 0 AND item_id = ?`, itemID).Scan(&count); err != nil {
 			return err
 		}
 		if count > 0 {
 			inUse = true
 			return nil
 		}
-		if err := queryEndedLaneRow(r, `SELECT COUNT(*) FROM quota_pauses WHERE item_id = ?`, itemID).Scan(&count); err != nil {
+		if err := l.queryEndedLaneRow(r, `SELECT COUNT(*) FROM quota_pauses WHERE item_id = ?`, itemID).Scan(&count); err != nil {
 			return err
 		}
 		if count > 0 {
@@ -903,7 +903,7 @@ func (l *Loop) collectOneIdleWorktree(ctx context.Context, c idleWorktreeCandida
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, subPath, err)
 			return false
 		}
-		if err := removeEndedDir(subPath); err != nil {
+		if err := l.removeEndedDir(subPath); err != nil {
 			l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, subPath, err)
 			return false
 		}
@@ -934,7 +934,7 @@ func (l *Loop) collectOnePoolRunScratch(ctx context.Context, c idleWorktreeCandi
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, err)
 		return false
 	}
-	if err := removeEndedDir(runScratchPath); err != nil {
+	if err := l.removeEndedDir(runScratchPath); err != nil {
 		l.recordCollectionFailed(ctx, c.itemID, c.itemState, c.laneID, runScratchPath, err)
 		return false
 	}
@@ -970,12 +970,12 @@ func (l *Loop) scanItemScratchEntries(lane string) []poolScratchEntry {
 	return out
 }
 
-func isEndedRunScratchCollectable(r *store.Reader, runID string, leasedRunIDs, activeRunIDs map[string]bool) (collectable, orphaned bool, itemID, runState string, lastActiveAt int64, err error) {
+func (l *Loop) isEndedRunScratchCollectable(r *store.Reader, runID string, leasedRunIDs, activeRunIDs map[string]bool) (collectable, orphaned bool, itemID, runState string, lastActiveAt int64, err error) {
 	if leasedRunIDs[runID] || activeRunIDs[runID] {
 		return false, false, "", "", 0, nil
 	}
 	var finishedAt, startedAt int64
-	runErr := queryEndedLaneRow(r,
+	runErr := l.queryEndedLaneRow(r,
 		`SELECT COALESCE(item_id, ''), state, COALESCE(finished_at, 0), COALESCE(started_at, 0) FROM runs WHERE run_id = ?`,
 		runID,
 	).Scan(&itemID, &runState, &finishedAt, &startedAt)
@@ -989,7 +989,7 @@ func isEndedRunScratchCollectable(r *store.Reader, runID string, leasedRunIDs, a
 		return false, false, "", "", 0, nil
 	}
 	var liveNodeRuns int
-	if err := queryEndedLaneRow(r,
+	if err := l.queryEndedLaneRow(r,
 		`SELECT COUNT(*) FROM node_runs WHERE run_id = ? AND (outcome = '' OR outcome = 'running' OR outcome = 'interrupted')`,
 		runID,
 	).Scan(&liveNodeRuns); err != nil {

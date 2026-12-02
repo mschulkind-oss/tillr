@@ -131,9 +131,6 @@ var pendingHistoryKinds = []string{
 // for tests that keep an application's fold in its read phase.
 var pendingFolds atomic.Int64
 
-// pendingHistoryFoldHook lets contention tests pause the expensive history fold.
-var pendingHistoryFoldHook func()
-
 // pendingDeltaFoldHook observes the fold itself, including incremental reads.
 var pendingDeltaFoldHook func()
 
@@ -148,13 +145,21 @@ func readPendingHistory(r *store.Reader) (map[string]*pendingWork, map[string]*p
 	return state.works, state.byRun, nil
 }
 
+func readPendingHistoryWithClassifier(r *store.Reader, classify func(checkresult.Observation) checkresult.Result) (map[string]*pendingWork, map[string]*pendingWork, error) {
+	if classify == nil {
+		return readPendingHistory(r)
+	}
+	state := newPendingHistoryState()
+	if err := foldPendingHistoryWithMeta(r, 0, state, nil, &pendingFoldMeta{classify: classify}); err != nil {
+		return nil, nil, err
+	}
+	return state.works, state.byRun, nil
+}
+
 // readPendingHistoryForItems folds pendingHistoryKinds scoped to itemIDs and runIDs
 // via events_by_object so callers never scan finished items' dispatch history.
 func readPendingHistoryForItems(r *store.Reader, itemIDs, runIDs []string) (map[string]*pendingWork, map[string]*pendingWork, error) {
 	pendingFolds.Add(1)
-	if pendingHistoryFoldHook != nil {
-		pendingHistoryFoldHook()
-	}
 	state := newPendingHistoryState()
 	if len(itemIDs) == 0 && len(runIDs) == 0 {
 		return state.works, state.byRun, nil
@@ -194,9 +199,13 @@ func newPendingHistoryState() *pendingHistoryState {
 }
 
 func readPendingHistoryState(r *store.Reader) (*pendingHistoryState, error) {
+	return readPendingHistoryStateWithHook(r, nil)
+}
+
+func readPendingHistoryStateWithHook(r *store.Reader, hook func()) (*pendingHistoryState, error) {
 	pendingFolds.Add(1)
-	if pendingHistoryFoldHook != nil {
-		pendingHistoryFoldHook()
+	if hook != nil {
+		hook()
 	}
 	return readPendingHistoryStateCached(r)
 }
@@ -208,10 +217,11 @@ func foldPendingHistory(r *store.Reader, seq int64, s *pendingHistoryState, even
 }
 
 type pendingFoldMeta struct {
-	cow   bool
-	state *pendingHistoryState
-	last  event.Event
-	count int
+	cow      bool
+	state    *pendingHistoryState
+	last     event.Event
+	count    int
+	classify func(checkresult.Observation) checkresult.Result
 }
 
 func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistoryState, events []event.Event, meta *pendingFoldMeta) error {
@@ -243,6 +253,9 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 		}
 	}
 	pendingEventsFolded.Add(int64(len(events)))
+	if path, err := readerStorePath(r); err == nil && path != "" {
+		pendingHistoryCacheFor(path).eventsFolded.Add(int64(len(events)))
+	}
 	if s.clearedSettleFault == nil {
 		s.clearedSettleFault = map[string]bool{}
 	}
@@ -291,13 +304,17 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 					if err := json.Unmarshal(e.Payload, &verdict); err != nil {
 						return err
 					}
-					runRes := classifyCheck(checkresult.Observation{
+					classify := classifyCheck
+					if meta != nil && meta.classify != nil {
+						classify = meta.classify
+					}
+					runRes := classify(checkresult.Observation{
 						Source: checkresult.ResultWord,
 						Word:   verdict.Result,
 					})
 					if runRes.Outcome == checkresult.Unknown && runRes.Detail == checkresult.DetailStalled {
 						for _, check := range verdict.Checks {
-							res := classifyCheck(checkresult.Observation{
+							res := classify(checkresult.Observation{
 								Check:  check.CheckID,
 								Source: checkresult.ResultWord,
 								Word:   check.Result,
@@ -2386,7 +2403,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 				return err
 			}
 			if pending == nil {
-				pending, err = readPendingHistoryState(r)
+				pending, err = readPendingHistoryStateWithHook(r, l.cfg.PendingHistoryFoldHook)
 			} else {
 				pending, err = readPendingHistoryStateCached(r)
 			}
@@ -2403,6 +2420,7 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 	// read transaction, so the write below commits in one attempt with no fetch under it.
 	// Best effort: an answer that is wrong or missing here is a miss the write fetches.
 	gctx, facts := gatheringFor(ctx)
+	facts.Hooks = l.cfg.GatheredHooks
 	if !purePass && isDispatch(p.decision) {
 		_ = reader.ReadTx(gctx, func(r *store.Reader) error {
 			l.pregatherDispatch(gctx, r, p)

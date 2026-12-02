@@ -25,6 +25,10 @@ import (
 // Tests in drain and heavyrun swap it via withClassifier.
 var ClassifyCheck = checkresult.Classify
 
+func classifyCheckCtx(ctx context.Context, obs checkresult.Observation) checkresult.Result {
+	return checkresult.ClassifyFromContextOr(ctx, obs, ClassifyCheck)
+}
+
 // CodeError carries an exit code without defining a zero-arg ExitCode() method
 // (which classification_scan_test.go reserves for process exit status).
 type CodeError struct {

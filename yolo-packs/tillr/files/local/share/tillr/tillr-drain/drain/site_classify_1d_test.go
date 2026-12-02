@@ -72,7 +72,7 @@ exit 0`)
 	}
 
 	// Override JudgingProgram(0) -> Fail and LegacySpan("PASS") -> Fail for D17.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.JudgingProgram && o.ExitCode != nil && *o.ExitCode == 0 {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -80,7 +80,7 @@ exit 0`)
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
 	out, err := steps.Rolling(ctx, "", tip)
 	if err != nil {
@@ -98,7 +98,7 @@ exit 0`)
 		t.Fatalf("rollingUnknownStreak after red = (%d, %v), want (0, nil)", streak, err)
 	}
 	// Override JudgingProgram(0) -> Unknown/DetailStalled and LegacySpan("PASS") -> Unknown/DetailStalled.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.JudgingProgram && o.ExitCode != nil && *o.ExitCode == 0 {
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailStalled}
 		}
@@ -106,7 +106,7 @@ exit 0`)
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailStalled}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 	stalledOut, err := steps.Rolling(ctx, "", tip)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestSiteD19TriageSpanUsesClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.TriageSpan {
 			switch o.Check {
 			case "span-pass":
@@ -161,9 +161,9 @@ func TestSiteD19TriageSpanUsesClassifier(t *testing.T) {
 			}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	got := readFailingSpanMeta(spansPath)
+	got := readFailingSpanMetaWith(spansPath, classify)
 	if len(got) != 1 || got[0].CheckID != "span-pass" {
 		t.Fatalf("readFailingSpanMeta = %+v, want [span-pass]", got)
 	}
@@ -177,7 +177,7 @@ func TestSiteD20HeavyStepsJudgeAndLogsUseClassifier(t *testing.T) {
 	}
 
 	// Invert HeavyCheckWord: "pass" -> Fail, "fail" -> Pass.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord {
 			switch o.Word {
 			case "pass":
@@ -187,12 +187,12 @@ func TestSiteD20HeavyStepsJudgeAndLogsUseClassifier(t *testing.T) {
 			}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
-	if got := legacyKeptLog(logFile, "pass"); got != logFile {
+	if got := legacyKeptLogWith(logFile, "pass", classify); got != logFile {
 		t.Fatalf("legacyKeptLog(pass->Fail) = %q, want %q", got, logFile)
 	}
-	if got := legacyKeptLog(logFile, "fail"); got != "" {
+	if got := legacyKeptLogWith(logFile, "fail", classify); got != "" {
 		t.Fatalf("legacyKeptLog(fail->Pass) = %q, want empty", got)
 	}
 
@@ -208,7 +208,7 @@ func TestSiteD20HeavyStepsJudgeAndLogsUseClassifier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checks, err := decodeHeavyVerdict(verdictJSON)
+	checks, err := decodeHeavyVerdictWith(verdictJSON, classify)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,6 +230,7 @@ exit 0`)
 		Store:          f.storePath,
 		RollingProgram: script,
 		Now:            time.Now,
+		ClassifyCheck:  classify,
 	}
 	var reportBuf bytes.Buffer
 	ctx = context.WithValue(ctx, heavyProgressReportKey{}, func(line string) {
@@ -259,7 +260,7 @@ exit 0`)
 	}
 	steps.heavyReplaySelectors.Store("leg-a", "kind:leg-a")
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram && o.ExitCode != nil && *o.ExitCode == 0 {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -267,7 +268,7 @@ exit 0`)
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
 	whole, err := steps.runHeavyLegacy(ctx, f.root, "")
 	if err != nil {
@@ -286,12 +287,12 @@ exit 0`)
 	}
 
 	// Whole-program BinaryProgram(0) -> Unknown appends the legacy-runner error check.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.BinaryProgram && o.Check == "" && o.ExitCode != nil && *o.ExitCode == 0 {
 			return checkresult.Result{Outcome: checkresult.Unknown, Detail: checkresult.DetailError}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 	wholeUnknown, err := steps.runHeavyLegacy(ctx, f.root, "")
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +318,7 @@ func TestSiteD22JudgeHeavyGoUsesClassifier(t *testing.T) {
 	steps := &ProcessSteps{Root: root, LaneRoot: t.TempDir(), Now: time.Now}
 
 	// Missing package path: override FocusedGoTest(PackageAbsent) -> Fail.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	steps.ClassifyCheck = func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.FocusedGoTest && o.PackageAbsent {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: "overridden absent"}
 		}
@@ -325,7 +326,7 @@ func TestSiteD22JudgeHeavyGoUsesClassifier(t *testing.T) {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
 
 	missing, err := steps.judgeHeavyGo(ctx, root, "go-test:tools/d22:example.com/d22/missing:TestNope")
 	if err != nil || len(missing) != 1 || missing[0].Result != "fail" || missing[0].Detail != "overridden absent" {
@@ -362,14 +363,14 @@ func TestSiteD23D25D29HeavyRunnerAndJudgeTipUseClassifier(t *testing.T) {
 	}
 
 	// Override HeavyCheckWord("pass") -> Fail in judgeTip and HeavyRunner.run.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx1 := withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "h-chk" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
 	})
 
-	attempt, err := runner.RunAttempt(ctx, tip)
+	attempt, err := runner.RunAttempt(ctx1, tip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,13 +383,13 @@ func TestSiteD23D25D29HeavyRunnerAndJudgeTipUseClassifier(t *testing.T) {
 	runnerPass.Judge = func(ctx context.Context, dir, only string) ([]HeavyCheck, error) {
 		return []HeavyCheck{{CheckID: "h-chk-green", Result: "fail"}}, nil
 	}
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx2 := withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "h-chk-green" {
 			return checkresult.Result{Outcome: checkresult.Pass, Detail: checkresult.DetailPassed}
 		}
 		return checkresult.Classify(o)
 	})
-	greenAttempt, err := runnerPass.RunAttempt(ctx, tip)
+	greenAttempt, err := runnerPass.RunAttempt(ctx2, tip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +439,7 @@ func TestSiteD24HeavyProgressUsesClassifier(t *testing.T) {
 	}
 
 	// Override CachedRecord for p-chk ("fail") -> Pass.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.CachedRecord && o.Check == "p-chk" {
 			return checkresult.Result{Outcome: checkresult.Pass, Detail: checkresult.DetailPassed}
 		}
@@ -463,7 +464,7 @@ func TestSiteD24HeavyProgressUsesClassifier(t *testing.T) {
 	if _, ok := prog.Checks["s-chk"]; ok {
 		t.Fatalf("saveHeavyCheck saved s-chk despite CachedRecord returning Fail")
 	}
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	pCtx = withClassifyCheck(pCtx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.CachedRecord && o.Check == "s-chk" {
 			return checkresult.Result{Outcome: checkresult.Pass, Detail: checkresult.DetailPassed}
 		}
@@ -503,7 +504,7 @@ func TestSiteD26HeavyReplayAndOneLoggedUseClassifier(t *testing.T) {
 		},
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	classify := func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "one-chk" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
@@ -511,13 +512,14 @@ func TestSiteD26HeavyReplayAndOneLoggedUseClassifier(t *testing.T) {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
-	})
+	}
+	ctx = withClassifyCheck(ctx, classify)
 
 	red, _, err := runner.OneLogged(ctx, tip, "one-chk")
 	if err != nil || !red {
 		t.Fatalf("oneLogged = (%v, %v), want (true, nil)", red, err)
 	}
-	if rRed, ok := readHeavyReplay(dir, tip, "r-chk"); !ok || !rRed {
+	if rRed, ok := readHeavyReplayWith(dir, tip, "r-chk", classify); !ok || !rRed {
 		t.Fatalf("readHeavyReplay = (%v, %v), want (true, true)", rRed, ok)
 	}
 	if rRed, err := runner.Replay(ctx, tip, "r-chk", "test"); err != nil || !rRed {
@@ -562,25 +564,25 @@ func TestSiteD27AndD28AttributionAndEarlyUseClassifier(t *testing.T) {
 	}
 
 	// D27: findFirstRed reuses prior FirstRed when HeavyCheckWord and CachedRecord return Fail.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx1 := withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if (o.Source == checkresult.HeavyCheckWord || o.Source == checkresult.CachedRecord) && o.Check == "attr-chk" {
 			return checkresult.Result{Outcome: checkresult.Fail, Detail: checkresult.DetailFailed}
 		}
 		return checkresult.Classify(o)
 	})
-	first, fault, _, err := runner.FindFirstRed(ctx, HeavyRun{BaseSHA: base, TipSHA: tip}, check)
+	first, fault, _, err := runner.FindFirstRed(ctx1, HeavyRun{BaseSHA: base, TipSHA: tip}, check)
 	if err != nil || fault || first != tip {
 		t.Fatalf("findFirstRed = (%q, %v, %v), want (%q, false, nil)", first, fault, err, tip)
 	}
 
 	// D28: forgetGreenAttributions deletes entry when HeavyCheckWord returns Pass.
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx2 := withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "attr-chk" {
 			return checkresult.Result{Outcome: checkresult.Pass, Detail: checkresult.DetailPassed}
 		}
 		return checkresult.Classify(o)
 	})
-	if err := runner.ForgetGreenAttributions(ctx, []HeavyCheck{{CheckID: "attr-chk", Result: "fail"}}); err != nil {
+	if err := runner.ForgetGreenAttributions(ctx2, []HeavyCheck{{CheckID: "attr-chk", Result: "fail"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readHeavyAttributions(dir); len(got) != 0 {
@@ -605,7 +607,7 @@ func TestSiteD30StartHeavyUsesClassifier(t *testing.T) {
 	var logs syncBuffer
 	l.cfg.Report = &logs
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.HeavyCheckWord && o.Check == "d30-chk" {
 			return checkresult.Result{Outcome: checkresult.Unavailable, Detail: checkresult.DetailUnavailable}
 		}
@@ -647,7 +649,7 @@ func TestSiteD31D32D33ProofsAndReleaseUseClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	withClassifier(t, func(o checkresult.Observation) checkresult.Result {
+	ctx = withClassifyCheck(ctx, func(o checkresult.Observation) checkresult.Result {
 		if o.Source == checkresult.CachedRecord {
 			switch o.Check {
 			case "chk-prog":

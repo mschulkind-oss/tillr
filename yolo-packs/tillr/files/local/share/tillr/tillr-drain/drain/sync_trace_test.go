@@ -1,8 +1,8 @@
 package drain
 
 import (
+	"bytes"
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,23 +25,12 @@ printf '{"kind":"item.sync","payload":{}}\n'
 			if err := writeForkSafe(child, []byte(body), 0700); err != nil {
 				t.Fatal(err)
 			}
-			output := filepath.Join(dir, "stderr")
-			capture, err := os.Create(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			original := os.Stderr
-			os.Stderr = capture
-			defer func() { os.Stderr = original; capture.Close() }()
-			step := &ProcessSteps{ItemBin: child, Root: dir, Store: filepath.Join(dir, "fixture.db")}
+			var capture bytes.Buffer
+			step := &ProcessSteps{ItemBin: child, Root: dir, Store: filepath.Join(dir, "fixture.db"), TraceWriter: &capture}
 			if _, err := step.Sync(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			raw, err := os.ReadFile(output)
-			if err != nil {
-				t.Fatal(err)
-			}
-			log := string(raw)
+			log := capture.String()
 			if trace == "" {
 				if log != "" {
 					t.Fatalf("trace-off forwarded output: %s", log)

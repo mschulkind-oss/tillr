@@ -68,7 +68,7 @@ func LoadHeavyProgress(ctx context.Context, root, dir, tip string) (*HeavyProgre
 	}
 	carried := false
 	for id, check := range prior.Checks {
-		if ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
+		if classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
 			continue
 		}
 		if check.Remember != nil && !*check.Remember {
@@ -98,7 +98,7 @@ func ReuseHeavyCheck(ctx context.Context, id string) (HeavyCheck, bool) {
 		return HeavyCheck{}, false
 	}
 	check, ok := p.Checks[id]
-	if !ok || ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
+	if !ok || classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
 		return HeavyCheck{}, false
 	}
 	p.reused = append(p.reused, id)
@@ -109,7 +109,7 @@ func SaveHeavyCheck(ctx context.Context, check HeavyCheck) error {
 		return err
 	}
 	p, _ := ctx.Value(HeavyProgressKey{}).(*HeavyProgress)
-	if p == nil || ClassifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
+	if p == nil || classifyCheckCtx(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.CachedRecord, Word: check.Result}).Outcome != checkresult.Pass {
 		return nil
 	}
 	p.Checks[check.CheckID] = check
@@ -150,6 +150,13 @@ const HeavyReplaysFile = "heavy-replays.json"
 // ReadHeavyReplay answers the verdict an earlier attribution replay recorded for one
 // commit and check. A missing or unreadable file is no record: the replay runs.
 func ReadHeavyReplay(dir, sha, id string) (red, ok bool) {
+	return ReadHeavyReplayWith(dir, sha, id, nil)
+}
+
+func ReadHeavyReplayWith(dir, sha, id string, classify func(checkresult.Observation) checkresult.Result) (red, ok bool) {
+	if classify == nil {
+		classify = ClassifyCheck
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, HeavyReplaysFile))
 	if err != nil {
 		return false, false
@@ -166,7 +173,7 @@ func ReadHeavyReplay(dir, sha, id string) (red, ok bool) {
 	if recorded {
 		word = "fail"
 	}
-	switch ClassifyCheck(checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: word}).Outcome {
+	switch classify(checkresult.Observation{Check: id, Source: checkresult.CachedRecord, Word: word}).Outcome {
 	case checkresult.Fail:
 		return true, true
 	case checkresult.Pass:

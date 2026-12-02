@@ -243,6 +243,7 @@ func (l *Loop) gatherReapEvidence(ctx context.Context, s *store.Store) (reapEvid
 		IsRotatedLane: func(lane string) bool { return l.isRotatedLane(lane) || !isPoolLaneName(lane) }, IsDocumentDesk: documentDesk, ReadPending: readPendingViews,
 		TerminalRecord: terminalRecord, HasDetachedGate: l.workHasDetachedGate, FailedSessionConfirmation: l.failedSessionConfirmation,
 		RunOutputFiles: locatorFunc(locator),
+		ProcScans:      l.cfg.ProcScans,
 	})
 }
 

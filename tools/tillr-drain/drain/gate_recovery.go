@@ -314,7 +314,7 @@ func runDirectGateChecks(ctx context.Context, worktree, baseSHA, headSHA, laneRo
 				obs.ProcessError = true
 			}
 		}
-		res := classifyCheck(obs)
+		res := classifyCheckFromContext(ctx, obs)
 		if res.Outcome != checkresult.Pass {
 			msg := fmt.Sprintf("direct check %s did not pass (%s: %s)", decl.ID, res.Outcome, res.Detail)
 			if tail := strings.TrimSpace(outBuf.String()); tail != "" {
@@ -540,7 +540,7 @@ func (s *ProcessSteps) GateWithBinary(ctx context.Context, candidate Candidate, 
 	if err != nil {
 		return GateOutcome{}, err
 	}
-	classified := classifyCheck(checkresult.Observation{
+	classified := classifyCheckFromContext(ctx, checkresult.Observation{
 		Commit:   candidate.HeadSHA,
 		Worktree: candidate.Worktree,
 		Source:   checkresult.JudgingProgram,

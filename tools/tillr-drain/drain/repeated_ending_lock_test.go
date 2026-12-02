@@ -25,11 +25,10 @@ func TestRepeatRoutingReadsOutsideTheWriteLock(t *testing.T) {
 	}
 	defer other.Close()
 	read, competing := 0, error(nil)
-	repeatReading = func() {
+	l.cfg.RepeatReading = func() {
 		read++
 		_, competing = other.Exec(`INSERT OR REPLACE INTO meta (key, value) VALUES ('repeat-competitor', 'written')`)
 	}
-	defer func() { repeatReading = nil }()
 	finishRefused(t, f, l, second, RefusalGate, "", "documents", "the same failure")
 	if read == 0 {
 		t.Fatal("the repeat routing never read the history; the fixture does not reach it")

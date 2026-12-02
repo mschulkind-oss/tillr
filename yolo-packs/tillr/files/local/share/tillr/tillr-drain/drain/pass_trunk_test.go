@@ -149,7 +149,7 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 	var hookMu sync.Mutex
 	hookStarted := false
 	finishedDuringClaim := false
-	writeGatheredHooks.Record = func(string) {
+	l.cfg.GatheredHooks.Record = func(string) {
 		hookMu.Lock()
 		if siblingTrunk == "" || hookStarted {
 			hookMu.Unlock()
@@ -178,7 +178,6 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 			t.Fatal("item-a did not finish while item-b gathered its claim")
 		}
 	}
-	t.Cleanup(func() { writeGatheredHooks.Record = nil })
 
 	var result LoopResult
 	stop, err := l.pass(ctx, &result)
@@ -188,7 +187,7 @@ func TestMidPassSiblingLandingStartsUnrelatedItemOnDecidedTrunk(t *testing.T) {
 	if siblingTrunk == "" || siblingTrunk == initialTrunk {
 		t.Fatalf("sibling landing did not advance trunk: initial=%s sibling=%s", initialTrunk, siblingTrunk)
 	}
-	writeGatheredHooks.Record = nil
+	l.cfg.GatheredHooks.Record = nil
 	drainOwned(t, l, &result)
 	if !finishedDuringClaim {
 		t.Fatal("item-a's bracket did not finish during item-b's claim")

@@ -312,7 +312,7 @@ func (l *Loop) reportHeavyRun(ctx context.Context, run HeavyRun) {
 		if check.OverBudgetMS > 0 {
 			l.reportf("loop: heavy %s over budget: measured %d ms, declared %d ms; keeps %s verdict\n", check.CheckID, check.DurationMS, check.BudgetMS, check.Result)
 		}
-		classified := classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
+		classified := classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result})
 		if classified.Outcome == checkresult.Fail {
 			l.reportf("loop: heavy %s first red landing %s; %s\n", check.CheckID, shortSHA(check.FirstRedLanding), check.Detail)
 			if check.RevertedBy != "" {
@@ -1018,7 +1018,7 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 					}
 					passed := []string{}
 					for _, check := range run.Checks {
-						if classifyCheck(checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
+						if classifyCheckFromContext(ctx, checkresult.Observation{Check: check.CheckID, Source: checkresult.HeavyCheckWord, Word: check.Result}).Outcome == checkresult.Pass {
 							passed = append(passed, check.CheckID)
 						}
 					}

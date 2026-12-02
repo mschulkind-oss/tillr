@@ -11,10 +11,6 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// repeatReading is a test seam: it runs where the routing starts reading the store's
-// history, so a test can see which lock that reading holds.
-var repeatReading func()
-
 // secondFailure is an identical repeat's routing to the design seat, as read from the store
 // before the write that records it: the item, the run the conflict is named for, the run it
 // is raised on, and the evidence text. (The name is the removed second-failure rule's; the
@@ -62,8 +58,8 @@ func (l *Loop) readRepeatedEnding(r *store.Reader, d Decision) (*secondFailure, 
 		return nil, nil
 	}
 	current := d.RunRequest.RunID
-	if repeatReading != nil {
-		repeatReading()
+	if l != nil && l.cfg.RepeatReading != nil {
+		l.cfg.RepeatReading()
 	}
 	history, err := readRunHistory(r)
 	if err != nil {

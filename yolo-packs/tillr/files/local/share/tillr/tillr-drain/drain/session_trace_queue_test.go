@@ -28,8 +28,7 @@ func TestFullTraceQueueDoesNotRetainRealSessionMutexAndReportsTheLoss(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := os.Stderr
-	os.Stderr = writer
+	restoreSink := store.SetSQLiteTraceSink(writer)
 	var mu sync.Mutex
 	var captured bytes.Buffer
 	var releaseOnce sync.Once
@@ -52,7 +51,7 @@ func TestFullTraceQueueDoesNotRetainRealSessionMutexAndReportsTheLoss(t *testing
 		})
 	}
 	defer release()
-	t.Cleanup(func() { release(); os.Stderr = original; writer.Close(); <-copied; reader.Close() })
+	t.Cleanup(func() { release(); restoreSink(); writer.Close(); <-copied; reader.Close() })
 	fd := int(writer.Fd())
 	if err := syscall.SetNonblock(fd, true); err != nil {
 		t.Fatal(err)

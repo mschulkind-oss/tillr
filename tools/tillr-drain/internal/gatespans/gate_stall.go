@@ -56,6 +56,13 @@ func CanRetryGateStall(secondCount, gates, gatesInFlight int) bool {
 
 // GateStallContext reads stalled check watchdog observations from a run's gate verdict.
 func GateStallContext(root, runID, headSHA, worktree string) ([]StallObservation, error) {
+	return GateStallContextWithClassifier(root, runID, headSHA, worktree, nil)
+}
+
+func GateStallContextWithClassifier(root, runID, headSHA, worktree string, classify func(checkresult.Observation) checkresult.Result) ([]StallObservation, error) {
+	if classify == nil {
+		classify = drainmodel.ClassifyCheck
+	}
 	body, err := os.ReadFile(filepath.Join(drainmodel.RunDir(root, runID), storelog.GateVerdictRecord))
 	if err != nil {
 		return nil, drainmodel.Externalf("reading stalled gate verdict: %v", err)
@@ -71,7 +78,7 @@ func GateStallContext(root, runID, headSHA, worktree string) ([]StallObservation
 	}
 	observations := []StallObservation{}
 	for _, check := range rec.Payload.Checks {
-		res := drainmodel.ClassifyCheck(checkresult.Observation{
+		res := classify(checkresult.Observation{
 			Check:    check.CheckID,
 			Commit:   headSHA,
 			Worktree: worktree,
@@ -82,7 +89,7 @@ func GateStallContext(root, runID, headSHA, worktree string) ([]StallObservation
 			observations = append(observations, check)
 		}
 	}
-	runRes := drainmodel.ClassifyCheck(checkresult.Observation{
+	runRes := classify(checkresult.Observation{
 		Commit:   headSHA,
 		Worktree: worktree,
 		Source:   checkresult.ResultWord,
