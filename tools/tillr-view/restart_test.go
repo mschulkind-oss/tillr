@@ -292,6 +292,7 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 	}
 	defer out.Close()
 	v.cmd = exec.Command(launcher, "serve", "--store", v.store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	v.cmd.Dir = home
 	v.cmd.Env = env
 	v.cmd.Stdout, v.cmd.Stderr = out, out
 	if err := v.cmd.Start(); err != nil {
@@ -300,6 +301,8 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 	t.Cleanup(func() { v.cmd.Process.Kill(); v.cmd.Wait() })
 	deadline := time.Now().Add(hangGuard)
 	var before string
+	startTick := time.NewTicker(100 * time.Millisecond)
+	defer startTick.Stop()
 	for {
 		if d, ok := v.digest(); ok {
 			before = d
@@ -309,11 +312,12 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 			raw, _ := os.ReadFile(v.out)
 			t.Fatalf("the launcher-built server never answered:\n%s", raw)
 		}
-		time.Sleep(100 * time.Millisecond)
+		<-startTick.C
 	}
 	restartVia := func() string {
 		t.Helper()
 		c := exec.Command(launcher, "restart", "--store", v.store, "--wait")
+		c.Dir = home
 		c.Env = env
 		answer, err := c.CombinedOutput()
 		if err != nil {
@@ -337,6 +341,8 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 		t.Fatalf("changed source answered %q", answer)
 	}
 	deadline = time.Now().Add(hangGuard)
+	restartTick := time.NewTicker(50 * time.Millisecond)
+	defer restartTick.Stop()
 	for {
 		if d, ok := v.digest(); ok && d != before {
 			break
@@ -344,7 +350,7 @@ func TestViewRestartThroughTheShippedLauncherMovesOntoChangedSource(t *testing.T
 		if time.Now().After(deadline) {
 			t.Fatal("the server never moved onto the launcher's new build")
 		}
-		time.Sleep(50 * time.Millisecond)
+		<-restartTick.C
 	}
 	if syscall.Kill(v.cmd.Process.Pid, 0) != nil {
 		t.Fatal("the server's process id did not survive the restart")

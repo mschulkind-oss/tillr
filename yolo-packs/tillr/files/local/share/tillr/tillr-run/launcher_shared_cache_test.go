@@ -43,16 +43,20 @@ func TestPackLaunchersRunOwnTreeWhenCacheIsShared(t *testing.T) {
 			launcher := filepath.Join(repo, "yolo-packs", "tillr", "programs", name, "run")
 			invoke := func() string {
 				cmd := exec.Command(launcher)
+				cmd.Dir = home
 				var env []string
 				for _, kv := range os.Environ() {
-					if !strings.HasPrefix(kv, "TILLR_INSTALL_ROOT=") {
+					if !strings.HasPrefix(kv, "TILLR_INSTALL_ROOT=") && !strings.HasPrefix(kv, "TILLR_SOURCE_ROOT=") {
 						env = append(env, kv)
 					}
 				}
 				cmd.Env = append(env, "HOME="+home, "XDG_CACHE_HOME="+filepath.Join(home, "cache"), "PATH="+fakebin+":"+os.Getenv("PATH"))
-				out, err := cmd.CombinedOutput()
+				out, err := cmd.Output()
 				if err != nil {
-					t.Fatalf("launcher: %v: %s", err, out)
+					if ee, ok := err.(*exec.ExitError); ok {
+						t.Fatalf("launcher: %v: %s", err, ee.Stderr)
+					}
+					t.Fatalf("launcher: %v", err)
 				}
 				return strings.TrimSpace(string(out))
 			}

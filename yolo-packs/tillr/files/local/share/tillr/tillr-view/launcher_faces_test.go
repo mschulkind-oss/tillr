@@ -45,6 +45,7 @@ func startLauncherServe(t *testing.T, launcher string, env []string, store, plan
 		t.Fatal(err)
 	}
 	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	cmd.Dir = filepath.Dir(outPath)
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -79,13 +80,17 @@ func TestShippedLauncherTableFaceSkipsFrontEndBuildWithoutNodeModules(t *testing
 	for _, call := range []string{"cold", "warm"} {
 		var stdout, stderr bytes.Buffer
 		cmd := exec.Command(launcher, "running", "--store", store)
+		cmd.Dir = home
 		cmd.Env = env
 		cmd.Stdout = &stdout
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("%s running failed: %v\nstdout:\n%s\nstderr:\n%s", call, err, stdout.String(), stderr.String())
 		}
-		if stderr.Len() != 0 {
+		for _, line := range strings.Split(strings.TrimSpace(stderr.String()), "\n") {
+			if line == "" || strings.HasPrefix(line, "tillr-view: tree=") {
+				continue
+			}
 			t.Fatalf("%s running wrote unexpected stderr:\n%s", call, stderr.String())
 		}
 		if strings.TrimSpace(stdout.String()) == "" {

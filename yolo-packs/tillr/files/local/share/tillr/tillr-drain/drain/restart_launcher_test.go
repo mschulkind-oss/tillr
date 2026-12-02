@@ -83,7 +83,12 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 		t.Fatal(err)
 	}
 	defer outFile.Close()
-	cmd := exec.Command(launcher, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "1", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
+	briefTemplate, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(launcher, "loop", "--root", f.root, "--store", f.store, "--lane-root", f.laneRoot, "--lanes", "1", "--policy", policy, "--run-bin", sibling(t, "run"), "--item-bin", sibling(t, "item"), "--brief-template", briefTemplate, "--gate", always(t, "gate", 0), "--land", always(t, "land", 0), "--verdict", always(t, "verdict", 0))
+	cmd.Dir = home
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = outFile, outFile
 	if err := cmd.Start(); err != nil {
@@ -93,6 +98,8 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 	waitFor := func(what string, ok func() bool) {
 		t.Helper()
 		deadline := time.Now().Add(hangGuard)
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
 		for !ok() {
 			if cmd.Process != nil && procExited(cmd.Process.Pid) {
 				waitErr := cmd.Wait()
@@ -103,13 +110,14 @@ func TestRestartThroughTheShippedLauncherMovesOntoChangedSourceAndAnswersAlready
 				body, _ := os.ReadFile(out)
 				t.Fatalf("timed out waiting for %s:\n%s", what, body)
 			}
-			time.Sleep(50 * time.Millisecond)
+			<-tick.C
 		}
 	}
 	waitFor("the launcher-built loop to finish startup", func() bool { return loopReadyForRestart(out) })
 	restartVia := func() string {
 		t.Helper()
 		c := exec.Command(launcher, "restart", "--root", f.root, "--store", f.store, "--wait")
+		c.Dir = home
 		c.Env = env
 		answer, err := c.CombinedOutput()
 		if err != nil {

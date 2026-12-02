@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -55,10 +56,15 @@ func seedNoObsLauncherCache(t *testing.T, home string) {
 		}
 		env := append(noNodeEnv(t, dir, buildHome), "TILLR_LAUNCHER_RESOLVE=1")
 		cmd := exec.Command(launcher)
+		cmd.Dir = buildHome
 		cmd.Env = env
 		out, err := cmd.Output()
 		if err != nil {
-			sharedNoObsErr = err
+			if ee, ok := err.(*exec.ExitError); ok {
+				sharedNoObsErr = fmt.Errorf("%v: %s", err, ee.Stderr)
+			} else {
+				sharedNoObsErr = err
+			}
 			return
 		}
 		sharedNoObsBin = strings.TrimSpace(string(out))
@@ -268,6 +274,7 @@ func TestShippedLauncherServesObservatoryWithoutNodeOnReadOnlyInstall(t *testing
 	defer out.Close()
 
 	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", addr, "--perf-log", "off", "--tillr-drain", planner)
+	cmd.Dir = home
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
@@ -307,6 +314,7 @@ func TestShippedLauncherServeRefusesWhenFrontEndMissing(t *testing.T) {
 
 	store := fixture(t)
 	cmd := exec.Command(launcher, "serve", "--store", store, "--addr", "127.0.0.1:0", "--perf-log", "off", "--tillr-drain", planner)
+	cmd.Dir = home
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
 	if err == nil {

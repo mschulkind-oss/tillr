@@ -1,12 +1,15 @@
 #!/bin/sh
 # tillr-view -- the launcher the tillr pack puts on PATH at ~/.local/bin/tillr-view.
 #
-# The toolset itself is a `files` contribution of this pack, delivered whole to
-# ~/.local/share/tillr: Go source, never a compiled artifact (plus the pre-built
-# observatory front end under tillr-view/web/dist). This launcher builds one binary
-# from that tree, once per source digest, into
-# ${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin/<name>-<digest>, and execs that copy; a warm
-# cache runs no Go command at all.
+# Source selection (D-SH2):
+#   1. TILLR_SOURCE_ROOT (must be an absolute path)
+#   2. the main worktree's tools/ (via git rev-parse --path-format=absolute --git-common-dir)
+#   3. the installed pack copy under ~/.local/share/tillr
+#
+# Each build is keyed by the whole-tree input hash, built into a per-PID temporary
+# file, and published atomically. A compiler failure deletes the temporary output and
+# exits non-zero without falling back to a prior build (D-SH3). A launcher slot linked
+# to a different checkout is refused before anything is written.
 #
 # The launchers share one body: `tillr` is the umbrella dispatcher and is built from
 # module `tillr-cli`; every other name is built from the module of the same name. Only
@@ -22,20 +25,150 @@ set -eu
 bin=tillr-view
 mod=tillr-view
 
-root=${HOME:?$bin: HOME is unset}/.local/share/tillr
+if command -v sha256sum >/dev/null 2>&1; then
+	sha256() { sha256sum | cut -d' ' -f1; }
+	sha256_files() { xargs sha256sum; }
+else
+	sha256() { shasum -a 256 | cut -d' ' -f1; }
+	sha256_files() { xargs shasum -a 256; }
+fi
+
+resolve_path() {
+	_rp_p=$1
+	while [ -L "$_rp_p" ]; do
+		if command -v readlink >/dev/null 2>&1; then
+			_rp_t=$(readlink "$_rp_p")
+		else
+			_rp_t=$(ls -ld "$_rp_p")
+			_rp_t=${_rp_t#* -> }
+		fi
+		case $_rp_t in
+		/*) _rp_p=$_rp_t ;;
+		*)
+			case $_rp_p in
+			*/*) _rp_p=${_rp_p%/*}/$_rp_t ;;
+			*) _rp_p=$_rp_t ;;
+			esac
+			;;
+		esac
+	done
+	case $_rp_p in
+	*/*)
+		_rp_d=${_rp_p%/*}
+		_rp_b=${_rp_p##*/}
+		;;
+	*)
+		_rp_d=.
+		_rp_b=$_rp_p
+		;;
+	esac
+	if [ -n "$_rp_d" ] && [ -d "$_rp_d" ]; then
+		_rp_d=$(cd "$_rp_d" && pwd -P)
+	fi
+	printf '%s/%s\n' "$_rp_d" "$_rp_b"
+}
+
+installed_root=${HOME:?$bin: HOME is unset}/.local/share/tillr
+root=
+if [ -n "${TILLR_SOURCE_ROOT:-}" ]; then
+	case $TILLR_SOURCE_ROOT in
+	/*) ;;
+	*)
+		echo "$bin: TILLR_SOURCE_ROOT must be an absolute path: $TILLR_SOURCE_ROOT" >&2
+		exit 1
+		;;
+	esac
+	if [ -d "$TILLR_SOURCE_ROOT/$mod" ]; then
+		root=$(cd "$TILLR_SOURCE_ROOT" && pwd -P)
+	elif [ -d "$TILLR_SOURCE_ROOT/tools/$mod" ]; then
+		root=$(cd "$TILLR_SOURCE_ROOT/tools" && pwd -P)
+	else
+		echo "$bin: TILLR_SOURCE_ROOT does not contain $mod: $TILLR_SOURCE_ROOT" >&2
+		exit 1
+	fi
+else
+	common_dir=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+	if [ -n "$common_dir" ]; then
+		case ${common_dir##*/} in
+		.git)
+			main_checkout=${common_dir%/.git}
+			if [ -d "$main_checkout/tools/$mod" ]; then
+				root=$(cd "$main_checkout/tools" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+fi
+if [ -z "$root" ]; then
+	root=$installed_root
+	if [ -d "$root" ]; then
+		root=$(cd "$root" && pwd -P)
+	fi
+fi
+
 TILLR_INSTALL_ROOT=${TILLR_INSTALL_ROOT:-$root}
 export TILLR_INSTALL_ROOT
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/tillr/bin
 
-if command -v sha256sum >/dev/null 2>&1; then
-	sha256() { sha256sum | cut -d' ' -f1; }
-else
-	sha256() { shasum -a 256 | cut -d' ' -f1; }
+# Classify the invoked launcher slot before anything is written: refuse a symlink
+# into a different checkout so a worker's worktree never silently runs another tree.
+if [ -L "$0" ]; then
+	slot_real=$(resolve_path "$0")
+	slot_dir=${slot_real%/*}
+	slot_tools=
+	slot_common=$(git -C "$slot_dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+	if [ -n "$slot_common" ]; then
+		case ${slot_common##*/} in
+		.git)
+			slot_checkout=${slot_common%/.git}
+			if [ -d "$slot_checkout/tools/$mod" ]; then
+				slot_tools=$(cd "$slot_checkout/tools" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+	if [ -z "$slot_tools" ]; then
+		case $slot_real in
+		*/yolo-packs/tillr/programs/*/run)
+			slot_checkout=${slot_real%/yolo-packs/tillr/programs/*}
+			if [ -d "$slot_checkout/tools/$mod" ]; then
+				slot_tools=$(cd "$slot_checkout/tools" && pwd -P)
+			fi
+			;;
+		esac
+	fi
+	if [ -n "$slot_tools" ] && [ "$slot_tools" != "$root" ]; then
+		echo "$bin: refusing launcher slot $0 linked to a different checkout ($slot_tools != $root)" >&2
+		exit 1
+	fi
 fi
 
 # Keyed by the tree's own path, so a checkout's build and the delivered pack's build
 # never exec each other's binary.
 current=$cache/current-$bin-$(printf %s "$root" | sha256 | cut -c1-16)
+
+# Classify the cache slot before anything is written.
+cache_real=$cache
+if [ -d "$cache" ]; then
+	cache_real=$(cd "$cache" && pwd -P)
+fi
+if [ -L "$current" ]; then
+	cur_target=$(resolve_path "$current")
+	case $cur_target in
+	"$cache_real"/*) ;;
+	*)
+		echo "$bin: refusing launcher slot $current linked outside cache ($cur_target)" >&2
+		exit 1
+		;;
+	esac
+	if [ -f "$current.source" ] && [ "$(cat "$current.source" 2>/dev/null)" != "$root" ]; then
+		echo "$bin: refusing launcher slot $current linked to a different checkout ($(cat "$current.source" 2>/dev/null) != $root)" >&2
+		exit 1
+	fi
+elif [ -e "$current" ]; then
+	echo "$bin: refusing foreign launcher slot $current" >&2
+	exit 1
+fi
 
 # Only the observatory server (`tillr-view serve`, and `TILLR_LAUNCHER_RESOLVE` when
 # `serve` restarts in place) needs the embedded web front end. Read faces that print
@@ -158,8 +291,10 @@ tree_fingerprint() {
 	)
 }
 
-if [ -x "$current" ] && ! newer "$root" && [ "$(cat "$current.tree" 2>/dev/null)" = "$(tree_fingerprint)" ]; then
+if [ -x "$current" ] && [ "$(cat "$current.source" 2>/dev/null)" = "$root" ] && ! newer "$root" && [ "$(cat "$current.tree" 2>/dev/null)" = "$(tree_fingerprint)" ]; then
 	if [ -z "$need_web" ] || [ -e "$current.obs" ]; then
+		cur_hash=$(cat "$current.hash" 2>/dev/null || printf '%s' "${current##*/}")
+		printf '%s: tree=%s hash=%s reused\n' "$bin" "$root" "$cur_hash" >&2
 		resolve "$current"
 		exec "$current" "$@"
 	fi
@@ -169,7 +304,7 @@ digest=$(
 	cd "$root" &&
 		sources . |
 		LC_ALL=C sort |
-		xargs cat |
+		sha256_files |
 		sha256
 )
 
@@ -180,6 +315,7 @@ if [ -n "$need_web" ]; then
 	web_tags="-tags observatory"
 fi
 
+build_state=reused
 if [ ! -x "$built" ] || { [ -n "$web_tags" ] && [ ! -e "$obs_marker" ]; }; then
 	command -v go >/dev/null 2>&1 || {
 		echo "$bin: no cached binary for $digest and no go toolchain to build it" >&2
@@ -198,6 +334,7 @@ if [ ! -x "$built" ] || { [ -n "$web_tags" ] && [ ! -e "$obs_marker" ]; }; then
 		rm -f "$tmp"
 	else
 		mv -f "$tmp" "$built"
+		build_state=built
 		if [ "$mod" = tillr-view ]; then
 			if [ -n "$web_tags" ]; then
 				: >"$obs_marker"
@@ -213,6 +350,8 @@ fi
 # binary exists, so a reader never follows it to a half-built file.
 ln -sfn "$built" "$current"
 tree_fingerprint >"$current.tree.$$" && mv -f "$current.tree.$$" "$current.tree"
+printf '%s\n' "$root" >"$current.source.$$" && mv -f "$current.source.$$" "$current.source"
+printf '%s\n' "$digest" >"$current.hash.$$" && mv -f "$current.hash.$$" "$current.hash"
 if [ "$mod" = tillr-view ]; then
 	if [ -e "$obs_marker" ]; then
 		: >"$current.obs"
@@ -220,5 +359,6 @@ if [ "$mod" = tillr-view ]; then
 		rm -f "$current.obs"
 	fi
 fi
+printf '%s: tree=%s hash=%s %s\n' "$bin" "$root" "$digest" "$build_state" >&2
 resolve "$built"
 exec "$built" "$@"
