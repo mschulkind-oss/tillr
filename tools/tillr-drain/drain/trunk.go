@@ -16,6 +16,8 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/fixer"
+	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -2255,17 +2257,17 @@ func (l *Loop) rangePaths(ctx context.Context, base, tip string) ([]string, erro
 	return paths, nil
 }
 
-// preRebaseFixer rebases a fixer branch onto the current trunk before it is gated, so the
-// tree that lands is the tree that was judged. A fixer can run for minutes while ordinary
-// work lands around it; gating the pre-rebase tree and landing the post-land tree would
-// judge one tree and ship another.
+// preRebaseFixer rebases a fixer branch onto the current trunk before it is gated only
+// when trunk modified a path overlapping the fixer's diff or failing check's reads, or
+// when a squash merge onto the trunk tip would conflict. When trunk moved on disjoint
+// paths, the fixer stays on its base and Trunk.Squash three-way merges it on landing.
 //
 // A fixer that cannot be rebased cleanly answers a *fixerRebaseConflict, with the rebase
 // aborted and the lane back on the fixer's own head: the trunk moved under it, and the
 // verify step treats that as a landing conflict (fixerRebaseConflicted), never as the
 // loop's fault.
 func (l *Loop) preRebaseFixer(ctx context.Context, candidate Candidate) (Candidate, error) {
-	if !IsTrunkFixer(candidate.ItemID) {
+	if !IsTrunkFixer(candidate.ItemID) || l.cfg.Root == "" || candidate.Worktree == "" {
 		return candidate, nil
 	}
 	mainSHA, err := l.revParse(ctx, l.cfg.Root, l.trunkRef())
@@ -2275,13 +2277,28 @@ func (l *Loop) preRebaseFixer(ctx context.Context, candidate Candidate) (Candida
 	if mainSHA == "" || mainSHA == candidate.BaseSHA {
 		return candidate, nil
 	}
+	mergeBase := candidate.BaseSHA
 	if candidate.BaseSHA != "" && candidate.HeadSHA != "" {
-		overlap, err := l.fixerPathsOverlapTrunk(ctx, candidate.Worktree, candidate.BaseSHA, candidate.HeadSHA, mainSHA)
-		if err == nil && !overlap {
-			return candidate, nil
+		if mb, err := effectivebase.EffectiveBase(ctx, candidate.Worktree, candidate.BaseSHA, candidate.HeadSHA, mainSHA); err != nil {
+			return candidate, err
+		} else if mb != "" {
+			mergeBase = mb
 		}
 	}
-	if _, err := l.git(ctx, candidate.Worktree, "rebase", mainSHA); err != nil {
+	if mergeBase == mainSHA {
+		return candidate, nil
+	}
+	rebaseNeeded, err := l.shouldPreRebaseFixer(ctx, candidate, mergeBase, mainSHA)
+	if err != nil || !rebaseNeeded {
+		return candidate, err
+	}
+	var rebaseArgs []string
+	if mergeBase != "" {
+		rebaseArgs = []string{"rebase", "--onto", mainSHA, mergeBase}
+	} else {
+		rebaseArgs = []string{"rebase", mainSHA}
+	}
+	if _, err := l.git(ctx, candidate.Worktree, rebaseArgs...); err != nil {
 		return candidate, l.abortFixerRebase(ctx, candidate, mainSHA, err)
 	}
 	head, err := l.revParse(ctx, candidate.Worktree, "HEAD")
@@ -2309,29 +2326,56 @@ func (l *Loop) preRebaseFixer(ctx context.Context, candidate Candidate) (Candida
 	return candidate, nil
 }
 
-// fixerPathsOverlapTrunk reports whether any file changed in base..head also changed
-// in base..mainSHA. When disjoint, preRebaseFixer skips rebasing so a busy trunk does
-// not livelock the fixer before gating; Trunk.Squash three-way merges it after gate pass.
-func (l *Loop) fixerPathsOverlapTrunk(ctx context.Context, worktree, baseSHA, headSHA, mainSHA string) (bool, error) {
-	candOut, err := l.git(ctx, worktree, "diff", "--name-only", baseSHA+".."+headSHA)
-	if err != nil {
-		return true, err
-	}
-	trunkOut, err := l.git(ctx, l.cfg.Root, "diff", "--name-only", baseSHA+".."+mainSHA)
-	if err != nil {
-		return true, err
-	}
-	candPaths := make(map[string]struct{})
-	for _, p := range strings.Split(candOut, "\n") {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			candPaths[p] = struct{}{}
+func (l *Loop) shouldPreRebaseFixer(ctx context.Context, candidate Candidate, mergeBase, mainSHA string) (bool, error) {
+	if mergeBase != "" {
+		behind, err := trunkAncestor(ctx, l.cfg.Root, mergeBase, mainSHA)
+		if err != nil {
+			return false, err
+		}
+		if behind {
+			diffPaths := pathclaims.CandidatePaths(l.cfg.Root, mergeBase, candidate.HeadSHA, nil)
+			if pathclaims.TrunkOverlaps(l.cfg.Root, mergeBase, mainSHA, diffPaths) {
+				return true, nil
+			}
+			if overlaps, err := l.fixerReadsOverlap(ctx, candidate, mergeBase, mainSHA); err != nil {
+				return false, err
+			} else if overlaps {
+				return true, nil
+			}
 		}
 	}
-	for _, p := range strings.Split(trunkOut, "\n") {
-		p = strings.TrimSpace(p)
-		if _, ok := candPaths[p]; ok {
-			return true, nil
+	conflicts, err := l.checkTrunkSquashConflict(ctx, mainSHA, candidate)
+	if err != nil {
+		return false, err
+	}
+	return len(conflicts) > 0, nil
+}
+
+func (l *Loop) fixerReadsOverlap(ctx context.Context, candidate Candidate, mergeBase, mainSHA string) (bool, error) {
+	if l.cfg.Store == "" || candidate.Worktree == "" {
+		return false, nil
+	}
+	trunkPaths := pathclaims.DiffPaths(l.cfg.Root, mergeBase, mainSHA)
+	if len(trunkPaths) == 0 {
+		return false, nil
+	}
+	checks, err := l.fixerNamedChecks(ctx, candidate.ItemID)
+	if err != nil || len(checks) == 0 {
+		return false, err
+	}
+	readsMap := (&ProcessSteps{Root: l.cfg.Root}).gateCheckReads(candidate, nil)
+	if len(readsMap) == 0 {
+		return false, nil
+	}
+	for _, checkID := range checks {
+		reads := readsMap[checkID]
+		if len(reads) == 0 {
+			continue
+		}
+		for _, p := range trunkPaths {
+			if readsCoverPath(reads, p) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil

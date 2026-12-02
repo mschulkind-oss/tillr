@@ -4784,20 +4784,24 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 	candidate.deferGateJudgment = IsTrunkFixer(candidate.ItemID) || candidate.reenablesTests()
 	finishPreGate()
 	var fixerPhase1 *fixerPhase1Outcome
-	if !doneGate && IsTrunkFixer(candidate.ItemID) {
-		var accepted bool
-		fixerPhase1, accepted, err = l.runFixerPhase1(gateCtx, &candidate, result, nil)
-		if active != nil {
-			if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
-				l.reportf("loop: %s no longer applies to trunk %s during fixer phase 1 (%s); stopping gate and sending to conflict repair\n",
-					candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
-				endConflict := timeHandoffPhase(ctx, "conflict_fix")
-				defer endConflict()
-				return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+	if IsTrunkFixer(candidate.ItemID) {
+		if loaded := l.loadFixerPhase1(candidate); loaded != nil {
+			fixerPhase1 = loaded
+		} else if !reattaching && !doneGate {
+			var accepted bool
+			fixerPhase1, accepted, err = l.runFixerPhase1(gateCtx, &candidate, result, nil)
+			if active != nil {
+				if conflicts, conflictTip := active.conflict(); len(conflicts) > 0 && ctx.Err() == nil {
+					l.reportf("loop: %s no longer applies to trunk %s during fixer phase 1 (%s); stopping gate and sending to conflict repair\n",
+						candidate.ItemID, shortSHA(conflictTip), strings.Join(conflictPaths(conflicts), ", "))
+					endConflict := timeHandoffPhase(ctx, "conflict_fix")
+					defer endConflict()
+					return l.conflictFix(ctx, candidate, LandOutcome{Result: LandSquashConflict, ConflictPaths: conflicts}, result, timing)
+				}
 			}
-		}
-		if err != nil || !accepted {
-			return "", false, err
+			if err != nil || !accepted {
+				return "", false, err
+			}
 		}
 	}
 	endGate := timeHandoffPhase(ctx, "candidate_gate")

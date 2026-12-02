@@ -298,7 +298,51 @@ func (l *Loop) runFixerPhase1(ctx context.Context, c *Candidate, result *LoopRes
 			return nil, false, l.gateFault(ctx, *c, "named checks could not judge: "+id+": "+heavyBrief(output)+"; output: "+wholeLog)
 		}
 	}
-	return &fixerPhase1Outcome{checks: checks, wholeLog: wholeLog, durationMS: totalDurationMS}, true, nil
+	outcome := &fixerPhase1Outcome{checks: checks, wholeLog: wholeLog, durationMS: totalDurationMS}
+	if l.cfg.Root != "" && c.RunID != "" {
+		_ = writeJSONAtomic(filepath.Join(runDir, fixerPhase1File), persistedFixerPhase1{
+			RunID:      c.RunID,
+			BaseSHA:    c.BaseSHA,
+			HeadSHA:    c.HeadSHA,
+			Checks:     checks,
+			WholeLog:   wholeLog,
+			DurationMS: totalDurationMS,
+		})
+	}
+	return outcome, true, nil
+}
+
+const fixerPhase1File = "fixer-phase1.json"
+
+type persistedFixerPhase1 struct {
+	RunID      string              `json:"run_id"`
+	BaseSHA    string              `json:"base_sha"`
+	HeadSHA    string              `json:"head_sha"`
+	Checks     []map[string]string `json:"checks,omitempty"`
+	WholeLog   string              `json:"whole_log,omitempty"`
+	DurationMS int64               `json:"duration_ms,omitempty"`
+}
+
+func (l *Loop) loadFixerPhase1(c Candidate) *fixerPhase1Outcome {
+	if l.cfg.Root == "" || c.RunID == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, c.RunID), fixerPhase1File))
+	if err != nil {
+		return nil
+	}
+	var p persistedFixerPhase1
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil
+	}
+	if p.RunID != c.RunID || p.BaseSHA != c.BaseSHA || p.HeadSHA != c.HeadSHA {
+		return nil
+	}
+	return &fixerPhase1Outcome{
+		checks:     p.Checks,
+		wholeLog:   p.WholeLog,
+		durationMS: p.DurationMS,
+	}
 }
 
 func (l *Loop) finishFixerPhase2(ctx context.Context, c *Candidate, gate *GateOutcome, phase1 *fixerPhase1Outcome) error {

@@ -1,17 +1,22 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/proctest"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -238,33 +243,320 @@ func TestARetainedLaneFromASettlementStepIsTheLanesStop(t *testing.T) {
 	}
 }
 
-// A trunk fixer whose changed files do not overlap the commits that landed on main
-// since its base is not rebased before gating: Trunk.Squash three-way merges it after
-// its gate passes, avoiding pre-gate rebase livelock on a busy trunk.
-func TestPreRebaseFixerSkipsRebaseWhenTrunkChangesAreDisjoint(t *testing.T) {
+func TestPreRebaseFixerSkipsDisjointTrunkMovesAndRebasesOnOverlap(t *testing.T) {
 	ctx := context.Background()
-	f, l, fixer, red := fixerRoutingFixture(t)
-	report := &strings.Builder{}
-	l.cfg.Report = report
-	lane := l.laneTarget("lane-1")
+
+	setupFixer := func(t *testing.T, trunkMove func(t *testing.T, root string)) (*Loop, Candidate, string, string, string) {
+		t.Helper()
+		f, l, fixer, _ := fixerRoutingFixture(t)
+		writeTree := func(rel, content string) {
+			p := filepath.Join(f.root, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, p, content)
+		}
+		writeTree("tools/gate/checks/go-tool-unit.json",
+			`{"id":"go-tool-unit","label":"unit","scope":"tree","tier":"heavy","reads":["tools/unit/"]}`)
+		writeTree("tools/unit/target.txt", "initial\n")
+		writeTree("docs/unrelated.md", "initial doc\n")
+		runGit(t, f.root, "add", "tools/gate/checks/go-tool-unit.json", "tools/unit/target.txt", "docs/unrelated.md")
+		runGit(t, f.root, "commit", "-qm", "seed check and files")
+		red := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE item_criteria SET text='the full gate is green at `+red+` (red: go-tool-unit)' WHERE item_id=? AND criterion_id='trunk-green'`, fixer)
+			return err
+		})
+
+		lane := l.laneTarget("lane-1")
+		runGit(t, lane, "reset", "-q", "--hard", red)
+		writeForkFile(t, filepath.Join(lane, "tools", "unit", "target.txt"), "fixed by fixer\n")
+		runGit(t, lane, "commit", "-qam", "fixer edits target")
+		head := runGit(t, lane, "rev-parse", "HEAD")
+
+		trunkMove(t, f.root)
+		tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+		runDir := RunDir(f.root, "run-fixer-1")
+		if err := os.MkdirAll(runDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			req := run.Request{RunID: "run-fixer-1", ItemID: fixer, LaneID: "lane-1", Backend: "fixture"}
+			return appendEffect(tx, dispatchStartedKind, req.RunID, pendingWork{
+				Decision: Decision{ItemID: fixer, LaneID: "lane-1", RunRequest: &req},
+				BaseSHA:  red,
+			}, l.cfg.Now())
+		})
+		c := Candidate{ItemID: fixer, LaneID: "lane-1", RunID: "run-fixer-1", Worktree: lane, BaseSHA: red, HeadSHA: head}
+		return l, c, red, head, tip
+	}
+
+	t.Run("disjoint_trunk_move", func(t *testing.T) {
+		l, c, red, head, _ := setupFixer(t, func(t *testing.T, root string) {
+			writeForkFile(t, filepath.Join(root, "docs", "unrelated.md"), "trunk moved on docs\n")
+			runGit(t, root, "commit", "-qam", "unrelated docs change")
+		})
+		got, err := l.preRebaseFixer(ctx, c)
+		if err != nil {
+			t.Fatalf("preRebaseFixer on disjoint trunk move: %v", err)
+		}
+		if got.BaseSHA != red || got.HeadSHA != head {
+			t.Fatalf("disjoint trunk move rebased fixer: got (%s, %s), want (%s, %s)", got.BaseSHA, got.HeadSHA, red, head)
+		}
+		assertLaneClean(t, c.Worktree, head)
+	})
+
+	t.Run("overlapping_diff", func(t *testing.T) {
+		l, c, _, head, tip := setupFixer(t, func(t *testing.T, root string) {
+			writeForkFile(t, filepath.Join(root, "tools", "unit", "target.txt"), "line 1\nline 2\n")
+			runGit(t, root, "commit", "-qam", "trunk edits target")
+		})
+		_, err := l.preRebaseFixer(ctx, c)
+		if asFixerRebaseConflict(err) == nil {
+			t.Fatalf("overlapping diff did not rebase/conflict as expected: %v", err)
+		}
+		assertLaneClean(t, c.Worktree, head)
+		_ = tip
+	})
+
+	t.Run("overlapping_check_reads", func(t *testing.T) {
+		l, c, _, head, tip := setupFixer(t, func(t *testing.T, root string) {
+			p := filepath.Join(root, "tools", "unit", "sibling.txt")
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, p, "sibling change\n")
+			runGit(t, root, "add", "tools/unit/sibling.txt")
+			runGit(t, root, "commit", "-qm", "trunk touches check reads")
+		})
+		got, err := l.preRebaseFixer(ctx, c)
+		if err != nil {
+			t.Fatalf("preRebaseFixer on overlapping reads: %v", err)
+		}
+		if got.BaseSHA != tip || got.HeadSHA == head {
+			t.Fatalf("overlapping check reads did not rebase onto %s: got (%s, %s)", tip, got.BaseSHA, got.HeadSHA)
+		}
+		assertLaneClean(t, c.Worktree, got.HeadSHA)
+	})
+}
+
+func TestTrunkFixerDetachedGateSurvivesLoopRestartAndConcurrentDisjointLanding(t *testing.T) {
+	t.Setenv("TILLR_LOOP_STORE", "")
+	t.Setenv(restart.RequestEnv, "")
+	t.Setenv(restart.FromEnv, "")
+
+	f, _, fixer, _ := fixerRoutingFixture(t)
+	holdWALKeeper(t, f.storePath)
+
+	writeTree := func(dir, rel, content string) {
+		p := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, p, content)
+	}
+	writeTree(f.root, "tools/gate/checks/go-tool-unit.json",
+		`{"id":"go-tool-unit","label":"unit","scope":"tree","tier":"fast","reads":["tools/unit/"]}`)
+	writeTree(f.root, "tools/unit/fix.txt", "broken\n")
+	writeTree(f.root, "docs/unrelated.md", "base doc\n")
+	runGit(t, f.root, "add", "tools/gate/checks/go-tool-unit.json", "tools/unit/fix.txt", "docs/unrelated.md")
+	runGit(t, f.root, "commit", "-qm", "seed fixer check and files")
+	red := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE item_criteria SET text='the full gate is green at `+red+` (red: go-tool-unit)' WHERE item_id=? AND criterion_id='trunk-green'`, fixer)
+		return err
+	})
+
+	work := scratchUnderDurable(t)
+	phase1CountFile := filepath.Join(work, "phase1-count")
+	gateCountFile := filepath.Join(work, "gate-count")
+	enteredFile := filepath.Join(work, "gate-entered")
+	releaseFile := filepath.Join(work, "gate-release")
+	gateProg := blockingCounterGateProgram(t, work, gateCountFile, enteredFile, releaseFile)
+	fixerGateProg := executable(t, fmt.Sprintf(`exec python3 - <<'PY'
+import fcntl, pathlib, sys
+counter = pathlib.Path(%q)
+with counter.open("a+") as f:
+    fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+    f.seek(0)
+    raw = f.read().strip()
+    n = int(raw) if raw else 0
+    f.seek(0)
+    f.truncate()
+    f.write(str(n + 1) + "\n")
+    f.flush()
+    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+sys.exit(0)
+PY
+`, phase1CountFile))
+
+	steps1 := detachedGateTestSteps(t, f, time.Now, gateProg)
+	steps1.FixerGateProgram = fixerGateProg
+	l1 := configureDetachedGateLoop(t, f, steps1)
+
+	// Stage the fixer's committed candidate in lane-1 at base=red.
+	lane := l1.laneTarget("lane-1")
 	runGit(t, lane, "reset", "-q", "--hard", red)
-	writeForkFile(t, filepath.Join(lane, "fixer.txt"), "the fixer's edit\n")
-	runGit(t, lane, "add", "fixer.txt")
-	runGit(t, lane, "commit", "-qm", "fixer edits fixer.txt")
+	writeForkFile(t, filepath.Join(lane, "tools", "unit", "fix.txt"), "fixed\n")
+	runGit(t, lane, "commit", "-qam", "fix go-tool-unit")
 	head := runGit(t, lane, "rev-parse", "HEAD")
 
-	// Land a disjoint file on trunk while the fixer is ready to gate.
-	writeForkFile(t, filepath.Join(f.root, "unrelated.txt"), "unrelated trunk landing\n")
-	runGit(t, f.root, "add", "unrelated.txt")
-	runGit(t, f.root, "commit", "-qm", "unrelated trunk landing")
+	laneDir := l1.laneDirPath("lane-1")
+	writeForkFile(t, filepath.Join(laneDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), red+"\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemBaseSHAFile), red+"\n")
+	runID := "run-" + fixer + "-a1"
+	runDir := RunDir(f.root, runID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(runDir, SessionIDFile), "11111111-1111-4111-8111-111111111111\n")
+	writeForkFile(t, filepath.Join(runDir, BaseSHAFile), red+"\n")
+	writeForkFile(t, filepath.Join(runDir, ItemBaseSHAFile), red+"\n")
+	c := Candidate{ItemID: fixer, LaneID: "lane-1", RunID: runID, Worktree: lane, BaseSHA: red, HeadSHA: head}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		now := l1.cfg.Now()
+		req := run.Request{RunID: runID, ItemID: fixer, LaneID: "lane-1", Backend: "fixture"}
+		if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{
+			Decision: Decision{ItemID: fixer, LaneID: "lane-1", RunRequest: &req},
+			BaseSHA:  red,
+		}, now); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO runs(run_id, item_id, lane_id, backend, state, started_at, finished_at) VALUES(?, ?, 'lane-1', 'fixture', 'ended', ?, ?)`,
+			runID, fixer, now.UnixMilli(), now.UnixMilli()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id=?, leased_until=NULL WHERE lane_id='lane-1'`, runID); err != nil {
+			return err
+		}
+		return nil
+	})
 
-	c := Candidate{ItemID: fixer, LaneID: "lane-1", RunID: "run-fixer-1", Worktree: lane, BaseSHA: red, HeadSHA: head}
-	got, err := l.preRebaseFixer(ctx, c)
+	exe := filepath.Join(work, "tillr-drain-next")
+	if err := writeForkSafe(exe, []byte("replacement-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var execMu sync.Mutex
+	var capturedEnv []string
+	l1.cfg.Restart = &RestartConfig{
+		Executable: exe,
+		Check:      func(context.Context, string) error { return nil },
+		Exec: func(_ string, _ []string, env []string) error {
+			execMu.Lock()
+			capturedEnv = append([]string(nil), env...)
+			execMu.Unlock()
+			return nil
+		},
+	}
+
+	var reportBuf bytes.Buffer
+	l1.cfg.Report = &reportBuf
+	ctx1, cancel1 := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel1()
+	done1 := make(chan struct{})
+	var res1 LoopResult
+	var err1 error
+	go func() {
+		defer close(done1)
+		res1, err1 = l1.Run(ctx1)
+	}()
+
+	waitForPath(t, enteredFile, done1)
+	face, ok := readDetachedGateFace(runDir)
+	if !ok {
+		t.Fatalf("missing %s in %s while fixer gate blocked", GateFaceFile, runDir)
+	}
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseFile, []byte("cleanup\n"), 0o644)
+		proctest.Kill(t, face.PID)
+	})
+
+	// Simulate an unrelated commit landing on trunk while the detached fixer gate is in flight,
+	// followed by a loop restart/roll.
+	writeForkFile(t, filepath.Join(f.root, "docs", "unrelated.md"), "concurrent unrelated landing\n")
+	runGit(t, f.root, "commit", "-qam", "concurrent unrelated landing")
+	movedTrunk := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	_, err := restart.File(ctx1, f.storePath, restart.RoleDrain, time.Now())
 	if err != nil {
-		t.Fatalf("preRebaseFixer failed on disjoint trunk move: %v", err)
+		t.Fatal(err)
 	}
-	if got.BaseSHA != red || got.HeadSHA != head {
-		t.Fatalf("preRebaseFixer rebased disjoint fixer: base %s->%s head %s->%s", red, got.BaseSHA, head, got.HeadSHA)
+	select {
+	case <-done1:
+	case <-time.After(hangGuard):
+		t.Fatalf("l1 did not replace itself while detached fixer gate was blocked")
 	}
-	assertLaneClean(t, lane, head)
+	if err1 != nil || res1.Stop != StopRestarted {
+		t.Fatalf("l1 stopped with %+v, %v; want %q", res1, err1, StopRestarted)
+	}
+	if !processAlive(face.PID) {
+		t.Fatalf("detached fixer gate supervisor pid %d died when l1 exited", face.PID)
+	}
+
+	execMu.Lock()
+	reqEnv := readRestartEnvValue(capturedEnv, restart.RequestEnv)
+	fromEnv := readRestartEnvValue(capturedEnv, restart.FromEnv)
+	execMu.Unlock()
+	t.Setenv(restart.RequestEnv, reqEnv)
+	t.Setenv(restart.FromEnv, fromEnv)
+
+	steps2 := detachedGateTestSteps(t, f, time.Now, gateProg)
+	steps2.FixerGateProgram = fixerGateProg
+	l2 := configureDetachedGateLoop(t, f, steps2)
+	selfExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2.cfg.Restart = &RestartConfig{Executable: selfExe, Check: func(context.Context, string) error { return nil }}
+
+	ctx2, cancel2 := context.WithTimeout(context.Background(), hangGuard)
+	defer cancel2()
+	if err := l2.adoptRestart(ctx2); err != nil {
+		t.Fatal(err)
+	}
+
+	// Release the in-flight detached fixer gate after the successor starts.
+	if err := os.WriteFile(releaseFile, []byte("go\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var reportBuf2 bytes.Buffer
+	l2.cfg.Report = &reportBuf2
+	done2 := make(chan struct{})
+	var res2 LoopResult
+	var err2 error
+	go func() {
+		defer close(done2)
+		res2, err2 = l2.Run(ctx2)
+	}()
+
+	select {
+	case <-done2:
+	case <-time.After(hangGuard):
+		t.Fatalf("l2 did not finish settling fixer %s", fixer)
+	}
+	if err2 != nil {
+		t.Fatalf("l2 Run error: %v (step=%s detail=%s)\nreport:\n%s", err2, res2.StopStep, res2.Detail, reportBuf2.String())
+	}
+	if res2.Landed != 1 {
+		t.Fatalf("l2 Landed = %d, want 1 (result=%+v)\nreport:\n%s", res2.Landed, res2, reportBuf2.String())
+	}
+	if got := readCounterFile(t, phase1CountFile); got != 1 {
+		t.Fatalf("fixer phase 1 invocation count = %d, want 1", got)
+	}
+	if got := readCounterFile(t, gateCountFile); got != 1 {
+		t.Fatalf("fixer detached gate invocation count = %d, want 1", got)
+	}
+	if got := itemStateOf(t, f.storePath, fixer); got != StateLanded {
+		t.Fatalf("fixer state = %q, want %q", got, StateLanded)
+	}
+	if combined := reportBuf.String() + reportBuf2.String(); strings.Contains(combined, "pre-rebased") {
+		t.Fatalf("unexpected pre-rebase in loop report:\n%s", combined)
+	}
+	_ = c
+	_ = movedTrunk
 }

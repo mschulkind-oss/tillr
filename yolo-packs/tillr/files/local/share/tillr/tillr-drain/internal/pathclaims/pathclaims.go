@@ -65,6 +65,14 @@ func TrunkOverlaps(root, base, trunk string, paths []string) bool {
 	return false
 }
 
+// DiffPaths returns the repository-relative paths changed between base and head.
+func DiffPaths(root, base, head string) []string {
+	if base == "" || head == "" {
+		return nil
+	}
+	return append([]string(nil), diff(root, base, head)...)
+}
+
 func diff(root, base, head string) []string {
 	key := root + "\x00" + base + "\x00" + head
 	diffMu.Lock()
