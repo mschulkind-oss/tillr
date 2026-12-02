@@ -1,9 +1,9 @@
 ---
 title: "Catching same-tool documentation and contract regressions in the pre-merge gate without undoing drain proof deferral"
-status: in-review
-stage: DESIGN
-stage-since: 2026-11-27
-updated: 2026-11-30
+status: accepted
+stage: DECIDED
+stage-since: 2026-12-02
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -192,31 +192,12 @@ What those measurements imply for candidate gate wall time:
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-FGM1: How should the pre-merge gate catch fast documentation and contract regressions before landing while keeping the slow drain integration suite after merge?**
-
-   On November 27, 2026 (between 1:37 AM and 6:45 AM ET), five changes passed the pre-merge gate (the fast checks that run on a branch before it merges) and then broke the after-merge trunk proof in the exact same tool they modified, and a sixth change repeated one of those misses two days later. In every case, the failing check took under seven seconds and was already broken before merge, but the pre-merge gate skipped it because static documentation checks only ran in a heavy after-merge tier and the four fast drain contract tests sat inside the deferred drain integration package. Choosing how to wire those five fast checks into the pre-merge gate decides whether workers fix their own documentation and contract mistakes before landing, or whether the trunk continues to absorb avoidable red spells until after-merge repair catches them.
-
-   - **A — Wire the fast documentation checks into the affected-test selector and move the four fast contract tests into the non-deferred root drain package.** Every change to a tool's documentation or drain rules runs those five fast checks before merge, adding zero seconds to multi-package gate runs and at most seven seconds to narrow single-package runs, while keeping the two thousand slow drain integration tests after merge.
-   - **B — Wire the fast documentation checks into the affected-test selector and add a pre-merge allowlist for the four contract tests inside the deferred drain package.** Keeps all test files where they sit today without adding a helper to the drain package, but forces the pre-merge gate to link the full drain test binary and build its test helpers on every drain edit (adding roughly seventeen seconds on standalone runs).
-   - **C — Add a separate change-scoped heavy check for static documentation, paired with Option A or B for the four contract tests.** Avoids the fast-tier time budget by running static documentation checks as a standalone gate declaration, but duplicates the path filtering and caching that the affected-test selector already performs.
-   - **D — Move broader drain test suites back into the pre-merge gate.** Catches more drain regressions before landing, but overturns the earlier deferral decision and adds two to four minutes to every drain-related merge.
-   - **E — Keep pre-merge selection as it is today and rely on after-merge trunk repair.** Adds no pre-merge checks or test moves, accepting brief red spells on the trunk whenever a change breaks a same-tool documentation or contract check.
-
-   <!-- vantage: question id=OQ-FGM1 leaning="A (Wire fast docs checks and move four contract tests) — it catches all five failure modes before merge within existing gate rules, adds zero critical-path time on multi-package merges, and keeps the slow drain integration suite after merge." -->
-
-   _Leaning:_ A (Wire fast docs checks and move four contract tests) — it catches all five failure modes before merge within existing gate rules, adds zero critical-path time on multi-package merges, and keeps the slow drain integration suite after merge.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
+
+Row [`OQ-FGM1`](#OQ-FGM1) was pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard gate engineering (the owner may overturn it).
 
 | ID | Decision | Provenance | Governing section | Built? |
 |---|---|---|---|---|
+| <a id="OQ-FGM1"></a>[`OQ-FGM1`](#OQ-FGM1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate engineering; owner may overturn).** Wire the fast documentation checks into the affected-test selector and move the four fast contract tests into the non-deferred root drain package (Option A), keeping the slow drain integration suite after merge. | 2026-12-02, designer | [Section 2](#2-two-structural-gaps-and-the-options-to-close-them), [Section 3](#3-measured-gate-time-cost-and-landing-principles-check) | Companion plan staged (`fgm1`, `fgm2`) |
 | <a id="D-FGM1"></a>`D-FGM1` | **From an operator request; the designer's gate-record audit, timing measurements, and option framing, not an owner ruling (the owner may overturn any part of it, and no gate policy change is settled until the owner answers [`OQ-FGM1`](#OQ-FGM1)).** Record from each candidate's pre-merge gate verdict and `go-affected` log that all five 2026-11-27 proof misses (`a973645a6742`, `f9f5129a6698`, `66f173c094a8`, `f084c4c9de6a`, `615c50a4bced`) were outside the pre-merge affected set and already broken on `gated_tree`, measure the standalone and critical-path gate costs of Options **A**–**E** on `615c50a4bced`, and put the pre-merge policy choice to the owner in [`OQ-FGM1`](#OQ-FGM1) with no code or check-declaration edits in this commit. | 2026-11-27, designer, from an operator request | [Section 1](#1-gate-records-for-the-five-2026-11-27-landings), [Section 2](#2-two-structural-gaps-and-the-options-to-close-them), [Section 3](#3-measured-gate-time-cost-and-landing-principles-check), [`OQ-FGM1`](#OQ-FGM1) | Design only ([`OQ-FGM1`](#OQ-FGM1) open) |
 | <a id="D-FGM2"></a>`D-FGM2` | **Designer's decision (owner may overturn; every build task remains held on [`OQ-FGM1`](#OQ-FGM1)).** Ground the design against `HEAD` (`8606fa8ea9ab`, 2026-11-30) — recording [`tools/tillr-drain/contract_test.go`](../../tools/tillr-drain/contract_test.go) (`03cbaa7e`), the repeat `TestAllDefinedHoldReasonsAreClassified` miss in `ae928631`, `retired-tests.json` module-wide parity (`1827b94d`), the `16`-check `LimitMS = 9000` fast-tier sum, `TestCheckDeclarationsCoverSelectionInputs` / `TestEdgesFileHonestAndEnvRead` / Format 3 `reads` invariants, and [`test-runner-adapters.md`](./test-runner-adapters.md) `select` compatibility — and stage the two ordered tasks (`fgm1` for `tillrdocs`, `fgm2` for `tillr-drain`) in the stamped companion plan [`fast-gate-same-tool-proof-misses-plan.md`](./fast-gate-same-tool-proof-misses-plan.md), both held on [`OQ-FGM1`](#OQ-FGM1). **Rejected:** landing `tillrdocs` wrappers or `go-test-edges.json` edits ahead of [`OQ-FGM1`](#OQ-FGM1) (pre-empts Options C and E); splitting test file moves from their `go-test-edges.json` `build_tests` updates (fails `TestEdgesFileHonestAndEnvRead`). | 2026-11-30, designer's decision | [Section 2.2](#22-what-changed-on-main-through-8606fa8ea9ab-2026-11-30-and-why-both-gaps-remain-open), [Section 2.3](#23-designer-options-compared-not-owner-rulings), [`OQ-FGM1`](#OQ-FGM1), [companion plan](./fast-gate-same-tool-proof-misses-plan.md) | Companion plan staged ([`OQ-FGM1`](#OQ-FGM1) open) |

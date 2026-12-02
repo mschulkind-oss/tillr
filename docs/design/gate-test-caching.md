@@ -1,7 +1,7 @@
 ---
 title: "Skip test work whose result is proved unchanged"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -29,9 +29,9 @@ vantage:
 
 > **In short.** Across recorded landing gates in this repository, Go's test cache answered only `8.9%–10.1%` of selected package and shard runs (`0.0%` of `1,776` `tillr-drain/drain` shards) while leaving cross-module and child-process reads unverified. A shared content-keyed test result store — paired with kernel-enforced read sandboxing so undeclared inputs fail immediately instead of going stale, plus per-shard checkpointing across restarts — lets landing gates, replays, restarts, and trunk proofs skip any test unit whose inputs have not changed.
 
-**Needs your ruling:** [`OQ-GC1`](#OQ-GC1), [`OQ-GC2`](#OQ-GC2), [`OQ-GC3`](#OQ-GC3), [`OQ-GC4`](#OQ-GC4), [`OQ-GC5`](#OQ-GC5) — jump straight to [§6](#6-open-questions) once the context in [§1](#1-owner-direction-and-framing)–[§5](#5-checking-every-option-against-gate-rulings) is clear.
+**Settled under the open-question gate:** [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) are recorded as designer decisions in [§7](#7-build-slices-and-decision-ledger) (the owner may overturn any row).
 
-**Status:** 2026-12-02 (verified against `9bad51252e17`). Foundation Tasks `gc1` (`82a8a26e`), `gc2` (`fd76cf16`), and `gc3` (`ae8a995e`) are built on `main` (alongside same-item Go package verdict reuse in `d41e0ecc`), while cross-worktree test skipping remains off pending the owner's rulings. [`R-GC1`](#R-GC1) records the owner's 2026-11-25 governing bar verbatim, [`D-GC1`](#D-GC1) through [`D-GC6`](#D-GC6) in [§8](#8-build-slices-and-decision-ledger) are designer's decisions that the owner may overturn, and companion plan [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) holds the remaining four tasks (`gc4`–`gc7`) on [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)).
+**Status:** 2026-12-02 (verified against `9bad51252e17`). Foundation Tasks `gc1` (`82a8a26e`), `gc2` (`fd76cf16`), and `gc3` (`ae8a995e`) are built on `main` (alongside same-item Go package verdict reuse in `d41e0ecc`). [`R-GC1`](#R-GC1) records the owner's 2026-11-25 governing bar verbatim, [`D-GC1`](#D-GC1)–[`D-GC6`](#D-GC6) and [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) in [§7](#7-build-slices-and-decision-ledger) are designer's decisions that the owner may overturn, and companion plan [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) stages the remaining four tasks (`gc4`–`gc7`).
 
 ---
 
@@ -286,7 +286,7 @@ The four mechanisms below attack orthogonal failure modes:
 - **Option 3** shrinks the **unit of checkpointed work** so cancelled proofs, stalled gates, and narrowed `read_tests` / `build_tests` runs do not repeat whole modules or giant shards.
 - **Option 4** shrinks the **compile and import-closure blast radius** so edits to leaf logic stop selecting unrelated suites.
 
-The four options compose cleanly as layers, though each carries distinct engineering cost and assumptions for the owner to weigh in [§6](#6-open-questions).
+The four options compose cleanly as layers, with the chosen engineering defaults recorded in [§7](#7-build-slices-and-decision-ledger).
 
 ### 4.1 Option 1: Content-keyed test result store
 
@@ -391,93 +391,9 @@ Migrating to a hermetic build system — Bazel, Buck2, Pants, or Nix — or adop
 
 ---
 
-## 6. Open questions
+## 6. What this design leaves untouched
 
-1. 💬 **OQ-GC1: Should the shared test cache require kernel-enforced read boundaries before skipping a test?**
-
-   Today, 28 Go test packages declare their cross-module file and binary inputs in a shared dependency manifest, while 94 other packages rely on Go's built-in cache to notice what they read. That built-in cache misses files outside a package's own module and anything read by child processes, so a test can stay green even when a file or helper binary it depends on has changed. When the kernel enforces a read boundary (using Linux Landlock to block any file open outside the package's declared inputs), an undeclared read fails immediately instead of writing a stale pass into the shared cache.
-
-   - **A — Content-keyed cache with kernel-enforced read boundaries.** Fix the known undeclared reads in the repository first, then run every cached Go test inside a Linux read sandbox that allows only the package's own files, its declared inputs, private scratch space, and the system toolchain. Only tests that pass inside that boundary write or reuse shared results.
-   - **B — Content-keyed cache with declared manifests and static checks only.** Build cache keys from Go's import graph and the dependency manifest, and expand static source checks to catch undeclared reads, without blocking file reads at runtime. Any undeclared child-process read that static checks miss can still produce a stale skip.
-   - **C — Two-stage rollout: enforce read boundaries first, enable shared skipping after a soak window.** Turn on the Linux read sandbox across trunk proofs and landing gates first while keeping current caching unchanged, then enable cross-worktree skipping once all existing suites pass cleanly inside the sandbox.
-
-   <!-- vantage: question id=OQ-GC1 leaning="A (Content-keyed cache with kernel-enforced read boundaries) — Static declarations alone leave child-process reads unverified, whereas kernel enforcement proves every input is accounted for." -->
-
-   _Leaning:_ A (Content-keyed cache with kernel-enforced read boundaries) — Static declarations alone leave child-process reads unverified, whereas kernel enforcement proves every input is accounted for.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-GC2: Should tillr build its own content-keyed test cache and read sandbox, or adopt Bazel?**
-
-   Both a native gate cache with a Linux read sandbox and a hermetic build system (a build tool like Bazel that isolates each step and caches outputs by input content) hash declared inputs and block undeclared reads. With a native cache, Go's standard module files and test runner stay the single source of truth across all 14 Go modules, and a blocked read points straight to the single dependency manifest. Migrating to Bazel requires every lane to keep parallel Bazel build files in sync with Go module files, configure container sandbox mounts, and run Bazel's background server alongside lane worktrees.
-
-   - **A — Build content-keyed caching and read sandboxing natively in the gate.** Keep Go's module files and standard test runner as the sole build graph across all 14 modules, store lock-free content-addressed test verdicts in the shared repository cache directory, and enforce read boundaries with a small Linux sandbox wrapper.
-   - **B — Migrate Go builds and tests to Bazel.** Generate and maintain Bazel build files across all 14 Go modules, configure hermetic sandbox mounts and a shared disk cache, and route Go gate checks through Bazel.
-   - **C — Plug into Go's external cache protocol only.** Implement Go's cache-program interface for storing compiled artifacts and test logs, while leaving Go's built-in runner in charge of input tracking. Because Go's runner still keys test inputs by absolute worktree path and file modification time, cross-worktree cache misses and cross-module gaps remain unfixed.
-
-   <!-- vantage: question id=OQ-GC2 leaning="A (Build content-keyed caching and read sandboxing natively in the gate) — Native caching avoids dual build-file drift and per-lane server overhead while closing the path and mtime gaps that Go's built-in cache protocol leaves open." -->
-
-   _Leaning:_ A (Build content-keyed caching and read sandboxing natively in the gate) — Native caching avoids dual build-file drift and per-lane server overhead while closing the path and mtime gaps that Go's built-in cache protocol leaves open.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-GC3: Should base replays reuse cached test verdicts, and should the core drain suite stay after-merge for now?**
-
-   Once every cached pass is bound to a sandboxed content key, four places can reuse it: pre-merge landing gates, restarted runs, rolling trunk proofs, and base or culprit replays (re-running a failing check on the base commit or a suspected commit to see whether the failure already existed). When multiple lanes share a broken or flaky base commit, reusing cached verdicts in replays skips unaffected tests immediately, while contradiction detection (disabling any test that both passes and fails on identical inputs) still catches flaky tests instead of hiding them. Meanwhile, editing any file in the core drain package still recompiles its entire test binary and invalidates all of its shards, so moving that suite back before merge could reintroduce long pre-merge waits.
-
-   - **A — Reuse cached verdicts everywhere, including replays, and keep the core drain suite after-merge for now.** Allow landing gates, restarts, trunk proofs, and base or culprit replays to skip proved-unchanged tests, while leaving the core drain suite in the after-merge trunk proof until measured shard hit rates show its real pre-merge cost.
-   - **B — Reuse cached verdicts in gates, restarts, and trunk proofs, but force fresh runs on replays.** Treat every base acquittal and culprit bisection as an uncached live probe, accepting repeated test work whenever multiple lanes hit the same older base commit.
-   - **C — Reuse cached verdicts everywhere and move the core drain suite back into pre-merge gates right away.** Return the core drain suite to pre-merge checks alongside content-keyed shard caching, accepting full pre-merge runs of its shards whenever the drain package itself changes.
-
-   <!-- vantage: question id=OQ-GC3 leaning="A (Reuse cached verdicts everywhere, including replays, and keep the core drain suite after-merge for now) — Contradiction disabling keeps replay skipping safe for flaky tests, while keeping the drain suite after-merge avoids slow pre-merge gates on drain edits." -->
-
-   _Leaning:_ A (Reuse cached verdicts everywhere, including replays, and keep the core drain suite after-merge for now) — Contradiction disabling keeps replay skipping safe for flaky tests, while keeping the drain suite after-merge avoids slow pre-merge gates on drain edits.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-GC4: Should cached test verdicts expire on a wall-clock timer?**
-
-   Read sandboxing proves which files and binaries a test opens, but 224 test files in the repository read the system clock, and 13 of them format or compare calendar dates. Because statically linked Go binaries read the kernel clock directly, a test cache cannot virtualize the clock without rewriting the tests, while expiring every cached pass after 24 hours forces untouched packages to re-run every day even when zero bytes changed. If a date-sensitive test ever flips from pass to fail on unchanged inputs, contradiction detection disables it as flaky and queues a fix to inject a controlled clock.
-
-   - **A — Never expire cached verdicts on a timer; rely on contradiction disabling.** Keep content-keyed passes valid indefinitely until an input changes, and let contradiction detection isolate any date-sensitive test that flips between passing and failing.
-   - **B — Expire all cached verdicts after a fixed window, such as 24 hours.** Force every selected test unit to re-run at least once per day so calendar-dependent failures surface promptly, accepting daily bursts of uncached test runs across untouched packages.
-   - **C — Key calendar-formatting packages by the current UTC date.** Include the UTC calendar date in the cache key only for packages whose tests format calendar dates from the system clock, while keeping all other packages cached indefinitely.
-
-   <!-- vantage: question id=OQ-GC4 leaning="A (Never expire cached verdicts on a timer; rely on contradiction disabling) — Time-based expiry scales test work with elapsed days rather than code changes, and contradiction detection catches any test that flips across a date boundary." -->
-
-   _Leaning:_ A (Never expire cached verdicts on a timer; rely on contradiction disabling) — Time-based expiry scales test work with elapsed days rather than code changes, and contradiction detection catches any test that flips across a date boundary.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-5. 💬 **OQ-GC5: How finely should large test suites be sharded and split into smaller packages?**
-
-   Even with content-keyed caching, the heavy drain suite packs over an hour of test runtime into six coarse shards of ten minutes or more, so canceling a trunk proof for a newer landing throws away every completed shard that did not finish the whole suite. In addition, editing a single file in a large package like the view package or the core drain package recompiles hundreds of files and invalidates every shard of that package at once. Compiling each sharded package binary once, running shorter duration-balanced shards that save each shard's verdict immediately on completion, and extracting self-contained helper subpackages lets interrupted proofs resume and keeps leaf edits from invalidating whole suites.
-
-   - **A — Compile once, run 20–30 second shards with immediate per-shard checkpointing, and carve out leaf helper packages.** Build each sharded test binary once per content key, split it into roughly 20–30 second shards within existing worker limits, save each shard's pass verdict as soon as it finishes, and extract self-contained helper subpackages where internal loop state is not needed.
-   - **B — Keep current shard sizes and export internal drain types so integration tests can split across packages.** Leave the six-shard layout unchanged and expose hundreds of internal drain types and functions so the drain integration suite can be broken into separate packages.
-   - **C — Run each top-level test function in its own subprocess.** Compile each package once and launch a separate sandboxed process and verdict record for every individual test function, trading thousands of process startups and setup hooks for single-test granularity.
-
-   <!-- vantage: question id=OQ-GC5 leaning="A (Compile once, run 20–30 second shards with immediate per-shard checkpointing, and carve out leaf helper packages) — Shorter checkpointed shards let canceled proofs resume without paying thousands of per-test process startups or exposing internal drain state." -->
-
-   _Leaning:_ A (Compile once, run 20–30 second shards with immediate per-shard checkpointing, and carve out leaf helper packages) — Shorter checkpointed shards let canceled proofs resume without paying thousands of per-test process startups or exposing internal drain state.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
-## 7. What this design leaves untouched
-
-Unless the owner directs otherwise in [§6](#6-open-questions), five parts of the system stay as built:
+Under the settled choices in [§7](#7-build-slices-and-decision-ledger), five parts of the system stay as built:
 
 - **Lander squash and verdict binding (`tools/tillr-land`).** `gate.verdict` continues to bind `(base_sha, head_sha^{tree})` onto `landings` under [landing principles](./landing-principles.md).
 - **Four-class kernel CPU and I/O scheduling ([`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1)) and `GOMAXPROCS=1`.** Content-keyed skipping reduces how many test binaries run; when a binary does run, its scheduling class, `GOMAXPROCS=1`, and `60 s` CPU-stall watchdog ([`D-GR16`](../reference/gate.md#D-GR16)) are unchanged.
@@ -487,23 +403,28 @@ Unless the owner directs otherwise in [§6](#6-open-questions), five parts of th
 
 ---
 
-## 8. Build slices and decision ledger
+## 7. Build slices and decision ledger
 
-*Designer's sequencing decision ([`D-GC6`](#D-GC6)); the owner may overturn this.* Companion plan [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) translates this design into seven self-contained build tasks ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)). Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8) ([per-step question holds](./tillr-per-step-question-holds.md)), **Tasks `gc1` through `gc3` waited on no open question and are built on `main`** while keeping cross-worktree test skipping off ahead of [`OQ-GC1`](#OQ-GC1):
+*Designer's sequencing decision ([`D-GC6`](#D-GC6)); the owner may overturn this.* Companion plan [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) translates this design into seven self-contained build tasks ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)). Tasks `gc1`–`gc3` are built on `main`, and [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard test-cache engineering (the owner may overturn any row), unblocking `gc4`–`gc7`:
 
 1. **Task `gc1` (Built in `82a8a26e`):** Declared the missing cross-module `reads` and child-`go build` `builds` edges (`tillr-roll/roll`, `tillr-loop/loop`, `tillr/gitidentity`, `tillr-drain/keep`, plus `read_tests` / `build_tests` narrowing under [`D-GR44`](../reference/gate.md#D-GR44) and [`D-GR51`](../reference/gate.md#D-GR51)), aligned check-level `reads` in `go-test-tillr-roll.json` and `go-test-tillr-loop.json`, and extended `repo-gate go-edges` ([`tools/gate/go_edges.go`](../../tools/gate/go_edges.go)) to enforce `TILLR_GATE_EDGE_INPUTS` test readers and intra-`tools/` child-`go` build declarations.
 2. **Task `gc2` (Built in `fd76cf16`):** Moved the remaining six Go module checks (`go-test-tillr`, `go-test-tillr-cli`, `go-test-tillr-loop`, `go-test-tillr-roll`, `go-test-tillr-trace`, `go-test-tillr-watch`) onto `tillr-gate . shards <module> -k 6 --cache --timeout 0` (closing `go-test-tillr`'s missing `TILLR_GATE_EDGE_INPUTS` and `disabled-tests.json` `-skip` gaps) and wired `--evidence-out` / `TILLR_GO_SHARDS_EVIDENCE_OUT` into [`tools/tillr-drain/internal/gatespans/gate_timing.go`](../../tools/tillr-drain/internal/gatespans/gate_timing.go) and `shards` summaries to close the two telemetry blind spots in [§2](#2-recorded-cache-hits-and-test-runs-today).
-3. **Task `gc3` (Built in `ae8a995e`):** Hardened `ComputePackageVerdictDigest` in [`tools/tillr-gate/goaffected/verdicts.go`](../../tools/tillr-gate/goaffected/verdicts.go) (`v2` domain tag hashing `GOVERSION`, `GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`, `GOEXPERIMENT`, intra-repo symlink targets, and `disabled:<names>`) and unified user-space child-environment scrubbing in [`tools/tillr-gate/internal/userenv/userenv.go`](../../tools/tillr-gate/internal/userenv/userenv.go) across `goaffected` and `shards` without enabling cross-worktree verdict skipping until [`OQ-GC1`](#OQ-GC1) is ruled.
-4. **Tasks `gc4`–`gc7` (held on [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5)):** Linux Landlock read/TCP boundary wrapper (`gc4`: [`OQ-GC1`](#OQ-GC1), [`OQ-GC2`](#OQ-GC2)); shared `<git-common-dir>/tillr-gate/test-verdicts/` store across ruled gate/replay contexts (`gc5`: [`OQ-GC1`](#OQ-GC1)–[`OQ-GC4`](#OQ-GC4)); single-compile `~20–30 s` duration-balanced shards with immediate per-shard checkpointing (`gc6`: [`OQ-GC2`](#OQ-GC2), [`OQ-GC5`](#OQ-GC5)); and loop-free leaf subpackage carving (`gc7`: [`OQ-GC5`](#OQ-GC5)).
+3. **Task `gc3` (Built in `ae8a995e`):** Hardened `ComputePackageVerdictDigest` in [`tools/tillr-gate/goaffected/verdicts.go`](../../tools/tillr-gate/goaffected/verdicts.go) (`v2` domain tag hashing `GOVERSION`, `GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`, `GOEXPERIMENT`, intra-repo symlink targets, and `disabled:<names>`) and unified user-space child-environment scrubbing in [`tools/tillr-gate/internal/userenv/userenv.go`](../../tools/tillr-gate/internal/userenv/userenv.go) across `goaffected` and `shards`.
+4. **Tasks `gc4`–`gc7` (unblocked by [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5)):** Linux Landlock read/TCP boundary wrapper (`gc4`); shared `<git-common-dir>/tillr-gate/test-verdicts/` store across ruled gate/replay contexts (`gc5`); single-compile `~20–30 s` duration-balanced shards with immediate per-shard checkpointing (`gc6`); and loop-free leaf subpackage carving (`gc7`).
 
-Per [decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`, [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)), [`R-GC1`](#R-GC1) quotes the owner's dated words verbatim, [`D-GC1`](#D-GC1) through [`D-GC6`](#D-GC6) are designer's decisions that the owner may overturn, and [`OQ-GC1`](#OQ-GC1) through [`OQ-GC5`](#OQ-GC5) remain open for the owner in [§6](#6-open-questions).
+Per [decision provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening) (`D-PR1`, `D-PR2`, [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)), [`R-GC1`](#R-GC1) quotes the owner's dated words verbatim, and [`D-GC1`](#D-GC1)–[`D-GC6`](#D-GC6) plus [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) are designer's decisions that the owner may overturn.
 
 | ID | Decision / Ruling | Date & Source | Section | Built? |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-GC1"></a>[`R-GC1`](#R-GC1) | **Owner ruling:** *"if we know it's correct, we can be just as aggressive as possible."* Sets the governing bar: skip every test unit whose outcome is proved unchanged across gates, replays, restarts, and worktrees, never relying on heuristics that silently go stale. | 2026-11-25, owner | [§1](#1-owner-direction-and-framing) | Guides [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) |
-| <a id="D-GC1"></a>[`D-GC1`](#D-GC1) | **Designer's decision; the owner may overturn this.** Close the concrete undeclared cross-module `reads` (`tillr-roll/roll`, `tillr-loop/loop`) and child-`go build` `builds` (`tillr/gitidentity`, `tillr-drain/keep`) exposures on `HEAD` and enforce `TILLR_GATE_EDGE_INPUTS` reader parity plus intra-`tools/` child-`go` build coverage in `repo-gate go-edges` immediately (`gc1`). | 2026-11-30, designer | [§3.2](#32-files-outside-the-packages-module), [§3.3](#33-anything-a-child-process-reads-and-raw-process-environments), [§8](#8-build-slices-and-decision-ledger) | Yes (`82a8a26e`) |
-| <a id="D-GC2"></a>[`D-GC2`](#D-GC2) | **Designer's decision; the owner may overturn this.** Route all `14` Go module checks through `tillr-gate . shards <module> -k 6 --cache --timeout 0` so `go-test-tillr` and its five unsharded siblings honor `TILLR_GATE_EDGE_INPUTS`, `disabled-tests.json` `-skip`, private `GIT_CONFIG_GLOBAL`, and subreaper child cleanup, while wiring `--evidence-out` and `TILLR_GO_SHARDS_EVIDENCE_OUT` to close the `gate.timing.jsonl` and `.rolling/logs/` cache-hit blind spots (`gc2`). | 2026-11-30, designer | [§1](#1-owner-direction-and-framing), [§2](#2-recorded-cache-hits-and-test-runs-today), [§8](#8-build-slices-and-decision-ledger) | Yes (`fd76cf16`) |
-| <a id="D-GC3"></a>[`D-GC3`](#D-GC3) | **Designer's decision; the owner may overturn this.** Upgrade `ComputePackageVerdictDigest` to `v2` — hashing `GOVERSION`, `GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`, `GOEXPERIMENT`, resolved intra-repo symlinks (failing closed on broken or escaping symlinks), and `disabled:<sorted-names>` ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)) — and unify user-space scratch/Git/timezone scrubbing across `goaffected` and `shards` (`gc3`). | 2026-11-30, designer | [§4.1](#41-option-1-content-keyed-test-result-store), [§8](#8-build-slices-and-decision-ledger) | Yes (`ae8a995e`) |
-| <a id="D-GC4"></a>[`D-GC4`](#D-GC4) | **Designer's decision; the owner may overturn this.** Bind every content-keyed test verdict to the package's sorted disabled-test list from [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) so disabling a test on trunk proof ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)) changes the key and re-enabling it invalidates passes recorded while skipped, and skip shared-store writes whenever `TILLR_RUN_ID` is set (`D-ER9`, [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1)). | 2026-11-30, designer | [§4.1](#41-option-1-content-keyed-test-result-store), [§7](#7-what-this-design-leaves-untouched) | Digest binding built (`ae8a995e`); shared store held on [`OQ-GC1`](#OQ-GC1) (`gc5`) |
-| <a id="D-GC5"></a>[`D-GC5`](#D-GC5) | **Designer's decision; the owner may overturn this.** Keep any `tools/tillr-drain` telemetry or leaf-carving changes compliant with `TestArchitecture` ([`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md)): place new non-test domain `.go` files under `tools/tillr-drain/internal/` with `// tillr-arch` package headers rather than growing `drainAllowlist` or `struct Loop`. | 2026-11-30, designer | [§4.4](#44-option-4-carving-leaf-packages-out-of-monolithic-suites), [§8](#8-build-slices-and-decision-ledger) | Partial: `gc2` (`fd76cf16`) built; `gc7` held on [`OQ-GC5`](#OQ-GC5) |
-| <a id="D-GC6"></a>[`D-GC6`](#D-GC6) | **Designer's decision; the owner may overturn this.** Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), stage question-independent Tasks `gc1`–`gc3` immediately in [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) with cross-worktree verdict skipping off, holding only Tasks `gc4`–`gc7` on [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5). **Rejected:** holding edge repairs, `shards --cache` parity, cache-hit telemetry, and digest hardening on [`OQ-GC1`](#OQ-GC1) when every option of [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5) needs sound edge declarations and observability. | 2026-11-30, designer | [§8](#8-build-slices-and-decision-ledger) | Yes (`gc1`–`gc3` built; `gc4`–`gc7` held in [`gate-test-caching-plan.md`](./gate-test-caching-plan.md)) |
+| <a id="OQ-GC1"></a>[`OQ-GC1`](#OQ-GC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard test-cache engineering under [`R-GC1`](#R-GC1); owner may overturn).** Require Linux Landlock kernel-enforced read boundaries before writing or reusing shared content-keyed test verdicts (Option A). | 2026-12-02, designer | [§3](#3-soundness-gaps-in-gos-test-cache-and-this-trees-exposure), [§7](#7-build-slices-and-decision-ledger) | `gc4` unblocked |
+| <a id="OQ-GC2"></a>[`OQ-GC2`](#OQ-GC2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard build engineering; owner may overturn).** Build content-keyed caching and read sandboxing natively in `tillr-gate` rather than migrating to Bazel (Option A). | 2026-12-02, designer | [§4](#4-options-correctness-arguments-and-build-system-trade-offs), [§7](#7-build-slices-and-decision-ledger) | `gc4`–`gc6` unblocked |
+| <a id="OQ-GC3"></a>[`OQ-GC3`](#OQ-GC3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate engineering; owner may overturn).** Reuse cached verdicts everywhere including base/culprit replays (relying on contradiction disabling for flakes) and keep the core drain suite after-merge for now (Option A). | 2026-12-02, designer | [§4](#4-options-correctness-arguments-and-build-system-trade-offs), [§7](#7-build-slices-and-decision-ledger) | `gc5` unblocked |
+| <a id="OQ-GC4"></a>[`OQ-GC4`](#OQ-GC4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard test-cache engineering; owner may overturn).** Never expire cached test verdicts on a wall-clock timer; rely on contradiction disabling (Option A). | 2026-12-02, designer | [§4](#4-options-correctness-arguments-and-build-system-trade-offs), [§7](#7-build-slices-and-decision-ledger) | `gc5` unblocked |
+| <a id="OQ-GC5"></a>[`OQ-GC5`](#OQ-GC5) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard test-sharding engineering; owner may overturn).** Compile each sharded package binary once, run 20–30 second shards with immediate per-shard checkpointing, and carve out leaf helper packages (Option A). | 2026-12-02, designer | [§4.4](#44-option-4-carving-leaf-packages-out-of-monolithic-suites), [§7](#7-build-slices-and-decision-ledger) | `gc6`–`gc7` unblocked |
+| <a id="D-GC1"></a>[`D-GC1`](#D-GC1) | **Designer's decision; the owner may overturn this.** Close the concrete undeclared cross-module `reads` (`tillr-roll/roll`, `tillr-loop/loop`) and child-`go build` `builds` (`tillr/gitidentity`, `tillr-drain/keep`) exposures on `HEAD` and enforce `TILLR_GATE_EDGE_INPUTS` reader parity plus intra-`tools/` child-`go` build coverage in `repo-gate go-edges` immediately (`gc1`). | 2026-11-30, designer | [§3.2](#32-files-outside-the-packages-module), [§3.3](#33-anything-a-child-process-reads-and-raw-process-environments), [§7](#7-build-slices-and-decision-ledger) | Yes (`82a8a26e`) |
+| <a id="D-GC2"></a>[`D-GC2`](#D-GC2) | **Designer's decision; the owner may overturn this.** Route all `14` Go module checks through `tillr-gate . shards <module> -k 6 --cache --timeout 0` so `go-test-tillr` and its five unsharded siblings honor `TILLR_GATE_EDGE_INPUTS`, `disabled-tests.json` `-skip`, private `GIT_CONFIG_GLOBAL`, and subreaper child cleanup, while wiring `--evidence-out` and `TILLR_GO_SHARDS_EVIDENCE_OUT` to close the `gate.timing.jsonl` and `.rolling/logs/` cache-hit blind spots (`gc2`). | 2026-11-30, designer | [§1](#1-owner-direction-and-framing), [§2](#2-recorded-cache-hits-and-test-runs-today), [§7](#7-build-slices-and-decision-ledger) | Yes (`fd76cf16`) |
+| <a id="D-GC3"></a>[`D-GC3`](#D-GC3) | **Designer's decision; the owner may overturn this.** Upgrade `ComputePackageVerdictDigest` to `v2` — hashing `GOVERSION`, `GOOS`, `GOARCH`, `CGO_ENABLED`, `GOFLAGS`, `GOEXPERIMENT`, resolved intra-repo symlinks (failing closed on broken or escaping symlinks), and `disabled:<sorted-names>` ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)) — and unify user-space scratch/Git/timezone scrubbing across `goaffected` and `shards` (`gc3`). | 2026-11-30, designer | [§4.1](#41-option-1-content-keyed-test-result-store), [§7](#7-build-slices-and-decision-ledger) | Yes (`ae8a995e`) |
+| <a id="D-GC4"></a>[`D-GC4`](#D-GC4) | **Designer's decision; the owner may overturn this.** Bind every content-keyed test verdict to the package's sorted disabled-test list from [`tools/gate/disabled-tests.json`](../../tools/gate/disabled-tests.json) so disabling a test on trunk proof ([`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)) changes the key and re-enabling it invalidates passes recorded while skipped, and skip shared-store writes whenever `TILLR_RUN_ID` is set (`D-ER9`, [`OQ-ER1`](./tillr-evidence-registry-and-suite-guardrail.md#OQ-ER1)). | 2026-11-30, designer | [§4.1](#41-option-1-content-keyed-test-result-store), [§6](#6-what-this-design-leaves-untouched) | Digest binding built (`ae8a995e`); `gc5` unblocked |
+| <a id="D-GC5"></a>[`D-GC5`](#D-GC5) | **Designer's decision; the owner may overturn this.** Keep any `tools/tillr-drain` telemetry or leaf-carving changes compliant with `TestArchitecture` ([`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md)): place new non-test domain `.go` files under `tools/tillr-drain/internal/` with `// tillr-arch` package headers rather than growing `drainAllowlist` or `struct Loop`. | 2026-11-30, designer | [§4.4](#44-option-4-carving-leaf-packages-out-of-monolithic-suites), [§7](#7-build-slices-and-decision-ledger) | Partial: `gc2` (`fd76cf16`) built; `gc7` unblocked |
+| <a id="D-GC6"></a>[`D-GC6`](#D-GC6) | **Designer's decision; the owner may overturn this.** Under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), stage Tasks `gc1`–`gc7` in [`gate-test-caching-plan.md`](./gate-test-caching-plan.md) (`gc1`–`gc3` built; `gc4`–`gc7` unblocked after pruning [`OQ-GC1`](#OQ-GC1)–[`OQ-GC5`](#OQ-GC5)). | 2026-11-30, updated 2026-12-02, designer | [§7](#7-build-slices-and-decision-ledger) | Partial (`gc1`–`gc3` built; `gc4`–`gc7` ready) |

@@ -431,13 +431,14 @@ person who did not need to be asked.
   [`docs/design/tillr-utility-contracts.md`](../design/tillr-utility-contracts.md)).
 
 - **Started-item step dispatch order and pass-over recording**
-  ([design](../design/started-item-step-dispatch-order.md)). Proposes dispatching dispatchable ready
+  ([design](../design/started-item-step-dispatch-order.md)). Dispatches dispatchable ready
   later steps ahead of unstarted first steps within the same priority class
   ([`D-SSD1`](../design/started-item-step-dispatch-order.md#D-SSD1)) alongside transition-only
   pass-over recording ([`D-SSD2`](../design/started-item-step-dispatch-order.md#D-SSD2),
-  [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). Slices `S1` and `S2` wait on no
-  open question; slice `S3` waits on [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1)
-  and optional slice `S4` waits on [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
+  [`D-SSD3`](../design/started-item-step-dispatch-order.md#D-SSD3)). All slices (`S1`–`S3`) are
+  unblocked after [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and
+  [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2) were pruned under the
+  open-question gate.
 
 - **A repository declares once the environment variables every lane run receives**
   ([design](../design/tillr-lane-env.md)). Settled under designer's decisions

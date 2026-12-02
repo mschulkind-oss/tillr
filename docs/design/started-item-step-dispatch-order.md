@@ -1,7 +1,7 @@
 ---
 title: "Started-item step dispatch order and pass-over recording"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -304,62 +304,9 @@ for items with a ready next step (`work.Ready == true`):
 | :--- | :--- | :--- | :--- |
 | <a id="D-SSD1"></a>`D-SSD1` | **Started-item ready-step precedence within priority class.** Within the same priority class (ordinary with ordinary; express with express; trunk fixers and rewrites unchanged above both), `Plan` dispatches an already-started item's dispatchable ready later step ahead of any unstarted item's first step. Among ready later steps, order by remaining distance to landing (`verify`/evaluator before `work`), then `promoteBlockers`, `rank`, and `item_id`. Keep dispatch work-conserving: a ready later step held by `ReasonPathHeld`, `ReasonForkHeld`, or `ReasonBackendWindow` never stalls a disjoint unstarted item. | Designer's decision (subject to owner override; rank-inversion boundary gated by [`OQ-SSD1`](#OQ-SSD1)) | Proposed |
 | <a id="D-SSD2"></a>`D-SSD2` | **Transition-only store recording for ready-step pass-overs.** Persist `drain.ready-step-held` events and a `ready_step_holds` projection whenever a ready next step (`work.Ready == true`) resolves to `ActionHold` (covering `ReasonPathHeld` with `DeferredBy` and `ContendedPaths`, `ReasonAgentLimit`, `ReasonNoLane`, `ReasonWorktreeBound`, `ReasonForkHeld`, and `ReasonBackendWindow`), writing only when the hold begins or its `(reason, deferred_by)` changes and clearing when dispatched or no longer ready. | Designer's decision (observability; no policy tradeoff) | Proposed |
-| <a id="D-SSD3"></a>`D-SSD3` | **Surface recorded pass-overs in `tillr-drain why`, `tillr-view waiting`, and item history.** Read `ready_step_holds` and `drain.ready-step-held` in `tools/tillr-drain/drain/why.go`, `tools/tillr-view/waiting.go`, and `tools/tillr-view/item_history.go` so live and post-mortem inspections report the exact sequence of pass-over reasons and path holders without reconstructing historical planner state. | Designer's decision | Proposed |
-
----
-
-## Open Questions
-
-Two policy boundaries surfaced by the 2026-11-29 and 2026-11-30 forensics require an owner ruling:
-
-1. 💬 **OQ-SSD1: May a lower-ranked started ordinary item's ready later step outrank a higher-ranked unstarted ordinary item's first step?**
-
-   <!-- vantage: question id=OQ-SSD1 leaning="Option A: within the ordinary class, any dispatchable ready later step outranks any unstarted ordinary first step regardless of rank; express remains the preemption mechanism for urgent new work." -->
-
-   Under [`D-SSD1`](#D-SSD1), if ordinary item `B` (lower rank) has finished `plan` and is ready
-   for `work`, and ordinary item `A` (higher rank, either newly filed or newly re-ranked by the
-   owner) has not started yet, `B`'s `work` step takes the next free ordinary slot before `A`'s
-   `plan` step. This drains in-flight WIP, shrinks trunk-drift exposure, and frees `B`'s worktree
-   and path claims faster, increasing total landed work. However, it temporarily inverts explicit
-   owner queue rank for one step when the owner files or promotes a higher-ranked ordinary item
-   without marking it `express`.
-
-   - **Option A (Recommended — matches `D-SSD1`):** Yes, within the ordinary class, any dispatchable
-     ready later step outranks any unstarted ordinary first step regardless of rank; the owner uses
-     `express` when a new item must preempt already-started ordinary work.
-   - **Option B (Strict rank):** Never invert owner `rank`; started-item precedence applies only
-     among items with no rank or equal rank, or only when comparing a ready later step against
-     lower-ranked unstarted items. (Note: Option B would *not* have accelerated `storage-t3` on
-     2026-11-29 once `claude-build` reopened, because higher-ranked unstarted items still preceded
-     it.)
-   - **Option C (Capped inversion / reserved finishing slots):** Reserve a small share of ordinary
-     slots (or cap consecutive started-step promotions) for higher-ranked unstarted items so a
-     backlog of started items cannot starve a newly promoted high-rank item indefinitely.
-
-   _Blocks:_ Slice `S3` (dispatch ordering change in `tools/tillr-drain`). Does **not** block
-   slices `S1` or `S2` (pass-over recording and observability).
-
-2. 💬 **OQ-SSD2: When the `build` backend window is closed, should `tillr-drain` throttle unstarted `classify`/`plan` first steps?**
-
-   <!-- vantage: question id=OQ-SSD2 leaning="Option A: keep dispatch work-conserving so independent classify and plan work continues, and rely on D-SSD1 to drain ready work steps first once build reopens." -->
-
-   On 2026-11-29 (`05:30`–`08:00` UTC, 150 minutes) and 2026-11-30 (`07:05`–`09:00` UTC, 114
-   minutes), `claude-build` was closed while `pi-scout`, `pi-designer`, and `claude` (`plan`)
-   remained open. Because dispatch is work-conserving, the loop started dozens of new `classify`
-   and `plan` runs, accumulating ready-for-build items whose plans aged against trunk before
-   `build` reopened. On the other hand, [the momentum principle](./momentum-principle.md#what-this-forbids)
-   forbids artificial pauses and values keeping forward motion when independent work can run.
-
-   - **Option A (Keep work-conserving — recommended default):** Do not throttle `classify`/`plan`
-     during a `build` outage; rely on `D-SSD1` to drain ready `work` steps first once `build`
-     reopens, and rely on `D-SSD2` to make the `ReasonBackendWindow` wait explicit in the store.
-   - **Option B (Cap ready-for-build WIP):** Stop dispatching new unstarted `classify`/`plan` first
-     steps once the count of items waiting with `ReasonBackendWindow` on `seat=build` reaches a
-     configured multiple of `ordinary_lanes` (for example, `2 × ordinary_lanes`), preventing plans
-     from going stale during multi-hour build outages.
-
-   _Blocks:_ Optional Slice `S4` (only needed if Option B is chosen). Does **not** block `S1`,
-   `S2`, or `S3`.
+| <a id="D-SSD3"></a>`D-SSD3` | **Surface recorded pass-overs in `tillr-drain why`, `tillr-view waiting`, and item history.** Read `ready_step_holds` and `drain.ready-step-held` in `tools/tillr-drain/drain/why.go`, `tools/tillr-view/waiting.go`, and `tools/tillr-view/item_history.go` so live and post-mortem inspections report the exact sequence of pass-over reasons and path holders without reconstructing historical planner state. | Designer's decision | Accepted |
+| <a id="OQ-SSD1"></a>[`OQ-SSD1`](#OQ-SSD1) | **Started-item ready later step outranks unstarted ordinary first step (Option A).** Within the ordinary class, any dispatchable ready later step outranks any unstarted ordinary first step regardless of rank; `express` remains the preemption mechanism for urgent new work. | Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard queue-scheduling engineering; owner may overturn) | Accepted |
+| <a id="OQ-SSD2"></a>[`OQ-SSD2`](#OQ-SSD2) | **Keep dispatch work-conserving when `build` backend window is closed (Option A).** Do not throttle independent `classify`/`plan` work during a `build` outage; rely on [`D-SSD1`](#D-SSD1) to drain ready `work` steps first once `build` reopens and [`D-SSD2`](#D-SSD2) to record `ReasonBackendWindow`. | Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by the [momentum principle](./momentum-principle.md#what-this-forbids); owner may overturn) | Accepted |
 
 ---
 

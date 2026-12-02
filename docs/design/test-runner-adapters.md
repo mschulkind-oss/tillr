@@ -1,8 +1,8 @@
 ---
 title: "Test runner adapters: listing, selecting, and reading individual tests across tillr"
-status: in-review
-stage: DESIGN
-updated: 2026-11-28
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - tillr-gate
@@ -387,64 +387,15 @@ Two repository constraints shape slice ordering:
 
 ---
 
-## 7. Open questions
-
-1. 💬 **OQ-TRA1: When an item carries a structured `test_selection` (such as a single-test repair item, a split part with assigned tests, or a request naming specific tests), should a passing mechanical adapter run satisfy test verification directly, or still invoke an LLM `verify` agent?**
-
-   Today, generated `fixer-main-*` items use `single-worker@v1` (no `verify` node) plus `settleFixerGate`, while worded requests and `flaky-*` items use `planned-build@v1` and spawn an LLM `verify` agent that reads diffs or composes shell commands by hand. Once `tillr-drain` can run an item's structured `test_selection` mechanically via `tillr-gate test-run` (`mode: "include"`, `require_present: true`, `cache: false`):
-
-   - **A — Settle pure test-repair items mechanically with zero LLM `verify` turn, and on multi-criterion worded requests (`planned-build@v1`) run attached `test_selection`s mechanically *before* `verify` — returning immediately to `build` if a required test fails, and passing the frozen `gate.adapter.run-result` record to `verify` when it passes.** Eliminates agent-composed test commands everywhere, saves wasted `verify` model spend when a required test is still red, and keeps the LLM `verify` judge on worded prose criteria (such as "fix at root cause without retries or sleeps").
-   - **B — Allow any individual item criterion to bind a structured `test_selection` whose `done` / `not-done` verdict is recorded mechanically by `tillr-gate`, spawning the LLM `verify` agent only when at least one prose-only criterion remains.** Skips `verify` model turns completely whenever every criterion on an item is backed by a `TestID` selection, at the cost of having no LLM review for test-deletion/hardcoding shortcuts beyond `require_present: true` and the gate.
-   - **C — Always run the LLM `verify` node on `planned-build@v1` items even when a mechanical `test_selection` fails, attaching `gate.adapter.run-result` purely as pre-collected context.** Preserves current node transitions unchanged, at the cost of paying an LLM `verify` turn to repeat a deterministic test failure.
-
-   <!-- vantage: question id=OQ-TRA1 leaning="A — mechanical settlement on pure test-repair items, and pre-verify mechanical gate + frozen result packet on worded requests" -->
-
-   _Leaning (designer's leaning, not an owner ruling):_ **A** — pure test repairs get deterministic mechanical verification with zero agent shell composition or extra LLM turns, while worded requests (`flaky-*` root-cause bar and multi-criterion features) fast-fail before `verify` on red tests and still check non-evasion prose criteria when green.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-TRA2: Once the `vitest` adapter lands, how should [`observatory-web`](../../tools/gate/checks/observatory-web.json) (`tsc --noEmit` + `70` Vitest test files in `tools/tillr-view/web/`) be placed between the pre-merge lane gate and the after-merge trunk proof?**
-
-   Today [`tools/gate/checks/observatory-web.json`](../../tools/gate/checks/observatory-web.json) bundles `npm ci`, `tsc --noEmit`, and `vitest run` into a single `scope: "tree", tier: "heavy"` check, so pre-merge lane gates touching `tools/tillr-view/web/` run neither `tsc` nor `vitest` before landing — every front-end break lands on `main` first and is caught only by the trunk proof.
-
-   - **A — Split out `observatory-web-typecheck` (`tsc --noEmit`, `reads: ["tools/tillr-view/web/"]`) and a change-scoped `observatory-web-affected` (`adapter: "vitest"`, `scope: "change"`, `tier: "heavy"`) in the pre-merge lane gate, while keeping full `observatory-web` (`adapter: "vitest"`, `scope: "tree"`, `tier: "heavy"`) in the after-merge trunk proof.** Mirrors Go (`go-build` + `go-affected` before merge, full `go-test-*` after merge): non-web lanes pay `0 ms` (`skipped: no changed path is read`), and front-end lanes catch type errors and affected component regressions before landing.
-   - **B — Split `observatory-web-typecheck` (`tsc --noEmit`) from `observatory-web` (`adapter: "vitest"`), keeping both in the after-merge `scope: "tree", tier: "heavy"` trunk proof only.** Gives trunk proof, base replay, `FindFirstRed` culprit bisection, and `fixer-main-*` per-test Vitest granularity without adding `node` / `node_modules` execution to any pre-merge lane gate.
-   - **C — Keep a single `observatory-web` check ID in the after-merge `heavy` tree proof, running `tsc --noEmit` as an adapter preflight step on `mode: "all"` only (skipped on `mode: "include"` single-test replays and fixers).** Preserves the single check ID `observatory-web` with no pre-merge front-end gate.
-
-   <!-- vantage: question id=OQ-TRA2 leaning="A — pre-merge typecheck + vitest-affected on tools/tillr-view/web/ changes, full vitest suite in trunk proof" -->
-
-   _Leaning (designer's leaning, not an owner ruling):_ **A** — because `reads: ["tools/tillr-view/web/"]` costs `0 ms` on every non-web lane (`Landing Principle 3`), while front-end changes stop landing broken TypeScript or component regressions onto `main`. (Note: in clean worktrees without pre-installed `node_modules`, Option A requires either a read-only/cached `node_modules` tree or `npm ci` bootstrap on web-touching lanes.)
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-TRA3: Beyond `go-test` and `vitest`, which test runner adapters should ship built into `tillr-gate` versus living in consumer repositories via `.tillr.toml` `[gate.adapters.<name>]`?**
-
-   Every adapter built into `tillr-gate` travels automatically with `tillr` installations (`yolo-packs/tillr`, Homebrew, `install.sh`, `just install`) and is maintained and contract-tested in this repository, whereas `.tillr.toml` `[gate.adapters.<name>]` lets any external repository plug in an adapter executable speaking `gate.adapter.*` v1.
-
-   - **A — Ship `go-test` and `vitest` built into `tillr-gate` now; external repositories on other stacks declare `[gate.adapters.<name>]` in `.tillr.toml` (or keep opaque `command` checks), and promote new adapters (`pytest`, `cargo-test`, etc.) into `tillr-gate` only when an operated repository actually exercises them.** Avoids shipping and maintaining unexercised adapters for toolchains (`pytest`, `cargo`, `mvn`) not installed in this repository's own gate.
-   - **B — Ship `go-test`, `vitest`, and a generic `junit-xml` command-template adapter built into `tillr-gate`.** Lets external repositories using `pytest --junitxml`, `cargo nextest`, RSpec, or JUnit get per-test failure reading and template-driven test selection from `.tillr.toml` configuration alone without writing a wrapper script, at the cost of maintaining JUnit XML dialect normalization in `tillr-gate`.
-   - **C — Ship `go-test`, `vitest`, `pytest`, and `cargo-test` built into `tillr-gate` from the start, tested against recorded runner fixtures.** Covers the four most common CLI ecosystems out of the box, at the cost of maintaining fixture-only adapters for Python and Rust without live runners in this repository's CI.
-
-   <!-- vantage: question id=OQ-TRA3 leaning="A — ship go-test and vitest built in now; add built-in runners only when an operated repo exercises them" -->
-
-   _Leaning (designer's leaning, not an owner ruling):_ **A** — `go-test` and `vitest` are live-tested on every trunk proof in this repository, while `[gate.adapters.<name>]` in `.tillr.toml` gives external repositories an immediate, documented extension point without shipping unexercised adapters.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-Every entry below is a **designer's proposal from an operator-filed request that the owner may overturn** ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)), not an owner ruling.
+Every entry below is a **designer's proposal from an operator-filed request that the owner may overturn** ([`D-PR2`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#OQ-PR22)); [`OQ-TRA1`](#OQ-TRA1)–[`OQ-TRA3`](#OQ-TRA3) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard gate-adapter engineering.
 
 | ID | Provenance & Status | Decision | Rationale |
 | :--- | :--- | :--- | :--- |
+| <a id="OQ-TRA1"></a>[`OQ-TRA1`](#OQ-TRA1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate engineering; owner may overturn).** | Settle pure test-repair items mechanically with zero LLM `verify` turn, and on multi-criterion worded requests (`planned-build@v1`) run attached `test_selection`s mechanically before `verify` — returning immediately to `build` on failure and passing the frozen `gate.adapter.run-result` to `verify` on pass (Option A). | Eliminates agent-composed test commands and wasted `verify` spend on red tests while preserving LLM review for prose criteria. |
+| <a id="OQ-TRA2"></a>[`OQ-TRA2`](#OQ-TRA2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate engineering; owner may overturn).** | Split `observatory-web-typecheck` (`tsc --noEmit`) and change-scoped `observatory-web-affected` (`adapter: "vitest"`) into the pre-merge lane gate, keeping full `observatory-web` in the after-merge trunk proof (Option A). | Non-web lanes pay `0 ms` while front-end changes stop landing broken TypeScript or component regressions. |
+| <a id="OQ-TRA3"></a>[`OQ-TRA3`](#OQ-TRA3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard adapter architecture under language-agnostic core; owner may overturn).** | Ship `go-test` and `vitest` built into `tillr-gate` now; external repositories declare `[gate.adapters.<name>]` in `.tillr.toml`, promoting new built-in runners only when an operated repository exercises them (Option A). | Keeps `tillr-gate` generic and live-tested without maintaining unexercised fixture-only adapters. |
 | <a id="D-TRA1"></a>`D-TRA1` | **Designer's decision (from an operator request); the owner may overturn this.** | Define the test runner adapter boundary as a child-process CLI (`list`, `run`, and optional change-scoped `select`, accepting `--request <req.json>`, `--output <out.json>`, and optional `--events <events.jsonl>`), exit codes `0`–`6` matching [`tools/tillr/record/exit.go`](../../tools/tillr/record/exit.go) and [`D-GR16`](../reference/gate.md#D-GR16), and `record_version: 1` `record.Envelope` schemas (`gate.adapter.list-*`, `gate.adapter.select-*`, `gate.adapter.run-*`, `gate.adapter.event`), pinned by provider contract examples under `tools/tillr-gate/contract/`. Adapters report raw test observations (`pass`, `fail`, `skipped`, `absent`, `failure_kind`, `unattributed_errors`); `tillr-gate` alone runs `checkresult.Classify`. | Aligns with the `2026-11-21` utility-contracts ruling (`P1`–`P6`), [`D-GR23`](../reference/gate.md#D-GR23)/[`D-GR28`](../reference/gate.md#D-GR28) single-classifier rule, and [Landing Principles 1, 8, and 14](./landing-principles.md#1-a-refusal-must-be-a-verdict). |
 | <a id="D-TRA2"></a>`D-TRA2` | **Designer's decision (from an operator request); the owner may overturn this.** | Identify every test across runs, worktrees, and commits by the structured tuple `TestID{adapter, suite, case []string, variant?}`, using repo-relative `suite` identifiers and ordered hierarchy slices `case` (never line numbers, shard indices, absolute paths, or delimiter-split strings). Define `FormatTestKey(id)` to emit `go-test:<module>:<pkg>:<TestName>` for standard Go package tests and `"test:" + compactCanonicalJSON(id)` otherwise. | Preserves spaces, slashes, colons, and nested `describe` blocks in Vitest/non-Go suites while remaining 100% compatible with [`D-TPF1`](./trunk-proof-per-test-flaky-judgment.md#D-TPF1) in [`trunk-proof-per-test-flaky-judgment.md`](./trunk-proof-per-test-flaky-judgment.md) and existing `go-test:...` selectors. |
 | <a id="D-TRA3"></a>`D-TRA3` | **Designer's decision (from an operator request); the owner may overturn this.** (Built-in scope beyond Go/Vitest gated on [`OQ-TRA3`](#OQ-TRA3).) | Add an optional `"adapter"` object on `<checks_dir>/<id>.json` mutually exclusive with `"command"` (`R-TW-DR2`: zero fallback between adapted and opaque checks; checks without `"adapter"` keep running as opaque commands). Resolve `adapter.name` first from `[gate.adapters.<name>]` in `.tillr.toml` (supporting external repositories) and then from `tillr-gate`'s built-in adapter subcommands, failing with exit `4` (`"could not judge"`) on an unknown adapter. | Keeps all 20+ non-test checks and unmigrated consumer checks untouched (`c6`), supports external repositories without forking `tillr-gate`, and prevents silent fallback (`R-TW-DR2`). |
