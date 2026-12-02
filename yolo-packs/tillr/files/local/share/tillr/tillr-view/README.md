@@ -237,14 +237,21 @@ operator or triage task, not an owner question. Answering the saved document and
 that edit releases the question hold on the next sync, without a store command.
 
 For an undeclared request, waiting output names triage on the design seat while it is due
-or running, then the owner with the full conflict report. See the
-[document-fed workflow prerequisite](https://github.com/mschulkind-oss/tillr/blob/main/tillr-drain/README.md#document-fed-workflow-prerequisite).
+or running, then the owner with the full conflict report. When a conflict cites settled
+decisions (`cited_decisions`), `waiting` attributes the mover from `c.Mover` (`operator` or
+`owner`), shows `filed_by`, `request_words` (or `body_ref`), each broken decision (`id`,
+`authority`, `source`, `summary`), worker `EVIDENCE`, and the close / retry / supersede
+actions; `/api/v1/items/{id}` exposes `cited_decisions` and `mover`, and Observatory's
+`Home` and `ItemDetailPane` render the two-part comparison card above the raw run report.
+See the [document-fed workflow prerequisite](https://github.com/mschulkind-oss/tillr/blob/main/tillr-drain/README.md#document-fed-workflow-prerequisite)
+and [settled-decision conflicts](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-settled-decision-conflicts.md#5-what-the-operator-or-owner-is-shown).
 
 ### Conflict transitions in the event list
 
 `events` preserves its raw event list and cursor for consumers of the recorded stream.
 Conflict events also carry `conflict_id`, `first_seq` (the first record's sequence),
-and `transition` (what changed). Its `conflicts` list groups those records as one
+and `transition` (what changed), appending `cited decisions: <ids>` when settled decisions
+are cited. Its `conflicts` list groups those records as one
 conflict with named, dated transitions. A status or design-run change names that
 change; new report evidence names the run that supplied it. Only a changed report
 appears again in the grouped transitions, not the report repeated by a routing move.

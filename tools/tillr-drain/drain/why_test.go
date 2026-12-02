@@ -584,3 +584,99 @@ func TestWhyIncludesLinkedAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWhySettledDecisionConflictRendering(t *testing.T) {
+	f, l := passFixture(t, "item-sdc-owner")
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture", "design": "fixture"}
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	var reqID string
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		env, err := item.FileRequest(context.Background(), tx, item.RequestFiling{
+			Title:       "Op request",
+			Words:       []byte("drop the gate check"),
+			Criteria:    []string{"c1"},
+			Workflow:    item.SingleWorkerWorkflow,
+			Ordinary:    true,
+			Destination: item.Destination{To: "first"},
+			By:          "operator",
+			Via:         "cli",
+			At:          now,
+		})
+		if err != nil {
+			return err
+		}
+		reqID = env.ID
+		if err := item.RecordConflict(tx, item.Conflict{
+			ConflictID:       "conf-op",
+			ItemID:           reqID,
+			RunID:            "run-op",
+			Text:             "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1",
+			WaitingOn:        "owner",
+			Status:           "owner",
+			ObstacleKind:     "definition",
+			Mover:            "operator",
+			FiledBy:          "operator",
+			CitedDecisionIDs: []string{"R-OD1"},
+			CitedDecisions: []item.CitedDecision{{
+				ID:        "R-OD1",
+				Authority: "owner",
+				Source:    "docs/design/operator-decisions-inside-tillr.md#1-the-ruling",
+				Summary:   "Escalate inside tillr",
+			}},
+		}, now); err != nil {
+			return err
+		}
+		return item.RecordConflict(tx, item.Conflict{
+			ConflictID:       "conf-own",
+			ItemID:           "item-sdc-owner",
+			RunID:            "run-own",
+			BodyRef:          "docs/design/foo.md#task-1",
+			Text:             "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: breaks R-OD1",
+			WaitingOn:        "owner",
+			Status:           "owner",
+			ObstacleKind:     "definition",
+			Mover:            "owner",
+			CitedDecisionIDs: []string{"R-OD1"},
+			CitedDecisions: []item.CitedDecision{{
+				ID:        "R-OD1",
+				Authority: "owner",
+				Source:    "docs/design/operator-decisions-inside-tillr.md#1-the-ruling",
+				Summary:   "Escalate inside tillr",
+			}},
+		}, now)
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		if answer.Summary.OperatorNext != 1 || answer.Summary.OwnerWaiting != 1 {
+			t.Fatalf("summary OperatorNext=%d OwnerWaiting=%d, want 1 and 1", answer.Summary.OperatorNext, answer.Summary.OwnerWaiting)
+		}
+		byID := map[string]WhyRow{}
+		for _, row := range answer.Rows {
+			byID[row.ItemID] = row
+		}
+		opRow := byID[reqID]
+		for _, want := range []string{"Request (operator): drop the gate check", "R-OD1 [owner, docs/design/operator-decisions-inside-tillr.md#1-the-ruling]", "Worker conflict (run-op): breaks R-OD1", "tillr item close --item " + reqID, "tillr drain retry --item " + reqID} {
+			if !strings.Contains(opRow.Why, want) {
+				t.Fatalf("opRow.Why missing %q:\n%s", want, opRow.Why)
+			}
+		}
+		if !strings.HasPrefix(opRow.Mover, "operator; ") {
+			t.Fatalf("opRow.Mover = %q, want operator prefix", opRow.Mover)
+		}
+		ownRow := byID["item-sdc-owner"]
+		if !strings.Contains(ownRow.Why, "docs/design/foo.md#task-1") {
+			t.Fatalf("ownRow.Why missing body_ref:\n%s", ownRow.Why)
+		}
+		if !strings.HasPrefix(ownRow.Mover, "owner; ") {
+			t.Fatalf("ownRow.Mover = %q, want owner prefix", ownRow.Mover)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

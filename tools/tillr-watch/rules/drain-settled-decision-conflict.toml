@@ -1,0 +1,27 @@
+[[rule]]
+id = "drain-settled-decision-conflict"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["item.conflict"]
+projections = ["items", "charter"]
+
+[rule.when]
+group_by = "item_id"
+pattern = "predicate_match"
+match = 'event.status == "owner" and not empty(event.cited_decisions) and item.state != charter.closed and item.state not in charter.finished'
+clear_when = 'event.status != "owner"'
+window = "24h"
+
+[rule.guidance]
+summary = "Item {{subject}} (filed by {{event.filed_by}}) conflicts with settled decision(s) {{event.cited_decision_ids}}; waiting on {{event.mover}}."
+check = [
+  "Run tillr drain why {{subject}} --store <path> to read the filed request words beside {{event.cited_decision_ids}} and the worker's evidence."
+]
+do = [
+  "If the filing was a mistake, close it with tillr item close --item {{subject}} --by <who> --reason <text> (and refile within {{event.cited_decision_ids}} if still wanted); if it can be delivered within {{event.cited_decision_ids}}, run tillr drain retry --item {{subject}} --run {{event.run_id}} --by <who> --why <revised instruction>; overturning an owner ruling requires the owner."
+]
+
+[rule.delivery]
+receiver = "foreground"

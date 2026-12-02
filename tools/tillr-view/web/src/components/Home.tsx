@@ -5,6 +5,7 @@ import { RunningWork, formatRunningWorkSummaryLine } from "./RunningWork";
 import { loopAlive } from "../models/loop";
 import type { AlertsData, DrainSummary, LaneRow, PassRow, RunningWorkPayload, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { HomeAlertsPanel, isAlertsPromoted } from "./AlertsPage";
+import { SettledDecisionConflictCard } from "./ItemDetailPane";
 import { DesignsWaiting, WhySourceLine } from "./WhyPass";
 import { ClassState, EntityLink, type EntityKind } from "./EntityLink";
 import { waitingActors, waitingIdentity, waitingOrder } from "../models/waiting";
@@ -147,7 +148,7 @@ export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsCh
                 <td>{row.place ?? "—"}</td>
                 <td>{row.observation || row.document || <><EntityLink kind="item" id={row.item_id} state={row.class} />{row.split_part ? <> ({row.split_part.parent_title ? `${row.split_part.parent_title} · ` : ""}part {row.split_part.part_label})</> : null}</>}
                   <div className="home__mover">mover: <EntityText value={row.mover} snapshot={snapshot} rows={rows} passes={passes} /></div></td>
-                <td><ClassState value={row.class} /></td><td>{row.where}</td><td>{row.why}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}<RowQuestions row={row} baseUrl={vantageBaseUrl} writesEnabled={writesEnabled} onChanged={onQuestionsChanged} /></td><td>{row.since}{row.waited ? ` · waited ${row.waited}` : ""}</td>
+                <td><ClassState value={row.class} /></td><td>{row.where}</td><td>{row.why}{row.cited_decisions?.length ? <SettledDecisionConflictCard itemId={row.item_id} filedBy={row.filed_by} requestWords={row.request_words} mover={row.mover.split(";")[0]?.trim()} citedDecisions={row.cited_decisions} runId={row.conflict_run_id} evidence={row.conflict_evidence} /> : null}{row.graph_changes?.map((change, index) => <p key={index}>{change}</p>)}<RowQuestions row={row} baseUrl={vantageBaseUrl} writesEnabled={writesEnabled} onChanged={onQuestionsChanged} /></td><td>{row.since}{row.waited ? ` · waited ${row.waited}` : ""}</td>
               </tr>)}</tbody></table>
             {group.length > 8 ? <a href={`/items?class=${encodeURIComponent(value)}`}>{group.length - 8} more {value}</a> : null}
           </section>;

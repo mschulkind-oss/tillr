@@ -166,6 +166,14 @@ export interface RoadmapData { entries: RoadmapEntry[] }
 /** POST /api/v1/items/{id}/question-wait: one override; the reason is required, as with `tillr item wait-question --reason`. */
 export type QuestionWaitBody = { op: "add" | "drop"; ref: string; reason: string } | { op: "none"; reason: string };
 
+export interface CitedDecision {
+  id: string;
+  authority: "owner" | "designer" | string;
+  source: string;
+  summary: string;
+  named_in_request?: boolean;
+}
+
 export interface WaitingRow {
   /** The open questions a question-held task waits on (`question_holds` in the drain's own why). */
   question_refs?: QuestionRef[];
@@ -176,6 +184,11 @@ export interface WaitingRow {
   graph_changes?: string[];
   place?: number;
   item_id: string;
+  filed_by?: string;
+  request_words?: string;
+  cited_decisions?: CitedDecision[];
+  conflict_run_id?: string;
+  conflict_evidence?: string;
   document?: string;
   /** Publication observation identity; not an item and has no item controls. */
   observation?: string;
@@ -1153,6 +1166,10 @@ export interface ItemData {
   progress?: ProgressClaim[];
   request_words?: string;
   filed_by?: string;
+  cited_decisions?: CitedDecision[];
+  mover?: string;
+  conflict_run_id?: string;
+  conflict_evidence?: string;
   amendments?: AmendmentView[];
   rewrite_calls?: RewriteCallView[];
   deferral_summary?: DeferralSummary;

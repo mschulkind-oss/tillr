@@ -1,6 +1,7 @@
 package settleddecisions
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -386,4 +387,115 @@ func NamesToken(words, id string) bool {
 		}
 		from = s + 1
 	}
+}
+
+// CitedInfo describes one broken settled decision for conflict formatting.
+type CitedInfo struct {
+	ID             string
+	Authority      string
+	Source         string
+	Summary        string
+	NamedInRequest bool
+}
+
+// ConflictFormatInput supplies the request, cited decisions, worker evidence, and
+// exit commands needed to format a settled-decision conflict hold.
+type ConflictFormatInput struct {
+	ItemID       string
+	FiledBy      string
+	RequestWords string
+	BodyRef      string
+	RunID        string
+	Actor        string
+	Evidence     string
+	RetryCmd     string
+	HasLanded    bool
+	Decisions    []CitedInfo
+}
+
+// FormatConflict renders the four structured blocks (request, settled decisions broken,
+// worker evidence, and close/retry/supersede actions) for tillr drain why.
+func FormatConflict(in ConflictFormatInput) (why string, mover string) {
+	actor := strings.TrimSpace(in.Actor)
+	if actor == "" {
+		actor = AuthorityOwner
+	}
+	ids := make([]string, 0, len(in.Decisions))
+	ownerIDs := make([]string, 0, len(in.Decisions))
+	ownerSources := make([]string, 0, len(in.Decisions))
+	seenSource := map[string]bool{}
+	for _, d := range in.Decisions {
+		ids = append(ids, d.ID)
+		if d.Authority == AuthorityOwner {
+			ownerIDs = append(ownerIDs, d.ID)
+			if d.Source != "" && !seenSource[d.Source] {
+				seenSource[d.Source] = true
+				ownerSources = append(ownerSources, d.Source)
+			}
+		}
+	}
+	idList := strings.Join(ids, ", ")
+
+	var b strings.Builder
+	filedBy := strings.TrimSpace(in.FiledBy)
+	if filedBy == "" {
+		filedBy = "unrecorded"
+	}
+	if req := strings.TrimSpace(in.RequestWords); req != "" {
+		fmt.Fprintf(&b, "Request (%s): %s", filedBy, req)
+	} else if ref := strings.TrimSpace(in.BodyRef); ref != "" {
+		fmt.Fprintf(&b, "Document (%s): %s", filedBy, ref)
+	} else {
+		fmt.Fprintf(&b, "Request (%s): (no request_words or body_ref recorded)", filedBy)
+	}
+
+	b.WriteString("\nSettled decisions broken:")
+	for _, d := range in.Decisions {
+		named := ""
+		if d.NamedInRequest {
+			named = " (named in request)"
+		}
+		fmt.Fprintf(&b, "\n  - %s [%s, %s]: %s%s", d.ID, d.Authority, d.Source, d.Summary, named)
+	}
+
+	ev := strings.TrimSpace(in.Evidence)
+	if ev == "" {
+		ev = "(no evidence recorded)"
+	}
+	if in.RunID != "" {
+		fmt.Fprintf(&b, "\nWorker conflict (%s): %s", in.RunID, ev)
+	} else {
+		fmt.Fprintf(&b, "\nWorker conflict: %s", ev)
+	}
+
+	closeCmd := fmt.Sprintf("tillr item close --item %s --by %s --reason %q", in.ItemID, actor, "conflicts with "+idList)
+	retryCmd := strings.TrimSpace(in.RetryCmd)
+	if retryCmd == "" && in.RunID != "" {
+		retryCmd = fmt.Sprintf("tillr drain retry --item %s --run %s --by %s --why %q", in.ItemID, in.RunID, actor, "deliver within "+idList)
+	}
+	var supersede string
+	if len(ownerIDs) > 0 {
+		src := strings.Join(ownerSources, ", ")
+		if src == "" {
+			src = "the source document"
+		}
+		supersede = fmt.Sprintf("only the owner may supersede %s (record dated owner words in %s or tillr item decision supersede)", strings.Join(ownerIDs, ", "), src)
+	} else {
+		supersede = fmt.Sprintf("revising %s requires refiling or dispatching a design revision that explicitly names %s", idList, idList)
+	}
+
+	b.WriteString("\nActions:")
+	var actions []string
+	if !in.HasLanded {
+		fmt.Fprintf(&b, "\n  - Withdraw mistaken filing: %s", closeCmd)
+		actions = append(actions, closeCmd)
+	}
+	if retryCmd != "" {
+		fmt.Fprintf(&b, "\n  - Keep %s and clarify: %s", idList, retryCmd)
+		actions = append(actions, retryCmd)
+	}
+	fmt.Fprintf(&b, "\n  - Supersede %s: %s", idList, supersede)
+	actions = append(actions, supersede)
+
+	return b.String(), strings.Join(actions, "; ")
 }

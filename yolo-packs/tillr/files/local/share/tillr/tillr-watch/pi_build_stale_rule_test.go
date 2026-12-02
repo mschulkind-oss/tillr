@@ -56,8 +56,8 @@ func TestDrainPiBuildStaleRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rules) != 62 {
-		t.Fatalf("expected 62 rules (61 shipped + 1 consumer file), got %d", len(rules))
+	if len(rules) != 63 {
+		t.Fatalf("expected 63 rules (62 shipped + 1 consumer file), got %d", len(rules))
 	}
 	shippedCount, fileCount := 0, 0
 	for _, r := range rules {
@@ -74,7 +74,7 @@ func TestDrainPiBuildStaleRule(t *testing.T) {
 			shippedCount++
 		}
 	}
-	if shippedCount != 61 || fileCount != 1 {
+	if shippedCount != 62 || fileCount != 1 {
 		t.Fatalf("unexpected rule counts: shipped=%d file=%d", shippedCount, fileCount)
 	}
 	i := slices.IndexFunc(rules, func(rule watch.Rule) bool { return rule.ID == "drain-pi-build-stale" })

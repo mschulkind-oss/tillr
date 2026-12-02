@@ -1762,16 +1762,20 @@ type itemData struct {
 	Split          *itemSplitView      `json:"split,omitempty"`
 	// RequestWords and FiledBy are a filed request's own words and who filed it; a
 	// document-backed item carries neither.
-	RequestWords    string               `json:"request_words,omitempty"`
-	FiledBy         string               `json:"filed_by,omitempty"`
-	Amendments      []amendmentView      `json:"amendments,omitempty"`
-	RewriteCalls    []rewriteCallView    `json:"rewrite_calls,omitempty"`
-	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
-	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
-	AmendmentGaps   []amendmentGapView   `json:"amendment_gaps,omitempty"`
-	LeftUndone      []leftUndoneView     `json:"left_undone,omitempty"`
-	Followups       []outsideWorkView    `json:"followups,omitempty"`
-	FollowupOrigins []outsideWorkView    `json:"followup_origins,omitempty"`
+	RequestWords     string                 `json:"request_words,omitempty"`
+	FiledBy          string                 `json:"filed_by,omitempty"`
+	CitedDecisions   []waitingCitedDecision `json:"cited_decisions,omitempty"`
+	Mover            string                 `json:"mover,omitempty"`
+	ConflictRunID    string                 `json:"conflict_run_id,omitempty"`
+	ConflictEvidence string                 `json:"conflict_evidence,omitempty"`
+	Amendments       []amendmentView        `json:"amendments,omitempty"`
+	RewriteCalls     []rewriteCallView      `json:"rewrite_calls,omitempty"`
+	DeferralSummary  *deferralSummaryView   `json:"deferral_summary,omitempty"`
+	DeferredFrom     *deferralOriginView    `json:"deferred_from,omitempty"`
+	AmendmentGaps    []amendmentGapView     `json:"amendment_gaps,omitempty"`
+	LeftUndone       []leftUndoneView       `json:"left_undone,omitempty"`
+	Followups        []outsideWorkView      `json:"followups,omitempty"`
+	FollowupOrigins  []outsideWorkView      `json:"followup_origins,omitempty"`
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
@@ -1884,6 +1888,21 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		out.RequestWords = strings.ToValidUTF8(string(words), "\uFFFD")
 		if out.FiledBy, err = requestmeta.Filer(r, id); err != nil {
 			return nil, unreadable(err)
+		}
+	}
+	if conflicts, err := waitingConflictsForItems(r, []string{id}); err != nil {
+		return nil, unreadable(err)
+	} else if c, ok := conflicts[id]; ok && c.Status != "closed" && c.Status != "answered" {
+		if len(c.CitedDecisions) > 0 {
+			out.CitedDecisions = c.CitedDecisions
+			out.Mover = c.Mover
+			out.ConflictRunID = c.RunID
+			out.ConflictEvidence = conflictEvidenceText(c.Text)
+			if out.FiledBy == "" {
+				out.FiledBy = c.FiledBy
+			}
+		} else if c.Mover != "" {
+			out.Mover = c.Mover
 		}
 	}
 	var graph string

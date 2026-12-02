@@ -771,7 +771,7 @@ An **obstacle** is one of seven named reasons:
 
 | Kind and fields | Route |
 | :--- | :--- |
-| `definition` (`CRITERIA`, `EVIDENCE`, optional `DECISIONS`) | A design-seat conflict. |
+| `definition` (`CRITERIA`, `EVIDENCE`, optional `DECISIONS`) | A design-seat conflict, or a direct first-conflict hold on `operator` (when a foreground watch session is attached) or `owner` (when unattended, owner-filed, or document-backed against an owner ruling) when `DECISIONS` or `EVIDENCE` cites a settled decision ([the design](https://github.com/mschulkind-oss/tillr/blob/main/docs/design/tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2)). |
 | `owner` (`QUESTION`) | A design-seat conflict carrying the question; the design seat answers or objects `NEXT-ACTOR: owner`. |
 | `access` (`MISSING`, `EVIDENCE`) | Held for the owner in the same pass (`obstacle-access`, `waiting_on: owner`) with `<MISSING> (<EVIDENCE>)` as the question and no design run, on every item shape. |
 | `trunk` (`CHECKS`, `BASE`) | The named checks are replayed on the base and tip. All red: a trunk fixer is filed and the item waits on it. Red only on the base: the lane is rebased onto the tip and the session continues. |
@@ -787,9 +787,11 @@ valid `access` hold releases on `tillr drain retry` (quoting the worker's words 
 answer under `## Answered owner questions`), on unblocking the item to `in-queue`, or on
 `tillr item close` when unlanded. A filed request records `drain.obstacle-hold` instead of a
 conflict: `owner` and `access` hold on the owner, `trunk` holds until a green proof covers
-the checks, and `tooling` and `seat` hold for the operator. Code:
-[`drain/obstacle_route.go`](./drain/obstacle_route.go) and
-[`drain/obstacle_hold.go`](./drain/obstacle_hold.go).
+the checks, and `tooling` and `seat` hold for the operator. `tillr drain why` renders settled-decision conflict holds with `filed_by` and `request_words` (or `body_ref`), each broken `cited_decisions` entry (`id`, `authority`, `source`, `summary`), the worker's `EVIDENCE`, and the close / retry / supersede actions, attributing `Summary.OperatorNext` vs `Summary.OwnerWaiting` from `c.Mover`. Code:
+[`drain/obstacle_route.go`](./drain/obstacle_route.go),
+[`drain/obstacle_hold.go`](./drain/obstacle_hold.go),
+[`drain/why.go`](./drain/why.go), and
+[`internal/settleddecisions/`](./internal/settleddecisions/index.go).
 
 ### A refused run goes back to its worker
 

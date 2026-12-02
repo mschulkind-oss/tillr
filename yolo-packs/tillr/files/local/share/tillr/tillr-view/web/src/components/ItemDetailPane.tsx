@@ -4,7 +4,7 @@
 // named: an item with no fence, no run, no design document or no recorded blocker says
 // which of those it is instead of rendering an empty box.
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { CommentThreads } from "./Designers";
 import { DocumentPane } from "./DocumentPane";
@@ -15,7 +15,114 @@ import { StateGlyph } from "./StateGlyph";
 import { relativeTime, stateLabel } from "../models/board";
 import { vantageLink } from "../models/document";
 import type { DocumentPaneProps } from "./DocumentPane";
-import type { CriterionView, ItemData, ItemDetailHookData, ItemProjection, Question, RunSummary } from "../models/types";
+import type { CitedDecision, CriterionView, ItemData, ItemDetailHookData, ItemProjection, Question, RunSummary } from "../models/types";
+
+function CopyCommand({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <span className="settled-conflict__cmd">
+      <code>{command}</code>{" "}
+      <button
+        type="button"
+        className="btn btn--quiet"
+        onClick={() => {
+          navigator.clipboard?.writeText(command);
+          setCopied(true);
+        }}
+      >
+        {copied ? "Copied" : "Copy"}
+      </button>
+    </span>
+  );
+}
+
+export function SettledDecisionConflictCard({
+  itemId,
+  filedBy,
+  requestWords,
+  bodyRef,
+  mover,
+  citedDecisions,
+  runId,
+  evidence,
+}: {
+  itemId: string;
+  filedBy?: string;
+  requestWords?: string;
+  bodyRef?: string;
+  mover?: string;
+  citedDecisions: CitedDecision[];
+  runId?: string;
+  evidence?: string;
+}) {
+  if (!citedDecisions.length) return null;
+  const actor = mover === "operator" || mover === "owner" ? mover : "owner";
+  const ids = citedDecisions.map((d) => d.id).join(", ");
+  const closeCmd = `tillr item close --item ${itemId} --by ${actor} --reason "conflicts with ${ids}"`;
+  const retryCmd = runId
+    ? `tillr drain retry --item ${itemId} --run ${runId} --by ${actor} --why "deliver within ${ids}"`
+    : `tillr drain retry --item ${itemId} --by ${actor} --why "deliver within ${ids}"`;
+
+  return (
+    <section className="section settled-conflict" aria-label="Settled-decision conflict">
+      <div className="section__head">
+        <h2 className="section__title">Settled-decision conflict</h2>
+        <span className="section__note chip">waiting on {actor}</span>
+      </div>
+      <div className="settled-conflict__grid">
+        <div className="settled-conflict__asked">
+          <h3>
+            What was asked{" "}
+            <span className="chip">{filedBy || "unrecorded"}</span>
+          </h3>
+          {requestWords ? (
+            <pre className="request-words">{requestWords}</pre>
+          ) : (
+            <p>{bodyRef ? <>Document: <code>{bodyRef}</code></> : "No request words recorded."}</p>
+          )}
+        </div>
+        <div className="settled-conflict__broken">
+          <h3>Settled decisions broken</h3>
+          <ul>
+            {citedDecisions.map((d) => {
+              const [docPath, anchor] = d.source.split("#", 2);
+              const isDoc = docPath.startsWith("docs/");
+              return (
+                <li key={d.id}>
+                  <strong>{d.id}</strong>{" "}
+                  <EpistemicBadge state="observed" />{" "}
+                  <span className="chip">
+                    {d.authority === "owner" ? "owner ruling" : "designer decision"}
+                  </span>{" "}
+                  {d.named_in_request ? <span className="chip">named in request</span> : null}
+                  {isDoc ? (
+                    <a href={`/doc/${encodeURIComponent(docPath)}${anchor ? `#${anchor}` : ""}`}>
+                      <code>{d.source}</code>
+                    </a>
+                  ) : (
+                    <code>{d.source}</code>
+                  )}
+                  <div>{d.summary}</div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+      {evidence ? (
+        <div className="settled-conflict__evidence">
+          <h3>Worker evidence{runId ? <> (<code>{runId}</code>)</> : null}</h3>
+          <p>{evidence}</p>
+        </div>
+      ) : null}
+      <div className="settled-conflict__actions">
+        <h3>Exit commands</h3>
+        <div><CopyCommand command={closeCmd} /></div>
+        <div><CopyCommand command={retryCmd} /></div>
+      </div>
+    </section>
+  );
+}
 
 export interface ItemHookDetailProps {
   data: ItemDetailHookData | undefined;
@@ -542,6 +649,19 @@ export function ItemDetailPane({
               </div>
             )}
           </Section>
+
+          {item.cited_decisions?.length ? (
+            <SettledDecisionConflictCard
+              itemId={detail.item_id}
+              filedBy={item.filed_by}
+              requestWords={item.request_words}
+              bodyRef={detail.body_ref}
+              mover={item.mover}
+              citedDecisions={item.cited_decisions}
+              runId={item.conflict_run_id}
+              evidence={item.conflict_evidence}
+            />
+          ) : null}
 
           <Section title="Runs">
             {latestRun ? (

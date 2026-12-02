@@ -19,6 +19,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-drain/faults"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
+	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/rollup"
 
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
@@ -34,16 +35,21 @@ import (
 // waitingRow is shared by the terminal and HTTP faces. Since is an absolute UTC
 // time, or the explicit absence of a decision; it is not the item's update time.
 type waitingRow struct {
-	Alarm        *alarms.Alarm `json:"alarm,omitempty"`
-	backendReset time.Time
-	Quota        *quota.QuotaStatus `json:"quota,omitempty"`
-	GraphChanges []string           `json:"graph_changes,omitempty"`
-	Place        int                `json:"place,omitempty"`
-	ItemID       string             `json:"item_id"`
-	RunID        string             `json:"run_id,omitempty"`
-	Backend      string             `json:"backend,omitempty"`
-	LaneID       string             `json:"lane_id,omitempty"`
-	Document     string             `json:"document"`
+	Alarm            *alarms.Alarm `json:"alarm,omitempty"`
+	backendReset     time.Time
+	Quota            *quota.QuotaStatus     `json:"quota,omitempty"`
+	GraphChanges     []string               `json:"graph_changes,omitempty"`
+	Place            int                    `json:"place,omitempty"`
+	ItemID           string                 `json:"item_id"`
+	FiledBy          string                 `json:"filed_by,omitempty"`
+	RequestWords     string                 `json:"request_words,omitempty"`
+	CitedDecisions   []waitingCitedDecision `json:"cited_decisions,omitempty"`
+	ConflictRunID    string                 `json:"conflict_run_id,omitempty"`
+	ConflictEvidence string                 `json:"conflict_evidence,omitempty"`
+	RunID            string                 `json:"run_id,omitempty"`
+	Backend          string                 `json:"backend,omitempty"`
+	LaneID           string                 `json:"lane_id,omitempty"`
+	Document         string                 `json:"document"`
 	// Observation identifies a repository condition, never an item or design document.
 	Observation string          `json:"observation,omitempty"`
 	Class       string          `json:"class"`
@@ -684,34 +690,69 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			row.Class, row.Mover, row.Why = "waits on work", c.WaitingOn, c.ConflictID+": "+c.Text
 			row.Since = time.UnixMilli(c.Since).UTC().Format(time.RFC3339Nano)
 			if c.WaitingOn == "owner" {
-				row.Class, row.Mover = "needs you", "operator; route the conflict into a document question"
-				if c.BodyRef == "" {
-					row.Why += "; no document exists; name or triage one for " + item.ItemID
-				}
-			}
-		}
-		if c := conflicts[item.ItemID]; item.State == "blocked" && item.Waiter != "" && c.TriageVersion == "" {
-			row.Class, row.Mover, row.Why = "waits on work", item.Waiter, item.WaitingReason
-			if strings.TrimSpace(row.Why) == "" {
-				row.Why = "waiting reason not recorded"
-			}
-			row.ClassSource = "store"
-			row.Since = time.UnixMilli(item.UpdatedAtMS).UTC().Format(time.RFC3339Nano)
-			if item.Waiter == "owner" {
-				row.Class, row.Mover = "needs you", "operator; resolve the recorded hold"
-				if c := conflicts[item.ItemID]; c.ConflictID != "" {
-					row.Mover = "operator; route the conflict into a document question"
+				if len(c.CitedDecisions) > 0 {
+					mover := c.Mover
+					if mover != "operator" && mover != "owner" {
+						mover = "owner"
+					}
+					reqWordsBytes, _ := requestmeta.Words(r, item.ItemID)
+					reqWords := strings.ToValidUTF8(string(reqWordsBytes), "\uFFFD")
+					filedBy := c.FiledBy
+					if filedBy == "" {
+						filedBy, _ = requestmeta.Filer(r, item.ItemID)
+					}
+					ev := conflictEvidenceText(c.Text)
+					whyText, moverActions := formatWaitingSettledConflict(item.ItemID, filedBy, reqWords, c.BodyRef, c.RunID, mover, ev, c.CitedDecisions)
+					row.Class = "needs you"
+					row.Mover = mover + "; " + moverActions
+					row.Why = whyText
+					row.FiledBy = filedBy
+					row.RequestWords = reqWords
+					row.CitedDecisions = c.CitedDecisions
+					row.ConflictRunID = c.RunID
+					row.ConflictEvidence = ev
+				} else {
+					actor := "operator"
+					if c.Mover != "" {
+						actor = c.Mover
+					}
+					row.Class, row.Mover = "needs you", actor+"; route the conflict into a document question"
 					if c.BodyRef == "" {
 						row.Why += "; no document exists; name or triage one for " + item.ItemID
 					}
 				}
-			} else if depID, ok := strings.CutPrefix(item.Waiter, "item:"); ok && states[depID] == "closed" {
-				row.Class = "needs you"
-				row.Why = depID + " closed without landing"
-				if strings.TrimSpace(item.WaitingReason) != "" {
-					row.Why += ": " + item.WaitingReason
+			}
+		}
+		if c := conflicts[item.ItemID]; item.State == "blocked" && item.Waiter != "" && c.TriageVersion == "" {
+			if item.Waiter == "owner" && len(c.CitedDecisions) > 0 {
+				// Already formatted above from the active settled-decision conflict.
+			} else {
+				row.Class, row.Mover, row.Why = "waits on work", item.Waiter, item.WaitingReason
+				if strings.TrimSpace(row.Why) == "" {
+					row.Why = "waiting reason not recorded"
 				}
-				row.Mover = "operator; remove the dependency or reopen " + depID
+				row.ClassSource = "store"
+				row.Since = time.UnixMilli(item.UpdatedAtMS).UTC().Format(time.RFC3339Nano)
+				if item.Waiter == "owner" {
+					actor := "operator"
+					if c.Mover != "" {
+						actor = c.Mover
+					}
+					row.Class, row.Mover = "needs you", actor+"; resolve the recorded hold"
+					if c.ConflictID != "" {
+						row.Mover = actor + "; route the conflict into a document question"
+						if c.BodyRef == "" {
+							row.Why += "; no document exists; name or triage one for " + item.ItemID
+						}
+					}
+				} else if depID, ok := strings.CutPrefix(item.Waiter, "item:"); ok && states[depID] == "closed" {
+					row.Class = "needs you"
+					row.Why = depID + " closed without landing"
+					if strings.TrimSpace(item.WaitingReason) != "" {
+						row.Why += ": " + item.WaitingReason
+					}
+					row.Mover = "operator; remove the dependency or reopen " + depID
+				}
 			}
 			if st, isSplitParent := splits[item.ItemID]; isSplitParent {
 				sp := &whySplitParent{}
@@ -1716,4 +1757,84 @@ func ensureItemStates(r *store.Reader, states map[string]string, ids []string, f
 		rows.Close()
 	}
 	return nil
+}
+
+func conflictEvidenceText(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), "EVIDENCE:"); ok {
+			if ev := strings.TrimSpace(rest); ev != "" {
+				return ev
+			}
+		}
+	}
+	return strings.TrimSpace(text)
+}
+
+func formatWaitingSettledConflict(itemID, filedBy, requestWords, bodyRef, runID, actor, evidence string, decisions []waitingCitedDecision) (string, string) {
+	if actor == "" {
+		actor = "owner"
+	}
+	ids := make([]string, 0, len(decisions))
+	ownerIDs := make([]string, 0, len(decisions))
+	ownerSources := make([]string, 0, len(decisions))
+	seenSource := map[string]bool{}
+	for _, d := range decisions {
+		ids = append(ids, d.ID)
+		if d.Authority == "owner" {
+			ownerIDs = append(ownerIDs, d.ID)
+			if d.Source != "" && !seenSource[d.Source] {
+				seenSource[d.Source] = true
+				ownerSources = append(ownerSources, d.Source)
+			}
+		}
+	}
+	idList := strings.Join(ids, ", ")
+
+	var b strings.Builder
+	fb := strings.TrimSpace(filedBy)
+	if fb == "" {
+		fb = "unrecorded"
+	}
+	if req := strings.TrimSpace(requestWords); req != "" {
+		fmt.Fprintf(&b, "Request (%s): %s", fb, req)
+	} else if ref := strings.TrimSpace(bodyRef); ref != "" {
+		fmt.Fprintf(&b, "Document (%s): %s", fb, ref)
+	} else {
+		fmt.Fprintf(&b, "Request (%s): (no request_words or body_ref recorded)", fb)
+	}
+
+	b.WriteString("\nSettled decisions broken:")
+	for _, d := range decisions {
+		named := ""
+		if d.NamedInRequest {
+			named = " (named in request)"
+		}
+		fmt.Fprintf(&b, "\n  - %s [%s, %s]: %s%s", d.ID, d.Authority, d.Source, d.Summary, named)
+	}
+
+	ev := strings.TrimSpace(evidence)
+	if ev == "" {
+		ev = "(no evidence recorded)"
+	}
+	if runID != "" {
+		fmt.Fprintf(&b, "\nWorker conflict (%s): %s", runID, ev)
+	} else {
+		fmt.Fprintf(&b, "\nWorker conflict: %s", ev)
+	}
+
+	closeCmd := fmt.Sprintf("tillr item close --item %s --by %s --reason %q", itemID, actor, "conflicts with "+idList)
+	retryCmd := fmt.Sprintf("tillr drain retry --item %s --run %s --by %s --why %q", itemID, runID, actor, "deliver within "+idList)
+	var supersede string
+	if len(ownerIDs) > 0 {
+		src := strings.Join(ownerSources, ", ")
+		if src == "" {
+			src = "the source document"
+		}
+		supersede = fmt.Sprintf("only the owner may supersede %s (record dated owner words in %s or tillr item decision supersede)", strings.Join(ownerIDs, ", "), src)
+	} else {
+		supersede = fmt.Sprintf("revising %s requires refiling or dispatching a design revision that explicitly names %s", idList, idList)
+	}
+
+	fmt.Fprintf(&b, "\nActions:\n  - Withdraw mistaken filing: %s\n  - Keep %s and clarify: %s\n  - Supersede %s: %s", closeCmd, idList, retryCmd, idList, supersede)
+	return b.String(), strings.Join([]string{closeCmd, retryCmd, supersede}, "; ")
 }

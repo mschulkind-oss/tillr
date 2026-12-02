@@ -2,6 +2,7 @@ package settleddecisions
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +95,58 @@ func TestRouteFirstConflictMatrix(t *testing.T) {
 				t.Fatalf("RouteFirstConflict() = (%v, %q), want (%v, %q)", bypass, mover, tc.wantBypass, tc.wantMover)
 			}
 		})
+	}
+}
+
+func TestFormatConflict(t *testing.T) {
+	why, mover := FormatConflict(ConflictFormatInput{
+		ItemID:       "item-req-1",
+		FiledBy:      "operator",
+		RequestWords: "bypass the gate",
+		RunID:        "run-1",
+		Actor:        "operator",
+		Evidence:     "breaks R-OD1 and D-OD3",
+		RetryCmd:     "tillr drain retry --item item-req-1 --run run-1 --acknowledge",
+		Decisions: []CitedInfo{
+			{ID: "D-OD3", Authority: AuthorityDesigner, Source: "docs/design/operator-decisions-inside-tillr.md#decision-ledger", Summary: "Route definition to design", NamedInRequest: true},
+			{ID: "R-OD1", Authority: AuthorityOwner, Source: "docs/design/operator-decisions-inside-tillr.md#1-the-ruling", Summary: "Escalate inside tillr"},
+		},
+	})
+	for _, want := range []string{
+		"Request (operator): bypass the gate",
+		"D-OD3 [designer, docs/design/operator-decisions-inside-tillr.md#decision-ledger]: Route definition to design (named in request)",
+		"R-OD1 [owner, docs/design/operator-decisions-inside-tillr.md#1-the-ruling]: Escalate inside tillr",
+		"Worker conflict (run-1): breaks R-OD1 and D-OD3",
+		"tillr item close --item item-req-1 --by operator",
+		"tillr drain retry --item item-req-1 --run run-1 --acknowledge",
+		"only the owner may supersede R-OD1",
+	} {
+		if !strings.Contains(why, want) {
+			t.Fatalf("FormatConflict why missing %q:\n%s", want, why)
+		}
+	}
+	if !strings.Contains(mover, "tillr item close") || !strings.Contains(mover, "tillr drain retry") {
+		t.Fatalf("FormatConflict mover missing commands: %q", mover)
+	}
+
+	whyDoc, _ := FormatConflict(ConflictFormatInput{
+		ItemID:    "item-doc-1",
+		BodyRef:   "docs/design/plan.md#task-1",
+		RunID:     "run-2",
+		Actor:     "owner",
+		Evidence:  "breaks D-OD3",
+		HasLanded: true,
+		Decisions: []CitedInfo{
+			{ID: "D-OD3", Authority: AuthorityDesigner, Source: "docs/design/operator-decisions-inside-tillr.md#decision-ledger", Summary: "Route definition to design"},
+		},
+	})
+	if !strings.Contains(whyDoc, "Document (unrecorded): docs/design/plan.md#task-1") {
+		t.Fatalf("expected body_ref in doc conflict why:\n%s", whyDoc)
+	}
+	if strings.Contains(whyDoc, "tillr item close") {
+		t.Fatalf("hasLanded should omit close command:\n%s", whyDoc)
+	}
+	if !strings.Contains(whyDoc, "revising D-OD3 requires refiling or dispatching a design revision") {
+		t.Fatalf("designer-only supersede guidance missing:\n%s", whyDoc)
 	}
 }

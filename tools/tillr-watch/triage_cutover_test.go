@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,5 +234,142 @@ func TestOperatorSessionWakeSurfaceWithCutoverShippedRules(t *testing.T) {
 	}
 	if opAfterLoop[1].Bundle.RuleID != "drain-loop-fault" {
 		t.Fatalf("expected second operator-session notice to be drain-loop-fault, got %+v", opAfterLoop[1])
+	}
+}
+
+func TestDrainSettledDecisionConflictRule(t *testing.T) {
+	allRules, err := watch.LoadRules("rules")
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.IndexFunc(allRules, func(r watch.Rule) bool { return r.ID == "drain-settled-decision-conflict" })
+	if idx < 0 {
+		t.Fatal("missing drain-settled-decision-conflict rule")
+	}
+	rule := allRules[idx]
+	if rule.Delivery.Receiver != "foreground" {
+		t.Fatalf("receiver = %q, want foreground", rule.Delivery.Receiver)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	e := watch.Evaluator{Store: s, Rules: []watch.Rule{rule}, Clock: func() time.Time { return now }}
+	appendEvent := func(kind, itemID string, payload any) {
+		t.Helper()
+		body, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{Kind: kind, ObjectType: "item", ObjectID: &itemID, At: now, Payload: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, event_seq) VALUES ('item-sdc-1', 'Test', 'blocked', 1, 0), ('item-sdc-2', 'Test 2', 'blocked', 1, 0)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Raised or empty cited_decisions must not fire.
+	appendEvent("item.conflict", "item-sdc-1", map[string]any{
+		"conflict_id": "conf-0",
+		"item_id":     "item-sdc-1",
+		"run_id":      "run-0",
+		"status":      "owner",
+	})
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 0 {
+		t.Fatalf("empty cited_decisions should not fire: %+v (err=%v)", notices, err)
+	}
+
+	// First settled-decision conflict fires immediately on foreground.
+	now = now.Add(time.Minute)
+	appendEvent("item.conflict", "item-sdc-1", map[string]any{
+		"conflict_id":        "conf-1",
+		"item_id":            "item-sdc-1",
+		"run_id":             "run-1",
+		"status":             "owner",
+		"mover":              "operator",
+		"filed_by":           "operator",
+		"cited_decision_ids": []string{"D-OD3", "R-OD1"},
+		"cited_decisions": []map[string]any{
+			{"id": "D-OD3", "authority": "designer", "source": "docs/design/operator-decisions-inside-tillr.md#decision-ledger", "summary": "Route definition to design"},
+			{"id": "R-OD1", "authority": "owner", "source": "docs/design/operator-decisions-inside-tillr.md#1-the-ruling", "summary": "Escalate inside tillr"},
+		},
+	})
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	notices, err := e.Pending(ctx, "foreground")
+	if err != nil || len(notices) != 1 {
+		t.Fatalf("want 1 foreground notice on first settled-decision conflict, got %+v (err=%v)", notices, err)
+	}
+	if !strings.Contains(notices[0].Bundle.Guidance.Summary, "operator") || !strings.Contains(notices[0].Bundle.Guidance.Summary, "D-OD3") {
+		t.Fatalf("unexpected summary: %q", notices[0].Bundle.Guidance.Summary)
+	}
+
+	// Retry closes the conflict and clears the alert.
+	now = now.Add(time.Minute)
+	appendEvent("item.conflict", "item-sdc-1", map[string]any{
+		"conflict_id": "conf-1",
+		"item_id":     "item-sdc-1",
+		"run_id":      "run-1",
+		"status":      "closed",
+	})
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 0 {
+		t.Fatalf("retry close should clear alert, got %+v (err=%v)", notices, err)
+	}
+
+	// Second item fires, then clears when item closes.
+	now = now.Add(time.Minute)
+	appendEvent("item.conflict", "item-sdc-2", map[string]any{
+		"conflict_id":        "conf-2",
+		"item_id":            "item-sdc-2",
+		"run_id":             "run-2",
+		"status":             "owner",
+		"mover":              "owner",
+		"filed_by":           "owner",
+		"cited_decision_ids": []string{"R-OD1"},
+		"cited_decisions":    []map[string]any{{"id": "R-OD1", "authority": "owner", "source": "docs/design/operator-decisions-inside-tillr.md#1-the-ruling", "summary": "Escalate inside tillr"}},
+	})
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 1 {
+		t.Fatalf("want 1 foreground notice for item-sdc-2, got %+v (err=%v)", notices, err)
+	}
+	now = now.Add(time.Minute)
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-sdc-2'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendEvent("item.conflict", "item-sdc-2", map[string]any{
+		"conflict_id": "conf-2",
+		"item_id":     "item-sdc-2",
+		"run_id":      "run-2",
+		"status":      "closed",
+	})
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if notices, err := e.Pending(ctx, "foreground"); err != nil || len(notices) != 0 {
+		t.Fatalf("closed item should clear alert, got %+v (err=%v)", notices, err)
 	}
 }

@@ -11,20 +11,34 @@ import (
 )
 
 // The view reads conflict records without importing their writer or migrating a store.
+type waitingCitedDecision struct {
+	ID             string `json:"id"`
+	Authority      string `json:"authority"`
+	Source         string `json:"source"`
+	Summary        string `json:"summary"`
+	NamedInRequest bool   `json:"named_in_request,omitempty"`
+}
+
 type waitingConflict struct {
-	ConflictID          string   `json:"conflict_id"`
-	ItemID              string   `json:"item_id"`
-	RunID               string   `json:"run_id"`
-	BodyRef             string   `json:"body_ref"`
-	Text                string   `json:"text"`
-	BlockedCriteria     []string `json:"blocked_criteria"`
-	WaitingOn           string   `json:"waiting_on"`
-	Status              string   `json:"status"`
-	DesignRunID         string   `json:"design_run_id"`
-	AnswerHead          string   `json:"answer_head"`
-	QuestionRef         string   `json:"question_ref"`
-	QuestionRemovedHead string   `json:"question_removed_head"`
-	QuestionHead        string   `json:"question_head"`
+	ConflictID          string                 `json:"conflict_id"`
+	ItemID              string                 `json:"item_id"`
+	RunID               string                 `json:"run_id"`
+	BodyRef             string                 `json:"body_ref"`
+	Text                string                 `json:"text"`
+	BlockedCriteria     []string               `json:"blocked_criteria"`
+	WaitingOn           string                 `json:"waiting_on"`
+	Status              string                 `json:"status"`
+	DesignRunID         string                 `json:"design_run_id"`
+	AnswerHead          string                 `json:"answer_head"`
+	QuestionRef         string                 `json:"question_ref"`
+	QuestionRemovedHead string                 `json:"question_removed_head"`
+	QuestionHead        string                 `json:"question_head"`
+	ObstacleKind        string                 `json:"obstacle_kind,omitempty"`
+	Mover               string                 `json:"mover,omitempty"`
+	FiledBy             string                 `json:"filed_by,omitempty"`
+	CitedDecisionIDs    []string               `json:"cited_decision_ids,omitempty"`
+	CitedDecisions      []waitingCitedDecision `json:"cited_decisions,omitempty"`
+	UnverifiedDecisions []string               `json:"unverified_decisions,omitempty"`
 
 	TriageVersion string               `json:"triage_version"`
 	Since         int64                `json:"-"`
@@ -50,11 +64,17 @@ type conflictHistory struct {
 
 func conflictChange(previous *waitingConflict, c waitingConflict) string {
 	if previous == nil {
+		if len(c.CitedDecisionIDs) > 0 {
+			return c.Status + "; cited decisions: " + strings.Join(c.CitedDecisionIDs, ", ")
+		}
 		return c.Status
 	}
 	var changes []string
 	if previous.Status != c.Status {
 		changes = append(changes, previous.Status+" → "+c.Status)
+	}
+	if !reflect.DeepEqual(previous.CitedDecisionIDs, c.CitedDecisionIDs) && len(c.CitedDecisionIDs) > 0 {
+		changes = append(changes, "cited decisions: "+strings.Join(c.CitedDecisionIDs, ", "))
 	}
 	if previous.DesignRunID != c.DesignRunID {
 		label := "design run " + c.DesignRunID

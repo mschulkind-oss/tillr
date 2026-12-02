@@ -214,7 +214,7 @@ The report names the obstacle with `OBSTACLE: <kind>`, the kind's fields each on
 
 | Kind | When | Required fields | What the loop does |
 | :--- | :--- | :--- | :--- |
-| `definition` | The item's words are wrong or contradict the tree | `CRITERIA`, `EVIDENCE` | Raises a design conflict ([Section 4.3](#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)). |
+| `definition` | The item's words are wrong or contradict the tree | `CRITERIA`, `EVIDENCE`, optional `DECISIONS` | Raises a design conflict ([Section 4.3](#43-how-a-design-runs-ending-moves-its-conflict-d-jl9)), or holds directly on a person on the first report when a settled decision is cited ([settled-decision conflicts](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2)). |
 | `trunk` | The base is red, and this change did not cause it | `CHECKS`, `BASE` | Replays the named checks on the base. All red: a trunk fixer is filed or joined and the item waits on it. Otherwise the run returns to its worker with the replay's result. |
 | `tooling` | A tool or the harness is defective | `COMMAND`, `EVIDENCE`, `PATHS` | Files a defect item named by a digest of the command, and the item waits on it. |
 | `seat` | A tested attempt shows the task exceeds this model | `TRIED`, `MISSING`, and a changed worktree | Moves the item to the next backend on the policy's `escalate` list; past the end, a design conflict asks for a plan or a split. Whether this route stays is [OQ-JL5](#OQ-JL5). |

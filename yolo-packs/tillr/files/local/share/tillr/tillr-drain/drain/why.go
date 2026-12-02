@@ -21,6 +21,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
 	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
@@ -75,31 +76,35 @@ type WhySplitPart struct {
 // lost worker, Why reports the observed hold instead of the planner's run-live
 // assumption. The presentation fields do not decide readiness.
 type WhyRow struct {
-	Place           int                      `json:"place,omitempty"`
-	ItemID          string                   `json:"item_id"`
-	Title           string                   `json:"title"`
-	FiledBy         string                   `json:"filed_by,omitempty"`
-	State           string                   `json:"state"`
-	StatusBucket    string                   `json:"status_bucket,omitempty"`
-	Position        string                   `json:"position"`
-	Reason          string                   `json:"reason"`
-	Why             string                   `json:"why"`
-	Class           string                   `json:"class"`
-	Where           string                   `json:"where"`
-	Mover           string                   `json:"mover"`
-	Since           string                   `json:"since"`
-	ClassSource     string                   `json:"class_source"`
-	WaitingOn       []string                 `json:"waiting_on"`
-	Decision        Decision                 `json:"decision"`
-	LaneStatus      string                   `json:"lane_status,omitempty"`
-	LaneReason      string                   `json:"lane_reason,omitempty"`
-	Refusals        map[string]int           `json:"refusals,omitempty"`
-	Landing         *item.LandingReference   `json:"landing,omitempty"`
-	LinkedAlerts    []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
-	SplitParent     *WhySplitParent          `json:"split_parent,omitempty"`
-	SplitPart       *WhySplitPart            `json:"split_part,omitempty"`
-	DeferralSummary *item.DeferralSummary    `json:"deferral_summary,omitempty"`
-	DeferredOrigin  *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
+	Place            int                      `json:"place,omitempty"`
+	ItemID           string                   `json:"item_id"`
+	Title            string                   `json:"title"`
+	FiledBy          string                   `json:"filed_by,omitempty"`
+	RequestWords     string                   `json:"request_words,omitempty"`
+	CitedDecisions   []item.CitedDecision     `json:"cited_decisions,omitempty"`
+	ConflictRunID    string                   `json:"conflict_run_id,omitempty"`
+	ConflictEvidence string                   `json:"conflict_evidence,omitempty"`
+	State            string                   `json:"state"`
+	StatusBucket     string                   `json:"status_bucket,omitempty"`
+	Position         string                   `json:"position"`
+	Reason           string                   `json:"reason"`
+	Why              string                   `json:"why"`
+	Class            string                   `json:"class"`
+	Where            string                   `json:"where"`
+	Mover            string                   `json:"mover"`
+	Since            string                   `json:"since"`
+	ClassSource      string                   `json:"class_source"`
+	WaitingOn        []string                 `json:"waiting_on"`
+	Decision         Decision                 `json:"decision"`
+	LaneStatus       string                   `json:"lane_status,omitempty"`
+	LaneReason       string                   `json:"lane_reason,omitempty"`
+	Refusals         map[string]int           `json:"refusals,omitempty"`
+	Landing          *item.LandingReference   `json:"landing,omitempty"`
+	LinkedAlerts     []watchlinks.LinkedAlert `json:"linked_alerts,omitempty"`
+	SplitParent      *WhySplitParent          `json:"split_parent,omitempty"`
+	SplitPart        *WhySplitPart            `json:"split_part,omitempty"`
+	DeferralSummary  *item.DeferralSummary    `json:"deferral_summary,omitempty"`
+	DeferredOrigin   *item.DeferralOrigin     `json:"deferred_origin,omitempty"`
 	// QuestionHolds names every open question a held task waits on, with each question's
 	// title and the planner's dependency reason; Rollup counts a partly built design's tasks.
 	QuestionHolds []rollup.Question `json:"question_holds,omitempty"`
@@ -1322,6 +1327,57 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 						} else {
 							row.Mover = "answer conflict " + c.ConflictID + ", or close the item (tillr item close --item " + it.ItemID + ")"
 						}
+					case len(c.CitedDecisions) > 0 && !IsGeneratedItem(it.ItemID):
+						actor = c.Mover
+						if actor != "operator" && actor != "owner" {
+							actor = "owner"
+						}
+						reqWordsBytes, _ := item.RequestWords(r, it.ItemID)
+						reqWords := strings.ToValidUTF8(string(reqWordsBytes), "\uFFFD")
+						filedBy := c.FiledBy
+						if filedBy == "" {
+							filedBy, _ = item.RequestFiler(r, it.ItemID)
+						}
+						obs := parseObstacle(workerConflictReport(c.Text))
+						evidence := strings.TrimSpace(obs.Field("EVIDENCE"))
+						if evidence == "" {
+							evidence = firstParagraph(c.Text)
+						}
+						cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
+						if cmdErr != nil {
+							row.Why += "; lookup error: " + cmdErr.Error()
+							row.Mover = "lookup error: " + cmdErr.Error()
+							break
+						}
+						infos := make([]settleddecisions.CitedInfo, 0, len(c.CitedDecisions))
+						for _, cd := range c.CitedDecisions {
+							infos = append(infos, settleddecisions.CitedInfo{
+								ID:             cd.ID,
+								Authority:      cd.Authority,
+								Source:         cd.Source,
+								Summary:        cd.Summary,
+								NamedInRequest: cd.NamedInRequest,
+							})
+						}
+						whyDetail, moverAction := settleddecisions.FormatConflict(settleddecisions.ConflictFormatInput{
+							ItemID:       it.ItemID,
+							FiledBy:      filedBy,
+							RequestWords: reqWords,
+							BodyRef:      c.BodyRef,
+							RunID:        c.RunID,
+							Actor:        actor,
+							Evidence:     evidence,
+							RetryCmd:     cmd,
+							HasLanded:    hasLanded,
+							Decisions:    infos,
+						})
+						row.Why = whyDetail
+						row.Mover = moverAction
+						row.FiledBy = filedBy
+						row.RequestWords = reqWords
+						row.CitedDecisions = c.CitedDecisions
+						row.ConflictRunID = c.RunID
+						row.ConflictEvidence = evidence
 					case isReq:
 						cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
 						if obs := parseObstacle(workerConflictReport(c.Text)); obs.Kind == ObstacleOwner && obs.Field("QUESTION") != "" {
@@ -1435,7 +1491,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		} else {
 			answer.Summary.Held[d.Reason]++
 		}
-		if c := conflicts[it.ItemID]; d.Reason == ReasonConflictOwner && strings.Contains(c.Text, repeatedObstacleMarker) {
+		if c := conflicts[it.ItemID]; d.Reason == ReasonConflictOwner && len(c.CitedDecisions) == 0 && strings.Contains(c.Text, repeatedObstacleMarker) {
 			row.Why = collapseSingleLine(c.Text)
 			row.Mover = repeatedObstacleActor(c) + "; resolve the recorded hold"
 			cmd, cmdErr := acceptedConflictRetryCommand(r, it.ItemID, c)
