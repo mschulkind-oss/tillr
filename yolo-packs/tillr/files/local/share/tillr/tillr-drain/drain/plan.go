@@ -1801,9 +1801,6 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				})
 				w = planDelivery(w, selected, item, known, p.unanchored(item), seatExplicit)
 			}
-			if loadErr == nil && def.Completes != "landing" && evaluatorSlot(w) != "" {
-				loadErr = fmt.Errorf("workflow-evaluator-requires-landing: evaluator_slot judges a Git candidate; use an ordinary agent node and the definition's completion hook instead")
-			}
 			routed := item
 			resumeNode := 0
 			retainedGraph := false

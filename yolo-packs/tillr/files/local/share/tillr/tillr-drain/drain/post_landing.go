@@ -18,6 +18,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/readfacetiming"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -805,7 +806,16 @@ func (l *Loop) startReadFaceTimingActor(ctx context.Context) func() {
 			l.actors.ReadFaceTiming.Slot.Active = false
 			l.mu.Unlock()
 		}()
-		if l.cfg.Store == "" {
+		nonLanding := false
+		if l.cfg.Store != "" {
+			_ = l.readStore(actorCtx, func(r *store.Reader) error {
+				if rec, err := definition.ForReader(r); err == nil {
+					nonLanding = rec.Parsed.Completes != "landing"
+				}
+				return nil
+			})
+		}
+		if l.cfg.Store == "" || nonLanding {
 			<-actorCtx.Done()
 			return
 		}

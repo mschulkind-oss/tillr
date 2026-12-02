@@ -220,6 +220,7 @@ type verdictPayload struct {
 	EarlierFindingFates EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
 	Examined            *VerdictExamined    `json:"examined,omitempty"`
 	EvaluatedHead       string              `json:"evaluated_head,omitempty"`
+	EvaluatedDigest     string              `json:"evaluated_digest,omitempty"`
 	ActorKind           string              `json:"actor_kind"`
 	Actor               string              `json:"actor,omitempty"`
 	JudgedActor         string              `json:"judged_actor,omitempty"`

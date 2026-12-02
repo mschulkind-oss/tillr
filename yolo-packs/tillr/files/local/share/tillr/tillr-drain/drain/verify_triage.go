@@ -66,7 +66,7 @@ func (l *Loop) verifyFindingSnapshot(ctx context.Context, c Candidate, tree stri
 		path, _, _ = strings.Cut(path, ":")
 		paths = append(paths, strings.TrimPrefix(path, "./"))
 	}
-	if len(paths) == 0 {
+	if len(paths) == 0 || l.nonLanding || tree == "" {
 		return tree
 	}
 	slices.Sort(paths)

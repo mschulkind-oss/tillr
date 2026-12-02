@@ -189,7 +189,7 @@ type refusalPayload struct {
 // candidate-verdict refusal payload. A failure to read is reported and leaves the field
 // out: the readings only observe, so they never block recording the refusal.
 func (l *Loop) attachMechanicReadings(ctx context.Context, p *refusalPayload) {
-	if p.ItemID == "" || l.cfg.Store == "" {
+	if p.ItemID == "" || l.cfg.Store == "" || l.nonLanding {
 		return
 	}
 	if !mechanic.ChargesStep(p.Step, p.Detail) {

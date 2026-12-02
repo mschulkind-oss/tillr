@@ -14,6 +14,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -66,6 +67,12 @@ func (r *JudgeReceipt) UnmarshalJSON(raw []byte) error {
 }
 
 func bindSavedJudge(r *store.Reader, c Candidate, receipt *JudgeReceipt, options *item.JudgeOptions) error {
+	if options.EvaluatedDigest != "" || c.EvaluatedDigest != "" {
+		if options.ItemID != c.ItemID || options.EvaluatedDigest != c.EvaluatedDigest || receipt.Request.ItemID != c.ItemID {
+			return item.Rejectionf("evaluator-binding", c.ItemID, "saved judgment belongs to a different item or candidate")
+		}
+		return nil
+	}
 	head := c.HeadSHA
 	if c.WorkerHeadSHA != "" {
 		head = c.WorkerHeadSHA
@@ -370,8 +377,10 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			if judgeSession == "" {
 				judgeSession = judgeSessionFromActor(receipt.Options.Actor)
 			}
-			if detail := l.laneTipMismatch(ctx, c); detail != "" {
-				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+			if !l.nonLanding {
+				if detail := l.laneTipMismatch(ctx, c); detail != "" {
+					return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+				}
 			}
 			if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
 				return c, false, err
@@ -518,19 +527,22 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return c, false, err
 				}
 			}
-			head := c.HeadSHA
-			if c.WorkerHeadSHA != "" {
-				head = c.WorkerHeadSHA
-			}
-			tree, err := l.revParse(ctx, c.Worktree, head+"^{tree}")
-			if err != nil {
-				return c, false, err
-			}
-			// The verifier reads the recorded head's diff. A lane tip beyond it holds
-			// finished work the verifier would never see (an empty diff when the
-			// recorded head is the base), so refuse and name both commits.
-			if detail := l.laneTipMismatch(ctx, c); detail != "" {
-				return c, false, l.holdJudge(ctx, c, req.RunID, ReasonJudgeUnreadable, detail, result)
+			var head, tree string
+			if !l.nonLanding {
+				head = c.HeadSHA
+				if c.WorkerHeadSHA != "" {
+					head = c.WorkerHeadSHA
+				}
+				tree, err = l.revParse(ctx, c.Worktree, head+"^{tree}")
+				if err != nil {
+					return c, false, err
+				}
+				// The verifier reads the recorded head's diff. A lane tip beyond it holds
+				// finished work the verifier would never see (an empty diff when the
+				// recorded head is the base), so refuse and name both commits.
+				if detail := l.laneTipMismatch(ctx, c); detail != "" {
+					return c, false, l.holdJudge(ctx, c, req.RunID, ReasonJudgeUnreadable, detail, result)
+				}
 			}
 			if c.Evaluator == nil && !fromReplacement {
 				selected, open, err := l.selectReviewDispatch(ctx, *req)
@@ -552,7 +564,20 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 					return c, false, aerr
 				}
 			}
-			receipt = &JudgeReceipt{Build: buildHash, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: item.JudgeOptions{ItemID: c.ItemID, Head: head, Tree: tree, Actor: "run=" + req.RunID + ";session=" + judgeSession + ";route=" + req.Route(), JudgedActor: "run=" + c.RunID + ";session=" + strings.TrimSpace(string(session)), EvaluatorBinding: binding, AmendmentID: amendmentID, At: l.cfg.Now()}}
+			opts := item.JudgeOptions{
+				ItemID:           c.ItemID,
+				Head:             head,
+				Tree:             tree,
+				EvaluatedDigest:  c.EvaluatedDigest,
+				ArtifactLocators: c.ArtifactLocators,
+				WorkPaths:        c.WorkPaths,
+				Actor:            "run=" + req.RunID + ";session=" + judgeSession + ";route=" + req.Route(),
+				JudgedActor:      "run=" + c.RunID + ";session=" + strings.TrimSpace(string(session)),
+				EvaluatorBinding: binding,
+				AmendmentID:      amendmentID,
+				At:               l.cfg.Now(),
+			}
+			receipt = &JudgeReceipt{Build: buildHash, Request: *req, JudgeSession: judgeSession, WorkerBrief: brief, WorkerSession: session, Options: opts}
 			receipt.Writers, receipt.Inputs, receipt.Producers = c.Writers, c.EvaluatorInputs, c.Producers
 			receipt.EvaluatorTask = c.EvaluatorTask
 			judged := c.Writers
@@ -616,8 +641,10 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				receipt.JudgeSession = id
 			}
 		}
-		if err := CheckTrunkWorktree(ctx, l.cfg.Root); err != nil {
-			return c, false, err
+		if !l.nonLanding {
+			if err := CheckTrunkWorktree(ctx, l.cfg.Root); err != nil {
+				return c, false, err
+			}
 		}
 		if err := l.restoreJudgeInputs(c, receipt); err != nil {
 			return c, false, err
@@ -640,27 +667,29 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 				return c, false, nil
 			}
 		}
-		head, err := l.revParse(ctx, c.Worktree, "HEAD")
-		if err != nil {
-			return c, false, err
-		}
-		dirty, err := l.git(ctx, c.Worktree, "status", "--porcelain", "--untracked-files=all")
-		if err != nil {
-			return c, false, err
-		}
-		if head != c.HeadSHA || strings.TrimSpace(dirty) != "" {
-			evidence, _ := l.git(ctx, c.Worktree, "diff", c.HeadSHA)
-			dir := run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
-			if err := os.WriteFile(filepath.Join(dir, "worktree-change.patch"), []byte(evidence), 0644); err != nil {
+		if !l.nonLanding {
+			head, err := l.revParse(ctx, c.Worktree, "HEAD")
+			if err != nil {
 				return c, false, err
 			}
-			if _, err := l.git(ctx, c.Worktree, "reset", "--hard", c.HeadSHA); err != nil {
+			dirty, err := l.git(ctx, c.Worktree, "status", "--porcelain", "--untracked-files=all")
+			if err != nil {
 				return c, false, err
 			}
-			if _, err := l.git(ctx, c.Worktree, "clean", "-fd"); err != nil {
-				return c, false, err
+			if head != c.HeadSHA || strings.TrimSpace(dirty) != "" {
+				evidence, _ := l.git(ctx, c.Worktree, "diff", c.HeadSHA)
+				dir := run.DurableDir(l.laneDirPath(c.LaneID), receipt.Request.RunID)
+				if err := os.WriteFile(filepath.Join(dir, "worktree-change.patch"), []byte(evidence), 0644); err != nil {
+					return c, false, err
+				}
+				if _, err := l.git(ctx, c.Worktree, "reset", "--hard", c.HeadSHA); err != nil {
+					return c, false, err
+				}
+				if _, err := l.git(ctx, c.Worktree, "clean", "-fd"); err != nil {
+					return c, false, err
+				}
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "read-only judge changed the worker's candidate", result)
 			}
-			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "read-only judge changed the worker's candidate", result)
 		}
 		outputPath := l.judgeEvalOutputPath(c.LaneID, receipt.Request.RunID)
 		if len(receipt.Raw) == 0 && judgeRec.RunID != "" && ClassifyAttempt(judgeRec, judgeLog) == AttemptInterrupted && ctx.Err() == nil {
@@ -735,19 +764,25 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			}
 			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, executionError.Error(), result)
 		}
-		workerHead := c.HeadSHA
-		if c.WorkerHeadSHA != "" {
-			workerHead = c.WorkerHeadSHA
-		}
-		if receipt.Options.Head != workerHead || receipt.Options.ItemID != c.ItemID {
-			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate", result)
-		}
-		workerTree, err := l.revParse(ctx, c.Worktree, workerHead+"^{tree}")
-		if err != nil {
-			return c, false, err
-		}
-		if receipt.Options.Tree != workerTree {
-			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate tree", result)
+		if l.nonLanding {
+			if receipt.Options.ItemID != c.ItemID || receipt.Options.EvaluatedDigest != c.EvaluatedDigest {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate digest", result)
+			}
+		} else {
+			workerHead := c.HeadSHA
+			if c.WorkerHeadSHA != "" {
+				workerHead = c.WorkerHeadSHA
+			}
+			if receipt.Options.Head != workerHead || receipt.Options.ItemID != c.ItemID {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate", result)
+			}
+			workerTree, err := l.revParse(ctx, c.Worktree, workerHead+"^{tree}")
+			if err != nil {
+				return c, false, err
+			}
+			if receipt.Options.Tree != workerTree {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, "saved judgment belongs to a different candidate tree", result)
+			}
 		}
 		if len(receipt.Raw) == 0 {
 			receipt.Raw, err = os.ReadFile(outputPath)
@@ -844,8 +879,10 @@ func (l *Loop) judgeCandidate(ctx context.Context, c Candidate, result *LoopResu
 			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, err.Error(), result)
 		}
 		l.reportf("loop: %s judge verdict refused (%s); resuming judge session %s\n", c.ItemID, err.Error(), receipt.Request.RunID)
-		if detail := l.laneTipMismatch(ctx, c); detail != "" {
-			return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+		if !l.nonLanding {
+			if detail := l.laneTipMismatch(ctx, c); detail != "" {
+				return c, false, l.holdJudge(ctx, c, receipt.Request.RunID, ReasonJudgeUnreadable, detail, result)
+			}
 		}
 		receipt.Raw = nil
 		if err := l.stageJudge(ctx, c, receipt, judgeSession); err != nil {
@@ -886,16 +923,22 @@ func (l *Loop) defectiveCandidateEvidence(ctx context.Context, c Candidate, verd
 			}
 		}
 		if changed == nil {
-			// Use the same base and judged head as the staged diff. Include both
-			// sides of a rename and use NUL separators so Git does not quote paths.
-			out, err := l.git(ctx, c.Worktree, "diff", "--name-only", "--no-renames", "-z", c.BaseSHA, c.Judge.Options.Head, "--")
-			if err != nil {
-				return "", "", err
-			}
 			changed = map[string]bool{}
-			for _, path := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
-				if path != "" {
-					changed[path] = true
+			if l.nonLanding {
+				for _, p := range c.WorkPaths {
+					changed[p] = true
+				}
+			} else {
+				// Use the same base and judged head as the staged diff. Include both
+				// sides of a rename and use NUL separators so Git does not quote paths.
+				out, err := l.git(ctx, c.Worktree, "diff", "--name-only", "--no-renames", "-z", c.BaseSHA, c.Judge.Options.Head, "--")
+				if err != nil {
+					return "", "", err
+				}
+				for _, path := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
+					if path != "" {
+						changed[path] = true
+					}
 				}
 			}
 		}
@@ -922,7 +965,11 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 				findings = append(findings, v)
 			}
 		}
-		c.verifyFeedback = l.checkedVerifyFeedback(ctx, c, options.Tree, output)
+		snapshotKey := options.Tree
+		if l.nonLanding {
+			snapshotKey = options.EvaluatedDigest
+		}
+		c.verifyFeedback = l.checkedVerifyFeedback(ctx, c, snapshotKey, output)
 		if c.NoChange != nil && c.NoChange.NodeID == "plan" {
 			c.VerifyReplan = true
 		}
@@ -995,7 +1042,11 @@ func (l *Loop) settleJudgeFailure(ctx context.Context, c Candidate, entry item.J
 		closeRefused := false
 		err = db.WriteTx(ctx, func(tx *store.Tx) error {
 			if entry.Verdict == item.VerdictBlocked {
-				_, err := item.SetState(ctx, tx, c.ItemID, StateBlocked, options.At, waiting)
+				blockedState := StateBlocked
+				if rec, defErr := definition.ForReader(tx.Reader()); defErr == nil && rec.Parsed.Blocked != "" {
+					blockedState = rec.Parsed.Blocked
+				}
+				_, err := item.SetState(ctx, tx, c.ItemID, blockedState, options.At, waiting)
 				return err
 			}
 			if _, err := item.RecordJudge(ctx, tx, c.Judge.Raw, options); err != nil {
@@ -1196,7 +1247,86 @@ func (l *Loop) stageJudge(ctx context.Context, c Candidate, receipt *JudgeReceip
 	}
 	output := filepath.Join(dir, evalOutputFile)
 	candDir := filepath.Join(dir, "cand")
-	brief := fmt.Sprintf(`# Judge candidate
+	var brief string
+	if l.nonLanding {
+		workList := strings.Join(receipt.Options.WorkPaths, "\n")
+		if strings.TrimSpace(workList) == "" {
+			workList = "(none)"
+		}
+		artList := strings.Join(receipt.Options.ArtifactLocators, "\n")
+		if strings.TrimSpace(artList) == "" {
+			artList = "(none)"
+		}
+		brief = fmt.Sprintf(`# Judge candidate
+
+## Header
+Item: %s; run: %s; seat: review; target: %s
+
+## Task
+Act as an independent read-only judge. Do not edit the working directory or write the store.
+Write your JSON verdict to %s. The object has evaluated_digest=%q,
+outcome (pass or fail), and verdicts covering every criterion below. Each entry has
+criterion_id, criterion_hash, verdict (done, not-done, blocked, defective), claim_class,
+reason, and evidence (non-empty single-token locator strings with no spaces, e.g.
+artifact:<node>/<name>, work:<rel_path>, node:<id>, or cmd:<name>; put full command
+lines, arguments, and results in reason).
+
+Use this exact JSON shape (unknown keys such as "criteria", "evaluated_head", or "evaluated_tree" are rejected by the validator):
+
+`+"```json\n"+`{
+  "evaluated_digest": %q,
+  "outcome": "pass",
+  "verdicts": [
+    {
+      "criterion_id": "<criterion_id>",
+      "criterion_hash": "<criterion_hash>",
+      "verdict": "done",
+      "claim_class": "<claim_class>",
+      "reason": "<reason>",
+      "evidence": ["artifact:<node>/<name>"]
+    }
+  ]
+}
+`+"```\n"+`
+A verdict of defective means the request itself is wrong or impossible; it closes the item.
+Quote the faulty words in reason and cite request:words (saved request) or criterion:<id>
+(the criterion judged). A fault in the candidate is not-done, not defective.
+
+Each not-done entry must include a non-empty findings array, with one object for each
+finding: kind (gap, regression, or unasked-change), case (one sentence), and paths
+(file:<rel-path> or file:<rel-path>:<line> locators).
+
+A blocked entry also needs waiting_on
+with waiter (owner, design, plan, or item:<id> for a stored item). Its reason explains
+why that waiter must act. Do not include actor, judged_actor, criteria, or any other
+unlisted key; unknown fields and duplicate keys are rejected.
+Pass requires every criterion done. Return RESULT: done after writing the file.
+
+## Scope and boundaries
+Do not modify the working directory, store, or host files. The verdict file above is your only deliverable.
+
+## Seats
+These are seats tillr runs as nodes; a worker cannot start one.
+
+%s
+
+## Settled decisions
+The item criteria are the bar; do not lower it.
+
+## Facts carried
+Evaluated digest: %s
+
+Accepted artifacts (artifact:<node>/<name>):
+%s
+
+Working directory entries (work:<rel_path>):
+%s
+
+## Criteria
+%s
+`, c.ItemID, receipt.Request.RunID, c.Worktree, output, receipt.Options.EvaluatedDigest, receipt.Options.EvaluatedDigest, seatLines(l.currentPolicy()), receipt.Options.EvaluatedDigest, artList, workList, criteria.String())
+	} else {
+		brief = fmt.Sprintf(`# Judge candidate
 
 ## Header
 Item: %s; run: %s; seat: review; target: %s
@@ -1324,6 +1454,7 @@ Write the verdict file, then report RESULT: done.
 ## Stop conditions
 Never change the worker's candidate.
 `, c.ItemID, receipt.Request.RunID, c.Worktree, output, receipt.Options.Head, receipt.Options.Tree, receipt.Options.Head, receipt.Options.Tree, candDir, candDir, candDir, receipt.Options.Head, seatLines(l.currentPolicy()), diffPath, c.BaseSHA, receipt.Options.Head, changedPaths, criteria.String())
+	}
 	brief += history
 	if len(receipt.Writers) == 0 {
 		for _, producer := range receipt.Producers {
@@ -1725,6 +1856,7 @@ func isJudgeFormRejection(err error) bool {
 		"actor-in-output",
 		"evaluated-head",
 		"evaluated-tree",
+		"evaluated-digest",
 		"judge-outcome",
 		"criterion-unknown",
 		"criterion-duplicate",

@@ -97,7 +97,10 @@ func readEvaluator(r *store.Reader, id string) (EvaluatorBinding, []string, erro
 	return EvaluatorBinding{Workflow: workflow, EvaluatorNode: slot, GraphSHA256: CriterionHash(raw)}, classes, nil
 }
 
-var gitObjectSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+var (
+	gitObjectSHA           = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	evaluatedDigestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
 
 // checkEvaluator is shared by complete judge intake and direct verdict writes.
 // The caller resolves candidate objects; the store requires their exact identities.
@@ -114,6 +117,12 @@ func checkEvaluator(_ context.Context, r *store.Reader, v verdictPayload) error 
 			if v.EvaluatorBinding != binding {
 				return Rejectionf("evaluator-binding", v.ItemID, "workflow %q evaluator %q must match the exact persisted graph digest", binding.Workflow, binding.EvaluatorNode)
 			}
+		}
+		if v.EvaluatedDigest != "" && (v.EvaluatedHead != "" || v.EvaluatedTree != "") {
+			return Rejectionf("evaluated-digest", v.ItemID, "evaluated_digest is mutually exclusive with evaluated_head and evaluated_tree")
+		}
+		if v.EvaluatedDigest != "" && !evaluatedDigestPattern.MatchString(v.EvaluatedDigest) {
+			return Rejectionf("evaluated-digest", v.ItemID, "agent verdict needs a valid sha256:<64-hex> evaluated_digest")
 		}
 		if v.EvaluatedHead != "" && !gitObjectSHA.MatchString(v.EvaluatedHead) {
 			return Rejectionf("evaluated-head", v.ItemID, "agent verdict needs the full exact candidate head SHA")
@@ -140,11 +149,23 @@ func checkEvaluator(_ context.Context, r *store.Reader, v verdictPayload) error 
 	if v.EvaluatorBinding != binding {
 		return Rejectionf("evaluator-binding", v.ItemID, "workflow %q evaluator %q must match the exact persisted graph digest", binding.Workflow, binding.EvaluatorNode)
 	}
-	if !gitObjectSHA.MatchString(v.EvaluatedHead) {
-		return Rejectionf("evaluated-head", v.ItemID, "agent verdict needs the full exact candidate head SHA")
-	}
-	if !gitObjectSHA.MatchString(v.EvaluatedTree) {
-		return Rejectionf("evaluated-tree", v.ItemID, "agent verdict needs the full exact candidate tree SHA")
+	if v.EvaluatedDigest != "" {
+		if v.EvaluatedHead != "" {
+			return Rejectionf("evaluated-head", v.ItemID, "evaluated_head must be empty when evaluated_digest is used")
+		}
+		if v.EvaluatedTree != "" {
+			return Rejectionf("evaluated-tree", v.ItemID, "evaluated_tree must be empty when evaluated_digest is used")
+		}
+		if !evaluatedDigestPattern.MatchString(v.EvaluatedDigest) {
+			return Rejectionf("evaluated-digest", v.ItemID, "agent verdict needs a valid sha256:<64-hex> evaluated_digest")
+		}
+	} else {
+		if !gitObjectSHA.MatchString(v.EvaluatedHead) {
+			return Rejectionf("evaluated-head", v.ItemID, "agent verdict needs the full exact candidate head SHA")
+		}
+		if !gitObjectSHA.MatchString(v.EvaluatedTree) {
+			return Rejectionf("evaluated-tree", v.ItemID, "agent verdict needs the full exact candidate tree SHA")
+		}
 	}
 	if !slices.Contains(classes, v.ClaimClass) {
 		return Rejectionf("evaluator-class", v.ItemID, "workflow %q evaluator %q names classes %v, not stored class %q", binding.Workflow, binding.EvaluatorNode, classes, v.ClaimClass)

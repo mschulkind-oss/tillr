@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -123,7 +125,7 @@ func TestHookCompletionCommandWorkflowDirectoryAndEnvironment(t *testing.T) {
 	}{
 		{name: "command-first", commandFirst: true},
 		{name: "command-last"},
-		{name: "evaluator-refused", commandFirst: true, evaluator: true},
+		{name: "evaluator-allowed", commandFirst: true, evaluator: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			commandFirst := tc.commandFirst
@@ -167,16 +169,32 @@ func TestHookCompletionCommandWorkflowDirectoryAndEnvironment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			result, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
 			if tc.evaluator {
-				if err != nil || result.Dispatched != 0 || !strings.Contains(result.Detail, "workflow-evaluator-requires-landing") {
-					t.Fatalf("evaluator refusal: %+v %v", result, err)
+				maxOne := 1
+				lanes := []string{"lane-1"}
+				rs, openErr := store.OpenRead(context.Background(), f.store)
+				if openErr != nil {
+					t.Fatal(openErr)
 				}
-				if _, err := os.Stat(f.count); !os.IsNotExist(err) {
-					t.Fatalf("refused evaluator invoked completion hook: %v", err)
+				var planRes []record.Envelope
+				planErr := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+					var err error
+					planRes, err = drain.Plan(r, drain.Pass{
+						Root:           f.root,
+						StorePath:      f.store,
+						PolicyRef:      "test-policy",
+						AvailableLanes: &lanes,
+						MaxDispatches:  &maxOne,
+					}, f.policy, nil)
+					return err
+				})
+				rs.Close()
+				if planErr != nil || len(planRes) != 1 {
+					t.Fatalf("expected evaluator workflow to plan dispatch on non-landing store, got: %d %v", len(planRes), planErr)
 				}
 				return
 			}
+			result, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
 			if err != nil || result.Dispatched != 2 || result.Landed != 0 || result.Candidates != 0 {
 				t.Fatalf("command completion: %+v %v", result, err)
 			}
@@ -936,5 +954,300 @@ func TestCommandOnlyLoopStartsWithNoBackendPolicy(t *testing.T) {
 		Now:      steps.Now,
 	}); err == nil || !strings.Contains(err.Error(), "needs --policy") {
 		t.Fatalf("NewLoop with agent stage and no policy: got %v, want needs --policy", err)
+	}
+}
+
+func TestHookCompletionEvaluatorSlot(t *testing.T) {
+	setupEvalFixture := func(t *testing.T, hookBody, evalScript string) (loopFixture, *drain.ProcessSteps, drain.Stager, string) {
+		t.Helper()
+		f, steps, stager := hookFixture(t, hookBody, false)
+		f.policy.Seats = map[string]string{"build": "fixture", "review": "judge-backend"}
+		f.policy.SeatLists = map[string][]string{"build": {"fixture"}, "review": {"judge-backend"}}
+		if err := os.MkdirAll(filepath.Join(f.root, "config/tillr/workflows"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		producerStub := stub(t, "producer", fmt.Sprintf(`set -eu
+mkdir -p "$PWD"
+printf 'hello' > "$PWD/report.txt"
+art_dir=%q"/${TILLR_RUN_ID}/artifacts"
+mkdir -p "$art_dir"
+printf 'note-body' > "$art_dir/notes"
+printf 'RESULT: done\n'
+`, filepath.Join(f.root, ".tillr/loop")))
+		judgeStub := stub(t, "judge", evalScript)
+		b1 := f.policy.Backends["fixture"]
+		b1.Adapter = producerStub
+		f.policy.Backends["fixture"] = b1
+		jb := b1
+		jb.Adapter = judgeStub
+		jb.Model = "judge-model"
+		f.policy.Backends["judge-backend"] = jb
+		wf := `{
+			"name": "eval-hook",
+			"version": 1,
+			"stages": [
+				{"id": "work", "kind": "agent", "seat": "build", "access": "write", "outputs": {"notes": "markdown"}},
+				{"id": "judge", "kind": "agent", "seat": "review", "access": "read_only", "judge_classes": ["verification-only"]}
+			],
+			"edges": [{"from_node": "work", "to_node": "judge"}],
+			"exit": {"requires_nodes": ["work", "judge"], "evaluator_slot": "judge"}
+		}`
+		writeFile(t, filepath.Join(f.root, "config/tillr/workflows/eval-hook@v1.json"), wf)
+		s, err := store.Open(context.Background(), f.store, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var critText string
+		err = s.WriteTx(context.Background(), func(tx *store.Tx) error {
+			if _, err := tx.Exec(`UPDATE items SET workflow='eval-hook@v1' WHERE item_id='finding'`); err != nil {
+				return err
+			}
+			return tx.QueryRow(`SELECT text FROM item_criteria WHERE item_id='finding' AND criterion_id='c1'`).Scan(&critText)
+		})
+		s.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if defRec, defErr := func() (definition.Definition, error) {
+			rs, oErr := store.OpenRead(context.Background(), f.store)
+			if oErr != nil {
+				return definition.Definition{}, oErr
+			}
+			defer rs.Close()
+			var d definition.Definition
+			rErr := rs.ReadTx(context.Background(), func(r *store.Reader) error {
+				rec, err := definition.ForReader(r)
+				if err == nil {
+					d = rec.Parsed
+				}
+				return err
+			})
+			return d, rErr
+		}(); defErr == nil {
+			defRec.Blocked = drain.StateBlocked
+			setPlannerDefinition(t, f.store, defRec)
+		}
+		return f, steps, stager, item.CriterionHash(critText)
+	}
+
+	t.Run("pass-with-format-resume-and-atomic-record", func(t *testing.T) {
+		attemptFile := filepath.Join(scratch(t, "judge-attempts"), "count")
+		f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"evidence checked","resolves_via":"doc:evidence.md"}'`, "true")
+		evalScript := fmt.Sprintf(`set -eu
+brief=%q
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+test -n "$digest"
+count=0
+if [ -f %q ]; then count=$(cat %q); fi
+count=$((count + 1))
+printf '%%s' "$count" > %q
+out=%q"/${TILLR_RUN_ID}/eval.output"
+if [ "$count" -eq 1 ]; then
+  cat > "$out" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["work:missing.txt"]}]}
+EOF
+else
+  cat > "$out" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["artifact:work/notes","work:report.txt"]}]}
+EOF
+fi
+printf 'RESULT: done\n'
+`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
+
+		// Rewrite judge stub with actual criterion hash.
+		judgeStub := stub(t, "judge-real", strings.ReplaceAll(evalScript, "__HASH__", hash))
+		jb := f.policy.Backends["judge-backend"]
+		jb.Adapter = judgeStub
+		f.policy.Backends["judge-backend"] = jb
+
+		res, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+		if err != nil || res.Dispatched != 2 {
+			t.Fatalf("evaluator pass: %+v %v", res, err)
+		}
+		assertHookReceipt(t, f)
+		s, err := store.OpenRead(context.Background(), f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var state, critState, actorKind, evalDigest string
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state FROM items WHERE item_id='finding'`).Scan(&state); err != nil {
+				return err
+			}
+			if err := r.QueryRow(`SELECT state FROM item_criteria WHERE item_id='finding' AND criterion_id='c1'`).Scan(&critState); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT json_extract(payload,'$.actor_kind'), json_extract(payload,'$.evaluated_digest') FROM events WHERE kind=? AND object_id='finding' ORDER BY seq DESC LIMIT 1`, item.VerdictRecordKind).Scan(&actorKind, &evalDigest)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if state != "confirmed" || critState != "done" || actorKind != item.ActorAgent || !strings.HasPrefix(evalDigest, "sha256:") {
+			t.Fatalf("unexpected final state=%q critState=%q actorKind=%q evalDigest=%q", state, critState, actorKind, evalDigest)
+		}
+	})
+
+	t.Run("complete-item-exit-1-leaves-criteria-unfrozen", func(t *testing.T) {
+		f, steps, stager, hash := setupEvalFixture(t, `exit 1`, "true")
+		evalScript := fmt.Sprintf(`set -eu
+brief=%q
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"ok","evidence":["work:report.txt"]}]}
+EOF
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), filepath.Join(f.root, ".tillr/loop"))
+		jb := f.policy.Backends["judge-backend"]
+		jb.Adapter = stub(t, "judge-fail-hook", strings.ReplaceAll(evalScript, "__HASH__", hash))
+		f.policy.Backends["judge-backend"] = jb
+
+		_, _ = f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+		s, err := store.OpenRead(context.Background(), f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var critState string
+		var verdictEvents int
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			if err := r.QueryRow(`SELECT state FROM item_criteria WHERE item_id='finding' AND criterion_id='c1'`).Scan(&critState); err != nil {
+				return err
+			}
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND object_id='finding'`, item.VerdictRecordKind).Scan(&verdictEvents)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if critState != "" || verdictEvents != 0 {
+			t.Fatalf("expected unfrozen criteria on hook exit 1, got critState=%q verdictEvents=%d", critState, verdictEvents)
+		}
+	})
+
+	t.Run("short-circuit-not-done", func(t *testing.T) {
+		attemptFile := filepath.Join(scratch(t, "not-done-attempts"), "count")
+		f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"ok"}'`, "true")
+		evalScript := fmt.Sprintf(`set -eu
+brief=%q
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+count=0
+if [ -f %q ]; then count=$(cat %q); fi
+count=$((count + 1))
+printf '%%s' "$count" > %q
+out=%q"/${TILLR_RUN_ID}/eval.output"
+if [ "$count" -eq 1 ]; then
+  cat > "$out" <<EOF
+{"evaluated_digest":"$digest","outcome":"fail","examined":{"whole":true},"verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"not-done","claim_class":"verification-only","reason":"missing evidence","findings":[{"kind":"gap","case":"missing","paths":["file:report.txt"]}],"evidence":["work:report.txt"]}]}
+EOF
+else
+  cat > "$out" <<EOF
+{"evaluated_digest":"$digest","outcome":"pass","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"done","claim_class":"verification-only","reason":"fixed","evidence":["work:report.txt"]}]}
+EOF
+fi
+printf 'RESULT: done\n'
+`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), attemptFile, attemptFile, attemptFile, filepath.Join(f.root, ".tillr/loop"))
+		jb := f.policy.Backends["judge-backend"]
+		jb.Adapter = stub(t, "judge-not-done", strings.ReplaceAll(evalScript, "__HASH__", hash))
+		f.policy.Backends["judge-backend"] = jb
+
+		res, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+		if err != nil {
+			t.Fatalf("not-done then pass: %+v %v", res, err)
+		}
+		calls, err := os.ReadFile(f.count)
+		if err != nil {
+			t.Fatalf("read hook count: %v", err)
+		}
+		if lines := strings.Count(string(calls), "called"); lines != 1 {
+			t.Fatalf("complete-item call count = %d, want 1 (never on not-done)", lines)
+		}
+		s, err := store.OpenRead(context.Background(), f.store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		var refusals int
+		if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+			return r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.item_id')='finding' AND json_extract(payload,'$.step')=?`, drain.RefusalKind, drain.RefusalVerifyNotDone).Scan(&refusals)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if refusals != 1 {
+			t.Fatalf("RefusalVerifyNotDone count = %d, want 1", refusals)
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		verdict string
+		extra   string
+		wantSt  string
+	}{
+		{name: "blocked", verdict: "blocked", extra: `,"waiting_on":{"waiter":"owner"}`, wantSt: "blocked"},
+		{name: "defective", verdict: "defective", extra: ``, wantSt: "closed"},
+	} {
+		t.Run("short-circuit-"+tc.name, func(t *testing.T) {
+			f, steps, stager, hash := setupEvalFixture(t, `echo '{"state":"confirmed","reason":"should not run"}'`, "true")
+			evalScript := fmt.Sprintf(`set -eu
+brief=%q
+digest=$(sed -n 's/^Evaluated digest: //p' "$brief" | head -n1)
+cat > %q"/${TILLR_RUN_ID}/eval.output" <<EOF
+{"evaluated_digest":"$digest","outcome":"fail","verdicts":[{"criterion_id":"c1","criterion_hash":"__HASH__","verdict":"%s","claim_class":"verification-only","reason":"checked"%s,"evidence":["request:words"]}]}
+EOF
+printf 'RESULT: done\n'`, filepath.Join(f.laneRoot, "lane-1", "brief.md"), filepath.Join(f.root, ".tillr/loop"), tc.verdict, tc.extra)
+			jb := f.policy.Backends["judge-backend"]
+			jb.Adapter = stub(t, "judge-"+tc.name, strings.ReplaceAll(evalScript, "__HASH__", hash))
+			f.policy.Backends["judge-backend"] = jb
+
+			res, err := f.newLoopWith(t, 1, steps, stager, os.Stderr).Run(context.Background())
+			if err != nil {
+				s, _ := store.OpenRead(context.Background(), f.store)
+				if s != nil {
+					_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
+						rows, _ := r.Query(`SELECT kind, json_extract(payload,'$.step'), json_extract(payload,'$.detail') FROM events WHERE kind IN ('drain.refusal','drain.item-fault')`)
+						if rows != nil {
+							defer rows.Close()
+							for rows.Next() {
+								var k, st, dt string
+								_ = rows.Scan(&k, &st, &dt)
+								t.Logf("EVENT %s step=%q detail=%q", k, st, dt)
+							}
+						}
+						return nil
+					})
+					s.Close()
+				}
+				t.Fatalf("loop run (%s): %+v %v", tc.name, res, err)
+			}
+			if _, err := os.Stat(f.count); !os.IsNotExist(err) {
+				t.Fatalf("complete-item was invoked on %s verdict", tc.name)
+			}
+			s, err := store.OpenRead(context.Background(), f.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			var state string
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				return r.QueryRow(`SELECT state FROM items WHERE item_id='finding'`).Scan(&state)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if state != tc.wantSt {
+				if b, rErr := os.ReadFile(filepath.Join(f.laneRoot, "lane-1", "run-finding-a1-n2.log")); rErr == nil {
+					t.Logf("a1-n2.log:\n%s", string(b))
+				}
+				_ = s.ReadTx(context.Background(), func(r *store.Reader) error {
+					rows, _ := r.Query(`SELECT kind, COALESCE(json_extract(payload,'$.step'),''), COALESCE(json_extract(payload,'$.detail'),'') FROM events WHERE kind IN ('drain.refusal','drain.item-fault') LIMIT 5`)
+					if rows != nil {
+						defer rows.Close()
+						for rows.Next() {
+							var k, st, dt string
+							_ = rows.Scan(&k, &st, &dt)
+							t.Logf("EVENT %s step=%q detail=%q", k, st, dt)
+						}
+					}
+					return nil
+				})
+				t.Fatalf("state = %q, want %q (res=%+v)", state, tc.wantSt, res)
+			}
+		})
 	}
 }

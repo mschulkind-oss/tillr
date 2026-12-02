@@ -193,12 +193,15 @@ const ScopeEscape = "boundary-scope-escape"
 // carried here because the judgment events a step appends are correlated by run *and* tick,
 // and the step is handed nothing else that knows which tick it is serving.
 type Candidate struct {
-	Judge           *JudgeReceipt     `json:"judge,omitempty"`
-	Evaluator       *run.Request      `json:"-"`
-	Writers         []JudgeWriter     `json:"-"`
-	Producers       []JudgeWriter     `json:"-"`
-	EvaluatorInputs map[string]string `json:"-"`
-	EvaluatorTask   string            `json:"-"`
+	Judge            *JudgeReceipt     `json:"judge,omitempty"`
+	Evaluator        *run.Request      `json:"-"`
+	Writers          []JudgeWriter     `json:"-"`
+	Producers        []JudgeWriter     `json:"-"`
+	EvaluatorInputs  map[string]string `json:"-"`
+	EvaluatorTask    string            `json:"-"`
+	EvaluatedDigest  string            `json:"-"`
+	ArtifactLocators []string          `json:"-"`
+	WorkPaths        []string          `json:"-"`
 	// VerifyReplan is set on a verify-not-done refusal whose findings say the plan was
 	// wrong (a reason beginning plan-wrong:); the item then returns to the plan step.
 	VerifyReplan bool `json:"-"`

@@ -3,6 +3,7 @@ package drain
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -54,15 +56,21 @@ type completionSteps interface {
 	CompleteItem(context.Context, string, string, string, definition.Definition) (bool, error)
 }
 
+type evaluatorCompletionSteps interface {
+	RunCompleteItemHook(context.Context, string, string, string, definition.Definition) (completeItemAnswer, bool, error)
+}
+
 // ConfigureNonLanding is called when a definition completes without landing.
 func (s *ProcessSteps) ConfigureNonLanding() {
 	s.nonLanding = true
 }
 
-// CompleteItem calls the definition outside any store transaction. The state
-// subprocess alone checks verdict receipts and moves the item in one write.
-func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifactDir string, d definition.Definition) (bool, error) {
-	fault := func(err error) (bool, error) { return false, &completionFault{ReasonCompleteItemFault, err.Error()} }
+// RunCompleteItemHook executes the definition's complete-item hook outside any
+// store transaction and returns its parsed answer without moving the item.
+func (s *ProcessSteps) RunCompleteItemHook(ctx context.Context, itemID, runID, artifactDir string, d definition.Definition) (completeItemAnswer, bool, error) {
+	fault := func(err error) (completeItemAnswer, bool, error) {
+		return completeItemAnswer{}, false, &completionFault{ReasonCompleteItemFault, err.Error()}
+	}
 	if d.Hooks == nil || !slices.Contains(d.Hooks.Names, "complete-item") {
 		return fault(fmt.Errorf("definition %s has no complete-item hook", d.Name))
 	}
@@ -92,17 +100,17 @@ func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifact
 	started := time.Now().UnixMilli()
 	out, err := cmd.Output()
 	if spanErr := s.recordStep(runID, stepSpan("complete-item", argv, cmd, started, stderr.String())); spanErr != nil {
-		return false, spanErr
+		return completeItemAnswer{}, false, spanErr
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return completeItemAnswer{}, false, ctx.Err()
 	}
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) {
 			if exit.ExitCode() == 1 && len(bytes.TrimSpace(out)) > 0 {
 				if answer, parseErr := parseCompleteItemAnswer(out); parseErr == nil && answer.isDecline() {
-					return false, nil
+					return answer, false, nil
 				}
 			}
 			detail := fmt.Sprintf("complete-item hook %s exited %d", d.Hooks.Argv[0], exit.ExitCode())
@@ -125,7 +133,21 @@ func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifact
 		if !answer.isDecline() {
 			return fault(fmt.Errorf("complete-item hook %s declined answer must name a nonblank reason and no state or resolves_via", d.Hooks.Argv[0]))
 		}
-		return false, nil
+		return answer, false, nil
+	}
+	if strings.TrimSpace(answer.State) == "" || strings.TrimSpace(answer.Reason) == "" {
+		return fault(fmt.Errorf("complete-item hook %s must name a state and a nonblank reason", d.Hooks.Argv[0]))
+	}
+	return answer, true, nil
+}
+
+// CompleteItem calls the definition outside any store transaction. The state
+// subprocess alone checks verdict receipts and moves the item in one write.
+func (s *ProcessSteps) CompleteItem(ctx context.Context, itemID, runID, artifactDir string, d definition.Definition) (bool, error) {
+	fault := func(err error) (bool, error) { return false, &completionFault{ReasonCompleteItemFault, err.Error()} }
+	answer, done, err := s.RunCompleteItemHook(ctx, itemID, runID, artifactDir, d)
+	if err != nil || !done {
+		return done, err
 	}
 	if !d.IsFinished(answer.State) || strings.TrimSpace(answer.Reason) == "" {
 		return fault(fmt.Errorf("complete-item hook %s must name a finished state and a nonblank reason", d.Hooks.Argv[0]))
@@ -268,6 +290,11 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 	if d.RunRequest != nil && d.RunRequest.ReadOnlyGroup != "" {
 		artifactDir = run.NodeDir(artifactDir, d.RunRequest.RunID)
 	}
+	if slot := evaluatorSlot(d.Workflow); slot != "" {
+		if hookSteps, ok := l.cfg.Steps.(evaluatorCompletionSteps); ok {
+			return l.settleHookWithEvaluator(ctx, d, slot, artifactDir, declared, hookSteps, result)
+		}
+	}
 	done, err := steps.CompleteItem(ctx, d.ItemID, d.RunRequest.RunID, artifactDir, declared)
 	if err != nil {
 		var fault *completionFault
@@ -282,6 +309,85 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 		// without calling a candidate program or cleaning a Git worktree.
 		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
 		return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
+	}
+	l.signalCIWatchWake()
+	return laneOutcome{}
+}
+
+func (l *Loop) settleHookWithEvaluator(ctx context.Context, d Decision, slot, artifactDir string, declared definition.Definition, hookSteps evaluatorCompletionSteps, result *LoopResult) laneOutcome {
+	var evalRunID, evalOutcome string
+	if err := l.readStore(ctx, func(r *store.Reader) error {
+		source, err := nodeSourceAttempt(r, d.ItemID, d.Attempt, slot)
+		if err != nil {
+			return err
+		}
+		err = r.QueryRow(`SELECT run_id, outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, source, slot).Scan(&evalRunID, &evalOutcome)
+		if errors.Is(err, sql.ErrNoRows) {
+			evalOutcome = "skipped"
+			return nil
+		}
+		return err
+	}); err != nil {
+		return laneOutcome{err: err}
+	}
+	var receipt *JudgeReceipt
+	if evalOutcome != "skipped" && evalRunID != "" {
+		raw, err := os.ReadFile(filepath.Join(RunDir(l.cfg.Root, evalRunID), judgeReceiptFile))
+		if err != nil {
+			c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+			return laneOutcome{err: l.holdItemFault(ctx, c, ReasonCompleteItemFault, fmt.Sprintf("reading evaluator receipt %s: %v", evalRunID, err))}
+		}
+		receipt = &JudgeReceipt{}
+		if err := json.Unmarshal(raw, receipt); err != nil {
+			c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+			return laneOutcome{err: l.holdItemFault(ctx, c, ReasonCompleteItemFault, fmt.Sprintf("decoding evaluator receipt %s: %v", evalRunID, err))}
+		}
+	}
+	answer, done, err := hookSteps.RunCompleteItemHook(ctx, d.ItemID, d.RunRequest.RunID, artifactDir, declared)
+	if err != nil {
+		var fault *completionFault
+		if !errors.As(err, &fault) {
+			return laneOutcome{err: err}
+		}
+		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+		return laneOutcome{err: l.holdItemFault(ctx, c, fault.reason, fault.detail)}
+	}
+	if !done {
+		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+		return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
+	}
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	err = db.WriteTx(ctx, func(tx *store.Tx) error {
+		now := l.cfg.Now()
+		if receipt != nil {
+			opts := receipt.Options
+			opts.At = now
+			if _, err := item.RecordJudge(ctx, tx, receipt.Raw, opts); err != nil {
+				return err
+			}
+		}
+		_, err := item.SetStateWithReceipt(ctx, tx, d.ItemID, answer.State, now, item.MoveReceipt{
+			Reason:          answer.Reason,
+			By:              "definition:" + declared.Name,
+			ResolvesVia:     answer.ResolvesVia,
+			RequireVerdicts: declared.IsFinished(answer.State),
+		})
+		return err
+	})
+	db.Close()
+	if err != nil {
+		if rej, ok := item.RejectionOf(err); ok {
+			reason := ReasonCompleteItemFault
+			if rej.Rule == ReasonCriteriaUnjudged {
+				reason = ReasonCriteriaUnjudged
+			}
+			c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
+			return laneOutcome{err: l.holdItemFault(ctx, c, reason, rej.Error())}
+		}
+		return laneOutcome{err: err}
 	}
 	l.signalCIWatchWake()
 	return laneOutcome{}

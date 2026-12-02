@@ -1,13 +1,17 @@
 package drain
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/workflow"
@@ -73,11 +77,17 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 		}
 	}
 	var err error
-	c.HeadSHA = d.NodeBaseSHA
-	if c.HeadSHA == "" {
-		c.HeadSHA, err = l.revParse(ctx, c.Worktree, "HEAD")
-		if err != nil {
-			return c, err
+	if l.nonLanding {
+		c.Worktree = l.plainWorkingTarget(d)
+		c.BaseSHA = ""
+		c.HeadSHA = ""
+	} else {
+		c.HeadSHA = d.NodeBaseSHA
+		if c.HeadSHA == "" {
+			c.HeadSHA, err = l.revParse(ctx, c.Worktree, "HEAD")
+			if err != nil {
+				return c, err
+			}
 		}
 	}
 	inputs, err := l.nodeInputPaths(ctx, d)
@@ -86,6 +96,10 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 	}
 	c.EvaluatorInputs = evaluatorInputFiles(inputs)
 	c.EvaluatorTask = d.Workflow.Stages[d.NodeIndex].Prompt
+	type digestArtifact struct {
+		nodeID, name, typ, sha256 string
+	}
+	var artifacts []digestArtifact
 	db, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return c, err
@@ -109,6 +123,29 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 				continue
 			}
 			node, id := n.NodeID, n.RunID
+			if l.nonLanding {
+				sourceAttempt, err := nodeSourceAttempt(r, d.ItemID, d.Attempt, node)
+				if err != nil {
+					return err
+				}
+				artRows, err := r.Query(`SELECT node_id, name, type, sha256 FROM node_artifacts WHERE item_id=? AND attempt=? AND node_id=? AND run_id=?`, d.ItemID, sourceAttempt, node, id)
+				if err != nil {
+					return err
+				}
+				for artRows.Next() {
+					var a digestArtifact
+					if err := artRows.Scan(&a.nodeID, &a.name, &a.typ, &a.sha256); err != nil {
+						artRows.Close()
+						return err
+					}
+					artifacts = append(artifacts, a)
+				}
+				if err := artRows.Err(); err != nil {
+					artRows.Close()
+					return err
+				}
+				artRows.Close()
+			}
 			writing := false
 			var producer WorkflowStage
 			for _, stage := range d.Workflow.Stages {
@@ -143,14 +180,59 @@ func (l *Loop) evaluatorCandidate(ctx context.Context, d Decision) (Candidate, e
 		}
 		if nc != nil {
 			c.NoChange = nc
-			if c.BaseSHA == "" {
-				c.BaseSHA = nc.BaseSHA
+			if !l.nonLanding {
+				if c.BaseSHA == "" {
+					c.BaseSHA = nc.BaseSHA
+				}
+				c.HeadSHA = c.BaseSHA
 			}
-			c.HeadSHA = c.BaseSHA
 		}
 		return nil
 	})
-	return c, err
+	if err != nil {
+		return c, err
+	}
+	if l.nonLanding {
+		sort.Slice(artifacts, func(i, j int) bool {
+			if artifacts[i].nodeID != artifacts[j].nodeID {
+				return artifacts[i].nodeID < artifacts[j].nodeID
+			}
+			return artifacts[i].name < artifacts[j].name
+		})
+		c.ArtifactLocators = make([]string, 0, len(artifacts))
+		var manifest bytes.Buffer
+		for _, a := range artifacts {
+			fmt.Fprintf(&manifest, "artifact\t%s\t%s\t%s\t%s\n", a.nodeID, a.name, a.typ, a.sha256)
+			c.ArtifactLocators = append(c.ArtifactLocators, a.nodeID+"/"+a.name)
+		}
+		c.WorkPaths = []string{}
+		if c.Worktree != "" {
+			snap, snapErr := SnapshotPlainDir(ctx, c.Worktree)
+			if snapErr != nil {
+				return c, snapErr
+			}
+			var workEntries []PlainEntry
+			for _, tree := range snap.Trees {
+				workEntries = append(workEntries, tree.Entries...)
+			}
+			sort.Slice(workEntries, func(i, j int) bool {
+				return workEntries[i].Path < workEntries[j].Path
+			})
+			for _, entry := range workEntries {
+				switch entry.Kind {
+				case "regular":
+					fmt.Fprintf(&manifest, "work\t%s\t%04o\t%s\n", entry.Path, entry.Mode, entry.SHA256)
+					c.WorkPaths = append(c.WorkPaths, entry.Path)
+				case "symlink":
+					fmt.Fprintf(&manifest, "work\t%s\t%04o\t%s\n", entry.Path, entry.Mode, entry.LinkTarget)
+					c.WorkPaths = append(c.WorkPaths, entry.Path)
+				}
+			}
+		}
+		sum := sha256.Sum256(manifest.Bytes())
+		c.EvaluatedDigest = fmt.Sprintf("sha256:%x", sum)
+	}
+	return c, nil
 }
 
 func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, base string, result *LoopResult) (bool, error) {
@@ -242,6 +324,46 @@ func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, 
 	}
 	if next >= 0 {
 		return true, l.advanceNode(ctx, d, c.BaseSHA, "")
+	}
+	if l.nonLanding {
+		s, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return true, err
+		}
+		done := false
+		err = s.WriteTx(ctx, func(tx *store.Tx) error {
+			outcomes, err := workflowOutcomes(tx.Reader(), d.ItemID, d.Attempt)
+			if err != nil {
+				return err
+			}
+			done, err = workflowAttemptDone(tx.Reader(), d.Workflow, d.ItemID, d.Attempt, outcomes)
+			if err != nil || !done {
+				return err
+			}
+			for i, stage := range d.Workflow.Stages {
+				if outcomes[stage.ID] == "" {
+					if _, err := tx.Exec(`INSERT INTO node_runs(item_id,attempt,node_id,run_id,outcome) VALUES(?,?,?,?, 'skipped') ON CONFLICT(item_id,attempt,node_id) DO NOTHING`, d.ItemID, d.Attempt, stage.ID, attemptRunID(d.ItemID, d.Attempt)+"-n"+strconv.Itoa(i+1)); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+		s.Close()
+		if err != nil {
+			return true, err
+		}
+		if !done {
+			if err := l.nodeOutcome(ctx, d, "failed"); err != nil {
+				return true, err
+			}
+			if stop := l.abandon(ctx, d.LaneID, rec.RunID, "", "workflow exit has unpassed required nodes"); stop != "" {
+				return true, retainedAfter(d.LaneID, stop)
+			}
+			return true, l.markExamined(ctx, d)
+		}
+		outcome := l.settleHook(ctx, d, result)
+		return true, outcome.err
 	}
 	return l.finishWorkflow(ctx, d, rec, c.BaseSHA, c.HeadSHA, result)
 }

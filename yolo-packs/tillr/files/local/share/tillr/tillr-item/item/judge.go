@@ -14,11 +14,17 @@ import (
 )
 
 // JudgeOptions is caller-owned provenance. Head and Tree must be resolved from the
-// candidate in Git, never copied from the output being checked.
+// candidate in Git, never copied from the output being checked. For non-landing
+// candidates, EvaluatedDigest is supplied instead and is mutually exclusive with Head/Tree.
 type JudgeOptions struct {
 	EvaluatorBinding
 	ItemID, Head, Tree, Actor, JudgedActor, Landed string
-	At                                             time.Time
+	EvaluatedDigest                                string `json:"evaluated_digest,omitempty"`
+	// ArtifactLocators and WorkPaths are the caller-resolved valid artifact:<node>/<name>
+	// (<node>/<name>) and work:<rel_path> (<rel_path>) targets for non-landing candidates.
+	ArtifactLocators []string `json:"artifact_locators,omitempty"`
+	WorkPaths        []string `json:"work_paths,omitempty"`
+	At               time.Time
 	// ChangedPaths are the candidate's changed paths, resolved by the caller from
 	// Git. A top-level diff finding must name one of them.
 	ChangedPaths []string
@@ -34,8 +40,9 @@ type JudgeOptions struct {
 // Section 2.1. WaitingOn is retained for the caller's blocked-state routing; intake
 // records criteria only and never changes an item's disposition.
 type JudgeOutput struct {
-	EvaluatedHead       string              `json:"evaluated_head"`
-	EvaluatedTree       string              `json:"evaluated_tree"`
+	EvaluatedHead       string              `json:"evaluated_head,omitempty"`
+	EvaluatedTree       string              `json:"evaluated_tree,omitempty"`
+	EvaluatedDigest     string              `json:"evaluated_digest,omitempty"`
 	Outcome             string              `json:"outcome"`
 	Verdicts            []JudgeEntry        `json:"verdicts"`
 	EarlierFindingFates EarlierFindingFates `json:"earlier_finding_fates,omitempty"`
@@ -102,8 +109,13 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 	reject := func(rule, reason string) (JudgeResult, error) {
 		return JudgeResult{}, Rejectionf(rule, o.ItemID, "%s", reason)
 	}
-	if strings.TrimSpace(o.ItemID) == "" || strings.TrimSpace(o.Actor) == "" || strings.TrimSpace(o.JudgedActor) == "" || o.Head == "" || o.Tree == "" || o.At.IsZero() {
-		return JudgeResult{}, Usagef("judge needs an item, resolved head and tree, actor, judged actor and clock")
+	hasGit := o.Head != "" || o.Tree != ""
+	hasDigest := o.EvaluatedDigest != ""
+	if strings.TrimSpace(o.ItemID) == "" || strings.TrimSpace(o.Actor) == "" || strings.TrimSpace(o.JudgedActor) == "" || o.At.IsZero() ||
+		(hasGit && hasDigest) || (!hasGit && !hasDigest) ||
+		(hasGit && (o.Head == "" || o.Tree == "")) ||
+		(hasDigest && !evaluatedDigestPattern.MatchString(o.EvaluatedDigest)) {
+		return JudgeResult{}, Usagef("judge needs an item, resolved head and tree (or evaluated_digest), actor, judged actor and clock")
 	}
 	// Scan keys before decoding typed fields: even null/empty provenance is forbidden,
 	// including a field nested in an entry. Duplicate keys cannot overwrite a refusal.
@@ -120,11 +132,26 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 	if err := dec.Decode(&output); err != nil {
 		return reject("judge-output", "reading verdict file: "+err.Error())
 	}
-	if output.EvaluatedHead != o.Head {
-		return reject("evaluated-head", "evaluated_head differs from the candidate head")
-	}
-	if output.EvaluatedTree != o.Tree {
-		return reject("evaluated-tree", "evaluated_tree differs from the candidate tree")
+	if hasDigest {
+		if output.EvaluatedHead != "" {
+			return reject("evaluated-head", "evaluated_head must be empty when evaluated_digest is used")
+		}
+		if output.EvaluatedTree != "" {
+			return reject("evaluated-tree", "evaluated_tree must be empty when evaluated_digest is used")
+		}
+		if output.EvaluatedDigest != o.EvaluatedDigest {
+			return reject("evaluated-digest", "evaluated_digest differs from the candidate digest")
+		}
+	} else {
+		if output.EvaluatedHead != o.Head {
+			return reject("evaluated-head", "evaluated_head differs from the candidate head")
+		}
+		if output.EvaluatedTree != o.Tree {
+			return reject("evaluated-tree", "evaluated_tree differs from the candidate tree")
+		}
+		if output.EvaluatedDigest != "" {
+			return reject("evaluated-digest", "evaluated_digest must be empty for a Git candidate")
+		}
 	}
 	if output.Outcome != "pass" && output.Outcome != "fail" {
 		return reject("judge-outcome", "outcome must be pass or fail")
@@ -171,6 +198,16 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 	for _, c := range criteria {
 		held[c.CriterionID] = c
 	}
+	checkArtifacts := hasDigest || o.ArtifactLocators != nil
+	allowedArtifacts := make(map[string]bool, len(o.ArtifactLocators))
+	for _, a := range o.ArtifactLocators {
+		allowedArtifacts[a] = true
+	}
+	checkWork := hasDigest || o.WorkPaths != nil
+	allowedWork := make(map[string]bool, len(o.WorkPaths))
+	for _, w := range o.WorkPaths {
+		allowedWork[strings.TrimPrefix(w, "./")] = true
+	}
 	result := JudgeResult{Outcome: "pass", Output: output}
 	seen := map[string]bool{}
 	for _, entry := range output.Verdicts {
@@ -201,6 +238,18 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 			if strings.TrimSpace(pointer) == "" || len(strings.Fields(pointer)) != 1 {
 				return reject("verdict-evidence", "evidence must contain non-empty locators, not prose, for "+entry.CriterionID)
 			}
+			if checkArtifacts && strings.HasPrefix(pointer, "artifact:") {
+				ref := strings.TrimPrefix(pointer, "artifact:")
+				if !allowedArtifacts[ref] {
+					return reject("verdict-evidence", fmt.Sprintf("dangling artifact locator %q for %s", pointer, entry.CriterionID))
+				}
+			}
+			if checkWork && strings.HasPrefix(pointer, "work:") {
+				ref := strings.TrimPrefix(strings.TrimPrefix(pointer, "work:"), "./")
+				if !allowedWork[ref] {
+					return reject("verdict-evidence", fmt.Sprintf("dangling work locator %q for %s", pointer, entry.CriterionID))
+				}
+			}
 		}
 		if output.Outcome == "pass" && entry.Verdict != VerdictDone {
 			return reject("outcome-pass", "pass requires every criterion to be done")
@@ -217,7 +266,7 @@ func CheckJudge(ctx context.Context, r *store.Reader, raw []byte, o JudgeOptions
 				result.Outcome = VerdictNotDone
 			}
 		}
-		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatorBinding: o.EvaluatorBinding, AmendmentID: o.AmendmentID}
+		v := verdictPayload{ItemID: o.ItemID, CriterionID: entry.CriterionID, CriterionHash: entry.CriterionHash, Verdict: entry.Verdict, ClaimClass: entry.ClaimClass, Reason: entry.Reason, Evidence: append([]string(nil), entry.Evidence...), Findings: entry.Findings, EarlierFindingFates: output.EarlierFindingFates, Examined: output.Examined, EvaluatedHead: o.Head, ActorKind: ActorAgent, Actor: o.Actor, JudgedActor: o.JudgedActor, EvaluatedTree: o.Tree, EvaluatedDigest: o.EvaluatedDigest, EvaluatorBinding: o.EvaluatorBinding, AmendmentID: o.AmendmentID}
 		if entry.Verdict == VerdictDone && o.Landed != "" {
 			v.Landed = []string{o.Landed}
 			v.Evidence = append(v.Evidence, "commit:"+o.Landed)
