@@ -337,6 +337,42 @@ func TestRefreshSessionHeartbeatDoesNotWakeTrigger(t *testing.T) {
 	}
 }
 
+func TestConfirmCommentRepliesDoesNotWakeTrigger(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", socketRuntimeDir(t))
+	f, l := passFixture(t, "item-a")
+	l.cfg.StorePollInterval = DefaultFallbackPollInterval
+	startInProcessRelay(t, f.storePath)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopNotify := l.startTriggerNotify(ctx)
+	defer stopNotify()
+
+	var result LoopResult
+	woke := make(chan error, 1)
+	go func() {
+		stop, err := l.waitForTrigger(ctx, nil, l.cfg.Now(), &result)
+		if err != nil {
+			woke <- err
+			return
+		}
+		if stop != "" {
+			woke <- errors.New("unexpected stop: " + stop)
+			return
+		}
+		woke <- nil
+	}()
+
+	if err := l.confirmCommentReplies(ctx); err != nil {
+		t.Fatalf("confirmCommentReplies: %v", err)
+	}
+	select {
+	case err := <-woke:
+		t.Fatalf("confirmCommentReplies unexpectedly woke waitForTrigger (err=%v)", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
 // paritySteps drives a deterministic multi-step drain scenario that records real
 // runs, events, and landings rows.
 type paritySteps struct {

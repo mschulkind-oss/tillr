@@ -14,12 +14,6 @@
       "first_line": "fast_checks_test.go:152: ../base_sha: code=4 out=fast-checks: checking d0df44996c72..fe9ef0deb396 (base: ../base_sha)"
     },
     {
-      "selector": "go-test:tools/tillr-drain:github.com/mschulkind-oss/tillr-drain/drain:TestIdleLoopWaitsThroughHeartbeatCPUAndCheckpointUntilStoreOrTrunkChange/wakes_on_trunk_change",
-      "source": "trunk-proof",
-      "failed_on": "b980cdafc738ade7ee60f74e48d4002859b19f8f",
-      "first_line": "idle_test.go:868: idle loop recorded 1 extra LoopPassKind events during heartbeat/CPU/checkpoint (frames=[{Topic:queue.changed ItemID: RunID: Seq:0 AtMS:1796250600639}])"
-    },
-    {
       "selector": "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy",
       "source": "trunk-proof",
       "failed_on": "66dd4c4974c49f869966ca2725e011d6069ee76b",

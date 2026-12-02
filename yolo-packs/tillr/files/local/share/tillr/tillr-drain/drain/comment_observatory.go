@@ -78,6 +78,7 @@ func (l *Loop) confirmCommentReplies(ctx context.Context) error {
 	var deliveries []commentDelivery
 	states := map[string]map[string]string{}
 	err = st.WriteTx(ctx, func(tx *store.Tx) error {
+		tx.SuppressNotify()
 		if _, err := tx.Exec("INSERT INTO comment_confirmation(id,configured) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET configured=excluded.configured", configured); err != nil {
 			return err
 		}
