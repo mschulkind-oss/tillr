@@ -2068,6 +2068,10 @@ const FiledRequestFlawRule = "On a filed request, when you meet a flaw or a sent
 // as theirs, and never to present an unquoted decision as an owner ruling (design D-JL19).
 const DesignProvenanceRule = "A decision the designer or operator made (including a filed request and any mechanism, format, field names, or rejected alternatives the design seat writes) is recorded as theirs — never presented as the owner's ruling, and marked in prose and Decision Ledger rows as the designer's (or from an operator request) that the owner may overturn — and only a quoted owner statement is recorded as an owner ruling (quoting the owner's dated words verbatim)."
 
+// DesignOpenQuestionRule enforces docs/reference/operating-rulings.md §2.2a (open-question
+// gate for design documents) in design-seat briefs.
+const DesignOpenQuestionRule = "Open-question gate (§2.2a): zero open questions is a valid and preferred outcome when standing rulings and standard engineering practice already decide the design. Apply standing rulings (Principle Zero / `R-OD1`, generic language-agnostic core, convention over configuration, no silent fallbacks) as hard constraints that prune options before writing any OQ. Open an OQ only for (a) a genuine unresolved product/policy call, or (b) a real contradiction between two standing rulings (naming the exact contradiction) — never to re-confirm an uncontested ruling or rubber-stamp standard engineering (such as exponential backoff)."
+
 // DesignDecisionRule instructs the build seat, on its first turn, to check the governing
 // design decisions and to hand a design change it needs to the design seat (D-PSS2).
 const DesignDecisionRule = "On turn 1, before editing code, check the governing docs/design/ decisions for this task. When fulfilling the task alters or requires a design decision those documents do not settle, stop immediately without editing and end with `OBSTACLE: definition` (with `CRITERIA:`, `EVIDENCE:`, and `DECISIONS:` where applicable) so the design seat updates docs/design/ first."
@@ -2103,6 +2107,11 @@ func carriesDesignDocumentRule(seat string) bool {
 
 // carriesDesignProvenanceRule answers whether a seat's brief carries DesignProvenanceRule.
 func carriesDesignProvenanceRule(seat string) bool {
+	return seat == "design"
+}
+
+// carriesDesignOpenQuestionRule answers whether a seat's brief carries DesignOpenQuestionRule.
+func carriesDesignOpenQuestionRule(seat string) bool {
 	return seat == "design"
 }
 
@@ -2237,6 +2246,9 @@ func briefValuesFor(recorded stagedItem, spec StageSpec, target, targetKind, bas
 	}
 	if carriesDesignProvenanceRule(seat) {
 		settled += "\n\n" + DesignProvenanceRule
+	}
+	if carriesDesignOpenQuestionRule(seat) {
+		settled += "\n\n" + DesignOpenQuestionRule
 	}
 	if seat == "design" && spec.BlockConflict != nil && spec.BlockConflict.TriageVersion == "" {
 		settled += "\n\n" + policy.ConflictDesignTriage + "\n\n" + policy.ConflictDesignEarlyLanding

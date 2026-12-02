@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -497,6 +498,220 @@ func TestBriefDesignDecisionRuleBySeat(t *testing.T) {
 		want := seat == "" || seat == "build"
 		if got := strings.Contains(brief, DesignDecisionRule); got != want {
 			t.Fatalf("seat %q: contains DesignDecisionRule = %v, want %v", seat, got, want)
+		}
+	}
+}
+
+func TestBriefDesignOpenQuestionRuleBySeat(t *testing.T) {
+	for _, want := range []string{
+		"zero open questions is a valid and preferred outcome",
+		"Principle Zero / `R-OD1`",
+		"generic language-agnostic core",
+		"convention over configuration",
+		"no silent fallbacks",
+		"genuine unresolved product/policy call",
+		"real contradiction between two standing rulings",
+		"exponential backoff",
+	} {
+		if !strings.Contains(DesignOpenQuestionRule, want) {
+			t.Fatalf("DesignOpenQuestionRule missing %q: %q", want, DesignOpenQuestionRule)
+		}
+	}
+	template, err := filepath.Abs(filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderFor := func(recorded stagedItem, spec StageSpec, capability string) string {
+		t.Helper()
+		values, err := briefValuesFor(recorded, spec, "/tmp/target", "lane worktree", strings.Repeat("0", 40), "/tmp/durable", time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		brief, err := renderBriefWithEnding(template, recorded.ItemID, values, capability)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return brief
+	}
+
+	omitSeats := []string{"", "build", "edit", "docs", "test-write", "plan", "verify", "scout", "test-run", "review", item.SeatTriage}
+	for _, capability := range []string{run.EndingFooter, run.EndingCallSuspends} {
+		recorded := refusalStagedItem("item-a")
+		recorded.Seat = "design"
+		spec := refusalSpec(recorded.ItemID)
+		if brief := renderFor(recorded, spec, capability); !strings.Contains(brief, DesignOpenQuestionRule) {
+			t.Fatalf("capability=%s seat=design: expected open-question gate rule in brief:\n%s", capability, brief)
+		}
+		for _, seat := range omitSeats {
+			recorded := refusalStagedItem("item-a")
+			recorded.Seat = seat
+			spec := refusalSpec(recorded.ItemID)
+			if brief := renderFor(recorded, spec, capability); strings.Contains(brief, DesignOpenQuestionRule) {
+				t.Fatalf("capability=%s seat=%q: unexpected open-question gate rule in brief", capability, seat)
+			}
+		}
+	}
+
+	// Workflow node seats follow spec.Node.Seat rather than recorded.Seat.
+	{
+		recorded := refusalStagedItem("item-a")
+		recorded.Seat = "build"
+		spec := refusalSpec(recorded.ItemID)
+		spec.Node = &WorkflowStage{ID: "node-design", Kind: "agent", Seat: "design", Access: "write"}
+		if brief := renderFor(recorded, spec, run.EndingFooter); !strings.Contains(brief, DesignOpenQuestionRule) {
+			t.Fatalf("build item with design node: expected open-question gate rule in brief:\n%s", brief)
+		}
+	}
+	for _, nodeSeat := range omitSeats {
+		recorded := refusalStagedItem("item-a")
+		recorded.Seat = "design"
+		spec := refusalSpec(recorded.ItemID)
+		spec.Node = &WorkflowStage{ID: "node-1", Kind: "agent", Seat: nodeSeat, Access: "read_only"}
+		if brief := renderFor(recorded, spec, run.EndingFooter); strings.Contains(brief, DesignOpenQuestionRule) {
+			t.Fatalf("design item with node seat %q: unexpected open-question gate rule in brief", nodeSeat)
+		}
+	}
+
+	// Conflict and triage dispatches on a build item act on the design seat and carry the rule.
+	for _, c := range []item.Conflict{
+		{ConflictID: "conflict-doc", RunID: "run-1", BodyRef: "docs/design/example.md#item-a"},
+		{ConflictID: "conflict-req", RunID: "run-1"},
+		{ConflictID: "triage-item-a-v1", RunID: "run-1", BodyRef: "docs/design/example.md#item-a", TriageVersion: "v1"},
+	} {
+		recorded := refusalStagedItem("item-a")
+		recorded.Seat = "build"
+		spec := refusalSpec(recorded.ItemID)
+		conflict := c
+		spec.BlockConflict = &conflict
+		if brief := renderFor(recorded, spec, run.EndingFooter); !strings.Contains(brief, DesignOpenQuestionRule) {
+			t.Fatalf("block conflict %s: expected open-question gate rule in brief:\n%s", c.ConflictID, brief)
+		}
+	}
+
+	// End-to-end LaneStager.Stage (Git worktree) and stagePlain (plain directory).
+	ctx := context.Background()
+	f := newRefusalLoopFixture(t, "item-a")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	stager := &LaneStager{
+		Root:     f.root,
+		LaneRoot: f.laneRoot,
+		Store:    f.storePath,
+		Template: template,
+	}
+	for i, tc := range []struct {
+		seat string
+		want bool
+	}{
+		{seat: "design", want: true},
+		{seat: "build", want: false},
+	} {
+		spec := StageSpec{
+			LaneID:     "lane-oq-1",
+			ItemID:     "item-a",
+			RunID:      "run-oq-" + tc.seat,
+			Backend:    "fixture",
+			BaseSHA:    base,
+			WorkingDir: WorktreeDir,
+			Node:       &WorkflowStage{ID: "step-" + tc.seat, Kind: "agent", Seat: tc.seat, Access: "write"},
+		}
+		if i > 0 {
+			spec.Continue = true
+		}
+		if err := stager.Stage(ctx, spec); err != nil {
+			t.Fatalf("Stage(%s): %v", tc.seat, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(f.laneRoot, "lane-oq-1", BriefFile))
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", tc.seat, err)
+		}
+		if got := strings.Contains(string(raw), DesignOpenQuestionRule); got != tc.want {
+			t.Fatalf("Stage(%s): contains open-question gate rule = %v, want %v", tc.seat, got, tc.want)
+		}
+	}
+
+	plainTemplate := filepath.Join(t.TempDir(), "plain-brief.md")
+	if err := os.WriteFile(plainTemplate, []byte("# {{ITEM_ID}}: {{TITLE}}\n{{SETTLED}}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	plainStager := &LaneStager{
+		Root:     f.root,
+		LaneRoot: t.TempDir(),
+		Store:    f.storePath,
+	}
+	for _, tc := range []struct {
+		lane string
+		seat string
+		want bool
+	}{
+		{lane: "plain-oq-design", seat: "design", want: true},
+		{lane: "plain-oq-build", seat: "build", want: false},
+	} {
+		spec := StageSpec{
+			LaneID:     tc.lane,
+			ItemID:     "item-a",
+			RunID:      "run-" + tc.lane,
+			Backend:    "fixture",
+			WorkingDir: PlainDir,
+			Node:       &WorkflowStage{ID: "step-" + tc.seat, Kind: "agent", Seat: tc.seat, Access: "write"},
+		}
+		if err := plainStager.stagePlain(ctx, spec, definition.Definition{Name: "plain-fixture", BriefTemplate: plainTemplate}); err != nil {
+			t.Fatalf("stagePlain(%s): %v", tc.seat, err)
+		}
+		raw, err := os.ReadFile(filepath.Join(plainStager.LaneRoot, tc.lane, BriefFile))
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", tc.lane, err)
+		}
+		if got := strings.Contains(string(raw), DesignOpenQuestionRule); got != tc.want {
+			t.Fatalf("stagePlain(%s): contains open-question gate rule = %v, want %v", tc.seat, got, tc.want)
+		}
+	}
+}
+
+func TestDesignWorkflowPromptsCarryOpenQuestionGate(t *testing.T) {
+	cases := []struct {
+		file    string
+		stageID string
+	}{
+		{filepath.Join("..", "..", "..", "config", "tillr", "workflows", "scouted-design@v1.json"), "write"},
+		{filepath.Join("..", "..", "..", "config", "tillr", "workflows", "design-from-scouts@v1.json"), "join"},
+	}
+	for _, tc := range cases {
+		raw, err := os.ReadFile(tc.file)
+		if err != nil {
+			t.Fatalf("read %s: %v", tc.file, err)
+		}
+		var wf struct {
+			Stages []struct {
+				ID     string `json:"id"`
+				Prompt string `json:"prompt"`
+			} `json:"stages"`
+		}
+		if err := json.Unmarshal(raw, &wf); err != nil {
+			t.Fatalf("parse %s: %v", tc.file, err)
+		}
+		found := false
+		for _, s := range wf.Stages {
+			if s.ID != tc.stageID {
+				continue
+			}
+			found = true
+			for _, want := range []string{
+				"zero open questions is a valid and preferred outcome",
+				"Principle Zero / R-OD1",
+				"generic language-agnostic core",
+				"convention over configuration",
+				"no silent fallbacks",
+				"genuine unresolved product/policy call",
+				"real contradiction between two standing rulings",
+				"exponential backoff",
+			} {
+				if !strings.Contains(s.Prompt, want) {
+					t.Errorf("%s stage %s prompt missing %q: %s", tc.file, tc.stageID, want, s.Prompt)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s missing stage %s", tc.file, tc.stageID)
 		}
 	}
 }

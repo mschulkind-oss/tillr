@@ -108,6 +108,9 @@ func (s *LaneStager) stagePlain(ctx context.Context, spec StageSpec, def definit
 	if carriesDesignProvenanceRule(seat) {
 		settled += "\n\n" + DesignProvenanceRule
 	}
+	if carriesDesignOpenQuestionRule(seat) {
+		settled += "\n\n" + DesignOpenQuestionRule
+	}
 	fixerFacts, fixerCopies, err := s.prepareTrunkFixerFacts(ctx, recorded, spec)
 	if err != nil {
 		return err
