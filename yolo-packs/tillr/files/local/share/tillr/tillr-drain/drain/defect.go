@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -218,10 +219,11 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 }
 
 // checkInvariants checks the state the drain owns when it starts and when a run settles,
-// and routes findings between deduplicated defect items and operator alerts per D-OD8.
-// It repairs nothing: the state is left as found. A failure to check or to route is
-// reported and never stops the loop, because the check observes the loop rather than
-// serving it.
+// repairs drain-owned dead-PID missing worktree registrations on startup per OQ-OD1
+// (Option A) while still filing a deduplicated defect item, and routes remaining findings
+// between deduplicated defect items and operator alerts per D-OD8. A failure to check,
+// repair, or route is reported and never stops the loop, because the check observes the
+// loop rather than serving it.
 func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	if ctx.Err() != nil {
 		return
@@ -234,14 +236,57 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	}
 	l.mu.Unlock()
 	now := l.cfg.Now()
+	owned := []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")}
+	filing := invariants.Filing{
+		Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
+		Utility: Utility, Version: Version, Now: now,
+		SeatMapped: func(seat string) bool {
+			p := l.currentPolicy()
+			return p == nil || len(p.SeatList(seat)) != 0
+		},
+	}
 	// A definition that skips Git has no worktree registrations to check: leave Git
 	// unset so the worktree check answers without running it.
 	invariantGit := boundaryGit
 	if l.nonLanding {
 		invariantGit = nil
 	}
+	if when == "startup" && invariantGit != nil {
+		repaired, err := invariants.RepairStartupDeadWorktreeLocks(ctx, invariants.RepairEnv{
+			Root:     l.cfg.Root,
+			Owned:    owned,
+			Git:      invariantGit,
+			WithLock: withWorktreeRegistryLock,
+		})
+		if err != nil {
+			l.reportf("loop: startup dead-lock repair failed: %v\n", err)
+		}
+		if len(repaired) > 0 {
+			var defectViolations []invariants.Violation
+			for _, rep := range repaired {
+				l.reportf("loop: startup cleared stale dead-holder worktree registration %s (lock %q, pid %d)\n", rep.Path, rep.Lock, rep.PID)
+				defectViolations = append(defectViolations, invariants.Violation{
+					Kind:     invariants.KindLockDead,
+					Subject:  rep.Path,
+					Observed: fmt.Sprintf("missing worktree registration locked %q; process %d is not running (cleared on startup)", rep.Lock, rep.PID),
+				})
+			}
+			if invariants.IsTillrSourceRepo(l.cfg.Root) {
+				filed, fErr := invariants.File(ctx, filing, defectViolations)
+				if fErr != nil {
+					l.reportf("loop: filing defect for cleared dead-holder worktree failed: %v\n", fErr)
+				} else {
+					for _, f := range filed {
+						if f.Created {
+							l.reportf("loop: filed defect %s for cleared dead-holder worktree %s\n", f.ItemID, f.Violation.Subject)
+						}
+					}
+				}
+			}
+		}
+	}
 	violations, err := invariants.Check(ctx, invariants.Env{
-		Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
+		Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Owned: owned,
 		Store: l.cfg.Store, Now: now, Startup: when == "startup", Held: held, Offered: offered,
 		Git: invariantGit, Holders: boundary.HoldersOfWorktree,
 	})
@@ -255,14 +300,7 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 	routed, err := invariants.Route(ctx, invariants.Routing{
 		Root:         l.cfg.Root,
 		ManagedKinds: invariants.CheckKinds,
-		Filing: invariants.Filing{
-			Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
-			Utility: Utility, Version: Version, Now: now,
-			SeatMapped: func(seat string) bool {
-				p := l.currentPolicy()
-				return p == nil || len(p.SeatList(seat)) != 0
-			},
-		},
+		Filing:       filing,
 	}, active)
 	if err != nil {
 		l.reportf("loop: invariant routing at %s failed: %v\n", when, err)

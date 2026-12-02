@@ -412,3 +412,61 @@ func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
 		t.Fatalf("tillr-source alerts=%d, want 4 (worktree-missing, lock-dead-holder, blocked-cycle, closed-store)", len(alerts))
 	}
 }
+
+func TestRepairStartupDeadWorktreeLocks(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	laneRoot := filepath.Join(root, "lanes")
+	deadMissing := filepath.Join(laneRoot, "item-dead", "worktree")
+	liveMissing := filepath.Join(laneRoot, "item-live", "worktree")
+	foreignMissing := filepath.Join(laneRoot, "item-foreign", "worktree")
+	emptyLockMissing := filepath.Join(laneRoot, "item-empty", "worktree")
+	deadPresent := filepath.Join(laneRoot, "item-present", "worktree")
+	outsideMissing := filepath.Join(t.TempDir(), "outside")
+	if err := mkdirAll(deadPresent); err != nil {
+		t.Fatal(err)
+	}
+	porcelain := strings.Join([]string{
+		"worktree " + root, "HEAD abc", "",
+		"worktree " + deadMissing, "HEAD abc", "locked claimed by process 999999", "",
+		"worktree " + liveMissing, "HEAD abc", "locked claimed by process 4242", "",
+		"worktree " + foreignMissing, "HEAD abc", "locked external-tool", "",
+		"worktree " + emptyLockMissing, "HEAD abc", "locked", "",
+		"worktree " + deadPresent, "HEAD abc", "locked claimed by process 999999", "",
+		"worktree " + outsideMissing, "HEAD abc", "locked claimed by process 999999", "",
+	}, "\n")
+	var calls []string
+	var lockCalls int
+	repaired, err := RepairStartupDeadWorktreeLocks(ctx, RepairEnv{
+		Root:  root,
+		Owned: []string{laneRoot},
+		Git: func(_ context.Context, _ string, args ...string) (string, error) {
+			if len(args) >= 2 && args[0] == "worktree" && args[1] == "list" {
+				return porcelain, nil
+			}
+			calls = append(calls, strings.Join(args, " "))
+			return "", nil
+		},
+		WithLock: func(_ context.Context, _ string, fn func() error) error {
+			lockCalls++
+			return fn()
+		},
+		PidAlive: func(pid int) bool { return pid == 4242 },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lockCalls != 1 {
+		t.Fatalf("lockCalls = %d, want 1", lockCalls)
+	}
+	if len(repaired) != 1 || repaired[0].Path != deadMissing || repaired[0].PID != 999999 || repaired[0].ItemID != "item-dead" {
+		t.Fatalf("repaired = %+v, want only %s", repaired, deadMissing)
+	}
+	wantCalls := []string{
+		"worktree unlock " + deadMissing,
+		"worktree remove --force " + deadMissing,
+	}
+	if strings.Join(calls, "|") != strings.Join(wantCalls, "|") {
+		t.Fatalf("git calls = %v, want %v", calls, wantCalls)
+	}
+}

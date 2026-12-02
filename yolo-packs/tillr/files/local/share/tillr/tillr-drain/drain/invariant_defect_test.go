@@ -1,8 +1,10 @@
 package drain
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -337,5 +339,105 @@ func TestInvariantTransientSuppressedAcrossFullPass(t *testing.T) {
 	}
 	if alerts, _ := invariantAlerts(t, f.storePath); len(alerts) != 1 || alerts[0].Kind != invariants.KindWorktreeMissing {
 		t.Fatalf("after pass, alerts = %+v, want 1 worktree-missing alert", alerts)
+	}
+}
+
+func TestInvariantStartupClearsDrainOwnedDeadWorktreeLockAndFilesDefect(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-a", "item-foreign")
+	markTillrSourceRepo(t, f.root)
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+	var report bytes.Buffer
+	l.cfg.Report = &report
+
+	// Drain-owned missing worktree locked with a dead PID.
+	deadWork := filepath.Join(l.cfg.LaneRoot, "item-a", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", deadWork)
+	runGit(t, f.root, "worktree", "lock", "--reason", "claimed by process 999999", deadWork)
+	if err := os.RemoveAll(deadWork); err != nil {
+		t.Fatal(err)
+	}
+
+	// Foreign/external-tool lock on a missing worktree must stay untouched and alert.
+	foreignWork := filepath.Join(l.cfg.LaneRoot, "item-foreign", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", foreignWork)
+	runGit(t, f.root, "worktree", "lock", "--reason", "external-tool", foreignWork)
+	if err := os.RemoveAll(foreignWork); err != nil {
+		t.Fatal(err)
+	}
+
+	l.checkInvariants(ctx, "startup")
+
+	list := runGit(t, f.root, "worktree", "list", "--porcelain")
+	if strings.Contains(list, deadWork) {
+		t.Fatalf("drain-owned dead-PID registration was not cleared:\n%s", list)
+	}
+	if !strings.Contains(list, foreignWork) || !strings.Contains(list, "locked external-tool") {
+		t.Fatalf("foreign lock was not preserved:\n%s", list)
+	}
+	if !strings.Contains(report.String(), "cleared stale dead-holder worktree registration "+deadWork) {
+		t.Fatalf("report log missing cleared message:\n%s", report.String())
+	}
+
+	defects := invariantDefects(t, f.storePath)
+	if len(defects) != 1 {
+		t.Fatalf("defects = %v, want 1 deduplicated defect item for the dead lock", defects)
+	}
+	for id, waiting := range defects {
+		if len(waiting) != 0 {
+			t.Fatalf("defect %s has waiters %v, want 0 so item-a can continue", id, waiting)
+		}
+	}
+
+	alerts, _ := invariantAlerts(t, f.storePath)
+	if len(alerts) != 1 || alerts[0].Kind != invariants.KindWorktreeMissing || alerts[0].Subject != foreignWork {
+		t.Fatalf("alerts = %+v, want 1 worktree-missing alert for %s", alerts, foreignWork)
+	}
+
+	// Re-running startup check does not duplicate the defect or alert.
+	l.checkInvariants(ctx, "startup")
+	if again := invariantDefects(t, f.storePath); len(again) != 1 {
+		t.Fatalf("defects after repeat = %v, want 1", again)
+	}
+	if alertsAgain, _ := invariantAlerts(t, f.storePath); len(alertsAgain) != 1 {
+		t.Fatalf("alerts after repeat = %+v, want 1", alertsAgain)
+	}
+}
+
+func TestInvariantStartupLeavesLivePIDAndSettlementLocksUntouched(t *testing.T) {
+	ctx := context.Background()
+	f, l := passFixture(t, "item-live", "item-settlement")
+	markTillrSourceRepo(t, f.root)
+	l.cfg.Policy.Seats = map[string]string{"build": "fixture"}
+
+	liveWork := filepath.Join(l.cfg.LaneRoot, "item-live", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", liveWork)
+	runGit(t, f.root, "worktree", "lock", "--reason", fmt.Sprintf("claimed by process %d", os.Getpid()), liveWork)
+	if err := os.RemoveAll(liveWork); err != nil {
+		t.Fatal(err)
+	}
+
+	l.checkInvariants(ctx, "startup")
+
+	if list := runGit(t, f.root, "worktree", "list", "--porcelain"); !strings.Contains(list, liveWork) {
+		t.Fatalf("live-PID registration was removed:\n%s", list)
+	}
+	if defects := invariantDefects(t, f.storePath); len(defects) != 0 {
+		t.Fatalf("live-PID lock filed defects %v, want 0", defects)
+	}
+	if alerts, _ := invariantAlerts(t, f.storePath); len(alerts) != 1 || alerts[0].Kind != invariants.KindWorktreeMissing {
+		t.Fatalf("alerts = %+v, want 1 worktree-missing alert", alerts)
+	}
+
+	// Settlement does not run startup dead-lock repair.
+	settlementWork := filepath.Join(l.cfg.LaneRoot, "item-settlement", "worktree")
+	runGit(t, f.root, "worktree", "add", "--detach", settlementWork)
+	runGit(t, f.root, "worktree", "lock", "--reason", "claimed by process 999999", settlementWork)
+	if err := os.RemoveAll(settlementWork); err != nil {
+		t.Fatal(err)
+	}
+	l.checkInvariants(ctx, "settlement")
+	if list := runGit(t, f.root, "worktree", "list", "--porcelain"); !strings.Contains(list, settlementWork) {
+		t.Fatalf("settlement removed dead-PID registration (only startup should):\n%s", list)
 	}
 }
