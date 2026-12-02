@@ -2,14 +2,14 @@
 title: "Work reaches tillr through several doors, and every door ends in the same shape"
 status: in-review
 stage: DESIGN
-updated: 2026-11-27
+updated: 2026-12-02
 tags:
   - tillr
   - design
   - intake
   - items
 summary: "Work enters tillr through mirrored roadmaps and companion plans, saved ideas, owner review comments, requests, alert triage, document triage, split parts, loop repairs and structured records. Every door ends in one stored item record, not in a hidden item comment in a document. States what each door stores, what retiring the item comments removes from intake beyond the queue-mirrors deletion list, what a saved idea's turn must produce afterwards, and one field that records the door."
-next: "The owner rules OQ-IN1. Slices 1 and 2 of Section 6 wait on no question in this document; Slice 2 follows Slice 5 of tillr-queue-mirrors-designs.md."
+next: "Build Slices 1 and 2 from tillr-intake-paths-plan.md (tasks in1 to in4 wait on no open question); the owner rules OQ-IN1, which gates Slice 3 (task in5)."
 depends-on:
   - tillr-core-and-git-landing.md
   - tillr-queue-mirrors-designs.md
@@ -21,7 +21,7 @@ vantage:
 
 # Work reaches tillr through several doors, and every door ends in the same shape
 
-**Status:** Partly built, checked against the tree on 2026-11-27. Every door in [Section 2](#2-the-doors) exists except companion-plan task sync and the command-line comment relay, which their own designs track. Nothing this document adds is built: `rg 'intake_source|IntakeSources' tools/` returns nothing.
+**Status:** Partly built, checked against the tree on 2026-12-02. Every door in [Section 2](#2-the-doors) exists except the command-line comment relay, which its own design tracks. Nothing this document adds is built: `rg 'intake_source|IntakeSources' tools/` returns nothing. Build tasks and per-step question holds live in [`tillr-intake-paths-plan.md`](./tillr-intake-paths-plan.md): Slices 1 and 2 (`in1` to `in4`) wait on no open question, while Slice 3 (`in5`) waits on [`OQ-IN1`](#OQ-IN1).
 
 > **In short.** Work enters tillr by whichever door suits who is bringing it. Every door ends in one **stored item record**: a row in the store with criteria, dependencies, a first seat and, where a person wrote the request, their words kept beside it. Nothing after the doors depends on which door was used.
 
@@ -33,7 +33,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-IN1`](#OQ-IN1), whether this repository's queue keeps accepting a bare `tillr item apply` once the missing-block triage route is gone. Six designer's decisions (`D-IN1` to `D-IN6`) are in the [ledger](#8-decision-ledger); the owner may overturn any of them.
 
-**Reads with:** [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](./tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
+**Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5` and the [`OQ-IN1`](#OQ-IN1) hold on `in5`), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](./tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
 
 ## Words this document uses
 
@@ -66,18 +66,18 @@ Under **`D-IN1`** (*designer's decision; the owner may overturn this*), the shap
 | Door | Who uses it, and how | First seat | The source it keeps | In the tree |
 | :--- | :--- | :--- | :--- | :--- |
 | **A design a roadmap routes** | `tillr item sync` reads a mirrored roadmap and keeps one item per unfinished design | `design` while the design is open; `plan` once it is accepted with no unanswered question ([`R-IN8`](#R-IN8)) | The design document at `items.design_doc` | Built (`sync_design.go`) |
-| **A task in a companion plan** | `tillr item sync` reads `## Tasks` in `<topic>-plan.md` | `build` | The task's section in the plan | Not built; Slice 2 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level) |
+| **A task in a companion plan** | `tillr item sync` reads `## Tasks` in `<topic>-plan.md` | `build` | The task's section in the plan | Built (`companion_plan.go`, `companion_sync.go`) |
 | **A saved idea** | `tillr item idea`, or the observatory's idea box (`POST /api/v1/ideas`) | `design`, one turn | `idea_intake` and the words file, byte for byte | Built (`idea.go`). Its turn must still end in item comments ([Section 3.2](#32-what-a-saved-ideas-turn-produces)) |
 | **An owner review comment or ruling** | Vantage's review batch through `tillr item comments take`; the command-line relay `tillr item comment` | `design`, at the document's own desk | `comment_batches` | Vantage path built (`comments.go`); the relay and its track are not ([owner review comments](./tillr-review-comments.md#53-build-outline)) |
-| **A request** | `tillr item request`, from the owner, the operator, or the `triage` seat | `build`, or `design` when its paths lie inside `docs/design/` ([`R-IN6`](#R-IN6)) | `request_words`, byte for byte | Built (`request.go`); unseated filing and amendments are not |
+| **A request** | `tillr item request`, from the owner, the operator, or the `triage` seat | `build`, or `design` when its paths lie inside `docs/design/` ([`R-IN6`](#R-IN6)) | `request_words`, byte for byte | Built (`request.go`), including unseated filing (`seat_explicit`), post-classify `docs/design/` routing, and the `request_amendments` store (`amendment.go`) |
 | **A standing alert** | The drain hands an alert whose rule delivers to `triage` to the read-only `triage` seat, which links an open item or files a request | `triage` ([`R-IN9`](#R-IN9)) | `alert_item_links`, and `request_words.dedup_key` on a request it files | Built (`alert_triage.go`) |
 | **A document triage** | `tillr item doc-triage` names up to 48 documents | One `scout` reader per document, then one `design` report writer (`doc-triage@v1`) | The document list in `items.workflow_args` | Built (`doc_triage.go`) |
-| **Split parts and loop repairs** | A `design` run's split statement; the loop's trunk fixer, defect, flaky-check and revert filings | `build` | `item_splits` and each part's `request_words`; a repair's evidence is in its criteria | Built (`split.go`, `defect.go`, `trunk.go`) |
+| **Split parts and loop repairs** | A `design` run's split statement; the loop's trunk fixer, defect, flaky-check, disabled-test repair and revert filings | `build` | `item_splits` and each part's `request_words`; a repair's evidence is in its criteria | Built (`split.go`, `defect.go`, `trunk.go`, `sync_disabled.go`) |
 | **A structured record** | `tillr item apply` with an `item.record` | Whatever the record names | The record itself | Built (`apply.go`); whether this repository keeps it open is [`OQ-IN1`](#OQ-IN1) |
 
 Three things the earlier draft listed as doors are not doors:
 
-- **An item comment written to the prose guide** (the `prose="2"` mark) and **the rewrite of one that lacks the mark** (`rewrite-<id>`). Both retire with the item comments ([`R-IN3`](#R-IN3), [`R-IN5`](#R-IN5)). Until Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#82-what-is-deleted-d-qm22) lands, they still run: this repository's `.tillr.toml` sets `[prose] rewrite = true`.
+- **An item comment written to the prose guide** (the `prose="2"` mark) and **the rewrite of one that lacks the mark** (`rewrite-<id>`). Both retire with the item comments ([`R-IN3`](#R-IN3), [`R-IN5`](#R-IN5)). This repository's `.tillr.toml` no longer enables `[prose] rewrite`, though the setting and `prose_rewrite.go` remain in the tree until Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#82-what-is-deleted-d-qm22) lands.
 - **A worker raising a conflict.** A conflict creates no item. It is a hold on an existing item with a ruling to follow, and [the escalation ladder](./escalation-ladder.md) owns it.
 
 ## 3. What retiring the item comments changes for intake
@@ -86,21 +86,21 @@ Three things the earlier draft listed as doors are not doors:
 
 ### 3.1. The missing-block triage route goes, with every exemption from it
 
-Today the `git-landing` charter names the prerequisite `design-document` ([`landing.json`](../../tools/tillr/definition/landing.json)). Under it, an open item that no item comment declares is sent to the `design` seat to have one written (`triageDecision` in [`tools/tillr-drain/drain/document_prerequisite.go`](../../tools/tillr-drain/drain/document_prerequisite.go)). Every door that never writes an item comment needed its own exemption, and they sit in five places:
+Today the `git-landing` charter names the prerequisite `design-document` ([`landing.json`](../../tools/tillr/definition/landing.json)). Under it, an open item that no item comment declares is sent to the `design` seat to have one written (`triageDecision` in [`tools/tillr-drain/drain/document_prerequisite.go`](../../tools/tillr-drain/drain/document_prerequisite.go), backed by `DocumentPrerequisites` and `ValidateTriage` in [`tools/tillr-drain/internal/docintake/document_prerequisite.go`](../../tools/tillr-drain/internal/docintake/document_prerequisite.go)). Every door that never writes an item comment needed its own exemption, and they sit in five places:
 
 1. `SharingWithFinished` in [`docshare.go`](../../tools/tillr-item/docshare/docshare.go) skips comment items by id (`IsCommentItem`).
 2. `readStoredStates` in [`sync.go`](../../tools/tillr-item/item/sync.go) marks an item store-declared when it carries `workflow_args` (document triage) or has a `request_words` row (requests and split parts).
-3. `unsharedOpenFromDocs` in the same file also skips rewrite items (`ProseRewriteOriginal`) and design items (`isDesignItemID`).
-4. `documentPrerequisites` in `document_prerequisite.go` skips loop-generated items (`IsGeneratedItem`) and the `item-design-` prefix a second time.
-5. The same function then skips an item with an `idea_intake` row (`readIdeaIntake`). Sync has no such skip, so by the code an open idea is still counted in the `unshared_open` figure of a store that documents feed. That is a reading of the code and was not measured.
+3. `unsharedOpenFromDocs` in the same file also skips companion-plan tasks (`companionPlanIDs`), rewrite items (`ProseRewriteOriginal`), design items (`isDesignItemID`), and disabled-test repair items (`IsDisabledRepairID`).
+4. `DocumentPrerequisites` and `DocumentPrerequisitesFromInputs` in [`tools/tillr-drain/internal/docintake/document_prerequisite.go`](../../tools/tillr-drain/internal/docintake/document_prerequisite.go) skip loop-generated items (`isGenerated`) and the `item-design-` prefix a second time.
+5. Those same functions then skip an item with an `idea_intake` row (`ReadIdeaIntake`). Sync has no such skip, so by the code an open idea is still counted in the `unshared_open` figure of a store that documents feed. That is a reading of the code and was not measured.
 
-Under **`D-IN4`** (*designer's decision; the owner may overturn this*), all of it is deleted in the same slice that deletes the scanner:
+Under **`D-IN4`** (*designer's decision; the owner may overturn this*), all of it is deleted in the same slice that retires the route:
 
-- the route itself (`triageDecision`, `validateTriage`, and the `triage-no-block` hold reason);
+- the route itself (`triageDecision`, `ValidateTriage`, and the `triage-no-block` hold reason);
 - the `awaits-rewrite` and `prose-criteria-count` holds and the `[prose] rewrite` setting;
 - the five exemptions above, and the `unshared_open` count they feed.
 
-**What the `design-document` prerequisite means afterwards.** It gates four hold reasons today (`landingHolds` and `generalHolds` in [`tools/tillr-drain/drain/definition.go`](../../tools/tillr-drain/drain/definition.go)): the three above, and `ReasonDesignDocMissing`, which holds an item whose named design document is absent. Only the fourth remains. The prerequisite stays in `landing.json` with that one meaning: an item that names a design document needs that document to exist. It no longer means that every item needs a document.
+**What the `design-document` prerequisite means afterwards.** It gates four hold reasons today (`LandingHolds` and `GeneralHolds` in [`tools/tillr-drain/internal/docintake/definition.go`](../../tools/tillr-drain/internal/docintake/definition.go), aliased in `docintake_bridge.go`): the three above, and `ReasonDesignDocMissing`, which holds an item whose named design document is absent. Only the fourth remains. The prerequisite stays in `landing.json` with that one meaning: an item that names a design document needs that document to exist. It no longer means that every item needs a document.
 
 **Items held on that route on the day it is deleted** are dispatched from their stored record, on the seat and criteria the record names. None is closed or refused after the fact.
 
@@ -108,7 +108,7 @@ Under **`D-IN4`** (*designer's decision; the owner may overturn this*), all of i
 
 ### 3.2. What a saved idea's turn produces
 
-Today a saved idea's `design` turn must write item comments. Its second criterion says "Every piece of work the words ask for is an item block that carries from this idea" (`Idea` in [`tools/tillr-item/item/idea.go`](../../tools/tillr-item/item/idea.go)), and the loop refuses a candidate in which "no new item block carries from=" the idea (`validateIdea` in [`tools/tillr-drain/drain/idea.go`](../../tools/tillr-drain/drain/idea.go)). Once the scanner is deleted, nothing reads those comments.
+Today a saved idea's `design` turn must write item comments. Its second criterion says "Every piece of work the words ask for is an item block that carries from this idea" (`Idea` in [`tools/tillr-item/item/idea.go`](../../tools/tillr-item/item/idea.go)), and the loop refuses a candidate in which "no new item block carries from=" the idea (`ValidateIdea` in [`tools/tillr-drain/internal/docintake/idea.go`](../../tools/tillr-drain/internal/docintake/idea.go)). Once the scanner is deleted, nothing reads those comments.
 
 Under **`D-IN5`** (*designer's decision; the owner may overturn this*), the turn's candidate must show at least one of these outcomes, and the loop refuses a candidate that shows none, back to the same turn with that reason:
 
@@ -132,7 +132,7 @@ A document triage writes one report and "recommends and changes no other file" (
 
 ## 4. One field records the door
 
-After [Section 3.1](#31-the-missing-block-triage-route-goes-with-every-exemption-from-it), the tree still works out which door made an item from the item's id or from a lookup in a side table. Counted on 2026-11-27 with `rg` over the non-test Go files of `tools/tillr`, `tools/tillr-item`, `tools/tillr-drain`, `tools/tillr-view` and `tools/tillr-watch`: `IsCommentItem` appears 27 times in 11 files, `IsGeneratedItem` 13 times in 7, and a literal `item-design-` prefix test 8 times in 6. Each new door adds another.
+After [Section 3.1](#31-the-missing-block-triage-route-goes-with-every-exemption-from-it), the tree still works out which door made an item from the item's id or from a lookup in a side table. Counted on 2026-12-02 with `rg` over the non-test Go files of `tools/tillr`, `tools/tillr-item`, `tools/tillr-drain`, `tools/tillr-view` and `tools/tillr-watch`: `IsCommentItem` appears 34 times in 12 files, `IsGeneratedItem` 14 times in 7, and an `item-design-` prefix test (`strings.HasPrefix(..., "item-design-")` or `isDesignItemID(...)`) 34 times in 18. Each new door adds another.
 
 Under **`D-IN2`** (*designer's decision; the owner may overturn this*), `items` gains one column, `intake_source`, that names the door:
 
@@ -151,7 +151,7 @@ Under **`D-IN2`** (*designer's decision; the owner may overturn this*), `items` 
 
 - **One writer, once.** The code that creates the row writes the value in the same transaction. No later write changes it: a record that names a different value for an existing item is refused as `intake-source-immutable`, and a record that names none leaves the stored value alone.
 - **The command-line `apply` face always writes `apply`** on a row it creates, and refuses a record that claims any other value (`intake-source-reserved`). Otherwise any caller could claim to be the loop. Callers inside tillr's own programs pass their own value.
-- **Rows that exist on the day this ships** are given a value by one fixed rule, first match wins: a comment item id is `comment`; an `idea_intake` row is `idea`; a part named in `item_splits` is `split`; a `request_words` row is `request`; the `doc-triage@v1` workflow is `doc-triage`; a design item id is `sync-design`; a loop-generated id is `generated`; an item an item comment declares is `sync-block`; anything else is `apply`. Split comes before request because a split part also has a `request_words` row. Whether a migration writes the column or a reader applies the rule to an empty value is the implementer's choice, as long as one function holds the rule.
+- **Rows that exist on the day this ships** are given a value by one fixed rule, first match wins: a comment item id is `comment`; an `idea_intake` row is `idea`; a part named in `item_splits` is `split`; a `request_words` row is `request`; the `doc-triage@v1` workflow is `doc-triage`; a design item id is `sync-design`; a loop-generated or disabled-test repair id is `generated`; an item a companion plan declares is `sync-plan`; an item an item comment declares is `sync-block`; anything else is `apply`. Split comes before request because a split part also has a `request_words` row. Whether a migration writes the column or a reader applies the rule to an empty value is the implementer's choice, as long as one function holds the rule.
 - **It is not the item's kind.** The idea pipeline's unbuilt `items.kind` says what an item owns (an idea, a design or a build). `intake_source` says only which door filed it. A request and a companion-plan task are both build work from different doors.
 - **Where a person sees it.** `tillr item show` and the observatory's item page name the door in words.
 - **Done looks like:** each prefix test and side-table lookup counted above is replaced by a read of the column, and the one backfill function is the only place those id patterns remain.
@@ -171,7 +171,7 @@ The earlier draft asked whether one seat should. The owner's rulings give each d
 
 ### 5.2. The words are kept, and nothing rewrites them
 
-Every door a person types into keeps the bytes typed: the idea's words file, `request_words.words`, and the comment batch. A design document and a roadmap are kept by Git. When a request's wording makes the work hard, the `design` seat writes an amendment beside the words and leaves the words alone ([`R-IN7`](#R-IN7); the amendment record is designed in [request amendment](./tillr-request-amendment.md) and not built). No cheap model rewrites prose in a document the owner reads ([`R-IN5`](#R-IN5)), so intake has no rewrite step, and the earlier draft's question of one triage agent or two has no second agent left to count.
+Every door a person types into keeps the bytes typed: the idea's words file, `request_words.words`, and the comment batch. A design document and a roadmap are kept by Git. When a request's wording makes the work hard, the `design` seat writes an amendment beside the words and leaves the words alone ([`R-IN7`](#R-IN7); the `request_amendments` store and `amend-call` face are built, and the rest of the flow is tracked in [request amendment](./tillr-request-amendment.md)). No cheap model rewrites prose in a document the owner reads ([`R-IN5`](#R-IN5)), so intake has no rewrite step, and the earlier draft's question of one triage agent or two has no second agent left to count.
 
 ### 5.3. Duplicates
 
@@ -199,11 +199,11 @@ No run spends a retry budget ([`R-IN2`](#R-IN2)). Under **`D-IN6`** (*designer's
 
 ## 6. How this lands
 
-Each slice lands alone. A slice that touches `tools/tillr*` carries the pack mirror in the same commit.
+Each slice lands alone, staged into tasks `in1`–`in5` in [`tillr-intake-paths-plan.md`](./tillr-intake-paths-plan.md). A slice that touches `tools/tillr*` carries the pack mirror in the same commit.
 
-1. **Slice 1 — stamp the door (`D-IN2`).** Add `items.intake_source`, write it at every creation site, apply the backfill rule to existing rows, and show it in `tillr item show` and on the item page. Waits on nothing.
-2. **Slice 2 — retire the route and change the idea turn (`D-IN4`, `D-IN5`).** Lands with or directly after Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level), because the idea turn's old finishing rule stops working the moment the scanner is deleted. Replace the remaining id-prefix and side-table readers with the column. Waits on no question here.
-3. **Slice 3 — the charter's answer on bare `apply` (`D-IN3`).** Waits on [`OQ-IN1`](#OQ-IN1), and is empty if the owner picks option B.
+1. **Slice 1 — stamp the door (`D-IN2`, tasks `in1`–`in2`).** Add `items.intake_source`, write it at every creation site, apply the backfill rule to existing rows, and show it in `tillr item show` and on the item page. Waits on nothing.
+2. **Slice 2 — replace id-prefix readers, retire the route and change the idea turn (`D-IN2`, `D-IN4`, `D-IN5`, tasks `in3`–`in4`).** Replace the surviving id-prefix and side-table readers with `intake_source` (`in3`), then retire the missing-block triage route and replace the saved-idea turn's item-comment finishing rule (`in4`) so Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level) can delete the comment scanner cleanly. Waits on no question here.
+3. **Slice 3 — the charter's answer on bare `apply` (`D-IN3`, task `in5`).** Waits on [`OQ-IN1`](#OQ-IN1), and is empty if the owner picks option B.
 
 ## 7. Open questions
 
@@ -255,4 +255,4 @@ Every row is the designer's decision, not an owner ruling. The owner may overtur
 | <a id="D-IN3"></a>`D-IN3` | **Designer's decision; the owner may overturn this.** Built only if the owner picks option A of [`OQ-IN1`](#OQ-IN1). A charter may list the doors it accepts; with no list it accepts all. **Rejected:** a `git-landing` refusal written into `tillr-item`'s code. | 2026-11-27 | [Section 7](#7-open-questions) | No |
 | <a id="D-IN4"></a>`D-IN4` | **Designer's decision; the owner may overturn this.** The missing-block triage route, the rewrite holds, the `[prose] rewrite` setting and the five exemptions are deleted in the slice that deletes the comment scanner. Items held on the route are dispatched from their record. The `design-document` prerequisite keeps only its missing-document hold. **Rejected:** keeping the route for bare `apply` items, which would keep a `design` turn whose only product is a comment nothing reads. | 2026-11-27 | [Section 3.1](#31-the-missing-block-triage-route-goes-with-every-exemption-from-it) | No |
 | <a id="D-IN5"></a>`D-IN5` | **Designer's decision; the owner may overturn this.** A saved idea's turn ends in a routed design, a statement of requests the loop files, or a stated reason that nothing is queued; lineage is recorded in the store. **Rejected:** keeping a `from`-marked comment for ideas alone, which is the markup [`R-IN3`](#R-IN3) rules out; letting the worker file requests itself, since a worker never writes the store. | 2026-11-27 | [Section 3.2](#32-what-a-saved-ideas-turn-produces) | No |
-| <a id="D-IN6"></a>`D-IN6` | **Designer's decision; the owner may overturn this.** [`R-IN2`](#R-IN2) covers intake turns as it covers build runs. **Rejected:** a separate attempt cap for intake turns. | 2026-11-27 | [Section 5.4](#54-when-an-intake-turn-stops) | Partly: the repeat rule and alert hand-up are built; holds scoped to one question are designed in [per-step question holds](./tillr-per-step-question-holds.md) |
+| <a id="D-IN6"></a>`D-IN6` | **Designer's decision; the owner may overturn this.** [`R-IN2`](#R-IN2) covers intake turns as it covers build runs. **Rejected:** a separate attempt cap for intake turns. | 2026-11-27 | [Section 5.4](#54-when-an-intake-turn-stops) | Yes: the repeat rule, alert hand-up, and per-step question holds ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)) are built |
