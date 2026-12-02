@@ -258,7 +258,7 @@ if [ -n "$goal_base" ]; then
         require_harness node
         TILLR_CALL_SUSPENDS=1
         export TILLR_CALL_SUSPENDS
-        set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/land.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/obstacle.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/surface_work.ts"
+        set -- "$@" -e "$(cd -- "$SELF_DIR" && pwd -P)/land.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/obstacle.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/surface_work.ts" -e "$(cd -- "$SELF_DIR" && pwd -P)/rebase_trunk.ts"
         if node -e '
 const fs = require("node:fs");
 let text = fs.readFileSync(process.argv[1], "utf8");

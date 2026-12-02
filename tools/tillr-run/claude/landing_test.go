@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 type landingFixture struct {
@@ -534,8 +536,8 @@ func TestMcpListsBothToolsAndCarriesTheNamingInstruction(t *testing.T) {
 	for _, item := range toolsRes {
 		names = append(names, strField(item.(map[string]any), "name"))
 	}
-	if !reflect.DeepEqual(names, []string{"land", "obstacle", "surface_work"}) {
-		t.Fatalf("tools = %v, want [land obstacle surface_work]", names)
+	if !reflect.DeepEqual(names, []string{"land", "obstacle", "surface_work", "rebase_trunk"}) {
+		t.Fatalf("tools = %v, want [land obstacle surface_work rebase_trunk]", names)
 	}
 }
 
@@ -1092,5 +1094,168 @@ func TestBuildEndingOfferResolvesRebasedBase(t *testing.T) {
 	}
 	if offer["base"] != effectiveBase || offer["commit"] != head {
 		t.Fatalf("unexpected offer: base=%v (want %s), commit=%v (want %s)", offer["base"], effectiveBase, offer["commit"], head)
+	}
+}
+
+func TestClaudeTrunkGreenPostToolUseRebaseTrunkAndObstacleGuard(t *testing.T) {
+	laneDir := t.TempDir()
+	worktree := filepath.Join(laneDir, "worktree")
+	durable := filepath.Join(laneDir, "scratch", "run-1")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(durable, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	baseSha := "1111111111111111111111111111111111111111"
+	target1 := "2222222222222222222222222222222222222222"
+
+	// 1. prepare includes PostToolUse hook.
+	paths, err := prepare(durable, baseSha, "", "")
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	settingsRaw, err := os.ReadFile(paths["claude-settings.json"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(settingsRaw, &settings); err != nil {
+		t.Fatal(err)
+	}
+	hooks, _ := settings["hooks"].(map[string]any)
+	if _, ok := hooks["PostToolUse"]; !ok {
+		t.Fatalf("expected PostToolUse hook in claude-settings.json: %s", settingsRaw)
+	}
+
+	// 2. PostToolUse silent when absent or base-proved.
+	runPost := func() string {
+		t.Helper()
+		var out, errBuf bytes.Buffer
+		ev, _ := json.Marshal(map[string]any{"cwd": worktree})
+		code := RunLanding([]string{"post-tool-use", "--durable", durable, "--base", baseSha}, bytes.NewReader(ev), &out, &errBuf)
+		if code != 0 {
+			t.Fatalf("post-tool-use exited %d: %s", code, errBuf.String())
+		}
+		return out.String()
+	}
+	if got := runPost(); got != "" {
+		t.Fatalf("absent trunk-green.json: got %q, want empty", got)
+	}
+	writeTG := func(st run.TrunkGreenStatus) {
+		raw, _ := json.Marshal(st)
+		if err := os.WriteFile(filepath.Join(laneDir, "trunk-green.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTG(run.TrunkGreenStatus{Seq: 1, State: "base-proved", StagedBaseSHA: baseSha, TargetSHA: target1})
+	if got := runPost(); got != "" {
+		t.Fatalf("base-proved: got %q, want empty", got)
+	}
+
+	// 3. PostToolUse delivers one additionalContext for check-repaired-on-tip, then silent.
+	writeTG(run.TrunkGreenStatus{
+		Seq:            2,
+		State:          "check-repaired-on-tip",
+		StagedBaseSHA:  baseSha,
+		TargetSHA:      target1,
+		RepairedChecks: []string{"go-test-a"},
+	})
+	got := runPost()
+	if !strings.Contains(got, `"hookEventName":"PostToolUse"`) || !strings.Contains(got, "mcp__tillr__rebase_trunk") {
+		t.Fatalf("expected PostToolUse additionalContext, got %q", got)
+	}
+	if repeat := runPost(); repeat != "" {
+		t.Fatalf("repeat PostToolUse must be silent, got %q", repeat)
+	}
+
+	// 4. PreToolUse on mcp__tillr__obstacle(kind: "trunk") denies immediately when cleared.
+	// Initialize a tiny git repo in worktree so BuildEndingOffer's headOf succeeds.
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = worktree
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q")
+	if err := os.WriteFile(filepath.Join(worktree, "f"), []byte("v1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "f")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+
+	decision, reason, err := preToolUse(map[string]any{
+		"tool_name":   obstacleTool,
+		"tool_use_id": "obs-cleared",
+		"cwd":         worktree,
+		"tool_input":  map[string]any{"kind": "trunk", "checks": "go-test-a", "base": baseSha},
+	}, durable, baseSha, false)
+	if err != nil {
+		t.Fatalf("preToolUse cleared trunk: %v", err)
+	}
+	if decision != "deny" || !strings.Contains(reason, "mcp__tillr__rebase_trunk") {
+		t.Fatalf("got (%q, %q), want deny with mcp__tillr__rebase_trunk", decision, reason)
+	}
+	if _, err := os.Stat(filepath.Join(durable, "landing-offer.json")); !os.IsNotExist(err) {
+		t.Fatal("denied trunk obstacle must not write landing-offer.json")
+	}
+
+	// Unrelated check still defers.
+	decision, reason, err = preToolUse(map[string]any{
+		"tool_name":   obstacleTool,
+		"tool_use_id": "obs-unrelated",
+		"cwd":         worktree,
+		"tool_input":  map[string]any{"kind": "trunk", "checks": "go-test-other", "base": baseSha},
+	}, durable, baseSha, false)
+	if err != nil || decision != "defer" {
+		t.Fatalf("unrelated trunk obstacle: got (%q, %q, %v), want defer", decision, reason, err)
+	}
+
+	// 5. MCP tool list includes rebase_trunk, and tools/call invokes tillr-run lane-rebase.
+	tools := mcpTools(false)
+	foundRebase := false
+	for _, item := range tools {
+		if item["name"] == "rebase_trunk" {
+			foundRebase = true
+		}
+	}
+	if !foundRebase {
+		t.Fatal("mcpTools must include rebase_trunk")
+	}
+	stubBin := filepath.Join(t.TempDir(), "tillr-run-stub")
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	stubScript := "#!/bin/sh\nprintf '%s\\n' \"$@\" > " + shQuote(argsLog) + "\nprintf '{\"status\":\"rebased\",\"message\":\"rebased ok\"}\\n'\n"
+	if err := os.WriteFile(stubBin, []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_RUN_BIN", stubBin)
+	t.Setenv("TILLR_GOAL_BASE", baseSha)
+	t.Chdir(worktree)
+
+	reqLine, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "rebase_trunk",
+			"arguments": map[string]any{"reconcile": true},
+		},
+	})
+	var mcpOut bytes.Buffer
+	serveMCP(durable, false, bytes.NewReader(append(reqLine, '\n')), &mcpOut)
+	if !strings.Contains(mcpOut.String(), "rebased ok") {
+		t.Fatalf("unexpected serveMCP output: %s", mcpOut.String())
+	}
+	logged, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "lane-rebase") || !strings.Contains(string(logged), "--reconcile") {
+		t.Fatalf("expected lane-rebase --reconcile in stub args, got %q", string(logged))
 	}
 }

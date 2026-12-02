@@ -1044,3 +1044,167 @@ func TestEndingAndKeepGoingResolveRebasedBase(t *testing.T) {
 		t.Fatalf("landing-offer.json base = %v, want %s", offer["base"], effectiveBase)
 	}
 }
+
+func TestNativeTrunkGreenNoticesRebaseTrunkAndObstacleGuard(t *testing.T) {
+	laneDir := t.TempDir()
+	workDir := filepath.Join(laneDir, "worktree")
+	durableDir := filepath.Join(laneDir, "scratch", "run-1")
+	for _, d := range []string{workDir, durableDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	baseSHA := initGitWorktree(t, workDir)
+	target1 := "2222222222222222222222222222222222222222"
+
+	if err := os.WriteFile(filepath.Join(laneDir, "base_sha"), []byte(baseSHA+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, "ending-capability"), []byte("call-suspends\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	briefPath := filepath.Join(laneDir, "brief.md")
+	if err := os.WriteFile(briefPath, []byte("# item — title\n\n## Header\n\n- **Target:** "+workDir+" (lane worktree)\n\n## Finishing\n\nCall `land` or `obstacle`.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	stubBin := filepath.Join(t.TempDir(), "tillr-run-stub")
+	argsLog := filepath.Join(t.TempDir(), "args.txt")
+	stubScript := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + argsLog + "'\nprintf '{\"status\":\"rebased\",\"message\":\"rebased ok\"}\\n'\n"
+	if err := os.WriteFile(stubBin, []byte(stubScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_RUN_BIN", stubBin)
+
+	// Start with state == "base-proved": must stay silent.
+	writeTG := func(st run.TrunkGreenStatus) {
+		raw, _ := json.Marshal(st)
+		if err := os.WriteFile(filepath.Join(laneDir, "trunk-green.json"), raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTG(run.TrunkGreenStatus{Seq: 1, State: "base-proved", StagedBaseSHA: baseSHA, TargetSHA: target1})
+
+	var turnCount int
+	var noticeCount int
+	prov := &funcProvider{fn: func(_ context.Context, req native.TurnRequest) (native.TurnResponse, error) {
+		turnCount++
+		for _, m := range req.Messages {
+			for _, b := range m.Content {
+				if strings.Contains(b.Text, "Trunk update:") {
+					noticeCount++
+				}
+			}
+		}
+		switch turnCount {
+		case 1:
+			hasRebase := false
+			for _, td := range req.Tools {
+				if td.Name == "rebase_trunk" {
+					hasRebase = true
+				}
+			}
+			if !hasRebase {
+				t.Fatal("expected rebase_trunk in tool definitions")
+			}
+			return native.TurnResponse{
+				ID:         "t1",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "c1", Name: "read_file", Input: json.RawMessage(`{"path":"a.go"}`)}},
+			}, nil
+		case 2:
+			if noticeCount != 0 {
+				t.Fatalf("base-proved must stay silent, got %d notices", noticeCount)
+			}
+			// Now trunk clears go-test-a at target1.
+			writeTG(run.TrunkGreenStatus{
+				Seq:            2,
+				State:          "check-repaired-on-tip",
+				StagedBaseSHA:  baseSHA,
+				TargetSHA:      target1,
+				RepairedChecks: []string{"go-test-a"},
+			})
+			return native.TurnResponse{
+				ID:         "t2",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "obs-1", Name: "obstacle", Input: json.RawMessage(`{"kind":"trunk","checks":"go-test-a","base":"` + baseSHA + `"}`)}},
+			}, nil
+		case 3:
+			// Turn 2's obstacle(trunk) must have been refused in-process AND turn-gap notice injected once.
+			lastMsg := req.Messages[len(req.Messages)-1]
+			var sawRefusal, sawNotice bool
+			for _, b := range lastMsg.Content {
+				if b.Type == native.BlockToolResult && b.IsError && strings.Contains(b.Content, "already cleared") {
+					sawRefusal = true
+				}
+				if b.Type == native.BlockText && strings.Contains(b.Text, "Trunk update:") {
+					sawNotice = true
+				}
+			}
+			if !sawRefusal {
+				t.Fatalf("expected in-process obstacle(trunk) refusal, got %+v", lastMsg.Content)
+			}
+			if !sawNotice {
+				t.Fatalf("expected turn-gap notice, got %+v", lastMsg.Content)
+			}
+			return native.TurnResponse{
+				ID:         "t3",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "rb-1", Name: "rebase_trunk", Input: json.RawMessage(`{}`)}},
+			}, nil
+		case 4:
+			// No second notice for the same target_sha, and rebase_trunk succeeded.
+			lastMsg := req.Messages[len(req.Messages)-1]
+			for _, b := range lastMsg.Content {
+				if b.Type == native.BlockText && strings.Contains(b.Text, "Trunk update:") {
+					t.Fatalf("unexpected duplicate turn-gap notice: %q", b.Text)
+				}
+				if b.Type == native.BlockToolResult && (b.IsError || !strings.Contains(b.Content, "rebased ok")) {
+					t.Fatalf("unexpected rebase_trunk result: %+v", b)
+				}
+			}
+			// Unrelated trunk check still parks.
+			return native.TurnResponse{
+				ID:         "t4",
+				StopReason: native.StopToolUse,
+				Content:    []native.ContentBlock{{Type: native.BlockToolUse, ID: "obs-2", Name: "obstacle", Input: json.RawMessage(`{"kind":"trunk","checks":"go-test-other","base":"` + baseSHA + `"}`)}},
+			}, nil
+		default:
+			t.Fatalf("unexpected turn %d", turnCount)
+			return native.TurnResponse{}, nil
+		}
+	}}
+
+	var out bytes.Buffer
+	code := native.Run(context.Background(), native.Config{
+		Backend:     "native",
+		Model:       "mock/test",
+		SessionID:   "33333333-3333-4333-8333-333333333333",
+		ArtifactDir: laneDir,
+		WorkDir:     workDir,
+		DurableDir:  durableDir,
+		BriefPath:   briefPath,
+		SessionMode: "new",
+	}, prov, noopExec{}, &out)
+	if code != native.ExitOK {
+		t.Fatalf("Run exit=%d, want 0", code)
+	}
+	logged, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logged), "lane-rebase") {
+		t.Fatalf("expected lane-rebase invocation, got %q", string(logged))
+	}
+	ack, ok, err := run.ReadTrunkGreenAck(durableDir)
+	if err != nil || !ok || ack.TargetSHA != target1 {
+		t.Fatalf("ack = (%+v, %v, %v), want target %s", ack, ok, err, target1)
+	}
+	offerRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-offer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(offerRaw), `"call_id":"obs-2"`) && !strings.Contains(string(offerRaw), `"call_id": "obs-2"`) {
+		t.Fatalf("expected obs-2 parked, got %s", offerRaw)
+	}
+}

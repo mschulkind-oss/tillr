@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 )
 
@@ -336,6 +337,26 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 		}
 		if len(toolCalls) == 0 {
 			if !pauseRequested(cfg.PauseRequestPath) {
+				if endingCfg.CallSuspends() && !endingCfg.ReadOnly && endingCfg.DurableDir != "" {
+					if notice, _ := run.CheckTurnGapTrunkGreen(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
+						_ = emit.emit(map[string]any{
+							"type":      "message_end",
+							"timestamp": nowMillis(),
+							"message": map[string]any{
+								"role":       "custom",
+								"customType": "trunk-green-notice",
+								"content":    notice,
+							},
+						})
+						if err := sess.AppendMessage(Message{
+							Role:    RoleUser,
+							Content: []ContentBlock{{Type: BlockText, Text: notice}},
+						}); err != nil {
+							return ExitFailed
+						}
+						continue
+					}
+				}
 				if nudge, ok := keepGoingNudge(endingCfg, stopReason, extractAssistantText(resp.Content), nudges, cfg.MaxKeepGoingNudges); ok {
 					nudges++
 					_ = emit.emit(map[string]any{
@@ -415,6 +436,8 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 					})
 					return ExitOK
 				}
+			} else if call.Name == toolRebaseTrunk && endingCfg.CallSuspends() && !endingCfg.ReadOnly {
+				resText, isErr = executeRebaseTrunkTool(ctx, endingCfg, call)
 			} else if executor == nil {
 				resText = fmt.Sprintf("unknown tool %q", call.Name)
 				isErr = true
@@ -446,6 +469,14 @@ func Run(ctx context.Context, cfg Config, provider Provider, executor ToolExecut
 				Type: BlockText,
 				Text: warn,
 			})
+		}
+		if endingCfg.CallSuspends() && !endingCfg.ReadOnly && endingCfg.DurableDir != "" {
+			if notice, _ := run.CheckTurnGapTrunkGreen(endingCfg.DurableDir, cfg.WorkDir, endingCfg.BaseSHA, toolRebaseTrunk); notice != "" {
+				results = append(results, ContentBlock{
+					Type: BlockText,
+					Text: notice,
+				})
+			}
 		}
 
 		if err := sess.AppendMessage(Message{

@@ -8,6 +8,7 @@ import test from 'node:test';
 import landTool, { executeLand } from '../land.ts';
 import noChangeTool, { executeNoChange } from '../no_change.ts';
 import obstacleTool, { executeObstacle } from '../obstacle.ts';
+import rebaseTrunkTool, { checkTurnGapTrunkGreen, executeRebaseTrunk } from '../rebase_trunk.ts';
 import surfaceWorkTool, { executeSurfaceWork } from '../surface_work.ts';
 import keepGoing from '../keep-going.ts';
 
@@ -272,7 +273,7 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   assert.equal(run(), footer);
   put('ending-capability', 'call-suspends\n');
   put('brief.md', brief.replace('## Report shape', '## Finishing'));
-  const chosen = footer.replace('## Report shape', '## Finishing').replace('--no-extensions', `-e\n${adapter}land.ts\n-e\n${adapter}obstacle.ts\n-e\n${adapter}surface_work.ts\n--no-extensions`);
+  const chosen = footer.replace('## Report shape', '## Finishing').replace('--no-extensions', `-e\n${adapter}land.ts\n-e\n${adapter}obstacle.ts\n-e\n${adapter}surface_work.ts\n-e\n${adapter}rebase_trunk.ts\n--no-extensions`);
   assert.equal(run(), chosen);
   put('landing-answer.json', JSON.stringify({ call_id: 'call', text: 'answer' }));
   put('session.jsonl', [JSON.stringify({ type: 'session', id: 's' }), JSON.stringify({ type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call' }] } })].join('\n') + '\n');
@@ -925,4 +926,100 @@ test('land and no_change resolve effective_base_sha from rebased-base.json', () 
   const landOffer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
   assert.equal(landOffer.base, effectiveBase);
   assert.equal(landOffer.commit, head);
+});
+
+test('pi turn-gap trunk-green notices, rebase_trunk tool, and obstacle trunk guard', async (t) => {
+  const laneDir = mkdtempSync(join(tmpdir(), 'pi-tg-'));
+  t.after(() => rmSync(laneDir, { recursive: true, force: true }));
+  const cwd = join(laneDir, 'worktree');
+  const durable = join(laneDir, 'scratch', 'run-1');
+  mkdirSync(cwd, { recursive: true });
+  mkdirSync(durable, { recursive: true });
+
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  const commit = (msg) => git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', msg);
+  git('init', '-q');
+  git('checkout', '-qb', 'main');
+  writeFileSync(join(cwd, 'a.txt'), 'base\n');
+  git('add', 'a.txt');
+  commit('base');
+  const baseSha = git('rev-parse', 'HEAD');
+
+  writeFileSync(join(cwd, 'a.txt'), 'trunk-fix\n');
+  git('add', 'a.txt');
+  commit('trunk-fix');
+  const targetSha = git('rev-parse', 'HEAD');
+
+  git('checkout', '-qb', 'lane-branch', baseSha);
+  writeFileSync(join(cwd, 'b.txt'), 'worker\n');
+  git('add', 'b.txt');
+  commit('worker');
+
+  // Absent trunk-green.json -> silent.
+  assert.equal(checkTurnGapTrunkGreen(durable, cwd, baseSha), undefined);
+
+  // state === "base-proved" -> silent, no ack, obstacle(trunk) still parks.
+  writeFileSync(join(laneDir, 'trunk-green.json'), JSON.stringify({
+    seq: 1,
+    state: 'base-proved',
+    staged_base_sha: baseSha,
+    target_sha: targetSha,
+  }));
+  assert.equal(checkTurnGapTrunkGreen(durable, cwd, baseSha), undefined);
+  assert.equal(existsSync(join(durable, 'trunk-green-ack.json')), false);
+
+  // state === "check-repaired-on-tip" -> one notice via turn_end hook, ack written, second turn_end silent.
+  writeFileSync(join(laneDir, 'trunk-green.json'), JSON.stringify({
+    seq: 2,
+    state: 'check-repaired-on-tip',
+    staged_base_sha: baseSha,
+    target_sha: targetSha,
+    repaired_checks: ['go-test-a'],
+  }));
+
+  const registeredTools = new Map();
+  const handlers = new Map();
+  rebaseTrunkTool({
+    registerTool: (def) => registeredTools.set(def.name, def),
+    on: (name, fn) => handlers.set(name, fn),
+  });
+  assert.ok(registeredTools.has('rebase_trunk'));
+  const turnEnd = handlers.get('turn_end');
+  assert.ok(turnEnd);
+
+  const prevDurable = process.env.YOLO_DURABLE_DIR;
+  const prevBase = process.env.TILLR_GOAL_BASE;
+  t.after(() => {
+    if (prevDurable === undefined) delete process.env.YOLO_DURABLE_DIR; else process.env.YOLO_DURABLE_DIR = prevDurable;
+    if (prevBase === undefined) delete process.env.TILLR_GOAL_BASE; else process.env.TILLR_GOAL_BASE = prevBase;
+  });
+  process.env.YOLO_DURABLE_DIR = durable;
+  process.env.TILLR_GOAL_BASE = baseSha;
+
+  const first = await turnEnd({ outcome: 'completed', entries: [] }, { cwd });
+  assert.equal(first.continue, true);
+  assert.equal(first.entries.length, 1);
+  assert.match(first.entries[0].content, /rebase_trunk/);
+  assert.equal(JSON.parse(readFileSync(join(durable, 'trunk-green-ack.json'), 'utf8')).target_sha, targetSha);
+
+  const second = await turnEnd({ outcome: 'completed', entries: [] }, { cwd });
+  assert.equal(second, undefined);
+
+  // obstacle(kind: "trunk") for cleared check returns immediately in-process without parking.
+  assert.throws(
+    () => executeObstacle('obs-1', { kind: 'trunk', checks: 'go-test-a', base: baseSha }, cwd, durable, baseSha, () => []),
+    /already cleared/,
+  );
+  assert.equal(existsSync(join(durable, 'landing-offer.json')), false);
+
+  // Unrelated check still parks.
+  const unrelatedPark = executeObstacle('obs-2', { kind: 'trunk', checks: 'go-test-other', base: baseSha }, cwd, durable, baseSha, () => []);
+  assert.equal(unrelatedPark.park, true);
+  unlinkSync(join(durable, 'landing-offer.json'));
+
+  // Calling rebase_trunk invokes tillr-run lane-rebase and advances rebased-base.json.
+  const rebaseRes = executeRebaseTrunk(cwd, durable, baseSha);
+  assert.notEqual(rebaseRes.isError, true);
+  const rb = JSON.parse(readFileSync(join(durable, 'rebased-base.json'), 'utf8'));
+  assert.equal(rb.effective_base_sha, targetSha);
 });

@@ -1,10 +1,12 @@
 package native
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,6 +20,7 @@ const (
 	toolObstacle    = "obstacle"
 	toolNoChange    = "no_change"
 	toolSurfaceWork = "surface_work"
+	toolRebaseTrunk = "rebase_trunk"
 
 	landingOfferFile  = "landing-offer.json"
 	landingAnswerFile = "landing-answer.json"
@@ -105,6 +108,11 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 			Description: "Offer the commit at HEAD for landing, suspending this run until the gate answers.",
 			InputSchema: json.RawMessage(`{"type":"object","properties":{"left_undone":{"type":"array","description":"Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.","items":{"type":"object","properties":{"quote":{"type":"string"},"criterion_id":{"type":"string"},"reason":{"type":"string","enum":["other-seat","tree-does-not-establish","tree-contradicts","ruling-forbids"]},"evidence":{"type":"string"}},"required":["reason","evidence"],"additionalProperties":false}},"outside_work":{"type":"array","description":"Optional list of outside-work defects discovered while working (surface-and-continue).","items":{"type":"object","properties":{"title":{"type":"string"},"words":{"type":"string"},"cause_key":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"seat":{"type":"string","enum":["build","design"]}},"required":["title","words"],"additionalProperties":false}}},"additionalProperties":false}`),
 		})
+		defs = append(defs, ToolDef{
+			Name:        toolRebaseTrunk,
+			Description: "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json and advance the recorded base via tillr-run lane-rebase.",
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"reconcile":{"type":"boolean","description":"Advance base to target_sha and materialize conflict markers onto target_sha if the rebase conflicts."}},"additionalProperties":false}`),
+		})
 	}
 	defs = append(defs, ToolDef{
 		Name:        toolObstacle,
@@ -155,6 +163,58 @@ func decodeToolInputMap(raw json.RawMessage) (map[string]any, error) {
 		m = map[string]any{}
 	}
 	return m, nil
+}
+
+func executeRebaseTrunkTool(ctx context.Context, ec endingConfig, call ContentBlock) (string, bool) {
+	input, err := decodeToolInputMap(call.Input)
+	if err != nil {
+		return err.Error(), true
+	}
+	bin := strings.TrimSpace(os.Getenv("TILLR_RUN_BIN"))
+	if bin == "" {
+		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
+			bin = exe
+		} else {
+			bin = "tillr-run"
+		}
+	}
+	cmdArgs := []string{"lane-rebase", "--json", "--worktree", ec.WorkDir, "--durable-dir", ec.DurableDir}
+	if strings.TrimSpace(ec.BaseSHA) != "" {
+		cmdArgs = append(cmdArgs, "--base", ec.BaseSHA)
+	}
+	if laneDir := run.ResolveLaneDir(ec.DurableDir, ec.WorkDir); laneDir != "" {
+		cmdArgs = append(cmdArgs, "--lane-dir", laneDir)
+	}
+	if reconcile, _ := input["reconcile"].(bool); reconcile {
+		cmdArgs = append(cmdArgs, "--reconcile")
+	}
+	cmd := exec.CommandContext(ctx, bin, cmdArgs...)
+	cmd.Dir = ec.WorkDir
+	var stdoutBuf, stderrBuf strings.Builder
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	runErr := cmd.Run()
+	outText := strings.TrimSpace(stdoutBuf.String())
+	errText := strings.TrimSpace(stderrBuf.String())
+	text := outText
+	if outText != "" {
+		var parsed map[string]any
+		if json.Unmarshal([]byte(outText), &parsed) == nil {
+			if msg, ok := parsed["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				text = strings.TrimSpace(msg)
+			}
+		}
+	}
+	if text == "" {
+		text = errText
+	}
+	if text == "" && runErr != nil {
+		text = runErr.Error()
+	}
+	if text == "" {
+		text = "Rebased onto trunk target."
+	}
+	return text, runErr != nil
 }
 
 // executeEndingTool validates and executes land, obstacle, or no_change.

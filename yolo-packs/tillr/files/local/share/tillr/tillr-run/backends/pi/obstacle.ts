@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { forkProblem, OBSTACLE_OPTIONAL, OBSTACLE_REQUIRED, queryOwedWakes, SEAT_NEEDS_ATTEMPT, writeAdapterFault } from "./keep-going.ts";
+import { checkObstacleTrunkGuard, readEffectiveBase } from "./rebase_trunk.ts";
 
 function readRecord(path: string) {
 	try {
@@ -82,9 +83,11 @@ export function defaultAttempted(cwd: string, base: string): boolean {
 export function executeObstacle(
 	callId: string, args: ObstacleArgs, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	attempted: () => boolean = () => defaultAttempted(cwd, base),
+	attempted?: () => boolean,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
+	const effectiveBase = readEffectiveBase(durable, base);
+	const didAttempt = attempted ?? (() => defaultAttempted(cwd, effectiveBase));
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The obstacle answer has no text.");
@@ -104,7 +107,11 @@ export function executeObstacle(
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 
 	const obstacle = validateObstacleArgs(args);
-	if (obstacle.kind === "seat" && !attempted()) {
+	if (obstacle.kind === "trunk") {
+		const guard = checkObstacleTrunkGuard(durable, cwd, base, obstacle.fields.CHECKS);
+		if (guard) throw new Error(guard);
+	}
+	if (obstacle.kind === "seat" && !didAttempt()) {
 		throw new Error(SEAT_NEEDS_ATTEMPT);
 	}
 	let wakes: string[];
@@ -118,7 +125,7 @@ export function executeObstacle(
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
-		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "obstacle", base, obstacle, transcript }) + "\n", { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "obstacle", base: effectiveBase, obstacle, transcript }) + "\n", { mode: 0o600, flag: "wx" });
 		renameSync(temp, path);
 	} finally {
 		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }

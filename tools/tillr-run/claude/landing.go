@@ -28,6 +28,7 @@ const (
 	obstacleTool    = "mcp__tillr__obstacle"
 	noChangeTool    = "mcp__tillr__no_change"
 	surfaceWorkTool = "mcp__tillr__surface_work"
+	rebaseTrunkTool = "mcp__tillr__rebase_trunk"
 	serverName      = "tillr"
 	tailWindow      = 1 << 20 // the window Claude Code scans for a deferred-tool marker
 
@@ -423,18 +424,19 @@ func RecordOpenLandingState(durable string, offer map[string]any) error {
 // EndingOfferRequest carries the inputs needed to validate and build a
 // landing-offer.json record for land, obstacle, no_change, or surface_work.
 type EndingOfferRequest struct {
-	Tool          string // "land", "obstacle", "no_change", or "surface_work"
-	LandLabel     string // display name for land in error messages (default "land")
-	CallID        string
-	CWD           string
-	Transcript    string
-	DurableDir    string
-	BaseSHA       string
-	BriefPath     string
-	AllowNoChange bool
-	Input         map[string]any
-	Answered      func(callID string) bool
-	Answer        map[string]any
+	Tool            string // "land", "obstacle", "no_change", or "surface_work"
+	LandLabel       string // display name for land in error messages (default "land")
+	RebaseToolLabel string // display name for rebase_trunk in error messages (default "rebase_trunk")
+	CallID          string
+	CWD             string
+	Transcript      string
+	DurableDir      string
+	BaseSHA         string
+	BriefPath       string
+	AllowNoChange   bool
+	Input           map[string]any
+	Answered        func(callID string) bool
+	Answer          map[string]any
 }
 
 // deliveredAsMessage says the adapter delivered the staged answer as the session's next
@@ -643,6 +645,17 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		parsed, err := validateObstacle(toolInput)
 		if err != nil {
 			return nil, err
+		}
+		if parsed["kind"] == "trunk" {
+			fields, _ := parsed["fields"].(map[string]string)
+			checks := fields["CHECKS"]
+			rebaseLabel := req.RebaseToolLabel
+			if rebaseLabel == "" {
+				rebaseLabel = "rebase_trunk"
+			}
+			if guard := run.CheckObstacleTrunkGuard(req.DurableDir, req.CWD, req.BaseSHA, checks, rebaseLabel); guard != "" {
+				return nil, &RefusalError{guard}
+			}
 		}
 		if parsed["kind"] == "seat" && head == effectiveBase {
 			dirty, err := dirtyPaths(req.CWD)
@@ -1162,15 +1175,16 @@ func buildEndingOffer(
 	}
 	toolInput, _ := event["tool_input"].(map[string]any)
 	return BuildEndingOffer(EndingOfferRequest{
-		Tool:          tool,
-		LandLabel:     landTool,
-		CallID:        callID,
-		CWD:           cwd,
-		Transcript:    transcript,
-		DurableDir:    durable,
-		BaseSHA:       base,
-		AllowNoChange: allowNoChange,
-		Input:         toolInput,
+		Tool:            tool,
+		LandLabel:       landTool,
+		RebaseToolLabel: rebaseTrunkTool,
+		CallID:          callID,
+		CWD:             cwd,
+		Transcript:      transcript,
+		DurableDir:      durable,
+		BaseSHA:         base,
+		AllowNoChange:   allowNoChange,
+		Input:           toolInput,
 		Answered: func(id string) bool {
 			return answered(transcript, id)
 		},
@@ -1503,6 +1517,16 @@ func prepare(durable, base, baseSettings, extraSettingsFile string) (map[string]
 			},
 		},
 	})
+	postList, _ := hooks["PostToolUse"].([]any)
+	hooks["PostToolUse"] = append(postList, map[string]any{
+		"matcher": "*",
+		"hooks": []any{
+			map[string]any{
+				"type":    "command",
+				"command": launch(append([]string{"post-tool-use"}, args...)...),
+			},
+		},
+	})
 	stopList, _ := hooks["Stop"].([]any)
 	hooks["Stop"] = append(stopList, map[string]any{
 		"hooks": []any{
@@ -1640,6 +1664,20 @@ func mcpTools(allowNoChange bool) []map[string]any {
 			},
 		})
 	}
+	items = append(items, map[string]any{
+		"name":        "rebase_trunk",
+		"description": "Rebase the lane worktree onto the authorized target commit in <lane>/trunk-green.json and advance the recorded base via tillr-run lane-rebase.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"reconcile": map[string]any{
+					"type":        "boolean",
+					"description": "Advance base to target_sha and materialize conflict markers onto target_sha if the rebase conflicts.",
+				},
+			},
+			"additionalProperties": false,
+		},
+	})
 	return items
 }
 
@@ -1757,7 +1795,69 @@ func writeFaultIfAlone(durable, kind, detail, callID, transcript, session string
 	return writeOffer(filepath.Join(durable, faultFile), record) == nil
 }
 
+func executeRebaseTrunkMCP(params map[string]any, durable, base string) map[string]any {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return map[string]any{
+			"content": []any{map[string]any{"type": "text", "text": err.Error()}},
+			"isError": true,
+		}
+	}
+	bin := strings.TrimSpace(os.Getenv("TILLR_RUN_BIN"))
+	if bin == "" {
+		if exe, exeErr := os.Executable(); exeErr == nil && exe != "" {
+			bin = exe
+		} else {
+			bin = "tillr-run"
+		}
+	}
+	cmdArgs := []string{"lane-rebase", "--json", "--worktree", cwd, "--durable-dir", durable}
+	if strings.TrimSpace(base) != "" {
+		cmdArgs = append(cmdArgs, "--base", base)
+	}
+	if laneDir := run.ResolveLaneDir(durable, cwd); laneDir != "" {
+		cmdArgs = append(cmdArgs, "--lane-dir", laneDir)
+	}
+	arguments, _ := params["arguments"].(map[string]any)
+	if reconcile, _ := arguments["reconcile"].(bool); reconcile {
+		cmdArgs = append(cmdArgs, "--reconcile")
+	}
+	cmd := exec.Command(bin, cmdArgs...)
+	cmd.Dir = cwd
+	var stdoutBuf, stderrBuf strings.Builder
+	cmd.Stdout = &stdoutBuf
+	cmd.Stderr = &stderrBuf
+	runErr := cmd.Run()
+	outText := strings.TrimSpace(stdoutBuf.String())
+	errText := strings.TrimSpace(stderrBuf.String())
+	text := outText
+	if outText != "" {
+		var parsed map[string]any
+		if json.Unmarshal([]byte(outText), &parsed) == nil {
+			if msg, ok := parsed["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				text = strings.TrimSpace(msg)
+			}
+		}
+	}
+	if text == "" {
+		text = errText
+	}
+	if text == "" && runErr != nil {
+		text = runErr.Error()
+	}
+	if text == "" {
+		text = "Rebased onto trunk target."
+	}
+	return map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": text}},
+		"isError": runErr != nil,
+	}
+}
+
 func callTool(params map[string]any, durable string) map[string]any {
+	if name := strField(params, "name"); name == "rebase_trunk" || name == rebaseTrunkTool {
+		return executeRebaseTrunkMCP(params, durable, os.Getenv("TILLR_GOAL_BASE"))
+	}
 	meta, _ := params["_meta"].(map[string]any)
 	callID := strField(meta, "claudecode/toolUseId")
 	answer, err := readRecord(filepath.Join(durable, "landing-answer.json"))
@@ -1926,22 +2026,22 @@ func parseLandingArgs(argv []string) (landingOptions, error) {
 		}
 	}
 	if len(positionals) == 0 {
-		return opts, errors.New("a subcommand is required: mcp, pre-tool-use, stop, held, prepare, answer")
+		return opts, errors.New("a subcommand is required: mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer")
 	}
 	opts.command = positionals[0]
 	opts.rest = positionals[1:]
 	switch opts.command {
-	case "mcp", "pre-tool-use", "stop", "held", "prepare", "answer":
+	case "mcp", "pre-tool-use", "post-tool-use", "stop", "held", "prepare", "answer":
 		return opts, nil
 	default:
-		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, stop, held, prepare, answer)", opts.command)
+		return opts, fmt.Errorf("invalid choice %q (choose from mcp, pre-tool-use, post-tool-use, stop, held, prepare, answer)", opts.command)
 	}
 }
 
 // RunLanding is the CLI entry point for `tillr-run claude-landing`.
 func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,stop,held,prepare,answer} [options]")
+		fmt.Fprintln(stdout, "usage: tillr-run claude-landing {mcp,pre-tool-use,post-tool-use,stop,held,prepare,answer} [options]")
 		return 0
 	}
 	opts, err := parseLandingArgs(args)
@@ -2032,6 +2132,36 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			out["permissionDecisionReason"] = reason
 		}
 		encoded, err := json.Marshal(map[string]any{"hookSpecificOutput": out})
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(encoded))
+		return 0
+	case "post-tool-use":
+		var event map[string]any
+		if err := json.NewDecoder(stdin).Decode(&event); err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		cwd := strField(event, "cwd")
+		if cwd == "" {
+			cwd, _ = os.Getwd()
+		}
+		notice, err := run.CheckTurnGapTrunkGreen(opts.durable, cwd, opts.base, rebaseTrunkTool)
+		if err != nil {
+			fmt.Fprintf(stderr, "landing: %v\n", err)
+			return 1
+		}
+		if notice == "" {
+			return 0
+		}
+		encoded, err := json.Marshal(map[string]any{
+			"hookSpecificOutput": map[string]any{
+				"hookEventName":     "PostToolUse",
+				"additionalContext": notice,
+			},
+		})
 		if err != nil {
 			fmt.Fprintf(stderr, "landing: %v\n", err)
 			return 1
