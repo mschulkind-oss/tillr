@@ -572,6 +572,11 @@ The following rules describe Git-landing, including its refusal names
   `0123456789abcdefghijklmnopqrstuvwxyz`, compared as strings;
   an empty rank sorts after every recorded priority. `--now` is optional and defaults
   to the wall clock.
+- **Class switches a non-terminal item between ordinary and express lanes.** `tillr item class`
+  updates `items.express` in place on any non-terminal item (`not-started`, `in-queue`, or
+  `blocked`), recording an `item.update` event with the actor and reason while preserving
+  the item's ID, rank, attempt history, criteria, and dependencies. Terminal items
+  (`landed`, `resolved-elsewhere`, `closed`) are refused cleanly.
 - **A mail delivery is acknowledged once, by a named session.** A second acknowledgement is
   a refusal and not a second row.
 
@@ -604,6 +609,7 @@ tillr-item show
 tillr-item decision list
 tillr-item sync
 tillr item rank --store .tillr/state.db --item item-042 --rank am
+tillr item class --store .tillr/state.db --id item-042 --express --why "promote to express"
 tillr item close --store .tillr/state.db --item item-042 --reason "not doing this" --by owner
 tillr item reopen --store .tillr/state.db --item item-042 --reason "wanted again" --by owner
 ```

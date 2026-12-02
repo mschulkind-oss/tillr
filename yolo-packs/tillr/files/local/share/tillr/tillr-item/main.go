@@ -99,6 +99,8 @@ func run(args []string) int {
 		env, code = requestFace(rest)
 	case "close", "reopen":
 		env, code = lifecycleFace(face, rest)
+	case "class":
+		env, code = classFace(rest)
 	case "decision":
 		env, code = decisionFace(rest)
 	case "mail":
@@ -644,6 +646,49 @@ func lifecycleFace(verb string, args []string) (record.Envelope, int) {
 			return item.CloseAs(ctx, tx, *id, *reason, *by, at, kind)
 		}
 		return item.Reopen(ctx, tx, *id, *reason, *by, at)
+	})
+}
+
+// classFace switches a non-terminal item between the ordinary and express lane pools.
+func classFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("class")
+	path := fs.String("store", "", "the store to write")
+	idFlag := fs.String("id", "", "the item whose lane class changes")
+	itemFlag := fs.String("item", "", "alias for --id")
+	express := fs.Bool("express", false, "move the item to the express lane pool")
+	ordinary := fs.Bool("ordinary", false, "move the item to the ordinary lane pool")
+	why := fs.String("why", "", "why the item's lane class changes (required)")
+	by := fs.String("by", "owner", "the actor changing the lane class")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	id := *idFlag
+	if *itemFlag != "" {
+		if id != "" && id != *itemFlag {
+			return record.Envelope{}, fail(item.Usagef("class: --id %q and --item %q disagree", id, *itemFlag))
+		}
+		id = *itemFlag
+	}
+	if *express == *ordinary {
+		return record.Envelope{}, fail(item.Usagef("class needs exactly one of --express or --ordinary"))
+	}
+	if *path == "" || id == "" || strings.TrimSpace(*why) == "" {
+		return record.Envelope{}, fail(item.Usagef("class needs --store <path>, --id <id> (or --item <id>), --express|--ordinary, and --why <text>"))
+	}
+	if strings.TrimSpace(*by) == "" {
+		return record.Envelope{}, fail(item.Usagef("class needs a non-empty --by <who>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.SetClass(ctx, tx, id, *express, *why, *by, at)
 	})
 }
 
@@ -1261,7 +1306,7 @@ func outsideWorkDismissFace(args []string) (record.Envelope, int) {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

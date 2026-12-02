@@ -156,6 +156,40 @@ func Reopen(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Ti
 	return recordLifecycle(tx, p, at, "reopen", reason, by)
 }
 
+// SetClass switches a non-terminal item between ordinary and express lanes in place,
+// preserving its ID, rank, attempt history, criteria, and dependencies, and records an
+// item.update event carrying the actor and reason.
+func SetClass(ctx context.Context, tx *store.Tx, id string, express bool, why, by string, at time.Time) (record.Envelope, error) {
+	if strings.TrimSpace(id) == "" {
+		return record.Envelope{}, Usagef("tillr item class needs an item id")
+	}
+	if strings.TrimSpace(why) == "" {
+		return record.Envelope{}, Usagef("tillr item class needs a non-empty --why <text>")
+	}
+	if strings.TrimSpace(by) == "" {
+		return record.Envelope{}, Usagef("tillr item class needs --by <who>")
+	}
+	p, storedAt, err := readStoredItem(tx.Reader(), id)
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	d, err := itemDefinition(tx.Reader())
+	if err != nil {
+		return record.Envelope{}, err
+	}
+	if d.IsFinished(p.State) || p.State == d.Closed || p.State == "abandoned" || p.State == "deleted" {
+		return record.Envelope{}, Rejectionf("state-terminal", id, "item %q is %q; terminal items cannot change lane class", id, p.State)
+	}
+	if p.Express == express {
+		return envelopeOf(RecordKind, "item-"+id, storedAt, p)
+	}
+	if _, err := tx.Exec(`UPDATE items SET express = ?, updated_at = ? WHERE item_id = ?`, express, at.UnixMilli(), id); err != nil {
+		return record.Envelope{}, Internalf("updating item class: %v", err)
+	}
+	p.Express = express
+	return recordLifecycle(tx, p, at, "class", why, by)
+}
+
 func terminalRejection(id, state string) error {
 	return Rejectionf("state-terminal", id, "item %q is %q; raw writes cannot change a finished item", id, state)
 }
