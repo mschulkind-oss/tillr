@@ -61,6 +61,27 @@ total throughput: keep lanes busy and avoid global serialization or unnecessary 
 *Enforced by:* `.tillr.toml` (`[lanes] express`), saved `ordinary_lanes` scale target in the
 store, and operator convention.
 
+### 1.5 Direct-fix threshold and debt-mode triage
+*Settled 2026-12-02.* The default rule (*"file a queue item instead of hand-fixing"*) applies
+when the drain is healthy. When the drain's own machinery is jammed or deep in debt, apply two
+rules:
+
+- **Direct-fix threshold:** The whale fixes directly on `main` (with a failing-first regression
+  test, `just pack-sync`, and `just tillr-roll`) instead of filing and waiting when **all three**
+  hold:
+  1. The bug is actively jamming the drain's own feedback loop (livelock, broken self-roll,
+     settlement loop, stuck trunk fixer, or alert storm waking the whale).
+  2. The fix is small and locally verifiable (targeted test passes in under 30 seconds).
+  3. Queuing it would burn more time or noise than fixing it directly.
+  Everything else (features, multi-file refactors, design work, non-blocking bugs) goes through
+  the queue.
+- **Debt-mode triage:** When the queue is already deep in debt, link alerts and failures to the
+  existing structural item for that failure class instead of piling on narrow symptom tickets.
+  File a new item only for a genuinely new root-cause class. If the whale has to direct-fix the
+  same class of machinery bug twice, stop patching symptoms and prioritize the structural fix.
+
+*Enforced by:* operator convention.
+
 ---
 
 ## 2. Queue, roadmap, and documents
