@@ -660,8 +660,11 @@ Last because it changes how tillr is delivered and nothing about what it does.
 73. [Workflow gaps on a store that does not land](../design/tillr-non-landing-workflow-gaps.md):
     after the consuming-pipeline entry and charter kinds because its non-landing evaluator,
     precondition skip, dead-run release hook and plain-directory boundary check extend
-    non-landing charter workflows, and ahead of host installation packaging. Unconditional core
-    slices proceed while stage-skip and release-hook rulings hold the rest.
+    non-landing charter workflows, and ahead of host installation packaging. Built across all
+    five core slices (`t1`, `t2`, `P6`, `t4`, `t5`: `d201bd2a`, `32fa0950`, `d6454051`,
+    `235367f2`, `572a8d18`) under Option A of
+    [`OQ-NLW1`](../design/tillr-non-landing-workflow-gaps.md#OQ-NLW1) and
+    [`OQ-NLW2`](../design/tillr-non-landing-workflow-gaps.md#OQ-NLW2).
 
 74. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
     after the utility-contract and consumer-boundary designs and ahead of host installation

@@ -1,10 +1,10 @@
 ---
 title: "What a non-landing workflow still lacks — build plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
 updated: 2026-12-02
 planning-actions: none
-summary: "Build tasks for tillr-non-landing-workflow-gaps.md: P6 (shared /proc liveness and interrupted tillr run status) landed in d6454051; Tasks t1 (plain-directory boundary check), t2 (digest-bound evaluator_slot before complete-item), t4 (charter release-run hook, OQ-NLW2 Option A), and t5 (skippable command preconditions and optional inputs, OQ-NLW1 Option A) all carry zero open-question holds."
+summary: "Build tasks for tillr-non-landing-workflow-gaps.md: all five core items have landed on HEAD under Option A of OQ-NLW1 and OQ-NLW2 — P6 (d6454051), t1 (d201bd2a), t2 (32fa0950), t4 (235367f2), and t5 (572a8d18)."
 depends-on:
   - tillr-non-landing-workflow-gaps.md
 vantage:
@@ -20,29 +20,27 @@ Companion execution plan for
 [`OQ-NLW1`](./tillr-non-landing-workflow-gaps.md#OQ-NLW1),
 [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2)).
 
-**Design stamped at:** `5997d761d7eff4858b039ea8d0cdd6a24ecdcfc4`
+**Design stamped at:** `f24636985f224a8f01c5bf729579102cd3437005`
 
 ---
 
 ## Ground truth on `HEAD`
 
-Verified against `HEAD` on 2026-12-02:
+Verified against `HEAD` (`32fa09505cd1`) on 2026-12-02 — all five core build items have landed:
 
-1. **Gap 4 — Plain-directory boundary brackets (`t1`, unheld):**
-   - `Loop.snapshot` in [`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go) returns `nil, nil` immediately when `l.nonLanding` is true because `TakeBoundary` in [`tools/tillr-drain/internal/boundary/boundary.go`](../../tools/tillr-drain/internal/boundary/boundary.go) shells out to `git`.
-   - Per-node `read_only` and `write_scope` checks in `settleNodeFormat` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), `settleHookGroup` ([`tools/tillr-drain/drain/hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)), and `judgeCandidate` ([`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go)) are skipped behind `if !l.nonLanding`.
-   - `stagePlain` (`PlainDir = "work"` in [`tools/tillr-drain/drain/plain_stage.go`](../../tools/tillr-drain/drain/plain_stage.go)) stages `<lane-root>/<lane-id>/work` (where `<lane-id>` is `<item-id>` under `ItemWorktrees: true` in [`tools/tillr-drain/main.go`](../../tools/tillr-drain/main.go)) and writes `brief.md`, `session-id`, `ending_capability`, and `brace_literals` in `<lane-dir>/` (or `<lane-dir>/nodes/<run-id>/` for isolated parallel runs), while `run.ScratchDir` ([`tools/tillr-run/run/exec.go`](../../tools/tillr-run/run/exec.go)) writes per-run scratch in `<lane-dir>/scratch/<run-id>/` (with legacy `<lane-dir>/durable/<run-id>/`).
-2. **Gap 1 — Digest-bound `exit.evaluator_slot` before `complete-item` (`t2`, unheld):**
-   - `Plan` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) refuses `evaluatorSlot(w) != ""` when `def.Completes != "landing"` with `workflow-evaluator-requires-landing` (tested by subtest `"evaluator-refused"` of `TestHookCompletionCommandWorkflowDirectoryAndEnvironment` in [`tools/tillr-drain/drain/hook_completion_test.go`](../../tools/tillr-drain/drain/hook_completion_test.go)).
-   - `evaluatorCandidate` in [`tools/tillr-drain/drain/workflow_evaluator.go`](../../tools/tillr-drain/drain/workflow_evaluator.go) calls `revParse(..., "HEAD")`, and `CheckJudge` / `checkEvaluator` in [`tools/tillr-item/item/judge.go`](../../tools/tillr-item/item/judge.go) and [`tools/tillr-item/item/evaluator.go`](../../tools/tillr-item/item/evaluator.go) require `evaluated_head` and `evaluated_tree` to be Git SHAs.
-   - [`tools/tillr/examples/recorded-verdict/hook.go`](../../tools/tillr/examples/recorded-verdict/hook.go) and [`hook.sh`](../../tools/tillr/examples/recorded-verdict/hook.sh) currently stamp `actor_kind: "mechanical"` verdicts directly because non-landing workflows cannot run `evaluator_slot`.
-3. **Gap 3 — Dead-run liveness (`P6`, built in `d6454051`) and charter `release-run` hook (`t4`, unheld after [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2) Option A):**
-   - Core Build Item 3 (`P6`: moving `/proc` liveness scanning into [`tools/tillr-run/run/liveness.go`](../../tools/tillr-run/run/liveness.go) so `tillr-run status` reports `interrupted` without a running drain) landed in `d6454051`, so `t4` no longer waits on `item-tillr-separable-parts-s5`.
-   - `knownHooks` in [`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go) and `checkHooks` / `hookFlags` in [`tools/tillr-drain/drain/hooks.go`](../../tools/tillr-drain/drain/hooks.go) do not yet include `release-run`, and `reapDeadAndExpired` in [`tools/tillr-drain/drain/worktree_collect.go`](../../tools/tillr-drain/drain/worktree_collect.go) frees reaped lanes before external leases can be released.
-   - [`OQ-NLW2`](./tillr-non-landing-workflow-gaps.md#OQ-NLW2) settled on Option A under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) (designer's decision; owner may overturn), so `t4` carries `Waits on questions: none`.
-4. **Gap 2 — Skippable command preconditions and optional inputs (`t5`, unheld after [`OQ-NLW1`](./tillr-non-landing-workflow-gaps.md#OQ-NLW1) Option A):**
-   - `DecodeWorkflow` in [`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go) restricts `when_outcome` to `"pass"`, `"fail"`, or `""`, and `settleNodeFormat` in [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) marks any command exit code outside `0` and `1` (including `77`) as `"fault"`.
-   - [`OQ-NLW1`](./tillr-non-landing-workflow-gaps.md#OQ-NLW1) settled on Option A under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) (designer's decision; owner may overturn), so `t5` carries `Waits on questions: none`.
+1. **Gap 4 — Plain-directory boundary brackets (`t1`, built in `d201bd2a`):**
+   - `TakePlainBoundary` (`tools/tillr-drain/internal/boundary/plain.go`, bridged in `tools/tillr-drain/drain/boundary_bridge.go` and exposed on `tillr-drain boundary snapshot --plain` and `tillr-drain boundary check --plain` in `tools/tillr-drain/boundary.go`) walks `<root>` and watched `<lane-root>` trees with `os.Lstat` + `os.Readlink` + SHA-256 and fails closed on read or bound errors.
+   - `Loop.snapshot` ([`tools/tillr-drain/drain/loop.go`](../../tools/tillr-drain/drain/loop.go)) writes and compares `boundary.before.json` and `boundary.after.json` on non-landing runs; `settleNodeFormat` ([`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go)), `settleHookGroup` ([`tools/tillr-drain/drain/hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)), and `judgeCandidate` ([`tools/tillr-drain/drain/judge.go`](../../tools/tillr-drain/drain/judge.go)) enforce per-node `"read_only"` restoration and `"write"` `write_scope` / symlink-escape checks (tested in `tools/tillr-drain/internal/boundary/plain_test.go`, `tools/tillr-drain/drain/plain_boundary_test.go`, and `tools/tillr-drain/boundary_plain_test.go`).
+2. **Gap 1 — Digest-bound `exit.evaluator_slot` before `complete-item` (`t2`, built in `32fa0950`):**
+   - `Plan` ([`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go)) accepts `exit.evaluator_slot` on `completes: "hook"` charters; `evaluatorCandidate` ([`tools/tillr-drain/drain/workflow_evaluator.go`](../../tools/tillr-drain/drain/workflow_evaluator.go)) computes canonical `evaluated_digest` over accepted `node_artifacts` and `<lane>/<working_dir>` entries; and `CheckJudge` / `checkEvaluator` ([`tools/tillr-item/item/judge.go`](../../tools/tillr-item/item/judge.go), [`evaluator.go`](../../tools/tillr-item/item/evaluator.go), [`verdict.go`](../../tools/tillr-item/item/verdict.go)) validate `evaluated_digest`, `artifact:` / `work:` locators, and producer/judge independence.
+   - `settleEvaluator` short-circuits `not-done`, `blocked`, and `defective` before `complete-item`, and `settleHook` ([`tools/tillr-drain/drain/hook_completion.go`](../../tools/tillr-drain/drain/hook_completion.go)) records checked `done` verdicts atomically only when `complete-item` exits `0` (tested in `tools/tillr-item/item/evaluator_test.go` and `tools/tillr-drain/drain/hook_completion_test.go`).
+3. **Gap 3 — Dead-run liveness (`P6`, built in `d6454051`) and charter `release-run` hook (`t4`, built in `235367f2`):**
+   - Core Build Item 3 (`P6`: moving `/proc` liveness scanning into [`tools/tillr-run/run/liveness.go`](../../tools/tillr-run/run/liveness.go) so `tillr-run status` reports `interrupted` without a running drain) landed in `d6454051`.
+   - `"release-run"` is registered in `knownHooks` ([`tools/tillr/definition/definition.go`](../../tools/tillr/definition/definition.go)) and [`tools/tillr/definition/README.md`](../../tools/tillr/definition/README.md), `drain.run-released` is registered in [`tools/tillr/eventcontract/contract.json`](../../tools/tillr/eventcontract/contract.json), and `tillr-drain` invokes `release-run` synchronously before lane reclamation or retry, holding as `run-release-failed` on failure (`tools/tillr-drain/drain/hooks.go`, `worktree_collect.go`, `retries.go`, `holdrules/holdrules.go`; tested in `tools/tillr-drain/drain/release_run_test.go` and `tools/tillr-view/waiting_fault_test.go`).
+4. **Gap 2 — Skippable command preconditions and optional inputs (`t5`, built in `572a8d18`):**
+   - `DecodeWorkflow` and `workflow_check.go` ([`tools/tillr-drain/workflow/workflow.go`](../../tools/tillr-drain/workflow/workflow.go), [`workflow_check.go`](../../tools/tillr-drain/workflow/workflow_check.go)) support `"skippable": true`, stage `"precondition"`, `when_outcome: "skip"`, and object-form `"optional": true` consumer inputs.
+   - `tools/tillr-drain/drain/workflow.go`, `workflow_order.go`, `node_outputs.go`, and `node_brief.go` handle exit `77` (`'skipped'`) with zero agent launch on `precondition` skip, ordering-edge pass-through, optional-input omission, and `requires_nodes` pass-on-skip vs hold-on-fail (tested in `tools/tillr-drain/workflow/workflow_test.go`, `tools/tillr-drain/drain/command_loop_test.go`, and `tools/tillr-view/item_nodes_test.go`).
+   - Remaining tasks: none.
 
 ---
 
@@ -112,3 +110,9 @@ Implement [`D-NLW2`](./tillr-non-landing-workflow-gaps.md#D-NLW2) ([Section 4.3]
   - **c2:** Update [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) and [`tools/tillr-drain/drain/workflow_order.go`](../../tools/tillr-drain/drain/workflow_order.go) so exit `77` on a `"skippable": true` command or stage `precondition` records `node_runs.outcome = 'skipped'` (with zero agent launch on `precondition` skip, while exit `77` without `"skippable": true` still faults), plain ordering edges pass across `'skipped'`, and stages whose incoming `when_outcome` edges are all eliminated transition immediately to `'skipped'`.
   - **c3:** Update [`tools/tillr-drain/drain/node_outputs.go`](../../tools/tillr-drain/drain/node_outputs.go), [`tools/tillr-drain/drain/node_brief.go`](../../tools/tillr-drain/drain/node_brief.go), [`tools/tillr-drain/drain/workflow_exit.go`](../../tools/tillr-drain/drain/workflow_exit.go), and [`tools/tillr-view/item_nodes.go`](../../tools/tillr-view/item_nodes.go) so `"optional": true` inputs omit missing paths cleanly and render `<port>: skipped (producer <node> precondition false)` when the producer was `'skipped'`, `requires_nodes` accepts `'skipped'` only on statically skippable stages while still holding on `'failed'`, and Observatory displays `'skipped'` node outcomes distinctly.
   - **c4:** Add schema and loop tests in [`tools/tillr-drain/workflow/workflow_test.go`](../../tools/tillr-drain/workflow/workflow_test.go) and [`tools/tillr-drain/drain/command_loop_test.go`](../../tools/tillr-drain/drain/command_loop_test.go) covering `skippable` and `precondition` exit `77` vs unopted `77` fault, `A -> B -> C` skip propagation and `"optional": true` briefs, `requires_nodes` pass-on-skip vs hold-on-fail, and `evaluator_slot` rejection of `skippable`/`precondition`; run `just format` and `just pack-sync`.
+
+---
+
+## Reconciliation record
+
+- **2026-12-02 (stage `BUILT` settlement, `32fa09505cd1`):** Verified all five core items landed on `HEAD` — `t1` (`d201bd2a`), `t2` (`32fa0950`), `P6` (`d6454051`), `t4` (`235367f2`), and `t5` (`572a8d18`). Advanced both [`tillr-non-landing-workflow-gaps.md`](./tillr-non-landing-workflow-gaps.md) and this companion plan to `stage: BUILT`, updated the build-items table and Decision Ledger `Built` column, and restamped the plan to `f24636985f224a8f01c5bf729579102cd3437005`.
