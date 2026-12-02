@@ -2242,7 +2242,7 @@ func TestDocumentsDesignWorkflowPromptsRequireRoadmapLinkWithoutPriority(t *test
 			}
 			found = true
 			lower := strings.ToLower(s.Prompt)
-			for _, want := range []string{"roadmap", "same change", "icebox", "priority"} {
+			for _, want := range []string{"roadmap", "same change", "active section", "never place a design in the roadmap's icebox"} {
 				if !strings.Contains(lower, want) {
 					t.Errorf("%s stage %s prompt missing %q: %s", tc.file, tc.stageID, want, s.Prompt)
 				}
