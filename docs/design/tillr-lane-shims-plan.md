@@ -5,18 +5,18 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-lane-shims.md
-summary: "Companion implementation plan for tillr-lane-shims.md: dispatches six independent build tasks immediately across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain while holding only the final judge bypass-weighing task on OQ-LS5."
+summary: "Companion implementation plan for tillr-lane-shims.md: tasks t1–t5 are built on df35b7da94ec across tillr-run, tillr-gate, tillr-trace, tillr-view, and tillr-drain; t6 (judge-brief bypass delivery) remains unheld while t7 waits on OQ-LS5."
 ---
 
 # Preventative shell shims and run boundaries for tillr lane workers — implementation plan
 
 **Design:** [`tillr-lane-shims.md`](./tillr-lane-shims.md)
-**Design stamped at:** `4ad9fdde111994f7611adb7e249e91b291200917`
-**Tree surveyed at:** `b54074b7fd4e` (2026-11-28)
+**Design stamped at:** `ed722456eaf60fffd6aed6cd9fb0ae474b600b0e`
+**Tree surveyed at:** `b14533812e49` (2026-12-02)
 
 ## Ground truth and integration traps on `HEAD`
 
-Four owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS4`](./tillr-lane-shims.md#OQ-LS4)) and twelve designer engineering decisions (`D-LS1`–`D-LS12` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, and delivery of recorded bypasses into the landing judge's brief. Only [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5) (how the landing judge weighs a recorded bypass) remains open with the owner, gating Task `t7` below while Tasks `t1`–`t6` build immediately.
+Four owner rulings ([`OQ-LS1`](./tillr-lane-shims.md#OQ-LS1)–[`OQ-LS4`](./tillr-lane-shims.md#OQ-LS4)) and twelve designer engineering decisions (`D-LS1`–`D-LS12` in [`tillr-lane-shims.md`](./tillr-lane-shims.md#decision-ledger), any of which the owner may overturn) settle the shim framework, command rules, per-run Linux namespace isolation, refusal/bypass trace surfaces, and delivery of recorded bypasses into the landing judge's brief. Tasks `t1`–`t5` are built on `df35b7da94ec` ([`tools/tillr-run/shims/`](../../tools/tillr-run/shims/), [`tools/tillr-run/run/lane_shims.go`](../../tools/tillr-run/run/lane_shims.go), [`tools/tillr-gate/shards/suitegrant.go`](../../tools/tillr-gate/shards/suitegrant.go), [`tools/tillr-run/run/lane_confine.go`](../../tools/tillr-run/run/lane_confine.go), [`tools/tillr-drain/internal/boundary/authority_refs.go`](../../tools/tillr-drain/internal/boundary/authority_refs.go), [`tools/tillr-trace/shim.go`](../../tools/tillr-trace/shim.go), and [`ShimRefusalsPanel.tsx`](../../tools/tillr-view/web/src/components/ShimRefusalsPanel.tsx)). Two tasks remain unbuilt: `t6` (unheld; `rg -n 'Recorded shim bypasses' tools/tillr-drain/` returns nothing) and `t7` (held on [`OQ-LS5`](./tillr-lane-shims.md#OQ-LS5), how the landing judge weighs a recorded bypass).
 
 Key codebase seams and invariants to preserve across tasks:
 
