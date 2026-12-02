@@ -228,7 +228,10 @@ Third by rule 2: each of these is a place where a red check costs more than the 
 14. [Skipping test work whose result is proved unchanged](../design/gate-test-caching.md):
     after gate test capacity and ahead of per-test flaky judgment because its content-keyed input
     digests and read sandboxing are the substrate that cross-commit test skipping and flaky-test
-    fingerprinting build on. The build waits on the owner's soundness and caching rulings.
+    fingerprinting build on. Foundation tasks `gc1`–`gc3` are built on `main`; tasks `gc4`–`gc7`
+    in the [companion plan](../design/gate-test-caching-plan.md) wait on zero open questions after
+    [`OQ-GC1`](../design/gate-test-caching.md#OQ-GC1)–[`OQ-GC5`](../design/gate-test-caching.md#OQ-GC5)
+    settled on Option A under the open-question gate.
 
 15. [Judging flaky tests one test at a time in the trunk proof](../design/trunk-proof-per-test-flaky-judgment.md):
     after moving-trunk repair and test caching, which it depends on, and ahead of landing velocity
