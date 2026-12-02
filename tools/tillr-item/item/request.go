@@ -54,21 +54,23 @@ type RequestFiling struct {
 	IntakeSource string
 	// SeatExplicit is true when the filer named the seat (--seat) rather than taking
 	// the build default.
-	SeatExplicit bool
-	Workflow     string
-	Paths        []string
-	DenyList     DenyList
-	Criteria     []string
-	BlockedBy    []string
-	AfterItems   []string
-	Alerts       []string
-	FiledBy      string
-	DedupKey     string
-	Ordinary     bool
-	Exclusive    bool
-	Destination  Destination
-	At           time.Time
-	By, Via      string
+	SeatExplicit    bool
+	Workflow        string
+	Paths           []string
+	DenyList        DenyList
+	Criteria        []string
+	BlockedBy       []string
+	AfterItems      []string
+	Alerts          []string
+	FiledBy         string
+	DedupKey        string
+	Ordinary        bool
+	Exclusive       bool
+	DueAt           *int64
+	RecurIntervalMs *int64
+	Destination     Destination
+	At              time.Time
+	By, Via         string
 }
 
 // RequestWorkflowCheck reads the named workflow from the repository (falling back to the
@@ -115,6 +117,12 @@ func requestInputHash(f RequestFiling) string {
 	}
 	if f.Exclusive {
 		fields = append(fields, "exclusive")
+	}
+	if f.DueAt != nil {
+		fields = append(fields, "due_at", *f.DueAt)
+	}
+	if f.RecurIntervalMs != nil {
+		fields = append(fields, "recur_interval_ms", *f.RecurIntervalMs)
 	}
 	raw, _ := json.Marshal(fields)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
@@ -360,7 +368,8 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	payload := itemPayload{
 		ItemID: id, Title: f.Title, State: "in-queue", Seat: f.Seat, Workflow: f.Workflow,
-		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, After: f.AfterItems, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive, Criteria: criteria,
+		AllowedPaths: f.Paths, BlockedBy: f.BlockedBy, After: f.AfterItems, Express: !f.Ordinary && !f.Exclusive, Exclusive: f.Exclusive,
+		DueAt: f.DueAt, RecurIntervalMs: f.RecurIntervalMs, Criteria: criteria,
 	}
 	env, err := envelopeOf(RecordKind, id, f.At, payload)
 	if err != nil {
@@ -370,7 +379,7 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	if intakeSource == "" {
 		intakeSource = IntakeSourceRequest
 	}
-	if _, err := ApplyFiledWithSource(ctx, tx, env, f.FiledBy, intakeSource); err != nil {
+	if _, err := ApplyWithReceipt(ctx, tx, env, MoveReceipt{FiledBy: f.FiledBy, By: f.By, IntakeSource: intakeSource}); err != nil {
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(`INSERT INTO request_words(item_id, words_hash, words, input_hash, filed_by, dedup_key, seat_explicit) VALUES(?,?,?,?,?,?,?)`, id, hash, f.Words, input, f.FiledBy, f.DedupKey, f.SeatExplicit); err != nil {
@@ -404,6 +413,12 @@ func insertRequest(ctx context.Context, tx *store.Tx, f RequestFiling, id, hash,
 	}
 	if len(f.Alerts) > 0 {
 		answer["linked_alerts"] = f.Alerts
+	}
+	if f.DueAt != nil {
+		answer["due_at"] = *f.DueAt
+	}
+	if f.RecurIntervalMs != nil {
+		answer["recur_interval_ms"] = *f.RecurIntervalMs
 	}
 	return envelopeOf("item.request", id, f.At, answer)
 }

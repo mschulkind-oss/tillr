@@ -52,6 +52,8 @@ func requestFace(args []string) (record.Envelope, int) {
 	filedBy := fs.String("filed-by", "", "provenance actor filing the request (e.g. tillr-triage); defaults to --by")
 	dedupKey := fs.String("dedup-key", "", "idempotence key (<rule_id>:<cause_key>) to deduplicate open requests for one cause")
 	via := fs.String("via", "cli", "face filing the request")
+	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or relative +duration such as +7d)")
+	every := fs.String("every", "", "recurrence interval (e.g. 7d, 36h)")
 	now := fs.String("now", "", "injected RFC 3339 clock")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
@@ -80,6 +82,22 @@ func requestFace(args []string) (record.Envelope, int) {
 			return record.Envelope{}, fail(item.Usagef("invalid --now: %v", err))
 		}
 	}
+	var dueAt *int64
+	if *due != "" {
+		ms, err := item.ParseDue(*due, at)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("invalid --due: %v", err))
+		}
+		dueAt = &ms
+	}
+	var recurMs *int64
+	if *every != "" {
+		ms, err := item.ParseScheduleDurationMs(*every)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("invalid --every: %v", err))
+		}
+		recurMs = &ms
+	}
 	words, err := io.ReadAll(io.LimitReader(os.Stdin, item.MaxIdeaWords+1))
 	if err != nil {
 		return record.Envelope{}, fail(err)
@@ -95,7 +113,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if len(paths) > 0 {
 		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

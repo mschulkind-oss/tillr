@@ -70,6 +70,8 @@ func run(args []string) int {
 		env, code = rankFace(rest)
 	case "dep":
 		env, code = depFace(rest)
+	case "schedule":
+		env, code = scheduleFace(rest)
 	case "wait-question":
 		env, code = waitQuestionFace(rest)
 	case "sync":
@@ -203,6 +205,61 @@ func rankFace(args []string) (record.Envelope, int) {
 	}
 	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
 		return item.SetRank(ctx, tx, *id, *rank, at)
+	})
+}
+
+// scheduleFace sets, pushes out, or clears due_at and recur_interval_ms on an existing item.
+func scheduleFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("schedule")
+	path := fs.String("store", "", "the store to write")
+	id := fs.String("item", "", "the item whose schedule changes")
+	due := fs.String("due", "", "due instant (RFC 3339 / ISO-8601 or +duration), or empty to clear")
+	every := fs.String("every", "", "recurrence interval (e.g. 7d, 36h), or empty to clear")
+	by := fs.String("by", "", "the actor authorizing the schedule change (owner or whale)")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: wall clock)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	var hasDue, hasEvery bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "due":
+			hasDue = true
+		case "every":
+			hasEvery = true
+		}
+	})
+	if *path == "" || *id == "" || (!hasDue && !hasEvery) {
+		return record.Envelope{}, fail(item.Usagef("schedule needs --store <path>, --item <id>, and at least one of --due <when>|\"\" or --every <duration>|\"\""))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		parsed, err := time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+		at = parsed.UTC()
+	}
+	update := item.ScheduleUpdate{
+		SetDueAt:           hasDue,
+		SetRecurIntervalMs: hasEvery,
+	}
+	if hasDue && *due != "" {
+		ms, err := item.ParseDue(*due, at)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("invalid --due: %v", err))
+		}
+		update.DueAt = &ms
+	}
+	if hasEvery && *every != "" {
+		ms, err := item.ParseScheduleDurationMs(*every)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("invalid --every: %v", err))
+		}
+		update.RecurIntervalMs = &ms
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		return item.SetSchedule(ctx, tx, *id, update, *by, at)
 	})
 }
 
@@ -1180,7 +1237,7 @@ func outsideWorkDismissFace(args []string) (record.Envelope, int) {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

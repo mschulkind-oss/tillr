@@ -9,6 +9,10 @@ import (
 
 // SchemaVersion is the schema this package migrates a store to.
 //
+// Version 7 adds nullable due_at and recur_interval_ms integer millisecond columns to
+// items (scheduled-tasks.md §8). Older stores migrate additively via addMissingColumns,
+// leaving existing items with NULL due_at (due now) and NULL recur_interval_ms.
+//
 // Version 6 replaces timed judge grants with persisted evaluator steps.
 //
 // It was 5 because the item record gained rank — the queue's order, which the drain's
@@ -35,7 +39,7 @@ import (
 // first write-open and recorded as 2 by that same transaction; the version tells the
 // faces that never migrate the truth, and the hook is what makes such a store
 // writable.
-const SchemaVersion = 6
+const SchemaVersion = 7
 
 // MetaDDL is the store's own administration: the meta rows a store is described by
 // and the record of which migrations have been applied.

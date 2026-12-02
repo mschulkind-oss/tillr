@@ -24,10 +24,9 @@ func TestTheFourContractPiecesArePresent(t *testing.T) {
 		t.Fatalf("the supported record version is %d", record.SupportedVersion)
 	}
 	// The number is pinned so a schema change is announced rather than absorbed: it is
-	// 6 because evaluator authority moved into selected workflow graphs and the old
-	// grant table was archived and dropped. A face that cannot migrate decides
-	// compatibility from this number alone.
-	if store.SchemaVersion != 6 {
+	// 7 because items gained nullable due_at and recur_interval_ms columns. A face
+	// that cannot migrate decides compatibility from this number alone.
+	if store.SchemaVersion != 7 {
 		t.Fatalf("the schema version is %d", store.SchemaVersion)
 	}
 	if len(event.Kinds()) == 0 {

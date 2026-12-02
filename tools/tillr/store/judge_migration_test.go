@@ -50,7 +50,7 @@ INSERT INTO graph_revisions VALUES(1,'item-a',2,'',?1),(2,'item-a',2,'proposal-r
 INSERT INTO events(ts,kind,payload) VALUES(1,'item.grant',?2),(2,'item.verdict',?3);
 DELETE FROM schema_migrations;
 INSERT INTO schema_migrations VALUES(5,1);
-CREATE TRIGGER refuse_v6 BEFORE INSERT ON schema_migrations WHEN NEW.version=6
+CREATE TRIGGER refuse_v6 BEFORE INSERT ON schema_migrations WHEN NEW.version>=6
 BEGIN SELECT RAISE(ABORT, 'test migration rollback'); END;`, graph, grant, verdict)
 		return err
 	})

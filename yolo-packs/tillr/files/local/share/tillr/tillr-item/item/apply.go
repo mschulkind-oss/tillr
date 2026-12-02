@@ -85,14 +85,16 @@ type itemPayload struct {
 	// whose top-level args a containing stage would otherwise supply (doc-triage@v1's
 	// documents). Only the store carries them: a document block has no attribute for them,
 	// so an item that has them is declared by its record (StoreDeclared).
-	WorkflowArgs map[string]any `json:"workflow_args,omitempty"`
-	JudgeMode    string         `json:"judge_mode"`
-	IntakeSource string         `json:"intake_source,omitempty"`
-	Express      bool           `json:"express"`
-	Exclusive    bool           `json:"exclusive"`
-	UpdatedAt    string         `json:"updated_at,omitempty"`
-	EventSeq     int64          `json:"event_seq,omitempty"`
-	Warning      string         `json:"warning,omitempty"`
+	WorkflowArgs    map[string]any `json:"workflow_args,omitempty"`
+	JudgeMode       string         `json:"judge_mode"`
+	IntakeSource    string         `json:"intake_source,omitempty"`
+	Express         bool           `json:"express"`
+	Exclusive       bool           `json:"exclusive"`
+	DueAt           *int64         `json:"due_at,omitempty"`
+	RecurIntervalMs *int64         `json:"recur_interval_ms,omitempty"`
+	UpdatedAt       string         `json:"updated_at,omitempty"`
+	EventSeq        int64          `json:"event_seq,omitempty"`
+	Warning         string         `json:"warning,omitempty"`
 	// Questions and QuestionsSource are show's read-through of the design document
 	// the item points at. They are never stored: the document is the only copy.
 	Questions       []Question `json:"questions,omitempty"`
@@ -213,6 +215,7 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	payload.FiledBy, payload.HandAction = "", 0
 	var storedAllowedPaths []string
+	var storedDueAt, storedRecurIntervalMs *int64
 	if existing {
 		stored, storedAt, err := readStoredItem(tx.Reader(), payload.ItemID)
 		if err != nil {
@@ -226,8 +229,16 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			payload.IntakeSource = stored.IntakeSource
 		}
 		storedAllowedPaths = stored.AllowedPaths
+		storedDueAt = stored.DueAt
+		storedRecurIntervalMs = stored.RecurIntervalMs
 		if !hasPayloadField(env.Payload, "rank") {
 			payload.Rank = stored.Rank
+		}
+		if !hasPayloadField(env.Payload, "due_at") {
+			payload.DueAt = stored.DueAt
+		}
+		if !hasPayloadField(env.Payload, "recur_interval_ms") {
+			payload.RecurIntervalMs = stored.RecurIntervalMs
 		}
 		from = stored.State
 		if err := checkSplitMove(d, payload.ItemID, stored.WaitingOn, payload.State); err != nil {
@@ -268,6 +279,15 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	}
 	if err := checkSeat(payload.ItemID, payload.Seat); err != nil {
 		return record.Envelope{}, err
+	}
+	if err := checkScheduleValues(payload.ItemID, payload.DueAt, payload.RecurIntervalMs); err != nil {
+		return record.Envelope{}, err
+	}
+	scheduleChanged := (!existing && (payload.DueAt != nil || payload.RecurIntervalMs != nil)) ||
+		(existing && (!equalInt64Ptr(storedDueAt, payload.DueAt) || !equalInt64Ptr(storedRecurIntervalMs, payload.RecurIntervalMs)))
+	if scheduleChanged && !isScheduleAuthority(receipt.By) {
+		return record.Envelope{}, Rejectionf("schedule-authority", payload.ItemID,
+			"only owner or whale may set, change, or clear schedule fields (got %q)", receipt.By)
 	}
 	workflowArgs, err := encodeWorkflowArgs(payload)
 	if err != nil {
@@ -320,17 +340,19 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO items (item_id, title, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO items (item_id, title, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive, due_at, recur_interval_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(item_id) DO UPDATE SET
 		   title = excluded.title, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
 		   design_doc = excluded.design_doc, updated_at = excluded.updated_at,
 		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, express = excluded.express, exclusive = excluded.exclusive,
+		   due_at = excluded.due_at, recur_interval_ms = excluded.recur_interval_ms,
 		   waiting_on = CASE WHEN excluded.state IN (?, ?) THEN items.waiting_on ELSE '' END,
 		   underlying_state = CASE WHEN excluded.state IN (?, ?) THEN items.underlying_state ELSE '' END,
 		   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?`,
 		payload.ItemID, payload.Title, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
 		allowedPaths, payload.Rank, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.Express, payload.Exclusive,
+		nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
 		d.Blocked, d.Closed, d.Blocked, d.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the item: %v", err)
@@ -509,8 +531,9 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 	slices.Sort(ba)
 	return a.State == b.State && a.Title == b.Title && a.BodyRef == b.BodyRef && a.Task == b.Task &&
 		a.DesignDoc == b.DesignDoc && a.Rank == b.Rank && a.Seat == b.Seat &&
-		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.Express == b.Express && a.Exclusive == b.Exclusive && slices.Equal(ac, bc) &&
-		slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
+		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.Express == b.Express && a.Exclusive == b.Exclusive &&
+		equalInt64Ptr(a.DueAt, b.DueAt) && equalInt64Ptr(a.RecurIntervalMs, b.RecurIntervalMs) &&
+		slices.Equal(ac, bc) && slices.Equal(ab, bb) && slices.Equal(aa, ba) && slices.Equal(a.AllowedPaths, b.AllowedPaths)
 }
 
 // replay answers the record a request with this key already produced, and false when

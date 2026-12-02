@@ -142,7 +142,9 @@ CREATE TABLE IF NOT EXISTS items (
   lifecycle_by TEXT NOT NULL DEFAULT '',
   resolves_via TEXT NOT NULL DEFAULT '',
   finding TEXT NOT NULL DEFAULT '',
-  intake_source TEXT NOT NULL DEFAULT ''
+  intake_source TEXT NOT NULL DEFAULT '',
+  due_at INTEGER,
+  recur_interval_ms INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS items_state ON items (state, item_id);
@@ -284,6 +286,14 @@ func init() {
 		if err := store.RegisterColumn("item", "items", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			panic(err)
 		}
+	}
+	// Schedule columns are nullable integer milliseconds; NULL due_at means due now and
+	// NULL recur_interval_ms means one-shot.
+	if err := store.RegisterColumn("item", "items", "due_at", "INTEGER"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item", "items", "recur_interval_ms", "INTEGER"); err != nil {
+		panic(err)
 	}
 	for _, kind := range []string{
 		AddKind, UpdateKind, DecisionRecordKind, DecisionRevokeKind, MailSendKind, MailAckKind,

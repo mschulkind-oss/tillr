@@ -454,6 +454,24 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if payload.WaitingOn, payload.UnderlyingState, err = ReadWaitingOn(r, id); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
+	var hasSchedule bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
+		return itemPayload{}, time.Time{}, Internalf("checking schedule metadata: %v", err)
+	}
+	if hasSchedule {
+		var dueAt, recurIntervalMs sql.NullInt64
+		if err := r.QueryRow(`SELECT due_at, recur_interval_ms FROM items WHERE item_id = ?`, id).Scan(&dueAt, &recurIntervalMs); err != nil {
+			return itemPayload{}, time.Time{}, Internalf("reading schedule metadata: %v", err)
+		}
+		if dueAt.Valid {
+			v := dueAt.Int64
+			payload.DueAt = &v
+		}
+		if recurIntervalMs.Valid {
+			v := recurIntervalMs.Int64
+			payload.RecurIntervalMs = &v
+		}
+	}
 	stored := time.UnixMilli(updatedAt).UTC()
 	payload.UpdatedAt = stored.Format(time.RFC3339)
 	if payload.AllowedPaths, err = decodeAllowedPaths(allowedPaths); err != nil {
