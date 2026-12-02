@@ -13,8 +13,8 @@ tags:
   - conflict
   - repair
   - plan
-summary: "Stamped companion build plan for tillr-conflict-avoidance-and-repair.md: all three unblocked tasks are built on main — mechanical pre-gate and conflict rebase with effective-base detection (s1, 5a25a56e), warm-session conflict turns on footer sessions plus conflict-return dispatch priority (s2, 1b85946c), and same-item Go package verdict reuse wired through tillr-loop and change-gate with incremental per-package flushing (s3, d41e0ecc) — while hot-file splitting (s4), path-overlap turn-gap notices (s5), and gate-entry pairwise holds (s6) remain held on OQ-CAR1 through OQ-CAR3."
-next: "Unhold or cancel s4, s5, and s6 once the owner rules OQ-CAR1, OQ-CAR3 (with OQ-WR1 and OQ-WR2), and OQ-CAR2 (unblocked tasks s1, s2, and s3 landed in 5a25a56e, 1b85946c, and d41e0ecc)."
+summary: "Stamped companion build plan for tillr-conflict-avoidance-and-repair.md: s1 (mechanical pre-gate and conflict rebase with effective-base detection, 5a25a56e), s2 (warm-session footer conflict repair plus conflict-return dispatch priority, 1b85946c), and s3 (same-item Go package verdict reuse with incremental flushing, d41e0ecc) are built on main; OQ-CAR1, OQ-CAR2, and OQ-CAR3 settled on Option A on 2026-12-02 (designer's decisions pruned under the open-question gate, overturnable by the owner), unblocking s4 (hot-doc split) and s5 (opt-in path-overlap turn-gap notices, ordered after tillr-green-trunk-worker-rebase.md wr2-wr4) and cancelling s6 (gate-entry pairwise holds)."
+next: "Build s4 (split tillr-utility-contracts.md per OQ-CAR1 Option A) and s5 (opt-in trunk-overlap.json turn-gap notices per OQ-CAR3 Option A, after tillr-green-trunk-worker-rebase.md wr2-wr4); s1-s3 are built on main and s6 is cancelled under OQ-CAR2 Option A."
 depends-on:
   - tillr-conflict-avoidance-and-repair.md
   - landing-principles.md
@@ -29,12 +29,12 @@ vantage:
 
 # Implementation plan: conflict avoidance and low-cost repair
 
-**Design stamped at:** `f516588c224d1325ab23e3e025283a00e1cef55b`
-**Tree surveyed at:** `b616dbaf5676` (2026-12-02)
+**Design stamped at:** `ef316f01c8ceb2b8f1acf5787ffb48521b6cfd7c`
+**Tree surveyed at:** `800b9f20ecb4` (2026-12-02)
 
-Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (`status: in-review`, `stage: DESIGN`). Former sketch item `CAR-B3` (pre-lane `livePaths` shared-path queue serialization, [`D-CAR5`](./tillr-conflict-avoidance-and-repair.md#D-CAR5)) was built in `36b0afd6`..`55da75f7` (with pre-dispatch `shared-path-held` holds later removed in `f2217ef5`) and is omitted here. **All three unblocked tasks (`s1`, `s2`, and `s3`) are now built on `main`** (`s1` in `5a25a56e`, `s2` in `1b85946c`, and `s3` in `d41e0ecc`, with digest v2 hardening in `ae8a995e`). Tasks `s4`, `s5`, and `s6` remain held on `question-open` until the owner rules their cited questions; when a ruling cancels a conditional option (for example, Option `B` on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1), Option `C` on [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3), or Option `A` on [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2)), a follow-up plan revision marks that task `- **Cancelled by ruling:**` with the restamped design blob SHA.
+Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (`status: accepted`, `stage: DECIDED`). Former sketch item `CAR-B3` (pre-lane `livePaths` shared-path queue serialization, [`D-CAR5`](./tillr-conflict-avoidance-and-repair.md#D-CAR5)) was built in `36b0afd6`..`55da75f7` (with pre-dispatch `shared-path-held` holds later removed in `f2217ef5`) and is omitted here. Tasks `s1`, `s2`, and `s3` are built on `main` (`s1` in `5a25a56e`, `s2` in `1b85946c`, and `s3` in `d41e0ecc`, with digest v2 hardening in `ae8a995e`). On 2026-12-02, [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1), [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2), and [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) (and sibling [`OQ-WR1`](./tillr-green-trunk-worker-rebase.md#OQ-WR1)–[`OQ-WR3`](./tillr-green-trunk-worker-rebase.md#OQ-WR3)) settled on Option A (designer's decisions pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn), unblocking `s4` and `s5` with no remaining open-question holds and cancelling `s6`.
 
-> **In short.** Six single-responsibility tasks (`s1`–`s6`) finish low-cost conflict repair and early avoidance on top of `lane_base = tip` (`43455fc4dd`), pre-gate and mid-gate `merge-tree` cancellation (`2c1adc45`), pack-mirror mechanical repair (`b0fc3f57`), and `call-suspends` landing answers (`8b3db8fb`): `s1`–`s3` have now landed on `main` (`5a25a56e`, `1b85946c`, `d41e0ecc`), while `s4`–`s6` wait on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1)–[`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3).
+> **In short.** Six single-responsibility tasks (`s1`–`s6`) cover low-cost conflict repair and early avoidance on top of `lane_base = tip` (`43455fc4dd`), pre-gate and mid-gate `merge-tree` cancellation (`2c1adc45`), pack-mirror mechanical repair (`b0fc3f57`), and `call-suspends` landing answers (`8b3db8fb`): `s1`–`s3` have landed on `main` (`5a25a56e`, `1b85946c`, `d41e0ecc`), `s4` and `s5` are unblocked under [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) and [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A, and `s6` is cancelled under [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A.
 
 ## Architecture and verification invariants
 
@@ -96,27 +96,23 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** none
-- **Waits on questions:**
-  - [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) — chooses whether to move per-utility ledger and slice tables into `docs/design/tillr-utility-contracts/<utility>.md` (Option `A`), rely on `livePaths` serialization with no file split (Option `B`, which cancels this task), or split both [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) and `tools/gate/go-test-edges.json` (Option `C`)
-- **Allowed paths:** `docs/design/tillr-utility-contracts.md`, `docs/design/tillr-utility-contracts/`, `tools/gate/go-test-edges.json`, `tools/gate/edges/`, `tools/tillr-gate/goaffected/`, `tools/gate/`
+- **Waits on questions:** none
+- **Allowed paths:** `docs/design/tillr-utility-contracts.md`, `docs/design/tillr-utility-contracts/`
 - **Criteria:**
-  - **c1:** Implement the layout selected by the owner's ruling on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1): move per-utility `D-UC*` decision rows (preserving explicit designer-decision provenance and anchor redirects or updated inbound links), reach-in inventories, and build-slice tables into `docs/design/tillr-utility-contracts/<utility>.md` while keeping cross-utility rules in [`docs/design/tillr-utility-contracts.md`](./tillr-utility-contracts.md) (and, if [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) rules Option `C`, split `tools/gate/go-test-edges.json` into per-module `tools/gate/edges/<module>.json` fragments loaded deterministically by `tools/tillr-gate/goaffected/` and `tools/gate/`).
-  - **c2:** Verify zero broken links or anchor regressions across the repository (`rg` over all `#D-UC` citations), passing `uvx vantage-check check --strict` on every touched Markdown file, `tools/gate/repo-gate` (`documents`, `citations`, `design-citations`, `provenance`, `scratch`), and `go test -C tools/tillr ./tillrdocs` (plus `go -C tools/tillr-gate test ./goaffected -run 'Edges'` if [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) rules Option `C`).
+  - **c1:** Implement [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1) Option A: move per-utility `D-UC*` decision rows (preserving explicit designer-decision provenance and anchor redirects or updated inbound links), reach-in inventories, and build-slice tables into `docs/design/tillr-utility-contracts/<utility>.md` while keeping cross-utility rules and links in [`docs/design/tillr-utility-contracts.md`](./tillr-utility-contracts.md) (leaving `tools/gate/go-test-edges.json` as a single file).
+  - **c2:** Verify zero broken links or anchor regressions across the repository (`rg` over all `#D-UC` citations), passing `uvx vantage-check check --strict` on every touched Markdown file, `tools/gate/repo-gate` (`documents`, `citations`, `design-citations`, `provenance`, `scratch`), and `go test -C tools/tillr ./tillrdocs`.
 
 ### Task s5: Path-filtered trunk-overlap.json turn-gap delivery on worker rebase hooks
 
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** s1
-- **Waits on questions:**
-  - [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) — rules whether `<lane>/trunk-overlap.json` offers opt-in `rebase_trunk` (Option `A`), requires worker rebase before `land` (Option `B`), or leaves rebasing strictly to the loop (Option `C`, which cancels this task)
-  - [`docs/design/tillr-green-trunk-worker-rebase.md#OQ-WR1`](./tillr-green-trunk-worker-rebase.md#OQ-WR1) — settles the turn-gap notice contract that `<lane>/trunk-overlap.json` shares with `<lane>/trunk-green.json`
-  - [`docs/design/tillr-green-trunk-worker-rebase.md#OQ-WR2`](./tillr-green-trunk-worker-rebase.md#OQ-WR2) — settles `tillr-run lane-rebase`, `rebased-base.json`, and Pi/Claude turn-gap hook plumbing that this task extends
+- **Waits on questions:** none
 - **Allowed paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/internal/`, `tools/tillr-land/land/`, `tools/tillr-run/`
 - **Criteria:**
   - **c1:** When a landing succeeds on the configured trunk (`land.landing` with `result == "landed"`), compute canonicalized changed paths (recording optional additive `changed_paths` in [`tools/tillr-land/land/landing.go`](../../tools/tillr-land/land/landing.go) or `git diff-tree` in a `tools/tillr-drain/internal/` helper) and atomically write `<lane>/trunk-overlap.json` (`seq`, `target_sha`, `overlapping_paths`, `updated_at`) outside `<lane>/worktree` only for active writing lanes whose modified or untracked worktree paths intersect `changed_paths` (`0` files written on disjoint lanes).
-  - **c2:** Extend `tillr-run lane-rebase` (`rebase_trunk` on `pi` and `claude`, including `--reconcile`) to accept `<lane>/trunk-overlap.json`'s `target_sha` alongside `<lane>/trunk-green.json` when validating and writing `rebased-base.json`.
-  - **c3:** Surface unread `<lane>/trunk-overlap.json` notices at most once per `target_sha` (`trunk-overlap-ack.json` in `run.DurableDir`, `0` mid-tool process kills) in the Pi turn-gap extension and Claude `PostToolUse` hook, enforcing opt-in (Option `A`) or pre-`land` mandatory (Option `B`) rebase per the owner's ruling on [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3).
+  - **c2:** Extend `tillr-run lane-rebase` (`rebase_trunk` on `pi` and `claude`, including `--reconcile`, from [`tillr-green-trunk-worker-rebase.md`](./tillr-green-trunk-worker-rebase.md) `wr3`–`wr4`) to accept `<lane>/trunk-overlap.json`'s `target_sha` alongside `<lane>/trunk-green.json` when validating and writing `rebased-base.json`.
+  - **c3:** Surface unread `<lane>/trunk-overlap.json` notices at most once per `target_sha` (`trunk-overlap-ack.json` in `run.DurableDir`, `0` mid-tool process kills) in the Pi turn-gap extension and Claude `PostToolUse` hook with opt-in `rebase_trunk` backed by automatic loop rebase per [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) Option A (do not block `land`).
   - **c4:** Obey all `TestArchitecture` rules in `tools/tillr-drain` (`go -C tools/tillr-drain test . -run '^TestArchitecture$'`) and add focused tests in `tools/tillr-drain/`, `tools/tillr-land/land/`, and `tools/tillr-run/` covering overlapping vs. disjoint sibling landings, single-delivery ack deduplication, and `lane-rebase` authorization.
 
 ### Task s6: Gate-entry pairwise merge-tree hold against active verifying candidates
@@ -124,10 +120,8 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** s1
-- **Waits on questions:**
-  - [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) — rules whether gate-entry pairwise `merge-tree` is omitted (Option `A`, which cancels this task), enabled for all active verifying candidates (Option `B`), or enabled only when the ahead heavy gate exceeds an elapsed threshold (Option `C`)
+- **Cancelled by ruling:** [`docs/design/tillr-conflict-avoidance-and-repair.md#OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) — designer's decision on 2026-12-02 selected Option A (omit the gate-entry pairwise conflict check for now; rely on pre-lane path holds, warm repair, and per-package test reuse; owner may overturn)
+- **Waits on questions:** none
 - **Allowed paths:** `tools/tillr-drain/drain/`, `tools/tillr-drain/internal/`, `tools/tillr-drain/holdrules/`, `tools/tillr-drain/contract/`
 - **Criteria:**
-  - **c1:** Implement the gate-entry check selected by [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) (Option `B` or `C`) in a focused `tools/tillr-drain/internal/` helper wired before `gate.started`: test `git merge-tree --write-tree` between a newly prepared candidate and active candidates currently in `Loop.verify` (applying the elapsed-time filter if [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) rules Option `C`), never polling uncommitted building worktrees.
-  - **c2:** When `merge-tree` reports a conflict against an active verifying candidate, hold the newcomer in `ReasonInFlightConflict` (`DeferredBy` naming the ahead gating item, surfaced in `tillr-drain why` and registered in `holdrules` / `contract/holds` if persistent) and wake it immediately when the ahead gate either lands (rebasing mechanically via `s1` before gating) or fails/stops its gate (starting the newcomer's gate without further wait).
-  - **c3:** Obey all `TestArchitecture` rules (`go -C tools/tillr-drain test . -run '^TestArchitecture$'`) and add focused tests covering colliding vs. disjoint in-flight gates, immediate unhold when the ahead gate fails, mechanical rebase when the ahead gate lands, and `tillrdocs` / contract hold-reason parity.
+  - **c1:** Cancelled under [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2) Option A: omit the gate-entry pairwise `merge-tree` hold and start ready gates immediately.
