@@ -3,7 +3,7 @@ title: "Implementation plan: conflict avoidance and low-cost repair"
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 planning-actions: none
 tags:
   - tillr
@@ -13,8 +13,8 @@ tags:
   - conflict
   - repair
   - plan
-summary: "Stamped companion build plan for tillr-conflict-avoidance-and-repair.md: queues three unblocked tasks now — mechanical pre-gate and conflict rebase with effective-base detection (s1), warm-session conflict turns on footer sessions plus conflict-return dispatch priority (s2), and same-item Go package verdict reuse wired through tillr-loop and change-gate with incremental per-package flushing (s3) — while holding hot-file splitting (s4), path-overlap turn-gap notices (s5), and gate-entry pairwise holds (s6) on OQ-CAR1 through OQ-CAR3."
-next: "Sync unblocked tasks s1, s2, and s3 into the queue now; unhold or cancel s4, s5, and s6 once the owner rules OQ-CAR1, OQ-CAR3 (with OQ-WR1 and OQ-WR2), and OQ-CAR2."
+summary: "Stamped companion build plan for tillr-conflict-avoidance-and-repair.md: all three unblocked tasks are built on main — mechanical pre-gate and conflict rebase with effective-base detection (s1, 5a25a56e), warm-session conflict turns on footer sessions plus conflict-return dispatch priority (s2, 1b85946c), and same-item Go package verdict reuse wired through tillr-loop and change-gate with incremental per-package flushing (s3, d41e0ecc) — while hot-file splitting (s4), path-overlap turn-gap notices (s5), and gate-entry pairwise holds (s6) remain held on OQ-CAR1 through OQ-CAR3."
+next: "Unhold or cancel s4, s5, and s6 once the owner rules OQ-CAR1, OQ-CAR3 (with OQ-WR1 and OQ-WR2), and OQ-CAR2 (unblocked tasks s1, s2, and s3 landed in 5a25a56e, 1b85946c, and d41e0ecc)."
 depends-on:
   - tillr-conflict-avoidance-and-repair.md
   - landing-principles.md
@@ -29,11 +29,12 @@ vantage:
 
 # Implementation plan: conflict avoidance and low-cost repair
 
-**Design stamped at:** `90c3943f16449581c7390fdb3235b735b570b087`
+**Design stamped at:** `f516588c224d1325ab23e3e025283a00e1cef55b`
+**Tree surveyed at:** `b616dbaf5676` (2026-12-02)
 
-Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (`status: in-review`, `stage: DESIGN`). Former sketch item `CAR-B3` (pre-lane `livePaths` shared-path queue serialization, [`D-CAR5`](./tillr-conflict-avoidance-and-repair.md#D-CAR5)) is already built on `HEAD` (`36b0afd6`..`55da75f7` from [`tillr-shared-path-serialization-plan.md`](./tillr-shared-path-serialization-plan.md)) and is omitted here. Tasks `s1`, `s2`, and `s3` depend on none of [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1)–[`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3) and enter the queue immediately (`s1` and `s3` touch disjoint Go modules and run in parallel; `s2` follows `s1`). Tasks `s4`, `s5`, and `s6` rest on `question-open` until the owner rules their cited questions; when a ruling cancels a conditional option (for example, Option `B` on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1), Option `C` on [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3), or Option `A` on [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2)), a follow-up plan revision marks that task `- **Cancelled by ruling:**` with the restamped design blob SHA.
+Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conflict-avoidance-and-repair.md) (`status: in-review`, `stage: DESIGN`). Former sketch item `CAR-B3` (pre-lane `livePaths` shared-path queue serialization, [`D-CAR5`](./tillr-conflict-avoidance-and-repair.md#D-CAR5)) was built in `36b0afd6`..`55da75f7` (with pre-dispatch `shared-path-held` holds later removed in `f2217ef5`) and is omitted here. **All three unblocked tasks (`s1`, `s2`, and `s3`) are now built on `main`** (`s1` in `5a25a56e`, `s2` in `1b85946c`, and `s3` in `d41e0ecc`, with digest v2 hardening in `ae8a995e`). Tasks `s4`, `s5`, and `s6` remain held on `question-open` until the owner rules their cited questions; when a ruling cancels a conditional option (for example, Option `B` on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1), Option `C` on [`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3), or Option `A` on [`OQ-CAR2`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR2)), a follow-up plan revision marks that task `- **Cancelled by ruling:**` with the restamped design blob SHA.
 
-> **In short.** Six single-responsibility tasks (`s1`–`s6`) finish low-cost conflict repair and early avoidance on top of `lane_base = tip` (`43455fc4dd`), pre-gate and mid-gate `merge-tree` cancellation (`2c1adc45`), `livePaths` serialization (`36b0afd6`..`55da75f7`), pack-mirror mechanical repair (`b0fc3f57`), and `call-suspends` landing answers (`8b3db8fb`).
+> **In short.** Six single-responsibility tasks (`s1`–`s6`) finish low-cost conflict repair and early avoidance on top of `lane_base = tip` (`43455fc4dd`), pre-gate and mid-gate `merge-tree` cancellation (`2c1adc45`), pack-mirror mechanical repair (`b0fc3f57`), and `call-suspends` landing answers (`8b3db8fb`): `s1`–`s3` have now landed on `main` (`5a25a56e`, `1b85946c`, `d41e0ecc`), while `s4`–`s6` wait on [`OQ-CAR1`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR1)–[`OQ-CAR3`](./tillr-conflict-avoidance-and-repair.md#OQ-CAR3).
 
 ## Architecture and verification invariants
 
@@ -44,6 +45,8 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 ## Tasks
 
 ### Task s1: Mechanical pre-gate and conflict rebase with effective-base detection
+
+*(Landed in `5a25a56e`.)*
 
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
@@ -59,6 +62,8 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
 
 ### Task s2: Warm-session conflict repair on footer sessions and conflict-return dispatch priority
 
+*(Landed in `1b85946c`.)*
+
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
 - **After:** s1
@@ -72,6 +77,8 @@ Companion build plan for [`tillr-conflict-avoidance-and-repair.md`](./tillr-conf
   - **c5:** Focused tests in `tools/tillr-drain/internal/dispatchorder/` and `tools/tillr-drain/drain/` verify warm `SessionTurn = true` resume on a `footer` conflict, fresh-session fallback when the session file is missing or in another lane, unchanged `call-suspends` landing-answer delivery, and dispatch ordering placing conflict-returning items ahead of unstarted ordinary items without overtaking express work.
 
 ### Task s3: Wire same-item Go package verdict reuse and incremental flushing across gates and repairs
+
+*(Landed in `d41e0ecc`.)*
 
 - **Seat:** build
 - **Workflow:** `planned-build@v1`
