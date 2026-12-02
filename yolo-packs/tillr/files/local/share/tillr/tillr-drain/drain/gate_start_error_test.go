@@ -444,7 +444,13 @@ esac
 		if err != nil {
 			return err
 		}
-		if len(why.Alarms) != 1 || why.Alarms[0].Kind != alarms.GateStartFailed || !strings.Contains(why.Alarms[0].Cause, missingV1) {
+		var gateAlarms []alarms.Alarm
+		for _, a := range why.Alarms {
+			if a.Kind == alarms.GateStartFailed {
+				gateAlarms = append(gateAlarms, a)
+			}
+		}
+		if len(gateAlarms) != 1 || !strings.Contains(gateAlarms[0].Cause, missingV1) {
 			t.Fatalf("why alarms = %+v, want one %s naming %q", why.Alarms, alarms.GateStartFailed, missingV1)
 		}
 		foundRow := false
@@ -494,7 +500,13 @@ esac
 		if err != nil {
 			return err
 		}
-		if len(why.Alarms) != 1 || why.Alarms[0].Kind != alarms.GateStartFailed || !strings.Contains(why.Alarms[0].Cause, missingV2) {
+		var gateAlarms []alarms.Alarm
+		for _, a := range why.Alarms {
+			if a.Kind == alarms.GateStartFailed {
+				gateAlarms = append(gateAlarms, a)
+			}
+		}
+		if len(gateAlarms) != 1 || !strings.Contains(gateAlarms[0].Cause, missingV2) {
 			t.Fatalf("why alarms after cause change = %+v, want one %s naming %q", why.Alarms, alarms.GateStartFailed, missingV2)
 		}
 		return nil

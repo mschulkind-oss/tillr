@@ -55,16 +55,19 @@ func (l *Loop) reapParallel(ctx context.Context, tx *store.Tx, work *pendingWork
 	strandedResume := false
 	for _, node := range parallelNodes(d) {
 		id := node.RunRequest.RunID
+		active, err := runHasActiveResume(tx.Reader(), id)
+		if err != nil {
+			return true, err
+		}
+		if active {
+			strandedResume = true
+			continue
+		}
 		rec, err := terminalRecord(tx.Reader(), id)
 		if err != nil {
 			return true, err
 		}
 		if rec != nil && rec.State == run.StatePaused {
-			active, err := runHasActiveResume(tx.Reader(), id)
-			if err != nil {
-				return true, err
-			}
-			strandedResume = strandedResume || active
 			continue
 		}
 		if rec == nil || rec.EndCause == run.EndSignal || rec.EndCause == run.EndLeaseReclaimed || rec.EndCause == run.EndRestart {

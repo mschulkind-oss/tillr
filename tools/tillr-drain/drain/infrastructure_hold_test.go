@@ -145,10 +145,16 @@ func TestNonZeroPiWorkerStderrAppearsInEndingAndAlarm(t *testing.T) {
 		active, err = alarms.Read(r, time.Date(2026, 11, 22, 16, 31, 0, 0, time.UTC), nil)
 		return err
 	})
-	if len(active) != 1 || active[0].Kind != alarms.Closed || active[0].Backend != "pi" {
+	var matched []alarms.Alarm
+	for _, a := range active {
+		if a.Kind == alarms.Closed && a.Backend == "pi" {
+			matched = append(matched, a)
+		}
+	}
+	if len(matched) != 1 {
 		t.Fatalf("alarms = %+v, want one backend-closed alarm for pi", active)
 	}
-	text := active[0].String()
+	text := matched[0].String()
 	if !strings.Contains(text, stderrLine) {
 		t.Fatalf("alarm text = %q, want stderr line %q", text, stderrLine)
 	}

@@ -341,7 +341,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 						landedFixes = append(landedFixes, landedTestFix{blockerID: blockerID})
 					}
 					if defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) {
-						if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND kind = ?`, id, blockerID, item.EdgeKindBlockedBy); delErr != nil {
+						if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND kind IN (?, ?)`, id, blockerID, item.EdgeKindBlockedBy, item.EdgeKindAfter); delErr != nil {
 							return delErr
 						}
 					}

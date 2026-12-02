@@ -66,7 +66,16 @@ func TestExistingLandingFinishSettlesUnfinishedRunsAndWhyShowsReceipt(t *testing
 		for _, row := range answer.Rows {
 			if row.ItemID == "item-a" {
 				want := item.LandingReference{LandingID: "original-landing", RunID: "original-run", TrunkAfter: p.base}
-				if row.Class != "done" || row.Mover != "no further work: landed" || row.State != StateLanded || row.Landing == nil || *row.Landing != want {
+				if row.Class != "done" || row.Mover != "no further work: landed" || row.State != StateLanded || row.Landing == nil {
+					t.Errorf("why: %+v, want done with receipt %+v", row, want)
+					return nil
+				}
+				got := *row.Landing
+				if got.EventSeq <= 0 {
+					t.Errorf("why landing receipt EventSeq = %d, want > 0", got.EventSeq)
+				}
+				got.EventSeq = 0
+				if got != want {
 					t.Errorf("why: %+v, want done with receipt %+v", row, want)
 				}
 				return nil

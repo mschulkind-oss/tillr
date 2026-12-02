@@ -119,7 +119,7 @@ func isBenignGoLine(trimmed string) bool {
 		return true
 	}
 	switch {
-	case trimmed == "PASS":
+	case isBarePassLine(trimmed):
 		return true
 	case strings.HasPrefix(trimmed, "=== RUN"),
 		strings.HasPrefix(trimmed, "=== PAUSE"),
@@ -132,6 +132,10 @@ func isBenignGoLine(trimmed string) bool {
 		return true
 	}
 	return false
+}
+
+func isBarePassLine(trimmed string) bool {
+	return len(trimmed) == 4 && strings.HasPrefix(trimmed, "PASS")
 }
 
 func isBareFailLine(trimmed string) bool {

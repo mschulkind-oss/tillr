@@ -33,6 +33,9 @@ func IsReadOnlyReader(r *store.Reader) bool {
 // ReaderStorePath returns the file path of the main SQLite database backing r,
 // or empty for in-memory / temporary databases.
 func ReaderStorePath(r *store.Reader) (string, error) {
+	if r == nil {
+		return "", nil
+	}
 	rows, err := r.Query(`PRAGMA database_list`)
 	if err != nil {
 		return "", err

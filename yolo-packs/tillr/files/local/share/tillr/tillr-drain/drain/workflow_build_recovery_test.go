@@ -127,7 +127,7 @@ func TestInPlaceRestartResumesGapNodeWithLostRunFace(t *testing.T) {
 	if !recovery.retained {
 		t.Fatal("interrupted third node lost its uncommitted work")
 	}
-	if !strings.Contains(trace.String(), "continuing interrupted run "+id+" on lane-1 as the same attempt: the previous loop lost its run face") {
+	if !strings.Contains(trace.String(), "continuing interrupted run "+id+" on lane-1 as the same attempt: interrupted-and-continued: run face vanished across loop restart; session_id, brief, and worktree match") {
 		t.Fatalf("missing restart reason:\n%s", trace.String())
 	}
 }

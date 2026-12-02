@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/mschulkind-oss/tillr-drain/workflow"
 	"github.com/mschulkind-oss/tillr-run/run"
 
 	"github.com/mschulkind-oss/tillr/store"
@@ -104,7 +105,7 @@ func (l *Loop) nextWorkflowNode(ctx context.Context, d Decision) (int, error) {
 				if outcome == "" || outcome == "running" {
 					settled = false
 				}
-				matches := outcome == "passed" || outcome == "skipped"
+				matches := outcome == "passed" || (outcome == "skipped" && workflow.IsStageSkippable(d.Workflow, edge.From))
 				switch edge.WhenOutcome {
 				case "pass":
 					matches = outcome == "passed"
@@ -117,11 +118,7 @@ func (l *Loop) nextWorkflowNode(ctx context.Context, d Decision) (int, error) {
 					matches = true
 				}
 				for _, id := range edge.RequiresPassed {
-					if edge.WhenOutcome == "" {
-						matches = matches && (outcomes[id] == "passed" || outcomes[id] == "skipped")
-					} else {
-						matches = matches && outcomes[id] == "passed"
-					}
+					matches = matches && outcomes[id] == "passed"
 					if outcomes[id] == "" || outcomes[id] == "running" {
 						settled = false
 					}

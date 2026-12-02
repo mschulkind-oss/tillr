@@ -209,7 +209,7 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 		if n > 0 {
 			return nil
 		}
-		_, err := tx.Exec(`INSERT OR IGNORE INTO item_edges (item_id, blocked_by, kind) VALUES (?, ?, ?)`, itemID, defectID, item.EdgeKindBlockedBy)
+		_, err := tx.Exec(`INSERT OR IGNORE INTO item_edges (item_id, blocked_by, kind) VALUES (?, ?, ?)`, itemID, defectID, item.EdgeKindAfter)
 		return err
 	})
 	if err != nil {
