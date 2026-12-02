@@ -375,6 +375,24 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the item: %v", err)
 	}
+	if len(payload.After) > 0 {
+		existingAfter := map[string]bool{}
+		if existing {
+			_, prevAfter, err := readEdges(tx.Reader(), payload.ItemID)
+			if err != nil {
+				return record.Envelope{}, err
+			}
+			for _, t := range prevAfter {
+				existingAfter[t] = true
+			}
+		}
+		for _, target := range payload.After {
+			if !existingAfter[target] {
+				return record.Envelope{}, Rejectionf("edge-after-retired", payload.ItemID,
+					"item %q cannot add ordering-only after edge %q: after edges are retired; use blocked_by", payload.ItemID, target)
+			}
+		}
+	}
 	if err := replaceCriteria(ctx, tx, payload); err != nil {
 		return record.Envelope{}, err
 	}

@@ -53,18 +53,24 @@ func TestRequireHoldNeedsTheDefinitionOnlyThroughHoldEnabled(t *testing.T) {
 	if HasPrerequisite(definition.Definition{}, "x") {
 		t.Fatal("an empty definition has no prerequisite")
 	}
-	d := definition.Definition{Finished: []string{"landed", "closed"}, Closed: "closed"}
+	d := definition.Definition{Finished: []string{"landed", "closed", "resolved-elsewhere"}, Closed: "closed"}
 	if !FinishedState(d, "landed") || ClosedState(d, "landed") {
 		t.Fatal("landed is finished and not closed")
 	}
-	if BlockerSatisfied(d, "closed") || !BlockerSatisfied(d, "landed") {
-		t.Fatal("only a non-closed finished state satisfies a blocker")
+	if BlockerSatisfied(d, "closed") || !BlockerSatisfied(d, "landed") || !BlockerSatisfied(d, "resolved-elsewhere") {
+		t.Fatal("landed and resolved-elsewhere satisfy a blocker; closed without finding does not")
+	}
+	if !BlockerSatisfied(d, "closed", true) {
+		t.Fatal("closed with a verified no_change finding must satisfy a blocker")
 	}
 	if EdgeSatisfied(d, "after", "") {
 		t.Fatal("an unknown target never satisfies an edge")
 	}
 	if !EdgeSatisfied(d, "after", "closed") {
-		t.Fatal("an ordering edge is satisfied by any finished state")
+		t.Fatal("a legacy ordering edge is satisfied by any finished state")
+	}
+	if EdgeSatisfied(d, "blocked_by", "closed") || !EdgeSatisfied(d, "blocked_by", "closed", true) {
+		t.Fatal("blocked_by requires a finding when closed")
 	}
 }
 

@@ -22,7 +22,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	root := fs.String("root", ".", "the repository holding config/tillr/workflows")
 	title := fs.String("title", "", "the item's one-line title")
 	seat := fs.String("seat", "", "optional override of the item's seat (default build); design runs scouted-design@v1, any other seat runs single-worker@v1")
-	var paths, criteria, blockedBy, afterItems, alerts []string
+	var paths, criteria, blockedBy, alerts []string
 	fs.Func("path", "deprecated and ignored: items no longer use an allow-list", func(p string) error {
 		paths = append(paths, p)
 		return nil
@@ -33,10 +33,6 @@ func requestFace(args []string) (record.Envelope, int) {
 	})
 	fs.Func("blocked-by", "an item id this request waits on; repeat for each", func(id string) error {
 		blockedBy = append(blockedBy, id)
-		return nil
-	})
-	fs.Func("after-item", "an item id this request runs after (ordering-only, regardless of how it finishes); repeat for each", func(id string) error {
-		afterItems = append(afterItems, id)
 		return nil
 	})
 	fs.Func("alert", "an alert id to link to this request; repeat for each", func(id string) error {
@@ -113,7 +109,7 @@ func requestFace(args []string) (record.Envelope, int) {
 	if len(paths) > 0 {
 		fmt.Fprintln(os.Stderr, "notice: --path is deprecated and ignored; items no longer carry a list of allowed paths")
 	}
-	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, AfterItems: afterItems, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
+	filing := item.RequestFiling{Words: words, Title: *title, Seat: *seat, SeatExplicit: *seat != "", Paths: paths, DenyList: denyList, Criteria: criteria, BlockedBy: blockedBy, Alerts: alerts, FiledBy: *filedBy, DedupKey: *dedupKey, Ordinary: *ordinary, Exclusive: *exclusive, DueAt: dueAt, RecurIntervalMs: recurMs, Destination: dest, At: at, By: actor, Via: *via}
 	if filing.Seat == "" {
 		filing.Seat = "build"
 	}

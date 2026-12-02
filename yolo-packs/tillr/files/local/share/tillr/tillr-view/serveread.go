@@ -78,6 +78,7 @@ type storeItem struct {
 	Waiter        string
 	WaitingReason string
 	Finished      bool
+	HasFinding    bool
 }
 
 // storeCriterion is one row of item_criteria.
@@ -332,7 +333,53 @@ func readOpenItems(r *store.Reader) ([]storeItem, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	if err := fillItemFindings(r, items); err != nil {
+		return nil, err
+	}
 	return enrichOpenItems(r, items, finished)
+}
+
+func hasItemsColumn(r *store.Reader, name string) (bool, error) {
+	var exists bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = ?)`, name).Scan(&exists); err != nil {
+		if isMissingTable(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return exists, nil
+}
+
+func fillItemFindings(r *store.Reader, items []storeItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	hasFinding, err := hasItemsColumn(r, "finding")
+	if err != nil || !hasFinding {
+		return err
+	}
+	rows, err := r.Query(`SELECT item_id FROM items WHERE COALESCE(finding, '') != ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		found[id] = true
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i := range items {
+		if found[items[i].ItemID] {
+			items[i].HasFinding = true
+		}
+	}
+	return nil
 }
 
 func enrichOpenItems(r *store.Reader, items []storeItem, finished map[string]bool) ([]storeItem, error) {
@@ -442,6 +489,9 @@ func readItemsBase(r *store.Reader) ([]storeItem, error) {
 		}
 		out[i].IntakeSource = resolved
 	}
+	if err := fillItemFindings(r, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -533,6 +583,13 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 		it.IntakeSource = resolved
 	}
 	it.Finished = definitionFinished(r)[it.State]
+	if hasFinding, err := hasItemsColumn(r, "finding"); err != nil {
+		return storeItem{}, false, err
+	} else if hasFinding {
+		if err := r.QueryRow(`SELECT COALESCE(finding, '') != '' FROM items WHERE item_id = ?`, itemID).Scan(&it.HasFinding); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return storeItem{}, false, err
+		}
+	}
 	if it.State == "blocked" {
 		var raw string
 		err := r.QueryRow(`SELECT COALESCE(waiting_on, '') FROM items WHERE item_id = ?`, itemID).Scan(&raw)
@@ -611,7 +668,8 @@ func hasItemEdgesKindColumn(r *store.Reader) (bool, error) {
 	return exists, nil
 }
 
-// readClosedBlockers names abandoned prerequisites; a landed item or an ordering-only after edge is not an alarm.
+// readClosedBlockers names abandoned prerequisites; a landed item, a closed item with
+// a verified no_change finding, or a legacy ordering-only after edge is not an alarm.
 func readClosedBlockers(r *store.Reader, itemID, waiter string) ([]string, error) {
 	waiterID := ""
 	if strings.HasPrefix(waiter, "item:") {
@@ -621,12 +679,20 @@ func readClosedBlockers(r *store.Reader, itemID, waiter string) ([]string, error
 	if err != nil {
 		return nil, err
 	}
+	hasFinding, err := hasItemsColumn(r, "finding")
+	if err != nil {
+		return nil, err
+	}
 	edgeSubquery := `SELECT blocked_by FROM item_edges WHERE item_id = ?`
 	if hasKind {
 		edgeSubquery = `SELECT blocked_by FROM item_edges WHERE item_id = ? AND COALESCE(NULLIF(kind, ''), '` + edgeKindBlockedBy + `') = '` + edgeKindBlockedBy + `'`
 	}
+	findingFilter := ``
+	if hasFinding {
+		findingFilter = ` AND COALESCE(finding, '') = ''`
+	}
 	// Reading items once also deduplicates a waiter recorded as an edge as well.
-	rows, err := r.Query(`SELECT item_id FROM items WHERE state = 'closed'
+	rows, err := r.Query(`SELECT item_id FROM items WHERE state = 'closed'`+findingFilter+`
 		AND (item_id IN (`+edgeSubquery+`) OR item_id = ?)
 		ORDER BY item_id`, itemID, waiterID)
 	if err != nil {
@@ -1555,19 +1621,23 @@ func waitingOnTargets(edges []storeEdge, states map[string]string) []string {
 	return out
 }
 
-func closedBlockersFor(it storeItem, edges []storeEdge, states map[string]string) []string {
+func closedBlockersFor(it storeItem, edges []storeEdge, states map[string]string, findings ...map[string]bool) []string {
+	var findingOf map[string]bool
+	if len(findings) > 0 {
+		findingOf = findings[0]
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, edge := range edges {
 		if edge.Kind == edgeKindAfter {
 			continue
 		}
-		if states[edge.BlockedBy] == "closed" && !seen[edge.BlockedBy] {
+		if states[edge.BlockedBy] == "closed" && !findingOf[edge.BlockedBy] && !seen[edge.BlockedBy] {
 			seen[edge.BlockedBy] = true
 			out = append(out, edge.BlockedBy)
 		}
 	}
-	if depID, ok := strings.CutPrefix(it.Waiter, "item:"); ok && states[depID] == "closed" && !seen[depID] {
+	if depID, ok := strings.CutPrefix(it.Waiter, "item:"); ok && states[depID] == "closed" && !findingOf[depID] && !seen[depID] {
 		seen[depID] = true
 		out = append(out, depID)
 	}

@@ -259,3 +259,85 @@ func TestStartVersionAndSignatureDetectEdgeKindChange(t *testing.T) {
 		t.Fatalf("content version did not change when edge kind changed from blocked_by to after: %s", verBlocked)
 	}
 }
+
+func TestDeliverableBlockedByUnblocksDependents(t *testing.T) {
+	f, l := passFixture(t, "landed-dep", "resolved-dep", "nochange-dep", "manual-closed-dep",
+		"wait-landed", "wait-resolved", "wait-nochange", "wait-manual-closed")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`
+			UPDATE items SET state='landed' WHERE item_id='landed-dep';
+			UPDATE items SET state='resolved-elsewhere' WHERE item_id='resolved-dep';
+			UPDATE items SET state='closed', finding='{"cause":"already fixed","evidence":"ok","why_no_change":"done","evaluated_head":"abc","worker_run":"run-1"}' WHERE item_id='nochange-dep';
+			UPDATE items SET state='closed', finding='' WHERE item_id='manual-closed-dep';
+			INSERT INTO item_edges(item_id, blocked_by, kind) VALUES
+				('wait-landed', 'landed-dep', 'blocked_by'),
+				('wait-resolved', 'resolved-dep', 'blocked_by'),
+				('wait-nochange', 'nochange-dep', 'blocked_by'),
+				('wait-manual-closed', 'manual-closed-dep', 'blocked_by');
+			INSERT INTO lanes(lane_id, state) VALUES ('lane-1', 'idle');
+		`)
+		return err
+	})
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		for _, id := range []string{"wait-landed", "wait-resolved", "wait-nochange"} {
+			blocked, err := itemDependencyBlocked(r, id)
+			if err != nil {
+				return err
+			}
+			if blocked {
+				t.Fatalf("%s: itemDependencyBlocked = true, want false", id)
+			}
+		}
+		blocked, err := itemDependencyBlocked(r, "wait-manual-closed")
+		if err != nil {
+			return err
+		}
+		if !blocked {
+			t.Fatal("wait-manual-closed: itemDependencyBlocked = false, want true")
+		}
+
+		envs, err := Plan(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, env := range envs {
+			var d Decision
+			if err := json.Unmarshal(env.Payload, &d); err != nil {
+				return err
+			}
+			switch d.ItemID {
+			case "wait-landed", "wait-resolved", "wait-nochange":
+				if d.Reason == ReasonBlocked {
+					t.Fatalf("%s planned as ReasonBlocked: %+v", d.ItemID, d)
+				}
+			case "wait-manual-closed":
+				if d.Reason != ReasonBlocked {
+					t.Fatalf("wait-manual-closed planned as %q, want ReasonBlocked", d.Reason)
+				}
+			}
+		}
+
+		answer, err := Why(r, Pass{}, l.cfg.Policy, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range answer.Rows {
+			switch row.ItemID {
+			case "wait-landed", "wait-resolved", "wait-nochange":
+				if row.Reason == ReasonBlocked {
+					t.Fatalf("%s Why reported ReasonBlocked: %+v", row.ItemID, row)
+				}
+			case "wait-manual-closed":
+				if row.Reason != ReasonBlocked || !strings.Contains(row.Why, "closed without landing") {
+					t.Fatalf("wait-manual-closed Why = %+v, want ReasonBlocked with closed without landing", row)
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

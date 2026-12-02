@@ -412,8 +412,12 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 		return nil, err
 	}
 	states := map[string]string{}
+	findings := map[string]bool{}
 	for _, item := range items {
 		states[item.ItemID] = item.State
+		if item.HasFinding {
+			findings[item.ItemID] = true
+		}
 	}
 	splits, err := readSplitsForItems(r, openItemIDs)
 	if err != nil {
@@ -581,7 +585,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 				if err != nil && !isMissingTable(err) {
 					return nil, err
 				}
-				if err := ensureEdgeStates(r, states, edges); err != nil {
+				if err := ensureEdgeStates(r, states, edges, findings); err != nil {
 					return nil, err
 				}
 				var blockers, closedBlockers []string
@@ -594,7 +598,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 						blockers = append(blockers, edge.BlockedBy)
 						continue
 					}
-					if state == "landed" || state == "resolved-elsewhere" {
+					if state == "landed" || state == "resolved-elsewhere" || (state == "closed" && findings[edge.BlockedBy]) {
 						continue
 					}
 					if state == "closed" {
@@ -803,7 +807,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 			if err != nil && !isMissingTable(err) {
 				return nil, err
 			}
-			if err := ensureEdgeStates(r, states, edges); err != nil {
+			if err := ensureEdgeStates(r, states, edges, findings); err != nil {
 				return nil, err
 			}
 			var blockers, closedBlockers []string
@@ -816,7 +820,7 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 					blockers = append(blockers, edge.BlockedBy)
 					continue
 				}
-				if state == "landed" || state == "resolved-elsewhere" {
+				if state == "landed" || state == "resolved-elsewhere" || (state == "closed" && findings[edge.BlockedBy]) {
 					continue
 				}
 				if state == "closed" {
@@ -1634,7 +1638,7 @@ func sqlPlaceholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
-func ensureEdgeStates(r *store.Reader, states map[string]string, edges []storeEdge) error {
+func ensureEdgeStates(r *store.Reader, states map[string]string, edges []storeEdge, findings ...map[string]bool) error {
 	if len(edges) == 0 {
 		return nil
 	}
@@ -1642,10 +1646,14 @@ func ensureEdgeStates(r *store.Reader, states map[string]string, edges []storeEd
 	for i, e := range edges {
 		ids[i] = e.BlockedBy
 	}
-	return ensureItemStates(r, states, ids)
+	return ensureItemStates(r, states, ids, findings...)
 }
 
-func ensureItemStates(r *store.Reader, states map[string]string, ids []string) error {
+func ensureItemStates(r *store.Reader, states map[string]string, ids []string, findings ...map[string]bool) error {
+	var findingOf map[string]bool
+	if len(findings) > 0 {
+		findingOf = findings[0]
+	}
 	var missing []string
 	seen := map[string]bool{}
 	for _, id := range ids {
@@ -1661,6 +1669,16 @@ func ensureItemStates(r *store.Reader, states map[string]string, ids []string) e
 	if len(missing) == 0 {
 		return nil
 	}
+	findingCol := "0"
+	if findingOf != nil {
+		hasFinding, err := hasItemsColumn(r, "finding")
+		if err != nil {
+			return err
+		}
+		if hasFinding {
+			findingCol = "COALESCE(finding, '') != ''"
+		}
+	}
 	const chunk = 400
 	for start := 0; start < len(missing); start += chunk {
 		end := start + chunk
@@ -1672,7 +1690,7 @@ func ensureItemStates(r *store.Reader, states map[string]string, ids []string) e
 		for i, id := range batch {
 			args[i] = id
 		}
-		rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id IN (`+sqlPlaceholders(len(batch))+`)`, args...)
+		rows, err := r.Query(`SELECT item_id, state, `+findingCol+` FROM items WHERE item_id IN (`+sqlPlaceholders(len(batch))+`)`, args...)
 		if err != nil {
 			if isMissingTable(err) {
 				return nil
@@ -1681,11 +1699,15 @@ func ensureItemStates(r *store.Reader, states map[string]string, ids []string) e
 		}
 		for rows.Next() {
 			var id, state string
-			if err := rows.Scan(&id, &state); err != nil {
+			var hasFinding bool
+			if err := rows.Scan(&id, &state, &hasFinding); err != nil {
 				rows.Close()
 				return err
 			}
 			states[id] = state
+			if findingOf != nil && hasFinding {
+				findingOf[id] = true
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()

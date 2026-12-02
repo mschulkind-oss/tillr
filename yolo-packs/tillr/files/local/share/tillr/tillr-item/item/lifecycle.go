@@ -88,6 +88,11 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err := checkMove(d, id, p.State, d.Closed, MoveReceipt{Reason: reason, By: by}); err != nil {
 		return record.Envelope{}, err
 	}
+	if p.Finding == nil && !IsDefectiveClose(d.Closed, reason) {
+		if err := refuseOpenDependents(tx.Reader(), d, id); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	p.ClosedFrom, p.State = p.State, d.Closed
 	p.CloseReason, p.ClosedBy, p.ClosedAt = reason, by, at.UTC().Format(time.RFC3339)
 	if _, err := tx.Exec(`UPDATE items SET state = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`, d.Closed, reason, p.ClosedAt, by, p.ClosedFrom, at.UnixMilli(), id); err != nil {
@@ -121,6 +126,46 @@ func refuseClaimedLanding(r *store.Reader, id, to string) error {
 		return Internalf("reading landing claims: %v", err)
 	}
 	return Rejectionf("landing-in-progress", id, "item %q is being landed by run %s; it cannot be %s until that landing records its receipt", id, run, to)
+}
+
+func refuseOpenDependents(r *store.Reader, d definition.Definition, id string) error {
+	var hasEdges bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'item_edges')`).Scan(&hasEdges); err != nil {
+		return Internalf("checking item_edges schema: %v", err)
+	}
+	if !hasEdges {
+		return nil
+	}
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return Internalf("checking edge kind metadata: %v", err)
+	}
+	query := `SELECT e.item_id, i.state FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? ORDER BY e.item_id`
+	if hasKind {
+		query = `SELECT e.item_id, i.state FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND COALESCE(NULLIF(e.kind, ''), '` + EdgeKindBlockedBy + `') = '` + EdgeKindBlockedBy + `' ORDER BY e.item_id`
+	}
+	rows, err := r.Query(query, id)
+	if err != nil {
+		return Internalf("reading dependents of %q: %v", id, err)
+	}
+	defer rows.Close()
+	var openDeps []string
+	for rows.Next() {
+		var depID, state string
+		if err := rows.Scan(&depID, &state); err != nil {
+			return Internalf("scanning dependent of %q: %v", id, err)
+		}
+		if !d.IsFinished(state) {
+			openDeps = append(openDeps, depID)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Internalf("reading dependents of %q: %v", id, err)
+	}
+	if len(openDeps) > 0 {
+		return Rejectionf("close-has-open-dependents", id, "item %q cannot be closed while open dependents still depend on it (%s); confront them immediately: close them, remove the dependency, or reparent them", id, strings.Join(openDeps, ", "))
+	}
+	return nil
 }
 
 // Reopen restores the saved disposition, including blocked metadata left intact by Close.

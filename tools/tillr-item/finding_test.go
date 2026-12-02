@@ -87,3 +87,40 @@ func TestRecordFindingAndShowAndReopen(t *testing.T) {
 		t.Fatalf("expected finding cleared on reopen, got %+v", got)
 	}
 }
+
+func TestRecordFindingAllowsCloseWithOpenDependents(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(scratch(t, "finding-open-dep"), "state.db")
+	blocker := base("blocker", "Investigate")
+	blocker.State = "in-queue"
+	if code, out := apply(t, dbPath, envelope(t, "item.record", "rec-1", blocker)); code != 0 {
+		t.Fatalf("apply blocker: %d %s", code, out)
+	}
+	dep := base("dependent", "Follow-up")
+	dep.State = "in-queue"
+	dep.BlockedBy = []string{"blocker"}
+	if code, out := apply(t, dbPath, envelope(t, "item.record", "rec-2", dep)); code != 0 {
+		t.Fatalf("apply dependent: %d %s", code, out)
+	}
+	db, err := store.Open(ctx, dbPath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := item.RecordFinding(ctx, tx, "blocker", item.Finding{
+			Cause:         "already fixed",
+			Evidence:      "verified on base",
+			WhyNoChange:   "nothing to change",
+			EvaluatedHead: "abc123",
+			WorkerRun:     "run-1",
+		}); err != nil {
+			return err
+		}
+		_, err := item.Close(ctx, tx, "blocker", "no_change: nothing to change", "run:run-1", at)
+		return err
+	}); err != nil {
+		t.Fatalf("Close with recorded no_change finding and open dependent failed: %v", err)
+	}
+}

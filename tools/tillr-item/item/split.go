@@ -750,8 +750,10 @@ func FileSplit(ctx context.Context, tx *store.Tx, parent string, statement Split
 			required = append(required, ids[part.Label])
 		}
 		// Parts cannot bypass dependencies that were already on the parent.
+		blockedBy := slices.Clone(p.BlockedBy)
+		blockedBy = append(blockedBy, p.After...)
 		f := RequestFiling{Words: splitPartWords(words, part), Title: part.Title, Criteria: part.Criteria,
-			Ordinary: !p.Express, BlockedBy: slices.Clone(p.BlockedBy), AfterItems: slices.Clone(p.After), Destination: Destination{Before: parent},
+			Ordinary: !p.Express, BlockedBy: blockedBy, Destination: Destination{Before: parent},
 			IntakeSource: IntakeSourceSplit, At: at, By: "design", Via: "split"}
 		for _, label := range part.Follows {
 			f.BlockedBy = append(f.BlockedBy, ids[label])

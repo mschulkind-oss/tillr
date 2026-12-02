@@ -215,3 +215,86 @@ func TestAfterEdgeSnapshotAndItemDetailProjection(t *testing.T) {
 		}
 	}
 }
+
+func TestDeliverableOutcomesUnblockBlockedBy(t *testing.T) {
+	states := map[string]string{
+		"dep-landed":        "landed",
+		"dep-resolved":      "resolved-elsewhere",
+		"dep-nochange":      "closed",
+		"dep-manual-closed": "closed",
+	}
+	findings := map[string]bool{
+		"dep-nochange": true,
+	}
+	edges := map[string][]storeEdge{
+		"wait-landed":        {{ItemID: "wait-landed", BlockedBy: "dep-landed", Kind: edgeKindBlockedBy}},
+		"wait-resolved":      {{ItemID: "wait-resolved", BlockedBy: "dep-resolved", Kind: edgeKindBlockedBy}},
+		"wait-nochange":      {{ItemID: "wait-nochange", BlockedBy: "dep-nochange", Kind: edgeKindBlockedBy}},
+		"wait-manual-closed": {{ItemID: "wait-manual-closed", BlockedBy: "dep-manual-closed", Kind: edgeKindBlockedBy}},
+	}
+	for _, id := range []string{"wait-landed", "wait-resolved", "wait-nochange"} {
+		if unmetBlocker(states, edges, id, findings) {
+			t.Errorf("%s: unmetBlocker = true, want false", id)
+		}
+	}
+	if !unmetBlocker(states, edges, "wait-manual-closed", findings) {
+		t.Error("wait-manual-closed: unmetBlocker = false, want true")
+	}
+
+	h := newServeHarness(t)
+	h.exec(`ALTER TABLE item_edges ADD COLUMN kind TEXT NOT NULL DEFAULT 'blocked_by'`)
+	h.exec(`ALTER TABLE items ADD COLUMN finding TEXT NOT NULL DEFAULT ''`)
+	h.exec(`DELETE FROM dispatches`)
+	h.exec(`DELETE FROM item_edges`)
+	h.exec(`INSERT INTO items (item_id,title,state,finding,updated_at) VALUES
+  ('dep-nochange','nochange dep','closed','{"cause":"ok","evidence":"ok","why_no_change":"ok","evaluated_head":"abc","worker_run":"run-1"}',1000),
+  ('dep-manual-closed','manual closed dep','closed','',1000),
+  ('wait-nochange','waits on nochange','in-queue','',1000),
+  ('wait-manual-closed','waits on manual closed','in-queue','',1000)`)
+	h.exec(`INSERT INTO item_edges (item_id,blocked_by,kind) VALUES
+  ('wait-nochange','dep-nochange','blocked_by'),
+  ('wait-manual-closed','dep-manual-closed','blocked_by')`)
+	h.exec(`INSERT INTO dispatches (decision_id,item_id,action,reason,dispatched_at) VALUES
+  ('d1','wait-nochange','hold','blocked',1000),
+  ('d2','wait-manual-closed','hold','blocked',1000)`)
+
+	rows, err := readWaiting(context.Background(), h.store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]waitingRow{}
+	for _, row := range rows {
+		byID[row.ItemID] = row
+	}
+	if nc := byID["wait-nochange"]; nc.Class == "needs you" || strings.Contains(nc.Why, "closed without landing") {
+		t.Errorf("wait-nochange unexpectedly flagged as closed blocker: %+v", nc)
+	}
+	if mc := byID["wait-manual-closed"]; mc.Class != "needs you" || !strings.Contains(mc.Why, "closed without landing") {
+		t.Errorf("wait-manual-closed = %+v, want needs you / closed without landing", mc)
+	}
+
+	s, err := store.OpenRead(context.Background(), h.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		gotNC, err := readClosedBlockers(r, "wait-nochange", "")
+		if err != nil {
+			return err
+		}
+		if len(gotNC) != 0 {
+			t.Errorf("readClosedBlockers(wait-nochange) = %v, want empty", gotNC)
+		}
+		gotMC, err := readClosedBlockers(r, "wait-manual-closed", "")
+		if err != nil {
+			return err
+		}
+		if len(gotMC) != 1 || gotMC[0] != "dep-manual-closed" {
+			t.Errorf("readClosedBlockers(wait-manual-closed) = %v, want [dep-manual-closed]", gotMC)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

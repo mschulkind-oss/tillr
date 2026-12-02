@@ -87,24 +87,20 @@ Exactly one of `--add`, `--drop` and `--none` is given, with `--reason`. `--add 
 
 ## Adding and removing dependencies
 
-`dep` adds or removes scheduling edges (`blocked_by` via `--add`, ordering-only `after`
-via `--add-after`) on an existing item without rewriting the rest of its record and
-without changing its place in the queue.
+`dep` adds or removes `blocked_by` scheduling edges on an existing item without rewriting
+the rest of its record and without changing its place in the queue.
 
 ```sh
 tillr-item dep --store /path/to/state.db --item item-example --add item-other
-tillr-item dep --store /path/to/state.db --item item-example --add-after item-writer
 tillr-item dep --store /path/to/state.db --item item-example --remove item-other
 ```
 
-`--remove` removes any scheduling edge (`blocked_by` or `after`) to that target.
-Adding a target with `--add-after` when it is currently in `blocked_by` (or with
-`--add` when it is currently in `after`) replaces the edge's kind cleanly so an item
-holds at most one scheduling edge to any target. Unchanged dependencies append no event.
+`--remove` removes any `blocked_by` edge (or legacy `after` edge) to that target;
+adding a target with `--add` when it is currently a legacy `after` edge promotes it to
+`blocked_by`. Unchanged dependencies append no event.
 It refuses an unknown item (`not-found`), a blank or unknown dependency target
-(`edge-target-missing`), a self-dependency (`edge-self`), naming the same target in both
-`--add` and `--add-after` (`edge-overlap`), and any addition that would form a cycle
-across the combined scheduling DAG (`edge-cycle`), and prints the resulting `item.record`
+(`edge-target-missing`), a self-dependency (`edge-self`), and any addition that would form a cycle
+across the scheduling DAG (`edge-cycle`), and prints the resulting `item.record`
 envelope. When `--add` adds a `blocked_by` edge to an item that already has a live run
 or a recorded candidate awaiting its gate or landing, `dep` still writes the edge, sets
 the `warning` field on the returned `item.record` payload, and prints one warning line
@@ -216,7 +212,7 @@ printf '%s\n' 'Add two rows to yolo-packs/copilot-models/pack.toml: ...' |
   tillr-item request --store .tillr/state.db --root . --title "List two more Copilot models"
 ```
 
-The flags are `--title`, `--path`, `--seat`, `--criterion`, `--blocked-by`, `--after-item`, `--ordinary`, `--exclusive`, `--to`, `--before` and `--after`; run `tillr-item request --help` for their details. `--title` is required; `--path` is checked against `config/tillr/deny-list.json` (`denied-path`) and then ignored with a notice, because an item carries no list of allowed paths. `--seat` is an optional override: omitting it files a `build` request and records `seat_explicit` as false, and naming a seat records it as true. There is no `--workflow` flag: `build` and any other seat run the built-in `single-worker@v1` (one run on the item's seat), and `design` runs `scouted-design@v1`. `--criterion` (repeatable, at most four) adds criteria after the fixed four. `--blocked-by` (repeatable) names an existing item this request waits on and stores the dependency when the item is filed so it never looks ready. `--after-item` (repeatable) names an existing item this request runs after (an ordering-only dependency that releases when that item finishes, however it finishes); naming the same target in both `--blocked-by` and `--after-item` is refused as `edge-overlap`. `--ordinary` files the request for the ordinary lanes only; by default a filed request is marked `express` when the item is written so it is eligible for the express lanes. `--exclusive` marks the item `exclusive` (and ordinary) so the drain starts its nodes only when no other ordinary agent, candidate gate, base replay or trunk proof is running and starts nothing else until it ends. `--to`, `--before` and `--after` place the item in the queue order (last by default).
+The flags are `--title`, `--path`, `--seat`, `--criterion`, `--blocked-by`, `--ordinary`, `--exclusive`, `--to`, `--before` and `--after`; run `tillr-item request --help` for their details. `--title` is required; `--path` is checked against `config/tillr/deny-list.json` (`denied-path`) and then ignored with a notice, because an item carries no list of allowed paths. `--seat` is an optional override: omitting it files a `build` request and records `seat_explicit` as false, and naming a seat records it as true. There is no `--workflow` flag: `build` and any other seat run the built-in `single-worker@v1` (one run on the item's seat), and `design` runs `scouted-design@v1`. `--criterion` (repeatable, at most four) adds criteria after the fixed four. `--blocked-by` (repeatable) names an existing item this request waits on and stores the dependency when the item is filed so it never looks ready. `--ordinary` files the request for the ordinary lanes only; by default a filed request is marked `express` when the item is written so it is eligible for the express lanes. `--exclusive` marks the item `exclusive` (and ordinary) so the drain starts its nodes only when no other ordinary agent, candidate gate, base replay or trunk proof is running and starts nothing else until it ends. `--to`, `--before` and `--after` place the item in the queue order (last by default).
 
 The face reads `config/tillr/deny-list.json` and the workflow file before the store's write transaction opens, so the
 transaction does no I/O but the store's own. It writes the item (with `express` set unless
@@ -409,6 +405,10 @@ The following rules describe Git-landing, including its refusal names
   `close_reason`, `closed_at`, `closed_by`, and `closed_from`. An earlier step's
   landing does not prevent closing an open item or get reverted by the close.
   A landing that is still publishing refuses the close as `landing-in-progress`.
+  Closing an item without a recorded `no_change` finding refuses as
+  `close-has-open-dependents` whenever any non-terminal item still depends on it
+  (`blocked_by`), naming the open dependents so the caller confronts them immediately
+  (close them, remove the dependency, or reparent them).
   Blank reasons are `close-reason-missing`.
   `reopen` also requires a reason and actor and restores `closed_from`, preserving a blocked
   item's waiter, reason, and underlying state. Its reason and actor are recorded in

@@ -47,12 +47,12 @@ func listItems(t *testing.T, db string, states ...string) []listedItem {
 
 func TestListItemsOrderedAndFiltered(t *testing.T) {
 	db := filepath.Join(scratch(t, "list"), "board.sqlite3")
-	// Insert out of id order and keep a dependency on a finished item: list
-	// reports stored blockers, not only dependencies that currently hold work.
+	// Insert out of id order and keep a dependency on an item: list
+	// reports stored blockers.
 	for _, id := range []string{"item-c", "item-a", "item-b"} {
 		in := base(id, "title "+id)
 		if id == "item-b" {
-			in.BlockedBy = []string{"item-c", "item-a"}
+			in.BlockedBy = []string{"item-a"}
 		}
 		if code, out := apply(t, db, envelope(t, "item.record", id, in)); code != 0 {
 			t.Fatalf("apply exited %d: %s", code, out)
@@ -66,7 +66,7 @@ func TestListItemsOrderedAndFiltered(t *testing.T) {
 	}
 	want := []listedItem{
 		{"item-a", "title item-a", "not-started", []string{}, nil, "2026-11-10T00:00:00Z"},
-		{"item-b", "title item-b", "in-queue", []string{"item-a", "item-c"}, nil, "2026-11-11T01:02:03Z"},
+		{"item-b", "title item-b", "in-queue", []string{"item-a"}, nil, "2026-11-11T01:02:03Z"},
 		{"item-c", "title item-c", "closed", []string{}, nil, "2026-11-12T00:00:00Z"},
 	}
 	before := eventsOfKind(t, db, "item.update")

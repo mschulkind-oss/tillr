@@ -16,15 +16,10 @@ import (
 )
 
 // SetDeps adds and removes blocked_by edges on an existing item without rewriting
-// other fields or changing its rank/place. Unchanged dependencies append no event.
-func SetDeps(ctx context.Context, tx *store.Tx, itemID string, add, remove []string, at time.Time) (record.Envelope, error) {
-	return SetTypedDeps(ctx, tx, itemID, add, nil, remove, at)
-}
-
-// SetTypedDeps adds blocked_by or ordering-only after edges and removes any scheduling
-// edges on an existing item without rewriting other fields or changing its rank/place.
+// other fields or changing its rank/place. Legacy after edges are preserved on read
+// and removed when named in remove or promoted to blocked_by when named in add.
 // Unchanged dependencies append no event.
-func SetTypedDeps(ctx context.Context, tx *store.Tx, itemID string, addBlockedBy, addAfter, remove []string, at time.Time) (record.Envelope, error) {
+func SetDeps(ctx context.Context, tx *store.Tx, itemID string, add, remove []string, at time.Time) (record.Envelope, error) {
 	if itemID == "" {
 		return record.Envelope{}, Usagef("an item dep write needs an item_id")
 	}
@@ -32,9 +27,8 @@ func SetTypedDeps(ctx context.Context, tx *store.Tx, itemID string, addBlockedBy
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	normAddBlockedBy := make([]string, 0, len(addBlockedBy))
-	addBlockedSet := make(map[string]bool, len(addBlockedBy))
-	for _, target := range addBlockedBy {
+	normAddBlockedBy := make([]string, 0, len(add))
+	for _, target := range add {
 		target = strings.TrimSpace(target)
 		if target == "" {
 			return record.Envelope{}, Rejectionf("edge-target-missing", itemID, "item %q dependency target must not be empty", itemID)
@@ -50,28 +44,6 @@ func SetTypedDeps(ctx context.Context, tx *store.Tx, itemID string, addBlockedBy
 			return record.Envelope{}, Rejectionf("edge-target-missing", itemID, "item %q is blocked by %q, which does not exist", itemID, target)
 		}
 		normAddBlockedBy = append(normAddBlockedBy, target)
-		addBlockedSet[target] = true
-	}
-	normAddAfter := make([]string, 0, len(addAfter))
-	for _, target := range addAfter {
-		target = strings.TrimSpace(target)
-		if target == "" {
-			return record.Envelope{}, Rejectionf("edge-target-missing", itemID, "item %q dependency target must not be empty", itemID)
-		}
-		if target == itemID {
-			return record.Envelope{}, Rejectionf("edge-self", itemID, "item %q cannot run after itself", itemID)
-		}
-		if addBlockedSet[target] {
-			return record.Envelope{}, Rejectionf("edge-overlap", itemID, "item %q cannot add %q as both blocked_by and after", itemID, target)
-		}
-		exists, err := itemExists(ctx, tx.Reader(), target)
-		if err != nil {
-			return record.Envelope{}, err
-		}
-		if !exists {
-			return record.Envelope{}, Rejectionf("edge-target-missing", itemID, "item %q runs after %q, which does not exist", itemID, target)
-		}
-		normAddAfter = append(normAddAfter, target)
 	}
 	normRemove := make([]string, 0, len(remove))
 	for _, target := range remove {
@@ -93,7 +65,7 @@ func SetTypedDeps(ctx context.Context, tx *store.Tx, itemID string, addBlockedBy
 	for _, existing := range payload.BlockedBy {
 		blockedDeps[existing] = true
 	}
-	afterDeps := make(map[string]bool, len(payload.After)+len(normAddAfter))
+	afterDeps := make(map[string]bool, len(payload.After))
 	for _, existing := range payload.After {
 		afterDeps[existing] = true
 	}
@@ -104,10 +76,6 @@ func SetTypedDeps(ctx context.Context, tx *store.Tx, itemID string, addBlockedBy
 	for _, target := range normAddBlockedBy {
 		delete(afterDeps, target)
 		blockedDeps[target] = true
-	}
-	for _, target := range normAddAfter {
-		delete(blockedDeps, target)
-		afterDeps[target] = true
 	}
 	nextBlockedBy := make([]string, 0, len(blockedDeps))
 	for dep := range blockedDeps {

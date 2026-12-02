@@ -316,6 +316,7 @@ type itemRow struct {
 	// DueAt and RecurIntervalMs are nullable unix millisecond schedule fields from items.
 	DueAt           *int64
 	RecurIntervalMs *int64
+	HasFinding      bool
 }
 
 // Plan computes one tick's decisions: one drain.decision record per item in the store, in
@@ -639,8 +640,12 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 
 	states := make(map[string]string, len(items))
+	itemFindings := make(map[string]bool, len(items))
 	for _, item := range items {
 		states[item.ItemID] = item.State
+		if item.HasFinding {
+			itemFindings[item.ItemID] = true
+		}
 	}
 	var edgeTargets []string
 	for _, blockers := range edges {
@@ -652,7 +657,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	if len(edgeTargets) > 0 {
 		if err := readTx(func(r *store.Reader) error {
-			return readMissingItemStates(r, states, edgeTargets)
+			return readMissingItemStatesAndFindings(r, states, itemFindings, edgeTargets)
 		}); err != nil {
 			return nil, err
 		}
@@ -1035,7 +1040,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			shut:                shut,
 			quotaShut:           quotaShut,
 			forks:               append([]plannedFork(nil), forks...),
-			tick:                tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, history: history,
+			tick:                tick, policy: policy, held: lanes, deskOwners: owners, itemStates: states, itemFindings: itemFindings, history: history,
 			priors: attemptPriors, retries: retries, classes: classes, latest: latest, latestFinished: latestFinished,
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
 			waits: waits, escalated: escalated, maskedWorkers: maskedWorkers,
@@ -2178,6 +2183,7 @@ type planner struct {
 	held                 map[string]bool
 	deskOwners           map[string]string
 	itemStates           map[string]string
+	itemFindings         map[string]bool
 	history              runHistory
 	priors               map[string][]priorRun
 	// retries is each item's latest operator authorization, keyed by item; classes is
@@ -3563,7 +3569,7 @@ func resolveWaitCycle(cycle []string, works map[string]*pendingWork, itemOrder m
 func (p *planner) dependencyBlocked(edges []itemEdge) bool {
 	for _, edge := range edges {
 		state, found := p.itemStates[edge.Target]
-		if !found || !edgeSatisfied(p.rules(), edge.Kind, state) {
+		if !found || !edgeSatisfied(p.rules(), edge.Kind, state, p.itemFindings[edge.Target]) {
 			return true
 		}
 	}
@@ -4775,6 +4781,7 @@ const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHE
 
 func itemSelect(r *store.Reader) (string, error) {
 	dueCols := "NULL, NULL"
+	findingCol := "0"
 	if r != nil {
 		var hasSchedule bool
 		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
@@ -4783,16 +4790,23 @@ func itemSelect(r *store.Reader) (string, error) {
 		if hasSchedule {
 			dueCols = "due_at, recur_interval_ms"
 		}
+		var hasFinding bool
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'finding')`).Scan(&hasFinding); err != nil {
+			return "", readFailure(err)
+		}
+		if hasFinding {
+			findingCol = "COALESCE(finding, '') != ''"
+		}
 	}
 	return `SELECT item_id, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + ` FROM items `, nil
+	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + `, ` + findingCol + ` FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
 	var dueAt, recurIntervalMs sql.NullInt64
-	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs); err != nil {
+	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs, &row.HasFinding); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}
@@ -5071,6 +5085,10 @@ func readOpenItems(r *store.Reader, def definition.Definition, extraIDs ...strin
 }
 
 func readMissingItemStates(r *store.Reader, states map[string]string, candidateIDs []string) error {
+	return readMissingItemStatesAndFindings(r, states, nil, candidateIDs)
+}
+
+func readMissingItemStatesAndFindings(r *store.Reader, states map[string]string, findings map[string]bool, candidateIDs []string) error {
 	var missing []string
 	seen := map[string]bool{}
 	for _, id := range candidateIDs {
@@ -5086,6 +5104,16 @@ func readMissingItemStates(r *store.Reader, states map[string]string, candidateI
 	if len(missing) == 0 {
 		return nil
 	}
+	findingCol := "0"
+	if findings != nil {
+		var hasFinding bool
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'finding')`).Scan(&hasFinding); err != nil {
+			return readFailure(err)
+		}
+		if hasFinding {
+			findingCol = "COALESCE(finding, '') != ''"
+		}
+	}
 	const chunk = 400
 	for start := 0; start < len(missing); start += chunk {
 		end := start + chunk
@@ -5098,17 +5126,21 @@ func readMissingItemStates(r *store.Reader, states map[string]string, candidateI
 			args[i] = id
 		}
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
-		rows, err := r.Query(`SELECT item_id, state FROM items WHERE item_id IN (`+placeholders+`)`, args...)
+		rows, err := r.Query(`SELECT item_id, state, `+findingCol+` FROM items WHERE item_id IN (`+placeholders+`)`, args...)
 		if err != nil {
 			return readFailure(err)
 		}
 		for rows.Next() {
 			var id, state string
-			if err := rows.Scan(&id, &state); err != nil {
+			var hasFinding bool
+			if err := rows.Scan(&id, &state, &hasFinding); err != nil {
 				rows.Close()
 				return readFailure(err)
 			}
 			states[id] = state
+			if findings != nil && hasFinding {
+				findings[id] = true
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()

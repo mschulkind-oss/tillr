@@ -127,24 +127,32 @@ func ClosedState(d definition.Definition, state string) bool {
 	return (d.Closed != "" && state == d.Closed) || state == "closed"
 }
 
-// BlockerSatisfied reports whether a dependency in state satisfies a blocked_by edge.
-// Closing an item without landing does not satisfy work that waits on its landing; only
-// landed and resolved-elsewhere (or another non-closed finished state) unblock it.
-func BlockerSatisfied(d definition.Definition, state string) bool {
-	return !ClosedState(d, state) && FinishedState(d, state)
+// BlockerSatisfied reports whether a dependency in state (with optional no_change finding)
+// satisfies a blocked_by edge. Deliverable outcomes (landed, resolved-elsewhere, or a
+// closed item with a verified no_change finding) satisfy the dependency; a manual close
+// without a finding does not.
+func BlockerSatisfied(d definition.Definition, state string, hasFinding ...bool) bool {
+	if !ClosedState(d, state) && FinishedState(d, state) {
+		return true
+	}
+	if ClosedState(d, state) && len(hasFinding) > 0 && hasFinding[0] {
+		return true
+	}
+	return false
 }
 
 // EdgeSatisfied reports whether a scheduling edge of kind to a target in state is satisfied.
-// Ordering-only ("after") edges are satisfied by any finished state (including closed);
-// blocked_by edges require a non-closed finished state.
-func EdgeSatisfied(d definition.Definition, kind, state string) bool {
+// Legacy ordering-only ("after") edges are satisfied by any finished state (including closed);
+// blocked_by edges require a deliverable outcome (landed, resolved-elsewhere, or closed with
+// a verified no_change finding).
+func EdgeSatisfied(d definition.Definition, kind, state string, hasFinding ...bool) bool {
 	if state == "" {
 		return false
 	}
 	if kind == item.EdgeKindAfter {
 		return FinishedState(d, state)
 	}
-	return BlockerSatisfied(d, state)
+	return BlockerSatisfied(d, state, hasFinding...)
 }
 
 func HoldEnabled(d definition.Definition, reason string) bool {

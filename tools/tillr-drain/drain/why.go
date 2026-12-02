@@ -285,8 +285,12 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		splitStates[parentID] = cst
 	}
 	states := map[string]string{}
+	findings := map[string]bool{}
 	for _, it := range items {
 		states[it.ItemID] = it.State
+		if it.HasFinding {
+			findings[it.ItemID] = true
+		}
 	}
 	var splitPartIDs []string
 	var extraStateIDs []string
@@ -302,7 +306,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			extraStateIDs = append(extraStateIDs, edge.Target)
 		}
 	}
-	if err := readMissingItemStates(r, states, extraStateIDs); err != nil {
+	if err := readMissingItemStatesAndFindings(r, states, findings, extraStateIDs); err != nil {
 		return answer, err
 	}
 	titles := map[string]string{}
@@ -752,7 +756,7 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		case d.Reason == ReasonBlocked:
 			var waitingLabels []string
 			for _, edge := range edges[it.ItemID] {
-				if !edgeSatisfied(def, edge.Kind, states[edge.Target]) {
+				if !edgeSatisfied(def, edge.Kind, states[edge.Target], findings[edge.Target]) {
 					row.WaitingOn = append(row.WaitingOn, edge.Target)
 					waitingLabels = append(waitingLabels, edge.Target+" ("+edge.Kind+")")
 					if edge.Kind != item.EdgeKindAfter && closedState(def, states[edge.Target]) {

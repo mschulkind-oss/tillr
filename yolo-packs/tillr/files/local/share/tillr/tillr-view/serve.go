@@ -1326,7 +1326,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		}
 		waitingOn := waitingOnTargets(edgesByItem[it.ItemID], states)
 		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
-		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states))
+		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states, itemFindings(items)))
 		view := itemView{
 			BlockedBy:     blockers,
 			ItemID:        it.ItemID,

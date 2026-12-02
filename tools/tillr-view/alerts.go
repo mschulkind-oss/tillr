@@ -389,9 +389,13 @@ func readLinkedItemMeta(r *store.Reader, itemIDs []string) (map[string]linkedIte
 	}
 	byID := make(map[string]storeItem, len(items))
 	states := make(map[string]string, len(items))
+	findings := make(map[string]bool)
 	for _, it := range items {
 		byID[it.ItemID] = it
 		states[it.ItemID] = it.State
+		if it.HasFinding {
+			findings[it.ItemID] = true
+		}
 	}
 	for id := range want {
 		it, ok := byID[id]
@@ -423,7 +427,7 @@ func readLinkedItemMeta(r *store.Reader, itemIDs []string) (map[string]linkedIte
 			hold = questionHoldOf(dispatches)
 		}
 		proj := ProjectItemState(it, enqueued, active, waitingOn, hold)
-		closedBlockers := closedBlockersFor(it, edges, states)
+		closedBlockers := closedBlockersFor(it, edges, states, findings)
 		projectClosedBlockers(&proj, closedBlockers)
 		out[id] = linkedItemMeta{title: it.Title, state: proj.State}
 	}

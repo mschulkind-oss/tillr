@@ -163,3 +163,55 @@ func TestCloseAfterDesignLanding(t *testing.T) {
 		t.Fatalf("expected closed, got %s", got)
 	}
 }
+
+func TestCloseRefusesWithOpenDependents(t *testing.T) {
+	db := filepath.Join(scratch(t, "close-open-dependents"), "state.db")
+	for _, id := range []string{"blocker", "dep-open-1", "dep-open-2", "dep-done"} {
+		it := base(id, "item "+id)
+		it.State = "in-queue"
+		if id == "dep-open-1" || id == "dep-open-2" || id == "dep-done" {
+			it.BlockedBy = []string{"blocker"}
+		}
+		if code, out := apply(t, db, envelope(t, "item.record", "rec-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d %s", id, code, out)
+		}
+	}
+	if code, out := run(t, "state", "--store", db, "--item", "dep-done", "--state", "resolved-elsewhere", "--resolves-via", "doc:docs/decision.md", "--now", "2026-11-16T11:00:00Z"); code != 0 {
+		t.Fatalf("resolve dep-done: %d %s", code, out)
+	}
+
+	// Refused while dep-open-1 and dep-open-2 are non-terminal.
+	code, out := run(t, "close", "--store", db, "--item", "blocker", "--reason", "not wanted", "--by", "owner", "--now", "2026-11-16T12:00:00Z")
+	if code != 1 {
+		t.Fatalf("close with open dependents: exit %d, want 1: %s", code, out)
+	}
+	rej := decode(t, out)
+	if rej.Payload.Rule != "close-has-open-dependents" {
+		t.Fatalf("rule = %q, want close-has-open-dependents: %s", rej.Payload.Rule, out)
+	}
+	for _, want := range []string{"dep-open-1", "dep-open-2", "confront them"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("refusal missing %q: %s", want, out)
+		}
+	}
+	if strings.Contains(string(out), "dep-done") {
+		t.Fatalf("refusal should not name terminal dependent dep-done: %s", out)
+	}
+
+	// Unlink dep-open-1; dep-open-2 still blocks close.
+	if code, out := run(t, "dep", "--store", db, "--item", "dep-open-1", "--remove", "blocker", "--now", "2026-11-16T12:01:00Z"); code != 0 {
+		t.Fatalf("unlink dep-open-1: %d %s", code, out)
+	}
+	code, out = run(t, "close", "--store", db, "--item", "blocker", "--reason", "not wanted", "--by", "owner", "--now", "2026-11-16T12:02:00Z")
+	if code != 1 || decode(t, out).Payload.Rule != "close-has-open-dependents" || !strings.Contains(string(out), "dep-open-2") {
+		t.Fatalf("close with dep-open-2: %d %s", code, out)
+	}
+
+	// Close dep-open-2; now blocker can close.
+	if code, out := run(t, "close", "--store", db, "--item", "dep-open-2", "--reason", "not needed", "--by", "owner", "--now", "2026-11-16T12:03:00Z"); code != 0 {
+		t.Fatalf("close dep-open-2: %d %s", code, out)
+	}
+	if code, out := run(t, "close", "--store", db, "--item", "blocker", "--reason", "not wanted", "--by", "owner", "--now", "2026-11-16T12:04:00Z"); code != 0 {
+		t.Fatalf("close blocker after dependents resolved: %d %s", code, out)
+	}
+}

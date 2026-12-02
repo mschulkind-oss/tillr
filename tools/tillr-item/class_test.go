@@ -25,18 +25,20 @@ func TestClassCLISwitchesLanePoolAndPreservesItemHistory(t *testing.T) {
 	target.State = "in-queue"
 	target.Rank = "am"
 	target.BlockedBy = []string{"item-blocker"}
-	target.After = []string{"item-after"}
 	target.Criteria = append(target.Criteria, criterion{CriterionID: "c2", Text: "second criterion", State: "open"})
 	if code, out := apply(t, db, envelope(t, "item.record", "rec-target", target)); code != 0 {
 		t.Fatalf("apply target: %d %s", code, out)
 	}
 
-	// Simulate an existing run/attempt history row to confirm it is untouched.
+	// Simulate an existing run/attempt history row and a legacy after edge to confirm both are untouched.
 	conn, err := sql.Open("sqlite", db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
+	if _, err := conn.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('item-target', 'item-after', 'after')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.Exec(`CREATE TABLE IF NOT EXISTS runs (run_id TEXT PRIMARY KEY, item_id TEXT NOT NULL, attempt INTEGER NOT NULL)`); err != nil {
 		t.Fatal(err)
 	}

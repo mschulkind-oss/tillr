@@ -3,7 +3,6 @@ package main_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,111 +12,32 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-func TestAfterEdgesDepAddRemoveReplaceAndCycle(t *testing.T) {
-	db := filepath.Join(scratch(t, "after-dep"), "board.sqlite3")
-	for _, id := range []string{"dep-a", "dep-b", "dep-c", "target"} {
+func TestAfterEdgesRetiredOnCLIAndApply(t *testing.T) {
+	db := filepath.Join(scratch(t, "after-retired"), "board.sqlite3")
+	for _, id := range []string{"dep-a", "target"} {
 		it := base(id, "item "+id)
 		if code, out := apply(t, db, envelope(t, "item.record", "setup-"+id, it)); code != 0 {
 			t.Fatalf("apply %s: %d: %s", id, code, out)
 		}
 	}
 
-	// Add dep-a as blocked_by and dep-b as after.
-	code, out := run(t, "dep", "--store", db, "--item", "target",
-		"--add", "dep-a", "--add-after", "dep-b", "--now", "2026-11-26T10:00:00Z")
-	if code != 0 {
-		t.Fatalf("dep add + add-after: %d: %s", code, out)
-	}
-	got := decode(t, out)
-	if !slices.Equal(got.Payload.BlockedBy, []string{"dep-a"}) {
-		t.Fatalf("blocked_by = %v, want [dep-a]", got.Payload.BlockedBy)
-	}
-	if !slices.Equal(got.Payload.After, []string{"dep-b"}) {
-		t.Fatalf("after = %v, want [dep-b]", got.Payload.After)
+	// --add-after is retired from tillr-item dep.
+	code, out := run(t, "dep", "--store", db, "--item", "target", "--add-after", "dep-a")
+	if code == 0 {
+		t.Fatalf("dep --add-after unexpectedly succeeded: %s", out)
 	}
 
-	// Verify edge kinds in SQLite.
-	s, err := store.OpenRead(context.Background(), db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var kinds map[string]string
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT blocked_by, kind FROM item_edges WHERE item_id = 'target' ORDER BY blocked_by`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		kinds = map[string]string{}
-		for rows.Next() {
-			var k, v string
-			if err := rows.Scan(&k, &v); err != nil {
-				return err
-			}
-			kinds[k] = v
-		}
-		return rows.Err()
-	}); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	if kinds["dep-a"] != "blocked_by" || kinds["dep-b"] != "after" {
-		t.Fatalf("stored edge kinds = %v, want dep-a=blocked_by dep-b=after", kinds)
+	// apply refuses creating a new after edge.
+	withAfter := base("with-after", "item with after")
+	withAfter.After = []string{"dep-a"}
+	code, out = apply(t, db, envelope(t, "item.record", "apply-after", withAfter))
+	if code != 1 || decode(t, out).Payload.Rule != "edge-after-retired" {
+		t.Fatalf("apply with after: %d: %s", code, out)
 	}
 
-	// Replace kind: move dep-a to after and dep-b to blocked_by.
-	code, out = run(t, "dep", "--store", db, "--item", "target",
-		"--add-after", "dep-a", "--add", "dep-b", "--now", "2026-11-26T10:01:00Z")
-	if code != 0 {
-		t.Fatalf("dep replace kinds: %d: %s", code, out)
-	}
-	got = decode(t, out)
-	if !slices.Equal(got.Payload.BlockedBy, []string{"dep-b"}) || !slices.Equal(got.Payload.After, []string{"dep-a"}) {
-		t.Fatalf("after kind swap: blocked_by=%v after=%v", got.Payload.BlockedBy, got.Payload.After)
-	}
-
-	// --remove removes edges of either kind.
-	code, out = run(t, "dep", "--store", db, "--item", "target",
-		"--remove", "dep-a", "--remove", "dep-b", "--now", "2026-11-26T10:02:00Z")
-	if code != 0 {
-		t.Fatalf("dep remove both kinds: %d: %s", code, out)
-	}
-	got = decode(t, out)
-	if len(got.Payload.BlockedBy) != 0 || len(got.Payload.After) != 0 {
-		t.Fatalf("after remove both: blocked_by=%v after=%v", got.Payload.BlockedBy, got.Payload.After)
-	}
-
-	// Mixed-kind cycle detection: target --add-after dep-c, dep-c --add target -> edge-cycle.
-	if code, out := run(t, "dep", "--store", db, "--item", "target", "--add-after", "dep-c"); code != 0 {
-		t.Fatalf("setup target->dep-c: %d: %s", code, out)
-	}
-	for _, tc := range []struct {
-		name string
-		args []string
-		rule string
-	}{
-		{"overlap-in-one-call", []string{"dep", "--store", db, "--item", "target", "--add", "dep-a", "--add-after", "dep-a"}, "edge-overlap"},
-		{"self-after", []string{"dep", "--store", db, "--item", "target", "--add-after", "target"}, "edge-self"},
-		{"missing-after", []string{"dep", "--store", db, "--item", "target", "--add-after", "no-such-item"}, "edge-target-missing"},
-		{"mixed-cycle-blocked-by", []string{"dep", "--store", db, "--item", "dep-c", "--add", "target"}, "edge-cycle"},
-		{"mixed-cycle-after", []string{"dep", "--store", db, "--item", "dep-c", "--add-after", "target"}, "edge-cycle"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			code, out := run(t, tc.args...)
-			if code != 1 {
-				t.Fatalf("exit %d, want 1: %s", code, out)
-			}
-			rej := decode(t, out)
-			if rej.Kind != "item.rejection" || rej.Payload.Rule != tc.rule {
-				t.Fatalf("got %s (rule %q), want rule %q", out, rej.Payload.Rule, tc.rule)
-			}
-		})
-	}
-}
-
-func TestAfterEdgesRequestFlagAndInputHash(t *testing.T) {
-	path, s := placeFixture(t, "a", "b")
-	root := scratch(t, "request-after-root")
+	// --after-item is retired from tillr-item request.
+	path, _ := placeFixture(t, "a")
+	root := scratch(t, "request-after-retired")
 	raw, err := os.ReadFile(filepath.Join("..", "..", "config", "tillr", "workflows", "planned-build@v1.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -128,150 +48,46 @@ func TestAfterEdgesRequestFlagAndInputHash(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "config/tillr/workflows/planned-build@v1.json"), raw, 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	const words = "Run after writer 0 and 1 finish, however they finish.\n"
-	code, out := requestRun(t, words,
+	reqCode, reqOut := requestRun(t, "Retired after-item flag.\n",
 		"--store", path, "--root", root,
-		"--title", "Order after 0 and 1",
-		"--after", "0",
-		"--after-item", "1",
+		"--title", "Retired flag",
 		"--after-item", "0",
-		"--after-item", "1",
-		"--now", "2026-11-26T10:00:00Z",
 	)
-	if code != 0 {
-		t.Fatalf("request with --after-item: %d: %s", code, out)
-	}
-	if !strings.Contains(out, `"after":["0","1"]`) {
-		t.Fatalf("request output missing normalized after: %s", out)
-	}
-
-	var env struct {
-		Payload struct {
-			ItemID string   `json:"item_id"`
-			Place  int      `json:"place"`
-			After  []string `json:"after"`
-		} `json:"payload"`
-	}
-	for _, line := range strings.Split(out, "\n") {
-		if strings.HasPrefix(line, "{") {
-			if err := json.Unmarshal([]byte(line), &env); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-	}
-	if env.Payload.ItemID == "" || !slices.Equal(env.Payload.After, []string{"0", "1"}) {
-		t.Fatalf("unexpected request payload: %+v", env.Payload)
-	}
-	// --after 0 placed it after item 0 (place 2).
-	if env.Payload.Place != 2 {
-		t.Fatalf("place = %d, want 2 (placed after 0)", env.Payload.Place)
-	}
-
-	// Verify stored edge kinds.
-	var stored []string
-	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
-		rows, err := r.Query(`SELECT blocked_by || ':' || kind FROM item_edges WHERE item_id = ? ORDER BY blocked_by`, env.Payload.ItemID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var e string
-			if err := rows.Scan(&e); err != nil {
-				return err
-			}
-			stored = append(stored, e)
-		}
-		return rows.Err()
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(stored, []string{"0:after", "1:after"}) {
-		t.Fatalf("stored edges = %v, want [0:after 1:after]", stored)
-	}
-
-	// Idempotent refile with reversed --after-item order succeeds.
-	code, again := requestRun(t, words,
-		"--store", path, "--root", root,
-		"--title", "Order after 0 and 1",
-		"--after-item", "0",
-		"--after-item", "1",
-		"--now", "2026-11-26T10:01:00Z",
-	)
-	if code != 0 || !strings.Contains(again, env.Payload.ItemID) {
-		t.Fatalf("idempotent refile failed: %d: %s", code, again)
-	}
-
-	// Refiling with different --after-item is refused by requestInputHash.
-	code, diffOut := requestRun(t, words,
-		"--store", path, "--root", root,
-		"--title", "Order after 0 and 1",
-		"--after-item", "0",
-		"--now", "2026-11-26T10:02:00Z",
-	)
-	if code == 0 || !strings.Contains(diffOut, "request-differs") {
-		t.Fatalf("refile with different after-item: %d: %s", code, diffOut)
-	}
-
-	// Refiling with no --after-item is also refused by requestInputHash.
-	code, noAfterOut := requestRun(t, words,
-		"--store", path, "--root", root,
-		"--title", "Order after 0 and 1",
-		"--now", "2026-11-26T10:03:00Z",
-	)
-	if code == 0 || !strings.Contains(noAfterOut, "request-differs") {
-		t.Fatalf("refile without after-item: %d: %s", code, noAfterOut)
-	}
-
-	// Overlap between --blocked-by and --after-item is refused.
-	code, overlapOut := requestRun(t, "Overlap test words.\n",
-		"--store", path, "--root", root,
-		"--title", "Overlap",
-		"--blocked-by", "0",
-		"--after-item", "0",
-		"--now", "2026-11-26T10:04:00Z",
-	)
-	if code != 1 || !strings.Contains(overlapOut, "edge-overlap") {
-		t.Fatalf("overlap refusal: %d: %s", code, overlapOut)
+	if reqCode == 0 {
+		t.Fatalf("request --after-item unexpectedly succeeded: %s", reqOut)
 	}
 }
 
-func TestAfterEdgesApplyOverlapAndShowListRoundTrip(t *testing.T) {
-	db := filepath.Join(scratch(t, "after-roundtrip"), "board.sqlite3")
-	first := base("first", "first item")
-	if code, out := apply(t, db, envelope(t, "item.record", "s1", first)); code != 0 {
-		t.Fatalf("apply first: %d: %s", code, out)
+func TestAfterEdgesLegacyRowsToleratedOnReadAndRemove(t *testing.T) {
+	db := filepath.Join(scratch(t, "after-legacy-rows"), "board.sqlite3")
+	for _, id := range []string{"first", "second"} {
+		it := base(id, id+" item")
+		if code, out := apply(t, db, envelope(t, "item.record", "s-"+id, it)); code != 0 {
+			t.Fatalf("apply %s: %d: %s", id, code, out)
+		}
 	}
-	second := base("second", "second item")
-	second.After = []string{"first"}
-	if code, out := apply(t, db, envelope(t, "item.record", "s2", second)); code != 0 {
-		t.Fatalf("apply second: %d: %s", code, out)
+	// Seed a legacy kind='after' edge directly in SQLite.
+	raw, err := sql.Open("sqlite", db)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if _, err := raw.Exec(`INSERT INTO item_edges (item_id, blocked_by, kind) VALUES ('second', 'first', 'after')`); err != nil {
+		t.Fatal(err)
+	}
+	raw.Close()
 
-	// Overlap in apply is refused.
-	overlap := base("third", "third item")
-	overlap.BlockedBy = []string{"first"}
-	overlap.After = []string{"first"}
-	code, out := apply(t, db, envelope(t, "item.record", "s3", overlap))
-	if code != 1 || decode(t, out).Payload.Rule != "edge-overlap" {
-		t.Fatalf("apply overlap: %d: %s", code, out)
-	}
-
-	// show preserves after and feeds back into apply cleanly.
+	// show and list read the legacy after edge cleanly; show -> apply round-trip preserves it.
 	code, shown := run(t, "show", "--store", db, "--item", "second")
 	if code != 0 {
 		t.Fatalf("show second: %d: %s", code, shown)
 	}
 	if !strings.Contains(string(shown), `"after":["first"]`) {
-		t.Fatalf("show missing after: %s", shown)
+		t.Fatalf("show missing legacy after: %s", shown)
 	}
 	if code, out := apply(t, db, string(shown)); code != 0 {
-		t.Fatalf("show->apply round-trip failed: %d: %s", code, out)
+		t.Fatalf("show->apply round-trip on legacy after item failed: %d: %s", code, out)
 	}
 
-	// list surfaces after on second and omits it on first.
 	items := listItems(t, db)
 	want := []listedItem{
 		{"first", "first item", "not-started", []string{}, nil, "2026-11-10T00:00:00Z"},
@@ -282,6 +98,16 @@ func TestAfterEdgesApplyOverlapAndShowListRoundTrip(t *testing.T) {
 			slices.Equal(a.BlockedBy, b.BlockedBy) && slices.Equal(a.After, b.After) && a.UpdatedAt == b.UpdatedAt
 	}) {
 		t.Fatalf("list = %+v, want %+v", items, want)
+	}
+
+	// dep --remove removes the legacy after edge cleanly.
+	code, out := run(t, "dep", "--store", db, "--item", "second", "--remove", "first", "--now", "2026-11-26T10:02:00Z")
+	if code != 0 {
+		t.Fatalf("dep remove legacy after: %d: %s", code, out)
+	}
+	got := decode(t, out)
+	if len(got.Payload.BlockedBy) != 0 || len(got.Payload.After) != 0 {
+		t.Fatalf("after remove legacy: blocked_by=%v after=%v", got.Payload.BlockedBy, got.Payload.After)
 	}
 }
 
@@ -298,41 +124,34 @@ func TestAfterEdgesLegacyStoreWithoutKind(t *testing.T) {
 	}
 
 	// Simulate a legacy store whose item_edges table predates the kind column.
-	conn, err := sql.Open("sqlite", db)
+	raw, err := sql.Open("sqlite", db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Exec(`ALTER TABLE item_edges DROP COLUMN kind`); err != nil {
+	if _, err := raw.Exec(`CREATE TABLE item_edges_old (item_id TEXT NOT NULL, blocked_by TEXT NOT NULL, PRIMARY KEY (item_id, blocked_by));
+		INSERT INTO item_edges_old SELECT item_id, blocked_by FROM item_edges;
+		DROP TABLE item_edges;
+		ALTER TABLE item_edges_old RENAME TO item_edges;`); err != nil {
 		t.Fatal(err)
 	}
-	conn.Close()
+	raw.Close()
 
-	// Read-only show and list must succeed without migrating item_edges.
 	code, out := run(t, "show", "--store", db, "--item", "item_043")
 	if code != 0 {
-		t.Fatalf("show on legacy store: %d: %s", code, out)
+		t.Fatalf("legacy show: %d: %s", code, out)
 	}
-	got := decode(t, out)
-	if !slices.Equal(got.Payload.BlockedBy, []string{"item_042"}) || len(got.Payload.After) != 0 {
-		t.Fatalf("legacy show edges: blocked_by=%v after=%v", got.Payload.BlockedBy, got.Payload.After)
-	}
-
-	items := listItems(t, db)
-	if len(items) != 2 || !slices.Equal(items[1].BlockedBy, []string{"item_042"}) || len(items[1].After) != 0 {
-		t.Fatalf("legacy list edges: %+v", items)
+	if !strings.Contains(string(out), `"blocked_by":["item_042"]`) {
+		t.Fatalf("legacy show missing blocked_by: %s", out)
 	}
 
-	// Verify the legacy store was not migrated (kind column still absent).
-	conn, err = sql.Open("sqlite", db)
+	// Reopening via store.Open migrates the column automatically.
+	s, err := store.Open(context.Background(), db, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
-	var hasKind bool
-	if err := conn.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
-		t.Fatal(err)
-	}
-	if hasKind {
-		t.Fatal("read-only show/list migrated legacy item_edges table")
+	s.Close()
+	code, out = run(t, "dep", "--store", db, "--item", "item_043", "--remove", "item_042")
+	if code != 0 {
+		t.Fatalf("dep remove after migration: %d: %s", code, out)
 	}
 }

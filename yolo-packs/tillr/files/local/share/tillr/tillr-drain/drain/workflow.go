@@ -452,7 +452,15 @@ func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	query := `SELECT COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `') FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
+	findingCol := "0"
+	var hasFindingCol bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'finding')`).Scan(&hasFindingCol); err != nil {
+		return false, err
+	}
+	if hasFindingCol {
+		findingCol = "COALESCE(i.finding, '') != ''"
+	}
+	query := `SELECT COALESCE(i.state, ''), COALESCE(NULLIF(e.kind, ''), '` + item.EdgeKindBlockedBy + `'), ` + findingCol + ` FROM item_edges e LEFT JOIN items i ON i.item_id = e.blocked_by WHERE e.item_id = ?`
 	rows, err := r.Query(query, itemID)
 	if err != nil {
 		return false, err
@@ -460,10 +468,11 @@ func itemDependencyBlocked(r *store.Reader, itemID string) (bool, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var state, kind string
-		if err := rows.Scan(&state, &kind); err != nil {
+		var hasFinding bool
+		if err := rows.Scan(&state, &kind, &hasFinding); err != nil {
 			return false, err
 		}
-		if state == "" || !edgeSatisfied(declared.Parsed, kind, state) {
+		if state == "" || !edgeSatisfied(declared.Parsed, kind, state, hasFinding) {
 			return true, nil
 		}
 	}

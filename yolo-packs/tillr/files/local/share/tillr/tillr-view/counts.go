@@ -49,7 +49,7 @@ func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeIte
 		// are allowed to differ, and the header should say what the queue will actually do.
 		// A question hold and a retry hold are the planner's own reasons not to dispatch, so
 		// both are excluded -- the second through the planner's mayBeARetry rule.
-		if history != nil && history.dispatchable(it, stateOf, edges, hold) {
+		if history != nil && history.dispatchable(it, stateOf, edges, hold, itemFindings(items)) {
 			counts.Dispatchable++
 		}
 		counts.ByState[projected.State]++
@@ -100,21 +100,39 @@ func itemStates(items []storeItem) map[string]string {
 	return stateOf
 }
 
-func edgeSatisfied(edge storeEdge, targetState string) bool {
+func itemFindings(items []storeItem) map[string]bool {
+	findingOf := make(map[string]bool)
+	for _, it := range items {
+		if it.HasFinding {
+			findingOf[it.ItemID] = true
+		}
+	}
+	return findingOf
+}
+
+func edgeSatisfied(edge storeEdge, targetState string, hasFinding ...bool) bool {
 	if edge.Kind == edgeKindAfter {
+		return terminalItemStates[targetState]
+	}
+	if targetState == "closed" && len(hasFinding) > 0 && hasFinding[0] {
 		return terminalItemStates[targetState]
 	}
 	return targetState != "closed" && terminalItemStates[targetState]
 }
 
 // unmetBlocker answers whether an item waits on an unsatisfied scheduling dependency.
-// A blocked_by edge requires a non-closed terminal state (landed or resolved-elsewhere);
-// an after edge is satisfied by any terminal state (including closed). An edge naming
-// an item this store does not carry is unmet: a queue that dispatched an item whose
-// dependency never finished would be guessing.
-func unmetBlocker(stateOf map[string]string, edges map[string][]storeEdge, itemID string) bool {
+// A blocked_by edge requires a deliverable outcome (landed, resolved-elsewhere, or
+// closed with a verified no_change finding); a legacy after edge is satisfied by any
+// terminal state (including closed). An edge naming an item this store does not carry
+// is unmet: a queue that dispatched an item whose dependency never finished would be
+// guessing.
+func unmetBlocker(stateOf map[string]string, edges map[string][]storeEdge, itemID string, findings ...map[string]bool) bool {
+	var findingOf map[string]bool
+	if len(findings) > 0 {
+		findingOf = findings[0]
+	}
 	for _, edge := range edges[itemID] {
-		if !edgeSatisfied(edge, stateOf[edge.BlockedBy]) {
+		if !edgeSatisfied(edge, stateOf[edge.BlockedBy], findingOf[edge.BlockedBy]) {
 			return true
 		}
 	}
