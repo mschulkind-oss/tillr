@@ -1,0 +1,18 @@
+{
+  "id": "test-env-lint",
+  "label": "ban raw os.Setenv, os.Unsetenv, and os.Chdir in changed *_test.go",
+  "command": [
+    "tools/gate/repo-gate",
+    "test-env-lint"
+  ],
+  "scope": "change",
+  "tier": "fast",
+  "budget_ms": 200,
+  "reads": [
+    "."
+  ],
+  "tools": [
+    "git"
+  ],
+  "remember": false
+}

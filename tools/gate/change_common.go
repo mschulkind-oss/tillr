@@ -1577,6 +1577,16 @@ func runChangeCheck(kind string, args []string) int {
 			return 1
 		}
 		return 0
+	case "test-env-lint":
+		findings, err := testEnvLintFindings(root, base, head)
+		if err != nil {
+			return failJudge(err)
+		}
+		if len(findings) > 0 {
+			fmt.Println(strings.Join(findings, "\n"))
+			return 1
+		}
+		return 0
 	case "file-size":
 		_, findings, err := typeScriptSizeFindings(root, base, head)
 		if err != nil {
