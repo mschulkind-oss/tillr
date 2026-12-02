@@ -38,6 +38,9 @@ const (
 	VerdictRecordKind = "item.verdict"
 	// GrantRecordKind registers historical grant events for reading only.
 	GrantRecordKind = "item.grant"
+	// DependencyNoticeKind is the event appended when a substantive change to a
+	// whole-document dependency is recorded in document_change_notices.
+	DependencyNoticeKind = "item.dependency-notice"
 )
 
 // Utility is the producer name every record this utility emits carries.
@@ -231,6 +234,30 @@ BEGIN
     AND text LIKE 'owner decision recorded%'
     AND substr(text, 24, 1) NOT GLOB '[A-Za-z0-9_]';
 END;
+
+CREATE TABLE IF NOT EXISTS document_dependencies (
+  dependent_doc   TEXT NOT NULL,
+  dependency_doc  TEXT NOT NULL,
+  last_seen_blob  TEXT NOT NULL,
+  PRIMARY KEY (dependent_doc, dependency_doc)
+);
+
+CREATE TABLE IF NOT EXISTS document_change_notices (
+  notice_id        TEXT PRIMARY KEY,
+  dependent_doc    TEXT NOT NULL,
+  dependency_doc   TEXT NOT NULL,
+  trunk_sha        TEXT NOT NULL,
+  old_blob         TEXT NOT NULL,
+  new_blob         TEXT NOT NULL,
+  summary          TEXT NOT NULL,
+  created_at       TEXT NOT NULL,
+  delivered_run_id TEXT NOT NULL DEFAULT '',
+  acknowledged_at  TEXT NOT NULL DEFAULT '',
+  UNIQUE (dependent_doc, dependency_doc, new_blob)
+);
+
+CREATE INDEX IF NOT EXISTS document_change_notices_dependent
+  ON document_change_notices (dependent_doc, acknowledged_at);
 `
 
 // init registers item's contract from item's own package: its DDL, its event kinds and
@@ -297,7 +324,7 @@ func init() {
 	}
 	for _, kind := range []string{
 		AddKind, UpdateKind, DecisionRecordKind, DecisionRevokeKind, MailSendKind, MailAckKind,
-		VerdictRecordKind, GrantRecordKind, VerdictsWithdrawnKind,
+		VerdictRecordKind, GrantRecordKind, VerdictsWithdrawnKind, DependencyNoticeKind,
 	} {
 		if err := event.Register(kind, "item"); err != nil {
 			panic(err)

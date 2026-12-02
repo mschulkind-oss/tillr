@@ -501,6 +501,9 @@ func Sync(ctx context.Context, r *store.Reader, tx *store.Tx, in SyncInput) (Syn
 	if err := replaceDesignWithoutItems(tx, report.Warnings, in.At.UnixMilli(), plan.allowedDocs, plan.designMirror.mirroredRoadmaps); err != nil {
 		return SyncReport{}, err
 	}
+	if err := projectDocumentDependencies(ctx, tx, in, plan.designMirror.index); err != nil {
+		return SyncReport{}, err
+	}
 	if !in.Partial {
 		if err := replaceSyncResidue(tx, report, in.At); err != nil {
 			return SyncReport{}, Internalf("saving sync residue: %v", err)

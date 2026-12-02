@@ -60,7 +60,7 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		if parentRole != "" && parentRole != vantage.StageRoleOpen && parentRole != vantage.StageRoleReady {
 			continue
 		}
-		plan := parseCompanionPlan(planDoc, parent, rd.byPath)
+		plan := parseCompanionPlan(planDoc, parent, rd.byPath, &index)
 		if len(plan.findings) > 0 {
 			out.findings = append(out.findings, plan.findings...)
 			out.skipped = append(out.skipped, planPath)
@@ -282,7 +282,7 @@ func companionPlanIDs(docs []SyncDocument) map[string]bool {
 		if _, ok := byPath[parent]; !ok {
 			continue
 		}
-		plan := parseCompanionPlan(doc, parent, byPath)
+		plan := parseCompanionPlan(doc, parent, byPath, nil)
 		for _, t := range plan.tasks {
 			ids[t.payload.ItemID] = true
 		}

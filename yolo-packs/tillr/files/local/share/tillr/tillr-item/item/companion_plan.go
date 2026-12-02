@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 // A companion plan `<dir>/<stem>-plan.md` carries the buildable tasks of the design
@@ -48,6 +50,8 @@ type CheckPlanOptions struct {
 	// FinishedIDs skips plan-task-missing-path checks for tasks whose item ID
 	// is already in a finished state.
 	FinishedIDs map[string]bool
+	// Index supplies a pre-read VantageIndex for validating question IDs of any prefix.
+	Index *vantage.VantageIndex
 }
 
 // companionTask is one valid task of a companion plan: the item it declares and the
@@ -248,8 +252,9 @@ func frontmatterValues(content []byte, key string) (values []string, present boo
 	return nil, false
 }
 
-// parseCompanionPlan reads one plan's tasks. byPath resolves a prose wait's document.
-func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]SyncDocument) companionPlan {
+// parseCompanionPlan reads one plan's tasks. byPath resolves a prose wait's document,
+// and index (when non-nil) resolves indexed question IDs of any prefix.
+func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]SyncDocument, index *vantage.VantageIndex) companionPlan {
 	out := companionPlan{path: plan.Path, parent: parent}
 	lines := splitLines(plan.Content)
 	fenced := make([]bool, len(lines))
@@ -527,7 +532,7 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 		// Waits on questions.
 		var waits []QuestionRef
 		if v, ok := metas["Waits on questions"]; ok {
-			refs, err := parseWaits(v.inline, v.nested, byPath)
+			refs, err := parseWaits(v.inline, v.nested, byPath, index)
 			if err != "" {
 				fail("%s", err)
 			}
@@ -597,10 +602,28 @@ func parseCompanionPlan(plan SyncDocument, parent string, byPath map[string]Sync
 	return out
 }
 
+// isIndexedQuestionID reports whether id matches a question in doc's Vantage questions[] list.
+func isIndexedQuestionID(index *vantage.VantageIndex, doc, id string) (string, bool) {
+	if index == nil || doc == "" || id == "" {
+		return "", false
+	}
+	qs, err := index.Questions(doc)
+	if err != nil {
+		return "", false
+	}
+	for _, q := range qs {
+		if strings.EqualFold(q.ID, id) {
+			return q.ID, true
+		}
+	}
+	return "", false
+}
+
 // parseWaits reads one `- **Waits on questions:**` bullet. A marked wait names an `OQ-*`
-// id; an unmarked prose wait names a heading anchor with its quoted question, and records
+// id or any question ID present in the target document's Vantage `questions[]` list; an
+// unmarked prose wait names a heading anchor with its quoted question, and records
 // the hash of that section as the document now stands (OQ-PSH1).
-func parseWaits(inline string, nested []string, byPath map[string]SyncDocument) ([]QuestionRef, string) {
+func parseWaits(inline string, nested []string, byPath map[string]SyncDocument, index *vantage.VantageIndex) ([]QuestionRef, string) {
 	text := strings.TrimSpace(inline)
 	if text == "none" && len(nested) == 0 {
 		return nil, ""
@@ -635,9 +658,12 @@ func parseWaits(inline string, nested []string, byPath map[string]SyncDocument) 
 		rest = waitQuoted.ReplaceAllString(rest, "")
 		rest = waitSectionHash.ReplaceAllString(rest, "")
 		q.Reason = strings.Trim(strings.TrimSpace(rest), " ,;—–-:")
+		indexedID, isIndexed := isIndexedQuestionID(index, doc, id)
 		switch {
 		case oqShaped.MatchString(id) && quoted == "":
 			q.QuestionID = id
+		case isIndexed && quoted == "":
+			q.QuestionID = indexedID
 		default:
 			src, ok := byPath[doc]
 			if !ok {
@@ -761,7 +787,7 @@ func CheckCompanionPlanWithOptions(root, planPath string, opts CheckPlanOptions)
 		}
 	}
 
-	plan := parseCompanionPlan(planDoc, parent, byPath)
+	plan := parseCompanionPlan(planDoc, parent, byPath, opts.Index)
 	if len(plan.findings) > 0 {
 		report.Findings = append(report.Findings, plan.findings...)
 		return finishReport(report), nil
