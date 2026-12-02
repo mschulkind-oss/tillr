@@ -385,39 +385,7 @@ Nothing in this document is built in this commit. Under [`OQ-PR8`](../tillr/deci
 
 ## Open Questions
 
-1. 💬 **OQ-CW1: Should competition rounds stay a finite unrolled stage sequence (`1..4` rounds, waves of `max_parallel ≤ 8`), or amend recorded graph rules?**
-
-   Unrolling `1..4` round slots in tracked workflows with `may_replace` variation fan-out obeys `D-IG1` and `D-IG9` in [the item-graphs ledger](../reference/tillr-item-graphs.md#why-its-this-way) (no cycles, no self-rewriting stages). Supporting arbitrary round counts ("keep varying until an entry hits `5 ★`") or >`8` simultaneous entrants requires amending those rules.
-
-   - **A — Keep finite unrolled stages (`R` in `1..4`) and existing `max_parallel` (`8`), running `9..12` entrants in two waves.** Zero changes to `D-IG1` or `D-IG9`; exact worst-case run count is known before starting.
-   - **B — Keep finite unrolled stages (`R` in `1..4`), and raise `workflow-max-parallel` from `8` to `12` (still bounded by configured lanes).** Lets up to `12` read-only mockup entrants run in one wave when lane/express capacity permits, with no cycle rule change.
-   - **C — Amend `D-IG1` / `D-IG9` to allow bounded self-similar tail replacement (`competition-round@v1` proposing `competition-round@v1` up to `max_rounds`).** Supports arbitrary `R` and early stopping on a target star score, at the cost of less predictable run counts and a new termination rule in `settleProposal`.
-
-   <!-- vantage: question id=OQ-CW1 leaning="B: four rounds cover real design and code tournaments while keeping graphs cycle-free and pre-countable under D-IG1, and raising max_parallel to 12 matches pieces.most without bypassing lane budgets." -->
-
-   _Leaning:_ B: four rounds cover real design and code tournaments while keeping graphs cycle-free and pre-countable under `D-IG1`, and raising `max_parallel` to `12` matches `pieces.most` without bypassing lane budgets.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-CW2: How long should losing (and unlanded finalist) entry bundles and `refs/tillr/compete/*` refs stay on disk after a competition finishes?**
-
-   Compact metadata, `1–5 ★` scores, and judge notes stay in `.tillr/state.db` permanently. Full HTML/asset bundles under `.tillr/loop/<run>/artifacts/` and worktree commits under `refs/tillr/compete/<item-id>/*` stay off `main`, so deleting them removes the last copy of those unlanded files.
-
-   - **A — Retain all round bundles and refs while the item is open or linked to an open follow-up item; sweep only after explicit disposition or follow-up landing.** Mirrors [saved ended-item refs](./tillr-ended-item-saves.md): once the competition item is terminal *and* either a follow-up winner item has landed or the operator/owner records `compete-dispose`, `SweepRefs` / artifact cleanup removes unheld bundles and refs.
-   - **B — Retain top-`S` finalist bundles until explicit disposition, and sweep eliminated lower-ranked bundles as soon as the competition item lands or closes.** Shrinks disk footprint immediately while keeping SQLite ratings for losers, at the cost of losing raw HTML/code of eliminated entries once the item lands.
-   - **C — Retain every entry bundle and ref indefinitely until manual operator cleanup.** Zero automatic deletion, at the cost of steady disk growth in `.tillr/loop/`.
-
-   <!-- vantage: question id=OQ-CW2 leaning="A: inspecting a lower-rated Round 1 entry after the item lands is often how you catch a judge blind spot, while sweeping once a follow-up implementation lands or is explicitly disposed prevents unbounded accumulation." -->
-
-   _Leaning:_ A: inspecting a lower-rated Round 1 entry after the item lands is often how you catch a judge blind spot, while sweeping once a follow-up implementation lands or is explicitly disposed prevents unbounded accumulation.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-CW3: Where should you enter a competition by default — only at the end, or also between rounds?**
+1. 💬 **OQ-CW3: Where should you enter a competition by default — only at the end, or also between rounds?**
 
    Running all `R` rounds unattended delivers refined variations in one pass, whereas a judge on aesthetic work can eliminate a bold Round 1 direction before Round 2 ever varies it.
 
@@ -433,22 +401,7 @@ Nothing in this document is built in this commit. Under [`OQ-PR8`](../tillr/deci
 
    > _(empty — fill in when decided)_
 
-4. 💬 **OQ-CW4: Should per-entrant model diversity use policy-declared `seats` only, or also allow naming policy `backends` at filing time?**
-
-   Under `D-IG13` in [the item-graphs ledger](../reference/tillr-item-graphs.md#why-its-this-way) and [`OQ-PR3`](../tillr/decision-provenance-review.md#OQ-PR3), workflow nodes bind to policy `seats`, never raw model IDs. Pitting four specific models against one another via seats alone requires declaring four distinct seats (`design-pi`, `design-claude`, `design-agy`, `design-muse`) in the external `--policy` file first.
-
-   - **A — Policy `seats` only (keep `D-IG13` unchanged), plus without-replacement draws on multi-backend `SeatLists` seats.** Entrants bind to `--entrant-seats` or spread automatically across a shared `compete` seat's backend list without repeating a backend in the same round.
-   - **B — Also allow `--entrant-backends` and `--judge-backend` in `items.workflow_args`, restricted to backend keys declared in `--policy`'s `backends` map.** Tracked workflow JSON files under `config/tillr/workflows/` remain completely model- and backend-free, while a filer can pit `pi-designer,claude,agy,muse` against one another without adding one seat per backend to the policy file (amends `D-IG13` for `WorkflowPiece` / item args only).
-
-   <!-- vantage: question id=OQ-CW4 leaning="B: tracked workflow files stay model-free and credentials stay governed by --policy, while letting tillr item compete name declared policy backends directly avoids editing the policy file every time you want a specific model shootout." -->
-
-   _Leaning:_ B: tracked workflow files stay model-free and credentials stay governed by `--policy`, while letting `tillr item compete` name declared policy backends directly avoids editing the policy file every time you want a specific model shootout.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-5. 💬 **OQ-CW5: How should a finished competition present and land its outcome by default?**
+2. 💬 **OQ-CW5: How should a finished competition present and land its outcome by default?**
 
    The Observatory can serve interactive HTML mockups and sortable `1–5 ★` tables from `.tillr/`, whereas a committed Markdown index under `docs/competitions/` leaves a durable, reviewable record in Git without committing raw entry bundles.
 
@@ -464,29 +417,18 @@ Nothing in this document is built in this commit. Under [`OQ-PR8`](../tillr/deci
 
    > _(empty — fill in when decided)_
 
-6. 💬 **OQ-CW6: Should `tillr item compete` require an explicit `--confirm-runs` acknowledgement when expected agent runs exceed a soft threshold?**
-
-   Under [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3), spend never halts an active item once queued. At filing time, `tillr item compete` always prints the exact expected agent-run count; a single typo in `--rounds` or `--variations` can queue `30`–`50` frontier runs at once.
-
-   - **A — Always print the per-seat run table, and refuse to queue >`20` expected agent runs unless `--confirm-runs <N>` is passed at filing time.** Never stops a running item ([`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3) intact), while catching accidental combinatorial blow-ups at the CLI gate before any run starts.
-   - **B — Print the per-seat run table unconditionally and rely solely on static parameter caps (`E ≤ 12`, `K × V ≤ 12`, `R ≤ 4`), with no `--confirm-runs` flag.**
-
-   <!-- vantage: question id=OQ-CW6 leaning="A: requiring --confirm-runs above 20 runs costs one flag when a large tournament is intentional and prevents an accidental --entrants 8 --advance 4 --variations 3 --rounds 3 command from quietly scheduling 35 runs." -->
-
-   _Leaning:_ A: requiring `--confirm-runs` above `20` runs costs one flag when a large tournament is intentional and prevents an accidental `--entrants 8 --advance 4 --variations 3 --rounds 3` command from quietly scheduling `35` runs.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
 ---
 
 ## Decision Ledger
 
-Every row in this ledger is the designer's decision, made in response to the 2026-11-26 command-line request without new rulings from the owner beyond the 2026-11-26 prompt quoted in [§1.1](#11-verbatim-owner-request-and-settled-rulings), and the owner may overturn any of them (`D-PR2` in [provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Governing owner rulings in earlier documents ([`OQ-PR3`](../tillr/decision-provenance-review.md#OQ-PR3), [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [`OQ-PR17`](../tillr/decision-provenance-review.md#OQ-PR17), [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), [`OQ-IG1`](../reference/tillr-item-graphs.md#why-its-this-way) to [`OQ-IG3`](../reference/tillr-item-graphs.md#why-its-this-way), `D-IG4`, `D-IG11` to `D-IG13` in [the item-graphs ledger](../reference/tillr-item-graphs.md#why-its-this-way), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3), [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling)) remain owned by those documents' ledgers.
+Every row in this ledger (including [`OQ-CW1`](#OQ-CW1), [`OQ-CW2`](#OQ-CW2), [`OQ-CW4`](#OQ-CW4), and [`OQ-CW6`](#OQ-CW6), pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard workflow/GC/CLI engineering) is the designer's decision, made in response to the 2026-11-26 command-line request without new rulings from the owner beyond the 2026-11-26 prompt quoted in [§1.1](#11-verbatim-owner-request-and-settled-rulings), and the owner may overturn any of them (`D-PR2` in [provenance review §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening)). Governing owner rulings in earlier documents ([`OQ-PR3`](../tillr/decision-provenance-review.md#OQ-PR3), [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [`OQ-PR17`](../tillr/decision-provenance-review.md#OQ-PR17), [`OQ-PR21`](../tillr/decision-provenance-review.md#OQ-PR21), [`OQ-IG1`](../reference/tillr-item-graphs.md#why-its-this-way) to [`OQ-IG3`](../reference/tillr-item-graphs.md#why-its-this-way), `D-IG4`, `D-IG11` to `D-IG13` in [the item-graphs ledger](../reference/tillr-item-graphs.md#why-its-this-way), [`R-GP1`](./tillr-graph-is-the-path.md#R-GP1), [`OQ-GP3`](./tillr-graph-is-the-path.md#OQ-GP3), [`OQ-OR1`](../reference/observatory-redesign.md#why-its-this-way), [`R-OD1`](./operator-decisions-inside-tillr.md#1-the-ruling)) remain owned by those documents' ledgers.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-CW1"></a>[`OQ-CW1`](#OQ-CW1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard graph-scheduler engineering; owner may overturn).** Keep finite unrolled stages (`R` in `1..4`) and raise `workflow-max-parallel` from `8` to `12` (bounded by configured lanes; Option B). | 2026-12-02, designer | [§2](#2-mapping-a-competition-onto-item-graphs-d-cw1) | No |
+| <a id="OQ-CW2"></a>[`OQ-CW2`](#OQ-CW2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard artifact-retention engineering; owner may overturn).** Retain all round bundles and `refs/tillr/compete/*` refs while the item or a linked follow-up is open; sweep after follow-up landing or `compete-dispose` (Option A). | 2026-12-02, designer | [§3](#3-where-entries-live-while-competing-what-stays-for-losers-and-what-the-owner-opens-d-cw2-d-cw3) | No |
+| <a id="OQ-CW4"></a>[`OQ-CW4`](#OQ-CW4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard policy-key engineering; owner may overturn).** Keep tracked workflow JSON model-free while allowing `--entrant-backends` and `--judge-backend` in `items.workflow_args` restricted to backend keys declared in `--policy` (Option B). | 2026-12-02, designer | [§5](#5-filer-parameters-owner-involvement-and-presentation-d-cw7-d-cw8) | No |
+| <a id="OQ-CW6"></a>[`OQ-CW6`](#OQ-CW6) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard CLI safety engineering; owner may overturn).** Always print the per-seat run table and require `--confirm-runs <N>` at filing time when expected agent runs exceed `20` (Option A). | 2026-12-02, designer | [§6](#6-cost-visibility-before-starting-d-cw9) | No |
 | <a id="D-CW1"></a>`D-CW1` | **Designer's decision; the owner may overturn this.** Express a multi-round competition on built item graphs as `rubric` → repeated `"pieces"` entrants (`round-1`) → `judge-1` → deterministic `command` stage `compete-select` (`TILLR_INPUTS_FILE` input manifest + `may_replace` splicing `competition-round@v1` with `K' × V` variation pieces and `parent_entries` into unstarted `round-(r+1)`) across `1..4` finite unrolled rounds, subject to [OQ-CW1](#OQ-CW1). **Rejected:** cycles, self-rewriting stages, LLM selection stages, and separate top-level queue items per entrant. | 2026-11-26, designer; updated 2026-11-30 | [§2.1](#21-stage-topology-for-r-rounds)–[§2.3](#23-fixed-stage-unrolling-vs-a-new-round-rule) | No (`cw1`–`cw3`) |
 | <a id="D-CW2"></a>`D-CW2` | **Designer's decision; the owner may overturn this.** Add a bounded regular-file directory output port `"bundle"` (`entry.json` manifest + Lstat bounds of `256` files, `2 MiB` per file, `16 MiB` total + canonical manifest `sha256` in `node_artifacts`) so `read_only` artifact entrants run concurrently without touching the Git worktree; for `--mode worktree` code competitions (`cw7`), reuse [`D-GP16`](./tillr-graph-is-the-path.md#D-GP16)'s `<lane-root>/<item-id>/nodes/<node-key>/worktree` checkouts pinned at `refs/tillr/compete/<item-id>/<entry-id>`, branching Round `r ≥ 2` variations from their parent entry's ref and converging by single-winner promotion rather than three-way `join`. | 2026-11-26, designer; updated 2026-11-30 | [§3.1](#31-per-node-bundle-directories-for-artifact-competitions-d-cw2), [§3.2](#32-isolated-per-node-worktrees-for-code-competitions-d-cw2) | No (`cw1`, `cw7`) |
 | <a id="D-CW3"></a>`D-CW3` | **Designer's decision; the owner may overturn this.** Never commit losing entry bundles or competing worktree drafts to `main`; persist every entry's metadata, `1–5 ★` scores, and judge notes permanently in `.tillr/state.db`, keep zero scratch paths in any landed Markdown index, and govern post-completion disk bundle and `refs/tillr/compete/*` deletion by [OQ-CW2](#OQ-CW2). | 2026-11-26, designer | [§3.3](#33-what-is-kept-for-losing-entries-and-what-lands-d-cw3) | No (`cw3`, `cw7`) |

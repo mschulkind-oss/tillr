@@ -423,37 +423,7 @@ How each status surface renders stuck items and readings:
 
 ## Open Questions
 
-1. 💬 **OQ-MC1: Should the mechanic's item-reordering ability stay strictly derived from dependency edges (`blocked_by`), or also allow moving a repair or split item ahead of unrelated unpinned work?**
-
-   Under [`operator-decisions-inside-tillr.md` §5.6](./operator-decisions-inside-tillr.md#56-a-blocking-defect-moved-to-the-front) and [§6 rule 3](./operator-decisions-inside-tillr.md#6-what-is-the-owners), adding a `blocked_by` edge (`tillr item dep --add`) already promotes a blocking defect ahead of every item waiting on it (inheriting express standing without rewriting your stored queue order), and trunk-red repairs already run first of all, while every *other* change to queue order was reserved to you. This request lists *"file, split and reorder items"* among the mechanic's abilities:
-
-   - **A — Derived blocker promotion only (`tillr item dep --add` plus trunk-red priority; stored queue order untouched).** The mechanic moves a repair or split part to the front by recording what depends on it (`blocked_by` or trunk-proof repair), so blockers always run ahead of waiters and lift automatically when landed, and the mechanic never re-ranks unrelated items you ordered.
-   - **B — Also allow `tillr drain mechanic-prioritize --item <id> --reason <text>` on generated or split repair items within unpinned work.** Lets the mechanic move an urgent generated repair (`defect-*` or split part) ahead of ordinary unpinned queue items even before a waiter hits it, capped at `3` promotions per run, recorded as `drain.mechanic-action` (`ability: "reorder-item"`), and forbidden from reordering owner-pinned items relative to each other.
-
-   <!-- vantage: question id=OQ-MC1 leaning="A — keep mechanic reordering strictly derived from recorded blocked_by edges and trunk-red priority so blockers always run ahead of waiters without mutating the owner's stored queue order." -->
-
-   _Leaning:_ **A** — derived blocker promotion via `blocked_by` edges and trunk-red priority already moves every repair ahead of the items that need it without rewriting your stored queue order, matching [`operator-decisions-inside-tillr.md` §5.6](./operator-decisions-inside-tillr.md#56-a-blocking-defect-moved-to-the-front).
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-MC2: May `mechanic-revert` revert a broken fixer landing or an ordered leaf-first chain of unproved dependent landings, or only a single non-remedy landing with no landed dependents?**
-
-   [`revertLanding` in `tools/tillr-drain/drain/heavy_revert.go`](../../tools/tillr-drain/drain/heavy_revert.go) (built under your 2026-11-17 ruling) refuses to revert a fixer's landing or any landing that a later landed item depends on, and since `dab3f7ed` ([`trunk-proof-per-test-flaky-judgment.md`](./trunk-proof-per-test-flaky-judgment.md)) trunk proof no longer runs automated culprit bisection on failed tests, leaving revert diagnosis to the mechanic. In an unproved range (`refs/tillr/green..<trunk>`), a culprit landing frequently has a broken fixer commit or `1`–`2` later dependent commits sitting on top of it:
-
-   - **A — Allow ordered leaf-first revert of `1`–`3` unproved `landings` commits (including a broken fixer landing and its unproved landed dependents) in one gated lander transaction.** Still strictly limited to commits *after* `refs/tillr/green`, still requires fast gate plus all named broken checks to pass on the resulting tree, and returns every reverted item to `in-queue` (`landing-reverted`) in dependency order so zero work is lost.
-   - **B — Keep `heavy_revert.go`'s single-landing non-remedy, zero-dependent restriction on `mechanic-revert`.** `mechanic-revert` only reverts a single non-remedy unproved landing with zero landed dependents (useful when log diagnosis identifies a single culprit that automated bisection missed); when a remedy or dependent sits on top, the mechanic fixes forward in code instead of reverting.
-
-   <!-- vantage: question id=OQ-MC2 leaning="A — allow ordered leaf-first gated revert of up to 3 unproved post-green landings (including a bad fixer or unproved dependents), returning every reverted item to in-queue so zero work is lost." -->
-
-   _Leaning:_ **A** — in a `10`–`30` landing unproved range, a culprit frequently has a dependent or a failed fixer commit above it; bounded leaf-first inverse-squash past `refs/tillr/green` restores a green trunk immediately while returning every reverted item to `in-queue` intact.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-MC3: In seat profiles, should `mechanic` map to a single strong model (`escalate["mechanic"]: []`) or allow a multi-model `escalate` list?**
+1. 💬 **OQ-MC3: In seat profiles, should `mechanic` map to a single strong model (`escalate["mechanic"]: []`) or allow a multi-model `escalate` list?**
 
    An item reaches `mechanic` only after `build` (including any `escalate["build"]` climb) and `split-call-design` failed to converge, or when `distinct_failing_causes` / `unproved_trunk_landings` fired:
 
@@ -472,11 +442,13 @@ How each status surface renders stuck items and readings:
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [`R-MC1`](#R-MC1) quotes the owner's dated words verbatim, and [`D-MC1`](#D-MC1) through [`D-MC10`](#D-MC10) are the designer's decisions (from an operator request) that the owner has not ruled on and may overturn.
+Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [`R-MC1`](#R-MC1) quotes the owner's dated words verbatim, and [`D-MC1`](#D-MC1)–[`D-MC10`](#D-MC10) plus [`OQ-MC1`](#OQ-MC1)–[`OQ-MC2`](#OQ-MC2) (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) are designer's decisions that the owner may overturn.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | <a id="R-MC1"></a>[`R-MC1`](#R-MC1) | **Owner ruling:** *"we should also have a fixer agent with real abilities that can be in a escalation chain for fixing when we hit some thresholds. auto fixed thresholds that don't bother me and stop things are just fine. just don't want it to stop progress."* | 2026-11-27, owner | [§1.1](#11-the-2026-11-27-owner-ruling-and-the-operators-reading-r-mc1-d-mc1) | Partly (`s1`–`s3`: `b69225ac`, `df35b7da`, `ab4baa3f`; routing in `s6`) |
+| <a id="OQ-MC1"></a>[`OQ-MC1`](#OQ-MC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by [`operator-decisions-inside-tillr.md` §5.6](./operator-decisions-inside-tillr.md#56-a-blocking-defect-moved-to-the-front); owner may overturn).** Keep mechanic reordering strictly derived from recorded `blocked_by` edges and trunk-red priority without mutating the owner's stored queue order (Option A). | 2026-12-02, designer | [§4](#4-mechanic-abilities-limits-store-records-and-prohibitions) | No |
+| <a id="OQ-MC2"></a>[`OQ-MC2`](#OQ-MC2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard revert-chain engineering; owner may overturn).** Allow ordered leaf-first gated revert of `1`–`3` unproved post-green landings (including a bad fixer or unproved dependents), returning every reverted item to `in-queue` so zero work is lost (Option A). | 2026-12-02, designer | [§4](#4-mechanic-abilities-limits-store-records-and-prohibitions) | No |
 | <a id="D-MC1"></a>[`D-MC1`](#D-MC1) | **Designer's decision (confirming the operator's reading of [`R-MC1`](#R-MC1), from an operator request); the owner may overturn this.** A fixed threshold in `.tillr.toml` may trigger an automatic escalation to an agent inside tillr (`mechanic`, and from a non-converging `mechanic` to `design`), provided the escalation asks nothing of the owner and stops no other work in the drain. This relaxes, for internal agent escalation only, the rule in [`tillr-item-split.md` §10.5](./tillr-item-split.md#105-no-count-of-attempts-stops-work) (`D-JL10`, `D-SP15`) that no count routes an item, while keeping intact the rule that no threshold ever closes, drops, fails, or holds an item on the owner. | 2026-11-27, designer, from an operator request | [§1.1](#11-the-2026-11-27-owner-ruling-and-the-operators-reading-r-mc1-d-mc1) | Partly (`s1`: `b69225ac` thresholds and readings; routing in `s6`) |
 | <a id="D-MC2"></a>[`D-MC2`](#D-MC2) | **Designer's decision (from an operator request); the owner may overturn this.** Fit repair convergence and specification authority into **one five-rung escalation chain** (`1. worker's own repair -> 2. split call (design) -> 3. mechanic -> 4. design -> 5. owner`) aligned with [`escalation-ladder.md`](./escalation-ladder.md#3-authority-model): explicit `OBSTACLE: definition` and `OBSTACLE: owner` reports still shortcut directly to `design` / `owner` by authority, while non-converging candidate verdicts advance deterministically through `split call`, `mechanic`, and `design`. On the authority ladder, `mechanic` holds elevated operational reach with `worker`-level specification authority. **Rejected:** a separate parallel repair queue or letting `mechanic` amend frozen criteria or standing policies. | 2026-11-27, designer, from an operator request | [§2.1](#21-fitting-convergence-escalation-onto-the-authority-ladder-d-mc2) | No (`s6`) |
 | <a id="D-MC3"></a>[`D-MC3`](#D-MC3) | **Designer's decision (from an operator request); the owner may overturn this.** Harmonize mechanic escalation with [`tillr-item-split.md`](./tillr-item-split.md)'s gate-refusal signal `S11` ([`OQ-SP2`](./tillr-item-split.md#OQ-SP2)) and verifier-less splits ([§7.7](./tillr-item-split.md#77-items-with-no-verifier-trunk-fixers-first)): at every `verify-not-done` or `gate` refusal, active measured split signals (`S1`, and `S11` once promoted) are evaluated **before** `[mechanic]` thresholds on unsplitted user items so `design` divides splittable items first (`P3`); `"no split"` answers, post-split parts, and multi-cause generated repairs (`fixer-main-*`, proof mechanic jobs, `defect-*`) advance directly to `mechanic`, sharing the single `GateRefusalCauses` calculation on `drain.refusal`. **Rejected:** routing splittable oversized items straight to `mechanic` ahead of `split-call-design`. | 2026-11-27 (updated 2026-11-30), designer, from an operator request | [§2.2](#22-agreement-with-gate-refusal-split-signals-and-verifier-less-splits-d-mc3) | No (`s6`) |

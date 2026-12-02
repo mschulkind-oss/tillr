@@ -405,6 +405,12 @@ With `D1`–`D14` in place (assuming Option **A** on [`OQ-ECL1`](#OQ-ECL1) for i
 | <a id="D12"></a>[`D12`](#D12) | **Designer's decision; the owner may overturn this.** Store precedent-setting conflict resolutions and owner corrections in a casebook indexed by policy `id` and `applies_to` globs for planners and designers. | 2026-11-03 | [Section 9.1](#91-the-precedent-casebook-d12) | No |
 | <a id="D13"></a>[`D13`](#D13) | **Designer's decision; the owner may overturn this.** Record each conflict's escalation trajectory (`origin_level -> resolved_by_level` and missed earlier check) so recurring paths tighten `C1`–`C3` and stop triggers. | 2026-11-03; aligned 2026-11-27 | [Section 9.2](#92-escalation-trajectory-feedback-d13-and-replay-drills-d14) | Partly: `item.conflict` transitions (`conflict.go`) and `drain-repeated-item-conflicts` ([`D-TW-RIC1`](./tillr-watch/repeated-item-conflicts-distinct-id.md#D-TW-RIC1)) are built; missed-defence root-cause tags are not |
 | <a id="D14"></a>[`D14`](#D14) | **Designer's decision; the owner may overturn this.** Prove the ladder with one end-to-end replay drill per policy class (`owner` parameter, `design` invariant, and `C3` ambiguous brief), starting with `upstream.follow-ref`, and gate `C4` hard refusal per [`OQ-ECL6`](#OQ-ECL6). | 2026-11-03 | [Section 9.2](#92-escalation-trajectory-feedback-d13-and-replay-drills-d14), [Section 12](#12-the-motivating-case-replayed) | No |
+| <a id="OQ-ECL2"></a>[`OQ-ECL2`](#OQ-ECL2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard drift-guard engineering; owner may overturn).** Name the gate's copy as canonical now and watch both duplicate locations until consolidated (Option A). | 2026-12-02, designer | [Section 6.2](#62-four-deterministic-checks-before-review-d8) | No |
+| <a id="OQ-ECL3"></a>[`OQ-ECL3`](#OQ-ECL3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — settled by 2026-11-19 provenance rulings; owner may overturn).** Draft only; an unrecorded owner-level policy takes effect only after owner ratification (Option A). | 2026-12-02, designer | [Section 5](#5-escalation-routing) | No |
+| <a id="OQ-ECL4"></a>[`OQ-ECL4`](#OQ-ECL4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard notification engineering; owner may overturn).** Batch non-blocking owner questions in the review queue and push an immediate alert only when an active item or its dependents stall on the owner (Option A). | 2026-12-02, designer | [Section 8](#8-the-owner-interface) | No |
+| <a id="OQ-ECL5"></a>[`OQ-ECL5`](#OQ-ECL5) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard routing engineering; owner may overturn).** Route plan-level conflicts on items without a separate planner directly to the `design` seat (Option A). | 2026-12-02, designer | [Section 5](#5-escalation-routing) | No |
+| <a id="OQ-ECL6"></a>[`OQ-ECL6`](#OQ-ECL6) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard gate rollout engineering; owner may overturn).** Warn during the initial replay drills, then switch the policy-ledger modification guard (`C4`) to hard gate refusal once drills pass with zero false positives (Option A). | 2026-12-02, designer | [Section 6.2](#62-four-deterministic-checks-before-review-d8) | No |
+| <a id="OQ-ECL7"></a>[`OQ-ECL7`](#OQ-ECL7) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard incremental migration engineering; owner may overturn).** Convert existing prose rules into typed policy-ledger entries on first touch, starting with `upstream.follow-ref` as the proving case (Option A). | 2026-12-02, designer | [Section 6.1](#61-the-policy-ledger-d6-d7) | No |
 
 ---
 
@@ -420,91 +426,6 @@ With `D1`–`D14` in place (assuming Option **A** on [`OQ-ECL1`](#OQ-ECL1) for i
    <!-- vantage: question id=OQ-ECL1 leaning="A — release tags move intentionally and match the release-following rebase path already built in the lander, whereas tracking main imports every unreleased upstream break." -->
 
    _Leaning:_ A — release tags move intentionally and match the release-following rebase path already built in the lander, whereas tracking `main` imports every unreleased upstream break.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-ECL2: When a policy's setting currently lives in two places in the code, how should the canonical-source check guard it before the duplicate is consolidated?**
-
-   Suppose a setting such as which upstream ref a fork follows is read in two places — one in the gate and one in a helper script — and no refactor has merged them into a single shared resolver yet. The canonical-source drift check needs to know whether to guard what exists today or wait for consolidation. Leaving both unguarded lets a worker edit either copy silently; blocking policy registration until a refactor lands delays mechanical protection.
-
-   - **A — Name the gate's copy as canonical now and watch both locations until consolidated.** An unapproved edit to either file fails the check immediately, and consolidating the duplicate into one shared resolver runs as normal follow-up work.
-   - **B — Refuse to register the policy check until one canonical location exists.** Every checked policy watches at most one file, making deduplication a mandatory prerequisite before the policy gets mechanical drift protection.
-
-   <!-- vantage: question id=OQ-ECL2 leaning="A — watching both copies closes the silent-drift gap immediately instead of leaving the rule unguarded while waiting on a refactor." -->
-
-   _Leaning:_ A — watching both copies closes the silent-drift gap immediately instead of leaving the rule unguarded while waiting on a refactor.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-ECL3: When resolving a conflict reveals an unrecorded owner-level rule, should the designer only draft the policy for your ratification or enact it provisionally?**
-
-   During conflict resolution, a designer sometimes uncovers a repository-wide or product trade-off that no existing policy records and can state the general rule clearly. Your standing provenance rulings reserve product direction to you and forbid agent leanings from counting as principles; still open for the policy ledger is whether a newly drafted owner-level policy sits strictly inert until you ratify it or governs dependent items provisionally while queued for your review.
-
-   - **A — Draft only; an owner-authority policy takes effect only after you ratify it.** The designer commits the draft policy and an open question, and items depending on that rule wait on your answer so nothing lands under an unratified owner policy.
-   - **B — Enact provisionally and queue for your review.** Dependent items proceed immediately under the designer's draft policy and are reworked if you overturn it, trading zero wait time for the risk of landing work under a rule you reject.
-
-   <!-- vantage: question id=OQ-ECL3 leaning="A — matches your 2026-11-19 provenance rulings that agent leanings never count as principles and unruled owner choices hold dependent work." -->
-
-   _Leaning:_ A — matches your 2026-11-19 provenance rulings that agent leanings never count as principles and unruled owner choices hold dependent work.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-ECL4: How should conflicts waiting on your ruling notify you?**
-
-   When an item hits a genuine owner-level conflict, tillr releases its execution slot immediately so other queued items keep running while the held item waits for your call. You can review held questions asynchronously when you open Vantage or the Observatory, or tillr can push an active alert when work blocks on you. Pushing on every question risks interrupting you for low-priority items; never pushing risks urgent holds sitting unseen.
-
-   - **A — Batch non-blocking questions quietly in your review queue, and push an immediate alert only when an active item or its dependents stall on your answer.** Routine questions wait for your next review pass, while holds that block active work surface immediately.
-   - **B — Push an immediate alert for every owner-routed conflict.** You hear about every owner question as soon as it is filed, at the cost of alerts on low-urgency items while plenty of other work is still running.
-   - **C — Never push notifications; show all owner holds only in Vantage and the Observatory.** Zero push interruptions, at the cost of urgent holds waiting until you check the queue.
-
-   <!-- vantage: question id=OQ-ECL4 leaning="A — keeps routine review asynchronous while still alerting immediately when ordered work stalls on your answer." -->
-
-   _Leaning:_ A — keeps routine review asynchronous while still alerting immediately when ordered work stalls on your answer.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-5. 💬 **OQ-ECL5: Who answers a plan-level conflict when an item runs without a separate planner step?**
-
-   Under builder-led execution, ordinary items start directly on the build seat without an upfront planning run, while multi-step designs decompose tasks in companion plan documents. When a builder on a single-worker item hits a task-shaping or interface ambiguity that sits above `worker` authority, tillr needs to choose whether to send that conflict straight to the `design` seat or introduce a mid-tier `plan` seat for conflict resolution.
-
-   - **A — Route directly to the design seat whenever an item has no separate plan owner.** One seat handles both task-shaping and architectural conflicts on single-worker items, paying design-seat model rates without adding an extra routing hop.
-   - **B — Dispatch a dedicated mid-tier plan seat first, escalating to the design seat only if the fix crosses design invariants.** Saves design-seat tokens on narrow task-shaping conflicts, at the cost of an extra run and handoff whenever a conflict turns out to be architectural.
-
-   <!-- vantage: question id=OQ-ECL5 leaning="A — avoids a two-hop handoff and matches how single-worker items already route definition and exhausted-seat obstacles to the design seat." -->
-
-   _Leaning:_ A — avoids a two-hop handoff and matches how single-worker items already route definition and exhausted-seat obstacles to the design seat.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-6. 💬 **OQ-ECL6: When should the policy-ledger modification guard switch from a warning to a hard gate refusal?**
-
-   Once policies live in machine-checked files, the modification guard refuses any diff that alters a policy's protected rule or authority without matching provenance from that authority level. Enforcing hard refusal on day one blocks unauthorized policy edits immediately, whereas starting in warning mode during the replay drills tests whether routine formatting or link updates trigger false positives.
-
-   - **A — Warn during the initial replay drills, then switch to hard gate refusal once the drills pass with zero false positives.** Verifies that normal document maintenance passes cleanly before giving the check power to refuse landings.
-   - **B — Enforce hard gate refusal from the moment the first policy file lands.** No unauthorized policy edit can slip through even during rollout, and any false positive is fixed forward as a gate defect.
-
-   <!-- vantage: question id=OQ-ECL6 leaning="A — proves the guard against real maintenance commits during the replay drills before letting a false positive block unrelated landings." -->
-
-   _Leaning:_ A — proves the guard against real maintenance commits during the replay drills before letting a false positive block unrelated landings.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-7. 💬 **OQ-ECL7: In what order should existing prose rules in design and reference documents be converted into typed policy-ledger entries?**
-
-   Settled rules currently live in prose sections and Decision Ledger tables across dozens of design and reference documents. Converting a prose rule into a typed policy entry unlocks fast pre-review parameter checks, and tillr can either convert rules incrementally where live work touches them or run a dedicated migration sweep upfront.
-
-   - **A — Convert on first touch, starting with `upstream.follow-ref` as the proving case.** Whenever an item's scope touches an area governed by a prose rule, parameterising that rule becomes part of planning or designing that item; untouched areas pay zero upfront migration cost.
-   - **B — Convert existing settled ledgers in an upfront migration batch before enabling the policy checks.** Gives broad check coverage from day one, at the cost of a large documentation sweep before live build items benefit and risk of encoding rules for areas that never change.
-
-   <!-- vantage: question id=OQ-ECL7 leaning="A — pays migration cost only where live work touches a rule and proves the policy format on one concrete case before scaling it." -->
-
-   _Leaning:_ A — pays migration cost only where live work touches a rule and proves the policy format on one concrete case before scaling it.
 
    **Answer:**
    > _(empty — fill in when decided)_
