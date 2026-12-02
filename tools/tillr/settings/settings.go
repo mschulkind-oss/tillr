@@ -203,7 +203,33 @@ type Settings struct {
 	CandidateSize    CandidateSizeLimits
 	Review           Review
 	Mechanic         MechanicSettings
+	OutsideWork      OutsideWorkSettings
 	CI               CI
+}
+
+// DefaultOutsideWorkMaxBlockChainDepth is the default max_block_chain_depth when
+// [outside_work] max_block_chain_depth is unset.
+const DefaultOutsideWorkMaxBlockChainDepth int64 = 3
+
+// OutsideWorkSettings configures worker outside-work filing limits and self-block
+// chain depth bounds ([outside_work] in .tillr.toml).
+type OutsideWorkSettings struct {
+	MaxPerRun             int64
+	MaxPerRunSet          bool
+	MaxOpen               int64
+	MaxOpenSet            bool
+	MaxBlockChainDepth    int64
+	MaxBlockChainDepthSet bool
+}
+
+// DefaultOutsideWorkSettings returns the defaults used when [outside_work] is absent.
+// MaxOpen defaults to 0 (safe fallback until ow4 wires ruled defaults).
+func DefaultOutsideWorkSettings() OutsideWorkSettings {
+	return OutsideWorkSettings{
+		MaxPerRun:          0,
+		MaxOpen:            0,
+		MaxBlockChainDepth: DefaultOutsideWorkMaxBlockChainDepth,
+	}
 }
 
 // MechanicSettings are the fixed escalation thresholds read from the trusted root
@@ -337,6 +363,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		Push:          Push{What: PushNone},
 		CandidateSize: DefaultCandidateSizeLimits(),
 		Mechanic:      DefaultMechanicSettings(),
+		OutsideWork:   DefaultOutsideWorkSettings(),
 	}
 	path := filepath.Join(root, ".tillr.toml")
 	raw, err := os.ReadFile(path)
@@ -373,8 +400,8 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	var legacyPush *bool
 	whatSet := false
 	for _, table := range keys(tables) {
-		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" && table != "ci" {
-			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review, mechanic or ci)")
+		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" && table != "outside_work" && table != "ci" {
+			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review, mechanic, outside_work or ci)")
 		}
 		values, ok := tables[table].(map[string]any)
 		if !ok {
@@ -395,6 +422,27 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 			value := values[key]
 			full := table + "." + key
 			switch full {
+			case "outside_work.max_per_run":
+				n, ok := value.(int64)
+				if !ok || n < 0 {
+					return Settings{}, refuseValue(full, value, "a nonnegative integer")
+				}
+				s.OutsideWork.MaxPerRun = n
+				s.OutsideWork.MaxPerRunSet = true
+			case "outside_work.max_open":
+				n, ok := value.(int64)
+				if !ok || n < 0 {
+					return Settings{}, refuseValue(full, value, "a nonnegative integer")
+				}
+				s.OutsideWork.MaxOpen = n
+				s.OutsideWork.MaxOpenSet = true
+			case "outside_work.max_block_chain_depth":
+				n, ok := value.(int64)
+				if !ok || n < 1 {
+					return Settings{}, refuseValue(full, value, "a positive integer")
+				}
+				s.OutsideWork.MaxBlockChainDepth = n
+				s.OutsideWork.MaxBlockChainDepthSet = true
 			case "lanes.express":
 				n, ok := value.(int64)
 				if !ok || n < 0 {
@@ -838,6 +886,9 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 				}
 				if table == "mechanic" {
 					expected = "a known mechanic key (non_converging_refusals, distinct_failing_causes, unproved_trunk_landings, mechanic_refusal_limit or max_concurrent)"
+				}
+				if table == "outside_work" {
+					expected = "a known outside_work key (max_per_run, max_open or max_block_chain_depth)"
 				}
 				if table == "sync" {
 					expected = "a known sync key (roadmaps)"

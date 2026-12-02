@@ -756,6 +756,27 @@ The [designer-session reference](https://github.com/mschulkind-oss/tillr/blob/ma
 defines batches and desks. When `[comments]` is configured in `.tillr.toml`, the drain polls
 Vantage automatically after each document's quiet window; this command is the hand-driven path.
 
+## Managing worker outside-work reports
+
+`outside-work` inspects, promotes, or reversibly dismisses worker-surfaced
+outside-work reports recorded in `item_followups`.
+
+```sh
+tillr-item outside-work list --store .tillr/state.db [--held] [--mode continue|block]
+tillr-item outside-work file <followup_link_id> --store .tillr/state.db --by <who>
+tillr-item outside-work dismiss <followup_link_id> --store .tillr/state.db --by <who> --reason <text>
+```
+
+`list` prints matching `item_followups` rows (`--held` restricts to `held-at-limit`
+reports, and `--mode` filters by `continue` or `block`). `file` promotes a
+`held-at-limit` or `dismissed` report into an ordinary queue item (or deduplicates
+against a matching open item), coalesces sibling `held-at-limit` duplicates sharing
+the same `dedup_key` or normalized title, and re-points any owner-parked
+`mode = "block"` waiters onto the target item. `dismiss` marks a `held-at-limit`
+report as `dismissed` while keeping its full row in `item_followups` so it remains
+auditable and promotable later. Run `tillr-item outside-work --help` for all verbs
+and flags.
+
 ## What it refuses
 
 - **A record from another system** — `producer.system` must be `tillr`. Any other

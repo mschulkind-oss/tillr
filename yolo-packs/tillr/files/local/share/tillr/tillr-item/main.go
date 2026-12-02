@@ -106,6 +106,8 @@ func run(args []string) int {
 		env, code = amendCallFace(rest)
 	case "release-deferred":
 		env, code = releaseDeferredFace(rest)
+	case "outside-work":
+		env, code = outsideWorkFace(rest)
 	default:
 		return fail(item.Usagef("unknown face %q: want %s", face, faceList))
 	}
@@ -1024,9 +1026,155 @@ func rejectionOrFailure(err error, at time.Time) (record.Envelope, int) {
 	return item.RejectionEnvelope(rej, at), record.ExitNegative
 }
 
+// outsideWorkFace dispatches the outside-work noun's three verbs.
+func outsideWorkFace(args []string) (record.Envelope, int) {
+	if verbHelp("outside-work", "list, file or dismiss", args) {
+		return record.Envelope{}, record.ExitOK
+	}
+	if len(args) == 0 {
+		return record.Envelope{}, fail(item.Usagef("outside-work needs a verb: list, file or dismiss"))
+	}
+	verb, rest := args[0], args[1:]
+	switch verb {
+	case "list":
+		return outsideWorkListFace(rest)
+	case "file":
+		return outsideWorkFileFace(rest)
+	case "dismiss":
+		return outsideWorkDismissFace(rest)
+	default:
+		return record.Envelope{}, fail(item.Usagef("unknown outside-work verb %q: want list, file or dismiss", verb))
+	}
+}
+
+func outsideWorkListFace(args []string) (record.Envelope, int) {
+	fs := newFlagSet("outside-work list")
+	path := fs.String("store", "", "the store to read")
+	held := fs.Bool("held", false, "show only held-at-limit reports")
+	mode := fs.String("mode", "", "filter by mode: continue or block")
+	sourceItem := fs.String("source-item", "", "filter by source item id")
+	targetItem := fs.String("target-item", "", "filter by target item id")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	if *path == "" {
+		return record.Envelope{}, fail(item.Usagef("outside-work list needs --store <path>"))
+	}
+	return readStore(*path, func(ctx context.Context, r *store.Reader) (record.Envelope, error) {
+		records, err := item.ListOutsideWork(r, item.OutsideWorkFilter{
+			HeldOnly:     *held,
+			Mode:         *mode,
+			SourceItemID: *sourceItem,
+			TargetItemID: *targetItem,
+		})
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		return item.OutsideWorkListEnvelope(records, time.Now().UTC())
+	})
+}
+
+func outsideWorkFileFace(args []string) (record.Envelope, int) {
+	var posID string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		posID = args[0]
+		args = args[1:]
+	}
+	fs := newFlagSet("outside-work file")
+	path := fs.String("store", "", "the store to write")
+	root := fs.String("root", "", "the repository holding config/tillr/deny-list.json (default: parent of .tillr store, else .)")
+	idFlag := fs.String("id", "", "the followup_link_id to promote")
+	by := fs.String("by", "", "the actor promoting this report")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current UTC time)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	linkID := posID
+	if linkID == "" {
+		linkID = *idFlag
+	}
+	if linkID == "" && fs.NArg() > 0 {
+		linkID = fs.Arg(0)
+	}
+	if *path == "" || linkID == "" || *by == "" {
+		return record.Envelope{}, fail(item.Usagef("outside-work file needs <followup_link_id>, --store <path> and --by <who>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		var err error
+		at, err = time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+	}
+	denyList, err := item.ReadDenyList(resolveApplyRoot(*root, *path))
+	if err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		res, err := item.PromoteOutsideWork(ctx, tx, item.PromoteOutsideWorkInput{
+			FollowupLinkID: linkID,
+			By:             *by,
+			DenyList:       denyList,
+			At:             at,
+		})
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		return item.OutsideWorkPromoteEnvelope(res, at)
+	})
+}
+
+func outsideWorkDismissFace(args []string) (record.Envelope, int) {
+	var posID string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		posID = args[0]
+		args = args[1:]
+	}
+	fs := newFlagSet("outside-work dismiss")
+	path := fs.String("store", "", "the store to write")
+	idFlag := fs.String("id", "", "the followup_link_id to dismiss")
+	by := fs.String("by", "", "the actor dismissing this report")
+	reason := fs.String("reason", "", "why this report is dismissed")
+	now := fs.String("now", "", "the injected clock, RFC 3339 (default: current UTC time)")
+	if err := parseFlags(fs, args); err != nil {
+		return record.Envelope{}, fail(err)
+	}
+	linkID := posID
+	if linkID == "" {
+		linkID = *idFlag
+	}
+	if linkID == "" && fs.NArg() > 0 {
+		linkID = fs.Arg(0)
+	}
+	if *path == "" || linkID == "" || *by == "" || *reason == "" {
+		return record.Envelope{}, fail(item.Usagef("outside-work dismiss needs <followup_link_id>, --store <path>, --by <who> and --reason <text>"))
+	}
+	at := time.Now().UTC()
+	if *now != "" {
+		var err error
+		at, err = time.Parse(time.RFC3339, *now)
+		if err != nil {
+			return record.Envelope{}, fail(item.Usagef("--now %q is not an RFC 3339 timestamp: %v", *now, err))
+		}
+	}
+	return writeStore(*path, at, func(ctx context.Context, tx *store.Tx) (record.Envelope, error) {
+		rec, err := item.DismissOutsideWork(ctx, tx, item.DismissOutsideWorkInput{
+			FollowupLinkID: linkID,
+			By:             *by,
+			Reason:         *reason,
+			At:             at,
+		})
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		return item.OutsideWorkDismissEnvelope(rec, at)
+	})
+}
+
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict, judge, amend-call or release-deferred"
+const faceList = "apply, rank, dep, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

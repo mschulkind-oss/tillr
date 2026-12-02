@@ -38,6 +38,7 @@ func TestDefaultsAndTOML(t *testing.T) {
 		Roll:  settings.Roll{PauseTimeoutSeconds: 120}, Push: settings.Push{What: "none"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 27, AddedLineLimit: 1200},
 		Mechanic:      settings.DefaultMechanicSettings(),
+		OutsideWork:   settings.DefaultOutsideWorkSettings(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -67,6 +68,7 @@ added_line_limit = 900
 		Push:          settings.Push{What: "green", Remote: "origin", Ref: "refs/heads/main"},
 		CandidateSize: settings.CandidateSizeLimits{FileLimit: 42, AddedLineLimit: 900},
 		Mechanic:      settings.DefaultMechanicSettings(),
+		OutsideWork:   settings.DefaultOutsideWorkSettings(),
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("settings = %+v, want %+v", got, want)
@@ -596,6 +598,107 @@ alert_on_tip_cancelled = true
 		},
 	}
 	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := root(t)
+			if err := os.WriteFile(filepath.Join(d, ".tillr.toml"), []byte(tc.toml), 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := settings.Read(d)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("settings.Read = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestOutsideWorkSettings(t *testing.T) {
+	t.Run("defaults when unset", func(t *testing.T) {
+		d := root(t)
+		got, err := settings.Read(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := settings.OutsideWorkSettings{
+			MaxPerRun:             0,
+			MaxPerRunSet:          false,
+			MaxOpen:               0,
+			MaxOpenSet:            false,
+			MaxBlockChainDepth:    3,
+			MaxBlockChainDepthSet: false,
+		}
+		if got.OutsideWork != want {
+			t.Fatalf("OutsideWork defaults = %+v, want %+v", got.OutsideWork, want)
+		}
+	})
+
+	t.Run("explicit values and set booleans", func(t *testing.T) {
+		d := root(t)
+		tomlBody := `[outside_work]
+max_per_run = 3
+max_open = 10
+max_block_chain_depth = 5
+`
+		if err := os.WriteFile(filepath.Join(d, ".tillr.toml"), []byte(tomlBody), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := settings.Read(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := settings.OutsideWorkSettings{
+			MaxPerRun:             3,
+			MaxPerRunSet:          true,
+			MaxOpen:               10,
+			MaxOpenSet:            true,
+			MaxBlockChainDepth:    5,
+			MaxBlockChainDepthSet: true,
+		}
+		if got.OutsideWork != want {
+			t.Fatalf("OutsideWork = %+v, want %+v", got.OutsideWork, want)
+		}
+	})
+
+	t.Run("zero max_per_run and max_open allowed and partial override keeps defaults", func(t *testing.T) {
+		d := root(t)
+		tomlBody := `[outside_work]
+max_per_run = 0
+max_open = 0
+`
+		if err := os.WriteFile(filepath.Join(d, ".tillr.toml"), []byte(tomlBody), 0644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := settings.Read(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := settings.OutsideWorkSettings{
+			MaxPerRun:             0,
+			MaxPerRunSet:          true,
+			MaxOpen:               0,
+			MaxOpenSet:            true,
+			MaxBlockChainDepth:    3,
+			MaxBlockChainDepthSet: false,
+		}
+		if got.OutsideWork != want {
+			t.Fatalf("OutsideWork = %+v, want %+v", got.OutsideWork, want)
+		}
+	})
+
+	invalid := []struct {
+		name string
+		toml string
+		want string
+	}{
+		{"negative max_per_run", "[outside_work]\nmax_per_run = -1\n", "outside_work.max_per_run"},
+		{"negative max_open", "[outside_work]\nmax_open = -1\n", "outside_work.max_open"},
+		{"zero max_block_chain_depth", "[outside_work]\nmax_block_chain_depth = 0\n", "outside_work.max_block_chain_depth"},
+		{"negative max_block_chain_depth", "[outside_work]\nmax_block_chain_depth = -2\n", "outside_work.max_block_chain_depth"},
+		{"non-int max_per_run", "[outside_work]\nmax_per_run = '3'\n", "outside_work.max_per_run"},
+		{"non-int max_open", "[outside_work]\nmax_open = true\n", "outside_work.max_open"},
+		{"non-int max_block_chain_depth", "[outside_work]\nmax_block_chain_depth = 1.5\n", "outside_work.max_block_chain_depth"},
+		{"unknown key", "[outside_work]\nunknown = 1\n", "outside_work.unknown"},
+	}
+	for _, tc := range invalid {
 		t.Run(tc.name, func(t *testing.T) {
 			d := root(t)
 			if err := os.WriteFile(filepath.Join(d, ".tillr.toml"), []byte(tc.toml), 0644); err != nil {

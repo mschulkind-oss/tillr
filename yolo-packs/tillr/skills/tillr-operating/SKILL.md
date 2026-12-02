@@ -390,6 +390,17 @@ A deferred follow-up closed without an owner release surfaces as needing the own
 `tillr item release-deferred <followup-id> --owner-words <dated-verbatim-quote> --store <path>`
 records the owner's release.
 
+Worker-surfaced outside-work reports (`item_followups`) are inspected and settled with
+`tillr item outside-work`:
+- `tillr item outside-work list --store <path> [--held] [--mode continue|block]` lists
+  worker-surfaced reports (`--held` shows only `held-at-limit` reports).
+- `tillr item outside-work file <followup_link_id> --store <path> --by <who>` promotes a
+  `held-at-limit` or `dismissed` report, coalescing sibling held duplicates and re-pointing
+  any owner-parked `mode = "block"` waiters.
+- `tillr item outside-work dismiss <followup_link_id> --store <path> --by <who> --reason <text>`
+  reversibly marks a `held-at-limit` report as `dismissed`.
+- `tillr item show` projects outbound `followups`, inbound `followup_origins`, and `unblocks`.
+
 ### Take a review batch by hand
 
 `tillr item comments take`

@@ -77,6 +77,9 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	if err := addAmendmentFields(r, id, fields); err != nil {
 		return record.Envelope{}, err
 	}
+	if err := addFollowupFields(r, id, fields); err != nil {
+		return record.Envelope{}, err
+	}
 	return envelopeOf(RecordKind, "item-"+id, updatedAt, fields)
 }
 
