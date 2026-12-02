@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -523,12 +525,12 @@ func TestIntakeSourceBackfillPrecedence(t *testing.T) {
 	insertBare(applyID, "", "")
 
 	// Stored non-empty intake_source is returned directly without backfill.
-	storedID := "item-comments-explicit-apply"
+	storedID := "item-comments-explicit-request"
 	if err := applyTestItem(t, s, map[string]any{
 		"item_id":       storedID,
 		"title":         "Stored",
 		"state":         "in-queue",
-		"intake_source": item.IntakeSourceApply,
+		"intake_source": item.IntakeSourceRequest,
 		"criteria":      []map[string]any{{"criterion_id": "c1", "text": "done"}},
 	}, item.MoveReceipt{}); err != nil {
 		t.Fatal(err)
@@ -549,7 +551,7 @@ func TestIntakeSourceBackfillPrecedence(t *testing.T) {
 		{planID, item.IntakeSourceSyncPlan},
 		{blockID, item.IntakeSourceSyncBlock},
 		{applyID, item.IntakeSourceApply},
-		{storedID, item.IntakeSourceApply},
+		{storedID, item.IntakeSourceRequest},
 	}
 
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -565,5 +567,71 @@ func TestIntakeSourceBackfillPrecedence(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIntakeSourceCharterAllowlist(t *testing.T) {
+	ctx := context.Background()
+	s := openIntakeTestStore(t)
+
+	// 1. Default embedded charter rejects creating a new item with intake_source "apply".
+	err := applyTestItem(t, s, map[string]any{
+		"item_id":       "item-allow-1",
+		"title":         "Apply blocked",
+		"state":         "in-queue",
+		"intake_source": item.IntakeSourceApply,
+		"criteria":      []map[string]any{{"criterion_id": "c1", "text": "done"}},
+	}, item.MoveReceipt{})
+	rej, ok := item.RejectionOf(err)
+	if !ok || rej.Rule != "intake-source-not-allowed" {
+		t.Fatalf("expected intake-source-not-allowed rejection, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "tillr item request") || !strings.Contains(err.Error(), "tillr item idea") {
+		t.Fatalf("expected accepted commands in error, got %v", err)
+	}
+
+	// 2. Existing row with intake_source "apply" remains updatable under default charter.
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, intake_source) VALUES ('item-legacy-apply-row', 'Legacy', 'in-queue', 0, 'apply')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTestItem(t, s, map[string]any{
+		"item_id":  "item-legacy-apply-row",
+		"title":    "Updated legacy",
+		"state":    "in-queue",
+		"criteria": []map[string]any{{"criterion_id": "c1", "text": "done"}},
+	}, item.MoveReceipt{IntakeSource: item.IntakeSourceApply}); err != nil {
+		t.Fatalf("updating existing apply row failed: %v", err)
+	}
+	if got := readStoredIntakeSource(t, s, "item-legacy-apply-row"); got != item.IntakeSourceApply {
+		t.Fatalf("stored intake_source=%q want %q", got, item.IntakeSourceApply)
+	}
+
+	// 3. Charter omitting intake_sources allows creating an item with intake_source "apply".
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.IntakeSources = nil
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyTestItem(t, s, map[string]any{
+		"item_id":       "item-allow-2",
+		"title":         "Apply allowed",
+		"state":         "in-queue",
+		"intake_source": item.IntakeSourceApply,
+		"criteria":      []map[string]any{{"criterion_id": "c1", "text": "done"}},
+	}, item.MoveReceipt{}); err != nil {
+		t.Fatalf("apply with omitted intake_sources failed: %v", err)
+	}
+	if got := readStoredIntakeSource(t, s, "item-allow-2"); got != item.IntakeSourceApply {
+		t.Fatalf("stored intake_source=%q want %q", got, item.IntakeSourceApply)
 	}
 }

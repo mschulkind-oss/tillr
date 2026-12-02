@@ -69,10 +69,7 @@ func newContentionFixtureFor(t *testing.T, f fixture) contentionFixture {
 	t.Helper()
 	t.Setenv("GIT_CONFIG_GLOBAL", deployedConfig(t, fixtureName, fixtureEmail))
 	db := filepath.Join(scratch(t, "contention-store"), "state.db")
-	itemBin := filepath.Join(scratch(t, "item-bin"), "tillr-item")
-	if out, err := exec.Command("go", "build", "-C", "../tillr-item", "-o", itemBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build item: %v %s", err, out)
-	}
+	allowApplyInCharter(t, db)
 	rec := input(t, envelope(t, "item.record", "item-record", map[string]any{"item_id": "item_042", "title": "an item", "state": "in-queue", "criteria": []any{}, "blocked_by": []any{}}))
 	if out, err := exec.Command(itemBin, "apply", "--store", db, "--input", rec, "--now", "2026-11-16T11:00:00Z").CombinedOutput(); err != nil {
 		t.Fatalf("apply: %v %s", err, out)

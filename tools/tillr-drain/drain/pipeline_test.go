@@ -11,6 +11,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/testinputs"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/definition"
 )
 
 // sibling builds another utility's binary from its own module and answers its path.
@@ -298,6 +299,12 @@ func TestTheComposedPipelineRunsEndToEndOnAFixture(t *testing.T) {
 	const now = "2026-11-10T00:00:00Z"
 	storePath := filepath.Join(scratch(t, "store"), "board.sqlite3")
 	repo := newRepoFixture(t)
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.IntakeSources = nil
+	setPlannerDefinition(t, storePath, d)
 
 	// Step 1: item apply. The item is queued, which is the one state drain dispatches.
 	itemPath := filepath.Join(scratch(t, "records"), "item.json")

@@ -32,5 +32,16 @@
   "retention": "keep",
   "brief_template": "",
   "document_paths": ["docs/**/*.md"],
+  "intake_sources": [
+    "sync-design",
+    "sync-plan",
+    "sync-block",
+    "idea",
+    "comment",
+    "request",
+    "doc-triage",
+    "split",
+    "generated"
+  ],
   "hooks": null
 }

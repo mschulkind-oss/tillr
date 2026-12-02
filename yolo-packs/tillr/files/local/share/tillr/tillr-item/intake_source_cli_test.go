@@ -42,6 +42,7 @@ func writeApplyRecordFile(t *testing.T, dir, name string, payload map[string]any
 func TestApplyFaceIntakeSourceReserved(t *testing.T) {
 	dir := scratch(t, "apply-intake-source")
 	storePath := filepath.Join(dir, "state.db")
+	allowApplyInCharterIfUnset(t, storePath)
 
 	// 1. Omitted intake_source on created row writes "apply".
 	omittedPath := writeApplyRecordFile(t, dir, "omitted", map[string]any{
@@ -224,6 +225,7 @@ func TestShowIntakeSourceStampedAndBackfilled(t *testing.T) {
 	s.Close()
 
 	// 2. Stamped apply item via CLI.
+	allowApplyInCharterIfUnset(t, storePath)
 	applyFile := writeApplyRecordFile(t, root, "apply.json", map[string]any{
 		"item_id":  "item-cli-stamped",
 		"title":    "Stamped apply",
@@ -288,5 +290,74 @@ func TestShowIntakeSourceStampedAndBackfilled(t *testing.T) {
 		if !strings.Contains(string(textOut), tc.wantWords) {
 			t.Errorf("show --text %s missing %q in:\n%s", tc.id, tc.wantWords, textOut)
 		}
+	}
+}
+
+func TestApplyFaceCharterIntakeSourcesAllowlist(t *testing.T) {
+	dir := scratch(t, "apply-charter-allowlist")
+	storePath := filepath.Join(dir, "state.db")
+
+	// 1. Default embedded charter refuses creating a new item via bare CLI apply.
+	newPath := writeApplyRecordFile(t, dir, "new-apply", map[string]any{
+		"item_id":  "item-cli-blocked",
+		"title":    "Blocked bare apply",
+		"state":    "in-queue",
+		"criteria": []map[string]any{{"criterion_id": "c1", "text": "works"}},
+	})
+	code, out := run(t, "apply", "--store", storePath, "--input", newPath, "--now", "2026-12-02T00:00:00Z")
+	if code == 0 {
+		t.Fatalf("expected refusal on default charter, got exit 0: %s", out)
+	}
+	var rejEnv record.Envelope
+	if err := json.Unmarshal(out, &rejEnv); err != nil {
+		t.Fatalf("decode rejection: %v (%s)", err, out)
+	}
+	var rej struct {
+		Rule   string `json:"rule"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(rejEnv.Payload, &rej); err != nil {
+		t.Fatalf("decode rejection payload: %v", err)
+	}
+	if rej.Rule != "intake-source-not-allowed" {
+		t.Fatalf("rule=%q want intake-source-not-allowed", rej.Rule)
+	}
+	for _, cmd := range []string{"tillr item sync", "tillr item idea", "tillr item comments take", "tillr item request", "tillr item doc-triage"} {
+		if !strings.Contains(rej.Reason, cmd) {
+			t.Errorf("rejection reason %q does not name accepted command %q", rej.Reason, cmd)
+		}
+	}
+
+	// 2. Existing row (even with intake_source "apply") remains updatable under default charter.
+	ctx := context.Background()
+	s, err := store.Open(ctx, storePath, false)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, intake_source) VALUES ('item-existing-apply', 'Legacy apply row', 'in-queue', 0, 'apply')`)
+		return err
+	}); err != nil {
+		s.Close()
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	s.Close()
+
+	updatePath := writeApplyRecordFile(t, dir, "update-apply", map[string]any{
+		"item_id":  "item-existing-apply",
+		"title":    "Updated legacy apply row",
+		"state":    "in-queue",
+		"criteria": []map[string]any{{"criterion_id": "c1", "text": "works"}},
+	})
+	code, out = run(t, "apply", "--store", storePath, "--input", updatePath, "--now", "2026-12-02T00:01:00Z")
+	if code != 0 {
+		t.Fatalf("updating existing apply row failed (%d): %s", code, out)
+	}
+
+	// 3. Charter omitting intake_sources accepts bare CLI apply.
+	allowApplyInCharterIfUnset(t, storePath)
+	code, out = run(t, "apply", "--store", storePath, "--input", newPath, "--now", "2026-12-02T00:02:00Z")
+	if code != 0 {
+		t.Fatalf("apply with omitted intake_sources failed (%d): %s", code, out)
 	}
 }

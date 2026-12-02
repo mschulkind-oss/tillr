@@ -52,6 +52,7 @@ func TestCLIApplyAndRequestEnforceRepositoryDenyList(t *testing.T) {
 	if err := os.WriteFile(recPath, []byte(envelope(t, "item.record", "rec-denied", deniedPayload)), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	allowApplyInCharterIfUnset(t, dbPath)
 	code, out := run(t, "apply", "--store", dbPath, "--input", recPath, "--now", "2026-11-30T10:00:00Z")
 	if code != 1 {
 		t.Fatalf("apply denied path: exit=%d, want 1; out=%s", code, out)

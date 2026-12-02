@@ -276,8 +276,15 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 				return envelopeOf(RecordKind, "item-"+payload.ItemID, storedAt, stored)
 			}
 		}
-	} else if payload.IntakeSource == "" && receipt.IntakeSource != "" {
-		payload.IntakeSource = receipt.IntakeSource
+	} else {
+		if payload.IntakeSource == "" && receipt.IntakeSource != "" {
+			payload.IntakeSource = receipt.IntakeSource
+		}
+		if payload.IntakeSource != "" && !d.AllowsIntakeSource(payload.IntakeSource) {
+			return record.Envelope{}, Rejectionf("intake-source-not-allowed", payload.ItemID,
+				"charter %q does not allow creating items with intake_source %q (accepted commands: %s; allowed intake_sources: %s)",
+				d.Name, payload.IntakeSource, acceptedIntakeCommands(d.IntakeSources), strings.Join(d.IntakeSources, ", "))
+		}
 	}
 	if err := checkAllowedPaths(payload.ItemID, payload.AllowedPaths); err != nil {
 		return record.Envelope{}, err

@@ -31,6 +31,54 @@ const (
 	PrerequisiteOwnerClean      = "owner-clean"
 )
 
+// Closed set of intake_source values recording which door created an item (D-IN2, §4).
+const (
+	IntakeSourceSyncDesign = "sync-design"
+	IntakeSourceSyncPlan   = "sync-plan"
+	IntakeSourceSyncBlock  = "sync-block"
+	IntakeSourceIdea       = "idea"
+	IntakeSourceComment    = "comment"
+	IntakeSourceRequest    = "request"
+	IntakeSourceDocTriage  = "doc-triage"
+	IntakeSourceSplit      = "split"
+	IntakeSourceGenerated  = "generated"
+	IntakeSourceApply      = "apply"
+)
+
+var validIntakeSources = map[string]bool{
+	IntakeSourceSyncDesign: true,
+	IntakeSourceSyncPlan:   true,
+	IntakeSourceSyncBlock:  true,
+	IntakeSourceIdea:       true,
+	IntakeSourceComment:    true,
+	IntakeSourceRequest:    true,
+	IntakeSourceDocTriage:  true,
+	IntakeSourceSplit:      true,
+	IntakeSourceGenerated:  true,
+	IntakeSourceApply:      true,
+}
+
+// AllIntakeSources returns the closed set of ten intake_source values in canonical order.
+func AllIntakeSources() []string {
+	return []string{
+		IntakeSourceSyncDesign,
+		IntakeSourceSyncPlan,
+		IntakeSourceSyncBlock,
+		IntakeSourceIdea,
+		IntakeSourceComment,
+		IntakeSourceRequest,
+		IntakeSourceDocTriage,
+		IntakeSourceSplit,
+		IntakeSourceGenerated,
+		IntakeSourceApply,
+	}
+}
+
+// ValidIntakeSource reports whether source is one of the ten closed intake_source values.
+func ValidIntakeSource(source string) bool {
+	return validIntakeSources[source]
+}
+
 // Lifecycle declares one state vocabulary, its role states, finished states,
 // and allowed transitions.
 type Lifecycle struct {
@@ -114,6 +162,7 @@ type Definition struct {
 	// reads and no program builds or runs. A landing whose every changed path
 	// matches one is a documents-only landing.
 	DocumentPaths []string       `json:"document_paths,omitempty"`
+	IntakeSources []string       `json:"intake_sources,omitempty"`
 	Hooks         *Hooks         `json:"hooks"`
 	Observability *Observability `json:"observability,omitempty"`
 }
@@ -237,6 +286,15 @@ func (d Definition) Allows(from, to string) bool {
 		}
 	}
 	return false
+}
+
+// AllowsIntakeSource reports whether the charter accepts items created through
+// the named door. An omitted or empty intake_sources list accepts all values.
+func (d Definition) AllowsIntakeSource(source string) bool {
+	if len(d.IntakeSources) == 0 {
+		return true
+	}
+	return slices.Contains(d.IntakeSources, source)
 }
 
 // Transition is one allowed state move. Finished states may have outgoing moves.
@@ -562,6 +620,19 @@ func (d Definition) Validate() error {
 			return fmt.Errorf("document_paths[%d]: duplicate pattern %q", i, pattern)
 		}
 		seenPaths[pattern] = true
+	}
+	seenSources := make(map[string]bool, len(d.IntakeSources))
+	for i, src := range d.IntakeSources {
+		if strings.TrimSpace(src) == "" {
+			return fmt.Errorf("intake_sources[%d]: must be non-blank", i)
+		}
+		if !ValidIntakeSource(src) {
+			return fmt.Errorf("intake_sources[%d]: unknown intake_source %q", i, src)
+		}
+		if seenSources[src] {
+			return fmt.Errorf("intake_sources[%d]: duplicate intake_source %q", i, src)
+		}
+		seenSources[src] = true
 	}
 	if d.Observability != nil {
 		if d.Observability.ProgressEvent != "" {

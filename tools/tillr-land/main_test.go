@@ -16,7 +16,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-var bin string
+var bin, itemBin string
 
 // Scratch lives under $YOLO_DURABLE_DIR, never /tmp: a suite that writes to /tmp loses its
 // evidence when the box is cleaned, and the owner refuses it.
@@ -42,30 +42,34 @@ func scratch(t *testing.T, prefix string) string {
 }
 
 func TestMain(m *testing.M) {
-	os.Exit(runTests(m))
-}
-
-// runTests returns before TestMain exits, so cleanup also runs after setup or test failure.
-func runTests(m *testing.M) int {
 	if os.Getenv("TILLR_HELPER_KILL") != "" {
-		return m.Run() // a helper process of owner_kill_test.go needs no binary
+		os.Exit(m.Run()) // a helper process of owner_kill_test.go needs no binary
 	}
 	root := scratchRoot()
 	if err := os.MkdirAll(root, 0o755); err != nil {
-		return 1
+		os.Exit(1)
 	}
 	dir, err := os.MkdirTemp(root, "tillr-land-bin-")
 	if err != nil {
-		return 1
+		os.Exit(1)
 	}
-	defer os.RemoveAll(dir)
 	bin = filepath.Join(dir, "tillr-land")
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		os.Stderr.Write(out)
-		return 1
+		os.RemoveAll(dir)
+		os.Exit(1)
 	}
-	return m.Run()
+	itemBin = filepath.Join(dir, "tillr-item")
+	buildItem := exec.Command("go", "build", "-C", "../tillr-item", "-o", itemBin, ".")
+	if out, err := buildItem.CombinedOutput(); err != nil {
+		os.Stderr.Write(out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 // The identity a fixture repository deploys. It is the value every fixture commit is made

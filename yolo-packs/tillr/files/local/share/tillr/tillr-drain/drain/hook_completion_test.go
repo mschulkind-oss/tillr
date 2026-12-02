@@ -451,6 +451,9 @@ func TestNonLandingLoopInsideEnclosingGitRepo(t *testing.T) {
 		t.Fatalf("store.Open: %v", err)
 	}
 	s.Close()
+	permissive := plannerFixtureDefinition(t)
+	permissive.IntakeSources = nil
+	setPlannerDefinition(t, plainStore, permissive)
 	itemJSON := fencedItemRecord("finding", "in-queue")
 	itemInput := filepath.Join(scratch(t, "item-input"), "item.json")
 	writeFile(t, itemInput, itemJSON)
@@ -749,6 +752,7 @@ print(json.dumps({"state": "confirmed", "reason": "verified", "resolves_via": "d
 	}
 
 	d := plannerFixtureDefinition(t)
+	d.IntakeSources = nil
 	d.Ready = "in-queue"
 	d.Transitions = append(d.Transitions, definition.Transition{From: "in-queue", To: "confirmed"})
 	d.BriefTemplate = "template.md"

@@ -2,6 +2,7 @@ package item
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/intakemeta"
 	"github.com/mschulkind-oss/tillr/store"
@@ -33,4 +34,41 @@ func ResolveIntakeSourceWithDeclared(r *store.Reader, itemID string, syncPlanIDs
 		return "", Internalf("%v", err)
 	}
 	return source, nil
+}
+
+func intakeSourceCommand(source string) string {
+	switch source {
+	case IntakeSourceSyncDesign, IntakeSourceSyncPlan, IntakeSourceSyncBlock:
+		return "tillr item sync"
+	case IntakeSourceIdea:
+		return "tillr item idea"
+	case IntakeSourceComment:
+		return "tillr item comments take"
+	case IntakeSourceRequest:
+		return "tillr item request"
+	case IntakeSourceDocTriage:
+		return "tillr item doc-triage"
+	case IntakeSourceSplit:
+		return "split"
+	case IntakeSourceGenerated:
+		return "generated"
+	case IntakeSourceApply:
+		return "tillr item apply"
+	default:
+		return source
+	}
+}
+
+func acceptedIntakeCommands(sources []string) string {
+	seen := make(map[string]bool, len(sources))
+	cmds := make([]string, 0, len(sources))
+	for _, src := range sources {
+		cmd := intakeSourceCommand(src)
+		if cmd == "" || seen[cmd] {
+			continue
+		}
+		seen[cmd] = true
+		cmds = append(cmds, cmd)
+	}
+	return strings.Join(cmds, ", ")
 }

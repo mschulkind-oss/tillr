@@ -2,6 +2,9 @@ package main_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -10,14 +13,11 @@ import (
 )
 
 func TestPassRefusesAnItemClosedAfterItsGate(t *testing.T) {
-	itemBin := filepath.Join(scratch(t, "item-bin"), "tillr-item")
-	if out, err := exec.Command("go", "build", "-C", "../tillr-item", "-o", itemBin, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build item: %v %s", err, out)
-	}
 	for _, disposition := range []string{"closed", "resolved-elsewhere"} {
 		t.Run(disposition, func(t *testing.T) {
 			f := newFixture(t)
 			db := filepath.Join(scratch(t, "lifecycle-store"), "state.db")
+			allowApplyInCharter(t, db)
 			itemRun := func(args ...string) {
 				t.Helper()
 				if out, err := exec.Command(itemBin, args...).CombinedOutput(); err != nil {
@@ -55,5 +55,37 @@ func TestPassRefusesAnItemClosedAfterItsGate(t *testing.T) {
 				t.Fatalf("lander changed disposition: %s", state)
 			}
 		})
+	}
+}
+
+func allowApplyInCharter(t *testing.T, db string) {
+	t.Helper()
+	s, err := store.Open(context.Background(), db, true)
+	if err != nil {
+		t.Fatalf("open store for charter: %v", err)
+	}
+	defer s.Close()
+	const charterJSON = `{"definition":"test-landing","version":1,"states":["not-started","blocked","in-queue","landed","resolved-elsewhere","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["landed","resolved-elsewhere","closed"],"transitions":[{"from":"not-started","to":"in-queue"},{"from":"in-queue","to":"landed"},{"from":"in-queue","to":"resolved-elsewhere"},{"from":"in-queue","to":"closed"},{"from":"landed","to":"in-queue"}],"prerequisites":[],"completes":"landing"}`
+	recBytes, err := json.Marshal(struct {
+		Definition string `json:"definition"`
+		Version    int    `json:"version"`
+		Content    string `json:"content"`
+		SHA256     string `json:"sha256"`
+		Default    bool   `json:"default"`
+	}{
+		Definition: "test-landing",
+		Version:    1,
+		Content:    charterJSON,
+		SHA256:     fmt.Sprintf("%x", sha256.Sum256([]byte(charterJSON))),
+		Default:    false,
+	})
+	if err != nil {
+		t.Fatalf("marshal charter record: %v", err)
+	}
+	if err := s.WriteTx(context.Background(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO meta (key, value) VALUES ('store.definition', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(recBytes))
+		return err
+	}); err != nil {
+		t.Fatalf("set charter: %v", err)
 	}
 }

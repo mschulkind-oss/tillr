@@ -73,6 +73,7 @@ func TestPlaceHandActionRecordsReasonAndKind(t *testing.T) {
 
 func TestFiledByOnAddRecordsFilerAndHandAction(t *testing.T) {
 	db := scratch(t, "filed") + "/board.sqlite3"
+	allowApplyInCharterIfUnset(t, db)
 	in := base("item_a", "filed by the operator")
 	if code, out := run(t, "apply", "--store", db, "--input", input(t, envelope(t, "item.record", "a", in)), "--now", "2026-11-10T00:00:00Z", "--by", "operator"); code != 0 {
 		t.Fatalf("%d %s", code, out)

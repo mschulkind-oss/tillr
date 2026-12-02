@@ -94,6 +94,10 @@ func TestReadRefusals(t *testing.T) {
 		{"default_criteria duplicate id", `"version":1`, `"version":1,"default_criteria":[{"criterion_id":"c1","text":"a"},{"criterion_id":"c1","text":"b"}]`, "default_criteria"},
 		{"default_criteria unknown claim_class", `"version":1`, `"version":1,"default_criteria":[{"criterion_id":"c1","text":"a","claim_class":"magic"}]`, "claim_class"},
 		{"default_criteria unknown key", `"version":1`, `"version":1,"default_criteria":[{"criterion_id":"c1","text":"a","extra":true}]`, "extra"},
+		{"intake_sources null element", `"version":1`, `"version":1,"intake_sources":["request",null]`, "intake_sources"},
+		{"intake_sources blank", `"version":1`, `"version":1,"intake_sources":[" "]`, "intake_sources"},
+		{"intake_sources unknown", `"version":1`, `"version":1,"intake_sources":["magic"]`, "intake_sources"},
+		{"intake_sources duplicate", `"version":1`, `"version":1,"intake_sources":["request","request"]`, "intake_sources"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Read(strings.NewReader(strings.Replace(sample, tc.old, tc.replacement, 1)))
@@ -198,6 +202,11 @@ func TestGitLandingLiteralValues(t *testing.T) {
 		Prerequisites: []string{"design-document", "design-questions", "owner-clean"},
 		Completes:     "landing", Retention: "keep", BriefTemplate: "", Hooks: nil,
 		DocumentPaths: []string{"docs/**/*.md"},
+		IntakeSources: []string{
+			IntakeSourceSyncDesign, IntakeSourceSyncPlan, IntakeSourceSyncBlock,
+			IntakeSourceIdea, IntakeSourceComment, IntakeSourceRequest,
+			IntakeSourceDocTriage, IntakeSourceSplit, IntakeSourceGenerated,
+		},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("embedded definition:\n got %+v\nwant %+v", got, want)
@@ -237,6 +246,57 @@ func TestObservability(t *testing.T) {
 	d.Observability = &Observability{RulePack: "../bad.toml"}
 	if err := d.Validate(); err == nil || !strings.Contains(err.Error(), "observability.rule_pack") {
 		t.Fatalf("Validate invalid rule_pack: %v", err)
+	}
+}
+
+func TestIntakeSources(t *testing.T) {
+	base := `{"definition":"minimal","version":1,"states":["ready"],"ready":"ready","blocked":"ready","closed":"ready","completes":"landing"`
+	omitted, err := Read(strings.NewReader(base + `}`))
+	if err != nil {
+		t.Fatalf("omitted intake_sources: %v", err)
+	}
+	if len(omitted.IntakeSources) != 0 {
+		t.Fatalf("omitted IntakeSources=%v, want empty", omitted.IntakeSources)
+	}
+	for _, src := range AllIntakeSources() {
+		if !omitted.AllowsIntakeSource(src) {
+			t.Errorf("omitted charter should allow %q", src)
+		}
+	}
+
+	nulled, err := Read(strings.NewReader(base + `,"intake_sources":null}`))
+	if err != nil {
+		t.Fatalf("null intake_sources: %v", err)
+	}
+	if !nulled.AllowsIntakeSource(IntakeSourceApply) {
+		t.Errorf("null intake_sources should allow %q", IntakeSourceApply)
+	}
+
+	restricted, err := Read(strings.NewReader(base + `,"intake_sources":["request","idea"]}`))
+	if err != nil {
+		t.Fatalf("restricted intake_sources: %v", err)
+	}
+	if !restricted.AllowsIntakeSource(IntakeSourceRequest) || !restricted.AllowsIntakeSource(IntakeSourceIdea) {
+		t.Errorf("restricted charter should allow listed sources")
+	}
+	if restricted.AllowsIntakeSource(IntakeSourceApply) || restricted.AllowsIntakeSource(IntakeSourceSyncDesign) {
+		t.Errorf("restricted charter should reject unlisted sources")
+	}
+
+	gl, err := GitLanding()
+	if err != nil {
+		t.Fatalf("GitLanding: %v", err)
+	}
+	if gl.AllowsIntakeSource(IntakeSourceApply) {
+		t.Errorf("%s must exclude %q", GitLandingName, IntakeSourceApply)
+	}
+	for _, src := range AllIntakeSources() {
+		if src == IntakeSourceApply {
+			continue
+		}
+		if !gl.AllowsIntakeSource(src) {
+			t.Errorf("%s should allow %q", GitLandingName, src)
+		}
 	}
 }
 

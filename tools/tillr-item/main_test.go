@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -156,9 +157,41 @@ func input(t *testing.T, record string) string {
 	return path
 }
 
+func allowApplyInCharterIfUnset(t *testing.T, db string) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.Open(ctx, db, true)
+	if err != nil {
+		t.Fatalf("open store for charter: %v", err)
+	}
+	defer s.Close()
+	var count int
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT COUNT(*) FROM meta WHERE key = 'store.definition'`).Scan(&count)
+	}); err != nil {
+		t.Fatalf("check charter: %v", err)
+	}
+	if count > 0 {
+		return
+	}
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatalf("GitLanding: %v", err)
+	}
+	d.IntakeSources = nil
+	raw, err := json.Marshal(d)
+	if err != nil {
+		t.Fatalf("marshal charter: %v", err)
+	}
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatalf("set charter: %v", err)
+	}
+}
+
 // apply runs the apply face against one input record.
 func apply(t *testing.T, db, record string) (int, []byte) {
 	t.Helper()
+	allowApplyInCharterIfUnset(t, db)
 	return run(t, "apply", "--store", db, "--input", input(t, record), "--now", "2026-11-10T00:00:00Z")
 }
 

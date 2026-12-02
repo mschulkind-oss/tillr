@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/drain"
 	"github.com/mschulkind-oss/tillr-run/native"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -230,6 +231,12 @@ func (f nativeE2EFixture) applyItem(t *testing.T, itemID, title string, allowedP
 	})
 	recPath := filepath.Join(t.TempDir(), itemID+".json")
 	writeFile(t, recPath, rec)
+	d, err := definition.GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.IntakeSources = nil
+	setPlannerDefinition(t, f.storePath, d)
 	driveOK(t, f.itemBin, "apply", "--store", f.storePath, "--input", recPath, "--now", f.now.Format(time.RFC3339))
 }
 
