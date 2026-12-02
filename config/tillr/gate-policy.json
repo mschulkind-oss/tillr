@@ -2,5 +2,222 @@
   "landing_strategy": "after-merge",
   "auto_revert": true,
   "budget_ms": 10000,
-  "lane_base": "tip"
+  "lane_base": "tip",
+  "test_budgets": {
+    "top_slowest_tests": 10,
+    "checks": {
+      "*": {
+        "cpu_budget_ms": 30000,
+        "wall_target_ms": 30000
+      },
+      "change-checks-test": {
+        "cpu_budget_ms": 240000,
+        "wall_target_ms": 270000
+      },
+      "citations": {
+        "cpu_budget_ms": 1500,
+        "wall_target_ms": 2000
+      },
+      "commit-identity": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "commit-identity-test": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "design-citations": {
+        "cpu_budget_ms": 1500,
+        "wall_target_ms": 2000
+      },
+      "disabled-tests": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "documents": {
+        "cpu_budget_ms": 2000,
+        "wall_target_ms": 3000
+      },
+      "elapsed-time": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "file-size": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "format": {
+        "cpu_budget_ms": 2000,
+        "wall_target_ms": 2500
+      },
+      "format-test": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "gate-adapters-test": {
+        "cpu_budget_ms": 25000,
+        "wall_target_ms": 25000
+      },
+      "gate-budget": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "gate-budget-test": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "go-affected": {
+        "cpu_budget_ms": 25000,
+        "wall_target_ms": 40000
+      },
+      "go-build": {
+        "cpu_budget_ms": 10000,
+        "wall_target_ms": 5000
+      },
+      "go-edges": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "go-module-inventory": {
+        "cpu_budget_ms": 2000,
+        "wall_target_ms": 3000
+      },
+      "go-shard-helpers-test": {
+        "cpu_budget_ms": 30000,
+        "wall_target_ms": 30000
+      },
+      "go-test-gate": {
+        "cpu_budget_ms": 40000,
+        "wall_target_ms": 25000
+      },
+      "go-test-tillr": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-cli": {
+        "cpu_budget_ms": 10000,
+        "wall_target_ms": 10000
+      },
+      "go-test-tillr-drain": {
+        "cpu_budget_ms": 4500000,
+        "wall_target_ms": 900000
+      },
+      "go-test-tillr-gate": {
+        "cpu_budget_ms": 30000,
+        "wall_target_ms": 20000
+      },
+      "go-test-tillr-item": {
+        "cpu_budget_ms": 35000,
+        "wall_target_ms": 20000
+      },
+      "go-test-tillr-land": {
+        "cpu_budget_ms": 60000,
+        "wall_target_ms": 25000
+      },
+      "go-test-tillr-loop": {
+        "cpu_budget_ms": 20000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-roll": {
+        "cpu_budget_ms": 20000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-run": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-store": {
+        "cpu_budget_ms": 25000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-trace": {
+        "cpu_budget_ms": 20000,
+        "wall_target_ms": 15000
+      },
+      "go-test-tillr-view": {
+        "cpu_budget_ms": 60000,
+        "wall_target_ms": 25000
+      },
+      "go-test-tillr-watch": {
+        "cpu_budget_ms": 20000,
+        "wall_target_ms": 15000
+      },
+      "go-vet": {
+        "cpu_budget_ms": 10000,
+        "wall_target_ms": 15000
+      },
+      "hooks-install": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "no-python": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "observatory-dev": {
+        "cpu_budget_ms": 30000,
+        "wall_target_ms": 30000
+      },
+      "observatory-web": {
+        "cpu_budget_ms": 60000,
+        "wall_target_ms": 45000
+      },
+      "pack-sync": {
+        "cpu_budget_ms": 5000,
+        "wall_target_ms": 5000
+      },
+      "pack-sync-test": {
+        "cpu_budget_ms": 15000,
+        "wall_target_ms": 15000
+      },
+      "provenance": {
+        "cpu_budget_ms": 1500,
+        "wall_target_ms": 2000
+      },
+      "scratch": {
+        "cpu_budget_ms": 1500,
+        "wall_target_ms": 2000
+      },
+      "tillr-backends": {
+        "cpu_budget_ms": 20000,
+        "wall_target_ms": 20000
+      },
+      "tillr-docs": {
+        "cpu_budget_ms": 30000,
+        "wall_target_ms": 30000
+      },
+      "tracked-tillr": {
+        "cpu_budget_ms": 1000,
+        "wall_target_ms": 1500
+      },
+      "tree-checks-test": {
+        "cpu_budget_ms": 25000,
+        "wall_target_ms": 25000
+      },
+      "workflows": {
+        "cpu_budget_ms": 2000,
+        "wall_target_ms": 3000
+      }
+    },
+    "structural": {
+      "forbid_explicit_sleep": {
+        "mode": "block",
+        "allowlist_file": "tools/gate-timing-declarations.json"
+      },
+      "forbid_redundant_builds": {
+        "mode": "block",
+        "max_builds_per_package": 1,
+        "allowlist_file": "tools/gate-timing-declarations.json"
+      },
+      "require_parallel_tests": {
+        "mode": "profile",
+        "opt_out_marker": "tillr:serial"
+      }
+    },
+    "drift": {
+      "file_maintenance_item": true,
+      "window_runs": 10,
+      "min_over_target_runs": 3
+    }
+  }
 }
