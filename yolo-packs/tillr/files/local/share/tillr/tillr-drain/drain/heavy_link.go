@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -57,20 +58,23 @@ func heavyCheckTestNames(check HeavyCheck) []string {
 	return out
 }
 
-// heavyCheckSearchNames returns the test and check identifiers a matching open
-// item's title or words might name for a failing heavy check.
-func heavyCheckSearchNames(check HeavyCheck) []string {
-	out := heavyCheckTestNames(check)
-	checkID := strings.TrimSpace(check.CheckID)
+// itemExplicitlyLinksCheck reports whether an open item has an explicit fixer
+// link to checkID (a flaky-<check-id> item or a Disabled test: <checkID>
+// selector line in its criteria), rather than a substring mention in prose.
+func itemExplicitlyLinksCheck(itemID string, criteria []string, checkID string) bool {
 	if checkID == "" {
-		return out
+		return false
 	}
-	for _, existing := range out {
-		if existing == checkID {
-			return out
+	flakyBase := FlakyRepairBaseID(checkID)
+	if itemID == flakyBase || strings.HasPrefix(itemID, flakyBase+"-") {
+		return true
+	}
+	for _, c := range criteria {
+		if mechanicjob.Covers(c, checkID) {
+			return true
 		}
 	}
-	return append(out, checkID)
+	return false
 }
 
 type skippedCheckLink struct {
@@ -102,15 +106,16 @@ func itemCanProgressOnItsOwn(row WhyRow, policy *Policy) (bool, string) {
 	return false, why
 }
 
-// findOpenCheckFixer searches open non-fixer items in queue order for one whose
-// title, words, criteria, or prose names any of searchNames as the test or check
-// it fixes and that can make progress on its own (running, a candidate, or
-// dispatchable). Matching items that are held or blocked are skipped and
-// returned so the caller can log why their link did not count. When
-// firstInQueueOnly is true, only the first active item in queue order
-// (in-queue or in-progress) is checked.
-func (l *Loop) findOpenCheckFixer(ctx context.Context, searchNames []string, firstInQueueOnly bool) (string, string, []skippedCheckLink, error) {
-	if len(searchNames) == 0 || l.cfg.Store == "" {
+// findOpenCheckFixer searches open non-fixer items in queue order for one that
+// has an explicit fixer link to checkID or whose title, words, criteria, or
+// prose names any of searchNames as the failing test it fixes, and that can
+// make progress on its own (running, a candidate, or dispatchable). Matching
+// items that are held or blocked are skipped and returned so the caller can log
+// why their link did not count. When firstInQueueOnly is true, only the first
+// active item in queue order (in-queue or in-progress) is checked.
+func (l *Loop) findOpenCheckFixer(ctx context.Context, checkID string, searchNames []string, firstInQueueOnly bool) (string, string, []skippedCheckLink, error) {
+	checkID = strings.TrimSpace(checkID)
+	if (len(searchNames) == 0 && checkID == "") || l.cfg.Store == "" {
 		return "", "", nil, nil
 	}
 	var foundID, foundName string
@@ -176,39 +181,48 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, searchNames []string, fir
 			if err != nil {
 				return err
 			}
-			for _, name := range searchNames {
-				if !itemFixesTest(row.title, criteria, row.prose, string(words), name) {
-					continue
-				}
-				if whyByID == nil {
-					tick := Pass{
-						Now:            now.Format(time.RFC3339Nano),
-						AvailableLanes: lanesPtr,
-						ItemWorktrees:  l.cfg.ItemWorktrees,
-						StorePath:      l.cfg.Store,
-					}
-					answer, whyErr := Why(r, tick, policy, questions)
-					if whyErr != nil {
-						return whyErr
-					}
-					whyByID = make(map[string]WhyRow, len(answer.Rows))
-					for _, wr := range answer.Rows {
-						whyByID[wr.ItemID] = wr
-					}
-				}
-				if wr, ok := whyByID[row.id]; ok {
-					if canProgress, why := itemCanProgressOnItsOwn(wr, policy); !canProgress {
-						skipped = append(skipped, skippedCheckLink{
-							ItemID:      row.id,
-							MatchedName: name,
-							Why:         why,
-						})
+			matchedName := ""
+			if itemExplicitlyLinksCheck(row.id, criteria, checkID) {
+				matchedName = checkID
+			} else {
+				for _, name := range searchNames {
+					if itemFixesTest(row.title, criteria, row.prose, string(words), name) {
+						matchedName = name
 						break
 					}
 				}
-				foundID, foundName = row.id, name
-				return nil
 			}
+			if matchedName == "" {
+				continue
+			}
+			if whyByID == nil {
+				tick := Pass{
+					Now:            now.Format(time.RFC3339Nano),
+					AvailableLanes: lanesPtr,
+					ItemWorktrees:  l.cfg.ItemWorktrees,
+					StorePath:      l.cfg.Store,
+				}
+				answer, whyErr := Why(r, tick, policy, questions)
+				if whyErr != nil {
+					return whyErr
+				}
+				whyByID = make(map[string]WhyRow, len(answer.Rows))
+				for _, wr := range answer.Rows {
+					whyByID[wr.ItemID] = wr
+				}
+			}
+			if wr, ok := whyByID[row.id]; ok {
+				if canProgress, why := itemCanProgressOnItsOwn(wr, policy); !canProgress {
+					skipped = append(skipped, skippedCheckLink{
+						ItemID:      row.id,
+						MatchedName: matchedName,
+						Why:         why,
+					})
+					continue
+				}
+			}
+			foundID, foundName = row.id, matchedName
+			return nil
 		}
 		return nil
 	})
@@ -216,27 +230,19 @@ func (l *Loop) findOpenCheckFixer(ctx context.Context, searchNames []string, fir
 }
 
 // linkMatchingOpenFixers links trunk proof failures to any open item that
-// already names that check's test (or, for unattributed failures, check ID) as
-// the thing it fixes, recording the link on the item instead of filing a new
-// trunk fixer, provided the item can make progress on its own (running, a
+// has an explicit fixer link to the check or already names that check's failing
+// test as the thing it fixes, recording the link on the item instead of filing
+// a new trunk fixer, provided the item can make progress on its own (running, a
 // candidate, or dispatchable). When a check has a single red commit, only the
-// open item first in the queue is considered, and only by failing test name.
+// open item first in the queue is considered.
 func (l *Loop) linkMatchingOpenFixers(ctx context.Context, sha string, checks []HeavyCheck) ([]HeavyCheck, error) {
 	var remaining []HeavyCheck
 	var linked []trunkFailureLinked
 	var skippedLogs []string
 	for _, check := range checks {
-		var (
-			searchNames      []string
-			firstInQueueOnly bool
-		)
-		if check.FirstRedLanding != "" {
-			searchNames = heavyCheckTestNames(check)
-			firstInQueueOnly = true
-		} else {
-			searchNames = heavyCheckSearchNames(check)
-		}
-		itemID, matchedName, skipped, err := l.findOpenCheckFixer(ctx, searchNames, firstInQueueOnly)
+		searchNames := heavyCheckTestNames(check)
+		firstInQueueOnly := check.FirstRedLanding != ""
+		itemID, matchedName, skipped, err := l.findOpenCheckFixer(ctx, check.CheckID, searchNames, firstInQueueOnly)
 		if err != nil {
 			return nil, err
 		}

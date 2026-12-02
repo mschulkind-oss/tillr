@@ -164,7 +164,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		}
 	})
 
-	t.Run("matching open item by check id in title files no fixer and records link", func(t *testing.T) {
+	t.Run("explicit fixer link in open item files no fixer and records link", func(t *testing.T) {
 		ctx := context.Background()
 		root, base := heavyRepo(t)
 		heavyGit(t, root, "update-ref", GreenRef, base)
@@ -179,7 +179,7 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		insertOpenTestFixItem(t, s, "item-request-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInQueue, "")
 		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
@@ -196,8 +196,63 @@ func TestHeavyProofLinksMatchingOpenItemInsteadOfFilingFixer(t *testing.T) {
 			t.Fatalf("fixers=%v, want none", fixers)
 		}
 		links := readLinkedFailures(t, s)
-		if len(links) != 1 || links[0].ObjectID != "item-request-lint" || links[0].Payload.MatchedName != "lint-check" {
-			t.Fatalf("links=%+v, want 1 link to item-request-lint", links)
+		if len(links) != 1 || links[0].ObjectID != "flaky-lint-check" || links[0].Payload.MatchedName != "lint-check" {
+			t.Fatalf("links=%+v, want 1 link to flaky-lint-check", links)
+		}
+	})
+
+	t.Run("broad check id mention in unrelated open item still files fixer", func(t *testing.T) {
+		ctx := context.Background()
+		root, base := heavyRepo(t)
+		heavyGit(t, root, "update-ref", GreenRef, base)
+		tip := heavyCommit(t, root, "tip")
+		s, err := store.InitFixture(ctx, filepath.Join(scratchUnderDurable(t), "store.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			return recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		insertOpenTestFixItem(t, s,
+			"item-fast-gate-same-tool-proof-misses-fgm2",
+			"Fix fast-gate same-tool proof misses for go-test-tillr-drain",
+			StateInQueue,
+			"Fix fast-gate proof misses; verify go-test-tillr-drain passes.\n",
+		)
+		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Exec(
+				`INSERT INTO item_criteria(item_id, criterion_id, text, state) VALUES(?, 'c1', 'go-test-tillr-drain passes after the fast-gate fix', 'not-done')`,
+				"item-fast-gate-same-tool-proof-misses-fgm2",
+			)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
+			return []HeavyCheck{{CheckID: "go-test-tillr-drain", Result: "fail", Detail: "suite failed"}}, nil
+		}}
+		log := &strings.Builder{}
+		l := &Loop{
+			gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
+			cfg:        LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: log},
+		}
+		if err := l.startHeavy(ctx, tip); err != nil {
+			t.Fatal(err)
+		}
+		l.heavyWG.Wait()
+
+		fixers := readFixerItems(t, s)
+		if len(fixers) != 1 || fixers[0] != TrunkFixerID(tip) {
+			t.Fatalf("fixers=%v, want [%s]", fixers, TrunkFixerID(tip))
+		}
+		if links := readLinkedFailures(t, s); len(links) != 0 {
+			t.Fatalf("links=%+v, want none", links)
+		}
+		if strings.Contains(log.String(), "no fixer filed") {
+			t.Fatalf("unexpected suppression log: %s", log.String())
 		}
 	})
 
@@ -324,7 +379,11 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 	}); err != nil {
 		t.Fatal(err)
 	}
-	insertOpenTestFixItem(t, s, "item-request-unit", "Fix unit on main", StateInQueue, "Fix unit.\n")
+	insertOpenTestFixItem(t, s, "item-request-unit", "Fix TestUnitPass on main", StateInQueue, "Fix TestUnitPass.\n")
+	logUnit := filepath.Join(scratchUnderDurable(t), "unit.log")
+	if err := os.WriteFile(logUnit, []byte("--- FAIL: TestUnitPass (0.01s)\n    unit_test.go:12: failed\nFAIL\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	steps := heavyTestSteps{judge: func(_ context.Context, dir, _ string) ([]HeavyCheck, error) {
 		value, err := os.ReadFile(filepath.Join(dir, "value"))
@@ -332,7 +391,7 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 		if string(value) != "good" {
 			result = "fail"
 		}
-		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}}}, err
+		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}, LogPath: logUnit}}, err
 	}}
 	l := &Loop{
 		gatePolicy: GatePolicy{LandingStrategy: "after-merge"},
@@ -347,7 +406,7 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 		t.Fatalf("fixers=%v, want none", fixers)
 	}
 	links := readLinkedFailures(t, s)
-	if len(links) != 1 || links[0].ObjectID != "item-request-unit" || links[0].Payload.RedSHA != red || links[0].Payload.CheckID != "unit" || links[0].Payload.MatchedName != "unit" {
+	if len(links) != 1 || links[0].ObjectID != "item-request-unit" || links[0].Payload.RedSHA != red || links[0].Payload.CheckID != "unit" || links[0].Payload.MatchedName != "TestUnitPass" {
 		t.Fatalf("links=%+v, want 1 link to item-request-unit at %s", links, shortSHA(red))
 	}
 }
@@ -605,12 +664,12 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		insertOpenTestFixItem(t, s, "item-held-conflict", "Fix go-test-tillr-drain on main", StateInQueue, "Repair go-test-tillr-drain.\n")
+		insertOpenTestFixItem(t, s, "flaky-go-test-tillr-drain", "Repair go-test-tillr-drain on main", StateInQueue, "Repair go-test-tillr-drain.\n")
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			return item.RecordConflict(tx, item.Conflict{
 				ConflictID: "conflict-owner-1",
-				ItemID:     "item-held-conflict",
-				RunID:      "run-item-held-conflict-a1",
+				ItemID:     "flaky-go-test-tillr-drain",
+				RunID:      "run-flaky-go-test-tillr-drain-a1",
 				BodyRef:    "docs/work.md#work",
 				Text:       "needs owner decision",
 				Status:     "raised",
@@ -647,7 +706,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if links := readLinkedFailures(t, s); len(links) != 0 {
 			t.Fatalf("links=%+v, want none", links)
 		}
-		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), ReasonConflictOwner) || !strings.Contains(log.String(), "item-held-conflict") {
+		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), ReasonConflictOwner) || !strings.Contains(log.String(), "flaky-go-test-tillr-drain") {
 			t.Fatalf("expected log to state link did not count and why (%s), got %q", ReasonConflictOwner, log.String())
 		}
 	})
@@ -668,9 +727,9 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		insertOpenTestFixItem(t, s, "item-earlier-slice", "Earlier slice", StateInQueue, "")
-		insertOpenTestFixItem(t, s, "item-blocked-lint", "Fix tillr-docs on main", StateBlocked, "Repair tillr-docs.\n")
+		insertOpenTestFixItem(t, s, "flaky-tillr-docs", "Repair tillr-docs on main", StateBlocked, "Repair tillr-docs.\n")
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
-			_, err := item.SetState(ctx, tx, "item-blocked-lint", StateBlocked, time.Now().UTC(), item.WaitingOn{
+			_, err := item.SetState(ctx, tx, "flaky-tillr-docs", StateBlocked, time.Now().UTC(), item.WaitingOn{
 				Waiter: "item:item-earlier-slice",
 				Reason: "blocked behind earlier slice",
 			})
@@ -706,7 +765,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		if links := readLinkedFailures(t, s); len(links) != 0 {
 			t.Fatalf("links=%+v, want none", links)
 		}
-		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), "blocked") || !strings.Contains(log.String(), "item-blocked-lint") {
+		if !strings.Contains(log.String(), "link did not count") || !strings.Contains(log.String(), "blocked") || !strings.Contains(log.String(), "flaky-tillr-docs") {
 			t.Fatalf("expected log to state link did not count and why (blocked), got %q", log.String())
 		}
 	})
@@ -726,7 +785,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		insertOpenTestFixItem(t, s, "item-dispatchable-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInQueue, "Repair lint-check.\n")
 		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
@@ -753,8 +812,8 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
 		}
 		links := readLinkedFailures(t, s)
-		if len(links) != 1 || links[0].ObjectID != "item-dispatchable-lint" {
-			t.Fatalf("links=%+v, want 1 link to item-dispatchable-lint", links)
+		if len(links) != 1 || links[0].ObjectID != "flaky-lint-check" {
+			t.Fatalf("links=%+v, want 1 link to flaky-lint-check", links)
 		}
 	})
 
@@ -769,7 +828,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}
 		defer s.Close()
 		laneRoot := scratchUnderDurable(t)
-		runID := "run-item-candidate-lint-a1"
+		runID := "run-flaky-lint-check-a1"
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0); err != nil {
 				return err
@@ -777,13 +836,13 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes(lane_id, state) VALUES('lane-1', 'free')`); err != nil {
 				return err
 			}
-			if _, err := run.ClaimLease(ctx, tx, run.Request{RunID: runID, ItemID: "item-candidate-lint", Backend: "fixture"}, "lane-1", time.Now().UTC()); err != nil {
+			if _, err := run.ClaimLease(ctx, tx, run.Request{RunID: runID, ItemID: "flaky-lint-check", Backend: "fixture"}, "lane-1", time.Now().UTC()); err != nil {
 				return err
 			}
 			at := time.Now().UTC().Format(time.RFC3339)
 			if err := applyTerminal(tx, run.Record{
 				RunID:        runID,
-				ItemID:       "item-candidate-lint",
+				ItemID:       "flaky-lint-check",
 				LaneID:       "lane-1",
 				Backend:      "fixture",
 				State:        run.StateExited,
@@ -798,21 +857,21 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			if err := appendEffect(tx, dispatchStartedKind, runID, pendingWork{
 				Decision: Decision{
 					DecisionID: "dec-" + runID,
-					ItemID:     "item-candidate-lint",
+					ItemID:     "flaky-lint-check",
 					LaneID:     "lane-1",
 					Action:     ActionDispatch,
 					Reason:     ReasonReady,
 					Attempt:    1,
 					From:       "queued",
 					To:         "running",
-					RunRequest: &run.Request{RunID: runID, ItemID: "item-candidate-lint", LaneID: "lane-1", Backend: "fixture"},
+					RunRequest: &run.Request{RunID: runID, ItemID: "flaky-lint-check", LaneID: "lane-1", Backend: "fixture"},
 				},
 				BaseSHA: base,
 			}, time.Now().UTC()); err != nil {
 				return err
 			}
 			return appendEffect(tx, candidateReadyKind, runID, Candidate{
-				ItemID:   "item-candidate-lint",
+				ItemID:   "flaky-lint-check",
 				LaneID:   "lane-1",
 				RunID:    runID,
 				Worktree: filepath.Join(laneRoot, "lane-1", WorktreeDir),
@@ -822,7 +881,7 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		insertOpenTestFixItem(t, s, "item-candidate-lint", "Fix lint-check on main", StateInQueue, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInQueue, "Repair lint-check.\n")
 		steps := heavyTestSteps{judge: func(context.Context, string, string) ([]HeavyCheck, error) {
 			return []HeavyCheck{{CheckID: "lint-check", Result: "fail", Detail: "lint failed"}}, nil
 		}}
@@ -849,8 +908,8 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatalf("fixers=%v, want none; log=%s", fixers, log.String())
 		}
 		links := readLinkedFailures(t, s)
-		if len(links) != 1 || links[0].ObjectID != "item-candidate-lint" {
-			t.Fatalf("links=%+v, want 1 link to item-candidate-lint; log=%s", links, log.String())
+		if len(links) != 1 || links[0].ObjectID != "flaky-lint-check" {
+			t.Fatalf("links=%+v, want 1 link to flaky-lint-check; log=%s", links, log.String())
 		}
 	})
 
@@ -864,12 +923,12 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer s.Close()
-		insertOpenTestFixItem(t, s, "item-running-lint", "Fix lint-check on main", StateInProgress, "Repair lint-check.\n")
+		insertOpenTestFixItem(t, s, "flaky-lint-check", "Repair lint-check on main", StateInProgress, "Repair lint-check.\n")
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
 			if err := recordFixtureLanding(tx, "fixture", "fixture-run", tip, 0); err != nil {
 				return err
 			}
-			_, err := run.ClaimLease(ctx, tx, run.Request{RunID: "run-item-running-lint-a1", ItemID: "item-running-lint", Backend: "fixture"}, "lane-1", time.Now().UTC())
+			_, err := run.ClaimLease(ctx, tx, run.Request{RunID: "run-flaky-lint-check-a1", ItemID: "flaky-lint-check", Backend: "fixture"}, "lane-1", time.Now().UTC())
 			return err
 		}); err != nil {
 			t.Fatal(err)
@@ -899,8 +958,8 @@ func TestHeavyProofHeldOrBlockedMatchingItemFilesFixerAndLogsWhy(t *testing.T) {
 			t.Fatalf("fixers=%v, want none", fixers)
 		}
 		links := readLinkedFailures(t, s)
-		if len(links) != 1 || links[0].ObjectID != "item-running-lint" {
-			t.Fatalf("links=%+v, want 1 link to item-running-lint", links)
+		if len(links) != 1 || links[0].ObjectID != "flaky-lint-check" {
+			t.Fatalf("links=%+v, want 1 link to flaky-lint-check", links)
 		}
 	})
 }
