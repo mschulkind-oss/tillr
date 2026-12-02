@@ -149,7 +149,11 @@ func TestHeavyUnattributableRangeFilesFixerWithBothEndpoints(t *testing.T) {
 				if only != "" && kind == "multiple-last-green" && sha == tip {
 					result = "pass"
 				}
-				return []HeavyCheck{{CheckID: "unit", Result: result, Reads: reads}}, nil
+				detail := ""
+				if result == "fail" {
+					detail = "unit output: fail"
+				}
+				return []HeavyCheck{{CheckID: "unit", Result: result, Detail: detail, Reads: reads}}, nil
 			}}
 			var log bytes.Buffer
 			l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: &log}}

@@ -118,11 +118,7 @@ func TestRedCapSupersededCandidateSettlesWithoutGreenMovement(t *testing.T) {
 				t.Fatalf("supersession: %s / %v", stop, err)
 			}
 			drainOwned(t, l, &result)
-			wantLands := 1
-			if held {
-				wantLands++
-			}
-			if result.Rejected != 0 || result.Landed != 0 || steps.gates != 1 || steps.lands != wantLands || steps.verdicts != 1 || itemStateOf(t, f.storePath, c.ItemID) != StateResolvedElsewhere {
+			if result.Rejected != 0 || result.Landed != 0 || steps.gates != 0 || steps.lands != 0 || steps.verdicts != 1 || itemStateOf(t, f.storePath, c.ItemID) != StateResolvedElsewhere {
 				t.Fatalf("superseded work did not settle: %+v / %+v", result, steps)
 			}
 			if runGit(t, f.root, "rev-parse", GreenRef) != green {

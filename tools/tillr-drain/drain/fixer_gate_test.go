@@ -593,7 +593,7 @@ func TestSettleFixerGatePhaseTwoAndEmptyIDs(t *testing.T) {
 		f, l := passFixture(t)
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
 		tree := runGit(t, f.root, "rev-parse", "HEAD^{tree}")
-		fixerID, err := l.fileTrunkFixer(ctx, base, []string{narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{narrow, leaf}, []string{narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}}, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

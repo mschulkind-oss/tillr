@@ -2368,8 +2368,14 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 			rollingLogErr = fmt.Sprintf("could not create rolling log dir %s: %v", logDir, mkErr)
 		}
 	}
+	rollingNow := func() time.Time {
+		if s != nil && s.Now != nil {
+			return s.Now().UTC()
+		}
+		return time.Now().UTC()
+	}
 	if rollingLogErr != "" {
-		_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", rollingLogErr, true)
+		_ = recordSideDutyEvent(ctx, s.Store, rollingNow(), "rolling-log", rollingLogErr, true)
 	}
 	runErr := runOwnedHeavy(ctx, cmd, "legacy")
 	if ctx.Err() != nil {
@@ -2394,7 +2400,7 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 	switch {
 	case classified.Outcome == checkresult.Pass:
 		if rollingLogErr == "" && rollingLog != "" {
-			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", "", false)
+			_ = recordSideDutyEvent(ctx, s.Store, rollingNow(), "rolling-log", "", false)
 		}
 		return RollingOutcome{Green: true, Known: true, ExitCode: exitNum, Coverage: coverage}, nil
 	case classified.Outcome == checkresult.Unknown && classified.Detail == checkresult.DetailStalled:
@@ -2435,9 +2441,9 @@ func (s *ProcessSteps) Rolling(ctx context.Context, baseSHA, tipSHA string) (Rol
 			}
 		}
 		if len(missingLogs) > 0 {
-			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", fmt.Sprintf("rolling checks failed with no log output: %s", strings.Join(missingLogs, ", ")), true)
+			_ = recordSideDutyEvent(ctx, s.Store, rollingNow(), "rolling-log", fmt.Sprintf("rolling checks failed with no log output: %s", strings.Join(missingLogs, ", ")), true)
 		} else if rollingLogErr == "" && rollingLog != "" {
-			_ = recordSideDutyEvent(ctx, s.Store, s.Now().UTC(), "rolling-log", "", false)
+			_ = recordSideDutyEvent(ctx, s.Store, rollingNow(), "rolling-log", "", false)
 		}
 		return RollingOutcome{Green: false, Known: true, ExitCode: exitNum, FailingChecks: failing, CheckWatches: watches, CheckLogs: checkLogs, Coverage: coverage}, nil
 	default:
