@@ -62,10 +62,10 @@ func TestSuccessfulBackendProbeReopensQuotaWindow(t *testing.T) {
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
 		var n int
-		if err := r.QueryRow(`SELECT count(*) FROM backend_windows WHERE backend='fixture'`).Scan(&n); err != nil || n != 0 {
-			t.Fatalf("reopened backend still has a window: count=%d err=%v", n, err)
+		if err := r.QueryRow(`SELECT count(*) FROM backend_windows WHERE backend='fixture' AND closure_state='closed'`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("reopened backend still has a closed window: count=%d err=%v", n, err)
 		}
-		if err := r.QueryRow(`SELECT count(*) FROM backend_windows WHERE backend='other'`).Scan(&n); err != nil || n != 1 {
+		if err := r.QueryRow(`SELECT count(*) FROM backend_windows WHERE backend='other' AND closure_state='closed'`).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("unrelated window changed: count=%d err=%v", n, err)
 		}
 		if err := r.QueryRow(`SELECT count(*) FROM events e JOIN events p ON p.seq=json_extract(e.payload,'$.probe_seq')

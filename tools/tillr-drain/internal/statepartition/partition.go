@@ -55,6 +55,9 @@ func PartitionOf(s Snapshot) Partition {
 		}
 	}
 	state := map[string]string{}
+	for id, st := range s.BlockerStates {
+		state[id] = st
+	}
 	for _, it := range s.Items {
 		state[it.ItemID] = it.State
 	}
@@ -117,6 +120,16 @@ func PartitionOf(s Snapshot) Partition {
 // nothing; pass a reader from one read transaction for a consistent view.
 func PartitionSnapshot(r Reader) (Partition, error) {
 	s, err := ReadSnapshot(r)
+	if err != nil {
+		return Partition{}, err
+	}
+	return PartitionOf(s), nil
+}
+
+// PartitionSnapshotForItems reads a scoped snapshot for itemIDs without scanning finished
+// history.
+func PartitionSnapshotForItems(r Reader, itemIDs []string) (Partition, error) {
+	s, err := ReadSnapshotForItems(r, itemIDs)
 	if err != nil {
 		return Partition{}, err
 	}

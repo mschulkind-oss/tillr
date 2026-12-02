@@ -16,8 +16,30 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
+
+const (
+	BackendClosureOpen   = "open"
+	BackendClosureClosed = "closed"
+)
+
+// DeclaredBackendClosureMachine returns the state machine governing backend_windows.
+func DeclaredBackendClosureMachine() statemachine.Declaration {
+	return statemachine.Declaration{
+		Table:            "backend_windows",
+		IDColumn:         "backend",
+		StateColumn:      "closure_state",
+		GenerationColumn: "window_gen",
+		States:           []string{BackendClosureOpen, BackendClosureClosed},
+		Initial:          []string{BackendClosureOpen, BackendClosureClosed},
+		Edges: []statemachine.Edge{
+			{From: BackendClosureOpen, To: BackendClosureClosed},
+			{From: BackendClosureClosed, To: BackendClosureOpen},
+		},
+	}
+}
 
 // Only the pinned report's header supplies window facts. In particular the footer
 // tail can exclude the header, and the model's body cannot invent a window.
@@ -110,10 +132,7 @@ func RecordBackendWindow(ctx context.Context, storePath string, now func() time.
 			return err
 		}
 		for _, peer := range peers {
-			if _, err := tx.Exec(`INSERT INTO backend_windows (backend,kind,fraction,status,reset_at,run_id)
-   VALUES (?,?,?,'rejected',?,?) ON CONFLICT(backend) DO UPDATE SET
-   kind=excluded.kind,fraction=excluded.fraction,status=excluded.status,reset_at=excluded.reset_at,run_id=excluded.run_id
-   WHERE excluded.reset_at >= backend_windows.reset_at`, peer, kind, fraction, reset.UnixMilli(), rec.RunID); err != nil {
+			if err := closeBackendWindowTx(tx, peer, kind, fraction, reset, rec.RunID, now()); err != nil {
 				return err
 			}
 			if pausePeers != nil {
@@ -126,33 +145,126 @@ func RecordBackendWindow(ctx context.Context, storePath string, now func() time.
 	})
 }
 
+func closeBackendWindowTx(tx *store.Tx, backend, kind string, fraction float64, reset time.Time, runID string, at time.Time) error {
+	var state string
+	var gen, existingReset int64
+	err := tx.QueryRow(`SELECT closure_state, window_gen, reset_at FROM backend_windows WHERE backend=?`, backend).Scan(&state, &gen, &existingReset)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = tx.Exec(`INSERT INTO backend_windows (backend,kind,fraction,status,reset_at,run_id,closure_state,window_gen)
+			VALUES (?,?,?,'rejected',?,?,?,1)`, backend, kind, fraction, reset.UnixMilli(), runID, BackendClosureClosed)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	switch state {
+	case BackendClosureOpen:
+		if err := statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
+			ID: backend, From: BackendClosureOpen, To: BackendClosureClosed, ExpectedGen: gen, At: at,
+		}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE backend_windows SET kind=?, fraction=?, status='rejected', reset_at=?, run_id=? WHERE backend=?`,
+			kind, fraction, reset.UnixMilli(), runID, backend)
+		return err
+	case BackendClosureClosed:
+		if reset.UnixMilli() >= existingReset {
+			_, err = tx.Exec(`UPDATE backend_windows SET kind=?, fraction=?, status='rejected', reset_at=?, run_id=?, window_gen=window_gen+1 WHERE backend=?`,
+				kind, fraction, reset.UnixMilli(), runID, backend)
+			return err
+		}
+		return nil
+	default:
+		return fmt.Errorf("backend_windows %s has unknown closure_state %q", backend, state)
+	}
+}
+
 const BackendQuotaReopenedKind = "drain.backend-quota-reopened"
 
 func init() {
 	if err := event.Register(BackendQuotaReopenedKind, drainmodel.Utility); err != nil {
 		panic(err)
 	}
+	if err := store.RegisterColumn(drainmodel.Utility, "backend_windows", "window_gen", "INTEGER NOT NULL DEFAULT 1"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn(drainmodel.Utility, "backend_windows", "closure_state", "TEXT NOT NULL DEFAULT 'closed'"); err != nil {
+		panic(err)
+	}
 }
 
-// The probe event and deletion share one write transaction. The window must
-// already exist when the success is recorded; a later refusal can close it anew.
+// ReopenBackendWindow transitions a closed backend window to open on probe success.
+// It checks the current window_gen via the declared Backend closure machine.
 func ReopenBackendWindow(tx *store.Tx, backend string, probeSeq int64, at time.Time) error {
-	reopened := struct {
-		ProbeSeq int64   `json:"probe_seq"`
-		RunID    string  `json:"run_id"`
-		Kind     string  `json:"kind"`
-		Fraction float64 `json:"fraction"`
-		ResetAt  int64   `json:"reset_at"`
-	}{ProbeSeq: probeSeq}
-	err := tx.QueryRow(`DELETE FROM backend_windows WHERE backend=? AND reset_at>?
-		RETURNING run_id,kind,fraction,reset_at`, backend, at.UnixMilli()).Scan(&reopened.RunID, &reopened.Kind, &reopened.Fraction, &reopened.ResetAt)
-	if errors.Is(err, sql.ErrNoRows) {
+	var state string
+	var gen int64
+	var resetAt int64
+	err := tx.QueryRow(`SELECT closure_state, window_gen, reset_at FROM backend_windows WHERE backend=?`, backend).Scan(&state, &gen, &resetAt)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && state != BackendClosureClosed) || (err == nil && resetAt <= at.UnixMilli()) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
+	return ReopenBackendWindowWithGen(tx, backend, gen, probeSeq, at)
+}
+
+// ReopenBackendWindowWithGen transitions closed -> open only when window_gen matches expectedGen.
+// Stale generations are refused with *statemachine.RefusalError.
+func ReopenBackendWindowWithGen(tx *store.Tx, backend string, expectedGen, probeSeq int64, at time.Time) error {
+	reopened := struct {
+		ProbeSeq  int64   `json:"probe_seq"`
+		RunID     string  `json:"run_id"`
+		Kind      string  `json:"kind"`
+		Fraction  float64 `json:"fraction"`
+		ResetAt   int64   `json:"reset_at"`
+		WindowGen int64   `json:"window_gen"`
+	}{ProbeSeq: probeSeq, WindowGen: expectedGen}
+	err := tx.QueryRow(`SELECT run_id, kind, fraction, reset_at FROM backend_windows WHERE backend=?`, backend).
+		Scan(&reopened.RunID, &reopened.Kind, &reopened.Fraction, &reopened.ResetAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &statemachine.RefusalError{
+			Table:  "backend_windows",
+			Req:    statemachine.Request{ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at},
+			Reason: "row is not at the expected state and generation",
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
+		ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at,
+	}); err != nil {
+		return err
+	}
 	return runhistory.AppendEffectOn(tx, BackendQuotaReopenedKind, "backend", backend, reopened, at)
+}
+
+// ExpireBackendWindow transitions closed -> open when the window's reset_at has passed
+// and window_gen matches expectedGen. Stale window_gen or unexpired timers are refused.
+func ExpireBackendWindow(tx *store.Tx, backend string, expectedGen int64, at time.Time) error {
+	var resetAt int64
+	err := tx.QueryRow(`SELECT reset_at FROM backend_windows WHERE backend=?`, backend).Scan(&resetAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &statemachine.RefusalError{
+			Table:  "backend_windows",
+			Req:    statemachine.Request{ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at},
+			Reason: "row is not at the expected state and generation",
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if resetAt > at.UnixMilli() {
+		return &statemachine.RefusalError{
+			Table:  "backend_windows",
+			Req:    statemachine.Request{ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at},
+			Reason: "window reset_at has not expired",
+		}
+	}
+	return statemachine.TransitionTx(tx, DeclaredBackendClosureMachine(), statemachine.Request{
+		ID: backend, From: BackendClosureClosed, To: BackendClosureOpen, ExpectedGen: expectedGen, At: at,
+	})
 }
 
 func ReadShutBackends(r *store.Reader, at time.Time) (map[string]bool, error) {
@@ -165,7 +277,13 @@ func ReadShutBackends(r *store.Reader, at time.Time) (map[string]bool, error) {
 }
 
 func ReadBackendWindows(r *store.Reader, at time.Time) (map[string]time.Time, error) {
-	rows, err := r.Query(`SELECT backend, reset_at FROM backend_windows WHERE reset_at > ?`, at.UnixMilli())
+	query := `SELECT backend, reset_at FROM backend_windows WHERE reset_at > ?`
+	args := []any{at.UnixMilli()}
+	if hasClosure, err := hasBackendClosureState(r); err == nil && hasClosure {
+		query = `SELECT backend, reset_at FROM backend_windows WHERE closure_state = ? AND reset_at > ?`
+		args = []any{BackendClosureClosed, at.UnixMilli()}
+	}
+	rows, err := r.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -180,6 +298,28 @@ func ReadBackendWindows(r *store.Reader, at time.Time) (map[string]time.Time, er
 		out[name] = time.UnixMilli(reset).UTC()
 	}
 	return out, rows.Err()
+}
+
+func hasBackendClosureState(r *store.Reader) (bool, error) {
+	rows, err := r.Query(`PRAGMA table_info(backend_windows)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt any
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == "closure_state" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // A preview never changes the named backend. For a fresh shared seat it

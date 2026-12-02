@@ -15,6 +15,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/itemfaultclear"
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/event"
@@ -115,6 +117,14 @@ func (l *Loop) appendItemFaultTx(tx *store.Tx, f ItemFault) (int64, error) {
 	}
 	seq, err := tx.Append(event.Event{Kind: itemFaultKind, ObjectType: "item", ObjectID: &f.ItemID, Payload: body, At: l.cfg.Now().UTC()})
 	if err != nil {
+		return 0, err
+	}
+	if _, err := item.RecordHold(tx, item.HoldRecord{
+		ItemID:           f.ItemID,
+		Cause:            item.HoldCauseItemFault,
+		AuthorizedMover:  "operator",
+		ReleasePredicate: f.Reason,
+	}, l.cfg.Now().UTC()); err != nil {
 		return 0, err
 	}
 	// An item clearing fact is also a scheduling edge: the faulted item waits on the blocker.
@@ -268,6 +278,13 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 	if f.Reason == reasonVerifyTriage {
 		return ItemFault{}, Usagef("item %q is held for verifier triage; %s", itemID, f.ClearCommand(""))
 	}
+	part, partErr := statepartition.PartitionSnapshotForItems(tx.Reader(), []string{itemID})
+	if partErr != nil {
+		return ItemFault{}, readFailure(partErr)
+	}
+	if part.Of(itemID) == statepartition.BucketActive {
+		return ItemFault{}, Usagef("item %q has an active running attempt; wait for it to settle before clearing fault", itemID)
+	}
 	if err := retractRefusedRunClaim(tx, f, at); err != nil {
 		return ItemFault{}, err
 	}
@@ -275,6 +292,9 @@ func ClearItemFaultHoldBy(tx *store.Tx, itemID string, seq int64, at time.Time, 
 		return ItemFault{}, err
 	}
 	if err := clearItemFaultBy(tx, f, at, by); err != nil {
+		return ItemFault{}, err
+	}
+	if err := item.ClearActiveHoldsByCause(tx, itemID, item.HoldCauseItemFault, "operator", "", at); err != nil {
 		return ItemFault{}, err
 	}
 	return f, nil

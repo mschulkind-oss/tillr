@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -35,7 +36,8 @@ type storeDomain struct {
 	// snapshot's are one arithmetic (design §5.6).
 	history *dispatchHistory
 	// calls is every landing call the store records, derived from its call.* events.
-	calls []landingCallView
+	calls     []landingCallView
+	partition shadowpartition.Partition
 }
 
 // readStoreDomain reads every row status assembles from. A table a store does not carry
@@ -55,6 +57,9 @@ func readStoreDomainIn(r *store.Reader, loopDir string) (*storeDomain, error) {
 	var err error
 	if d.residue, err = readSyncResidue(r); err != nil {
 		return nil, err
+	}
+	if p, pErr := shadowpartition.PartitionSnapshot(r); pErr == nil {
+		d.partition = p
 	}
 	if d.items, err = readItems(r); err != nil {
 		if !isMissingTable(err) {
@@ -134,7 +139,7 @@ func (d *storeDomain) boardCounts() boardCounts {
 	if live := liveRuns(d.lanes, d.runs, d.allocations); len(live) > 0 {
 		runs = append(append([]storeRun{}, d.runs...), live...)
 	}
-	counts := boardCountsOf(d.items, runs, d.candidates, attempts, d.edges, questionHolds(d.dispatches), d.history)
+	counts := boardCountsOfWithPartition(d.partition, d.items, runs, d.candidates, attempts, d.edges, questionHolds(d.dispatches), d.history)
 	counts.OpenLandingCalls = openLandingCalls(d.calls)
 	return counts
 }

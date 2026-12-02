@@ -1850,7 +1850,7 @@ func (l *Loop) routeTrunkFixer(ctx context.Context, redSHA string, failing []str
 			if gate.RepairDetail != "" && !strings.Contains(text, gate.RepairDetail) {
 				text += ". " + gate.RepairDetail
 			}
-			if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, string(raw), fixerID); err != nil {
+			if err := item.UpdateAllowedPaths(tx, fixerID, string(raw)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id='trunk-green'`, text, fixerID); err != nil {

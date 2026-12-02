@@ -96,15 +96,8 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 			if err := json.Unmarshal([]byte(fence), &old); err != nil {
 				return err
 			}
-			merged := TrunkFixerFenceWithGate(old, paths, l.fixerGateCodePaths())
-			raw, err := json.Marshal(merged)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, string(raw), id); err != nil {
-				return err
-			}
-			return appendEffect(tx, FixerAttachedKind, id, map[string]any{"item_id": id, "defect_item": id, "reporter": reporter, "allowed_paths": merged, "kept_candidate": false}, l.cfg.Now())
+			// OQ-TSM1 (R-VO2): do not widen per-item allowed_paths on existing items.
+			return appendEffect(tx, FixerAttachedKind, id, map[string]any{"item_id": id, "defect_item": id, "reporter": reporter, "allowed_paths": old, "kept_candidate": false}, l.cfg.Now())
 		case errors.Is(scanErr, sql.ErrNoRows):
 			declared, err := definition.ForReader(tx.Reader())
 			if err != nil {
@@ -150,16 +143,9 @@ func (l *Loop) fileDefectItem(ctx context.Context, reporter string, o Obstacle) 
 				if !ok || !triage.SameToolingDefect(oldCmd, old, oldEvidence, command, paths, evidence) {
 					continue
 				}
-				merged := TrunkFixerFenceWithGate(old, paths, l.fixerGateCodePaths())
-				raw, err := json.Marshal(merged)
-				if err != nil {
-					return err
-				}
-				if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, string(raw), d.itemID); err != nil {
-					return err
-				}
+				// OQ-TSM1 (R-VO2): do not widen per-item allowed_paths on existing items.
 				id = d.itemID
-				return appendEffect(tx, FixerAttachedKind, d.itemID, map[string]any{"item_id": d.itemID, "defect_item": d.itemID, "reporter": reporter, "allowed_paths": merged, "kept_candidate": false}, l.cfg.Now())
+				return appendEffect(tx, FixerAttachedKind, d.itemID, map[string]any{"item_id": d.itemID, "defect_item": d.itemID, "reporter": reporter, "allowed_paths": old, "kept_candidate": false}, l.cfg.Now())
 			}
 		default:
 			return readFailure(scanErr)

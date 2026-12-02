@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -1364,6 +1365,89 @@ type itemProjection struct {
 // decision was not a question hold. It is a reason rather than a state: the item is
 // blocked by it, and the state remains one of the seven.
 func ProjectItemState(item storeItem, enqueued *storeCandidate, active *storeRun, waitingOn []string, hold string) itemProjection {
+	return ProjectItemStateFromPartition("", item, enqueued, active, waitingOn, hold)
+}
+
+// ProjectItemStateFromPartition maps one item row to the seven human states using the
+// shared snapshot partition bucket when non-empty.
+func ProjectItemStateFromPartition(bucket string, item storeItem, enqueued *storeCandidate, active *storeRun, waitingOn []string, hold string) itemProjection {
+	if bucket != "" {
+		p := itemProjection{State: "not_started", RawState: item.State}
+		switch bucket {
+		case shadowpartition.BucketInvalid:
+			if item.State == "landed" {
+				p.State = "landed"
+			} else {
+				p.State = "blocked"
+			}
+			p.Hold = shadowpartition.BucketInvalid
+			p.Underlying = "invalid cross-table state tuple"
+			return p
+		case shadowpartition.BucketTerminal:
+			if active != nil && active.State == "running" {
+				p.State = "working"
+				return p
+			}
+			switch item.State {
+			case "landed":
+				p.State = "landed"
+			case "resolved-elsewhere":
+				p.State = "resolved_elsewhere"
+			case "closed":
+				p.State = "closed"
+			default:
+				p.State = "finished"
+			}
+			return p
+		case shadowpartition.BucketActive:
+			p.State = "working"
+			return p
+		case shadowpartition.BucketSettling:
+			if active != nil && active.State == "running" {
+				p.State = "working"
+			} else {
+				p.State = "in_queue"
+			}
+			return p
+		case shadowpartition.BucketHeld:
+			p.State = "blocked"
+			p.Underlying = "waiter not recorded"
+			p.WaitingOn = waitingOn
+			if item.Waiter != "" {
+				p.Underlying = item.Waiter + ": " + item.WaitingReason
+				p.WaitingOn = []string{item.Waiter}
+			}
+			if hold != "" && (item.State != "blocked" || item.Waiter == "") {
+				p.Hold = hold
+				p.Underlying = hold
+			}
+			return p
+		case shadowpartition.BucketReady:
+			if item.Finished {
+				p.State = "finished"
+			} else if len(waitingOn) > 0 {
+				p.State = "blocked"
+				p.Underlying = "waiting on " + strings.Join(waitingOn, ", ")
+				p.WaitingOn = waitingOn
+			} else {
+				p.State = "in_queue"
+			}
+		case shadowpartition.BucketNotReady:
+			if item.Finished {
+				p.State = "finished"
+			} else if len(waitingOn) > 0 {
+				p.State = "blocked"
+				p.Underlying = "waiting on " + strings.Join(waitingOn, ", ")
+				p.WaitingOn = waitingOn
+			}
+		}
+		if hold != "" && (item.State != "blocked" || item.Waiter == "") && !isFinishedProjected(p.State) {
+			p.State = "blocked"
+			p.Hold = hold
+			p.Underlying = hold
+		}
+		return p
+	}
 	p := itemProjection{State: "not_started", RawState: item.State}
 	switch item.State {
 	case "landed":

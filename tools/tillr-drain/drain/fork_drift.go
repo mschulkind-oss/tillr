@@ -345,7 +345,7 @@ func (l *Loop) fileForkRebase(ctx context.Context, o forkObservation) (string, e
 			}
 			filed = true
 		} else {
-			if _, err := tx.Exec(`UPDATE items SET title=? WHERE item_id=?`, title, id); err != nil {
+			if err := item.UpdateTitle(tx, id, title); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(`UPDATE item_criteria SET text=? WHERE item_id=? AND criterion_id=?`, text, id, forkRebaseCriterion); err != nil {

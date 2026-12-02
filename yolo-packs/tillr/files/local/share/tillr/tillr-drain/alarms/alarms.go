@@ -378,9 +378,15 @@ const quotaMove = "wait for the provider reset or repair the quota probe; inspec
 
 func refusalWindows(r *store.Reader, now time.Time) (map[string]Alarm, error) {
 	out := map[string]Alarm{}
-	rows, err := r.Query(`SELECT w.backend,w.kind,w.run_id,w.reset_at,
+	query := `SELECT w.backend,w.kind,w.run_id,w.reset_at,
   (SELECT max(e.ts) FROM events e WHERE e.kind='run.finish' AND e.object_id=w.run_id)
-  FROM backend_windows w WHERE w.reset_at>?`, now.UnixMilli())
+  FROM backend_windows w WHERE w.reset_at>?`
+	if hasClosureState, err := hasBackendClosureColumn(r); err == nil && hasClosureState {
+		query = `SELECT w.backend,w.kind,w.run_id,w.reset_at,
+  (SELECT max(e.ts) FROM events e WHERE e.kind='run.finish' AND e.object_id=w.run_id)
+  FROM backend_windows w WHERE w.closure_state='closed' AND w.reset_at>?`
+	}
+	rows, err := r.Query(query, now.UnixMilli())
 	if missingTable(err, "backend_windows") {
 		return out, nil
 	}
@@ -403,6 +409,28 @@ func refusalWindows(r *store.Reader, now time.Time) (map[string]Alarm, error) {
 			Clears: "provider reset " + easternTime(time.UnixMilli(reset)), Command: quotaMove}
 	}
 	return out, rows.Err()
+}
+
+func hasBackendClosureColumn(r *store.Reader) (bool, error) {
+	rows, err := r.Query(`PRAGMA table_info(backend_windows)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt any
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == "closure_state" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 func missingTable(err error, name string) bool {

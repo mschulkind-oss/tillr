@@ -1030,7 +1030,11 @@ func waitingRoot(storePath string, questions vantage.QuestionSource) string {
 }
 
 func waitingBackendWindows(r *store.Reader, now time.Time) ([]waitingRow, error) {
-	rows, err := r.Query(`SELECT backend, kind, reset_at FROM backend_windows WHERE reset_at > ? ORDER BY backend`, now.UnixMilli())
+	query := `SELECT backend, kind, reset_at FROM backend_windows WHERE reset_at > ? ORDER BY backend`
+	if hasClosure, err := hasBackendWindowClosureState(r); err == nil && hasClosure {
+		query = `SELECT backend, kind, reset_at FROM backend_windows WHERE closure_state = 'closed' AND reset_at > ? ORDER BY backend`
+	}
+	rows, err := r.Query(query, now.UnixMilli())
 	if isMissingTable(err) {
 		return nil, nil
 	}
@@ -1049,6 +1053,28 @@ func waitingBackendWindows(r *store.Reader, now time.Time) ([]waitingRow, error)
 		out = append(out, waitingRow{ItemID: "backend:" + backend, Class: "alarm", Where: "backend", Why: kind + " reopens " + reopens, Mover: waitingRuleFor(alarms.Window).mover, Since: "—", ClassSource: "store", backendReset: time.UnixMilli(reset).UTC()})
 	}
 	return out, rows.Err()
+}
+
+func hasBackendWindowClosureState(r *store.Reader) (bool, error) {
+	rows, err := r.Query(`PRAGMA table_info(backend_windows)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull int
+		var dflt any
+		var pk int
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == "closure_state" {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }
 
 // Run timestamps may share a second. Finish order and the store's event sequence

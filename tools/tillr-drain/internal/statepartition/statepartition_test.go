@@ -78,8 +78,7 @@ func TestReconcileFlagsContradictoryTuples(t *testing.T) {
 		item("landed-bare", "landed"),
 		item("open-final", "in-queue"), landing("g1", "open-final", "final"),
 		item("held-new", "in-queue"), attempt("held-new", "3"),
-		"CREATE TABLE holds (hold_id TEXT, item_id TEXT, state TEXT, release_after_attempt INTEGER)",
-		"INSERT INTO holds VALUES ('h1','held-new','active',2)",
+		"INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, release_after_attempt, created_at, updated_at) VALUES ('h1','held-new','active','gate-stall','operator',2,1,1)",
 	)
 	read(t, path, func(r *store.Reader) {
 		fs, err := ReconcileSnapshot(r)
@@ -109,8 +108,7 @@ func TestReconcilePassesLegitimateInFlightTuples(t *testing.T) {
 		item("early", "in-queue"), landing("g1", "early", "early"),
 		item("examine", "blocked"), run("r3", "examine", "l3", "done"), lane("l3", "r3", "NULL"),
 		item("done", "landed"), landing("g2", "done", "final"),
-		"CREATE TABLE holds (hold_id TEXT, item_id TEXT, state TEXT, release_after_attempt INTEGER)",
-		"INSERT INTO holds VALUES ('h1','worker','active',1)",
+		"INSERT INTO holds (hold_id, item_id, state, cause, authorized_mover, release_after_attempt, created_at, updated_at) VALUES ('h1','worker','active','gate-stall','operator',1,1,1)",
 	)
 	read(t, path, func(r *store.Reader) {
 		fs, err := ReconcileSnapshot(r)

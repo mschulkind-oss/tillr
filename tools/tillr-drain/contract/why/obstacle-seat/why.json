@@ -10,6 +10,7 @@
       "item_id": "held",
       "title": "the item held",
       "state": "in-queue",
+      "status_bucket": "ready",
       "position": "held",
       "reason": "obstacle-seat",
       "why": "obstacle-seat: tried: one edit; missing: a wider change",
@@ -47,6 +48,9 @@
     "drain_next": 0,
     "design_next": 0,
     "operator_next": 1,
-    "hand_actions": {}
+    "hand_actions": {},
+    "bucket_counts": {
+      "ready": 1
+    }
   }
 }

@@ -2,6 +2,8 @@ package policy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/statemachine"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -116,5 +119,99 @@ func TestRecordBackendWindowRaisesUnknownBackendStateAlarm(t *testing.T) {
 				t.Fatalf("alarms = %+v, want one %s alarm for pi", active, alarms.UnknownBackendState)
 			}
 		})
+	}
+}
+
+func TestBackendClosureWindowGenRefusesStaleExpiryAndProbe(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	storePath := filepath.Join(dir, "store.db")
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	writeReport := func(reset time.Time) string {
+		p := filepath.Join(dir, fmt.Sprintf("report-%d.md", reset.Unix()))
+		body := fmt.Sprintf("# run report\nrate limit kind: five_hour\nfraction: 1\nstatus: rejected\nreset: %d\n---\n", reset.Unix())
+		if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	exit := 1
+	r1 := writeReport(now.Add(10 * time.Minute))
+	rec1 := run.Record{RunID: "run-1", Backend: "pi", State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: r1}}}
+	if err := RecordBackendWindow(ctx, storePath, func() time.Time { return now }, rec1, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify window_gen starts at 1 and state is closed.
+	var gen int64
+	var state string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT window_gen, closure_state FROM backend_windows WHERE backend='pi'`).Scan(&gen, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gen != 1 || state != BackendClosureClosed {
+		t.Fatalf("got (%d, %q), want (1, %q)", gen, state, BackendClosureClosed)
+	}
+
+	// A newer refusal on the same backend increments window_gen to 2.
+	r2 := writeReport(now.Add(20 * time.Minute))
+	rec2 := run.Record{RunID: "run-2", Backend: "pi", State: run.StateExited, ExitCode: &exit, ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: r2}}}
+	if err := RecordBackendWindow(ctx, storePath, func() time.Time { return now }, rec2, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT window_gen, closure_state FROM backend_windows WHERE backend='pi'`).Scan(&gen, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gen != 2 || state != BackendClosureClosed {
+		t.Fatalf("after newer refusal: got (%d, %q), want (2, %q)", gen, state, BackendClosureClosed)
+	}
+
+	// Stale probe clear with window_gen=1 must be refused.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ReopenBackendWindowWithGen(tx, "pi", 1, 99, now.Add(time.Minute))
+	})
+	var refErr *statemachine.RefusalError
+	if !errors.As(err, &refErr) {
+		t.Fatalf("stale ReopenBackendWindowWithGen err = %v, want *statemachine.RefusalError", err)
+	}
+
+	// Stale timer expiry with window_gen=1 after reset_at must also be refused.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ExpireBackendWindow(tx, "pi", 1, now.Add(30*time.Minute))
+	})
+	if !errors.As(err, &refErr) {
+		t.Fatalf("stale ExpireBackendWindow err = %v, want *statemachine.RefusalError", err)
+	}
+
+	// Timer expiry with matching window_gen=2 before reset_at is refused.
+	err = s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ExpireBackendWindow(tx, "pi", 2, now.Add(5*time.Minute))
+	})
+	if !errors.As(err, &refErr) {
+		t.Fatalf("early ExpireBackendWindow err = %v, want *statemachine.RefusalError", err)
+	}
+
+	// Timer expiry with matching window_gen=2 after reset_at succeeds and moves closed -> open (window_gen=3).
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		return ExpireBackendWindow(tx, "pi", 2, now.Add(30*time.Minute))
+	}); err != nil {
+		t.Fatalf("matching ExpireBackendWindow: %v", err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT window_gen, closure_state FROM backend_windows WHERE backend='pi'`).Scan(&gen, &state)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if gen != 3 || state != BackendClosureOpen {
+		t.Fatalf("after expiry: got (%d, %q), want (3, %q)", gen, state, BackendClosureOpen)
 	}
 }

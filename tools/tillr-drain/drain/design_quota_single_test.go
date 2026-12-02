@@ -15,7 +15,7 @@ func TestConflictSingleDesignBackendCannotFallOntoBuild(t *testing.T) {
 				l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}}
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				_, err := tx.Exec(`INSERT INTO backend_windows VALUES ('fixture', 'weekly', 1, 'rejected', ?, 'refused')`, l.cfg.Now().Add(time.Hour).UnixMilli())
+				_, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES ('fixture', 'weekly', 1, 'rejected', ?, 'refused')`, l.cfg.Now().Add(time.Hour).UnixMilli())
 				return err
 			})
 			d := mustPlan(t, l)[0].decision

@@ -2,7 +2,9 @@ package policy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -115,6 +117,19 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 		return err
 	}
 	defer s.Close()
+	var observedGen int64
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var state string
+		var resetAt int64
+		scanErr := r.QueryRow(`SELECT closure_state, window_gen, reset_at FROM backend_windows WHERE backend=?`, backend).Scan(&state, &observedGen, &resetAt)
+		if errors.Is(scanErr, sql.ErrNoRows) || (scanErr == nil && (state != BackendClosureClosed || resetAt <= time.Now().UTC().UnixMilli())) {
+			observedGen = 0
+			return nil
+		}
+		return scanErr
+	}); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = root
 	var out limitedBuffer
@@ -152,6 +167,9 @@ func ProbeBackendProvenance(ctx context.Context, path, root, backend string, arg
 		seq, err := tx.Append(event.Event{Kind: BackendProbeKind, ObjectType: "run", ObjectID: &backend, Payload: payload, At: at})
 		if err != nil || probeErr != nil {
 			return err
+		}
+		if observedGen > 0 {
+			return ReopenBackendWindowWithGen(tx, backend, observedGen, seq, at)
 		}
 		return ReopenBackendWindow(tx, backend, seq, at)
 	})

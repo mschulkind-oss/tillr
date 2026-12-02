@@ -10,6 +10,7 @@
       "item_id": "ready",
       "title": "the item ready",
       "state": "in-queue",
+      "status_bucket": "ready",
       "position": "queued",
       "reason": "ready",
       "why": "ready",
@@ -71,6 +72,7 @@
       "item_id": "blocked",
       "title": "the item blocked",
       "state": "in-queue",
+      "status_bucket": "not-ready",
       "position": "held",
       "reason": "blocked",
       "why": "blocked: waiting on ready (blocked_by)",
@@ -101,6 +103,7 @@
       "item_id": "second-ready",
       "title": "the item second-ready",
       "state": "in-queue",
+      "status_bucket": "ready",
       "position": "queued",
       "reason": "agent-limit",
       "why": "agent-limit",
@@ -144,6 +147,10 @@
     "drain_next": 2,
     "design_next": 0,
     "operator_next": 0,
-    "hand_actions": {}
+    "hand_actions": {},
+    "bucket_counts": {
+      "not-ready": 1,
+      "ready": 2
+    }
   }
 }

@@ -22,7 +22,7 @@ func TestPlanHoldsWhenAllSeatWindowsAreShut(t *testing.T) {
 	defer db.Close()
 	reset := time.Date(2026, 11, 10, 1, 0, 0, 0, time.UTC)
 	for _, name := range []string{"designer-a", "designer-b"} {
-		if _, err := db.Exec(`INSERT INTO backend_windows VALUES (?, 'five_hour', 1, 'rejected', ?, 'refused')`, name, reset.UnixMilli()); err != nil {
+		if _, err := db.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES (?, 'five_hour', 1, 'rejected', ?, 'refused')`, name, reset.UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 	}

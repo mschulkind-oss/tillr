@@ -74,7 +74,7 @@ func TestSingleBackendSeatNamesTheRecordedQuotaWindow(t *testing.T) {
 	l.cfg.Policy.Backends["alternate"] = b
 	reset := l.cfg.Now().Add(time.Hour).UTC()
 	fixtureWrite(t, f, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO backend_windows VALUES('fixture','weekly',1,'rejected',?,'refusing-run')`, reset.UnixMilli())
+		_, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES('fixture','weekly',1,'rejected',?,'refusing-run')`, reset.UnixMilli())
 		return err
 	})
 	d := planFor(t, l, "item-a")

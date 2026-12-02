@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
@@ -116,13 +117,26 @@ func (l *Loop) repairedTrunkWaiter(ctx context.Context, r *store.Reader, id, fix
 			return "", nil
 		}
 		if green != "" {
-			th, err := readTrunkHistory(r)
-			if err != nil {
-				return "", err
-			}
-			ok, err := proofPastRed(ctx, l.cfg.Root, th.Lost, proved, green)
-			if err != nil || !ok {
-				return "", err
+			if _, _, hasProofRow, tipErr := trunkproof.ReadTip(r, green); tipErr == nil && hasProofRow {
+				th, err := readTrunkHistory(r)
+				if err != nil {
+					return "", err
+				}
+				ok, err := trunkproof.CanClearTrunkRedHold(r, proved, green, func(ancestor, descendant string) (bool, error) {
+					return proofPastRed(ctx, l.cfg.Root, th.Lost, ancestor, descendant)
+				})
+				if err != nil || !ok {
+					return "", err
+				}
+			} else {
+				th, err := readTrunkHistory(r)
+				if err != nil {
+					return "", err
+				}
+				ok, err := proofPastRed(ctx, l.cfg.Root, th.Lost, proved, green)
+				if err != nil || !ok {
+					return "", err
+				}
 			}
 		}
 		return underlying, nil

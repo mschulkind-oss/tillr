@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
@@ -63,6 +64,18 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	}
 	if finishedState(declared.Parsed, state) {
 		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
+	}
+	part, partErr := statepartition.PartitionSnapshotForItems(tx.Reader(), []string{req.ItemID})
+	if partErr != nil {
+		return Retry{}, readFailure(partErr)
+	}
+	switch part.Of(req.ItemID) {
+	case statepartition.BucketTerminal:
+		return Retry{}, Usagef("item %q is %q: a retry does not re-open a terminal item. %s", req.ItemID, state, noRetryCommand("the owner moves: tillr item reopen puts the item back first"))
+	case statepartition.BucketInvalid:
+		return Retry{}, Usagef("item %q has an invalid cross-table state tuple; resolve the reconciliation fault before retrying", req.ItemID)
+	case statepartition.BucketActive:
+		return Retry{}, Usagef("item %q has an active running attempt; wait for it to settle before retrying", req.ItemID)
 	}
 
 	var (
@@ -306,6 +319,11 @@ func AuthorizeRetry(ctx context.Context, tx *store.Tx, req RetryRequest) (Retry,
 	if state == StateInProgress || releaseBlocked {
 		if _, err := item.SetState(ctx, tx, req.ItemID, declared.Parsed.Ready, at); err != nil {
 			return Retry{}, Internalf("moving item %q back to the queue: %v", req.ItemID, err)
+		}
+	}
+	for _, cause := range []string{item.HoldCauseConflictOwner, item.HoldCauseGateStall} {
+		if err := item.ClearActiveHoldsByCause(tx, req.ItemID, cause, "operator", "retry:"+req.RunID, at); err != nil {
+			return Retry{}, Internalf("clearing %s hold for %q: %v", cause, req.ItemID, err)
 		}
 	}
 	return retry, nil

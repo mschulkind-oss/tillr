@@ -21,6 +21,8 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/mechanicjob"
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkproof"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/notify"
@@ -974,14 +976,22 @@ func (l *Loop) settleDetachedHeavyProof(ctx context.Context, dir string, done he
 						settleErr = Externalf("green compare-and-swap refused: %v", err)
 						run.Result = "unknown"
 						run.Detail = settleErr.Error()
-					} else if l.notifyEnabled() && l.cfg.Store != "" {
-						_ = notify.Publish(l.cfg.Store, notify.Frame{
-							Topic: notify.TopicProofGreen,
-							AtMS:  l.nowTimeUTC().UnixMilli(),
-						})
+					} else {
+						if l.cfg.Store != "" {
+							l.recordTrunkProofState(sctx, run.TipSHA, trunkproof.StateProved)
+						}
+						if l.notifyEnabled() && l.cfg.Store != "" {
+							_ = notify.Publish(l.cfg.Store, notify.Frame{
+								Topic: notify.TopicProofGreen,
+								AtMS:  l.nowTimeUTC().UnixMilli(),
+							})
+						}
 					}
 				}
 			}
+		}
+		if run.Result == "failed" && l.cfg.Store != "" && run.TipSHA != "" {
+			l.recordTrunkProofState(sctx, run.TipSHA, trunkproof.StateFailed)
 		}
 		if pe := heavyrun.PublishHeavy(dir, run); pe != nil && settleErr == nil {
 			settleErr = pe
@@ -1260,4 +1270,29 @@ func (l *Loop) refreshTrunkCache(ctx context.Context, tip string) (bool, error) 
 		BlockBases:  blockBases,
 		Valid:       true,
 	}), nil
+}
+
+func (l *Loop) recordTrunkProofState(ctx context.Context, tipSHA, state string) {
+	if l.cfg.Store == "" || tipSHA == "" {
+		return
+	}
+	s, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return
+	}
+	defer s.Close()
+	at := l.nowTimeUTC()
+	_ = s.WriteTx(ctx, func(tx *store.Tx) error {
+		if err := trunkproof.RecordState(tx, tipSHA, state, at); err != nil {
+			return err
+		}
+		if state == trunkproof.StateProved {
+			_, err := item.ClearTrunkRedHolds(tx, tipSHA, func(ancestor, descendant string) (bool, error) {
+				_, err := heavy.GitOutput(ctx, l.cfg.Root, "merge-base", "--is-ancestor", ancestor, descendant)
+				return err == nil, nil
+			}, at)
+			return err
+		}
+		return nil
+	})
 }

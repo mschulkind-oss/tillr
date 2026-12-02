@@ -1,5 +1,7 @@
 package main
 
+import "github.com/mschulkind-oss/tillr-drain/shadowpartition"
+
 // boardCountsOf is the header's four figures, computed from the store's rows alone.
 //
 // The snapshot and `tillr view status --store` both call it, so the two read faces cannot
@@ -15,6 +17,10 @@ package main
 // planner's read of each item's attempt history, so Dispatchable is the planner's own
 // predicate rather than a second arithmetic (see dispatchHistory.dispatchable).
 func boardCountsOf(items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *dispatchHistory) boardCounts {
+	return boardCountsOfWithPartition(shadowpartition.Partition{}, items, runs, candidates, attempts, edges, holds, history)
+}
+
+func boardCountsOfWithPartition(part shadowpartition.Partition, items []storeItem, runs []storeRun, candidates []storeCandidate, attempts []storeAttempt, edges map[string][]storeEdge, holds map[string]string, history *dispatchHistory) boardCounts {
 	counts := boardCounts{ByState: map[string]int{}}
 	runsByItem := map[string][]storeRun{}
 	for _, run := range runs {
@@ -31,7 +37,7 @@ func boardCountsOf(items []storeItem, runs []storeRun, candidates []storeCandida
 			enqueuedCandidate = &c
 		}
 		hold := holds[it.ItemID]
-		projected := ProjectItemState(it, enqueuedCandidate, activeRun(runsByItem[it.ItemID]), waitingOnTargets(edges[it.ItemID], stateOf), hold)
+		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, activeRun(runsByItem[it.ItemID]), waitingOnTargets(edges[it.ItemID], stateOf), hold)
 		// The projection keeps a terminal item terminal, so a stale hold on a landed row is
 		// not a question the header still owes. Count the holds the projection applied.
 		if projected.Hold != "" {

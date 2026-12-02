@@ -27,6 +27,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/preserved"
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
 	"github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
@@ -1262,9 +1263,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 	sort.SliceStable(items, func(i, j int) bool {
 		return rankBefore(items[i].Rank, items[i].ItemID, items[j].Rank, items[j].ItemID)
 	})
+	part, partErr := shadowpartition.PartitionSnapshot(r)
+	if partErr != nil {
+		part = shadowpartition.Partition{}
+	}
 	// The four figures are boardCountsOf's, not this loop's: the same function answers
 	// `tillr view status --store`, so the two faces cannot disagree (§5.6).
-	counts := boardCountsOf(items, runs, candidates, attempts, edgesByItem, holds, history)
+	counts := boardCountsOfWithPartition(part, items, runs, candidates, attempts, edgesByItem, holds, history)
 	shadowStatePartition(r, logShadow)
 	allCalls, err := readLandingCalls(r)
 	if err != nil {
@@ -1304,7 +1309,7 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 			blockers = append(blockers, edge.BlockedBy)
 		}
 		waitingOn := waitingOnTargets(edgesByItem[it.ItemID], states)
-		projected := ProjectItemState(it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
+		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
 		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states))
 		view := itemView{
 			BlockedBy:   blockers,
@@ -1958,8 +1963,12 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 			enqueuedCandidate = &candidates[i]
 		}
 	}
+	part, partErr := shadowpartition.PartitionSnapshot(r)
+	if partErr != nil {
+		part = shadowpartition.Partition{}
+	}
 	waitingOn := waitingOnTargets(edges, itemStates(items))
-	out.Item.Projected = ProjectItemState(it, enqueuedCandidate, active, waitingOn, hold)
+	out.Item.Projected = ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, hold)
 	projectClosedBlockers(&out.Item.Projected, out.ClosedBlockers)
 	out.Split, err = readItemSplitView(r, id)
 	if err != nil {

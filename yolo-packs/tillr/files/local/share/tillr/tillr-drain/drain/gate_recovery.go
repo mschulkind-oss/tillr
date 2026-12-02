@@ -632,19 +632,12 @@ func (l *Loop) fileGateBinaryDefectItem(ctx context.Context, reporter, trigger, 
 			if err := json.Unmarshal([]byte(fence), &old); err != nil {
 				return err
 			}
-			merged := mergeGateDefectPaths(old, paths)
-			raw, err := json.Marshal(merged)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.Exec(`UPDATE items SET allowed_paths=? WHERE item_id=?`, string(raw), id); err != nil {
-				return err
-			}
+			// OQ-TSM1 (R-VO2): do not widen per-item allowed_paths on existing items.
 			return appendEffect(tx, FixerAttachedKind, id, map[string]any{
 				"item_id":        id,
 				"defect_item":    id,
 				"reporter":       reporter,
-				"allowed_paths":  merged,
+				"allowed_paths":  old,
 				"kept_candidate": false,
 			}, l.cfg.Now())
 		case errors.Is(scanErr, sql.ErrNoRows):

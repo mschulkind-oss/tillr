@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
+	"github.com/mschulkind-oss/tillr-drain/internal/statepartition"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-drain/obstacles"
 	"github.com/mschulkind-oss/tillr-drain/presence"
@@ -79,6 +80,7 @@ type WhyRow struct {
 	Title           string                   `json:"title"`
 	FiledBy         string                   `json:"filed_by,omitempty"`
 	State           string                   `json:"state"`
+	StatusBucket    string                   `json:"status_bucket,omitempty"`
 	Position        string                   `json:"position"`
 	Reason          string                   `json:"reason"`
 	Why             string                   `json:"why"`
@@ -134,7 +136,8 @@ type WhySummary struct {
 	OperatorNext   int            `json:"operator_next"`
 	// HandActions counts the operator hand actions recorded in the current UTC day, by
 	// kind number "1" to "7"; a kind with none is absent.
-	HandActions map[string]int `json:"hand_actions"`
+	HandActions  map[string]int `json:"hand_actions"`
+	BucketCounts map[string]int `json:"bucket_counts,omitempty"`
 }
 
 type WhyAnswer struct {
@@ -175,7 +178,7 @@ func WhyForItem(r *store.Reader, tick Pass, policy *Policy, questions QuestionSo
 }
 
 func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, namedItem string) (WhyAnswer, error) {
-	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
+	answer := WhyAnswer{Rows: []WhyRow{}, Summary: WhySummary{Held: map[string]int{}, BucketCounts: map[string]int{}}, Worktrees: tick.WorktreeSnapshot}
 	head, err := r.EventHeadSeq()
 	if err != nil {
 		return answer, readFailure(err)
@@ -198,6 +201,13 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	openItemIDs := make([]string, len(items))
 	for i, it := range items {
 		openItemIDs[i] = it.ItemID
+	}
+	part, err := statepartition.PartitionSnapshotForItems(r, openItemIDs)
+	if err != nil {
+		return answer, readFailure(err)
+	}
+	for _, pl := range part.Placements {
+		answer.Summary.BucketCounts[pl.Bucket]++
 	}
 	requestFilers, err := item.RequestFilersForItems(r, openItemIDs)
 	if err != nil {
@@ -1421,6 +1431,19 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		if err := applyQuestionHolds(r, questions, it, d, &row); err != nil {
 			return answer, readFailure(err)
+		}
+		row.StatusBucket = part.Of(it.ItemID)
+		if row.StatusBucket == statepartition.BucketInvalid {
+			for _, f := range part.Faults {
+				if f.ItemID == it.ItemID {
+					if row.Why != "" {
+						row.Why += "; " + f.Reason
+					} else {
+						row.Why = f.Reason
+					}
+					break
+				}
+			}
 		}
 		answer.Rows = append(answer.Rows, row)
 	}

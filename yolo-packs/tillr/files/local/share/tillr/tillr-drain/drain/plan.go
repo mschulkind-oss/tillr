@@ -2065,7 +2065,17 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			}
 		}
 		if err := p.withReader(func(r *store.Reader) error {
-			return describeBackendHoldWithClosed(r, &decision, policy, at, p.shut, p.infrastructureClosed)
+			if err := describeBackendHoldWithClosed(r, &decision, policy, at, p.shut, p.infrastructureClosed); err != nil {
+				return err
+			}
+			if (decision.Action == ActionDispatch || decision.Action == ActionRetry) && work != nil && work.Candidate != nil && work.Candidate.HeadSHA != "" {
+				if refErr := checkHoldRepeatDigest(r, item.ItemID, work.Candidate.HeadSHA); refErr != nil {
+					decision.Action = ActionHold
+					decision.Reason = ReasonSettleFailed + ": " + refErr.Error()
+					decision.RunRequest = nil
+				}
+			}
+			return nil
 		}); err != nil {
 			return nil, nil, err
 		}
@@ -5630,4 +5640,13 @@ func pickDesigner(latest *lastDesigner, saved []*lastDesigner, req *run.Request)
 		}
 	}
 	return latest
+}
+
+func checkHoldRepeatDigest(r *store.Reader, itemID, headSHA string) error {
+	for _, cause := range []string{item.HoldCauseConflictOwner, item.HoldCauseConflictDesign, item.HoldCauseGateStall} {
+		if err := item.CheckRepeatInputDigest(r, itemID, cause, headSHA); err != nil {
+			return err
+		}
+	}
+	return nil
 }

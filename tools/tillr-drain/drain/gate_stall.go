@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gatespans"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -30,6 +31,16 @@ func (l *Loop) gateCount() int {
 func recordGateStallHold(tx *store.Tx, hold gateStallHold, at time.Time) error {
 	c := hold.Candidate
 	if err := appendEffect(tx, gateStallHeldKind, c.RunID, hold, at); err != nil {
+		return err
+	}
+	if _, err := item.RecordHold(tx, item.HoldRecord{
+		ItemID:              c.ItemID,
+		Cause:               item.HoldCauseGateStall,
+		AuthorizedMover:     "operator",
+		ReleasePredicate:    "gate-retry",
+		ReleaseAfterAttempt: int64(hold.GatesInFlight),
+		InputDigest:         hold.HeadTree,
+	}, at); err != nil {
 		return err
 	}
 	d := Decision{ItemID: c.ItemID, LaneID: c.LaneID, RunRequest: c.Request, Seat: c.Seat, From: "candidate", Action: ActionHold, Reason: ReasonGateStallRerun, PassID: c.TickID}

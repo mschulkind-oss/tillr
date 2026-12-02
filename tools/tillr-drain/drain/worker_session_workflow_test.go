@@ -121,7 +121,7 @@ func testReturnedWorkflow(t *testing.T, gone, successor, quota, classify bool) {
 			if _, err := tx.Exec(`UPDATE items SET workflow='scout-build@v1' WHERE item_id='item-a'`); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`INSERT INTO backend_windows VALUES ('fixture','weekly',1,'rejected',?,'refused')`, l.cfg.Now().Add(time.Hour).UnixMilli())
+			_, err := tx.Exec(`INSERT INTO backend_windows(backend,kind,fraction,status,reset_at,run_id) VALUES ('fixture','weekly',1,'rejected',?,'refused')`, l.cfg.Now().Add(time.Hour).UnixMilli())
 			return err
 		})
 		p := mustPlan(t, l)[0]

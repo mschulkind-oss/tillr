@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/effectivebase"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -586,6 +587,17 @@ func (l *Loop) recordConflict(ctx context.Context, candidate Candidate, landed L
 	evidence := l.readRefusalEvidence(candidate.RunID, payload)
 	return appendJudgmentThen(ctx, l.cfg.Store, RefusalKind, "run", candidate.RunID, payload, at, func(tx *store.Tx) error {
 		if repeated {
+			if candidate.HeadSHA != "" {
+				if _, err := item.RecordHold(tx, item.HoldRecord{
+					ItemID:           candidate.ItemID,
+					Cause:            item.HoldCauseConflictOwner,
+					AuthorizedMover:  "operator",
+					ReleasePredicate: "input-digest-changed",
+					InputDigest:      candidate.HeadSHA,
+				}, at); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		return l.answerLandingRefusal(tx, candidate, payload, evidence, at)
