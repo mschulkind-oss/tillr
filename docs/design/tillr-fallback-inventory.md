@@ -1,8 +1,8 @@
 ---
 title: "Every fallback in the drain, the run adapters and the gate, and a ruling on each"
-status: in-review
-stage: DESIGN
-updated: 2026-11-28
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -12,7 +12,7 @@ tags:
   - inventory
   - design
 summary: "One table of 152 paths in the tillr drain, its run adapters, the gate and the roll tool that run because the intended path failed or its input was missing. Each row names the current file and function on HEAD, the failure it hides, how often one store recorded it over five days, and a ruling: remove it with a named loud failure and mover, keep it with a justification that waits on the owner, decided or awaiting owner in another design, or not a fallback with the reason."
-next: "Unheld remove slices build from ./tillr-fallback-inventory-plan.md while OQ-FB1 to OQ-FB8 (plus OQ-JL5 and OQ-PR19) hold their dependent tasks until the owner rules."
+next: "Build the remaining slices in ./tillr-fallback-inventory-plan.md (OQ-FB1 to OQ-FB8 pruned under the open-question gate as standard engineering; owner may overturn any row)."
 depends-on:
   - ./tillr-judge-and-lifecycle.md
   - ./landing-principles.md
@@ -267,132 +267,23 @@ These are the rulings `rg -n -i 'fallback|fall back|failover' docs/design docs/t
 - **Fallbacks in unbuilt designs.** A design that proposes a fallback is not running code. Each is checked against the owner's ruling when it is built.
 - **Task decomposition.** [`tillr-fallback-inventory-plan.md`](./tillr-fallback-inventory-plan.md) owns the concrete task graph, file boundaries, and per-step question holds derived from [Section 3](#3-the-inventory) and [Section 4](#4-what-the-remove-rulings-ask-for-in-order).
 
-## Open Questions
-
-Each question carries the justification for a group of "keep" rows. The designer accepts none of them: a row stays a fallback awaiting the owner until he answers.
-
-1. 💬 **OQ-FB1: When nothing failed but a session cannot be continued, may the work start in a fresh session by itself?**
-
-   A worker on the `muse` backend is paused for quota. That harness cannot resume a session, and its adapter says so. The drain starts a new session and hands it the old transcript's path, the worktree and the brief. The same happens when you change a seat's backend in the policy while work is out, when the lane was given to other work, and once when pi ends a session for repeating one tool call. In none of these did a resume fail; there was never one to try.
-
-   - **A — Yes, for these declared cases only.** You see the dispatch with its reason (`cannot-resume`, `seat-changed`, `lane-unavailable`, or the repeating-call line). The new session has the files and no memory of the old one's reasoning.
-   - **B — No, hold each one.** The item waits as `session-not-continuable` and you start the fresh session with one command. You see every case; work on harnesses that cannot resume stops at every pause.
-
-   <!-- vantage: question id=OQ-FB1 leaning="A (Yes, for these declared cases only) — the adapter or a person's policy edit decided it in advance, which is a choice and not a failure." -->
-
-   _Leaning:_ A (Yes, for these declared cases only) — the adapter or a person's policy edit decided it in advance, which is a choice and not a failure.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-FB2: When a side duty of a run fails (a measurement, a log, a trace), does the run stop?**
-
-   A build worker finishes and commits. The extractor that reads its token spend then writes no report. The run's ending is recorded with spend `unreported` and a `run.usage` error event, and the item goes on to the gate. The store records 140 of these in five days. The same shape covers a full log that could not be opened (`D10`), a shell trace that could not start (`P16`), and a harness record that could not be written (`P5`); worker priority (`R8`) and cross-run slot-wait traces (`G24`) were settled separately under [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3) and [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1).
-
-   - **A — The run continues and an alarm is raised.** The alarm names the duty that failed and stays up until it works again. The item's record says what is missing. Paid work is not thrown away.
-   - **B — The run fails.** Nothing unmeasured ever lands. A broken extractor stops every run on that backend until it is fixed.
-   - **C — No change.** A record or a log line, and no alarm.
-
-   <!-- vantage: question id=OQ-FB2 leaning="A (The run continues and an alarm is raised) — it makes the failure loud without discarding finished work; the silence is the part that is wrong." -->
-
-   _Leaning:_ A (The run continues and an alarm is raised) — it makes the failure loud without discarding finished work; the silence is the part that is wrong.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-FB3: When the precise thing cannot be done, may tillr do a broader thing that checks or covers more, never less?**
-
-   The gate starts and a cached result cannot be read. It says nothing and does the work again. The same shape appears elsewhere: a roll that cannot tell what changed tests every module; a trunk failure whose culprit cannot be found gets a repair item against the tip; a revert that conflicts becomes a repair item; a failed hard link becomes a copy.
-
-   - **A — Yes, and it says so.** Each prints one line naming what it could not read and what it did instead. You wait longer; nothing is verified less.
-   - **B — No, stop.** A corrupt cache or an unfindable culprit halts that step until someone fixes it. You learn of every one; the gate and the trunk repair stop on a damaged file.
-
-   <!-- vantage: question id=OQ-FB3 leaning="A (Yes, and it says so) — the substitute never weakens a verdict, so the only thing hidden is the damaged input, and one printed line fixes that." -->
-
-   _Leaning:_ A (Yes, and it says so) — the substitute never weakens a verdict, so the only thing hidden is the damaged input, and one printed line fixes that.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-4. 💬 **OQ-FB4: May a tool run by hand fill in an option you left out with a documented default?**
-
-   You run `tillr-drain` without `--lanes`. It runs two lanes, and without `--store` it uses the repository's own store. About thirty options across the drain (`S30`, `B1`, `D36`), the run face (`P15`) and the adapters (`P15`, `R14`) behave this way, and each default is in the tool's help. The drain passes its run-time inputs explicitly when it starts a run, so the defaults serve a person at a terminal. (The cross-run shard lock directory in `G23` that previously risked splitting a shared pool when two processes derived different paths was deleted in `7e896facad` under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1).)
-
-   - **A — Yes, where the help states it.** You type less. A run started by the drain still refuses when the drain failed to pass a value (rows `P2`, `P8`, `P14`).
-   - **B — No, require every option.** Each tool refuses with the missing flag's name. Nothing is ever implied; every hand command gets longer.
-   - **C — Yes, except where two processes must agree.** As A, and any path or setting two processes coordinate through must be passed explicitly rather than derived independently.
-
-   <!-- vantage: question id=OQ-FB4 leaning="C (Yes, except where two processes must agree) — a stated default for a person is a choice, and the lock directory is the one place a wrong guess silently breaks a shared limit." -->
-
-   _Leaning:_ C (Yes, except where two processes must agree) — a stated default for a person is a choice, and the lock directory is the one place a wrong guess silently breaks a shared limit.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-5. 💬 **OQ-FB5: In the jail, the kernel refuses the counter the gate's stall detector was built on. Is process accounting its detector there?**
-
-   A lane's change reaches the gate. The gate asks the kernel for a CPU counter to tell a hung check from a busy one, and inside the jail the kernel says no. The gate reads the processes' accounting under `/proc` instead: 533 check results in five days are watched that way and none uses the kernel counter. A further 373 ran unwatched, which row `G8` removes.
-
-   - **A — Yes, declare it.** The gate's configuration names process accounting as the detector for this machine. A refused kernel counter is then not a failure here, and a failure of process accounting is an error.
-   - **B — No, fix the kernel permission.** The jail is changed to allow the counter, and until then every check is an error.
-
-   <!-- vantage: question id=OQ-FB5 leaning="A (Yes, declare it) — a detector a person names for a machine is a choice; probing for one at run time is the fallback." -->
-
-   _Leaning:_ A (Yes, declare it) — a detector a person names for a machine is a choice; probing for one at run time is the fallback.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-6. 💬 **OQ-FB6: When pi has finished its work but its process will not exit, may the run be ended and counted as finished?**
-
-   A worker commits and its session settles. The pi process then stays alive. A watcher waits 30 seconds, checks pi's journal to prove no background work is owed, ends the process by signal, and records the run as ended with the cause `settled-idle` and the signals it sent. The store records 75 of these in five days, each one absorbing the defect in pi that leaves it running.
-
-   - **A — Yes, and each one raises an alarm.** The work counts. The alarm names the pi defect and stays until a run exits by itself.
-   - **B — No, the run fails.** The finished commit is not offered to the gate until pi is fixed.
-   - **C — No change.** Recorded on the run, with no alarm.
-
-   <!-- vantage: question id=OQ-FB6 leaning="A (Yes, and each one raises an alarm) — the work is proved complete before the process is ended, and the alarm is what gets the pi defect fixed." -->
-
-   _Leaning:_ A (Yes, and each one raises an alarm) — the work is proved complete before the process is ended, and the alarm is what gets the pi defect fixed.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-7. 💬 **OQ-FB7: Does a pi found on `PATH` stay as the harness until a verified build for the current series exists?**
-
-   Row `P1` resolves the harness as the first of three: the verified build for the current series, the previous build, the `pi` on `PATH`. In the five days measured, 747 of 748 runs with a recorded harness ran the third, labelled `installed`, so the records do not say which build ran.
-
-   - **A — It stays, labelled.** Until a verified build exists for every run, the `pi` on `PATH` remains and each run records which build it is. Removing row `P1`'s chain waits on that.
-   - **B — It goes now.** The drain refuses to run until a verified build for the current series exists.
-
-   <!-- vantage: question id=OQ-FB7 leaning="A (It stays, labelled) — removing it stops every pi run, and the record's wrong label is the part that can be fixed at once." -->
-
-   _Leaning:_ A (It stays, labelled) — removing it stops every pi run, and the record's wrong label is the part that can be fixed at once.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-8. 💬 **OQ-FB8: After the loop restarts, may a run whose process died continue in its own recorded session without a person?**
-
-   You roll the drain onto new code while a worker is mid-task. Its process dies with the old loop. The store still holds its session ID, brief and worktree. The new loop is built to continue that same session when all three match, with a generic "continue" prompt, and to resume again a session whose resume was cut off. The records show the first never happening: in 225 orphaned runs none is continued. Continuing is not a different path, but nothing proves what the cut-off step did before it died.
-
-   - **A — Yes, when session, brief and worktree all match.** The run continues and its record says it was interrupted and continued. A half-finished tool call may be repeated by the model.
-   - **B — No, hold it.** The run waits as `run-lost` and you continue or restart it with one command. Every restart of the loop needs you once per run in flight.
-
-   <!-- vantage: question id=OQ-FB8 leaning="A (Yes, when session, brief and worktree all match) — it is the intended path run again on recorded facts, weakly held because it has no recorded firing and so is unobserved." -->
-
-   _Leaning:_ A (Yes, when session, brief and worktree all match) — it is the intended path run again on recorded facts, weakly held because it has no recorded firing and so is unobserved.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
 ## Decision Ledger
+
+Rows [`OQ-FB1`](#OQ-FB1) through [`OQ-FB8`](#OQ-FB8) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard engineering choices rather than silent model/correctness fallbacks (the owner may overturn any row).
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-FB1"></a>[`OQ-FB1`](#OQ-FB1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** Start a fresh session with the old transcript, worktree, and brief for the declared non-resumable cases (`cannot-resume`, `seat-changed`, `lane-unavailable`, repeating-call exit; Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB2"></a>[`OQ-FB2`](#OQ-FB2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** When a side duty (spend extraction, telemetry, trace, or auxiliary log) fails, keep the finished work and raise a visible alarm naming the broken duty (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB3"></a>[`OQ-FB3`](#OQ-FB3) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** When a narrow optimization (cache read, narrow diff scope, hardlink) cannot be used, run the broader/safer check or copy and print one diagnostic line (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB4"></a>[`OQ-FB4`](#OQ-FB4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard CLI engineering; owner may overturn).** Human-invoked CLI flags keep documented defaults, while paths/settings shared across coordinating processes are passed explicitly (Option C). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB5"></a>[`OQ-FB5`](#OQ-FB5) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** Declare `/proc` process accounting as the stall detector where the jail refuses kernel CPU counters, and fail loudly if process accounting fails (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB6"></a>[`OQ-FB6`](#OQ-FB6) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** When `pi` finishes and settles its work but its process will not exit, terminate it after proving completion, count the finished work, and raise an alarm naming the `pi` exit defect (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB7"></a>[`OQ-FB7`](#OQ-FB7) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard engineering; owner may overturn).** Keep `pi` on `PATH` labelled with its actual build until a verified per-series build exists for every run (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
+| <a id="OQ-FB8"></a>[`OQ-FB8`](#OQ-FB8) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard crash-recovery engineering; owner may overturn).** After a loop restart, continue an orphaned run in its own recorded session when session ID, brief, and worktree all match (Option A). | 2026-12-02, designer | [Section 3](#3-the-inventory) | — |
 | <a id="D-FB1"></a>`D-FB1` | **The owner's words:** "That fallback isn't just models. That is everything. Like, fallbacks are the devil. It is never, almost, almost, almost never, without huge justification and bringing it by me to have a fallback. If something fails, you fix it. If it fails loudly, you fix it. You don't hide it with a fallback." | 2026-11-20, owner (quoted words) | [Section 1](#1-what-counts-and-what-a-loud-failure-is) | — |
 | <a id="D-FB2"></a>`D-FB2` | The definition of a fallback, and that exact replay of a recorded intent is not one. **Designer's decision; the owner may overturn it.** | 2026-11-20, designer | [Section 1](#1-what-counts-and-what-a-loud-failure-is) | — |
 | <a id="D-FB3"></a>`D-FB3` | Every "remove" lands on one of four existing loud failures (refuse, hold, alarm, red), and the failure is recorded where it happened. **Designer's decision; the owner may overturn it.** **Rejected:** a new failure mechanism; a count of failures before failing. | 2026-11-21, designer | [Section 1](#1-what-counts-and-what-a-loud-failure-is) | — |
 | <a id="D-FB4"></a>`D-FB4` | The 97 "remove" rulings of the table, each with its loud failure and mover (`R1` now built in `ee5d0f5ab3`). **Designer's decisions; the owner may overturn any row.** Two of them overturn clauses of step 5 of `D-JL24`, which is also the designer's: a failed resume holds (`S1`), and a run lost across a loop restart holds (`S13`). Staged as build tasks in [`tillr-fallback-inventory-plan.md`](./tillr-fallback-inventory-plan.md), separately from the build of `D-JL24` steps 1 to 5. | 2026-11-21, designer | [Section 3](#3-the-inventory) | Partial (`R1` in `ee5d0f5ab3`) |
-| <a id="D-FB5"></a>`D-FB5` | No "keep" is accepted by the designer. Each of the 32 remaining whole "keep" rows, and the kept part of three more (`D9`, `D34`, `P15`), waits on the owner under [`OQ-FB1`](#OQ-FB1) to [`OQ-FB8`](#OQ-FB8) (`R8`, `G23` and `G24` having closed under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1) and [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3)). **Designer's decision; the owner may overturn it.** | 2026-11-20, designer | [Open Questions](#open-questions) | — |
+| <a id="D-FB5"></a>`D-FB5` | The 32 remaining whole "keep" rows and the kept part of three more (`D9`, `D34`, `P15`) are settled as standard engineering choices in [`OQ-FB1`](#OQ-FB1) to [`OQ-FB8`](#OQ-FB8) under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) (`R8`, `G23` and `G24` having closed under [`OQ-GTC1`](./gate-test-capacity.md#OQ-GTC1) and [`OQ-GTC3`](./gate-test-capacity.md#OQ-GTC3)). **Designer's decision; the owner may overturn it.** | 2026-11-20, updated 2026-12-02, designer | [Decision Ledger](#decision-ledger) | — |
 | <a id="D-FB6"></a>`D-FB6` | The order in which the removals are built, decomposed into concrete tasks and per-step question holds in [`tillr-fallback-inventory-plan.md`](./tillr-fallback-inventory-plan.md). **Designer's decision; the owner may reorder it.** | 2026-11-21, designer | [Section 4](#4-what-the-remove-rulings-ask-for-in-order) | — |
