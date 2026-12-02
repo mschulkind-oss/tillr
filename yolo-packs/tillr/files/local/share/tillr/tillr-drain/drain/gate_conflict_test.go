@@ -514,3 +514,109 @@ func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T)
 		t.Fatal("non-conflicting candidate c2 gate was canceled")
 	}
 }
+
+// TestActiveGateIgnoresSupportRevisionAndPackMirrorConflicts verifies that when
+// trunk moves tools/tillr/buildstamp/support-revision and its pack mirror, an
+// unrelated candidate touching disjoint support files (and its own regenerated
+// support-revision) is neither refused in prepareActiveGate nor aborted in
+// checkActiveGatesOnTrunkMove, while a candidate with a real non-mirror
+// conflict is still aborted with only the non-mirror conflict reported.
+func TestActiveGateIgnoresSupportRevisionAndPackMirrorConflicts(t *testing.T) {
+	items := []string{"item-1", "item-2", "item-3"}
+	f := newRefusalLoopFixtureWithLanes(t, 3, items...)
+	writeForkFile(t, filepath.Join(f.root, ".git", "info", "exclude"), ".tillr/\n")
+	l, err := NewLoop(LoopConfig{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+		Lanes:  []string{"lane-1", "lane-2", "lane-3"},
+		Steps:  &recordingSteps{},
+		Stage:  &captureStager{},
+		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
+		Now:    func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		revPath       = "tools/tillr/buildstamp/support-revision"
+		revMirrorPath = tillrMirrorRoot + "tillr/buildstamp/support-revision"
+	)
+	for path, body := range map[string]string{
+		"yolo-packs/tillr/pack.json": "{}",
+		revPath:                      "sha256:0000000000000000000000000000000000000000000000000000000000000000\n",
+		revMirrorPath:                "sha256:0000000000000000000000000000000000000000000000000000000000000000\n",
+		"a.txt":                      "base\n",
+		"b.txt":                      "base\n",
+	} {
+		writePackFixture(t, f.root, path, body)
+	}
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "seed support-revision and pack manifest")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	makeCand := func(itemID, lane, file, content, rev string) Candidate {
+		wt := l.lanePath(lane)
+		runGit(t, wt, "reset", "--hard", base)
+		writePackFixture(t, wt, file, content)
+		writePackFixture(t, wt, revPath, rev+"\n")
+		writePackFixture(t, wt, revMirrorPath, rev+"\n")
+		runGit(t, wt, "add", file, revPath, revMirrorPath)
+		runGit(t, wt, "commit", "-qm", itemID)
+		return Candidate{
+			ItemID: itemID, RunID: "run-" + itemID, LaneID: lane,
+			Worktree: wt, BaseSHA: base, HeadSHA: runGit(t, wt, "rev-parse", "HEAD"),
+		}
+	}
+	// c2 is disjoint from trunk's change (b.txt vs a.txt) and only conflicts on support-revision.
+	c2 := makeCand("item-2", "lane-2", "b.txt", "cand2\n", "sha256:2222222222222222222222222222222222222222222222222222222222222222")
+	// c3 conflicts on both a.txt and support-revision.
+	c3 := makeCand("item-3", "lane-3", "a.txt", "cand3\n", "sha256:3333333333333333333333333333333333333333333333333333333333333333")
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	g2, conflicts2, _, err := l.prepareActiveGate(ctx2, c2, cancel2)
+	if err != nil || len(conflicts2) != 0 || g2 == nil {
+		t.Fatalf("prepareActiveGate c2 before trunk move: g=%v conflicts=%v err=%v", g2, conflicts2, err)
+	}
+	defer l.unregisterActiveGate(g2)
+
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	defer cancel3()
+	g3, conflicts3, _, err := l.prepareActiveGate(ctx3, c3, cancel3)
+	if err != nil || len(conflicts3) != 0 || g3 == nil {
+		t.Fatalf("prepareActiveGate c3 before trunk move: g=%v conflicts=%v err=%v", g3, conflicts3, err)
+	}
+	defer l.unregisterActiveGate(g3)
+
+	// Advance trunk on a.txt and support-revision (mirroring a concurrent support-file landing).
+	writeForkFile(t, filepath.Join(f.root, "a.txt"), "trunk\n")
+	writeForkFile(t, filepath.Join(f.root, revPath), "sha256:1111111111111111111111111111111111111111111111111111111111111111\n")
+	writeForkFile(t, filepath.Join(f.root, revMirrorPath), "sha256:1111111111111111111111111111111111111111111111111111111111111111\n")
+	runGit(t, f.root, "add", "a.txt", revPath, revMirrorPath)
+	runGit(t, f.root, "commit", "-qm", "trunk move support-revision")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	l.checkActiveGatesOnTrunkMove(context.Background(), tip)
+
+	if ctx2.Err() != nil {
+		t.Fatal("c2 gate was aborted solely because support-revision changed on trunk")
+	}
+	if conflicts, _ := g2.conflict(); len(conflicts) != 0 {
+		t.Fatalf("c2 recorded conflicts %v, want none", conflicts)
+	}
+	if ctx3.Err() == nil {
+		t.Fatal("c3 gate with real non-mirror conflict on a.txt was not aborted")
+	}
+	gotC3Conflicts, _ := g3.conflict()
+	if len(gotC3Conflicts) != 1 || !strings.Contains(gotC3Conflicts[0], "a.txt") {
+		t.Fatalf("c3 conflicts = %v, want only a.txt (mirror/support-revision filtered out)", gotC3Conflicts)
+	}
+
+	// prepareActiveGate on the moved tip must also admit c2 without bouncing to conflict repair.
+	ctx2b, cancel2b := context.WithCancel(context.Background())
+	defer cancel2b()
+	g2b, conflicts2b, _, err := l.prepareActiveGate(ctx2b, c2, cancel2b)
+	if err != nil || len(conflicts2b) != 0 || g2b == nil {
+		t.Fatalf("prepareActiveGate c2 after trunk move: g=%v conflicts=%v err=%v", g2b, conflicts2b, err)
+	}
+	l.unregisterActiveGate(g2b)
+}

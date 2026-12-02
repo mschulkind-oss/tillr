@@ -671,6 +671,145 @@ func TestConcurrentSupportFileLandingsKeepSupportRevisionFresh(t *testing.T) {
 	}
 }
 
+// TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision verifies
+// that when two concurrent lanes touch disjoint support files and each regenerates
+// support-revision, landing the first lane while the second lane's gate is in-flight
+// does not abort the second lane's gate or trigger a worker conflict-repair run, and
+// the second lane lands cleanly with a fresh support-revision.
+func TestConcurrentSupportFileLanesDoNotAbortInFlightGateOnSupportRevision(t *testing.T) {
+	ctx := context.Background()
+	f := newRefusalLoopFixtureWithLanes(t, 2, "item-a", "item-b")
+	l, err := NewLoop(LoopConfig{
+		Root: f.root, Store: f.storePath, LaneRoot: f.laneRoot,
+		Lanes:  []string{"lane-1", "lane-2"},
+		Steps:  &countingJudgeSteps{storePath: f.storePath},
+		Stage:  &captureStager{},
+		Policy: &Policy{DefaultBackend: "fixture", Backends: map[string]Backend{"fixture": {Adapter: "fixture"}}},
+		Now:    func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		supportFile1 = "config/tillr/workflows/first.json"
+		supportFile2 = "tools/tillr-run/backends/pi/second.sh"
+	)
+	writePackFixture(t, f.root, "yolo-packs/tillr/pack.json", "{}\n")
+	writePackFixture(t, f.root, "tools/tillr/buildstamp/build.go", "package buildstamp\n")
+	writePackFixture(t, f.root, supportFile1, `{"id":"first"}`+"\n")
+	writePackFixture(t, f.root, "tools/tillr-run/backends/pi/init.sh", "#!/bin/sh\n")
+	var syncOut bytes.Buffer
+	if rc := packmirror.Sync(f.root, []string{"tillr", packmirror.WorkflowsMount, "tillr-run"}, &syncOut, &syncOut); rc != 0 {
+		t.Fatalf("initial packmirror.Sync failed (%d): %s", rc, syncOut.String())
+	}
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-m", "initial support files and pack mirror")
+	baseSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	// Lane 1: updates supportFile1 and regenerates support-revision.
+	lane1 := l.lanePath("lane-1")
+	runGit(t, lane1, "reset", "--hard", baseSHA)
+	writePackFixture(t, lane1, supportFile1, `{"id":"first","v":2}`+"\n")
+	syncOut.Reset()
+	if rc := packmirror.Sync(lane1, []string{"tillr", packmirror.WorkflowsMount}, &syncOut, &syncOut); rc != 0 {
+		t.Fatalf("lane-1 packmirror.Sync failed (%d): %s", rc, syncOut.String())
+	}
+	runGit(t, lane1, "add", ".")
+	runGit(t, lane1, "commit", "-m", "feat: update first support file")
+	lane1Head := runGit(t, lane1, "rev-parse", "HEAD")
+
+	// Lane 2: updates supportFile2 and regenerates support-revision.
+	if err := l.resetLane(ctx, "lane-2"); err != nil {
+		t.Fatal(err)
+	}
+	stageFinishedCandidateOnLane(t, f, l, "item-b", "lane-2")
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET allowed_paths = '["candidate.txt","tools/tillr-run/","tools/tillr/","yolo-packs/tillr/"]' WHERE item_id = 'item-b'`)
+		return err
+	})
+	lane2 := l.lanePath("lane-2")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-2"), FenceFile), "candidate.txt\ntools/tillr-run/\ntools/tillr/\nyolo-packs/tillr/\n")
+	writePackFixture(t, lane2, supportFile2, "#!/bin/sh\necho second\n")
+	syncOut.Reset()
+	if rc := packmirror.Sync(lane2, []string{"tillr", "tillr-run"}, &syncOut, &syncOut); rc != 0 {
+		t.Fatalf("lane-2 packmirror.Sync failed (%d): %s", rc, syncOut.String())
+	}
+	runGit(t, lane2, "add", ".")
+	runGit(t, lane2, "commit", "--amend", "--no-edit")
+	lane2Head := runGit(t, lane2, "rev-parse", "HEAD")
+
+	// Register Lane 2 as an in-flight active gate before Lane 1 lands.
+	cB := Candidate{
+		ItemID: "item-b", LaneID: "lane-2", RunID: "run-b",
+		Worktree: lane2, BaseSHA: baseSHA, HeadSHA: lane2Head,
+	}
+	gateCtx, cancelGate := context.WithCancel(ctx)
+	defer cancelGate()
+	active, preConflicts, _, err := l.prepareActiveGate(gateCtx, cB, cancelGate)
+	if err != nil || len(preConflicts) != 0 || active == nil {
+		t.Fatalf("prepareActiveGate lane-2: active=%v conflicts=%v err=%v", active, preConflicts, err)
+	}
+	defer l.unregisterActiveGate(active)
+
+	// Land Lane 1 onto trunk while Lane 2's gate is in-flight, then notify active gates.
+	trunk, err := land.OpenTrunk(f.root)
+	if err != nil {
+		t.Fatalf("OpenTrunk: %v", err)
+	}
+	sq1, err := trunk.Squash(baseSHA, baseSHA, lane1Head, time.Now())
+	if err != nil {
+		t.Fatalf("Squash lane-1: %v", err)
+	}
+	if sq1.Conflicted() {
+		t.Fatalf("unexpected conflict on lane-1: %v", sq1.Conflicts)
+	}
+	branch, err := trunk.Branch()
+	if err != nil {
+		t.Fatalf("trunk.Branch: %v", err)
+	}
+	if err := trunk.Move(branch, sq1.Commit, baseSHA); err != nil {
+		t.Fatalf("Move lane-1: %v", err)
+	}
+	runGit(t, f.root, "reset", "--hard", sq1.Commit)
+
+	l.checkActiveGatesOnTrunkMove(ctx, sq1.Commit)
+	if gateCtx.Err() != nil {
+		t.Fatal("in-flight gate for lane-2 was aborted when lane-1 changed support-revision on trunk")
+	}
+	if conflicts, _ := active.conflict(); len(conflicts) != 0 {
+		t.Fatalf("active gate recorded conflicts %v, want none", conflicts)
+	}
+	l.unregisterActiveGate(active)
+
+	// Now let Lane 2 finish verification and land through the loop.
+	landSteps := &realSquashLandSteps{
+		Steps: &countingJudgeSteps{storePath: f.storePath},
+		root:  f.root,
+	}
+	l.cfg.Steps = landSteps
+
+	var result LoopResult
+	stop, err := l.pass(ctx, &result)
+	if err != nil || stop != "" {
+		t.Fatalf("pass failed: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &result)
+	if result.Landed != 1 || result.Rejected != 0 {
+		t.Fatalf("expected 1 landed and 0 rejected, got %+v", result)
+	}
+	if result.ConflictFixes != 0 {
+		t.Fatalf("ConflictFixes = %d, want 0 (support-revision must not trigger worker conflict repair)", result.ConflictFixes)
+	}
+
+	var checkOut bytes.Buffer
+	if err := packsync.CaseSupportRevision(f.root, false, &checkOut); err != nil {
+		t.Fatalf("resulting trunk failed CaseSupportRevision: %v\n%s", err, checkOut.String())
+	}
+	if err := packsync.CaseWorkflows(f.root, false, &checkOut); err != nil {
+		t.Fatalf("resulting trunk failed CaseWorkflows: %v\n%s", err, checkOut.String())
+	}
+}
+
 const candidatePackMirrorGoMod = "module github.com/mschulkind-oss/tillr\n\ngo 1.24\n"
 
 const candidatePackMirrorMain = `package main

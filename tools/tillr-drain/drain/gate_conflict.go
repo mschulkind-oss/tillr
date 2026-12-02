@@ -101,6 +101,16 @@ func (l *Loop) checkTrunkSquashConflict(ctx context.Context, tip string, candida
 		return nil, ctx.Err()
 	}
 	if reports := mergeTreeConflictReports(string(out)); len(reports) > 0 {
+		nonMirror, mirrorModules := filterMirrorConflictReports(reports)
+		if len(mirrorModules) > 0 {
+			hasManifest, manifestErr := l.hasPackManifest(ctx, l.cfg.Root, tip)
+			if manifestErr != nil {
+				return nil, manifestErr
+			}
+			if hasManifest {
+				return nonMirror, nil
+			}
+		}
 		return reports, nil
 	}
 	msg := strings.TrimSpace(stderr.String())
