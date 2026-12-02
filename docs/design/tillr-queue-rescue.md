@@ -2,7 +2,7 @@
 title: "One clean way to run only the rescue work, hold the rest, and put it all back"
 status: in-review
 stage: DESIGN
-updated: 2026-11-28
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -12,7 +12,7 @@ tags:
   - operator
   - design
 summary: "Replaces the six manual workarounds from the 2026-11-27 queue rescue (--max-agents 0, closing and refiling to switch lane class, closing started items to stop verify, off-store operator notes, one-by-one repair selection, and raw SQLite queries) with a store-recorded rescue overlay (`tillr drain rescue` and `--end`, plus automatic `--until` clearing) and non-closing item holds (`tillr drain hold` and `unhold`) in `tools/tillr-drain`. Entering a rescue admits named items, red-trunk repairs, and their transitive split/blocker children, pauses non-admitted started runs without closing items or discarding candidates, snapshots any temporary lane-limit override, surfaces active movers in `tillr drain why` and `tillr view waiting`, and restores exact pre-rescue state on exit."
-next: "Rule OQ-QR1 (whether the loop or mechanic enters whole-queue rescue automatically on a red-trunk threshold), OQ-QR2 (whether owner-facing express intake waits during a rescue by default), and OQ-QR3 (whether tillr item exposes post-filing class edits for filing mistakes); build Slices 1, 2 (with explicit express flags), 3, and 4 immediately under OQ-PR8, then Slices 5 and 6 as rulings land."
+next: "Build Tasks qr1 through qr4 in tillr-queue-rescue-plan.md (no open-question wait under OQ-PR8); rule OQ-QR1 (automatic or mechanic-mediated red-trunk rescue entry, Task qr5), OQ-QR2 (default express intake during a rescue, Task qr6), and OQ-QR3 (post-filing tillr item class edits, Task qr7)."
 depends-on:
   - ./landing-principles.md
   - ../reference/authority-not-approval.md
@@ -43,7 +43,7 @@ vantage:
 
 # One clean way to run only the rescue work, hold the rest, and put it all back
 
-**Status:** 2026-11-28. Proposed; nothing in this document is built at `11d7df6566ca` (`rg -n 'drain_rescue|item_holds|ReasonRescueHeld|ReasonItemHeld' tools` returns nothing). Every proposed command, table, hold rule, restoration invariant, and slice boundary below (`D-QR1` through `D-QR7` in the [Decision Ledger](#decision-ledger)) is recorded from an operator request as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [`OQ-PR21` and `OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger)). Only dated verbatim quotations of the owner's words are cited as owner rulings. No Go code or configuration is changed in this commit.
+**Status:** 2026-12-02. Proposed; nothing in this document is built at `baee69bec941` (`rg -n 'drain_rescue|item_holds|ReasonRescueHeld|ReasonItemHeld' tools` returns nothing). Every proposed command, table, hold rule, restoration invariant, and slice boundary below (`D-QR1` through `D-QR7` in the [Decision Ledger](#decision-ledger)) is recorded from an operator request as **the designer's decision, not an owner ruling**, which the owner may overturn ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening), [`OQ-PR21` and `OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger)). Only dated verbatim quotations of the owner's words are cited as owner rulings. Companion build plan: [`tillr-queue-rescue-plan.md`](./tillr-queue-rescue-plan.md) (Tasks `qr1`–`qr4` wait on no open question under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); Tasks `qr5`–`qr7` wait on [`OQ-QR1`](#OQ-QR1)–[`OQ-QR3`](#OQ-QR3)). No Go code or configuration is changed in this commit.
 
 > **In short.** Give `tillr-drain` one reversible store overlay (`drain_rescue`) for *"only these items run"* and one non-closing per-item hold (`item_holds`) for *"park this item where it stands"*, built on top of `tillr-run`'s existing session pause (`RequestPause`) and `judge.go`'s existing evaluator pause (`errJudgePaused`). Entering a rescue (`tillr drain rescue --trunk-red` or `--item <id>`) admits the named or red-trunk repairs plus any split parts and blocking defects they create, pauses started non-admitted runs cleanly without closing items or spending attempts, records an auditable evidence packet and exact prior state in `.tillr/state.db`, and clears mechanically when its recorded `--until` condition (`trunk-green` or `set-finished`) holds — or immediately on `tillr drain rescue --end` — restoring every item, paused session, candidate, and lane setting to what stood before.
 
@@ -63,7 +63,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-QR1`](#OQ-QR1), [`OQ-QR2`](#OQ-QR2), and [`OQ-QR3`](#OQ-QR3) (plus seven designer's decisions [`D-QR1`](#D-QR1)–[`D-QR7`](#D-QR7) in the [Decision Ledger](#decision-ledger), which the owner may overturn).
 
-**Reads with:** [landing principles](./landing-principles.md), [authority, not approval](../reference/authority-not-approval.md), [restarting tillr and pausing sessions](../reference/tillr-restart.md#pausing-a-session), [item states and frozen criteria](../reference/tillr-item-states.md), [the mechanic escalation design](./tillr-mechanic-escalation.md), [repairing a red trunk proof on a moving trunk](./trunk-repair-on-moving-trunk.md), [splitting the 2026-11-27 broken trunk drain repair](./split-broken-trunk-drain-repair.md), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [live drain capacity and allocation changes](./tillr-live-drain-config.md).
+**Reads with:** [implementation plan](./tillr-queue-rescue-plan.md) (Tasks `qr1`–`qr4` ready under [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8); `qr5`–`qr7` held on [`OQ-QR1`](#OQ-QR1)–[`OQ-QR3`](#OQ-QR3)), [landing principles](./landing-principles.md), [authority, not approval](../reference/authority-not-approval.md), [restarting tillr and pausing sessions](../reference/tillr-restart.md#pausing-a-session), [item states and frozen criteria](../reference/tillr-item-states.md), [the mechanic escalation design](./tillr-mechanic-escalation.md), [repairing a red trunk proof on a moving trunk](./trunk-repair-on-moving-trunk.md), [splitting the 2026-11-27 broken trunk drain repair](./split-broken-trunk-drain-repair.md), [operator decisions inside tillr](./operator-decisions-inside-tillr.md), and [live drain capacity and allocation changes](./tillr-live-drain-config.md).
 
 **Words.** **Item**, **criterion**, **candidate**, **seat**, **verdict**, **mechanic**, **revert**, **green pointer**, and **whale** (**operator**) keep their definitions in [the vocabulary](./tillr-vocabulary.md#5-the-words) and [authority, not approval](../reference/authority-not-approval.md#terms). **Clearing fact** keeps its definition in [operator decisions inside tillr](./operator-decisions-inside-tillr.md) (a machine-checked condition — a named check green or a named item finished — that ends a hold without waiting on a clock or an operator check-in). Three terms are coined here:
 
@@ -307,7 +307,7 @@ Structured JSON payloads recorded atomically on `WriteTx` before any `RequestPau
 - **`paused_runs_json`:** array of `{"item_id": "...", "run_id": "...", "attempt": 1, "node_id": "verify", "seat": "verify", "candidate_sha": "...", "pause_mode": "evaluator-receipt"}` updated as each live non-admitted run settles into `StatePaused` or `judge.json`.
 - **`restored_json`:** written on exit (`{"lanes_restored_to": 4, "resumed_runs": ["..."], "released_queued_items": 14, "kept_item_holds": ["..."]}`).
 
-Five event kinds are registered in `tools/tillr-drain` (`event.Register(..., Utility)`):
+Five event kinds are registered in `tools/tillr-drain` (`event.Register(..., Utility)`) and listed in `tools/tillr/eventcontract/contract.json`:
 
 1. `drain.rescue-entered` (`object_type = "drain-rescue"`, `object_id = <rescue_id>`)
 2. `drain.rescue-updated` (`object_type = "drain-rescue"`, `object_id = <rescue_id>`, for `--add`, `--remove`, `tillr item request --rescue`, and `paused_runs_json` settlements)
