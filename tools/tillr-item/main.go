@@ -113,6 +113,10 @@ func run(args []string) int {
 		env, code = releaseDeferredFace(rest)
 	case "outside-work":
 		env, code = outsideWorkFace(rest)
+	case "export":
+		env, code = exportFace(rest)
+	case "import":
+		env, code = importFace(rest)
 	default:
 		return fail(item.Usagef("unknown face %q: want %s", face, faceList))
 	}
@@ -1302,7 +1306,7 @@ func outsideWorkDismissFace(args []string) (record.Envelope, int) {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred or outside-work"
+const faceList = "apply, rank, dep, schedule, wait-question, sync, reconcile, comments, list, show, state, place, idea, doc-triage, request, close, reopen, class, decision, mail, verdict, judge, amend-call, release-deferred, outside-work, export or import"
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

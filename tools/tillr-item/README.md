@@ -783,6 +783,32 @@ report as `dismissed` while keeping its full row in `item_followups` so it remai
 auditable and promotable later. Run `tillr-item outside-work --help` for all verbs
 and flags.
 
+## Exporting and importing queue snapshots
+
+`export` and `import` serialize and restore store-owned queue state across `.tillr/state.db`
+without scraping internal SQLite tables or committing queue snapshots to Git.
+
+```sh
+tillr-item export --store .tillr/state.db --out /tmp/queue-export.json
+tillr-item export --store .tillr/state.db --include-finished --out /tmp/queue-export.json
+tillr-item import --store .tillr/state.db --input /tmp/queue-export.json
+```
+
+`export` opens the store read-only and writes a deterministic `item.queue-export`
+(`record_version = 1`) JSON envelope to `--out` (or stdout when `--out` is omitted),
+covering active items (and finished items when `--include-finished` is set) in exact
+`items.rank` order, inline `<store-dir>/intake/<id>.txt` bytes for `idea_intake`,
+`item_criteria` (`claim_class`, `live_check`), `item_edges` (`kind`), `request_words`,
+amendments/deferrals/left-undone, splits, comments, `item_followups`,
+`document_dependencies` / `document_change_notices`, `item_question_waits` /
+`item_question_overrides`, `holds`, `decisions`, `mail_deliveries`, and conditional
+`workflow_selections`.
+
+`import` validates envelope metadata, SHA-256 word hashes, and foreign keys, then
+restores store-declared and synced items idempotently inside one `s.WriteTx` (emitting
+`item.add`, `item.update`, `decision.record`, `mail.send`, and `mail.ack` events,
+resetting `leased` items to `in-queue`, and stripping unmapped pre-rewrite commit pins).
+
 ## What it refuses
 
 - **A record from another system** — `producer.system` must be `tillr`. Any other
