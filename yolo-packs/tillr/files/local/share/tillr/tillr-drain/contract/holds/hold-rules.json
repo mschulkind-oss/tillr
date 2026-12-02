@@ -474,6 +474,12 @@
     "mover": "correct the named node's write_scope"
   },
   {
+    "reason": "not-due",
+    "class": "waits on the loop",
+    "where": "queue",
+    "mover": "the due time to arrive"
+  },
+  {
     "reason": "not-ready",
     "class": "needs you",
     "where": "queue",

@@ -41,6 +41,7 @@
     "lanes_offered": 1,
     "running": 0,
     "could_run": 0,
+    "not_due": 0,
     "held": {
       "obstacle-trunk": 1
     },

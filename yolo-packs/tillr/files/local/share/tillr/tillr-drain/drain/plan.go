@@ -230,6 +230,7 @@ type Decision struct {
 	ItemID     string       `json:"item_id"`
 	Action     string       `json:"action"`
 	Reason     string       `json:"reason"`
+	DueAt      *int64       `json:"due_at,omitempty"`
 	LaneID     string       `json:"lane_id,omitempty"`
 	RunRequest *run.Request `json:"run_request,omitempty"`
 	// liveContinuation distinguishes a running segment from its previous finish.
@@ -310,6 +311,9 @@ type itemRow struct {
 	// QuestionWaits is the item's recorded question-wait metadata, nil for an item with
 	// none: a legacy item, which keeps the whole-document hold.
 	QuestionWaits *item.QuestionWaits
+	// DueAt and RecurIntervalMs are nullable unix millisecond schedule fields from items.
+	DueAt           *int64
+	RecurIntervalMs *int64
 }
 
 // Plan computes one tick's decisions: one drain.decision record per item in the store, in
@@ -1716,6 +1720,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 			if p.captureStart == nil && p.lands() && fork != "" && isDispatch(decision) {
 				p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: fork})
 			}
+		} else if item.State == def.Ready && p.notDue(item) {
+			decision = p.decide(item, edges[item.ItemID])
+			identifyDecision(&decision)
 		} else if ownerOwed {
 			decision = Decision{ItemID: item.ItemID, Action: ActionHold, Reason: ReasonOwnerOnlyOwed, From: "held", Attempt: p.nextAttempt(item.ItemID)}
 			identifyDecision(&decision)
@@ -2308,8 +2315,21 @@ func (p *planner) splitWholeDonor(itemID string) (*item.SplitDonor, bool) {
 //
 // Under OQ-GP7, work that a red check does not read may start and run while a fixer is
 // open; only landing waits (via path intersection at gate-acquittal time).
+func (p *planner) notDue(item itemRow) bool {
+	return item.DueAt != nil && *item.DueAt > p.at.UnixMilli()
+}
+
 func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 	decision := Decision{ItemID: item.ItemID, Seat: item.Seat}
+	if item.State == p.rules().Ready && p.notDue(item) {
+		due := *item.DueAt
+		decision.Action = ActionHold
+		decision.Reason = ReasonNotDue
+		decision.DueAt = &due
+		decision.From = "held"
+		decision.Attempt = p.nextAttempt(item.ItemID)
+		return decision
+	}
 	conflict, hasConflict := p.conflicts[item.ItemID]
 	// An explicit owner disposition (apply/state) can release a blocked item.
 	// Historical conflicts do not undo that act or hold terminal items.
@@ -4646,19 +4666,38 @@ func decisionEnvelope(decision Decision, at time.Time) (record.Envelope, error) 
 const queueOrderSQL = `ORDER BY CASE WHEN item_id LIKE 'fixer-main-%' THEN 0 WHEN item_id LIKE 'rewrite-item-%' THEN 1 ELSE 2 END,
 		  COALESCE(rank, '') = '', COALESCE(rank, ''), item_id`
 
-func itemSelect(_ *store.Reader) (string, error) {
+func itemSelect(r *store.Reader) (string, error) {
+	dueCols := "NULL, NULL"
+	if r != nil {
+		var hasSchedule bool
+		if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
+			return "", readFailure(err)
+		}
+		if hasSchedule {
+			dueCols = "due_at, recur_interval_ms"
+		}
+	}
 	return `SELECT item_id, COALESCE(title, ''), state, COALESCE(rank, ''), COALESCE(allowed_paths, ''), COALESCE(design_doc, ''),
-	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, '') FROM items `, nil
+	        COALESCE(seat, ''), COALESCE(workflow, ''), COALESCE(judge_mode, ''), COALESCE(express, 0), COALESCE(exclusive, 0), COALESCE(workflow_args, ''), COALESCE(body_ref, ''), ` + dueCols + ` FROM items `, nil
 }
 
 func scanItemRow(scanner interface{ Scan(...any) error }) (itemRow, error) {
 	var row itemRow
 	var allowed, args string
-	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef); err != nil {
+	var dueAt, recurIntervalMs sql.NullInt64
+	if err := scanner.Scan(&row.ItemID, &row.Title, &row.State, &row.Rank, &allowed, &row.DesignDoc, &row.Seat, &row.Workflow, &row.JudgeMode, &row.Express, &row.Exclusive, &args, &row.BodyRef, &dueAt, &recurIntervalMs); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return itemRow{}, err
 		}
 		return itemRow{}, readFailure(err)
+	}
+	if dueAt.Valid {
+		v := dueAt.Int64
+		row.DueAt = &v
+	}
+	if recurIntervalMs.Valid {
+		v := recurIntervalMs.Int64
+		row.RecurIntervalMs = &v
 	}
 	if args != "" {
 		if err := json.Unmarshal([]byte(args), &row.WorkflowArgs); err != nil {

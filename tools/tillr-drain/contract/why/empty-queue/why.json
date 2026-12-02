@@ -13,6 +13,7 @@
     "lanes_offered": 1,
     "running": 0,
     "could_run": 0,
+    "not_due": 0,
     "held": {},
     "owner_waiting": 0,
     "drain_next": 0,

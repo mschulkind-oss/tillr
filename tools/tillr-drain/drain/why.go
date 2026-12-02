@@ -129,6 +129,7 @@ type WhySummary struct {
 	LanesOffered   int            `json:"lanes_offered"`
 	Running        int            `json:"running"`
 	CouldRun       int            `json:"could_run"`
+	NotDue         int            `json:"not_due"`
 	Held           map[string]int `json:"held"`
 	OwnerWaiting   int            `json:"owner_waiting"`
 	DrainNext      int            `json:"drain_next"`
@@ -632,6 +633,14 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 		}
 		class, where, mover := whyPresentation(d)
 		row := WhyRow{Place: places[it.ItemID], ItemID: it.ItemID, Title: it.Title, FiledBy: requestFilers[it.ItemID], State: it.State, Position: d.Position, Reason: d.Reason, Why: d.Reason, Class: class, Where: where, Mover: mover, Since: "current plan", ClassSource: "planner", WaitingOn: []string{}, Decision: planned}
+		if d.Reason == ReasonNotDue && d.DueAt != nil {
+			detail := "due " + time.UnixMilli(*d.DueAt).UTC().Format(time.RFC3339)
+			if it.RecurIntervalMs != nil {
+				detail += " · every " + formatShortDuration(*it.RecurIntervalMs)
+			}
+			row.Why = ReasonNotDue + ": " + detail
+			row.tableReason = row.Why
+		}
 		if m, ok := partIndex[it.ItemID]; ok {
 			req := m.Part.Required != nil && *m.Part.Required
 			row.SplitPart = &WhySplitPart{
@@ -1230,6 +1239,8 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 					row.Class = "needs you"
 					answer.Summary.OperatorNext++
 				}
+			} else if d.Reason == ReasonNotDue {
+				// Not-due items wait on the clock and are counted only in Summary.NotDue.
 			} else if d.Reason == ReasonOwnerOnlyOwed || (row.ClassSource == "store" && row.Mover == "owner") {
 				answer.Summary.OwnerWaiting++
 			} else if liveWorker {
@@ -1390,6 +1401,8 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			answer.Summary.Running++
 		} else if d.Action != ActionHold {
 			answer.Summary.CouldRun++
+		} else if d.Reason == ReasonNotDue {
+			answer.Summary.NotDue++
 		} else {
 			answer.Summary.Held[d.Reason]++
 		}
@@ -1717,7 +1730,32 @@ func (s WhySummary) String() string {
 	for _, reason := range keys {
 		counts = append(counts, fmt.Sprintf("%s=%d", reason, s.Held[reason]))
 	}
-	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d; owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, s.OwnerWaiting, s.DrainNext, s.DesignNext, s.OperatorNext, strings.Join(counts, ", "), s.handActionsLine())
+	notDueClause := ""
+	if s.NotDue > 0 {
+		notDueClause = fmt.Sprintf("; not-due %d", s.NotDue)
+	}
+	return fmt.Sprintf("summary: lanes %d/%d busy; reserved %d; workers %d; examining %d; running %d; could run now %d%s; owner-waiting %d; next [drain=%d, design seat=%d, operator=%d]; held [%s]; operator hand actions today [%s]", s.LanesBusy, s.LanesOffered, s.LanesReserved, s.LanesWorkers, s.LanesExamining, s.Running, s.CouldRun, notDueClause, s.OwnerWaiting, s.DrainNext, s.DesignNext, s.OperatorNext, strings.Join(counts, ", "), s.handActionsLine())
+}
+
+func formatShortDuration(ms int64) string {
+	const (
+		dayMs  = 24 * 60 * 60 * 1000
+		hourMs = 60 * 60 * 1000
+		minMs  = 60 * 1000
+		secMs  = 1000
+	)
+	switch {
+	case ms%dayMs == 0:
+		return fmt.Sprintf("%dd", ms/dayMs)
+	case ms%hourMs == 0:
+		return fmt.Sprintf("%dh", ms/hourMs)
+	case ms%minMs == 0:
+		return fmt.Sprintf("%dm", ms/minMs)
+	case ms%secMs == 0:
+		return fmt.Sprintf("%ds", ms/secMs)
+	default:
+		return fmt.Sprintf("%dms", ms)
+	}
 }
 
 // handActionsLine names each kind with a recorded hand action today, or "none".

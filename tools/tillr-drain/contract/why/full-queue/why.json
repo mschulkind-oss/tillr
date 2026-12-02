@@ -139,6 +139,7 @@
     "lanes_offered": 1,
     "running": 0,
     "could_run": 1,
+    "not_due": 0,
     "held": {
       "agent-limit": 1,
       "blocked": 1

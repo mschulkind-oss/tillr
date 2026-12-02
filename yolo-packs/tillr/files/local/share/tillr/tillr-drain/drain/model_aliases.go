@@ -48,6 +48,7 @@ const (
 	ReasonBlocked                   = drainmodel.ReasonBlocked
 	ReasonOwnerOnlyOwed             = drainmodel.ReasonOwnerOnlyOwed
 	ReasonNotReady                  = drainmodel.ReasonNotReady
+	ReasonNotDue                    = drainmodel.ReasonNotDue
 	ReasonRunLinkMissing            = drainmodel.ReasonRunLinkMissing
 	ReasonBoundaryScopeEscape       = drainmodel.ReasonBoundaryScopeEscape
 	ReasonCandidateNoOp             = drainmodel.ReasonCandidateNoOp

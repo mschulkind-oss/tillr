@@ -91,6 +91,7 @@ var Rules = map[string]Rule{
 	"ready":                        {"ready", "queue", "the next pass"},
 	"blocked":                      {"waits on work", "queue", "the owner; clear the item's blocked state"},
 	"not-ready":                    {"needs you", "queue", "the owner"},
+	"not-due":                      {"waits on the loop", "queue", "the due time to arrive"},
 	"run-link-missing":             {"needs a cause", "lane", "inspect the run the reason names, then `tillr drain retry --item <item> --run <that run>`"},
 	"boundary-scope-escape":        {"needs you", "fence", "inspect the named node and escaped path, then authorize a retry"},
 	"node-scope-outside-fence":     {"needs you", "fence", "correct the named node's write_scope"},

@@ -50,6 +50,7 @@ const (
 	ReasonBlocked                   = "blocked"
 	ReasonOwnerOnlyOwed             = "owner-only-owed"
 	ReasonNotReady                  = "not-ready"
+	ReasonNotDue                    = "not-due"
 	ReasonRunLinkMissing            = "run-link-missing"
 	ReasonBoundaryScopeEscape       = "boundary-scope-escape"
 	ReasonCandidateNoOp             = "candidate-no-op"
