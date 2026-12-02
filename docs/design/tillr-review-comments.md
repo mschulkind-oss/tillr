@@ -3,10 +3,10 @@ title: "Owner Review Comments: Standing Rule, Fast Track, and Vantage Seam"
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-27
-updated: 2026-11-27
+updated: 2026-12-02
 tags: [tillr, comments, design, drain, item, vantage]
 summary: "An owner review comment or question ruling on a design is relayed in seconds through tillr item comment, edited in one turn by the document's own designer at desk-<doc> on a FIFO comment track ahead of rewrites and express work, and answered only after the saved document is on disk, stating both what changed in the document and whether implied code work is built, queued, or held. All four owner questions are ruled; only inbox reply delivery and an optional Observatory link sit behind the Vantage seam."
-next: "Plan and build the four slices of Section 5.3; no question is open."
+next: "Build the four slices in tillr-review-comments-plan.md (rc1 through rc4); no question is open."
 depends-on:
   - ./tillr-vocabulary.md
   - ./tillr-early-design-landing.md
@@ -18,6 +18,7 @@ depends-on:
 vantage:
   status-chip: true
 related:
+  - ./tillr-review-comments-plan.md
   - ../reference/tillr-designer-sessions.md
   - ./tillr-intake-paths.md
   - ./tillr-live-drain-config.md
@@ -25,7 +26,7 @@ related:
 
 # Owner Review Comments: Standing Rule, Fast Track, and Vantage Seam
 
-**Status:** Decided; none of the four comment-track slices in [Section 5.3](#53-build-outline) are built. The tree has the Vantage-coupled comment path that [designer sessions](../reference/tillr-designer-sessions.md) documents (`tillr item comments take`); it has no `tillr item comment` command, no FIFO `comment` track, and no `ReviewAdapter` or `docquestions` package (`rg 'ReviewAdapter|docquestions' tools -g '*.go'` finds nothing). The general out-of-pass settlement and change-scoped Markdown gate selection that `D-RC5` relies on have landed in [`examine_coordinator.go`](../../tools/tillr-drain/drain/examine_coordinator.go) ([scheduling and notifications](./tillr-scheduling-and-notifications.md)) and [`change_gate.go`](../../tools/gate/change_gate.go).
+**Status:** Decided and planned in [`tillr-review-comments-plan.md`](./tillr-review-comments-plan.md) (`rc1` through `rc4`); none of the four comment-track slices in [Section 5.3](#53-build-outline) are built. The tree has the Vantage-coupled comment path that [designer sessions](../reference/tillr-designer-sessions.md) documents (`tillr item comments take`); it has no `tillr item comment` command, no FIFO `comment` track, and no `ReviewAdapter` or `docquestions` package (`rg 'ReviewAdapter|docquestions' tools -g '*.go'` finds nothing). The general out-of-pass settlement and change-scoped Markdown gate selection that `D-RC5` relies on have landed in [`examine_coordinator.go`](../../tools/tillr-drain/drain/examine_coordinator.go) ([scheduling and notifications](./tillr-scheduling-and-notifications.md)) and [`change_gate.go`](../../tools/gate/change_gate.go).
 
 > **In short.** An owner comment on a design is relayed in seconds, edited by the document's own designer on a track ahead of all other work, and answered only once the saved document is on disk. tillr works well with Vantage and does not require it.
 
@@ -39,7 +40,7 @@ related:
 
 **Needs your ruling:** None in this document ([OQ-RC1](#OQ-RC1) to [OQ-RC4](#OQ-RC4) are ruled in the [Decision Ledger](#7-decision-ledger)); eight designer's decisions (`D-RC1` to `D-RC8`) in the [Decision Ledger](#7-decision-ledger) may be overturned by the owner.
 
-**Reads with:** [designer sessions](../reference/tillr-designer-sessions.md) (what is in the tree today), [design to planning](./tillr-design-to-planning-transition.md) (the two-way exit from a comment turn into open questions or `DECIDED` planning), [per-step question holds](./tillr-per-step-question-holds.md) ([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8)), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>`), and [the decision provenance review](../tillr/decision-provenance-review.md) ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), [OQ-PR14](../tillr/decision-provenance-review.md#OQ-PR14), [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21), [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)).
+**Reads with:** [implementation plan](./tillr-review-comments-plan.md) (concrete build tasks `rc1` through `rc4`), [designer sessions](../reference/tillr-designer-sessions.md) (what is in the tree today), [design to planning](./tillr-design-to-planning-transition.md) (the two-way exit from a comment turn into open questions or `DECIDED` planning), [per-step question holds](./tillr-per-step-question-holds.md) ([OQ-PR8](../tillr/decision-provenance-review.md#OQ-PR8)), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (`item-design-<slug>`), and [the decision provenance review](../tillr/decision-provenance-review.md) ([OQ-PR12](../tillr/decision-provenance-review.md#OQ-PR12), [OQ-PR14](../tillr/decision-provenance-review.md#OQ-PR14), [OQ-PR21](../tillr/decision-provenance-review.md#OQ-PR21), [OQ-PR22](../tillr/decision-provenance-review.md#OQ-PR22)).
 
 ---
 
