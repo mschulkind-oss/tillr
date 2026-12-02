@@ -5,21 +5,21 @@ stage: DECIDED
 planning-actions: none
 depends-on:
   - tillr-utility-contracts.md
-summary: "Stamps tillr-utility-contracts.md into thirteen immediate tasks (t01 to t12 and t18, with t01 and t05 already landed) covering Slices 1a to 1c, 2 to 5, 9a, 10, 11, 12, 13a and 14a, plus six tasks (t13 to t17 and t19) held on OQ-UC1 and OQ-UC2 covering Slices 1d, 6, 7, 8, 9b, 13b and 14b."
+summary: "Stamps tillr-utility-contracts.md into thirteen immediate tasks (t01 to t12 and t18, with t01, t04, and t05 already landed) covering Slices 1a to 1c, 2 to 5, 9a, 10, 11, 12, 13a and 14a, plus six tasks (t13 to t17 and t19) held on OQ-UC1 and OQ-UC2 covering Slices 1d, 6, 7, 8, 9b, 13b and 14b."
 ---
 
 # Every tillr utility has a written contract — implementation plan
 
 **Design:** [`tillr-utility-contracts.md`](./tillr-utility-contracts.md)
-**Design stamped at:** `f0eeab33ccb477b0621dac99d756b62a8003e7e9`
-**Tree surveyed at:** `a029b35785a3` (2026-11-30)
+**Design stamped at:** `dbed49f5fedafcd3fb2f6103556295f501d04d6e`
+**Tree surveyed at:** `32e29dcf38da` (2026-12-02)
 
 > **Provenance:** [`R-UC1`](./tillr-utility-contracts.md#decision-ledger) (`2026-11-21`) is the owner's ruling. Every `D-UC*` decision in [`tillr-utility-contracts.md`](./tillr-utility-contracts.md) and the task boundaries in this companion plan are the designer's decisions (with `D-UC16` through `D-UC27` made from operator requests), not owner rulings, and the owner may overturn them.
 
-## Ground truth on `HEAD` (`a029b35785a3`)
+## Ground truth on `HEAD` (`32e29dcf38da`)
 
 1. **Contract directories and conformance scan (`D-UC1`–`D-UC15`, `D-UC27`):**
-   - `fd -t d '^contract$' tools` lists `tools/tillr-drain/contract` (`03cbaa7e`, `t01` / Slice 1a: `provides`, `expects`, `holds/hold-rules.json`, `names/{hold-classes,hold-reasons,mover-owners,obstacle-kinds}.txt`, `readers/*.txt` for all fourteen imported reader packages, nine `why/*/why.json` examples, and root `tools/tillr-drain/contract_test.go` including `TestContractEveryHoldReasonHasARule`) and `tools/tillr-run/contract` (`fac2d8cc`, `t05` / Slice 4). `tillr-watch` exit-code alignment has also landed (`94ca672e`). The remaining eleven `tools/tillr*/contract/` directories, consumer example tests, and the `tools/tillr/conformance` contract check ([`tillr-utility-contracts.md` §7.2](./tillr-utility-contracts.md#72-the-contract-check)) are not yet built.
+   - `fd -t d '^contract$' tools` lists `tools/tillr-drain/contract` (`03cbaa7e`, `t01` / Slice 1a: `provides`, `expects`, `holds/hold-rules.json`, `names/{hold-classes,hold-reasons,mover-owners,obstacle-kinds}.txt`, `readers/*.txt` for all fourteen imported reader packages, nine `why/*/why.json` examples, and root `tools/tillr-drain/contract_test.go` including `TestContractEveryHoldReasonHasARule`; plus `028fde80`, `t04` / Slice 3: `drain/symbols.txt`, `drain/plan-decisions.json`, `drain/retry-record.json`, and `tools/tillr-drain/drain_contract_test.go`, clearing `RI-13` and `RI-14`) and `tools/tillr-run/contract` (`fac2d8cc`, `t05` / Slice 4, clearing `RI-15`). `tillr-watch` exit-code alignment has also landed (`94ca672e`). The remaining eleven `tools/tillr*/contract/` directories, consumer example tests, and the `tools/tillr/conformance` contract check ([`tillr-utility-contracts.md` §7.2](./tillr-utility-contracts.md#72-the-contract-check)) are not yet built.
 2. **Already-landed Python-to-Go and install-root decisions (`D-UC16`–`D-UC26`, plus `tillr-trace`):**
    - All tracked Python scripts and Python test suites have been ported to Go or retired (`git ls-files '*.py'` returns nothing, enforced by [`tools/gate/checks/no-python.json`](../../tools/gate/checks/no-python.json)): `D-UC16` (`ee5d0f5a`, `cc7347df`), `D-UC17` (`48b1589f`, `tools/tillr-roll` Go module and `tools/tillr-drain/keep`), `D-UC18` (`bc431c25`, `tools/tillr-gate/shards`), `D-UC19` (`8231d777`, `tools/tillr-gate/goaffected`), `D-UC20` (`19f56bb8`, `tools/tillr-loop/loop`, clearing `RI-49` and `RI-50`), `D-UC21` (`a78f41ff`, `tools/tillr-run/pihelper`), `D-UC22` (`1f54988f`, `tools/tillr-run/extract`), `D-UC23` (`501ee3cc`), `D-UC24` (`ff91d16e`, `1eeef862`, `tillr-gate change-gate` and `tree-check`), `D-UC25` (`94f6eef2`, `SupportRevision` and install-root verification), `D-UC26` (`00d3ef1c`, `settings.ReadChecksDir` / `ParseChecksDir`), and `tillr-trace` (`9706ffb1`, standalone Go module at `tools/tillr-trace/`).
 3. **Remaining reach-in hot spots verified on `HEAD`:**
@@ -44,7 +44,7 @@ summary: "Stamps tillr-utility-contracts.md into thirteen immediate tasks (t01 t
 4. **Pack mirror sync and formatting:**
    - Every task modifying `tools/tillr*` must run `just format` and `just pack-sync` so `yolo-packs/tillr/files/local/share/tillr/` (including `contract/` directories and `support-revision`) stays in sync.
 5. **Per-step question holds ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)):**
-   - Tasks `t01` through `t12` and `t18` (`Slices 1a–1c, 2–5, 9a, 10, 11, 12, 13a, 14a`; `t01` and `t05` already landed) use `D-UC15`, `D-UC27`, or pure CLI/record/file/`tillr` contracts that work identically under options A, B, and C of [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1), so they declare `- **Waits on questions:** none`.
+   - Tasks `t01` through `t12` and `t18` (`Slices 1a–1c, 2–5, 9a, 10, 11, 12, 13a, 14a`; `t01`, `t04`, and `t05` already landed) use `D-UC15`, `D-UC27`, or pure CLI/record/file/`tillr` contracts that work identically under options A, B, and C of [`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1), so they declare `- **Waits on questions:** none`.
    - Tasks `t13` through `t17` and `t19` (`Slices 1d, 6, 7, 8, 9b, 13b, 14b`) depend on whether cross-utility Go packages stay contracted or become CLI/record faces ([`OQ-UC1`](./tillr-utility-contracts.md#OQ-UC1)) and, for `t19` and `t17`, how store-only readiness and history-waiting surfaces replace `tillr-view`'s duplicate planner ([`OQ-UC2`](./tillr-utility-contracts.md#OQ-UC2)), so they declare `- **Waits on questions:**` on those questions.
 
 ## Tasks

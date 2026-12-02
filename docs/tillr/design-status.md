@@ -219,18 +219,19 @@ Each reference describes code that is in the tree and names it in its `covers` l
 ## Designs: utility contracts
 
 [Utility contracts](../design/tillr-utility-contracts.md) is the parent; each file under it
-lists what one utility provides and expects, read from the code. The contract examples and their
-checks are not built.
+lists what one utility provides and expects, read from the code. `tillr-drain` (Slices 1a and 3)
+and `tillr-run` (Slice 4) have contract directories and pins on `HEAD`; the remaining utilities
+and the conformance contract check are not yet built.
 
 | Document | Covers | Status | Pack |
 | :--- | :--- | :--- | :--- |
-| [Utility contracts](../design/tillr-utility-contracts.md) | Every utility has a contract of what it provides and expects, each promise pinned by the provider's own unit test. | Open questions: [OQ-UC1](../design/tillr-utility-contracts.md#OQ-UC1) | not shipped |
+| [Utility contracts](../design/tillr-utility-contracts.md) | Every utility has a contract of what it provides and expects, each promise pinned by the provider's own unit test. | Partly built (Slices 1a, 3, and 4 plus `D-UC16`–`D-UC26`); [OQ-UC1](../design/tillr-utility-contracts.md#OQ-UC1) and [OQ-UC2](../design/tillr-utility-contracts.md#OQ-UC2) are open | not shipped |
 | [Contract: tillr (the library)](../design/tillr-utility-contracts/tillr.md) | The record envelope, exit codes, event log, store opener, settings and watch rules. | Designed, not built | not shipped |
 | [Contract: tillr-cli](../design/tillr-utility-contracts/tillr-cli.md) | The one command `tillr <noun>` and its own exit codes. | Designed, not built | not shipped |
 | [Contract: tillr-store](../design/tillr-utility-contracts/tillr-store.md) | The faces that create, check, recover and inventory the store. | Designed, not built | not shipped |
 | [Contract: tillr-item](../design/tillr-utility-contracts/tillr-item.md) | Its faces, record and event kinds, tables, and the names of states, verdicts and rejection rules. | Designed, not built | not shipped |
-| [Contract: tillr-run](../design/tillr-utility-contracts/tillr-run.md) | The run record, lanes, run states and end causes, and the adapter scripts. | Designed, not built | not shipped |
-| [Contract: tillr-drain](../design/tillr-utility-contracts/tillr-drain.md) | Its faces, reader packages, the planner's answer, the hold reasons, tables and event kinds. | Designed, not built | not shipped |
+| [Contract: tillr-run](../design/tillr-utility-contracts/tillr-run.md) | The run record, lanes, run states and end causes, and the adapter scripts. | Partly built (Slice 4, `fac2d8cc`) | not shipped |
+| [Contract: tillr-drain](../design/tillr-utility-contracts/tillr-drain.md) | Its faces, reader packages, the planner's answer, the hold reasons, tables and event kinds. | Partly built (Slices 1a and 3, `03cbaa7e` and `028fde80`) | not shipped |
 | [Contract: tillr-gate](../design/tillr-utility-contracts/tillr-gate.md) | Its faces, record kinds, exit codes and the remembered-results directory. | Designed, not built | not shipped |
 | [Contract: tillr-land](../design/tillr-utility-contracts/tillr-land.md) | Its faces, the landing record, results and refusal reasons, ref prefixes and the land lock. | Designed, not built | not shipped |
 | [Contract: tillr-loop](../design/tillr-utility-contracts/tillr-loop.md) | One script with eight faces and the `describe` answer the drain checks at start. | Designed, not built | not shipped |
