@@ -115,3 +115,68 @@ func TestFixerTargetPackagesAndPathsOverlap(t *testing.T) {
 		t.Fatal("expected sibling packages not to overlap")
 	}
 }
+
+func TestGroupFailureScopes_CoalescesSubtestsSharingParentTest(t *testing.T) {
+	scopes := GroupFailureScopes([]FailureInput{
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/claude",
+			FirstLine: `scenario_test.go:64: RunScenario(claude) failed: intake apply "greet_item": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3387298677/repo/.tillr/state.db: exit status 1`,
+		},
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/muse",
+			FirstLine: `scenario_test.go:64: RunScenario(muse) failed: intake apply "greet_item": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1575844486/repo/.tillr/state.db: exit status 1`,
+		},
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/native",
+			FirstLine: `scenario_test.go:64: RunScenario(native) failed: intake apply "greet_item": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-3712845074/repo/.tillr/state.db: exit status 1`,
+		},
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/pi",
+			FirstLine: `scenario_test.go:64: RunScenario(pi) failed: intake apply "greet_item": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-1196244606/repo/.tillr/state.db: exit status 1`,
+		},
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/plan-do-it-now",
+			FirstLine: `scenario_test.go:84: RunScenario(plan-do-it-now) failed: intake apply "greet_item": tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/fdcf3f3b097b/slot-0/tillr-world-2957110365/repo/.tillr/state.db: exit status 1`,
+		},
+	})
+	if len(scopes) != 1 {
+		t.Fatalf("got %d scopes, want 1 coalesced scope: %+v", len(scopes), scopes)
+	}
+	if len(scopes[0].Checks) != 5 {
+		t.Fatalf("got %d checks in scope, want 5: %v", len(scopes[0].Checks), scopes[0].Checks)
+	}
+}
+
+func TestGroupFailureScopes_CoalescesDifferentTestsSharingNormalizedScratchError(t *testing.T) {
+	scopes := GroupFailureScopes([]FailureInput{
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestOne/a",
+			FirstLine: `scenario_test.go:64: tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/abc/slot-0/tillr-world-111/repo/.tillr/state.db: exit status 1`,
+		},
+		{
+			CheckID:   "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestTwo/b",
+			FirstLine: `scenario_test.go:64: tillr item apply --store /workspace/.yolo/durable/.go-affected-scratch/abc/slot-1/tillr-world-222/repo/.tillr/state.db: exit status 1`,
+		},
+	})
+	if len(scopes) != 1 {
+		t.Fatalf("got %d scopes, want 1: %+v", len(scopes), scopes)
+	}
+}
+
+func TestFixerCheckOverlaps_SubtestsShareParent(t *testing.T) {
+	const (
+		agy    = "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/agy"
+		claude = "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/claude"
+		other  = "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestReadFacesOnThrowawayWorld"
+		diffPk = "go-test:tools/tillr-drain:./drain:TestPlannedBuildHappy/agy"
+	)
+	if !FixerCheckOverlaps(agy, claude, "", nil) {
+		t.Fatal("expected subtests of same parent in same package to overlap")
+	}
+	if FixerCheckOverlaps(agy, other, "", nil) {
+		t.Fatal("expected different parent tests in same package not to overlap")
+	}
+	if FixerCheckOverlaps(agy, diffPk, "", nil) {
+		t.Fatal("expected subtests in different packages not to overlap")
+	}
+}

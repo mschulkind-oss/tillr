@@ -16,9 +16,18 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// FixerCheckOverlaps recognizes exact ids and bare kinds, which select all
-// labelled checks of that kind. Two different labelled checks do not overlap.
+// FixerCheckOverlaps recognizes exact ids, bare kinds (which select all labelled
+// checks of that kind), and Go subtests sharing a parent test in the same package.
+// Two different unrelated labelled checks do not overlap.
 func FixerCheckOverlaps(a, b, root string, declID func(kind, label, root string) string) bool {
+	if pkgA, parentA, subA, okA := GoTestParent(a); okA {
+		if pkgB, parentB, subB, okB := GoTestParent(b); okB {
+			if a == b {
+				return true
+			}
+			return pkgA == pkgB && parentA == parentB && (subA || subB)
+		}
+	}
 	canonical := func(id string) (kind, name string) {
 		if k, label, ok := strings.Cut(id, ":"); ok {
 			if strings.HasPrefix(id, goTestPrefix) {

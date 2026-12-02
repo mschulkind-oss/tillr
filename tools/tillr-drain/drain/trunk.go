@@ -1769,7 +1769,7 @@ func fixerTextOverlapsChecks(text string, checks []string, root string) bool {
 	if len(checks) == 0 {
 		return false
 	}
-	existing := fixerChecks(text)
+	existing := fixer.FixerRecordedChecks(text)
 	for _, check := range checks {
 		if mechanicjob.Covers(text, check) {
 			return true
@@ -1867,7 +1867,10 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		if err != nil {
 			return err
 		}
-		var attached, oldFence, oldText string
+		type openFixerMatch struct {
+			id, state, fence, text string
+		}
+		var matches []openFixerMatch
 		for rows.Next() {
 			var id, state, paths, text string
 			if err := rows.Scan(&id, &state, &paths, &text); err != nil {
@@ -1880,13 +1883,8 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			if IsTrunkFixer(id) && greenSHA != "" && fixerSupersededByGreenCommit(ctx, l.cfg.Root, greenSHA, id) {
 				continue
 			}
-			if id == fixerID && (len(scopeChecks) == 0 || id == waitingCandidate) {
-				attached, oldFence, oldText = id, paths, text
-			} else if fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
-				attached, oldFence, oldText = id, paths, text
-			}
-			if attached != "" {
-				break
+			if (id == fixerID && (len(scopeChecks) == 0 || id == waitingCandidate)) || fixerTextOverlapsChecks(text, scopeChecks, l.cfg.Root) {
+				matches = append(matches, openFixerMatch{id: id, state: state, fence: paths, text: text})
 			}
 		}
 		readErr := rows.Err()
@@ -1894,6 +1892,29 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 		if readErr != nil {
 			return readErr
 		}
+		pickMatch := func() (openFixerMatch, bool) {
+			if len(matches) == 0 {
+				return openFixerMatch{}, false
+			}
+			for _, m := range matches {
+				if waitingCandidate != "" && m.id == waitingCandidate {
+					return m, true
+				}
+			}
+			for _, m := range matches {
+				if m.state == StateInProgress {
+					return m, true
+				}
+			}
+			for _, m := range matches {
+				if m.state != StateBlocked {
+					return m, true
+				}
+			}
+			return matches[0], true
+		}
+		chosen, hasMatch := pickMatch()
+		attached, oldFence, oldText := chosen.id, chosen.fence, chosen.text
 		if IsTrunkFixer(waitingCandidate) && attached != "" && attached != waitingCandidate {
 			cycle, err := fixerWaitReaches(tx.Reader(), attached, waitingCandidate)
 			if err != nil {
@@ -1913,10 +1934,6 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 				return err
 			}
 			paths = TrunkFixerFenceWithGate(paths, fence, gatePaths)
-			raw, err := json.Marshal(paths)
-			if err != nil {
-				return err
-			}
 			seen := map[string]bool{}
 			checks := []string{}
 			for _, check := range append(fixerChecks(oldText), failing...) {
@@ -1925,14 +1942,46 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 					seen[check] = true
 				}
 			}
-			sort.Strings(checks)
 			text := oldText
+			for _, dup := range matches {
+				if dup.id == fixerID {
+					continue
+				}
+				var dupPaths []string
+				if err := json.Unmarshal([]byte(dup.fence), &dupPaths); err == nil {
+					paths = TrunkFixerFenceWithGate(paths, dupPaths, gatePaths)
+				}
+				for _, check := range fixerChecks(dup.text) {
+					if !seen[check] {
+						checks = append(checks, check)
+						seen[check] = true
+					}
+				}
+				for _, line := range strings.Split(dup.text, "\n") {
+					if sel, ok := strings.CutPrefix(line, mechanicjob.SelectorLabel); ok {
+						sel = strings.TrimSpace(sel)
+						if sel != "" && !mechanicjob.Covers(text, sel) {
+							text += "\n" + mechanicjob.SelectorLabel + sel
+						}
+					}
+				}
+				if dup.state != StateInProgress {
+					if _, err := item.Close(ctx, tx, dup.id, "superseded by "+fixerID, Utility, l.cfg.Now().UTC()); err != nil {
+						return err
+					}
+				}
+			}
+			raw, err := json.Marshal(paths)
+			if err != nil {
+				return err
+			}
+			sort.Strings(checks)
 			if len(checks) > 0 {
 				label := "(red: " + strings.Join(checks, ", ") + ")"
-				start := strings.Index(oldText, "(red: ")
-				if start >= 0 && strings.Contains(oldText[start:], ")") {
-					end := strings.Index(oldText[start:], ")") + start + 1
-					text = oldText[:start] + label + oldText[end:]
+				start := strings.Index(text, "(red: ")
+				if start >= 0 && strings.Contains(text[start:], ")") {
+					end := strings.Index(text[start:], ")") + start + 1
+					text = text[:start] + label + text[end:]
 				} else {
 					text += " " + label
 				}
@@ -1953,6 +2002,7 @@ func (l *Loop) fileSingleScopedFixer(ctx context.Context, fixerID, fallbackID, r
 			}
 			return appendEffect(tx, FixerAttachedKind, fixerID, map[string]any{"item_id": fixerID, "fixer_item": fixerID, "red_sha": redSHA, "failing_checks": failing, "allowed_paths": paths, "kept_candidate": false}, l.cfg.Now())
 		}
+		_ = hasMatch
 		var state string
 		scanErr := tx.QueryRow(`SELECT state FROM items WHERE item_id = ?`, fixerID).Scan(&state)
 		switch {

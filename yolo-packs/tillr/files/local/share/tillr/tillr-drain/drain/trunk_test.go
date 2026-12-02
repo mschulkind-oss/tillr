@@ -684,3 +684,113 @@ func TestBroaderVerificationDiagnosticLinesInTrunkAndSteps(t *testing.T) {
 		}
 	})
 }
+
+func TestRouteTrunkFixer_CoalescesSubtestsAndSupersedesOlderOpenFixers(t *testing.T) {
+	f, l := oqgp7Fixture(t)
+	ctx := context.Background()
+
+	seedOldFixer := func(id, text string, allowed []string) {
+		payload, err := json.Marshal(map[string]any{
+			"item_id":       id,
+			"title":         "fix " + id,
+			"state":         StateInQueue,
+			"blocked_by":    []string{},
+			"rank":          TrunkFixerRank,
+			"allowed_paths": allowed,
+			"seat":          TrunkFixerSeat,
+			"criteria": []map[string]string{{
+				"criterion_id": "trunk-green",
+				"text":         text,
+				"state":        "not-done",
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		env := record.Envelope{
+			RecordVersion: 1,
+			Kind:          item.RecordKind,
+			ID:            "item-" + id,
+			Producer:      record.Producer{System: "tillr", Utility: Utility, Version: Version},
+			CreatedAt:     l.cfg.Now().UTC(),
+			Payload:       payload,
+		}
+		fixtureWrite(t, f, func(tx *store.Tx) error {
+			_, err := item.ApplyFiledWithSource(ctx, tx, env, Utility, item.IntakeSourceGenerated)
+			return err
+		})
+	}
+
+	const (
+		oldFixer1 = "fixer-main-66dd4c4974c4"
+		oldFixer2 = "fixer-main-fc777405416f"
+		pkgPrefix = "go-test:tools/tillr:github.com/mschulkind-oss/tillr/scenario:TestPlannedBuildHappy/"
+	)
+	seedOldFixer(oldFixer1, "Disabled test: "+pkgPrefix+"agy\nDisabled test: "+pkgPrefix+"mixed", []string{"tools/tillr/scenario/scenario_test.go"})
+	seedOldFixer(oldFixer2, "the full gate is green at fc777405 (red: "+pkgPrefix+"native-bedrock)", []string{"tools/tillr/item/apply.go"})
+
+	newRed := runGit(t, f.root, "rev-parse", TrunkRef)
+	subtests := []string{
+		pkgPrefix + "claude",
+		pkgPrefix + "muse",
+		pkgPrefix + "native",
+		pkgPrefix + "pi",
+		pkgPrefix + "plan-do-it-now",
+	}
+	checkLogs := map[string]string{}
+	for _, sel := range subtests {
+		p := filepath.Join(t.TempDir(), filepath.Base(sel)+".log")
+		if err := os.WriteFile(p, []byte("scenario_test.go:64: tillr item apply --store /workspace/.yolo/durable/slot-0/repo/.tillr/state.db: exit status 1\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		checkLogs[sel] = p
+	}
+
+	gotID, err := l.routeTrunkFixer(ctx, newRed, subtests, GateOutcome{
+		SuspectPaths: []string{"tools/tillr/cmd/item.go"},
+		CheckLogs:    checkLogs,
+	}, "", "")
+	if err != nil {
+		t.Fatalf("routeTrunkFixer: %v", err)
+	}
+	if gotID != oldFixer1 {
+		t.Fatalf("routeTrunkFixer = %q, want %q", gotID, oldFixer1)
+	}
+
+	s, err := store.Open(ctx, f.storePath, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		var openCount int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM items WHERE item_id LIKE 'fixer-main-%' AND state = ?`, StateInQueue).Scan(&openCount); err != nil {
+			return err
+		}
+		if openCount != 1 {
+			t.Fatalf("open fixer count = %d, want 1", openCount)
+		}
+		var dupState, dupReason string
+		if err := r.QueryRow(`SELECT state, COALESCE(close_reason, '') FROM items WHERE item_id = ?`, oldFixer2).Scan(&dupState, &dupReason); err != nil {
+			return err
+		}
+		if dupState != "closed" || !strings.Contains(dupReason, "superseded by "+oldFixer1) {
+			t.Fatalf("oldFixer2 = (%q, %q), want closed superseded by %s", dupState, dupReason, oldFixer1)
+		}
+		var keptText, keptFence string
+		if err := r.QueryRow(`SELECT i.allowed_paths, c.text FROM items i JOIN item_criteria c USING(item_id) WHERE i.item_id = ? AND c.criterion_id='trunk-green'`, oldFixer1).Scan(&keptFence, &keptText); err != nil {
+			return err
+		}
+		for _, want := range append(subtests, pkgPrefix+"native-bedrock") {
+			if !strings.Contains(keptText, want) {
+				t.Fatalf("kept fixer text missing %q:\n%s", want, keptText)
+			}
+		}
+		if !strings.Contains(keptFence, "tools/tillr/item/apply.go") || !strings.Contains(keptFence, "tools/tillr/cmd/item.go") {
+			t.Fatalf("kept fixer fence missing folded paths: %s", keptFence)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
