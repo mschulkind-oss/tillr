@@ -30,22 +30,29 @@ const (
 // GateCheckMeasurement is an observation of the invocation, not a correctness verdict. In
 // particular, a reused check's historic command duration is not its wall time here.
 type GateCheckMeasurement struct {
-	Execution string          `json:"execution,omitempty"`
-	WallMS    *int64          `json:"wall_ms,omitempty"`
-	GoBuild   json.RawMessage `json:"go_build,omitempty"`
+	Execution    string          `json:"execution,omitempty"`
+	WallMS       *int64          `json:"wall_ms,omitempty"`
+	CPUTimeMS    *int64          `json:"cpu_time_ms,omitempty"`
+	CPUSource    string          `json:"cpu_source,omitempty"`
+	BudgetMS     *int            `json:"budget_ms,omitempty"`
+	OverBudgetMS *int64          `json:"over_budget_ms,omitempty"`
+	GoBuild      json.RawMessage `json:"go_build,omitempty"`
 	// GoAffected carries go-affected's per-package and per-shard cached versus executed counts.
 	GoAffected json.RawMessage `json:"go_affected,omitempty"`
 	SelfSuite  json.RawMessage `json:"self_suite,omitempty"`
 }
 
 type FastGateTimingPayload struct {
-	ItemID         string `json:"item_id"`
-	RunID          string `json:"run_id"`
-	WallMS         int64  `json:"wall_ms"`
-	ExitCode       int    `json:"exit_code"`
-	SlowestCheck   string `json:"slowest_check"`
-	SlowestCheckMS *int64 `json:"slowest_check_ms,omitempty"`
-	Median20WallMS *int64 `json:"median20_wall_ms,omitempty"`
+	ItemID          string `json:"item_id"`
+	RunID           string `json:"run_id"`
+	WallMS          int64  `json:"wall_ms"`
+	ExitCode        int    `json:"exit_code"`
+	SlowestCheck    string `json:"slowest_check"`
+	SlowestCheckMS  *int64 `json:"slowest_check_ms,omitempty"`
+	TotalCPUMS      *int64 `json:"total_cpu_ms,omitempty"`
+	SlowestCPUCheck string `json:"slowest_cpu_check,omitempty"`
+	SlowestCPUMS    *int64 `json:"slowest_cpu_ms,omitempty"`
+	Median20WallMS  *int64 `json:"median20_wall_ms,omitempty"`
 }
 
 func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string, span drainmodel.StepSpan) {
@@ -74,14 +81,29 @@ func RecordGateTiming(ctx context.Context, root, storePath, itemID, runID string
 		ItemID: itemID, RunID: runID, WallMS: *observation.WallMS, ExitCode: observation.ExitCode,
 		SlowestCheck: "unmeasured",
 	}
+	var totalCPUMS int64
+	var hasCPU bool
 	for id, m := range observation.Checks {
-		if m.Execution != "ran" || m.WallMS == nil {
+		if m.Execution != GateExecutionRan {
 			continue
 		}
-		if p.SlowestCheckMS == nil || *m.WallMS > *p.SlowestCheckMS ||
-			(*m.WallMS == *p.SlowestCheckMS && id < p.SlowestCheck) {
-			p.SlowestCheck, p.SlowestCheckMS = id, m.WallMS
+		if m.WallMS != nil {
+			if p.SlowestCheckMS == nil || *m.WallMS > *p.SlowestCheckMS ||
+				(*m.WallMS == *p.SlowestCheckMS && id < p.SlowestCheck) {
+				p.SlowestCheck, p.SlowestCheckMS = id, m.WallMS
+			}
 		}
+		if m.CPUTimeMS != nil {
+			totalCPUMS += *m.CPUTimeMS
+			hasCPU = true
+			if p.SlowestCPUMS == nil || *m.CPUTimeMS > *p.SlowestCPUMS ||
+				(*m.CPUTimeMS == *p.SlowestCPUMS && id < p.SlowestCPUCheck) {
+				p.SlowestCPUCheck, p.SlowestCPUMS = id, m.CPUTimeMS
+			}
+		}
+	}
+	if hasCPU {
+		p.TotalCPUMS = &totalCPUMS
 	}
 	if err := AppendFastGateTiming(ctx, storePath, p, time.UnixMilli(span.FinishedAtMS)); err != nil {
 		// A measurement is not a judgment: keep the file and the gate outcome.
@@ -178,6 +200,18 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 			if prev.WallMS == nil {
 				prev.WallMS = m.WallMS
 			}
+			if prev.CPUTimeMS == nil {
+				prev.CPUTimeMS = m.CPUTimeMS
+			}
+			if prev.CPUSource == "" {
+				prev.CPUSource = m.CPUSource
+			}
+			if prev.BudgetMS == nil {
+				prev.BudgetMS = m.BudgetMS
+			}
+			if prev.OverBudgetMS == nil {
+				prev.OverBudgetMS = m.OverBudgetMS
+			}
 			if len(prev.GoBuild) == 0 {
 				prev.GoBuild = m.GoBuild
 			}
@@ -245,6 +279,12 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 					if m.Execution == GateExecutionRan && m.WallMS == nil && c.StartUnixNano > 0 && c.EndUnixNano <= 0 {
 						m.WallMS = unfinishedWallMS(c.StartUnixNano / int64(time.Millisecond))
 					}
+					if m.Execution != GateExecutionRan {
+						m.CPUTimeMS = nil
+						m.CPUSource = ""
+						m.BudgetMS = nil
+						m.OverBudgetMS = nil
+					}
 					add(c.ID, m)
 				}
 			}
@@ -293,6 +333,12 @@ func ReadGateTimingChecks(dir string, gateSpans ...drainmodel.StepSpan) map[stri
 				} else if span.EndNS <= 0 {
 					attrs.WallMS = unfinishedWallMS(span.StartNS / int64(time.Millisecond))
 				}
+			}
+			if attrs.Execution != GateExecutionRan {
+				attrs.CPUTimeMS = nil
+				attrs.CPUSource = ""
+				attrs.BudgetMS = nil
+				attrs.OverBudgetMS = nil
 			}
 			add(span.CheckID, attrs.GateCheckMeasurement)
 		}

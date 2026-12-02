@@ -562,3 +562,203 @@ sys.exit(p.wait())
 		t.Fatal("CPU from guarded session child was lost")
 	}
 }
+
+func TestCgroupV2CPUStatParsing(t *testing.T) {
+	dir := scratch(t, "cgroup-stat-parse")
+	statPath := filepath.Join(dir, "cpu.stat")
+	if err := os.WriteFile(statPath, []byte("usage_usec 123456\nuser_usec 100000\nsystem_usec 23456\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ns, err := readCgroupCPUStat(statPath)
+	if err != nil || ns != 123456000 {
+		t.Fatalf("readCgroupCPUStat = %d, %v; want 123456000, nil", ns, err)
+	}
+
+	if err := os.WriteFile(statPath, []byte("user_usec 100\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCgroupCPUStat(statPath); err == nil || !strings.Contains(err.Error(), "missing usage_usec") {
+		t.Fatalf("expected missing usage_usec error, got %v", err)
+	}
+
+	if err := os.WriteFile(statPath, []byte("usage_usec nope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCgroupCPUStat(statPath); err == nil || !strings.Contains(err.Error(), "invalid usage_usec") {
+		t.Fatalf("expected invalid usage_usec error, got %v", err)
+	}
+
+	if _, err := readCgroupCPUStat(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("expected error for missing cpu.stat")
+	}
+}
+
+func TestReadSelfCgroupV2Path(t *testing.T) {
+	dir := scratch(t, "self-cgroup")
+	path := filepath.Join(dir, "cgroup")
+
+	if err := os.WriteFile(path, []byte("12:memory:/legacy\n0::/user.slice/test.scope\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSelfCgroupV2Path(path)
+	if err != nil || got != "/user.slice/test.scope" {
+		t.Fatalf("readSelfCgroupV2Path = %q, %v; want /user.slice/test.scope", got, err)
+	}
+
+	if err := os.WriteFile(path, []byte("1:cpu:/legacy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readSelfCgroupV2Path(path); err == nil {
+		t.Fatal("expected error when unified 0:: line is absent")
+	}
+}
+
+func TestCPUSourceFallbackOrder(t *testing.T) {
+	t.Run("perf_event_open_preferred", func(t *testing.T) {
+		log, err := os.CreateTemp(scratch(t, "order-perf"), "output")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		cgroupCalled := false
+		cmd := exec.Command("true")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		sampler, closer, err := startWithCPUSources(
+			cmd,
+			func(int) (*os.File, error) { return os.Open("/dev/zero") },
+			func() (*cgroupCPUHandle, error) {
+				cgroupCalled = true
+				return nil, errors.New("should not be called")
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closer.Close()
+		defer cmd.Wait()
+		if cgroupCalled {
+			t.Fatal("cgroup fallback called even though perf_event_open succeeded")
+		}
+		s, err := sampler(cmd.Process.Pid, log)
+		if err != nil || s.CPUSource != "kernel task-clock counter" {
+			t.Fatalf("got sample=%+v err=%v; want kernel task-clock counter", s, err)
+		}
+	})
+
+	t.Run("cgroup_v2_when_perf_denied", func(t *testing.T) {
+		root := scratch(t, "order-cgroup")
+		log, err := os.CreateTemp(root, "output")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+
+		cgDir := filepath.Join(root, "cg-child")
+		if err := os.MkdirAll(cgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(cgDir, "cpu.stat"), []byte("usage_usec 42000\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var attachedPID int
+		cmd := exec.Command("true")
+		cmd.Stdout = log
+		cmd.Stderr = log
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		sampler, closer, err := startWithCPUSources(
+			cmd,
+			func(int) (*os.File, error) { return nil, errors.New("counter denied") },
+			func() (*cgroupCPUHandle, error) {
+				return &cgroupCPUHandle{
+					dir: cgDir,
+					attach: func(pid int) error {
+						attachedPID = pid
+						return os.WriteFile(filepath.Join(cgDir, "cgroup.procs"), []byte(fmt.Sprint(pid)), 0o644)
+					},
+				}, nil
+			},
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
+		err, state := watchCommand(cmd, log, sources)
+		if err != nil || state.Unavailable != "" {
+			t.Fatalf("watchCommand = %v, %+v", err, state)
+		}
+		if attachedPID == 0 {
+			t.Fatal("cgroup attach was not called")
+		}
+		if state.previous.CPUSource != "cgroup v2 cpu.stat" || state.previous.CPUTimeMS != 42 {
+			t.Fatalf("got sample=%+v; want cpu_source='cgroup v2 cpu.stat' cpu_time_ms=42", state.previous)
+		}
+		body, _ := os.ReadFile(log.Name())
+		if !strings.Contains(string(body), "watchdog CPU source: cgroup v2 cpu.stat") {
+			t.Fatalf("missing cgroup cpu source in log: %s", body)
+		}
+		// Ensure closer cleans up the cgroup directory when empty.
+		os.Remove(filepath.Join(cgDir, "cpu.stat"))
+		os.Remove(filepath.Join(cgDir, "cgroup.procs"))
+		if err := closer.Close(); err != nil {
+			t.Fatalf("closer.Close() = %v", err)
+		}
+		if _, err := os.Stat(cgDir); !os.IsNotExist(err) {
+			t.Fatalf("cgroup dir %s still exists after Close: %v", cgDir, err)
+		}
+	})
+
+	t.Run("proc_fallback_when_both_unavailable", func(t *testing.T) {
+		log, err := os.CreateTemp(scratch(t, "order-proc"), "output")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer log.Close()
+		cmd := exec.Command("true")
+		cmd.Stdout = log
+		cmd.Stderr = log
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		sampler, closer, err := startWithCPUSources(
+			cmd,
+			func(int) (*os.File, error) { return nil, errors.New("counter denied") },
+			func() (*cgroupCPUHandle, error) { return nil, errors.New("cgroup denied") },
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if closer != nil {
+			defer closer.Close()
+		}
+		sources := &watchSources{Sample: sampler, Ticks: func() (<-chan time.Time, func()) { return nil, func() {} }}
+		err, state := watchCommand(cmd, log, sources)
+		if err != nil || state.Unavailable != "" {
+			t.Fatalf("watchCommand = %v, %+v", err, state)
+		}
+		if state.previous.CPUSource != "process accounting" {
+			t.Fatalf("got cpu_source=%q; want 'process accounting'", state.previous.CPUSource)
+		}
+	})
+}
+
+func TestCgroupV2DecreasingUsageErrors(t *testing.T) {
+	dir := scratch(t, "cgroup-decrease")
+	log, err := os.CreateTemp(dir, "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	statPath := filepath.Join(dir, "cpu.stat")
+	if err := os.WriteFile(statPath, []byte("usage_usec 5000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sampler := cgroupSampler(statPath)
+	s, err := sampler(0, log)
+	if err != nil || s.CPUTimeMS != 5 || s.CPUSource != "cgroup v2 cpu.stat" {
+		t.Fatalf("first sample = %+v, %v", s, err)
+	}
+	if err := os.WriteFile(statPath, []byte("usage_usec 4000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sampler(0, log); err == nil || !strings.Contains(err.Error(), "CPU accounting decreased") {
+		t.Fatalf("expected decreasing CPU accounting error, got %v", err)
+	}
+}

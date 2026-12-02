@@ -43,7 +43,7 @@ func openTaskClock(pid int) (*os.File, error) {
 	return os.NewFile(fd, "check task clock"), nil
 }
 func startAccountedCommand(cmd *exec.Cmd) (func(int, *os.File) (watchSample, error), io.Closer, error) {
-	return startWithTaskClock(cmd, openTaskClock)
+	return startWithCPUSources(cmd, openTaskClock, openCgroupV2)
 }
 
 type taskClockCloser struct {
@@ -61,7 +61,105 @@ func (c *taskClockCloser) Close() error {
 	return c.err
 }
 
+type cgroupCPUHandle struct {
+	dir    string
+	attach func(pid int) error
+}
+
+type cgroupCloser struct {
+	dir  string
+	once sync.Once
+	err  error
+}
+
+func (c *cgroupCloser) Close() error {
+	c.once.Do(func() {
+		if c.dir != "" {
+			c.err = os.Remove(c.dir)
+		}
+	})
+	return c.err
+}
+
+func openCgroupV2() (*cgroupCPUHandle, error) {
+	return openCgroupV2At("/proc/self/cgroup", "/sys/fs/cgroup")
+}
+
+func openCgroupV2At(procCgroupPath, cgroupRoot string) (*cgroupCPUHandle, error) {
+	relPath, err := readSelfCgroupV2Path(procCgroupPath)
+	if err != nil {
+		return nil, err
+	}
+	parentDir := filepath.Join(cgroupRoot, strings.TrimPrefix(relPath, "/"))
+	childDir, err := os.MkdirTemp(parentDir, "tillr-gate-*")
+	if err != nil {
+		return nil, fmt.Errorf("cgroup v2 mkdir: %w", err)
+	}
+	if _, err := readCgroupCPUStat(filepath.Join(childDir, "cpu.stat")); err != nil {
+		os.Remove(childDir)
+		return nil, err
+	}
+	procsPath := filepath.Join(childDir, "cgroup.procs")
+	f, err := os.OpenFile(procsPath, os.O_WRONLY, 0)
+	if err != nil {
+		os.Remove(childDir)
+		return nil, fmt.Errorf("cgroup v2 cgroup.procs: %w", err)
+	}
+	f.Close()
+	return &cgroupCPUHandle{
+		dir: childDir,
+		attach: func(pid int) error {
+			return os.WriteFile(procsPath, []byte(strconv.Itoa(pid)), 0)
+		},
+	}, nil
+}
+
+func readSelfCgroupV2Path(procCgroupPath string) (string, error) {
+	data, err := os.ReadFile(procCgroupPath)
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", procCgroupPath, err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "0::") {
+			return strings.TrimPrefix(line, "0::"), nil
+		}
+	}
+	return "", fmt.Errorf("cgroup v2 unified hierarchy not found in %s", procCgroupPath)
+}
+
+func readCgroupCPUStat(statPath string) (uint64, error) {
+	data, err := os.ReadFile(statPath)
+	if err != nil {
+		return 0, fmt.Errorf("cgroup v2 cpu.stat: %w", err)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "usage_usec" {
+			usec, err := strconv.ParseUint(fields[1], 10, 64)
+			if err != nil {
+				return 0, fmt.Errorf("cgroup v2 cpu.stat: invalid usage_usec %q: %w", fields[1], err)
+			}
+			return usec * 1000, nil
+		}
+	}
+	return 0, fmt.Errorf("cgroup v2 cpu.stat: missing usage_usec")
+}
+
+func cgroupSampler(statPath string) func(int, *os.File) (watchSample, error) {
+	return accountingContinuity(func(_ int, log *os.File) (watchSample, error) {
+		ns, err := readCgroupCPUStat(statPath)
+		reading, sampleErr := sampleOutput(log, ns, err)
+		reading.CPUSource = "cgroup v2 cpu.stat"
+		return reading, sampleErr
+	})
+}
+
 func startWithTaskClock(cmd *exec.Cmd, open func(int) (*os.File, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
+	return startWithCPUSources(cmd, open, nil)
+}
+
+func startWithCPUSources(cmd *exec.Cmd, open func(int) (*os.File, error), openCgroup func() (*cgroupCPUHandle, error)) (func(int, *os.File) (watchSample, error), io.Closer, error) {
 	type launch struct {
 		sample func(int, *os.File) (watchSample, error)
 		closer io.Closer
@@ -74,23 +172,42 @@ func startWithTaskClock(cmd *exec.Cmd, open func(int) (*os.File, error)) (func(i
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
 		counter, denied := open(syscall.Gettid())
+		var cg *cgroupCPUHandle
+		if denied != nil && openCgroup != nil {
+			if handle, err := openCgroup(); err == nil {
+				cg = handle
+			}
+		}
 		if err := cmd.Start(); err != nil {
 			if counter != nil {
 				counter.Close()
 			}
+			if cg != nil {
+				os.Remove(cg.dir)
+			}
 			ready <- launch{err: err}
 			return
 		}
-		if denied != nil {
-			if counter != nil {
-				counter.Close()
-			}
-			ready <- launch{sample: processSampler("/proc", cmd.Process.Pid, denied)}
+		if denied == nil {
+			closer := &taskClockCloser{counter: counter, released: make(chan struct{})}
+			ready <- launch{sample: clockSampler(counter, nil), closer: closer}
+			<-closer.released
 			return
 		}
-		closer := &taskClockCloser{counter: counter, released: make(chan struct{})}
-		ready <- launch{sample: clockSampler(counter, nil), closer: closer}
-		<-closer.released
+		if counter != nil {
+			counter.Close()
+		}
+		if cg != nil {
+			if attachErr := cg.attach(cmd.Process.Pid); attachErr == nil || processGone(attachErr) {
+				closer := &cgroupCloser{dir: cg.dir}
+				ready <- launch{sample: cgroupSampler(filepath.Join(cg.dir, "cpu.stat")), closer: closer}
+				return
+			} else {
+				os.Remove(cg.dir)
+				denied = fmt.Errorf("%v; cgroup v2 attach: %w", denied, attachErr)
+			}
+		}
+		ready <- launch{sample: processSampler("/proc", cmd.Process.Pid, denied)}
 	}()
 	result := <-ready
 	return result.sample, result.closer, result.err
