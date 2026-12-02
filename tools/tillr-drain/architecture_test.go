@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -39,7 +40,6 @@ var drainAllowlist = map[string]bool{
 	"blocked.go":                  true,
 	"blocked_repeat.go":           true,
 	"boundary.go":                 true,
-	"brief_ending.go":             true,
 	"build.go":                    true,
 	"build_readers.go":            true,
 	"build_restart.go":            true,
@@ -339,6 +339,15 @@ func TestArchitecture(t *testing.T) {
 
 	// 4. struct Loop field and mutex ceiling in tools/tillr-drain/drain/loop.go.
 	checkLoopCeiling(t)
+
+	// 5. Leaf packages cannot build or test parent drain/tillr-drain binaries without a declared go-test-edges.json edge.
+	edges := loadDrainEdges(t)
+	for _, pkg := range pkgs {
+		if pkg.ImportPath == drainModulePath || pkg.ImportPath == drainPkgPath {
+			continue
+		}
+		checkDrainLeafParentBuilds(t, pkg, edges)
+	}
 }
 
 func listDrainPackages(t *testing.T) []archListPackage {
@@ -590,4 +599,105 @@ func isSyncMutex(expr ast.Expr) bool {
 		return false
 	}
 	return sel.Sel.Name == "Mutex" || sel.Sel.Name == "RWMutex"
+}
+
+type drainGoTestEdge struct {
+	Builds []string `json:"builds"`
+}
+
+func loadDrainEdges(t *testing.T) map[string]drainGoTestEdge {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "gate", "go-test-edges.json"))
+	if err != nil {
+		t.Fatalf("reading tools/gate/go-test-edges.json: %v", err)
+	}
+	var edges map[string]drainGoTestEdge
+	if err := json.Unmarshal(raw, &edges); err != nil {
+		t.Fatalf("parsing tools/gate/go-test-edges.json: %v", err)
+	}
+	return edges
+}
+
+func checkDrainLeafParentBuilds(t *testing.T, pkg archListPackage, edges map[string]drainGoTestEdge) {
+	t.Helper()
+	if slices.Contains(edges[pkg.ImportPath].Builds, drainModulePath) || slices.Contains(edges[pkg.ImportPath].Builds, drainPkgPath) {
+		return
+	}
+	entries, err := os.ReadDir(pkg.Dir)
+	if err != nil {
+		t.Fatalf("reading %s: %v", pkg.Dir, err)
+	}
+	fset := token.NewFileSet()
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") {
+			continue
+		}
+		path := filepath.Join(pkg.Dir, entry.Name())
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", path, err)
+		}
+		srcBytes, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		src := string(srcBytes)
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || !isDrainExecGoBuildOrTest(call) {
+				return true
+			}
+			if drainCallTargetsParent(call, src) {
+				t.Errorf("D-GR47 violation: %s (%s) invokes go build/test on parent %s without a declared tools/gate/go-test-edges.json builds edge", pkg.ImportPath, entry.Name(), drainModulePath)
+			}
+			return true
+		})
+	}
+}
+
+func isDrainExecGoBuildOrTest(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	startIdx := 0
+	switch sel.Sel.Name {
+	case "Command":
+		startIdx = 0
+	case "CommandContext":
+		startIdx = 1
+	default:
+		return false
+	}
+	if len(call.Args) <= startIdx+1 {
+		return false
+	}
+	if lit, ok := call.Args[startIdx].(*ast.BasicLit); !ok || lit.Value != `"go"` {
+		return false
+	}
+	for _, arg := range call.Args[startIdx+1:] {
+		if lit, ok := arg.(*ast.BasicLit); ok && (lit.Value == `"build"` || lit.Value == `"test"`) {
+			return true
+		}
+	}
+	return false
+}
+
+func drainCallTargetsParent(call *ast.CallExpr, src string) bool {
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.BasicLit); ok {
+			val := strings.Trim(lit.Value, `"`)
+			if val == drainModulePath || val == drainPkgPath || val == "tillr-drain" || strings.Contains(val, "/tillr-drain") {
+				return true
+			}
+		}
+	}
+	hasDotTarget := false
+	for _, arg := range call.Args {
+		if lit, ok := arg.(*ast.BasicLit); ok && (lit.Value == `"."` || lit.Value == `"./..."`) {
+			hasDotTarget = true
+			break
+		}
+	}
+	return hasDotTarget && (strings.Contains(src, drainModulePath) || strings.Contains(src, `"tillr-drain"`))
 }

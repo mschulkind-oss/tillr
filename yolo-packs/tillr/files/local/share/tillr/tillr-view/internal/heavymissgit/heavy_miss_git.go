@@ -1,4 +1,4 @@
-package main
+package heavymissgit
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-func fullHeavySHA(s string) bool {
+func FullHeavySHA(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false
 	}
@@ -23,10 +23,10 @@ func fullHeavySHA(s string) bool {
 	return true
 }
 
-// heavyMissPaths reads only the two recorded commits, never the worktree's modules.
-func heavyMissPaths(ctx context.Context, root, before, after string) (paths, modules []string, err error) {
+// HeavyMissPaths reads only the two recorded commits, never the worktree's modules.
+func HeavyMissPaths(ctx context.Context, root, before, after string) (paths, modules []string, err error) {
 	for _, sha := range []string{before, after} {
-		if !fullHeavySHA(sha) {
+		if !FullHeavySHA(sha) {
 			return nil, nil, fmt.Errorf("heavy miss: invalid full commit SHA %q", sha)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-view/internal/heavymissgit"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -122,7 +123,7 @@ type heavyMissGate struct {
 func (g heavyMissGate) binds(l heavyMissLandingReceipt) bool {
 	return l.RunID != "" && l.VerdictID != "" &&
 		(g.Result == "pass" || g.Result == "pass-inherited") &&
-		fullHeavySHA(g.BaseSHA) && fullHeavySHA(g.TreeSHA) &&
+		heavymissgit.FullHeavySHA(g.BaseSHA) && heavymissgit.FullHeavySHA(g.TreeSHA) &&
 		(l.BaseSHA == "" || l.BaseSHA == g.BaseSHA) &&
 		(l.GatedTree == "" || l.GatedTree == g.TreeSHA)
 }
@@ -242,7 +243,7 @@ func heavyMissCreationLog(e event.Event, following []event.Event, prefix string,
 	if err := heavyMissDecode(log, &p); err != nil {
 		return p, 0, err
 	}
-	if p.FixerItem != *e.ObjectID || !fullHeavySHA(p.RedSHA) || !strings.HasPrefix(p.RedSHA, prefix) || len(p.CheckLogs) == 0 {
+	if p.FixerItem != *e.ObjectID || !heavymissgit.FullHeavySHA(p.RedSHA) || !strings.HasPrefix(p.RedSHA, prefix) || len(p.CheckLogs) == 0 {
 		return p, 0, nil
 	}
 	for id := range p.CheckLogs {
@@ -387,7 +388,7 @@ func heavyMissSubject(e event.Event, id string) bool {
 
 func heavyMissUnmatchedReason(w heavyMissWindow, l *heavyMissLanding, sha string, checks []string) string {
 	switch {
-	case !fullHeavySHA(sha):
+	case !heavymissgit.FullHeavySHA(sha):
 		return "not-full-sha"
 	case l == nil:
 		return "no-prior-landing"
@@ -452,7 +453,7 @@ func assembleHeavyMisses(ctx context.Context, snap snapshot, events []event.Even
 			if err := heavyMissDecode(e, &l); err != nil {
 				return report, err
 			}
-			if e.ObjectType == "item" && heavyMissSubject(e, l.ItemID) && l.LandingID != "" && l.Result == "landed" && fullHeavySHA(l.TrunkAfter) {
+			if e.ObjectType == "item" && heavyMissSubject(e, l.ItemID) && l.LandingID != "" && l.Result == "landed" && heavymissgit.FullHeavySHA(l.TrunkAfter) {
 				row := &heavyMissLanding{heavyMissLandingReceipt: l, EventSeq: e.Seq, At: e.At.UTC()}
 				if g := gates[pair{l.RunID, l.VerdictID}]; g.binds(l) {
 					row.GateEventSeq, row.GateResult = g.Seq, g.Result
@@ -531,7 +532,7 @@ func assembleHeavyMisses(ctx context.Context, snap snapshot, events []event.Even
 			sha, checks = p.Landing, p.Checks
 			ref.Result, ref.Reason = p.Result, p.Reason
 			stillRedCheck = p.stillRedCheck(distinctHeavyChecks(checks))
-			if p.Result == "reverted" && !p.StillRed && fullHeavySHA(p.Revert) {
+			if p.Result == "reverted" && !p.StillRed && heavymissgit.FullHeavySHA(p.Revert) {
 				ref.RevertSHA = p.Revert
 			}
 		default:
@@ -545,7 +546,7 @@ func assembleHeavyMisses(ctx context.Context, snap snapshot, events []event.Even
 			}
 			ref.FixerItem = p.FixerItem
 			if e.Kind == fixerDoneKind {
-				if fullHeavySHA(p.Green) {
+				if heavymissgit.FullHeavySHA(p.Green) {
 					ref.GreenSHA, ref.ProvedAt = p.Green, p.ProvedAt
 					for _, id := range distinctHeavyChecks(p.Passed) {
 						for c := range associations[p.FixerItem][id] {
@@ -603,7 +604,7 @@ func assembleHeavyMisses(ctx context.Context, snap snapshot, events []event.Even
 			continue
 		}
 		var err error
-		l.Paths, l.Modules, err = heavyMissPaths(ctx, root, l.TrunkBefore, l.TrunkAfter)
+		l.Paths, l.Modules, err = heavymissgit.HeavyMissPaths(ctx, root, l.TrunkBefore, l.TrunkAfter)
 		if err != nil {
 			l.PathsError = err.Error()
 			l.Modules = []string{"(unknown)"}

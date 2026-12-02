@@ -1,5 +1,5 @@
 // Architecture and invariants: docs/design/tillr-per-step-question-holds.md Section 5.3
-package main
+package roadmaporder
 
 import (
 	"path"
@@ -17,13 +17,13 @@ var (
 	roadmapExcluded       = []string{"What this page does not cover", "What this file does not cover"}
 )
 
-// roadmapDesignOrder is the ordered list of designs the mirrored roadmaps link outside their
+// RoadmapDesignOrder is the ordered list of designs the mirrored roadmaps link outside their
 // Icebox, in the order tillr-item's sync routes them (collectRoutedDesigns): each roadmap's
 // links in file order, first mention only, then the roadmaps interleaved one entry at a time.
 // scope names the selected roadmap files; nil means every `docs/**/roadmap.md`. This is the
 // view's own copy of that rule, because importing tillr-item's package would register its
 // tables in every store this program opens.
-func roadmapDesignOrder(docs []docshare.Document, scope []string) []string {
+func RoadmapDesignOrder(docs []docshare.Document, scope []string) []string {
 	byPath := make(map[string]docshare.Document, len(docs))
 	for _, d := range docs {
 		byPath[d.Path] = d

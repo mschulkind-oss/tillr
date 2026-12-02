@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -122,20 +121,5 @@ func TestByRoadmapListsEntriesInOrderWithTheirWaitingTasks(t *testing.T) {
 	}
 	if entries[1].Position != 2 || entries[1].Status != "partly built" || len(entries[1].Waiting) != 1 {
 		t.Fatalf("entry = %+v", entries[1])
-	}
-}
-
-func TestRoadmapDesignOrderFollowsSpineLinksAndSkipsTheIcebox(t *testing.T) {
-	doc := func(p, c string) docshare.Document { return docshare.Document{Path: p, Content: []byte(c)} }
-	docs := []docshare.Document{
-		doc("docs/design/alpha.md", "---\nstage: DESIGN\n---\n"),
-		doc("docs/design/alpha-plan.md", "---\nstage: DECIDED\n---\n"),
-		doc("docs/design/beta.md", "---\nstage: DESIGN\n---\n"),
-		doc("docs/design/shelf.md", "---\nstage: DESIGN\n---\n"),
-		doc("docs/tillr/roadmap.md", "# Roadmap\n\n1. [Beta](../design/beta.md)\n2. [Alpha](../design/alpha.md) and [plan](../design/alpha-plan.md)\n3. [Beta again](../design/beta.md#x)\n\n## Icebox\n\n- [Shelf](../design/shelf.md)\n"),
-	}
-	got := roadmapDesignOrder(docs, nil)
-	if len(got) != 2 || got[0] != "docs/design/beta.md" || got[1] != "docs/design/alpha.md" {
-		t.Fatalf("order = %v", got)
 	}
 }

@@ -33,6 +33,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
+	"github.com/mschulkind-oss/tillr-view/internal/frontmatter"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
@@ -1510,7 +1511,7 @@ type documentData struct {
 	Path string `json:"path"`
 	// Frontmatter is the document's metadata card, and null when the document opens with
 	// no frontmatter block — a state the pane names rather than drawing as five blanks.
-	Frontmatter *documentFrontmatter `json:"frontmatter"`
+	Frontmatter *frontmatter.DocumentFrontmatter `json:"frontmatter"`
 	// Anchor is the fragment of the item's body_ref — the section a reader is owed — and
 	// empty when body_ref names some other document than the one answered here. An anchor
 	// into a different file is a lie, and silence is the honest answer (design §8.3).
@@ -1627,7 +1628,7 @@ func (s *server) documentPayload(r *store.Reader, req *http.Request) (any, *apiF
 		LastDesigner:   designer,
 		ItemID:         id,
 		Path:           documentLinkPath(s.root, path),
-		Frontmatter:    parseFrontmatter(string(raw)),
+		Frontmatter:    frontmatter.ParseFrontmatter(string(raw)),
 		Anchor:         documentAnchor(s.root, it.BodyRef, it.DesignDoc),
 		OpenQuestions:  openQuestionCount(answer),
 		QuestionsState: answer.State,

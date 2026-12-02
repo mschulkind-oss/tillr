@@ -10,6 +10,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/rollup"
+	"github.com/mschulkind-oss/tillr-view/internal/roadmaporder"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -69,7 +70,7 @@ func readRoadmapEntries(root string, r *store.Reader, source vantage.QuestionSou
 	if err != nil {
 		return nil, err
 	}
-	return buildRoadmap(roadmapDesignOrder(docs, scope), rollups), nil
+	return buildRoadmap(roadmaporder.RoadmapDesignOrder(docs, scope), rollups), nil
 }
 
 func (s *server) roadmapPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {

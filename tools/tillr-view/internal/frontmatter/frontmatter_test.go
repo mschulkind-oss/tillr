@@ -1,4 +1,4 @@
-package main
+package frontmatter
 
 import "testing"
 
@@ -10,7 +10,7 @@ func TestParseFrontmatterReadsTheMetadataCard(t *testing.T) {
 	cases := []struct {
 		name     string
 		document string
-		want     *documentFrontmatter
+		want     *DocumentFrontmatter
 	}{
 		{
 			name: "the five keys, quoted and bare, with the blocks around them ignored",
@@ -23,7 +23,7 @@ func TestParseFrontmatterReadsTheMetadataCard(t *testing.T) {
 				"tags:\n  - tillr\n  - board\n" +
 				"depends-on:\n  other: 1\n" +
 				"---\n\n# A design\n",
-			want: &documentFrontmatter{
+			want: &DocumentFrontmatter{
 				Title:   "A design worth reading",
 				Status:  "in-review",
 				Stage:   "DECIDED",
@@ -44,32 +44,32 @@ func TestParseFrontmatterReadsTheMetadataCard(t *testing.T) {
 		{
 			name:     "a block carrying none of the five keys",
 			document: "---\ntags:\n  - tillr\n---\n\n# A design\n",
-			want:     &documentFrontmatter{},
+			want:     &DocumentFrontmatter{},
 		},
 		{
 			name:     "a key with nothing after the colon states no value",
 			document: "---\ntitle:\nstage: DESIGN\n---\n",
-			want:     &documentFrontmatter{Stage: "DESIGN"},
+			want:     &DocumentFrontmatter{Stage: "DESIGN"},
 		},
 		{
 			name:     "a quoted hash is text, an unquoted one starts a comment",
 			document: "---\ntitle: \"a # b\"\nstatus: accepted # ruled\n---\n",
-			want:     &documentFrontmatter{Title: "a # b", Status: "accepted"},
+			want:     &DocumentFrontmatter{Title: "a # b", Status: "accepted"},
 		},
 		{
 			name:     "an indented key belongs to a nested block",
 			document: "---\n  title: nested\nsingle: 'quoted'\n---\n",
-			want:     &documentFrontmatter{},
+			want:     &DocumentFrontmatter{},
 		},
 		{
 			name:     "a carriage return is not part of the value",
 			document: "---\r\ntitle: A design\r\nstage: DESIGN\r\n---\r\n",
-			want:     &documentFrontmatter{Title: "A design", Stage: "DESIGN"},
+			want:     &DocumentFrontmatter{Title: "A design", Stage: "DESIGN"},
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := parseFrontmatter(c.document)
+			got := ParseFrontmatter(c.document)
 			if c.want == nil {
 				if got != nil {
 					t.Fatalf("answered %+v, want nil (no metadata block)", *got)

@@ -1,4 +1,4 @@
-package main
+package heavymissgit
 
 import (
 	"context"
@@ -71,8 +71,8 @@ func TestFullHeavySHA(t *testing.T) {
 		{strings.Repeat("g", 40), false},
 		{strings.Repeat("a", 40) + "\n", false},
 	} {
-		if got := fullHeavySHA(test.sha); got != test.want {
-			t.Errorf("fullHeavySHA(%q) = %v, want %v", test.sha, got, test.want)
+		if got := FullHeavySHA(test.sha); got != test.want {
+			t.Errorf("FullHeavySHA(%q) = %v, want %v", test.sha, got, test.want)
 		}
 	}
 }
@@ -109,7 +109,7 @@ func TestHeavyMissPathsHistoricalModules(t *testing.T) {
 	heavyMissTestWrite(t, root, "go.mod", "module misleading\n")
 	heavyMissTestGit(t, root, "config", "diff.relative", "true")
 	heavyMissTestGit(t, root, "config", "diff.external", "/must-not-run")
-	paths, modules, err := heavyMissPaths(context.Background(), filepath.Join(root, "tools/alpha"), before, after)
+	paths, modules, err := HeavyMissPaths(context.Background(), filepath.Join(root, "tools/alpha"), before, after)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,11 +136,11 @@ func TestHeavyMissPathsRootEmptyAndInvalidEndpoints(t *testing.T) {
 			before := heavyMissTestCommit(t, root)
 			heavyMissTestWrite(t, root, "a space\nfile.go", "new\n")
 			after := heavyMissTestCommit(t, root)
-			paths, modules, err := heavyMissPaths(context.Background(), root, before, after)
+			paths, modules, err := HeavyMissPaths(context.Background(), root, before, after)
 			if err != nil || !reflect.DeepEqual(paths, []string{"a space\nfile.go"}) || !reflect.DeepEqual(modules, []string{"."}) {
 				t.Fatalf("root result: %q %q %v", paths, modules, err)
 			}
-			paths, modules, err = heavyMissPaths(context.Background(), root, after, after)
+			paths, modules, err = HeavyMissPaths(context.Background(), root, after, after)
 			if err != nil || paths == nil || modules == nil || len(paths) != 0 || len(modules) != 0 {
 				t.Fatalf("empty result: %#v %#v %v", paths, modules, err)
 			}
@@ -148,18 +148,18 @@ func TestHeavyMissPathsRootEmptyAndInvalidEndpoints(t *testing.T) {
 			tag := heavyMissTestGit(t, root, "rev-parse", "fixture-tag")
 			blob := heavyMissTestGit(t, root, "rev-parse", "HEAD:go.mod")
 			for _, invalid := range []string{"HEAD", after[:12], strings.ToUpper(after), strings.Repeat("0", len(after)), tag, blob} {
-				if _, _, err := heavyMissPaths(context.Background(), root, invalid, after); err == nil {
+				if _, _, err := HeavyMissPaths(context.Background(), root, invalid, after); err == nil {
 					t.Errorf("accepted invalid endpoint %q", invalid)
 				}
 			}
 			if format == "sha256" {
-				if _, _, err := heavyMissPaths(context.Background(), root, after[:40], after); err == nil {
+				if _, _, err := HeavyMissPaths(context.Background(), root, after[:40], after); err == nil {
 					t.Error("accepted a 40-character abbreviation of a SHA-256 object")
 				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if _, _, err := heavyMissPaths(ctx, root, before, after); err == nil {
+			if _, _, err := HeavyMissPaths(ctx, root, before, after); err == nil {
 				t.Error("accepted canceled context")
 			}
 		})
@@ -187,7 +187,7 @@ func TestHeavyMissPathsDoesNotLazyFetchMissingTrees(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, ".git/objects", tree[:2], tree[2:])); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := heavyMissPaths(context.Background(), root, before, after); err == nil {
+	if _, _, err := HeavyMissPaths(context.Background(), root, before, after); err == nil {
 		t.Fatal("accepted a missing historical tree")
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -213,7 +213,7 @@ func TestHeavyMissPathsIgnoresReplacementObjects(t *testing.T) {
 	heavyMissTestWrite(t, root, "replacement.txt", "replacement\n")
 	replacement := heavyMissTestCommit(t, root)
 	heavyMissTestGit(t, root, "replace", after, replacement)
-	paths, modules, err := heavyMissPaths(context.Background(), root, before, after)
+	paths, modules, err := HeavyMissPaths(context.Background(), root, before, after)
 	if err != nil || !reflect.DeepEqual(paths, []string{"original.txt"}) || !reflect.DeepEqual(modules, []string{"(non-module)"}) {
 		t.Fatalf("replacement changed report: %q %q %v", paths, modules, err)
 	}

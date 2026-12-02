@@ -1,13 +1,13 @@
-package main
+package frontmatter
 
 import "strings"
 
-// documentFrontmatter is the metadata a design document's frontmatter declares, as the
+// DocumentFrontmatter is the metadata a design document's frontmatter declares, as the
 // item pane's card shows it: the one glance that separates a draft from a ruling
 // (design §8.1). Every key is optional because the repository's documents do not all
 // carry all five — a document with no `stage:` is a draft, and a card that printed an
 // empty stage would be a value the document never stated.
-type documentFrontmatter struct {
+type DocumentFrontmatter struct {
 	Title   string `json:"title,omitempty"`
 	Status  string `json:"status,omitempty"`
 	Stage   string `json:"stage,omitempty"`
@@ -15,7 +15,7 @@ type documentFrontmatter struct {
 	Updated string `json:"updated,omitempty"`
 }
 
-// parseFrontmatter reads the metadata block a document opens with, or answers nil when the
+// ParseFrontmatter reads the metadata block a document opens with, or answers nil when the
 // document opens with no block at all — which is a different answer from a block that
 // carries none of these five keys, and the pane renders the two differently.
 //
@@ -24,7 +24,7 @@ type documentFrontmatter struct {
 // shape every design document in this repository writes, and it ignores everything that
 // is not one: a nested block (`tags:`, `depends-on:`), a list item, a comment, a blank
 // line. A nested block is not a glance, and the card is a glance.
-func parseFrontmatter(document string) *documentFrontmatter {
+func ParseFrontmatter(document string) *DocumentFrontmatter {
 	lines := strings.Split(document, "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
 		return nil
@@ -42,7 +42,7 @@ func parseFrontmatter(document string) *documentFrontmatter {
 		// invent a card out of prose.
 		return nil
 	}
-	out := &documentFrontmatter{}
+	out := &DocumentFrontmatter{}
 	fields := map[string]*string{
 		"title":   &out.Title,
 		"status":  &out.Status,
