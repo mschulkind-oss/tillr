@@ -304,10 +304,12 @@ func TestHeavyRestartMidBisectionReusesFinishedReplays(t *testing.T) {
 			}
 		}
 		result := "pass"
+		detail := ""
 		if red[sha] {
 			result = "fail"
+			detail = "unit_test.go:1: unit failed"
 		}
-		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}}}, nil
+		return []HeavyCheck{{CheckID: "unit", Result: result, Detail: detail, Reads: []string{"value"}}}, nil
 	}}
 	dir, err := heavyDirectory(context.Background(), root)
 	if err != nil {

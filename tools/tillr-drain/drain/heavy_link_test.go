@@ -354,7 +354,8 @@ func TestHeavyProofSingleRedCommitLinksOpenItemInsteadOfFilingFixer(t *testing.T
 
 func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testing.T) {
 	const (
-		testName    = "TestTreeDeclarationReadingGoModuleReadsInRepoDependencies"
+		checkAlpha  = "go-test:tools/tillr-gate:.:TestAlpha"
+		checkBeta   = "go-test:tools/tillr-gate:.:TestBeta"
 		failureLine = "tree_checks_test.go:456: go-test-tillr-cli.json: missing Go dependencies in reads"
 	)
 	ctx := context.Background()
@@ -378,39 +379,38 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	}
 
 	logDir := scratchUnderDurable(t)
-	logGate := filepath.Join(logDir, "go-test-gate.log")
-	logTree := filepath.Join(logDir, "tree-checks-test.log")
-	body := "--- FAIL: " + testName + " (0.01s)\n    " + failureLine + "\nFAIL\n"
-	if err := os.WriteFile(logGate, []byte(body), 0o644); err != nil {
+	logAlpha := filepath.Join(logDir, "alpha.log")
+	logBeta := filepath.Join(logDir, "beta.log")
+	if err := os.WriteFile(logAlpha, []byte("--- FAIL: TestAlpha (0.01s)\n    "+failureLine+"\nFAIL\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(logTree, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(logBeta, []byte("--- FAIL: TestBeta (0.01s)\n    "+failureLine+"\nFAIL\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// go-test-gate turns red at first; tree-checks-test turns red at second.
+	// checkAlpha turns red at first; checkBeta turns red at second.
 	steps := heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		value, err := os.ReadFile(filepath.Join(dir, "value"))
 		if err != nil {
 			return nil, err
 		}
 		v := string(value)
-		gateRes, treeRes := "pass", "pass"
+		alphaRes, betaRes := "pass", "pass"
 		if v == "first" || v == "second" {
-			gateRes = "fail"
+			alphaRes = "fail"
 		}
 		if v == "second" {
-			treeRes = "fail"
+			betaRes = "fail"
 		}
 		switch only {
-		case "go-test-gate":
-			return []HeavyCheck{{CheckID: "go-test-gate", Result: gateRes, Reads: []string{"value"}, LogPath: logGate}}, nil
-		case "tree-checks-test":
-			return []HeavyCheck{{CheckID: "tree-checks-test", Result: treeRes, Reads: []string{"value"}, LogPath: logTree}}, nil
+		case checkAlpha:
+			return []HeavyCheck{{CheckID: checkAlpha, Result: alphaRes, Reads: []string{"value"}, LogPath: logAlpha}}, nil
+		case checkBeta:
+			return []HeavyCheck{{CheckID: checkBeta, Result: betaRes, Reads: []string{"value"}, LogPath: logBeta}}, nil
 		default:
 			return []HeavyCheck{
-				{CheckID: "go-test-gate", Result: gateRes, Reads: []string{"value"}, LogPath: logGate},
-				{CheckID: "tree-checks-test", Result: treeRes, Reads: []string{"value"}, LogPath: logTree},
+				{CheckID: checkAlpha, Result: alphaRes, Reads: []string{"value"}, LogPath: logAlpha},
+				{CheckID: checkBeta, Result: betaRes, Reads: []string{"value"}, LogPath: logBeta},
 			}, nil
 		}
 	}}
@@ -433,8 +433,8 @@ func TestHeavyProofCoalescesTwoChecksWithSameFailingTestAndFailureLine(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(criteria, "go-test-gate") || !strings.Contains(criteria, "tree-checks-test") {
-		t.Fatalf("fixer criteria=%q, want both go-test-gate and tree-checks-test", criteria)
+	if !strings.Contains(criteria, checkAlpha) || !strings.Contains(criteria, checkBeta) {
+		t.Fatalf("fixer criteria=%q, want both %s and %s", criteria, checkAlpha, checkBeta)
 	}
 }
 

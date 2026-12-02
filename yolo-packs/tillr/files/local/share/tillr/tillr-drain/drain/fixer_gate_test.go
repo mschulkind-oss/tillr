@@ -470,7 +470,7 @@ func TestSettleFixerGateTargetedFirstAndFailFast(t *testing.T) {
 	t.Run("stops on first Fail and skips remaining Phase 1 and Phase 2", func(t *testing.T) {
 		f, l := passFixture(t)
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
-		fixerID, err := l.fileTrunkFixer(ctx, base, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{broad, narrow, leaf}, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}}, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -525,7 +525,7 @@ func TestSettleFixerGateTargetedFirstAndFailFast(t *testing.T) {
 	t.Run("stops on first Unavailable and records gateFault", func(t *testing.T) {
 		f, l := passFixture(t)
 		base := runGit(t, f.root, "rev-parse", TrunkRef)
-		fixerID, err := l.fileTrunkFixer(ctx, base, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}})
+		fixerID, err := l.fileSingleScopedFixer(ctx, TrunkFixerID(base), "", base, []string{broad, narrow, leaf}, []string{broad, narrow, leaf}, GateOutcome{SuspectPaths: []string{"tools/tillr-drain/drain/fixer_gate.go"}}, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

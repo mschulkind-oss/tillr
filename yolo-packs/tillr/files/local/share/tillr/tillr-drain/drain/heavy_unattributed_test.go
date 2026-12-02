@@ -29,10 +29,12 @@ func tipRedAttributionErrors(base string) func(context.Context, string, string) 
 			return nil, err
 		}
 		result := "fail"
+		detail := "unit_test.go:1: value mismatch"
 		if head == base {
 			result = "pass"
+			detail = ""
 		}
-		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}}}, nil
+		return []HeavyCheck{{CheckID: "unit", Result: result, Detail: detail, Reads: []string{"value"}}}, nil
 	}
 }
 

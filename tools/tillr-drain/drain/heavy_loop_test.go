@@ -109,10 +109,12 @@ func TestHeavyFilesOneFixerAgainstTheTip(t *testing.T) {
 	steps := heavyTestSteps{judge: func(_ context.Context, dir, only string) ([]HeavyCheck, error) {
 		value, err := os.ReadFile(filepath.Join(dir, "value"))
 		result := "pass"
+		detail := ""
 		if string(value) != "good" {
 			result = "fail"
+			detail = "unit_test.go:1: value mismatch"
 		}
-		return []HeavyCheck{{CheckID: "unit", Result: result, Reads: []string{"value"}}}, err
+		return []HeavyCheck{{CheckID: "unit", Result: result, Detail: detail, Reads: []string{"value"}}}, err
 	}}
 	l := &Loop{gatePolicy: GatePolicy{LandingStrategy: "after-merge"}, cfg: LoopConfig{Root: root, Store: s.Path(), LaneRoot: scratchUnderDurable(t), Steps: steps, Now: time.Now, Report: io.Discard}}
 	if err := l.startHeavy(context.Background(), tip); err != nil {

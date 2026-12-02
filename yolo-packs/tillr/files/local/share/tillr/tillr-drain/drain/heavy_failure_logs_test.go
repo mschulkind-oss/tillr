@@ -58,25 +58,35 @@ func TestHeavyFailureEventsKeepMatchingCheckOutput(t *testing.T) {
 				t.Fatal(err)
 			}
 			payloads := h.query(`SELECT payload FROM events WHERE kind=?`, kind)
-			if len(payloads) != 1 {
-				t.Fatalf("wanted one %s event, got %v\n%s", kind, payloads, h.report.String())
+			wantPayloads := len(bodies)
+			if autoRevert {
+				wantPayloads = 1
 			}
-			var record struct {
-				Checks    []string          `json:"checks"`
-				CheckLogs map[string]string `json:"check_logs"`
-				Result    string            `json:"result"`
+			if len(payloads) != wantPayloads {
+				t.Fatalf("wanted %d %s event(s), got %v\n%s", wantPayloads, kind, payloads, h.report.String())
 			}
-			if err := json.Unmarshal([]byte(payloads[0]), &record); err != nil {
-				t.Fatal(err)
+			mergedLogs := map[string]string{}
+			for _, p := range payloads {
+				var record struct {
+					Checks    []string          `json:"checks"`
+					CheckLogs map[string]string `json:"check_logs"`
+					Result    string            `json:"result"`
+				}
+				if err := json.Unmarshal([]byte(p), &record); err != nil {
+					t.Fatal(err)
+				}
+				if autoRevert && (record.Result != "reverted" || strings.Join(record.Checks, ",") != "unit/TestAlpha,unit/TestBeta") {
+					t.Fatalf("wrong revert receipt: %s", p)
+				}
+				for id, path := range record.CheckLogs {
+					mergedLogs[id] = path
+				}
 			}
-			if autoRevert && (record.Result != "reverted" || strings.Join(record.Checks, ",") != "unit/TestAlpha,unit/TestBeta") {
-				t.Fatalf("wrong revert receipt: %s", payloads[0])
-			}
-			if len(record.CheckLogs) != len(bodies) {
-				t.Fatalf("wrong check logs: %s", payloads[0])
+			if len(mergedLogs) != len(bodies) {
+				t.Fatalf("wrong check logs: %v (payloads=%v)", mergedLogs, payloads)
 			}
 			for id, want := range bodies {
-				got, err := os.ReadFile(record.CheckLogs[id])
+				got, err := os.ReadFile(mergedLogs[id])
 				if err != nil || string(got) != want {
 					t.Fatalf("%s kept %q, want %q (%v)", id, got, want, err)
 				}

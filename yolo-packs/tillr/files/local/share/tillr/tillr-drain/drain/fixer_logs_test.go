@@ -396,27 +396,31 @@ exit 1
 }
 
 func TestAttachingSecondCheckPreservesBothChecksLogsInFixerBrief(t *testing.T) {
+	const (
+		checkA = "go-test:tools/tillr-drain:./drain:TestAlpha"
+		checkB = "go-test:tools/tillr-drain:./drain:TestBeta"
+	)
 	f, l := passFixture(t, "item-a")
 	sha1 := runGit(t, f.root, "rev-parse", TrunkRef)
 	logA := filepath.Join(t.TempDir(), "check-a.log")
 	logB := filepath.Join(t.TempDir(), "check-b.log")
-	if err := os.WriteFile(logA, []byte("--- FAIL: TestAlpha (0.01s)\n    alpha_test.go:12: alpha broken\nFAIL\n"), 0o644); err != nil {
+	if err := os.WriteFile(logA, []byte("--- FAIL: TestAlpha (0.01s)\n    helper_test.go:12: alpha broken\nFAIL\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(logB, []byte("--- FAIL: TestBeta (0.01s)\n    beta_test.go:34: beta broken\nFAIL\n"), 0o644); err != nil {
+	if err := os.WriteFile(logB, []byte("--- FAIL: TestBeta (0.01s)\n    helper_test.go:12: alpha broken\nFAIL\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	fixerID, err := l.fileTrunkFixerNoted(context.Background(), sha1, []string{"check-a"}, GateOutcome{
-		CheckWatches: map[string][]string{"check-a": {"a.txt"}},
-		CheckLogs:    map[string]string{"check-a": logA},
+	fixerID, err := l.fileTrunkFixerNoted(context.Background(), sha1, []string{checkA}, GateOutcome{
+		CheckWatches: map[string][]string{checkA: {"a.txt"}},
+		CheckLogs:    map[string]string{checkA: logA},
 	}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	sha2 := strings.Repeat("b", 40)
-	attachedID, err := l.fileTrunkFixerNoted(context.Background(), sha2, []string{"check-a", "check-b"}, GateOutcome{
-		CheckWatches: map[string][]string{"check-a": {"a.txt"}, "check-b": {"b.txt"}},
-		CheckLogs:    map[string]string{"check-b": logB},
+	attachedID, err := l.fileTrunkFixerNoted(context.Background(), sha2, []string{checkA, checkB}, GateOutcome{
+		CheckWatches: map[string][]string{checkA: {"a.txt"}, checkB: {"b.txt"}},
+		CheckLogs:    map[string]string{checkA: logA, checkB: logB},
 	}, "")
 	if err != nil || attachedID != fixerID {
 		t.Fatalf("attachedID = %q (want %q), err = %v", attachedID, fixerID, err)
@@ -425,11 +429,10 @@ func TestAttachingSecondCheckPreservesBothChecksLogsInFixerBrief(t *testing.T) {
 	_, _, brief := stageTrunkFixerForTest(t, f.root, f.laneRoot, f.storePath, fixerID, sha1, "run-"+fixerID+"-a1")
 	for _, want := range []string{
 		"TestAlpha",
-		"alpha_test.go:12: alpha broken",
 		"TestBeta",
-		"beta_test.go:34: beta broken",
-		"- `check-a`: ",
-		"- `check-b`: ",
+		"helper_test.go:12: alpha broken",
+		"- `" + checkA + "`: ",
+		"- `" + checkB + "`: ",
 	} {
 		if !strings.Contains(brief, want) {
 			t.Fatalf("attached fixer brief lacks %q:\n%s", want, brief)
