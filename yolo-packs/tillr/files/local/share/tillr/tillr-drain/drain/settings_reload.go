@@ -27,6 +27,13 @@ func (l *Loop) commentsSettings() *settings.Comments {
 	return l.cfg.Comments
 }
 
+func (l *Loop) mechanicSettings() *settings.MechanicSettings {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	m := l.cfg.PostLanding.Mechanic
+	return &m
+}
+
 func (l *Loop) vantageSettings() (string, string) {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()

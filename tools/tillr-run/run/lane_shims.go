@@ -121,7 +121,7 @@ func InstallLaneShims(spec LaneShimSpec, env []string) ([]string, error) {
 	var cfg bytes.Buffer
 	cfg.WriteString("# tillr-run wrote this read-only file: boundary paths the lane shims trust.\n")
 	for _, p := range pins {
-		if p.val == "" {
+		if p.val == "" && p.key != "TILLR_SEAT" {
 			continue
 		}
 		cfg.WriteString("export " + p.key + "=" + shellQuote(p.val) + "\n")

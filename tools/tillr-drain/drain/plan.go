@@ -43,6 +43,8 @@ import (
 type Pass struct {
 	// Comments is the repository's shared settings, not a caller-supplied pass field.
 	Comments *settings.Comments `json:"-"`
+	// Mechanic is the repository's [mechanic] settings, not a caller-supplied pass field.
+	Mechanic *settings.MechanicSettings `json:"-"`
 	// Operator examination considers one item's next step while still reading
 	// every existing lane reservation and readiness dependency. It must not
 	// allocate free lanes to sibling plans that this command will not execute.
@@ -942,6 +944,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	var obstacleHolds map[string]obstacles.Hold
 	var releasedObstacles map[string]string
 	var initialActiveOrdinary map[string]string
+	var initialActiveMechanic map[string]string
 	var initialActiveExcl, initialExclBusy []exclusiveBlocker
 	exclByID := exclusiveByIDFromRows(items)
 	if err := readTx(func(r *store.Reader) error {
@@ -960,7 +963,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 	}
 	if err := readTx(func(r *store.Reader) error {
 		var err error
-		initialActiveOrdinary, err = collectActiveOrdinaryAgents(r, at, works, designHistory, expressByIDFromRows(items))
+		initialActiveOrdinary, initialActiveMechanic, err = collectActiveAgentPools(r, at, works, designHistory, expressByIDFromRows(items))
 		if err != nil {
 			return err
 		}
@@ -989,6 +992,10 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 		maskedWorkers = details.maskedWorkers
 	}
 	runningAgentLimit := ordinaryLaneCount(*tick.AvailableLanes)
+	mechanicMaxConcurrent := int(settings.DefaultMechanicSettings().MaxConcurrent)
+	if tick.Mechanic != nil && tick.Mechanic.MaxConcurrent > 0 {
+		mechanicMaxConcurrent = int(tick.Mechanic.MaxConcurrent)
+	}
 	released := map[string]bool{}
 	ignoredCycleHolders := map[string]map[string]bool{}
 	cycleWinnerReason := map[string]string{}
@@ -1025,6 +1032,7 @@ func planWithDetailsWith(readTx func(func(*store.Reader) error) error, singleRea
 			obstacleHolds: obstacleHolds, releasedObstacles: releasedObstacles, questions: questions,
 			waits: waits, escalated: escalated, maskedWorkers: maskedWorkers,
 			at: at, assigned: map[string]bool{}, runningAgentLimit: runningAgentLimit, activeOrdinaryAgents: maps.Clone(initialActiveOrdinary),
+			mechanicMaxConcurrent: mechanicMaxConcurrent, activeMechanicAgents: maps.Clone(initialActiveMechanic),
 			exclusiveByID: exclByID, activeExclusiveList: slices.Clone(initialActiveExcl), exclusiveBusyList: slices.Clone(initialExclBusy),
 			fixerOpen: trunkFixerOpen(items, def), unproved: unproved,
 			designHistory: designHistory, inputs: inputs, inputDecisions: inputDecisions, inputDecisionsLoaded: inputDecisionsLoaded, inputDecisionReader: singleReader, readTx: readTx, works: works, attempts: attempts, nodeCounts: nodeCounts, requests: requests,
@@ -1525,8 +1533,9 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 					exclReason, exclDeferred = p.exclusiveStartHold(item.ItemID, item.Exclusive)
 				}
 				var lane string
-				slotOpen := exclReason == "" && p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey)
-				limitFull := exclReason == "" && !slotOpen && p.runningAgentLimit > 0
+				isMechanic := isMechanicDecision(decision, item)
+				slotOpen := exclReason == "" && p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
+				limitFull := exclReason == "" && !slotOpen && (isMechanic || p.runningAgentLimit > 0)
 				wtBound, wtMover := false, ""
 				if slotOpen && !isCommand {
 					wtBound, wtMover = p.worktreeBoundReached(item.ItemID)
@@ -1553,7 +1562,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 						decision.DeferredBy = wtMover
 					} else if limitFull {
 						decision.Action, decision.Reason, decision.To = ActionHold, ReasonAgentLimit, ""
-						decision.DeferredBy = activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 					} else {
 						decision.Action, decision.Reason, decision.To = ActionHold, ReasonNoLane, ""
 					}
@@ -1567,7 +1576,7 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 							p.plannedNewWorktrees++
 						}
 						p.assigned[lane] = true
-						p.claimOrdinaryAgentSlot(item.Express, isCommand, lane, runKey)
+						p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
 						p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 					}
 				}
@@ -1644,17 +1653,18 @@ func (p *planner) planItems(items []itemRow, edges map[string][]itemEdge, faults
 				if decision.RunRequest != nil && decision.RunRequest.RunID != "" {
 					runKey = decision.RunRequest.RunID
 				}
-				if !p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey) {
+				isMechanic := isMechanicDecision(decision, item)
+				if !p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey) {
 					decision.From, decision.To = "candidate", ""
-					if p.runningAgentLimit > 0 {
+					if isMechanic || p.runningAgentLimit > 0 {
 						decision.Action, decision.Reason = ActionHold, ReasonAgentLimit
-						decision.DeferredBy = activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+						decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 					} else {
 						decision.Action, decision.Reason = ActionHold, ReasonNoLane
 					}
 					identifyDecision(&decision)
 				} else {
-					p.claimOrdinaryAgentSlot(item.Express, isCommand, decision.LaneID, runKey)
+					p.claimAgentSlot(item.Express, isMechanic, isCommand, decision.LaneID, runKey)
 				}
 			}
 			if depHold && !decision.WorkflowRelease {
@@ -2152,19 +2162,21 @@ type planner struct {
 	releasedObstacles map[string]string
 	// questions answers what each item's design document still asks. It is the planner's
 	// only read outside the store, and it is nil-safe: a nil source answers "unknown".
-	questions            QuestionSource
-	at                   time.Time
-	dispatched           int
-	assigned             map[string]bool
-	runningAgentLimit    int
-	exclusiveByID        map[string]bool
-	activeExclusiveList  []exclusiveBlocker
-	exclusiveBusyList    []exclusiveBlocker
-	exclusiveBarrier     string
-	activeOrdinaryAgents map[string]string
-	plannedNewWorktrees  int
-	pausedBlocked        map[string]bool
-	pausedReserved       map[string]string
+	questions             QuestionSource
+	at                    time.Time
+	dispatched            int
+	assigned              map[string]bool
+	runningAgentLimit     int
+	exclusiveByID         map[string]bool
+	activeExclusiveList   []exclusiveBlocker
+	exclusiveBusyList     []exclusiveBlocker
+	exclusiveBarrier      string
+	activeOrdinaryAgents  map[string]string
+	mechanicMaxConcurrent int
+	activeMechanicAgents  map[string]string
+	plannedNewWorktrees   int
+	pausedBlocked         map[string]bool
+	pausedReserved        map[string]string
 	// laneShort records that some item asked this plan for a free lane and got none.
 	laneShort bool
 	// forks includes live leases and unfinished examinations, then adds this plan's
@@ -2480,9 +2492,10 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			break
 		}
 		isCommand := item.Command != nil
+		isMechanic := isMechanicDecision(decision, item)
 		runKey := attemptRunID(item.ItemID, p.nextAttempt(item.ItemID))
-		slotOpen := p.ordinaryAgentSlotOpen(item.Express, isCommand, runKey)
-		limitFull := !slotOpen && p.runningAgentLimit > 0
+		slotOpen := p.agentSlotOpen(item.Express, isMechanic, isCommand, runKey)
+		limitFull := !slotOpen && (isMechanic || p.runningAgentLimit > 0)
 		if slotOpen && !isCommand {
 			if wtBound, wtMover := p.worktreeBoundReached(item.ItemID); wtBound {
 				decision.Action, decision.Reason = ActionHold, ReasonWorktreeBound
@@ -2502,7 +2515,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 			if !ok {
 				if ownLaneFree && limitFull {
 					decision.Action, decision.Reason = ActionHold, ReasonAgentLimit
-					decision.DeferredBy = activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+					decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 				} else {
 					decision.Action, decision.Reason = ActionHold, ReasonNoLane
 				}
@@ -2544,7 +2557,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if !ok {
 			if limitFull {
 				decision.Action, decision.Reason = ActionHold, ReasonAgentLimit
-				decision.DeferredBy = activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+				decision.DeferredBy = p.agentSlotDeferredBy(isMechanic)
 			} else {
 				decision.Action, decision.Reason = ActionHold, ReasonNoLane
 			}
@@ -2557,7 +2570,7 @@ func (p *planner) decide(item itemRow, edges []itemEdge) Decision {
 		if p.captureStart == nil && p.needsNewWorktree(item.ItemID) {
 			p.plannedNewWorktrees++
 		}
-		p.claimOrdinaryAgentSlot(item.Express, isCommand, lane, runKey)
+		p.claimAgentSlot(item.Express, isMechanic, isCommand, lane, runKey)
 		p.recordPlannedStart(item.ItemID, item.Exclusive, runKey)
 		if p.captureStart == nil {
 			p.forks = append(p.forks, plannedFork{itemID: item.ItemID, fork: item.Delivery.ActiveFork()})
@@ -3725,6 +3738,65 @@ func (p *planner) assignLane(lane string) {
 		p.assigned[lane] = true
 		p.dispatched++
 	}
+}
+
+func isMechanicDecision(d Decision, row itemRow) bool {
+	if d.Seat == item.SeatMechanic || row.Seat == item.SeatMechanic {
+		return true
+	}
+	return d.RunRequest != nil && d.RunRequest.Seat == item.SeatMechanic
+}
+
+func (p *planner) agentSlotOpen(express, isMechanic, isCommand bool, runKey string) bool {
+	if isMechanic {
+		return p.mechanicAgentSlotOpen(isCommand, runKey)
+	}
+	return p.ordinaryAgentSlotOpen(express, isCommand, runKey)
+}
+
+func (p *planner) claimAgentSlot(express, isMechanic, isCommand bool, lane, runKey string) {
+	if isMechanic {
+		p.claimMechanicAgentSlot(isCommand, lane, runKey)
+		return
+	}
+	p.claimOrdinaryAgentSlot(express, isCommand, lane, runKey)
+}
+
+func (p *planner) agentSlotDeferredBy(isMechanic bool) string {
+	if isMechanic {
+		return activeOrdinaryAgentSummary(p.activeMechanicAgents)
+	}
+	return activeOrdinaryAgentSummary(p.activeOrdinaryAgents)
+}
+
+func (p *planner) mechanicAgentSlotOpen(isCommand bool, runKey string) bool {
+	if p.captureStart != nil || isCommand {
+		return true
+	}
+	if runKey != "" && p.activeMechanicAgents[runKey] != "" {
+		return true
+	}
+	limit := p.mechanicMaxConcurrent
+	if limit <= 0 {
+		limit = int(settings.DefaultMechanicSettings().MaxConcurrent)
+	}
+	if len(p.activeMechanicAgents) < limit {
+		return true
+	}
+	return false
+}
+
+func (p *planner) claimMechanicAgentSlot(isCommand bool, lane, runKey string) {
+	if p.captureStart != nil || isCommand {
+		return
+	}
+	if p.activeMechanicAgents == nil {
+		p.activeMechanicAgents = map[string]string{}
+	}
+	if runKey == "" {
+		runKey = "planned:" + lane
+	}
+	p.activeMechanicAgents[runKey] = lane
 }
 
 func (p *planner) ordinaryAgentSlotOpen(express, isCommand bool, runKey string) bool {

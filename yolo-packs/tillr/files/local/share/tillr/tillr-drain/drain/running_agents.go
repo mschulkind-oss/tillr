@@ -9,6 +9,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/heavyrun"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
+	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -26,14 +27,38 @@ import (
 // settle pass and the ready-for-next-node pass so another item cannot take its
 // slot during the handoff.
 func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, error) {
+	ordinary, _, err := collectActiveAgentPools(r, at, works, byRun, expressByID)
+	return ordinary, err
+}
+
+func collectActiveAgentPools(r *store.Reader, at time.Time, works, byRun map[string]*pendingWork, expressByID map[string]bool) (map[string]string, map[string]string, error) {
 	active := map[string]string{}
+	mechanic := map[string]string{}
+	mechanicItems, err := readMechanicItemIDs(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	isMechanic := func(itemID string, work *pendingWork, seatOverride string) bool {
+		if seatOverride == item.SeatMechanic {
+			return true
+		}
+		if work != nil {
+			if work.Decision.Seat == item.SeatMechanic {
+				return true
+			}
+			if work.Decision.RunRequest != nil && work.Decision.RunRequest.Seat == item.SeatMechanic {
+				return true
+			}
+		}
+		return itemID != "" && mechanicItems[itemID]
+	}
 	rawLanes, err := readRawLanes(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	roByLease, err := runhistory.ReadUnsettledReadOnlyRuns(r)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	faultItemIDs := make([]string, 0, len(works)+len(rawLanes))
 	faultRunIDs := make([]string, 0, len(works)+len(rawLanes))
@@ -77,7 +102,7 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 	}
 	faults, err := ReadItemFaultsForItems(r, faultItemIDs, faultRunIDs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	nowMS := at.UnixMilli()
@@ -104,11 +129,15 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 					continue
 				}
 				if held, err := endedRunHeldOnFault(r, faults, m.ItemID, m.RunID, work); err != nil {
-					return nil, err
+					return nil, nil, err
 				} else if held {
 					continue
 				}
-				active[m.RunID] = row.laneID
+				if isMechanic(m.ItemID, work, "") {
+					mechanic[m.RunID] = row.laneID
+				} else {
+					active[m.RunID] = row.laneID
+				}
 			}
 			continue
 		}
@@ -123,7 +152,7 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 				continue
 			}
 			if inGate, err := candidateInGateNotAgent(r, work, itemID, runID, row.laneID); err != nil {
-				return nil, err
+				return nil, nil, err
 			} else if inGate {
 				continue
 			}
@@ -131,7 +160,7 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 			itemID = row.laneID
 		}
 		if held, err := endedRunHeldOnFault(r, faults, itemID, runID, work); err != nil {
-			return nil, err
+			return nil, nil, err
 		} else if held {
 			continue
 		}
@@ -139,7 +168,11 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		if key == "" {
 			key = "lane:" + row.laneID
 		}
-		active[key] = row.laneID
+		if isMechanic(itemID, work, "") {
+			mechanic[key] = row.laneID
+		} else {
+			active[key] = row.laneID
+		}
 	}
 
 	// Keep ordinary workflows continuing between two nodes in the count across
@@ -157,7 +190,7 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		}
 		if _, held := faults[itemID]; held {
 			if finished, err := workCurrentNodeTerminal(r, work); err != nil {
-				return nil, err
+				return nil, nil, err
 			} else if finished {
 				continue
 			}
@@ -175,14 +208,14 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 			}
 			paused, err := pausedPendingWork(r, work)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if paused {
 				continue
 			}
 			finished, err := workCurrentNodeTerminal(r, work)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			if !finished {
 				continue
@@ -191,7 +224,11 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 			if key == "" {
 				key = "settling:" + itemID
 			}
-			active[key] = lane
+			if isMechanic(itemID, work, "") {
+				mechanic[key] = lane
+			} else {
+				active[key] = lane
+			}
 			continue
 		}
 		if work.Ready {
@@ -203,13 +240,17 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 				if len(nodes) > 1 {
 					rec, err := terminalRecord(r, node.RunRequest.RunID)
 					if err != nil {
-						return nil, err
+						return nil, nil, err
 					}
 					if rec != nil {
 						continue
 					}
 				}
-				active[node.RunRequest.RunID] = lane
+				if isMechanic(itemID, work, node.Seat) {
+					mechanic[node.RunRequest.RunID] = lane
+				} else {
+					active[node.RunRequest.RunID] = lane
+				}
 			}
 			continue
 		}
@@ -218,7 +259,7 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		}
 		paused, err := pausedPendingWork(r, work)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if paused {
 			continue
@@ -229,14 +270,14 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		// record does not hold a slot.
 		finished, err := workCurrentNodeTerminal(r, work)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !finished {
 			continue
 		}
 		hasNext, err := workflowHasNextAgentStage(r, work.Decision)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if !hasNext {
 			continue
@@ -245,10 +286,31 @@ func collectActiveOrdinaryAgents(r *store.Reader, at time.Time, works, byRun map
 		if key == "" {
 			key = "continuing:" + itemID
 		}
-		active[key] = lane
+		if isMechanic(itemID, work, "") {
+			mechanic[key] = lane
+		} else {
+			active[key] = lane
+		}
 	}
 
-	return active, nil
+	return active, mechanic, nil
+}
+
+func readMechanicItemIDs(r *store.Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT item_id FROM items WHERE seat = ?`, item.SeatMechanic)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 func runItemID(r *store.Reader, runID string) (string, error) {

@@ -34,4 +34,7 @@ const (
 	// SeatTriage is read-only alert triage: reading one unsettled alert episode's evidence,
 	// filing or linking a root-cause item, or escalating upward without modifying code.
 	SeatTriage = "triage"
+	// SeatMechanic is elevated repair work: diagnosing and repairing non-converging items
+	// or red trunk episodes using bounded cross-run log, suite, revert, split, and pause faces.
+	SeatMechanic = "mechanic"
 )

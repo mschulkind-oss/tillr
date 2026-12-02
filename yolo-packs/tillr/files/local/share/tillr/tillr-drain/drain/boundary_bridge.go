@@ -104,6 +104,15 @@ func (l *Loop) toolsBinaryViolation(ctx context.Context, c Candidate) (string, e
 	return boundary.ToolsBinaryViolation(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
 
+func (l *Loop) mechanicBoundaryViolation(ctx context.Context, c Candidate) (string, error) {
+	return boundary.MechanicBoundaryViolation(ctx, boundary.MechanicBoundaryRequest{
+		Seat: c.Seat, ItemID: c.ItemID, StorePath: l.cfg.Store, Worktree: c.Worktree, BaseSHA: c.BaseSHA, HeadSHA: c.HeadSHA, Git: l.git,
+		BlobAt: func(ctx context.Context, worktree, rev, path string) ([]byte, error) {
+			return l.blobAt(ctx, Candidate{Worktree: worktree}, rev, path)
+		},
+	})
+}
+
 func (l *Loop) measureCandidateSize(ctx context.Context, c Candidate) (candidateSize, error) {
 	return boundary.MeasureCandidateSize(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, c.BaseRef, l.candidateSizeLimitsSettings(), l.git)
 }

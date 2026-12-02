@@ -25,6 +25,10 @@ shim__sqlite_judge() {
 
 shim_main_sqlite3() {
     shim__sqlite_judge "$@" && shim_forward sqlite3 "$@"
+    if [ "${TILLR_SEAT:-}" = mechanic ]; then
+        shim_refuse sqlite3 mechanic-live-store "$SHIM_WHY" \
+            "the mechanic seat cannot open the live store with sqlite3; use the mediated tillr CLI faces or copy a snapshot to \$TILLR_SCRATCH_DIR." "$SHIM_HIT" "$@"
+    fi
     shim_guard sqlite3 live-store "$SHIM_WHY" \
         "copy the database to \$TILLR_SCRATCH_DIR and open the copy; the live store belongs to the loop." "$SHIM_HIT" "$@"
 }
@@ -68,10 +72,178 @@ shim__cli_judge() {
     return 0
 }
 
+# shim__mechanic_first_pos <skip> args...: prints the first non-flag positional after <skip> args,
+# or HELP_OR_VERSION if -h/--help/--version appears before it.
+shim__mechanic_first_pos() {
+    __mp_skip=$1
+    shift
+    __mp_i=0
+    __mp_expect=0
+    for __mp_a in "$@"; do
+        __mp_i=$((__mp_i + 1))
+        [ "$__mp_i" -le "$__mp_skip" ] && continue
+        if [ "$__mp_expect" = 1 ]; then
+            __mp_expect=0
+            continue
+        fi
+        case $__mp_a in
+            --) return 1 ;;
+            -h | --help | --version) printf '%s\n' "$__mp_a"; return 0 ;;
+            --store | --root | --format | --config | --policy | -C) __mp_expect=1 ;;
+            -*) ;;
+            *) printf '%s %s\n' "$__mp_i" "$__mp_a"; return 0 ;;
+        esac
+    done
+    return 1
+}
+
+shim__mechanic_item_dep_ok() {
+    __mid_add=0
+    for __mid_a in "$@"; do
+        case $__mid_a in
+            -h | --help) return 0 ;;
+            --remove | --remove=*) return 1 ;;
+            --add) __mid_add=1 ;;
+        esac
+    done
+    [ "$__mid_add" = 1 ]
+}
+
+# shim__mechanic_cli_allow <tool> args...: returns 0 if TILLR_SEAT=mechanic permits the command
+# against the live store; otherwise sets SHIM_WHY and returns 1.
+shim__mechanic_cli_allow() {
+    __mc_tool=$1
+    shift
+    __mc_group=
+    __mc_offset=0
+    case $__mc_tool in
+        tillr)
+            __mc_hit=$(shim__mechanic_first_pos 0 "$@") || {
+                SHIM_WHY="tillr with no subcommand is not permitted on the mechanic seat"
+                return 1
+            }
+            case $__mc_hit in
+                -h | --help | --version) return 0 ;;
+            esac
+            __mc_offset=${__mc_hit%% *}
+            __mc_group=${__mc_hit#* }
+            ;;
+        tillr-*)
+            __mc_group=${__mc_tool#tillr-}
+            __mc_offset=0
+            ;;
+        *)
+            SHIM_WHY="$__mc_tool is not permitted on the mechanic seat"
+            return 1
+            ;;
+    esac
+
+    __mc_vhit=$(shim__mechanic_first_pos "$__mc_offset" "$@") || __mc_vhit=""
+    __mc_verb=${__mc_vhit#* }
+    case $__mc_verb in
+        -h | --help | --version) return 0 ;;
+    esac
+
+    case $__mc_group in
+        view)
+            if [ "$__mc_verb" = serve ]; then
+                SHIM_WHY="tillr view serve is forbidden on the mechanic seat"
+                return 1
+            fi
+            return 0
+            ;;
+        item)
+            case $__mc_verb in
+                list | show | request) return 0 ;;
+                dep)
+                    if shim__mechanic_item_dep_ok "$@"; then
+                        return 0
+                    fi
+                    SHIM_WHY="tillr item dep on the mechanic seat requires --add and forbids --remove"
+                    return 1
+                    ;;
+                *)
+                    SHIM_WHY="tillr item $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        drain)
+            case $__mc_verb in
+                why | workers | policy | workflow | mechanic-logs | mechanic-suite | mechanic-revert | mechanic-pause | split | split-call | restart)
+                    return 0
+                    ;;
+                *)
+                    SHIM_WHY="tillr drain $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        gate)
+            case $__mc_verb in
+                status | list) return 0 ;;
+                *)
+                    SHIM_WHY="tillr-gate $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        run)
+            case $__mc_verb in
+                status | lanes | pi-build-agent-dir | pi-stop-at-gap | pi-compact | extract-report)
+                    return 0
+                    ;;
+                *)
+                    SHIM_WHY="tillr run $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        watch)
+            case $__mc_verb in
+                status | lint) return 0 ;;
+                *)
+                    SHIM_WHY="tillr watch $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        store)
+            case $__mc_verb in
+                inventory | definition | check | events) return 0 ;;
+                *)
+                    SHIM_WHY="tillr store $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        trace)
+            case $__mc_verb in
+                tick | audit | run | cost | discrepancies) return 0 ;;
+                *)
+                    SHIM_WHY="tillr trace $__mc_verb is forbidden on the mechanic seat"
+                    return 1
+                    ;;
+            esac
+            ;;
+        *)
+            SHIM_WHY="$__mc_tool $__mc_group is forbidden on the mechanic seat"
+            return 1
+            ;;
+    esac
+}
+
 shim_main_cli() {
     __cli_tool=$1
     shift
     shim__cli_judge "$@" && shim_forward "$__cli_tool" "$@"
+    if [ "${TILLR_SEAT:-}" = mechanic ]; then
+        if shim__mechanic_cli_allow "$__cli_tool" "$@"; then
+            shim_forward "$__cli_tool" "$@"
+        fi
+        shim_refuse "$__cli_tool" mechanic-live-store "$SHIM_WHY" \
+            "use only the mediated mechanic CLI faces or read-only queries on the mechanic seat." "$SHIM_HIT" "$@"
+    fi
     shim_guard "$__cli_tool" live-store "$SHIM_WHY" \
         "point it at a temporary store and root (--store <tmp>/state.db --root <tmp>) built under \$TILLR_SCRATCH_DIR; the live store belongs to the loop." "$SHIM_HIT" "$@"
 }

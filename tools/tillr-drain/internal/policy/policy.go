@@ -382,6 +382,11 @@ func (p Policy) Check() error {
 			return drainmodel.Usagef("policy declares seat %q, which must be listed in read_only_seats", item.SeatTriage)
 		}
 	}
+	for _, seat := range p.ReadOnlySeats {
+		if seat == item.SeatMechanic {
+			return drainmodel.Usagef("policy lists seat %q in read_only_seats, which is not permitted for a write-capable seat", item.SeatMechanic)
+		}
+	}
 	if err := p.CheckEscalate(); err != nil {
 		return drainmodel.Usagef("%v", err)
 	}

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lane shim: gh refuses write verbs (pr, issue, release, repo, mutating api) without bypass.
+. "$(cd "$(dirname "$0")/.." && pwd -P)/lib/shim-lib.sh"
+. "$TILLR_SHIM_DIR/lib/gh.sh"
+shim_main_gh "$@"

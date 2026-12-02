@@ -533,7 +533,132 @@ shim__git_init_outside() {
     ! shim_within "$__gi_phys" "${TILLR_TARGET_DIR:-}" && ! shim_within "$__gi_phys" "${TILLR_REPO_ROOT:-}"
 }
 
+shim__git_check_hooks() {
+    __ghk_expect_c=0
+    __ghk_sub=
+    __ghk_end=0
+    __ghk_cfg_ro=0
+    for __ghk_a in "$@"; do
+        if [ "$__ghk_expect_c" = 1 ]; then
+            __ghk_expect_c=0
+            __ghk_low=$(printf '%s' "$__ghk_a" | tr 'A-Z' 'a-z')
+            case $__ghk_low in
+                core.hookspath=* | core.hookspath)
+                    shim_refuse git hooks-bypass "core.hooksPath cannot be overridden in lane runs" \
+                        "use the repository's configured hooks without core.hooksPath." "core.hooksPath" "$@"
+                    ;;
+            esac
+            continue
+        fi
+        if [ "$__ghk_end" = 1 ]; then
+            continue
+        fi
+        case $__ghk_a in
+            --) __ghk_end=1; continue ;;
+            -c)
+                if [ -z "$__ghk_sub" ]; then
+                    __ghk_expect_c=1
+                    continue
+                fi
+                ;;
+            -c*)
+                if [ -z "$__ghk_sub" ]; then
+                    __ghk_low=$(printf '%s' "${__ghk_a#-c}" | tr 'A-Z' 'a-z')
+                    case $__ghk_low in
+                        core.hookspath=* | core.hookspath)
+                            shim_refuse git hooks-bypass "core.hooksPath cannot be overridden in lane runs" \
+                                "use the repository's configured hooks without core.hooksPath." "core.hooksPath" "$@"
+                            ;;
+                    esac
+                    continue
+                fi
+                ;;
+            -C | --git-dir | --work-tree | --namespace | --super-prefix | --config-env)
+                if [ -z "$__ghk_sub" ]; then
+                    __ghk_expect_c=2
+                    continue
+                fi
+                ;;
+            --no-verify)
+                shim_refuse git no-verify "--no-verify is forbidden in lane runs" \
+                    "fix the hook failure instead of skipping verification with --no-verify." "--no-verify" "$@"
+                ;;
+        esac
+        if [ "$__ghk_expect_c" = 2 ]; then
+            __ghk_expect_c=0
+            continue
+        fi
+        if [ -z "$__ghk_sub" ]; then
+            case $__ghk_a in
+                -*) ;;
+                *) __ghk_sub=$__ghk_a ;;
+            esac
+            continue
+        fi
+        case $__ghk_sub in
+            commit)
+                case $__ghk_a in
+                    -n)
+                        shim_refuse git no-verify "git commit -n (--no-verify) is forbidden in lane runs" \
+                            "fix the hook failure instead of skipping verification." "--no-verify" "$@"
+                        ;;
+                esac
+                ;;
+            config)
+                case $__ghk_a in
+                    --get | --get-all | --get-regexp | --get-urlmatch | --list | -l | --show-origin | --show-scope)
+                        __ghk_cfg_ro=1
+                        ;;
+                    *)
+                        __ghk_low=$(printf '%s' "$__ghk_a" | tr 'A-Z' 'a-z')
+                        case $__ghk_low in
+                            core.hookspath | core.hookspath=*)
+                                [ "$__ghk_cfg_ro" = 1 ] || shim_refuse git hooks-bypass "git config core.hooksPath is forbidden in lane runs" \
+                                    "use the repository's configured hooks without core.hooksPath." "core.hooksPath" "$@"
+                                ;;
+                        esac
+                        ;;
+                esac
+                ;;
+        esac
+    done
+}
+
+shim__git_check_mechanic() {
+    [ "${TILLR_SEAT:-}" = mechanic ] || return 0
+    shim__git_scan "$@"
+    case $__gsub in
+        push)
+            shim_refuse git mechanic-publish "git push is forbidden on the mechanic seat" \
+                "commit to the lane branch; only the drain push controller publishes refs/tillr/green." "push" "$@"
+            ;;
+        remote)
+            __gmr_sub=
+            eval "for __gmr_a in $__grest; do
+                case \$__gmr_a in
+                    -h|--help|-v|--verbose) ;;
+                    -*) ;;
+                    *) __gmr_sub=\$__gmr_a; break ;;
+                esac
+            done"
+            case $__gmr_sub in
+                '' | show | get-url) ;;
+                *)
+                    shim_refuse git mechanic-publish "git remote $__gmr_sub is forbidden on the mechanic seat" \
+                        "do not mutate git remotes from the mechanic seat." "remote $__gmr_sub" "$@"
+                    ;;
+            esac
+            ;;
+        update-ref | symbolic-ref)
+            shim_refuse git mechanic-history "git $__gsub is forbidden on the mechanic seat" \
+                "do not rewrite git refs directly from the mechanic seat." "$__gsub" "$@"
+            ;;
+    esac
+}
+
 shim_main_git() {
+    shim__git_check_hooks "$@"
+    shim__git_check_mechanic "$@"
     if [ "${TILLR_ACCESS:-}" = read_only ]; then
         [ -n "${TILLR_REPO_COMMON_DIR:-}" ] || shim_forward git "$@"
         shim__git_scan "$@"

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/mechanic"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -77,6 +78,7 @@ type State struct {
 	GCGen    atomic.Int64
 
 	EarlyCuts EarlyCutCoordinator
+	Mechanic  mechanic.Pool
 }
 
 // Ensure initializes the pass wake channel and every actor slot's wake channel.

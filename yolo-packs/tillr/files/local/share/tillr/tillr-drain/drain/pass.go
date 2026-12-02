@@ -1837,7 +1837,7 @@ func (l *Loop) readPassPlansWith(ctx context.Context, readTx func(func(*store.Re
 		syncRoadmaps := l.syncRoadmapsSettings()
 		proseRewrite := l.proseRewriteSettings()
 		replaysInFlight, proofInFlight := l.exclusiveInFlightState()
-		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
+		tick = Pass{examineItem: onlyItem, ownerMigration: l.ownerMigrationItem != "", loopHolds: loopHolds, startRefs: refs, Comments: l.commentsSettings(), Mechanic: l.mechanicSettings(), WorkflowDefaults: l.workflowDefaultsSettings(), SyncRoadmaps: &syncRoadmaps, ProseRewrite: &proseRewrite, GatesInFlight: l.gateCount(), baseReplaysInFlight: replaysInFlight, trunkProofInFlight: proofInFlight, Build: &l.build, Now: at.Format(time.RFC3339Nano), AvailableLanes: &available, ItemWorktrees: l.cfg.ItemWorktrees, ClassifyUnanchored: l.cfg.ClassifyUnanchored, WorktreeSnapshot: wtSnap, OutLanes: l.outLanes()}
 		if refs != nil && refs.purePass {
 			tick.docPrereqs = l.cachedDocPrereqs()
 		}
@@ -2599,10 +2599,11 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					}
 				}
 			}
-			if (!hasTargetRow || !targetRow.Express) && !isCommandDecision(d) && d.DeskDocument == "" && !isExpressLane(d.LaneID) && !strings.HasPrefix(d.LaneID, "desk-") {
+			isMechanic := isMechanicDecision(d, targetRow)
+			if (isMechanic || !hasTargetRow || !targetRow.Express) && !isCommandDecision(d) && d.DeskDocument == "" && !isExpressLane(d.LaneID) && !strings.HasPrefix(d.LaneID, "desk-") {
 				retainedContinuation := work != nil && (work.Ready || d.WorkflowRestart) && !work.LaneReleased && !l.outLanes()[d.LaneID]
 				if !retainedContinuation {
-					active, err := collectActiveOrdinaryAgents(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
+					ordinary, mechanicActive, err := collectActiveAgentPools(tx.Reader(), at, works, designHistory, expressByIDFromRows(items))
 					if err != nil {
 						return err
 					}
@@ -2610,8 +2611,20 @@ func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, main
 					if d.RunRequest != nil {
 						runID = d.RunRequest.RunID
 					}
-					if (runID == "" || active[runID] == "") && len(active) >= ordinaryLaneCount(l.rotationLanes()) {
-						waitingOn := activeOrdinaryAgentSummary(active)
+					if isMechanic {
+						limit := int(l.postLandingSettings().Mechanic.MaxConcurrent)
+						if limit <= 0 {
+							limit = 1
+						}
+						if (runID == "" || mechanicActive[runID] == "") && len(mechanicActive) >= limit {
+							waitingOn := activeOrdinaryAgentSummary(mechanicActive)
+							if waitingOn == "" {
+								waitingOn = "a running mechanic agent to finish"
+							}
+							return decline(ReasonAgentLimit, waitingOn)
+						}
+					} else if (runID == "" || ordinary[runID] == "") && len(ordinary) >= ordinaryLaneCount(l.rotationLanes()) {
+						waitingOn := activeOrdinaryAgentSummary(ordinary)
 						if waitingOn == "" {
 							waitingOn = "a running ordinary agent to finish"
 						}
