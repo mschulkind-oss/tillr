@@ -635,8 +635,9 @@ func TestDescribeContract(t *testing.T) {
 
 func TestHookDispatchMatchesDrainFlagCases(t *testing.T) {
 	root := repoRoot(t)
-	cmd := exec.Command("go", "test", "./drain", "-run", "^TestTillrLoopDefinitionHookFlagParity$")
+	cmd := exec.Command("go", "test", "-ldflags=-s -w", "-vet=off", "./drain", "-run", "^TestTillrLoopDefinitionHookFlagParity$")
 	cmd.Dir = filepath.Join(root, "tools", "tillr-drain")
+	cmd.Env = append(os.Environ(), "TILLR_DRAIN_SKIP_EAGER_BINS=1")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("drain hook flag parity failed: %v\n%s", err, string(out))

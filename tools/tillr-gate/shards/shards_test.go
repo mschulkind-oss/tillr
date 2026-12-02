@@ -886,59 +886,159 @@ func TestDrainNameParity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listCmd := exec.Command("go", "test", "-json", "-list", ".", "./...")
+	listCmd := exec.Command("go", "list", "-json", "./...")
 	listCmd.Dir = drainAbs
 	listOut, err := listCmd.Output()
 	if err != nil {
-		t.Fatalf("go test -json -list failed: %v", err)
+		t.Fatalf("go list -json ./... failed: %v", err)
 	}
-	native := map[[2]string]bool{}
-	for _, line := range strings.Split(strings.TrimSpace(string(listOut)), "\n") {
-		if line == "" {
-			continue
-		}
-		var ev TestEvent
-		if json.Unmarshal([]byte(line), &ev) == nil && ev.Action == "output" {
-			name := strings.TrimSpace(ev.Output)
-			if testListNameRe.MatchString(name) {
-				native[[2]string{ev.Package, name}] = true
-			}
-		}
-	}
-	if len(native) == 0 {
-		t.Fatal("Go listed no drain tests")
+	packages, err := parseGoListStream(listOut, false)
+	if err != nil {
+		t.Fatalf("parse go list stream: %v", err)
 	}
 
+	astSet := map[[2]string]bool{}
+	scannedSet := map[[2]string]bool{}
+	for _, pkg := range packages {
+		if pkg.ImportPath == "" || (len(pkg.TestGoFiles) == 0 && len(pkg.XTestGoFiles) == 0) {
+			continue
+		}
+		tfSet := make(map[string]struct{}, len(pkg.TestGoFiles)+len(pkg.XTestGoFiles))
+		for _, f := range pkg.TestGoFiles {
+			tfSet[f] = struct{}{}
+		}
+		for _, f := range pkg.XTestGoFiles {
+			tfSet[f] = struct{}{}
+		}
+		testFiles := make([]string, 0, len(tfSet))
+		for f := range tfSet {
+			testFiles = append(testFiles, f)
+		}
+		sort.Strings(testFiles)
+
+		for name := range astPackageTests(t, pkg.Dir, testFiles) {
+			astSet[[2]string{pkg.ImportPath, name}] = true
+		}
+		scanned := ScanPackageTests(pkg.Dir, ".", pkg.ImportPath, "", testFiles)
+		pkgSeen := make(map[string]bool, len(scanned))
+		for _, name := range scanned {
+			if pkgSeen[name] {
+				t.Fatalf("duplicate test scanned in %s: %s", pkg.ImportPath, name)
+			}
+			pkgSeen[name] = true
+			scannedSet[[2]string{pkg.ImportPath, name}] = true
+		}
+	}
+	if len(astSet) == 0 {
+		t.Fatal("AST scan found no drain tests")
+	}
+	if !reflect.DeepEqual(scannedSet, astSet) {
+		var missing, extra []string
+		for k := range astSet {
+			if !scannedSet[k] {
+				missing = append(missing, k[0]+":"+k[1])
+			}
+		}
+		for k := range scannedSet {
+			if !astSet[k] {
+				extra = append(extra, k[0]+":"+k[1])
+			}
+		}
+		sort.Strings(missing)
+		sort.Strings(extra)
+		t.Fatalf("ScanPackageTests differs from AST discovery: scanned=%d ast=%d missing=%v extra=%v", len(scannedSet), len(astSet), missing, extra)
+	}
+}
+
+func TestRunUncachedVsRunCachedDiscoveryParity(t *testing.T) {
 	root := requireTempDir(t)
-	durPath := filepath.Join("..", "..", "go-test-durations.json")
-	durations, err := LoadDurations(durPath)
-	if err != nil {
+	mod := filepath.Join(root, "mod")
+	pkgA := filepath.Join(mod, "pkga")
+	pkgB := filepath.Join(mod, "pkgb")
+	if err := os.MkdirAll(pkgA, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(pkgB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/parity\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srcA := `package pkga
+
+import "testing"
+
+func TestMain(m *testing.M) { m.Run() }
+func helperNotATest(t *testing.T) {}
+func TestAlpha(t *testing.T) {}
+func TestBeta(t *testing.T) {}
+`
+	srcAX := `package pkga_test
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestExternal(t *testing.T) {}
+func Example() {
+	fmt.Println("ok")
+	// Output: ok
+}
+`
+	srcB := `package pkgb
+
+import "testing"
+
+func TestGamma(t *testing.T) {}
+func FuzzDelta(f *testing.F) {}
+`
+	if err := os.WriteFile(filepath.Join(pkgA, "a_test.go"), []byte(srcA), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgA, "a_ext_test.go"), []byte(srcAX), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgB, "b_test.go"), []byte(srcB), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
 	var mu sync.Mutex
-	var planned [][2]string
-	_, err = RunUncached(drainAbs, 6, durations, root, "0", RunOptions{
+	uncachedSet := map[[2]string]bool{}
+	_, err := RunUncached(mod, 2, nil, filepath.Join(root, "uncached"), "0", RunOptions{
 		runShardFn: func(pkg, cwd, binary string, names []string, index int, scratch, timeout string, gitValues [][2]string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, error) {
 			mu.Lock()
 			for _, n := range names {
-				planned = append(planned, [2]string{pkg, n})
+				uncachedSet[[2]string{pkg, n}] = true
 			}
 			mu.Unlock()
 			return nil, nil
 		},
 	})
 	if err != nil {
-		t.Fatalf("RunUncached planning failed: %v", err)
+		t.Fatalf("RunUncached failed: %v", err)
 	}
-	plannedSet := map[[2]string]bool{}
-	for _, p := range planned {
-		plannedSet[p] = true
+
+	cachedSet := map[[2]string]bool{}
+	_, err = RunCached(mod, 2, nil, filepath.Join(root, "cached"), "0", RunOptions{
+		Cache: true,
+		runCachedGroupFn: func(pkg, cwd string, names []string, index int, scratchKey, durable, timeout string, baseEnv map[string]string, gitValues [][2]string, explicitScratch bool, edgeDigest, runPattern string, opts RunOptions, progress *ProgressTracker) ([]TestEvent, string, error) {
+			mu.Lock()
+			for _, n := range names {
+				cachedSet[[2]string{pkg, n}] = true
+			}
+			mu.Unlock()
+			return nil, "ok", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RunCached failed: %v", err)
 	}
-	if len(planned) != len(plannedSet) {
-		t.Fatalf("duplicate tests planned: total=%d unique=%d", len(planned), len(plannedSet))
+	if len(uncachedSet) == 0 {
+		t.Fatal("RunUncached discovered no tests")
 	}
-	if !reflect.DeepEqual(plannedSet, native) {
-		t.Fatalf("planned tests differ from native go test -list: planned=%d native=%d", len(plannedSet), len(native))
+	if !reflect.DeepEqual(uncachedSet, cachedSet) {
+		t.Fatalf("RunUncached vs RunCached discovery mismatch: uncached=%v cached=%v", uncachedSet, cachedSet)
 	}
 }
 

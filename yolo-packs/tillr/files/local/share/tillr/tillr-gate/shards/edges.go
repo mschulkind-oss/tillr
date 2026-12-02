@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"io/fs"
 	"os"
@@ -18,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"unicode"
 )
 
 const (
@@ -715,9 +719,33 @@ func ScanPackageTests(root, dirRel, importPath, module string, testFiles []strin
 	}
 	var seen []string
 	seenSet := make(map[string]struct{})
+	fset := token.NewFileSet()
+	addName := func(name string) {
+		if name == "" || name == "TestMain" {
+			return
+		}
+		if _, ok := seenSet[name]; !ok {
+			seenSet[name] = struct{}{}
+			seen = append(seen, name)
+		}
+	}
 	for _, fname := range testFiles {
-		data, err := os.ReadFile(filepath.Join(pkgDir, fname))
-		if err != nil {
+		path := filepath.Join(pkgDir, fname)
+		file, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err == nil {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil {
+					continue
+				}
+				if isASTTestFunc(fn) {
+					addName(fn.Name.Name)
+				}
+			}
+			continue
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
 			continue
 		}
 		matches := topLevelTestRe.FindAllStringSubmatch(string(data), -1)
@@ -729,16 +757,63 @@ func ScanPackageTests(root, dirRel, importPath, module string, testFiles []strin
 			if name == "" {
 				name = m[3]
 			}
-			if name == "" || name == "TestMain" {
-				continue
-			}
-			if _, ok := seenSet[name]; !ok {
-				seenSet[name] = struct{}{}
-				seen = append(seen, name)
-			}
+			addName(name)
 		}
 	}
 	return seen
+}
+
+func isASTTestFunc(fn *ast.FuncDecl) bool {
+	name := fn.Name.Name
+	if name == "TestMain" {
+		return false
+	}
+	hasPrefix := func(prefix string) bool {
+		if !strings.HasPrefix(name, prefix) {
+			return false
+		}
+		if len(name) == len(prefix) {
+			return true
+		}
+		return !unicode.IsLower(rune(name[len(prefix)]))
+	}
+	isPtrToTesting := func(expr ast.Expr, typeName string) bool {
+		star, ok := expr.(*ast.StarExpr)
+		if !ok {
+			return false
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok {
+			return false
+		}
+		pkgIdent, ok := sel.X.(*ast.Ident)
+		return ok && pkgIdent.Name == "testing" && sel.Sel.Name == typeName
+	}
+	hasSingleTestingParam := func(typeName string) bool {
+		ft := fn.Type
+		if ft.Results != nil && ft.Results.NumFields() > 0 {
+			return false
+		}
+		if ft.Params == nil || len(ft.Params.List) != 1 {
+			return false
+		}
+		f := ft.Params.List[0]
+		if len(f.Names) > 1 {
+			return false
+		}
+		return isPtrToTesting(f.Type, typeName)
+	}
+	switch {
+	case hasPrefix("Test"):
+		return hasSingleTestingParam("T")
+	case hasPrefix("Fuzz"):
+		return hasSingleTestingParam("F")
+	case hasPrefix("Example"):
+		return (fn.Type.Params == nil || fn.Type.Params.NumFields() == 0) &&
+			(fn.Type.Results == nil || fn.Type.Results.NumFields() == 0)
+	default:
+		return false
+	}
 }
 
 func clearDirectoryContents(path string) {
