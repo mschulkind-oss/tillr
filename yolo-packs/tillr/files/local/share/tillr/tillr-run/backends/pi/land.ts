@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
@@ -14,13 +14,28 @@ function readRecord(path: string) {
 	}
 }
 
+function formatCheckEnv(): NodeJS.ProcessEnv | undefined {
+	const tmpdir = process.env.TMPDIR;
+	if (!tmpdir) return undefined;
+	try {
+		mkdirSync(tmpdir, { recursive: true, mode: 0o700 });
+		if (statSync(tmpdir).isDirectory()) return undefined;
+	} catch {
+		// Fall through to unset TMPDIR in the child environment.
+	}
+	const env = { ...process.env };
+	delete env.TMPDIR;
+	return env;
+}
+
 function unformattedPaths(cwd: string): string[] {
 	const decl = readRecord(join(cwd, "tools/gate/checks/format.json"));
 	if (!Array.isArray(decl?.command) || decl.command.length === 0 || !decl.command.every((arg: unknown) => typeof arg === "string" && arg.length > 0)) {
 		return [];
 	}
 	const cmd = decl.command as string[];
-	const result = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8" });
+	const env = formatCheckEnv();
+	const result = spawnSync(cmd[0], cmd.slice(1), { cwd, encoding: "utf8", ...(env ? { env } : {}) });
 	if (!result.error && result.status === 0) return [];
 	const outLines = String(result.stdout ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
 	if (outLines.length > 0) return outLines;

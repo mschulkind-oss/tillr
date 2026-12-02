@@ -50,7 +50,7 @@ func UnformattedRepoFilesInChecksDir(ctx context.Context, worktree, checksDir st
 	}
 	cmd := exec.CommandContext(ctx, decl.Command[0], decl.Command[1:]...)
 	cmd.Dir = worktree
-	cmd.Env = BoundaryGitEnv()
+	cmd.Env = ensureTmpDirInEnv(BoundaryGitEnv())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -77,6 +77,30 @@ func UnformattedRepoFilesInChecksDir(ctx context.Context, worktree, checksDir st
 		return []string{msg}, nil
 	}
 	return files, nil
+}
+
+func ensureTmpDirInEnv(env []string) []string {
+	tmpdir := ""
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "TMPDIR=") {
+			tmpdir = strings.TrimPrefix(entry, "TMPDIR=")
+		}
+	}
+	if tmpdir == "" {
+		return env
+	}
+	if err := os.MkdirAll(tmpdir, 0o700); err == nil {
+		if info, err := os.Stat(tmpdir); err == nil && info.IsDir() {
+			return env
+		}
+	}
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "TMPDIR=") {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 func parseUnformattedFiles(output string) []string {

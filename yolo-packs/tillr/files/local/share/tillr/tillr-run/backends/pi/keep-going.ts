@@ -28,7 +28,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export function queryOwedWakes(since: number, verb = "offering", sessionId = ""): string[] {
@@ -452,6 +452,14 @@ async function readTree(pi: any, base?: string): Promise<Tree> {
 	if (base && head !== "" && head !== base && status.trim() === "") {
 		const cmd = formatCheckCommand();
 		if (cmd) {
+			const tmpdir = process.env.TMPDIR;
+			if (tmpdir) {
+				try {
+					mkdirSync(tmpdir, { recursive: true, mode: 0o700 });
+				} catch {
+					// Best effort; pi.exec will still report if formatting cannot run.
+				}
+			}
 			const r = await pi.exec(cmd[0], cmd.slice(1));
 			unformatted = parseFormatFindings(cmd, r?.code, String(r?.stdout ?? ""), String(r?.stderr ?? ""));
 		}

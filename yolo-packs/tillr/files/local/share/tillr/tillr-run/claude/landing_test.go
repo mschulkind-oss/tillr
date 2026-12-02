@@ -326,6 +326,59 @@ func TestUnformattedGoFilesAreDeniedWithFileNamesUntilFormatted(t *testing.T) {
 	}
 }
 
+func TestUnformattedPathsHandlesMissingOrFileTMPDIR(t *testing.T) {
+	f := newLandingFixture(t)
+	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	justfile, err := os.ReadFile(filepath.Join(repoRoot, ".justfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.repo, ".justfile"), justfile, 0644); err != nil {
+		t.Fatal(err)
+	}
+	checksDir := filepath.Join(f.repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	formatJSON, err := os.ReadFile(filepath.Join(repoRoot, "tools", "gate", "checks", "format.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(checksDir, "format.json"), formatJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+	exampleDir := filepath.Join(f.repo, "tools", "example")
+	if err := os.MkdirAll(exampleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exampleDir, "formatted.go"), []byte("package example\n\nfunc ok() { println(1) }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	f.sh("git", "add", ".justfile", "tools/gate/checks/format.json", "tools/example/formatted.go")
+	f.sh("git", "commit", "-qm", "formatted")
+
+	missingTmp := filepath.Join(t.TempDir(), "tr-438667-1")
+	t.Setenv("TMPDIR", missingTmp)
+	if got := UnformattedPaths(f.repo); len(got) != 0 {
+		t.Fatalf("missing TMPDIR: got %v, want empty", got)
+	}
+	if info, err := os.Stat(missingTmp); err != nil || !info.IsDir() {
+		t.Fatalf("expected %s to be created as directory, err=%v", missingTmp, err)
+	}
+
+	fileTmp := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(fileTmp, []byte("x\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", fileTmp)
+	if got := UnformattedPaths(f.repo); len(got) != 0 {
+		t.Fatalf("file TMPDIR: got %v, want empty", got)
+	}
+}
+
 func TestACommitAlreadyRefusedIsDeniedWithTheStoredAnswer(t *testing.T) {
 	f := newLandingFixture(t)
 	head := f.commit("2")

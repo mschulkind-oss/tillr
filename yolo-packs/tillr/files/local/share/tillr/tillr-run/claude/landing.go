@@ -279,6 +279,26 @@ func dirtyPaths(cwd string) ([]string, error) {
 	return paths, nil
 }
 
+func formatCheckEnv() []string {
+	tmpdir := os.Getenv("TMPDIR")
+	if tmpdir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(tmpdir, 0o700); err == nil {
+		if info, err := os.Stat(tmpdir); err == nil && info.IsDir() {
+			return nil
+		}
+	}
+	env := os.Environ()
+	out := make([]string, 0, len(env))
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, "TMPDIR=") {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
 func unformattedPaths(cwd string) []string {
 	decl, err := readRecord(filepath.Join(cwd, "tools/gate/checks/format.json"))
 	if err != nil || decl == nil {
@@ -298,6 +318,9 @@ func unformattedPaths(cwd string) []string {
 	}
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = cwd
+	if env := formatCheckEnv(); env != nil {
+		cmd.Env = env
+	}
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

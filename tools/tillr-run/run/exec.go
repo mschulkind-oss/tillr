@@ -402,6 +402,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	ownRunTmpDir := false
 	if v := os.Getenv("TILLR_RUN_TMPDIR"); v != "" {
 		runTmpDir = canonicalPath(v)
+		_ = os.MkdirAll(runTmpDir, 0o700)
 	} else if d := makeRunTmpDir(); d != "" {
 		runTmpDir = d
 		ownRunTmpDir = true

@@ -609,6 +609,37 @@ test('land refuses committed unformatted Go files with their names until formatt
   assert.equal(existsSync(offer), true);
 });
 
+test('land succeeds invoking just format when TMPDIR points to a missing directory or regular file', (t) => {
+  const { dir, cwd, git, land, offer } = landFixture(t);
+  const repoRoot = fileURLToPath(new URL('../../../../../', import.meta.url));
+  writeFileSync(join(cwd, '.justfile'), readFileSync(join(repoRoot, '.justfile')));
+  mkdirSync(join(cwd, 'tools/gate/checks'), { recursive: true });
+  writeFileSync(join(cwd, 'tools/gate/checks/format.json'), readFileSync(join(repoRoot, 'tools/gate/checks/format.json')));
+  mkdirSync(join(cwd, 'tools/example'), { recursive: true });
+  writeFileSync(join(cwd, 'tools/example/formatted.go'), 'package example\n\nfunc ok() { println(1) }\n');
+  git('add', '.justfile', 'tools/gate/checks/format.json', 'tools/example/formatted.go');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'formatted');
+
+  const prevTmp = process.env.TMPDIR;
+  t.after(() => {
+    if (prevTmp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = prevTmp;
+  });
+
+  const missingTmp = join(dir, 'tr-438667-1');
+  process.env.TMPDIR = missingTmp;
+  assert.equal(land().park, true);
+  assert.equal(existsSync(offer), true);
+  assert.equal(existsSync(missingTmp), true);
+
+  rmSync(offer, { force: true });
+  const fileTmp = join(dir, 'not-a-dir');
+  writeFileSync(fileTmp, 'x\n');
+  process.env.TMPDIR = fileTmp;
+  assert.equal(land().park, true);
+  assert.equal(existsSync(offer), true);
+});
+
 test('no_change validates clean base and finding, parks offer, and rejects repeats', (t) => {
   const { dir, cwd, base, git, offer, put } = landFixture(t);
   const run = (args, id = 'nc-1') => executeNoChange(id, args, cwd, dir, base, () => [], () => false, '/t.jsonl');

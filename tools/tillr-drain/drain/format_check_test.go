@@ -342,3 +342,32 @@ func TestWorkflowStepsStopUnformattedGoFilesBeforeVerifyAndGate(t *testing.T) {
 		})
 	}
 }
+
+func TestUnformattedRepoFilesHandlesMissingOrFileTMPDIR(t *testing.T) {
+	f, _ := passFixture(t, "item-tmp")
+	plantRepoFormatCheck(t, f.root)
+	if err := os.MkdirAll(filepath.Join(f.root, "tools/example"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools/example/ok.go"), "package example\n\nfunc ok() { println(1) }\n")
+	runGit(t, f.root, "add", "tools/example/ok.go")
+	runGit(t, f.root, "commit", "-qm", "formatted")
+
+	missingTmp := filepath.Join(t.TempDir(), "tr-438667-1")
+	t.Setenv("TMPDIR", missingTmp)
+	got, err := unformattedRepoFiles(context.Background(), f.root)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("missing TMPDIR: got (%v, %v), want (nil, nil)", got, err)
+	}
+	if info, err := os.Stat(missingTmp); err != nil || !info.IsDir() {
+		t.Fatalf("expected %s to be created as directory, err=%v", missingTmp, err)
+	}
+
+	fileTmp := filepath.Join(t.TempDir(), "not-a-dir")
+	writeForkFile(t, fileTmp, "x\n")
+	t.Setenv("TMPDIR", fileTmp)
+	got, err = unformattedRepoFiles(context.Background(), f.root)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("file TMPDIR: got (%v, %v), want (nil, nil)", got, err)
+	}
+}
