@@ -34,14 +34,18 @@ func main() {
 	run := fs.String("run", "", "run id")
 	store := fs.String("store", "", "store path")
 	root := fs.String("root", "", "root path")
-	_ = fs.String("artifact-dir", "", "artifact directory")
+	artifactDir := fs.String("artifact-dir", "", "artifact directory")
 	_ = fs.Parse(os.Args[2:])
 	if *item == "" || *run == "" || *store == "" || *root == "" {
 		fmt.Fprintln(os.Stderr, "hook: --item, --run, --store, and --root are required")
 		os.Exit(2)
 	}
 
-	answerBytes, err := os.ReadFile(filepath.Join(*root, *item+"-assessment.json"))
+	workDir := filepath.Join(*root, ".tillr", "items", *item, "work")
+	if *artifactDir != "" {
+		workDir = filepath.Join(*artifactDir, "work")
+	}
+	answerBytes, err := os.ReadFile(filepath.Join(workDir, *item+"-assessment.json"))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "hook: read assessment: %v\n", err)
 		os.Exit(1)
@@ -110,7 +114,7 @@ func main() {
 			},
 		}
 		vBytes, _ := json.Marshal(verdict)
-		vPath := filepath.Join(*root, *item+"-"+criterion.CriterionID+"-verdict.json")
+		vPath := filepath.Join(workDir, *item+"-"+criterion.CriterionID+"-verdict.json")
 		if err := os.WriteFile(vPath, append(vBytes, '\n'), 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "hook: write verdict: %v\n", err)
 			os.Exit(1)

@@ -6360,10 +6360,38 @@ func (l *Loop) snapshotPlain(ctx context.Context, targets, watched []string, ope
 		}
 	}
 	if len(opening) > 0 && opening[0] != nil && opening[0].Plain != nil {
-		spec.SiblingDirs = opening[0].Plain.SiblingDirs
+		spec.SiblingDirs = append([]string(nil), opening[0].Plain.SiblingDirs...)
 	} else {
 		for _, lane := range l.lanes() {
 			if dir := l.laneDirPath(lane); !seenTarget[dir] && !watchedSet[dir] {
+				spec.SiblingDirs = append(spec.SiblingDirs, dir)
+			}
+		}
+	}
+	if l.cfg.Store != "" {
+		var knownLanes []string
+		_ = l.readStore(ctx, func(r *store.Reader) error {
+			rows, err := r.Query(`SELECT lane_id FROM lanes WHERE lane_id != '' UNION SELECT lane_id FROM runs WHERE lane_id != ''`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var lane string
+				if err := rows.Scan(&lane); err != nil {
+					return err
+				}
+				knownLanes = append(knownLanes, lane)
+			}
+			return rows.Err()
+		})
+		seenSibling := map[string]bool{}
+		for _, dir := range spec.SiblingDirs {
+			seenSibling[dir] = true
+		}
+		for _, lane := range knownLanes {
+			if dir := l.laneDirPath(lane); !seenTarget[dir] && !watchedSet[dir] && !seenSibling[dir] {
+				seenSibling[dir] = true
 				spec.SiblingDirs = append(spec.SiblingDirs, dir)
 			}
 		}

@@ -56,8 +56,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	reproduction := filepath.Join(exeDir, item+"-reproduction.json")
-	assessment := filepath.Join(exeDir, item+"-assessment.json")
+	cwd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stage: getwd: %v\n", err)
+		os.Exit(1)
+	}
+	reproduction := filepath.Join(cwd, item+"-reproduction.json")
+	assessment := filepath.Join(cwd, item+"-assessment.json")
 	if node == "reproduce" {
 		if err := os.WriteFile(reproduction, append(bytes.TrimSpace(outcomeRaw), '\n'), 0o644); err != nil {
 			fmt.Fprintf(os.Stderr, "stage: write reproduction: %v\n", err)
@@ -90,13 +95,12 @@ func main() {
 		}
 	}
 
-	cwd, _ := os.Getwd()
 	callLine, _ := json.Marshal(map[string]string{
 		"item": item,
 		"node": node,
 		"cwd":  cwd,
 	})
-	f, err := os.OpenFile(filepath.Join(exeDir, "stage-calls.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(filepath.Join(cwd, "stage-calls.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "stage: open stage-calls.jsonl: %v\n", err)
 		os.Exit(1)

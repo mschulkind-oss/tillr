@@ -316,6 +316,15 @@ func (s passStager) Stage(_ context.Context, spec drain.StageSpec) error {
 			if out, err := clean.CombinedOutput(); err != nil {
 				return fmt.Errorf("passStager clean %s: %v\n%s", worktree, err, out)
 			}
+		} else if os.IsNotExist(err) && s.root != "" {
+			targetRev := baseSHA
+			if spec.KeptHeadSHA != "" {
+				targetRev = spec.KeptHeadSHA
+			}
+			cmd := exec.Command("git", "-C", s.root, "worktree", "add", "--detach", worktree, targetRev)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("passStager worktree add %s at %s: %v\n%s", worktree, targetRev, err, out)
+			}
 		}
 	}
 	if s.root != "" && spec.RunID != "" {

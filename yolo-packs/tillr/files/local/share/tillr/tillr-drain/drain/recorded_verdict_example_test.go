@@ -219,31 +219,33 @@ func TestRecordedVerdictExampleREADME(t *testing.T) {
 		}
 	}
 	// Both workflow nodes must have run once for each finding, in the item's plain lane.
-	raw, err := os.ReadFile(filepath.Join(root, "stage-calls.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
-	if len(lines) != 6 {
-		t.Fatalf("want six workflow calls: %s", raw)
-	}
 	seen := map[string]int{}
-	for _, line := range lines {
-		var call struct {
-			Item string `json:"item"`
-			Node string `json:"node"`
-			Cwd  string `json:"cwd"`
-		}
-		if err := json.Unmarshal([]byte(line), &call); err != nil {
+	for id := range expected {
+		raw, err := os.ReadFile(filepath.Join(root, ".tillr/items", id, "work", "stage-calls.jsonl"))
+		if err != nil {
 			t.Fatal(err)
 		}
-		if expected[call.Item] == "" || (call.Node != "reproduce" && call.Node != "investigate") || call.Cwd != filepath.Join(root, ".tillr/items", call.Item, "work") {
-			t.Fatalf("workflow call: %s", line)
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("want two workflow calls for %s: %s", id, raw)
 		}
-		if call.Node == "investigate" && seen[call.Item+":reproduce"] != 1 {
-			t.Fatalf("investigate ran before reproduce: %s", line)
+		for _, line := range lines {
+			var call struct {
+				Item string `json:"item"`
+				Node string `json:"node"`
+				Cwd  string `json:"cwd"`
+			}
+			if err := json.Unmarshal([]byte(line), &call); err != nil {
+				t.Fatal(err)
+			}
+			if call.Item != id || (call.Node != "reproduce" && call.Node != "investigate") || call.Cwd != filepath.Join(root, ".tillr/items", id, "work") {
+				t.Fatalf("workflow call: %s", line)
+			}
+			if call.Node == "investigate" && seen[call.Item+":reproduce"] != 1 {
+				t.Fatalf("investigate ran before reproduce: %s", line)
+			}
+			seen[call.Item+":"+call.Node]++
 		}
-		seen[call.Item+":"+call.Node]++
 	}
 	for id := range expected {
 		for _, node := range []string{"reproduce", "investigate"} {
