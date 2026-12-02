@@ -47,6 +47,8 @@ type (
 	LegacyFailure          = heavyrun.LegacyFailure
 )
 
+const HeavyStepTmpEnv = heavyrun.HeavyStepTmpEnv
+
 var (
 	ReadHeavyStatus                   = heavyrun.ReadHeavyStatus
 	ReadHeavyStatusForBranch          = heavyrun.ReadHeavyStatusForBranch

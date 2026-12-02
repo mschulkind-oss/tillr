@@ -1337,6 +1337,9 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 			_ = db.Close()
 		}
 	}
+	if err := sweepStaleTmpDirs("/tmp"); err != nil {
+		l.reportf("loop: tmp sweep: %v\n", err)
+	}
 	l.checkPiBuild(ctx)
 	// The documents are synced before anything is planned: an item block committed since
 	// the last drain is work this drain should see, and the sync is the only way an item

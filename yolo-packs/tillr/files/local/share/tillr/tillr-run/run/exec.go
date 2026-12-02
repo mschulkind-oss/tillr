@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -254,6 +256,16 @@ func NodeDir(laneDir, runID string) string { return filepath.Join(laneDir, "node
 // there is a process to take one from, and it stamps the record only when the run did not
 // actually start a process: a run that started one takes its timestamps from the process,
 // because a fabricated started_at would make the record a lie about what happened.
+var runTmpSeq atomic.Uint64
+
+func makeRunTmpDir() string {
+	dir := fmt.Sprintf("/tmp/tr-%d-%d", os.Getpid(), runTmpSeq.Add(1))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return ""
+	}
+	return dir
+}
+
 func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (record.Envelope, error) {
 	if err := checkRequest(req); err != nil {
 		return record.Envelope{}, err
@@ -387,8 +399,13 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	}
 	isRootExec := os.Getenv(rootRunExecIDEnv) == ""
 	runTmpDir := ""
+	ownRunTmpDir := false
 	if v := os.Getenv("TILLR_RUN_TMPDIR"); v != "" {
 		runTmpDir = canonicalPath(v)
+	} else if d := makeRunTmpDir(); d != "" {
+		runTmpDir = d
+		ownRunTmpDir = true
+		defer os.RemoveAll(runTmpDir)
 	}
 	storeID := ""
 	if s != nil && s.Path() != "" {
@@ -449,9 +466,15 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
 		nonLanding = true
 	}
-	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING"} {
+	for _, key := range []string{"TILLR_RUN_ID", "TILLR_ITEM_ID", "TILLR_NODE_ID", "TILLR_LANE_ID", "TILLR_SESSION_MODE", "TILLR_RESUME_PROMPT_FILE", "TILLR_PAUSE_REQUEST", "TILLR_PROGRESS_FILE", "TILLR_EVIDENCE_FILE", "TILLR_CHILD_SESSIONS_ROOT", "TILLR_CHILD_SESSIONS_MARKER", "TILLR_READ_ONLY_GROUP", "TILLR_ACCESS", "TILLR_SEAT", "TILLR_OUTPUTS_DIR", "TILLR_INPUTS_FILE", "TILLR_PI_BUILDS_DIR", "TILLR_DEPLOYED_PI_AGENT_DIR", "TILLR_HARNESS_RECORD_FILE", "TILLR_RUN_EXEC_ID", "TILLR_LANE_EXEC_ID", "TILLR_NON_LANDING", "GOTMPDIR", "NODE_DISABLE_COMPILE_CACHE"} {
 		env = withoutEnv(env, key)
 	}
+	if ownRunTmpDir {
+		env = append(withoutEnv(env, "TMPDIR"),
+			"TMPDIR="+runTmpDir,
+		)
+	}
+	env = append(env, "NODE_DISABLE_COMPILE_CACHE=1")
 	if nonLanding {
 		env = append(env, "TILLR_NON_LANDING=1")
 	}

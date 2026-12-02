@@ -20,6 +20,7 @@ import (
 )
 
 const HeavyNiceEnv = "TILLR_HEAVY_NICE"
+const HeavyStepTmpEnv = "TILLR_HEAVY_STEP_TMPDIR"
 
 type HeavyOwnershipKey struct{}
 type HeavyOwnership struct {
@@ -60,6 +61,12 @@ func superviseHeavy(args []string) int {
 	owner := os.NewFile(4, "heavy owner pipe")
 	defer lock.Close()
 	defer owner.Close()
+	stepTmp := os.Getenv(HeavyStepTmpEnv)
+	defer func() {
+		if stepTmp != "" && filepath.IsAbs(stepTmp) {
+			_ = os.RemoveAll(stepTmp)
+		}
+	}()
 	if _, err := lock.Stat(); err != nil {
 		fmt.Fprintln(os.Stderr, "heavy supervisor missing inherited lock:", err)
 		return 4
@@ -114,7 +121,7 @@ func superviseHeavy(args []string) int {
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = []*os.File{lock}
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "TILLR_HEAVY_LOCK_FD=") && !strings.HasPrefix(value, HeavyNiceEnv+"=") {
+		if !strings.HasPrefix(value, "TILLR_HEAVY_LOCK_FD=") && !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") {
 			cmd.Env = append(cmd.Env, value)
 		}
 	}
@@ -163,6 +170,12 @@ func superviseStep(args []string) int {
 	}
 	owner := os.NewFile(3, "step owner pipe")
 	defer owner.Close()
+	stepTmp := os.Getenv(HeavyStepTmpEnv)
+	defer func() {
+		if stepTmp != "" && filepath.IsAbs(stepTmp) {
+			_ = os.RemoveAll(stepTmp)
+		}
+	}()
 	if _, err := owner.Stat(); err != nil {
 		fmt.Fprintln(os.Stderr, "step supervisor missing owner pipe:", err)
 		return 4
@@ -185,7 +198,7 @@ func superviseStep(args []string) int {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, HeavyNiceEnv+"=") {
+		if !strings.HasPrefix(value, HeavyNiceEnv+"=") && !strings.HasPrefix(value, HeavyStepTmpEnv+"=") {
 			cmd.Env = append(cmd.Env, value)
 		}
 	}

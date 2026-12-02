@@ -44,7 +44,7 @@ func TestPiRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
 	binDir := filepath.Join(dir, "bin")
 	writeExecutable(t, filepath.Join(binDir, "pi"), `#!/bin/sh
 set -eu
-printf '%s' "${TMPDIR:-}" > "$STUB_SEEN_TMPDIR"
+printf '%s\n%s\n%s\n%s' "${TMPDIR:-}" "${TILLR_RUN_TMPDIR:-}" "${NODE_DISABLE_COMPILE_CACHE:-}" "${GOTMPDIR-__UNSET__}" > "$STUB_SEEN_TMPDIR"
 [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]
 printf 'tool output\n' > "$TMPDIR/pi-bash-deadbeef.log"
 mkdir -p "$TMPDIR/pi-codemode-123"
@@ -60,6 +60,7 @@ cat "$STUB_STREAM"
 	t.Setenv("TILLR_SESSION_MODE", "new")
 	t.Setenv("TILLR_TRACE_DIR", filepath.Join(dir, "trace"))
 	t.Setenv("TILLR_PI_AGENT_DIRS_DIR", "")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
 
 	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
 	if err != nil {
@@ -103,18 +104,35 @@ cat "$STUB_STREAM"
 	}
 
 	durableDir := filepath.Join(lane, "scratch", runID)
-	wantTmpDir := filepath.Join(durableDir, "tmp")
+	diskTmpDir := filepath.Join(durableDir, "tmp")
 
 	gotTmpDirBytes, err := os.ReadFile(seenTmpDir)
 	if err != nil {
 		t.Fatalf("reading recorded TMPDIR: %v", err)
 	}
-	if got := string(gotTmpDirBytes); got != wantTmpDir {
-		t.Fatalf("pi saw TMPDIR=%q, want %q", got, wantTmpDir)
+	lines := strings.Split(string(gotTmpDirBytes), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
+	}
+	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
+	if !strings.HasPrefix(gotTmpDir, "/tmp/tr-") {
+		t.Fatalf("pi saw TMPDIR=%q, want /tmp/tr-*", gotTmpDir)
+	}
+	if gotRunTmpDir != gotTmpDir {
+		t.Fatalf("pi saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)
+	}
+	if gotNodeDisable != "1" {
+		t.Fatalf("pi saw NODE_DISABLE_COMPILE_CACHE=%q, want 1", gotNodeDisable)
+	}
+	if gotGoTmp != "__UNSET__" {
+		t.Fatalf("pi saw GOTMPDIR=%q, want unset", gotGoTmp)
 	}
 
-	if _, err := os.Stat(wantTmpDir); !os.IsNotExist(err) {
-		t.Fatalf("run tmp directory %q still exists after exit (stat err=%v)", wantTmpDir, err)
+	if _, err := os.Stat(gotTmpDir); !os.IsNotExist(err) {
+		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotTmpDir, err)
+	}
+	if _, err := os.Stat(diskTmpDir); !os.IsNotExist(err) {
+		t.Fatalf("disk tmp directory %q was created on workspace (stat err=%v)", diskTmpDir, err)
 	}
 
 	otherScratch, err := os.ReadFile(filepath.Join(durableDir, "other-scratch.txt"))
@@ -286,5 +304,90 @@ printf 'inner\n' > "$TMPDIR/inner.log"
 	gotOuter, err := os.ReadFile(outerFile)
 	if err != nil || string(gotOuter) != "outer\n" {
 		t.Fatalf("outer tmp file was disturbed: content=%q err=%v", string(gotOuter), err)
+	}
+}
+
+func TestCommandRunUsesAndRemovesPerRunTmpDir(t *testing.T) {
+	dir := scratch(t, "cmd-tmpdir")
+	root := filepath.Join(dir, "lanes")
+	lane := filepath.Join(root, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brief.md"), []byte(filledBrief(t, worktree)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "brace-literals"), []byte("0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lane, "base_sha"), []byte(strings.Repeat("0", 40)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seenTmpDir := filepath.Join(dir, "seen-tmpdir")
+	script := filepath.Join(dir, "cmd.sh")
+	writeExecutable(t, script, `#!/bin/sh
+set -eu
+printf '%s\n%s\n%s\n%s' "${TMPDIR:-}" "${TILLR_RUN_TMPDIR:-}" "${NODE_DISABLE_COMPILE_CACHE:-}" "${GOTMPDIR-__UNSET__}" > "$STUB_SEEN_TMPDIR"
+[ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]
+printf 'cmd output\n' > "$TMPDIR/work.txt"
+`)
+	t.Setenv("STUB_SEEN_TMPDIR", seenTmpDir)
+	t.Setenv("GOTMPDIR", "/tmp/should-be-unset")
+	t.Setenv("TILLR_RUN_TMPDIR", "")
+
+	s, err := store.InitFixture(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	req := runner.Request{
+		RunID:      "run-cmd-tmpdir-1",
+		ItemID:     "item-cmd-tmpdir",
+		LaneID:     "lane",
+		Backend:    "command",
+		WorkingDir: "worktree",
+		Command:    []string{script},
+	}
+	opts := runner.ExecOptions{
+		LaneRoot: root,
+		Now:      time.Now(),
+	}
+	env, err := runner.Exec(context.Background(), s, req, opts)
+	if err != nil {
+		t.Fatalf("runner.Exec failed: %v", err)
+	}
+	var rec runner.Record
+	if err := json.Unmarshal(env.Payload, &rec); err != nil {
+		t.Fatalf("unmarshaling run record: %v", err)
+	}
+	if rec.State != runner.StateExited || rec.ExitCode == nil || *rec.ExitCode != 0 {
+		t.Fatalf("run ended with state=%q exit=%v, want exited/0", rec.State, rec.ExitCode)
+	}
+
+	gotTmpDirBytes, err := os.ReadFile(seenTmpDir)
+	if err != nil {
+		t.Fatalf("reading recorded TMPDIR: %v", err)
+	}
+	lines := strings.Split(string(gotTmpDirBytes), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("recorded env lines = %q, want 4 lines", string(gotTmpDirBytes))
+	}
+	gotTmpDir, gotRunTmpDir, gotNodeDisable, gotGoTmp := lines[0], lines[1], lines[2], lines[3]
+	if !strings.HasPrefix(gotTmpDir, "/tmp/tr-") {
+		t.Fatalf("command saw TMPDIR=%q, want /tmp/tr-*", gotTmpDir)
+	}
+	if gotRunTmpDir != gotTmpDir {
+		t.Fatalf("command saw TILLR_RUN_TMPDIR=%q, want %q", gotRunTmpDir, gotTmpDir)
+	}
+	if gotNodeDisable != "1" {
+		t.Fatalf("command saw NODE_DISABLE_COMPILE_CACHE=%q, want 1", gotNodeDisable)
+	}
+	if gotGoTmp != "__UNSET__" {
+		t.Fatalf("command saw GOTMPDIR=%q, want unset", gotGoTmp)
+	}
+	if _, err := os.Stat(gotTmpDir); !os.IsNotExist(err) {
+		t.Fatalf("run tmp directory %q still exists after lease close (stat err=%v)", gotTmpDir, err)
 	}
 }

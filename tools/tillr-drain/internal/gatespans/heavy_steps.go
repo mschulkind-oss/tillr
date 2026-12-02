@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/heavy"
@@ -22,6 +23,33 @@ import (
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/settings"
 )
+
+var heavyStepTmpSeq atomic.Uint64
+
+func makeHeavyStepTmp() string {
+	dir := fmt.Sprintf("/tmp/th-%d-%d", os.Getpid(), heavyStepTmpSeq.Add(1))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return ""
+	}
+	return dir
+}
+
+func withHeavyStepTmp(env []string, tmp string) []string {
+	if tmp == "" {
+		return env
+	}
+	for _, kv := range [][2]string{
+		{"TMPDIR", tmp},
+		{"GOTMPDIR", tmp},
+		{"TILLR_NOTIFY_DIR", filepath.Join(tmp, "n")},
+		{"NODE_DISABLE_COMPILE_CACHE", "1"},
+		{HeavyStepTmpEnv, tmp},
+	} {
+		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, kv[0]+"=") })
+		env = append(env, kv[0]+"="+kv[1])
+	}
+	return env
+}
 
 // HeavyStep supplies the judge used by the one asynchronous trunk runner.
 type HeavyStep interface {
@@ -258,6 +286,10 @@ func JudgeHeavy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string) ([]
 		cmd := exec.CommandContext(ctx, bin, args...)
 		cmd.Dir = dir
 		cmd.Env = cfg.env(os.Environ(), extraEnv...)
+		if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
+			defer os.RemoveAll(stepTmp)
+			cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
+		}
 		if err := cfg.applyPriority(ctx, cmd); err != nil {
 			return nil, err
 		}
@@ -390,6 +422,10 @@ func RunHeavyLegacy(ctx context.Context, cfg HeavyJudgeConfig, dir, only string)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = dir
 	cmd.Env = cfg.env(os.Environ(), extraEnv...)
+	if stepTmp := makeHeavyStepTmp(); stepTmp != "" {
+		defer os.RemoveAll(stepTmp)
+		cmd.Env = withHeavyStepTmp(cmd.Env, stepTmp)
+	}
 	if err := cfg.applyPriority(ctx, cmd); err != nil {
 		return nil, err
 	}

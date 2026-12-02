@@ -60,6 +60,7 @@ var (
 	endedSessionOwners         = procguard.EndedSessionOwners
 	foreignOwnerGone           = procguard.ForeignOwnerGone
 	sessionOwnerGone           = procguard.SessionOwnerGone
+	sweepStaleTmpDirs          = procguard.SweepStaleTmpDirs
 	processClassOrder          = procguard.ProcessClassOrder
 	processClassNiceOffsets    = procguard.ProcessClassNiceOffsets
 	InitProcessPriority        = procguard.InitProcessPriority

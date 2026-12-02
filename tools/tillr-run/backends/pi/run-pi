@@ -495,7 +495,10 @@ cleanup_run_tmp() {
         rm -rf -- "$run_tmp_dir"
     fi
 }
-if [ -n "$run_scratch" ]; then
+if [ -n "${TILLR_RUN_TMPDIR:-}" ]; then
+    TMPDIR=$TILLR_RUN_TMPDIR
+    export TMPDIR
+elif [ -n "$run_scratch" ]; then
     if [ "${TMPDIR:-}" = "$run_scratch/tmp" ] && [ -d "$run_scratch/tmp" ]; then
         run_tmp_dir=$(mktemp -d "$run_scratch/tmp/run.XXXXXX")
     else
