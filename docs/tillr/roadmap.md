@@ -62,10 +62,10 @@ which entry waits. A question that blocks nothing yet is reached through its des
 | Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 57 |
 | How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 58 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 60 |
-| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 70 |
-| Whether a Go package may be the contract between two utilities, and how store-only readiness and history-waiting views obtain the planner's answer | [`OQ-UC1`](../design/tillr-utility-contracts.md#OQ-UC1), [`OQ-UC2`](../design/tillr-utility-contracts.md#OQ-UC2) | The later slices of entry 71 |
-| How tillr builds from Git | [`OQ-SH4`](../design/tillr-selfhosted-build.md#OQ-SH4) | Entry 72 |
-| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 77 |
+| The watcher's command name, whether a rule may run a probe, and where its episodes live | [`OQ-GW1`](../design/general-agent-watch.md#OQ-GW1) to [`OQ-GW3`](../design/general-agent-watch.md#OQ-GW3) | The later slices of entry 69 |
+| Whether a Go package may be the contract between two utilities, and how store-only readiness and history-waiting views obtain the planner's answer | [`OQ-UC1`](../design/tillr-utility-contracts.md#OQ-UC1), [`OQ-UC2`](../design/tillr-utility-contracts.md#OQ-UC2) | The later slices of entry 70 |
+| How tillr builds from Git | [`OQ-SH4`](../design/tillr-selfhosted-build.md#OQ-SH4) | Entry 71 |
+| How public releases and the Homebrew formula are published, whether `tillr-pi` ships prebuilt packages, and whether macOS bottles wait on Darwin loop supervision | [`OQ-HI1`](../design/installing-tillr-outside-yolo.md#OQ-HI1) to [`OQ-HI3`](../design/installing-tillr-outside-yolo.md#OQ-HI3) | Slices 2 to 5 of entry 76 |
 | Which recorded decisions the owner keeps | [The provenance review](./decision-provenance-review.md) | Nothing is held; a decision overturned there reopens the design that rests on it |
 
 [Declared state machines for tillr](../design/tillr-state-machines.md) blocks no entry below. Its
@@ -606,20 +606,14 @@ Seventh because it lowers the cost of every run and stops nothing when it is mis
     ([build sketch](../design/tillr-live-drain-config.md#8-build-phases-sketch)): named policies an operator
     switches while the drain runs.
 
-61. [Automatic seat-profile switching when subscription quota closes and reopens](../design/tillr-quota-profile-switching.md):
-    immediately after seat profiles and live drain capacity because it switches an ordered list
-    of those profiles, and ahead of single-adapter and benchmark work because an exhausted
-    subscription window otherwise pauses every seat on that account. Core profile-list and pool
-    slices proceed while paused-run handoff and reopen-headroom rulings hold the rest.
-
-62. [The `claude` run adapter](../reference/tillr-claude-backend.md) and
+61. [The `claude` run adapter](../reference/tillr-claude-backend.md) and
     [the landing call](../design/tillr-landing-call.md): the adapter's call-suspending ending
     is the landing call's next build step.
 
-63. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
+62. [Replaying recorded tasks against several models](../design/model-benchmarks-from-drain-records.md):
     its first step, copying the shortlisted task records, runs no model.
 
-64. [Driving all of tillr with any backend through scripted fakes](../design/tillr-scripted-fakes.md):
+63. [Driving all of tillr with any backend through scripted fakes](../design/tillr-scripted-fakes.md):
     last in this section after the landing call, seat profiles and quota profile switching
     because its offline scripted harness exercises every run adapter and profile switch end to
     end without live credentials. Core fake and scenario slices proceed while command exposure
@@ -637,15 +631,15 @@ Eighth: these report what sections 3 and 4 repair.
   in slice `B4` waits on
   [`OQ-TWAF2`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#OQ-TWAF2).
 
-65. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
+64. [The alert workflow](../design/tillr-watch-alert-workflow.md), then
     [the alert triage seat](../design/tillr-alert-triage-seat.md): every alert gets an
     investigation and one recorded outcome, and triage runs in a seat inside tillr. The triage
     slices are chained behind the workflow's.
 
-66. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
+65. [The watch rules not yet shipped](../design/tillr-watch.md): the designed rules that have no
     file under [`config/tillr/watch/`](../../tools/tillr-watch/rules/).
 
-67. [Watching the hosted continuous-integration run of each published commit](../design/tillr-hosted-ci-watch.md):
+66. [Watching the hosted continuous-integration run of each published commit](../design/tillr-hosted-ci-watch.md):
     after the alert workflow, alert triage seat and watch rules because it routes distinct
     hosted failures through them, and ahead of read-face timing, session recording and the
     general non-tillr watch because published commits that fail hosted checks otherwise go
@@ -664,56 +658,56 @@ Eighth: these report what sections 3 and 4 repair.
   are settled; build slices `WO-B1` through `WO-B6` are unblocked (promoted from Icebox by owner
   direction).
 
-68. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
+67. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store.
 
-69. [Session recording](../design/session-recording.md): four owed slices, first the reader
+68. [Session recording](../design/session-recording.md): four owed slices, first the reader
     that reads a Claude run's log and every backend's run record.
 
-70. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
+69. [A watch any agent can use without tillr](../design/general-agent-watch.md): lower priority
     than the drain's own work by the owner's instruction. Seven slices wait on no question.
 
 ## 9. Packaging and contracts
 
 Last because it changes how tillr is delivered and nothing about what it does.
 
-71. [Every tillr utility has a written contract](../design/tillr-utility-contracts.md): what each
+70. [Every tillr utility has a written contract](../design/tillr-utility-contracts.md): what each
     provides and expects, kept by fast tests. Five slices wait on no question.
 
-72. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
+71. [Self-hosted building](../design/tillr-selfhosted-build.md): tillr builds from what Git
     holds, so the pack's source copy can go. Related to entry 1, which decides the first build.
 
-73. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
+72. [What tillr changes for a consuming pipeline](../design/tillr-separable-parts.md) and
     [the unbuilt units of the core and charter split](../design/tillr-core-and-git-landing.md#85-the-unbuilt-units):
     four small pieces of work and ten units are not queued.
 
-74. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
+73. [Per-kind charter lifecycles, recorded decision moves and owner handoffs](../design/tillr-charter-kinds-moves-and-owner-handoff.md):
     after the consuming-pipeline and core-and-charter split entry because it resolves a
     consuming pipeline's item-kind, move-reason and completion-handoff gaps on top of them, and
     ahead of non-landing workflow gaps because charter item kinds and state transitions sit
     beneath workflow execution. The build items wait on the owner's charter-kind, move-reason
     and handoff-state rulings.
 
-75. [Workflow gaps on a store that does not land](../design/tillr-non-landing-workflow-gaps.md):
+74. [Workflow gaps on a store that does not land](../design/tillr-non-landing-workflow-gaps.md):
     after the consuming-pipeline entry and charter kinds because its non-landing evaluator,
     precondition skip, dead-run release hook and plain-directory boundary check extend
     non-landing charter workflows, and ahead of host installation packaging. Unconditional core
     slices proceed while stage-skip and release-hook rulings hold the rest.
 
-76. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
+75. [Breaking the drain package into single-job internal packages](../design/tillr-drain-package-decomposition.md):
     after the utility-contract and consumer-boundary designs and ahead of host installation
     packaging because splitting the drain package into single-job internal packages reshapes
     internal module structure in conflict-free waves without changing external behavior.
     Remaining extraction waves proceed alongside the owner's review and pre-merge selection
     ruling.
 
-77. [Installing tillr without a yolo jail](../design/installing-tillr-outside-yolo.md): install
+76. [Installing tillr without a yolo jail](../design/installing-tillr-outside-yolo.md): install
     prebuilt release archives on a Linux or macOS host through Homebrew or a POSIX install script
     into `<prefix>/bin` and `<prefix>/share/tillr`, with executable-relative sidecar discovery and
     embedded default workflows. One slice waits on no question; public archives and installers wait
     on Python removal, embedded watch rules, and its three questions.
 
-78. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
+77. [Who made the decisions recorded in the designs](./decision-provenance-review.md): the owner
     keeps, overturns or reopens the decisions a designer made. It is last in build order because
     it builds nothing; its questions are listed in
     [Open decisions that block entries](#open-decisions-that-block-entries) above.

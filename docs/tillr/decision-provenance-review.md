@@ -108,8 +108,8 @@ every tillr program ([OQ-SH2](../design/tillr-selfhosted-build.md#OQ-SH2)).
    "no fallbacks" ruling ([`D-JL24`](../design/tillr-judge-and-lifecycle.md#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27)),
    so a quota-refused seat waits on its own backend ([`D-JL26`](../design/tillr-judge-and-lifecycle.md#quota-exhaustion-is-not-an-exception-d-jl26)),
    while an ordered `--profiles` list switches the whole seat profile on verified subscription
-   quota closure ([`R-QPS1`](../design/tillr-quota-profile-switching.md#11-checking-the-owners-rulings-on-backend-selection-and-quota),
-   [`OQ-QPS1`](../design/tillr-quota-profile-switching.md#OQ-QPS1)). Whether a single policy
+   quota closure ([`R-QPS1`](../reference/tillr-quota-profile-switching.md#R-QPS1),
+   [`OQ-QPS1`](../reference/tillr-quota-profile-switching.md#OQ-QPS1)). Whether a single policy
    file's per-seat backend list should ever move quota-refused work without `--profiles` was
    never ruled in your words.
 

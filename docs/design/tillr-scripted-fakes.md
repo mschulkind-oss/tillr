@@ -18,7 +18,7 @@ depends-on:
   - ./tillr-native-agent-backend.md
   - ./tillr-landing-call.md
   - ./tillr-seat-profiles.md
-  - ./tillr-quota-profile-switching.md
+  - ../reference/tillr-quota-profile-switching.md
   - ./tillr-conflict-avoidance-and-repair.md
   - ./tillr-item-split.md
   - ./tillr-design-to-planning-transition.md
@@ -47,7 +47,7 @@ vantage:
 
 **Needs your ruling:** [`OQ-SF1`](#OQ-SF1) and [`OQ-SF2`](#OQ-SF2) (plus 7 designer's decisions in [the ledger](#decision-ledger) — [`D-SF1`](#D-SF1) to [`D-SF7`](#D-SF7) — which the owner may overturn).
 
-**Reads with:** [`tillr-scripted-fakes-plan.md`](./tillr-scripted-fakes-plan.md) (staged build tasks `sf1`–`sf9`), [the native agent backend](./tillr-native-agent-backend.md) (`TILLR_NATIVE_MOCK_URL`, `Provider`, and `BedrockProvider`), [the multi-model adapter reference](../reference/tillr-muse-backend.md) (`run-*` argv, report keys, and failover classes), [the Claude backend reference](../reference/tillr-claude-backend.md) (`claude-landing` MCP/hooks and `claude-quota`), [the landing call](./tillr-landing-call.md) (`call-suspends`, `landing-offer.json`, and `landing-answer.json`), [drain seat profiles](./tillr-seat-profiles.md) and [quota profile switching](./tillr-quota-profile-switching.md) (`backend-policy.<name>.json`, quota pools, and profile switching), [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md), [item split](./tillr-item-split.md), [restarting tillr](../reference/tillr-restart.md), and [gate check rules](../reference/gate-check-rules.md#a-check-asserts-what-was-recorded-never-elapsed-time).
+**Reads with:** [`tillr-scripted-fakes-plan.md`](./tillr-scripted-fakes-plan.md) (staged build tasks `sf1`–`sf9`), [the native agent backend](./tillr-native-agent-backend.md) (`TILLR_NATIVE_MOCK_URL`, `Provider`, and `BedrockProvider`), [the multi-model adapter reference](../reference/tillr-muse-backend.md) (`run-*` argv, report keys, and failover classes), [the Claude backend reference](../reference/tillr-claude-backend.md) (`claude-landing` MCP/hooks and `claude-quota`), [the landing call](./tillr-landing-call.md) (`call-suspends`, `landing-offer.json`, and `landing-answer.json`), [drain seat profiles](./tillr-seat-profiles.md) and [quota profile switching](../reference/tillr-quota-profile-switching.md) (`backend-policy.<name>.json`, quota pools, and profile switching), [conflict avoidance and repair](./tillr-conflict-avoidance-and-repair.md), [item split](./tillr-item-split.md), [restarting tillr](../reference/tillr-restart.md), and [gate check rules](../reference/gate-check-rules.md#a-check-asserts-what-was-recorded-never-elapsed-time).
 
 **Words.** Item, node, run, session, seat, worktree, verdict, and charter keep their meanings in [the vocabulary](./tillr-vocabulary.md#5-the-words); split, part, parent, and donor candidate keep their meanings in [item split](./tillr-item-split.md). Seven terms are used with exact meanings here:
 
@@ -353,7 +353,7 @@ Scenario `items` support three real intake paths matching [`tools/tillr-item`](.
 
 - **`--backend native`:** maps every seat to `adapter: "native"`, `model: "loopback/fake-<tier>"`, `effort: "medium"`, pointing `TILLR_NATIVE_MOCK_URL` at the loopback fake provider (`--backend native-bedrock` maps `model: "bedrock/us.anthropic.fake-<tier>-v1:0"` and sets `TILLR_BEDROCK_MOCK_URL` + synthetic local `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` so SigV4 and binary `eventstream` run end to end).
 - **`--backend pi`:** maps every seat to `adapter: "pi"`, `model: "fake-provider/fake-<tier>"`, `effort: "medium"`.
-- **`--backend claude`:** maps every seat to `adapter: "claude"`, `model: "fake-claude-<tier>"`, `effort: "medium"`, `"account": "subscription"`, and `"quota": ["tillr-run", "claude-quota"]` (sharing one quota pool automatically per [`tillr-quota-profile-switching.md`](./tillr-quota-profile-switching.md)).
+- **`--backend claude`:** maps every seat to `adapter: "claude"`, `model: "fake-claude-<tier>"`, `effort: "medium"`, `"account": "subscription"`, and `"quota": ["tillr-run", "claude-quota"]` (sharing one quota pool automatically per [`tillr-quota-profile-switching.md`](../reference/tillr-quota-profile-switching.md)).
 - **`--backend agy`:** maps every seat to `adapter: "agy"`, `model: "fake-agy-<tier>-medium"`, and **omits `"effort"`** — honoring `run-agy`'s hard refusal of `--effort` ([`run-agy`](../../tools/tillr-run/backends/agy/run-agy)).
 - **`--backend muse`:** maps every seat to `adapter: "muse"`, `model: "fake-muse-<tier>"`, `effort: "medium"`.
 - **`--backend mixed`:** maps `plan` to `pi`, `build` to `native`, `verify` to `claude`, and `design` to `claude` (with `agy` on `scout`), proving that a single item's workflow graph hands work, artifacts, and candidate commits cleanly across heterogeneous adapters in one drain pass.

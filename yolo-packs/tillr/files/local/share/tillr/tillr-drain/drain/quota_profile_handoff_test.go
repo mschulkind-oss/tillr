@@ -12,7 +12,7 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// Slice 5 of docs/design/tillr-quota-profile-switching.md (OQ-QPS1, option A):
+// Mid-attempt quota-pause handoff (docs/reference/tillr-quota-profile-switching.md, OQ-QPS1 option A):
 // a run paused mid-attempt for quota when the profile switches starts again at
 // once in a fresh session on the new profile's backend for its seat, keeping the
 // lane's commits and uncommitted files. Every backend here is a fixture script

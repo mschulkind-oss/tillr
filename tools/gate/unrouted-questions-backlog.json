@@ -29,8 +29,6 @@
   "docs/design/tillr-mechanic-escalation.md#OQ-MC3",
   "docs/design/tillr-non-landing-workflow-gaps.md#OQ-NLW1",
   "docs/design/tillr-non-landing-workflow-gaps.md#OQ-NLW2",
-  "docs/design/tillr-quota-profile-switching.md#OQ-QPS1",
-  "docs/design/tillr-quota-profile-switching.md#OQ-QPS2",
   "docs/design/tillr-scripted-fakes.md#OQ-SF1",
   "docs/design/tillr-scripted-fakes.md#OQ-SF2",
   "docs/design/tillr-trunk-history-rewrite.md#OQ-HR1",

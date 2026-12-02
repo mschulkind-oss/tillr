@@ -17,7 +17,7 @@ import (
 )
 
 // ProfileSwitchedKind is the store event written when a quota closure or reopen
-// changes the profile in force (design: tillr-quota-profile-switching §6.1).
+// changes the profile in force (docs/reference/tillr-quota-profile-switching.md).
 const ProfileSwitchedKind = "drain.profile-switched"
 
 // Switch causes recorded on the event.
