@@ -2,10 +2,10 @@
 title: "A single-flight sampler in tillr-drain loop times read faces into drain.read-face-timing so read faces stay read-only"
 status: accepted
 stage: DECIDED
-updated: 2026-11-27
+updated: 2026-12-02
 tags: [tillr, watch, drain, alerting, performance, contracts, design]
 summary: "A read face opens the store read-only and emits no events, so nothing alerts when one grows slow. A bounded, non-overlapping sampler in tillr-drain loop runs each configured read face as a subprocess and appends one drain.read-face-timing event per sample, which tillr-watch rules read with no engine change. Alert thresholds are computed from a recorded baseline of live samples, never guessed."
-next: "Plan and build slice 1, record the live baseline, then build slice 2 from it."
+next: "Build slice 1 (rft1) in tillr-read-face-timing-plan.md, record the live baseline, then build slice 2 (rft2) from it."
 depends-on:
   - tillr-watch.md
   - tillr-utility-contracts.md
@@ -13,11 +13,13 @@ depends-on:
   - general-agent-watch.md
 vantage:
   status-chip: true
+related:
+  - ./tillr-read-face-timing-plan.md
 ---
 
 # A single-flight sampler in `tillr-drain loop` times read faces into `drain.read-face-timing` so read faces stay read-only
 
-**Status:** 2026-11-27. Every decision is in and no question is open. Nothing in this design is built: `rg -n 'read-face-timing|readFaceSampler' tools config` returns nothing.
+**Status:** 2026-12-02. Decided and planned in [`tillr-read-face-timing-plan.md`](./tillr-read-face-timing-plan.md) (`rft1` and `rft2`). Every decision is in and no question is open. Nothing in this design is built: `rg -n 'read-face-timing|readFaceSampler' tools config` returns nothing.
 
 > **In short.** A read face such as `tillr drain why` must stay read-only and silent, yet it regresses precisely when nobody is calling it. `tillr-drain loop` therefore samples each configured read face on a timer and records the duration as an event, so `tillr-watch` can alert on a slow or broken read face without touching the read face or the watch engine.
 
@@ -33,7 +35,7 @@ vantage:
 
 **Designer's decisions:** `D-RFT1` to `D-RFT6` in the [Decision Ledger](#decision-ledger). The owner may overturn any of them; none holds the build ([the design-to-planning rule](./tillr-design-to-planning-transition.md#41-one-mechanical-test-for-owner-holds-unanswered-question-directives-d-dt1-d-dt2)).
 
-**Reads with:** [the tillr-watch design](./tillr-watch.md) ([Section 5.5](./tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](./tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](./tillr-utility-contracts.md), [the `tillr-watch` contract](./tillr-utility-contracts/tillr-watch.md), [the general agent watch design](./general-agent-watch.md), and [scheduling and notifications](./tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
+**Reads with:** [implementation plan](./tillr-read-face-timing-plan.md) (concrete build tasks `rft1` and `rft2`), [the tillr-watch design](./tillr-watch.md) ([Section 5.5](./tillr-watch.md#55-fast-gate-time-two-rules-and-the-event-they-read-d-tw43), the fast-gate timing event this follows; [Section 6.9](./tillr-watch.md#69-rule-load-baselines-judging-only-events-from-a-rules-first-load-onward-d-tw66), rule load baselines), [the utility contracts](./tillr-utility-contracts.md), [the `tillr-watch` contract](./tillr-utility-contracts/tillr-watch.md), [the general agent watch design](./general-agent-watch.md), and [scheduling and notifications](./tillr-scheduling-and-notifications.md) (background work stays outside the scheduling pass).
 
 ---
 
