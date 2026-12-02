@@ -3447,6 +3447,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		code := 0
 		record.State, record.ExitCode = run.StateExited, &code
 	}
+	l.observePiSettledExit(ctx, record)
 	if err := RecordBackendOutcomes(ctx, l.cfg.Store); err != nil {
 		return laneOutcome{err: err}
 	}

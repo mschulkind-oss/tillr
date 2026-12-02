@@ -3,11 +3,13 @@ package drain
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-drain/alarms"
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -381,4 +383,42 @@ WHERE kind = ?
 		})
 		return err
 	})
+}
+
+func isPiBackend(backend string) bool {
+	return backend == "pi" || strings.HasPrefix(backend, "pi-")
+}
+
+func piSettledExitDefectDetail(rec run.Record) string {
+	if !isPiBackend(rec.Backend) {
+		return ""
+	}
+	if rec.EndingException != "" {
+		return fmt.Sprintf("pi exit defect on %s (%s): %s", rec.RunID, rec.Backend, rec.EndingException)
+	}
+	if rec.EndCause == run.EndSettledIdle {
+		return fmt.Sprintf("pi exit defect on %s (%s): pi did not exit after settling (end_cause=%s)", rec.RunID, rec.Backend, rec.EndCause)
+	}
+	return ""
+}
+
+func (l *Loop) observePiSettledExit(ctx context.Context, rec run.Record) {
+	if !isPiBackend(rec.Backend) {
+		return
+	}
+	if detail := piSettledExitDefectDetail(rec); detail != "" {
+		l.recordAlarmEvent(ctx, alarms.PiSettledIdle, "backend", "pi",
+			alarms.PiSettledIdleKind, alarms.PiSettledIdleClearedKind, detail, map[string]any{
+				"run_id":     rec.RunID,
+				"item_id":    rec.ItemID,
+				"lane_id":    rec.LaneID,
+				"backend":    rec.Backend,
+				"end_cause":  rec.EndCause,
+				"settled_at": rec.SettledAt,
+			})
+		return
+	}
+	if rec.State == run.StateExited && rec.EndCause == run.EndNormalExit && rec.EndingException == "" && (rec.ExitCode == nil || *rec.ExitCode == 0) {
+		l.clearAlarmEvent(ctx, "backend", "pi", alarms.PiSettledIdleKind, alarms.PiSettledIdleClearedKind)
+	}
 }

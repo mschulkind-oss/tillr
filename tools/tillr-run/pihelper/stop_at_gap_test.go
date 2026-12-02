@@ -408,6 +408,40 @@ func TestStopAtGapSettledShutdownEscalates(t *testing.T) {
 	}
 }
 
+func TestStopAtGapParkedShutdownEscalates(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestEndSettledHelperProcess$")
+	cmd.Env = append(os.Environ(), "TILLR_TEST_END_SETTLED_SURVIVES=2")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+
+	reader := bufio.NewReader(stdout)
+	line, err := reader.ReadString('\n')
+	if err != nil || strings.TrimSpace(line) != "ready" {
+		_ = cmd.Process.Kill()
+		<-waitCh
+		t.Fatalf("helper failed to signal readiness: line=%q err=%v", line, err)
+	}
+
+	got := EndParked(cmd.Process, waitCh)
+	want := []string{
+		fmt.Sprintf("SIGTERM to pi %d", cmd.Process.Pid),
+		fmt.Sprintf("SIGTERM to pi %d", cmd.Process.Pid),
+		fmt.Sprintf("SIGKILL to pi %d", cmd.Process.Pid),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("EndParked() = %v, want %v", got, want)
+	}
+}
+
 func TestStopAtGapRefusesInvalidSeconds(t *testing.T) {
 	for _, key := range []string{"TILLR_SETTLED_EXIT_GRACE_SECONDS", "TILLR_HARNESS_EXIT_BOUND_SECONDS"} {
 		for _, bad := range []string{"not-a-number", "-1", "", "NaN", "Inf"} {

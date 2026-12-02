@@ -141,6 +141,8 @@
         "drain.pi-build-current",
         "drain.pi-build-stale",
         "drain.pi-features",
+        "drain.pi-settled-idle",
+        "drain.pi-settled-idle-cleared",
         "drain.plan-quick",
         "drain.plan-quick-refused",
         "drain.post-landing-action",
