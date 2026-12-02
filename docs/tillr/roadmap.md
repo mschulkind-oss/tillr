@@ -387,6 +387,12 @@ person who did not need to be asked.
     store with the proposed structures on one workload. Last here because its trials decide
     whether any change is worth making.
 
+- [Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md):
+  single-cause per-package scoping with empty-log guards and `fixer-package-busy` serialization,
+  focused pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned
+  cases, and bounded cross-fixer brief handoff with narrow reproduction commands (promoted from
+  Icebox by owner direction).
+
 ## 5. Items: how work enters, is sized and is repaired
 
 Fifth by rule 3: the item model is the substrate of sections 6 and 7.
@@ -519,6 +525,18 @@ Eighth: these report what sections 3 and 4 repair.
     general non-tillr watch because published commits that fail hosted checks otherwise go
     unwatched until a person checks the remote. Observation and event slices proceed ahead of
     its routing and priority rulings.
+
+- [First-class whale operating model, binary alert remediation, and unified operator briefing](../design/whale-operating-model-and-alert-escalation.md):
+  replaces the external `attended-drain` stopgap with a versioned, language-agnostic whale
+  operating contract (`tillr operator contract`), binary `auto-item` vs. `escalate` watch
+  remediation wired to
+  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
+  and [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
+  three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
+  (`tillr operator brief --json`). All three open questions
+  ([`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1)–[`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3))
+  are settled; build slices `WO-B1` through `WO-B6` are unblocked (promoted from Icebox by owner
+  direction).
 
 68. [Read-face timing](../design/tillr-read-face-timing.md): a slow read command is measured and
     alerted on without the read writing to the store.
@@ -735,18 +753,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-TRB1`](../design/trunk-repair-builder-obstacles.md#OQ-TRB1) and
   [`OQ-TRB2`](../design/trunk-repair-builder-obstacles.md#OQ-TRB2).
 
-- **Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers**
-  ([design](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md)). Listed here unplaced
-  until the owner sets its roadmap order above, and settled under designer's decisions
-  [`D-TFS1`](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS1) through
-  [`D-TFS4`](../design/trunk-fixer-scoping-pre-dispatch-and-briefing.md#D-TFS4) from an operator
-  request (which the owner may overturn). Four follow-on slices (single-cause per-package scoping
-  with empty-log guards and `fixer-package-busy` serialization, focused pre-dispatch tip
-  verification, refusal-time splitting of pre-existing and newly-pinned cases, and bounded
-  cross-fixer brief handoff with narrow reproduction commands) wait on no new open question once
-  placed; non-converging disjoint-set candidate splits (`S11`) remain governed by existing
-  [`OQ-SP2`](../design/tillr-item-split.md#OQ-SP2).
-
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([design](../design/tillr-document-dependencies-and-question-blockers.md),
   [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Listed here
@@ -826,23 +832,6 @@ Wanted, not now, by the owner's call. Picking one up means giving it a place abo
   [`OQ-SSD1`](../design/started-item-step-dispatch-order.md#OQ-SSD1) and optional slice `S4`
   (capping new `classify`/`plan` first steps during `build` backend window closures) waits on
   [`OQ-SSD2`](../design/started-item-step-dispatch-order.md#OQ-SSD2).
-
-- **First-class whale operating model, binary alert remediation, and unified operator briefing**
-  ([design](../design/whale-operating-model-and-alert-escalation.md)). Listed here unplaced until
-  the owner sets its roadmap order above, and settled under designer's decisions
-  [`D-WO1`](../design/whale-operating-model-and-alert-escalation.md#D-WO1) through
-  [`D-WO6`](../design/whale-operating-model-and-alert-escalation.md#D-WO6) from the 2026-12-01
-  request (which the owner may overturn). Replaces the external `attended-drain` stopgap with a
-  versioned, language-agnostic whale operating contract (`tillr operator contract`), binary
-  `auto-item` vs. `escalate` watch remediation wired to
-  [`D-TW-AF1`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF1)–[`D-TW-AF5`](../design/tillr-watch/alert-dedup-and-reminder-lifecycle.md#D-TW-AF5)
-  and [`D-TB6`](../design/load-invariant-test-budgets-and-slowness-profiling.md#D-TB6), a
-  three-rung out-of-band escalation ladder, and one read-only machine-readable briefing command
-  (`tillr operator brief --json`). Build slices `WO-B1` and `WO-B2` wait on no open question once
-  placed; `WO-B3`, `WO-B4`, and `WO-B5` wait on
-  [`OQ-WO1`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO1),
-  [`OQ-WO2`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO2), and
-  [`OQ-WO3`](../design/whale-operating-model-and-alert-escalation.md#OQ-WO3).
 
 ## What this page does not cover
 
