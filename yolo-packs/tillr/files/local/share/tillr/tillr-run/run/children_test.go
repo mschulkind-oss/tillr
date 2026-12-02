@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -420,5 +421,328 @@ func TestExecLeavesSameRunIDProcessWithoutLoopStore(t *testing.T) {
 	}
 	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("a process of another store was ended: %v", err)
+	}
+}
+
+func TestHelperSubreaperOrphan(t *testing.T) {
+	if os.Getenv("GO_WANT_SUBREAPER_HELPER") != "1" {
+		return
+	}
+	dir := os.Getenv("TILLR_TEST_DIR")
+	role := os.Getenv("TILLR_TEST_ROLE")
+	self, err := os.Executable()
+	if err != nil {
+		os.Exit(2)
+	}
+	switch role {
+	case "worker":
+		cmd := exec.Command(self, "-test.run=^TestHelperSubreaperOrphan$")
+		cmd.Env = append(os.Environ(),
+			"GO_WANT_SUBREAPER_HELPER=1",
+			"TILLR_TEST_DIR="+dir,
+			"TILLR_TEST_ROLE=intermediate",
+		)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if err := cmd.Start(); err != nil {
+			os.Exit(3)
+		}
+		_ = cmd.Wait()
+		os.Exit(0)
+	case "intermediate":
+		r, w, err := os.Pipe()
+		if err != nil {
+			os.Exit(4)
+		}
+		// Pass the pid file path via argv since cmd.Env is empty. Close FD 3 in the
+		// child after writing orphan.pid so intermediate blocks deterministically on pipe EOF.
+		cmd := exec.Command("/bin/sh", "-c", `echo "$$" > "$1"; exec 3>&-; exec /bin/sleep 300`, "orphan", filepath.Join(dir, "orphan.pid"))
+		cmd.Dir = "/tmp"
+		cmd.Env = []string{}
+		cmd.ExtraFiles = []*os.File{w}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			os.Exit(4)
+		}
+		_ = w.Close()
+		var buf [1]byte
+		_, _ = r.Read(buf[:])
+		_ = r.Close()
+		os.Exit(0)
+	}
+}
+
+func TestSubreaperReapsDoubleForkSetsidEmptyEnvTmpOrphan(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("PR_SET_CHILD_SUBREAPER runs on Linux")
+	}
+	dir := scratch(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GO_WANT_SUBREAPER_HELPER", "1")
+	t.Setenv("TILLR_TEST_DIR", dir)
+	t.Setenv("TILLR_TEST_ROLE", "worker")
+
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	req := run.Request{
+		RunID:      "subreaper-orphan",
+		Backend:    "command",
+		Command:    []string{self, "-test.run=^TestHelperSubreaperOrphan$"},
+		WorkingDir: run.WorktreeDir,
+	}
+	env, err := run.Exec(context.Background(), st, req, run.ExecOptions{
+		LaneRoot: filepath.Join(dir, "lanes"),
+		Now:      time.Now(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := recordOf(t, env); rec.EndCause != run.EndNormalExit {
+		t.Fatalf("end cause: %s, want %s", rec.EndCause, run.EndNormalExit)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "orphan.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { proctest.Kill(t, pid) })
+	if proctest.Alive(t, pid) {
+		t.Fatalf("double-fork setsid env={} cwd=/tmp orphan %d survived Exec", pid)
+	}
+	if resolved := proctest.Resolve(pid); resolved != 0 {
+		statRaw, statErr := os.ReadFile(fmt.Sprintf("/proc/%d/stat", resolved))
+		t.Fatalf("orphan %d (resolved %d) was not wait4-reaped (proc stat err = %v, stat = %q)", pid, resolved, statErr, strings.TrimSpace(string(statRaw)))
+	}
+}
+
+func TestRootLineageAndRunAllocateRecordsExecIDAndTmpdir(t *testing.T) {
+	dir := scratch(t)
+	// Clear any inherited root markers so this test exercises root stamping.
+	for _, k := range []string{"TILLR_ROOT_RUN_EXEC_ID", "TILLR_ROOT_RUN_ID", "TILLR_ROOT_LANE_ID", "TILLR_ROOT_LOOP_STORE", "TILLR_RUN_TMPDIR"} {
+		t.Setenv(k, "")
+	}
+	runTmpDir := filepath.Join(dir, "tr-custom")
+	if err := os.MkdirAll(runTmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TILLR_RUN_TMPDIR", runTmpDir)
+
+	st, err := store.Open(context.Background(), filepath.Join(dir, "state.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	envFile := filepath.Join(dir, "seen.env")
+	req := run.Request{
+		RunID:      "root-lineage-1",
+		LaneID:     "lane-root-1",
+		Backend:    "command",
+		Command:    []string{"sh", "-c", `env > "$1"`, "worker", envFile},
+		WorkingDir: run.WorktreeDir,
+	}
+	if _, err := run.Exec(context.Background(), st, req, run.ExecOptions{
+		LaneRoot: filepath.Join(dir, "lanes"),
+		Now:      time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rawEnv, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, line := range strings.Split(string(rawEnv), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			seen[k] = v
+		}
+	}
+	if seen["TILLR_ROOT_RUN_EXEC_ID"] == "" || seen["TILLR_ROOT_RUN_EXEC_ID"] != seen["TILLR_RUN_EXEC_ID"] {
+		t.Fatalf("TILLR_ROOT_RUN_EXEC_ID=%q, TILLR_RUN_EXEC_ID=%q", seen["TILLR_ROOT_RUN_EXEC_ID"], seen["TILLR_RUN_EXEC_ID"])
+	}
+	if seen["TILLR_ROOT_RUN_ID"] != "root-lineage-1" {
+		t.Fatalf("TILLR_ROOT_RUN_ID=%q, want root-lineage-1", seen["TILLR_ROOT_RUN_ID"])
+	}
+	if seen["TILLR_ROOT_LANE_ID"] != "lane-root-1" {
+		t.Fatalf("TILLR_ROOT_LANE_ID=%q, want lane-root-1", seen["TILLR_ROOT_LANE_ID"])
+	}
+	wantStore, err := run.ProcessStoreIdentity(st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen["TILLR_ROOT_LOOP_STORE"] != wantStore {
+		t.Fatalf("TILLR_ROOT_LOOP_STORE=%q, want %q", seen["TILLR_ROOT_LOOP_STORE"], wantStore)
+	}
+	if seen["TILLR_RUN_TMPDIR"] != runTmpDir {
+		t.Fatalf("TILLR_RUN_TMPDIR=%q, want %q", seen["TILLR_RUN_TMPDIR"], runTmpDir)
+	}
+
+	events, err := eventsOf(t, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload string
+	for _, ev := range events {
+		if ev.Kind == run.AllocateKind {
+			payload = string(ev.Payload)
+		}
+	}
+	if payload == "" {
+		t.Fatal("expected run.allocate event")
+	}
+	var alloc struct {
+		ExecID    string `json:"exec_id"`
+		RunTmpDir string `json:"run_tmpdir"`
+	}
+	if err := json.Unmarshal([]byte(payload), &alloc); err != nil {
+		t.Fatal(err)
+	}
+	if alloc.ExecID != seen["TILLR_RUN_EXEC_ID"] {
+		t.Fatalf("run.allocate exec_id=%q, want %q", alloc.ExecID, seen["TILLR_RUN_EXEC_ID"])
+	}
+	resolvedTmp, _ := filepath.EvalSymlinks(runTmpDir)
+	if resolvedTmp == "" {
+		resolvedTmp = runTmpDir
+	}
+	if alloc.RunTmpDir != resolvedTmp {
+		t.Fatalf("run.allocate run_tmpdir=%q, want %q", alloc.RunTmpDir, resolvedTmp)
+	}
+}
+
+func TestOuterExecReapsNestedAndOverriddenStoreChildren(t *testing.T) {
+	dir := scratch(t)
+	for _, k := range []string{"TILLR_ROOT_RUN_EXEC_ID", "TILLR_ROOT_RUN_ID", "TILLR_ROOT_LANE_ID", "TILLR_ROOT_LOOP_STORE", "TILLR_RUN_TMPDIR"} {
+		t.Setenv(k, "")
+	}
+	st, err := store.Open(context.Background(), filepath.Join(dir, "outer.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	nestedPidFile := filepath.Join(dir, "nested.pid")
+	overridePidFile := filepath.Join(dir, "override.pid")
+	script := `
+# Simulate a leaked nested tillr-run exec child (overwrote TILLR_RUN_ID/EXEC_ID/LOOP_STORE, kept TILLR_ROOT_*).
+(
+  export TILLR_RUN_ID=inner-run
+  export TILLR_RUN_EXEC_ID=inner-exec
+  export TILLR_LOOP_STORE=/tmp/inner-store.db
+  setsid sleep 300 >/dev/null 2>&1 &
+  echo $! > "$1"
+)
+# Simulate a drain.test child that overwrote TILLR_LOOP_STORE while keeping TILLR_ROOT_*.
+(
+  export TILLR_LOOP_STORE=/nonexistent/tillr-test-process-999/state.db
+  setsid sleep 300 >/dev/null 2>&1 &
+  echo $! > "$2"
+)
+`
+	req := run.Request{
+		RunID:      "outer-run",
+		LaneID:     "outer-lane",
+		Backend:    "command",
+		Command:    []string{"sh", "-c", script, "worker", nestedPidFile, overridePidFile},
+		WorkingDir: run.WorktreeDir,
+	}
+	if _, err := run.Exec(context.Background(), st, req, run.ExecOptions{
+		LaneRoot: filepath.Join(dir, "lanes"),
+		Now:      time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	assertProcessGone(t, nestedPidFile)
+	assertProcessGone(t, overridePidFile)
+}
+
+func TestInnerExecPreservesRootMarkersAndLeavesOuterSiblingAlive(t *testing.T) {
+	dir := scratch(t)
+	outerStore := filepath.Join(dir, "outer.db")
+	outerTmp := filepath.Join(dir, "tr-outer")
+	t.Setenv("TILLR_ROOT_RUN_EXEC_ID", "outer-exec-id")
+	t.Setenv("TILLR_ROOT_RUN_ID", "outer-run-id")
+	t.Setenv("TILLR_ROOT_LANE_ID", "outer-lane-id")
+	t.Setenv("TILLR_ROOT_LOOP_STORE", outerStore)
+	t.Setenv("TILLR_RUN_TMPDIR", outerTmp)
+
+	// Start an outer sibling process carrying outer markers.
+	sibling := exec.Command("sleep", "300")
+	sibling.Env = append(os.Environ(),
+		"TILLR_RUN_ID=outer-run-id",
+		"TILLR_RUN_EXEC_ID=outer-exec-id",
+		"TILLR_LOOP_STORE="+outerStore,
+	)
+	sibling.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := sibling.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := make(chan struct{})
+	go func() { _ = sibling.Wait(); close(reaped) }()
+	t.Cleanup(func() { _ = sibling.Process.Kill(); <-reaped })
+
+	innerStore, err := store.Open(context.Background(), filepath.Join(dir, "inner.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer innerStore.Close()
+
+	envFile := filepath.Join(dir, "inner.env")
+	req := run.Request{
+		RunID:      "inner-run-id",
+		LaneID:     "inner-lane-id",
+		Backend:    "command",
+		Command:    []string{"sh", "-c", `env > "$1"`, "inner", envFile},
+		WorkingDir: run.WorktreeDir,
+	}
+	if _, err := run.Exec(context.Background(), innerStore, req, run.ExecOptions{
+		LaneRoot: filepath.Join(dir, "inner-lanes"),
+		Now:      time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rawEnv, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, line := range strings.Split(string(rawEnv), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			seen[k] = v
+		}
+	}
+	if seen["TILLR_ROOT_RUN_EXEC_ID"] != "outer-exec-id" {
+		t.Fatalf("inner TILLR_ROOT_RUN_EXEC_ID=%q, want outer-exec-id", seen["TILLR_ROOT_RUN_EXEC_ID"])
+	}
+	if seen["TILLR_ROOT_RUN_ID"] != "outer-run-id" {
+		t.Fatalf("inner TILLR_ROOT_RUN_ID=%q, want outer-run-id", seen["TILLR_ROOT_RUN_ID"])
+	}
+	if seen["TILLR_ROOT_LANE_ID"] != "outer-lane-id" {
+		t.Fatalf("inner TILLR_ROOT_LANE_ID=%q, want outer-lane-id", seen["TILLR_ROOT_LANE_ID"])
+	}
+	if seen["TILLR_ROOT_LOOP_STORE"] != outerStore {
+		t.Fatalf("inner TILLR_ROOT_LOOP_STORE=%q, want %q", seen["TILLR_ROOT_LOOP_STORE"], outerStore)
+	}
+	if seen["TILLR_RUN_TMPDIR"] != outerTmp {
+		t.Fatalf("inner TILLR_RUN_TMPDIR=%q, want %q", seen["TILLR_RUN_TMPDIR"], outerTmp)
+	}
+	if seen["TILLR_RUN_ID"] != "inner-run-id" {
+		t.Fatalf("inner TILLR_RUN_ID=%q, want inner-run-id", seen["TILLR_RUN_ID"])
+	}
+	if seen["TILLR_RUN_EXEC_ID"] == "outer-exec-id" || seen["TILLR_RUN_EXEC_ID"] == "" {
+		t.Fatalf("inner TILLR_RUN_EXEC_ID=%q was not rotated", seen["TILLR_RUN_EXEC_ID"])
+	}
+	if err := sibling.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("inner Exec killed outer sibling process: %v", err)
 	}
 }

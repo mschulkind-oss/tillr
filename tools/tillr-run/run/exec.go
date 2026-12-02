@@ -380,12 +380,28 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Backend == "command" {
 		payload.Route = ""
 	}
+	execID, err := newExecID()
+	if err != nil {
+		logFile.Close()
+		return record.Envelope{}, err
+	}
+	isRootExec := os.Getenv(rootRunExecIDEnv) == ""
+	runTmpDir := ""
+	if v := os.Getenv("TILLR_RUN_TMPDIR"); v != "" {
+		runTmpDir = canonicalPath(v)
+	}
+	storeID := ""
+	if s != nil && s.Path() != "" {
+		if id, err := ProcessStoreIdentity(s.Path()); err == nil && id != "" {
+			storeID = id
+		}
+	}
 	// The lane is claimed before the process exists: the lease has to be held for as
 	// long as the run can be doing anything, and it is the only thing that tells a
 	// planner or a reaper the lane is taken (design §5.6). Its clock is the injected
 	// one, because at claim time there is no process to take a start from; a run that
 	// does start one records that process's own timestamps in the terminal record.
-	if err := claimLane(ctx, s, req, laneID, sessionID, now); err != nil {
+	if err := claimLaneWithExec(ctx, s, req, laneID, sessionID, now, execID, runTmpDir); err != nil {
 		logFile.Close()
 		return record.Envelope{}, err
 	}
@@ -400,8 +416,8 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// runner died before cleaning up; they are this run's, and the lane is about to be
 	// worked again, so end them before the worker starts. This runs before the wall's clock
 	// starts, so a scan of a busy process table never spends the run's own time.
-	if sweep := newExecMark("", req.RunID); sweep.byRun() {
-		if err := endRunProcesses(0, sweep); err != nil {
+	if sweep := newExecMark("", req.RunID, storeID, isRootExec); sweep.byRun() {
+		if err := endRunProcessesMode(0, sweep, false, true); err != nil {
 			logFile.Close()
 			return record.Envelope{}, err
 		}
@@ -428,11 +444,6 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			piBuildsDir = filepath.Join(callerDurable, "pi-builds")
 			hasPiBuilds = true
 		}
-	}
-	execID, err := newExecID()
-	if err != nil {
-		logFile.Close()
-		return record.Envelope{}, err
 	}
 	nonLanding := false
 	if completes, err := s.Completes(ctx); err == nil && completes != "landing" {
@@ -541,11 +552,24 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		"TILLR_RUN_EXEC_ID="+execID,
 		"TILLR_LANE_EXEC_ID="+execID,
 	)
-	if lookupEnvValue(env, "TILLR_LOOP_STORE") == "" && s != nil && s.Path() != "" {
-		if storeID, err := ProcessStoreIdentity(s.Path()); err == nil && storeID != "" {
-			env = append(env, "TILLR_LOOP_STORE="+storeID)
-		}
+	if lookupEnvValue(env, "TILLR_LOOP_STORE") == "" && storeID != "" {
+		env = append(env, "TILLR_LOOP_STORE="+storeID)
 	}
+	setRootEnvIfAbsent := func(key, val string) {
+		if val == "" || lookupEnvValue(env, key) != "" {
+			return
+		}
+		env = append(withoutEnv(env, key), key+"="+val)
+	}
+	setRootEnvIfAbsent(rootRunExecIDEnv, execID)
+	setRootEnvIfAbsent(rootRunIDEnv, req.RunID)
+	setRootEnvIfAbsent("TILLR_ROOT_LANE_ID", laneID)
+	rootStore := storeID
+	if rootStore == "" {
+		rootStore = lookupEnvValue(env, "TILLR_LOOP_STORE")
+	}
+	setRootEnvIfAbsent(rootLoopStoreEnv, rootStore)
+	setRootEnvIfAbsent("TILLR_RUN_TMPDIR", runTmpDir)
 	// The snapshot is staged by the drain before the run starts or resumes (D-ER4); name it
 	// only when it exists, so the variable never points at nothing.
 	if evidence := filepath.Join(durableDir, "evidence.json"); statIsFile(evidence) {
@@ -596,7 +620,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		logFile.Close()
 		return record.Envelope{}, err
 	}
-	mark := newExecMark(execID, req.RunID)
+	mark := newExecMark(execID, req.RunID, storeID, isRootExec)
 	// The terminal write is the record a stop must not lose: the caller's context is
 	// canceled exactly when the run is being stopped, so the write is detached from it. A
 	// stop that left no row and no release would be the orphan the operator cannot see.
@@ -680,6 +704,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	if req.Seat != triageSeatName && !nonLanding {
 		nsStatus = confineLaneRun(cmd, root, artifactDir, filepath.Dir(errPath), workDir, durableDir, env, req.RunID)
 	}
+	if err := setChildSubreaper(); err != nil {
+		logFile.Close()
+		return record.Envelope{}, Internalf("setting child subreaper: %v", err)
+	}
+	mark.preExisting = snapshotSelfChildren()
 	startErr := cmd.Start()
 	if startErr == nil && nsStatus != nil {
 		if err := nsStatus.waitStart(); err != nil {
@@ -1183,6 +1212,10 @@ func waitBusy(ctx context.Context, op func() error) error {
 // together, so a lane is never leased by a run whose start nobody can read, and a
 // refused claim leaves neither.
 func claimLane(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time) error {
+	return claimLaneWithExec(ctx, s, req, laneID, sessionID, startedAt, "", "")
+}
+
+func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time, execID, runTmpDir string) error {
 	runnerPID := os.Getpid()
 	runnerStart, _ := ProcessStart(runnerPID)
 	route := req.Route()
@@ -1191,7 +1224,7 @@ func claimLane(ctx context.Context, s *store.Store, req Request, laneID, session
 	}
 	return waitBusy(ctx, func() error {
 		return s.WriteTx(ctx, func(tx *store.Tx) error {
-			if _, err := ClaimLease(ctx, tx, req, laneID, startedAt); err != nil {
+			if _, err := claimLeaseWithExec(ctx, tx, req, laneID, startedAt, execID, runTmpDir); err != nil {
 				return err
 			}
 			if req.Resume {

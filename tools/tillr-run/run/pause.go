@@ -161,7 +161,7 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 		case <-ticker.C:
 			if monitor.records != nil {
 				if err := monitor.records(); err != nil && !store.IsBusy(err) {
-					_ = endRunProcesses(cmd.Process.Pid, mark)
+					_ = endRunProcessesNoReap(cmd.Process.Pid, mark)
 					return <-done, false, false, Internalf("recording worker progress and sessions: %v", err)
 				}
 			}
@@ -204,19 +204,19 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 			}
 			if err != nil {
 				if ctx.Err() != nil {
-					if cleanupErr := endRunProcesses(cmd.Process.Pid, mark); cleanupErr != nil {
+					if cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark); cleanupErr != nil {
 						return <-done, false, false, cleanupErr
 					}
 					return <-done, false, false, nil
 				}
-				_ = endRunProcesses(cmd.Process.Pid, mark)
+				_ = endRunProcessesNoReap(cmd.Process.Pid, mark)
 				return <-done, false, false, Internalf("reading pause request: %v", err)
 			}
 			if request == nil {
 				continue
 			}
 			if err := os.WriteFile(path, []byte("pause\n"), 0600); err != nil {
-				_ = endRunProcesses(cmd.Process.Pid, mark)
+				_ = endRunProcessesNoReap(cmd.Process.Pid, mark)
 				return <-done, false, false, Internalf("handing pause request to adapter: %v", err)
 			}
 			// A request with no timeout_ms (the loop's build migration) has no straggler
@@ -240,14 +240,14 @@ func waitForPause(ctx context.Context, s *store.Store, cmd *exec.Cmd, id string,
 				}
 				return err, true, kind != PauseAtGap, nil
 			case <-elapsed:
-				cleanupErr := endRunProcesses(cmd.Process.Pid, mark)
+				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
 				return <-done, true, true, cleanupErr
 			case <-ctx.Done():
-				cleanupErr := endRunProcesses(cmd.Process.Pid, mark)
+				cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
 				return <-done, false, false, cleanupErr
 			}
 		case <-ctx.Done():
-			cleanupErr := endRunProcesses(cmd.Process.Pid, mark)
+			cleanupErr := endRunProcessesNoReap(cmd.Process.Pid, mark)
 			return <-done, false, false, cleanupErr
 		}
 	}

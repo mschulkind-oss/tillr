@@ -91,6 +91,10 @@ type Release struct {
 // A negative timeout is refused here as well as at the request: a wall cannot run
 // backwards, and a request naming one is a staging mistake rather than a choice.
 func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, startedAt time.Time) (int64, error) {
+	return claimLeaseWithExec(ctx, tx, req, laneID, startedAt, "", "")
+}
+
+func claimLeaseWithExec(ctx context.Context, tx *store.Tx, req Request, laneID string, startedAt time.Time, execID, runTmpDir string) (int64, error) {
 	if laneID == "" || req.RunID == "" {
 		return 0, Internalf("a claim needs a lane id and a run id, got %q / %q", laneID, req.RunID)
 	}
@@ -197,6 +201,8 @@ func ClaimLease(ctx context.Context, tx *store.Tx, req Request, laneID string, s
 		Workflow:      req.Workflow,
 		Node:          req.effectiveNode(),
 		LaneID:        laneID,
+		ExecID:        execID,
+		RunTmpDir:     runTmpDir,
 		StartedAt:     startedAt.UTC().Format(time.RFC3339),
 		LeasedUntil:   leasedUntil,
 		CorrelationID: req.CorrelationID,
@@ -232,6 +238,8 @@ type claim struct {
 	Workflow  string `json:"workflow,omitempty"`
 	Node      string `json:"node,omitempty"`
 	LaneID    string `json:"lane_id"`
+	ExecID    string `json:"exec_id,omitempty"`
+	RunTmpDir string `json:"run_tmpdir,omitempty"`
 	StartedAt string `json:"started_at"`
 	// CorrelationID is the tick the request named, copied from the request so the
 	// run.allocate event carries the same key as the run.request record that dispatched

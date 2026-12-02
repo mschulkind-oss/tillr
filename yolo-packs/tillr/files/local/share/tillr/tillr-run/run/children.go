@@ -20,7 +20,12 @@ import (
 
 const (
 	runExecIDEnv       = "TILLR_RUN_EXEC_ID"
+	rootRunExecIDEnv   = "TILLR_ROOT_RUN_EXEC_ID"
+	rootRunIDEnv       = "TILLR_ROOT_RUN_ID"
+	rootLoopStoreEnv   = "TILLR_ROOT_LOOP_STORE"
 	runCleanupInterval = 10 * time.Millisecond
+	runTermGrace       = 250 * time.Millisecond
+	runKillTimeout     = 2 * time.Second
 )
 
 // NewExecID returns a random 128-bit hex execution identifier for marking
@@ -33,7 +38,7 @@ func NewExecID() (string, error) {
 // processes carrying TILLR_RUN_EXEC_ID=execID across detached sessions and
 // process groups.
 func EndExecProcesses(pid int, execID string) error {
-	return endRunProcesses(pid, execMark{execID: execID})
+	return endRunProcessesMode(pid, execMark{execID: execID}, false, true)
 }
 
 func newExecID() (string, error) {
@@ -51,13 +56,41 @@ func newExecID() (string, error) {
 // cleaning up: they hold the old execution id, so the id alone never finds them. Without
 // a loop store the run id alone is not unique, so only the execution id is used.
 type execMark struct {
-	execID string
-	runID  string
-	store  string
+	execID      string
+	runID       string
+	store       string
+	isRoot      bool
+	preExisting map[int]bool
 }
 
-func newExecMark(execID, runID string) execMark {
-	return execMark{execID: execID, runID: runID, store: os.Getenv("TILLR_LOOP_STORE")}
+func snapshotSelfChildren() map[int]bool {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	selfPID := os.Getpid()
+	out := map[int]bool{}
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid <= 1 || pid == selfPID {
+			continue
+		}
+		_, ppid, _, _, err := readProcStat(pid)
+		if err != nil {
+			continue
+		}
+		if ppid == selfPID {
+			out[pid] = true
+		}
+	}
+	return out
+}
+
+func newExecMark(execID, runID, store string, isRoot bool) execMark {
+	if store == "" {
+		store = os.Getenv("TILLR_LOOP_STORE")
+	}
+	return execMark{execID: execID, runID: runID, store: store, isRoot: isRoot}
 }
 
 func (m execMark) empty() bool { return m.execID == "" && !m.byRun() }
@@ -67,18 +100,25 @@ func (m execMark) byRun() bool { return m.runID != "" && m.store != "" }
 // matches reports whether the NUL-separated environment carries the mark.
 func (m execMark) matches(env []byte) bool {
 	hasRun, hasStore := false, false
+	hasRootRun, hasRootStore := false, false
 	for _, item := range bytes.Split(env, []byte{0}) {
 		s := string(item)
 		switch {
 		case m.execID != "" && s == runExecIDEnv+"="+m.execID:
 			return true
+		case m.isRoot && m.execID != "" && s == rootRunExecIDEnv+"="+m.execID:
+			return true
 		case m.byRun() && s == "TILLR_RUN_ID="+m.runID:
 			hasRun = true
 		case m.byRun() && s == "TILLR_LOOP_STORE="+m.store:
 			hasStore = true
+		case m.isRoot && m.byRun() && s == rootRunIDEnv+"="+m.runID:
+			hasRootRun = true
+		case m.isRoot && m.byRun() && s == rootLoopStoreEnv+"="+m.store:
+			hasRootStore = true
 		}
 	}
-	return hasRun && hasStore
+	return (hasRun && hasStore) || (hasRootRun && hasRootStore)
 }
 
 type markedProcess struct {
@@ -91,25 +131,29 @@ func processGone(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
 }
 
-func readProcStat(pid int) (state string, pgid int, start string, err error) {
+func readProcStat(pid int) (state string, ppid int, pgid int, start string, err error) {
 	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
 	if err != nil {
-		return "", 0, "", err
+		return "", 0, 0, "", err
 	}
 	text := string(raw)
 	end := strings.LastIndexByte(text, ')')
 	if end < 0 {
-		return "", 0, "", fmt.Errorf("process %d has invalid stat", pid)
+		return "", 0, 0, "", fmt.Errorf("process %d has invalid stat", pid)
 	}
 	fields := strings.Fields(text[end+1:])
 	if len(fields) < 20 {
-		return "", 0, "", fmt.Errorf("process %d has incomplete stat", pid)
+		return "", 0, 0, "", fmt.Errorf("process %d has incomplete stat", pid)
+	}
+	ppid, err = strconv.Atoi(fields[1])
+	if err != nil {
+		return "", 0, 0, "", fmt.Errorf("process %d has invalid ppid %q: %w", pid, fields[1], err)
 	}
 	pgid, err = strconv.Atoi(fields[2])
 	if err != nil {
-		return "", 0, "", fmt.Errorf("process %d has invalid pgid %q: %w", pid, fields[2], err)
+		return "", 0, 0, "", fmt.Errorf("process %d has invalid pgid %q: %w", pid, fields[2], err)
 	}
-	return fields[0], pgid, fields[19], nil
+	return fields[0], ppid, pgid, fields[19], nil
 }
 
 // runnerLineage returns this process and its ancestors. They carry the run's markers by
@@ -141,8 +185,8 @@ func runnerLineage() map[int]bool {
 	return lineage
 }
 
-func scanMarkedProcesses(mark execMark) ([]markedProcess, error) {
-	if mark.empty() {
+func scanOwnedRunProcesses(mark execMark, includeDescendants bool) ([]markedProcess, error) {
+	if !includeDescendants && mark.empty() {
 		return nil, nil
 	}
 	entries, err := os.ReadDir("/proc")
@@ -151,6 +195,8 @@ func scanMarkedProcesses(mark execMark) ([]markedProcess, error) {
 	}
 	lineage := runnerLineage()
 	uid := uint32(os.Geteuid())
+	childrenByPPID := map[int][]markedProcess{}
+	seen := map[int]bool{}
 	var found []markedProcess
 	for _, entry := range entries {
 		pid, err := strconv.Atoi(entry.Name())
@@ -169,7 +215,7 @@ func scanMarkedProcesses(mark execMark) ([]markedProcess, error) {
 		if !ok || st.Uid != uid {
 			continue
 		}
-		state, pgid, start, err := readProcStat(pid)
+		state, ppid, pgid, start, err := readProcStat(pid)
 		if processGone(err) {
 			continue
 		}
@@ -179,15 +225,45 @@ func scanMarkedProcesses(mark execMark) ([]markedProcess, error) {
 		if state == "Z" || state == "X" {
 			continue
 		}
-		env, err := os.ReadFile(filepath.Join(dir, "environ"))
-		if processGone(err) || os.IsPermission(err) {
-			continue
+		proc := markedProcess{pid: pid, pgid: pgid, start: start}
+		if includeDescendants {
+			childrenByPPID[ppid] = append(childrenByPPID[ppid], proc)
 		}
-		if err != nil {
-			return nil, Externalf("reading environ for process %d: %v", pid, err)
+		if !mark.empty() {
+			env, err := os.ReadFile(filepath.Join(dir, "environ"))
+			if processGone(err) || os.IsPermission(err) {
+				continue
+			}
+			if err != nil {
+				return nil, Externalf("reading environ for process %d: %v", pid, err)
+			}
+			if mark.matches(env) {
+				seen[pid] = true
+				found = append(found, proc)
+			}
 		}
-		if mark.matches(env) {
-			found = append(found, markedProcess{pid: pid, pgid: pgid, start: start})
+	}
+	if includeDescendants {
+		selfPID := os.Getpid()
+		visited := map[int]bool{selfPID: true}
+		queue := []int{selfPID}
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, child := range childrenByPPID[cur] {
+				if cur == selfPID && mark.preExisting[child.pid] {
+					continue
+				}
+				if visited[child.pid] {
+					continue
+				}
+				visited[child.pid] = true
+				queue = append(queue, child.pid)
+				if !seen[child.pid] {
+					seen[child.pid] = true
+					found = append(found, child)
+				}
+			}
 		}
 	}
 	return found, nil
@@ -204,7 +280,7 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 	if err == nil {
 		defer unix.Close(fd)
 	}
-	state, pgid, start, err := readProcStat(p.pid)
+	state, _, pgid, start, err := readProcStat(p.pid)
 	if processGone(err) {
 		return nil
 	}
@@ -215,7 +291,7 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 		return nil
 	}
 	if pgid > 1 && pgid != selfPgid {
-		if kerr := procgroup.Signal(pgid, sig); kerr != nil && !errors.Is(kerr, syscall.ESRCH) {
+		if kerr := procgroup.Signal(pgid, sig); kerr != nil && !errors.Is(kerr, syscall.ESRCH) && !errors.Is(kerr, procgroup.ErrRefused) {
 			return kerr
 		}
 	}
@@ -231,15 +307,30 @@ func signalMarkedProcess(p markedProcess, sig syscall.Signal, selfPgid int) erro
 	return nil
 }
 
+func pgidAlive(pgid int) bool {
+	if pgid <= 1 {
+		return false
+	}
+	return procgroup.Signal(pgid, 0) == nil
+}
+
+func formatSurvivingPIDs(procs []markedProcess) string {
+	parts := make([]string, 0, len(procs))
+	for _, p := range procs {
+		parts = append(parts, strconv.Itoa(p.pid))
+	}
+	return strings.Join(parts, ", ")
+}
+
 // signalRunProcesses sends sig to the worker process group and any non-zombie
-// processes carrying execID, including those in detached sessions or process groups.
+// processes owned by the run, including subreaper descendants and detached sessions.
 func signalRunProcesses(pid int, mark execMark, sig syscall.Signal) error {
 	if pid > 0 {
-		if err := procgroup.Signal(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := procgroup.Signal(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, procgroup.ErrRefused) {
 			return Externalf("signaling worker process group %d: %v", pid, err)
 		}
 	}
-	procs, err := scanMarkedProcesses(mark)
+	procs, err := scanOwnedRunProcesses(mark, pid > 0)
 	if err != nil {
 		return err
 	}
@@ -252,18 +343,24 @@ func signalRunProcesses(pid int, mark execMark, sig syscall.Signal) error {
 	return nil
 }
 
-// endRunProcesses terminates the worker process group and all non-zombie processes
-// carrying execID across detached sessions and process groups, repeating briefly so
-// a dying parent racing a fork cannot leak a child.
+// endRunProcesses terminates the worker process group, subreaper descendants, and all
+// non-zombie marked processes, reaping reparented zombies after cmd.Wait() has returned.
 func endRunProcesses(pid int, mark execMark) error {
+	return endRunProcessesMode(pid, mark, pid > 0, true)
+}
+
+// endRunProcessesNoReap terminates owned processes immediately with SIGKILL without
+// calling wait4(-1), for use while cmd.Wait() is still running concurrently.
+func endRunProcessesNoReap(pid int, mark execMark) error {
 	if pid > 0 {
-		if err := procgroup.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := procgroup.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, procgroup.ErrRefused) {
 			return Externalf("ending worker process group %d: %v", pid, err)
 		}
 	}
 	selfPgid := syscall.Getpgrp()
+	deadline := time.Now().Add(runKillTimeout)
 	for {
-		procs, err := scanMarkedProcesses(mark)
+		procs, err := scanOwnedRunProcesses(mark, pid > 0)
 		if err != nil {
 			return err
 		}
@@ -274,6 +371,86 @@ func endRunProcesses(pid int, mark execMark) error {
 			if err := signalMarkedProcess(p, syscall.SIGKILL, selfPgid); err != nil {
 				return Externalf("ending marked run process %d: %v", p.pid, err)
 			}
+		}
+		if !time.Now().Before(deadline) {
+			return Externalf("processes survived teardown: %s", formatSurvivingPIDs(procs))
+		}
+		time.Sleep(runCleanupInterval)
+	}
+}
+
+func endRunProcessesMode(pid int, mark execMark, includeDescendants, reap bool) error {
+	if reap {
+		reapSubreaperZombies()
+	}
+	procs, err := scanOwnedRunProcesses(mark, includeDescendants)
+	if err != nil {
+		return err
+	}
+	if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
+		return nil
+	}
+	selfPgid := syscall.Getpgrp()
+	if pid > 0 {
+		if err := procgroup.Signal(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, procgroup.ErrRefused) {
+			return Externalf("signaling worker process group %d: %v", pid, err)
+		}
+	}
+	for _, p := range procs {
+		if err := signalMarkedProcess(p, syscall.SIGTERM, selfPgid); err != nil {
+			return Externalf("signaling marked run process %d: %v", p.pid, err)
+		}
+	}
+	if reap {
+		reapSubreaperZombies()
+	}
+	termDeadline := time.Now().Add(runTermGrace)
+	for {
+		procs, err = scanOwnedRunProcesses(mark, includeDescendants)
+		if err != nil {
+			return err
+		}
+		if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
+			if reap {
+				reapSubreaperZombies()
+			}
+			return nil
+		}
+		if !time.Now().Before(termDeadline) {
+			break
+		}
+		time.Sleep(runCleanupInterval)
+		if reap {
+			reapSubreaperZombies()
+		}
+	}
+	killDeadline := time.Now().Add(runKillTimeout)
+	for {
+		if pid > 0 {
+			if err := procgroup.Signal(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, procgroup.ErrRefused) {
+				return Externalf("ending worker process group %d: %v", pid, err)
+			}
+		}
+		for _, p := range procs {
+			if err := signalMarkedProcess(p, syscall.SIGKILL, selfPgid); err != nil {
+				return Externalf("ending marked run process %d: %v", p.pid, err)
+			}
+		}
+		if reap {
+			reapSubreaperZombies()
+		}
+		procs, err = scanOwnedRunProcesses(mark, includeDescendants)
+		if err != nil {
+			return err
+		}
+		if len(procs) == 0 && (pid <= 0 || !pgidAlive(pid)) {
+			if reap {
+				reapSubreaperZombies()
+			}
+			return nil
+		}
+		if !time.Now().Before(killDeadline) {
+			return Externalf("processes survived teardown: %s", formatSurvivingPIDs(procs))
 		}
 		time.Sleep(runCleanupInterval)
 	}
