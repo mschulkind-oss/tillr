@@ -31,8 +31,8 @@ func formatBlockedRetryCommand(itemID, runID, ack string) string {
 // state when its latest finished run has not been superseded or acquitted. Without a
 // retry record, moving only the item state leaves the drain holding the item as
 // `run-link-missing` because the run that reported the obstacle was never answered.
-func checkBlockedTransition(r *store.Reader, d definition.Definition, itemID, from, to string, allowConflictRelease bool) error {
-	if allowConflictRelease || from != d.Blocked || to == d.Blocked || to == d.Closed || d.IsFinished(to) {
+func checkBlockedTransition(r *store.Reader, lc definition.Lifecycle, itemID, from, to string, allowConflictRelease bool) error {
+	if allowConflictRelease || from != lc.Blocked || to == lc.Blocked || to == lc.Closed || lc.IsFinished(to) {
 		return nil
 	}
 

@@ -13,21 +13,21 @@ var commitPointerShape = regexp.MustCompile(`^[0-9a-fA-F]+$`)
 
 // checkStateReceipt refuses arguments that this move cannot record. Explicit empty
 // flags count as supplied too; omitted optional flags do not require a receipt.
-func checkStateReceipt(r *store.Reader, d definition.Definition, id, from, to string, receipt MoveReceipt) error {
-	entering := d.IsFinished(to)
-	leaving := from != to && d.IsFinished(from)
-	releasing := from == d.Blocked && to == d.Ready
+func checkStateReceipt(r *store.Reader, lc definition.Lifecycle, id, from, to string, receipt MoveReceipt) error {
+	entering := lc.IsFinished(to)
+	leaving := from != to && lc.IsFinished(from)
+	releasing := from == lc.Blocked && to == lc.Ready
 	supplied := func(flag, value string) bool { return value != "" || slices.Contains(receipt.Flags, flag) }
 	for _, f := range []struct {
 		name, value string
 		stored      bool
 	}{
-		{"reason", receipt.Reason, entering || leaving || to == d.Blocked || releasing},
+		{"reason", receipt.Reason, entering || leaving || to == lc.Blocked || releasing},
 		{"by", receipt.By, entering || leaving || releasing},
 		{"resolves-via", receipt.ResolvesVia, entering},
 		// Internal callers may carry waiting metadata through an unblock. Only
 		// an explicitly supplied CLI --waiter is an unused flag on that move.
-		{"waiter", "", to == d.Blocked},
+		{"waiter", "", to == lc.Blocked},
 	} {
 		if supplied(f.name, f.value) && !f.stored {
 			return Rejectionf("flag-not-stored", id, "--%s is not stored on a move from %q to %q", f.name, from, to)

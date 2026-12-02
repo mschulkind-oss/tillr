@@ -1324,7 +1324,7 @@ func candidateItemTerminalIDs(derived []map[string]*condition, rules []Rule, act
 }
 
 func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []string) (itemTerminalChecker, error) {
-	var hasEventSeq bool
+	var hasEventSeq, hasKind bool
 	if evalC != nil && evalC.hasItemsEventSeq {
 		hasEventSeq = true
 	} else {
@@ -1339,13 +1339,26 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 			evalC.hasItemsEventSeq = true
 		}
 	}
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return itemTerminalChecker{}, err
+	}
 	rec, err := definition.ForReader(rd)
 	if err != nil {
 		return itemTerminalChecker{}, nil
 	}
 	d := rec.Parsed
+	closedState := d.Closed
+	if len(d.Kinds) > 0 {
+		for k := range d.Kinds {
+			if lc, ok := d.LifecycleFor(k); ok {
+				closedState = lc.Closed
+			}
+			break
+		}
+	}
 	type cachedItem struct {
 		state    sql.NullString
+		kind     sql.NullString
 		eventSeq int64
 	}
 	cache := map[string]cachedItem{}
@@ -1355,10 +1368,14 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 			args[i] = id
 			cache[id] = cachedItem{}
 		}
-		q := `SELECT item_id, state FROM items WHERE item_id IN (?` + strings.Repeat(",?", len(preloadIDs)-1) + `)`
-		if hasEventSeq {
-			q = `SELECT item_id, state, COALESCE(event_seq, 0) FROM items WHERE item_id IN (?` + strings.Repeat(",?", len(preloadIDs)-1) + `)`
+		cols := "item_id, state"
+		if hasKind {
+			cols += ", COALESCE(kind, '')"
 		}
+		if hasEventSeq {
+			cols += ", COALESCE(event_seq, 0)"
+		}
+		q := `SELECT ` + cols + ` FROM items WHERE item_id IN (?` + strings.Repeat(",?", len(preloadIDs)-1) + `)`
 		rows, err := rd.Query(q, args...)
 		if err != nil {
 			return itemTerminalChecker{}, err
@@ -1366,13 +1383,14 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 		for rows.Next() {
 			var id string
 			var item cachedItem
-			var scanErr error
-			if hasEventSeq {
-				scanErr = rows.Scan(&id, &item.state, &item.eventSeq)
-			} else {
-				scanErr = rows.Scan(&id, &item.state)
+			dest := []any{&id, &item.state}
+			if hasKind {
+				dest = append(dest, &item.kind)
 			}
-			if scanErr != nil {
+			if hasEventSeq {
+				dest = append(dest, &item.eventSeq)
+			}
+			if scanErr := rows.Scan(dest...); scanErr != nil {
 				rows.Close()
 				return itemTerminalChecker{}, scanErr
 			}
@@ -1390,9 +1408,14 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 		}
 		var item cachedItem
 		var err error
-		if hasEventSeq {
+		switch {
+		case hasKind && hasEventSeq:
+			err = rd.QueryRow(`SELECT state, COALESCE(kind, ''), COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.kind, &item.eventSeq)
+		case hasKind:
+			err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.kind)
+		case hasEventSeq:
 			err = rd.QueryRow(`SELECT state, COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&item.state, &item.eventSeq)
-		} else {
+		default:
 			err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&item.state)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1405,9 +1428,10 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 		cache[itemID] = item
 		return item, nil
 	}
+	allFinished := d.AllFinished()
 	return itemTerminalChecker{
 		ready:       true,
-		closedState: d.Closed,
+		closedState: closedState,
 		stateOf: func(itemID string) (string, bool, error) {
 			item, err := load(itemID)
 			if err != nil {
@@ -1423,7 +1447,19 @@ func newStoreItemTerminal(rd *store.Reader, evalC *evalCache, preloadIDs []strin
 			return item.eventSeq
 		},
 		isTerminal: func(state string) bool {
-			return state != "" && (state == d.Closed || slices.Contains(d.Finished, state))
+			return state != "" && (state == closedState || slices.Contains(allFinished, state))
+		},
+		isTerminalFor: func(itemID, state string) bool {
+			if state == "" {
+				return false
+			}
+			item, err := load(itemID)
+			if err == nil {
+				if lc, ok := d.LifecycleFor(item.kind.String); ok {
+					return state == lc.Closed || lc.IsFinished(state)
+				}
+			}
+			return state == closedState || slices.Contains(allFinished, state)
 		},
 	}, nil
 }
@@ -1504,7 +1540,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 		var landedSeq int64
 		if exists && ep.state == "silenced" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 			if liftCause := silences.liftCauseFor(ep.silenceID.String); strings.HasPrefix(liftCause, "silence-item-") {
-				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLanded(st) {
+				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLandedFor(ep.trackingItem.String, st) {
 					silenceItemLandedState = st
 					landedSeq = ep.last
 					if ep.settledSeq.Valid && ep.settledSeq.Int64 > landedSeq {
@@ -1643,7 +1679,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				if ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 					trackedID := ep.trackingItem.String
 					itemState, itemExists, err := lookup.stateOf(trackedID)
-					if err == nil && itemExists && !lookup.isTerminal(itemState) {
+					if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
 						if err := changes.reopenLagWhenSettledOpenItem(r, key, ep.id, c, currentLagPair, nextSeq, trackedID, now); err != nil {
 							return err
 						}
@@ -1651,7 +1687,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 					}
 					if err == nil {
 						recCause, recState := lookup.reopenCause(itemState, itemExists)
-						if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+						if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 							recCause = "silence-item-" + itemState
 						}
 						if err := changes.reopenSettledTerminal(r, key, ep.id, c, newest.fingerprint, currentLagPair, nextSeq, recCause, trackedID, recState, now); err != nil {
@@ -1741,7 +1777,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 				trackedID := ep.trackingItem.String
 				itemState, itemExists, err := lookup.stateOf(trackedID)
-				if err == nil && itemExists && !lookup.isTerminal(itemState) {
+				if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
 					if err := changes.reopenSettledOpenItem(r, key, ep.id, c, newest.fingerprint, currentLagPair, cause, trackedID, now); err != nil {
 						return err
 					}
@@ -1749,7 +1785,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 				}
 				if err == nil {
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
-					if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+					if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 						recCause = "silence-item-" + itemState
 					}
 					var lagPair any
@@ -1767,7 +1803,7 @@ func (changes *episodeChanges) reconcile(rd StateQuerier, r Rule, subjects map[s
 			}
 		} else {
 			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready && r.When.Pattern != LagBehind {
-				if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLanded(itemState) {
+				if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLandedFor(ep.trackingItem.String, itemState) {
 					if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= snapHead && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64 && itemSeq > ep.settledSeq.Int64 {
 						epID := ep.id
 						newSettledSeq := itemSeq

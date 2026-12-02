@@ -485,9 +485,13 @@ func listFace(args []string) (record.Envelope, int) {
 	fs := newFlagSet("list")
 	path := fs.String("store", "", "the store to read")
 	table := fs.Bool("table", false, "print a readable table instead of an item.list record")
-	var states []string
+	var states, kinds []string
 	fs.Func("state", "keep items in this state; repeat to include multiple states", func(state string) error {
 		states = append(states, state)
+		return nil
+	})
+	fs.Func("kind", "keep items of this kind; repeat to include multiple kinds", func(kind string) error {
+		kinds = append(kinds, kind)
 		return nil
 	})
 	if err := parseFlags(fs, args); err != nil {
@@ -499,7 +503,7 @@ func listFace(args []string) (record.Envelope, int) {
 	if *table {
 		var out string
 		_, code := readStore(*path, func(_ context.Context, r *store.Reader) (record.Envelope, error) {
-			items, err := item.ListSummaries(r, states)
+			items, err := item.ListSummariesForKinds(r, states, kinds)
 			if err != nil {
 				return record.Envelope{}, err
 			}
@@ -513,7 +517,7 @@ func listFace(args []string) (record.Envelope, int) {
 		return record.Envelope{}, record.ExitOK
 	}
 	return readStore(*path, func(_ context.Context, r *store.Reader) (record.Envelope, error) {
-		return item.List(r, states)
+		return item.ListForKinds(r, states, kinds)
 	})
 }
 

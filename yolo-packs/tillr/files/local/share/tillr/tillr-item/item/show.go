@@ -407,6 +407,15 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 	if payload.JudgeMode, err = readJudgeMode(r, id); err != nil {
 		return itemPayload{}, time.Time{}, err
 	}
+	var hasKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return itemPayload{}, time.Time{}, Internalf("checking kind metadata: %v", err)
+	}
+	if hasKind {
+		if err := r.QueryRow(`SELECT COALESCE(kind, '') FROM items WHERE item_id = ?`, id).Scan(&payload.Kind); err != nil {
+			return itemPayload{}, time.Time{}, Internalf("reading kind metadata: %v", err)
+		}
+	}
 	var hasIntakeSource bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'intake_source')`).Scan(&hasIntakeSource); err != nil {
 		return itemPayload{}, time.Time{}, Internalf("checking intake_source metadata: %v", err)

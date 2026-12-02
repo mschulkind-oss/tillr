@@ -133,6 +133,9 @@ func (s *TillrStoreSource) Project(ctx context.Context, names []string) (map[str
 					if f.value.waitingOn.Valid {
 						entry["item.waiting_on"] = f.value.waitingOn.String
 					}
+					if f.value.kind.Valid {
+						entry["item.kind"] = f.value.kind.String
+					}
 					if f.value.eventSeq > 0 {
 						entry["item.event_seq"] = f.value.eventSeq
 					}
@@ -242,15 +245,21 @@ func (s *TillrStoreSource) prepareRule(ctx context.Context, r Rule, g gitSnapsho
 }
 
 func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error) {
-	var hasEventSeq bool
+	var hasEventSeq, hasKind bool
 	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
 		return nil, err
 	}
-	query := `SELECT item_id, state, seat, waiting_on FROM items`
-	if hasEventSeq {
-		query = `SELECT item_id, state, seat, waiting_on, COALESCE(event_seq, 0) FROM items`
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return nil, err
 	}
-	rows, err := rd.Query(query)
+	cols := "item_id, state, seat, waiting_on"
+	if hasKind {
+		cols += ", COALESCE(kind, '')"
+	}
+	if hasEventSeq {
+		cols += ", COALESCE(event_seq, 0)"
+	}
+	rows, err := rd.Query(`SELECT ` + cols + ` FROM items`)
 	if err != nil {
 		return nil, err
 	}
@@ -259,13 +268,14 @@ func loadAllItems(rd *store.Reader) (map[string]projectionFact[itemFacts], error
 	for rows.Next() {
 		var id string
 		var f itemFacts
-		var scanErr error
-		if hasEventSeq {
-			scanErr = rows.Scan(&id, &f.state, &f.seat, &f.waitingOn, &f.eventSeq)
-		} else {
-			scanErr = rows.Scan(&id, &f.state, &f.seat, &f.waitingOn)
+		dest := []any{&id, &f.state, &f.seat, &f.waitingOn}
+		if hasKind {
+			dest = append(dest, &f.kind)
 		}
-		if scanErr != nil {
+		if hasEventSeq {
+			dest = append(dest, &f.eventSeq)
+		}
+		if scanErr := rows.Scan(dest...); scanErr != nil {
 			return nil, scanErr
 		}
 		f.id = id
@@ -374,10 +384,10 @@ func loadAllWorkflows(rd *store.Reader) (map[string]projectionFact[sql.NullStrin
 }
 
 type itemFacts struct {
-	id                     string
-	exists                 bool
-	state, seat, waitingOn sql.NullString
-	eventSeq               int64
+	id                           string
+	exists                       bool
+	state, seat, waitingOn, kind sql.NullString
+	eventSeq                     int64
 }
 
 // storeFacts live for one snapshot, including negative lookups. A rule never
@@ -386,6 +396,7 @@ type storeFacts struct {
 	rd                                              *store.Reader
 	charter                                         func() (CharterFacts, error)
 	checkItems, checkWorkflows, checkFixerChecks    func() error
+	hasItemKind                                     func() (bool, error)
 	items                                           map[string]projectionFact[itemFacts]
 	workflows                                       map[string]projectionFact[sql.NullString]
 	fixerChecksMap                                  map[string]fixerChecksFacts
@@ -413,10 +424,16 @@ func (s *TillrStoreSource) readFacts(rd *store.Reader) *storeFacts {
 		}
 		return charterFactsFromDefinition(rec.Parsed), nil
 	})
+	hasItemKind := sync.OnceValues(func() (bool, error) {
+		var has bool
+		err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&has)
+		return has, err
+	})
 	return &storeFacts{
 		rd: rd, charter: charter,
 		checkItems: probe(itemColumns), checkWorkflows: probe(workflowColumn),
 		checkFixerChecks: probe("SELECT item_id FROM item_criteria"),
+		hasItemKind:      hasItemKind,
 		items:            map[string]projectionFact[itemFacts]{}, workflows: map[string]projectionFact[sql.NullString]{},
 	}
 }
@@ -427,7 +444,15 @@ func (p *storeFacts) item(subject string) (itemFacts, error) {
 		if p.itemsLoaded {
 			return itemFacts{}, nil
 		}
-		fact.err = p.rd.QueryRow(itemColumns+` WHERE item_id=?`, subject).Scan(&fact.value.state, &fact.value.seat, &fact.value.waitingOn)
+		hasKind, err := p.hasItemKind()
+		if err != nil {
+			return itemFacts{}, err
+		}
+		if hasKind {
+			fact.err = p.rd.QueryRow(`SELECT state,seat,waiting_on,COALESCE(kind,'') FROM items WHERE item_id=?`, subject).Scan(&fact.value.state, &fact.value.seat, &fact.value.waitingOn, &fact.value.kind)
+		} else {
+			fact.err = p.rd.QueryRow(itemColumns+` WHERE item_id=?`, subject).Scan(&fact.value.state, &fact.value.seat, &fact.value.waitingOn)
+		}
 		if errors.Is(fact.err, sql.ErrNoRows) {
 			fact = projectionFact[itemFacts]{}
 		} else if fact.err == nil {
@@ -480,9 +505,11 @@ func charterFactsFromDefinition(d definition.Definition) CharterFacts {
 		kindNames = append(kindNames, k)
 	}
 	slices.Sort(kindNames)
+	kindFinished := make(map[string][]string, len(d.Kinds))
 	var ready, blocked, closed string
 	for i, k := range kindNames {
 		lc, _ := d.LifecycleFor(k)
+		kindFinished[k] = slices.Clone(lc.Finished)
 		if i == 0 {
 			ready = lc.Ready
 			blocked = lc.Blocked
@@ -497,17 +524,19 @@ func charterFactsFromDefinition(d definition.Definition) CharterFacts {
 		}
 	}
 	return CharterFacts{
-		Name:     d.Name,
-		Ready:    ready,
-		Blocked:  blocked,
-		Closed:   closed,
-		States:   d.AllStates(),
-		Finished: d.AllFinished(),
+		Name:         d.Name,
+		Ready:        ready,
+		Blocked:      blocked,
+		Closed:       closed,
+		States:       d.AllStates(),
+		Finished:     d.AllFinished(),
+		DefaultKind:  d.DefaultKind,
+		KindFinished: kindFinished,
 	}
 }
 
 func charterProjectionMap(d CharterFacts) map[string]any {
-	return map[string]any{
+	out := map[string]any{
 		"charter.name":     d.Name,
 		"charter.ready":    d.Ready,
 		"charter.blocked":  d.Blocked,
@@ -515,6 +544,11 @@ func charterProjectionMap(d CharterFacts) map[string]any {
 		"charter.states":   textList(d.States),
 		"charter.finished": textList(d.Finished),
 	}
+	if len(d.KindFinished) > 0 {
+		out["charter.default_kind"] = d.DefaultKind
+		out["charter.kind_finished"] = d.KindFinished
+	}
+	return out
 }
 
 // forRule checks the charter scope first. An out-of-scope rule does not read
@@ -699,6 +733,8 @@ func (p tillrRuleFacts) forObservation(subject string, eventLookup func(string) 
 			column = item.seat
 		case "item.waiting_on":
 			column = item.waitingOn
+		case "item.kind":
+			column = item.kind
 		case "item.fixer_proved":
 			return fixerProved[op.ref]
 		case "git.ref":

@@ -47,6 +47,10 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if err != nil {
 		return record.Envelope{}, err
 	}
+	lc, ok := d.LifecycleFor(payload.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", itemID, "item %q has unknown kind %q for definition %q", itemID, payload.Kind, d.Name)
+	}
 	if err := checkSplitMove(d, itemID, payload.WaitingOn, state); err != nil {
 		return record.Envelope{}, err
 	}
@@ -58,42 +62,42 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	if d.Name == definition.GitLandingName && state == payload.State && (state == "landed" || state == "resolved-elsewhere") {
 		return envelopeOf(RecordKind, "item-"+itemID, storedAt, payload)
 	}
-	if d.Name == definition.GitLandingName && d.IsFinished(payload.State) && payload.State != d.Closed && state != payload.State {
-		if err := checkMove(d, itemID, payload.State, state, receipt); err != nil {
+	if d.Name == definition.GitLandingName && lc.IsFinished(payload.State) && payload.State != lc.Closed && state != payload.State {
+		if err := checkMove(d, lc, itemID, payload.State, state, receipt); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	if err := checkState(d, itemID, state); err != nil {
+	if err := checkState(d, lc, itemID, state); err != nil {
 		return record.Envelope{}, err
 	}
 	if d.Name != definition.GitLandingName {
-		if err := checkMove(d, itemID, payload.State, state, receipt); err != nil {
+		if err := checkMove(d, lc, itemID, payload.State, state, receipt); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	if !(receipt.reopenFinished && payload.State == d.Closed && !d.IsFinished(state) && state != d.Closed) {
-		if err := checkClosedTransition(d, itemID, payload.State, state, false); err != nil {
+	if !(receipt.reopenFinished && payload.State == lc.Closed && !lc.IsFinished(state) && state != lc.Closed) {
+		if err := checkClosedTransition(lc, itemID, payload.State, state, false); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	if err := checkMove(d, itemID, payload.State, state, receipt); err != nil {
+	if err := checkMove(d, lc, itemID, payload.State, state, receipt); err != nil {
 		return record.Envelope{}, err
 	}
 	if err := checkTerminalEvidence(tx.Reader(), d, itemID, payload.State, state, receipt); err != nil {
 		return record.Envelope{}, err
 	}
 	// Do not finish via an operator disposition while another landing is publishing.
-	if state != payload.State && (state == d.Closed || state == "resolved-elsewhere" || receipt.FinishExistingLanding) {
+	if state != payload.State && (state == lc.Closed || state == "resolved-elsewhere" || receipt.FinishExistingLanding) {
 		if err := refuseClaimedLanding(tx.Reader(), itemID, state); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	if err := checkStateReceipt(tx.Reader(), d, itemID, payload.State, state, receipt); err != nil {
+	if err := checkStateReceipt(tx.Reader(), lc, itemID, payload.State, state, receipt); err != nil {
 		return record.Envelope{}, err
 	}
 	var landedBlocker string
-	if d.Completes == "landing" && payload.State == d.Blocked && !receipt.conflictRelease &&
-		(state == d.Ready || (d.Name == definition.GitLandingName && state == "not-started")) {
+	if d.Completes == "landing" && payload.State == lc.Blocked && !receipt.conflictRelease &&
+		(state == lc.Ready || (d.Name == definition.GitLandingName && state == "not-started")) {
 		landedBlocker, err = LandedBlocker(tx.Reader(), payload.WaitingOn)
 		if err != nil {
 			return record.Envelope{}, err
@@ -103,7 +107,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		}
 	}
 	if landedBlocker == "" {
-		if err := checkBlockedTransition(tx.Reader(), d, itemID, payload.State, state, receipt.conflictRelease); err != nil {
+		if err := checkBlockedTransition(tx.Reader(), lc, itemID, payload.State, state, receipt.conflictRelease); err != nil {
 			return record.Envelope{}, err
 		}
 	}
@@ -120,7 +124,7 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		}
 	}
 	previousWaiting, previousUnderlying := payload.WaitingOn, payload.UnderlyingState
-	if state == d.Blocked {
+	if state == lc.Blocked {
 		var next WaitingOn
 		if len(waiting) > 0 {
 			next = waiting[0]
@@ -136,15 +140,15 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		}
 		// Legacy rows may leave their frozen state through this face, but the
 		// Git-landing block command has never admitted them as blocked sources.
-		if d.Name == definition.GitLandingName && payload.State != state && !d.Allows(payload.State, state) {
+		if d.Name == definition.GitLandingName && payload.State != state && !lc.Allows(payload.State, state) {
 			return record.Envelope{}, Rejectionf("blocked-state-invalid", itemID,
 				"item %q cannot move from %q to blocked", itemID, payload.State)
 		}
-		if payload.State != d.Blocked || payload.UnderlyingState == "" {
+		if payload.State != lc.Blocked || payload.UnderlyingState == "" {
 			payload.UnderlyingState = payload.State
 		}
 		payload.WaitingOn = &next
-	} else if state != d.Closed && !d.IsFinished(state) {
+	} else if state != lc.Closed && !lc.IsFinished(state) {
 		payload.WaitingOn, payload.UnderlyingState = nil, ""
 	}
 	unchangedWaiting := previousWaiting == nil && payload.WaitingOn == nil ||
@@ -161,12 +165,12 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 		waitingJSON = string(body)
 	}
 	if payload.State != state {
-		if d.IsFinished(state) {
+		if lc.IsFinished(state) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = receipt.Reason, receipt.By, receipt.ResolvesVia
-		} else if d.IsFinished(payload.State) {
+		} else if lc.IsFinished(payload.State) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
 		}
-		if payload.State == d.Closed {
+		if payload.State == lc.Closed {
 			payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = "", "", "", ""
 		}
 	}
@@ -182,18 +186,18 @@ func SetStateWithReceipt(ctx context.Context, tx *store.Tx, itemID, state string
 	// reads this event's payload for that field.
 	from := payload.State
 	payload.State = state
-	if from != state && (d.IsFinished(from) || d.IsFinished(state)) {
+	if from != state && (lc.IsFinished(from) || lc.IsFinished(state)) {
 		action := "state"
 		if receipt.FinishExistingLanding {
 			action = FinishExistingLandingAction
 		}
 		payload.HandAction = 0
-		if d.IsFinished(state) {
+		if lc.IsFinished(state) {
 			payload.HandAction = int(handaction.For(receipt.By, receipt.HandAction, FinishHandAction(state, receipt)))
 		}
 		return recordLifecycle(tx, payload, at, action, receipt.Reason, receipt.By)
 	}
-	if from == d.Blocked && state == d.Ready && (receipt.Reason != "" || receipt.By != "") {
+	if from == lc.Blocked && state == lc.Ready && (receipt.Reason != "" || receipt.By != "") {
 		env, err := recordLifecycle(tx, payload, at, "release", receipt.Reason, receipt.By)
 		if err != nil {
 			return record.Envelope{}, err

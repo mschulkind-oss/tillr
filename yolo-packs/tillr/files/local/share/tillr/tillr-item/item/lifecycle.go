@@ -79,26 +79,30 @@ func CloseAs(ctx context.Context, tx *store.Tx, id, reason, by string, at time.T
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if err := checkState(d, id, d.Closed); err != nil {
+	lc, ok := d.LifecycleFor(p.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", id, "item %q has unknown kind %q for definition %q", id, p.Kind, d.Name)
+	}
+	if err := checkState(d, lc, id, lc.Closed); err != nil {
 		return record.Envelope{}, err
 	}
-	if p.State == d.Closed || frozenStates[p.State] || d.Name == definition.GitLandingName && !d.Allows(p.State, d.Closed) {
+	if p.State == lc.Closed || frozenStates[p.State] || d.Name == definition.GitLandingName && !lc.Allows(p.State, lc.Closed) {
 		return record.Envelope{}, Rejectionf("close-state-invalid", id, "item %q cannot be closed from %q", id, p.State)
 	}
-	if err := checkMove(d, id, p.State, d.Closed, MoveReceipt{Reason: reason, By: by}); err != nil {
+	if err := checkMove(d, lc, id, p.State, lc.Closed, MoveReceipt{Reason: reason, By: by}); err != nil {
 		return record.Envelope{}, err
 	}
-	if p.Finding == nil && !IsDefectiveClose(d.Closed, reason) {
+	if p.Finding == nil && !IsDefectiveClose(lc.Closed, reason) {
 		if err := refuseOpenDependents(tx.Reader(), d, id); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	p.ClosedFrom, p.State = p.State, d.Closed
+	p.ClosedFrom, p.State = p.State, lc.Closed
 	p.CloseReason, p.ClosedBy, p.ClosedAt = reason, by, at.UTC().Format(time.RFC3339)
-	if _, err := tx.Exec(`UPDATE items SET state = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`, d.Closed, reason, p.ClosedAt, by, p.ClosedFrom, at.UnixMilli(), id); err != nil {
+	if _, err := tx.Exec(`UPDATE items SET state = ?, close_reason = ?, closed_at = ?, closed_by = ?, closed_from = ?, updated_at = ? WHERE item_id = ?`, lc.Closed, reason, p.ClosedAt, by, p.ClosedFrom, at.UnixMilli(), id); err != nil {
 		return record.Envelope{}, Internalf("closing item: %v", err)
 	}
-	p.HandAction = int(handaction.For(by, kind, FinishHandAction(d.Closed, MoveReceipt{})))
+	p.HandAction = int(handaction.For(by, kind, FinishHandAction(lc.Closed, MoveReceipt{})))
 	return recordLifecycle(tx, p, at, "close", reason, by)
 }
 
@@ -140,9 +144,17 @@ func refuseOpenDependents(r *store.Reader, d definition.Definition, id string) e
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_edges') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
 		return Internalf("checking edge kind metadata: %v", err)
 	}
-	query := `SELECT e.item_id, i.state FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? ORDER BY e.item_id`
+	var hasItemKind bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasItemKind); err != nil {
+		return Internalf("checking item kind metadata: %v", err)
+	}
+	kindExpr := `''`
+	if hasItemKind {
+		kindExpr = `COALESCE(i.kind, '')`
+	}
+	query := `SELECT e.item_id, i.state, ` + kindExpr + ` FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? ORDER BY e.item_id`
 	if hasKind {
-		query = `SELECT e.item_id, i.state FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND COALESCE(NULLIF(e.kind, ''), '` + EdgeKindBlockedBy + `') = '` + EdgeKindBlockedBy + `' ORDER BY e.item_id`
+		query = `SELECT e.item_id, i.state, ` + kindExpr + ` FROM item_edges e JOIN items i ON i.item_id = e.item_id WHERE e.blocked_by = ? AND COALESCE(NULLIF(e.kind, ''), '` + EdgeKindBlockedBy + `') = '` + EdgeKindBlockedBy + `' ORDER BY e.item_id`
 	}
 	rows, err := r.Query(query, id)
 	if err != nil {
@@ -151,11 +163,12 @@ func refuseOpenDependents(r *store.Reader, d definition.Definition, id string) e
 	defer rows.Close()
 	var openDeps []string
 	for rows.Next() {
-		var depID, state string
-		if err := rows.Scan(&depID, &state); err != nil {
+		var depID, state, depKind string
+		if err := rows.Scan(&depID, &state, &depKind); err != nil {
 			return Internalf("scanning dependent of %q: %v", id, err)
 		}
-		if !d.IsFinished(state) {
+		depLC, ok := d.LifecycleFor(depKind)
+		if !ok || !depLC.IsFinished(state) {
 			openDeps = append(openDeps, depID)
 		}
 	}
@@ -184,13 +197,17 @@ func Reopen(ctx context.Context, tx *store.Tx, id, reason, by string, at time.Ti
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if p.State != d.Closed {
+	lc, ok := d.LifecycleFor(p.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", id, "item %q has unknown kind %q for definition %q", id, p.Kind, d.Name)
+	}
+	if p.State != lc.Closed {
 		return record.Envelope{}, Rejectionf("item-not-closed", id, "item %q is %q, not closed", id, p.State)
 	}
-	if !d.HasState(p.ClosedFrom) || frozenStates[p.ClosedFrom] || d.Name == definition.GitLandingName && !d.Allows(p.State, p.ClosedFrom) {
+	if !lc.HasState(p.ClosedFrom) || frozenStates[p.ClosedFrom] || d.Name == definition.GitLandingName && !lc.Allows(p.State, p.ClosedFrom) {
 		return record.Envelope{}, Rejectionf("closed-from-missing", id, "item %q has no valid closed_from state to restore", id)
 	}
-	if err := checkMove(d, id, p.State, p.ClosedFrom, MoveReceipt{Reason: reason, By: by}); err != nil {
+	if err := checkMove(d, lc, id, p.State, p.ClosedFrom, MoveReceipt{Reason: reason, By: by}); err != nil {
 		return record.Envelope{}, err
 	}
 	p.State = p.ClosedFrom
@@ -222,7 +239,11 @@ func SetClass(ctx context.Context, tx *store.Tx, id string, express bool, why, b
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if d.IsFinished(p.State) || p.State == d.Closed || p.State == "abandoned" || p.State == "deleted" {
+	lc, ok := d.LifecycleFor(p.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", id, "item %q has unknown kind %q for definition %q", id, p.Kind, d.Name)
+	}
+	if lc.IsFinished(p.State) || p.State == lc.Closed || p.State == "abandoned" || p.State == "deleted" {
 		return record.Envelope{}, Rejectionf("state-terminal", id, "item %q is %q; terminal items cannot change lane class", id, p.State)
 	}
 	if p.Express == express {

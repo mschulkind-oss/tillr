@@ -203,12 +203,21 @@ func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, item
 	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'event_seq')`).Scan(&hasEventSeq); err != nil {
 		return err
 	}
-	var st sql.NullString
+	var hasKind bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return err
+	}
+	var st, kind sql.NullString
 	var itemSeq int64
 	var err error
-	if hasEventSeq {
+	switch {
+	case hasKind && hasEventSeq:
+		err = rd.QueryRow(`SELECT state, COALESCE(kind, ''), COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind, &itemSeq)
+	case hasKind:
+		err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind)
+	case hasEventSeq:
 		err = rd.QueryRow(`SELECT state, COALESCE(event_seq, 0) FROM items WHERE item_id = ?`, itemID).Scan(&st, &itemSeq)
-	} else {
+	default:
 		err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -217,10 +226,16 @@ func validateStoreSettleItemWithItems(rd StateQuerier, a episodeAction, id, item
 	if err != nil {
 		return err
 	}
-	if st.String == d.Closed {
+	closedState := d.Closed
+	isFinished := slices.Contains(d.AllFinished(), st.String)
+	if lc, ok := d.LifecycleFor(kind.String); ok {
+		closedState = lc.Closed
+		isFinished = lc.IsFinished(st.String)
+	}
+	if st.String == closedState {
 		return closedSettleItemError(a, id, itemID, st.String)
 	}
-	if slices.Contains(d.Finished, st.String) {
+	if isFinished {
 		if itemSeq == 0 {
 			hasEvents, err := tableExists(rd, "events")
 			if err != nil {

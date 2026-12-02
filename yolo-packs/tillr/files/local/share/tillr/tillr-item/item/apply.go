@@ -30,6 +30,7 @@ var frozenStates = map[string]bool{"abandoned": true, "deleted": true, "in-progr
 type itemPayload struct {
 	ItemID          string     `json:"item_id"`
 	Title           string     `json:"title"`
+	Kind            string     `json:"kind,omitempty"`
 	BodyRef         string     `json:"body_ref"`
 	Task            string     `json:"task,omitempty"`
 	State           string     `json:"state"`
@@ -225,13 +226,15 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	payload.FiledBy, payload.HandAction = "", 0
 	var storedAllowedPaths []string
 	var storedDueAt, storedRecurIntervalMs *int64
+	var storedItemPayload itemPayload
+	var storedAt time.Time
 	if existing {
-		stored, storedAt, err := readStoredItem(tx.Reader(), payload.ItemID)
+		storedItemPayload, storedAt, err = readStoredItem(tx.Reader(), payload.ItemID)
 		if err != nil {
 			return record.Envelope{}, err
 		}
 		if payload.IntakeSource != "" {
-			effectiveStoredSource := stored.IntakeSource
+			effectiveStoredSource := storedItemPayload.IntakeSource
 			if effectiveStoredSource == "" {
 				effectiveStoredSource, err = ResolveIntakeSource(tx.Reader(), payload.ItemID)
 				if err != nil {
@@ -243,39 +246,28 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 					"item %q already has intake_source %q and cannot be changed to %q", payload.ItemID, effectiveStoredSource, payload.IntakeSource)
 			}
 		}
-		if payload.IntakeSource == "" || stored.IntakeSource == "" {
-			payload.IntakeSource = stored.IntakeSource
+		if payload.IntakeSource == "" || storedItemPayload.IntakeSource == "" {
+			payload.IntakeSource = storedItemPayload.IntakeSource
 		}
-		storedAllowedPaths = stored.AllowedPaths
-		storedDueAt = stored.DueAt
-		storedRecurIntervalMs = stored.RecurIntervalMs
+		storedAllowedPaths = storedItemPayload.AllowedPaths
+		storedDueAt = storedItemPayload.DueAt
+		storedRecurIntervalMs = storedItemPayload.RecurIntervalMs
 		if !hasPayloadField(env.Payload, "rank") {
-			payload.Rank = stored.Rank
+			payload.Rank = storedItemPayload.Rank
 		}
 		if !hasPayloadField(env.Payload, "due_at") {
-			payload.DueAt = stored.DueAt
+			payload.DueAt = storedItemPayload.DueAt
 		}
 		if !hasPayloadField(env.Payload, "recur_interval_ms") {
-			payload.RecurIntervalMs = stored.RecurIntervalMs
+			payload.RecurIntervalMs = storedItemPayload.RecurIntervalMs
 		}
-		from = stored.State
-		if err := checkSplitMove(d, payload.ItemID, stored.WaitingOn, payload.State); err != nil {
+		from = storedItemPayload.State
+		if err := checkSplitMove(d, payload.ItemID, storedItemPayload.WaitingOn, payload.State); err != nil {
 			return record.Envelope{}, err
 		}
-		payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = stored.CloseReason, stored.ClosedAt, stored.ClosedBy, stored.ClosedFrom
-		payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = stored.LifecycleReason, stored.LifecycleBy, stored.ResolvesVia
-		payload.Finding = stored.Finding
-		// carryCriteria runs first so its existing refusals keep their names,
-		// including when a record also tries to reopen or rename the item.
-		if d.IsFinished(from) && from != d.Closed && from == payload.State {
-			comparison := payload
-			if !sameTerminalDefinition(stored, comparison) {
-				return record.Envelope{}, terminalRejection(payload.ItemID, from)
-			}
-			if payload.Rank == stored.Rank {
-				return envelopeOf(RecordKind, "item-"+payload.ItemID, storedAt, stored)
-			}
-		}
+		payload.CloseReason, payload.ClosedAt, payload.ClosedBy, payload.ClosedFrom = storedItemPayload.CloseReason, storedItemPayload.ClosedAt, storedItemPayload.ClosedBy, storedItemPayload.ClosedFrom
+		payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = storedItemPayload.LifecycleReason, storedItemPayload.LifecycleBy, storedItemPayload.ResolvesVia
+		payload.Finding = storedItemPayload.Finding
 	} else {
 		if payload.IntakeSource == "" && receipt.IntakeSource != "" {
 			payload.IntakeSource = receipt.IntakeSource
@@ -284,6 +276,67 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 			return record.Envelope{}, Rejectionf("intake-source-not-allowed", payload.ItemID,
 				"charter %q does not allow creating items with intake_source %q (accepted commands: %s; allowed intake_sources: %s)",
 				d.Name, payload.IntakeSource, acceptedIntakeCommands(d.IntakeSources), strings.Join(d.IntakeSources, ", "))
+		}
+	}
+	if len(d.Kinds) == 0 {
+		if payload.Kind != "" {
+			return record.Envelope{}, Rejectionf("kind-not-declared", payload.ItemID,
+				"item %q cannot declare kind %q: definition %q declares no kinds", payload.ItemID, payload.Kind, d.Name)
+		}
+	} else {
+		if existing && storedItemPayload.Kind != "" {
+			if payload.Kind == "" {
+				if hasPayloadField(env.Payload, "kind") {
+					if d.DefaultKind != "" && d.DefaultKind != storedItemPayload.Kind {
+						return record.Envelope{}, Rejectionf("kind-immutable", payload.ItemID,
+							"item %q already has kind %q and cannot be changed to %q", payload.ItemID, storedItemPayload.Kind, d.DefaultKind)
+					}
+					if d.DefaultKind == "" {
+						return record.Envelope{}, Rejectionf("kind-required", payload.ItemID,
+							"item %q needs a kind for definition %q", payload.ItemID, d.Name)
+					}
+				}
+				payload.Kind = storedItemPayload.Kind
+			} else {
+				if _, ok := d.LifecycleFor(payload.Kind); !ok {
+					return record.Envelope{}, Rejectionf("kind-unknown", payload.ItemID,
+						"item %q has unknown kind %q for definition %q", payload.ItemID, payload.Kind, d.Name)
+				}
+				if payload.Kind != storedItemPayload.Kind {
+					return record.Envelope{}, Rejectionf("kind-immutable", payload.ItemID,
+						"item %q already has kind %q and cannot be changed to %q", payload.ItemID, storedItemPayload.Kind, payload.Kind)
+				}
+			}
+		} else {
+			if payload.Kind == "" {
+				if d.DefaultKind == "" {
+					return record.Envelope{}, Rejectionf("kind-required", payload.ItemID,
+						"item %q needs a kind for definition %q", payload.ItemID, d.Name)
+				}
+				payload.Kind = d.DefaultKind
+			}
+			if _, ok := d.LifecycleFor(payload.Kind); !ok {
+				return record.Envelope{}, Rejectionf("kind-unknown", payload.ItemID,
+					"item %q has unknown kind %q for definition %q", payload.ItemID, payload.Kind, d.Name)
+			}
+		}
+	}
+	lc, ok := d.LifecycleFor(payload.Kind)
+	if !ok {
+		return record.Envelope{}, Rejectionf("kind-unknown", payload.ItemID,
+			"item %q has unknown kind %q for definition %q", payload.ItemID, payload.Kind, d.Name)
+	}
+	if existing {
+		// carryCriteria runs first so its existing refusals keep their names,
+		// including when a record also tries to reopen or rename the item.
+		if lc.IsFinished(from) && from != lc.Closed && from == payload.State {
+			comparison := payload
+			if !sameTerminalDefinition(storedItemPayload, comparison) {
+				return record.Envelope{}, terminalRejection(payload.ItemID, from)
+			}
+			if payload.Rank == storedItemPayload.Rank {
+				return envelopeOf(RecordKind, "item-"+payload.ItemID, storedAt, storedItemPayload)
+			}
 		}
 	}
 	if err := checkAllowedPaths(payload.ItemID, payload.AllowedPaths); err != nil {
@@ -318,23 +371,23 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 	if err != nil {
 		return record.Envelope{}, err
 	}
-	if d.Name == definition.GitLandingName && d.IsFinished(from) && from != d.Closed && from != payload.State {
+	if d.Name == definition.GitLandingName && lc.IsFinished(from) && from != lc.Closed && from != payload.State {
 		// A record carries no receipt, so it never moves a finished item: the one listed
 		// move out of landed (a reverted landing's return) goes through the state face.
 		return record.Envelope{}, terminalRejection(payload.ItemID, from)
 	}
-	if err := checkState(d, payload.ItemID, payload.State); err != nil {
+	if err := checkState(d, lc, payload.ItemID, payload.State); err != nil {
 		return record.Envelope{}, err
 	}
 	if d.Name != definition.GitLandingName {
-		if err := checkMove(d, payload.ItemID, from, payload.State, receipt); err != nil {
+		if err := checkMove(d, lc, payload.ItemID, from, payload.State, receipt); err != nil {
 			return record.Envelope{}, err
 		}
 	}
-	if err := checkClosedTransition(d, payload.ItemID, from, payload.State, true); err != nil {
+	if err := checkClosedTransition(lc, payload.ItemID, from, payload.State, true); err != nil {
 		return record.Envelope{}, err
 	}
-	if err := checkMove(d, payload.ItemID, from, payload.State, receipt); err != nil {
+	if err := checkMove(d, lc, payload.ItemID, from, payload.State, receipt); err != nil {
 		return record.Envelope{}, err
 	}
 	if d.Name == definition.GitLandingName && existing && from != payload.State && payload.State == "landed" {
@@ -351,12 +404,12 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		}
 	}
 	if existing && from != payload.State {
-		if err := checkStateReceipt(tx.Reader(), d, payload.ItemID, from, payload.State, receipt); err != nil {
+		if err := checkStateReceipt(tx.Reader(), lc, payload.ItemID, from, payload.State, receipt); err != nil {
 			return record.Envelope{}, err
 		}
-		if d.IsFinished(payload.State) {
+		if lc.IsFinished(payload.State) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = receipt.Reason, receipt.By, receipt.ResolvesVia
-		} else if d.IsFinished(from) {
+		} else if lc.IsFinished(from) {
 			payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia = "", "", ""
 		}
 	}
@@ -365,20 +418,20 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		return record.Envelope{}, err
 	}
 	if _, err := tx.Exec(
-		`INSERT INTO items (item_id, title, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive, due_at, recur_interval_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO items (item_id, title, kind, body_ref, task, state, design_doc, updated_at, allowed_paths, rank, seat, prose, workflow, workflow_args, judge_mode, intake_source, express, exclusive, due_at, recur_interval_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(item_id) DO UPDATE SET
-		   title = excluded.title, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
+		   title = excluded.title, kind = excluded.kind, body_ref = excluded.body_ref, task = excluded.task, state = excluded.state,
 		   design_doc = excluded.design_doc, updated_at = excluded.updated_at,
 		   allowed_paths = excluded.allowed_paths, rank = excluded.rank, seat = excluded.seat, prose = excluded.prose, workflow = excluded.workflow, workflow_args = excluded.workflow_args, judge_mode = excluded.judge_mode, intake_source = items.intake_source, express = excluded.express, exclusive = excluded.exclusive,
 		   due_at = excluded.due_at, recur_interval_ms = excluded.recur_interval_ms,
 		   waiting_on = CASE WHEN excluded.state IN (?, ?) THEN items.waiting_on ELSE '' END,
 		   underlying_state = CASE WHEN excluded.state IN (?, ?) THEN items.underlying_state ELSE '' END,
 		   lifecycle_reason = ?, lifecycle_by = ?, resolves_via = ?`,
-		payload.ItemID, payload.Title, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
+		payload.ItemID, payload.Title, payload.Kind, payload.BodyRef, payload.Task, payload.State, payload.DesignDoc, env.CreatedAt.UnixMilli(),
 		allowedPaths, payload.Rank, payload.Seat, payload.Prose, payload.Workflow, workflowArgs, payload.JudgeMode, payload.IntakeSource, payload.Express, payload.Exclusive,
 		nullableInt64(payload.DueAt), nullableInt64(payload.RecurIntervalMs),
-		d.Blocked, d.Closed, d.Blocked, d.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
+		lc.Blocked, lc.Closed, lc.Blocked, lc.Closed, payload.LifecycleReason, payload.LifecycleBy, payload.ResolvesVia,
 	); err != nil {
 		return record.Envelope{}, Internalf("writing the item: %v", err)
 	}
@@ -415,11 +468,11 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		payload.FiledBy = filedBy
 		payload.HandAction = int(handaction.For(filedBy, receipt.HandAction, handaction.FileReadyWork))
 	}
-	if existing && from != payload.State && d.IsFinished(payload.State) {
+	if existing && from != payload.State && lc.IsFinished(payload.State) {
 		payload.HandAction = int(handaction.For(receipt.By, receipt.HandAction, FinishHandAction(payload.State, receipt)))
 	}
 	var eventPayload any = payload
-	if from != payload.State && d.IsFinished(from) {
+	if from != payload.State && lc.IsFinished(from) {
 		eventPayload = lifecycleEvent(payload, "state", receipt.Reason, receipt.By)
 	}
 	body, err := json.Marshal(eventPayload)
@@ -572,7 +625,7 @@ func sameTerminalDefinition(a, b itemPayload) bool {
 	aa, ba := slices.Clone(a.After), slices.Clone(b.After)
 	slices.Sort(aa)
 	slices.Sort(ba)
-	return a.State == b.State && a.Title == b.Title && a.BodyRef == b.BodyRef && a.Task == b.Task &&
+	return a.State == b.State && a.Title == b.Title && a.Kind == b.Kind && a.BodyRef == b.BodyRef && a.Task == b.Task &&
 		a.DesignDoc == b.DesignDoc && a.Rank == b.Rank && a.Seat == b.Seat &&
 		a.Prose == b.Prose && a.Workflow == b.Workflow && sameWorkflowArgs(a, b) && a.JudgeMode == b.JudgeMode && a.IntakeSource == b.IntakeSource && a.Express == b.Express && a.Exclusive == b.Exclusive &&
 		equalInt64Ptr(a.DueAt, b.DueAt) && equalInt64Ptr(a.RecurIntervalMs, b.RecurIntervalMs) &&

@@ -158,23 +158,32 @@ func Set(ctx context.Context, s *store.Store, content []byte) (Record, error) {
 			return err
 		}
 		if exists != 0 {
-			states := make(map[string]bool, len(next.Parsed.States))
-			for _, state := range next.Parsed.States {
-				states[state] = true
+			var hasKind int
+			if err := tx.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('items') WHERE name = 'kind'`).Scan(&hasKind); err != nil {
+				return err
 			}
-			rows, err := tx.Query(`SELECT item_id, state FROM items ORDER BY item_id`)
+			query := `SELECT item_id, '', state FROM items ORDER BY item_id`
+			if hasKind != 0 {
+				query = `SELECT item_id, COALESCE(kind, ''), state FROM items ORDER BY item_id`
+			}
+			rows, err := tx.Query(query)
 			if err != nil {
 				return err
 			}
 			var occupied []string
 			for rows.Next() {
-				var id, state string
-				if err := rows.Scan(&id, &state); err != nil {
+				var id, kind, state string
+				if err := rows.Scan(&id, &kind, &state); err != nil {
 					rows.Close()
 					return err
 				}
-				if !states[state] {
-					occupied = append(occupied, fmt.Sprintf("%s (%s)", id, state))
+				lc, ok := next.Parsed.LifecycleFor(kind)
+				if !ok || !lc.HasState(state) {
+					if kind == "" {
+						occupied = append(occupied, fmt.Sprintf("%s (%s)", id, state))
+					} else {
+						occupied = append(occupied, fmt.Sprintf("%s (%s: %s)", id, kind, state))
+					}
 				}
 			}
 			err = rows.Err()

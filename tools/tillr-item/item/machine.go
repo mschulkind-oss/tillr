@@ -13,18 +13,31 @@ import (
 // unmigrated until the store adjudication task activates it, so this is only
 // ever exercised against isolated fixture stores.
 func DeclaredItemMachine(d definition.Definition) statemachine.Declaration {
+	if lc, ok := d.LifecycleFor(""); ok {
+		return DeclaredItemMachineFor(lc)
+	}
 	m := statemachine.Declaration{
 		Table: "items", IDColumn: "item_id", StateColumn: "state", GenerationColumn: "generation",
-		States:   append([]string(nil), d.States...),
-		Terminal: append([]string(nil), d.Finished...),
+		States:   d.AllStates(),
+		Terminal: d.AllFinished(),
 	}
-	if len(d.States) > 0 {
-		m.Initial = append(m.Initial, d.States[0])
+	return m
+}
+
+// DeclaredItemMachineFor derives the Item state machine from one resolved Lifecycle.
+func DeclaredItemMachineFor(lc definition.Lifecycle) statemachine.Declaration {
+	m := statemachine.Declaration{
+		Table: "items", IDColumn: "item_id", StateColumn: "state", GenerationColumn: "generation",
+		States:   append([]string(nil), lc.States...),
+		Terminal: append([]string(nil), lc.Finished...),
 	}
-	if d.Ready != "" && (len(d.States) == 0 || d.Ready != d.States[0]) {
-		m.Initial = append(m.Initial, d.Ready)
+	if len(lc.States) > 0 {
+		m.Initial = append(m.Initial, lc.States[0])
 	}
-	for _, t := range d.Transitions {
+	if lc.Ready != "" && (len(lc.States) == 0 || lc.Ready != lc.States[0]) {
+		m.Initial = append(m.Initial, lc.Ready)
+	}
+	for _, t := range lc.Transitions {
 		m.Edges = append(m.Edges, statemachine.Edge{From: t.From, To: t.To})
 	}
 	return m

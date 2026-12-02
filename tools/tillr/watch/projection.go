@@ -10,6 +10,8 @@ import (
 type CharterFacts struct {
 	Name, Ready, Blocked, Closed string
 	States, Finished             []string
+	DefaultKind                  string
+	KindFinished                 map[string][]string
 }
 
 // A read projection fact can be unavailable; that error is itself cached.

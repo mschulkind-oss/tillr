@@ -158,15 +158,27 @@ func validateStoreSilenceItem(rd StateQuerier, itemID string) error {
 		return err
 	}
 	d := rec.Parsed
-	var st sql.NullString
-	err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st)
+	var hasKind bool
+	if err := rd.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return err
+	}
+	var st, kind sql.NullString
+	if hasKind {
+		err = rd.QueryRow(`SELECT state, COALESCE(kind, '') FROM items WHERE item_id = ?`, itemID).Scan(&st, &kind)
+	} else {
+		err = rd.QueryRow(`SELECT state FROM items WHERE item_id = ?`, itemID).Scan(&st)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("item %s not found", itemID)
 	}
 	if err != nil {
 		return err
 	}
-	if st.String == d.Closed || slices.Contains(d.Finished, st.String) {
+	if lc, ok := d.LifecycleFor(kind.String); ok {
+		if st.String == lc.Closed || lc.IsFinished(st.String) {
+			return fmt.Errorf("item %s is %s; silence requires an open item", itemID, st.String)
+		}
+	} else if st.String == d.Closed || slices.Contains(d.AllFinished(), st.String) {
 		return fmt.Errorf("item %s is %s; silence requires an open item", itemID, st.String)
 	}
 	return nil
@@ -185,7 +197,7 @@ func validateSourceSilenceItem(ctx context.Context, src ObservationSource, itemI
 	if !exists {
 		return fmt.Errorf("item %s not found", itemID)
 	}
-	if lookup.isTerminal(state) {
+	if lookup.terminal(itemID, state) {
 		return fmt.Errorf("item %s is %s; silence requires an open item", itemID, state)
 	}
 	return nil
@@ -924,7 +936,7 @@ func (s *silenceEvalState) evaluateAutoLift(rules []Rule, derived []map[string]*
 		var liftReason, liftCause string
 		if lookup.ready {
 			itemState, itemExists, err := lookup.stateOf(sil.TrackingItemID)
-			if err == nil && (!itemExists || lookup.isTerminal(itemState)) {
+			if err == nil && (!itemExists || lookup.terminal(sil.TrackingItemID, itemState)) {
 				if !itemExists {
 					liftReason = "item-missing"
 				} else {

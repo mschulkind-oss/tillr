@@ -146,6 +146,7 @@ CREATE TABLE IF NOT EXISTS items (
   resolves_via TEXT NOT NULL DEFAULT '',
   finding TEXT NOT NULL DEFAULT '',
   intake_source TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
   due_at INTEGER,
   recur_interval_ms INTEGER
 );
@@ -313,7 +314,7 @@ func init() {
 		panic(err)
 	}
 	// Blocked metadata is additive; older rows retain their unrecorded waiter.
-	for _, column := range []string{"task", "judge_mode", "workflow", "workflow_args", "waiting_on", "underlying_state", "close_reason", "closed_at", "closed_by", "closed_from", "lifecycle_reason", "lifecycle_by", "resolves_via", "finding", "intake_source"} {
+	for _, column := range []string{"task", "judge_mode", "workflow", "workflow_args", "waiting_on", "underlying_state", "close_reason", "closed_at", "closed_by", "closed_from", "lifecycle_reason", "lifecycle_by", "resolves_via", "finding", "intake_source", "kind"} {
 		if err := store.RegisterColumn("item", "items", column, "TEXT NOT NULL DEFAULT ''"); err != nil {
 			panic(err)
 		}

@@ -35,7 +35,7 @@ func TestApplyRefusesUnknownFieldsWithoutWrites(t *testing.T) {
 			if err := json.Unmarshal(raw, &payload); err != nil {
 				t.Fatal(err)
 			}
-			field := "kind"
+			field := "unknown_extra"
 			if mode == "empty-field" {
 				field = ""
 			} else if mode == "early-field" {
@@ -52,7 +52,7 @@ func TestApplyRefusesUnknownFieldsWithoutWrites(t *testing.T) {
 				if mode == "malformed-replay" {
 					// A known-field type error before the unknown key must not hide
 					// that key and turn the request into a successful replay.
-					record = envelope(t, "item.record", "rec-unknown", json.RawMessage(`{"title":123,"item_id":"existing","kind":"finding"}`))
+					record = envelope(t, "item.record", "rec-unknown", json.RawMessage(`{"title":123,"item_id":"existing","unknown_extra":"finding"}`))
 					record = strings.Replace(record, `"record_version":1`, `"idempotency_key":"request-1","record_version":1`, 1)
 				} else {
 					record = withKey(t, record, "request-1")
@@ -61,7 +61,7 @@ func TestApplyRefusesUnknownFieldsWithoutWrites(t *testing.T) {
 			if mode == "duplicate-new" || mode == "duplicate-replay" {
 				// The second criteria array must not hide the unknown field in
 				// the first one. Keep duplicate keys intact in the input bytes.
-				payload := json.RawMessage(`{"item_id":"` + id + `","state":"not-started","criteria":[{"criterion_id":"c1","text":"the first criterion","state":"open","kind":"finding"}],"criteria":[{"criterion_id":"c1","text":"the first criterion","state":"open"}]}`)
+				payload := json.RawMessage(`{"item_id":"` + id + `","state":"not-started","criteria":[{"criterion_id":"c1","text":"the first criterion","state":"open","unknown_extra":"finding"}],"criteria":[{"criterion_id":"c1","text":"the first criterion","state":"open"}]}`)
 				record = envelope(t, "item.record", "rec-duplicate", payload)
 				if mode == "duplicate-replay" {
 					record = strings.Replace(record, `"record_version":1`, `"idempotency_key":"request-1","record_version":1`, 1)

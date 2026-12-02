@@ -54,31 +54,31 @@ func itemDefinition(r *store.Reader) (definition.Definition, error) {
 	return rec.Parsed, nil
 }
 
-func checkState(d definition.Definition, itemID, state string) error {
+func checkState(d definition.Definition, lc definition.Lifecycle, itemID, state string) error {
 	if frozenStates[state] {
 		return Rejectionf("state-frozen", itemID, "%q is a frozen legacy state no transition may write", state)
 	}
-	if d.HasState(state) {
+	if lc.HasState(state) {
 		return nil
 	}
-	return Usagef("%q is not a state in definition %q: want one of %s", state, d.Name, strings.Join(d.States, ", "))
+	return Usagef("%q is not a state in definition %q: want one of %s", state, d.Name, strings.Join(lc.States, ", "))
 }
 
 // New items and same-state writes do not move between states. Legacy rows can be
 // migrated out of their frozen vocabulary, but no write can move back into it.
-func checkMove(d definition.Definition, id, from, to string, receipt MoveReceipt) error {
+func checkMove(d definition.Definition, lc definition.Lifecycle, id, from, to string, receipt MoveReceipt) error {
 	if from == "" || from == to || frozenStates[from] {
 		return nil
 	}
-	if !d.Allows(from, to) && !(receipt.reopenFinished && d.IsFinished(from) && !d.IsFinished(to) && to != d.Closed) {
+	if !lc.Allows(from, to) && !(receipt.reopenFinished && lc.IsFinished(from) && !lc.IsFinished(to) && to != lc.Closed) {
 		// Keep the established Git-landing terminal refusal (including malformed targets).
 		// Its policy still comes from the declaration's absence of outgoing moves.
-		if d.Name == definition.GitLandingName && d.IsFinished(from) && from != d.Closed {
+		if d.Name == definition.GitLandingName && lc.IsFinished(from) && from != lc.Closed {
 			return terminalRejection(id, from)
 		}
 		return Rejectionf("transition-not-allowed", id, "item %q cannot move from %q to %q: definition %q does not list that transition", id, from, to, d.Name)
 	}
-	if d.IsFinished(from) {
+	if lc.IsFinished(from) {
 		if strings.TrimSpace(receipt.Reason) == "" {
 			return Rejectionf("transition-reason-missing", id, "leaving finished state %q needs --reason", from)
 		}
@@ -90,11 +90,11 @@ func checkMove(d definition.Definition, id, from, to string, receipt MoveReceipt
 }
 
 // Closed-role moves use the dedicated commands, which preserve the saved state.
-func checkClosedTransition(d definition.Definition, id, from, to string, apply bool) error {
-	if from == d.Closed && (!apply || to != from) {
+func checkClosedTransition(lc definition.Lifecycle, id, from, to string, apply bool) error {
+	if from == lc.Closed && (!apply || to != from) {
 		return Rejectionf("closed-use-reopen", id, "item %q is closed; use tillr item reopen --item %s --reason <text> --by <who>", id, id)
 	}
-	if to == d.Closed && from != d.Closed {
+	if to == lc.Closed && from != lc.Closed {
 		return Rejectionf("closed-use-close", id, "use tillr item close --item %s --reason <text> --by <who>", id)
 	}
 	return nil

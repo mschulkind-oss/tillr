@@ -758,11 +758,12 @@ func conditionNewest(r Rule, c *condition, fallbackSeq int64) observation {
 }
 
 type itemTerminalChecker struct {
-	ready       bool
-	closedState string
-	stateOf     func(itemID string) (string, bool, error)
-	seqOf       func(itemID string) int64
-	isTerminal  func(state string) bool
+	ready         bool
+	closedState   string
+	stateOf       func(itemID string) (string, bool, error)
+	seqOf         func(itemID string) int64
+	isTerminal    func(state string) bool
+	isTerminalFor func(itemID, state string) bool
 }
 
 func (c itemTerminalChecker) terminalSeq(itemID string) int64 {
@@ -772,8 +773,25 @@ func (c itemTerminalChecker) terminalSeq(itemID string) int64 {
 	return c.seqOf(itemID)
 }
 
+func (c itemTerminalChecker) terminal(itemID, state string) bool {
+	if !c.ready || state == "" {
+		return false
+	}
+	if c.isTerminalFor != nil && itemID != "" {
+		return c.isTerminalFor(itemID, state)
+	}
+	if c.isTerminal != nil {
+		return c.isTerminal(state)
+	}
+	return false
+}
+
 func (c itemTerminalChecker) isLanded(state string) bool {
 	return c.ready && state != "" && state != c.closedState && c.isTerminal(state)
+}
+
+func (c itemTerminalChecker) isLandedFor(itemID, state string) bool {
+	return c.ready && state != "" && state != c.closedState && c.terminal(itemID, state)
 }
 
 func (c itemTerminalChecker) reopenCause(state string, exists bool) (string, string) {
@@ -799,7 +817,7 @@ func validateSourceSettleItem(ctx context.Context, src ObservationSource, a epis
 	if state == lookup.closedState {
 		return closedSettleItemError(a, id, itemID, state)
 	}
-	if lookup.isTerminal(state) {
+	if lookup.terminal(itemID, state) {
 		itemSeq := lookup.terminalSeq(itemID)
 		if itemSeq <= a.openedSeq {
 			return fmt.Errorf("%w: item %s is %s before alert opened (seq %d <= opened seq %d); file a new item", a.refuse(id), itemID, state, itemSeq, a.openedSeq)
@@ -830,7 +848,7 @@ func (c itemTerminalChecker) reason(rule *Rule, subject string) (string, error) 
 			candidate = subject
 		}
 		state, exists, err := c.stateOf(candidate)
-		if err != nil || !exists || !c.isTerminal(state) {
+		if err != nil || !exists || !c.terminal(candidate, state) {
 			return "", err
 		}
 		return "item-" + state, nil
@@ -840,7 +858,7 @@ func (c itemTerminalChecker) reason(rule *Rule, subject string) (string, error) 
 		return "", err
 	}
 	if exists {
-		if c.isTerminal(state) {
+		if c.terminal(subject, state) {
 			return "item-" + state, nil
 		}
 		return "", nil
@@ -849,7 +867,7 @@ func (c itemTerminalChecker) reason(rule *Rule, subject string) (string, error) 
 		seg, _, _ := strings.Cut(subject, "/")
 		if u, ok := unescapeSubjectPart(seg); ok && u != "" && u != "global" {
 			state, exists, err := c.stateOf(u)
-			if err != nil || !exists || !c.isTerminal(state) {
+			if err != nil || !exists || !c.terminal(u, state) {
 				return "", err
 			}
 			return "item-" + state, nil
@@ -884,6 +902,7 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 		return itemTerminalChecker{}
 	}
 	itemStates := map[string]string{}
+	itemKinds := map[string]string{}
 	itemSeqs := map[string]int64{}
 	extractSeq := func(entry map[string]any) int64 {
 		if seq, ok := integer(entry["item.event_seq"]); ok && seq > 0 {
@@ -894,6 +913,15 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 		}
 		return 0
 	}
+	extractKind := func(entry map[string]any) string {
+		if k, ok := entry["item.kind"].(string); ok && k != "" {
+			return k
+		}
+		if k, ok := entry["kind"].(string); ok && k != "" {
+			return k
+		}
+		return ""
+	}
 	switch items := rawItems.(type) {
 	case map[string]map[string]any:
 		for id, entry := range items {
@@ -901,6 +929,9 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 				itemStates[id] = s
 			} else if s, ok := entry["state"].(string); ok && s != "" {
 				itemStates[id] = s
+			}
+			if k := extractKind(entry); k != "" {
+				itemKinds[id] = k
 			}
 			if seq := extractSeq(entry); seq > 0 {
 				itemSeqs[id] = seq
@@ -918,6 +949,9 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 					itemStates[id] = s
 				} else if s, ok := entry["state"].(string); ok && s != "" {
 					itemStates[id] = s
+				}
+				if k := extractKind(entry); k != "" {
+					itemKinds[id] = k
 				}
 				if seq := extractSeq(entry); seq > 0 {
 					itemSeqs[id] = seq
@@ -942,6 +976,39 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 			}
 		}
 	}
+	defaultKind, _ := projected["charter.default_kind"].(string)
+	kindTerminals := map[string]map[string]bool{}
+	switch rawKF := projected["charter.kind_finished"].(type) {
+	case map[string][]string:
+		for k, list := range rawKF {
+			m := map[string]bool{closed: true}
+			for _, s := range list {
+				if s != "" {
+					m[s] = true
+				}
+			}
+			kindTerminals[k] = m
+		}
+	case map[string]any:
+		for k, v := range rawKF {
+			m := map[string]bool{closed: true}
+			switch list := v.(type) {
+			case []any:
+				for _, elem := range list {
+					if s, ok := elem.(string); ok && s != "" {
+						m[s] = true
+					}
+				}
+			case []string:
+				for _, s := range list {
+					if s != "" {
+						m[s] = true
+					}
+				}
+			}
+			kindTerminals[k] = m
+		}
+	}
 	return itemTerminalChecker{
 		ready:       true,
 		closedState: closed,
@@ -954,6 +1021,27 @@ func newSourceItemTerminal(ctx context.Context, src ObservationSource) itemTermi
 		},
 		isTerminal: func(state string) bool {
 			return state != "" && terminal[state]
+		},
+		isTerminalFor: func(itemID, state string) bool {
+			if state == "" {
+				return false
+			}
+			if state == closed {
+				return true
+			}
+			if len(kindTerminals) > 0 {
+				k := itemKinds[itemID]
+				if k == "" {
+					k = defaultKind
+				}
+				if k != "" {
+					if kt, ok := kindTerminals[k]; ok {
+						return kt[state]
+					}
+					return false
+				}
+			}
+			return terminal[state]
 		},
 	}
 }
@@ -1029,7 +1117,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 		var landedSeq int64
 		if exists && ep.state == "silenced" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 			if liftCause := silences.liftCauseFor(ep.silenceID.String); strings.HasPrefix(liftCause, "silence-item-") {
-				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLanded(st) {
+				if st := strings.TrimPrefix(liftCause, "silence-item-"); lookup.isLandedFor(ep.trackingItem.String, st) {
 					silenceItemLandedState = st
 					landedSeq = ep.last
 					if ep.settledSeq.Valid && ep.settledSeq.Int64 > landedSeq {
@@ -1353,7 +1441,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				if ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 					trackedID := ep.trackingItem.String
 					itemState, itemExists, err := lookup.stateOf(trackedID)
-					if err == nil && itemExists && !lookup.isTerminal(itemState) {
+					if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
 						if err := m.reopenLagWhenSettledOpenItemLocked(memEp, r, key, c, currentLagPair, nextSeq, trackedID, now); err != nil {
 							return err
 						}
@@ -1361,7 +1449,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 					}
 					if err == nil {
 						recCause, recState := lookup.reopenCause(itemState, itemExists)
-						if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+						if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 							recCause = "silence-item-" + itemState
 						}
 						if err := m.reopenSettledTerminalLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, nextSeq, recCause, trackedID, recState, now); err != nil {
@@ -1423,7 +1511,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 			if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready {
 				trackedID := ep.trackingItem.String
 				itemState, itemExists, err := lookup.stateOf(trackedID)
-				if err == nil && itemExists && !lookup.isTerminal(itemState) {
+				if err == nil && itemExists && !lookup.terminal(trackedID, itemState) {
 					if err := m.reopenSettledOpenItemLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, cause, trackedID, now); err != nil {
 						return err
 					}
@@ -1431,7 +1519,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				}
 				if err == nil {
 					recCause, recState := lookup.reopenCause(itemState, itemExists)
-					if ep.outcome.String == "silence" && lookup.isLanded(itemState) {
+					if ep.outcome.String == "silence" && lookup.isLandedFor(trackedID, itemState) {
 						recCause = "silence-item-" + itemState
 					}
 					if err := m.reopenSettledTerminalLocked(memEp, r, key, c, newest.fingerprint, currentLagPair, 0, recCause, trackedID, recState, now); err != nil {
@@ -1472,7 +1560,7 @@ func (m *memoryState) reconcileRule(r Rule, subjects map[string]*condition, star
 				return err
 			}
 		} else if ep.state != "silenced" && ep.settlementState == "settled" && ep.trackingItem.Valid && ep.trackingItem.String != "" && lookup.ready && r.When.Pattern != LagBehind {
-			if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLanded(itemState) {
+			if itemState, itemExists, err := lookup.stateOf(ep.trackingItem.String); err == nil && itemExists && lookup.isLandedFor(ep.trackingItem.String, itemState) {
 				if itemSeq := lookup.terminalSeq(ep.trackingItem.String); itemSeq > 0 && itemSeq <= headSeq && ep.settledSeq.Valid && newest.Seq <= ep.settledSeq.Int64 && itemSeq > ep.settledSeq.Int64 {
 					memEp.settledSeq = sql.NullInt64{Int64: itemSeq, Valid: true}
 				}

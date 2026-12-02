@@ -691,3 +691,108 @@ receiver = "foreground"
 		t.Fatalf("expected resolved/item-closed, got %q/%q", epState, resolvedReason)
 	}
 }
+
+func TestWatchItemKindProjectionAndPerKindTerminal(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s := watchStore(t)
+	watchSQL(t, s, `CREATE TABLE items (item_id TEXT PRIMARY KEY, kind TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, seat TEXT NOT NULL DEFAULT '', waiting_on TEXT NOT NULL DEFAULT '', event_seq INTEGER NOT NULL DEFAULT 0)`)
+	content := []byte(`{
+		"definition": "product-qa",
+		"version": 1,
+		"kinds": {
+			"finding": {
+				"states": ["in-queue", "blocked", "confirmed", "closed"],
+				"ready": "in-queue",
+				"blocked": "blocked",
+				"closed": "closed",
+				"finished": ["confirmed", "closed"],
+				"transitions": [
+					{"from": "in-queue", "to": "confirmed"},
+					{"from": "in-queue", "to": "closed"}
+				]
+			},
+			"bug": {
+				"states": ["in-queue", "blocked", "awaiting-owner", "reported", "closed"],
+				"ready": "in-queue",
+				"blocked": "blocked",
+				"closed": "closed",
+				"finished": ["reported", "closed"],
+				"transitions": [
+					{"from": "in-queue", "to": "awaiting-owner"},
+					{"from": "awaiting-owner", "to": "reported"},
+					{"from": "in-queue", "to": "closed"}
+				]
+			}
+		},
+		"prerequisites": [],
+		"completes": "hook",
+		"retention": "keep",
+		"brief_template": "brief.md",
+		"hooks": {"argv": ["true"], "names": ["complete-item"]}
+	}`)
+	digest := sha256.Sum256(content)
+	record, err := json.Marshal(map[string]any{"definition": "product-qa", "version": 1, "content": string(content), "sha256": fmt.Sprintf("%x", digest), "default": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchSQL(t, s, `INSERT INTO meta(key,value) VALUES('store.definition',?)`, string(record))
+	watchSQL(t, s, `INSERT INTO items(item_id, kind, state, event_seq) VALUES ('f-1', 'finding', 'confirmed', 1), ('b-1', 'bug', 'awaiting-owner', 2)`)
+
+	src := NewTillrStoreSource(s)
+	proj, err := src.Project(ctx, []string{"charter", "items"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemsProj, _ := proj["items"].(map[string]map[string]any)
+	if itemsProj["f-1"]["item.kind"] != "finding" || itemsProj["b-1"]["item.kind"] != "bug" {
+		t.Fatalf("items projection item.kind = %+v", itemsProj)
+	}
+
+	// Source-neutral terminal checker: f-1 in "confirmed" is terminal (finding finished),
+	// whereas b-1 in "awaiting-owner" or "confirmed" is NOT terminal (bug finished is only "reported" and "closed").
+	lookup := newSourceItemTerminal(ctx, src)
+	if !lookup.ready {
+		t.Fatal("newSourceItemTerminal not ready")
+	}
+	if !lookup.terminal("f-1", "confirmed") {
+		t.Fatal("expected f-1 in confirmed to be terminal")
+	}
+	if lookup.terminal("b-1", "awaiting-owner") || lookup.terminal("b-1", "confirmed") {
+		t.Fatal("expected b-1 in awaiting-owner/confirmed to be non-terminal")
+	}
+	if !lookup.terminal("b-1", "reported") {
+		t.Fatal("expected b-1 in reported to be terminal")
+	}
+
+	// Store-side terminal checker agrees.
+	if err := s.ReadTx(ctx, func(rd *store.Reader) error {
+		storeLookup, err := newStoreItemTerminal(rd, nil, []string{"f-1", "b-1"})
+		if err != nil {
+			return err
+		}
+		if !storeLookup.terminal("f-1", "confirmed") || storeLookup.terminal("b-1", "awaiting-owner") || storeLookup.terminal("b-1", "confirmed") || !storeLookup.terminal("b-1", "reported") {
+			t.Fatalf("storeLookup per-kind terminal mismatch")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Rule using item.kind passes schema/lint and evaluates against items projection.
+	register(t, "watch-test.fact")
+	rule := strings.NewReplacer(`"test.watch"`, `"watch-test.fact"`, "[rule.when]", "projections=['items']\n[rule.when]", `window = "90s"`, "window = '90s'\n"+`match = 'item.kind == "bug" and item.state == "awaiting-owner"'`).Replace(validRule)
+	e := Evaluator{Store: s, Rules: watchRules(t, rule), Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"detail":{"item-id":"b-1"}}`)
+	got, err := e.EvaluateRules(ctx)
+	if err != nil || len(got) != 1 || got[0].Diagnostic() != "" {
+		t.Fatalf("EvaluateRules(item.kind) = %+v, %v", got, err)
+	}
+	notices, err := e.Pending(ctx, "foreground")
+	if err != nil || len(notices) != 1 {
+		t.Fatalf("notices = %+v, %v", notices, err)
+	}
+}

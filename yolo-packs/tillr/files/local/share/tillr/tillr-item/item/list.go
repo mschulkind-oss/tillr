@@ -19,6 +19,7 @@ const ListKind = "item.list"
 type ItemSummary struct {
 	ItemID          string   `json:"item_id"`
 	Title           string   `json:"title"`
+	Kind            string   `json:"kind,omitempty"`
 	State           string   `json:"state"`
 	BlockedBy       []string `json:"blocked_by"`
 	After           []string `json:"after,omitempty"`
@@ -36,20 +37,49 @@ type itemListPayload struct {
 // a consumer from inspecting its queue. States are matched exactly, without a
 // fixed vocabulary, so a consumer can also query states from its own definition.
 func ListSummaries(r *store.Reader, states []string) ([]ItemSummary, error) {
-	var hasSchedule bool
+	return ListSummariesForKinds(r, states, nil)
+}
+
+// ListSummariesForKinds reads every item matching the requested states and kinds, ordered by id.
+func ListSummariesForKinds(r *store.Reader, states, kinds []string) ([]ItemSummary, error) {
+	var hasSchedule, hasKind bool
 	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'due_at')`).Scan(&hasSchedule); err != nil {
 		return nil, Internalf("checking schedule columns: %v", err)
 	}
-	query := `SELECT item_id, title, state, updated_at FROM items`
-	if hasSchedule {
-		query = `SELECT item_id, title, state, updated_at, due_at, recur_interval_ms FROM items`
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('items') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return nil, Internalf("checking kind column: %v", err)
 	}
-	args := make([]any, len(states))
+	cols := "item_id, title, state, updated_at"
+	if hasKind {
+		cols += ", COALESCE(kind, '')"
+	}
+	if hasSchedule {
+		cols += ", due_at, recur_interval_ms"
+	}
+	query := `SELECT ` + cols + ` FROM items`
+	var clauses []string
+	var args []any
 	if len(states) > 0 {
-		query += ` WHERE state IN (` + strings.TrimSuffix(strings.Repeat("?,", len(states)), ",") + `)`
-		for i, state := range states {
-			args[i] = state
+		clauses = append(clauses, `state IN (`+strings.TrimSuffix(strings.Repeat("?,", len(states)), ",")+`)`)
+		for _, state := range states {
+			args = append(args, state)
 		}
+	}
+	if len(kinds) > 0 {
+		if hasKind {
+			clauses = append(clauses, `COALESCE(kind, '') IN (`+strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")+`)`)
+			for _, kind := range kinds {
+				args = append(args, kind)
+			}
+		} else {
+			clauses = append(clauses, `'' IN (`+strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")+`)`)
+			for _, kind := range kinds {
+				args = append(args, kind)
+			}
+		}
+	}
+	if len(clauses) > 0 {
+		query += ` WHERE ` + strings.Join(clauses, ` AND `)
 	}
 	query += ` ORDER BY item_id`
 	rows, err := r.Query(query, args...)
@@ -61,11 +91,18 @@ func ListSummaries(r *store.Reader, states []string) ([]ItemSummary, error) {
 	for rows.Next() {
 		var summary ItemSummary
 		var updatedAt int64
+		var dueAt, recurIntervalMs sql.NullInt64
+		dest := []any{&summary.ItemID, &summary.Title, &summary.State, &updatedAt}
+		if hasKind {
+			dest = append(dest, &summary.Kind)
+		}
 		if hasSchedule {
-			var dueAt, recurIntervalMs sql.NullInt64
-			if err := rows.Scan(&summary.ItemID, &summary.Title, &summary.State, &updatedAt, &dueAt, &recurIntervalMs); err != nil {
-				return nil, Internalf("reading an item summary: %v", err)
-			}
+			dest = append(dest, &dueAt, &recurIntervalMs)
+		}
+		if err := rows.Scan(dest...); err != nil {
+			return nil, Internalf("reading an item summary: %v", err)
+		}
+		if hasSchedule {
 			if dueAt.Valid {
 				v := dueAt.Int64
 				summary.DueAt = &v
@@ -73,10 +110,6 @@ func ListSummaries(r *store.Reader, states []string) ([]ItemSummary, error) {
 			if recurIntervalMs.Valid {
 				v := recurIntervalMs.Int64
 				summary.RecurIntervalMs = &v
-			}
-		} else {
-			if err := rows.Scan(&summary.ItemID, &summary.Title, &summary.State, &updatedAt); err != nil {
-				return nil, Internalf("reading an item summary: %v", err)
 			}
 		}
 		summary.UpdatedAt = time.UnixMilli(updatedAt).UTC().Format(time.RFC3339)
@@ -100,7 +133,12 @@ func ListSummaries(r *store.Reader, states []string) ([]ItemSummary, error) {
 
 // List returns the item.list record for every item, or the union of the requested states.
 func List(r *store.Reader, states []string) (record.Envelope, error) {
-	items, err := ListSummaries(r, states)
+	return ListForKinds(r, states, nil)
+}
+
+// ListForKinds returns the item.list record for items matching the requested states and kinds.
+func ListForKinds(r *store.Reader, states, kinds []string) (record.Envelope, error) {
+	items, err := ListSummariesForKinds(r, states, kinds)
 	if err != nil {
 		return record.Envelope{}, err
 	}

@@ -145,7 +145,15 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 			if c.reason != "" {
 				reason += ": " + c.reason
 			}
-			out.closes = append(out.closes, designMirrorTransition{id: c.itemID, toState: d.Closed, receipt: MoveReceipt{By: "tillr-item/sync", Reason: reason}})
+			closedState := d.Closed
+			if st, found, _ := storedItem(r, c.itemID); found {
+				if lc, ok := d.LifecycleFor(st.Kind); ok {
+					closedState = lc.Closed
+				}
+			} else if lc, ok := d.LifecycleFor(""); ok {
+				closedState = lc.Closed
+			}
+			out.closes = append(out.closes, designMirrorTransition{id: c.itemID, toState: closedState, receipt: MoveReceipt{By: "tillr-item/sync", Reason: reason}})
 		}
 	}
 
@@ -171,10 +179,11 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		}
 		out.waits[id] = t.waits
 		if !exists {
-			desired.State = d.Ready
+			lc, _ := d.LifecycleFor(desired.Kind)
+			desired.State = lc.Ready
 			var wait *WaitingOn
 			if parkedOnly {
-				desired.State = d.Blocked
+				desired.State = lc.Blocked
 				wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
 			} else {
 				out.placements = append(out.placements, sourcePlacement{id, designItemID(parent)})
@@ -189,12 +198,13 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		if !found {
 			continue
 		}
+		lc, _ := d.LifecycleFor(stored.Kind)
 		waiting, _, err := ReadWaitingOn(r, id)
 		if err != nil {
 			return out, err
 		}
-		park := stored.State == d.Ready && parkedOnly
-		unpark := stored.State == d.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
+		park := stored.State == lc.Ready && parkedOnly
+		unpark := stored.State == lc.Blocked && waiting != nil && waiting.Reason == "icebox" && !parkedOnly
 		desired.AllowedPaths, desired.After = stored.AllowedPaths, stored.After
 		field := definitionDiff(desired, stored)
 		if field == "" && !park && !unpark {
@@ -212,12 +222,12 @@ func planCompanionPlans(r *store.Reader, in SyncInput, rd routedDesigns, index v
 		desired.State, desired.Rank = stored.State, stored.Rank
 		var wait *WaitingOn
 		if park {
-			desired.State, desired.Rank = d.Blocked, ""
+			desired.State, desired.Rank = lc.Blocked, ""
 			wait = &WaitingOn{Waiter: "owner", Reason: "icebox"}
 			out.parked = append(out.parked, id)
 		}
 		if unpark {
-			desired.State, desired.Rank = d.Ready, ""
+			desired.State, desired.Rank = lc.Ready, ""
 			out.unparked = append(out.unparked, id)
 			out.placements = append(out.placements, sourcePlacement{id, designItemID(parent)})
 		}
