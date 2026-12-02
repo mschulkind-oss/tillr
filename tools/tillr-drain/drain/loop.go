@@ -4412,6 +4412,12 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 		}
 		return "", false, err
 	}
+	if landedTrunk, alreadyLanded, landErr := l.durableLandedRun(ctx, candidate); landErr != nil {
+		return "", false, landErr
+	} else if alreadyLanded {
+		finishPreGate()
+		return l.settleDurableLandedRun(ctx, candidate, landedTrunk, result)
+	}
 	if err := l.candidateInItsLane(ctx, candidate); err != nil {
 		return "", false, err
 	}
@@ -5198,6 +5204,113 @@ func (l *Loop) candidateInItsLane(ctx context.Context, candidate Candidate) erro
 	return nil
 }
 
+func (l *Loop) durableLandedRun(ctx context.Context, candidate Candidate) (string, bool, error) {
+	if l.cfg.Store == "" || candidate.RunID == "" {
+		return "", false, nil
+	}
+	s, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return "", false, err
+	}
+	defer s.Close()
+	var trunkAfter string
+	var found bool
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var hasLandings int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='landings'`).Scan(&hasLandings); err != nil {
+			return err
+		}
+		if hasLandings == 0 {
+			return nil
+		}
+		row := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE run_id = ? AND result = 'landed' ORDER BY event_seq DESC, rowid DESC LIMIT 1`, candidate.RunID)
+		if scanErr := row.Scan(&trunkAfter); scanErr != nil {
+			if errors.Is(scanErr, sql.ErrNoRows) {
+				return nil
+			}
+			return scanErr
+		}
+		found = true
+		return nil
+	})
+	return trunkAfter, found, err
+}
+
+func (l *Loop) settleDurableLandedRun(ctx context.Context, candidate Candidate, trunkAfter string, result *LoopResult) (string, bool, error) {
+	if partial, err := l.settlePartialDelivery(ctx, candidate, trunkAfter); err != nil || partial {
+		return "", partial, err
+	}
+	if err := l.withRestartCommit(ctx, func(txCtx context.Context) error {
+		return l.recordLandingCallLanded(txCtx, judgeWriterRun(candidate), trunkAfter)
+	}); err != nil {
+		return "", false, err
+	}
+	if err := l.deliverCommentReplies(ctx, candidate); err != nil {
+		return "", false, err
+	}
+	if err := l.checkItemTerminal(ctx, candidate.ItemID, "landed"); err != nil {
+		terminal := asItemTerminal(err)
+		if terminal == nil {
+			return "", false, err
+		}
+		terminal.Landed = true
+		return "", false, terminal
+	}
+	alreadyCompleted := strings.HasPrefix(candidate.ItemID, "item-design-")
+	if !alreadyCompleted && l.cfg.Store != "" {
+		s, err := store.OpenRead(ctx, l.cfg.Store)
+		if err != nil {
+			return "", false, err
+		}
+		err = s.ReadTx(ctx, func(r *store.Reader) error {
+			return r.QueryRow(`SELECT EXISTS(
+				SELECT 1 FROM events WHERE (kind = ? AND object_id = ?)
+				OR (kind = 'item.verdict' AND object_id = ? AND json_extract(payload, '$.run_id') = ?)
+			)`, judgeLandedKind, candidate.RunID, candidate.ItemID, candidate.RunID).Scan(&alreadyCompleted)
+		})
+		s.Close()
+		if err != nil {
+			return "", false, err
+		}
+	}
+	if !alreadyCompleted {
+		if candidate.Judge != nil {
+			receipt := *candidate.Judge
+			receipt.Options.Landed = trunkAfter
+			if receipt.Options.Landed == "" && l.cfg.Root != "" {
+				ref := l.trunkRef()
+				if candidate.BaseRef != "" {
+					ref = candidate.BaseRef
+				}
+				var err error
+				receipt.Options.Landed, err = l.revParse(ctx, l.cfg.Root, ref)
+				if err != nil {
+					return "", false, err
+				}
+			}
+			candidate.Judge = &receipt
+		}
+		if err := l.withRestartCommit(ctx, func(txCtx context.Context) error {
+			if candidate.Judge != nil {
+				if err := appendJudgment(txCtx, l.cfg.Store, judgeLandedKind, "run", candidate.RunID, candidate, l.cfg.Now()); err != nil {
+					return err
+				}
+			}
+			return l.completeItem(txCtx, candidate)
+		}); err != nil {
+			return "", false, err
+		}
+		l.mu.Lock()
+		result.Landed++
+		l.mu.Unlock()
+		if err := l.bumpLandings(ctx); err != nil {
+			l.reportf("loop: landed %s but could not record the landing count: %v\n", candidate.ItemID, err)
+		}
+		l.syncPostLanding(ctx, candidate, trunkAfter, result)
+	}
+	return "", true, nil
+}
+
 // landCandidate retries a retained, already-gated tree without another run or gate.
 // Land still validates the verdict's tree binding and recomputes the squash.
 func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *LoopResult, timing *PassTiming) (string, bool, error) {
@@ -5232,6 +5345,12 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 	}
 	if refused, err := l.refuseOutOfOrderDelivery(ctx, candidate, result); refused || err != nil {
 		return "", false, err
+	}
+	if landedTrunk, alreadyLanded, landErr := l.durableLandedRun(ctx, candidate); landErr != nil {
+		return "", false, landErr
+	} else if alreadyLanded {
+		finishPreLand()
+		return l.settleDurableLandedRun(ctx, candidate, landedTrunk, result)
 	}
 	// Retrying a durable verdict skips the gate, not the recorded-head guard.
 	if err := l.candidateInItsLane(ctx, candidate); err != nil {
