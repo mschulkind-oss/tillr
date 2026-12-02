@@ -350,3 +350,197 @@ func TestMatchesDocumentPath(t *testing.T) {
 		t.Error("middle ** mismatch")
 	}
 }
+
+func TestKindsAndLifecycleFor(t *testing.T) {
+	twoKind := `{
+	  "definition": "product-qa",
+	  "version": 1,
+	  "kinds": {
+	    "finding": {
+	      "states": ["in-queue", "blocked", "confirmed", "rejected", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["confirmed", "rejected", "closed"],
+	      "transitions": [
+	        {"from": "in-queue", "to": "blocked"},
+	        {"from": "in-queue", "to": "confirmed"},
+	        {"from": "in-queue", "to": "rejected"},
+	        {"from": "in-queue", "to": "closed"},
+	        {"from": "blocked", "to": "in-queue"},
+	        {"from": "blocked", "to": "closed"},
+	        {"from": "closed", "to": "in-queue"}
+	      ]
+	    },
+	    "bug": {
+	      "states": ["in-queue", "blocked", "awaiting-owner", "approved", "reported", "dismissed", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["reported", "dismissed", "closed"],
+	      "transitions": [
+	        {"from": "in-queue", "to": "blocked"},
+	        {"from": "in-queue", "to": "awaiting-owner"},
+	        {"from": "in-queue", "to": "closed"},
+	        {"from": "awaiting-owner", "to": "approved"},
+	        {"from": "awaiting-owner", "to": "in-queue"},
+	        {"from": "approved", "to": "reported"},
+	        {"from": "blocked", "to": "in-queue"},
+	        {"from": "blocked", "to": "closed"},
+	        {"from": "closed", "to": "in-queue"}
+	      ]
+	    }
+	  },
+	  "completes": "hook",
+	  "hooks": {"argv": ["hook"], "names": ["complete-item"]}
+	}`
+	d, err := Read(strings.NewReader(twoKind))
+	if err != nil {
+		t.Fatalf("two-kind charter rejected: %v", err)
+	}
+	if _, ok := d.LifecycleFor(""); ok {
+		t.Fatal("LifecycleFor(\"\") succeeded without default_kind")
+	}
+	if _, ok := d.LifecycleFor("unknown"); ok {
+		t.Fatal("LifecycleFor(\"unknown\") succeeded")
+	}
+	findingLC, ok := d.LifecycleFor("finding")
+	if !ok || !findingLC.HasState("confirmed") || findingLC.HasState("reported") || !findingLC.IsFinished("confirmed") || !findingLC.Allows("in-queue", "confirmed") {
+		t.Fatalf("finding lifecycle unexpected: ok=%v lc=%+v", ok, findingLC)
+	}
+	bugLC, ok := d.LifecycleFor("bug")
+	if !ok || !bugLC.HasState("awaiting-owner") || bugLC.HasState("confirmed") || bugLC.IsFinished("awaiting-owner") || !bugLC.IsFinished("reported") || !bugLC.Allows("in-queue", "awaiting-owner") {
+		t.Fatalf("bug lifecycle unexpected: ok=%v lc=%+v", ok, bugLC)
+	}
+	wantStates := []string{"in-queue", "blocked", "awaiting-owner", "approved", "reported", "dismissed", "closed", "confirmed", "rejected"}
+	if !reflect.DeepEqual(d.AllStates(), wantStates) {
+		t.Fatalf("AllStates() = %v, want %v", d.AllStates(), wantStates)
+	}
+	wantFinished := []string{"reported", "dismissed", "closed", "confirmed", "rejected"}
+	if !reflect.DeepEqual(d.AllFinished(), wantFinished) {
+		t.Fatalf("AllFinished() = %v, want %v", d.AllFinished(), wantFinished)
+	}
+
+	// default_kind resolves LifecycleFor("").
+	withDefault := strings.Replace(twoKind, `"completes": "hook"`, `"default_kind": "finding", "completes": "hook"`, 1)
+	dDefault, err := Read(strings.NewReader(withDefault))
+	if err != nil {
+		t.Fatalf("two-kind with default_kind rejected: %v", err)
+	}
+	if got, ok := dDefault.LifecycleFor(""); !ok || !reflect.DeepEqual(got, findingLC) {
+		t.Fatalf("LifecycleFor(\"\") with default_kind = %+v, %v", got, ok)
+	}
+
+	// Shared top-level lifecycle inheritance.
+	shared := `{
+	  "definition": "shared-kinds",
+	  "version": 1,
+	  "states": ["in-queue", "blocked", "landed", "closed"],
+	  "ready": "in-queue",
+	  "blocked": "blocked",
+	  "closed": "closed",
+	  "finished": ["landed", "closed"],
+	  "transitions": [{"from": "in-queue", "to": "landed"}],
+	  "kinds": {"idea": {}, "design": {}, "build": {}},
+	  "default_kind": "build",
+	  "completes": "landing"
+	}`
+	dShared, err := Read(strings.NewReader(shared))
+	if err != nil {
+		t.Fatalf("shared-lifecycle kinds rejected: %v", err)
+	}
+	for _, k := range []string{"", "idea", "design", "build"} {
+		lc, ok := dShared.LifecycleFor(k)
+		if !ok || lc.Ready != "in-queue" || !lc.IsFinished("landed") || !lc.Allows("in-queue", "landed") {
+			t.Fatalf("LifecycleFor(%q) = %+v, %v", k, lc, ok)
+		}
+	}
+
+	// Single-kind charter still requires kind == "".
+	single, err := GitLanding()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := single.LifecycleFor("finding"); ok {
+		t.Fatal("single-kind LifecycleFor(\"finding\") succeeded")
+	}
+	if lc, ok := single.LifecycleFor(""); !ok || lc.Ready != "in-queue" {
+		t.Fatalf("single-kind LifecycleFor(\"\") = %+v, %v", lc, ok)
+	}
+}
+
+func TestKindsRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{
+			name: "partial lifecycle inheritance",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"finding":{"ready":"in-queue"}},"completes":"landing"}`,
+			want: "partial lifecycle inheritance",
+		},
+		{
+			name: "invalid kind name uppercase",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"Finding":{}},"completes":"landing"}`,
+			want: "invalid kind name",
+		},
+		{
+			name: "invalid kind name underscore",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"bad_kind":{}},"completes":"landing"}`,
+			want: "invalid kind name",
+		},
+		{
+			name: "default_kind without kinds",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"default_kind":"finding","completes":"landing"}`,
+			want: "default_kind",
+		},
+		{
+			name: "default_kind unknown kind",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"finding":{}},"default_kind":"bug","completes":"landing"}`,
+			want: "default_kind",
+		},
+		{
+			name: "null kinds map",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":null,"completes":"landing"}`,
+			want: "kinds",
+		},
+		{
+			name: "null kind lifecycle",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"finding":null},"completes":"landing"}`,
+			want: "kinds.finding",
+		},
+		{
+			name: "duplicate kind key in JSON",
+			raw:  `{"definition":"x","version":1,"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"kinds":{"finding":{},"finding":{}},"completes":"landing"}`,
+			want: "duplicate key",
+		},
+		{
+			name: "unknown key inside kind lifecycle",
+			raw:  `{"definition":"x","version":1,"kinds":{"finding":{"states":["in-queue","blocked","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"],"extra":true}},"completes":"landing"}`,
+			want: "extra",
+		},
+		{
+			name: "role conflict ready vs blocked on shared state",
+			raw:  `{"definition":"x","version":1,"kinds":{"a":{"states":["s1","s2","closed"],"ready":"s1","blocked":"s2","closed":"closed","finished":["closed"]},"b":{"states":["s1","s2","closed"],"ready":"s2","blocked":"s1","closed":"closed","finished":["closed"]}},"completes":"landing"}`,
+			want: "conflicting role",
+		},
+		{
+			name: "role conflict finished vs unfinished on shared state",
+			raw:  `{"definition":"x","version":1,"kinds":{"a":{"states":["in-queue","blocked","done","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["done","closed"]},"b":{"states":["in-queue","blocked","done","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["closed"]}},"completes":"landing"}`,
+			want: "conflicting role",
+		},
+		{
+			name: "different closed state across kinds",
+			raw:  `{"definition":"x","version":1,"kinds":{"a":{"states":["in-queue","blocked","closed-a"],"ready":"in-queue","blocked":"blocked","closed":"closed-a","finished":["closed-a"]},"b":{"states":["in-queue","blocked","closed-b"],"ready":"in-queue","blocked":"blocked","closed":"closed-b","finished":["closed-b"]}},"completes":"landing"}`,
+			want: "shared closed state",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Read(strings.NewReader(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

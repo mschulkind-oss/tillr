@@ -81,6 +81,18 @@ func ForReader(r *store.Reader) (Record, error) {
 	rec.Parsed.Finished = slices.Clone(rec.Parsed.Finished)
 	rec.Parsed.Transitions = slices.Clone(rec.Parsed.Transitions)
 	rec.Parsed.Prerequisites = slices.Clone(rec.Parsed.Prerequisites)
+	rec.Parsed.DefaultCriteria = slices.Clone(rec.Parsed.DefaultCriteria)
+	rec.Parsed.DocumentPaths = slices.Clone(rec.Parsed.DocumentPaths)
+	if rec.Parsed.Kinds != nil {
+		kinds := make(map[string]Lifecycle, len(rec.Parsed.Kinds))
+		for k, lc := range rec.Parsed.Kinds {
+			lc.States = slices.Clone(lc.States)
+			lc.Finished = slices.Clone(lc.Finished)
+			lc.Transitions = slices.Clone(lc.Transitions)
+			kinds[k] = lc
+		}
+		rec.Parsed.Kinds = kinds
+	}
 	if rec.Parsed.Hooks != nil {
 		hooks := *rec.Parsed.Hooks
 		hooks.Argv = slices.Clone(hooks.Argv)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -18,6 +19,8 @@ import (
 
 // GitLandingName is a placeholder name, pending the owner's naming decision.
 const GitLandingName = "git-landing"
+
+var kindNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // These are the closed prerequisite vocabulary. A definition selects checks;
 // this package validates their names but does not perform them.
@@ -28,22 +31,85 @@ const (
 	PrerequisiteOwnerClean      = "owner-clean"
 )
 
+// Lifecycle declares one state vocabulary, its role states, finished states,
+// and allowed transitions.
+type Lifecycle struct {
+	States      []string     `json:"states"`
+	Ready       string       `json:"ready"`
+	Blocked     string       `json:"blocked"`
+	Closed      string       `json:"closed"`
+	Finished    []string     `json:"finished"`
+	Transitions []Transition `json:"transitions"`
+}
+
+// HasState reports whether the lifecycle declares the state.
+func (lc Lifecycle) HasState(state string) bool { return slices.Contains(lc.States, state) }
+
+// IsFinished reports whether the state finishes the work under this lifecycle.
+func (lc Lifecycle) IsFinished(state string) bool { return slices.Contains(lc.Finished, state) }
+
+// Allows reports whether the lifecycle lists the move. Same-state writes are not moves.
+func (lc Lifecycle) Allows(from, to string) bool {
+	return slices.Contains(lc.Transitions, Transition{From: from, To: to})
+}
+
+func (lc Lifecycle) isEmpty() bool {
+	return len(lc.States) == 0 && lc.Ready == "" && lc.Blocked == "" && lc.Closed == "" && len(lc.Finished) == 0 && len(lc.Transitions) == 0
+}
+
+func (lc Lifecycle) validate(prefix string) error {
+	if len(lc.States) == 0 {
+		return fmt.Errorf("%sstates: must declare at least one state", prefix)
+	}
+	states := make(map[string]bool, len(lc.States))
+	for _, state := range lc.States {
+		if strings.TrimSpace(state) == "" {
+			return fmt.Errorf("%sstates: empty state name", prefix)
+		}
+		if states[state] {
+			return fmt.Errorf("%sstates: state %q is named twice", prefix, state)
+		}
+		states[state] = true
+	}
+	for _, role := range []struct{ key, state string }{{"ready", lc.Ready}, {"blocked", lc.Blocked}, {"closed", lc.Closed}} {
+		if !states[role.state] {
+			return fmt.Errorf("%s%s: undeclared state %q", prefix, role.key, role.state)
+		}
+	}
+	for _, state := range lc.Finished {
+		if !states[state] {
+			return fmt.Errorf("%sfinished: undeclared state %q", prefix, state)
+		}
+	}
+	for i, move := range lc.Transitions {
+		if !states[move.From] {
+			return fmt.Errorf("%stransitions[%d].from: undeclared state %q", prefix, i, move.From)
+		}
+		if !states[move.To] {
+			return fmt.Errorf("%stransitions[%d].to: undeclared state %q", prefix, i, move.To)
+		}
+	}
+	return nil
+}
+
 // Definition is the version 1 JSON contract. Optional fields retain their Go
 // zero values, except retention, which Read defaults to keep.
 type Definition struct {
-	Name            string             `json:"definition"`
-	Version         int                `json:"version"`
-	States          []string           `json:"states"`
-	Ready           string             `json:"ready"`
-	Blocked         string             `json:"blocked"`
-	Closed          string             `json:"closed"`
-	Finished        []string           `json:"finished"`
-	Transitions     []Transition       `json:"transitions"`
-	Prerequisites   []string           `json:"prerequisites"`
-	Completes       string             `json:"completes"`
-	Retention       string             `json:"retention"`
-	BriefTemplate   string             `json:"brief_template"`
-	DefaultCriteria []DefaultCriterion `json:"default_criteria,omitempty"`
+	Name            string               `json:"definition"`
+	Version         int                  `json:"version"`
+	States          []string             `json:"states"`
+	Ready           string               `json:"ready"`
+	Blocked         string               `json:"blocked"`
+	Closed          string               `json:"closed"`
+	Finished        []string             `json:"finished"`
+	Transitions     []Transition         `json:"transitions"`
+	Kinds           map[string]Lifecycle `json:"kinds,omitempty"`
+	DefaultKind     string               `json:"default_kind,omitempty"`
+	Prerequisites   []string             `json:"prerequisites"`
+	Completes       string               `json:"completes"`
+	Retention       string               `json:"retention"`
+	BriefTemplate   string               `json:"brief_template"`
+	DefaultCriteria []DefaultCriterion   `json:"default_criteria,omitempty"`
 	// DocumentPaths are repository-relative glob patterns for prose a person
 	// reads and no program builds or runs. A landing whose every changed path
 	// matches one is a documents-only landing.
@@ -60,15 +126,117 @@ type DefaultCriterion struct {
 	ClaimClass  string `json:"claim_class,omitempty"`
 }
 
+func (d Definition) topLifecycle() Lifecycle {
+	return Lifecycle{
+		States:      d.States,
+		Ready:       d.Ready,
+		Blocked:     d.Blocked,
+		Closed:      d.Closed,
+		Finished:    d.Finished,
+		Transitions: d.Transitions,
+	}
+}
+
+func (d Definition) sortedKindNames() []string {
+	names := make([]string, 0, len(d.Kinds))
+	for k := range d.Kinds {
+		names = append(names, k)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// LifecycleFor returns the effective lifecycle for kind. When no kinds are
+// declared, only kind == "" resolves to the top-level lifecycle. When kinds
+// are declared, kind == "" resolves via DefaultKind if set.
+func (d Definition) LifecycleFor(kind string) (Lifecycle, bool) {
+	if len(d.Kinds) == 0 {
+		if kind != "" {
+			return Lifecycle{}, false
+		}
+		return d.topLifecycle(), true
+	}
+	if kind == "" {
+		if d.DefaultKind == "" {
+			return Lifecycle{}, false
+		}
+		kind = d.DefaultKind
+	}
+	lc, ok := d.Kinds[kind]
+	if !ok {
+		return Lifecycle{}, false
+	}
+	if len(lc.States) == 0 {
+		return d.topLifecycle(), true
+	}
+	return lc, true
+}
+
+// AllStates returns the union of all declared states across kinds (or top-level States).
+func (d Definition) AllStates() []string {
+	if len(d.Kinds) == 0 {
+		return slices.Clone(d.States)
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, k := range d.sortedKindNames() {
+		lc, _ := d.LifecycleFor(k)
+		for _, s := range lc.States {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// AllFinished returns the union of all finished states across kinds (or top-level Finished).
+func (d Definition) AllFinished() []string {
+	if len(d.Kinds) == 0 {
+		return slices.Clone(d.Finished)
+	}
+	var out []string
+	seen := make(map[string]bool)
+	for _, k := range d.sortedKindNames() {
+		lc, _ := d.LifecycleFor(k)
+		for _, s := range lc.Finished {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
 // HasState reports whether the definition declares the state.
-func (d Definition) HasState(state string) bool { return slices.Contains(d.States, state) }
+func (d Definition) HasState(state string) bool {
+	if len(d.Kinds) == 0 {
+		return slices.Contains(d.States, state)
+	}
+	return slices.Contains(d.AllStates(), state)
+}
 
 // IsFinished reports whether the state finishes the work under this definition.
-func (d Definition) IsFinished(state string) bool { return slices.Contains(d.Finished, state) }
+func (d Definition) IsFinished(state string) bool {
+	if len(d.Kinds) == 0 {
+		return slices.Contains(d.Finished, state)
+	}
+	return slices.Contains(d.AllFinished(), state)
+}
 
 // Allows reports whether the definition lists the move. Same-state writes are not moves.
 func (d Definition) Allows(from, to string) bool {
-	return slices.Contains(d.Transitions, Transition{From: from, To: to})
+	if len(d.Kinds) == 0 {
+		return slices.Contains(d.Transitions, Transition{From: from, To: to})
+	}
+	for _, k := range d.sortedKindNames() {
+		if lc, ok := d.LifecycleFor(k); ok && lc.Allows(from, to) {
+			return true
+		}
+	}
+	return false
 }
 
 // Transition is one allowed state move. Finished states may have outgoing moves.
@@ -167,7 +335,7 @@ func checkJSONKeys(raw json.RawMessage, shape reflect.Type, key string) error {
 		shape = shape.Elem()
 	}
 	switch shape.Kind() {
-	case reflect.String, reflect.Int:
+	case reflect.String, reflect.Int, reflect.Bool:
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return fmt.Errorf("%s: null is not a %s", key, shape.Kind())
 		}
@@ -215,6 +383,43 @@ func checkJSONKeys(raw json.RawMessage, shape reflect.Type, key string) error {
 				return err
 			}
 		}
+	case reflect.Map:
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("%s: null is not a map", key)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		opening, err := decoder.Token()
+		if err != nil || opening != json.Delim('{') {
+			return fmt.Errorf("%s: expected an object", key)
+		}
+		seen := make(map[string]bool)
+		for decoder.More() {
+			token, err := decoder.Token()
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			name, ok := token.(string)
+			if !ok {
+				return fmt.Errorf("%s: expected a key", key)
+			}
+			if seen[name] {
+				return fmt.Errorf("%s: duplicate key %q", key, name)
+			}
+			seen[name] = true
+			if shape.Key().Kind() == reflect.String && key == "definition.kinds" && !kindNamePattern.MatchString(name) {
+				return fmt.Errorf("%s.%s: invalid kind name %q", key, name, name)
+			}
+			var value json.RawMessage
+			if err := decoder.Decode(&value); err != nil {
+				return fmt.Errorf("%s.%s: %w", key, name, err)
+			}
+			if shape.Elem().Kind() == reflect.Struct && bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+				return fmt.Errorf("%s.%s: null is not an object", key, name)
+			}
+			if err := checkJSONKeys(value, shape.Elem(), key+"."+name); err != nil {
+				return err
+			}
+		}
 	case reflect.Slice:
 		var entries []json.RawMessage
 		if err := json.Unmarshal(raw, &entries); err != nil {
@@ -238,35 +443,83 @@ func (d Definition) Validate() error {
 	if d.Version != 1 {
 		return fmt.Errorf("version: unsupported %d; expected 1", d.Version)
 	}
-	if len(d.States) == 0 {
-		return fmt.Errorf("states: must declare at least one state")
-	}
-	states := make(map[string]bool, len(d.States))
-	for _, state := range d.States {
-		if strings.TrimSpace(state) == "" {
-			return fmt.Errorf("states: empty state name")
+	top := d.topLifecycle()
+	hasTop := !top.isEmpty()
+	if len(d.Kinds) == 0 {
+		if d.DefaultKind != "" {
+			return fmt.Errorf("default_kind: requires kinds to be declared")
 		}
-		if states[state] {
-			return fmt.Errorf("states: state %q is named twice", state)
+		if err := top.validate(""); err != nil {
+			return err
 		}
-		states[state] = true
-	}
-	for _, role := range []struct{ key, state string }{{"ready", d.Ready}, {"blocked", d.Blocked}, {"closed", d.Closed}} {
-		if !states[role.state] {
-			return fmt.Errorf("%s: undeclared state %q", role.key, role.state)
+	} else {
+		if hasTop {
+			if err := top.validate(""); err != nil {
+				return err
+			}
 		}
-	}
-	for _, state := range d.Finished {
-		if !states[state] {
-			return fmt.Errorf("finished: undeclared state %q", state)
+		kindNames := d.sortedKindNames()
+		for _, k := range kindNames {
+			if !kindNamePattern.MatchString(k) {
+				return fmt.Errorf("kinds.%s: invalid kind name %q", k, k)
+			}
+			lc := d.Kinds[k]
+			if len(lc.States) == 0 {
+				if !lc.isEmpty() {
+					return fmt.Errorf("kinds.%s: partial lifecycle inheritance is not allowed; declare states or omit all lifecycle fields to inherit top-level lifecycle", k)
+				}
+				if !hasTop {
+					return fmt.Errorf("kinds.%s.states: must declare at least one state", k)
+				}
+			} else {
+				if err := lc.validate("kinds." + k + "."); err != nil {
+					return err
+				}
+			}
 		}
-	}
-	for i, move := range d.Transitions {
-		if !states[move.From] {
-			return fmt.Errorf("transitions[%d].from: undeclared state %q", i, move.From)
+		if d.DefaultKind != "" {
+			if _, ok := d.Kinds[d.DefaultKind]; !ok {
+				return fmt.Errorf("default_kind: unknown kind %q", d.DefaultKind)
+			}
 		}
-		if !states[move.To] {
-			return fmt.Errorf("transitions[%d].to: undeclared state %q", i, move.To)
+		type stateRole struct {
+			ready, blocked, closed, finished bool
+		}
+		roles := make(map[string]stateRole)
+		var sharedClosed string
+		checkLifecycle := func(label string, lc Lifecycle) error {
+			if sharedClosed == "" {
+				sharedClosed = lc.Closed
+			} else if lc.Closed != sharedClosed {
+				return fmt.Errorf("%s.closed: must match shared closed state %q, got %q", label, sharedClosed, lc.Closed)
+			}
+			for _, s := range lc.States {
+				r := stateRole{
+					ready:    s == lc.Ready,
+					blocked:  s == lc.Blocked,
+					closed:   s == lc.Closed,
+					finished: lc.IsFinished(s),
+				}
+				if prev, seen := roles[s]; seen {
+					if prev != r {
+						return fmt.Errorf("%s: state %q has conflicting role across kinds", label, s)
+					}
+				} else {
+					roles[s] = r
+				}
+			}
+			return nil
+		}
+		if hasTop {
+			if err := checkLifecycle("definition", top); err != nil {
+				return err
+			}
+		}
+		for _, k := range kindNames {
+			lc, _ := d.LifecycleFor(k)
+			if err := checkLifecycle("kinds."+k, lc); err != nil {
+				return err
+			}
 		}
 	}
 	for _, prerequisite := range d.Prerequisites {

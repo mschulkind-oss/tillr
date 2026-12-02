@@ -111,11 +111,7 @@ func (s *TillrStoreSource) Project(ctx context.Context, names []string) (map[str
 				if err != nil {
 					return unreadableProjection{"charter", err}
 				}
-				d := rec.Parsed
-				for k, v := range charterProjectionMap(CharterFacts{
-					Name: d.Name, Ready: d.Ready, Blocked: d.Blocked,
-					Closed: d.Closed, States: d.States, Finished: d.Finished,
-				}) {
+				for k, v := range charterProjectionMap(charterFactsFromDefinition(rec.Parsed)) {
 					out[k] = v
 				}
 			case "items":
@@ -415,8 +411,7 @@ func (s *TillrStoreSource) readFacts(rd *store.Reader) *storeFacts {
 		if err != nil {
 			return CharterFacts{}, err
 		}
-		d := rec.Parsed
-		return CharterFacts{d.Name, d.Ready, d.Blocked, d.Closed, d.States, d.Finished}, nil
+		return charterFactsFromDefinition(rec.Parsed), nil
 	})
 	return &storeFacts{
 		rd: rd, charter: charter,
@@ -467,6 +462,48 @@ type tillrRuleFacts struct {
 	workflow       string
 	items          bool
 	fixerChecks    bool
+}
+
+func charterFactsFromDefinition(d definition.Definition) CharterFacts {
+	if len(d.Kinds) == 0 {
+		return CharterFacts{
+			Name:     d.Name,
+			Ready:    d.Ready,
+			Blocked:  d.Blocked,
+			Closed:   d.Closed,
+			States:   d.States,
+			Finished: d.Finished,
+		}
+	}
+	kindNames := make([]string, 0, len(d.Kinds))
+	for k := range d.Kinds {
+		kindNames = append(kindNames, k)
+	}
+	slices.Sort(kindNames)
+	var ready, blocked, closed string
+	for i, k := range kindNames {
+		lc, _ := d.LifecycleFor(k)
+		if i == 0 {
+			ready = lc.Ready
+			blocked = lc.Blocked
+			closed = lc.Closed
+		} else {
+			if lc.Ready != ready {
+				ready = ""
+			}
+			if lc.Blocked != blocked {
+				blocked = ""
+			}
+		}
+	}
+	return CharterFacts{
+		Name:     d.Name,
+		Ready:    ready,
+		Blocked:  blocked,
+		Closed:   closed,
+		States:   d.AllStates(),
+		Finished: d.AllFinished(),
+	}
 }
 
 func charterProjectionMap(d CharterFacts) map[string]any {

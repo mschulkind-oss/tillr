@@ -227,6 +227,70 @@ func TestWatchCanonicalCharterProjection(t *testing.T) {
 	check(1, true) // corruption is not a default and does not resolve the episode
 }
 
+func TestWatchMultiKindCharterProjection(t *testing.T) {
+	register(t, "watch-test.fact")
+	ctx := context.Background()
+	s := watchStore(t)
+	now := time.Unix(1700000000, 0)
+	content := []byte(`{
+	  "definition": "product-qa",
+	  "version": 1,
+	  "kinds": {
+	    "finding": {
+	      "states": ["in-queue", "blocked", "confirmed", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["confirmed", "closed"]
+	    },
+	    "bug": {
+	      "states": ["bug-ready", "blocked", "reported", "closed"],
+	      "ready": "bug-ready",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["reported", "closed"]
+	    }
+	  },
+	  "completes": "landing"
+	}`)
+	digest := sha256.Sum256(content)
+	record, err := json.Marshal(map[string]any{"definition": "product-qa", "version": 1, "content": string(content), "sha256": fmt.Sprintf("%x", digest), "default": false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	watchSQL(t, s, `INSERT INTO meta(key,value) VALUES('store.definition',?)`, string(record))
+
+	// Project directly and check unioned states/finished + shared closed/blocked + empty distinct ready.
+	proj, err := NewTillrStoreSource(s).Project(ctx, []string{"charter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj["charter.closed"] != "closed" || proj["charter.blocked"] != "blocked" || proj["charter.ready"] != "" {
+		t.Fatalf("charter roles = %v", proj)
+	}
+	states, _ := proj["charter.states"].([]any)
+	finished, _ := proj["charter.finished"].([]any)
+	if len(states) != 6 || len(finished) != 3 {
+		t.Fatalf("unioned states=%v finished=%v", states, finished)
+	}
+
+	// Core-style expression evaluates against unioned charter.finished and shared charter.closed.
+	rule := strings.NewReplacer(`"test.watch"`, `"watch-test.fact"`, "[rule.when]", "projections=['charter']\n[rule.when]", `window = "90s"`, "window = '90s'\n"+`match = 'charter.closed == "closed" and "confirmed" in charter.finished and "reported" in charter.finished and "bug-ready" in charter.states'`).Replace(validRule)
+	e := Evaluator{Store: s, Rules: watchRules(t, rule), Clock: func() time.Time { return now }}
+	if _, err := e.EvaluateRules(ctx); err != nil {
+		t.Fatal(err)
+	}
+	watchFact(t, s, now, `{"detail":{"item-id":"one"}}`)
+	got, err := e.EvaluateRules(ctx)
+	if err != nil || len(got) != 1 || got[0].Diagnostic() != "" {
+		t.Fatalf("EvaluateRules = %+v, %v", got, err)
+	}
+	notices, err := e.Pending(ctx, "foreground")
+	if err != nil || len(notices) != 1 {
+		t.Fatalf("notices = %+v, %v", notices, err)
+	}
+}
+
 func TestWatchProjectionSnapshotCache(t *testing.T) {
 	s := watchStore(t)
 	watchSQL(t, s, `CREATE TABLE items(item_id TEXT PRIMARY KEY,state TEXT,seat TEXT,waiting_on TEXT)`)

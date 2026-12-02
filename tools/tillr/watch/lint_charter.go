@@ -116,18 +116,42 @@ func lintCharterHooks(ctx context.Context, absRoot string, c charterData, hookTi
 		if c.def.Hooks == nil || !slices.Contains(c.def.Hooks.Names, "complete-item") {
 			fc.add(c.source, CodeWatchLintHookContract, `completes == "hook" requires "complete-item" in hooks.names`)
 		}
-		if len(c.def.Finished) == 0 {
-			fc.add(c.source, CodeWatchLintHookContract, `completes == "hook" requires at least one finished state`)
-		} else {
+		checkHookLifecycle := func(label string, lc definition.Lifecycle) {
+			if len(lc.Finished) == 0 {
+				if label == "" {
+					fc.add(c.source, CodeWatchLintHookContract, `completes == "hook" requires at least one finished state`)
+				} else {
+					fc.add(c.source, CodeWatchLintHookContract, fmt.Sprintf(`kind %q: completes == "hook" requires at least one finished state`, label))
+				}
+				return
+			}
 			hasReadyToFinished := false
-			for _, tr := range c.def.Transitions {
-				if tr.From == c.def.Ready && slices.Contains(c.def.Finished, tr.To) {
+			for _, tr := range lc.Transitions {
+				if tr.From == lc.Ready && slices.Contains(lc.Finished, tr.To) {
 					hasReadyToFinished = true
 					break
 				}
 			}
 			if !hasReadyToFinished {
-				fc.add(c.source, CodeWatchLintHookContract, fmt.Sprintf(`completes == "hook" requires a transition from ready %q to a finished state`, c.def.Ready))
+				if label == "" {
+					fc.add(c.source, CodeWatchLintHookContract, fmt.Sprintf(`completes == "hook" requires a transition from ready %q to a finished state`, lc.Ready))
+				} else {
+					fc.add(c.source, CodeWatchLintHookContract, fmt.Sprintf(`kind %q: completes == "hook" requires a transition from ready %q to a finished state`, label, lc.Ready))
+				}
+			}
+		}
+		if len(c.def.Kinds) == 0 {
+			lc, _ := c.def.LifecycleFor("")
+			checkHookLifecycle("", lc)
+		} else {
+			kindNames := make([]string, 0, len(c.def.Kinds))
+			for k := range c.def.Kinds {
+				kindNames = append(kindNames, k)
+			}
+			slices.Sort(kindNames)
+			for _, k := range kindNames {
+				lc, _ := c.def.LifecycleFor(k)
+				checkHookLifecycle(k, lc)
 			}
 		}
 	}

@@ -55,6 +55,45 @@ func TestReaderDefinitionCopiesCannotChangeLaterReads(t *testing.T) {
 	}
 }
 
+func TestReaderDefinitionKindsIsolation(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	raw := []byte(`{"definition":"qa","version":1,"kinds":{"finding":{"states":["in-queue","blocked","confirmed","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["confirmed","closed"],"transitions":[{"from":"in-queue","to":"confirmed"}]}},"completes":"landing"}`)
+	if _, err := definition.Set(ctx, s, raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		first, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		first.Parsed.Kinds["finding"].States[0] = "tampered"
+		first.Parsed.Kinds["finding"].Finished[0] = "tampered"
+		first.Parsed.Kinds["finding"].Transitions[0].From = "tampered"
+		delete(first.Parsed.Kinds, "finding")
+		first.Parsed.Kinds["injected"] = definition.Lifecycle{}
+
+		second, err := definition.ForReader(r)
+		if err != nil {
+			return err
+		}
+		lc, ok := second.Parsed.LifecycleFor("finding")
+		if !ok || lc.States[0] != "in-queue" || lc.Finished[0] != "confirmed" || lc.Transitions[0].From != "in-queue" {
+			t.Fatalf("caller mutated cached Kinds: %+v", second.Parsed.Kinds)
+		}
+		if _, exists := second.Parsed.Kinds["injected"]; exists {
+			t.Fatal("caller injected key into cached Kinds map")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWriterReaderDefinitionIsNeverCached(t *testing.T) {
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)

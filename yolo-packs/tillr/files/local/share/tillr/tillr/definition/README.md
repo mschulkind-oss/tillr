@@ -44,7 +44,10 @@ this same record as its `store.definition` payload.
 `ForReader(reader)` reads the same declaration inside a caller's existing transaction.
 Item validation and writes therefore use one consistent declaration even when another
 writer replaces it. A nil reader uses the embedded default for a not-yet-created store.
-`HasState`, `IsFinished`, and `Allows` answer vocabulary membership and listed moves;
+`LifecycleFor(kind)` resolves the effective `Lifecycle` for a kind (or the top-level
+lifecycle when `kinds` is omitted), `AllStates()` and `AllFinished()` return the
+unioned state and finished sets across kinds, and `HasState`, `IsFinished`, and
+`Allows` answer vocabulary membership and listed moves;
 a same-state write is not a move and need not have a listed self-transition.
 
 The declaration is one JSON record at key `store.definition` in the `meta`
@@ -82,6 +85,8 @@ judgments the core cannot make. These terms come from
 | `closed` | String | Required | Declared state the close command writes and the reopen command leaves. |
 | `finished` | Array of strings | No entries | Declared states that end an item; planner dependency checks and item completion. |
 | `transitions` | Array of objects | No entries | Allowed moves; lifecycle validation. Each object has required `from` and `to` strings naming declared states, with no defaults. Moves out of finished states must be explicit. |
+| `kinds` | Object | No entries | Optional map from lowercase slug (`^[a-z][a-z0-9-]*$`) to a `Lifecycle` (`states`, `ready`, `blocked`, `closed`, `finished`, `transitions`). An entry with empty `states` inherits the top-level lifecycle (partial field-by-field inheritance is refused). Shared state names across kinds must agree on roles (`ready`, `blocked`, `closed`, `finished`), and all kinds share one `closed` state. |
+| `default_kind` | String | Empty string | Optional kind name resolved by `LifecycleFor("")` when `kinds` is declared. Refused unless `kinds` is non-empty and declares that kind. |
 | `prerequisites` | Array of strings | No entries | Names from the closed list below; planner dispatch checks. |
 | `completes` | String | Required | `landing` or `hook`; loop completion routing. `hook` requires a hook program. |
 | `retention` | String | `keep` | Only `keep` is supported; retained store events and run artifacts. No cleanup is implemented. |

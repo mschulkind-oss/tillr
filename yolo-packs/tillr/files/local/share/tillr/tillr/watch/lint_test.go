@@ -1341,3 +1341,84 @@ func TestLintWorkflowPortTypesAcceptBundleAndRejectUnknown(t *testing.T) {
 	}
 	assertHasLintCode(t, badFindings, CodeWatchLintWorkflowSchema, "workflow-output:")
 }
+
+func TestLintCharterHooksMultiKind(t *testing.T) {
+	registerLintTestKinds(t)
+	root := t.TempDir()
+	hookPath := writeLintFile(t, root, "hook.sh", "#!/bin/sh\necho '{\"hooks\":{\"complete-item\":[\"--item\",\"--run\",\"--store\",\"--root\",\"--artifact-dir\"]}}'\n")
+	if err := os.Chmod(hookPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeLintFile(t, root, "definition.json", `{
+	  "definition": "product-qa",
+	  "version": 1,
+	  "kinds": {
+	    "finding": {
+	      "states": ["in-queue", "blocked", "confirmed", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["confirmed", "closed"],
+	      "transitions": [{"from": "in-queue", "to": "confirmed"}]
+	    },
+	    "bug": {
+	      "states": ["in-queue", "blocked", "reported", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["reported", "closed"],
+	      "transitions": [{"from": "in-queue", "to": "reported"}]
+	    }
+	  },
+	  "completes": "hook",
+	  "hooks": { "argv": ["./hook.sh"], "names": ["complete-item"] }
+	}`)
+	findings, err := Lint(context.Background(), LintOptions{
+		Root:           root,
+		NoShippedRules: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoLintCode(t, findings, CodeWatchLintCharterSchema)
+	assertNoLintCode(t, findings, CodeWatchLintHookContract)
+
+	// Missing ready->finished transition in one kind ("bug") is caught.
+	badRoot := t.TempDir()
+	badHook := writeLintFile(t, badRoot, "hook.sh", "#!/bin/sh\necho '{\"hooks\":{\"complete-item\":[\"--item\",\"--run\",\"--store\",\"--root\",\"--artifact-dir\"]}}'\n")
+	if err := os.Chmod(badHook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeLintFile(t, badRoot, "definition.json", `{
+	  "definition": "product-qa",
+	  "version": 1,
+	  "kinds": {
+	    "finding": {
+	      "states": ["in-queue", "blocked", "confirmed", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["confirmed", "closed"],
+	      "transitions": [{"from": "in-queue", "to": "confirmed"}]
+	    },
+	    "bug": {
+	      "states": ["in-queue", "blocked", "reported", "closed"],
+	      "ready": "in-queue",
+	      "blocked": "blocked",
+	      "closed": "closed",
+	      "finished": ["reported", "closed"],
+	      "transitions": [{"from": "in-queue", "to": "blocked"}]
+	    }
+	  },
+	  "completes": "hook",
+	  "hooks": { "argv": ["./hook.sh"], "names": ["complete-item"] }
+	}`)
+	badFindings, err := Lint(context.Background(), LintOptions{
+		Root:           badRoot,
+		NoShippedRules: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertHasLintCode(t, badFindings, CodeWatchLintHookContract, `kind "bug"`)
+}
