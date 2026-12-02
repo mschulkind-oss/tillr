@@ -76,8 +76,11 @@ type procSample struct {
 }
 
 type ProcessCPUSnapshot struct {
-	at    time.Time
-	ticks map[procIdentity]uint64
+	at                  time.Time
+	ticks               map[procIdentity]uint64
+	lastCgroupPidsAt    time.Time
+	hasCgroupBaseline   bool
+	lastForkFailuresMax int64
 }
 
 // CPUTrackerParams provides the loop state and callbacks needed by RecordProcessCPUIfDue.
@@ -85,6 +88,7 @@ type CPUTrackerParams struct {
 	Mu             *sync.Mutex
 	Last           **ProcessCPUSnapshot
 	ProcRoot       string
+	CgroupRoot     string
 	SelfPID        int
 	Now            func() time.Time
 	StorePath      string
@@ -133,9 +137,13 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 	if *p.Last == nil {
 		if samples, ok := readProcessCPUSamples(procRoot, selfPID); ok {
 			*p.Last = snapshotFromSamples(at, samples)
+		} else {
+			*p.Last = &ProcessCPUSnapshot{at: at}
 		}
+		recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 		return
 	}
+	recordCgroupPidsIfDue(ctx, p, *p.Last, procRoot, selfPID, at)
 	elapsed := at.Sub((*p.Last).at)
 	if elapsed < processCPUInterval || p.StorePath == "" {
 		return
@@ -186,7 +194,11 @@ func RecordProcessCPUIfDue(ctx context.Context, p CPUTrackerParams) {
 		}
 		return
 	}
-	*p.Last = snapshotFromSamples(at, samples)
+	next := snapshotFromSamples(at, samples)
+	next.lastCgroupPidsAt = (*p.Last).lastCgroupPidsAt
+	next.hasCgroupBaseline = (*p.Last).hasCgroupBaseline
+	next.lastForkFailuresMax = (*p.Last).lastForkFailuresMax
+	*p.Last = next
 }
 
 func snapshotFromSamples(at time.Time, samples []procSample) *ProcessCPUSnapshot {

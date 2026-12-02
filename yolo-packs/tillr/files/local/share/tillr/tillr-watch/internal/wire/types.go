@@ -132,6 +132,18 @@ type ProcessCPUFact struct {
 	MaxPID              int               `json:"max_pid"`
 	Processes           []ProcessCPUEntry `json:"processes"`
 }
+type CgroupPidsFact struct {
+	SessionID            string `json:"session_id"`
+	CgroupPath           string `json:"cgroup_path"`
+	Limited              bool   `json:"limited"`
+	PidsCurrent          int64  `json:"pids_current"`
+	PidsMax              int64  `json:"pids_max"`
+	PidsPeak             int64  `json:"pids_peak"`
+	UtilizationPct       int64  `json:"utilization_pct"`
+	UtilizationBps       int64  `json:"utilization_bps"`
+	ForkFailuresMax      int64  `json:"fork_failures_max"`
+	ForkFailuresMaxDelta int64  `json:"fork_failures_max_delta"`
+}
 type HeavyProgressFact struct {
 	TipSHA        string `json:"tip_sha"`
 	Phase         string `json:"phase"`

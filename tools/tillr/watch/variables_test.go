@@ -57,9 +57,11 @@ func TestShippedWatchRulesVariableDerivation(t *testing.T) {
 			}
 		default:
 			singleCount++
-			want := []string{lastDotSegment(r.When.GroupBy)}
-			if !slices.Equal(vars, want) {
-				t.Errorf("rule %q single group_by %q: got vars %v, want %v", r.ID, r.When.GroupBy, vars, want)
+			if len(r.Variables) == 0 {
+				want := []string{lastDotSegment(r.When.GroupBy)}
+				if !slices.Equal(vars, want) {
+					t.Errorf("rule %q single group_by %q: got vars %v, want %v", r.ID, r.When.GroupBy, vars, want)
+				}
 			}
 		}
 	}
@@ -68,6 +70,7 @@ func TestShippedWatchRulesVariableDerivation(t *testing.T) {
 	}
 
 	for id, want := range map[string][]string{
+		"drain-cgroup-pids-high":         {"cgroup_path", "pids_max", "utilization_pct"},
 		"drain-lane-refused":             {"lane_id", "reason"},
 		"drain-repeated-step-dispatches": {"item_id", "node"},
 	} {

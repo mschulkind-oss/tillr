@@ -58,6 +58,7 @@
         "drain.candidate-release-started",
         "drain.candidate-staged",
         "drain.candidate-superseded",
+        "drain.cgroup-pids",
         "drain.checkpoint-not-restarted",
         "drain.ci-probe-error",
         "drain.ci-probe-ok",

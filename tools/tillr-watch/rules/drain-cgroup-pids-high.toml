@@ -1,0 +1,36 @@
+# Incident (2026-11-29 ~07:12 ET): container hit pids.max = 32768 and died with
+# fork: Resource temporarily unavailable, ending tillr-drain and the operator session.
+# Reads registered kind drain.cgroup-pids (sampled in tools/tillr-drain/internal/procguard/cgroup_pids.go).
+
+[[rule]]
+id = "drain-cgroup-pids-high"
+scope = "core"
+severity = "high"
+
+[rule.variables]
+cgroup_path = "cgroup_path"
+pids_max = "pids_max"
+utilization_pct = "utilization_pct"
+
+[rule.reads]
+events = ["drain.cgroup-pids"]
+
+[rule.when]
+group_by = "cgroup_path"
+pattern = "predicate_match"
+match = '(event.limited == true and event.utilization_pct >= 50) or event.fork_failures_max_delta > 0'
+clear_when = '(event.limited == false or event.utilization_pct < 50) and event.fork_failures_max_delta == 0'
+
+[rule.guidance]
+summary = "Cgroup {{subject}} is using {{event.pids_current}} of {{event.pids_max}} task slots ({{event.utilization_pct}}%, peak {{event.pids_peak}}, new fork failures {{event.fork_failures_max_delta}})."
+check = [
+  "Read {{subject}}/pids.current, {{subject}}/pids.max, and {{subject}}/pids.events, and group /proc/[0-9]*/status (Threads, PPid, Name) plus TILLR_ROOT_RUN_ID / TILLR_RUN_ID in /proc/[0-9]*/environ to identify which run, test binary, or PPID=1 orphan tree holds the task slots.",
+  "Check tillr drain why and tillr view events --kind drain.cgroup-pids to see when the climb started and whether run-processes-live or lane-run-children-live is already holding an ended run's lane."
+]
+do = [
+  "End only verified runaway or leaked PIDs individually by exact PID (never pkill, killall, or pgrep), and file or track the queue item fixing the leak or unsharded suite source."
+]
+
+[rule.delivery]
+receiver = "foreground"
+also_notify = ["subscribers"]

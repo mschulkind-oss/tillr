@@ -22,6 +22,7 @@ type (
 	heavyRepairKey          = procguard.HeavyRepairKey
 	ProcessCPUEntry         = procguard.ProcessCPUEntry
 	ProcessCPUFact          = procguard.ProcessCPUFact
+	CgroupPidsFact          = procguard.CgroupPidsFact
 	processCPUSnapshot      = procguard.ProcessCPUSnapshot
 	survivingProcess        = procguard.SurvivingProcess
 	survivingProcessesError = procguard.SurvivingProcessesError
@@ -42,6 +43,7 @@ const (
 	ProcessClassGate       = procguard.ProcessClassGate
 	ProcessClassWorker     = procguard.ProcessClassWorker
 	ProcessCPUKind         = procguard.ProcessCPUKind
+	CgroupPidsKind         = procguard.CgroupPidsKind
 	ProcessRoleDrainLoop   = procguard.ProcessRoleDrainLoop
 	ProcessRoleWatchWait   = procguard.ProcessRoleWatchWait
 	ProcessRoleViewServe   = procguard.ProcessRoleViewServe

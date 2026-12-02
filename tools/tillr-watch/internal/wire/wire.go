@@ -12,6 +12,7 @@ const (
 	LoopPassKind                     = "drain.loop-pass"
 	StoreBusyKind                    = "drain.store-busy"
 	ProcessCPUKind                   = "drain.process-cpu"
+	CgroupPidsKind                   = "drain.cgroup-pids"
 	CheckpointNotRestartedKind       = "drain.checkpoint-not-restarted"
 	ForkLeftoverKind                 = "drain.fork-leftover"
 	HeavyProgressKind                = "drain.heavy-progress"
