@@ -2,7 +2,7 @@
 title: "Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers"
 status: accepted
 stage: DECIDED
-updated: 2026-12-01
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -11,7 +11,7 @@ tags:
   - repair
   - design
 summary: "Settles three trunk-fixer behaviors from the 2026-12-01 14-fixer measurement without re-proposing anything settled in trunk-repair-on-moving-trunk.md or landing-principles.md: (1) scoping each trunk fixer to one failing test or one single-package failure cause with per-package serialization and refusal-time splitting of pre-existing and newly-pinned cases (D-TFS1, D-TFS2); (2) rerunning a fixer's named failing tests at the current trunk tip before dispatch when the tip has moved, closing already-repaired non-disabled fixers at zero worker cost while preserving OQ-TPF1 for still-disabled tests (D-TFS3); and (3) projecting bounded structured findings and landed fix commits from recent overlapping fixers into the next fixer's brief alongside narrow per-test reproduction commands (D-TFS4)."
-next: "Build the four follow-on slices in Section 6 (single-cause scoping and package serialization, pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned cases, and cross-fixer brief handoff); non-converging disjoint-set candidate splits wait on existing OQ-SP2 in tillr-item-split.md."
+next: "Build the four follow-on slices in trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md (tfs-s1 through tfs-s4: single-cause scoping and package serialization, pre-dispatch tip verification, refusal-time splitting of pre-existing and newly-pinned cases, and cross-fixer brief handoff); non-converging disjoint-set candidate splits wait on existing OQ-SP2 in tillr-item-split.md."
 depends-on:
   - ./trunk-repair-on-moving-trunk.md
   - ./trunk-repair-on-moving-trunk.md#D-TRM2
@@ -27,6 +27,7 @@ depends-on:
   - ../tillr/decision-provenance-review.md
   - ../reference/gate.md
 related:
+  - ./trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md
   - ./tillr-fixer-case-match-on-green-base.md
   - ./tillr-mechanic-escalation.md
   - ./trunk-repair-on-moving-trunk-plan.md
@@ -36,7 +37,7 @@ vantage:
 
 # Scoping, pre-dispatch verification, and cross-fixer briefing for trunk fixers
 
-**Status:** 2026-12-01. Nothing specified here is built at `3d64b5fbad54`. Decisions [`D-TFS1`](#D-TFS1) through [`D-TFS4`](#D-TFS4) in the [Decision Ledger](#decision-ledger) are **the designer's decisions (from an operator request), not owner rulings**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Status:** Decided and planned in [`trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) (`tfs-s1` through `tfs-s4`, 2026-12-02). Nothing specified here is built at `3d64b5fbad54` (re-verified at `2127d3a570d1`). Decisions [`D-TFS1`](#D-TFS1) through [`D-TFS4`](#D-TFS4) in the [Decision Ledger](#decision-ledger) are **the designer's decisions (from an operator request), not owner rulings**, and the owner may overturn any of them ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 > **In short.** A trunk fixer succeeds in one short run when it owns one failure cause on a confirmed-red tip and sees what earlier fixers already landed or ruled out; it loops for hours when one fixer bundles shifting multi-cause failures, races another fixer on the same files, or launches against an already-repaired tip with no memory of prior fixers.
 
@@ -50,7 +51,7 @@ vantage:
 
 **Needs your ruling:** None in this document — non-converging disjoint-set candidate splits (`S11`) remain governed by existing open question [`OQ-SP2`](./tillr-item-split.md#OQ-SP2) in [`tillr-item-split.md`](./tillr-item-split.md); designer decisions [`D-TFS1`](#D-TFS1) through [`D-TFS4`](#D-TFS4) may be overturned by the owner.
 
-**Reads with:** [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (moving-trunk reverts, proved-pass `RetainRedRepairs`, per-case `HeavyCheck` splitting, and [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) pre-merge red-check holds), [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-proof-per-test-flaky-judgment.md`](./trunk-proof-per-test-flaky-judgment.md) (immediate test disabling and [`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)–[`OQ-TPF3`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF3)), [`tillr-item-split.md`](./tillr-item-split.md) (general split mechanics and [`OQ-SP2`](./tillr-item-split.md#OQ-SP2)), and [`tillr-fixer-case-match-on-green-base.md`](./tillr-fixer-case-match-on-green-base.md) (`failing_cases` on `drain.fixer-logs`).
+**Reads with:** [`trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md`](./trunk-fixer-scoping-pre-dispatch-and-briefing-plan.md) (companion build plan for `tfs-s1` through `tfs-s4`), [`trunk-repair-on-moving-trunk.md`](./trunk-repair-on-moving-trunk.md) (moving-trunk reverts, proved-pass `RetainRedRepairs`, per-case `HeavyCheck` splitting, and [`OQ-TRM1`](./trunk-repair-on-moving-trunk.md#OQ-TRM1) pre-merge red-check holds), [`landing-principles.md`](./landing-principles.md) (the standing rulings every mechanism must satisfy), [`trunk-proof-per-test-flaky-judgment.md`](./trunk-proof-per-test-flaky-judgment.md) (immediate test disabling and [`OQ-TPF1`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF1)–[`OQ-TPF3`](./trunk-proof-per-test-flaky-judgment.md#OQ-TPF3)), [`tillr-item-split.md`](./tillr-item-split.md) (general split mechanics and [`OQ-SP2`](./tillr-item-split.md#OQ-SP2)), and [`tillr-fixer-case-match-on-green-base.md`](./tillr-fixer-case-match-on-green-base.md) (`failing_cases` on `drain.fixer-logs`).
 
 **Terms.** **Trunk fixer** (`fixer-main-*`, plus `repair-disabled-*` queued by `tillr item sync`): a generated repair item targeting a red trunk check or disabled test. **Failure signature** *(coined here)*: the normalized `(package, first_failing_frame_or_assertion)` pair extracted from a Go test failure log, used to group same-package tests that share one immediate root cause. **Last confirmed red tip** *(coined here)*: the newest trunk commit SHA on which a fixer's named check or test selectors were observed failing (initialized from the filing `red_sha` and updated on each pre-dispatch confirmation).
 
