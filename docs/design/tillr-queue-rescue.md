@@ -505,60 +505,19 @@ Why a **compound** threshold (`unproved_landings >= 20` **and** open trunk repai
 
 ## 10. Open Questions
 
-1. 💬 **OQ-QR1: Should the drain ever pause the rest of the queue on its own when trunk stays red, or only when an operator or mechanic triggers a rescue?**
-
-   Whole-queue rescue pauses all unrelated ordinary tasks so new commits stop piling onto a broken main branch while repairs run. Earlier you said automatic thresholds are fine when they escalate repairs without stopping unrelated work, so the choice here is whether pausing the whole queue should stay a deliberate command or also have an automatic trigger.
-
-   - **A — Manual operator command only.** Automatic thresholds escalate stuck repairs to stronger repair agents while unrelated tasks keep running; pausing the rest of the queue happens only when an operator starts a rescue, and it still clears automatically once the main branch is proved green.
-   - **B — Automatic trigger on a stall threshold, with automatic exit when green.** When 20 unproved commits pile up past the last green commit and a trunk repair has repeatedly failed (or three consecutive trunk proofs were deferred), the drain enters rescue mode on its own, pauses unrelated tasks, and resumes everything once the main branch is proved green.
-   - **C — Let the repair mechanic seat trigger a rescue after diagnosing the logs, with no fixed count trigger.** Ordinary escalations never pause the queue; the mechanic starts a temporary rescue only when its diagnosis shows concurrent landings are actively interfering with recovery, and the rescue clears automatically once the main branch is proved green.
-
-   <!-- vantage: question id=OQ-QR1 leaning="A now (and C once the mechanic seat is built) — keep automatic thresholds non-stopping by escalating repairs first, and pause unrelated work only on an explicit operator or mechanic diagnosis, with automatic restoration once green." -->
-
-   _Leaning:_ **A** now (and **C** once the mechanic seat is built) — Keeps automatic thresholds non-stopping while leaving whole-queue rescue one command away whenever concurrent landings are actually interfering with recovery. Choose **B** if you want an unattended safety valve even when no operator session is watching.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-QR2: During a queue rescue, should your interactive document work (new ideas and Vantage comments) keep running by default or pause too?**
-
-   An operator can always override this per rescue, so this question sets the default. Letting ideas and Vantage design comments keep running keeps your document feedback responsive in seconds and only touches Markdown files, whereas pausing them stops every non-repair commit on the main branch completely.
-
-   - **A — Keep ideas and Vantage design comments running by default, while pausing unrelated code tasks.** Your document feedback stays responsive during a code rescue without running competing builds or Go tests; an operator can still pause everything when a rescue targets documentation checks themselves.
-   - **B — Pause every non-rescue task by default, including ideas and Vantage design comments.** A rescue means zero non-rescue commits or agent runs of any kind until it ends, at the cost of your design comments waiting until the main branch is green.
-
-   <!-- vantage: question id=OQ-QR2 leaning="A (Keep ideas and Vantage design comments running by default) — document replies touch only Markdown, never interfere with code tests, and keep the system responsive to you during a long code rescue." -->
-
-   _Leaning:_ **A (Keep ideas and Vantage design comments running by default)** — Document replies touch only Markdown, never interfere with Go test proofs, and keep the system responsive to you during a multi-hour code repair.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
-3. 💬 **OQ-QR3: Outside of rescues, should there be a command to switch an existing open task between ordinary and express lanes?**
-
-   Rescues no longer need to move repairs into the express pool, because admitted rescue tasks use the ordinary pool directly. Outside of rescues, however, if a task is filed in the wrong lane pool by mistake, there is currently no way to switch it without closing and refiling it.
-
-   - **A — Keep a task's lane pool fixed at filing.** Urgent blockers already inherit express priority through dependencies, and the CLI stays smaller.
-   - **B — Add a command to switch any open task between ordinary and express lanes in place.** Changes the lane pool while keeping the task's ID, attempt history, and criteria intact.
-
-   <!-- vantage: question id=OQ-QR3 leaning="B (Add a command to switch an open task's lane pool in place) — a small mutation that removes any reason to close and refile a task with run history just to fix a filing mistake." -->
-
-   _Leaning:_ **B (Add a command to switch an open task's lane pool in place)** — Removes the last reason anyone would close and refile an open task with run history just to fix a lane-pool mistake.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+None — all open questions ([`OQ-QR1`](#OQ-QR1), [`OQ-QR2`](#OQ-QR2), and [`OQ-QR3`](#OQ-QR3)) are settled in the [Decision Ledger](#decision-ledger) below.
 
 ---
 
 ## Decision Ledger
 
-Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), every row `D-QR1` through `D-QR7` below is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. Pre-existing owner rulings cited in [Section 6](#6-whether-the-loop-should-enter-rescue-mode-itself) and [Section 7](#7-check-against-landing-principles-and-authority-not-approval) ([`R-MC1`](./tillr-mechanic-escalation.md#R-MC1), [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [`OQ-PR20`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger), [`D-GR2`](../reference/gate.md#D-GR2), [`D-GR21`](../reference/gate.md#D-GR21), `D-JL9`, `D-JL10`, `R-OD1`) remain in their home ledgers; [`OQ-QR1`](#OQ-QR1)–[`OQ-QR3`](#OQ-QR3) will enter this ledger only when closed with the owner's dated words verbatim ([`OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger)).
+Per [`decision-provenance-review.md` §6](../tillr/decision-provenance-review.md#6-how-this-stops-happening), every row `D-QR1` through `D-QR7` below is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn any of them. [`OQ-QR1`](#OQ-QR1)–[`OQ-QR3`](#OQ-QR3) record the owner's dated 2026-12-02 rulings verbatim. Pre-existing owner rulings cited in [Section 6](#6-whether-the-loop-should-enter-rescue-mode-itself) and [Section 7](#7-check-against-landing-principles-and-authority-not-approval) ([`R-MC1`](./tillr-mechanic-escalation.md#R-MC1), [`OQ-PR8`](../tillr/decision-provenance-review.md#OQ-PR8), [`OQ-PR20`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR21`](../tillr/decision-provenance-review.md#decision-ledger), [`OQ-PR22`](../tillr/decision-provenance-review.md#decision-ledger), [`D-GR2`](../reference/gate.md#D-GR2), [`D-GR21`](../reference/gate.md#D-GR21), `D-JL9`, `D-JL10`, `R-OD1`) remain in their home ledgers.
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-QR1"></a>[`OQ-QR1`](#OQ-QR1) | **Owner ruling (2026-12-02, combination — automatic + overridable + drain-native):** The drain itself must be able to enter rescue mode automatically on a red-trunk stall threshold without requiring an operator/whale session to be running (following Principle Zero / `R-OD1`: everything the drain can manage itself belongs inside the drain, with the whale as a temporary stopgap that shrinks to the human-to-tillr interface). The threshold and rescue policy must be configurable and overridable per project in `.tillr.toml`, alongside manual/mechanic invocation and automatic restoration when trunk turns green. Owner's verbatim words: *"I think it needs to be a combination. yes, there should be a threshold of red when we pause things, although I don't know how to pick a value here, and any value/policy should be overrideable by a project. we also need to be mindful that the drain should work without an operator/whale running. right now that's a stop gap, and eventually it is the human to tillr interface, but the part where it manages things should go away. everything should happen within the drain where possible. look up my principle zero if you can, that applies here bigly."* | 2026-12-02, owner | [Section 6](#6-whether-the-loop-should-enter-rescue-mode-itself) | No |
+| <a id="OQ-QR2"></a>[`OQ-QR2`](#OQ-QR2) | **Owner ruling (2026-12-02, scope-based hold):** During a rescue, only hold tasks whose pausing actually benefits or stops interference with the rescue; never hold irrelevant work (designs, ideas, Vantage comments, and any other disjoint/non-interfering tasks keep running by default). Owner's verbatim words: *"we should only hold things that benefit the rescue. obviously designs are irrelevant so should not be held, but I'm sure there are other things as well."* | 2026-12-02, owner | [Section 2.2](#22-how-the-admitted-set-is-named-and-what-happens-to-newly-filed-items-d-qr2) | No |
+| <a id="OQ-QR3"></a>[`OQ-QR3`](#OQ-QR3) | **Owner ruling (2026-12-02, Option B):** Add a `tillr item class` command to switch any open item between `ordinary` and `express` lanes in place, preserving its ID, attempt history, and criteria. Owner's verbatim words: *"absolutely. disallowing anything like [this] is silly, just leads to unhappiness and poor workarounds without helping anything."* | 2026-12-02, owner | [Section 4.2](#42-whether-tillr-item-should-still-allow-post-filing-class-edits-outside-rescues-oq-qr3) | No |
 | <a id="D-QR1"></a>[`D-QR1`](#D-QR1) | **Designer's decision (from an operator request); the owner may overturn this.** Place whole-queue rescue and single-item holds in `tools/tillr-drain` (`tillr drain rescue`, `tillr drain rescue --add/--remove/--status/--end`, `tillr drain hold`, `tillr drain unhold`), keeping `tools/tillr-item` free of `tillr-run` dependencies (`go-edges`) and keeping `items.state` untouched. Default `--until` to `trunk-green` when `--trunk-red` is passed and `set-finished` when only `--item` is passed, so rescues clear mechanically inside `tillr-drain` ([Landing Principle 11](./landing-principles.md#11-a-failure-is-diagnosed-not-waited-out), [Principle 16](./landing-principles.md#16-what-the-operator-can-settle-is-settled-inside-tillr)); make bare `tillr drain rescue` a read-only alias for `--status`. | 2026-11-28, designer, from an operator request | [Section 1.3](#13-module-boundary-go-edges-invariant), [Section 2.1](#21-commands-to-enter-adjust-inspect-and-leave-d-qr1) | No |
 | <a id="D-QR2"></a>[`D-QR2`](#D-QR2) | **Designer's decision (from an operator request); the owner may overturn this.** Define the rescue admitted set as the union of explicit `--item <id>` entries, dynamic `--trunk-red` matches (`fixer-main-*`, `flaky-*`, `sync-remote-*`) when enabled, repairs filed while active with `tillr item request --rescue`, and automatic transitive closure over open split children (`item_splits`) and open blockers (`item_edges` `blocked_by`), minus any `--remove <id>` entries. Hold newly filed unrelated items in `rescue-held` without refusing intake; govern default express-intake admission via [`OQ-QR2`](#OQ-QR2) with `--hold-express` / `--allow-express` per-rescue overrides. **Rejected:** a persistent `items.rescue` column on `items`. | 2026-11-28, designer, from an operator request | [Section 2.2](#22-how-the-admitted-set-is-named-and-what-happens-to-newly-filed-items-d-qr2) | No |
 | <a id="D-QR3"></a>[`D-QR3`](#D-QR3) | **Designer's decision (from an operator request); the owner may overturn this.** Guarantee exact pre-rescue state restoration by implementing rescue as an overlay in `drain_rescue` that never mutates `items.state`, `items.express`, `items.rank`, or `items.waiting_on`, leaves pre-existing `item_holds` rows untouched, snapshots `drain_runtime_config.ordinary_lanes` into `prior_lanes_json` and restores it on exit **only** if `source == 'rescue'` (preserving any explicit `tillr drain scale` run mid-rescue), and resumes every run in `paused_runs_json` at its saved attempt, node, worktree, and candidate SHA. | 2026-11-28, designer, from an operator request | [Section 2.3](#23-proof-that-leaving-restores-exactly-what-entering-changed-d-qr3) | No |

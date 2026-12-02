@@ -395,19 +395,7 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 
 ## Open Questions
 
-1. 💬 **OQ-OD1: Should the drain clear its own dead worktree locks on startup?**
-
-   When the drain (the background loop that runs tasks) starts up, it sometimes finds a Git worktree (an isolated checkout directory) that it created and locked earlier, even though the directory is gone and the process holding the lock is dead. Today, the drain leaves that stale lock in place and alerts the operator to clear it by hand. Either way, the drain files a defect task to fix whatever bug left the lock behind, so the choice is whether it may clear its own dead locks on startup.
-
-   - **A — Clear dead locks it owns on startup.** The drain unlocks and removes any missing worktree registration that it created when the owning process is dead, logs what it cleared, and keeps running; locks owned by other tools still alert a person.
-   - **B — Leave the lock and wait for a fix.** The drain files the defect task, raises an alert, and refuses to use that worktree until a person clears the lock or a fix lands.
-
-   <!-- vantage: question id=OQ-OD1 leaning="A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed." -->
-
-   _Leaning:_ A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
+1. *(Settled — see [`OQ-OD1`](#OQ-OD1) in the Decision Ledger below.)*
 
 2. 💬 **OQ-OD2: What should the drain do when no ordered work remains?**
 
@@ -445,6 +433,7 @@ Kind 2 has no slice here: it is slices 8 and 9 of the split design. Kind 7's fir
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
 | R-OD1 | **Owner ruling.** A problem the operator could solve without the owner escalates to a similarly responsible agent, process or ticket inside tillr, and not to the operator. His words are quoted in full in [§1](#1-the-ruling) | 2026-11-21, owner | [§1](#1-the-ruling) | — |
+| <a id="OQ-OD1"></a>[`OQ-OD1`](#OQ-OD1) | **Owner ruling (2026-12-02, Option A):** Clear dead worktree locks that the drain owns on startup (unlock and remove missing worktree registrations created by the drain once the owning process is dead, log what was cleared, and keep running while still filing a defect task for the bug that left the lock behind; locks owned by other tools still alert a person). Owner's verbatim words: *"A (Clear dead locks it owns on startup) — Once the process holding a lock is dead, clearing the leftover lock lets work continue while the filed defect task still ensures the underlying bug gets fixed."* | 2026-12-02, owner | [§5.5](#55-a-stuck-state-cleared-by-hand) | Unbuilt (filed) |
 | D-OD1 | **Designer's decision; the owner may overturn it.** Three takers, chosen by what decides the matter: the drain for a recorded fact, the design seat for a judgment of an item's words or shape, a defect item where tillr is wrong. **Rejected:** one operator seat inside tillr for all of it | 2026-11-21, designer | [§4](#4-the-rules) | — |
 | D-OD2 | **Designer's decision; the owner may overturn it.** No rule here counts or times, and no taker changes the bar: an item leaves the queue without landing only by a closing check that passes or by the owner's words. On `planned-build@v1`, `verify` passing a worker's `no_change` finding ([`D-JL34`](./tillr-judge-and-lifecycle.md#421-an-investigation-that-finds-nothing-to-change-ends-inside-tillr-d-jl34)) is a passing closing check that closes (`closed`) an investigation item whose reproductions show nothing in the repository needs changing | 2026-11-21, designer; amended 2026-11-22 | [§4](#4-the-rules), [§5.3](#53-an-item-whose-fix-already-landed) | The `no_change` close only |
 | D-OD3 | **Designer's decision; the owner may overturn it.** A `definition` or `seat` obstacle on a filed request goes to the design seat, which answers on the item, with a split statement, with a rewrite, or by naming the owner | 2026-11-21, designer | [§5.1](#51-a-hold-answered-with-a-technical-decision) | — |
