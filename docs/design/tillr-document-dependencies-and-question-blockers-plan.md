@@ -3,19 +3,19 @@ title: "Acting on document dependencies and question blockers — companion buil
 status: accepted
 stage: DECIDED
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 tags: [design, tillr, vantage, drain, item, view, questions, dependencies, plan]
 depends-on:
   - tillr-document-dependencies-and-question-blockers.md
 planning-actions: none
-summary: "Companion build plan for tillr-document-dependencies-and-question-blockers.md cut into six single-commit build tasks (ddq1 through ddq6). Tasks ddq1 and ddq3 wait on no open question; ddq2, ddq4, and ddq5 wait on OQ-DDQ1 through OQ-DDQ4."
+summary: "Companion build plan for tillr-document-dependencies-and-question-blockers.md cut into six single-commit build tasks (ddq1 through ddq6). Tasks ddq1 (67293339) and ddq3 (81e0a35e) landed on trunk; ddq2, ddq4, and ddq5 wait on OQ-DDQ1 through OQ-DDQ4."
 ---
 
 # Acting on document dependencies and question blockers — companion build plan
 
-**Design:** [`tillr-document-dependencies-and-question-blockers.md`](./tillr-document-dependencies-and-question-blockers.md) | **Design stamped at:** `0c584382236e5c41aacf377bd5a981fc6e23ec45`
+**Design:** [`tillr-document-dependencies-and-question-blockers.md`](./tillr-document-dependencies-and-question-blockers.md) | **Design stamped at:** `7095dc3967f0dd8bcf6be90f894fd3d1ed4317ae`
 
-Companion build plan for [Acting on document dependencies and question blockers without holding on whole documents](./tillr-document-dependencies-and-question-blockers.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1) and [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) through [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6), never an owner ruling, and the owner may overturn any of them. Owner open questions [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) live in the parent design: Tasks `ddq1` and `ddq3` wait on no open question once placed, while `ddq2`, `ddq4`, and `ddq5` name the exact questions they wait on ([per-step question holds](./tillr-per-step-question-holds.md)).
+Companion build plan for [Acting on document dependencies and question blockers without holding on whole documents](./tillr-document-dependencies-and-question-blockers.md). Every task cut, package path, schema layout, and verification command below is a **designer's decision** implementing [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1) and [`D-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ1) through [`D-DDQ6`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ6), never an owner ruling, and the owner may overturn any of them. Owner open questions [`OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through [`OQ-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4) live in the parent design: Tasks `ddq1` (`67293339`, refactored to `tools/tillr/docquestions` in `2127d3a5`) and `ddq3` (`81e0a35e`) are landed on trunk, while `ddq2`, `ddq4`, and `ddq5` name the exact questions they wait on ([per-step question holds](./tillr-per-step-question-holds.md)).
 
 ## Standing build rules
 
@@ -45,6 +45,7 @@ Implement [`D-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#D-DD
 
 - **After:** ddq1
 - **Seat:** build
+- **Creates:** `tools/tillr-drain/internal/depgraph`
 - **Waits on questions:**
   - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ2) — decides whether answering a `blockedOn` target lifts only the upstream blocker (keeping the hold until the question itself is answered) or lifts the queue hold immediately
   - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ3) — decides whether external blockers lift solely by editing Markdown or also through a store-level owner command
@@ -58,7 +59,7 @@ Implement [`D-DDQ4`](./tillr-document-dependencies-and-question-blockers.md#D-DD
 
 ### Task ddq3: Project whole-document dependencies and change-notice tables in `tillr-item`
 
-Implement [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1) and the store layer of [`D-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ3) in `tools/tillr-item/item/` (and `tools/tillr-item/schema` if schema migrations live there). Add additive SQLite tables `document_dependencies` and `document_change_notices`, project whole-document `depends-on` edges during `tillr item sync` without creating any hold, and provide idempotent notice write/read/acknowledge helpers plus a whitespace- and stamp-only diff filter. Also widen companion-plan `Waits on questions:` parsing in `companion_plan.go` to accept any Vantage question ID prefix present in the target document's `questions[]` ([`D-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ2)).
+Implement [`R-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#R-DDQ1) and the store layer of [`D-DDQ3`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ3) in `tools/tillr-item/item/` (`tools/tillr-item/item/schema.go` and `tools/tillr-item/item/dependency_notices.go`, landed in `81e0a35e`). Add additive SQLite tables `document_dependencies` and `document_change_notices`, project whole-document `depends-on` edges during `tillr item sync` without creating any hold, and provide idempotent notice write/read/acknowledge helpers plus a whitespace- and stamp-only diff filter. Also widen companion-plan `Waits on questions:` parsing in `companion_plan.go` to accept any Vantage question ID prefix present in the target document's `questions[]` ([`D-DDQ2`](./tillr-document-dependencies-and-question-blockers.md#D-DDQ2)).
 
 - **After:** ddq1
 - **Seat:** build
@@ -76,6 +77,7 @@ Implement the runtime half of [`D-DDQ3`](./tillr-document-dependencies-and-quest
 
 - **After:** ddq3
 - **Seat:** build
+- **Creates:** `tools/tillr-drain/internal/depnotice`
 - **Waits on questions:**
   - [`docs/design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1`](./tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) — decides whether a substantive change to a whole-document dependency only delivers notices on the next active design run or wakes resting / `DECIDED` dependent designs
 - **Verify:** `go -C tools/tillr-drain test ./internal/depnotice ./drain -run 'TestTrunkDiffEmitsNotices|TestDesignerBriefInjects|TestWholeDocumentDependencyNeverHolds|TestArchitecture' && go -C tools/tillr-drain test . -run '^TestArchitecture$'`
@@ -107,6 +109,7 @@ Implement the frontend half of [`D-DDQ1`](./tillr-document-dependencies-and-ques
 
 - **After:** ddq5
 - **Seat:** build
+- **Creates:** `tools/tillr-view/web/tests/question-blockers.test.tsx`
 - **Waits on questions:** none
 - **Verify:** `npm --prefix tools/tillr-view/web exec -- vitest run tests/question-blockers.test.tsx`
 - **Criteria:**

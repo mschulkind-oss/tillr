@@ -540,10 +540,10 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
 - **Acting on document dependencies and question blockers without holding on whole documents**
   ([design](../design/tillr-document-dependencies-and-question-blockers.md),
   [build plan](../design/tillr-document-dependencies-and-question-blockers-plan.md)). Tasks `ddq1`
-  and `ddq3` wait on no open question; waking resting or `DECIDED` dependents on whole-document
-  changes, whether answering a `blockedOn` target lifts the hold immediately, whether external
-  blockers gain a store-level clearance command, and whether missing targets route to `design` or
-  hold for the owner wait on
+  (`67293339`, refactored in `2127d3a5`) and `ddq3` (`81e0a35e`) landed on trunk; waking resting or
+  `DECIDED` dependents on whole-document changes, whether answering a `blockedOn` target lifts the
+  hold immediately, whether external blockers gain a store-level clearance command, and whether
+  missing targets route to `design` or hold for the owner wait on
   [`OQ-DDQ1`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ1) through
   [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
 
