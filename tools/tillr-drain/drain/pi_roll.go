@@ -226,6 +226,7 @@ func (l *Loop) submitPiRoll(ctx context.Context, command, tip string, fromPatchR
 			l.recordPiBuildCurrent(ctx, tip, wantedKey)
 		}
 		l.recordActionWhat(ctx, "roll", "pi", tip, nil)
+		l.signalCIWatchWake()
 	})
 }
 

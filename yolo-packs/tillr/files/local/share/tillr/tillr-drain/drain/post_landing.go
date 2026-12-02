@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/ciwatch"
 	"github.com/mschulkind-oss/tillr-drain/internal/rollargs"
 	"github.com/mschulkind-oss/tillr-drain/restart"
 	"github.com/mschulkind-oss/tillr/event"
@@ -191,6 +192,7 @@ func (l *Loop) afterLanding(ctx context.Context, tip string) {
 }
 
 func (l *Loop) afterLandingCandidate(ctx context.Context, candidate Candidate, tip string) {
+	defer l.signalCIWatchWake()
 	if candidate.BaseRef == "" {
 		l.reloadSettingsOnLanding(ctx, tip)
 	}
@@ -277,6 +279,7 @@ func (l *Loop) rollChanged(ctx context.Context, r settings.Roll, changed, tip st
 			l.signalPassWake()
 			l.signalExamineWake()
 			l.signalGateWake()
+			l.signalCIWatchWake()
 		})
 	}
 	if matchesRollPaths(changed, piSeriesPaths) {
@@ -588,6 +591,7 @@ func (l *Loop) recordPush(ctx context.Context, what, tip string, failure error) 
 		l.reportf("loop: push of %s %s failed as %s (%s; the loop goes on): %s\n", what, shortSHA(tip), kind, retry, strings.Join(strings.Fields(failure.Error()), " "))
 	} else {
 		l.reportf("loop: pushed %s %s\n", what, shortSHA(tip))
+		l.signalCIWatchWake()
 	}
 	return l.recordPushState(ctx, what, tip, kind, state, failure)
 }
@@ -698,6 +702,82 @@ func summarizeActionOutput(output []byte) string {
 
 func (l *Loop) recordAction(ctx context.Context, action, tip string, failure error) {
 	l.recordActionWhat(ctx, action, "", tip, failure)
+}
+
+func (l *Loop) startCIWatchActor(ctx context.Context, _ *LoopResult) func() {
+	actorCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	l.actors.Ensure()
+	l.actors.SetCIWatchCancel(cancel)
+	l.mu.Lock()
+	l.actors.CIWatch.Active = true
+	timerFn := l.actors.CIWatch.Timer
+	l.mu.Unlock()
+
+	if timerFn == nil {
+		timerFn = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTimer(d)
+			return t.C, func() { t.Stop() }
+		}
+	}
+
+	go func() {
+		defer close(done)
+		defer func() {
+			l.mu.Lock()
+			l.actors.CIWatch.Active = false
+			l.mu.Unlock()
+		}()
+		if l.cfg.Root == "" || l.cfg.Store == "" {
+			<-actorCtx.Done()
+			return
+		}
+		w := ciwatch.NewWatcher(l.cfg.Root, l.cfg.Store, l.cfg.Now)
+		runStep := func() time.Duration {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return 0
+			}
+			l.actors.CIWatch.Runs.Add(1)
+			nextDelay, err := w.Step(actorCtx, l.ciSettings())
+			if err != nil && actorCtx.Err() == nil {
+				l.reportActorError(actorCtx, "ci-watch", err)
+			}
+			return nextDelay
+		}
+
+		nextDelay := runStep()
+		for {
+			if actorCtx.Err() != nil || l.isRestartReplaced() {
+				return
+			}
+			if nextDelay <= 0 {
+				select {
+				case <-actorCtx.Done():
+					return
+				case <-l.actors.CIWatchWakeChan():
+				}
+			} else {
+				ch, stopTimer := timerFn(nextDelay)
+				select {
+				case <-actorCtx.Done():
+					stopTimer()
+					return
+				case <-l.actors.CIWatchWakeChan():
+					stopTimer()
+				case <-ch:
+					stopTimer()
+				}
+			}
+			nextDelay = runStep()
+		}
+	}()
+
+	return func() {
+		cancel()
+		l.actors.SetCIWatchCancel(nil)
+		<-done
+	}
 }
 
 func (l *Loop) recordActionWhat(ctx context.Context, action, what, tip string, failure error) {

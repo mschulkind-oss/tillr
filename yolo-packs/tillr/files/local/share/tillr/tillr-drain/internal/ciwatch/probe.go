@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/settings"
@@ -171,6 +172,17 @@ func runProbeCmd(ctx context.Context, root string, argv []string, timeoutSeconds
 	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	if root != "" {
 		cmd.Dir = root
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = 200 * time.Millisecond
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return nil
 	}
 	cmd.Env = mergeEnv(os.Environ(), envOverrides)
 	stdout := &limitedBuffer{limit: maxStdout}

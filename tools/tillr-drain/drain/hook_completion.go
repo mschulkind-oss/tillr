@@ -257,5 +257,6 @@ func (l *Loop) settleHook(ctx context.Context, d Decision, result *LoopResult) l
 		c := Candidate{ItemID: d.ItemID, RunID: d.RunRequest.RunID, LaneID: d.LaneID}
 		return laneOutcome{err: l.refuse(ctx, c, result, RefusalNoOp)}
 	}
+	l.signalCIWatchWake()
 	return laneOutcome{}
 }

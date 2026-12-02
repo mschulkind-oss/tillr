@@ -423,6 +423,7 @@ func (l *Loop) gateRestartWith(ctx context.Context, result *LoopResult, stopChec
 		execute = syscall.Exec
 	}
 	execReplacement := func(path string, argv, env []string) error {
+		l.actors.CancelCIWatch()
 		if err := l.releaseRestartExaminations(ctx); err != nil {
 			return err
 		}

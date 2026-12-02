@@ -1,6 +1,7 @@
 package bgactors
 
 import (
+	"context"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -57,6 +58,10 @@ type State struct {
 	Sync       Slot
 	TrunkProof Slot
 	GC         Slot
+	CIWatch    Slot
+
+	ciWatchCancelMu sync.Mutex
+	ciWatchCancel   context.CancelFunc
 
 	// PassMu serializes scheduling-pass assignment WriteTx (D-SN1).
 	PassMu  sync.Mutex
@@ -91,6 +96,7 @@ func (s *State) Ensure() {
 	s.Sync.Ensure()
 	s.TrunkProof.Ensure()
 	s.GC.Ensure()
+	s.CIWatch.Ensure()
 }
 
 // PassWakeChan returns the pass wake channel, initializing it if needed.
@@ -136,6 +142,42 @@ func (s *State) SignalGC() {
 	ch := s.GC.Wake
 	s.cacheMu.RUnlock()
 	gateland.SignalWake(ch)
+}
+
+// SignalCIWatch wakes the hosted CI watch actor.
+func (s *State) SignalCIWatch() {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.CIWatch.Wake
+	s.cacheMu.RUnlock()
+	gateland.SignalWake(ch)
+}
+
+// CIWatchWakeChan returns the hosted CI watch actor's wake channel.
+func (s *State) CIWatchWakeChan() <-chan struct{} {
+	s.Ensure()
+	s.cacheMu.RLock()
+	ch := s.CIWatch.Wake
+	s.cacheMu.RUnlock()
+	return ch
+}
+
+// SetCIWatchCancel registers the cancel function for the active CI watch actor.
+func (s *State) SetCIWatchCancel(cancel context.CancelFunc) {
+	s.ciWatchCancelMu.Lock()
+	s.ciWatchCancel = cancel
+	s.ciWatchCancelMu.Unlock()
+}
+
+// CancelCIWatch cancels any in-flight CI watch actor and its probes immediately.
+func (s *State) CancelCIWatch() {
+	s.ciWatchCancelMu.Lock()
+	cancel := s.ciWatchCancel
+	s.ciWatchCancel = nil
+	s.ciWatchCancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // SyncWakeChan returns the sync actor's wake channel.

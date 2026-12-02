@@ -40,5 +40,6 @@ func (l *Loop) submitExtensionRoll(ctx context.Context, command, tip string) {
 			return
 		}
 		l.recordActionWhat(ctx, "roll", "pi-extensions", tip, nil)
+		l.signalCIWatchWake()
 	})
 }

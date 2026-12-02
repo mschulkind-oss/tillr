@@ -21,6 +21,12 @@ func (l *Loop) postLandingSettings() settings.Settings {
 	return l.cfg.PostLanding
 }
 
+func (l *Loop) ciSettings() settings.CI {
+	l.settingsMu.RLock()
+	defer l.settingsMu.RUnlock()
+	return l.cfg.PostLanding.CI
+}
+
 func (l *Loop) commentsSettings() *settings.Comments {
 	l.settingsMu.RLock()
 	defer l.settingsMu.RUnlock()
@@ -214,12 +220,14 @@ func (l *Loop) reloadSettingsOnLanding(ctx context.Context, tip string) {
 	l.cfg.PostLanding.Worktrees = next.Worktrees
 	l.cfg.PostLanding.Review = next.Review
 	l.cfg.PostLanding.Mechanic = next.Mechanic
+	l.cfg.PostLanding.CI = next.CI
 	l.cfg.Comments = next.Comments
 	l.cfg.VantageURL = vantageURL
 	l.cfg.VantageRepo = vantageRepo
 	l.cfg.WorkflowDefaults = next.WorkflowDefaults
 	l.cfg.CandidateSizeLimits = &limits
 	l.settingsMu.Unlock()
+	l.signalCIWatchWake()
 
 	if ps, ok := l.cfg.Steps.(*ProcessSteps); ok {
 		ps.SetSyncRoadmaps(next.Sync.Roadmaps)
