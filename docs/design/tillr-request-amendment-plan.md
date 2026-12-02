@@ -14,7 +14,7 @@ vantage:
 # Implementation plan: a request that is hard to deliver as written is amended once
 
 **Design:** [`docs/design/tillr-request-amendment.md`](./tillr-request-amendment.md)
-**Design stamped at:** `e9fe0afcb56d4e8f248c5c5dcca7d217833899fe`
+**Design stamped at:** `d2804b3ba35fb8bb550ccc59d8d40d0d98bd2e66`
 
 Companion build plan for [A request that is hard to deliver as written is amended once](./tillr-request-amendment.md) ([§11](./tillr-request-amendment.md#11-the-build-in-slices-that-each-land-alone)). Every task boundary, item identifier, seat, dependency edge, SQLite table, event kind, CLI flag, JSON schema, internal package boundary, and acceptance criterion here is a designer decision (`[designer]`) implementing `D-RA1` through `D-RA12` under [`R-RA1`](./tillr-request-amendment.md#1-the-ruling), never an owner ruling, and the owner may overturn any of them. Owner open question [`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1) lives in the parent design: Tasks `s1`, `s2a`, `s2b`, `s3`, `s4`, `s5`, `s6`, `s7`, and `s8` wait on no open question, and Task `s9` waits on [`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1) ([per-step question holds](./tillr-per-step-question-holds.md)).
 
