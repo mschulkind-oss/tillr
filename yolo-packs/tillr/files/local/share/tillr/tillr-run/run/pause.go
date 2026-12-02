@@ -340,6 +340,9 @@ func prepareContinuationSession(req Request, kind, lane, worktree, durable strin
 		uuid[8] = (uuid[8] & 63) | 128
 		session = fmt.Sprintf("%x-%x-%x-%x-%x", uuid[:4], uuid[4:6], uuid[6:8], uuid[8:10], uuid[10:])
 		reason := "The earlier session was cut short."
+		if kind == PauseCannotResume {
+			reason = "The adapter declares cannot-resume."
+		}
 		if restarting {
 			reason = "The earlier session was stopped for a restart and was interrupted by a restart."
 		}

@@ -1,10 +1,14 @@
 package run
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestContinuationUsesOnlyThisRunsReportAndConsumesRestartNotice(t *testing.T) {
@@ -54,6 +58,9 @@ func TestContinuationUsesOnlyThisRunsReportAndConsumesRestartNotice(t *testing.T
 	}
 	t.Run("a wall or signal is not a restart and the lane report is not evidence", func(t *testing.T) {
 		prompt := promptFor()
+		if !strings.Contains(prompt, PauseCannotResume) {
+			t.Fatalf("missing explicit cannot-resume reason: %s", prompt)
+		}
 		if strings.Contains(strings.ReplaceAll(prompt, dir, ""), "restart") {
 			t.Fatalf("invented restart: %s", prompt)
 		}
@@ -100,4 +107,31 @@ func TestContinuationUsesOnlyThisRunsReportAndConsumesRestartNotice(t *testing.T
 			t.Fatalf("replayed old restart: %s", prompt)
 		}
 	})
+}
+
+func TestContinuationRecordsFreshReasonInResumeEvent(t *testing.T) {
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	initial := Request{RunID: "run-1", ItemID: "item-1", LaneID: "lane-1", Backend: "alpha"}
+	if err := claimLane(ctx, s, initial, initial.LaneID, "11111111-1111-4111-8111-111111111111", now); err != nil {
+		t.Fatal(err)
+	}
+	resumed := Request{RunID: "run-1", ItemID: "item-1", LaneID: "lane-1", Backend: "alpha", Resume: true}
+	if err := claimLaneWithExec(ctx, s, resumed, resumed.LaneID, "22222222-2222-4222-8222-222222222222", PauseCannotResume, now.Add(time.Second), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var payload string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, ResumeKind, resumed.RunID).Scan(&payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload, `"fresh_reason":"cannot-resume"`) {
+		t.Fatalf("run.resume missing fresh_reason cannot-resume: %s", payload)
+	}
 }
