@@ -4546,7 +4546,7 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, nil
 			}
 		}
-		if detail, err := l.validateCompanionPlans(ctx, worker); err != nil {
+		if detail, err := l.validateCompanionPlans(ctx, worker, ""); err != nil {
 			return "", false, err
 		} else if detail != "" {
 			candidate.RefusalDetail = detail
@@ -5392,6 +5392,13 @@ func (l *Loop) landCandidate(ctx context.Context, candidate Candidate, result *L
 		return "", false, l.holdRewrite(ctx, candidate, h)
 	}
 	candidate.ObservedTrunk = h.Observed
+	if detail, err := l.validateCompanionPlans(ctx, candidate, h.Observed); err != nil {
+		return "", false, err
+	} else if detail != "" {
+		candidate.RefusalDetail = detail
+		l.reportf("loop: refusing %s in landCandidate: %s\n", candidate.ItemID, detail)
+		return "", false, l.refuse(ctx, candidate, result, RefusalFence)
+	}
 	if candidate.BaseRef == "" && h.Observed != "" {
 		if prior, ok, err := l.priorSquashConflict(ctx, candidate, h.Observed); err != nil {
 			return "", false, err
