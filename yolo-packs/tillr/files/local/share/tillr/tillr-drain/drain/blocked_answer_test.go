@@ -498,3 +498,135 @@ printf 'RESULT: done\n'
 		t.Fatalf("gate count = %d, want 1", g)
 	}
 }
+
+func TestFiledRequestSeatObstacleRoutesToDesignAndAnswersOnItem(t *testing.T) {
+	words := "Implement lock-free reader for feature X."
+	worker := counting + `
+if grep -q 'Use atomic snapshot swap' ../brief.md; then
+  ` + committingAdapterBody + `printf 'RESULT: done\n'
+else
+  printf 'attempting lock order\n' > attempt.txt
+  printf 'OBSTACLE: seat\nTRIED: two lock-order rewrites\nMISSING: deadlock-free proof across writer and reader\nRESULT: blocked\n'
+fi
+`
+	designer := counting + `
+printf 'Use atomic snapshot swap instead of nested locks.\nNEXT-ACTOR: build\nRESULT: done\n'
+`
+	f, itemID, steps := filedRequestObstacleFixture(t, words, []string{"Feature X works"}, worker, designer)
+	stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+	result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Dispatched != 3 || result.Landed != 1 {
+		t.Fatalf("result = %+v, want Dispatched=3 Landed=1", result)
+	}
+	if got := itemStateOf(t, f.store, itemID); got != "landed" {
+		t.Fatalf("state = %s, want landed", got)
+	}
+
+	var designRunID, workerResumeRunID string
+	for _, e := range eventsOf(t, f.store) {
+		if e.Kind == "item.conflict" {
+			var c item.Conflict
+			if err := json.Unmarshal(e.Payload, &c); err == nil && c.Status == "answered" {
+				if c.ObstacleKind != drain.ObstacleSeat {
+					t.Fatalf("ObstacleKind = %q, want %q", c.ObstacleKind, drain.ObstacleSeat)
+				}
+				designRunID = c.DesignRunID
+			}
+		}
+		if e.Kind == "drain.started" {
+			var w struct {
+				Decision drain.Decision `json:"decision"`
+			}
+			if err := json.Unmarshal(e.Payload, &w); err == nil && w.Decision.Reason == drain.ReasonConflictAnswered {
+				workerResumeRunID = w.Decision.RunRequest.RunID
+			}
+		}
+	}
+	if designRunID == "" || workerResumeRunID == "" {
+		t.Fatalf("missing designRunID=%q or workerResumeRunID=%q", designRunID, workerResumeRunID)
+	}
+	conflictJSON, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", designRunID, "conflict.json"))
+	if err != nil {
+		conflictJSON, err = os.ReadFile(filepath.Join(f.laneRoot, "lane-1", "conflict.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"two lock-order rewrites", "deadlock-free proof across writer and reader"} {
+		if !strings.Contains(string(conflictJSON), want) {
+			t.Fatalf("conflict.json missing %q:\n%s", want, conflictJSON)
+		}
+	}
+	designBrief, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", designRunID, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(designBrief), "has no item block") {
+		t.Fatalf("design brief missing \"has no item block\":\n%s", designBrief)
+	}
+	resumeBrief, err := os.ReadFile(filepath.Join(f.root, ".tillr", "loop", workerResumeRunID, "brief.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(resumeBrief), "Use atomic snapshot swap") {
+		t.Fatalf("returned worker brief missing design answer:\n%s", resumeBrief)
+	}
+}
+
+func TestFiledRequestTechnicalHoldDesignSeatEscalatesToOwner(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		workerReport string
+		designReport string
+		wantKind     string
+	}{
+		{
+			name:         "seat-obstacle-owner-obstacle",
+			workerReport: "printf 'attempting\n' > attempt.txt\nprintf 'OBSTACLE: seat\\nTRIED: local fix\\nMISSING: policy choice\\nRESULT: blocked\\n'\n",
+			designReport: "printf 'OBSTACLE: owner\\nQUESTION: Should feature X drop legacy mode?\\nOPTIONS:\\n- Yes\\n- No\\nRESULT: blocked\\n'\n",
+			wantKind:     drain.ObstacleSeat,
+		},
+		{
+			name:         "definition-obstacle-next-actor-owner",
+			workerReport: "printf 'OBSTACLE: definition\\nCRITERIA: c5\\nEVIDENCE: conflicts with owner ruling\\nRESULT: blocked\\n'\n",
+			designReport: "printf 'Only the owner can overturn this ruling.\\nNEXT-ACTOR: owner\\nRESULT: blocked\\n'\n",
+			wantKind:     drain.ObstacleDefinition,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, itemID, steps := filedRequestObstacleFixture(t, "Implement feature X.", []string{"Feature X works"}, counting+tc.workerReport, counting+tc.designReport)
+			stage := &drain.LaneStager{Root: f.root, Store: f.store, LaneRoot: f.laneRoot, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md"), Now: func() time.Time { return steps.Now() }}
+			result, err := routeLoop(t, f, steps, stage, os.Stderr).Run(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Dispatched != 2 || result.Landed != 0 {
+				t.Fatalf("result = %+v, want Dispatched=2 Landed=0", result)
+			}
+			if got := itemStateOf(t, f.store, itemID); got != "blocked" {
+				t.Fatalf("state = %s, want blocked", got)
+			}
+			s, err := store.OpenRead(context.Background(), f.store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				conflicts, err := item.ReadConflicts(r)
+				if err != nil {
+					return err
+				}
+				c, ok := conflicts[itemID]
+				if !ok || c.Status != "owner" || c.WaitingOn != "owner" || c.DesignRunID == "" || c.ObstacleKind != tc.wantKind {
+					t.Fatalf("conflict = %+v (ok=%v), want status=owner waiting_on=owner kind=%s with DesignRunID", c, ok, tc.wantKind)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

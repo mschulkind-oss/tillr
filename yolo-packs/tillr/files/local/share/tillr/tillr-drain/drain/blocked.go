@@ -275,7 +275,17 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			}
 		}
 		if c.TriageVersion == "" {
-			switch designReadingOf(false, true, designNextActor(text)) {
+			nextActor := designNextActor(text)
+			if nextActor == "" {
+				if obs := parseObstacle(text); obs.Kind == ObstacleOwner && obs.Problem == "" {
+					nextActor = DesignNextOwner
+				}
+			}
+			switch designReadingOf(false, true, nextActor) {
+			case designObjectionOwner:
+				if c.DesignRunID == "" {
+					c.DesignRunID = d.RunRequest.RunID
+				}
 			case designObjectionBuild:
 				// The design seat says the block stands as written: the worker builds it,
 				// with no owner act and no design commit.
@@ -412,11 +422,12 @@ func (l *Loop) reportedBlock(ctx context.Context, d Decision, log string) error 
 			answerRef = previous.DesignRunID
 		}
 		c.Text += repeatedObstacleMarker + " (run " + previous.RunID + ", answer " + answerRef + "):\n" + workerConflictReport(previous.Text) + "\n\nHeld for the " + actor + ": the next worker reported the same obstacle after the design answer."
-	} else if isRequest && obstacle.Problem == "" && obstacle.Kind == ObstacleDefinition && l.cfg.Policy != nil && len(l.cfg.Policy.SeatList("design")) > 0 {
-		// A filed request has no item block, so a design-overturning definition obstacle
-		// goes to the design seat to answer in docs/ without adding one
-		// (requestObstacleDesignInstruction). When policy maps no design seat, fall through
-		// to the recorded obstacle hold rather than faulting the loop on no-policy.
+	} else if isRequest && obstacle.Problem == "" && (obstacle.Kind == ObstacleDefinition || obstacle.Kind == ObstacleSeat) && l.cfg.Policy != nil && len(l.cfg.Policy.SeatList("design")) > 0 {
+		// A filed request has no item block, so a definition or seat technical hold
+		// goes directly to the existing design seat to answer on the item, amend/split,
+		// answer in docs/ without adding an item block, or escalate to owner (D-OD3 / OQ-OD3).
+		// When policy maps no design seat, fall through to the recorded obstacle hold
+		// rather than faulting the loop on no-policy.
 		if instruction := requestObstacleDesignInstruction(obstacle); instruction != "" {
 			c.Text += "\n\n" + instruction
 		}

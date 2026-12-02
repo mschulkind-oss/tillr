@@ -513,7 +513,7 @@ func RequestObstacleDesignInstruction(o Obstacle, designProvenanceRule string) s
 	case ObstacleOwner:
 		return "The worker named an owner obstacle, asking: " + o.Field("QUESTION") + " Answer it in the design documents under docs/ when they settle it." + noBlock + provenance + " If only the owner can rule, object with `" + DesignNextActorField + ": owner` and write the question in your report, where the owner reads it."
 	case ObstacleSeat:
-		return "The worker named a seat obstacle on the last backend the build seat escalates to. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Write the plan the worker lacks into the design documents under docs/." + noBlock + provenance + object
+		return "The worker named a seat obstacle. Tried: " + o.Field("TRIED") + " Missing: " + o.Field("MISSING") + " Answer on the item, write the plan the worker lacks into the design documents under docs/ when a design decision is needed, or amend/split the request." + noBlock + provenance + " End with `amendment-statement.json` (naming any changed `design_sections`), `split-statement.json`, `NO-AMENDMENT: <reason>`, or `OBSTACLE: owner`." + object
 	}
 	return ""
 }
