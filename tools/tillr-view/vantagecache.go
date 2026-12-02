@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -82,8 +83,18 @@ type vantageFlight struct {
 }
 
 func newVantageCache(root string, command []string) *vantageCache {
+	runner := vantage.RunIndexCommand
+	if len(command) == 0 {
+		runner = func(_ context.Context, r string, _ []string) ([]byte, error) {
+			idx := docquestions.ReadTree(r)
+			if err := idx.Err(); err != nil {
+				return nil, err
+			}
+			return idx.MarshalJSON()
+		}
+	}
 	return &vantageCache{root: root, command: command, now: time.Now, maxAge: vantageMaxAge,
-		run: vantage.RunIndexCommand, fingerprint: vantageFingerprint}
+		run: runner, fingerprint: vantageFingerprint}
 }
 
 // vantageLookup is how one request's index was answered, for the performance log.

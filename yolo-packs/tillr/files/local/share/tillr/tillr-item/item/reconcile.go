@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -65,37 +66,49 @@ type reconcileCarryingItem struct {
 // only document blocks carry work; it never discovers or creates a default store.
 func Reconcile(ctx context.Context, r *store.Reader, in ReconcileInput) (ReconcileReport, error) {
 	empty := ReconcileReport{}
-	raw, err := vantage.RunIndexCommand(ctx, in.Root, in.Command)
-	if err != nil {
-		return empty, Externalf("index-unreadable: %v", err)
+	var index vantage.VantageIndex
+	var entries []reconcileIndexDocument
+	if len(in.Command) > 0 {
+		raw, err := vantage.RunIndexCommand(ctx, in.Root, in.Command)
+		if err != nil {
+			return empty, Externalf("index-unreadable: %v", err)
+		}
+		index = vantage.ParseIndex(raw, vantage.IndexCommandName(in.Command))
+		if _, err := index.Questions(""); err != nil {
+			return empty, Externalf("index-unreadable: %v", err)
+		}
+		var envelope struct {
+			Index struct {
+				Documents  []reconcileIndexDocument `json:"documents"`
+				Skipped    json.RawMessage          `json:"skipped"`
+				Unreadable json.RawMessage          `json:"unreadable"`
+			} `json:"index"`
+		}
+		if err := json.Unmarshal(raw, &envelope); err != nil {
+			return empty, Externalf("index-unreadable: %v", err)
+		}
+		entries = envelope.Index.Documents
+		for _, field := range []struct {
+			name string
+			raw  json.RawMessage
+		}{{"skipped", envelope.Index.Skipped}, {"unreadable", envelope.Index.Unreadable}} {
+			if len(field.raw) > 0 && string(field.raw) != "null" && string(field.raw) != "[]" && string(field.raw) != "{}" && string(field.raw) != "0" {
+				return empty, Externalf("index-incomplete: %s=%s", field.name, field.raw)
+			}
+		}
+	} else {
+		index = docquestions.ReadTree(in.Root)
+		docs, err := index.Documents()
+		if err != nil {
+			return empty, Externalf("index-unreadable: %v", err)
+		}
+		entries = make([]reconcileIndexDocument, len(docs))
+		for i, d := range docs {
+			entries[i] = reconcileIndexDocument{Path: d.Path, Stage: d.Stage, Status: d.Status}
+		}
 	}
-	index := vantage.ParseIndex(raw, vantage.IndexCommandName(in.Command))
-	if _, err := index.Questions(""); err != nil {
-		return empty, Externalf("index-unreadable: %v", err)
-	}
-	// Question parsing and refusal are shared with the planner. Decode only the
-	// stage/status fields its question-only API does not expose.
-	var envelope struct {
-		Index struct {
-			Documents  []reconcileIndexDocument `json:"documents"`
-			Skipped    json.RawMessage          `json:"skipped"`
-			Unreadable json.RawMessage          `json:"unreadable"`
-		} `json:"index"`
-	}
-	if err := json.Unmarshal(raw, &envelope); err != nil {
-		return empty, Externalf("index-unreadable: %v", err)
-	}
-	entries := envelope.Index.Documents
 	if len(entries) == 0 {
 		return empty, Externalf("index-empty: no documents")
-	}
-	for _, field := range []struct {
-		name string
-		raw  json.RawMessage
-	}{{"skipped", envelope.Index.Skipped}, {"unreadable", envelope.Index.Unreadable}} {
-		if len(field.raw) > 0 && string(field.raw) != "null" && string(field.raw) != "[]" && string(field.raw) != "{}" && string(field.raw) != "0" {
-			return empty, Externalf("index-incomplete: %s=%s", field.name, field.raw)
-		}
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	slugs := map[string]string{}

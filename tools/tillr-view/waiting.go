@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/quota"
 	"github.com/mschulkind-oss/tillr-drain/spend"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -101,7 +102,12 @@ func waitingFace(args []string) (record.Envelope, int) {
 		now = parsed.UTC()
 	}
 	ctx := context.Background()
-	questions := &vantage.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	var questions vantage.QuestionSource
+	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+		questions = &vantage.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+	} else {
+		questions = docquestions.NewTreeQuestions(*root)
+	}
 	if *byRoadmap {
 		if err := byRoadmapFace(os.Stdout, *path, *root, questions, *asJSON); err != nil {
 			return record.Envelope{}, exitFor(err)
@@ -1022,6 +1028,11 @@ func assembleWaitingRows(r *store.Reader, questions vantage.QuestionSource, stor
 func waitingRoot(storePath string, questions vantage.QuestionSource) string {
 	if vq, ok := questions.(*vantage.VantageQuestions); ok && vq != nil && vq.Root != "" {
 		return vq.Root
+	}
+	if rq, ok := questions.(interface{ RootDir() string }); ok && rq != nil {
+		if r := rq.RootDir(); r != "" {
+			return r
+		}
 	}
 	if storePath != "" && filepath.Base(filepath.Dir(storePath)) == ".tillr" {
 		return filepath.Dir(filepath.Dir(storePath))

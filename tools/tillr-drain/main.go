@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
@@ -442,7 +443,12 @@ func planFace(args []string) int {
 	// The index is read lazily, on the first item that names a design document. An absent
 	// tool is not a failure of the face — it is `questions-unknown` for the items whose
 	// documents are in the tree, which is the hold rather than the guess.
-	questions := &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	var questions drain.QuestionSource
+	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+		questions = &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+	} else {
+		questions = docquestions.NewTreeQuestions(*root)
+	}
 	s, err := store.OpenRead(ctx, *path)
 	if err != nil {
 		return fail(openFailure(err))
@@ -518,7 +524,12 @@ func onceFace(args []string) int {
 	}
 
 	ctx := context.Background()
-	questions := &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	var questions drain.QuestionSource
+	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+		questions = &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+	} else {
+		questions = docquestions.NewTreeQuestions(*root)
+	}
 	s, err := store.Open(ctx, *path, true)
 	if err != nil {
 		return fail(openFailure(err))
@@ -1565,7 +1576,10 @@ func loopFace(args []string) int {
 		Root: *root, LaneRoot: *laneRoot, Store: *path, Template: *briefTemplate, Now: at,
 		TrunkRef: repositorySettings.TrunkBranch(),
 		Questions: func(ctx context.Context) drain.QuestionSource {
-			return &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+			if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+				return &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+			}
+			return docquestions.NewTreeQuestions(*root)
 		},
 	}
 	loop, err := drain.NewLoop(drain.LoopConfig{

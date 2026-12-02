@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
 	"github.com/mschulkind-oss/tillr/store"
@@ -85,7 +86,12 @@ func whyFace(args []string) int {
 	if err := checkStoreSchemaVersion(s, *path); err != nil {
 		return fail(err)
 	}
-	questions := &drain.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: ctx}
+	var questions drain.QuestionSource
+	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+		questions = &drain.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+	} else {
+		questions = docquestions.NewTreeQuestions(*root)
+	}
 	questionsIndexLine := ""
 	if *questionsIndex != "" {
 		if *questionsCmd != "" {

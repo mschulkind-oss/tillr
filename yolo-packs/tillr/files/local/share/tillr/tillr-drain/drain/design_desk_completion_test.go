@@ -36,7 +36,7 @@ func TestDesignDeskRecordsOnlyDeskRuns(t *testing.T) {
 		{name: "single", paths: []string{"docs/design/example.md"}, want: true},
 		{name: "two", paths: []string{"docs/design/example.md", "docs/design/other.md"}},
 		{name: "none", paths: []string{"tools/"}},
-		{name: "off", paths: []string{"docs/design/example.md"}, off: true},
+		{name: "off", paths: []string{"docs/design/example.md"}, off: true, want: true},
 		{name: "failed before writing", paths: []string{"docs/design/new.md"}, missing: true, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

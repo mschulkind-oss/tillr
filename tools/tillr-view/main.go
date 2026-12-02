@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -171,7 +172,12 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 	// report whose items name none pays nothing. An absent tool is `questions-unknown`
 	// for the items whose documents are in the tree, which is the answer rather than a
 	// refusal of the report.
-	questions := &vantage.VantageQuestions{Root: *root, Command: commandFields(*questionsCmd), Context: context.Background()}
+	var questions vantage.QuestionSource
+	if cmdFields := commandFields(*questionsCmd); len(cmdFields) > 0 {
+		questions = &vantage.VantageQuestions{Root: *root, Command: cmdFields, Context: context.Background()}
+	} else {
+		questions = docquestions.NewTreeQuestions(*root)
+	}
 	payload, code := assemble(v, subject, questions)
 	if code != record.ExitOK && code != record.ExitNegative {
 		// A record's payload this utility cannot describe is malformed input. §5.1 answers

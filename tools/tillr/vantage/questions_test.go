@@ -244,7 +244,10 @@ func TestParseVantageIndexReadsBlockedOnInEveryShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a blocked question's index was refused: %v", err)
 	}
-	questions := index.documents["docs/a.md"]
+	questions, err := index.Questions("docs/a.md")
+	if err != nil {
+		t.Fatalf("Questions: %v", err)
+	}
 	want := []string{"legacy-string", "owner-ready-to-run-a-round", "docs/design/tillr-storage.md#OQ-TS1", "docs/b.md#Q2", `{"kind":"future","extra":1}`}
 	if len(questions) != 2 {
 		t.Fatalf("len(questions) = %d, want 2", len(questions))

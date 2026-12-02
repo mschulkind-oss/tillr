@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
@@ -471,10 +472,14 @@ func readDesignIndex(ctx context.Context, in SyncInput) (vantage.VantageIndex, e
 	if in.Index != nil {
 		index = *in.Index
 	} else if in.Root != "" {
-		if ctx == nil {
-			ctx = context.Background()
+		if len(in.QuestionsCmd) > 0 {
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			index = vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
+		} else {
+			index = docquestions.ReadTree(in.Root)
 		}
-		index = vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
 	} else {
 		return index, Externalf("index-unreadable: no repository root or planning index provided")
 	}

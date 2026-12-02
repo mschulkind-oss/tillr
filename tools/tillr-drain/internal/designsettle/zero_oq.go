@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -65,8 +66,10 @@ func ValidateZeroOQStage(ctx context.Context, itemID, seat, worktree, baseSHA, h
 	var idx vantage.VantageIndex
 	if preloaded != nil {
 		idx = *preloaded
-	} else {
+	} else if len(questionsCmd) > 0 {
 		idx = vantage.ReadVantageIndex(ctx, worktree, questionsCmd)
+	} else {
+		idx = docquestions.ReadTree(worktree)
 	}
 
 	var findings []string

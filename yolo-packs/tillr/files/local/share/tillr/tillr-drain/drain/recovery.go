@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -219,7 +220,12 @@ func (l *Loop) Examine(ctx context.Context, runID string) (LoopResult, error) {
 		if stager, ok := l.cfg.Stage.(*LaneStager); ok {
 			tick.BriefTemplate = &stager.Template
 		}
-		questions := &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: txCtx}
+		var questions QuestionSource
+		if len(l.cfg.QuestionsCmd) > 0 {
+			questions = &VantageQuestions{Root: l.cfg.Root, Command: l.cfg.QuestionsCmd, Context: txCtx}
+		} else {
+			questions = docquestions.NewTreeQuestions(l.cfg.Root)
+		}
 		plans, err := Plan(tx.Reader(), tick, l.cfg.Policy, questions)
 		if err != nil {
 			return err

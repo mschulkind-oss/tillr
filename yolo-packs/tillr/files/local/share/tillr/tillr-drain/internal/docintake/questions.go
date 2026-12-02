@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/internal/drainmodel"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -228,17 +229,29 @@ func (s *SavedVantageQuestions) ensure() *VantageQuestions {
 	if !s.allowInitialSync || (s.isRefreshing != nil && s.isRefreshing()) {
 		return vantage.Preloaded(s.root, vantage.IndexError(ErrNoIndexYet))
 	}
-	raw, err := vantage.RunIndexCommand(context.Background(), s.root, s.command)
-	if err != nil {
-		s.loaded = vantage.Preloaded(s.root, vantage.IndexError(err))
-		return s.loaded
+	var raw []byte
+	var idx VantageIndex
+	if len(s.command) > 0 {
+		var err error
+		raw, err = vantage.RunIndexCommand(context.Background(), s.root, s.command)
+		if err != nil {
+			s.loaded = vantage.Preloaded(s.root, vantage.IndexError(err))
+			return s.loaded
+		}
+		idx = vantage.ParseIndex(raw, vantage.IndexCommandName(s.command))
+		if _, err := idx.Questions(""); err != nil {
+			s.loaded = vantage.Preloaded(s.root, idx)
+			return s.loaded
+		}
+	} else {
+		idx = docquestions.ReadTree(s.root)
+		if err := idx.Err(); err != nil {
+			s.loaded = vantage.Preloaded(s.root, idx)
+			return s.loaded
+		}
+		raw, _ = idx.MarshalJSON()
 	}
-	idx := vantage.ParseIndex(raw, vantage.IndexCommandName(s.command))
-	if _, err := idx.Questions(""); err != nil {
-		s.loaded = vantage.Preloaded(s.root, idx)
-		return s.loaded
-	}
-	if s.trunkSHA != "" {
+	if s.trunkSHA != "" && len(raw) > 0 {
 		_ = SaveQuestionsIndex(s.root, s.trunkSHA, s.command, raw)
 	}
 	s.loaded = vantage.Preloaded(s.root, idx)

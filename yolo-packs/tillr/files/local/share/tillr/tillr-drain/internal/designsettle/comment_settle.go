@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
@@ -98,8 +99,10 @@ func ValidateCommentSettlement(ctx context.Context, rootDir, docPath, headSHA st
 	var idx vantage.VantageIndex
 	if preloaded != nil {
 		idx = *preloaded
-	} else {
+	} else if len(questionsCmd) > 0 {
 		idx = vantage.ReadVantageIndex(ctx, rootDir, questionsCmd)
+	} else {
+		idx = docquestions.ReadTree(rootDir)
 	}
 
 	role, err := idx.StageRole(docPath)

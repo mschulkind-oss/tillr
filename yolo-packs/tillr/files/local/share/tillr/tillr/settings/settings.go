@@ -304,6 +304,21 @@ type Lanes struct {
 	ProtectedPaths []string
 }
 
+// EffectivePaths returns configured comment paths, defaulting to ["docs/design"]
+// in a document-fed landing store when none were configured.
+func (c *Comments) EffectivePaths(documentFedGitLanding bool) []string {
+	if c == nil {
+		return nil
+	}
+	if len(c.Paths) > 0 {
+		return c.Paths
+	}
+	if documentFedGitLanding {
+		return []string{"docs/design"}
+	}
+	return nil
+}
+
 // Comments configures automatic review intake. Seconds and hours are wall-clock units;
 // CompactOverTokens counts conversation tokens, and MaxRunning counts desk runs.
 type Comments struct {
@@ -399,6 +414,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 	}
 	var legacyPush *bool
 	whatSet := false
+	commentsPathsSet := false
 	for _, table := range keys(tables) {
 		if table != "trunk" && table != "brief" && table != "gate" && table != "drain" && table != "roll" && table != "push" && table != "comments" && table != "workflows" && table != "prose" && table != "intake" && table != "lanes" && table != "worktrees" && table != "sync" && table != "candidate_size" && table != "review" && table != "mechanic" && table != "outside_work" && table != "ci" {
 			return Settings{}, refuse(table, "a known table (trunk, brief, gate, drain, roll, push, comments, workflows, prose, intake, lanes, worktrees, sync, candidate_size, review, mechanic, outside_work or ci)")
@@ -606,6 +622,7 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 					s.Intake.Paths = paths
 				} else if table == "comments" {
 					s.Comments.Paths = paths
+					commentsPathsSet = true
 				} else {
 					s.Roll.Paths = paths
 				}
@@ -937,9 +954,14 @@ func read(root, nonLandingDefinition string) (Settings, error) {
 		}
 	}
 	if c := s.Comments; c != nil {
-		u, err := url.Parse(c.VantageURL)
-		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
-			return Settings{}, refuse("comments.vantage_url", "an HTTP server URL")
+		if c.VantageURL != "" {
+			u, err := url.Parse(c.VantageURL)
+			if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return Settings{}, refuse("comments.vantage_url", "an HTTP server URL")
+			}
+		}
+		if !commentsPathsSet {
+			c.Paths = []string{"docs/design"}
 		}
 		if len(c.Paths) == 0 {
 			return Settings{}, refuse("comments.paths", "a nonempty array of repository-relative paths")

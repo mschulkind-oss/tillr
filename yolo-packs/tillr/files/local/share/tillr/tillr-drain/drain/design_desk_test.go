@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -23,20 +24,32 @@ func setDesignFence(t *testing.T, f refusalLoopFixture, id string, paths ...stri
 	})
 }
 
+func setDesignFenceAndDoc(t *testing.T, f refusalLoopFixture, id, designDoc string, paths ...string) {
+	t.Helper()
+	raw, _ := json.Marshal(paths)
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec("UPDATE items SET seat='design',design_doc=?,allowed_paths=? WHERE item_id=?", designDoc, string(raw), id)
+		return err
+	})
+}
+
 func TestDesignDeskRouting(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		paths []string
-		off   bool
-		want  string
+		name      string
+		designDoc string
+		paths     []string
+		off       bool
+		want      string
 	}{
-		{"single", []string{"docs/design/example.md", "tools/"}, false, "desk-example"},
-		{"duplicate", []string{"docs/design/example.md", "docs/design/example.md"}, false, "desk-example"},
-		{"two", []string{"docs/design/example.md", "docs/design/other.md"}, false, "lane-1"},
-		{"none", []string{"tools/"}, false, "lane-1"},
-		{"directory", []string{"docs/design/"}, false, "lane-1"},
-		{"prefix boundary", []string{"docs/design-other/example.md"}, false, "lane-1"},
-		{"off", []string{"docs/design/example.md"}, true, "lane-1"},
+		{"single", "", []string{"docs/design/example.md", "tools/"}, false, "desk-example"},
+		{"duplicate", "", []string{"docs/design/example.md", "docs/design/example.md"}, false, "desk-example"},
+		{"two", "", []string{"docs/design/example.md", "docs/design/other.md"}, false, "lane-1"},
+		{"none", "", []string{"tools/"}, false, "lane-1"},
+		{"directory", "", []string{"docs/design/"}, false, "lane-1"},
+		{"other dir single md", "", []string{"docs/design-other/example.md"}, true, commentDesk("docs/design-other/example.md")},
+		{"off", "", []string{"docs/design/example.md"}, true, "desk-example"},
+		{"mirrored design_doc with roadmap", "docs/design/example.md", []string{"docs/design/example.md", "docs/tillr/roadmap.md"}, true, "desk-example"},
+		{"fenceless design_doc", "docs/design/example.md", []string{}, true, "desk-example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, l := passFixture(t, "item-write")
@@ -44,7 +57,14 @@ func TestDesignDeskRouting(t *testing.T) {
 			if !tc.off {
 				l.cfg.Comments = &settings.Comments{Paths: []string{"docs/design/"}, MaxRunning: 3}
 			}
-			setDesignFence(t, f, "item-write", tc.paths...)
+			if tc.designDoc != "" {
+				p := filepath.Join(f.root, tc.designDoc)
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				writeForkFile(t, p, "# Example\n")
+			}
+			setDesignFenceAndDoc(t, f, "item-write", tc.designDoc, tc.paths...)
 			d := mustPlan(t, l)[0].decision
 			if d.Action != ActionDispatch || d.LaneID != tc.want {
 				t.Fatalf("dispatch %+v; want %s", d, tc.want)

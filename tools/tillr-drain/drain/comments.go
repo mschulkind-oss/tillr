@@ -118,27 +118,37 @@ func readDesignersFor(r *store.Reader, doc string) ([]*lastDesigner, error) {
 func itemIsComment(id string) bool  { return item.IsCommentItem(id) }
 func commentDesk(doc string) string { return "desk-" + item.CommentDocumentName(doc) }
 
-// deskDocument requires a literal Markdown file in the fence, not a directory
-// that could contain many designs. Hand-taken comment batches keep their desk
-// even when automatic intake is disabled.
-func deskDocument(row itemRow, comments *settings.Comments) string {
+func cleanDeskMarkdownPath(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	doc := filepath.ToSlash(filepath.Clean(p))
+	if filepath.IsAbs(doc) || doc == ".." || strings.HasPrefix(doc, "../") || strings.ContainsAny(doc, "*?[") || filepath.Ext(doc) != ".md" {
+		return "", false
+	}
+	return doc, true
+}
+
+// deskDocument routes comment items and single-document design-seat runs
+// (row.DesignDoc or a single .md entry in row.Allowed) to desk-<doc>,
+// regardless of whether [comments] is configured.
+func deskDocument(row itemRow, _ *settings.Comments) string {
 	if item.IsCommentItem(row.ItemID) {
 		return row.DesignDoc
 	}
-	if row.Seat != "design" || comments == nil {
+	if row.Seat != "design" {
 		return ""
+	}
+	if doc, ok := cleanDeskMarkdownPath(row.DesignDoc); ok {
+		return doc
 	}
 	docs := map[string]bool{}
 	for _, allowed := range row.Allowed {
-		doc := filepath.ToSlash(filepath.Clean(allowed))
-		if filepath.IsAbs(doc) || doc == ".." || strings.HasPrefix(doc, "../") || strings.ContainsAny(doc, "*?[") || strings.HasSuffix(allowed, "/") || filepath.Ext(doc) != ".md" {
+		if strings.HasSuffix(allowed, "/") {
 			continue
 		}
-		for _, configured := range comments.Paths {
-			prefix := filepath.ToSlash(filepath.Clean(configured))
-			if doc == prefix || strings.HasPrefix(doc, prefix+"/") {
-				docs[doc] = true
-			}
+		if doc, ok := cleanDeskMarkdownPath(allowed); ok {
+			docs[doc] = true
 		}
 	}
 	if len(docs) == 1 {

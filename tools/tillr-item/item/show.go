@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
@@ -24,7 +25,7 @@ import (
 // document's unanswered questions, read through Vantage's index at show time. No
 // question state is stored. An unreadable index is unknown, never an empty answer.
 func Show(r *store.Reader, id, root string) (record.Envelope, error) {
-	return ShowWithQuestions(r, id, root, &vantage.VantageQuestions{Root: root})
+	return ShowWithQuestions(r, id, root, docquestions.NewTreeQuestions(root))
 }
 
 // ReadStored answers the item's current stored fields without reading the question

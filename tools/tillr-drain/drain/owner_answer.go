@@ -12,6 +12,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -34,7 +35,8 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 	if l.ownerAnswerBlobs == nil {
 		l.ownerAnswerBlobs = make(map[string]string)
 	}
-	var committed *VantageQuestions
+	var committed QuestionSource
+	var committedRoot string
 	ids := make([]string, 0, len(conflicts))
 	for id := range conflicts {
 		ids = append(ids, id)
@@ -67,7 +69,12 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 			if out, e := exec.CommandContext(ctx, "tar", "-xf", archive, "-C", root).CombinedOutput(); e != nil {
 				return fmt.Errorf("extract trunk archive: %w: %s", e, out)
 			}
-			committed = &VantageQuestions{Root: root, Command: l.cfg.QuestionsCmd, Context: ctx}
+			committedRoot = root
+			if len(l.cfg.QuestionsCmd) > 0 {
+				committed = &VantageQuestions{Root: root, Command: l.cfg.QuestionsCmd, Context: ctx}
+			} else {
+				committed = docquestions.NewTreeQuestions(root)
+			}
 		}
 		doc, e := committed.Document(file)
 		if e != nil || !doc.Present {
@@ -100,7 +107,7 @@ func (l *Loop) settleOwnerAnswers(ctx context.Context, sha string) error {
 		}
 		var answerText string
 		if answered {
-			if rawDoc, readErr := os.ReadFile(filepath.Join(committed.Root, filepath.FromSlash(file))); readErr == nil {
+			if rawDoc, readErr := os.ReadFile(filepath.Join(committedRoot, filepath.FromSlash(file))); readErr == nil {
 				_, answerText, _ = extractVantageAnswer(rawDoc, id)
 			}
 		}

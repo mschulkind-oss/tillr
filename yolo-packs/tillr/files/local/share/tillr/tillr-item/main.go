@@ -16,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/handaction"
 	"io"
 	"os"
@@ -408,7 +409,12 @@ func syncFace(args []string) int {
 			return fail(err)
 		}
 		if needsIndex {
-			idx := vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
+			var idx vantage.VantageIndex
+			if len(in.QuestionsCmd) > 0 {
+				idx = vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
+			} else {
+				idx = docquestions.ReadTree(in.Root)
+			}
 			in.Index = &idx
 		}
 		if err := s.ReadTx(ctx, func(r *store.Reader) error {
@@ -436,7 +442,12 @@ func syncFace(args []string) int {
 			return fail(err)
 		}
 		if needsIndex {
-			idx := vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
+			var idx vantage.VantageIndex
+			if len(in.QuestionsCmd) > 0 {
+				idx = vantage.ReadVantageIndex(ctx, in.Root, in.QuestionsCmd)
+			} else {
+				idx = docquestions.ReadTree(in.Root)
+			}
 			in.Index = &idx
 		}
 		if err := s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -528,10 +539,14 @@ func showFace(args []string) (record.Envelope, int) {
 
 	var stored record.Envelope
 	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		var qSrc docquestions.QuestionSource
+		if cmdFields := strings.Fields(*questionsCmd); len(cmdFields) > 0 {
+			qSrc = &vantage.VantageQuestions{Root: *root, Command: cmdFields, Context: ctx}
+		} else {
+			qSrc = docquestions.NewTreeQuestions(*root)
+		}
 		var err error
-		stored, err = item.ShowWithQuestions(r, *id, *root, &vantage.VantageQuestions{
-			Root: *root, Command: strings.Fields(*questionsCmd), Context: ctx,
-		})
+		stored, err = item.ShowWithQuestions(r, *id, *root, qSrc)
 		return err
 	})
 	if err != nil {

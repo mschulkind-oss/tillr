@@ -35,6 +35,7 @@ import (
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/definition"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/reviewrules"
@@ -1769,15 +1770,32 @@ func (l *Loop) refreshIndexSync(ctx context.Context, tip string) {
 }
 
 func (l *Loop) readAndSaveIndex(ctx context.Context, tip string) bool {
-	raw, err := vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd)
-	if err != nil {
-		l.reportf("loop: question index refresh failed: %v\n", err)
-		return false
-	}
-	idx := vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
-	if _, err := idx.Questions(""); err != nil {
-		l.reportf("loop: question index refresh unreadable: %v\n", err)
-		return false
+	var raw []byte
+	var idx VantageIndex
+	if len(l.cfg.QuestionsCmd) > 0 {
+		var err error
+		raw, err = vantage.RunIndexCommand(ctx, l.cfg.Root, l.cfg.QuestionsCmd)
+		if err != nil {
+			l.reportf("loop: question index refresh failed: %v\n", err)
+			return false
+		}
+		idx = vantage.ParseIndex(raw, vantage.IndexCommandName(l.cfg.QuestionsCmd))
+		if _, err := idx.Questions(""); err != nil {
+			l.reportf("loop: question index refresh unreadable: %v\n", err)
+			return false
+		}
+	} else {
+		idx = docquestions.ReadTree(l.cfg.Root)
+		if err := idx.Err(); err != nil {
+			l.reportf("loop: question index refresh unreadable: %v\n", err)
+			return false
+		}
+		var err error
+		raw, err = idx.MarshalJSON()
+		if err != nil {
+			l.reportf("loop: question index marshal failed: %v\n", err)
+			return false
+		}
 	}
 	if tip != "" {
 		_ = SaveQuestionsIndex(l.cfg.Root, tip, l.cfg.QuestionsCmd, raw)

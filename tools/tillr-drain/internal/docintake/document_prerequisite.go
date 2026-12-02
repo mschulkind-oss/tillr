@@ -15,6 +15,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-item/docshare"
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/docquestions"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -61,6 +62,17 @@ func DocumentPrerequisites(r *store.Reader, root string, proseRewrite *bool, que
 	case *SavedVantageQuestions:
 		if source != nil {
 			in.QuestionsCmd = source.Command()
+			if idx, ok := source.LoadedIndex(); ok {
+				in.Index = &idx
+			} else if needed, err := item.NeedsDesignIndex(r, in); err == nil && needed {
+				_, _ = source.Done("")
+				if idx, ok := source.LoadedIndex(); ok {
+					in.Index = &idx
+				}
+			}
+		}
+	case *docquestions.TreeQuestions:
+		if source != nil {
 			if idx, ok := source.LoadedIndex(); ok {
 				in.Index = &idx
 			} else if needed, err := item.NeedsDesignIndex(r, in); err == nil && needed {
