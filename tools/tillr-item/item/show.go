@@ -498,9 +498,15 @@ func readStoredItem(r *store.Reader, id string) (itemPayload, time.Time, error) 
 // readCriteria answers the item's criteria in criterion-id order, so two reads of one
 // item produce the same record.
 func readCriteria(r *store.Reader, id string) ([]criterion, error) {
-	rows, err := r.Query(
-		`SELECT criterion_id, text, state, claim_class FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`, id,
-	)
+	var hasLiveCheck bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('item_criteria') WHERE name = 'live_check')`).Scan(&hasLiveCheck); err != nil {
+		return nil, Internalf("checking live_check metadata: %v", err)
+	}
+	query := `SELECT criterion_id, text, state, claim_class FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`
+	if hasLiveCheck {
+		query = `SELECT criterion_id, text, state, claim_class, live_check FROM item_criteria WHERE item_id = ? ORDER BY criterion_id`
+	}
+	rows, err := r.Query(query, id)
 	if err != nil {
 		return nil, Internalf("reading the criteria of %q: %v", id, err)
 	}
@@ -508,7 +514,12 @@ func readCriteria(r *store.Reader, id string) ([]criterion, error) {
 	criteria := []criterion{}
 	for rows.Next() {
 		var c criterion
-		if err := rows.Scan(&c.CriterionID, &c.Text, &c.State, &c.ClaimClass); err != nil {
+		if hasLiveCheck {
+			err = rows.Scan(&c.CriterionID, &c.Text, &c.State, &c.ClaimClass, &c.LiveCheck)
+		} else {
+			err = rows.Scan(&c.CriterionID, &c.Text, &c.State, &c.ClaimClass)
+		}
+		if err != nil {
 			return nil, Internalf("reading a criterion of %q: %v", id, err)
 		}
 		criteria = append(criteria, c)

@@ -31,6 +31,7 @@ type LandingReference struct {
 	LandingID  string `json:"landing_id"`
 	RunID      string `json:"run_id"`
 	TrunkAfter string `json:"trunk_after"`
+	EventSeq   int64  `json:"event_seq,omitempty"`
 }
 
 // CurrentLanding probes only this item's rows and the corresponding commits'
@@ -41,9 +42,18 @@ func CurrentLanding(r *store.Reader, id string) (*LandingReference, error) {
 	if err != nil || query == "" {
 		return nil, err
 	}
+	var hasSeq bool
+	if err := r.QueryRow(`SELECT EXISTS (SELECT 1 FROM pragma_table_info('landings') WHERE name = 'event_seq')`).Scan(&hasSeq); err != nil {
+		return nil, err
+	}
 	var receipt LandingReference
-	err = r.QueryRow(`SELECT l.landing_id, l.run_id, l.trunk_after `+query+
-		` ORDER BY l.event_seq DESC, l.landing_id DESC LIMIT 1`, id).Scan(&receipt.LandingID, &receipt.RunID, &receipt.TrunkAfter)
+	if hasSeq {
+		err = r.QueryRow(`SELECT l.landing_id, l.run_id, l.trunk_after, l.event_seq `+query+
+			` ORDER BY l.event_seq DESC, l.landing_id DESC LIMIT 1`, id).Scan(&receipt.LandingID, &receipt.RunID, &receipt.TrunkAfter, &receipt.EventSeq)
+	} else {
+		err = r.QueryRow(`SELECT l.landing_id, l.run_id, l.trunk_after `+query+
+			` ORDER BY l.rowid DESC, l.landing_id DESC LIMIT 1`, id).Scan(&receipt.LandingID, &receipt.RunID, &receipt.TrunkAfter)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

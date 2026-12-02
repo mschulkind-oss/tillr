@@ -167,6 +167,7 @@ CREATE TABLE IF NOT EXISTS item_criteria (
   text         TEXT NOT NULL,
   state        TEXT NOT NULL,
   claim_class  TEXT NOT NULL DEFAULT 'verification-only',
+  live_check   TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (item_id, criterion_id)
 );
 
@@ -274,6 +275,9 @@ func init() {
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "item_criteria", "claim_class", "TEXT NOT NULL DEFAULT 'verification-only'"); err != nil {
+		panic(err)
+	}
+	if err := store.RegisterColumn("item", "item_criteria", "live_check", "TEXT NOT NULL DEFAULT ''"); err != nil {
 		panic(err)
 	}
 	if err := store.RegisterColumn("item", "item_edges", "kind", "TEXT NOT NULL DEFAULT 'blocked_by'"); err != nil {

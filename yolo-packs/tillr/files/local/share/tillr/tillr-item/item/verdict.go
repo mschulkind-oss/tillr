@@ -274,6 +274,11 @@ func RecordVerdict(ctx context.Context, tx *store.Tx, env record.Envelope) (reco
 	if err := checkIndependence(payload); err != nil {
 		return record.Envelope{}, err
 	}
+	if class == ClaimLiveRun {
+		if err := checkLiveRunProvenance(tx.Reader(), payload); err != nil {
+			return record.Envelope{}, err
+		}
+	}
 	if err := checkEvaluator(ctx, tx.Reader(), payload); err != nil {
 		return record.Envelope{}, err
 	}

@@ -8,7 +8,7 @@ var ownerCriterion = regexp.MustCompile(`(?i)^owner decision recorded\b`)
 // triage and direction are incomparable; only the owner may supersede either.
 func checkClaimMove(itemID string, held, next criterion) error {
 	if held.ClaimClass == next.ClaimClass || held.ClaimClass == ClaimVerification ||
-		next.ClaimClass == ClaimOwnerOnly && (held.ClaimClass == ClaimDirection || held.ClaimClass == ClaimRedGateTriage) {
+		next.ClaimClass == ClaimOwnerOnly && (held.ClaimClass == ClaimLiveRun || held.ClaimClass == ClaimDirection || held.ClaimClass == ClaimRedGateTriage) {
 		return nil
 	}
 	return Rejectionf("claim-class-weakened", itemID,

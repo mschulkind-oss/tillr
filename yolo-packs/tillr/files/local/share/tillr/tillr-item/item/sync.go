@@ -1272,7 +1272,7 @@ func definitionDiff(block, stored itemPayload) string {
 		return "criteria"
 	}
 	for i, c := range block.Criteria {
-		if c.CriterionID != stored.Criteria[i].CriterionID || c.Text != stored.Criteria[i].Text || c.ClaimClass != stored.Criteria[i].ClaimClass {
+		if c.CriterionID != stored.Criteria[i].CriterionID || c.Text != stored.Criteria[i].Text || c.ClaimClass != stored.Criteria[i].ClaimClass || c.LiveCheck != stored.Criteria[i].LiveCheck {
 			return "criterion " + c.CriterionID
 		}
 	}

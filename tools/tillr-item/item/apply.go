@@ -116,6 +116,7 @@ type criterion struct {
 	Text        string `json:"text"`
 	State       string `json:"state"`
 	ClaimClass  string `json:"claim_class"`
+	LiveCheck   string `json:"live_check,omitempty"`
 }
 
 // Apply is item's one record→row mapping: it validates the record, writes the rows
@@ -761,8 +762,8 @@ func replaceCriteria(ctx context.Context, tx *store.Tx, payload itemPayload) err
 	}
 	for _, c := range payload.Criteria {
 		if _, err := tx.Exec(
-			`INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class) VALUES (?, ?, ?, ?, ?)`,
-			payload.ItemID, c.CriterionID, c.Text, c.State, c.ClaimClass,
+			`INSERT INTO item_criteria (item_id, criterion_id, text, state, claim_class, live_check) VALUES (?, ?, ?, ?, ?, ?)`,
+			payload.ItemID, c.CriterionID, c.Text, c.State, c.ClaimClass, c.LiveCheck,
 		); err != nil {
 			return Internalf("writing a criterion: %v", err)
 		}

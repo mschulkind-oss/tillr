@@ -105,6 +105,24 @@ func checkEvaluator(_ context.Context, r *store.Reader, v verdictPayload) error 
 	if v.ActorKind != ActorAgent {
 		return nil
 	}
+	if v.ClaimClass == ClaimLiveRun {
+		if v.EvaluatorBinding.Workflow != "" || v.EvaluatorBinding.EvaluatorNode != "" || v.EvaluatorBinding.GraphSHA256 != "" {
+			binding, _, err := readEvaluator(r, v.ItemID)
+			if err != nil {
+				return err
+			}
+			if v.EvaluatorBinding != binding {
+				return Rejectionf("evaluator-binding", v.ItemID, "workflow %q evaluator %q must match the exact persisted graph digest", binding.Workflow, binding.EvaluatorNode)
+			}
+		}
+		if v.EvaluatedHead != "" && !gitObjectSHA.MatchString(v.EvaluatedHead) {
+			return Rejectionf("evaluated-head", v.ItemID, "agent verdict needs the full exact candidate head SHA")
+		}
+		if v.EvaluatedTree != "" && !gitObjectSHA.MatchString(v.EvaluatedTree) {
+			return Rejectionf("evaluated-tree", v.ItemID, "agent verdict needs the full exact candidate tree SHA")
+		}
+		return nil
+	}
 	var (
 		binding EvaluatorBinding
 		classes []string

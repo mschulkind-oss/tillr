@@ -667,11 +667,15 @@ func composeVerdict(ctx Ctx, dry bool, stdout io.Writer) ([]Step, error) {
 		}
 		var claimClass string
 		if err := json.Unmarshal(rawClass, &claimClass); err != nil ||
-			(claimClass != "verification-only" && claimClass != "red-gate-triage" && claimClass != "direction" && claimClass != "owner-only") {
+			(claimClass != "verification-only" && claimClass != "live-run" && claimClass != "red-gate-triage" && claimClass != "direction" && claimClass != "owner-only") {
 			return nil, &Refusal{
 				Code:    ExitExternal,
 				Message: fmt.Sprintf("criterion %s has no valid stored claim_class", cid),
 			}
+		}
+		if claimClass == "live-run" {
+			fmt.Fprintf(stdout, "left criterion %s: stored claim class %s is proved after landing\n", cid, claimClass)
+			continue
 		}
 		if claimClass != "verification-only" {
 			fmt.Fprintf(stdout, "left criterion %s: stored claim class %s requires a non-mechanical verdict\n", cid, claimClass)

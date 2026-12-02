@@ -47,12 +47,18 @@ func currentTerminalEvidence(r *store.Reader, id string) (bool, error) {
 func checkLandedCriteria(id string, criteria []criterion) error {
 	var unmet []string
 	for _, c := range criteria {
-		if c.State != "done" {
+		if c.ClaimClass == ClaimLiveRun {
+			if c.State == VerdictBlocked || c.State == VerdictDefective {
+				unmet = append(unmet, c.CriterionID)
+			}
+			continue
+		}
+		if c.State != VerdictDone {
 			unmet = append(unmet, c.CriterionID)
 		}
 	}
 	if len(criteria) == 0 || len(unmet) != 0 {
-		return Rejectionf("landed-criteria-unmet", id, "item %q needs at least one criterion and every criterion done; unmet: %s", id, strings.Join(unmet, ", "))
+		return Rejectionf("landed-criteria-unmet", id, "item %q needs at least one criterion and every non-live-run criterion done (with no live-run criterion blocked or defective); unmet: %s", id, strings.Join(unmet, ", "))
 	}
 	return nil
 }
