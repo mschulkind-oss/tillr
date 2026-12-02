@@ -2,6 +2,7 @@ package invariants
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -202,4 +203,212 @@ func mkdirAll(paths ...string) error {
 		}
 	}
 	return nil
+}
+
+func makeTillrSourceRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	dir := filepath.Join(root, "tools", "tillr")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module github.com/mschulkind-oss/tillr\n\ngo 1.24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func readAlerts(t *testing.T, storePath string) (alerts []AlertPayload, cleared []AlertClearedPayload) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		rows, err := r.Query(`SELECT kind, payload FROM events WHERE kind IN (?, ?) ORDER BY seq`, AlertKind, AlertClearedKind)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			var raw []byte
+			if err := rows.Scan(&k, &raw); err != nil {
+				return err
+			}
+			if k == AlertKind {
+				var p AlertPayload
+				if err := json.Unmarshal(raw, &p); err != nil {
+					return err
+				}
+				alerts = append(alerts, p)
+			} else {
+				var p AlertClearedPayload
+				if err := json.Unmarshal(raw, &p); err != nil {
+					return err
+				}
+				cleared = append(cleared, p)
+			}
+		}
+		return rows.Err()
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return alerts, cleared
+}
+
+func countDefectsAndEdges(t *testing.T, storePath string) (defects, edges int) {
+	t.Helper()
+	ctx := context.Background()
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		if err := r.QueryRow(`SELECT count(*) FROM items WHERE item_id LIKE 'defect-%'`).Scan(&defects); err != nil {
+			return err
+		}
+		return r.QueryRow(`SELECT count(*) FROM item_edges WHERE blocked_by LIKE 'defect-%'`).Scan(&edges)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return defects, edges
+}
+
+func TestInvariantAlertTransientSuppressionAcrossPass(t *testing.T) {
+	old := epoch.Add(-time.Hour)
+	root := t.TempDir()
+	laneRoot := filepath.Join(root, "lanes")
+	collectedWT := filepath.Join(laneRoot, "item-landed", "worktree")
+	activeWT := filepath.Join(laneRoot, "item-active", "worktree")
+	initWT := filepath.Join(laneRoot, "item-init", "worktree")
+	if err := mkdirAll(initWT); err != nil {
+		t.Fatal(err)
+	}
+	storePath := newStore(t,
+		seedItem("item-landed", "landed", old),
+		seedItem("item-active", "in-queue", old),
+		seedItem("item-dead", "in-progress", old),
+		`INSERT INTO events (ts, kind, payload) VALUES (1, 'run.allocate', '{"run_id":"r-dead","item_id":"item-dead"}')`,
+	)
+	porcelain := strings.Join([]string{
+		"worktree " + root, "HEAD abc", "",
+		"worktree " + collectedWT, "HEAD abc", "",
+		"worktree " + activeWT, "HEAD abc", "",
+		"worktree " + initWT, "HEAD abc", "locked initializing", "",
+	}, "\n")
+	env := Env{
+		Root: root, LaneRoot: laneRoot, Owned: []string{laneRoot}, Store: storePath, Now: epoch, Startup: true,
+		Git:     func(context.Context, string, ...string) (string, error) { return porcelain, nil },
+		Holders: func(...string) ([]int, error) { return nil, nil },
+	}
+	vs, err := Check(context.Background(), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tracker Tracker
+	// Pass 0 (startup): activeWT is non-transient and acts immediately; collectedWT, initWT,
+	// and startup r-dead are transient and suppressed on first sight.
+	first := tracker.Filter(vs)
+	if kinds(first) != "worktree-missing:"+activeWT {
+		t.Fatalf("pass 0 = %s, want only non-transient activeWT", kinds(first))
+	}
+	// Still pass 0: transient violations remain suppressed until a full pass completes.
+	again := tracker.Filter(vs)
+	if kinds(again) != "worktree-missing:"+activeWT {
+		t.Fatalf("pass 0 repeat = %s, want only activeWT", kinds(again))
+	}
+	// Advance pass: persistent transients now act.
+	tracker.AdvancePass()
+	second := tracker.Filter(vs)
+	want := "lock-dead-holder:" + initWT + "|run-not-live:r-dead|worktree-missing:" + activeWT + "|worktree-missing:" + collectedWT
+	if kinds(second) != want {
+		t.Fatalf("pass 1 = %s\nwant %s", kinds(second), want)
+	}
+}
+
+func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
+	ctx := context.Background()
+	old := epoch.Add(-time.Hour)
+
+	allKinds := []Violation{
+		{Kind: KindWorktreeMissing, Subject: "/repo/.tillr/lanes/item-a/worktree", Observed: "absent", Stalled: []string{"item-a"}},
+		{Kind: KindLockDead, Subject: "/repo/.tillr/lanes/item-b/worktree", Observed: "locked by dead pid", Stalled: []string{"item-b"}},
+		{Kind: KindBlockedCycle, Subject: "item-c,item-d", Observed: "blocked_by edges lead around to themselves: item-c blocked_by item-d; item-d blocked_by item-c", Stalled: []string{"item-c", "item-d"}},
+		{Kind: KindRunDead, Subject: "r-dead", Observed: "dead run", Stalled: []string{"item-e"}},
+		{Kind: KindIdleLane, Subject: "item-f", Observed: "idle lane", Stalled: []string{"item-f"}},
+	}
+
+	// 1. Consumer repo: all 5 check kinds + closed-store emit alerts, zero defects, zero edges.
+	consumerRoot := t.TempDir()
+	consumerStore := newStore(t,
+		seedItem("item-a", "in-queue", old),
+		seedItem("item-b", "in-queue", old),
+		seedItem("item-c", "blocked", old),
+		seedItem("item-d", "blocked", old),
+		seedItem("item-e", "in-progress", old),
+		seedItem("item-f", "in-queue", old),
+	)
+	filing := Filing{Store: consumerStore, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
+	if _, err := Route(ctx, Routing{Root: consumerRoot, Filing: filing, ManagedKinds: CheckKinds}, allKinds); err != nil {
+		t.Fatal(err)
+	}
+	// Re-running deduplicates alerts.
+	if _, err := Route(ctx, Routing{Root: consumerRoot, Filing: filing, ManagedKinds: CheckKinds}, allKinds); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Route(ctx, Routing{Root: consumerRoot, Filing: filing, ManagedKinds: []string{KindClosedStore}}, []Violation{{Kind: KindClosedStore, Subject: consumerStore, Observed: "closed"}}); err != nil {
+		t.Fatal(err)
+	}
+	defects, edges := countDefectsAndEdges(t, consumerStore)
+	if defects != 0 || edges != 0 {
+		t.Fatalf("consumer repo filed %d defects and %d edges, want 0/0", defects, edges)
+	}
+	alerts, cleared := readAlerts(t, consumerStore)
+	if len(alerts) != 6 || len(cleared) != 0 {
+		t.Fatalf("consumer alerts=%d cleared=%d, want 6/0", len(alerts), len(cleared))
+	}
+	for _, a := range alerts {
+		if a.Remedy == "" {
+			t.Fatalf("alert %+v missing remedy", a)
+		}
+	}
+	// Clearing check kinds leaves closed-store alert untouched and emits 5 cleared events.
+	if _, err := Route(ctx, Routing{Root: consumerRoot, Filing: filing, ManagedKinds: CheckKinds}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, cleared = readAlerts(t, consumerStore)
+	if len(cleared) != 5 {
+		t.Fatalf("cleared = %d, want 5", len(cleared))
+	}
+
+	// 2. Tillr-source repo: worktree-missing, lock-dead-holder, blocked-cycle alert only;
+	// run-not-live and idle-lane file defects + blocked_by; closed-store does both with 0 waiters.
+	tillrRoot := makeTillrSourceRoot(t)
+	tillrStore := newStore(t,
+		seedItem("item-a", "in-queue", old),
+		seedItem("item-b", "in-queue", old),
+		seedItem("item-c", "blocked", old),
+		seedItem("item-d", "blocked", old),
+		seedItem("item-e", "in-progress", old),
+		seedItem("item-f", "in-queue", old),
+	)
+	tillrFiling := Filing{Store: tillrStore, Prefix: "defect-", Rank: "000", Seat: "build", Utility: "drain", Version: "0", Now: epoch}
+	if _, err := Route(ctx, Routing{Root: tillrRoot, Filing: tillrFiling, ManagedKinds: CheckKinds}, allKinds); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Route(ctx, Routing{Root: tillrRoot, Filing: tillrFiling, ManagedKinds: []string{KindClosedStore}}, []Violation{{Kind: KindClosedStore, Subject: tillrStore, Observed: "closed"}}); err != nil {
+		t.Fatal(err)
+	}
+	defects, edges = countDefectsAndEdges(t, tillrStore)
+	if defects != 3 || edges != 2 {
+		t.Fatalf("tillr-source defects=%d edges=%d, want 3 defects (run-not-live, idle-lane, closed-store) and 2 edges", defects, edges)
+	}
+	alerts, _ = readAlerts(t, tillrStore)
+	if len(alerts) != 4 {
+		t.Fatalf("tillr-source alerts=%d, want 4 (worktree-missing, lock-dead-holder, blocked-cycle, closed-store)", len(alerts))
+	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/candland"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
+	"github.com/mschulkind-oss/tillr-drain/internal/invariants"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
 	"github.com/mschulkind-oss/tillr-drain/internal/stagelaunch"
@@ -752,14 +753,14 @@ type Loop struct {
 	stagingLanes  map[string]int
 	// segmentEvidence is each settling run's uncommitted-work evidence as it stood before
 	// its session was last continued (segmentRepeated).
-	segmentEvidence map[string]string
-	runDurations    map[string]int64
-	sessionID       string
-	sessionMu       sync.Mutex
-	sessionStarted  int64
-	sessionNextPass int64
-	passSequence    uint64
-	previousAnswers string
+	segmentEvidence  map[string]string
+	runDurations     map[string]int64
+	sessionID        string
+	sessionMu        sync.Mutex
+	sessionStarted   int64
+	sessionNextPass  int64
+	invariantTracker invariants.Tracker
+	previousAnswers  string
 
 	sessionInitialized   bool
 	lastLoopPassAt       time.Time

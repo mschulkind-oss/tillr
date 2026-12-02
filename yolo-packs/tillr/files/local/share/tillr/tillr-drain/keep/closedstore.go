@@ -27,12 +27,13 @@ const ClosedStoreGrace = 60 * time.Second
 
 // ClosedStoreWatch observes one adopted or owned loop for a closed store.
 type ClosedStoreWatch struct {
+	Root  string
 	Store string
 	Grace time.Duration
 	Now   func() time.Time
 	// Handles answers the file paths a process holds open. Nil reads /proc/<pid>/fd.
 	Handles func(pid int) ([]string, error)
-	// File files the violation. Nil files the defect item in Store.
+	// File handles the violation. Nil routes it per D-OD8 (alert + defect in tillr-source repos).
 	File func(ctx context.Context, v invariants.Violation) error
 	// Out receives one line when a closed store is found.
 	Out interface{ Write([]byte) (int, error) }
@@ -41,7 +42,7 @@ type ClosedStoreWatch struct {
 	reported    bool
 }
 
-// Observe is called once per poll for a live loop. It files the defect item once the
+// Observe is called once per poll for a live loop. It routes the finding once the
 // loop has held no handle on the store for the grace, and never again until the store
 // is held again.
 func (w *ClosedStoreWatch) Observe(ctx context.Context, pid int) {
@@ -57,7 +58,14 @@ func (w *ClosedStoreWatch) Observe(ctx context.Context, pid int) {
 		handles = procHandles
 	}
 	paths, err := handles(pid)
-	if err != nil || holdsStore(paths, w.Store) {
+	if err != nil {
+		w.closedSince, w.reported = time.Time{}, false
+		return
+	}
+	if holdsStore(paths, w.Store) {
+		if w.reported && w.File == nil {
+			_, _, _ = invariants.SyncAlerts(ctx, w.Store, w.Root, now(), []string{invariants.KindClosedStore}, nil)
+		}
 		w.closedSince, w.reported = time.Time{}, false
 		return
 	}
@@ -96,9 +104,13 @@ func (w *ClosedStoreWatch) Observe(ctx context.Context, pid int) {
 
 func (w *ClosedStoreWatch) fileDefect(at time.Time) func(context.Context, invariants.Violation) error {
 	return func(ctx context.Context, v invariants.Violation) error {
-		_, err := invariants.File(ctx, invariants.Filing{
-			Store: w.Store, Prefix: drainmodel.DefectItemPrefix, Rank: "000", Seat: item.SeatBuild,
-			Utility: drainmodel.Utility, Version: drainmodel.Version, Now: at,
+		_, err := invariants.Route(ctx, invariants.Routing{
+			Root:         w.Root,
+			ManagedKinds: []string{invariants.KindClosedStore},
+			Filing: invariants.Filing{
+				Store: w.Store, Prefix: drainmodel.DefectItemPrefix, Rank: "000", Seat: item.SeatBuild,
+				Utility: drainmodel.Utility, Version: drainmodel.Version, Now: at,
+			},
 		}, []invariants.Violation{v})
 		return err
 	}

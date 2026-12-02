@@ -37,6 +37,8 @@ const (
 	OperatorClearedKind              = "drain.operator-hold-cleared"
 	RunningWithoutRunKind            = "drain.running-without-run"
 	RunningWithoutRunClearKind       = "drain.running-without-run-cleared"
+	InvariantAlertKind               = "drain.invariant-alert"
+	InvariantAlertClearKind          = "drain.invariant-alert-cleared"
 	WorktreeBudgetOvershootKind      = "drain.worktree-budget-overshoot"
 	WorktreeBudgetOvershootClearKind = "drain.worktree-budget-overshoot-cleared"
 	UpdateKind                       = "item.update"

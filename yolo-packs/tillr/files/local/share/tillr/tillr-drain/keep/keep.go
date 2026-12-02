@@ -1043,7 +1043,7 @@ func runForeground(root string, extra []string, lockPath string, stdout, stderr 
 		findAndRecord,
 		launch,
 		func(child *LoopChild) bool {
-			return observeLoopWatching(stopCh, child, stdout, time.Second, &ClosedStoreWatch{Store: storePathForLaunch(root, extra), Out: stdout})
+			return observeLoopWatching(stopCh, child, stdout, time.Second, &ClosedStoreWatch{Root: root, Store: storePathForLaunch(root, extra), Out: stdout})
 		},
 		waitFn,
 		nil,

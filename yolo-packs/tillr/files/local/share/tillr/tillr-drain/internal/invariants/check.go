@@ -38,12 +38,19 @@ const IdleGrace = 10 * time.Minute
 var activeStates = []string{"in-queue", "blocked", "in-progress"}
 
 // Violation is one observed breach: what kind, of what subject, the state as found, and
-// the items stalled by it.
+// the items stalled by it. Transient is true when the loop's own normal pass clears
+// the state on its next pass, so the caller waits one full pass before acting.
 type Violation struct {
-	Kind     string
-	Subject  string
-	Observed string
-	Stalled  []string
+	Kind      string
+	Subject   string
+	Observed  string
+	Stalled   []string
+	Transient bool
+}
+
+// AlertID answers the stable object identifier for alert deduplication and clearing.
+func (v Violation) AlertID() string {
+	return v.Kind + ":" + v.Subject
 }
 
 // ItemID answers the defect item for the violation: the prefix and the first twelve hex
@@ -59,10 +66,15 @@ func (v Violation) ItemID(prefix string) string {
 type Env struct {
 	// Root is the repository checkout. Owned lists the path prefixes of the worktrees
 	// the drain owns: a registered worktree outside them is not the drain's to check.
-	Root  string
-	Owned []string
-	Store string
-	Now   time.Time
+	// LaneRoot is the lane directory root (when set, unlocked missing worktrees under it
+	// whose item has ended or been removed are treated as collected-lane transients).
+	Root     string
+	LaneRoot string
+	Owned    []string
+	Store    string
+	Now      time.Time
+	// Startup is true before the first pass reaper runs, marking run-not-live as transient.
+	Startup bool
 	// Held names the items the loop holds in memory, which an idle lane does not count
 	// as ready.
 	Held map[string]bool
@@ -161,6 +173,28 @@ func checkWorktrees(ctx context.Context, env Env) ([]Violation, error) {
 	if alive == nil {
 		alive = pidAlive
 	}
+	var collected map[string]bool
+	collectedLoaded := false
+	isCollected := func(path string) bool {
+		if env.Store == "" {
+			return false
+		}
+		if env.LaneRoot != "" {
+			rel, err := filepath.Rel(env.LaneRoot, path)
+			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+				return false
+			}
+		}
+		itemID := env.ownerItem(path)
+		if itemID == "" {
+			return false
+		}
+		if !collectedLoaded {
+			collectedLoaded = true
+			collected = loadActiveItems(ctx, env.Store)
+		}
+		return collected != nil && !collected[itemID]
+	}
 	var out []Violation
 	for _, reg := range parseWorktrees(porcelain) {
 		if !env.owned(reg.path) {
@@ -172,7 +206,13 @@ func checkWorktrees(ctx context.Context, env Env) ([]Violation, error) {
 			if reg.locked {
 				state += fmt.Sprintf("; locked %q", reg.lock)
 			}
-			out = append(out, Violation{Kind: KindWorktreeMissing, Subject: reg.path, Observed: state, Stalled: stalled})
+			out = append(out, Violation{
+				Kind:      KindWorktreeMissing,
+				Subject:   reg.path,
+				Observed:  state,
+				Stalled:   stalled,
+				Transient: !reg.locked && isCollected(reg.path),
+			})
 		}
 		if !reg.locked {
 			continue
@@ -187,11 +227,54 @@ func checkWorktrees(ctx context.Context, env Env) ([]Violation, error) {
 		if reg.lock == "initializing" && env.Holders != nil {
 			holders, err := env.Holders(reg.path)
 			if err == nil && len(holders) == 0 {
-				out = append(out, Violation{Kind: KindLockDead, Subject: reg.path, Observed: `locked "initializing"; no live process holds the worktree`, Stalled: stalled})
+				out = append(out, Violation{
+					Kind:      KindLockDead,
+					Subject:   reg.path,
+					Observed:  `locked "initializing"; no live process holds the worktree`,
+					Stalled:   stalled,
+					Transient: true,
+				})
 			}
 		}
 	}
 	return out, nil
+}
+
+// loadActiveItems returns the set of items in active (non-terminal) states, or nil if
+// the store cannot be read.
+func loadActiveItems(ctx context.Context, storePath string) map[string]bool {
+	if _, err := os.Stat(storePath); err != nil {
+		return nil
+	}
+	s, err := store.OpenRead(ctx, storePath)
+	if err != nil {
+		return nil
+	}
+	defer s.Close()
+	active := map[string]bool{}
+	err = s.ReadTx(ctx, func(r *store.Reader) error {
+		if !tableExists(r, "items") {
+			active = nil
+			return nil
+		}
+		rows, err := r.Query(`SELECT item_id FROM items WHERE state IN ('in-queue','blocked','in-progress')`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			active[id] = true
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil
+	}
+	return active
 }
 
 // pidAlive reads /proc: a process that is gone, or a zombie, holds nothing.
@@ -229,7 +312,7 @@ func checkStore(ctx context.Context, env Env) ([]Violation, error) {
 		if !tableExists(r, "items") {
 			return nil
 		}
-		runs, err := deadRuns(r, env.Now)
+		runs, err := deadRuns(r, env.Now, env.Startup)
 		if err != nil {
 			return err
 		}
@@ -253,7 +336,7 @@ func checkStore(ctx context.Context, env Env) ([]Violation, error) {
 // deadRuns answers each in-progress item whose latest allocated run is neither live
 // (a lane leased to it that has not expired, a quota pause, an unsettled read-only run)
 // nor ended on record (a runs row).
-func deadRuns(r *store.Reader, now time.Time) ([]Violation, error) {
+func deadRuns(r *store.Reader, now time.Time, startup bool) ([]Violation, error) {
 	if !tableExists(r, "events") || !tableExists(r, "runs") || !tableExists(r, "lanes") {
 		return nil, nil
 	}
@@ -317,7 +400,7 @@ func deadRuns(r *store.Reader, now time.Time) ([]Violation, error) {
 		if err == nil {
 			observed = fmt.Sprintf("item %s is in-progress and waits on run %s, whose lease on lane %s expired at %s and which has no runs row", p.item, p.run, lane, time.UnixMilli(until.Int64).UTC().Format(time.RFC3339))
 		}
-		out = append(out, Violation{Kind: KindRunDead, Subject: p.run, Observed: observed, Stalled: []string{p.item}})
+		out = append(out, Violation{Kind: KindRunDead, Subject: p.run, Observed: observed, Stalled: []string{p.item}, Transient: startup})
 	}
 	return out, nil
 }

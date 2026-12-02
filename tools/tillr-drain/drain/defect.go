@@ -232,8 +232,8 @@ func (l *Loop) writeBlockedByEdge(ctx context.Context, itemID, defectID string) 
 }
 
 // checkInvariants checks the state the drain owns when it starts and when a run settles,
-// and files one deduplicated defect item per violation, with each stalled item waiting on
-// it. It repairs nothing: the state is left as found. A failure to check or to file is
+// and routes findings between deduplicated defect items and operator alerts per D-OD8.
+// It repairs nothing: the state is left as found. A failure to check or to route is
 // reported and never stops the loop, because the check observes the loop rather than
 // serving it.
 func (l *Loop) checkInvariants(ctx context.Context, when string) {
@@ -255,29 +255,42 @@ func (l *Loop) checkInvariants(ctx context.Context, when string) {
 		invariantGit = nil
 	}
 	violations, err := invariants.Check(ctx, invariants.Env{
-		Root: l.cfg.Root, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
-		Store: l.cfg.Store, Now: now, Held: held, Offered: offered,
+		Root: l.cfg.Root, LaneRoot: l.cfg.LaneRoot, Owned: []string{l.cfg.LaneRoot, filepath.Join(l.cfg.Root, ".tillr")},
+		Store: l.cfg.Store, Now: now, Startup: when == "startup", Held: held, Offered: offered,
 		Git: invariantGit, Holders: boundary.HoldersOfWorktree,
 	})
 	if err != nil {
 		l.reportf("loop: invariant check at %s could not run: %v\n", when, err)
 		return
 	}
-	filed, err := invariants.File(ctx, invariants.Filing{
-		Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
-		Utility: Utility, Version: Version, Now: now,
-		SeatMapped: func(seat string) bool {
-			p := l.currentPolicy()
-			return p == nil || len(p.SeatList(seat)) != 0
+	l.mu.Lock()
+	active := l.invariantTracker.Filter(violations)
+	l.mu.Unlock()
+	routed, err := invariants.Route(ctx, invariants.Routing{
+		Root:         l.cfg.Root,
+		ManagedKinds: invariants.CheckKinds,
+		Filing: invariants.Filing{
+			Store: l.cfg.Store, Prefix: DefectItemPrefix, Rank: TrunkFixerRank, Seat: TrunkFixerSeat,
+			Utility: Utility, Version: Version, Now: now,
+			SeatMapped: func(seat string) bool {
+				p := l.currentPolicy()
+				return p == nil || len(p.SeatList(seat)) != 0
+			},
 		},
-	}, violations)
+	}, active)
 	if err != nil {
-		l.reportf("loop: invariant defects at %s could not be filed: %v\n", when, err)
+		l.reportf("loop: invariant routing at %s failed: %v\n", when, err)
 		return
 	}
-	for _, f := range filed {
+	for _, f := range routed.Filed {
 		if f.Created || len(f.Waiting) > 0 {
 			l.reportf("loop: invariant %s violated (%s): %s; defect %s, waited on by %s\n", f.Violation.Kind, f.Violation.Subject, f.Violation.Observed, f.ItemID, strings.Join(f.Waiting, ", "))
 		}
+	}
+	for _, a := range routed.Alerted {
+		l.reportf("loop: invariant %s violated (%s): %s; alert emitted\n", a.Kind, a.Subject, a.Observed)
+	}
+	for _, c := range routed.Cleared {
+		l.reportf("loop: invariant %s cleared (%s)\n", c.Kind, c.Subject)
 	}
 }

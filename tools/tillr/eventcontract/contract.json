@@ -103,6 +103,8 @@
         "drain.heavy-progress",
         "drain.infrastructure-failure",
         "drain.inputs",
+        "drain.invariant-alert",
+        "drain.invariant-alert-cleared",
         "drain.item-already-terminal",
         "drain.item-fault",
         "drain.item-fault-cleared",

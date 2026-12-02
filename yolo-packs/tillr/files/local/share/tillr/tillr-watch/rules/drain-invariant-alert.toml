@@ -1,0 +1,27 @@
+# Persistent invariant violations that cannot be fixed by a lane worker (host, Git,
+# store, or external-tool states, closed-store restart notices, and all findings in a
+# consumer repository lacking tillr's source) emit drain.invariant-alert carrying the
+# concrete remedy command from D-OD8 (Section 5.5), and emit drain.invariant-alert-cleared
+# once the violation no longer holds. This rule is notification-only (D-TW2) and mutates
+# no store, item, or fault state.
+[[rule]]
+id = "drain-invariant-alert"
+scope = "core"
+severity = "warning"
+
+[rule.reads]
+events = ["drain.invariant-alert", "drain.invariant-alert-cleared"]
+
+[rule.when]
+group_by = "object_id"
+pattern = "predicate_match"
+match = 'event.kind == "drain.invariant-alert"'
+clear_when = 'event.kind == "drain.invariant-alert-cleared"'
+
+[rule.guidance]
+summary = "Invariant {{subject}} violated: {{event.observed}}"
+check = ["Inspect the reported state for {{event.subject}}."]
+do = ["{{event.remedy}}"]
+
+[rule.delivery]
+receiver = "foreground"
