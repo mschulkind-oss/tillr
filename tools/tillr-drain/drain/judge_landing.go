@@ -1212,7 +1212,13 @@ func (l *Loop) returnPostGateObjections(ctx context.Context, c Candidate, route 
 	}
 	c.verifyFeedback = feedback
 	c.RefusalDetail = detail
-	return l.refuse(ctx, c, result, RefusalVerifyNotDone)
+	if err := l.refuse(ctx, c, result, RefusalVerifyNotDone); err != nil {
+		return err
+	}
+	if c.LandingKind == "early" {
+		return l.handleEarlyCutGateRefusal(ctx, c, detail)
+	}
+	return nil
 }
 
 // stopPostGateForOwner stops the item under owner attention on an identical repeat,

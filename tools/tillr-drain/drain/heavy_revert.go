@@ -69,7 +69,7 @@ type revertPayload struct {
 }
 
 // landingOf is the landing row a trunk commit was made by.
-type landingOf struct{ itemID, runID string }
+type landingOf struct{ itemID, runID, kind, headSHA string }
 
 // revertLanding is HeavyRunner.Revert for the loop: it builds the inverse of landing on
 // tip, and lands it only when every condition of the ruling holds.
@@ -324,7 +324,7 @@ func (l *Loop) revertLanding(ctx context.Context, tip, landing string, checks []
 	l.recordRevertWatermarkProof(ctx, after, ids)
 	// The runner itself proves the moved trunk next: its loop re-reads the tip.
 	l.reportf("loop: reverted %s as %s; %s passes on the tip with it\n", shortSHA(landing), shortSHA(after), strings.Join(ids, ","))
-	if err := l.returnReverted(ctx, of, landing, ids); err != nil {
+	if err := l.returnReverted(ctx, of, landing, after, ids, ending.Detail); err != nil {
 		// The trunk is repaired either way; the item's return is what failed, and the
 		// operator reads why on this line.
 		l.reportf("loop: reverted %s, but item %s could not go back to its author: %v\n", shortSHA(landing), of.itemID, err)
@@ -490,7 +490,14 @@ func (l *Loop) landingRecord(ctx context.Context, sha string) (landingOf, bool, 
 			return err
 		}
 		in, args := heavy.InList(shas)
-		err = r.QueryRow(`SELECT item_id, run_id FROM landings WHERE trunk_after IN `+in+` AND result = 'landed' ORDER BY event_seq DESC LIMIT 1`, args...).Scan(&of.itemID, &of.runID)
+		var hasKind int
+		_ = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind)
+		if hasKind != 0 {
+			err = r.QueryRow(`SELECT item_id, run_id, COALESCE(kind, 'final'), COALESCE(head_sha, '') FROM landings WHERE trunk_after IN `+in+` AND result = 'landed' ORDER BY event_seq DESC LIMIT 1`, args...).Scan(&of.itemID, &of.runID, &of.kind, &of.headSHA)
+		} else {
+			of.kind = "final"
+			err = r.QueryRow(`SELECT item_id, run_id, COALESCE(head_sha, '') FROM landings WHERE trunk_after IN `+in+` AND result = 'landed' ORDER BY event_seq DESC LIMIT 1`, args...).Scan(&of.itemID, &of.runID, &of.headSHA)
+		}
 		if errors.Is(err, sql.ErrNoRows) || err != nil && strings.Contains(err.Error(), "no such table") {
 			return nil
 		}
@@ -658,7 +665,16 @@ type ItemReturnStep interface {
 }
 
 // returnReverted sends a reverted landing's item back to its worker.
-func (l *Loop) returnReverted(ctx context.Context, of landingOf, landing string, ids []string) error {
+func (l *Loop) returnReverted(ctx context.Context, of landingOf, landing, revertCommit string, ids []string, detail string) error {
+	if of.kind == "early" {
+		state, _, err := l.terminalItemState(ctx, of.itemID)
+		if err == nil && state != StateLanded {
+			if wErr := l.withdrawRevertedVerdicts(ctx); wErr != nil {
+				return wErr
+			}
+			return l.handleEarlyCutRevert(ctx, of, landing, revertCommit, ids, detail)
+		}
+	}
 	step, ok := l.cfg.Steps.(ItemReturnStep)
 	if !ok {
 		return Usagef("the configured steps cannot move a landed item back into the queue")
@@ -682,8 +698,14 @@ func (l *Loop) requiredChecks(ctx context.Context, itemID string) ([]string, map
 	var ids []string
 	selectors := map[string]string{}
 	err := l.readStore(ctx, func(r *store.Reader) error {
+		var hasKind int
+		_ = r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind)
+		finalFilter := ""
+		if hasKind != 0 {
+			finalFilter = " AND COALESCE(kind, 'final') = 'final'"
+		}
 		var after int64
-		if err := r.QueryRow(`SELECT COALESCE(MAX(event_seq), 0) FROM landings WHERE item_id = ? AND result = 'landed'`, itemID).Scan(&after); err != nil {
+		if err := r.QueryRow(`SELECT COALESCE(MAX(event_seq), 0) FROM landings WHERE item_id = ? AND result = 'landed'`+finalFilter, itemID).Scan(&after); err != nil {
 			if strings.Contains(err.Error(), "no such table") {
 				after = 0
 			} else {

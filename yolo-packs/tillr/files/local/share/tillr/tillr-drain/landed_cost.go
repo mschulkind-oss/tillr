@@ -107,7 +107,15 @@ func landedCosts(r *store.Reader, out io.Writer) error {
 	if hasCost {
 		cost = "r.usage_cost_usd"
 	}
-	q := `WITH latest AS (SELECT item_id, MAX(event_seq) seq FROM landings WHERE result='landed' GROUP BY item_id)
+	hasKind, err := columns("landings", "kind")
+	if err != nil {
+		return err
+	}
+	finalFilter := ""
+	if hasKind {
+		finalFilter = " AND COALESCE(kind, 'final') = 'final'"
+	}
+	q := `WITH latest AS (SELECT item_id, MAX(event_seq) seq FROM landings WHERE result='landed'` + finalFilter + ` GROUP BY item_id)
  SELECT i.item_id,COALESCE(NULLIF(i.seat,''),'build'),` + workflow + `,r.run_id,` + nodeID + `,` + nodeSeat + `,` + dispatchSeat + `,` + cost + `
  FROM latest l JOIN items i ON i.item_id=l.item_id
  LEFT JOIN events e ON e.seq=l.seq AND e.object_id=i.item_id

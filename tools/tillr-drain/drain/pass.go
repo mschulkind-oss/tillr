@@ -3427,6 +3427,7 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	if err := l.timePassPhase("recover_cleared_settle_faults", func() error { return l.recoverClearedSettleFaultCandidates(ctx) }); err != nil {
 		return "", err
 	}
+	l.flushPendingEarlyCutRepairs(ctx)
 	// An alert observer never stops the pass: its failure is reported and the pass goes on.
 	if err := l.timePassPhase("observe_running_without_run", func() error { return l.observeRunningWithoutRun(ctx) }); err != nil {
 		l.reportf("loop: running-without-run check failed: %v\n", err)

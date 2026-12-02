@@ -294,7 +294,15 @@ func EndedWorkRecorded(ctx context.Context, storePath, runID, ref string) (bool,
 }
 
 func LatestLandedTrunkAfter(r *store.Reader, itemID string) (string, error) {
-	rows, err := QueryEndedLaneRows(r, `SELECT trunk_after, event_seq FROM landings WHERE item_id = ? AND result = 'landed'`, itemID)
+	var hasKind int
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return "", err
+	}
+	finalFilter := ""
+	if hasKind != 0 {
+		finalFilter = " AND COALESCE(kind, 'final') = 'final'"
+	}
+	rows, err := QueryEndedLaneRows(r, `SELECT trunk_after, event_seq FROM landings WHERE item_id = ? AND result = 'landed'`+finalFilter, itemID)
 	if err != nil {
 		return "", err
 	}

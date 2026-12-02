@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/earlycut"
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
@@ -422,6 +424,23 @@ func (l *Loop) recordOwnerQuestionEmptyCut(ctx context.Context, d Decision, requ
 }
 
 func (l *Loop) handleEarlyCutConflict(ctx context.Context, d Decision, request run.Request, lane, target, branchHead, trunkTip string, conflictPaths []string) laneOutcome {
+	if d.BlockConflict != nil && d.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, d.ItemID) {
+		l.actors.QueueEarlyCutRepair(bgactors.EarlyCutRepair{
+			Kind:          bgactors.EarlyCutRepairConflict,
+			ItemID:        d.ItemID,
+			LaneID:        lane,
+			RunID:         request.RunID,
+			ConflictID:    d.ConflictID,
+			BranchHead:    branchHead,
+			TrunkTip:      trunkTip,
+			ConflictPaths: append([]string(nil), conflictPaths...),
+		})
+		return laneOutcome{}
+	}
+	return l.applyEarlyCutConflict(ctx, d, request, lane, target, branchHead, trunkTip, conflictPaths)
+}
+
+func (l *Loop) applyEarlyCutConflict(ctx context.Context, d Decision, request run.Request, lane, target, branchHead, trunkTip string, conflictPaths []string) laneOutcome {
 	var recordedHeads []string
 	if d.BlockConflict != nil {
 		if d.BlockConflict.ObjectorHeadSHA != "" {
@@ -493,10 +512,26 @@ func (l *Loop) handleEarlyCutGateRefusal(ctx context.Context, candidate Candidat
 			return nil
 		})
 	}
-	c := *candidate.BlockConflict
+	if candidate.BlockConflict.QuestionRef == "" && l.itemHasRunningWriter(ctx, candidate.ItemID) {
+		l.actors.QueueEarlyCutRepair(bgactors.EarlyCutRepair{
+			Kind:       bgactors.EarlyCutRepairGateRefusal,
+			ItemID:     candidate.ItemID,
+			LaneID:     candidate.LaneID,
+			RunID:      candidate.RunID,
+			ConflictID: candidate.BlockConflict.ConflictID,
+			BranchHead: candidate.BlockConflict.DesignBranchHeadSHA,
+			Detail:     detail,
+		})
+		return nil
+	}
+	return l.applyEarlyCutGateRefusal(ctx, candidate.ItemID, candidate.RunID, *candidate.BlockConflict, detail)
+}
+
+func (l *Loop) applyEarlyCutGateRefusal(ctx context.Context, itemID, runID string, bc item.Conflict, detail string) error {
+	c := bc
 	c.Status = "raised"
 	c.WaitingOn = "design"
-	c.DesignRunID = candidate.RunID
+	c.DesignRunID = runID
 	c.QuestionRef = ""
 	c.QuestionHead = ""
 	c.QuestionRunID = ""
@@ -584,4 +619,336 @@ func (l *Loop) settleWorkflowOwnerQuestion(ctx context.Context, d Decision, rec 
 		return true, retainedAfter(d.LaneID, outcome.stop)
 	}
 	return true, l.markExamined(ctx, d)
+}
+
+func isDesignDeliverableWorkflow(wf *Workflow) bool {
+	if wf == nil {
+		return false
+	}
+	switch wf.Name {
+	case "scouted-design", "design-from-scouts", "doc-triage":
+		return true
+	default:
+		return false
+	}
+}
+
+func (l *Loop) itemSeat(ctx context.Context, itemID string) string {
+	if l.cfg.Store == "" || itemID == "" {
+		return ""
+	}
+	var seat string
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		_ = r.QueryRow(`SELECT COALESCE(seat, '') FROM items WHERE item_id = ?`, itemID).Scan(&seat)
+		return nil
+	})
+	return seat
+}
+
+func (l *Loop) itemHasRunningWriter(ctx context.Context, itemID string) bool {
+	if l.cfg.Store == "" || itemID == "" {
+		return false
+	}
+	var running bool
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		err := r.QueryRow(`
+			SELECT EXISTS(
+				SELECT 1 FROM runs r
+				LEFT JOIN node_runs nr ON nr.run_id = r.run_id
+				WHERE r.item_id = ?
+				  AND r.state NOT IN (?, ?, ?)
+				  AND COALESCE(nr.seat, '') NOT IN ('scout', 'review')
+			)`, itemID, run.StateExited, run.StateFailedToStart, run.StateTimedOut).Scan(&running)
+		if err != nil && strings.Contains(err.Error(), "no such table") {
+			return nil
+		}
+		return err
+	})
+	return running
+}
+
+func (l *Loop) latestItemConflict(ctx context.Context, itemID string) (item.Conflict, bool) {
+	if l.cfg.Store == "" || itemID == "" {
+		return item.Conflict{}, false
+	}
+	var c item.Conflict
+	var found bool
+	_ = l.readStore(ctx, func(r *store.Reader) error {
+		var raw []byte
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_type = 'item' AND object_id = ? ORDER BY seq DESC LIMIT 1`, item.ConflictKind, itemID).Scan(&raw); err != nil {
+			return nil
+		}
+		if err := json.Unmarshal(raw, &c); err == nil {
+			found = true
+		}
+		return nil
+	})
+	return c, found
+}
+
+func (l *Loop) queueAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequest) {
+	if l.nonLanding || l.cfg.Root == "" || req.BranchHead == "" || req.TriggerBase == "" || req.BranchHead == req.TriggerBase {
+		return
+	}
+	target := l.laneTarget(req.LaneID)
+	if target == "" {
+		return
+	}
+	def, err := l.readDefinition(ctx)
+	if err != nil {
+		l.reportf("loop: early cut %s: reading definition: %v\n", req.ItemID, err)
+		return
+	}
+	sel, err := earlycut.SelectPaths(ctx, target, def, req.TriggerBase, req.BranchHead, nil)
+	if err != nil {
+		l.reportf("loop: early cut %s: selecting paths: %v\n", req.ItemID, err)
+		return
+	}
+	if sel.Outcome != earlycut.OutcomeSelected || len(sel.Paths) == 0 {
+		return
+	}
+	req.Paths = sel.Paths
+	if l.actors.EnqueueEarlyCut(req) {
+		go l.runAsyncEarlyCutLoop(ctx, req)
+	}
+}
+
+func (l *Loop) runAsyncEarlyCutLoop(ctx context.Context, req bgactors.EarlyCutRequest) {
+	defer l.actors.FinishEarlyCut(req.ItemID)
+	for {
+		l.executeAsyncEarlyCut(ctx, req)
+		next, ok := l.actors.NextEarlyCut(req.ItemID)
+		if !ok {
+			return
+		}
+		req = next
+	}
+}
+
+func (l *Loop) executeAsyncEarlyCut(ctx context.Context, req bgactors.EarlyCutRequest) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := l.checkItemTerminal(ctx, req.ItemID, "early-cut"); err != nil {
+		return
+	}
+	target := l.laneTarget(req.LaneID)
+	repo := l.cfg.Root
+	if repo == "" {
+		repo = target
+	}
+	def, err := l.readDefinition(ctx)
+	if err != nil {
+		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
+		return
+	}
+	branchHead := req.BranchHead
+	if latest, ok := l.latestItemConflict(ctx, req.ItemID); ok && latest.DesignBranchHeadSHA != "" {
+		branchHead = latest.DesignBranchHeadSHA
+	}
+	lastTakeIn := req.LastTakeIn
+	if lastTakeIn == "" {
+		lastTakeIn = l.settleBase(req.LaneID, req.TriggerBase)
+	}
+	if err := l.ensureCommitInRoot(ctx, target, lastTakeIn); err != nil {
+		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
+		return
+	}
+	if err := l.ensureCommitInRoot(ctx, target, branchHead); err != nil {
+		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
+		return
+	}
+	trunkTip, err := l.revParse(ctx, repo, l.trunkRef())
+	if err != nil {
+		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
+		return
+	}
+	cutRes, err := earlycut.BuildCut(ctx, repo, def, lastTakeIn, branchHead, trunkTip, req.Paths, "docs: cut design answer for "+req.ItemID)
+	if err != nil {
+		l.reportf("loop: early cut %s: %v\n", req.ItemID, err)
+		return
+	}
+	switch cutRes.Outcome {
+	case earlycut.OutcomeEmpty:
+		return
+	case earlycut.OutcomeConflict:
+		bc := l.earlyCutConflictSnapshot(ctx, req, branchHead, lastTakeIn, "", trunkTip)
+		_ = l.handleEarlyCutConflict(ctx, Decision{ItemID: req.ItemID, LaneID: req.LaneID, ConflictID: bc.ConflictID, BlockConflict: bc}, run.Request{RunID: req.DesignRunID, ItemID: req.ItemID, LaneID: req.LaneID}, req.LaneID, target, branchHead, trunkTip, cutRes.ConflictPaths)
+		return
+	case earlycut.OutcomeCut:
+		cutWT, err := l.prepareCutWorktree(ctx, req.LaneID, cutRes.Commit)
+		if err != nil {
+			l.reportf("loop: early cut %s: prepare worktree: %v\n", req.ItemID, err)
+			return
+		}
+		defer l.cleanupCutWorktree(ctx, req.LaneID)
+		bc := l.earlyCutConflictSnapshot(ctx, req, branchHead, lastTakeIn, cutRes.Commit, trunkTip)
+		cutCand := Candidate{
+			ItemID:        req.ItemID,
+			LaneID:        req.LaneID,
+			RunID:         req.DesignRunID,
+			TickID:        req.TickID,
+			Worktree:      cutWT,
+			BaseSHA:       trunkTip,
+			HeadSHA:       cutRes.Commit,
+			LandingKind:   "early",
+			Request:       &run.Request{RunID: req.DesignRunID, ItemID: req.ItemID, LaneID: req.LaneID},
+			Seat:          "design",
+			BlockConflict: bc,
+		}
+		var result LoopResult
+		_, _, verifyErr := l.verify(ctx, &cutCand, &result, nil)
+		if verifyErr != nil && asItemTerminal(verifyErr) == nil && !errors.Is(verifyErr, context.Canceled) {
+			l.reportf("loop: early cut %s: %v\n", req.ItemID, verifyErr)
+		}
+		l.actors.SignalPass()
+	}
+}
+
+func (l *Loop) earlyCutConflictSnapshot(ctx context.Context, req bgactors.EarlyCutRequest, branchHead, lastTakeIn, cutSHA, trunkTip string) *item.Conflict {
+	var bc item.Conflict
+	if existing, ok := l.latestItemConflict(ctx, req.ItemID); ok {
+		bc = existing
+	} else {
+		conflictID := req.ConflictID
+		if conflictID == "" {
+			conflictID = "early-cut-" + req.DesignRunID
+		}
+		bc = item.Conflict{
+			ConflictID: conflictID,
+			ItemID:     req.ItemID,
+			RunID:      req.DesignRunID,
+		}
+	}
+	bc.DesignRunID = req.DesignRunID
+	bc.DesignBranchHeadSHA = branchHead
+	bc.LastTakeInSHA = lastTakeIn
+	bc.CutSHA = cutSHA
+	bc.CutTrunkSHA = trunkTip
+	return &bc
+}
+
+func (l *Loop) handleEarlyCutRevert(ctx context.Context, of landingOf, landing, revertCommit string, ids []string, detail string) error {
+	var pulledPaths []string
+	if l.cfg.Root != "" && landing != "" {
+		if out, err := l.git(ctx, l.cfg.Root, "diff-tree", "--no-commit-id", "--name-only", "-r", landing+"^.."+landing); err == nil {
+			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+				if p := strings.TrimSpace(line); p != "" {
+					pulledPaths = append(pulledPaths, p)
+				}
+			}
+		}
+	}
+	branchHead := ""
+	conflictID := ""
+	if c, ok := l.latestItemConflict(ctx, of.itemID); ok {
+		branchHead = c.DesignBranchHeadSHA
+		conflictID = c.ConflictID
+	}
+	lane := ""
+	if l.cfg.Store != "" && of.runID != "" {
+		_ = l.readStore(ctx, func(r *store.Reader) error {
+			_ = r.QueryRow(`SELECT COALESCE(lane_id, '') FROM runs WHERE run_id = ?`, of.runID).Scan(&lane)
+			return nil
+		})
+	}
+	if lane == "" {
+		lane = of.itemID
+	}
+	repair := bgactors.EarlyCutRepair{
+		Kind:         bgactors.EarlyCutRepairRevert,
+		ItemID:       of.itemID,
+		LaneID:       lane,
+		RunID:        of.runID,
+		ConflictID:   conflictID,
+		BranchHead:   branchHead,
+		PulledPaths:  pulledPaths,
+		RevertCommit: revertCommit,
+		RevertedSHA:  landing,
+		Detail:       detail,
+	}
+	if l.itemHasRunningWriter(ctx, of.itemID) {
+		l.actors.QueueEarlyCutRepair(repair)
+		return nil
+	}
+	return l.applyEarlyCutRevertRepair(ctx, repair)
+}
+
+func (l *Loop) applyEarlyCutRevertRepair(ctx context.Context, repair bgactors.EarlyCutRepair) error {
+	target := l.laneTarget(repair.LaneID)
+	if target != "" && repair.BranchHead != "" && len(repair.PulledPaths) > 0 {
+		if _, err := os.Stat(target); err == nil {
+			_ = l.ensureCommitInTarget(ctx, target, repair.BranchHead)
+			if err := earlycut.RestoreRevertedDocuments(ctx, target, repair.BranchHead, repair.PulledPaths); err != nil {
+				l.reportf("loop: restore reverted documents for %s from %s: %v\n", repair.ItemID, shortSHA(repair.BranchHead), err)
+			}
+		}
+	}
+	c, ok := l.latestItemConflict(ctx, repair.ItemID)
+	if !ok {
+		conflictID := repair.ConflictID
+		if conflictID == "" {
+			conflictID = "early-cut-revert-" + repair.RunID
+		}
+		c = item.Conflict{
+			ConflictID: conflictID,
+			ItemID:     repair.ItemID,
+			RunID:      repair.RunID,
+		}
+	}
+	c.Status = "raised"
+	c.WaitingOn = "design"
+	c.DesignRunID = repair.RunID
+	if repair.BranchHead != "" {
+		c.DesignBranchHeadSHA = repair.BranchHead
+	}
+	c.QuestionRef = ""
+	c.QuestionHead = ""
+	c.QuestionRunID = ""
+	c.Text += fmt.Sprintf("\n\nEarly landing %s was reverted by %s.\n%s\nRestored pulled documents from %s via RestoreRevertedDocuments: %s.\nFix the documents on the item branch before cutting again.",
+		shortSHA(repair.RevertedSHA), shortSHA(repair.RevertCommit), repair.Detail, shortSHA(repair.BranchHead), strings.Join(repair.PulledPaths, ", "))
+	return l.saveBlockConflict(ctx, c)
+}
+
+func (l *Loop) flushPendingEarlyCutRepairs(ctx context.Context) {
+	for _, itemID := range l.actors.ItemsWithEarlyCutRepairs() {
+		if l.itemHasRunningWriter(ctx, itemID) {
+			continue
+		}
+		_, ended, err := l.terminalItemState(ctx, itemID)
+		if err == nil && ended {
+			l.actors.DrainEarlyCutRepairs(itemID)
+			continue
+		}
+		repairs := l.actors.DrainEarlyCutRepairs(itemID)
+		for _, r := range repairs {
+			switch r.Kind {
+			case bgactors.EarlyCutRepairGateRefusal:
+				c, ok := l.latestItemConflict(ctx, r.ItemID)
+				if !ok {
+					c = item.Conflict{ConflictID: r.ConflictID, ItemID: r.ItemID, RunID: r.RunID, DesignBranchHeadSHA: r.BranchHead}
+				}
+				if err := l.applyEarlyCutGateRefusal(ctx, r.ItemID, r.RunID, c, r.Detail); err != nil {
+					l.reportf("loop: flush early cut gate refusal %s: %v\n", r.ItemID, err)
+				}
+			case bgactors.EarlyCutRepairConflict:
+				c, ok := l.latestItemConflict(ctx, r.ItemID)
+				if !ok {
+					c = item.Conflict{ConflictID: r.ConflictID, ItemID: r.ItemID, RunID: r.RunID, DesignBranchHeadSHA: r.BranchHead}
+				}
+				d := Decision{ItemID: r.ItemID, LaneID: r.LaneID, ConflictID: c.ConflictID, BlockConflict: &c}
+				res := l.applyEarlyCutConflict(ctx, d, run.Request{RunID: r.RunID, ItemID: r.ItemID, LaneID: r.LaneID}, r.LaneID, l.laneTarget(r.LaneID), r.BranchHead, r.TrunkTip, r.ConflictPaths)
+				if res.err != nil {
+					l.reportf("loop: flush early cut conflict %s: %v\n", r.ItemID, res.err)
+				}
+			case bgactors.EarlyCutRepairRevert:
+				if err := l.applyEarlyCutRevertRepair(ctx, r); err != nil {
+					l.reportf("loop: flush early cut revert %s: %v\n", r.ItemID, err)
+				}
+			}
+		}
+		if len(repairs) > 0 {
+			l.actors.SignalPass()
+		}
+	}
 }

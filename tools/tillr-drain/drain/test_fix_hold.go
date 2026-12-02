@@ -760,8 +760,16 @@ func sentenceDirectlyFixesTest(sentence, testName string) bool {
 // landedBlockerSHA answers the trunk_after commit of a landed blocker item when
 // recorded in landings, or "" if none is recorded.
 func landedBlockerSHA(r *store.Reader, blockerID string) (string, error) {
+	var hasKind int
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('landings') WHERE name = 'kind')`).Scan(&hasKind); err != nil {
+		return "", err
+	}
+	finalFilter := ""
+	if hasKind != 0 {
+		finalFilter = " AND COALESCE(kind, 'final') = 'final'"
+	}
 	var sha string
-	err := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE item_id = ? AND result = 'landed' ORDER BY rowid DESC LIMIT 1`, blockerID).Scan(&sha)
+	err := r.QueryRow(`SELECT COALESCE(trunk_after, '') FROM landings WHERE item_id = ? AND result = 'landed'`+finalFilter+` ORDER BY rowid DESC LIMIT 1`, blockerID).Scan(&sha)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

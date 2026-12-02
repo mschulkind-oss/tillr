@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
 	"github.com/mschulkind-oss/tillr-drain/internal/boundary"
 	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/joinmerge"
@@ -1461,6 +1462,19 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 	path := filepath.Join(dir, "node-report.md")
 	if err := os.WriteFile(path, report, 0644); err != nil {
 		return true, err
+	}
+	if !l.nonLanding && d.BlockConflict == nil && stage.Kind == "agent" && stage.Seat == "design" && !isDesignDeliverableWorkflow(d.Workflow) && head != "" && nodeBase != "" && head != nodeBase {
+		if l.itemSeat(ctx, d.ItemID) != "design" {
+			l.queueAsyncEarlyCut(ctx, bgactors.EarlyCutRequest{
+				ItemID:      d.ItemID,
+				LaneID:      d.LaneID,
+				RunID:       rec.RunID,
+				BranchHead:  head,
+				LastTakeIn:  l.settleBase(d.LaneID, base),
+				TriggerBase: nodeBase,
+				DesignRunID: rec.RunID,
+			})
+		}
 	}
 	return true, l.advanceNode(ctx, d, base, path)
 }

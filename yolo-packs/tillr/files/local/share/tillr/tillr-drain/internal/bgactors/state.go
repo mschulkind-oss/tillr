@@ -75,6 +75,8 @@ type State struct {
 	DocsGen  atomic.Int64
 	TrunkGen atomic.Int64
 	GCGen    atomic.Int64
+
+	EarlyCuts EarlyCutCoordinator
 }
 
 // Ensure initializes the pass wake channel and every actor slot's wake channel.

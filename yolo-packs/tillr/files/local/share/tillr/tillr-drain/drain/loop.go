@@ -1277,6 +1277,7 @@ func (l *Loop) Run(ctx context.Context) (result LoopResult, err error) {
 		}
 		l.heavyWG.Wait()
 		l.triageWG.Wait()
+		l.actors.WaitEarlyCuts()
 		l.releaseTriageReceiver()
 	}()
 	// The result is written on every way out, including the failing one: a loop that stopped
@@ -4009,6 +4010,9 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 				return laneOutcome{err: err}
 			}
 		}
+		if candidate.BlockConflict == nil && candidate.LandingKind != "early" {
+			l.actors.CancelPendingEarlyCut(candidate.ItemID)
+		}
 		if err := appendJudgmentThen(ctx, l.cfg.Store, candidateReadyKind, "run", request.RunID, candidate, at, func(tx *store.Tx) error {
 			tx.Notify(notify.TopicAgentSlotFreed, candidate.ItemID, candidate.RunID)
 			return nil
@@ -4650,9 +4654,21 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, err
 			}
 			l.reportf("loop: recorded branch design answer for %s (%s)\n", candidate.ItemID, shortSHA(candidate.HeadSHA))
+			l.queueAsyncEarlyCut(ctx, bgactors.EarlyCutRequest{
+				ItemID:      candidate.ItemID,
+				LaneID:      candidate.LaneID,
+				RunID:       candidate.RunID,
+				TickID:      candidate.TickID,
+				BranchHead:  candidate.HeadSHA,
+				LastTakeIn:  candidate.BlockConflict.LastTakeInSHA,
+				TriggerBase: candidate.BlockConflict.ObjectorHeadSHA,
+				ConflictID:  candidate.BlockConflict.ConflictID,
+				DesignRunID: candidate.RunID,
+			})
 			return "", true, nil
 		}
 		if candidate.BlockConflict == nil && candidate.LandingKind != "early" {
+			l.actors.CancelPendingEarlyCut(candidate.ItemID)
 			var accepted bool
 			candidate, accepted, err = l.judgeCandidate(ctx, candidate, result)
 			if err != nil || !accepted {
