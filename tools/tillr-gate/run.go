@@ -116,11 +116,12 @@ const TreeOverrunKeep = "keep"
 
 // RunOptions supplies observation sources. Nil uses the real clock and CPU sampler.
 type RunOptions struct {
-	watchdog       *watchSources
-	measureLanding bool
-	Context        context.Context
-	ProveDisabled  []string
-	disabledChecks map[string]bool
+	watchdog         *watchSources
+	measureLanding   bool
+	profileCollector *slownessProfileCollector
+	Context          context.Context
+	ProveDisabled    []string
+	disabledChecks   map[string]bool
 }
 
 // Carrying at a budget would drop a working check's judgment. Refuse it explicitly.
@@ -409,6 +410,7 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				defer wg.Done()
 				check.watchdog = options.watchdog
 				check.measureLanding = options.measureLanding
+				check.profileCollector = options.profileCollector
 				if options.Context != nil {
 					sources := realWatchSources()
 					if check.watchdog != nil {
@@ -597,6 +599,16 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 			cmd.Env = append(cmd.Env, goAffectedEvidenceEnv+"="+affectedPath)
 		}
 	}
+	var checkProfilePath string
+	if check.profileCollector != nil {
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, checkProfileEnv+"=")
+		})
+		if checkProfilePath = goBuildEvidencePath(logDir); checkProfilePath != "" {
+			defer os.Remove(checkProfilePath)
+			cmd.Env = append(cmd.Env, checkProfileEnv+"="+checkProfilePath)
+		}
+	}
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -647,6 +659,11 @@ func runCheckWithPriorFail(check PlanCheck, root, logDir string, index int, prio
 	}
 	if affectedPath != "" {
 		outcome.GoAffected = readGoAffectedEvidence(affectedPath)
+	}
+	if checkProfilePath != "" {
+		if cp, ok := readCheckProfileSidecar(checkProfilePath); ok {
+			check.profileCollector.Set(check.CheckID, cp)
+		}
 	}
 	var exitCodePtr *int
 	processErr := false
@@ -769,7 +786,7 @@ func budgetNotes(verdict VerdictPayload) []string {
 // starts its own gate must not inherit the parent's timing or output paths.
 func privateCheckEnv(name string) bool {
 	switch name {
-	case "TILLR_ORDINARY_GATE_TIMING", "TILLR_FAST_TREE_TIMING", "TILLR_GATE_SPANS_OUT", "TILLR_FAST_VERDICT_OUT":
+	case "TILLR_ORDINARY_GATE_TIMING", "TILLR_FAST_TREE_TIMING", "TILLR_GATE_SPANS_OUT", "TILLR_FAST_VERDICT_OUT", gateProfileOutEnv, checkProfileEnv:
 		return true
 	}
 	return false

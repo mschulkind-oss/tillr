@@ -385,6 +385,12 @@ func RunCLI(args []string) int {
 	} else {
 		_ = os.Unsetenv(EvidenceOutEnv)
 	}
+	if profOut := os.Getenv(ProfileOutEnv); profOut != "" {
+		_ = os.Unsetenv(ProfileOutEnv)
+		opts.ProfileOut = profOut
+	} else {
+		_ = os.Unsetenv(ProfileOutEnv)
+	}
 	disableOut := strings.TrimSpace(os.Getenv(DisableFailedOutEnv))
 	_ = os.Unsetenv(DisableFailedOutEnv)
 	envProgOut := os.Getenv(ProgressOutEnv)

@@ -25,6 +25,7 @@ import (
 	"github.com/mschulkind-oss/tillr/buildstamp"
 	"github.com/mschulkind-oss/tillr/checkresult"
 	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 func main() {
@@ -193,6 +194,7 @@ func runFace(args []string) int {
 	inputPath := flags.String("input", "", "the gate.plan record to run (required)")
 	worktree := flags.String("worktree", "", "the worktree to run the plan in (required)")
 	outputPath := flags.String("output", "", "where to write the gate.verdict record (default: stdout)")
+	profileOut := flags.String("profile-out", "", "where to write gate.slowness-profile.json (default: alongside --output, or $TILLR_GATE_PROFILE_OUT)")
 	logDir := flags.String("logs", "", "where to write each check's log (default: <verdict_id>.logs beside the output)")
 	gateProgram := flags.String("gate", "", "a gate program to run instead of the plan's checks, e.g. tools/tillr-gate/change-gate.py")
 	gateTimeout := flags.Duration("gate-timeout", 30*time.Minute, "reporting target for the --gate program; only sampled stalls kill it (0 disables target reporting)")
@@ -210,6 +212,7 @@ func runFace(args []string) int {
 		return record.ExitUsage
 	}
 	options.ProveDisabled = proveDisabled
+	options.profileCollector = newSlownessProfileCollector()
 	if *inputPath == "" {
 		fmt.Fprintln(os.Stderr, "tillr-gate run: --input is required")
 		return record.ExitUsage
@@ -253,9 +256,11 @@ func runFace(args []string) int {
 	} else {
 		envelope, runErr = RunWith(plan, *worktree, logs, options)
 	}
+	var verdict VerdictPayload
+	hasVerdict := false
 	if envelope.Kind != "" {
-		var verdict VerdictPayload
 		if err := json.Unmarshal(envelope.Payload, &verdict); err == nil {
+			hasVerdict = true
 			writeRunSummary(os.Stderr, verdict)
 		}
 	}
@@ -263,6 +268,28 @@ func runFace(args []string) int {
 		// The face refused the plan outright: no verdict exists to write.
 		fmt.Fprintf(os.Stderr, "tillr-gate run: %v\n", runErr)
 		return exitCode(runErr)
+	}
+	profileOutPath := strings.TrimSpace(*profileOut)
+	if profileOutPath == "" {
+		profileOutPath = strings.TrimSpace(os.Getenv(gateProfileOutEnv))
+	}
+	if profileOutPath == "" && *outputPath != "" {
+		profileOutPath = filepath.Join(filepath.Dir(*outputPath), "gate.slowness-profile.json")
+	}
+	if hasVerdict && profileOutPath != "" {
+		policy, _, perr := ReadTestBudgetsPolicy(*worktree)
+		if perr != nil {
+			fmt.Fprintf(os.Stderr, "tillr-gate run: warning: reading test_budgets policy: %v\n", perr)
+			policy = testbudgets.Policy{}
+		}
+		runID := envelope.CorrelationID
+		if runID == "" {
+			runID = os.Getenv("TILLR_RUN_ID")
+		}
+		profile := BuildSlownessProfile(verdict, runID, policy, options.profileCollector, time.Now().UTC())
+		if werr := writeSlownessProfileAtomic(profileOutPath, profile); werr != nil {
+			fmt.Fprintf(os.Stderr, "tillr-gate run: warning: writing slowness profile %s: %v\n", profileOutPath, werr)
+		}
 	}
 	body, err := encodeVerdictRecord(envelope)
 	if err != nil {

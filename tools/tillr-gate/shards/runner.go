@@ -316,6 +316,7 @@ func writeEvidenceSafe(evidenceOut string, payload any) {
 type RunOptions struct {
 	ShardTimeout float64
 	EvidenceOut  string
+	ProfileOut   string
 	// CacheCounts, when set, receives the cached run's package and group hit counts.
 	CacheCounts      *CacheCounts
 	ProgressFile     string
@@ -837,6 +838,9 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 		}
 	}
 	if listErr != nil {
+		if opts.ProfileOut != "" {
+			writeProfileSafe(opts.ProfileOut, BuildCheckProfile(nil, BuildsProfile{}, 1))
+		}
 		return nil, listErr
 	}
 
@@ -973,6 +977,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 	}()
 
 	var events []TestEvent
+	var batches []ShardEventBatch
 	type indexedErr struct {
 		index int
 		text  string
@@ -985,6 +990,7 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 			var se *ShardError
 			if errors.As(res.err, &se) {
 				events = append(events, se.Events...)
+				batches = append(batches, ShardEventBatch{ShardIndex: jobs[res.jobIndex].index, Cached: false, Events: se.Events})
 				shardErrors = append(shardErrors, indexedErr{index: res.jobIndex, text: se.Message})
 				if progress != nil && !se.TimedOut {
 					j := jobs[res.jobIndex]
@@ -995,11 +1001,18 @@ func RunUncached(module string, count int, durations map[string]map[string]float
 			}
 		} else {
 			events = append(events, res.events...)
+			batches = append(batches, ShardEventBatch{ShardIndex: jobs[res.jobIndex].index, Cached: false, Events: res.events})
 			if progress != nil {
 				j := jobs[res.jobIndex]
 				progress.RecordShard(fmt.Sprintf("%s shard %d", j.pkg, j.index))
 			}
 		}
+	}
+	if opts.ProfileOut != "" {
+		writeProfileSafe(opts.ProfileOut, BuildCheckProfile(batches, BuildsProfile{
+			GoBuildInvocations: len(testNumbers),
+			UncachedPackages:   len(testNumbers),
+		}, 1))
 	}
 	if len(shardErrors) > 0 {
 		sort.Slice(shardErrors, func(i, j int) bool { return shardErrors[i].index < shardErrors[j].index })

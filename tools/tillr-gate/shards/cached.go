@@ -493,6 +493,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 
 	var events []TestEvent
 	groupResults := make(map[string][]string)
+	var batches []ShardEventBatch
 	type indexedErr struct {
 		index int
 		text  string
@@ -506,7 +507,9 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			var se *ShardError
 			if errors.As(res.err, &se) {
 				events = append(events, se.Events...)
-				groupResults[res.ip] = append(groupResults[res.ip], ClassifyGroupCache(se.Events))
+				status := ClassifyGroupCache(se.Events)
+				batches = append(batches, ShardEventBatch{ShardIndex: res.shardIdx, Cached: status == "hit", Events: se.Events})
+				groupResults[res.ip] = append(groupResults[res.ip], status)
 				shardErrors = append(shardErrors, indexedErr{index: res.jobIndex, text: se.Message})
 				if progress != nil && !se.TimedOut {
 					progress.RecordShard(fmt.Sprintf("%s shard %d", res.ip, res.shardIdx))
@@ -516,6 +519,7 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			}
 		} else {
 			events = append(events, res.events...)
+			batches = append(batches, ShardEventBatch{ShardIndex: res.shardIdx, Cached: res.groupCache == "hit", Events: res.events})
 			if opts.UncachedEvents != nil && res.groupCache != "hit" {
 				*opts.UncachedEvents = append(*opts.UncachedEvents, res.events...)
 			}
@@ -552,6 +556,13 @@ func RunCached(module string, count int, durations map[string]map[string]float64
 			"mode":     "cached-shards",
 			"packages": finalPackages,
 		})
+	}
+	if opts.ProfileOut != "" {
+		writeProfileSafe(opts.ProfileOut, BuildCheckProfile(batches, BuildsProfile{
+			GoBuildInvocations: counts.Groups,
+			CachedPackages:     counts.Hit,
+			UncachedPackages:   counts.Partial + counts.Miss,
+		}, 1))
 	}
 
 	if len(shardErrors) > 0 {

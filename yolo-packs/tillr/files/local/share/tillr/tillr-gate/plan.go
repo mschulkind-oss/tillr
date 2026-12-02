@@ -69,8 +69,9 @@ type PlanCheck struct {
 	Forced          string            `json:"forced"`
 
 	// Observation sources are supplied by the runner, never serialized in a plan.
-	watchdog       *watchSources
-	measureLanding bool
+	watchdog         *watchSources
+	measureLanding   bool
+	profileCollector *slownessProfileCollector
 }
 
 // PlanInProcess is one in-process check the plan owes: a check the gate runs as its own

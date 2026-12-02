@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/mschulkind-oss/tillr-gate/internal/profile"
 	"github.com/mschulkind-oss/tillr-gate/internal/userenv"
 	"io"
 	"math"
@@ -368,10 +369,12 @@ func FormatFailureSummary(failedPackages []FailedPackage) string {
 
 // PackageTestResult holds parsed `go test -json` summary for one package.
 type PackageTestResult struct {
-	ElapsedMS   int64
-	Cached      bool
-	Passed      *bool
-	FailedTests []string
+	ElapsedMS       int64
+	Cached          bool
+	Passed          *bool
+	FailedTests     []string
+	Tests           []profile.TestProfileEntry
+	PauseEventsSeen int
 }
 
 const (
@@ -379,6 +382,8 @@ const (
 	goTestActionPass   = "pass"
 	goTestActionFail   = "fail"
 	goTestActionSkip   = "skip"
+	goTestActionPause  = "pause"
+	goTestActionCont   = "cont"
 )
 
 // ParseGoTestJSON parses `go test -json` output into per-package results and readable failure text.
@@ -399,6 +404,9 @@ func ParseGoTestJSON(stdout string) (map[string]PackageTestResult, string) {
 	testHeaders := make(map[testKey]string)
 	testBodies := make(map[testKey][]string)
 	var testKeyOrder []testKey
+	sawParallel := make(map[testKey]bool)
+	completedTests := make(map[string]map[string]profile.TestProfileEntry)
+	testOrder := make(map[string][]string)
 
 	getOrCreate := func(pkg string) *pkgState {
 		st, ok := results[pkg]
@@ -457,11 +465,30 @@ func ParseGoTestJSON(stdout string) (map[string]PackageTestResult, string) {
 						testBodies[key] = append(testBodies[key], outChunk)
 					}
 				}
+			case goTestActionPause:
+				st.rec.PauseEventsSeen++
+				sawParallel[key] = true
+			case goTestActionCont:
+				sawParallel[key] = true
 			case goTestActionFail:
 				st.failed = append(st.failed, testName)
 				dur := "0.00s"
+				var elapsedMS int64
 				if elapsed, ok := ev["Elapsed"].(float64); ok {
 					dur = fmt.Sprintf("%.2fs", elapsed)
+					elapsedMS = int64(math.Round(elapsed * 1000.0))
+				}
+				if completedTests[pkg] == nil {
+					completedTests[pkg] = make(map[string]profile.TestProfileEntry)
+				}
+				if _, seen := completedTests[pkg][testName]; !seen {
+					testOrder[pkg] = append(testOrder[pkg], testName)
+				}
+				completedTests[pkg][testName] = profile.TestProfileEntry{
+					Package:   pkg,
+					Test:      testName,
+					ElapsedMS: elapsedMS,
+					Parallel:  sawParallel[key],
 				}
 				header, ok := testHeaders[key]
 				if !ok {
@@ -475,6 +502,22 @@ func ParseGoTestJSON(stdout string) (map[string]PackageTestResult, string) {
 					delete(testBodies, key)
 				}
 			case goTestActionPass, goTestActionSkip:
+				var elapsedMS int64
+				if elapsed, ok := ev["Elapsed"].(float64); ok {
+					elapsedMS = int64(math.Round(elapsed * 1000.0))
+				}
+				if completedTests[pkg] == nil {
+					completedTests[pkg] = make(map[string]profile.TestProfileEntry)
+				}
+				if _, seen := completedTests[pkg][testName]; !seen {
+					testOrder[pkg] = append(testOrder[pkg], testName)
+				}
+				completedTests[pkg][testName] = profile.TestProfileEntry{
+					Package:   pkg,
+					Test:      testName,
+					ElapsedMS: elapsedMS,
+					Parallel:  sawParallel[key],
+				}
 				delete(testHeaders, key)
 				delete(testBodies, key)
 			}
@@ -541,6 +584,14 @@ func ParseGoTestJSON(stdout string) (map[string]PackageTestResult, string) {
 					delete(testBodies, key)
 				}
 			}
+		}
+		for _, name := range testOrder[pkg] {
+			entry := completedTests[pkg][name]
+			entry.Cached = st.rec.Cached
+			if sawParallel[testKey{pkg: pkg, test: name}] {
+				entry.Parallel = true
+			}
+			st.rec.Tests = append(st.rec.Tests, entry)
 		}
 		outMap[pkg] = st.rec
 		textChunks = append(textChunks, st.chunks...)
@@ -640,9 +691,38 @@ func WriteEvidenceAtomic(evPath string, evidence *Evidence) {
 	}
 }
 
+// WriteProfileAtomic writes CheckProfile JSON atomically to profilePath, logging errors to stderr.
+func WriteProfileAtomic(profilePath string, p profile.CheckProfile) {
+	if profilePath == "" {
+		return
+	}
+	dir := filepath.Dir(profilePath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		fmt.Fprintf(os.Stderr, "go-affected: could not write profile: %v\n", err)
+		return
+	}
+	base := filepath.Base(profilePath)
+	tmpPath := filepath.Join(dir, fmt.Sprintf(".%s.tmp.%d", base, os.Getpid()))
+	raw, err := json.Marshal(p)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "go-affected: could not write profile: %v\n", err)
+		return
+	}
+	raw = append(raw, '\n')
+	if err := os.WriteFile(tmpPath, raw, 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "go-affected: could not write profile: %v\n", err)
+		return
+	}
+	if err := os.Rename(tmpPath, profilePath); err != nil {
+		_ = os.Remove(tmpPath)
+		fmt.Fprintf(os.Stderr, "go-affected: could not write profile: %v\n", err)
+	}
+}
+
 // RunOptions configures RunSelectedTests.
 type RunOptions struct {
 	EvidencePath    string
+	ProfilePath     string
 	ProgressStream  io.Writer
 	DisableProgress bool
 	Graph           *Graph
@@ -676,6 +756,13 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 			_ = SavePackageVerdictsAtomic(opts.VerdictsOut, &PackageVerdicts{
 				Schema:   1,
 				Packages: map[string]PackageVerdictEntry{},
+			})
+		}
+		if opts.ProfilePath != "" {
+			WriteProfileAtomic(opts.ProfilePath, profile.CheckProfile{
+				TopTests:    []profile.TestProfileEntry{},
+				Parallelism: profile.ParallelismProfile{RunnerParallelLimit: 1},
+				Builds:      profile.BuildsProfile{TestSubprocessBuilds: []profile.TestSubprocessBuild{}},
 			})
 		}
 		return 0, "go-affected: no affected tillr Go test packages\n", initialEvidence, nil
@@ -763,6 +850,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		hasPattern bool
 		skip       string
 		scratchKey string
+		shard      *int
 	}
 
 	var invocations []invocation
@@ -914,6 +1002,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 						escaped[i] = regexp.QuoteMeta(t)
 					}
 					pattern := "^(" + strings.Join(escaped, "|") + ")$"
+					idxCopy := shardIdx
 					invocations = append(invocations, invocation{
 						module:     item.Module,
 						items:      []SelectedPackage{item},
@@ -922,6 +1011,7 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 						hasPattern: true,
 						skip:       subSkip,
 						scratchKey: fmt.Sprintf("%s#shard-%d", item.ImportPath, shardIdx),
+						shard:      &idxCopy,
 					})
 				}
 			} else {
@@ -1275,6 +1365,56 @@ func RunSelectedTests(root string, selection *Selection, opts RunOptions) (int, 
 		Packages:    packagesEvidence,
 	}
 	WriteEvidenceAtomic(opts.EvidencePath, evidence)
+	if opts.ProfilePath != "" {
+		allTests := []profile.TestProfileEntry{}
+		pauseEventsSeen := 0
+		parallelTests := 0
+		for i, inv := range invocations {
+			for _, rec := range results[i].parsed {
+				pauseEventsSeen += rec.PauseEventsSeen
+				for _, t := range rec.Tests {
+					if inv.shard != nil {
+						s := *inv.shard
+						t.Shard = &s
+					}
+					if t.Parallel {
+						parallelTests++
+					}
+					allTests = append(allTests, t)
+				}
+			}
+		}
+		sort.Slice(allTests, func(i, j int) bool {
+			if allTests[i].ElapsedMS != allTests[j].ElapsedMS {
+				return allTests[i].ElapsedMS > allTests[j].ElapsedMS
+			}
+			if allTests[i].Package != allTests[j].Package {
+				return allTests[i].Package < allTests[j].Package
+			}
+			return allTests[i].Test < allTests[j].Test
+		})
+		totalTests := len(allTests)
+		serialTests := totalTests - parallelTests
+		if serialTests < 0 {
+			serialTests = 0
+		}
+		WriteProfileAtomic(opts.ProfilePath, profile.CheckProfile{
+			TopTests: allTests,
+			Parallelism: profile.ParallelismProfile{
+				TotalTests:          totalTests,
+				ParallelTests:       parallelTests,
+				SerialTests:         serialTests,
+				PauseEventsSeen:     pauseEventsSeen,
+				RunnerParallelLimit: 1,
+			},
+			Builds: profile.BuildsProfile{
+				GoBuildInvocations:   len(invocations),
+				CachedPackages:       cachedCount,
+				UncachedPackages:     len(selected) - cachedCount,
+				TestSubprocessBuilds: []profile.TestSubprocessBuild{},
+			},
+		})
+	}
 
 	reusedNote := ""
 	if len(reusedIPs) > 0 {

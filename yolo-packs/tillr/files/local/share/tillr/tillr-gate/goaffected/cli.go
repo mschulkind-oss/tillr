@@ -35,6 +35,7 @@ func Run(args []string) int {
 	dropModules := make(map[string]bool)
 	selectOnly := false
 	evidenceOut := ""
+	profileOut := ""
 	verdictsInFlag := ""
 	verdictsOutFlag := ""
 	edgeDigestPkg := ""
@@ -123,6 +124,13 @@ func Run(args []string) int {
 				return 2
 			}
 			evidenceOut = v
+		case "--profile-out":
+			v, ok := nextVal()
+			if !ok {
+				fmt.Fprintln(os.Stderr, "go-affected: --profile-out requires a value")
+				return 2
+			}
+			profileOut = v
 		case "--verdicts-in":
 			v, ok := nextVal()
 			if !ok {
@@ -251,8 +259,13 @@ func Run(args []string) int {
 	if evPath == "" {
 		evPath = os.Getenv("TILLR_GO_AFFECTED_EVIDENCE_OUT")
 	}
+	profPath := profileOut
+	if profPath == "" {
+		profPath = os.Getenv("TILLR_GATE_CHECK_PROFILE_OUT")
+	}
 	rc, output, _, err := RunSelectedTests(root, selection, RunOptions{
 		EvidencePath: evPath,
+		ProfilePath:  profPath,
 		Graph:        graph,
 		VerdictsIn:   verdictsIn,
 		VerdictsOut:  verdictsOut,
