@@ -1,8 +1,8 @@
 ---
 title: "A landing is a suspended tool call: the worker offers a commit and hears back only when it has something to fix"
 status: accepted
-stage: DECIDED
-updated: 2026-11-30
+stage: BUILT
+updated: 2026-12-02
 tags:
   - tillr
   - landing
@@ -12,7 +12,7 @@ tags:
   - native
   - design
 summary: "A worker ends its run by calling one tool, land. The commit on its branch at that moment is the offer. The harness ends the process with the call unanswered; the gate, the judge and the lander work without it; and a refusal, a conflict or a later revert comes back as that call's result in the same session. A landing that holds never wakes the session. Decides the contract, the record, the pi mechanism (replay of the unanswered call), the Claude Code mechanism (PreToolUse deferral and promptless resume), the native Go adapter's in-process parking and tool_result replay, post-landing item directory retention until proven (OQ-LC1), the footer form for harnesses that cannot suspend, and the build order."
-next: "Close cancelled task item-tillr-landing-call-post-landing-worktree-retention on sync and promote tillr-landing-call.md and tillr-landing-call-plan.md to BUILT once owner review of D-LC1 to D-LC11 and D-LC13 settles."
+next: "All four code tasks in tillr-landing-call-plan.md are built and OQ-LC1 is settled; no question is open. The owner may review or overturn any of the designer's decisions D-LC1 to D-LC11 and D-LC13, and this design is ready to graduate to docs/reference/."
 depends-on:
   - landing-principles.md
   - tillr-vocabulary.md
@@ -20,7 +20,7 @@ depends-on:
 
 # A landing is a suspended tool call: the worker offers a commit and hears back only when it has something to fix
 
-**Status:** Accepted (`2026-11-30`, verified against `3d2b1dbcba41`). Built on pi, Claude Code and the `native` Go adapter: the `land`, `obstacle` and `no_change` tools, the call record, holding a landed call open (`call.landed`) until `refs/tillr/green` proves it (`proven`) or a revert answers it (`reverted`), the answer chooser, `tool-result` delivery (including `conflict` and `reverted` answers on the worker's own branch in `6079c019` and `c9455679`), session-compaction guarding while a call is open or answered (`10302089`), `tillr-view` open-call state and counts (`2bd05bd3`), capability detection, and item-owned worktrees kept idle until proven unless evicted at the count or disk cap (`ended_item_lane.go`, `worktree_collect.go`, settled by owner ruling **A** on [`OQ-LC1`](#OQ-LC1)). In [the companion plan](./tillr-landing-call-plan.md), the four code tasks have landed and `post-landing-worktree-retention` is marked cancelled by [`OQ-LC1`](#OQ-LC1) (`2026-11-30`). `D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review (the owner may overturn any of them); `D-LC12` implements the owner's 2026-11-20 ruling on Claude Code, and [`OQ-LC1`](#OQ-LC1) records the owner's 2026-11-30 ruling on post-landing worktree retention.
+**Status:** Built (`2026-12-02`, verified against `df35b7da94ec`). Built on pi, Claude Code and the `native` Go adapter: the `land`, `obstacle` and `no_change` tools, the call record, holding a landed call open (`call.landed`) until `refs/tillr/green` proves it (`proven`) or a revert answers it (`reverted`), the answer chooser, `tool-result` delivery (including `conflict` and `reverted` answers on the worker's own branch in `6079c019` and `c9455679`), session-compaction guarding while a call is open or answered (`10302089`), `tillr-view` open-call state and counts (`2bd05bd3`), capability detection, and item-owned worktrees kept idle until proven unless evicted at the count or disk cap (`ended_item_lane.go`, `worktree_collect.go`, settled by owner ruling **A** on [`OQ-LC1`](#OQ-LC1)). In [the companion plan](./tillr-landing-call-plan.md), the four code tasks have landed and `post-landing-worktree-retention` is marked cancelled by [`OQ-LC1`](#OQ-LC1) (`2026-11-30`). `D-LC1` to `D-LC11` and `D-LC13` are the designer's decisions and await the owner's review (the owner may overturn any of them); `D-LC12` implements the owner's 2026-11-20 ruling on Claude Code, and [`OQ-LC1`](#OQ-LC1) records the owner's 2026-11-30 ruling on post-landing worktree retention.
 
 > **In short.** The worker's last act is a tool call, and the call is the whole of what it knows about landing. tillr answers it only when the worker has something to fix, as the result of that same call in that same session; a change that lands and holds costs no further turn.
 
@@ -317,7 +317,7 @@ sequenceDiagram
 | The model asks for `land` and other tools in one message | The other calls run and their results are saved; only `land` is left unanswered. The offer is the head `execute()` read |
 | The parked process does not exit | The adapter's exit bound applies (120 seconds, then a signal); the offer file still decides the ending |
 
-**tillr never compacts a session that has an open or answered call** (`D-LC10`, designer's decision). Compaction, where the session's size calls for it, happens after delivery. Today `ensureDesignerCompaction` (`tools/tillr-drain/drain/designer_compaction.go`) compacts long designer comment-reply sessions between turns without checking `call.*` and worker sessions have no drain-driven compaction pass; the explicit `call.*` guard remains unbuilt ([Section 10.1](#101-what-remains-to-build)).
+**tillr never compacts a session that has an open or answered call** (`D-LC10`, designer's decision). Compaction, where the session's size calls for it, happens after delivery. `ensureDesignerCompaction` (`tools/tillr-drain/drain/designer_compaction.go`) queries `storelog.SessionHoldsCall` (`tools/tillr-drain/internal/storelog/events.go`) before compacting and skips any session holding an open or answered `call.*` record (`10302089`), while worker sessions have no drain-driven compaction pass ([Section 10.1](#101-what-remains-to-build)).
 
 ### 6.4 The keep-going extension and the settled-session rule
 

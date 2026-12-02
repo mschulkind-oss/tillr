@@ -1,8 +1,8 @@
 ---
 title: "A landing is a suspended tool call — implementation plan"
 status: accepted
-stage: DECIDED
-updated: 2026-11-30
+stage: BUILT
+updated: 2026-12-02
 planning-actions: none
 depends-on:
   - tillr-landing-call.md
@@ -12,8 +12,8 @@ summary: "Companion implementation plan for tillr-landing-call.md against HEAD 3
 # A landing is a suspended tool call — implementation plan
 
 **Design:** [`tillr-landing-call.md`](./tillr-landing-call.md)
-**Design stamped at:** `7f09a28518e0b73887e7766ff5f189a2ac5f4405`
-**Tree stamped at:** `3d2b1dbcba41d33d48f566814a148b3fd76ce929`
+**Design stamped at:** `c2c111017d8a0c5d52a8598042ed24a44f6b4fb9`
+**Tree stamped at:** `df35b7da94ec79c91f134608e9217033573ff6d1`
 
 ## Ground truth on the tree
 
