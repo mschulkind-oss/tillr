@@ -548,7 +548,8 @@ Fifth by rule 3: the item model is the substrate of sections 6 and 7.
   [`OQ-DDQ4`](../design/tillr-document-dependencies-and-question-blockers.md#OQ-DDQ4).
 
 - **Removing the design workflow's upfront `open` step**
-  ([design](../design/design-workflow-open-step.md)). Settled under designer's decision
+  ([design](../design/design-workflow-open-step.md),
+  [build plan](../design/design-workflow-open-step-plan.md)). Settled under designer's decision
   [`D-DWO1`](../design/design-workflow-open-step.md#D-DWO1) from an operator request (which the
   owner may overturn via existing [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1)), routing
   the follow-up build to

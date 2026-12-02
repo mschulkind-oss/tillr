@@ -2,15 +2,15 @@
 title: "Removing the design workflow's upfront open step"
 status: accepted
 stage: DECIDED
-updated: 2026-12-01
+updated: 2026-12-02
 tags:
   - tillr
   - drain
   - design
   - workflows
   - scouts
-summary: "Measures the scouted-design@v1 open step against the store on 2026-12-01 (0 of 96 runs produced a proposal in the primary window; 3 of 110 overall; 1,198 minutes and $124.48 spent), confirms that write reuses zero session context from open (0 of 68 pairs shared a session ID; write receives only open's narrative node-report.md via workflowProposalOnlyPredecessors when no proposal is written), decides as D-DWO1 to remove open from the default design request workflow rather than tightening it, and names Task rs4 in tillr-designer-scouts-plan.md (and its standalone fast-track slice) as the follow-up build item once the owner rules OQ-RD1."
-next: "Rule OQ-RD1 in tillr-designer-scouts.md, then build Task rs4 in tillr-designer-scouts-plan.md (or the standalone slice switching default design requests from scouted-design@v1 to single-worker@v1)."
+summary: "Measures the scouted-design@v1 open step against the store on 2026-12-01 (0 of 96 runs produced a proposal in the primary window; 3 of 110 overall; 1,198 minutes and $124.48 spent), confirms that write reuses zero session context from open (0 of 68 pairs shared a session ID; write receives only open's narrative node-report.md via workflowProposalOnlyPredecessors when no proposal is written), decides as D-DWO1 to remove open from the default design request workflow rather than tightening it, and routes the build to Task rs4 in tillr-designer-scouts-plan.md (now waiting only on OQ-RD1 after rs1–rs3 shipped) with close-out tracked in design-workflow-open-step-plan.md."
+next: "Rule OQ-RD1 in tillr-designer-scouts.md, then build Task rs4 in tillr-designer-scouts-plan.md and settle this doc via Task dwo1 in design-workflow-open-step-plan.md."
 depends-on:
   - ./tillr-designer-scouts.md
   - ./tillr-designer-scouts.md#OQ-RD1
@@ -23,7 +23,7 @@ vantage:
 
 # Removing the design workflow's upfront `open` step
 
-**Status:** 2026-12-01. Nothing specified here is built at `2dc82b3127f0`. Decision [`D-DWO1`](#D-DWO1) in the [Decision Ledger](#decision-ledger) is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn it via [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+**Status:** 2026-12-02. Nothing specified here is built at `2127d3a570d1` (`RequestDefaultWorkflow["design"]` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go) is still `"scouted-design@v1"`). Prerequisite Tasks `rs1`–`rs3` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) are now built on `HEAD` (`6237e76a`, `f998e4cf`, `a29ecca3`), leaving [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology) waiting only on [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1). Decision [`D-DWO1`](#D-DWO1) in the [Decision Ledger](#decision-ledger) is **the designer's decision (from an operator request), not an owner ruling**, and the owner may overturn it via [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) ([decision provenance review](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 > **In short.** The `open` step of [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json) exists solely to emit an optional `graph.proposal` that fans out scouts, yet it emitted one in only 3 of 110 runs (0 of 96 in the primary measured window) while `write` reuses none of `open`'s session context. Removing `open` from the default design workflow eliminates 100% of that cold-start tax instead of paying a smaller tax on every item.
 
@@ -37,7 +37,7 @@ vantage:
 
 **Needs your ruling:** None filed here — the owner's product-direction choice between removing `open` (Option A) and keeping it (Option B) is already tracked as [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) in [`tillr-designer-scouts.md`](./tillr-designer-scouts.md); designer decision [`D-DWO1`](#D-DWO1) may be overturned by the owner there.
 
-**Reads with:** [`tillr-designer-scouts.md`](./tillr-designer-scouts.md) (owns [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) and the in-session Tier-1 scout split), [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) (owns [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)), and [`tillr-item-graphs.md`](../reference/tillr-item-graphs.md) (documents `scouted-design@v1`, `design-from-scouts@v1`, and `RequestDefaultWorkflow`).
+**Reads with:** [`design-workflow-open-step-plan.md`](./design-workflow-open-step-plan.md) (companion implementation plan holding close-out Task `dwo1` behind `item-tillr-designer-scouts-rs4` and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1)), [`tillr-designer-scouts.md`](./tillr-designer-scouts.md) (owns [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) and the in-session Tier-1 scout split), [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) (owns [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)), and [`tillr-item-graphs.md`](../reference/tillr-item-graphs.md) (documents `scouted-design@v1`, `design-from-scouts@v1`, and `RequestDefaultWorkflow`).
 
 ---
 
@@ -88,7 +88,7 @@ In short, `write` **never** reuses `open`'s session context or prompt cache. In 
 
 | Option | Behavior | Cost on every design item | Trade-offs | Verdict |
 | :--- | :--- | :--- | :--- | :--- |
-| **A. Remove `open` from the default design workflow** | `RequestDefaultWorkflow["design"]` changes from `scouted-design@v1` to `single-worker@v1`. Every new design request starts directly in one warm writing `design` session that can launch read-only `scout` subagents on demand once `rs2` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) ships. | Zero upfront cold-start overhead; zero extra drain-pass round-trip. | Eliminates 100% of the 1,198-minute / $124.48 `open` tax; keeps framing, reading, scout dispatch, and drafting in one warm session; aligns with Option A of [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1). | **Chosen ([`D-DWO1`](#D-DWO1)).** |
+| **A. Remove `open` from the default design workflow** | `RequestDefaultWorkflow["design"]` changes from `scouted-design@v1` to `single-worker@v1`. Every new design request starts directly in one warm writing `design` session that can launch read-only `scout` subagents on demand (Tier-1 scouts and authoring skills from `rs2` in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md) are already built in `f998e4cf`). | Zero upfront cold-start overhead; zero extra drain-pass round-trip. | Eliminates 100% of the 1,198-minute / $124.48 `open` tax; keeps framing, reading, scout dispatch, and drafting in one warm session; aligns with Option A of [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1). | **Chosen ([`D-DWO1`](#D-DWO1)).** |
 | **B. Keep `open`, tightened to produce `proposal` or exit at once** | Keep `scouted-design@v1` as default, add a hard turn/time limit or terse prompt on `open` so it either writes `proposal` or exits immediately. | One cold session start + brief load + drain pass on 100% of items (even the 13 fast runs on 2026-12-01 averaged 1.51 minutes and $0.27 each, still proposing nothing 10 of 13 times). | Still splits every item into two cold sessions (`0` session reuse); still forces scout decomposition before drafting reveals real unknowns; adds a turn/time cap that conflicts with `R1` of [`tillr-graph-is-the-path.md`](./tillr-graph-is-the-path.md). | **Rejected.** |
 
 ### 3.2 Specification and boundaries
@@ -108,8 +108,8 @@ Under [`D-DWO1`](#D-DWO1) (**designer's decision; the owner may overturn via [`O
 
 Because the owner's topology ruling already lives in [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) and the build plan already tracks this exact slice, no duplicate question is filed here:
 
-1. **Primary build item:** **[Task `rs4`: Apply the ruled design-workflow session topology](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)** in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md), released as soon as the owner rules [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) (`A`), after `rs2` and `rs3` wire Tier-1 in-session scouts and authoring skills.
-2. **Standalone fast-track build item (if the owner wants to stop the `open` spend before `rs2`/`rs3` finish):** **"Switch default `design` requests from `scouted-design@v1` to `single-worker@v1`"** — a single-commit change updating `RequestDefaultWorkflow["design"]` in [`tools/tillr-item/item/request.go`](../../tools/tillr-item/item/request.go), the `tillr-item` flag help/README/tests, [`tools/tillr-drain/README.md`](../../tools/tillr-drain/README.md), [`docs/reference/tillr-item-graphs.md`](../reference/tillr-item-graphs.md), and [`yolo-packs/tillr/skills/tillr-designs/SKILL.md`](../../yolo-packs/tillr/skills/tillr-designs/SKILL.md), followed by `just pack-sync`, while keeping [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and `workflowProposalOnlyPredecessors` intact.
+1. **Primary build item:** **[Task `rs4`: Apply the ruled design-workflow session topology](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology)** (`item-tillr-designer-scouts-rs4`) in [`tillr-designer-scouts-plan.md`](./tillr-designer-scouts-plan.md). Because Tasks `rs2` (`f998e4cf`) and `rs3` (`a29ecca3`) are now built on `HEAD`, `Task rs4` waits only on the owner's ruling on [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1).
+2. **Close-out task:** **[Task `dwo1`](./design-workflow-open-step-plan.md#task-dwo1-verify-shipped-design-workflow-default-after-task-rs4-and-settle-the-open-step-design)** in [`design-workflow-open-step-plan.md`](./design-workflow-open-step-plan.md) waits on `item-tillr-designer-scouts-rs4` and [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1), avoiding a duplicate build item while holding this design cleanly on `question-open` until [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1) is ruled and `Task rs4` lands.
 
 ---
 
@@ -117,4 +117,4 @@ Because the owner's topology ruling already lives in [`OQ-RD1`](./tillr-designer
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
-| <a id="D-DWO1"></a>`D-DWO1` | **Designer's decision from an operator request; the owner may overturn this via [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1).** Remove the upfront `open` step from the default `design`-seat request workflow by changing `RequestDefaultWorkflow["design"]` from `scouted-design@v1` to `single-worker@v1`, keeping [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and `workflowProposalOnlyPredecessors` intact for in-flight and opt-in graphs. | 2026-12-01, designer | [Section 3](#3-decision-remove-open-from-the-default-design-workflow-d-dwo1), [Section 4](#4-follow-up-build-item) | No (build item: [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology) or its standalone default-switch slice) |
+| <a id="D-DWO1"></a>`D-DWO1` | **Designer's decision from an operator request; the owner may overturn this via [`OQ-RD1`](./tillr-designer-scouts.md#OQ-RD1).** Remove the upfront `open` step from the default `design`-seat request workflow by changing `RequestDefaultWorkflow["design"]` from `scouted-design@v1` to `single-worker@v1`, keeping [`scouted-design@v1.json`](../../config/tillr/workflows/scouted-design@v1.json), [`design-from-scouts@v1.json`](../../config/tillr/workflows/design-from-scouts@v1.json), and `workflowProposalOnlyPredecessors` intact for in-flight and opt-in graphs. | 2026-12-01, designer | [Section 3](#3-decision-remove-open-from-the-default-design-workflow-d-dwo1), [Section 4](#4-follow-up-build-item) | No (build item: [Task `rs4`](./tillr-designer-scouts-plan.md#task-rs4-apply-the-ruled-design-workflow-session-topology); close-out: [Task `dwo1`](./design-workflow-open-step-plan.md#task-dwo1-verify-shipped-design-workflow-default-after-task-rs4-and-settle-the-open-step-design)) |
