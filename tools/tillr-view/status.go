@@ -29,12 +29,13 @@ import (
 type statusPayload struct {
 	Alarms []alarms.Alarm `json:"alarms,omitempty"`
 
-	Heavy       *heavy.HeavyStatus `json:"heavy,omitempty"`
-	HeavyFault  string             `json:"heavy_fault,omitempty"`
-	GeneratedAt time.Time          `json:"generated_at"`
-	Snapshot    snapshot           `json:"snapshot"`
-	Subject     *record.Subject    `json:"subject,omitempty"`
-	Found       *bool              `json:"found,omitempty"`
+	Heavy         *heavy.HeavyStatus  `json:"heavy,omitempty"`
+	HeavyFault    string              `json:"heavy_fault,omitempty"`
+	DisabledTests []disabledTestEntry `json:"disabled_tests,omitempty"`
+	GeneratedAt   time.Time           `json:"generated_at"`
+	Snapshot      snapshot            `json:"snapshot"`
+	Subject       *record.Subject     `json:"subject,omitempty"`
+	Found         *bool               `json:"found,omitempty"`
 	// Sync residue is the last whole writing sync's persisted observation, never a
 	// fresh document scan. Null counts mean no observation, not zero residue.
 	UnsharedOpen       *int     `json:"unshared_open"`

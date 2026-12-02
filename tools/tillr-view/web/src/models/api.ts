@@ -12,6 +12,7 @@ import type {
   DesignsData,
   ExchangesData,
   GateData,
+  DisabledTestsData,
   ItemData,
   LaneRow,
   LandingRow,
@@ -125,6 +126,7 @@ export const fetchRunningWork = (signal?: AbortSignal) =>
 
 export const fetchLandings = (signal?: AbortSignal) => read<LandingsData>("/api/v1/landings", signal);
 export const fetchLanding = (id: string, signal?: AbortSignal) => read<LandingRow>(`/api/v1/landings/${encodeURIComponent(id)}`, signal);
+export const fetchDisabledTests = (signal?: AbortSignal) => read<DisabledTestsData>("/api/v1/disabled-tests", signal);
 
 export const fetchWaiting = async (signal?: AbortSignal) => {
   const answer = await read<{ rows: WaitingRow[]; document_index?: DocumentIndexStatus; source?: WhySource; designs_waiting?: WaitingRow[] }>("/api/v1/why", signal);

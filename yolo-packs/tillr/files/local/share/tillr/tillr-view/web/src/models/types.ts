@@ -70,6 +70,18 @@ export interface LandingRow {
 
 export interface LandingsData { rows: LandingRow[]; }
 
+export interface DisabledTestEntry {
+  selector: string;
+  source: string;
+  failed_on?: string;
+  first_line?: string;
+  listed_at: string | null;
+  age_ms: number | null;
+  covering_item: string | null;
+}
+
+export interface DisabledTestsData { entries: DisabledTestEntry[]; }
+
 export interface ApiEnvelope<T> {
   snapshot: ServerSnapshot;
   data: T;

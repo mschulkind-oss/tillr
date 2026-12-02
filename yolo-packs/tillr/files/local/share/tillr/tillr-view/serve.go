@@ -429,6 +429,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/waiting", s.vantage.prefetch(s.get(s.waitingPayload)))
 	mux.HandleFunc("GET /api/v1/passes", arrival(s.get(s.passesPayload)))
 	mux.HandleFunc("GET /api/v1/landings", s.get(s.landingsPayload))
+	mux.HandleFunc("GET /api/v1/disabled-tests", s.get(s.disabledTestsPayload))
 	mux.HandleFunc("GET /api/v1/lanes", arrival(s.get(s.lanesPayload)))
 	mux.HandleFunc("GET /api/v1/running-work", arrival(s.get(s.runningWorkRoutePayload)))
 	mux.HandleFunc("GET /api/v1/landings/{id}", s.get(s.landingsPayload))

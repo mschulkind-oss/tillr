@@ -203,6 +203,9 @@ func statusFaceFormat(args []string, asText *bool) (record.Envelope, int) {
 				payload.HandActions[strconv.Itoa(int(kind))] = n
 			}
 			payload.Alarms, err = readAlarms(r, *root, *policy, now)
+			if err == nil && subject == nil {
+				payload.DisabledTests = readDisabledTests(context.Background(), r, *root, now)
+			}
 			if err == nil && subject == nil && lands {
 				payload.Push = readPushSummary(context.Background(), r, *root)
 			}

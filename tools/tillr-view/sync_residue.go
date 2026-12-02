@@ -134,6 +134,24 @@ func statusText(p statusPayload) string {
 			}
 		}
 	}
+	if len(p.DisabledTests) > 0 {
+		fmt.Fprintf(&b, "disabled tests: %d\n", len(p.DisabledTests))
+		for _, d := range p.DisabledTests {
+			covering := "uncovered"
+			if d.CoveringItem != nil && *d.CoveringItem != "" {
+				covering = *d.CoveringItem
+			}
+			age := "age=unknown"
+			if d.AgeMS != nil {
+				age = "age=" + (time.Duration(*d.AgeMS) * time.Millisecond).Round(time.Second).String()
+			}
+			failedOn := ""
+			if d.FailedOn != "" {
+				failedOn = " failed_on=" + d.FailedOn
+			}
+			fmt.Fprintf(&b, "  %s (%s%s, %s) -> %s\n", d.Selector, d.Source, failedOn, age, covering)
+		}
+	}
 	if p.UnsharedOpen == nil || p.StaleDocBlocks == nil || p.SyncedAt == "" {
 		b.WriteString("no sync has been recorded\n")
 	} else {

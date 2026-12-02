@@ -1,7 +1,7 @@
 import { useScreenRoute } from "../models/route";
 import { useQuery } from "@tanstack/react-query";
-import { fetchLanding, fetchLandings } from "../models/api";
-import type { LandingRow } from "../models/types";
+import { fetchDisabledTests, fetchLanding, fetchLandings } from "../models/api";
+import type { DisabledTestEntry, LandingRow } from "../models/types";
 import { FALLBACK_POLL_MS, queryKeys } from "../models/queries";
 import { RefusalState, refusalCode } from "./RefusalState";
 
@@ -41,17 +41,30 @@ export function TrunkView({ route, paused, live }: { route: string; paused: bool
   // socket invalidates the ledger; without it, the open screen polls.
   const history = useQuery({ queryKey: queryKeys.landings(), queryFn: ({ signal }) => fetchLandings(signal), enabled: id === null, refetchInterval: paused || live ? false : FALLBACK_POLL_MS, retry: false, refetchOnWindowFocus: false });
   const detail = useQuery({ queryKey: queryKeys.landing(id ?? ""), queryFn: ({ signal }) => fetchLanding(id as string, signal), enabled: id !== null, refetchInterval: paused || live ? false : FALLBACK_POLL_MS, retry: false, refetchOnWindowFocus: false });
+  const disabledQuery = useQuery({ queryKey: queryKeys.disabledTests(), queryFn: ({ signal }) => fetchDisabledTests(signal), enabled: id === null && !commit, refetchInterval: paused || live ? false : FALLBACK_POLL_MS, retry: false, refetchOnWindowFocus: false });
   const query = id === null ? history : detail;
   const rows = history.data?.data.rows ?? [];
+  const disabledEntries: DisabledTestEntry[] = disabledQuery.data?.data.entries ?? [];
   const shown = commit ? rows.filter(row => row.red_sha === commit || row.trunk_before === commit || row.trunk_after === commit) : rows;
   return <main className="trunk" aria-label={id ? "Landing detail" : "Trunk"}>
     <div className="trunk__head">
       <h2>{id ? `Landing ${id}` : commit ? `Trunk commit ${commit}` : "Trunk"}</h2>
       <a href="/">Back to the board</a>
       {id || commit ? <a href="/trunk">All landings</a> : null}
-      <button className="btn" type="button" onClick={() => void query.refetch()}>Refresh</button>
+      <button className="btn" type="button" onClick={() => { void query.refetch(); if (id === null && !commit) void disabledQuery.refetch(); }}>Refresh</button>
     </div>
     {query.error ? <RefusalState code={refusalCode(query.error)} message={query.error.message} sentences={{}} onRetry={() => void query.refetch()} /> : query.isPending ? <p role="status">Reading landings…</p> : id ? <LandingFacts row={detail.data!.data} /> : <>
+      {!commit ? <section className="trunk__disabled" aria-label="Disabled tests">
+        <h3>Disabled tests ({disabledEntries.length})</h3>
+        {disabledQuery.error ? <p role="status">Could not read disabled tests: {disabledQuery.error.message}</p> : disabledEntries.length === 0 ? <p>No disabled tests.</p> : <ul className="trunk__disabled-list">{disabledEntries.map(entry => <li key={entry.selector}>
+          <code>{entry.selector}</code> · {entry.source}
+          {entry.failed_on ? <> · failed on <code>{entry.failed_on}</code></> : null}
+          {entry.listed_at ? <> · listed {entry.listed_at}</> : <> · age unrecorded</>}
+          {" · "}
+          {entry.covering_item ? <a href={itemLink(entry.covering_item)}>{entry.covering_item}</a> : <span>uncovered</span>}
+          {entry.first_line ? <p><code>{entry.first_line}</code></p> : null}
+        </li>)}</ul>}
+      </section> : null}
       <p>Newest first. Clocks come from recorded events; gaps have no inferred time.</p>
       {commit ? <p>Recorded relationships for this commit. To inspect its Git contents: <code>git show {commit}</code></p> : null}
       {shown.length === 0 ? <p>{commit ? "No recorded relationships for this commit." : "No landings recorded."}</p> : null}

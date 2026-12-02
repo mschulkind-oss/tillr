@@ -64,6 +64,7 @@ export const queryKeys = {
   waiting: (): readonly unknown[] => ["waiting"],
   landings: (): readonly unknown[] => ["landings"],
   landing: (id: string): readonly unknown[] => ["landings", id],
+  disabledTests: (): readonly unknown[] => ["disabled-tests"],
   /** The board's question list, read on its own route: the index behind it walks the tree,
    * so it is not part of a snapshot that the live channel refreshes per event. */
   questions: (): readonly unknown[] => ["questions"],
