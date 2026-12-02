@@ -467,3 +467,154 @@ depends-on:
 		t.Fatalf("companion task %s state = %q, want in-queue (created=%v)", taskID, got, report.Created)
 	}
 }
+
+func TestSyncMirrorsBuiltDesignToGraduationAndIsIdempotent(t *testing.T) {
+	s := syncStore(t)
+	rawIndex := `{
+		"index": {
+			"config": {
+				"stages": {"SKETCH": "open", "DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done", "GRADUATED": "done"}
+			},
+			"documents": [
+				{"path": "docs/design/routed-built.md", "status": "accepted", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/routed-built-plan.md", "status": "accepted", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/unrouted-built.md", "status": "accepted", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/already-graduated.md", "status": "accepted", "stage": "GRADUATED", "questions": []},
+				{"path": "docs/reference/existing-ref.md", "status": "accepted", "stage": "CURRENT", "questions": []}
+			]
+		}
+	}`
+	idx := vantage.ParseIndex([]byte(rawIndex), "built-grad-fixture")
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [Routed Built](design/routed-built.md)\n- [Graduated](design/already-graduated.md)\n"),
+		doc("docs/design/routed-built.md", "---\ntitle: \"Routed Built\"\nstage: BUILT\n---\n# Routed Built\n"),
+		doc("docs/design/routed-built-plan.md", "---\nstage: BUILT\nplanning-actions: none\n---\n# Plan\n"),
+		doc("docs/design/unrouted-built.md", "---\ntitle: \"Unrouted Built\"\nstage: BUILT\n---\n# Unrouted Built\n"),
+		doc("docs/design/already-graduated.md", "---\ntitle: \"Already Graduated\"\nstage: GRADUATED\n---\n# Already Graduated\n"),
+		doc("docs/reference/existing-ref.md", "---\ntitle: \"Existing Ref\"\nstage: CURRENT\n---\n# Existing Ref\n"),
+	}
+
+	r1 := syncWithIndex(t, s, &idx, syncAt, docs...)
+	if len(r1.Created) != 2 {
+		t.Fatalf("created = %v, want 2 graduation items", r1.Created)
+	}
+	for _, want := range []struct {
+		id, target, title string
+	}{
+		{"item-graduate-design-routed-built", "docs/design/routed-built.md", "Graduate Routed Built"},
+		{"item-graduate-design-unrouted-built", "docs/design/unrouted-built.md", "Graduate Unrouted Built"},
+	} {
+		var state, seat, rank, designDoc, bodyRef, title string
+		if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+			return rd.QueryRow(`SELECT state, seat, rank, design_doc, body_ref, title FROM items WHERE item_id=?`, want.id).
+				Scan(&state, &seat, &rank, &designDoc, &bodyRef, &title)
+		}); err != nil {
+			t.Fatalf("reading %s: %v", want.id, err)
+		}
+		if state != "in-queue" || seat != "design" || rank == "" || designDoc != want.target || bodyRef != want.target || title != want.title {
+			t.Fatalf("%s row = state=%q seat=%q rank=%q design_doc=%q body_ref=%q title=%q", want.id, state, seat, rank, designDoc, bodyRef, title)
+		}
+		crit := column(t, s, `SELECT text FROM item_criteria WHERE item_id=? AND criterion_id='c1'`, want.id)
+		if !strings.Contains(crit, "docs/reference/") || !strings.Contains(crit, "docs/tillr/roadmap.md") {
+			t.Fatalf("%s c1 = %q, want graduation rules", want.id, crit)
+		}
+	}
+	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-graduate-%plan%' OR item_id='item-graduate-design-already-graduated'`); n != 0 {
+		t.Fatalf("unexpected graduation items created for paired plan or GRADUATED doc: %d", n)
+	}
+
+	// CheckDocumentSharing must not report item-graduate-* as unshared_open.
+	if err := s.ReadTx(context.Background(), func(rd *store.Reader) error {
+		state, err := item.ReadSyncStoreState(rd)
+		if err != nil {
+			return err
+		}
+		_, unshared, _, err := item.CheckDocumentSharing(state, "", docs)
+		if err != nil {
+			return err
+		}
+		if len(unshared) != 0 {
+			t.Fatalf("item-graduate-* reported as unshared_open: %v", unshared)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second sync is idempotent: creates nothing, writes zero events.
+	seqBefore := column(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`)
+	r2 := syncWithIndex(t, s, &idx, syncAt.Add(time.Minute), docs...)
+	if len(r2.Created) != 0 || len(r2.Updated) != 0 || len(r2.Unchanged) != 2 {
+		t.Fatalf("second sync not idempotent: %+v", r2)
+	}
+	if seqAfter := column(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`); seqBefore != seqAfter {
+		t.Fatalf("second sync wrote events: %s -> %s", seqBefore, seqAfter)
+	}
+
+	// Once a graduation item lands, re-running sync keeps it landed and creates no duplicate.
+	exec(t, s, `UPDATE items SET state='landed' WHERE item_id='item-graduate-design-routed-built'`)
+	seqBeforeLanded := column(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`)
+	r3 := syncWithIndex(t, s, &idx, syncAt.Add(2*time.Minute), docs...)
+	if len(r3.Created) != 0 || len(r3.Updated) != 0 {
+		t.Fatalf("sync after landed graduation item modified queue: %+v", r3)
+	}
+	if seqAfterLanded := column(t, s, `SELECT COALESCE(MAX(seq), 0) FROM events`); seqBeforeLanded != seqAfterLanded {
+		t.Fatalf("sync after landed graduation item wrote events: %s -> %s", seqBeforeLanded, seqAfterLanded)
+	}
+
+	// If the remaining open graduation doc becomes GRADUATED, its open item resolves-elsewhere.
+	rawDone := strings.Replace(rawIndex, `"path": "docs/design/unrouted-built.md", "status": "accepted", "stage": "BUILT"`, `"path": "docs/design/unrouted-built.md", "status": "accepted", "stage": "GRADUATED"`, 1)
+	idxDone := vantage.ParseIndex([]byte(rawDone), "graduated-fixture")
+	r4 := syncWithIndex(t, s, &idxDone, syncAt.Add(3*time.Minute), docs...)
+	if len(r4.Updated) != 1 || r4.Updated[0] != "item-graduate-design-unrouted-built" {
+		t.Fatalf("graduated doc did not resolve open graduation item: %+v", r4)
+	}
+	if st := column(t, s, `SELECT state FROM items WHERE item_id='item-graduate-design-unrouted-built'`); st != "resolved-elsewhere" {
+		t.Fatalf("state after doc GRADUATED = %q, want resolved-elsewhere", st)
+	}
+}
+
+func TestSyncSkipsBlockedAndInFlightBuiltDesignsForGraduation(t *testing.T) {
+	s := syncStore(t)
+	rawIndex := `{
+		"index": {
+			"config": {
+				"stages": {"DESIGN": "open", "DECIDED": "ready", "BUILT": "built", "CURRENT": "done"}
+			},
+			"documents": [
+				{"path": "docs/design/open-q.md", "status": "accepted", "stage": "BUILT", "questions": [{"id": "OQ-1", "state": "open", "title": "Open"}]},
+				{"path": "docs/design/upstream.md", "status": "in-review", "stage": "DESIGN", "questions": [{"id": "OQ-UP", "state": "open", "title": "Upstream"}]},
+				{"path": "docs/design/dep-q.md", "status": "accepted", "stage": "BUILT", "dependsOn": [{"raw": "./upstream.md#OQ-UP", "target": "docs/design/upstream.md", "fragment": "OQ-UP", "line": 3}], "questions": []},
+				{"path": "docs/design/status-blocked.md", "status": "blocked", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/icebox-built.md", "status": "accepted", "stage": "BUILT", "questions": []},
+				{"path": "docs/design/in-flight.md", "status": "accepted", "stage": "BUILT", "questions": []}
+			]
+		}
+	}`
+	idx := vantage.ParseIndex([]byte(rawIndex), "blocked-built-fixture")
+	docs := []item.SyncDocument{
+		doc("docs/roadmap.md", "# Roadmap\n- [OpenQ](design/open-q.md)\n- [DepQ](design/dep-q.md)\n- [StatusBlocked](design/status-blocked.md)\n- [InFlight](design/in-flight.md)\n## Icebox\n- [IceboxBuilt](design/icebox-built.md)\n"),
+		doc("docs/design/open-q.md", "---\nstage: BUILT\n---\n# Open Q\n"),
+		doc("docs/design/upstream.md", "---\nstage: DESIGN\n---\n# Upstream\n"),
+		doc("docs/design/dep-q.md", "---\nstage: BUILT\n---\n# Dep Q\n"),
+		doc("docs/design/status-blocked.md", "---\nstage: BUILT\nstatus: blocked\n---\n# Status Blocked\n"),
+		doc("docs/design/icebox-built.md", "---\nstage: BUILT\n---\n# Icebox Built\n"),
+		doc("docs/design/in-flight.md", "---\nstage: BUILT\n---\n# In Flight\n"),
+	}
+
+	// Seed an in-flight build item for docs/design/in-flight.md.
+	runSync(t, s, "", doc("docs/other.md", strings.ReplaceAll(goodBlock, "item-build-thing", "item-in-flight-piece")))
+	exec(t, s, `UPDATE items SET design_doc='docs/design/in-flight.md' WHERE item_id='item-in-flight-piece'`)
+
+	r1 := syncWithIndex(t, s, &idx, syncAt, docs...)
+	if n := count(t, s, `SELECT count(*) FROM items WHERE item_id LIKE 'item-graduate-%'`); n != 0 {
+		t.Fatalf("created %d graduation items for blocked/in-flight designs, want 0 (created=%v)", n, r1.Created)
+	}
+
+	// Once the in-flight build item lands, re-running sync creates only item-graduate-design-in-flight.
+	exec(t, s, `UPDATE items SET state='landed' WHERE item_id='item-in-flight-piece'`)
+	r2 := syncWithIndex(t, s, &idx, syncAt.Add(time.Minute), docs...)
+	if len(r2.Created) != 1 || r2.Created[0] != "item-graduate-design-in-flight" {
+		t.Fatalf("after in-flight piece landed: created = %v, want [item-graduate-design-in-flight]", r2.Created)
+	}
+}

@@ -701,7 +701,7 @@ func planSync(ctx context.Context, r *store.Reader, in SyncInput) (syncPlan, err
 	if _, err := designStageRoles(in.Root); err != nil {
 		return syncPlan{}, err
 	}
-	designMirror, err := planDesignMirror(ctx, r, in, held, finished)
+	designMirror, err := planDesignMirror(ctx, r, in, held, finished, blocks)
 	if err != nil {
 		return syncPlan{}, err
 	}
@@ -1212,7 +1212,7 @@ func unsharedOpenFromDocs(docs []SyncDocument, held map[string]storedState, fini
 	oldestSet := false
 	for _, id := range ids {
 		st := held[id]
-		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignItemID(id) || IsDisabledRepairID(id) {
+		if !unshared[id] || ProseRewriteOriginal(id) != "" || st.storeDeclared || isDesignItemID(id) || isGraduateItemID(id) || IsDisabledRepairID(id) {
 			continue
 		}
 		unsharedIDs = append(unsharedIDs, id)

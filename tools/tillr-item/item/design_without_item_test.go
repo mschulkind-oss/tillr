@@ -74,11 +74,15 @@ func TestSyncDesignWithoutItemConfiguredStages(t *testing.T) {
 				t.Fatalf("mirrored roadmap emitted design-without-item warnings: %+v", report.Warnings)
 			}
 			wantCreated := 0
-			if stage == "DESIGN" {
+			switch stage {
+			case "DESIGN", "FINISHED":
 				wantCreated = 1
 			}
 			if len(report.Created) != wantCreated {
 				t.Fatalf("stage %s created: %+v, want %d", stage, report.Created, wantCreated)
+			}
+			if stage == "FINISHED" && report.Created[0] != "item-graduate-design-example" {
+				t.Fatalf("stage %s created: %+v, want [item-graduate-design-example]", stage, report.Created)
 			}
 		})
 	}

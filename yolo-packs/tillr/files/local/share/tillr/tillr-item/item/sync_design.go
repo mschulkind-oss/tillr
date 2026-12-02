@@ -10,12 +10,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 	"github.com/mschulkind-oss/tillr/vantage"
 )
 
 const (
 	designItemPrefix   = "item-design-"
+	graduateItemPrefix = "item-graduate-"
 	DesignLandingFiler = "sync-design"
 )
 
@@ -55,15 +57,94 @@ type designMirrorPlan struct {
 	companion        companionResult
 }
 
-func designItemID(docPath string) string {
+func designSlug(docPath string) string {
 	slug := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(docPath)), "docs/")
 	slug = strings.TrimSuffix(slug, ".md")
-	slug = strings.Trim(reconcileSlugRun.ReplaceAllString(strings.ToLower(slug), "-"), "-")
-	return designItemPrefix + slug
+	return strings.Trim(reconcileSlugRun.ReplaceAllString(strings.ToLower(slug), "-"), "-")
+}
+
+func designItemID(docPath string) string {
+	return designItemPrefix + designSlug(docPath)
 }
 
 func isDesignItemID(id string) bool {
 	return strings.HasPrefix(id, designItemPrefix)
+}
+
+func graduateItemID(docPath string) string {
+	return graduateItemPrefix + designSlug(docPath)
+}
+
+func isGraduateItemID(id string) bool {
+	return strings.HasPrefix(id, graduateItemPrefix)
+}
+
+func cleanDocRef(ref string) string {
+	if ref == "" {
+		return ""
+	}
+	target, _, _ := strings.Cut(ref, "#")
+	if target == "" {
+		return ""
+	}
+	return filepath.ToSlash(filepath.Clean(target))
+}
+
+// graduationCandidates returns the sorted list of design documents eligible to be
+// checked for BUILT-to-graduation mirroring. Scoped syncs inspect only routed designs;
+// unscoped syncs also inspect unrouted non-reference, non-roadmap, non-paired-plan docs.
+func graduationCandidates(rd routedDesigns, in SyncInput) []string {
+	seen := make(map[string]bool, len(rd.routedList))
+	var out []string
+	for _, target := range rd.routedList {
+		seen[target] = true
+		out = append(out, target)
+	}
+	scoped := len(in.Roadmaps) > 0 || in.Partial
+	if !scoped {
+		for _, doc := range in.Documents {
+			p := doc.Path
+			if seen[p] || !strings.HasPrefix(p, "docs/") {
+				continue
+			}
+			if isRoadmap(p) || isRoadmap(p, in.Roadmaps) {
+				continue
+			}
+			if isPairedCompanionPlan(p, rd.byPath) {
+				continue
+			}
+			if strings.HasPrefix(p, "docs/reference/") {
+				continue
+			}
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func hasGraduationWork(rd routedDesigns, in SyncInput, held map[string]storedState, finished func(string) bool) bool {
+	for id, st := range held {
+		if isGraduateItemID(id) && !finished(st.state) {
+			return true
+		}
+	}
+	for _, target := range graduationCandidates(rd, in) {
+		doc, ok := rd.byPath[target]
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(designStage(doc.Content), "BUILT") {
+			return true
+		}
+		if designStage(doc.Content) == "" {
+			if plan, ok := rd.byPath[companionPlanPath(target)]; ok && strings.EqualFold(designStage(plan.Content), "BUILT") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func designTitle(docPath string, content []byte) string {
@@ -380,7 +461,7 @@ func NeedsDesignIndex(r *store.Reader, in SyncInput) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	return len(uncovered) > 0 || hasUnfinishedDesignItem || len(companionCandidates(rd, held, finished)) > 0, nil
+	return len(uncovered) > 0 || hasUnfinishedDesignItem || len(companionCandidates(rd, held, finished)) > 0 || hasGraduationWork(rd, in, held, finished), nil
 }
 
 // readDesignIndex answers the planning index sync reads, failing closed.
@@ -428,7 +509,7 @@ func designRole(index vantage.VantageIndex, byPath map[string]SyncDocument, targ
 	return role, nil
 }
 
-func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held map[string]storedState, finished func(string) bool) (designMirrorPlan, error) {
+func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held map[string]storedState, finished func(string) bool, blocks []syncBlock) (designMirrorPlan, error) {
 	var out designMirrorPlan
 	if in.Partial && len(in.Roadmaps) == 0 {
 		return out, nil
@@ -448,7 +529,9 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		return out, err
 	}
 
-	if len(uncovered) == 0 && !hasUnfinishedDesignItem {
+	gradCandidates := graduationCandidates(rd, in)
+	needIndexForGrad := hasGraduationWork(rd, in, held, finished) || (in.Index != nil && len(gradCandidates) > 0)
+	if len(uncovered) == 0 && !hasUnfinishedDesignItem && !needIndexForGrad {
 		return out, nil
 	}
 
@@ -742,7 +825,164 @@ func planDesignMirror(ctx context.Context, r *store.Reader, in SyncInput, held m
 		})
 	}
 
+	if err := planDesignGraduations(rd, index, held, finished, blocks, d, gradCandidates, &out); err != nil {
+		return out, err
+	}
+
 	return out, nil
+}
+
+func planDesignGraduations(rd routedDesigns, index vantage.VantageIndex, held map[string]storedState, finished func(string) bool, blocks []syncBlock, d definition.Definition, candidates []string, out *designMirrorPlan) error {
+	declaredIDs := make(map[string]bool, len(blocks))
+	unfinishedBlockDocs := make(map[string]bool)
+	for _, b := range blocks {
+		id := b.payload.ItemID
+		if id == "" {
+			continue
+		}
+		declaredIDs[id] = true
+		if isGraduateItemID(id) {
+			continue
+		}
+		if st, ok := held[id]; ok && finished(st.state) {
+			continue
+		}
+		if docRef := cleanDocRef(b.file); docRef != "" {
+			unfinishedBlockDocs[docRef] = true
+		}
+		if docRef := cleanDocRef(b.payload.DesignDoc); docRef != "" {
+			unfinishedBlockDocs[docRef] = true
+		}
+	}
+
+	// Close unfinished item-graduate-* items whose source design document is no longer on disk.
+	var retiredGradIDs []string
+	for id, st := range held {
+		if !isGraduateItemID(id) || finished(st.state) {
+			continue
+		}
+		target := cleanDocRef(st.designDoc)
+		if target == "" {
+			continue
+		}
+		if _, onDisk := rd.byPath[target]; !onDisk {
+			retiredGradIDs = append(retiredGradIDs, id)
+		}
+	}
+	sort.Strings(retiredGradIDs)
+	for _, id := range retiredGradIDs {
+		out.closes = append(out.closes, designMirrorTransition{
+			id:      id,
+			toState: d.Closed,
+			receipt: MoveReceipt{
+				By:     "tillr-item/sync",
+				Reason: "design document retired or removed",
+			},
+		})
+	}
+
+	for _, target := range candidates {
+		gradID := graduateItemID(target)
+		role, err := designRole(index, rd.byPath, target)
+		if err != nil {
+			return Externalf("index-unreadable: %v", err)
+		}
+		if st, exists := held[gradID]; exists {
+			if finished(st.state) {
+				continue
+			}
+			if role == vantage.StageRoleDone {
+				out.resolves = append(out.resolves, designMirrorTransition{
+					id:      gradID,
+					toState: "resolved-elsewhere",
+					receipt: MoveReceipt{
+						ResolvesVia: "doc:" + target,
+						By:          "tillr-item/sync",
+						Reason:      "design stage reached " + role,
+					},
+				})
+			} else {
+				out.unchanged = append(out.unchanged, gradID)
+			}
+			continue
+		}
+		if declaredIDs[gradID] {
+			continue
+		}
+		if role != vantage.StageRoleBuilt {
+			continue
+		}
+		if rd.parkedLinked[target] && !rd.spineLinked[target] {
+			continue
+		}
+		status, err := index.Status(target)
+		if err != nil {
+			return Externalf("index-unreadable: %v", err)
+		}
+		if strings.EqualFold(strings.TrimSpace(status), "blocked") {
+			continue
+		}
+		unanswered, err := index.DesignUnansweredQuestions(target)
+		if err != nil {
+			return Externalf("index-unreadable: %v", err)
+		}
+		if len(unanswered) > 0 {
+			continue
+		}
+		if unfinishedBlockDocs[target] {
+			continue
+		}
+		planPath := companionPlanPath(target)
+		if unfinishedBlockDocs[planPath] {
+			continue
+		}
+		designID := designItemID(target)
+		inFlight := false
+		for id, st := range held {
+			if id == gradID || id == designID || finished(st.state) {
+				continue
+			}
+			docRef := cleanDocRef(st.designDoc)
+			bodyRef := cleanDocRef(st.bodyRef)
+			if docRef == target || bodyRef == target || (planPath != "" && (docRef == planPath || bodyRef == planPath)) {
+				inFlight = true
+				break
+			}
+		}
+		if inFlight {
+			continue
+		}
+
+		payload := itemPayload{
+			ItemID:    gradID,
+			Title:     fmt.Sprintf("Graduate %s", designTitle(target, rd.byPath[target].Content)),
+			BodyRef:   target,
+			DesignDoc: target,
+			Seat:      "design",
+			State:     d.Ready,
+			Criteria: []criterion{
+				{
+					CriterionID: "c1",
+					Text:        fmt.Sprintf("Graduate %s into docs/reference/ (or its documented reference target) following system-doc and doc-constellation rules, rewrite inbound links, retire or remove the superseded design doc, and update docs/tillr/roadmap.md.", target),
+					ClaimClass:  ClaimVerification,
+				},
+			},
+		}
+		out.entries = append(out.entries, designMirrorEntry{
+			id:     gradID,
+			target: target,
+		})
+		out.spineOrder = append(out.spineOrder, gradID)
+		out.creates = append(out.creates, designMirrorTransition{
+			id:          gradID,
+			toState:     d.Ready,
+			isCreate:    true,
+			applyUpdate: true,
+			payload:     payload,
+		})
+	}
+
+	return nil
 }
 
 // SyncDesignLandingInput describes a non-plan design document touched by a standalone
