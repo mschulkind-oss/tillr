@@ -544,6 +544,11 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 		"TILLR_RUN_EXEC_ID="+execID,
 		"TILLR_LANE_EXEC_ID="+execID,
 	)
+	if lookupEnvValue(env, "TILLR_LOOP_STORE") == "" && s != nil && s.Path() != "" {
+		if storeID, err := ProcessStoreIdentity(s.Path()); err == nil && storeID != "" {
+			env = append(env, "TILLR_LOOP_STORE="+storeID)
+		}
+	}
 	// The snapshot is staged by the drain before the run starts or resumes (D-ER4); name it
 	// only when it exists, so the variable never points at nothing.
 	if evidence := filepath.Join(durableDir, "evidence.json"); statIsFile(evidence) {
@@ -1181,18 +1186,55 @@ func waitBusy(ctx context.Context, op func() error) error {
 // together, so a lane is never leased by a run whose start nobody can read, and a
 // refused claim leaves neither.
 func claimLane(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time) error {
+	runnerPID := os.Getpid()
+	runnerStart, _ := ProcessStart(runnerPID)
+	route := req.Route()
+	if req.Backend == "command" {
+		route = ""
+	}
 	return waitBusy(ctx, func() error {
 		return s.WriteTx(ctx, func(tx *store.Tx) error {
 			if _, err := ClaimLease(ctx, tx, req, laneID, startedAt); err != nil {
 				return err
 			}
-			if !req.Resume {
-				return nil
+			if req.Resume {
+				if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, req.RunID); err != nil {
+					return err
+				}
+				if err := appendResume(ctx, tx, req, laneID, sessionID, startedAt); err != nil {
+					return err
+				}
 			}
-			if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, req.RunID); err != nil {
-				return err
+			var pidArg, startArg any
+			if runnerStart != "" {
+				pidArg, startArg = runnerPID, runnerStart
 			}
-			return appendResume(ctx, tx, req, laneID, sessionID, startedAt)
+			if _, err := tx.Exec(
+				`INSERT INTO runs (run_id, item_id, lane_id, backend, route, seat, workflow, node, state, started_at, finished_at, artifact_refs, event_seq, runner_pid, runner_start)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '[]', 0, ?, ?)
+				 ON CONFLICT(run_id) DO UPDATE SET
+				   item_id = excluded.item_id,
+				   lane_id = excluded.lane_id,
+				   backend = excluded.backend,
+				   route = excluded.route,
+				   seat = excluded.seat,
+				   workflow = excluded.workflow,
+				   node = excluded.node,
+				   state = excluded.state,
+				   exit_code = NULL,
+				   end_cause = NULL,
+				   started_at = excluded.started_at,
+				   finished_at = 0,
+				   event_seq = 0,
+				   runner_pid = excluded.runner_pid,
+				   runner_start = excluded.runner_start`,
+				req.RunID, nullableText(req.ItemID), laneID, req.Backend, nullableText(route),
+				nullableText(req.Seat), nullableText(req.Workflow), nullableText(req.effectiveNode()),
+				StateRunning, startedAt.UnixMilli(), pidArg, startArg,
+			); err != nil {
+				return Internalf("recording running state for %q: %v", req.RunID, err)
+			}
+			return nil
 		})
 	})
 }

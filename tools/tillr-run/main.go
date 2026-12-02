@@ -396,7 +396,7 @@ func statusFace(args []string) int {
 	}
 	var found bool
 	env, err := readStore(*path, func(r *store.Reader) (record.Envelope, error) {
-		env, ok, err := run.StatusRecord(r, *runID)
+		env, ok, err := run.StatusRecordWithLiveness(r, *path, *runID)
 		found = ok
 		return env, err
 	})

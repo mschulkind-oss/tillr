@@ -96,6 +96,9 @@ func TerminalRecord(r *store.Reader, id string) (*run.Record, error) {
 	if err := json.Unmarshal(env.Payload, &status); err != nil {
 		return nil, err
 	}
+	if status.Run != nil && status.Run.State == run.StateRunning {
+		return nil, nil
+	}
 	// The status row has no resumed column. The terminal event retains that
 	// segment fact, so a replacement Loop does not continue it a second time.
 	var payload []byte

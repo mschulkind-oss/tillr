@@ -478,7 +478,7 @@ func decisionNodeSet(d Decision) map[string]bool {
 	return nodes
 }
 
-func planStaleRunRepairs(r *store.Reader) (*staleRepairPlan, error) {
+func planStaleRunRepairs(r *store.Reader, live map[string]bool) (*staleRepairPlan, error) {
 	plan := &staleRepairPlan{}
 	declared, err := definition.ForReader(r)
 	if err != nil {
@@ -722,6 +722,9 @@ func planStaleRunRepairs(r *store.Reader) (*staleRepairPlan, error) {
 		if itemID == "" {
 			continue
 		}
+		if state == run.StateRunning && live[runID] {
+			continue
+		}
 		w := works[itemID]
 		active := w != nil && !w.Done
 		var activeKeep map[string]bool
@@ -871,6 +874,10 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 	if l.staleRunsRepaired {
 		return nil
 	}
+	live, err := liveRunIDs(l.cfg.Store)
+	if err != nil {
+		return err
+	}
 	r, err := store.OpenRead(ctx, l.cfg.Store)
 	if err != nil {
 		return err
@@ -885,7 +892,7 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 			return nil
 		}
 		var err error
-		plan, err = planStaleRunRepairs(rd)
+		plan, err = planStaleRunRepairs(rd, live)
 		return err
 	})
 	r.Close()
@@ -914,7 +921,7 @@ func (l *Loop) repairStaleRunRecords(ctx context.Context) error {
 			l.staleRunsRepaired = true
 			return nil
 		}
-		p, err := planStaleRunRepairs(tx.Reader())
+		p, err := planStaleRunRepairs(tx.Reader(), live)
 		if err != nil {
 			return err
 		}

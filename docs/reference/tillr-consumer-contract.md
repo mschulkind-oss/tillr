@@ -139,6 +139,7 @@ TILLR_RUN_ID
 TILLR_ITEM_ID
 TILLR_NODE_ID
 TILLR_LANE_ID
+TILLR_LOOP_STORE
 TILLR_BACKEND
 TILLR_ACCESS
 TILLR_SEAT
@@ -211,3 +212,7 @@ These are not part of the consumer contract and may change without notice:
   lane-name aliases, internal boundaries, and breaking-change policy.
 - **2026-11-30:** Added `drain.node-output-accepted` to the store event kinds and additive
   `node_outputs` and `graph_completed` fields on `tillr item show` (`item.record`).
+- **2026-12-02:** `tillr run exec` stamps `TILLR_LOOP_STORE` on child environments when unset and
+  records the runner's `runner_pid` / `runner_start` on `runs`; `tillr run status` reports stored
+  `running` rows whose runner and marked worker processes are dead as `state: "interrupted"` and
+  `end_cause: "interrupted"` without modifying the store.

@@ -67,13 +67,14 @@ const NotRecorded = "not recorded"
 type LoopOwner = presence.Owner
 
 var (
-	ProcessStart          = presence.ProcessStart
+	ProcessStart          = run.ProcessStart
 	CurrentLoopOwner      = presence.CurrentOwner
 	OwnerReads            = &presence.OwnerReads
-	ProcessGone           = presence.ProcessGone
+	ProcessGone           = run.ProcessGone
 	OwnerDead             = presence.OwnerDead
-	ProcessStoreIdentity  = presence.StoreIdentity
-	RunProcessEnvironment = presence.RunProcessEnvironment
+	ProcessStoreIdentity  = run.ProcessStoreIdentity
+	RunProcessEnvironment = run.RunProcessEnvironment
+	IsRunFaceArgv         = run.IsRunFaceArgv
 )
 
 // A loop can die while its worker survives. Do not release that worker's tree.
@@ -116,19 +117,6 @@ func LiveRunFaces(path, id string, here *LoopOwner) ([]*RunFaceOwner, error) {
 // identified by pid and start time, so a recycled pid is rejected before a kill.
 func LiveRunWorkers(path, id string, here *LoopOwner) ([]*RunFaceOwner, error) {
 	return markedRunProcesses(path, id, here, false)
-}
-
-// IsRunFaceArgv answers whether a process's raw cmdline is a run face's: `tillr-run exec`
-// with the --input and --lane-root flags ProcessSteps.Run passes. An adapter and its
-// children inherit the run's markers but never this argv, which is how a face is told
-// from what it started.
-func IsRunFaceArgv(cmdline []byte) bool {
-	args := bytes.Split(cmdline, []byte{0})
-	if len(args) < 3 || string(args[1]) != "exec" {
-		return false
-	}
-	flags := string(bytes.Join(args[2:], []byte{' '}))
-	return strings.Contains(flags, "--input ") && strings.Contains(flags, "--lane-root ")
 }
 
 func markedRunProcesses(path, id string, here *LoopOwner, facesOnly bool) ([]*RunFaceOwner, error) {
@@ -204,51 +192,8 @@ func LiveRunIDs(storePath string) (map[string]bool, error) {
 // LiveRunProcessIDs is LiveRunIDs and, from the same scan, the run IDs whose run face
 // itself is alive (IsRunFaceArgv), as opposed to only an adapter or a stray child of one.
 func LiveRunProcessIDs(storePath string) (live, faces map[string]bool, err error) {
-	storePath, err = ProcessStoreIdentity(storePath)
-	if err != nil {
-		return nil, nil, err
-	}
 	ProcScans.Add(1)
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil, nil, err
-	}
-	live, faces = map[string]bool{}, map[string]bool{}
-	for _, entry := range entries {
-		pid, err := strconv.Atoi(entry.Name())
-		if err != nil || pid == os.Getpid() {
-			continue
-		}
-		env, err := RunProcessEnvironment(filepath.Join("/proc", entry.Name()), uint32(os.Geteuid()))
-		if ProcessGone(err) {
-			continue
-		}
-		if err != nil {
-			return nil, nil, fmt.Errorf("checking process %d before recovering runs: %w", pid, err)
-		}
-		runID, hasStore := "", false
-		for _, v := range bytes.Split(env, []byte{0}) {
-			if id, ok := strings.CutPrefix(string(v), "TILLR_RUN_ID="); ok {
-				runID = id
-			}
-			hasStore = hasStore || string(v) == "TILLR_LOOP_STORE="+storePath
-		}
-		if !hasStore || runID == "" {
-			continue
-		}
-		live[runID] = true
-		if !faces[runID] {
-			argv, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
-			if ProcessGone(err) {
-				continue
-			}
-			if err != nil {
-				return nil, nil, fmt.Errorf("checking process %d before recovering runs: %w", pid, err)
-			}
-			faces[runID] = IsRunFaceArgv(argv)
-		}
-	}
-	return live, faces, nil
+	return run.LiveRunProcessIDs(storePath)
 }
 
 // ReapEvidence is the process-table evidence a pass reaps from, gathered before its
@@ -1027,7 +972,7 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 			continue
 		}
 		var terminal int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ?`, id).Scan(&terminal); err != nil {
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM runs WHERE run_id = ? AND state != ?`, id, run.StateRunning).Scan(&terminal); err != nil {
 			return err
 		}
 		if terminal > 0 {

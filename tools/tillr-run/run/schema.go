@@ -133,7 +133,9 @@ CREATE TABLE IF NOT EXISTS runs (
   child_tokens  INTEGER,
   child_cost_usd REAL,
   parent_read_calls INTEGER,
-  parent_search_bash_calls INTEGER
+  parent_search_bash_calls INTEGER,
+  runner_pid    INTEGER,
+  runner_start  TEXT
 );
 
 CREATE INDEX IF NOT EXISTS runs_started_at ON runs (started_at);
@@ -209,6 +211,7 @@ func init() {
 	for _, col := range []struct{ name, decl string }{
 		{"child_runs", "INTEGER"}, {"child_tokens", "INTEGER"}, {"child_cost_usd", "REAL"},
 		{"parent_read_calls", "INTEGER"}, {"parent_search_bash_calls", "INTEGER"},
+		{"runner_pid", "INTEGER"}, {"runner_start", "TEXT"},
 	} {
 		if err := store.RegisterColumn(Utility, "runs", col.name, col.decl); err != nil {
 			panic(err)

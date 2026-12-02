@@ -133,51 +133,70 @@ func readLanes(r *store.Reader) ([]Lane, error) {
 // found is false when the store holds no such run. The face answers that as a negative
 // decision with this record, because the utility ran and the answer is no.
 func StatusRecord(r *store.Reader, runID string) (record.Envelope, bool, error) {
+	return statusRecord(r, "", runID, false)
+}
+
+// StatusRecordWithLiveness is StatusRecord with live-process checking for stored
+// "running" rows: when neither the recorded runner process (runner_pid / runner_start)
+// nor any marked worker in LiveRunIDs(storePath) is alive, the returned record reports
+// state="interrupted" and end_cause="interrupted" without modifying the store.
+func StatusRecordWithLiveness(r *store.Reader, storePath, runID string) (record.Envelope, bool, error) {
+	return statusRecord(r, storePath, runID, true)
+}
+
+func runsTableColumns(r *store.Reader) (map[string]bool, error) {
+	rows, err := r.Query(`SELECT name FROM pragma_table_info('runs')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
+}
+
+func statusRecord(r *store.Reader, storePath, runID string, checkLiveness bool) (record.Envelope, bool, error) {
 	var (
-		payload    Record
-		itemID     sql.NullString
-		route      sql.NullString
-		harness    sql.NullString
-		seat       sql.NullString
-		workflow   sql.NullString
-		node       sql.NullString
-		exitCode   sql.NullInt64
-		startedAt  int64
-		finishedAt int64
-		refs       string
-		tokens     sql.NullInt64
-		costUSD    sql.NullFloat64
-		endCause   sql.NullString
-		extSet     sql.NullString
+		payload     Record
+		itemID      sql.NullString
+		route       sql.NullString
+		harness     sql.NullString
+		seat        sql.NullString
+		workflow    sql.NullString
+		node        sql.NullString
+		exitCode    sql.NullInt64
+		startedAt   int64
+		finishedAt  int64
+		refs        string
+		tokens      sql.NullInt64
+		costUSD     sql.NullFloat64
+		endCause    sql.NullString
+		extSet      sql.NullString
+		runnerPID   sql.NullInt64
+		runnerStart sql.NullString
 	)
-	read := func(causeColumn, harnessColumn, extSetColumn, seatColumn, workflowColumn, nodeColumn string) error {
-		return r.QueryRow(
-			`SELECT run_id, item_id, lane_id, backend, route, `+harnessColumn+`, `+seatColumn+`, `+workflowColumn+`, `+nodeColumn+`, state, exit_code, started_at, finished_at, artifact_refs, event_seq,
-			        usage_tokens, usage_cost_usd, `+causeColumn+`, `+extSetColumn+`
-			   FROM runs WHERE run_id = ?`, runID,
-		).Scan(&payload.RunID, &itemID, &payload.LaneID, &payload.Backend, &route, &harness, &seat, &workflow, &node, &payload.State, &exitCode,
-			&startedAt, &finishedAt, &refs, &payload.EventSeq, &tokens, &costUSD, &endCause, &extSet)
+	existingCols, err := runsTableColumns(r)
+	if err != nil {
+		return record.Envelope{}, false, readFailure(err)
 	}
-	cols := map[string]string{"end_cause": "end_cause", "harness": "harness", "extension_set": "extension_set", "seat": "seat", "workflow": "workflow", "node": "node"}
-	var err error
-	for range len(cols) + 1 {
-		err = read(cols["end_cause"], cols["harness"], cols["extension_set"], cols["seat"], cols["workflow"], cols["node"])
-		if err == nil {
-			break
+	colExpr := func(name string) string {
+		if existingCols[name] {
+			return name
 		}
-		// Read-only opens cannot migrate a store written before optional columns existed.
-		missing := false
-		for name, col := range cols {
-			if col != "NULL" && strings.Contains(err.Error(), "no such column: "+name) {
-				cols[name] = "NULL"
-				missing = true
-				break
-			}
-		}
-		if !missing {
-			break
-		}
+		return "NULL"
 	}
+	err = r.QueryRow(
+		`SELECT run_id, item_id, lane_id, backend, route, `+colExpr("harness")+`, `+colExpr("seat")+`, `+colExpr("workflow")+`, `+colExpr("node")+`, state, exit_code, started_at, finished_at, artifact_refs, event_seq,
+		        usage_tokens, usage_cost_usd, `+colExpr("end_cause")+`, `+colExpr("extension_set")+`, `+colExpr("runner_pid")+`, `+colExpr("runner_start")+`
+		   FROM runs WHERE run_id = ?`, runID,
+	).Scan(&payload.RunID, &itemID, &payload.LaneID, &payload.Backend, &route, &harness, &seat, &workflow, &node, &payload.State, &exitCode,
+		&startedAt, &finishedAt, &refs, &payload.EventSeq, &tokens, &costUSD, &endCause, &extSet, &runnerPID, &runnerStart)
 	if errors.Is(err, sql.ErrNoRows) {
 		return statusEnvelope(statusPayload{RunID: runID}, time.Now().UTC())
 	}
@@ -185,7 +204,29 @@ func StatusRecord(r *store.Reader, runID string) (record.Envelope, bool, error) 
 		return record.Envelope{}, false, readFailure(err)
 	}
 	payload.EndCause = endCause.String
-	if payload.EndCause == "" {
+	if payload.State == StateRunning {
+		if checkLiveness {
+			alive := false
+			if runnerPID.Valid && runnerPID.Int64 > 0 && runnerStart.Valid && runnerStart.String != "" {
+				var err error
+				alive, err = RunnerProcessLive(int(runnerPID.Int64), runnerStart.String)
+				if err != nil {
+					return record.Envelope{}, false, Internalf("checking runner process %d: %v", runnerPID.Int64, err)
+				}
+			}
+			if !alive && storePath != "" {
+				live, err := LiveRunIDs(storePath)
+				if err != nil {
+					return record.Envelope{}, false, Internalf("checking live run processes: %v", err)
+				}
+				alive = live[runID]
+			}
+			if !alive {
+				payload.State = StateInterrupted
+				payload.EndCause = EndInterrupted
+			}
+		}
+	} else if payload.EndCause == "" {
 		payload.EndCause = EndNotRecorded
 	}
 	if extSet.Valid {

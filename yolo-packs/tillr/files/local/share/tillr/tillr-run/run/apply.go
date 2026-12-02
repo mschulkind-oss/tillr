@@ -12,12 +12,15 @@ import (
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-// The three terminal states design §5.6 gives a run.
+// The three terminal states design §5.6 gives a run, plus the in-flight and
+// process-lost status states.
 const (
 	StateExited        = "exited"
 	StateFailedToStart = "failed-to-start"
 	StateTimedOut      = "timed-out"
 	StatePaused        = "paused"
+	StateRunning       = "running"
+	StateInterrupted   = "interrupted"
 )
 
 // End causes describe the observed termination, separately from the existing state.
@@ -29,6 +32,7 @@ const (
 	EndRestart        = "restart"
 	EndTimeLimit      = "time-limit"
 	EndLeaseReclaimed = "lease-reclaimed"
+	EndInterrupted    = "interrupted"
 	EndSignal         = "signal"
 	EndFailedToStart  = "failed-to-start"
 	EndNotRecorded    = "end cause not recorded"
