@@ -1,7 +1,7 @@
 import { RowQuestions } from "./DesignRollup";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
-import { DesignsWaiting, WhySourceLine } from "./WhyPass";
+import type { NoOrderedWorkStatus, PassRow, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { waitingIdentity, waitingOrder } from "../models/waiting";
 import { ClassState, EntityLink } from "./EntityLink";
 import { EntityText, newestPasses, passCounts, passStamp } from "./Home";
@@ -110,7 +110,7 @@ function useRowKeys(ids: string[], focused: string | null, focus: (id: string) =
 }
 
 const CLASSES = ["alarm", "needs you", "waits on work", "needs a cause", "ready", "moving", "waits on the loop"];
-export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
+export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, snapshot, error, writesEnabled = false, onMoved, whySource, designsWaiting, noOrderedWork }: { vantageBaseUrl?: string; onQuestionsChanged?: () => void; whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; waiting?: WaitingRow[]; snapshot?: SnapshotData; error?: Error | null; writesEnabled?: boolean; onMoved?: () => Promise<unknown> }) {
   const [moving, setMoving] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -179,6 +179,7 @@ export function ItemsView({ vantageBaseUrl = "", onQuestionsChanged, waiting, sn
     <h1>Items</h1>
     {!writesEnabled ? <p>This server is read-only.</p> : null}
     {preset !== "landed" && waiting ? <WhySourceLine source={whySource} /> : null}
+    {preset !== "landed" && waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}
     {moveError ? <p role="alert">Move refused: {moveError}</p> : null}
     {refreshError ? <p role="alert">{refreshError}</p> : null}
     <div className="ledger__filters">

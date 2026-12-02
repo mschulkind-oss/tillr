@@ -20,5 +20,10 @@
     "design_next": 0,
     "operator_next": 0,
     "hand_actions": {}
+  },
+  "no_ordered_work": {
+    "idle": true,
+    "summary": "no ordered work remains: queue is idle",
+    "blocking_entries": 0
   }
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -321,5 +323,106 @@ func (d *storeDomain) decorateQuestionRollups(source vantage.QuestionSource, rec
 				rec.Rollup = &roll
 			}
 		}
+	}
+}
+
+func (d *storeDomain) noOrderedWork(counts *boardCounts, items []itemRecord) *noOrderedWorkStatus {
+	if d == nil || counts == nil {
+		return nil
+	}
+	if counts.Dispatchable > 0 || counts.RunsLive > 0 || counts.ByState["working"] > 0 || counts.ByState["in_queue"] > 0 {
+		return nil
+	}
+	byID := make(map[string]storeItem, len(d.items))
+	for _, it := range d.items {
+		byID[it.ItemID] = it
+	}
+	blockingItems := map[string]bool{}
+	linkSet := map[string]bool{}
+	var blockers []noOrderedWorkBlocker
+	for _, it := range items {
+		st := byID[it.ItemID]
+		if st.Finished || it.State == "landed" || it.State == "closed" || it.State == "resolved-elsewhere" {
+			continue
+		}
+		if len(it.QuestionRefs) > 0 {
+			blockingItems[it.ItemID] = true
+			for _, q := range it.QuestionRefs {
+				if q.Ref != "" {
+					linkSet[q.Ref] = true
+				}
+				blockers = append(blockers, noOrderedWorkBlocker{
+					ItemID:    it.ItemID,
+					Kind:      "open-question",
+					Ref:       q.Ref,
+					Title:     q.Title,
+					Reason:    q.Reason,
+					Mover:     "owner; answer " + q.Ref,
+					DesignDoc: it.DesignDoc,
+				})
+			}
+			continue
+		}
+		if waits := d.waits[it.ItemID]; len(waits) > 0 {
+			blockingItems[it.ItemID] = true
+			for _, w := range waits {
+				ref := w.canonical()
+				if ref != "" {
+					linkSet[ref] = true
+				}
+				blockers = append(blockers, noOrderedWorkBlocker{
+					ItemID:    it.ItemID,
+					Kind:      "open-question",
+					Ref:       ref,
+					Title:     w.QuotedQuestion,
+					Reason:    w.Reason,
+					Mover:     "owner; answer " + ref,
+					DesignDoc: it.DesignDoc,
+				})
+			}
+			continue
+		}
+		if st.Waiter == "owner" || (it.State == "blocked" && (strings.HasPrefix(st.WaitingReason, "obstacle-owner:") || strings.HasPrefix(st.WaitingReason, "obstacle-access:") || strings.HasPrefix(st.WaitingReason, "icebox"))) {
+			blockingItems[it.ItemID] = true
+			mover := "owner"
+			if st.WaitingReason != "" {
+				mover = "owner; " + st.WaitingReason
+			}
+			blockers = append(blockers, noOrderedWorkBlocker{
+				ItemID:    it.ItemID,
+				Kind:      "owner-hold",
+				Reason:    st.WaitingReason,
+				Mover:     mover,
+				DesignDoc: it.DesignDoc,
+			})
+		}
+	}
+	links := make([]string, 0, len(linkSet))
+	for ref := range linkSet {
+		links = append(links, ref)
+	}
+	sort.Strings(links)
+	sort.Slice(blockers, func(i, j int) bool {
+		if blockers[i].ItemID != blockers[j].ItemID {
+			return blockers[i].ItemID < blockers[j].ItemID
+		}
+		if blockers[i].Kind != blockers[j].Kind {
+			return blockers[i].Kind < blockers[j].Kind
+		}
+		return blockers[i].Ref < blockers[j].Ref
+	})
+	n := len(blockingItems)
+	summary := "no ordered work remains: queue is idle"
+	if n == 1 {
+		summary = "no ordered work: 1 entry waits on your rulings"
+	} else if n > 1 {
+		summary = fmt.Sprintf("no ordered work: %d entries wait on your rulings", n)
+	}
+	return &noOrderedWorkStatus{
+		Idle:              true,
+		Summary:           summary,
+		BlockingEntries:   n,
+		OpenQuestionLinks: links,
+		Blockers:          blockers,
 	}
 }

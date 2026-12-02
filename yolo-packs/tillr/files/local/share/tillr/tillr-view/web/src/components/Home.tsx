@@ -3,10 +3,10 @@ import { formatFinishedByState, localTime } from "../models/board";
 import { formatSnapshotLaneSummary } from "../models/lanes";
 import { RunningWork, formatRunningWorkSummaryLine } from "./RunningWork";
 import { loopAlive } from "../models/loop";
-import type { AlertsData, DrainSummary, LaneRow, PassRow, RunningWorkPayload, SnapshotData, WaitingRow, WhySource } from "../models/types";
+import type { AlertsData, DrainSummary, LaneRow, NoOrderedWorkStatus, PassRow, RunningWorkPayload, SnapshotData, WaitingRow, WhySource } from "../models/types";
 import { HomeAlertsPanel, isAlertsPromoted } from "./AlertsPage";
 import { SettledDecisionConflictCard } from "./ItemDetailPane";
-import { DesignsWaiting, WhySourceLine } from "./WhyPass";
+import { DesignsWaiting, NoOrderedWorkBanner, WhySourceLine } from "./WhyPass";
 import { ClassState, EntityLink, type EntityKind } from "./EntityLink";
 import { waitingActors, waitingIdentity, waitingOrder } from "../models/waiting";
 
@@ -114,8 +114,8 @@ export function EntityText({ value, snapshot, rows = [], passes = [] }: { value:
 }
 
 const CLASSES = ["alarm", "needs you", "needs a cause", "waits on work", "waits on the loop", "ready", "moving"];
-export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsChanged, snapshot, waiting, waitingError, passes, passesError, runningWork, runningWorkError, now, whySource, designsWaiting, alerts, alertsError }: {
-  whySource?: WhySource; designsWaiting?: WaitingRow[]; vantageBaseUrl?: string; writesEnabled?: boolean; onQuestionsChanged?: () => void;
+export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsChanged, snapshot, waiting, waitingError, passes, passesError, runningWork, runningWorkError, now, whySource, designsWaiting, noOrderedWork, alerts, alertsError }: {
+  whySource?: WhySource; designsWaiting?: WaitingRow[]; noOrderedWork?: NoOrderedWorkStatus; vantageBaseUrl?: string; writesEnabled?: boolean; onQuestionsChanged?: () => void;
   lanes?: LaneRow[]; lanesError?: Error | null;
   runningWork?: RunningWorkPayload; runningWorkError?: Error | null; now?: number;
   snapshot?: SnapshotData; waiting?: WaitingRow[]; waitingError?: Error | null;
@@ -137,6 +137,7 @@ export function Home({ vantageBaseUrl = "", writesEnabled = false, onQuestionsCh
             the header and the loop summary, and it does not depend on the planner. */}
         <h2>Not moving · {waiting ? `${notMoving} of ${rows.length} unlanded` : waitingError ? "unknown: the planner could not be asked" : "not yet read"} <a href="/items">all → Items</a></h2>
         {waiting ? <WhySourceLine source={whySource} /> : null}
+        {waiting ? <NoOrderedWorkBanner status={noOrderedWork} baseUrl={vantageBaseUrl} /> : null}
         {waiting ? <p aria-label="Waiting summary">Owner-waiting {actors.owner} · next: drain {actors.drain} · design seat {actors.design} · operator {actors.operator}</p> : null}
         {waitingError ? <p role="alert">The planner could not be asked, so which items are waiting is unknown (the loop's own state is in the header, and does not depend on it): {waitingError.message}</p> : waiting === undefined ? <p role="status">Reading waiting rows…</p> : rows.length === 0 ? <p>No unlanded items in the waiting answer.</p> : classes.map(value => {
           const group = rows.filter(row => row.class === value).sort(waitingOrder);

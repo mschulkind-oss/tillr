@@ -91,6 +91,26 @@ export interface ApiEnvelope<T> {
   whySource?: WhySource;
   /** Set by the waiting read only: design documents with no item (/why `designs_waiting`). */
   designsWaiting?: WaitingRow[];
+  /** Set by the waiting read only: OQ-OD2 idle empty-queue status (/why `no_ordered_work`). */
+  noOrderedWork?: NoOrderedWorkStatus;
+}
+
+export interface NoOrderedWorkBlocker {
+  item_id: string;
+  kind: "open-question" | "owner-hold" | string;
+  ref?: string;
+  title?: string;
+  reason?: string;
+  mover?: string;
+  design_doc?: string;
+}
+
+export interface NoOrderedWorkStatus {
+  idle: boolean;
+  summary: string;
+  blocking_entries: number;
+  open_question_links?: string[];
+  blockers?: NoOrderedWorkBlocker[];
 }
 
 /** Where a /why answer came from: the loop's last recorded pass, or a fresh plan when no

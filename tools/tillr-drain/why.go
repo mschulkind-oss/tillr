@@ -251,6 +251,13 @@ func whyFace(args []string) int {
 		if err == nil {
 			_, err = fmt.Fprintln(os.Stdout, answer.Summary.String())
 		}
+		if err == nil && answer.NoOrderedWork != nil && answer.NoOrderedWork.Idle {
+			for _, line := range answer.NoOrderedWork.FormatLines() {
+				if _, err = fmt.Fprintln(os.Stdout, line); err != nil {
+					break
+				}
+			}
+		}
 		if err == nil && rewriteNote != "" {
 			_, err = fmt.Fprintln(os.Stdout, rewriteNote)
 		}

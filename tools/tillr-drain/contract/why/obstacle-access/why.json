@@ -53,5 +53,18 @@
     "bucket_counts": {
       "ready": 1
     }
+  },
+  "no_ordered_work": {
+    "idle": true,
+    "summary": "no ordered work: 1 entry waits on your rulings",
+    "blocking_entries": 1,
+    "blockers": [
+      {
+        "item_id": "held",
+        "kind": "owner-hold",
+        "reason": "obstacle-access: host credential for test registry (exit 1: no credentials configured)",
+        "mover": "owner; grant the access or answer with tillr drain retry --item held --run run-held-a1 --by \u003cwho\u003e --why \u003creason\u003e, or close the item (tillr item close --item held)"
+      }
+    ]
   }
 }

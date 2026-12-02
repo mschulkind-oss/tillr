@@ -1457,6 +1457,28 @@ func printWaitingWithQuiet(w io.Writer, rows []waitingRow, quiet waitingQuietSta
 	if _, err := fmt.Fprintf(w, "summary: owner-waiting %d; parked %d; next [drain=%d, design seat=%d, operator=%d]\n", owner, parked, drain, design, operator); err != nil {
 		return err
 	}
+	if active == 0 && drain == 0 && design == 0 && operator == 0 && owner > 0 {
+		noun := "entries wait"
+		if owner == 1 {
+			noun = "entry waits"
+		}
+		if _, err := fmt.Fprintf(w, "no ordered work: %d %s on your rulings\n", owner, noun); err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if len(row.QuestionRefs) > 0 {
+				for _, q := range row.QuestionRefs {
+					if _, err := fmt.Fprintf(w, "  open question: %s — %s\n", q.Ref, row.ItemID); err != nil {
+						return err
+					}
+				}
+			} else if strings.HasPrefix(row.Mover, "owner;") {
+				if _, err := fmt.Fprintf(w, "  owner hold: %s — %s\n", row.ItemID, row.Mover); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if active == 0 && owner == 0 && drain == 0 && design == 0 && operator == 0 {
 		roadmapsText := "the mirrored roadmaps"
 		if len(quiet.Roadmaps) > 0 {

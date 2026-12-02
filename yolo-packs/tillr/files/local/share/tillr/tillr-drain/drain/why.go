@@ -20,6 +20,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/holdalert"
+	"github.com/mschulkind-oss/tillr-drain/internal/noorderedwork"
 	"github.com/mschulkind-oss/tillr-drain/internal/runhistory"
 	"github.com/mschulkind-oss/tillr-drain/internal/settleddecisions"
 	"github.com/mschulkind-oss/tillr-drain/internal/splitclosing"
@@ -169,6 +170,9 @@ type WhyAnswer struct {
 	// QuestionsIndexLine is set when question holds were read from an index saved at an
 	// older trunk commit rather than the current trunk tip.
 	QuestionsIndexLine string `json:"questions_index_line,omitempty"`
+	// NoOrderedWork is set when all lanes are idle and no ready ordered work remains
+	// (OQ-OD2 Option A), summarizing the open questions and owner holds blocking progress.
+	NoOrderedWork *NoOrderedWorkStatus `json:"no_ordered_work,omitempty"`
 }
 
 // Why runs Plan once, in the caller's pinned read transaction. Capacity is consumed
@@ -1592,7 +1596,40 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 	for kind, n := range hand {
 		answer.Summary.HandActions[strconv.Itoa(int(kind))] = n
 	}
+	answer.NoOrderedWork = evaluateNoOrderedWork(answer.Summary, answer.Rows)
 	return answer, nil
+}
+
+func evaluateNoOrderedWork(summary WhySummary, rows []WhyRow) *NoOrderedWorkStatus {
+	in := make([]noorderedwork.RowInput, len(rows))
+	for i, row := range rows {
+		designDoc := ""
+		if row.Rollup != nil {
+			designDoc = row.Rollup.Design
+		}
+		in[i] = noorderedwork.RowInput{
+			ItemID:        row.ItemID,
+			DesignDoc:     designDoc,
+			Class:         row.Class,
+			Why:           row.Why,
+			Mover:         row.Mover,
+			WaitingOn:     row.WaitingOn,
+			QuestionHolds: row.QuestionHolds,
+		}
+	}
+	st := noorderedwork.Evaluate(noorderedwork.SummaryInput{
+		LanesBusy:    summary.LanesBusy,
+		Running:      summary.Running,
+		CouldRun:     summary.CouldRun,
+		NotDue:       summary.NotDue,
+		DrainNext:    summary.DrainNext,
+		DesignNext:   summary.DesignNext,
+		OperatorNext: summary.OperatorNext,
+	}, in)
+	if !st.Idle {
+		return nil
+	}
+	return &st
 }
 
 type workerObservation struct {

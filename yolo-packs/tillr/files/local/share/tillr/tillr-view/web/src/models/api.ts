@@ -22,6 +22,7 @@ import type {
   PerformanceCheck,
   PerformanceItem,
   CheckExecution,
+  NoOrderedWorkStatus,
   WaitingRow,
   WhySource,
   DocumentIndexStatus,
@@ -130,8 +131,8 @@ export const fetchLanding = (id: string, signal?: AbortSignal) => read<LandingRo
 export const fetchDisabledTests = (signal?: AbortSignal) => read<DisabledTestsData>("/api/v1/disabled-tests", signal);
 
 export const fetchWaiting = async (signal?: AbortSignal) => {
-  const answer = await read<{ rows: WaitingRow[]; document_index?: DocumentIndexStatus; source?: WhySource; designs_waiting?: WaitingRow[] }>("/api/v1/why", signal);
-  return { ...answer, data: answer.data.rows, documentIndex: answer.data.document_index, whySource: answer.data.source, designsWaiting: answer.data.designs_waiting };
+  const answer = await read<{ rows: WaitingRow[]; document_index?: DocumentIndexStatus; source?: WhySource; designs_waiting?: WaitingRow[]; no_ordered_work?: NoOrderedWorkStatus }>("/api/v1/why", signal);
+  return { ...answer, data: answer.data.rows, documentIndex: answer.data.document_index, whySource: answer.data.source, designsWaiting: answer.data.designs_waiting, noOrderedWork: answer.data.no_ordered_work };
 };
 export const fetchPasses = (signal?: AbortSignal) => read<PassRow[]>("/api/v1/passes", signal);
 

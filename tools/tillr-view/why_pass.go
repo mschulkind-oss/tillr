@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -179,10 +180,14 @@ func (s *server) whyFromPass(ctx context.Context, now time.Time) (json.RawMessag
 		started = time.Now()
 		trunk, line := whyTrunkStatus(ctx, s.root, s.storePath, declared.Name, now)
 		phase(ctx, "pass_trunk", map[string]any{"ms": msSince(time.Now, started)})
+		summary := passSummary(rows, lanes, busy, active)
 		doc = map[string]any{
 			"alarms": active, "definition": declared.Name, "event_head_seq": head,
 			"lanes": lanes, "lanes_source": lanesSource, "rows": rows,
-			"summary": passSummary(rows, lanes, busy, active), "designs_waiting": nonNil(designs),
+			"summary": summary, "designs_waiting": nonNil(designs),
+		}
+		if nowStatus := passNoOrderedWork(summary, rows); nowStatus != nil {
+			doc["no_ordered_work"] = nowStatus
 		}
 		if trunk != nil {
 			doc["trunk"], doc["trunk_line"] = trunk, line
@@ -509,6 +514,76 @@ func passSummary(rows []whyPassRow, offered []string, busyLanes map[string]bool,
 	return map[string]any{"alarms": active, "running": running, "could_run": ready, "held": held,
 		"owner_waiting": owner, "drain_next": drainNext, "design_next": design, "operator_next": operator,
 		"lanes_offered": offeredCount, "lanes_busy": busyCount}
+}
+
+func passNoOrderedWork(summary map[string]any, rows []whyPassRow) *noOrderedWorkStatus {
+	intVal := func(k string) int {
+		v, _ := summary[k].(int)
+		return v
+	}
+	if intVal("lanes_busy") > 0 || intVal("running") > 0 || intVal("could_run") > 0 ||
+		intVal("drain_next") > 0 || intVal("design_next") > 0 || intVal("operator_next") > 0 {
+		return nil
+	}
+	blockingItems := map[string]bool{}
+	linkSet := map[string]bool{}
+	var blockers []noOrderedWorkBlocker
+	for _, row := range rows {
+		if len(row.QuestionRefs) > 0 {
+			blockingItems[row.ItemID] = true
+			for _, q := range row.QuestionRefs {
+				if q.Ref != "" {
+					linkSet[q.Ref] = true
+				}
+				blockers = append(blockers, noOrderedWorkBlocker{
+					ItemID: row.ItemID,
+					Kind:   "open-question",
+					Ref:    q.Ref,
+					Title:  q.Title,
+					Reason: q.Reason,
+					Mover:  row.Mover,
+				})
+			}
+			continue
+		}
+		if strings.HasPrefix(row.Mover, "owner") {
+			blockingItems[row.ItemID] = true
+			blockers = append(blockers, noOrderedWorkBlocker{
+				ItemID: row.ItemID,
+				Kind:   "owner-hold",
+				Reason: row.Why,
+				Mover:  row.Mover,
+			})
+		}
+	}
+	links := make([]string, 0, len(linkSet))
+	for ref := range linkSet {
+		links = append(links, ref)
+	}
+	sort.Strings(links)
+	sort.Slice(blockers, func(i, j int) bool {
+		if blockers[i].ItemID != blockers[j].ItemID {
+			return blockers[i].ItemID < blockers[j].ItemID
+		}
+		if blockers[i].Kind != blockers[j].Kind {
+			return blockers[i].Kind < blockers[j].Kind
+		}
+		return blockers[i].Ref < blockers[j].Ref
+	})
+	n := len(blockingItems)
+	msg := "no ordered work remains: queue is idle"
+	if n == 1 {
+		msg = "no ordered work: 1 entry waits on your rulings"
+	} else if n > 1 {
+		msg = fmt.Sprintf("no ordered work: %d entries wait on your rulings", n)
+	}
+	return &noOrderedWorkStatus{
+		Idle:              true,
+		Summary:           msg,
+		BlockingEntries:   n,
+		OpenQuestionLinks: links,
+		Blockers:          blockers,
+	}
 }
 
 // whyTrunkStatus answers the trunk's proof when the trunk is unproved, as the planner face does.

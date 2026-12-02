@@ -65,6 +65,31 @@ func statusText(p statusPayload) string {
 	if p.Found != nil && !*p.Found {
 		fmt.Fprintf(&b, "item: %s not found\n", p.Subject.ID)
 	}
+	if p.NoOrderedWork != nil && p.NoOrderedWork.Idle {
+		fmt.Fprintln(&b, p.NoOrderedWork.Summary)
+		for _, blocker := range p.NoOrderedWork.Blockers {
+			if blocker.Kind == "open-question" && blocker.Ref != "" {
+				line := "  open question: " + blocker.Ref
+				if blocker.Title != "" {
+					line += fmt.Sprintf(" (%q)", blocker.Title)
+				}
+				if blocker.ItemID != "" {
+					line += " — " + blocker.ItemID
+				}
+				fmt.Fprintln(&b, line)
+			} else {
+				detail := blocker.Mover
+				if detail == "" {
+					detail = blocker.Reason
+				}
+				if detail != "" {
+					fmt.Fprintf(&b, "  owner hold: %s — %s\n", blocker.ItemID, detail)
+				} else {
+					fmt.Fprintf(&b, "  owner hold: %s\n", blocker.ItemID)
+				}
+			}
+		}
+	}
 	fmt.Fprintf(&b, "candidates: %d\nruns: %d\n", len(p.Candidates), len(p.Runs))
 	if p.QuestionsState != "" {
 		fmt.Fprintf(&b, "questions: %s (%d)\n", p.QuestionsState, len(p.Questions))

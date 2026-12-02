@@ -98,6 +98,27 @@ type statusPayload struct {
 	// GeneratedAt, by kind number "1" to "7" (design operator-decisions-inside-tillr §5).
 	// Only a report read from a store carries it; a kind with none is absent.
 	HandActions map[string]int `json:"hand_actions,omitempty"`
+	// NoOrderedWork is set on a store-backed board report when no ready ordered work
+	// remains (OQ-OD2 Option A), surfacing blocking open questions and owner holds.
+	NoOrderedWork *noOrderedWorkStatus `json:"no_ordered_work,omitempty"`
+}
+
+type noOrderedWorkBlocker struct {
+	ItemID    string `json:"item_id"`
+	Kind      string `json:"kind"`
+	Ref       string `json:"ref,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+	Mover     string `json:"mover,omitempty"`
+	DesignDoc string `json:"design_doc,omitempty"`
+}
+
+type noOrderedWorkStatus struct {
+	Idle              bool                   `json:"idle"`
+	Summary           string                 `json:"summary"`
+	BlockingEntries   int                    `json:"blocking_entries"`
+	OpenQuestionLinks []string               `json:"open_question_links,omitempty"`
+	Blockers          []noOrderedWorkBlocker `json:"blockers,omitempty"`
 }
 
 // gateSummary is the gate's measurement as a report reads it: the last tick's gate wall
@@ -197,6 +218,7 @@ func assemble(v view, subject *record.Subject, source vantage.QuestionSource) (s
 		if v.domain != nil {
 			counts := v.domain.boardCounts()
 			p.Counts = &counts
+			p.NoOrderedWork = v.domain.noOrderedWork(&counts, p.Items)
 		}
 		return p, record.ExitOK
 	}
