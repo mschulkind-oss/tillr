@@ -1808,6 +1808,7 @@ type itemDetail struct {
 	Title            string   `json:"title"`
 	BodyRef          string   `json:"body_ref"`
 	DesignDoc        string   `json:"design_doc"`
+	IntakeSource     string   `json:"intake_source,omitempty"`
 	AllowedPaths     []string `json:"allowed_paths"`
 	// Place is counted in the full order, just as in the snapshot.
 	Place     int            `json:"place,omitempty"`
@@ -1854,7 +1855,7 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 	places := itemPlaces(items)
 	out := itemData{
 		Item: itemDetail{ItemID: it.ItemID, Title: it.Title, BodyRef: it.BodyRef,
-			DesignDoc: it.DesignDoc, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
+			DesignDoc: it.DesignDoc, IntakeSource: it.IntakeSource, AllowedPaths: it.AllowedPaths, Place: places[it.ItemID]},
 		Criteria:       []criterionView{},
 		BlockedBy:      []string{},
 		Decisions:      []dispatchView{},

@@ -16,6 +16,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/ownercriteria"
 	"github.com/mschulkind-oss/tillr-drain/shadowpartition"
+	"github.com/mschulkind-oss/tillr-item/intakemeta"
 	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
@@ -68,6 +69,7 @@ type storeItem struct {
 	BodyRef      string
 	State        string
 	DesignDoc    string
+	IntakeSource string
 	UpdatedAtMS  int64
 	AllowedPaths []string
 	// Rank is the item's place in the queue's order (schema 5): a sparse lexical token,
@@ -429,7 +431,18 @@ func readItemsBase(r *store.Reader) ([]storeItem, error) {
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		resolved, err := intakemeta.Resolve(r, out[i].ItemID)
+		if err != nil {
+			return nil, fmt.Errorf("item %s intake_source: %w", out[i].ItemID, err)
+		}
+		out[i].IntakeSource = resolved
+	}
+	return out, nil
 }
 
 // readItemsUnranked is readItems for a store that predates the rank column: the same
@@ -454,7 +467,18 @@ func readItemsUnranked(r *store.Reader) ([]storeItem, error) {
 		}
 		out = append(out, it)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		resolved, err := intakemeta.Resolve(r, out[i].ItemID)
+		if err != nil {
+			return nil, fmt.Errorf("item %s intake_source: %w", out[i].ItemID, err)
+		}
+		out[i].IntakeSource = resolved
+	}
+	return out, nil
 }
 
 // decodeAllowedPaths reads the fence's stored form: the list as JSON text, which is the
@@ -502,6 +526,11 @@ func readItem(r *store.Reader, itemID string) (storeItem, bool, error) {
 	}
 	if it.AllowedPaths, err = decodeAllowedPaths(paths); err != nil {
 		return storeItem{}, false, fmt.Errorf("item %s: %w", itemID, err)
+	}
+	if resolved, err := intakemeta.Resolve(r, it.ItemID); err != nil {
+		return storeItem{}, false, fmt.Errorf("item %s intake_source: %w", itemID, err)
+	} else {
+		it.IntakeSource = resolved
 	}
 	it.Finished = definitionFinished(r)[it.State]
 	if it.State == "blocked" {

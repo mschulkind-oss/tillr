@@ -52,6 +52,24 @@ const ITEM_REFUSALS: Record<string, RefusalSentence> = {
   },
 };
 
+const INTAKE_SOURCE_LABELS: Record<string, string> = {
+  "sync-design": "Roadmap design sync",
+  "sync-plan": "Companion-plan task sync",
+  "sync-block": "Item-comment sync",
+  idea: "Saved idea",
+  comment: "Owner review comment",
+  request: "Request",
+  "doc-triage": "Document triage",
+  split: "Split part",
+  generated: "Loop repair",
+  apply: "Structured record",
+};
+
+export function intakeSourceLabel(source?: string): string {
+  if (!source) return "not recorded";
+  return INTAKE_SOURCE_LABELS[source] ?? source;
+}
+
 function Facts({
   detail,
   latestRun,
@@ -71,6 +89,12 @@ function Facts({
             {fence.length === 0
               ? "no path is allowed"
               : `${fence.length} allowed ${fence.length === 1 ? "path" : "paths"}`}
+          </dd>
+        </div>
+        <div className="fact">
+          <dt className="fact__label">Door</dt>
+          <dd className="fact__value">
+            {intakeSourceLabel(detail.intake_source)}
           </dd>
         </div>
         <div className="fact">

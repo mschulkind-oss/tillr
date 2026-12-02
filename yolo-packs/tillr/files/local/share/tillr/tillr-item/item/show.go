@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,6 +36,13 @@ func ReadStored(r *store.Reader, id, root string) (record.Envelope, error) {
 	payload, updatedAt, err := readStoredItem(r, id)
 	if err != nil {
 		return record.Envelope{}, err
+	}
+	if payload.IntakeSource == "" {
+		resolved, err := ResolveIntakeSource(r, id)
+		if err != nil {
+			return record.Envelope{}, err
+		}
+		payload.IntakeSource = resolved
 	}
 	if payload.State == "blocked" && (payload.WaitingOn == nil || payload.WaitingOn.Waiter == "") {
 		payload.WaitingOn = &WaitingOn{Waiter: "waiter not recorded"}
@@ -590,4 +598,72 @@ func readEdges(r *store.Reader, id string) ([]string, []string, error) {
 		return nil, nil, Internalf("reading the edges of %q: %v", id, err)
 	}
 	return blockedBy, after, nil
+}
+
+// FormatShowText formats an item.record envelope as human-readable text, naming the
+// intake door in words alongside the stored fields.
+func FormatShowText(env record.Envelope) (string, error) {
+	var payload struct {
+		ItemID           string      `json:"item_id"`
+		Title            string      `json:"title"`
+		State            string      `json:"state"`
+		IntakeSource     string      `json:"intake_source"`
+		Place            int         `json:"place"`
+		Seat             string      `json:"seat"`
+		Workflow         string      `json:"workflow"`
+		SelectedWorkflow string      `json:"selected_workflow"`
+		DesignDoc        string      `json:"design_doc"`
+		BodyRef          string      `json:"body_ref"`
+		FiledBy          string      `json:"filed_by"`
+		BlockedBy        []string    `json:"blocked_by"`
+		After            []string    `json:"after"`
+		UpdatedAt        string      `json:"updated_at"`
+		Criteria         []criterion `json:"criteria"`
+	}
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		return "", Internalf("decoding item record: %v", err)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Item: %s\n", payload.ItemID)
+	fmt.Fprintf(&b, "Title: %s\n", payload.Title)
+	fmt.Fprintf(&b, "State: %s\n", payload.State)
+	fmt.Fprintf(&b, "Door: %s (%s)\n", IntakeSourceLabel(payload.IntakeSource), payload.IntakeSource)
+	if payload.Place > 0 {
+		fmt.Fprintf(&b, "Place: %d\n", payload.Place)
+	}
+	if payload.Seat != "" {
+		fmt.Fprintf(&b, "Seat: %s\n", payload.Seat)
+	}
+	wf := payload.SelectedWorkflow
+	if wf == "" {
+		wf = payload.Workflow
+	}
+	if wf != "" {
+		fmt.Fprintf(&b, "Workflow: %s\n", wf)
+	}
+	if payload.DesignDoc != "" {
+		fmt.Fprintf(&b, "Design doc: %s\n", payload.DesignDoc)
+	}
+	if payload.BodyRef != "" {
+		fmt.Fprintf(&b, "Body ref: %s\n", payload.BodyRef)
+	}
+	if payload.FiledBy != "" {
+		fmt.Fprintf(&b, "Filed by: %s\n", payload.FiledBy)
+	}
+	if len(payload.BlockedBy) > 0 {
+		fmt.Fprintf(&b, "Blocked by: %s\n", strings.Join(payload.BlockedBy, ", "))
+	}
+	if len(payload.After) > 0 {
+		fmt.Fprintf(&b, "After: %s\n", strings.Join(payload.After, ", "))
+	}
+	if len(payload.Criteria) > 0 {
+		b.WriteString("Criteria:\n")
+		for _, c := range payload.Criteria {
+			fmt.Fprintf(&b, "  - %s [%s]: %s\n", c.CriterionID, c.State, c.Text)
+		}
+	}
+	if payload.UpdatedAt != "" {
+		fmt.Fprintf(&b, "Updated: %s\n", payload.UpdatedAt)
+	}
+	return b.String(), nil
 }

@@ -674,6 +674,7 @@ export interface ItemDetail {
   title: string;
   body_ref: string;
   design_doc: string;
+  intake_source?: string;
   /** The item's fence, decoded: an item that names no path answers an empty array. */
   allowed_paths: string[];
   projected_state: ItemProjection;

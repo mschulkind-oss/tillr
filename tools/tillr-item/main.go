@@ -523,6 +523,7 @@ func showFace(args []string) (record.Envelope, int) {
 	id := fs.String("item", "", "the item to show")
 	root := fs.String("root", ".", "the directory a relative design_doc resolves against")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
+	text := fs.Bool("text", false, "print a human-readable summary instead of the item.record")
 	if err := parseFlags(fs, args); err != nil {
 		return record.Envelope{}, fail(err)
 	}
@@ -552,6 +553,14 @@ func showFace(args []string) (record.Envelope, int) {
 	if err != nil {
 		// show writes nothing, so it has no injected clock to stamp a rejection with.
 		return rejectionOrFailure(err, time.Now().UTC())
+	}
+	if *text {
+		out, err := item.FormatShowText(stored)
+		if err != nil {
+			return record.Envelope{}, fail(err)
+		}
+		fmt.Print(out)
+		return record.Envelope{}, record.ExitOK
 	}
 	return stored, record.ExitOK
 }

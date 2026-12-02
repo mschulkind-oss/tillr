@@ -229,11 +229,20 @@ func ApplyWithReceipt(ctx context.Context, tx *store.Tx, env record.Envelope, re
 		if err != nil {
 			return record.Envelope{}, err
 		}
-		if payload.IntakeSource != "" && payload.IntakeSource != stored.IntakeSource {
-			return record.Envelope{}, Rejectionf("intake-source-immutable", payload.ItemID,
-				"item %q already has intake_source %q and cannot be changed to %q", payload.ItemID, stored.IntakeSource, payload.IntakeSource)
+		if payload.IntakeSource != "" {
+			effectiveStoredSource := stored.IntakeSource
+			if effectiveStoredSource == "" {
+				effectiveStoredSource, err = ResolveIntakeSource(tx.Reader(), payload.ItemID)
+				if err != nil {
+					return record.Envelope{}, err
+				}
+			}
+			if payload.IntakeSource != effectiveStoredSource {
+				return record.Envelope{}, Rejectionf("intake-source-immutable", payload.ItemID,
+					"item %q already has intake_source %q and cannot be changed to %q", payload.ItemID, effectiveStoredSource, payload.IntakeSource)
+			}
 		}
-		if payload.IntakeSource == "" {
+		if payload.IntakeSource == "" || stored.IntakeSource == "" {
 			payload.IntakeSource = stored.IntakeSource
 		}
 		storedAllowedPaths = stored.AllowedPaths

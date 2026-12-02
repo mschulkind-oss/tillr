@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -180,5 +181,112 @@ func TestApplyFaceIntakeSourceReserved(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestShowIntakeSourceStampedAndBackfilled(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	storePath := filepath.Join(root, ".tillr", "state.db")
+
+	// 1. Stamped request item.
+	s, err := store.Open(ctx, storePath, true)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	var reqID string
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		env, err := item.FileRequest(ctx, tx, item.RequestFiling{
+			Words:       []byte("Show intake_source on item.\n"),
+			Title:       "Stamped request",
+			Paths:       []string{"tools/tillr-item/"},
+			Destination: item.Destination{To: "last"},
+			At:          time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC),
+			By:          "owner",
+			Via:         "cli",
+			FiledBy:     "owner",
+		})
+		if err != nil {
+			return err
+		}
+		var p struct {
+			ItemID string `json:"item_id"`
+		}
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			return err
+		}
+		reqID = p.ItemID
+		return nil
+	}); err != nil {
+		s.Close()
+		t.Fatalf("FileRequest: %v", err)
+	}
+	s.Close()
+
+	// 2. Stamped apply item via CLI.
+	applyFile := writeApplyRecordFile(t, root, "apply.json", map[string]any{
+		"item_id":  "item-cli-stamped",
+		"title":    "Stamped apply",
+		"state":    "in-queue",
+		"criteria": []map[string]any{{"criterion_id": "c1", "text": "works"}},
+	})
+	code, out := run(t, "apply", "--store", storePath, "--input", applyFile, "--now", "2026-12-02T00:01:00Z")
+	if code != 0 {
+		t.Fatalf("apply failed (%d): %s", code, out)
+	}
+
+	// 3. Legacy empty intake_source rows (backfilled by ResolveIntakeSource).
+	s, err = store.Open(ctx, storePath, false)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, intake_source) VALUES ('item-design-legacy', 'Legacy design', 'in-queue', 0, '')`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO items (item_id, title, state, updated_at, intake_source) VALUES ('item-bare-legacy', 'Legacy bare', 'in-queue', 0, '')`); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+
+	for _, tc := range []struct {
+		id         string
+		wantSource string
+		wantWords  string
+	}{
+		{reqID, item.IntakeSourceRequest, "Door: Request (request)"},
+		{"item-cli-stamped", item.IntakeSourceApply, "Door: Structured record (apply)"},
+		{"item-design-legacy", item.IntakeSourceSyncDesign, "Door: Roadmap design sync (sync-design)"},
+		{"item-bare-legacy", item.IntakeSourceApply, "Door: Structured record (apply)"},
+	} {
+		// Structured JSON record.
+		code, out := run(t, "show", "--store", storePath, "--item", tc.id)
+		if code != 0 {
+			t.Fatalf("show %s failed (%d): %s", tc.id, code, out)
+		}
+		var env struct {
+			Payload struct {
+				IntakeSource string `json:"intake_source"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(out, &env); err != nil {
+			t.Fatalf("decode show %s: %v (%s)", tc.id, err, out)
+		}
+		if env.Payload.IntakeSource != tc.wantSource {
+			t.Errorf("show %s JSON intake_source=%q want %q", tc.id, env.Payload.IntakeSource, tc.wantSource)
+		}
+
+		// Human-readable --text output.
+		code, textOut := run(t, "show", "--store", storePath, "--item", tc.id, "--text")
+		if code != 0 {
+			t.Fatalf("show --text %s failed (%d): %s", tc.id, code, textOut)
+		}
+		if !strings.Contains(string(textOut), tc.wantWords) {
+			t.Errorf("show --text %s missing %q in:\n%s", tc.id, tc.wantWords, textOut)
+		}
 	}
 }

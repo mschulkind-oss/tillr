@@ -159,12 +159,13 @@ func (d *storeDomain) item(itemID string) (storeItem, bool) {
 // row two ways.
 func (d *storeDomain) itemRecordOf(it storeItem) itemRecord {
 	record := itemRecord{
-		ItemID:    it.ItemID,
-		Title:     it.Title,
-		BodyRef:   it.BodyRef,
-		State:     it.State,
-		Rank:      it.Rank,
-		DesignDoc: it.DesignDoc,
+		ItemID:       it.ItemID,
+		Title:        it.Title,
+		BodyRef:      it.BodyRef,
+		State:        it.State,
+		Rank:         it.Rank,
+		DesignDoc:    it.DesignDoc,
+		IntakeSource: it.IntakeSource,
 	}
 	for _, c := range d.criteria[it.ItemID] {
 		record.Criteria = append(record.Criteria, criterion{c.CriterionID, c.Text, c.State})
