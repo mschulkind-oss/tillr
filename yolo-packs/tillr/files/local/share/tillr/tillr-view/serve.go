@@ -458,6 +458,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/runs/{id}/timeline", s.get(s.timelinePayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}/trace", s.get(s.tracePayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}/gate", s.get(s.gatePayload))
+	mux.HandleFunc("GET /api/v1/runs/{id}/slow", s.get(s.slowPayload))
 	// The transcript: what the run's own harness stream and subprocess record say it did,
 	// paged. It is not in the snapshot for the same reason it is paged at all — a run's log
 	// is megabytes — and the single-entry child answers one entry of it whole, which is what
@@ -2413,6 +2414,29 @@ func (s *server) gatePayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		out.Note = "the store holds no gate spans for this run: the gate wrote none, or the spans predate the table"
 	}
 	return out, nil
+}
+
+// slowPayload is `GET /api/v1/runs/:id/slow`. It delegates directly to `traceReader`
+// (`tillr-trace slow <run_id> --json`) with no duplicated aggregation in tillr-view.
+func (s *server) slowPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+	id := req.PathValue("id")
+	if _, found, err := readRun(r, id); err != nil {
+		return nil, unreadable(err)
+	} else if !found {
+		return nil, runNotFound(id)
+	}
+	if s.obs.trace == nil || !s.obs.trace.availableSlow() {
+		note := "tillr-trace is unavailable"
+		if s.obs.trace != nil && s.obs.trace.note != "" {
+			note = s.obs.trace.note
+		}
+		return nil, failure(codeTraceUnavailable, "%s (ensure tillr-trace is on PATH or pass --tillr-trace)", note)
+	}
+	payload, err := s.obs.trace.slow(id)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	return payload, nil
 }
 
 // gateReuseCounts reads the reused and executed check counts from a run's gate.spans.json.

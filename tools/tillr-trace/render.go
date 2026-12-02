@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -188,6 +189,103 @@ func renderDiscrepancies(rows []DiscrepancyRow, includeUnverified bool) string {
 			slice19(row.ObservedAt), row.ObservedStatus, row.RunID, row.ClaimKind, row.ClaimText))
 		if row.DiscrepancyReason != "" {
 			lines = append(lines, fmt.Sprintf("      %s", row.DiscrepancyReason))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderSlowRun(r SlowRunReport) string {
+	lines := []string{
+		fmt.Sprintf("slow run %s  total_wall_ms=%d  unaccounted_ms=%d  procs=%d",
+			r.RunID, r.TotalWallMS, r.UnaccountedMS, r.ProcSummary.TotalProcs),
+	}
+	if r.CheckFilter != "" {
+		lines[0] += "  check=" + r.CheckFilter
+	}
+	if len(r.Phases) > 0 {
+		lines = append(lines, "phases:")
+		lines = append(lines, fmt.Sprintf("  %-14s %10s %8s %8s", "phase", "wall_ms", "share%", "exit"))
+		for _, ph := range r.Phases {
+			exitStr := "-"
+			if ph.ExitCode != nil {
+				exitStr = strconv.Itoa(*ph.ExitCode)
+			}
+			lines = append(lines, fmt.Sprintf("  %-14s %10d %7.2f%% %8s", ph.Phase, ph.WallMS, ph.SharePct, exitStr))
+		}
+	}
+	if len(r.GateChecks) > 0 {
+		lines = append(lines, "gate_checks:")
+		lines = append(lines, fmt.Sprintf("  %-24s %-8s %-6s %10s %10s %s", "check_id", "exec", "res", "wall_ms", "cpu_ms", "cpu_source"))
+		for _, ch := range r.GateChecks {
+			lines = append(lines, fmt.Sprintf("  %-24s %-8s %-6s %10d %10d %s",
+				ch.CheckID, ch.Execution, ch.Result, ch.WallMS, ch.CPUTimeMS, ch.CPUSource))
+		}
+	}
+	if len(r.Bottlenecks) > 0 {
+		lines = append(lines, "bottlenecks:")
+		for _, b := range r.Bottlenecks {
+			lines = append(lines, fmt.Sprintf("  %-16s %-24s %s", b.Kind, b.Name, b.Detail))
+		}
+	}
+	if len(r.Unreadable) > 0 {
+		lines = append(lines, "unreadable:")
+		for _, u := range r.Unreadable {
+			lines = append(lines, fmt.Sprintf("  %-28s [%s] %s", u.Artifact, u.State, u.Detail))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderSlowAggregate(r SlowAggregateReport) string {
+	header := fmt.Sprintf("slow aggregate: %d run(s) scanned (requested=%d)", r.RunsScanned, r.RunsRequested)
+	if r.CheckFilter != "" {
+		header += "  check=" + r.CheckFilter
+	}
+	lines := []string{header}
+	if len(r.Phases) > 0 {
+		lines = append(lines, "phases:")
+		lines = append(lines, fmt.Sprintf("  %-14s %6s %10s %10s %10s", "phase", "count", "p50_ms", "p95_ms", "max_ms"))
+		for _, ph := range r.Phases {
+			lines = append(lines, fmt.Sprintf("  %-14s %6d %10d %10d %10d", ph.Phase, ph.Count, ph.P50WallMS, ph.P95WallMS, ph.MaxWallMS))
+		}
+	}
+	if len(r.GateChecks) > 0 {
+		lines = append(lines, "gate_checks:")
+		lines = append(lines, fmt.Sprintf("  %-24s %5s %9s %9s %9s %9s %8s %9s",
+			"check_id", "runs", "p50_wall", "p95_wall", "p50_cpu", "p95_cpu", "cpu_over", "wall_over"))
+		for _, ch := range r.GateChecks {
+			lines = append(lines, fmt.Sprintf("  %-24s %5d %9d %9d %9d %9d %8d %9d",
+				ch.CheckID, ch.Runs, ch.P50WallMS, ch.P95WallMS, ch.P50CPUTimeMS, ch.P95CPUTimeMS,
+				ch.CPUBudgetOverruns, ch.WallTargetOverruns))
+		}
+	}
+	if len(r.TopTests) > 0 {
+		lines = append(lines, "top_tests:")
+		lines = append(lines, fmt.Sprintf("  %-20s %-36s %5s %8s %8s %8s", "check_id", "test", "occ", "p50_ms", "p95_ms", "max_ms"))
+		for _, tt := range r.TopTests {
+			name := tt.Test
+			if tt.Package != "" {
+				name = tt.Package + "." + tt.Test
+			}
+			lines = append(lines, fmt.Sprintf("  %-20s %-36s %5d %8d %8d %8d",
+				tt.CheckID, name, tt.Occurrences, tt.P50ElapsedMS, tt.P95ElapsedMS, tt.MaxElapsedMS))
+		}
+	}
+	if len(r.StructuralCounts) > 0 {
+		lines = append(lines, "structural_counts:")
+		keys := make([]string, 0, len(r.StructuralCounts))
+		for k := range r.StructuralCounts {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			lines = append(lines, fmt.Sprintf("  %-26s %d", k, r.StructuralCounts[k]))
+		}
+	}
+	if len(r.Unreadable) > 0 {
+		lines = append(lines, "unreadable:")
+		for _, u := range r.Unreadable {
+			lines = append(lines, fmt.Sprintf("  %s %-28s [%s] %s", u.RunID, u.Artifact, u.State, u.Detail))
 		}
 	}
 	return strings.Join(lines, "\n")

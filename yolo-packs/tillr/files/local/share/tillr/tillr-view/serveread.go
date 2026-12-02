@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1576,7 +1577,9 @@ type traceReader struct {
 	state   string
 	note    string
 	// load runs the program for one run and answers its stdout; a test replaces it.
-	load func(runID string) ([]byte, error)
+	load              func(runID string) ([]byte, error)
+	loadSlow          func(runID string) ([]byte, error)
+	loadSlowAggregate func(runs int, checkID string) ([]byte, error)
 }
 
 // newTraceReader resolves the program once. A missing program is an absence the caller
@@ -1595,11 +1598,14 @@ func newTraceReader(bin, storePath, loopDir string) *traceReader {
 	}
 	t.state = "present"
 	t.load = t.exec
+	t.loadSlow = t.execSlow
+	t.loadSlowAggregate = t.execSlowAggregate
 	return t
 }
 
 // available says whether a run's recorded streams can be read at all.
-func (t *traceReader) available() bool { return t.state == "present" && t.load != nil }
+func (t *traceReader) available() bool     { return t.state == "present" && t.load != nil }
+func (t *traceReader) availableSlow() bool { return t.state == "present" && t.loadSlow != nil }
 
 func (t *traceReader) exec(runID string) ([]byte, error) {
 	args := []string{"--store", t.store}
@@ -1614,6 +1620,73 @@ func (t *traceReader) exec(runID string) ([]byte, error) {
 		return nil, fmt.Errorf("%s run %s: %v: %s", t.bin, runID, err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
+}
+
+func (t *traceReader) execSlow(runID string) ([]byte, error) {
+	args := []string{"--store", t.store}
+	if t.loopDir != "" {
+		args = append(args, "--loop-dir", t.loopDir)
+	}
+	cmd := exec.Command(t.bin, append(args, "slow", runID, "--json")...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s slow %s --json: %v: %s", t.bin, runID, err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+func (t *traceReader) execSlowAggregate(runs int, checkID string) ([]byte, error) {
+	args := []string{"--store", t.store}
+	if t.loopDir != "" {
+		args = append(args, "--loop-dir", t.loopDir)
+	}
+	args = append(args, "slow", "--runs", strconv.Itoa(runs))
+	if checkID != "" {
+		args = append(args, "--check", checkID)
+	}
+	args = append(args, "--json")
+	cmd := exec.Command(t.bin, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s slow --runs %d --json: %v: %s", t.bin, runs, err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// slow delegates to `tillr-trace slow <runID> --json` and returns the raw JSON payload.
+func (t *traceReader) slow(runID string) (json.RawMessage, error) {
+	if !t.availableSlow() {
+		return nil, fmt.Errorf("%s", t.note)
+	}
+	raw, err := t.loadSlow(runID)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if !json.Valid(trimmed) {
+		return nil, fmt.Errorf("%s slow %s --json returned invalid JSON", t.bin, runID)
+	}
+	return json.RawMessage(trimmed), nil
+}
+
+// slowAggregate delegates to `tillr-trace slow --runs N [--check CHECK_ID] --json`.
+func (t *traceReader) slowAggregate(runs int, checkID string) (json.RawMessage, error) {
+	if t.state != "present" || t.loadSlowAggregate == nil {
+		return nil, fmt.Errorf("%s", t.note)
+	}
+	raw, err := t.loadSlowAggregate(runs, checkID)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if !json.Valid(trimmed) {
+		return nil, fmt.Errorf("%s slow --runs %d --json returned invalid JSON", t.bin, runs)
+	}
+	return json.RawMessage(trimmed), nil
 }
 
 // runTrace is one run as tillr-trace read it from the run's artifacts. Found is false for a

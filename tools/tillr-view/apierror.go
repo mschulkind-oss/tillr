@@ -56,6 +56,7 @@ const (
 	// of another build, is neither a store condition nor a statement about the drain.
 	codePlannerUnavailable = "planner-unavailable"
 	codePlannerMismatch    = "planner-mismatch"
+	codeTraceUnavailable   = "trace-unavailable"
 )
 
 // apiCode is one code and the status it answers with.
@@ -111,6 +112,7 @@ var apiCodes = []apiCode{
 	{codeRowNotFound, http.StatusNotFound},
 	{codePlannerUnavailable, http.StatusServiceUnavailable},
 	{codePlannerMismatch, http.StatusServiceUnavailable},
+	{codeTraceUnavailable, http.StatusServiceUnavailable},
 }
 
 // statusFor answers the status one code pairs with. A code outside apiCodes is a bug in

@@ -47,6 +47,7 @@ var allErrorCodes = []string{
 	codeRowNotFound,
 	codePlannerUnavailable,
 	codePlannerMismatch,
+	codeTraceUnavailable,
 }
 
 // TestEveryErrorCodeHasAStatus pins the vocabulary to its statuses: one entry per code, no
