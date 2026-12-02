@@ -316,7 +316,10 @@ STORE="$PWD/consumer/state.db"
 LANES="$PWD/consumer/lanes"
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
-tillr store init --store "$STORE"
+cat > consumer/charter.json <<JSON
+{"definition":"standalone","version":1,"states":["not-started","blocked","in-queue","done","closed"],"ready":"in-queue","blocked":"blocked","closed":"closed","finished":["done","closed"],"transitions":[{"from":"not-started","to":"in-queue"},{"from":"in-queue","to":"done"}],"prerequisites":[],"completes":"hook","retention":"keep","brief_template":"","hooks":{"argv":["/bin/true"],"names":["complete-item"]}}
+JSON
+tillr store init --store "$STORE" --definition consumer/charter.json
 
 cat > consumer/item.json <<JSON
 {"record_version":1,"kind":"item.record","id":"consumer-item-1","producer":{"system":"tillr","utility":"item","version":"0.1.0"},"created_at":"$NOW","payload":{"item_id":"item-1","title":"Run a nightly check","body_ref":"briefs/item-1.md","state":"not-started","criteria":[{"criterion_id":"c1","text":"The check exits 0","state":"open"}],"blocked_by":[]}}
