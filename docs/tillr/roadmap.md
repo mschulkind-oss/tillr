@@ -38,7 +38,6 @@ which entry waits. A question that blocks nothing yet is reached through its des
 
 | Decision | Owner of the question | Blocks |
 | :--- | :--- | :--- |
-| Whether a worker's surfaced outside-work items enforce default caps, how they enter the queue, whether `surface-and-block-self` bypasses full caps, and how preserved partial progress is handed back on auto-resume | [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) to [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4) | Slice 4 of worker outside-work surfacing in section 4; slices 1 to 3 do not wait |
 | Whether candidates keep landing while a heavy check is red on the trunk | [`OQ-TRM1`](../design/trunk-repair-on-moving-trunk.md#OQ-TRM1) | Task `s3` of entry 12; tasks `s1` and `s2` do not wait |
 | Whether a closed blocker releases the items it blocks | [`OQ-IP5`](../design/tillr-idea-pipeline.md#OQ-IP5) | Closing-blocker release on `blocked_by` items in entry 48 |
 | Whether an operator may edit the saved words of a set of open items in one command | [`OQ-RA2`](../design/tillr-request-amendment.md#OQ-RA2) | Multi-item operator request-word edits in entry 43; slices 1 to 8 are built |
@@ -317,15 +316,13 @@ person who did not need to be asked.
   ([plan](../design/tillr-worker-outside-work-plan.md)):
   prioritized at the front of section 4 per the owner's 2026-12-01 direction so lanes hitting
   broken prerequisites or out-of-scope defects have an immediate visible out mid-run and at run
-  end instead of hammering silently against a wall. Tasks `ow1` through `ow3` (the
-  `item_followups` provenance table and open-item deduplication in `tools/tillr-item`, mid-run
-  `surface_work` plus run-end `outside_work` / `OUTSIDE-WORK:` / `SURFACE-BLOCK:` in
-  `tools/tillr-run`, and single-writer `tillr-drain` settlement with cycle/depth guards,
-  partial-progress snapshots, auto-resume, and `why`/`show`/Observatory visibility) wait on no
-  open question under explicit `[outside_work]` configuration; task `ow4` (default caps, queue
-  placement, cap bypass for self-blocks, and resumed-run snapshot handoff) waits on
-  [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) through
-  [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4).
+  end instead of hammering silently against a wall. Tasks `ow1` (`d8140c14`), `ow2`
+  (`b97001ff`), and `ow3` (`c01b6a26`) are built; task `ow4` (retiring provisional numeric caps
+  in favor of post-completion batched `SeatTriage` routing into the triage queue, uncapped
+  `mode = "block"` filing, and clean-checkout `saved_ref` handoff in resumed-run `{{FACTS}}`
+  under settled [`OQ-OW1`](../design/tillr-worker-outside-work.md#OQ-OW1) through
+  [`OQ-OW4`](../design/tillr-worker-outside-work.md#OQ-OW4)) waits on no open question and is
+  ready to build.
 
 20. [Why the drain cannot yet run a night alone](../design/unattended-drain.md): eight structural
     gaps, each with a rule and a permanent scenario. First because the others fill in its rules.
