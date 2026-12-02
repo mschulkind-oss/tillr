@@ -8,14 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/pelletier/go-toml/v2"
 )
 
 var (
@@ -163,11 +164,77 @@ func planDeclarationForStore(decl Declaration) PlanCheck {
 }
 
 type loadedCheckSet struct {
-	root         string
-	treeSHA      string
-	inputs       []treeInput
-	declarations []Declaration
-	fingerprints map[string]string
+	root           string
+	treeSHA        string
+	inputs         []treeInput
+	declarations   []Declaration
+	fingerprints   map[string]string
+	disabledChecks map[string]bool
+}
+
+func disabledChecksFromList(list disabledtests.List) map[string]bool {
+	out := make(map[string]bool)
+	for _, id := range list.Checks() {
+		out[id] = true
+	}
+	return out
+}
+
+func validDisabledTestsRepoPath(path string) bool {
+	if path == "" || path == "." || path == ".." || strings.HasSuffix(path, "/") || strings.Contains(path, "\\") || strings.ContainsAny(path, "*?") {
+		return false
+	}
+	if !filepath.IsLocal(path) || filepath.ToSlash(filepath.Clean(path)) != path {
+		return false
+	}
+	if path == ".git" || strings.HasPrefix(path, ".git/") {
+		return false
+	}
+	return true
+}
+
+func readDisabledTestsPath(root string) (string, error) {
+	path := filepath.Join(root, ".tillr.toml")
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return settings.DefaultDisabledTests, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s: expected a readable settings file: %w", path, err)
+	}
+	return parseDisabledTestsPath(path, raw)
+}
+
+func parseDisabledTestsPath(path string, raw []byte) (string, error) {
+	var tables map[string]any
+	if err := toml.Unmarshal(raw, &tables); err != nil {
+		return "", fmt.Errorf("%s: expected valid TOML: %w", path, err)
+	}
+	gate, present := tables["gate"]
+	if !present {
+		return settings.DefaultDisabledTests, nil
+	}
+	values, ok := gate.(map[string]any)
+	if !ok {
+		return "", fmt.Errorf("%s: gate: expected a table", path)
+	}
+	value, present := values["disabled_tests"]
+	if !present {
+		return settings.DefaultDisabledTests, nil
+	}
+	str, ok := value.(string)
+	if !ok {
+		// Ignore non-string disabled_tests (e.g. legacy/unknown list forms) like other unknown keys.
+		return settings.DefaultDisabledTests, nil
+	}
+	if !validDisabledTestsRepoPath(str) {
+		return "", fmt.Errorf("%s: gate.disabled_tests: expected a clean repository-relative file path outside .git", path)
+	}
+	return str, nil
+}
+
+func disabledChecksForSettingsBytes(raw []byte) (string, error) {
+	return parseDisabledTestsPath(".tillr.toml", raw)
 }
 
 type classifyRepoLoader struct {
@@ -209,6 +276,7 @@ func (loader *classifyRepoLoader) commitSet(rev string) (*loadedCheckSet, error)
 		return nil, err
 	}
 	checksDir := settings.DefaultChecksDir
+	disabledPath := (settings.Settings{}).DisabledTestsPath()
 	for _, entry := range inputs {
 		if filepath.ToSlash(entry.Path) == ".tillr.toml" {
 			raw, err := memoryGitOutput(loader.repo, "cat-file", "blob", entry.Object)
@@ -219,6 +287,25 @@ func (loader *classifyRepoLoader) commitSet(rev string) (*loadedCheckSet, error)
 			if err != nil {
 				return nil, err
 			}
+			disabledPath, err = disabledChecksForSettingsBytes([]byte(raw))
+			if err != nil {
+				return nil, err
+			}
+			break
+		}
+	}
+	disabledChecks := map[string]bool{}
+	for _, entry := range inputs {
+		if filepath.ToSlash(entry.Path) == disabledPath {
+			raw, err := memoryGitOutput(loader.repo, "cat-file", "blob", entry.Object)
+			if err != nil {
+				return nil, err
+			}
+			list, err := disabledtests.Parse([]byte(raw))
+			if err != nil {
+				return nil, fmt.Errorf("%s:%s: %w", rev, disabledPath, err)
+			}
+			disabledChecks = disabledChecksFromList(list)
 			break
 		}
 	}
@@ -245,11 +332,12 @@ func (loader *classifyRepoLoader) commitSet(rev string) (*loadedCheckSet, error)
 		decls = append(decls, decl)
 	}
 	set := &loadedCheckSet{
-		root:         loader.repo,
-		treeSHA:      treeSHA,
-		inputs:       inputs,
-		declarations: decls,
-		fingerprints: map[string]string{},
+		root:           loader.repo,
+		treeSHA:        treeSHA,
+		inputs:         inputs,
+		declarations:   decls,
+		fingerprints:   map[string]string{},
+		disabledChecks: disabledChecks,
 	}
 	loader.byCommit[rev] = set
 	loader.byCommit["tree:"+treeSHA] = set
@@ -301,10 +389,19 @@ func (loader *classifyRepoLoader) worktreeSet(rawWT, rev string) (*loadedCheckSe
 		}
 		decls = append(decls, decl)
 	}
+	disabledPath, err := readDisabledTestsPath(wtDir)
+	if err != nil {
+		return nil, err
+	}
+	list, err := disabledtests.Load(filepath.Join(wtDir, filepath.FromSlash(disabledPath)))
+	if err != nil {
+		return nil, err
+	}
 	set := &loadedCheckSet{
-		root:         wtDir,
-		declarations: decls,
-		fingerprints: map[string]string{},
+		root:           wtDir,
+		declarations:   decls,
+		fingerprints:   map[string]string{},
+		disabledChecks: disabledChecksFromList(list),
 	}
 	if len(decls) > 0 {
 		treeRaw, treeErr := memoryGitOutput(wtDir, "rev-parse", rev+"^{tree}")
@@ -368,11 +465,9 @@ func classifyStoreObservation(
 		selector = obs.CheckID
 	}
 	var canonicalID string
+	var set *loadedCheckSet
 	if loader != nil {
-		var (
-			set *loadedCheckSet
-			err error
-		)
+		var err error
 		if obs.WorktreeEnabled() {
 			set, err = loader.worktreeSet(obs.Worktree, obs.Commit)
 		} else {
@@ -428,28 +523,8 @@ func classifyStoreObservation(
 	}
 	defer lock.Close()
 
-	marker, err := store.readDisabled(canonicalID)
-	if err != nil {
-		return checkresult.Result{}, err
-	}
-	hadMarker := obs.Marker != nil || marker != nil
-	if obs.Marker == nil {
-		obs.Marker = marker
-	}
-
-	enabled, err := store.readEnabled(canonicalID)
-	if err != nil {
-		return checkresult.Result{}, err
-	}
-	if enabled != nil {
-		for _, ep := range enabled.Episodes {
-			if !slices.Contains(obs.ResolvedEpisodes, ep) {
-				obs.ResolvedEpisodes = append(obs.ResolvedEpisodes, ep)
-			}
-		}
-		if obs.EnabledAt == "" {
-			obs.EnabledAt = enabled.EnabledAt
-		}
+	if obs.Marker == nil && set != nil && set.disabledChecks[canonicalID] {
+		obs.Marker = &checkresult.DisabledMarker{CheckID: canonicalID}
 	}
 	if obs.ObservedAt == "" && !(obs.Source == checkresult.CachedRecord && hasResolvedFingerprint(obs.ResolvedEpisodes, obs.Fingerprint)) {
 		obs.ObservedAt = batchNow
@@ -468,14 +543,7 @@ func classifyStoreObservation(
 		}
 	}
 
-	res := classifyCheck(obs)
-	if !obs.Proving && !hadMarker && res.Outcome == checkresult.Disabled && res.Episode != "" {
-		res, err = store.writeRule3Marker(canonicalID, res)
-		if err != nil {
-			return checkresult.Result{}, err
-		}
-	}
-	return res, nil
+	return classifyCheck(obs), nil
 }
 
 // classifyFace reports check classifications, pure by default and store-backed

@@ -257,8 +257,8 @@ outcomes (and an optional run-level aggregate) on standard output, as specified 
 [the gate reference](../../docs/reference/gate.md#result-classification).
 Without a repository or result store it is pure and touches no disk state; when backed by a
 repository or result store it resolves declaration selectors, computes committed
-declaration fingerprints, and writes a marker with copied logs under `disabled/` when a
-fingerprint contradicts itself.
+declaration fingerprints, and reads whole-check entries from the repository's
+`[gate] disabled_tests` list.
 
 ```sh
 tillr-gate classify
@@ -266,9 +266,8 @@ tillr-gate enable
 tillr-gate forget
 ```
 
-`enable` records a repaired disabling episode under `enabled/`, moves that episode's
-contradicting records and copied logs into `resolved/`, and removes the active marker when
-it still holds the named episode.
+`enable` removes a selector (a check id or `go-test:` selector) from the worktree's
+`[gate] disabled_tests` file.
 
 Remembered tree-check passes and failures live in the evidence registry,
 `<git-common-dir>/tillr-gate/evidence/`: `by-key/<fingerprint>.{pass,fail}.json` (Format 3,

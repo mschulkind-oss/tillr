@@ -22,6 +22,7 @@ import (
 	"github.com/mschulkind-oss/tillr-gate/internal/pathenv"
 	"github.com/mschulkind-oss/tillr-gate/shards"
 	"github.com/mschulkind-oss/tillr/checkresult"
+	"github.com/mschulkind-oss/tillr/disabledtests"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/record"
 )
@@ -118,6 +119,8 @@ type RunOptions struct {
 	watchdog       *watchSources
 	measureLanding bool
 	Context        context.Context
+	ProveDisabled  []string
+	disabledChecks map[string]bool
 }
 
 // Carrying at a budget would drop a working check's judgment. Refuse it explicitly.
@@ -222,6 +225,24 @@ func RunWith(planRecord record.Envelope, worktree, logDir string, options RunOpt
 	// refuses leaves no directory behind.
 	if err := os.MkdirAll(logs, 0o755); err != nil {
 		return record.Envelope{}, internalf("creating the log directory %q: %v", logs, err)
+	}
+	disabledPath, err := readDisabledTestsPath(root)
+	if err != nil {
+		return record.Envelope{}, externalf("reading settings: %v", err)
+	}
+	disabledList, err := disabledtests.Load(filepath.Join(root, filepath.FromSlash(disabledPath)))
+	if err != nil {
+		return record.Envelope{}, externalf("reading disabled tests: %v", err)
+	}
+	proveSet := make(map[string]bool, len(options.ProveDisabled))
+	for _, id := range options.ProveDisabled {
+		proveSet[id] = true
+	}
+	options.disabledChecks = make(map[string]bool)
+	for _, id := range disabledList.Checks() {
+		if !proveSet[id] {
+			options.disabledChecks[id] = true
+		}
 	}
 	memory, err := prepareTreeMemory(plan, root)
 	if err != nil {
@@ -399,7 +420,9 @@ func runPlanChecks(checks []PlanCheck, memory *treeMemory, root, logs string, op
 				var outcome VerdictCheck
 				var memoryErr error
 				started := time.Now()
-				if options.Context != nil && options.Context.Err() != nil {
+				if options.disabledChecks[check.CheckID] {
+					outcome = notRunCheck(check.CheckID, ResultDisabled, options.measureLanding)
+				} else if options.Context != nil && options.Context.Err() != nil {
 					var treeSHA string
 					if memory != nil {
 						treeSHA = memory.tree

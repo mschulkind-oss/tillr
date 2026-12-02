@@ -103,8 +103,8 @@ func TestEvidenceForgetForcesRerunWithoutContradiction(t *testing.T) {
 	if err != nil || pass != nil || fail != nil {
 		t.Fatalf("records survived a tombstone: %+v %+v %v", pass, fail, err)
 	}
-	if marker, _ := store.readDisabled("tree-check"); marker != nil {
-		t.Fatal("forget disabled the check")
+	if _, err := os.Stat(filepath.Join(store.dir, "disabled")); !os.IsNotExist(err) {
+		t.Fatalf("forget created disabled directory: %v", err)
 	}
 	again, err := memoryRun(t, root, tree, check)
 	if err != nil || again.Memory != "passed" || again.FailTime != "" {

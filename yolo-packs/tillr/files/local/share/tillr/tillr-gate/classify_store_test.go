@@ -173,7 +173,7 @@ func TestStoredRecordLogRefAndLegacyRecordCompatibility(t *testing.T) {
 	}
 }
 
-func TestClassifyStoreContradictionWritesMarkerAndCopiesLogsBeforeCleanup(t *testing.T) {
+func TestClassifyStoreContradictionDoesNotWriteStoreMarker(t *testing.T) {
 	// Direction 1: stored pass (from `tillr-gate checks`) + fresh fail observation.
 	root, storeDir := setupDeclaredRepo(t)
 	passLogs := filepath.Join(t.TempDir(), "ephemeral-pass-logs")
@@ -204,14 +204,6 @@ func TestClassifyStoreContradictionWritesMarkerAndCopiesLogsBeforeCleanup(t *tes
 		t.Fatalf("classify --repo failed (%d): %s", code, stderr)
 	}
 
-	// Simulate post-run temporary directory removal / failed cleanup: marker and copied logs survive.
-	if err := os.RemoveAll(passLogs); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.RemoveAll(failLogs); err != nil {
-		t.Fatal(err)
-	}
-
 	var got []checkresult.Result
 	if err := json.Unmarshal([]byte(stdout), &got); err != nil || len(got) != 1 {
 		t.Fatalf("unmarshal %q: %v", stdout, err)
@@ -223,26 +215,9 @@ func TestClassifyStoreContradictionWritesMarkerAndCopiesLogsBeforeCleanup(t *tes
 	if _, _, _, err := checkresult.ParseEpisode(res.Episode); err != nil {
 		t.Fatalf("invalid returned episode %q: %v", res.Episode, err)
 	}
-	passCopy, err := os.ReadFile(res.PassLogRef)
-	if err != nil || !strings.Contains(string(passCopy), "fast-sample-output") {
-		t.Fatalf("copied pass log %q unreadable after temp cleanup: %v (%q)", res.PassLogRef, err, passCopy)
-	}
-	failCopy, err := os.ReadFile(res.FailLogRef)
-	if err != nil || string(failCopy) != "fresh failure transcript\n" {
-		t.Fatalf("copied fail log %q unreadable after temp cleanup: %v (%q)", res.FailLogRef, err, failCopy)
-	}
-
 	markerPath := filepath.Join(storeDir, "disabled", checkHashHex("fast-sample")+".json")
-	markerRaw, err := os.ReadFile(markerPath)
-	if err != nil {
-		t.Fatalf("expected marker at %s: %v", markerPath, err)
-	}
-	var marker checkresult.DisabledMarker
-	if err := json.Unmarshal(markerRaw, &marker); err != nil {
-		t.Fatal(err)
-	}
-	if marker.CheckID != "fast-sample" || marker.Episode != res.Episode || marker.PassLogRef != res.PassLogRef || marker.FailLogRef != res.FailLogRef {
-		t.Fatalf("marker mismatch: %+v vs %+v", marker, res)
+	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no store marker at %s, stat err=%v", markerPath, err)
 	}
 
 	// Direction 2: stored fail + fresh pass observation in an isolated --store.
@@ -283,19 +258,14 @@ func TestClassifyStoreContradictionWritesMarkerAndCopiesLogsBeforeCleanup(t *tes
 	}
 }
 
-func TestClassifyStoreMarkerDisablesNewTreeAndProveDisabledRunsRule4(t *testing.T) {
-	root, storeDir := setupDeclaredRepo(t)
-	marker := checkresult.DisabledMarker{
-		CheckID:     "fast-sample",
-		Episode:     "fp0|2026-11-22T10:00:00Z|2026-11-22T10:01:00Z",
-		Fingerprint: "fp0",
-		PassAt:      "2026-11-22T10:00:00Z",
-		PassLogRef:  "",
-		FailAt:      "2026-11-22T10:01:00Z",
-		FailLogRef:  "",
-		RepairItem:  "flaky-fast-sample",
-	}
-	storeWriteJSON(t, filepath.Join(storeDir, "disabled", checkHashHex("fast-sample")+".json"), marker)
+func TestClassifyTrackedDisabledListDisablesNewTreeAndProveDisabledRunsRule4(t *testing.T) {
+	root, _ := setupDeclaredRepo(t)
+	storeWriteJSON(t, filepath.Join(root, "tillr-disabled-tests.json"), map[string]any{
+		"version": 1,
+		"disabled": []map[string]any{
+			{"selector": "fast-sample", "source": "trunk-proof"},
+		},
+	})
 
 	// Advance the repository to a new tree so fast-sample has a different fingerprint.
 	storeWriteFile(t, filepath.Join(root, "watched", "input.txt"), "v2-new-tree\n")
@@ -323,7 +293,7 @@ func TestClassifyStoreMarkerDisablesNewTreeAndProveDisabledRunsRule4(t *testing.
 		t.Fatalf("decode %q: %v", stdout, err)
 	}
 	if len(agg.Checks) != 2 || agg.Checks[0].Outcome != checkresult.Disabled || agg.Checks[1].Outcome != checkresult.Disabled ||
-		agg.Checks[0].RepairItem != "flaky-fast-sample" || agg.Run.Outcome != checkresult.Pass || agg.Run.ExitCode != 0 {
+		agg.Run.Outcome != checkresult.Pass || agg.Run.ExitCode != 0 {
 		t.Fatalf("expected both disabled and passing run aggregate, got %+v", agg)
 	}
 
@@ -348,7 +318,7 @@ func TestClassifyStoreMarkerDisablesNewTreeAndProveDisabledRunsRule4(t *testing.
 }
 
 func TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint(t *testing.T) {
-	root, storeDir := setupDeclaredRepo(t)
+	root, _ := setupDeclaredRepo(t)
 	firstCommit := storeGit(t, root, "rev-parse", "HEAD")
 
 	// Exact `<id>`, `<id>:<label>`, and `<id>/<slug(label)>` on a fast check resolve to `fast-sample`.
@@ -388,17 +358,16 @@ func TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint(t *testin
 		}
 	}
 
-	// Per-unit explicit fingerprint on `documents` (P5) disables `documents` whole-check on contradiction.
-	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), "doc-unit-key-1.pass.json"), map[string]any{
-		"check_id":    "documents",
-		"result":      "pass",
-		"duration_ms": 5,
-		"time":        "2026-11-22T11:00:00Z",
-		"tree":        "doc-tree",
+	// Whole-check entry in tillr-disabled-tests.json disables every fingerprint of `documents`.
+	storeWriteJSON(t, filepath.Join(root, "tillr-disabled-tests.json"), map[string]any{
+		"version": 1,
+		"disabled": []map[string]any{
+			{"selector": "documents", "source": "hand"},
+		},
 	})
 	docBatch := `[
-		{"check":"documents","fingerprint":"doc-unit-key-1","observed_at":"2026-11-22T11:02:00Z","source":"document-render","exit_code":1,"report_read":true,"has_finding":true},
-		{"check":"documents","fingerprint":"doc-unit-key-2"}
+		{"check":"documents","worktree":true,"fingerprint":"doc-unit-key-1","observed_at":"2026-11-22T11:02:00Z","source":"document-render","exit_code":1,"report_read":true,"has_finding":true},
+		{"check":"documents","worktree":true,"fingerprint":"doc-unit-key-2"}
 	]`
 	docOut, docErr, docCode := runGateCLI(t, root, docBatch, "classify", "--repo", root)
 	if docCode != 0 {
@@ -464,52 +433,25 @@ func TestClassifySelectorResolutionCommitWorktreeAndPerUnitFingerprint(t *testin
 	}
 }
 
-func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t *testing.T) {
-	root, storeDir := setupDeclaredRepo(t)
-	logDir := t.TempDir()
-	passLog := filepath.Join(logDir, "pass.log")
-	failLog := filepath.Join(logDir, "fail.log")
-	storeWriteFile(t, passLog, "pass-1\n")
-	storeWriteFile(t, failLog, "fail-1\n")
-
-	// Determine fast-sample's canonical fingerprint by running checks once, then seed fail record too.
-	_, stderr, code := runGateCLI(t, root, "",
-		"checks", "--fast-tree", "--base", "HEAD", "--head", "HEAD",
-		"--worktree", root, "--logs", filepath.Join(logDir, "check-logs"),
-	)
-	if code != 0 {
-		t.Fatalf("checks failed (%d): %s", code, stderr)
-	}
-	clsOut, clsErr, clsCode := runGateCLI(t, root,
-		`[{"check":"fast-sample","observed_at":"2026-11-22T16:00:00Z","log_ref":"`+failLog+`","source":"check-command","exit_code":1}]`,
-		"classify", "--repo", root,
-	)
-	if clsCode != 0 {
-		t.Fatalf("classify failed (%d): %s", clsCode, clsErr)
-	}
-	var first []checkresult.Result
-	if err := json.Unmarshal([]byte(clsOut), &first); err != nil || len(first) != 1 {
-		t.Fatalf("decode %q: %v", clsOut, err)
-	}
-	ep1 := first[0].Episode
-	fp := first[0].Fingerprint
-	tree := storeGit(t, root, "rev-parse", "HEAD^{tree}")
-	// Also write the matching fail record as a runner would have published before repair.
-	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), fp+".fail.json"), map[string]any{
-		"check_id":    "fast-sample",
-		"result":      "fail",
-		"duration_ms": 10,
-		"time":        "2026-11-22T16:00:00Z",
-		"tree":        tree,
-		"log_ref":     failLog,
+func TestEnableRemovesSelectorFromDisabledListAndIsIdempotent(t *testing.T) {
+	root, _ := setupDeclaredRepo(t)
+	goSel := "go-test:tools/m:example.com/m:TestOne"
+	listPath := filepath.Join(root, "tillr-disabled-tests.json")
+	storeWriteJSON(t, listPath, map[string]any{
+		"version": 1,
+		"disabled": []map[string]any{
+			{"selector": "fast-sample", "source": "trunk-proof"},
+			{"selector": goSel, "source": "hand"},
+		},
 	})
 
-	// Invalid enable invocations exit ExitUsage (2) and leave the marker intact.
+	// Invalid enable invocations exit ExitUsage (2) and leave the list intact.
 	for _, args := range [][]string{
 		{"enable"},
-		{"enable", "--check", "fast-sample"},
-		{"enable", "--check", "fast-sample", "--episode", "bad-episode"},
-		{"enable", "--check", "fast-sample", "--episode", fp + "|2026-11-22T11:00:00-05:00|2026-11-22T16:00:00Z"},
+		{"enable", "--worktree", root},
+		{"enable", "--check", "invalid selector!"},
+		{"enable", "--check", "fast-sample", "--episode", "old-flag"},
+		{"enable", "--check", "fast-sample", "extra"},
 	} {
 		_, _, badCode := runGateCLI(t, root, "", args...)
 		if badCode != record.ExitUsage {
@@ -517,93 +459,75 @@ func TestEnableArchivesEpisodeRecordsFencePreservesNewerMarkerAndIsIdempotent(t 
 		}
 	}
 
-	// Enable episode 1: marker removed, pass/fail records and copied logs archived in resolved/, enabled/ written.
-	enOut, enErr, enCode := runGateCLI(t, root, "", "enable", "--check", "fast-sample", "--episode", ep1, "--worktree", root)
+	// Enable fast-sample: removes it from tillr-disabled-tests.json while keeping goSel.
+	enOut, enErr, enCode := runGateCLI(t, root, "", "enable", "--check", "fast-sample", "--worktree", root)
 	if enCode != 0 {
 		t.Fatalf("enable exited %d: %s (%s)", enCode, enErr, enOut)
 	}
-	markerPath := filepath.Join(storeDir, "disabled", checkHashHex("fast-sample")+".json")
-	if _, err := os.Stat(markerPath); !os.IsNotExist(err) {
-		t.Fatalf("expected marker %s to be removed, stat err=%v", markerPath, err)
+	raw, err := os.ReadFile(listPath)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, suffix := range []string{".pass.json", ".fail.json"} {
-		if _, err := os.Stat(filepath.Join(keyDirOf(storeDir), fp+suffix)); !os.IsNotExist(err) {
-			t.Fatalf("expected %s%s moved out of lookup dir", fp, suffix)
-		}
-	}
-	ep1Sum := sha256.Sum256([]byte("fast-sample|" + ep1))
-	archiveDir := filepath.Join(storeDir, "resolved", hex.EncodeToString(ep1Sum[:]))
-	for _, wantName := range []string{fp + ".pass.json", fp + ".fail.json"} {
-		if _, err := os.Stat(filepath.Join(archiveDir, wantName)); err != nil {
-			t.Fatalf("expected archived %s in %s: %v", wantName, archiveDir, err)
-		}
-	}
-	archivedEntries, err := os.ReadDir(archiveDir)
-	if err != nil || len(archivedEntries) < 4 {
-		t.Fatalf("expected both records and both copied logs in %s, got %d entries (%v)", archiveDir, len(archivedEntries), err)
+	if strings.Contains(string(raw), "fast-sample") || !strings.Contains(string(raw), goSel) {
+		t.Fatalf("unexpected list after enabling fast-sample:\n%s", raw)
 	}
 
-	// Idempotent second enable on already-enabled episode 1.
-	_, enErr2, enCode2 := runGateCLI(t, root, "", "enable", "--check", "fast-sample", "--episode", ep1, "--worktree", root)
+	// Idempotent second enable on already-removed selector.
+	_, enErr2, enCode2 := runGateCLI(t, root, "", "enable", "--check", "fast-sample", "--worktree", root)
 	if enCode2 != 0 {
 		t.Fatalf("idempotent enable exited %d: %s", enCode2, enErr2)
 	}
 
-	// Pre-run query now answers unobserved; a post-repair fail + stale pre-repair cached pass does NOT re-disable.
-	storeWriteJSON(t, filepath.Join(keyDirOf(storeDir), fp+".fail.json"), map[string]any{
-		"check_id":    "fast-sample",
-		"result":      "fail",
-		"duration_ms": 9,
-		"time":        "2029-01-01T00:00:00Z",
-		"tree":        tree,
-	})
-	postOut, postErr, postCode := runGateCLI(t, root, `[
-		{"check":"fast-sample"},
-		{"check":"fast-sample","source":"cached-record","word":"pass"}
-	]`, "classify", "--repo", root)
-	if postCode != 0 {
-		t.Fatalf("post-enable classify failed (%d): %s", postCode, postErr)
+	// Enable go-test: selector too.
+	_, enErr3, enCode3 := runGateCLI(t, root, "", "enable", "--check", goSel, "--worktree", root)
+	if enCode3 != 0 {
+		t.Fatalf("enable go-test selector exited %d: %s", enCode3, enErr3)
 	}
-	var postGot []checkresult.Result
-	if err := json.Unmarshal([]byte(postOut), &postGot); err != nil || len(postGot) != 2 {
-		t.Fatalf("decode %q: %v", postOut, err)
-	}
-	if postGot[0].Outcome != checkresult.Unknown || postGot[0].Detail != checkresult.DetailUnobserved ||
-		postGot[1].Outcome != checkresult.Pass {
-		t.Fatalf("stale cached pass must not re-disable after enable: %+v", postGot)
-	}
-
-	// A genuine fresh post-repair pass contradicts the post-repair fail and creates episode 2.
-	ep2Out, ep2Err, ep2Code := runGateCLI(t, root,
-		`[{"check":"fast-sample","observed_at":"2029-01-01T00:05:00Z","source":"check-command","exit_code":0}]`,
-		"classify", "--repo", root,
-	)
-	if ep2Code != 0 {
-		t.Fatalf("ep2 classify failed (%d): %s", ep2Code, ep2Err)
-	}
-	var ep2Got []checkresult.Result
-	if err := json.Unmarshal([]byte(ep2Out), &ep2Got); err != nil || len(ep2Got) != 1 {
-		t.Fatalf("decode %q: %v", ep2Out, err)
-	}
-	if ep2Got[0].Outcome != checkresult.Disabled || ep2Got[0].Episode == ep1 {
-		t.Fatalf("expected new episode 2 disabled result, got %+v", ep2Got[0])
-	}
-
-	// Late enable of episode 1 leaves episode 2's marker and post-repair fail record untouched.
-	_, lateErr, lateCode := runGateCLI(t, root, "", "enable", "--check", "fast-sample", "--episode", ep1, "--worktree", root)
-	if lateCode != 0 {
-		t.Fatalf("late enable exited %d: %s", lateCode, lateErr)
-	}
-	rawMarker, err := os.ReadFile(markerPath)
+	raw, err = os.ReadFile(listPath)
 	if err != nil {
-		t.Fatalf("newer marker must remain at %s: %v", markerPath, err)
+		t.Fatal(err)
 	}
-	var active checkresult.DisabledMarker
-	if err := json.Unmarshal(rawMarker, &active); err != nil || active.Episode != ep2Got[0].Episode {
-		t.Fatalf("newer marker altered by late enable: %+v (%v)", active, err)
+	if strings.Contains(string(raw), goSel) {
+		t.Fatalf("expected %s removed:\n%s", goSel, raw)
 	}
-	if _, err := os.Stat(filepath.Join(keyDirOf(storeDir), fp+".fail.json")); err != nil {
-		t.Fatalf("newer episode fail record should remain in lookup dir: %v", err)
+}
+
+func TestRunSkipsWholeCheckInDisabledListAndProveDisabledRunsIt(t *testing.T) {
+	root, _ := setupDeclaredRepo(t)
+	storeWriteFile(t, filepath.Join(root, "tools", "gate", "checks", "fast-sample.json"), `{
+  "id": "fast-sample",
+  "label": "Check Fast Sample!",
+  "command": ["sh", "-c", "echo ran-fast-sample; exit 1"],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 100,
+  "reads": ["watched/"]
+}
+`)
+	storeWriteJSON(t, filepath.Join(root, "tillr-disabled-tests.json"), map[string]any{
+		"version": 1,
+		"disabled": []map[string]any{
+			{"selector": "fast-sample", "source": "trunk-proof"},
+		},
+	})
+	storeGit(t, root, "add", ".")
+	storeGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "disable fast-sample")
+
+	// `checks` skips fast-sample and passes because it is disabled in [gate] disabled_tests.
+	logsDir := filepath.Join(t.TempDir(), "logs-skip")
+	stdout, stderr, code := runGateCLI(t, root, "", "checks", "--fast-tree", "--base", "HEAD", "--head", "HEAD", "--worktree", root, "--logs", logsDir)
+	if code != 0 {
+		t.Fatalf("checks with disabled fast-sample exited %d: %s\n%s", code, stderr, stdout)
+	}
+	if !strings.Contains(stdout, `"result":"disabled"`) && !strings.Contains(stdout, `"result": "disabled"`) {
+		t.Fatalf("expected disabled check result in verdict:\n%s", stdout)
+	}
+
+	// `--prove-disabled fast-sample` runs it and fails.
+	logsProve := filepath.Join(t.TempDir(), "logs-prove")
+	pOut, _, pCode := runGateCLI(t, root, "", "checks", "--fast-tree", "--base", "HEAD", "--head", "HEAD", "--worktree", root, "--logs", logsProve, "--prove-disabled", "fast-sample")
+	if pCode == 0 {
+		t.Fatalf("expected --prove-disabled fast-sample to fail, got exit 0:\n%s", pOut)
 	}
 }
 
@@ -625,6 +549,36 @@ func TestPlainClassifyWithoutRepoOrStoreStaysPure(t *testing.T) {
 	}
 	if strings.TrimSpace(stdout) != `[{"outcome":"pass","detail":"passed"}]` {
 		t.Fatalf("plain classify leaked store state: %s", stdout)
+	}
+}
+
+func TestDisabledTestsSettingsReaderIgnoresUnknownKeysAndTables(t *testing.T) {
+	root, _ := setupDeclaredRepo(t)
+	storeWriteFile(t, filepath.Join(root, "custom", "checks", "custom-check.json"), `{
+  "id": "custom-check",
+  "label": "Custom Check!",
+  "command": ["true"],
+  "scope": "tree",
+  "tier": "fast",
+  "budget_ms": 100,
+  "reads": ["watched/"]
+}
+`)
+	storeWriteFile(t, filepath.Join(root, ".tillr.toml"), "[gate]\nchecks_dir = \"custom/checks\"\ndisabled_tests = [\"pkg:TestX\"]\n\n[future]\nkey = 1\n")
+	storeGit(t, root, "add", ".")
+	storeGit(t, root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "unknown keys")
+
+	stdout, stderr, code := runGateCLI(t, root,
+		`[{"check":"custom-check","commit":"HEAD","source":"check-command","exit_code":0}]`,
+		"classify", "--repo", root,
+	)
+	if code != 0 {
+		t.Fatalf("classify with unknown settings exited %d: %s\n%s", code, stderr, stdout)
+	}
+	logsDir := filepath.Join(t.TempDir(), "logs")
+	cOut, cErr, cCode := runGateCLI(t, root, "", "checks", "--fast-tree", "--base", "HEAD", "--head", "HEAD", "--worktree", root, "--logs", logsDir)
+	if cCode != 0 {
+		t.Fatalf("checks with unknown settings exited %d: %s\n%s", cCode, cErr, cOut)
 	}
 }
 

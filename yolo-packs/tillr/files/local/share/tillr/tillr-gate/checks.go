@@ -90,6 +90,8 @@ func checksFace(args []string) int {
 	heavyTree := flags.Bool("heavy-tree", false, "judge every heavy tree declaration, without change or fast checks")
 	only := flags.String("only", "", "with --heavy-tree, judge exactly this heavy check for attribution")
 	logs := flags.String("logs", "", "check log directory (required)")
+	var proveDisabled stringList
+	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
 	treeOverrun := flags.String("tree-overrun", TreeOverrunKeep, "keep a working check's own verdict; only keep is supported")
 	if code, answered := parseFlags(flags, args); answered {
 		return code
@@ -99,6 +101,7 @@ func checksFace(args []string) int {
 		fmt.Fprintln(os.Stderr, "tillr-gate checks:", err)
 		return record.ExitUsage
 	}
+	options.ProveDisabled = proveDisabled
 	options.measureLanding = *fastTree && os.Getenv("TILLR_FAST_TREE_TIMING") == "1"
 	for _, arg := range []struct{ name, value string }{{"--base", *base}, {"--head", *head}, {"--logs", *logs}} {
 		if arg.value == "" {

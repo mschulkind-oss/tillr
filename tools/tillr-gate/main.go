@@ -198,6 +198,8 @@ func runFace(args []string) int {
 	gateTimeout := flags.Duration("gate-timeout", 30*time.Minute, "reporting target for the --gate program; only sampled stalls kill it (0 disables target reporting)")
 	var gateArgs stringList
 	flags.Var(&gateArgs, "gate-arg", "an argument to pass to the --gate program, in order (repeatable)")
+	var proveDisabled stringList
+	flags.Var(&proveDisabled, "prove-disabled", "check id to run even if listed in [gate] disabled_tests (repeatable)")
 	treeOverrun := flags.String("tree-overrun", TreeOverrunKeep, "keep a working check's own verdict; only keep is supported")
 	if code, answered := parseFlags(flags, args); answered {
 		return code
@@ -207,6 +209,7 @@ func runFace(args []string) int {
 		fmt.Fprintf(os.Stderr, "tillr-gate run: %v\n", err)
 		return record.ExitUsage
 	}
+	options.ProveDisabled = proveDisabled
 	if *inputPath == "" {
 		fmt.Fprintln(os.Stderr, "tillr-gate run: --input is required")
 		return record.ExitUsage
