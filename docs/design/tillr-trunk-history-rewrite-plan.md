@@ -1,35 +1,37 @@
 ---
 title: "Carrying the store, unlanded candidates, and the proved pointer across a trunk history rewrite — implementation plan"
 status: accepted
-stage: DECIDED
+stage: BUILT
+updated: 2026-12-02
 planning-actions: none
 depends-on:
   - tillr-trunk-history-rewrite.md
-summary: "Five-task implementation plan (t1–t5) for tillr-trunk-history-rewrite.md: foundation tasks t1 (94fb5569) and t2 (013d37ce) are built on HEAD; tasks t3 (tillr item export / import), t4 (tillr drain rewrite-history --commit-map with scrub-safe ref hygiene), and t5 (refs/tillr/green and green-<oid>.json carry-over on tree equality plus fast commit-identity verification) are reconciled to Option A of OQ-HR1 to OQ-HR3 with zero open-question holds."
+summary: "Five-task implementation plan (t1–t5) for tillr-trunk-history-rewrite.md: all five tasks have landed on HEAD under Option A of OQ-HR1 to OQ-HR3 — t1 (94fb5569), t2 (013d37ce), t3 (4db05e40), t4 (c9c82638), and t5 (4fa4471c)."
 ---
 
 # Carrying the store, unlanded candidates, and the proved pointer across a trunk history rewrite — implementation plan
 
 **Design:** [`tillr-trunk-history-rewrite.md`](./tillr-trunk-history-rewrite.md)
-**Design stamped at:** `216763b73447378718a1e9403119000e0bcf96ca`
-**Tree surveyed at:** `e4b46ae82386` (2026-12-02)
+**Design stamped at:** `74728e4f775090fe0bb571a9b20ddb08aa0ddb80`
+**Tree surveyed at:** `43cfaa680f9e` (2026-12-02)
 
-## Ground truth on `HEAD` (`e4b46ae82386`)
+## Ground truth on `HEAD` (`43cfaa680f9e`)
 
-1. **Proved-pointer receipts and detached proof settlement (`t1` built in `94fb5569`):**
+1. **Proved-pointer receipts and detached proof settlement (`t1` built in `94fb5569`, `t5` built in `4fa4471c`):**
    - `heavy.GreenProof` (`tools/tillr-drain/heavy/status.go`) carries `Commit`, `TreeSHA`, `ProvedAt`, `Passed`, and `CarriedFrom`; both `HeavyRunner` (`tools/tillr-drain/heavyrun/heavy.go`) and detached `--tillr-heavy-proof` survivor settlement (`settleDetachedHeavyAttempt` in `tools/tillr-drain/drain/heavy_loop.go`, holding `<git-common-dir>/tillr-gate/heavy-running.lock`) populate `TreeSHA` when writing `<git-common-dir>/tillr-gate/green-<tip>.json`.
    - `fixer.ReadGreenProofFile` (`tools/tillr-drain/fixer/fixer.go`) and `parseGreenProofFile` (`tools/tillr/watch/git.go`) surface `tree_sha` and `carried_from` while accepting legacy proof files that omit both fields.
-2. **Existing rewrite and candidate-folding machinery (`t2` built in `013d37ce`):**
-   - `tools/tillr-drain/internal/rewritehistory` (`commitmap.go`, `replay.go`, `citations.go`, `git.go`, `doc.go`) implements `ParseCommitMap`, `ReplayCandidate`, and `ScanOrphanedDocCitations`.
-   - `drain.candidate-carried` (`internal/runhistory/pending.go` `CandidateCarriedKind`, bridged in `drain/runhistory_bridge.go`) is registered in `tools/tillr/eventcontract/contract.json` and folded in `drain/pass.go` and `drain/pending_cache.go` (covered by `drain/candidate_carried_test.go`). No `drain.trunk-history-rewritten` or `drain.candidate-rewrite-conflict` event kind or `tillr drain rewrite-history` CLI face exists yet.
+   - `tools/tillr-drain/internal/rewritehistory/rewrite.go` (`4fa4471c`) carries `refs/tillr/green` and writes `green-<G_new>.json` (`carried_from: G_old`) on `old_tree == G_new^{tree}` after fast `commit-identity` verification and `orphaned_doc_citations` reporting, rewinding or clearing `refs/tillr/green` whenever `old_tree != G_new^{tree}` or `commit-identity` fails, and `yolo-packs/tillr/skills/tillr-operating/SKILL.md` documents the operator workflow.
+2. **Rewrite, candidate-folding, and scrub-safe ref migration machinery (`t2` built in `013d37ce`, `t4` built in `c9c82638`):**
+   - `tools/tillr-drain/internal/rewritehistory` (`commitmap.go`, `replay.go`, `citations.go`, `git.go`, `rewrite.go`, `doc.go`) implements `ParseCommitMap`, `ReplayCandidate`, `ScanOrphanedDocCitations`, and full store/candidate/worktree/ref migration wired to `tillr drain rewrite-history --commit-map` (`tools/tillr-drain/rewrite_history_face.go`, `tools/tillr-drain/main.go`, `tools/tillr-drain/README.md`).
+   - `drain.candidate-carried`, `drain.candidate-rewrite-conflict`, and `drain.trunk-history-rewritten` (`internal/runhistory/pending.go`, bridged in `drain/runhistory_bridge.go`) are registered in `tools/tillr/eventcontract/contract.json` and folded in `drain/pass.go` and `drain/pending_cache.go` (covered by `drain/candidate_carried_test.go` and `drain/rewrite_history_integration_test.go`).
    - `observeTrunkLocked` and `proveRewrite` handle patch-identical / metadata-only rewrites and pin `refs/tillr/trunk-history/accepted/<lost>`; `AcceptRewrite` (`fixer/trunk_rewrite_accept.go`) requires `<lost>` to exist in `.git/objects/` and equal commit counts on `git rev-list --left-right --count lost...current` (`sides[0] == sides[1]`).
    - `decide` (`tools/tillr-land/land/landing.go`) refuses any `<runDir>/gate.verdict.json` whose `(BaseSHA, TreeSHA)` does not match `(req.BaseSHA, head^{tree})` (`ReasonVerdictMismatch`).
 3. **Live Git ref namespaces and worktree layout (`tools/tillr-drain/drain/stage.go`, `internal/drainmodel/run_pin.go`, `preserved/record.go`, `internal/endeddispose/endeddispose.go`):**
    - Worktree branches use `LaneBranch(laneRoot, lane)` (`refs/heads/tillr/<scope>/<lane-or-item>` in `drain/stage.go`), staging item-owned `<lane-root>/<item-id>/worktree` (plus workflow `nodes/*/worktree` and `base_sha` / `item_base_sha` files alongside `.tillr/runs/<run-id>/base_sha`) as well as any pool `<lane-root>/lane-*/worktree` checkouts.
    - Pin and custody refs span `refs/tillr/runs/*`, `refs/tillr/runs-long/*`, `refs/tillr/items/*`, `refs/tillr/items-long/*`, `refs/tillr/item-nodes/*`, `refs/tillr/item-nodes-long/*`, `refs/tillr/landed/*`, `refs/tillr/published/*`, `refs/tillr/preserved/*`, `refs/tillr/ended/*`, `refs/tillr/held/*`, `refs/tillr/recovery/*`, `refs/heads/recovery/*`, and `refs/tillr/owner-recovery/*`.
    - Pre-add untracked enumeration (`preserved.InventoryUntracked`) and 64-entry SQLite file-list capping (`MaxEventFiles = 64`) are live in `tools/tillr-drain/preserved/record.go` and `drain/preserved.go` (`ae928631`).
-4. **Queue store schema (`tools/tillr-item/item/` and `tools/tillr-drain/internal/storelog/dispatches.go`):**
-   - `tools/tillr-item/main.go` has no `export` or `import` face.
+4. **Queue store schema and export/import (`t3` built in `4db05e40`):**
+   - `tools/tillr-item/main.go`, `tools/tillr-item/export.go`, and `tools/tillr-item/item/export.go` implement `tillr item export` and `tillr item import` (`item.queue-export`, `record_version = 1`), documented in `tools/tillr-item/README.md` and `docs/reference/tillr-queue-persistence.md`.
    - `tillr-item` registers `items` (`rank`, `seat`, `task`, `generation`, `exclusive`, `intake_source`, `due_at`, `recur_interval_ms`, etc.), `design_without_item`, `item_criteria` (including `claim_class` and `live_check`), `item_edges` (`kind`), `item_requests`, `decisions`, `mail_deliveries`, `document_dependencies`, and `document_change_notices` (`schema.go`); `request_words` (`request.go`); `request_rewrite_calls`, `request_amendments`, and `request_criterion_replacements` (`amendment.go`); `request_left_undone` (`amendment_left_undone.go`); `request_amendment_deferrals`, `request_amendment_gaps`, and `request_deferred_releases` (`amendment_deferral.go`); `idea_intake` (`idea.go`, plus `<store-dir>/intake/<id>.txt`); `item_splits`, `item_split_gaps`, and `split_calls` (`split.go`); `comment_batches`, `comment_taken`, `comment_intake`, and `comment_intake_documents` (`comments.go`); `item_followups` (`followups.go`); `item_question_waits` and `item_question_overrides` (`question_waits.go`, `bc481231`); and `item_sync_residue` (`sync_residue.go`). `workflow_selections` is registered by `tools/tillr-drain/internal/storelog/dispatches.go`.
 
 ## Map and traps
@@ -47,9 +49,9 @@ summary: "Five-task implementation plan (t1–t5) for tillr-trunk-history-rewrit
    - Every commit touching `tools/tillr*` or `config/tillr/workflows/*` must run `just format` and `just pack-sync` so `yolo-packs/tillr/files/local/share/tillr/` stays byte-identical.
 4. **Question-index isolation in Go tests:**
    - `vantage.RunIndexCommand` refuses default `uvx` invocations under `go test`; tests exercising sync or planner paths must pass an explicit `vantage.VantageIndex` or stubbed `QuestionsCmd`.
-5. **Question settlement ([`OQ-HR1`](./tillr-trunk-history-rewrite.md#OQ-HR1)–[`OQ-HR3`](./tillr-trunk-history-rewrite.md#OQ-HR3) settled on Option A in `650205b2`):**
-   - Foundation tasks `t1` (`94fb5569`) and `t2` (`013d37ce`) are built on `HEAD`.
-   - [`OQ-HR1`](./tillr-trunk-history-rewrite.md#OQ-HR1), [`OQ-HR2`](./tillr-trunk-history-rewrite.md#OQ-HR2), and [`OQ-HR3`](./tillr-trunk-history-rewrite.md#OQ-HR3) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) on **Option A** (designer's decision; owner may overturn), so `t3`, `t4`, and `t5` carry `Waits on questions: none` and are ready to dispatch per their `After:` edges.
+5. **Question settlement and completion ([`OQ-HR1`](./tillr-trunk-history-rewrite.md#OQ-HR1)–[`OQ-HR3`](./tillr-trunk-history-rewrite.md#OQ-HR3) settled on Option A in `650205b2`):**
+   - All five tasks have landed on `HEAD`: `t1` (`94fb5569`), `t2` (`013d37ce`), `t3` (`4db05e40`), `t4` (`c9c82638`), and `t5` (`4fa4471c`).
+   - Remaining tasks: none.
 
 ## Tasks
 
@@ -126,3 +128,4 @@ Implementing Option A of [`OQ-HR2`](./tillr-trunk-history-rewrite.md#OQ-HR2) (`D
 ## Reconciliation record
 
 - **2026-12-02 ([`OQ-HR1`](./tillr-trunk-history-rewrite.md#OQ-HR1)–[`OQ-HR3`](./tillr-trunk-history-rewrite.md#OQ-HR3) Option A, `650205b2`):** All three open questions were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) on Option A (designer's decisions; owner may overturn). Auditing `HEAD` (`e4b46ae82386`) confirmed foundation tasks `t1` (`94fb5569`) and `t2` (`013d37ce`) are built and match Option A with zero rework required, while `t3` (`tillr item export`/`import`), `t4` (`tillr drain rewrite-history --commit-map`), and `t5` (`refs/tillr/green` carry-over) remain unbuilt. Narrowed `t3`–`t5` to Option A, updated `t3` for live `tillr-item` schema additions on `HEAD`, cleared all question waits (`Waits on questions: none`), refreshed the parent design's status and ledger, and restamped the plan to `216763b73447378718a1e9403119000e0bcf96ca`.
+- **2026-12-02 (stage `BUILT` settlement, `43cfaa680f9e`):** Verified all five tasks landed on `HEAD` — `t1` (`94fb5569`), `t2` (`013d37ce`), `t3` (`4db05e40`), `t4` (`c9c82638`), and `t5` (`4fa4471c`). Advanced both [`tillr-trunk-history-rewrite.md`](./tillr-trunk-history-rewrite.md) and this companion plan to `stage: BUILT`, updated the slice table and Decision Ledger `Built` column, and restamped the plan to `74728e4f775090fe0bb571a9b20ddb08aa0ddb80`.

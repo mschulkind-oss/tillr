@@ -391,8 +391,9 @@ person who did not need to be asked.
 38. [Carrying the store, unlanded candidates and the proved pointer across a trunk history rewrite](../design/tillr-trunk-history-rewrite.md):
     after mechanic escalation because a history rewrite is an explicit pre-publish operation
     rather than an unattended loop fault, and ahead of storage trials because a rewrite without
-    commit-map carry-over or queue export wipes the live store and waiting candidates. The build
-    waits on the owner's carry-over and ref-pruning rulings.
+    commit-map carry-over or queue export wipes the live store and waiting candidates. Built
+    across all five slices (`t1`–`t5`: `94fb5569`, `013d37ce`, `4db05e40`, `c9c82638`, `4fa4471c`)
+    under Option A of [`OQ-HR1`](../design/tillr-trunk-history-rewrite.md#OQ-HR1)–[`OQ-HR3`](../design/tillr-trunk-history-rewrite.md#OQ-HR3).
 
 39. [Storage](../design/tillr-storage.md): fix the store's usage faults, then compare today's
     store with the proposed structures on one workload. Last here because its trials decide
