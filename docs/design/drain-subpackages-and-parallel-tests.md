@@ -2,7 +2,7 @@
 title: "Sub-package boundaries and native t.Parallel() test isolation for tools/tillr-drain/drain"
 status: accepted
 stage: DECIDED
-updated: 2026-12-01
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -11,18 +11,20 @@ tags:
   - parallelism
   - design
 summary: "Reconciles the live tools/tillr-drain/drain state at b7f6fe90 (190 production .go files, 682 test files, 2,622 Test* functions, 0 t.Parallel() calls, 40 internal/* packages) with the standing E01-E23 decomposition, specifies the remaining sub-package boundaries and strict layer DAG, isolates the 123 Setenv/Chdir and 15 package-global-blocked test files from the 544 immediately parallel-safe hermetic test files under D-GR47, and defines an eight-slice migration plan that keeps trunk green at every commit."
-next: "All open questions (OQ-DPT1, OQ-DPT2, OQ-DPT3, and parent OQ-DPD1) are ruled. Author the companion implementation plan (docs/design/drain-subpackages-and-parallel-tests-plan.md) and place this design on docs/tillr/roadmap.md so Slices S1 through S8 enter the queue."
+next: "Build the non-overlapping test-isolation and parallelism tasks in drain-subpackages-and-parallel-tests-plan.md (dpt-s1 through dpt-s8d) alongside the E08-E23 extraction tasks in tillr-drain-package-decomposition-plan.md; no question is open."
 depends-on:
   - tillr-drain-package-decomposition.md
   - ../reference/gate.md
   - landing-principles.md
+related:
+  - ./drain-subpackages-and-parallel-tests-plan.md
 vantage:
   status-chip: true
 ---
 
 # Sub-package boundaries and native `t.Parallel()` test isolation for `tools/tillr-drain/drain`
 
-**Status:** 2026-12-01. Nothing built from the `t.Parallel()` and process-global test isolation slices (`S1`–`S3`, `S8`); `10` of the `22` planned package extractions in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (`E01`–`E07`, `E09`, `E10`, `E12`) have landed and `E21` was superseded in `1827b94d`. Baseline measured at `b7f6fe90` and re-verified at `ff50bdfd` (`0` `t.Parallel()` calls, `42` `internal/*` packages plus `testinputs`, none of `S1`–`S8` built). Owner rulings [`OQ-DPT1`](#OQ-DPT1), [`OQ-DPT2`](#OQ-DPT2), and [`OQ-DPT3`](#OQ-DPT3) are recorded below; every `D-DPT*` entry ([`D-DPT1`](#7-decision-ledger) through [`D-DPT7`](#7-decision-ledger)) is **a designer's decision (shaped from an operator request) that the owner may overturn**.
+**Status:** Decided and planned in [`drain-subpackages-and-parallel-tests-plan.md`](./drain-subpackages-and-parallel-tests-plan.md) (`dpt-s1` through `dpt-s8d`, 2026-12-02; Slices `S4`–`S7` and `E23` are materialized as `e08`, `e11`, `e13`–`e20`, `e22`, and `e23` in [`tillr-drain-package-decomposition-plan.md`](./tillr-drain-package-decomposition-plan.md)). Nothing built from the `t.Parallel()` and process-global test isolation slices (`S1`–`S3`, `S8`); `10` of the `22` planned package extractions in [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (`E01`–`E07`, `E09`, `E10`, `E12`) have landed and `E21` was superseded in `1827b94d`. Baseline measured at `b7f6fe90` and re-verified at `962a297eb8d4` (`193` non-test `.go` files = `179` domain + `14` bridge/alias, `712` `*_test.go` files, `2,772` `Test*` functions, `127` `Setenv`/`Unsetenv`/`Chdir` files, `0` `t.Parallel()` calls, `47` layered `internal/*` packages plus `testinputs` with `303` `Test*` functions, none of `S1`–`S8` built). Owner rulings [`OQ-DPT1`](#OQ-DPT1), [`OQ-DPT2`](#OQ-DPT2), and [`OQ-DPT3`](#OQ-DPT3) are recorded below; every `D-DPT*` entry ([`D-DPT1`](#7-decision-ledger) through [`D-DPT7`](#7-decision-ledger)) is **a designer's decision (shaped from an operator request) that the owner may overturn**.
 
 > **In short.** Splitting `tools/tillr-drain/drain` into single-job `internal/*` packages fixes `go-affected` cache invalidation, and separating the `123` process-global (`Setenv`/`Chdir`) files and `15` mutable-global-blocked files from the `544` hermetic test files unlocks native `t.Parallel()` under `go test ./...` without violating [`D-GR47`](../reference/gate.md#D-GR47) or dropping a single test.
 
@@ -36,7 +38,7 @@ vantage:
 
 **Needs your ruling:** None — [`OQ-DPT1`](#OQ-DPT1), [`OQ-DPT2`](#OQ-DPT2), [`OQ-DPT3`](#OQ-DPT3), and parent [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1) are all settled.
 
-**Reads with:** [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (parent `E01`–`E23` extraction design and [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1)), [`tillr-drain-package-decomposition-plan.md`](./tillr-drain-package-decomposition-plan.md) (companion extraction plan), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR47`](../reference/gate.md#D-GR47), [`D-GR54`](../reference/gate.md#D-GR54)), and [`landing-principles.md`](./landing-principles.md).
+**Reads with:** [`drain-subpackages-and-parallel-tests-plan.md`](./drain-subpackages-and-parallel-tests-plan.md) (companion build plan for `dpt-s1` through `dpt-s8d`), [`tillr-drain-package-decomposition.md`](./tillr-drain-package-decomposition.md) (parent `E01`–`E23` extraction design and [`OQ-DPD1`](./tillr-drain-package-decomposition.md#OQ-DPD1)), [`tillr-drain-package-decomposition-plan.md`](./tillr-drain-package-decomposition-plan.md) (companion extraction plan for `e08`, `e11`, `e13`–`e20`, `e22`, `e23`), [`docs/reference/gate.md`](../reference/gate.md) ([`D-GR47`](../reference/gate.md#D-GR47), [`D-GR54`](../reference/gate.md#D-GR54)), and [`landing-principles.md`](./landing-principles.md).
 
 ---
 
