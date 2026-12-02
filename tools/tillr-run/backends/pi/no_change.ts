@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
+import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 
 function readRecord(path: string) {
@@ -29,6 +29,7 @@ export function executeNoChange(
 	briefPath?: string,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
+	const effectiveBase = resolveEffectiveBase(durable, base);
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The no_change answer has no text.");
@@ -57,15 +58,15 @@ export function executeNoChange(
 	const finding = validateNoChangeArgs(args);
 	const normalizedOutsideWork = validateOutsideWorkList(args?.outside_work, currentItemTitle(briefPath));
 	const git = (...gitArgs: string[]) => execFileSync("git", gitArgs, { cwd, encoding: "utf8" });
-	if (git("rev-parse", "--verify", "HEAD").trim() !== base) {
-		throw new Error("A commit exists at HEAD (HEAD is not the staged base); call `land` instead.");
+	if (git("rev-parse", "--verify", "HEAD").trim() !== effectiveBase) {
+		throw new Error(`A commit exists at HEAD (HEAD is not the ${effectiveBase !== base ? "current" : "staged"} base); call \`land\` instead.`);
 	}
 	const status = git("status", "--porcelain=v1", "--untracked-files=all").trim();
 	if (status.length > 0) {
 		throw new Error(`The worktree is not clean; commit and call \`land\`, or remove uncommitted paths before calling no_change:\n${status}`);
 	}
 	const refusal = state?.refused?.find((e: any) =>
-		e.tool === "no_change" && e.base === base &&
+		e.tool === "no_change" && e.base === effectiveBase &&
 		typeof e.finding?.cause === "string" && e.finding.cause.trim() === finding.cause &&
 		typeof e.finding?.evidence === "string" && e.finding.evidence.trim() === finding.evidence &&
 		typeof e.finding?.why_no_change === "string" && e.finding.why_no_change.trim() === finding.why_no_change,
@@ -73,7 +74,7 @@ export function executeNoChange(
 	if (refusal) {
 		throw new Error(`This no_change finding was already refused. Provide new evidence or make the required change.\n${refusal.answer ?? ""}`);
 	}
-	const payload: Record<string, unknown> = { call_id: callId, tool: "no_change", base, finding, transcript };
+	const payload: Record<string, unknown> = { call_id: callId, tool: "no_change", base: effectiveBase, finding, transcript };
 	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
 	const temp = `${path}.${randomUUID()}`;
 	try {

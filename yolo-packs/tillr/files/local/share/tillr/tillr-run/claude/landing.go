@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 const (
@@ -497,6 +499,8 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 	}
 	curTitle := currentItemTitle(briefPath)
 
+	effectiveBase := run.ResolveEffectiveBase(req.DurableDir, req.BaseSHA)
+
 	if req.Tool == "surface_work" {
 		calls, err := readSurfaceWorkCalls(req.DurableDir)
 		if err != nil {
@@ -512,7 +516,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		return map[string]any{
 			"call_id":      req.CallID,
 			"tool":         "surface_work",
-			"base":         req.BaseSHA,
+			"base":         effectiveBase,
 			"surface_work": parsed,
 			"transcript":   req.Transcript,
 		}, nil
@@ -526,8 +530,12 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 
 	switch req.Tool {
 	case "land":
-		if head == req.BaseSHA {
-			return nil, &RefusalError{"There is no commit to offer: HEAD is still the staged base."}
+		if head == effectiveBase {
+			baseLabel := "staged base"
+			if effectiveBase != req.BaseSHA {
+				baseLabel = "current base"
+			}
+			return nil, &RefusalError{fmt.Sprintf("There is no commit to offer: HEAD is still the %s.", baseLabel)}
 		}
 		dirty, err := dirtyPaths(req.CWD)
 		if err != nil {
@@ -536,8 +544,8 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if len(dirty) > 0 {
 			return nil, &RefusalError{"Commit or remove these uncommitted paths:\n" + strings.Join(dirty, "\n")}
 		}
-		if movedBeyondBranch(req.CWD, req.BaseSHA, head) {
-			return nil, &RefusalError{fmt.Sprintf("This branch does not contain the staged base %s, which moved ahead of where the branch started. Merge or rebase onto %s, commit, and call `%s` again.", req.BaseSHA, req.BaseSHA, landLabel)}
+		if movedBeyondBranch(req.CWD, effectiveBase, head) {
+			return nil, &RefusalError{fmt.Sprintf("This branch does not contain the staged base %s, which moved ahead of where the branch started. Merge or rebase onto %s, commit, and call `%s` again.", effectiveBase, effectiveBase, landLabel)}
 		}
 		if unformatted := unformattedPaths(req.CWD); len(unformatted) > 0 {
 			return nil, &RefusalError{
@@ -565,7 +573,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		offer := map[string]any{
 			"call_id":    req.CallID,
 			"commit":     head,
-			"base":       req.BaseSHA,
+			"base":       effectiveBase,
 			"transcript": req.Transcript,
 		}
 		if len(leftUndone) > 0 {
@@ -585,8 +593,12 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if head != req.BaseSHA {
-			return nil, &RefusalError{fmt.Sprintf("A commit exists at HEAD (HEAD is not the staged base); call `%s` instead.", landLabel)}
+		if head != effectiveBase {
+			baseLabel := "staged base"
+			if effectiveBase != req.BaseSHA {
+				baseLabel = "current base"
+			}
+			return nil, &RefusalError{fmt.Sprintf("A commit exists at HEAD (HEAD is not the %s); call `%s` instead.", baseLabel, landLabel)}
 		}
 		dirty, err := dirtyPaths(req.CWD)
 		if err != nil {
@@ -600,7 +612,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		}
 		for _, rawEntry := range refusedList {
 			entry, _ := rawEntry.(map[string]any)
-			if strField(entry, "tool") != "no_change" || strField(entry, "base") != req.BaseSHA {
+			if strField(entry, "tool") != "no_change" || strField(entry, "base") != effectiveBase {
 				continue
 			}
 			finding, ok := entry["finding"].(map[string]any)
@@ -618,7 +630,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		offer := map[string]any{
 			"call_id":    req.CallID,
 			"tool":       "no_change",
-			"base":       req.BaseSHA,
+			"base":       effectiveBase,
 			"finding":    parsed,
 			"transcript": req.Transcript,
 		}
@@ -632,7 +644,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if parsed["kind"] == "seat" && head == req.BaseSHA {
+		if parsed["kind"] == "seat" && head == effectiveBase {
 			dirty, err := dirtyPaths(req.CWD)
 			if err != nil {
 				return nil, err
@@ -644,7 +656,7 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		return map[string]any{
 			"call_id":    req.CallID,
 			"tool":       "obstacle",
-			"base":       req.BaseSHA,
+			"base":       effectiveBase,
 			"obstacle":   parsed,
 			"transcript": req.Transcript,
 		}, nil

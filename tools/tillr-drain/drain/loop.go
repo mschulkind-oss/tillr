@@ -3940,6 +3940,10 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, candidate.HeadSHA)}
 	}
 	target := l.laneTarget(lane)
+	rebasedFromHead, rbErr := l.settleRebasedBase(ctx, lane, request.ItemID, request.RunID, mainSHA, at)
+	if rbErr != nil {
+		return laneOutcome{err: rbErr}
+	}
 	baseSHA := l.settleBase(lane, mainSHA)
 	baseRef := l.lanePatchRef(lane)
 	headSHA, err := l.revParse(ctx, target, "HEAD")
@@ -4123,7 +4127,7 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	candidate := Candidate{
 		ItemID: request.ItemID, LaneID: lane, RunID: request.RunID, TickID: tick,
-		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA,
+		Worktree: target, BaseRef: baseRef, BaseSHA: baseSHA, HeadSHA: headSHA, RebasedFromHead: rebasedFromHead,
 		Request: &request, Seat: decision.Seat, Workflow: decision.workflowRef(), BlockConflict: copyBlockConflict(decision.BlockConflict, decision.ConflictID), SplitCall: decision.SplitCall, RewriteCall: decision.RewriteCall,
 	}
 	if err := l.attachWorkflowJudge(ctx, decision, &candidate); err != nil {

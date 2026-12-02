@@ -1,0 +1,170 @@
+package trunkgreen
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+const (
+	// RebasedBaseFile is the durable receipt written by `tillr-run lane-rebase`
+	// in run.DurableDir.
+	RebasedBaseFile = "rebased-base.json"
+
+	baseSHAFile     = "base_sha"
+	itemBaseSHAFile = "item_base_sha"
+)
+
+// RebasedBase is the JSON payload stored in <durableDir>/rebased-base.json.
+type RebasedBase struct {
+	StagedBaseSHA        string `json:"staged_base_sha"`
+	PreviousBaseSHA      string `json:"previous_base_sha"`
+	EffectiveBaseSHA     string `json:"effective_base_sha"`
+	EffectiveNodeBaseSHA string `json:"effective_node_base_sha,omitempty"`
+	RebasedFromHead      string `json:"rebased_from_head"`
+	RebasedToHead        string `json:"rebased_to_head"`
+	TrunkGreenSeq        int    `json:"trunk_green_seq"`
+	Reconciled           bool   `json:"reconciled,omitempty"`
+}
+
+// RebasedBaseSettlement summarizes the verification and base-file update for a run.
+type RebasedBaseSettlement struct {
+	Present          bool
+	Advanced         bool
+	PreviousBaseSHA  string
+	EffectiveBaseSHA string
+	RebasedFromHead  string
+	TrunkGreenSeq    int
+	Reconciled       bool
+}
+
+// ReadRebasedBase reads <durableDir>/rebased-base.json. Returns (RebasedBase{}, false, nil) when absent.
+func ReadRebasedBase(durableDir string) (RebasedBase, bool, error) {
+	if strings.TrimSpace(durableDir) == "" {
+		return RebasedBase{}, false, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(durableDir, RebasedBaseFile))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return RebasedBase{}, false, nil
+		}
+		return RebasedBase{}, false, err
+	}
+	var rb RebasedBase
+	if err := json.Unmarshal(raw, &rb); err != nil {
+		return RebasedBase{}, false, fmt.Errorf("decoding %s: %w", RebasedBaseFile, err)
+	}
+	return rb, true, nil
+}
+
+// VerifyAndSettleRebasedBase verifies <durableDir>/rebased-base.json against
+// <laneDir>/trunk-green.json, refs/heads/main, and HEAD, then updates base_sha
+// and item_base_sha in laneDir (and runDir if present) when advancing.
+func VerifyAndSettleRebasedBase(ctx context.Context, worktree, laneDir, durableDir, runDir, mainSHA string) (RebasedBaseSettlement, error) {
+	rb, ok, err := ReadRebasedBase(durableDir)
+	if err != nil || !ok {
+		return RebasedBaseSettlement{}, err
+	}
+	eff := strings.TrimSpace(rb.EffectiveBaseSHA)
+	staged := strings.TrimSpace(rb.StagedBaseSHA)
+	if eff == "" {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s has empty effective_base_sha", RebasedBaseFile)
+	}
+	if staged == "" {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s has empty staged_base_sha", RebasedBaseFile)
+	}
+
+	tg, hasTG, err := Read(laneDir)
+	if err != nil {
+		return RebasedBaseSettlement{}, fmt.Errorf("reading %s: %w", FileName, err)
+	}
+	if !hasTG || strings.TrimSpace(tg.TargetSHA) == "" {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s is missing or has empty target_sha for %s", FileName, RebasedBaseFile)
+	}
+
+	if !gitObjectExists(ctx, worktree, eff+"^{commit}") {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not a valid commit", RebasedBaseFile, eff)
+	}
+
+	trunkTip := "refs/heads/main"
+	if !gitObjectExists(ctx, worktree, trunkTip+"^{commit}") {
+		if strings.TrimSpace(mainSHA) != "" {
+			trunkTip = strings.TrimSpace(mainSHA)
+		} else {
+			return RebasedBaseSettlement{}, fmt.Errorf("refs/heads/main does not exist to verify %s", RebasedBaseFile)
+		}
+	}
+	if !isAncestor(ctx, worktree, eff, trunkTip) {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of %s", RebasedBaseFile, eff, trunkTip)
+	}
+	if !isAncestor(ctx, worktree, staged, eff) {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s staged_base_sha %s is not an ancestor of effective_base_sha %s", RebasedBaseFile, staged, eff)
+	}
+	if !isAncestor(ctx, worktree, eff, tg.TargetSHA) {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not at or behind %s target_sha %s", RebasedBaseFile, eff, FileName, tg.TargetSHA)
+	}
+	if !isAncestor(ctx, worktree, eff, "HEAD") {
+		return RebasedBaseSettlement{}, fmt.Errorf("%s effective_base_sha %s is not an ancestor of HEAD", RebasedBaseFile, eff)
+	}
+
+	curBase := readTrimmed(filepath.Join(laneDir, baseSHAFile))
+	curItemBase := readTrimmed(filepath.Join(laneDir, itemBaseSHAFile))
+	prev := curItemBase
+	if prev == "" {
+		prev = curBase
+	}
+	if prev == "" {
+		prev = strings.TrimSpace(rb.PreviousBaseSHA)
+	}
+	if prev == "" {
+		prev = staged
+	}
+
+	advanced := curBase != eff || curItemBase != eff
+	if advanced {
+		for _, name := range []string{baseSHAFile, itemBaseSHAFile} {
+			if err := writeAtomic(laneDir, name, []byte(eff+"\n")); err != nil {
+				return RebasedBaseSettlement{}, err
+			}
+		}
+		if runDir != "" {
+			if info, statErr := os.Stat(runDir); statErr == nil && info.IsDir() {
+				for _, name := range []string{baseSHAFile, itemBaseSHAFile} {
+					if err := writeAtomic(runDir, name, []byte(eff+"\n")); err != nil {
+						return RebasedBaseSettlement{}, err
+					}
+				}
+			}
+		}
+	}
+
+	return RebasedBaseSettlement{
+		Present:          true,
+		Advanced:         advanced,
+		PreviousBaseSHA:  prev,
+		EffectiveBaseSHA: eff,
+		RebasedFromHead:  strings.TrimSpace(rb.RebasedFromHead),
+		TrunkGreenSeq:    rb.TrunkGreenSeq,
+		Reconciled:       rb.Reconciled,
+	}, nil
+}
+
+func isAncestor(ctx context.Context, root, ancestor, descendant string) bool {
+	if ancestor == "" || descendant == "" {
+		return false
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", root, "merge-base", "--is-ancestor", ancestor, descendant)
+	return cmd.Run() == nil
+}
+
+func readTrimmed(path string) string {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}

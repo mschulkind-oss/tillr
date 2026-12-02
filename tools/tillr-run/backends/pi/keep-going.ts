@@ -31,6 +31,19 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+export function resolveEffectiveBase(durable: string | undefined, fallbackBase: string): string {
+	if (durable) {
+		try {
+			const raw = JSON.parse(readFileSync(join(durable, "rebased-base.json"), "utf8"));
+			const sha = typeof raw?.effective_base_sha === "string" ? raw.effective_base_sha.trim() : "";
+			if (sha) return sha;
+		} catch {
+			// Absent or unreadable rebased-base.json falls back to staged base.
+		}
+	}
+	return fallbackBase.trim();
+}
+
 export function queryOwedWakes(since: number, verb = "offering", sessionId = ""): string[] {
 	const args = ["pi-stop-at-gap", "--owed-wakes"];
 	if (sessionId) args.push("--session", sessionId);
@@ -487,6 +500,7 @@ export default function keepGoing(pi: any) {
 	pi.on("agent_before_settle", async (event: any, ctx: any) => {
 		const durable = process.env.YOLO_DURABLE_DIR;
 		if (durable && existsSync(join(durable, "adapter-fault.json"))) return;
+		const effectiveBase = resolveEffectiveBase(durable, base);
 		const sessionEntries = ctx?.sessionManager?.getEntries?.();
 		if (Array.isArray(sessionEntries)) {
 			for (let i = entriesAtStart; i < sessionEntries.length; i++) {
@@ -503,7 +517,7 @@ export default function keepGoing(pi: any) {
 			const text = textOf(last);
 			const footer = footerOf(text);
 			if (allowUnchangedPiece && footer === "done") {
-				const tree = await readTree(pi, base);
+				const tree = await readTree(pi, effectiveBase);
 				if (tree.gitError) {
 					return { continue: true, entries: [...(event?.entries ?? []), {
 						type: "custom_message", customType: "tillr-goal",
@@ -511,11 +525,11 @@ export default function keepGoing(pi: any) {
 						display: true,
 					}] };
 				}
-				if (unchangedPieceDone(true, footer, tree, base)) return;
+				if (unchangedPieceDone(true, footer, tree, effectiveBase)) return;
 			}
 			let obstacle: string | undefined;
 			if (footer === "blocked" || footer === "trunk-broken") {
-				const tree = await readTree(pi, base);
+				const tree = await readTree(pi, effectiveBase);
 				if (tree.gitError) {
 					return { continue: true, entries: [...(event?.entries ?? []), {
 						type: "custom_message", customType: "tillr-goal",
@@ -523,7 +537,7 @@ export default function keepGoing(pi: any) {
 						display: true,
 					}] };
 				}
-				obstacle = goalObstacleProblem(text, footer, tree.head !== "" && tree.head !== base, tree.status.trim() === "");
+				obstacle = goalObstacleProblem(text, footer, tree.head !== "" && tree.head !== effectiveBase, tree.status.trim() === "");
 				if (obstacle === "") return;
 			}
 
@@ -540,11 +554,11 @@ export default function keepGoing(pi: any) {
 			}] };
 		}
 		const decision = decide({
-			base,
+			base: effectiveBase,
 			outcome: event?.outcome,
 			stopReason: last?.stopReason,
 			text: textOf(last),
-			tree: await readTree(pi, base),
+			tree: await readTree(pi, effectiveBase),
 			previous,
 			paused: !!pause && existsSync(pause),
 			readOnly: isReadOnlyStep(),

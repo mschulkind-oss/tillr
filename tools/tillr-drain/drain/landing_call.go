@@ -313,6 +313,9 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 	if err != nil {
 		return landingCall{}, err
 	}
+	if _, err := l.settleRebasedBase(ctx, d.LaneID, d.ItemID, rec.RunID, mainSHA, l.cfg.Now().UTC()); err != nil {
+		return landingCall{}, err
+	}
 	settledBase := l.settleBase(d.LaneID, mainSHA)
 	base := l.laneFile(d.LaneID, BaseSHAFile)
 	if base == "" {

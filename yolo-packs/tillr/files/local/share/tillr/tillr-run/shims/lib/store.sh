@@ -35,6 +35,9 @@ shim_main_sqlite3() {
 
 # shim__cli_judge args...: tillr and tillr-* against the live store or the repository root.
 shim__cli_judge() {
+    if [ "${__cli_tool:-}" = tillr-run ] && [ "${1:-}" = lane-rebase ]; then
+        return 0
+    fi
     __cj_root= __cj_store= __cj_end=0
     while [ $# -gt 0 ]; do
         __cj_a=$1
@@ -190,7 +193,7 @@ shim__mechanic_cli_allow() {
             ;;
         run)
             case $__mc_verb in
-                status | lanes | pi-build-agent-dir | pi-stop-at-gap | pi-compact | extract-report)
+                status | lanes | lane-rebase | pi-build-agent-dir | pi-stop-at-gap | pi-compact | extract-report)
                     return 0
                     ;;
                 *)

@@ -948,3 +948,99 @@ type funcProvider struct {
 func (f *funcProvider) StreamTurn(ctx context.Context, req native.TurnRequest, _ func(native.StreamDelta)) (native.TurnResponse, error) {
 	return f.fn(ctx, req)
 }
+
+func TestEndingAndKeepGoingResolveRebasedBase(t *testing.T) {
+	workDir := t.TempDir()
+	durableDir := t.TempDir()
+	artifactDir := t.TempDir()
+	briefPath := filepath.Join(t.TempDir(), "brief.md")
+	if err := os.WriteFile(briefPath, []byte("# Brief\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stagedBase := initGitWorktree(t, workDir)
+	effectiveBase := commitChange(t, workDir, "trunk.txt", "t1\n", "trunk move")
+	if err := os.WriteFile(filepath.Join(artifactDir, "ending-capability"), []byte("call-suspends\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(artifactDir, "base_sha"), []byte(stagedBase+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rbRaw, err := json.Marshal(map[string]any{
+		"staged_base_sha":    stagedBase,
+		"previous_base_sha":  stagedBase,
+		"effective_base_sha": effectiveBase,
+		"rebased_from_head":  stagedBase,
+		"rebased_to_head":    effectiveBase,
+		"trunk_green_seq":    1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(durableDir, "rebased-base.json"), rbRaw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	turn := 0
+	prov := &funcProvider{fn: func(_ context.Context, req native.TurnRequest) (native.TurnResponse, error) {
+		turn++
+		switch turn {
+		case 1:
+			return native.TurnResponse{
+				ID:         "t1",
+				StopReason: native.StopToolUse,
+				Content: []native.ContentBlock{{
+					Type:  native.BlockToolUse,
+					ID:    "call-land-empty",
+					Name:  "land",
+					Input: json.RawMessage(`{}`),
+				}},
+			}, nil
+		case 2:
+			last := req.Messages[len(req.Messages)-1]
+			if len(last.Content) != 1 || !last.Content[0].IsError || !strings.Contains(last.Content[0].Content, "HEAD is still the current base") {
+				t.Fatalf("expected HEAD==effective_base_sha refusal, got %+v", last.Content)
+			}
+			commitChange(t, workDir, "work.txt", "w1\n", "worker commit")
+			return native.TurnResponse{
+				ID:         "t2",
+				StopReason: native.StopToolUse,
+				Content: []native.ContentBlock{{
+					Type:  native.BlockToolUse,
+					ID:    "call-land-ok",
+					Name:  "land",
+					Input: json.RawMessage(`{}`),
+				}},
+			}, nil
+		default:
+			t.Fatalf("unexpected turn %d", turn)
+			return native.TurnResponse{}, nil
+		}
+	}}
+
+	var out bytes.Buffer
+	code := native.Run(context.Background(), native.Config{
+		Backend:     "native",
+		Model:       "mock/test",
+		SessionID:   "22222222-2222-4222-8222-222222222222",
+		ArtifactDir: artifactDir,
+		WorkDir:     workDir,
+		DurableDir:  durableDir,
+		BriefPath:   briefPath,
+		SessionMode: "new",
+	}, prov, noopExec{}, &out)
+	if code != native.ExitOK {
+		t.Fatalf("Run exit=%d, want 0", code)
+	}
+	offerRaw, err := os.ReadFile(filepath.Join(durableDir, "landing-offer.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offer map[string]any
+	if err := json.Unmarshal(offerRaw, &offer); err != nil {
+		t.Fatal(err)
+	}
+	if offer["base"] != effectiveBase {
+		t.Fatalf("landing-offer.json base = %v, want %s", offer["base"], effectiveBase)
+	}
+}

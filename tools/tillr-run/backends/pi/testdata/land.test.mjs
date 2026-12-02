@@ -878,3 +878,51 @@ test('surface_work and outside_work on land and no_change enforce bounds, persis
   assert.ok(registered.get('surface_work'));
   assert.equal(registered.get('obstacle').parameters.properties.outside_work, undefined);
 });
+
+test('land and no_change resolve effective_base_sha from rebased-base.json', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rebased-base-'));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+  git('init', '-q');
+  writeFileSync(join(cwd, 'f'), 'v1\n');
+  git('add', 'f');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'base');
+  const stagedBase = git('rev-parse', 'HEAD');
+  writeFileSync(join(cwd, 'f'), 'v2\n');
+  git('add', 'f');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'rebased-base');
+  const effectiveBase = git('rev-parse', 'HEAD');
+  writeFileSync(join(dir, 'rebased-base.json'), JSON.stringify({
+    staged_base_sha: stagedBase,
+    previous_base_sha: stagedBase,
+    effective_base_sha: effectiveBase,
+    rebased_from_head: stagedBase,
+    rebased_to_head: effectiveBase,
+    trunk_green_seq: 1,
+  }));
+
+  // HEAD == effective_base_sha must be rejected by land even though HEAD != stagedBase.
+  assert.throws(
+    () => executeLand('c-empty', cwd, dir, stagedBase, () => []),
+    /HEAD is still the current base/,
+  );
+
+  // no_change succeeds at HEAD == effective_base_sha and records base: effectiveBase.
+  const ncPark = executeNoChange('c-nc', { cause: 'c', evidence: 'e', why_no_change: 'w' }, cwd, dir, stagedBase, () => []);
+  assert.equal(ncPark.park, true);
+  const ncOffer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(ncOffer.base, effectiveBase);
+  unlinkSync(join(dir, 'landing-offer.json'));
+
+  // After committing on top of effectiveBase, land records base: effectiveBase.
+  writeFileSync(join(cwd, 'f'), 'v3\n');
+  git('add', 'f');
+  git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', 'worker');
+  const head = git('rev-parse', 'HEAD');
+  const landPark = executeLand('c-land', cwd, dir, stagedBase, () => []);
+  assert.equal(landPark.park, true);
+  const landOffer = JSON.parse(readFileSync(join(dir, 'landing-offer.json'), 'utf8'));
+  assert.equal(landOffer.base, effectiveBase);
+  assert.equal(landOffer.commit, head);
+});

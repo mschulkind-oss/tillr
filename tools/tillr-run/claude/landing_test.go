@@ -1050,3 +1050,47 @@ func TestBuildEndingOfferLeftUndone(t *testing.T) {
 		t.Fatalf("offer[left_undone] = %#v, want 2 entries", offer["left_undone"])
 	}
 }
+
+func TestBuildEndingOfferResolvesRebasedBase(t *testing.T) {
+	f := newLandingFixture(t)
+	effectiveBase := f.commit("effective-base")
+
+	raw, err := json.Marshal(map[string]any{
+		"staged_base_sha":    f.base,
+		"previous_base_sha":  f.base,
+		"effective_base_sha": effectiveBase,
+		"rebased_from_head":  f.base,
+		"rebased_to_head":    effectiveBase,
+		"trunk_green_seq":    2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.durable, "rebased-base.json"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	req := EndingOfferRequest{
+		Tool:          "land",
+		CallID:        "toolu_rb_empty",
+		CWD:           f.repo,
+		Transcript:    f.transcript,
+		DurableDir:    f.durable,
+		BaseSHA:       f.base,
+		AllowNoChange: true,
+	}
+	if _, err := BuildEndingOffer(req); err == nil || !strings.Contains(err.Error(), "current base") {
+		t.Fatalf("expected HEAD==effective_base_sha refusal, got %v", err)
+	}
+
+	// Commit on top of effectiveBase: offer.base must equal effectiveBase.
+	head := f.commit("worker-commit")
+	req.CallID = "toolu_rb_ok"
+	offer, err := BuildEndingOffer(req)
+	if err != nil {
+		t.Fatalf("BuildEndingOffer(land): %v", err)
+	}
+	if offer["base"] != effectiveBase || offer["commit"] != head {
+		t.Fatalf("unexpected offer: base=%v (want %s), commit=%v (want %s)", offer["base"], effectiveBase, offer["commit"], head)
+	}
+}

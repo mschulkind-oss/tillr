@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
+import { queryOwedWakes, resolveEffectiveBase, writeAdapterFault } from "./keep-going.ts";
 import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 
 function readRecord(path: string) {
@@ -90,6 +90,7 @@ export function executeLand(
 	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
+	const effectiveBase = resolveEffectiveBase(durable, base);
 	const answer = readRecord(join(durable, "landing-answer.json"));
 	if (answer !== undefined && answer?.call_id === callId) {
 		if (typeof answer.text !== "string" || !answer.text.trim()) throw new Error("The landing answer has no text.");
@@ -115,7 +116,7 @@ export function executeLand(
 	if (answer !== undefined && !answered(answer?.call_id)) throw new Error("The staged landing answer belongs to a different call.");
 	const git = (...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" });
 	const commit = git("rev-parse", "--verify", "HEAD").trim();
-	if (commit === base) throw new Error("There is no commit to offer: HEAD is still the staged base.");
+	if (commit === effectiveBase) throw new Error(`There is no commit to offer: HEAD is still the ${effectiveBase !== base ? "current" : "staged"} base.`);
 
 	const changed = new Set([
 		...git("diff", "--name-only", "--no-renames", "-z").split("\0"),
@@ -142,7 +143,7 @@ export function executeLand(
 	const normalizedLeftUndone = validateLeftUndone(leftUndone);
 	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
 
-	const payload: Record<string, unknown> = { call_id: callId, commit, base, transcript };
+	const payload: Record<string, unknown> = { call_id: callId, commit, base: effectiveBase, transcript };
 	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
 	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
 

@@ -72,6 +72,8 @@ func dispatch(args []string) int {
 		return statusFace(rest)
 	case "release":
 		return releaseFace(rest)
+	case "lane-rebase":
+		return laneRebaseFace(rest)
 	case "claude-landing":
 		return claude.RunLanding(rest, os.Stdin, os.Stdout, os.Stderr)
 	case "claude-quota":
@@ -521,7 +523,41 @@ func printRecord(env record.Envelope) int {
 
 // faceList is this binary's faces, in the order the usage lines print them. One home,
 // so the refusal, the unknown-face line and `--help` cannot disagree.
-const faceList = "exec, wall, pause, request, lanes, status, release, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report or native-agent"
+const faceList = "exec, wall, pause, request, lanes, status, release, lane-rebase, mark-copied-usage, copied-usage, claude-landing, claude-quota, pi-build-agent-dir, pi-stop-at-gap, pi-compact, pi-landing-call-held, extract-report or native-agent"
+
+func laneRebaseFace(args []string) int {
+	fs := newFlagSet("lane-rebase")
+	worktree := fs.String("worktree", "", "the lane worktree directory (default TILLR_TARGET_DIR or cwd)")
+	laneDir := fs.String("lane-dir", "", "the lane directory holding trunk-green.json (default from TILLR_LANE_ROOT/TILLR_LANE_ID)")
+	durableDir := fs.String("durable-dir", "", "the run durable directory (default YOLO_DURABLE_DIR or TILLR_SCRATCH_DIR)")
+	base := fs.String("base", "", "the staged base SHA (default TILLR_GOAL_BASE)")
+	reconcile := fs.Bool("reconcile", false, "advance base to target_sha and materialize conflict markers onto target_sha")
+	leaveConflicts := fs.Bool("leave-conflicts", false, "alias for --reconcile")
+	asJSON := fs.Bool("json", false, "print structured JSON result")
+	if err := parseFlags(fs, args); err != nil {
+		return fail(err)
+	}
+	res, err := run.LaneRebase(context.Background(), run.LaneRebaseOptions{
+		Worktree:   *worktree,
+		LaneDir:    *laneDir,
+		DurableDir: *durableDir,
+		StagedBase: *base,
+		Reconcile:  *reconcile || *leaveConflicts,
+	})
+	if *asJSON && res.Status != "" {
+		raw, encErr := json.Marshal(res)
+		if encErr != nil {
+			return fail(run.Internalf("encoding lane-rebase result: %v", encErr))
+		}
+		fmt.Println(string(raw))
+	} else if res.Message != "" {
+		fmt.Println(res.Message)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return record.ExitOK
+}
 
 // errHelp is what parseFlags answers for a `--help`. A face's flags are the layer-1
 // surface (docs/reference/tillr-distribution.md, "Documentation split"), so a help request is an answer

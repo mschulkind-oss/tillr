@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -16,10 +17,14 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/internal/pathclaims"
 	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
-const trunkRepairFile = fixer.TrunkRepairFile
+const (
+	trunkRepairFile  = fixer.TrunkRepairFile
+	baseAdvancedKind = "drain.base-advanced"
+)
 
 type trunkRepairRecord = fixer.TrunkRepairRecord
 
@@ -137,6 +142,76 @@ func (l *Loop) refreshLanesTrunkGreen(ctx context.Context, mainSHA string) error
 		}
 	}
 	return nil
+}
+
+type baseAdvancedEvent struct {
+	ItemID           string `json:"item_id"`
+	LaneID           string `json:"lane_id"`
+	RunID            string `json:"run_id"`
+	PreviousBaseSHA  string `json:"previous_base_sha"`
+	EffectiveBaseSHA string `json:"effective_base_sha"`
+	RebasedFromHead  string `json:"rebased_from_head,omitempty"`
+	TrunkGreenSeq    int    `json:"trunk_green_seq,omitempty"`
+	Reconciled       bool   `json:"reconciled,omitempty"`
+}
+
+// settleRebasedBase verifies <durableDir>/rebased-base.json against <lane>/trunk-green.json
+// and refs/heads/main, advances BaseSHAFile and ItemBaseSHAFile, and appends a
+// drain.base-advanced event when the base moved.
+func (l *Loop) settleRebasedBase(ctx context.Context, lane, itemID, runID, mainSHA string, at time.Time) (string, error) {
+	if lane == "" || runID == "" {
+		return "", nil
+	}
+	laneDir := l.laneDirPath(lane)
+	worktree := l.laneTarget(lane)
+	durableDir := run.DurableDir(laneDir, runID)
+	runDir := ""
+	if l.cfg.Root != "" {
+		runDir = RunDir(l.cfg.Root, runID)
+	}
+	res, err := trunkgreen.VerifyAndSettleRebasedBase(ctx, worktree, laneDir, durableDir, runDir, mainSHA)
+	if err != nil {
+		return "", err
+	}
+	if !res.Present {
+		return "", nil
+	}
+	if res.Advanced && l.cfg.Store != "" {
+		payload, err := json.Marshal(baseAdvancedEvent{
+			ItemID:           itemID,
+			LaneID:           lane,
+			RunID:            runID,
+			PreviousBaseSHA:  res.PreviousBaseSHA,
+			EffectiveBaseSHA: res.EffectiveBaseSHA,
+			RebasedFromHead:  res.RebasedFromHead,
+			TrunkGreenSeq:    res.TrunkGreenSeq,
+			Reconciled:       res.Reconciled,
+		})
+		if err != nil {
+			return "", err
+		}
+		db, err := store.Open(ctx, l.cfg.Store, true)
+		if err != nil {
+			return "", err
+		}
+		defer db.Close()
+		if at.IsZero() {
+			at = l.cfg.Now().UTC()
+		}
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			_, err := tx.Append(event.Event{
+				Kind:       baseAdvancedKind,
+				ObjectType: "run",
+				ObjectID:   &runID,
+				Payload:    payload,
+				At:         at,
+			})
+			return err
+		}); err != nil {
+			return "", err
+		}
+	}
+	return res.RebasedFromHead, nil
 }
 
 // preRebaseRepairedTrunk rebases a non-fixer candidate onto the current trunk before

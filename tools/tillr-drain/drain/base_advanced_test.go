@@ -1,0 +1,149 @@
+package drain
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-drain/internal/trunkgreen"
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func TestValidateLandingOfferAndSettleBaseEmitBaseAdvanced(t *testing.T) {
+	ctx := context.Background()
+	f, l, _, cand, stagedBase, _ := ordinaryCandidateFixture(t)
+	laneDir := l.laneDirPath(cand.LaneID)
+	worktree := l.laneTarget(cand.LaneID)
+	durableDir := run.DurableDir(laneDir, cand.RunID)
+	origHead := cand.HeadSHA
+
+	// Snapshot before the in-run rebase so we can verify CompareRunObserved is clean.
+	before, err := l.snapshot(ctx, []string{worktree}, nil)
+	if err != nil {
+		t.Fatalf("snapshot before: %v", err)
+	}
+
+	// Advance main on a non-conflicting path.
+	writeForkFile(t, filepath.Join(f.root, "trunk-advance.txt"), "ok\n")
+	runGit(t, f.root, "add", "trunk-advance.txt")
+	runGit(t, f.root, "commit", "-qm", "trunk advance")
+	targetSHA := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if _, _, err := trunkgreen.WriteMonotonic(ctx, f.root, laneDir, trunkgreen.Status{
+		State:         trunkgreen.StateGreenAdvanced,
+		StagedBaseSHA: stagedBase,
+		TargetSHA:     targetSHA,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Perform in-run tillr-run lane-rebase.
+	res, err := run.LaneRebase(ctx, run.LaneRebaseOptions{
+		Worktree:   worktree,
+		LaneDir:    laneDir,
+		DurableDir: durableDir,
+		StagedBase: stagedBase,
+	})
+	if err != nil {
+		t.Fatalf("LaneRebase: %v", err)
+	}
+	if res.Status != "rebased" || res.EffectiveBaseSHA != targetSHA {
+		t.Fatalf("unexpected LaneRebase result: %+v", res)
+	}
+	newHead := runGit(t, worktree, "rev-parse", "HEAD")
+
+	// CompareRunObserved must not convict or observe outside writes.
+	after, err := l.snapshot(ctx, []string{worktree}, nil, before)
+	if err != nil {
+		t.Fatalf("snapshot after: %v", err)
+	}
+	violations, observed, err := CompareRunObserved(before, after)
+	if err != nil || len(violations) > 0 || len(observed) > 0 {
+		t.Fatalf("CompareRunObserved = (%v, %v, %v), want clean", violations, observed, err)
+	}
+
+	// Seed session ID so validateLandingOffer succeeds.
+	if err := os.WriteFile(filepath.Join(laneDir, SessionIDFile), []byte("11111111-1111-4111-8111-111111111111\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(RunDir(f.root, cand.RunID), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, cand.RunID), endingCapabilityFile), []byte("call-suspends\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := Decision{
+		ItemID: cand.ItemID,
+		LaneID: cand.LaneID,
+		RunRequest: &run.Request{
+			ItemID:  cand.ItemID,
+			RunID:   cand.RunID,
+			Command: []string{"pi"},
+		},
+	}
+	rec := run.Record{RunID: cand.RunID}
+	offer := landingOffer{
+		CallID: "call-ba-1",
+		Commit: newHead,
+		Base:   targetSHA,
+	}
+	if _, err := l.validateLandingOffer(ctx, d, rec, targetSHA, offer); err != nil {
+		t.Fatalf("validateLandingOffer: %v", err)
+	}
+
+	if got := l.laneFile(cand.LaneID, BaseSHAFile); got != targetSHA {
+		t.Fatalf("BaseSHAFile = %s, want %s", got, targetSHA)
+	}
+	if got := l.laneFile(cand.LaneID, ItemBaseSHAFile); got != targetSHA {
+		t.Fatalf("ItemBaseSHAFile = %s, want %s", got, targetSHA)
+	}
+	if got := l.settleBase(cand.LaneID, targetSHA); got != targetSHA {
+		t.Fatalf("settleBase = %s, want %s", got, targetSHA)
+	}
+
+	// Verify drain.base-advanced event was emitted in the store.
+	db, err := store.Open(ctx, l.cfg.Store, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	var rawPayload []byte
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*), COALESCE(MAX(payload), '') FROM events WHERE kind=? AND object_id=?`, baseAdvancedKind, cand.RunID).Scan(&count, &rawPayload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("drain.base-advanced count = %d, want 1", count)
+	}
+	var ev baseAdvancedEvent
+	if err := json.Unmarshal(rawPayload, &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.PreviousBaseSHA != stagedBase || ev.EffectiveBaseSHA != targetSHA || ev.RebasedFromHead != origHead {
+		t.Fatalf("unexpected drain.base-advanced payload: %+v", ev)
+	}
+
+	// Calling settleRebasedBase again does not emit a duplicate event.
+	rebasedFrom, err := l.settleRebasedBase(ctx, cand.LaneID, cand.ItemID, cand.RunID, targetSHA, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rebasedFrom != origHead {
+		t.Fatalf("rebasedFrom = %s, want %s", rebasedFrom, origHead)
+	}
+	if err := db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT count(*) FROM events WHERE kind=? AND object_id=?`, baseAdvancedKind, cand.RunID).Scan(&count)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("duplicate drain.base-advanced count = %d, want 1", count)
+	}
+}

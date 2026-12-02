@@ -9,6 +9,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-run/claude"
 	"github.com/mschulkind-oss/tillr-run/extract"
+	"github.com/mschulkind-oss/tillr-run/run"
 )
 
 const (
@@ -73,6 +74,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 			return msg, true
 		}
 
+		effectiveBase := run.ResolveEffectiveBase(ec.DurableDir, ec.BaseSHA)
 		// Landing write run in call-suspends mode.
 		var (
 			head  string
@@ -82,13 +84,13 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 			head, _ = claude.HeadOf(ec.WorkDir)
 			dirty, _ = claude.DirtyPaths(ec.WorkDir)
 		}
-		if ec.AllowUnchangedPiece && footer == "done" && head != "" && head == ec.BaseSHA && len(dirty) == 0 {
+		if ec.AllowUnchangedPiece && footer == "done" && head != "" && head == effectiveBase && len(dirty) == 0 {
 			return "", false
 		}
 
 		var missing []string
-		if head != "" && head == ec.BaseSHA && !ec.AllowUnchangedPiece {
-			shortBase := ec.BaseSHA
+		if head != "" && head == effectiveBase && !ec.AllowUnchangedPiece {
+			shortBase := effectiveBase
 			if len(shortBase) > 12 {
 				shortBase = shortBase[:12]
 			}
@@ -120,20 +122,21 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 	}
 
 	// Footer mode.
-	if !ec.NonLanding && !ec.ReadOnly && ec.BaseSHA != "" && ec.WorkDir != "" {
+	effectiveBase := run.ResolveEffectiveBase(ec.DurableDir, ec.BaseSHA)
+	if !ec.NonLanding && !ec.ReadOnly && effectiveBase != "" && ec.WorkDir != "" {
 		head, _ := claude.HeadOf(ec.WorkDir)
 		dirty, _ := claude.DirtyPaths(ec.WorkDir)
-		committed := head != "" && head != ec.BaseSHA
+		committed := head != "" && head != effectiveBase
 		clean := len(dirty) == 0
 		var unformatted []string
 		if committed && clean {
 			unformatted = claude.UnformattedPaths(ec.WorkDir)
 		}
 
-		if ec.AllowUnchangedPiece && footer == "done" && head == ec.BaseSHA && clean {
+		if ec.AllowUnchangedPiece && footer == "done" && head == effectiveBase && clean {
 			return "", false
 		}
-		if ec.AllowNoChange && footer == "no_change" && head == ec.BaseSHA && clean {
+		if ec.AllowNoChange && footer == "no_change" && head == effectiveBase && clean {
 			return "", false
 		}
 		if footer == "blocked" || footer == "trunk-broken" {
@@ -146,7 +149,7 @@ func keepGoingNudge(ec endingConfig, stopReason, text string, nudges, maxNudges 
 		var missing []string
 		needsCommit := !ec.AllowUnchangedPiece && !(ec.AllowNoChange && footer == "no_change")
 		if !committed && needsCommit {
-			shortBase := ec.BaseSHA
+			shortBase := effectiveBase
 			if len(shortBase) > 12 {
 				shortBase = shortBase[:12]
 			}

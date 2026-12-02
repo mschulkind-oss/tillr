@@ -16,7 +16,8 @@
 `tillr-run` executes one run request to a terminal run record under a caller-named lane
 root, and reads the lane and run state back. `exec` is the run itself; `request` builds the
 request; `pause` requests a restart interruption; `lanes`, `status` and `release` inspect
-and clean up what a tick left behind. `copied-usage` detects repeated usage pairs;
+and clean up what a tick left behind; `lane-rebase` rebases an active lane onto an
+authorized `<lane>/trunk-green.json` target and records `rebased-base.json`. `copied-usage` detects repeated usage pairs;
 `mark-copied-usage` corrects one run whose usage came from an earlier run. Four Pi
 adapter helper faces — `pi-build-agent-dir`, `pi-stop-at-gap`, `pi-compact`, and
 `pi-landing-call-held` — back the Pi adapter and drain compaction. `native-agent` backs
@@ -73,6 +74,7 @@ the shared adapter, brief, report, and policy contract is
 ```sh
 tillr-run exec
 tillr-run lanes
+tillr-run lane-rebase
 tillr-run wall <seconds> -- <program> [args...]
 ```
 

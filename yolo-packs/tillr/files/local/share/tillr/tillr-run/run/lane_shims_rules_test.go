@@ -1226,3 +1226,19 @@ func TestLaneShimsReadOnlyAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestLaneShimAllowsTillrRunLaneRebase(t *testing.T) {
+	r := newLaneRig(t)
+	stubDir := t.TempDir()
+	stub := filepath.Join(stubDir, "tillr-run")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nprintf 'forwarded:%s\\n' \"$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	env := withoutEnv(r.env, "PATH")
+	env = append(env, "PATH="+lookupEnvValue(r.env, "TILLR_SHIM_BIN")+":"+stubDir+":/usr/bin:/bin")
+
+	out, errOut, code := runIn(t, env, nil, "/bin/sh", "-c", "cd "+r.root+" && tillr-run lane-rebase --help")
+	if code != 0 || !strings.Contains(out, "forwarded:lane-rebase --help") {
+		t.Fatalf("expected tillr-run lane-rebase to bypass store refusal, got code=%d out=%q err=%q", code, out, errOut)
+	}
+}
