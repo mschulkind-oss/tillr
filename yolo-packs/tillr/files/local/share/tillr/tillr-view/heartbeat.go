@@ -6,12 +6,13 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/presence"
+	"github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
 // SessionGraceMS allows ordinary scheduling and read latency after the recorded
-// next-pass deadline. Beyond five seconds, the view reports a missed heartbeat.
-const SessionGraceMS int64 = 5000
+// next-pass deadline, using tillr-drain/stop.SessionGrace so the view and drain agree.
+const SessionGraceMS int64 = int64(stop.SessionGrace / time.Millisecond)
 
 // HeartbeatIntervalMS matches the loop's one-second session refresh interval.
 const HeartbeatIntervalMS int64 = 1000

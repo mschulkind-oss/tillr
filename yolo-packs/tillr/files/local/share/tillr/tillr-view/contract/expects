@@ -8,6 +8,7 @@
 # symbol <package> <Name>        an exported name of a tillr-drain reader package the view calls
 # store-write <what> <symbol>    a write the view makes to the store, through the named restart symbol
 # delegate <utility> <route>     a route whose POST the view hands to another utility's binary
+name-set event-kinds
 name-set hold-classes
 name-set hold-reasons
 name-set mover-owners
@@ -103,6 +104,7 @@ symbol shadowpartition PartitionSnapshot
 symbol spend Read
 symbol stop Explain
 symbol stop Explanation
+symbol stop SessionGrace
 # tillr-view is not read-only everywhere: serve and restart write to the store (RI-06).
 # restart files a request and awaits the answer; the serving process answers it and records its build.
 store-write restart-request restart.File

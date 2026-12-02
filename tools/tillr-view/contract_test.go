@@ -289,6 +289,77 @@ func TestContractExpectedWrites(t *testing.T) {
 	}
 }
 
+// Every drain.* event-kind literal in non-test Go source (and SQL queries) is pinned
+// against tillr-drain/contract/names/event-kinds.txt, and heartbeat.go uses
+// stop.SessionGrace rather than a separate 5000 literal (RI-05).
+func TestContractEventKindsAndSessionGrace(t *testing.T) {
+	hb, err := os.ReadFile("heartbeat.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hb), "stop.SessionGrace") {
+		t.Error("heartbeat.go does not read stop.SessionGrace")
+	}
+	if regexp.MustCompile(`SessionGraceMS\b[^\n]*\b5000\b`).Match(hb) {
+		t.Error("heartbeat.go still hardcodes 5000 for SessionGraceMS")
+	}
+
+	kinds := drainNameSet(t, "event-kinds")
+	if len(kinds) == 0 {
+		t.Fatal("tillr-drain/contract/names/event-kinds.txt is empty")
+	}
+	planDecisionRaw, err := os.ReadFile(filepath.Join(drainContractDir, "drain", "plan-decisions.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planDecisions []struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(planDecisionRaw, &planDecisions); err != nil {
+		t.Fatal(err)
+	}
+	if len(planDecisions) == 0 || planDecisions[0].Kind == "" {
+		t.Fatal("tillr-drain/contract/drain/plan-decisions.json has no kind")
+	}
+	planDecisionKind := planDecisions[0].Kind
+	re := regexp.MustCompile(`["'](drain\.[a-z0-9._-]+)["']`)
+	prefixRe := regexp.MustCompile(`HasPrefix\([^,]+,\s*"(drain\.[a-z0-9._-]+)"\)`)
+	for path := range sourceFiles(t) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prefixes := map[string]bool{}
+		for _, m := range prefixRe.FindAllStringSubmatch(string(raw), -1) {
+			prefixes[m[1]] = true
+		}
+		for _, m := range re.FindAllStringSubmatch(string(raw), -1) {
+			lit := m[1]
+			if lit == "drain.loop" || lit == planDecisionKind {
+				// drain.loop is the loop result file record kind; drain.decision is the
+				// un-registered plan-decisions record kind in contract/drain/plan-decisions.json.
+				continue
+			}
+			if prefixes[lit] {
+				matched := false
+				for k := range kinds {
+					if strings.HasPrefix(k, lit) {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					t.Errorf("%s: HasPrefix(%q) matches no kind in tillr-drain/contract/names/event-kinds.txt", path, lit)
+				}
+				continue
+			}
+			if !kinds[lit] {
+				t.Errorf("%s: drain event kind %q is not listed in tillr-drain/contract/names/event-kinds.txt", path, lit)
+			}
+		}
+	}
+}
+
 func sortedCopy(in []string) []string {
 	out := append([]string(nil), in...)
 	sort.Strings(out)

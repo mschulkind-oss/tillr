@@ -1,6 +1,7 @@
 # tillr-drain contract: provides (docs/design/tillr-utility-contracts.md, P1)
 # One entry per line: <kind> <name> <file under contract/ that holds it>. Every entry is
 # pinned by a test in tools/tillr-drain/contract_test.go. Sentences are never contract (P5).
+name-set event-kinds names/event-kinds.txt
 name-set hold-reasons names/hold-reasons.txt
 name-set hold-classes names/hold-classes.txt
 name-set mover-owners names/mover-owners.txt

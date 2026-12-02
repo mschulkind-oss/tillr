@@ -7,6 +7,11 @@ import (
 	"time"
 )
 
+// SessionGrace is how long past its recorded next pass a session still counts as
+// live. Both the drain and its readers (tillr-view) use this allowance so they
+// agree about which loop is running.
+const SessionGrace = 5 * time.Second
+
 // Explanation is the loop's account of why it stopped and who can move it next.
 // Readers render this account, rather than inventing guidance from a reason code.
 type Explanation struct {

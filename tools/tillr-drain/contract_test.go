@@ -87,6 +87,13 @@ func TestContractNameSets(t *testing.T) {
 	for m := range movers {
 		moverNames = append(moverNames, m)
 	}
+	var eventKinds []string
+	for _, k := range event.Kinds() {
+		if strings.HasPrefix(k.Name, "drain.") {
+			eventKinds = append(eventKinds, k.Name)
+		}
+	}
+	checkContractFile(t, "names/event-kinds.txt", nameSet(eventKinds))
 	checkContractFile(t, "names/hold-reasons.txt", nameSet(reasons))
 	checkContractFile(t, "names/hold-classes.txt", nameSet(holdrules.Classes))
 	checkContractFile(t, "names/mover-owners.txt", nameSet(moverNames))

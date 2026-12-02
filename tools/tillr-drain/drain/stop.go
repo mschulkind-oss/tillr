@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-drain/restart"
+	drainstop "github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -204,7 +205,7 @@ func Stop(ctx context.Context, cfg StopConfig) (StopReport, error) {
 // SessionGrace is how long past its recorded next pass a session still counts as
 // live. It matches the observatory's allowance (tillr-view SessionGraceMS), so the
 // stop face and the waiting face agree about which loop is running.
-const SessionGrace = 5 * time.Second
+const SessionGrace = drainstop.SessionGrace
 
 func stop(ctx context.Context, cfg StopConfig, report *StopReport) error {
 	path, endRuns, now := cfg.Store, cfg.EndRuns, cfg.Now
