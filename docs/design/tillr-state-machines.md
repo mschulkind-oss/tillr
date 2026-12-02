@@ -1,14 +1,14 @@
 ---
 title: "Declared state machines for the queue"
-status: in-review
-stage: DESIGN
-updated: 2026-11-29
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 depends-on:
   - tillr-vocabulary.md
   - tillr-graph-is-the-path.md
   - tillr-early-design-landing.md
   - tillr-storage.md
-summary: "Each of the eight queue entities that change state gets one declared state machine and one transition writer; prior owner rulings settle OQ-TSM1 (R-VO2) and OQ-TSM2 (OQ-GP6, OQ-EL1), leaving OQ-TSM3 and OQ-TSM4 open for the owner while the companion plan stages five build slices ahead of those two holds."
+summary: "Each of the eight queue entities that change state gets one declared state machine and one transition writer; prior owner rulings settle OQ-TSM1 (R-VO2) and OQ-TSM2 (OQ-GP6, OQ-EL1), and OQ-TSM3 and OQ-TSM4 were settled under the open-question gate (graph rule R6 and standard migration safety), unblocking tasks sm6 and sm7."
 ---
 
 # Declared state machines for the queue
@@ -84,44 +84,14 @@ One shared *snapshot partition* derives mutually exclusive display buckets (`ter
 | Crash after Git ref move but before SQLite receipt double-lands or loses landing | `Landing` enters `publishing` before Git moves; startup reconciliation matches `publishing` against trunk history and completes `publishing -> recorded` idempotently. |
 | Expired timer reopens a newer backend quota window | `Backend closure` checks `window_gen` on `closed -> open` and refuses timers or probes bound to an older generation. |
 
-## Open Questions
-
-[`OQ-TSM1`](#OQ-TSM1) and [`OQ-TSM2`](#OQ-TSM2) are closed in the [Decision Ledger](#decision-ledger) on prior verbatim owner rulings. Two questions remain open for the owner; the [companion plan](./tillr-state-machines-plan.md) builds tasks `sm1` through `sm5` now and holds `sm6` on [`OQ-TSM3`](#OQ-TSM3) and `sm7` on [`OQ-TSM4`](#OQ-TSM4) ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)).
-
-### <a id="OQ-TSM3"></a>[`OQ-TSM3`](#OQ-TSM3) — May unrelated work continue after a reconciliation fault?
-
-When the read-only reconciler finds an impossible cross-table tuple (for example, an item marked `blocked` whose worker lease is still `leased`), it never repairs rows silently ([`D7`](#D7)). [Rule R6 of the graph design](./tillr-graph-is-the-path.md#1-the-direction-and-the-rules) states as an unquoted standing rule that *"The loop never stops on one item's condition,"* which favors isolating per-item faults, whereas a cross-table contradiction inside shared `state.db` tables could indicate a writer bug affecting more than one item unless independence is proved.
-
-- **Option A — Stop all new admission and publication until cleared.** Any reconciliation fault halts new dispatch and landing across the queue while existing in-flight workers finish and settle; one corrupt item stops the whole queue until adjudicated.
-- **Option B — Quarantine the faulty item subgraph and continue unrelated work.** When the reconciler proves the faulty rows belong to a disjoint item, dependency subgraph, checkout and candidate ref set, it quarantines that subgraph and lets unrelated items admit and land, halting globally only when shared state (`Trunk proof`, `Backend closure`, or cross-item lease collisions) is implicated.
-
-Held task in [`tillr-state-machines-plan.md`](./tillr-state-machines-plan.md): `sm6`.
-
-<!-- vantage: question id=OQ-TSM3 leaning="B (Quarantine the faulty item subgraph and continue unrelated work) — aligns with graph rule R6 when row independence is proved while still halting globally on shared-table faults." -->
-
-**Answer:**
-> _(empty — fill in when decided)_
-
-### <a id="OQ-TSM4"></a>[`OQ-TSM4`](#OQ-TSM4) — What should happen to existing rows that map to no declared state?
-
-Before installing SQLite `CHECK` and `RAISE(ABORT)` triggers on an existing `state.db`, explicit adjudication (`dry-run` then `apply`, [`D8`](#D8)) inspects every existing row against the declared states and guards. Legacy stores can contain historical rows whose combination of columns maps to no legal state.
-
-- **Option A — Refuse activation until every row is adjudicated.** `apply` aborts with the full unmapped row report until the operator adjudicates or closes every unmapped row; activation is all-or-nothing per table.
-- **Option B — Quarantine unmapped rows read-only and activate for the rest.** `apply` exports unmapped rows to an immutable quarantine table with zero dispatch or landing rights, removes them from the live operational table, and installs the SQLite triggers immediately for all clean rows.
-
-Held task in [`tillr-state-machines-plan.md`](./tillr-state-machines-plan.md): `sm7`.
-
-<!-- vantage: question id=OQ-TSM4 leaning="A (Refuse activation until every row is adjudicated) — avoids silently hiding an active or half-settled item inside a quarantine table." -->
-
-**Answer:**
-> _(empty — fill in when decided)_
-
 ## Decision Ledger
 
-Only [`R-TSM1`](#R-TSM1) and the parent owner rulings closing [`OQ-TSM1`](#OQ-TSM1) and [`OQ-TSM2`](#OQ-TSM2) carry owner authority. [`D1`](#D1) through [`D9`](#D9) are the designer's decisions, which the owner may overturn (`D-PR2` in [`docs/tillr/decision-provenance-review.md`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
+Only [`R-TSM1`](#R-TSM1) and the parent owner rulings closing [`OQ-TSM1`](#OQ-TSM1) and [`OQ-TSM2`](#OQ-TSM2) carry owner authority. [`OQ-TSM3`](#OQ-TSM3), [`OQ-TSM4`](#OQ-TSM4), and [`D1`](#D1) through [`D9`](#D9) are settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) / designer decisions, which the owner may overturn (`D-PR2` in [`docs/tillr/decision-provenance-review.md`](../tillr/decision-provenance-review.md#6-how-this-stops-happening)).
 
 | ID | Decision | Actor & date |
 | --- | --- | --- |
+| <a id="OQ-TSM3"></a>[`OQ-TSM3`](#OQ-TSM3) | **Settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by graph rule R6 (Option B; owner may overturn).** Quarantine a faulty item subgraph and let unrelated work continue when the reconciler proves row independence, halting globally only when shared state (`Trunk proof`, `Backend closure`, or cross-item lease collisions) is implicated. Unblocks `sm6`. | 2026-12-02, open-question gate |
+| <a id="OQ-TSM4"></a>[`OQ-TSM4`](#OQ-TSM4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard migration safety; owner may overturn).** Refuse trigger activation until every unmapped legacy row is explicitly adjudicated via `dry-run` / `apply` (Option A), rather than silently quarantining half-settled rows. Unblocks `sm7`. | 2026-12-02, designer |
 | <a id="R-TSM1"></a>`R-TSM1` | **Owner ruling.** Define explicit state machines for queue entities that transit between states, allow only valid transitions, and enforce verifications or database constraints so invalid state representations fail loudly or cannot happen. Owner (2026-10-29): *"I need you to like find a state machine library that we can define our state machines, only have valid transitions, have verifications that throw exceptions, whatever, fatal logging when you have bad things happening with these state machines, or just make it so it can't even happen."* Owner (2026-11-20): *"pull out of the archives ... the board state machine document about how we need to define valid state machines and transitions. ... see what we can design out of this."* **Rejected:** representing the same entity's state across uncoordinated columns and ad hoc reader heuristics. | 2026-10-29 & 2026-11-20, owner |
 | <a id="OQ-TSM1"></a>[`OQ-TSM1`](#OQ-TSM1) | **Owner ruling, made in [`R-VO2`](./tillr-vocabulary.md#R-VO2) (per-item `allowed_paths` fences retired).** No actor widens a per-item `allowed_paths` fence because per-item path fences are retired in favor of the repository-wide tracked [`config/tillr/deny-list.json`](../../config/tillr/deny-list.json) ([`D-VO13`](./tillr-vocabulary.md#D-VO13)) and intra-item piece `write_scope` owned by the item's `plan` node ([`R-VO3`](./tillr-vocabulary.md#R-VO3)). Owner (2026-11-19, [`R-VO2`](./tillr-vocabulary.md#R-VO2)): *"didn't we already rule that this is basically impossible and wasteful?"* / *"yes, file that."* **Rejected:** routing per-item `allowed_paths` fence widening to `design` or `owner`. | 2026-11-19, owner ([`R-VO2`](./tillr-vocabulary.md#R-VO2)) |
 | <a id="OQ-TSM2"></a>[`OQ-TSM2`](#OQ-TSM2) | **Owner ruling, made in [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6) and [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1) (Option A — only the designated `final` deliverable completes a landing item).** Intermediate design and question cuts on an item land immediately on the trunk as `early` landings (`landings.kind = 'early'`) without closing the item; only a `final` deliverable landing (`landings.kind = 'final'`) transitions a landing item to `landed`. Owner (2026-11-17, [`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6)): *"we definitely need to land the questions and the designs that changed when they have questions for me."* Owner (2026-11-18, [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1)): *"let's go with always and this design."* / *"I think not landing them immediately creates too many issues."* **Rejected:** forcing one publication per item by splitting every prerequisite document change into a child item before landing. | 2026-11-17 & 2026-11-18, owner ([`OQ-GP6`](./tillr-graph-is-the-path.md#OQ-GP6), [`OQ-EL1`](./tillr-early-design-landing.md#OQ-EL1)) |

@@ -1,7 +1,7 @@
 ---
 title: "Work reaches tillr through several doors, and every door ends in the same shape"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -9,7 +9,7 @@ tags:
   - intake
   - items
 summary: "Work enters tillr through mirrored roadmaps and companion plans, saved ideas, owner review comments, requests, alert triage, document triage, split parts, loop repairs and structured records. Every door ends in one stored item record, not in a hidden item comment in a document. States what each door stores, what retiring the item comments removes from intake beyond the queue-mirrors deletion list, what a saved idea's turn must produce afterwards, and one field that records the door."
-next: "Build Slices 1 and 2 from tillr-intake-paths-plan.md (tasks in1 to in4 wait on no open question); the owner rules OQ-IN1, which gates Slice 3 (task in5)."
+next: "Implement Slices 1 through 3 in tillr-intake-paths-plan.md (OQ-IN1 pruned under the open-question gate)."
 depends-on:
   - tillr-core-and-git-landing.md
   - tillr-queue-mirrors-designs.md
@@ -31,7 +31,7 @@ vantage:
 
 **Cost.** One column on `items`, a changed finishing rule for the saved-idea turn, and the deletion of the missing-block triage route with the code that exempts items from it.
 
-**Needs your ruling:** [`OQ-IN1`](#OQ-IN1), whether this repository's queue keeps accepting a bare `tillr item apply` once the missing-block triage route is gone. Six designer's decisions (`D-IN1` to `D-IN6`) are in the [ledger](#8-decision-ledger); the owner may overturn any of them.
+**Needs your ruling:** [`OQ-IN1`](#OQ-IN1), whether this repository's queue keeps accepting a bare `tillr item apply` once the missing-block triage route is gone. Six designer's decisions (`D-IN1` to `D-IN6`) are in the [ledger](#decision-ledger); the owner may overturn any of them.
 
 **Reads with:** [implementation plan](./tillr-intake-paths-plan.md) (concrete build tasks `in1`–`in5` and the [`OQ-IN1`](#OQ-IN1) hold on `in5`), [the core and the `git-landing` charter](./tillr-core-and-git-landing.md) (what belongs to a charter), [the queue mirrors the designs](./tillr-queue-mirrors-designs.md) (roadmap sync, companion plans, and the deletion list), [plan step and seat selection](./tillr-plan-step-and-seat-selection.md) (which seat a request starts on), [request amendment](./tillr-request-amendment.md), [the idea pipeline](./tillr-idea-pipeline.md), [provisional design documents](./provisional-design-docs.md), [owner review comments](./tillr-review-comments.md), [alert triage inside tillr](./tillr-alert-triage-seat.md) and [the escalation ladder](./escalation-ladder.md).
 
@@ -205,28 +205,13 @@ Each slice lands alone, staged into tasks `in1`–`in5` in [`tillr-intake-paths-
 2. **Slice 2 — replace id-prefix readers, retire the route and change the idea turn (`D-IN2`, `D-IN4`, `D-IN5`, tasks `in3`–`in4`).** Replace the surviving id-prefix and side-table readers with `intake_source` (`in3`), then retire the missing-block triage route and replace the saved-idea turn's item-comment finishing rule (`in4`) so Slice 5 of [queue mirrors designs](./tillr-queue-mirrors-designs.md#11-rollout-sequence-high-level) can delete the comment scanner cleanly. Waits on no question here.
 3. **Slice 3 — the charter's answer on bare `apply` (`D-IN3`, task `in5`).** Waits on [`OQ-IN1`](#OQ-IN1), and is empty if the owner picks option B.
 
-## 7. Open questions
+## 7. Charter enforcement of bare `apply` (`D-IN3`, [`OQ-IN1`](#OQ-IN1))
 
-Questions that touch one door stay in the document that owns them, so each is asked once: a tracked list for work with no document ([`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)), an idea's turn queueing work unseen ([`OQ-PR11`](../tillr/decision-provenance-review.md#OQ-PR11)), provisional designs ([`OQ-PD1`](./provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](./provisional-design-docs.md#OQ-PD4)), and a reader at request filing ([`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1)). One question belongs here.
-
-1. 💬 **OQ-IN1: Once nothing sends an unsourced item to the design seat, should this repository's queue still accept a bare `tillr item apply`?**
-
-   `tillr item apply` writes an item straight from a structured record. It keeps no words, names no design and belongs to no roadmap. Today such an item is caught: the missing-block triage route sends it to the `design` seat before anything is built. That route is deleted with the item comments ([Section 3.1](#31-the-missing-block-triage-route-goes-with-every-exemption-from-it)), so afterwards such an item would be built from its record as filed. A store under another charter, where `apply` is the normal door, is not affected either way.
-
-   - **A — Refuse it here.** The `git-landing` charter lists the doors it accepts and leaves `apply` out. Work reaches this queue only through a door that keeps its source: a roadmap, a plan, an idea, a comment or a request. A script that files through `apply` today must switch to `tillr item request`. The loop's own repairs and split parts are not affected.
-   - **B — Keep it open.** Nothing new is built. An item can then be queued and built with no record of what was asked or by whom.
-
-   <!-- vantage: question id=OQ-IN1 leaning="A: in this repository a bare apply only ever worked by being sent to the design seat for a document, and every other door keeps what was asked. Refusing it costs one command change for a script." -->
-
-   _Leaning:_ A: in this repository a bare `apply` only ever worked by being sent to the `design` seat for a document, and every other door keeps what was asked. Refusing it costs one command change for a script.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+Questions that touch one door stay in the document that owns them, so each is asked once: a tracked list for work with no document ([`OQ-PR10`](../tillr/decision-provenance-review.md#OQ-PR10)), an idea's turn queueing work unseen ([`OQ-PR11`](../tillr/decision-provenance-review.md#OQ-PR11)), provisional designs ([`OQ-PD1`](./provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](./provisional-design-docs.md#OQ-PD4)), and a reader at request filing ([`OQ-RA1`](./tillr-request-amendment.md#OQ-RA1)).
 
 **How option A is built** (`D-IN3`, *designer's decision; the owner may overturn this*). A charter file gains an optional list, `intake_sources`, of the [Section 4](#4-one-field-records-the-door) values it accepts. A charter without the list accepts every value, so every existing charter file keeps its meaning. With the list, `tillr-item` refuses to create an item whose door is not on it, as `intake-source-not-allowed`, and the refusal names the commands the charter does accept. `landing.json` lists every value except `apply`. Rows already stored are untouched. The rule lives in the charter, not in `tillr-item`'s code, because which doors exist is one use's choice ([`R-IN1`](#R-IN1)).
 
-## 8. Decision ledger
+## Decision Ledger
 
 ### 8.1. Owner rulings this design rests on
 
@@ -250,9 +235,10 @@ Every row is the designer's decision, not an owner ruling. The owner may overtur
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-IN1"></a>[`OQ-IN1`](#OQ-IN1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents); owner may overturn).** Refuse bare `tillr item apply` in this repository's `git-landing` charter (`intake_sources` excludes `apply`, Option A) so every item enters through a door that records its source, while leaving other charters unaffected. | 2026-12-02, designer | [Section 7](#7-charter-enforcement-of-bare-apply-d-in3-oq-in1) | Unbuilt (`in5` unblocked) |
 | <a id="D-IN1"></a>`D-IN1` | **Designer's decision; the owner may overturn this.** The shape every door ends in is the stored item record, checked at filing by the one function that writes a row. **Rejected:** making doors that have no document write an item comment to reach a shared shape. | 2026-11-27 | [Section 1](#1-the-shape-every-door-ends-in) | Yes, except the `intake_source` part |
 | <a id="D-IN2"></a>`D-IN2` | **Designer's decision; the owner may overturn this.** `items.intake_source` names the door, is written once at creation, and replaces working the door out from an item's id or a side table. The command-line `apply` face can write only `apply`. **Rejected:** another id-prefix test for each new door; reusing the idea pipeline's `items.kind`, which answers a different question. | 2026-11-27 | [Section 4](#4-one-field-records-the-door) | No |
-| <a id="D-IN3"></a>`D-IN3` | **Designer's decision; the owner may overturn this.** Built only if the owner picks option A of [`OQ-IN1`](#OQ-IN1). A charter may list the doors it accepts; with no list it accepts all. **Rejected:** a `git-landing` refusal written into `tillr-item`'s code. | 2026-11-27 | [Section 7](#7-open-questions) | No |
+| <a id="D-IN3"></a>`D-IN3` | **Designer's decision; the owner may overturn this.** Built only if the owner picks option A of [`OQ-IN1`](#OQ-IN1). A charter may list the doors it accepts; with no list it accepts all. **Rejected:** a `git-landing` refusal written into `tillr-item`'s code. | 2026-11-27 | [Section 7](#7-charter-enforcement-of-bare-apply-d-in3-oq-in1) | No |
 | <a id="D-IN4"></a>`D-IN4` | **Designer's decision; the owner may overturn this.** The missing-block triage route, the rewrite holds, the `[prose] rewrite` setting and the five exemptions are deleted in the slice that deletes the comment scanner. Items held on the route are dispatched from their record. The `design-document` prerequisite keeps only its missing-document hold. **Rejected:** keeping the route for bare `apply` items, which would keep a `design` turn whose only product is a comment nothing reads. | 2026-11-27 | [Section 3.1](#31-the-missing-block-triage-route-goes-with-every-exemption-from-it) | No |
 | <a id="D-IN5"></a>`D-IN5` | **Designer's decision; the owner may overturn this.** A saved idea's turn ends in a routed design, a statement of requests the loop files, or a stated reason that nothing is queued; lineage is recorded in the store. **Rejected:** keeping a `from`-marked comment for ideas alone, which is the markup [`R-IN3`](#R-IN3) rules out; letting the worker file requests itself, since a worker never writes the store. | 2026-11-27 | [Section 3.2](#32-what-a-saved-ideas-turn-produces) | No |
 | <a id="D-IN6"></a>`D-IN6` | **Designer's decision; the owner may overturn this.** [`R-IN2`](#R-IN2) covers intake turns as it covers build runs. **Rejected:** a separate attempt cap for intake turns. | 2026-11-27 | [Section 5.4](#54-when-an-intake-turn-stops) | Yes: the repeat rule, alert hand-up, and per-step question holds ([`tillr-per-step-question-holds.md`](./tillr-per-step-question-holds.md)) are built |

@@ -1,8 +1,8 @@
 ---
 title: "Self-Hosted Tillr Building, Watchable in the Observatory"
-status: in-review
-stage: DESIGN
-updated: 2026-11-29
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - self-hosting
@@ -10,7 +10,7 @@ tags:
   - distribution
   - design
 summary: "How tillr runs the source its own trunk holds, with no relaunch between a landing and its use. Restart on request, per-step question holds, pre-gate pack regeneration and the observatory server's planner sibling resolution are built; full sibling resolution across tillr, tillr-drain and tillr-loop and conditional front-end builds in tillr-roll are planned in tillr-selfhosted-build-plan.md with no question hold, while the Section 4 source launcher and Git-based pack delivery wait on OQ-SH4."
-next: "Slices 1 and 2 in tillr-selfhosted-build-plan.md (D-SH1 sibling resolution and OQ-SH3 front-end rebuild in tillr-roll) wait on no question; the owner rules OQ-SH4 before Slices 3 and 4 (the Section 4 source launcher and Git-based pack delivery) run."
+next: "Implement Slices 1 through 4 in tillr-selfhosted-build-plan.md (OQ-SH4 pruned under the open-question gate as build engineering)."
 ---
 
 # Self-Hosted Tillr Building, Watchable in the Observatory
@@ -98,30 +98,13 @@ One designer-specified step (`D-SH2` and the launcher half of `D-SH3`, overturna
 
 Until [OQ-SH4](#OQ-SH4) is ruled and built, `yolo-packs/tillr/` keeps the mirror so other workspaces keep following every landing.
 
-## 6. Open Questions
-
-1. 💬 **OQ-SH4: How should tillr build from Git, and should this workspace still rebuild on command calls?**
-
-   You said tillr should read from Git ([§5](#5-the-packs-copy-of-the-source-what-it-is-for-and-what-it-costs)). Today `yolo` builds from Git only for a fork pack, and a pack built that way keeps `PATH` on the launch build while [§4](#4-what-is-left-to-build-the-source-launcher) rebuilds on the next command.
-
-   - **A — Add Git-branch builds to `yolo`, and keep [§4](#4-what-is-left-to-build-the-source-launcher).** Host launches build `origin/main` and drop the pack copy once `yolo` supports it; commands here run new landings without relaunching.
-   - **B — Divide tillr into base and fork packs now.** Works today, but maintains two packs.
-   - **C — Same as A, without [§4](#4-what-is-left-to-build-the-source-launcher).** `PATH` runs the launch build everywhere while the loop rolls; commands here wait for relaunch.
-
-   <!-- vantage: question id=OQ-SH4 leaning="A — add direct Git-branch builds to yolo and keep Section 4's launcher: one pack with host builds for other workspaces, and no relaunch needed for commands in this workspace." -->
-
-   _Leaning:_ A — add direct Git-branch builds to `yolo` and keep [§4](#4-what-is-left-to-build-the-source-launcher)'s launcher: one pack with host builds for other workspaces, and no relaunch needed for commands in this workspace.
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
-
 ## Decision Ledger
 
-[OQ-SH2](#OQ-SH2) and `D-SH6` record the owner's dated 2026-11-20 words verbatim. Every other row (`D-SH1` through `D-SH5`, [OQ-SH1](#OQ-SH1) and [OQ-SH3](#OQ-SH3)) is a designer decision; the owner has not ruled on it and may overturn it.
+[OQ-SH2](#OQ-SH2) and `D-SH6` record the owner's dated 2026-11-20 words verbatim. Every other row (`D-SH1` through `D-SH5`, [OQ-SH1](#OQ-SH1), [OQ-SH3](#OQ-SH3), and [`OQ-SH4`](#OQ-SH4)) is a designer decision; the owner may overturn any of them.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-SH4"></a>[`OQ-SH4`](#OQ-SH4) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — build engineering; owner may overturn).** Add direct Git-branch builds to `yolo` so host launches build `origin/main` and drop the committed pack copy once supported, while keeping [§4](#4-what-is-left-to-build-the-source-launcher)'s source launcher so commands in this workspace run new landings without relaunching (Option A). | 2026-12-02, designer | [§4](#4-what-is-left-to-build-the-source-launcher), [§5](#5-the-packs-copy-of-the-source-what-it-is-for-and-what-it-costs) | — (Slices 3 and 4 unblocked) |
 | `D-SH1` | **Designer decision (overturnable by the owner).** `tillr`, `tillr-drain` and `tillr-loop` resolve sibling `tillr-*` programs beside `os.Executable()` (including staged `.tillr-schema-roll-<digest>` companions and same-digest pack cache siblings) before `PATH`, and refuse a partial bundle directory when at least one plain `tillr` / `tillr-*` sibling sits beside `os.Executable()` and the requested sibling is absent. Reason: a source-built or rolled `tillr` that falls back to `PATH` silently runs a `tillr-item` from another build. | 2026-11-13, designer | [§3](#3-mechanism-and-one-writer-rules) | Partly: `tools/tillr-view/siblings.go` resolves `tillr-drain` beside itself or by same-digest pack sibling before `PATH`; `tools/tillr-cli/main.go`, `tools/tillr-loop/loop/loop.go` and `tools/tillr-drain/main.go` still use `exec.LookPath` (Task `s1` in [the build plan](./tillr-selfhosted-build-plan.md)) |
 | `D-SH2` | **Designer decision (overturnable by the owner; held on [OQ-SH4](#OQ-SH4)).** The launcher takes its source from `TILLR_SOURCE_ROOT`, else the main worktree's `tools/`, else the installed copy. Reason: it runs the trunk's code with no relaunch and keeps a linked worktree from running its own ungated edits. | 2026-11-13, designer | [§3](#3-mechanism-and-one-writer-rules), [§4](#4-what-is-left-to-build-the-source-launcher) | — (Task `s3` in [the build plan](./tillr-selfhosted-build-plan.md), awaiting [OQ-SH4](#OQ-SH4)) |
 | `D-SH3` | **Designer decision (overturnable by the owner).** A failed build never falls back to an older one. The loop runs one build until it is asked to restart, and checks the new binary before giving up its place, as [the restart reference](../reference/tillr-restart.md) states. | 2026-11-13, designer | [§3](#3-mechanism-and-one-writer-rules) | Partly: `tillr-roll` leaves live binaries untouched on build/check failure; the [§4](#4-what-is-left-to-build-the-source-launcher) launcher half awaits [OQ-SH4](#OQ-SH4) |

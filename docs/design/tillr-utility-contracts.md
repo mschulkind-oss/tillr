@@ -1,11 +1,11 @@
 ---
 title: "Every tillr utility has a written contract: what it provides, what it expects, pinned by the provider's own unit tests"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags: [tillr, contract, interface, tests, design]
-summary: "Every tillr utility under tools/tillr* has a contract with two halves: what it provides and what it expects from the others. Each promise is pinned by a fast unit test in the utility that makes it, and consumers test against the provider's own examples. This design states the rules, the kinds of promise and their pins, the reads between utilities that have no stated interface, and the order of the build. Two questions wait on the owner."
-next: "Build the remaining question-independent contract and reach-in tasks in tillr-utility-contracts-plan.md (Slices 1b, 1c, 2, 5, 9a, 10, 11, 12, 13a and 14a; Slices 1a, 3 and 4 have landed); the owner rules OQ-UC1 and OQ-UC2 to release Slices 1d, 6, 7, 8, 9b, 13b and 14b."
+summary: "Every tillr utility under tools/tillr* has a contract with two halves: what it provides and what it expects from the others. Each promise is pinned by a fast unit test in the utility that makes it, and consumers test against the provider's own examples. OQ-UC1 and OQ-UC2 were pruned under the open-question gate as internal Go architecture decisions (Option A for both; owner may overturn)."
+next: "Implement the remaining contract and reach-in tasks in tillr-utility-contracts-plan.md (all slices unblocked)."
 depends-on:
   - ../reference/board-utilities.md
   - landing-principles.md
@@ -883,44 +883,14 @@ For the two pairs inside one utility: the report's bytes are an example written 
 - **The list of allowed exceptions never shrinks.** A ratchet with 58 entries can sit for months. Each slice's "done when" is an id leaving the list.
 - **A linked package still couples builds.** While the view compiles the drain's packages, a compile error in the drain stops the view's suite whatever the contract says. That is the cost of option A of [OQ-UC1](#OQ-UC1), and it is why the question is asked.
 
-## Open Questions
-
-1. 💬 **OQ-UC1: May one utility's contract include a Go package that another utility links, or only commands and records?**
-
-   A worker changes how the drain decides that an item is held. Today the view shows that decision in two ways: it runs `tillr-drain why` and reads the JSON, and it also links fourteen of the drain's packages and calls them in its own process. With the contracts written, both paths are listed and pinned by the drain's own tests. The choice is whether the second path stays. [The common contract](../reference/board-utilities.md#the-shared-substrate-and-boundary-contract) says reads cross a boundary as records, and [tillr as separable parts](./tillr-separable-parts.md) says Go packages are not designed to be a contract; the tree links packages across utilities all the same.
-
-   - **A — A listed package may be contract.** The fourteen packages stay linked, each with a list of the names the view may use. You see no change in how the view works. A compile error in the drain still stops the view's build, and a change to a listed function's meaning is caught by the drain's examples. The module cycle between land and the drain is still removed.
-   - **B — Commands and records only.** Each of the fourteen packages becomes a face of `tillr-drain` that prints a record, as `why` already does, and the view links no other utility. You see the view start one process more for some pages. The view can then be built and tested with no other utility's source, which is what "separate utilities" means at its strictest. It is about fourteen more faces and their examples, built after slice 5.
-   - **C — B for the view only.** The view, which is a reader, links nothing. The drain, which drives the others, keeps linking the item, run and land packages by listed names.
-
-   <!-- vantage: question id=OQ-UC1 leaning="A (A listed package may be contract) — the pins are the same either way, so slices 1 to 5 build under A and lose nothing if you later choose B or C." -->
-
-   _Leaning:_ A (A listed package may be contract) — the pins are the same either way, so slices 1 to 5 build under A and lose nothing if you later choose B or C.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-UC2: When `tillr-view`'s duplicate planner (`RI-04`) is removed, how should store-only counts (`status --store` and `/api/v1/snapshot`), `/api/v1/waiting`, and `waiting --history` get readiness and hold answers?**
-
-   Today `tillr-view` answers `tillr-view waiting` by running `tillr-drain why --json`, which reads `.tillr.toml`, workflows, and the checkout in `--root`. Four other `tillr-view` surfaces read the SQLite store without running `tillr-drain why`: `tillr-view status --store` and Observatory `GET /api/v1/snapshot` compute `ready` and `in_queue` counts through `dispatchable.go`, and Observatory `GET /api/v1/waiting` plus `tillr-view waiting --history [--at-seq N]` compute current or historical waiting rows through `readWaitingAt` in `waiting.go`. Deleting that second planner (`RI-04`) requires choosing what replaces those store-only and historical reads, consistent with [OQ-UC1](#OQ-UC1).
-
-   - **A — `tillr-drain` provides one store-only and `--at-seq` readiness/waiting reader with contract examples.** `tillr-drain` owns a single store-replay rule over recorded decisions, holds, active leases, and dependencies (requiring no `.tillr.toml` checkout) and pins its outputs in `tools/tillr-drain/contract/`, exposed as a listed Go reader package under [OQ-UC1](#OQ-UC1) Option A or as a `tillr-drain` `--json` CLI face under Options B and C. Every existing `status --store`, `/api/v1/snapshot`, `/api/v1/waiting`, and `waiting --history` flag and endpoint keeps its current store-only behavior with one rule owned by the drain.
-   - **B — Live `tillr-drain why --json` backs Observatory `/api/v1/snapshot` and `/api/v1/waiting`; a `tillr-drain why --history [--at-seq N] --json` CLI face backs `waiting --history`; bare `status --store` without `--root` reports plain item states only.** Current Observatory snapshot and waiting reads invoke `tillr-drain why --json`, historical waiting delegates to `tillr-drain`, and `status --store` without `--root` stops computing planner dispatchability (`in_queue` vs held `ready`). Removes store-only readiness approximation for current state, at the cost of changing `status --store` output and requiring a checkout and `tillr-drain` process for Observatory snapshot/waiting reads.
-   - **C — Retire `waiting --history` and store-only dispatchability; `tillr-drain why --json` is the only planner and waiting surface.** `tillr-view waiting --history` is deleted, Observatory `/api/v1/waiting` switches to `tillr-drain why --json` (matching CLI `tillr-view waiting`), and `status --store` and `/api/v1/snapshot` report stored item states and active leases without hold replay unless live `why` runs. Smallest contract surface, at the cost of dropping historical `--at-seq` waiting inspection and changing board `ready`/`in_queue` counts when `why` is not run.
-
-   <!-- vantage: question id=OQ-UC2 leaning="A (tillr-drain provides one store-only and --at-seq readiness/waiting reader with contract examples, exposed as a listed Go package under OQ-UC1 Option A or a CLI --json face under Options B and C) — keeps status --store, Observatory /api/v1/snapshot and /api/v1/waiting, and waiting --history working on a bare store while moving the rule and its examples into tillr-drain." -->
-
-   _Leaning:_ A (`tillr-drain` provides one store-only and `--at-seq` readiness/waiting reader with contract examples, exposed as a listed Go package under [OQ-UC1](#OQ-UC1) Option A or a CLI `--json` face under Options B and C) — keeps `status --store`, Observatory `/api/v1/snapshot` and `/api/v1/waiting`, and `waiting --history` working on a bare store while moving the rule and its examples into `tillr-drain`.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
 ## Decision Ledger
 
-`R-UC1` is the owner's ruling. Every `D-UC` row is the designer's decision, which the owner may overturn. `D-UC16` through `D-UC27` are the designer's decisions made from operator requests, not owner rulings, and the owner may overturn them too. `D-UC16` through `D-UC26` plus contract tasks `t01` (`03cbaa7e`), `t04` (`028fde80`), and `t05` (`fac2d8cc`) have landed on `HEAD`; the remaining contract slices (`D-UC1` through `D-UC15`, `D-UC27`) are partially built.
+`R-UC1` is the owner's ruling. Every `D-UC` row and the pruned [`OQ-UC1`](#OQ-UC1) / [`OQ-UC2`](#OQ-UC2) rows are designer decisions under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents), which the owner may overturn. `D-UC16` through `D-UC26` plus contract tasks `t01` (`03cbaa7e`), `t04` (`028fde80`), and `t05` (`fac2d8cc`) have landed on `HEAD`; the remaining contract slices (`D-UC1` through `D-UC15`, `D-UC27`) are unblocked.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-UC1"></a>[`OQ-UC1`](#OQ-UC1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — internal Go architecture; owner may overturn).** A listed Go package may be part of a utility's contract (Option A), pinned by the provider's own contract examples, while removing the module cycle between `tillr-land` and `tillr-drain`. | 2026-12-02, designer | [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned) | — |
+| <a id="OQ-UC2"></a>[`OQ-UC2`](#OQ-UC2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — internal Go architecture; owner may overturn).** `tillr-drain` provides one store-only and `--at-seq` readiness/waiting reader with contract examples (Option A), exposed as a listed Go package under [`OQ-UC1`](#OQ-UC1) Option A so `status --store`, Observatory `/api/v1/snapshot` and `/api/v1/waiting`, and `waiting --history` keep working with one rule owned by the drain. | 2026-12-02, designer | [§5](#5-what-a-contract-holds-and-how-each-kind-is-pinned) | — |
 | R-UC1 | **Owner ruling.** A change that breaks the view's suite has changed an interface that is written down; the contract cannot be broken while the unit tests pass; unit tests exist so that integration tests are never the ones that find something, and stay fast; every tillr utility has a defined API and a statement of what it expects from others | 2026-11-21, owner | [§1](#1-the-ruling) | — |
 | D-UC1 | A utility is a directory under `tools/` whose name starts with `tillr`, so there are thirteen contracts, and a part with its own suite follows the same rules | 2026-11-21, designer | [§2.1](#21-the-thirteen-utilities), [§4](#4-the-six-rules) | — |
 | D-UC2 | A contract has two lists, provides and expects, kept in the utility's own tree; an entry's consumers are computed from the expectations that name it | 2026-11-21, designer | [§4](#4-the-six-rules), [§7.1](#71-the-steps) | — |
