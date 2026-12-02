@@ -93,7 +93,7 @@ func workflowFields(raw []byte) []error {
 				check(obj, "from_node to_node when_outcome from_output to_input", "stage="+stage)
 				if raw, present := obj["when_outcome"]; present {
 					var outcome string
-					if json.Unmarshal(raw, &outcome) != nil || (outcome != "" && outcome != "pass" && outcome != "fail" && outcome != "skip") {
+					if json.Unmarshal(raw, &outcome) != nil || (outcome != "pass" && outcome != "fail" && outcome != "skip") {
 						findings = append(findings, fmt.Errorf("workflow-outcome: %s: expected pass, fail, or skip", stage))
 					}
 				}

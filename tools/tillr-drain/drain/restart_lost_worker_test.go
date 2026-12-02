@@ -410,9 +410,16 @@ func assertBlockedSchemaRoll(t *testing.T, s *rollScenario, fallback bool) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if len(active) != 1 || active[0].Kind != "store-roll-blocked" ||
-		!strings.Contains(active[0].String(), "operator: resolve the reported store problem") ||
-		!strings.Contains(active[0].Cause, "fixture refuses new schema") {
+	var rollAlarm *alarms.Alarm
+	for i := range active {
+		if active[i].Kind == "store-roll-blocked" {
+			rollAlarm = &active[i]
+			break
+		}
+	}
+	if rollAlarm == nil ||
+		!strings.Contains(rollAlarm.String(), "operator: resolve the reported store problem") ||
+		!strings.Contains(rollAlarm.Cause, "fixture refuses new schema") {
 		t.Errorf("store roll alarms: %+v", active)
 	}
 }

@@ -102,7 +102,7 @@ func TestWorkflowCheckRefusesSymlinkDirectory(t *testing.T) {
 }
 
 func TestWorkflowCheckExplicitOutcomeAndSourceOnlyFields(t *testing.T) {
-	for _, outcome := range []string{`""`, `null`, `1`, `"skip"`} {
+	for _, outcome := range []string{`""`, `null`, `1`, `"maybe"`} {
 		raw := strings.Replace(workflowFixture, `"to_node":"work"`, `"to_node":"work","when_outcome":`+outcome, 1)
 		if _, err := decodeWorkflow([]byte(raw), "scout-then-build@v1"); err == nil || !strings.Contains(err.Error(), "workflow-outcome") {
 			t.Fatalf("outcome %s: %v", outcome, err)

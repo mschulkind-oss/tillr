@@ -281,7 +281,7 @@ func (s WorkflowStage) MarshalJSON() ([]byte, error) {
 		}
 	}
 	var writeScope *WorkflowScope
-	if s.WriteScope.explicit || len(s.WriteScope.Paths) > 0 {
+	if s.Access == "write" || s.WriteScope.explicit || len(s.WriteScope.Paths) > 0 {
 		ws := s.WriteScope
 		writeScope = &ws
 	}
