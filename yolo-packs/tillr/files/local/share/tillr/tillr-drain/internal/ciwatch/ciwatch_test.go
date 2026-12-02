@@ -16,6 +16,7 @@ import (
 )
 
 func TestScrubSecretsAndBoundLog(t *testing.T) {
+	t.Parallel()
 	raw := strings.Join([]string{
 		"Authorization: Bearer super-secret-bearer-value",
 		"x-access-token: secret-header-val",
@@ -61,6 +62,7 @@ func TestScrubSecretsAndBoundLog(t *testing.T) {
 }
 
 func TestExtractFailureSignatureDeterministic(t *testing.T) {
+	t.Parallel()
 	logA := "\x1b[31m2026-11-30T10:00:01Z\x1b[0m /home/runner/work/tillr/tillr/tools/tillr/foo.go:42:5: undefined: Bar\n--- FAIL: TestFoo (0.12s)\nFAIL\tgithub.com/mschulkind-oss/tillr/pkg\t0.45s\n"
 	logB := "2026-11-30T11:22:33Z /github/workspace/tools/tillr/foo.go:99:1: undefined: Bar\n--- FAIL: TestFoo (9.87s)\nFAIL\tgithub.com/mschulkind-oss/tillr/pkg\t1.23s\n"
 
@@ -161,6 +163,7 @@ func initGitRepoWithCommit(t *testing.T, dir, ref string) string {
 }
 
 func TestCheckStatusTransitionsAndIdempotence(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	forkDir := filepath.Join(root, ".forks", "pi")
 	if err := os.MkdirAll(forkDir, 0o755); err != nil {

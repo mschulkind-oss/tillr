@@ -11,6 +11,7 @@ import (
 // (infrastructure, the README's rule that an unrequested SIGKILL keeps normal-exit), and
 // only an external SIGTERM or SIGINT is an interruption.
 func TestClassifyAttemptRecordedSignal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		rec  run.Record

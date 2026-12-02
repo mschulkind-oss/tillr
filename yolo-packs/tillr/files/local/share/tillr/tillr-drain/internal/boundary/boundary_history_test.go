@@ -7,6 +7,7 @@ import (
 )
 
 func TestOnlyLoopHistoryPinsAreExcused(t *testing.T) {
+	t.Parallel()
 	main := Worktree{Path: "/repo", Head: "base", Branch: "refs/heads/main"}
 	lane := Worktree{Path: "/lane", Head: "base", Branch: "refs/heads/tillr/lane-1"}
 	before := &Boundary{Repo: "/repo", Targets: []string{lane.Path}, Refs: map[string]string{}, Worktrees: []Worktree{main, lane}}

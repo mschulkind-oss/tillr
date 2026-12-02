@@ -73,6 +73,7 @@ func kinds(vs []Violation) string {
 }
 
 func TestInvariantDefectRunNotLive(t *testing.T) {
+	t.Parallel()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t,
 		seedItem("item-dead", "in-progress", old),
@@ -94,6 +95,7 @@ func TestInvariantDefectRunNotLive(t *testing.T) {
 }
 
 func TestInvariantDefectBlockedCycle(t *testing.T) {
+	t.Parallel()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t,
 		seedItem("item-a", "in-queue", old), seedItem("item-b", "blocked", old), seedItem("item-c", "in-queue", old), seedItem("item-d", "landed", old),
@@ -106,6 +108,7 @@ func TestInvariantDefectBlockedCycle(t *testing.T) {
 }
 
 func TestInvariantDefectIdleLane(t *testing.T) {
+	t.Parallel()
 	old := epoch.Add(-time.Hour)
 	seed := []string{
 		seedItem("item-ready", "in-queue", old), seedItem("item-held", "in-queue", old), seedItem("item-fresh", "in-queue", epoch), seedItem("item-wait", "in-queue", old), seedItem("item-blocker", "in-progress", old),
@@ -127,6 +130,7 @@ func TestInvariantDefectIdleLane(t *testing.T) {
 }
 
 func TestInvariantDefectWorktreesAndLocks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	present := filepath.Join(root, "lanes", "item-b", "worktree")
 	missing := filepath.Join(root, "lanes", "item-a", "worktree")
@@ -165,6 +169,7 @@ func TestInvariantDefectWorktreesAndLocks(t *testing.T) {
 }
 
 func TestInvariantDefectFileDeduplicatesAndWires(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t, seedItem("item-a", "in-progress", old), seedItem("item-b", "landed", old))
@@ -184,6 +189,7 @@ func TestInvariantDefectFileDeduplicatesAndWires(t *testing.T) {
 }
 
 func TestInvariantDefectForUnmappedSeatDoesNotBlockItem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	old := epoch.Add(-time.Hour)
 	path := newStore(t, seedItem("item-a", "in-queue", old))
@@ -279,6 +285,7 @@ func countDefectsAndEdges(t *testing.T, storePath string) (defects, edges int) {
 }
 
 func TestInvariantAlertTransientSuppressionAcrossPass(t *testing.T) {
+	t.Parallel()
 	old := epoch.Add(-time.Hour)
 	root := t.TempDir()
 	laneRoot := filepath.Join(root, "lanes")
@@ -331,6 +338,7 @@ func TestInvariantAlertTransientSuppressionAcrossPass(t *testing.T) {
 }
 
 func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	old := epoch.Add(-time.Hour)
 
@@ -414,6 +422,7 @@ func TestInvariantAlertRoutingConsumerVsTillrSource(t *testing.T) {
 }
 
 func TestRepairStartupDeadWorktreeLocks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	laneRoot := filepath.Join(root, "lanes")

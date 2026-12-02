@@ -36,6 +36,7 @@ func writeTestFile(t *testing.T, path, content string) {
 }
 
 func TestPreservedDirtyLaneReuseClearsOnlyCoveredWork(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"covered", "novel-working", "novel-index", "novel-file", "ignored-file", "missing-ref", "pruned", "other-lane", "other-head"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := context.Background()

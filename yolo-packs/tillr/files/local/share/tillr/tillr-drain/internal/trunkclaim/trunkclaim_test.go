@@ -8,6 +8,7 @@ import (
 var crits = []Criterion{{"c1", "one"}, {"c2", "two"}}
 
 func TestClosingCheckUnsplitParse(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		raw     string
@@ -42,6 +43,7 @@ func TestClosingCheckUnsplitParse(t *testing.T) {
 }
 
 func TestClosingCheckUnsplitBrief(t *testing.T) {
+	t.Parallel()
 	b := Brief(Claim{ItemID: "i", RunID: "r", Head: "HEAD1", Output: "/o", Commits: []string{"abc1234"}, Criteria: crits, Words: "the words"})
 	for _, want := range []string{"abc1234", "HEAD1", "c1: one", "c2: two", "the words", "/o", "read-only"} {
 		if !strings.Contains(b, want) {

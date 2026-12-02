@@ -29,6 +29,7 @@ func goodBundle(t *testing.T) string {
 }
 
 func TestBundleDigestIsSortedRecords(t *testing.T) {
+	t.Parallel()
 	dir := goodBundle(t)
 	b, err := CheckBundle(dir)
 	if err != nil {
@@ -48,6 +49,7 @@ func TestBundleDigestIsSortedRecords(t *testing.T) {
 }
 
 func TestBundleRefusals(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, dir string){
 		"no manifest": func(t *testing.T, dir string) { os.Remove(filepath.Join(dir, "entry.json")) },
 		"empty title": func(t *testing.T, dir string) {
@@ -103,6 +105,7 @@ func TestBundleRefusals(t *testing.T) {
 }
 
 func TestBundleSpecialFileRefused(t *testing.T) {
+	t.Parallel()
 	dir := goodBundle(t)
 	if err := mkfifo(filepath.Join(dir, "pipe")); err != nil {
 		t.Skip("no fifo:", err)
@@ -113,6 +116,7 @@ func TestBundleSpecialFileRefused(t *testing.T) {
 }
 
 func TestVerifyBundleDetectsTamper(t *testing.T) {
+	t.Parallel()
 	dir := goodBundle(t)
 	b, _ := CheckBundle(dir)
 	if _, raw, err := VerifyBundle(dir, b.SHA256); err != nil || string(raw) != goodManifest {

@@ -64,6 +64,7 @@ func testGitRunner(ctx context.Context, dir string, args ...string) (string, err
 }
 
 func TestZeroOQStageMismatchUnit(t *testing.T) {
+	t.Parallel()
 	const stageConfig = `"config":{"stages":{"SKETCH":"open","DESIGN":"open","DECIDED":"ready","BUILT":"built","SUPERSEDED":"done"}}`
 
 	t.Run("design seat open stage zero OQ refused", func(t *testing.T) {

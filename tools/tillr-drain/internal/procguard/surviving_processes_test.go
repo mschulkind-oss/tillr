@@ -112,6 +112,7 @@ func openTestProcStore(t *testing.T, path string) *store.Store {
 }
 
 func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	laneRoot := filepath.Join(dir, "lanes")
@@ -238,6 +239,7 @@ func TestSurvivingRunProcessesPPID1RootLineageAndPathMatches(t *testing.T) {
 }
 
 func TestSurvivingRunProcessesRealSubprocessOutsideLane(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	if err := os.WriteFile(storePath, nil, 0o600); err != nil {

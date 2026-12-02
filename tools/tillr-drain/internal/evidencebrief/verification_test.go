@@ -6,6 +6,7 @@ import (
 )
 
 func TestVerificationRewrite(t *testing.T) {
+	t.Parallel()
 	in := "- `go test ./...`\n- `cd tools/x && go test ./...`\n- `go run -C tools/tillr-gate . shards tools/tillr-drain -k 6`\n- `go test ./drain -run '^TestA$'`\n- `go test -exec true ./...`"
 	got := RewriteVerification(in, false)
 	lines := strings.Split(got, "\n")

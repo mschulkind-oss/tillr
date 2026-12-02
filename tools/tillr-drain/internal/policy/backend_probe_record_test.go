@@ -10,6 +10,7 @@ import (
 )
 
 func TestRedactProbeSecrets(t *testing.T) {
+	t.Parallel()
 	secrets := []string{
 		"Authorization: Bearer abc123def456", "Bearer abcdefgh12345", "Basic dXNlcjpwYXNz1234",
 		"sk-ant-api03-abcdefghijkl", "https://user:hunter2@example.com/x", "Cookie: session=zzz999",
@@ -27,6 +28,7 @@ func TestRedactProbeSecrets(t *testing.T) {
 }
 
 func TestProbeSummaryOneLineCapped(t *testing.T) {
+	t.Parallel()
 	got := ProbeSummary("a\nb\r\n  c " + strings.Repeat("é", 400))
 	if strings.ContainsAny(got, "\r\n") || len(got) > ProbeSummaryLimit || !utf8.ValidString(got) {
 		t.Fatalf("bad summary len=%d", len(got))
@@ -34,6 +36,7 @@ func TestProbeSummaryOneLineCapped(t *testing.T) {
 }
 
 func TestProbeOutputTruncatesAt64KiB(t *testing.T) {
+	t.Parallel()
 	var b limitedBuffer
 	for i := 0; i < 100; i++ {
 		_, _ = b.Write([]byte(strings.Repeat("x", 1000)))
@@ -44,6 +47,7 @@ func TestProbeOutputTruncatesAt64KiB(t *testing.T) {
 }
 
 func TestProbeEvidenceFileIsOwnerOnly(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	p, err := WriteProbeEvidence(root, "a/b", time.Now(), []byte("token=abcdefghijk"))
 	if err != nil {

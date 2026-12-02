@@ -31,6 +31,7 @@ func mustWriteEnvelope(t *testing.T, path, kind, id string, payload any) {
 }
 
 func TestChangedPackagesCoverFailingTestsGoLogs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeForkFile(t, filepath.Join(root, "go.mod"), "module example.com/root\n\ngo 1.22\n")
 	writeForkFile(t, filepath.Join(root, "services", "api", "go.mod"), "module example.com/services/api\n\ngo 1.22\n")
@@ -189,6 +190,7 @@ func TestChangedPackagesCoverFailingTestsGoLogs(t *testing.T) {
 }
 
 func TestChangedPackagesCoverFailingTestsAdapterReportsAndScopedReads(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeForkFile(t, filepath.Join(root, "tools", "tillr-drain", "go.mod"), "module github.com/mschulkind-oss/tillr-drain\n\ngo 1.22\n")
 

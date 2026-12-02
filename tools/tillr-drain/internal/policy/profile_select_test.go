@@ -47,6 +47,7 @@ func poolStatuses(aFraction ...float64) []QuotaStatus {
 }
 
 func TestSelectProfileSwitchesAwayOnReserveClosure(t *testing.T) {
+	t.Parallel()
 	sel := SelectProfile(selInputs(0, nil, poolStatuses(0.8)...))
 	if !sel.Changed || sel.Index != 1 || sel.Cause != CauseQuotaClosed {
 		t.Fatalf("selection = %+v, want switch to index 1 on quota-closed", sel)
@@ -64,6 +65,7 @@ func TestSelectProfileSwitchesAwayOnReserveClosure(t *testing.T) {
 }
 
 func TestSelectProfileStaysBelowTheReserveLine(t *testing.T) {
+	t.Parallel()
 	sel := SelectProfile(selInputs(0, nil, poolStatuses(0.79)...))
 	if sel.Changed || sel.Index != 0 {
 		t.Fatalf("selection = %+v, want to stay on the preferred profile", sel)
@@ -71,6 +73,7 @@ func TestSelectProfileStaysBelowTheReserveLine(t *testing.T) {
 }
 
 func TestSelectProfileSwitchesAwayOnRefusalWindow(t *testing.T) {
+	t.Parallel()
 	windows := map[string]time.Time{"a2": selAt.Add(time.Hour)}
 	sel := SelectProfile(selInputs(0, windows, poolStatuses(0.1)...))
 	if !sel.Changed || sel.Index != 1 || sel.Closure == nil || sel.Closure.Reading.Source != "refusal" {
@@ -83,6 +86,7 @@ func TestSelectProfileSwitchesAwayOnRefusalWindow(t *testing.T) {
 }
 
 func TestSelectProfileNeverSwitchesOnAnUnreadableQuota(t *testing.T) {
+	t.Parallel()
 	stale := selAt.Add(-time.Hour)
 	cases := map[string][]QuotaStatus{
 		"failed command": {selStatus("a1", []string{"quota-a"}, selAt, "quota command failed: exit 1"), selStatus("a2", []string{"quota-a"}, selAt, "quota command failed: exit 1"), poolStatuses(0.1)[2]},
@@ -97,6 +101,7 @@ func TestSelectProfileNeverSwitchesOnAnUnreadableQuota(t *testing.T) {
 }
 
 func TestSelectProfileDoesNotMoveToAnUnreadFallback(t *testing.T) {
+	t.Parallel()
 	// The preferred profile is verifiably closed but the fallback's quota command failed:
 	// a failure is a fault to fix, not a place to route to.
 	statuses := poolStatuses(0.9)
@@ -107,6 +112,7 @@ func TestSelectProfileDoesNotMoveToAnUnreadFallback(t *testing.T) {
 }
 
 func TestSelectProfileSwitchesBackAsSoonAsEveryWindowIsBelowItsLine(t *testing.T) {
+	t.Parallel()
 	// Single window: below the line retakes control at once, with no dwell.
 	sel := SelectProfile(selInputs(1, nil, poolStatuses(0.0)...))
 	if !sel.Changed || sel.Index != 0 || sel.Cause != CauseQuotaReopened || sel.Opened == nil {
@@ -125,6 +131,7 @@ func TestSelectProfileSwitchesBackAsSoonAsEveryWindowIsBelowItsLine(t *testing.T
 }
 
 func TestSelectProfileSwitchBackNeedsAFreshErrorFreeReadingAndNoRefusal(t *testing.T) {
+	t.Parallel()
 	statuses := poolStatuses(0.0)
 	if sel := SelectProfile(selInputs(1, map[string]time.Time{"a1": selAt.Add(time.Hour)}, statuses...)); sel.Changed {
 		t.Fatalf("an open refusal window did not hold the fallback: %+v", sel)
@@ -142,6 +149,7 @@ func TestSelectProfileSwitchBackNeedsAFreshErrorFreeReadingAndNoRefusal(t *testi
 }
 
 func TestSelectProfileKeepsIndexZeroWhenEveryProfileIsClosed(t *testing.T) {
+	t.Parallel()
 	statuses := poolStatuses(0.9)
 	statuses[2] = selStatus("b1", []string{"quota-b"}, selAt, "", selWindow("five_hour", 0.95))
 	sel := SelectProfile(selInputs(0, nil, statuses...))
@@ -155,6 +163,7 @@ func TestSelectProfileKeepsIndexZeroWhenEveryProfileIsClosed(t *testing.T) {
 }
 
 func TestSelectProfileRecordsSkippedClosedProfile(t *testing.T) {
+	t.Parallel()
 	sel := SelectProfile(selInputs(0, nil, poolStatuses(0.9)...))
 	if sel.Index != 1 || len(sel.Skipped) != 1 {
 		t.Fatalf("selection = %+v, want one skipped profile", sel)
@@ -169,6 +178,7 @@ func TestSelectProfileRecordsSkippedClosedProfile(t *testing.T) {
 // profile in force, and a profile holding one is not open as a target in
 // either direction.
 func TestSelectProfileTreatsAnInfrastructureClosedTargetAsNotOpen(t *testing.T) {
+	t.Parallel()
 	away := selInputs(0, nil, poolStatuses(0.9)...)
 	away.Closed = map[string]bool{"b1": true}
 	if sel := SelectProfile(away); sel.Changed || sel.Index != 0 {
@@ -187,6 +197,7 @@ func TestSelectProfileTreatsAnInfrastructureClosedTargetAsNotOpen(t *testing.T) 
 }
 
 func TestStartupProfileChoosesTheFirstOpenProfileAsStartupState(t *testing.T) {
+	t.Parallel()
 	sel, why := StartupProfile(selInputs(1, nil, poolStatuses(0.9)...))
 	if sel.Index != 1 || !strings.HasPrefix(why, "fallback profile (2/2) at startup: a1 five_hour used 0.90 >= 0.80") || len(sel.Skipped) != 1 {
 		t.Fatalf("closed preferred profile at startup: index %d why %q skipped %+v", sel.Index, why, sel.Skipped)

@@ -123,6 +123,7 @@ func writeProbeScript(t *testing.T, dir, name, body string) string {
 }
 
 func TestWatcherIdleZeroInvocation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c1 := initTestRepo(t, root)
@@ -196,6 +197,7 @@ echo '{"runs":[{"run_id":"r1","workflow":"ci.yml","status":"completed","conclusi
 }
 
 func TestWatcherMaxInFlightOverflowEviction(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c1 := initTestRepo(t, root)
@@ -250,6 +252,7 @@ echo '{"runs":[{"run_id":"run-'$TILLR_CI_COMMIT'","workflow":"ci.yml","status":"
 }
 
 func TestWatcherConcurrentOutOfOrderAncestry(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c1 := initTestRepo(t, root)
@@ -354,6 +357,7 @@ fi
 }
 
 func TestWatcherSupersessionCancelledRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c1 := initTestRepo(t, root)
@@ -409,6 +413,7 @@ fi
 }
 
 func TestWatcher20CommitStreakAndRecurredAfterItem(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	commits := []string{initTestRepo(t, root)}
@@ -509,6 +514,7 @@ echo '{"runs":[{"run_id":"r-'$TILLR_CI_COMMIT'","workflow":"ci.yml","status":"co
 }
 
 func TestWatcherNonFastForwardForkReleaseRebase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	forkDir := filepath.Join(root, ".forks", "pi")
@@ -592,6 +598,7 @@ fi
 }
 
 func TestWatcherProbeErrorExponentialBackoff(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root := t.TempDir()
 	c1 := initTestRepo(t, root)

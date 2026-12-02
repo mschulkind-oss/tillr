@@ -78,6 +78,7 @@ func startMarkedProcess(t *testing.T, storePath, runID string) *exec.Cmd {
 }
 
 func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	loopDir := filepath.Join(dir, "loop")
@@ -154,6 +155,7 @@ func TestWorkersReportsDeadFixtureRunAndLiveProcessWithoutALoop(t *testing.T) {
 }
 
 func TestWorkersForeignDomainSessionRelaunch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	loopDir := filepath.Join(dir, "loop")
@@ -236,6 +238,7 @@ func TestWorkersForeignDomainSessionRelaunch(t *testing.T) {
 }
 
 func TestWorkersIncludesUnsettledReadOnlyRunsAndEmptyStore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	ctx := context.Background()

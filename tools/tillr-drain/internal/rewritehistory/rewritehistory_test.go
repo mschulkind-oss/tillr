@@ -14,6 +14,7 @@ const zeros = "0000000000000000000000000000000000000000"
 func sha(c byte) string { return strings.Repeat(string(c), 40) }
 
 func TestRewriteHistoryParseCommitMap(t *testing.T) {
+	t.Parallel()
 	in := "old new\n" + sha('a') + " " + sha('b') + "\n\n" + sha('c') + " " + zeros + "\n" + sha('a') + " " + sha('b') + "\n"
 	m, err := ParseCommitMap(strings.NewReader(in))
 	if err != nil {
@@ -36,6 +37,7 @@ func TestRewriteHistoryParseCommitMap(t *testing.T) {
 }
 
 func TestRewriteHistoryResolvePrunedAndRoot(t *testing.T) {
+	t.Parallel()
 	// chain: root(r) <- p <- q ; r pruned to zeros, p pruned onto its parent's replacement.
 	parents := map[string]string{sha('3'): sha('2'), sha('2'): sha('1'), sha('1'): ""}
 	parentOf := func(_ context.Context, c string) (string, error) { return parents[c], nil }
@@ -88,6 +90,7 @@ func newRepo(t *testing.T) string {
 }
 
 func TestRewriteHistoryReplayCleanCandidate(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	baseOld := commitFile(t, dir, "a.txt", "one\n", "base")
 	headOld := commitFile(t, dir, "b.txt", "feature\n", "add b\n\nbody line")
@@ -117,6 +120,7 @@ func TestRewriteHistoryReplayCleanCandidate(t *testing.T) {
 }
 
 func TestRewriteHistoryReplayPairedRetirement(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	baseOld := commitFile(t, dir, "a.txt", "one\n", "base")
 	worker := commitFile(t, dir, "w.txt", "work\n", "work")
@@ -137,6 +141,7 @@ func TestRewriteHistoryReplayPairedRetirement(t *testing.T) {
 }
 
 func TestRewriteHistoryReplayConflictIsDeterministic(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	baseOld := commitFile(t, dir, "a.txt", "one\n", "base")
 	headOld := commitFile(t, dir, "a.txt", "mine\n", "edit")
@@ -161,6 +166,7 @@ func TestRewriteHistoryReplayConflictIsDeterministic(t *testing.T) {
 }
 
 func TestRewriteHistoryReplayAdoptsMappedHead(t *testing.T) {
+	t.Parallel()
 	m, err := ParseCommitMap(strings.NewReader(sha('a') + " " + sha('b') + "\n" + sha('c') + " " + sha('d') + "\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -172,6 +178,7 @@ func TestRewriteHistoryReplayAdoptsMappedHead(t *testing.T) {
 }
 
 func TestRewriteHistoryScanOrphanedDocCitations(t *testing.T) {
+	t.Parallel()
 	dir := newRepo(t)
 	old := commitFile(t, dir, "x.txt", "x\n", "old")
 	gitIn(t, dir, "checkout", "-q", "--orphan", "new")

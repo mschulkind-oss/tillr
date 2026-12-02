@@ -63,6 +63,7 @@ func guardHost(root, laneRoot, storePath string) RepoHost {
 }
 
 func TestSnapshotAndPreserveFailOnMissingFenceFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, laneRoot, storePath := initGuardRepo(t)
 	h := guardHost(root, laneRoot, storePath)
@@ -78,6 +79,7 @@ func TestSnapshotAndPreserveFailOnMissingFenceFile(t *testing.T) {
 }
 
 func TestStagedSnapshotHoldsPreserveIncompleteOnAbsentOrUnreadableIndex(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for _, tc := range []string{"absent", "corrupt"} {
 		t.Run(tc, func(t *testing.T) {
@@ -105,6 +107,7 @@ func TestStagedSnapshotHoldsPreserveIncompleteOnAbsentOrUnreadableIndex(t *testi
 }
 
 func TestApplyPreservedWorkHoldsMissingRefs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, laneRoot, storePath := initGuardRepo(t)
 	h := guardHost(root, laneRoot, storePath)
@@ -127,6 +130,7 @@ func TestApplyPreservedWorkHoldsMissingRefs(t *testing.T) {
 }
 
 func TestSnapshotSummaryFailsOnNonNumericNumstat(t *testing.T) {
+	t.Parallel()
 	for _, line := range []string{
 		"abc\t1\tfoo.txt\x00",
 		"1\tdef\tfoo.txt\x00",
@@ -141,6 +145,7 @@ func TestSnapshotSummaryFailsOnNonNumericNumstat(t *testing.T) {
 }
 
 func TestPreservationItemReadsDispatchesAlone(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, laneRoot, storePath := initGuardRepo(t)
 	h := guardHost(root, laneRoot, storePath)
@@ -166,6 +171,7 @@ func TestPreservationItemReadsDispatchesAlone(t *testing.T) {
 }
 
 func TestBlockBodyAtAndStaleBaseGuards(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	root, _, storePath := initGuardRepo(t)
 	base := runGitTest(t, root, "rev-parse", "HEAD")

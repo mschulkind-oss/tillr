@@ -12,6 +12,7 @@ import (
 )
 
 func TestStateTrackingAndWake(t *testing.T) {
+	t.Parallel()
 	st := NewState()
 	if st.AnyRunning() || st.HasRun("r1") || st.HasItem("i1") {
 		t.Fatal("fresh State should have no running items or runs")
@@ -59,6 +60,7 @@ func TestStateTrackingAndWake(t *testing.T) {
 }
 
 func TestEligibilityPredicates(t *testing.T) {
+	t.Parallel()
 	base := Eligibility{
 		HasCandidate: true,
 		RunID:        "run-1",
@@ -100,6 +102,7 @@ func TestEligibilityPredicates(t *testing.T) {
 }
 
 func TestSortCandidates(t *testing.T) {
+	t.Parallel()
 	gates := []GateCandidate{
 		{ItemID: "b", RunID: "r2"},
 		{ItemID: "a", RunID: "r3"},
@@ -122,6 +125,7 @@ func TestSortCandidates(t *testing.T) {
 }
 
 func TestRunLoopWakeAndTimer(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -162,6 +166,7 @@ func TestRunLoopWakeAndTimer(t *testing.T) {
 }
 
 func TestReadGatedSeqs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

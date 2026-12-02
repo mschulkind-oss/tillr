@@ -38,6 +38,7 @@ func lockLine(t *testing.T, root, wt string) string {
 }
 
 func TestAnAbandonedInitializingLockIsReleased(t *testing.T) {
+	t.Parallel()
 	root, wt := lockedWorktree(t, InitializingLockReason)
 	if err := ReleaseAbandonedRegistration(context.Background(), root, wt); err != nil {
 		t.Fatalf("releasing an abandoned initializing lock: %v", err)
@@ -48,6 +49,7 @@ func TestAnAbandonedInitializingLockIsReleased(t *testing.T) {
 }
 
 func TestAnInitializingLockALiveProcessHoldsIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	root, wt := lockedWorktree(t, InitializingLockReason)
 	holder := exec.Command("sleep", "600")
 	holder.Dir = wt
@@ -65,6 +67,7 @@ func TestAnInitializingLockALiveProcessHoldsIsLeftAlone(t *testing.T) {
 }
 
 func TestALockWithAnotherReasonIsLeftAlone(t *testing.T) {
+	t.Parallel()
 	root, wt := lockedWorktree(t, "kept on purpose")
 	if err := ReleaseAbandonedRegistration(context.Background(), root, wt); err == nil {
 		t.Fatal("releasing a lock taken on purpose succeeded, want a refusal")
@@ -75,6 +78,7 @@ func TestALockWithAnotherReasonIsLeftAlone(t *testing.T) {
 }
 
 func TestHoldersOfWorktreeComparesPathComponents(t *testing.T) {
+	t.Parallel()
 	proc := scratchUnderDurable(t)
 	write := func(pid, name, body string) {
 		writeForkFile(t, filepath.Join(proc, pid, name), body)
@@ -103,6 +107,7 @@ func TestHoldersOfWorktreeComparesPathComponents(t *testing.T) {
 }
 
 func TestAbandonedInitializingLocksUnderADirectoryAreReleased(t *testing.T) {
+	t.Parallel()
 	root, wt := lockedWorktree(t, InitializingLockReason)
 	parent := filepath.Dir(wt)
 	other := filepath.Join(scratchUnderDurable(t), "elsewhere", "worktree")

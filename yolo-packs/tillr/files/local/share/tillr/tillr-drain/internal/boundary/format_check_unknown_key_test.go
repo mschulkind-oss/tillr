@@ -11,6 +11,7 @@ import (
 // A candidate whose .tillr.toml carries a key this build does not know must still reach
 // the settle format check: only [gate] checks_dir is read from it.
 func TestUnformattedRepoFilesIgnoresUnknownCandidateSettings(t *testing.T) {
+	t.Parallel()
 	worktree := t.TempDir()
 	toml := "[gate]\nchecks_dir = \"custom/checks\"\ndisabled_tests = [\"pkg:TestX\"]\n\n[future]\nkey = 1\n"
 	if err := os.WriteFile(filepath.Join(worktree, ".tillr.toml"), []byte(toml), 0o644); err != nil {

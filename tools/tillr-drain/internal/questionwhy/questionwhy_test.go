@@ -15,6 +15,7 @@ type source map[string]vantage.DocumentQuestions
 func (s source) Document(p string) (vantage.DocumentQuestions, error) { return s[p], nil }
 
 func TestHoldsTitleAndReasonAndTaskText(t *testing.T) {
+	t.Parallel()
 	src := source{"d.md": {Present: true, Questions: []vantage.Question{{ID: "OQ-1", Title: "Refresh?"}}}}
 	waits := &item.QuestionWaits{Refs: []item.QuestionRef{{DocPath: "d.md", QuestionID: "OQ-1", Reason: "assumes manual"}}}
 	holds := questionwhy.Holds(src, []string{"d.md#OQ-1", "d.md#OQ-2"}, waits)
@@ -25,6 +26,7 @@ func TestHoldsTitleAndReasonAndTaskText(t *testing.T) {
 }
 
 func TestParentListsLandedAndEachWaitingPair(t *testing.T) {
+	t.Parallel()
 	r := rollup.Design{Design: "docs/design/d.md", Total: 2, Landed: 1, Waiting: 1, Tasks: []rollup.Task{
 		{ItemID: "item-d-t1", State: "landed"},
 		{ItemID: "item-d-t2", State: "blocked", Questions: []rollup.Question{{Ref: "d.md#OQ-9"}}},

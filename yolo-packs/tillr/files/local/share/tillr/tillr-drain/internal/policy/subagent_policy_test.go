@@ -22,6 +22,7 @@ func subagentTestPolicy(t *testing.T) *Policy {
 }
 
 func TestSubagentPolicyDesignPinsScoutSeat(t *testing.T) {
+	t.Parallel()
 	p := subagentTestPolicy(t)
 	s, ok := CompileSubagentPolicy(p, "design", "write")
 	if !ok {
@@ -51,6 +52,7 @@ func TestSubagentPolicyDesignPinsScoutSeat(t *testing.T) {
 }
 
 func TestSubagentPolicyOnlyDesignAndReadOnlyPlan(t *testing.T) {
+	t.Parallel()
 	p := subagentTestPolicy(t)
 	cases := []struct {
 		seat, access string

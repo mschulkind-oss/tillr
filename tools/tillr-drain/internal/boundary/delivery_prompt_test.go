@@ -6,6 +6,7 @@ import (
 )
 
 func TestDeliveryPromptForOmitsMissingForkCatalog(t *testing.T) {
+	t.Parallel()
 	if strings.Contains(DeliveryPrompt, "bin/pi-forks.list") {
 		t.Fatalf("DeliveryPrompt names bin/pi-forks.list:\n%s", DeliveryPrompt)
 	}

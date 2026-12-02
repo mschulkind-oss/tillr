@@ -144,6 +144,7 @@ func TestResolveFaceCommand(t *testing.T) {
 }
 
 func TestEmptyFaceListExitsCleanlyWithoutArmingTimer(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	var timerCalls atomic.Int32
 	done := make(chan struct{})
@@ -171,6 +172,7 @@ func TestEmptyFaceListExitsCleanlyWithoutArmingTimer(t *testing.T) {
 }
 
 func TestSlowChildNeverOverlapsNextSample(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tillr-drain")
@@ -239,6 +241,7 @@ echo '{"ok":true}'
 }
 
 func TestStdoutCountedAndStderrCappedAndErrorTrimmed(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tillr-drain")
@@ -305,6 +308,7 @@ exit 2
 }
 
 func TestTimeoutCeilingKillsProcessGroupAndSets124(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tillr-drain")
@@ -378,6 +382,7 @@ wait
 }
 
 func TestShutdownDuringSampleKillsProcessGroupAndWritesNoEvent(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tillr-drain")
@@ -461,6 +466,7 @@ func processAlive(pid int) bool {
 }
 
 func TestMedian12AppearsOn12thSuccessAndIgnoresFailures(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	ctx := context.Background()
 	base := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
@@ -521,6 +527,7 @@ func TestMedian12AppearsOn12thSuccessAndIgnoresFailures(t *testing.T) {
 }
 
 func TestExplainQueryPlanUsesEventsByObject(t *testing.T) {
+	t.Parallel()
 	storePath := openTestStore(t)
 	s, err := store.OpenRead(context.Background(), storePath)
 	if err != nil {
@@ -556,6 +563,7 @@ func TestExplainQueryPlanUsesEventsByObject(t *testing.T) {
 }
 
 func TestAppendFailurePrintsStderrMessage(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "tillr-drain")
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho '{}'\n"), 0o755); err != nil {

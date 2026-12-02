@@ -11,6 +11,7 @@ import (
 )
 
 func TestSectionListsOpenMarkedAndProseQuestions(t *testing.T) {
+	t.Parallel()
 	got := openquestions.Section("docs/design/x.md", []vantage.Question{
 		{ID: "OQ-X1", State: "open", Title: "Which store?", Leaning: "sqlite"},
 		{ID: "OQ-X2", State: vantage.QuestionAnswered, Title: "Settled one"},
@@ -31,12 +32,14 @@ func TestSectionListsOpenMarkedAndProseQuestions(t *testing.T) {
 }
 
 func TestSectionIsEmptyWhenNothingIsOpen(t *testing.T) {
+	t.Parallel()
 	if got := openquestions.Section("d.md", []vantage.Question{{ID: "OQ-1", State: vantage.QuestionAnswered}}, nil); got != "" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestUnreadableSaysSo(t *testing.T) {
+	t.Parallel()
 	got := openquestions.Unreadable("docs/design/x.md")
 	if !strings.Contains(got, "could not be read") || !strings.Contains(got, "docs/design/x.md") {
 		t.Fatalf("got %q", got)
@@ -44,6 +47,7 @@ func TestUnreadableSaysSo(t *testing.T) {
 }
 
 func TestCitation(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[string]string{
 		"docs/design/x.md#OQ-X1 — needs the store choice": "docs/design/x.md#OQ-X1",
 		"`docs/design/x.md#OQ-X1`: because":               "docs/design/x.md#OQ-X1",
@@ -70,6 +74,7 @@ type fakeSource struct {
 func (f fakeSource) Document(string) (vantage.DocumentQuestions, error) { return f.doc, f.err }
 
 func TestBriefOmitsWhenNothingOpenAndReportsAnUnreadableIndex(t *testing.T) {
+	t.Parallel()
 	open := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{{ID: "OQ-1", State: "open", Title: "T"}}}}
 	if got := openquestions.Brief(open, "d.md", item.QuestionWaits{}); !strings.Contains(got, "`OQ-1`") {
 		t.Fatalf("open: %q", got)
@@ -87,6 +92,7 @@ func TestBriefOmitsWhenNothingOpenAndReportsAnUnreadableIndex(t *testing.T) {
 }
 
 func TestOpenCitedNeedsAnOpenQuestionOfTheDesignDocument(t *testing.T) {
+	t.Parallel()
 	src := fakeSource{doc: vantage.DocumentQuestions{Present: true, Questions: []vantage.Question{
 		{ID: "OQ-1", State: "open"}, {ID: "OQ-2", State: vantage.QuestionAnswered}}}}
 	if ref, ok := openquestions.OpenCited(src, "docs/d.md", "docs/d.md#OQ-1 — needs it"); !ok || ref.Canonical() != "docs/d.md#OQ-1" || ref.Key != "docs/d.md#OQ-1" {

@@ -15,6 +15,7 @@ func code(exit int) *int { return &exit }
 // mid-run and a harness that never started are the same shape to a careless classifier —
 // non-zero exit, no report — and only one of them may spend a second backend.
 func TestClassifyAttemptSeparatesMachineryFromWork(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		rec  run.Record
@@ -88,6 +89,7 @@ func TestClassifyAttemptSeparatesMachineryFromWork(t *testing.T) {
 // A provider-refused last turn is infrastructure whatever the exit code and log say,
 // even a log that quotes a RESULT footer.
 func TestClassifyAttemptProviderErrorIsInfrastructure(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []int{0, 1, 143} {
 		rec := run.Record{Backend: "pi-scout", State: run.StateExited, EndCause: run.EndProviderError, ProviderError: "refused", ExitCode: code(exit)}
 		if got := ClassifyAttempt(rec, "RESULT: done"); got != AttemptInfrastructure {
@@ -99,6 +101,7 @@ func TestClassifyAttemptProviderErrorIsInfrastructure(t *testing.T) {
 // An adapter's own fault is infrastructure whatever the exit code and log say: the worker
 // made a well-formed call and is not at fault.
 func TestClassifyAttemptAdapterFaultIsInfrastructure(t *testing.T) {
+	t.Parallel()
 	for _, exit := range []int{1, 137} {
 		rec := run.Record{Backend: "claude-build", State: run.StateExited, EndCause: run.EndAdapterFault, ExitCode: code(exit)}
 		if got := ClassifyAttempt(rec, "RESULT: done"); got != AttemptInfrastructure {

@@ -22,6 +22,7 @@ func openTestStore(t *testing.T) *store.Store {
 }
 
 func TestBriefBuildersIncludeSavedWordsFlawsCriteriaEarlierAndDiff(t *testing.T) {
+	t.Parallel()
 	ctx := BriefContext{
 		Call: item.RewriteCall{
 			CallID:   "call-item-1-1",
@@ -75,6 +76,7 @@ func TestBriefBuildersIncludeSavedWordsFlawsCriteriaEarlierAndDiff(t *testing.T)
 }
 
 func TestFormatWorkerAndVerifierAmendmentSections(t *testing.T) {
+	t.Parallel()
 	ams := []item.Amendment{
 		{
 			AmendmentID: "amend-item-1-2",
@@ -112,6 +114,7 @@ func TestFormatWorkerAndVerifierAmendmentSections(t *testing.T) {
 }
 
 func TestParseDesignAnswerCoversAllFourAnswers(t *testing.T) {
+	t.Parallel()
 	if a := ParseDesignAnswer([]byte(`{"reasons":[{"flaw":"F2","evidence":"ev"}]}`), nil, ""); a.Kind != SettleAmended {
 		t.Fatalf("expected SettleAmended, got %+v", a)
 	}
@@ -136,6 +139,7 @@ func TestParseDesignAnswerCoversAllFourAnswers(t *testing.T) {
 }
 
 func TestShouldSuppressRepeatCallAfterNoChange(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -202,6 +206,7 @@ func TestShouldSuppressRepeatCallAfterNoChange(t *testing.T) {
 }
 
 func TestRewriteCallWhyText(t *testing.T) {
+	t.Parallel()
 	got := RewriteCallWhyText(&item.RewriteCall{Caller: "worker", Flaws: []string{"F2", "F3"}})
 	want := "waiting on the design seat: amendment called by worker for F2, F3"
 	if got != want {

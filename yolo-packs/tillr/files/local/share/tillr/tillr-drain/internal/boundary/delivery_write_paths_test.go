@@ -19,6 +19,7 @@ func writeDelivery(t *testing.T, root, body string) []DeliveryArtifact {
 }
 
 func TestDeliveryWritePathsValidation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "docs"), 0o755); err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestDeliveryWritePathsValidation(t *testing.T) {
 }
 
 func TestUnanchoredClassifyWrapsWithoutForkCatalog(t *testing.T) {
+	t.Parallel()
 	plan := func(unanchored bool) bool {
 		w := PlanDelivery(nil, "single-worker@v1", "item-a", "build", DeliveryDecision{}, nil, nil, "single-worker@v1", nil, unanchored, false)
 		return w != nil && len(w.Stages) == 2 && w.Stages[0].ID == "classify" && w.Stages[1].ID == "work"
@@ -61,6 +63,7 @@ func TestUnanchoredClassifyWrapsWithoutForkCatalog(t *testing.T) {
 }
 
 func TestUnanchoredClassifyWrapsBlocklessConflictAnswer(t *testing.T) {
+	t.Parallel()
 	answer := &workflow.Workflow{Name: "conflict-answer", Version: 1,
 		Stages: []workflow.WorkflowStage{{ID: "answer", Kind: "agent", Access: "write", Seat: "design"}, {ID: "check", Kind: "agent", Access: "read_only", Seat: "review"}},
 		Edges:  []workflow.WorkflowEdge{{From: "answer", To: "check"}}}
@@ -74,6 +77,7 @@ func TestUnanchoredClassifyWrapsBlocklessConflictAnswer(t *testing.T) {
 }
 
 func TestClassifyPromotesDesignOnlyWorkToDesignSeat(t *testing.T) {
+	t.Parallel()
 	recorded := func() *workflow.Workflow {
 		return &workflow.Workflow{Name: "single-worker", Version: 1, Stages: []workflow.WorkflowStage{
 			{ID: "classify", Kind: "agent", Access: "read_only", Seat: "classify", Outputs: map[string]string{DeliveryOutput: "json"}},

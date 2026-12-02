@@ -8,6 +8,7 @@ import (
 )
 
 func TestLeftUndoneParsersAndFormatters(t *testing.T) {
+	t.Parallel()
 	t.Run("ParseLeftUndoneBlock inline and fenced", func(t *testing.T) {
 		inline := "LEFT-UNDONE: [{\"quote\":\"Mark slice built.\",\"reason\":\"other-seat\",\"evidence\":\"design owns it\"}]\nRESULT: done\n"
 		entries, found, err := amendment.ParseLeftUndoneBlock(inline)

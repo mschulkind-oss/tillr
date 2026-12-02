@@ -8,6 +8,7 @@ import (
 )
 
 func TestSweepStaleTmpDirsRemovesDeadOwnedLeavesLiveAndForeign(t *testing.T) {
+	t.Parallel()
 	tmpRoot := t.TempDir()
 	procRoot := t.TempDir()
 	const myUID = 1000
@@ -76,6 +77,7 @@ func TestSweepStaleTmpDirsRemovesDeadOwnedLeavesLiveAndForeign(t *testing.T) {
 }
 
 func TestSweepStaleTmpDirsRealProcLeavesCurrentPID(t *testing.T) {
+	t.Parallel()
 	tmpRoot := t.TempDir()
 	liveDir := filepath.Join(tmpRoot, "th-"+strconv.Itoa(os.Getpid())+"-1")
 	if err := os.Mkdir(liveDir, 0o700); err != nil {
@@ -105,6 +107,7 @@ func TestSweepStaleTmpDirsSkipsInsideWorkerRun(t *testing.T) {
 }
 
 func TestStatusHasNestedPIDNamespace(t *testing.T) {
+	t.Parallel()
 	if statusHasNestedPIDNamespace("Name:\ttillr-drain\nNSpid:\t12345\n") {
 		t.Fatalf("single NSpid should not be treated as nested")
 	}

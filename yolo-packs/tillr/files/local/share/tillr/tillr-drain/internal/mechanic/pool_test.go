@@ -3,6 +3,7 @@ package mechanic
 import "testing"
 
 func TestPoolClaimReleaseAndSummary(t *testing.T) {
+	t.Parallel()
 	var p Pool
 	if !p.Claim("run-1", "item-1", 1) {
 		t.Fatal("first claim should succeed")

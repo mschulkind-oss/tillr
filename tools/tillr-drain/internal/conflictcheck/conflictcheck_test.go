@@ -38,6 +38,7 @@ func exists(paths ...string) func(string) bool {
 }
 
 func TestValidateVerdictAcceptsSpecExample(t *testing.T) {
+	t.Parallel()
 	raw := []byte(`{
   "verdict": "contradiction",
   "read_paths": ["./docs/design/example.md", "tools/tillr-drain/drain/hooks.go"],
@@ -62,6 +63,7 @@ func TestValidateVerdictAcceptsSpecExample(t *testing.T) {
 }
 
 func TestValidateVerdictRejectsMalformedJSON(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"duplicate key":        `{"verdict":"pass","verdict":"pass","read_paths":[],"contradictions":[]}`,
 		"nested duplicate key": `{"verdict":"contradiction","read_paths":[],"contradictions":[{"category":"missing-path","category":"missing-path","path":"a","claim":"b","checked":"c","symbol_or_key":"d","actual":"e"}]}`,
@@ -82,6 +84,7 @@ func TestValidateVerdictRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestValidateVerdictReadPathsCoverChangedFiles(t *testing.T) {
+	t.Parallel()
 	changed := []string{"docs/design/a.md", "docs/design/b.md"}
 	ok := Verdict{Verdict: OutcomePass, ReadPaths: []string{"docs/design/./a.md", "docs//design/b.md"}, Contradictions: []Contradiction{}}
 	if _, err := ValidateVerdict(encode(t, ok), Inputs{ChangedFiles: changed}); err != nil {
@@ -101,6 +104,7 @@ func TestValidateVerdictReadPathsCoverChangedFiles(t *testing.T) {
 }
 
 func TestValidateVerdictPassNeedsCodePathWhenDiffCitesCode(t *testing.T) {
+	t.Parallel()
 	changed := []string{"docs/design/a.md"}
 	docsOnly := Verdict{Verdict: OutcomePass, ReadPaths: []string{"docs/design/a.md"}}
 	in := Inputs{ChangedFiles: changed, DiffCitesCodeOrConfig: true, Exists: exists("docs/design/a.md", "tools/x.go")}
@@ -121,6 +125,7 @@ func TestValidateVerdictPassNeedsCodePathWhenDiffCitesCode(t *testing.T) {
 }
 
 func TestValidateVerdictContradictionsMatchVerdict(t *testing.T) {
+	t.Parallel()
 	c := entry(CategoryMissingPath, "tools/x.go", "x")
 	pass := Verdict{Verdict: OutcomePass, Contradictions: []Contradiction{c}}
 	if _, err := ValidateVerdict(encode(t, pass), Inputs{}); err == nil {
@@ -156,6 +161,7 @@ func TestValidateVerdictContradictionsMatchVerdict(t *testing.T) {
 }
 
 func TestDiffCitesCodeOrConfig(t *testing.T) {
+	t.Parallel()
 	cites := []string{
 		"+See [`plan.go`](../../tools/tillr-drain/drain/plan.go).",
 		"+The rule reads config/tillr/workflows/planned-build@v1.json.",
@@ -174,6 +180,7 @@ func TestDiffCitesCodeOrConfig(t *testing.T) {
 }
 
 func TestContradictionKeyIgnoresWording(t *testing.T) {
+	t.Parallel()
 	a := entry(CategoryWrongSymbolOrType, "tools/a.go#A", "A")
 	b := entry(CategoryMissingPath, "tools/b.go", "tools/b.go")
 	base := ContradictionKey([]Contradiction{a, b})
@@ -201,6 +208,7 @@ func TestContradictionKeyIgnoresWording(t *testing.T) {
 }
 
 func TestFormatContradictionsIsDeterministic(t *testing.T) {
+	t.Parallel()
 	a := entry(CategoryWrongSymbolOrType, "tools/a.go#A", "A")
 	b := entry(CategoryMissingPath, "tools/b.go", "tools/b.go")
 	b.Claim = "says | pipes\nand newlines"
@@ -225,6 +233,7 @@ func TestFormatContradictionsIsDeterministic(t *testing.T) {
 // TestConflictAnswerWorkflowShape pins the tracked conflict-answer@v1 workflow to
 // Section 4.1 of docs/design/tillr-conflict-answer-check.md.
 func TestConflictAnswerWorkflowShape(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(findWorkflow(t))
 	if err != nil {
 		t.Fatal(err)

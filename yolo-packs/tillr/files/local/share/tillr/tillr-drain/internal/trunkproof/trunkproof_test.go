@@ -12,6 +12,7 @@ import (
 )
 
 func TestTrunkProofMachineTransitionsAndDescendantClear(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	storePath := filepath.Join(t.TempDir(), "store.db")

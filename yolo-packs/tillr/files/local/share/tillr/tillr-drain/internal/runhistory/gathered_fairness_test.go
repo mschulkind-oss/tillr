@@ -31,6 +31,7 @@ const gatherHelperEnv = "TILLR_GATHER_HELPER_STORE"
 // own process because between processes SQLite's busy wait is the only arbiter. It does
 // nothing in an ordinary run.
 func TestHelperGatherSecondWriter(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv(gatherHelperEnv)
 	if path == "" {
 		t.Skip("helper process only")
@@ -56,24 +57,26 @@ func TestHelperGatherSecondWriter(t *testing.T) {
 // attempt began the instant the last rolled back, and the second process, polling for the
 // lock, waited out the whole loop (2026-11-20: a run's lane claim, five seconds, SQLITE_BUSY).
 func TestAMissingWriteLeavesAnotherProcessATurn(t *testing.T) {
+	t.Parallel()
 	s := gatheredStore(t)
 	const hold = 300 * time.Millisecond
 	const misses = 12
 	var mu sync.Mutex
 	var maxHeld time.Duration
-	WriteGatheredHooks.Held = func(d time.Duration) {
-		mu.Lock()
-		defer mu.Unlock()
-		if d > maxHeld {
-			maxHeld = d
-		}
-	}
-	t.Cleanup(func() { WriteGatheredHooks.Held = nil })
 
 	started := make(chan struct{})
 	var once sync.Once
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ctx = WithGatheredHooks(ctx, GatheredHooks{
+		Held: func(d time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			if d > maxHeld {
+				maxHeld = d
+			}
+		},
+	})
 	done := make(chan error, 1)
 	go func() {
 		done <- WriteGathered(ctx, s, func(ctx context.Context, tx *store.Tx) error {

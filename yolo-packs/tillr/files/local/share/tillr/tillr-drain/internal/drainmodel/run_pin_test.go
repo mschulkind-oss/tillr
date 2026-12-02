@@ -9,6 +9,7 @@ import (
 )
 
 func TestItemPinRefNormalAndFallback(t *testing.T) {
+	t.Parallel()
 	if got := ItemPinRef("item-a"); got != "refs/tillr/items/item-a" {
 		t.Fatalf("ItemPinRef(item-a) = %q, want refs/tillr/items/item-a", got)
 	}
@@ -50,6 +51,7 @@ func TestItemPinRefNormalAndFallback(t *testing.T) {
 }
 
 func TestNodeKeyPinRefAndBranch(t *testing.T) {
+	t.Parallel()
 	key := NodeKey("work/piece-a")
 	if strings.Contains(key, "/") || len(key) > MaxRefComponent {
 		t.Fatalf("NodeKey(%q) = %q, must be single component <= %d", "work/piece-a", key, MaxRefComponent)

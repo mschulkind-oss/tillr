@@ -12,6 +12,7 @@ import (
 )
 
 func TestHeavyStepUsesAndCleansStepTmpOnPassFailAndCancel(t *testing.T) {
+	t.Parallel()
 	runCase := func(t *testing.T, mode string) {
 		t.Helper()
 		dir := t.TempDir()

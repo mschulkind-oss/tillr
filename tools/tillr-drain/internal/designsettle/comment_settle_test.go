@@ -30,6 +30,7 @@ func testIndexJSON(docs []map[string]any) vantage.VantageIndex {
 }
 
 func TestValidateCommentSettlementOutcome1Movers(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	docPath := "docs/design/feat.md"
@@ -131,6 +132,7 @@ func TestValidateCommentSettlementOutcome1Movers(t *testing.T) {
 }
 
 func TestValidateCommentSettlementOutcome2(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	docPath := "docs/design/feat.md"

@@ -40,6 +40,7 @@ func seedDispatch(t *testing.T, s *store.Store, decisionID, itemID, action, reas
 }
 
 func TestDetectAndRecordReleasedHolds(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t)
 	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 
@@ -116,6 +117,7 @@ func TestDetectAndRecordReleasedHolds(t *testing.T) {
 }
 
 func TestDetectReturnsNilWhenAllHoldsKeepReason(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t)
 	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	seedDispatch(t, s, "dec-a1", "item-a", "hold", "blocked", t0)

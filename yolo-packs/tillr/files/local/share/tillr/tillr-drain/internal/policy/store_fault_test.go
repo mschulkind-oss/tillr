@@ -6,6 +6,7 @@ import "testing"
 // used: the store is busy, the backend is healthy. The loop reads that ending from
 // tillr-run's own stderr, so the words arrive as a diagnostic, not in the run record.
 func TestReclassifyStoreFault(t *testing.T) {
+	t.Parallel()
 	incident := "tillr-run: reading pause request: locking protocol (15)"
 	cases := []struct {
 		name       string

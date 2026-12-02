@@ -19,6 +19,7 @@ func gitLanding(t *testing.T) definition.Definition {
 }
 
 func TestHoldClassificationIsDisjoint(t *testing.T) {
+	t.Parallel()
 	for reason := range LandingHolds {
 		if _, both := GeneralHolds[reason]; both {
 			t.Errorf("%q is classified as both a landing and a general hold", reason)
@@ -27,6 +28,7 @@ func TestHoldClassificationIsDisjoint(t *testing.T) {
 }
 
 func TestHoldEnabledFollowsLandingAndPrerequisites(t *testing.T) {
+	t.Parallel()
 	d := gitLanding(t)
 	if !HoldEnabled(d, drainmodel.ReasonGateFailed) {
 		t.Fatal("a landing hold must be enabled by the git landing definition")
@@ -50,6 +52,7 @@ func TestHoldEnabledFollowsLandingAndPrerequisites(t *testing.T) {
 }
 
 func TestRequireHoldNeedsTheDefinitionOnlyThroughHoldEnabled(t *testing.T) {
+	t.Parallel()
 	if HasPrerequisite(definition.Definition{}, "x") {
 		t.Fatal("an empty definition has no prerequisite")
 	}
@@ -75,6 +78,7 @@ func TestRequireHoldNeedsTheDefinitionOnlyThroughHoldEnabled(t *testing.T) {
 }
 
 func TestEvidenceClaimsAlreadyFixed(t *testing.T) {
+	t.Parallel()
 	cases := map[string]bool{
 		"the fix is already on trunk":            true,
 		"change already landed in abc1234":       true,
@@ -91,6 +95,7 @@ func TestEvidenceClaimsAlreadyFixed(t *testing.T) {
 }
 
 func TestEvidenceCommitsSkipsIdentifiersAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	got := EvidenceCommits("fixed in ABCDEF1 and abcdef1, not item-request-3a0ae4fd31 or my_deadbeef1")
 	if want := []string{"abcdef1"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("EvidenceCommits = %v, want %v", got, want)
@@ -101,6 +106,7 @@ func TestEvidenceCommitsSkipsIdentifiersAndDeduplicates(t *testing.T) {
 }
 
 func TestTriageDocumentAcceptsOnlyDocsMarkdown(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"docs/design/x.md#item":  "docs/design/x.md",
 		"docs/a/../b.md":         "docs/b.md",
@@ -120,6 +126,7 @@ func TestTriageDocumentAcceptsOnlyDocsMarkdown(t *testing.T) {
 }
 
 func TestParseNoSplitReportAndFencedJSON(t *testing.T) {
+	t.Parallel()
 	found, reason := ParseNoSplitReport("work\nSPLIT-ANSWER: No-Split\nREASON: one part\nREASON: ignored")
 	if !found || reason != "one part" {
 		t.Fatalf("ParseNoSplitReport = %v, %q", found, reason)
@@ -137,6 +144,7 @@ func TestParseNoSplitReportAndFencedJSON(t *testing.T) {
 }
 
 func TestDecodeSplitAnswerRawReadsReportWhenNoFile(t *testing.T) {
+	t.Parallel()
 	raw, fromFile, noSplit, reason := DecodeSplitAnswerRaw([]string{"/nonexistent/split-statement.json"}, "SPLIT-ANSWER: no-split\nREASON: tangled")
 	if raw != nil || fromFile || !noSplit || reason != "tangled" {
 		t.Fatalf("got %q %v %v %q", raw, fromFile, noSplit, reason)
@@ -155,6 +163,7 @@ func TestDecodeSplitAnswerRawReadsReportWhenNoFile(t *testing.T) {
 }
 
 func TestFormatSplitCounts(t *testing.T) {
+	t.Parallel()
 	if got := FormatSplitCounts(3, 0, 0, 0, 0, 0); got != "split into 3 parts" {
 		t.Fatalf("got %q", got)
 	}
@@ -164,6 +173,7 @@ func TestFormatSplitCounts(t *testing.T) {
 }
 
 func TestSplitCallBriefCriteriaListsEveryCriterion(t *testing.T) {
+	t.Parallel()
 	got := SplitCallBriefCriteria([]Criterion{{"c1", "first"}, {"c2", "second"}})
 	for _, want := range []string{"- c1: first", "- c2: second"} {
 		if !strings.Contains(got, want) {
@@ -173,12 +183,14 @@ func TestSplitCallBriefCriteriaListsEveryCriterion(t *testing.T) {
 }
 
 func TestSplitCallWhyTextNamesTheCaller(t *testing.T) {
+	t.Parallel()
 	if got := SplitCallWhyText(nil); !strings.Contains(got, "verifier") {
 		t.Fatalf("a missing call defaults to the verifier: %q", got)
 	}
 }
 
 func TestRequestTaskAndWordsSuffix(t *testing.T) {
+	t.Parallel()
 	if got := RequestTask("Title"); !strings.HasPrefix(got, "Title\n\n") {
 		t.Fatalf("RequestTask must lead with the title: %q", got)
 	}
@@ -188,6 +200,7 @@ func TestRequestTaskAndWordsSuffix(t *testing.T) {
 }
 
 func TestParseRoadmapIceboxReadsParkedDesigns(t *testing.T) {
+	t.Parallel()
 	raw := []byte("# Roadmap\n\n## Icebox\n\n- [Parked design](design/parked.md)\n\n## Next\n\n- [Live](design/live.md)\n")
 	got := parseRoadmapIcebox("docs/roadmap.md", raw)
 	entry, ok := got["docs/design/parked.md"]
@@ -203,6 +216,7 @@ func TestParseRoadmapIceboxReadsParkedDesigns(t *testing.T) {
 }
 
 func TestBlobAtAnswersNilForMissingFile(t *testing.T) {
+	t.Parallel()
 	git := func(_ context.Context, _ string, args ...string) (string, error) {
 		if args[0] == "ls-tree" {
 			return "", nil
@@ -216,6 +230,7 @@ func TestBlobAtAnswersNilForMissingFile(t *testing.T) {
 }
 
 func TestSavedQuestionsInitialSyncLoadsOnceWhenNoSavedIndexExists(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	doc := filepath.Join(root, "docs", "design.md")
 	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {

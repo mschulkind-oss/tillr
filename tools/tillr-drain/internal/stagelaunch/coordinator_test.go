@@ -9,6 +9,7 @@ import (
 )
 
 func TestStateTrackingAndFaults(t *testing.T) {
+	t.Parallel()
 	st := NewState()
 	if st.HasRun("r1") || st.HasItem("i1") || st.RunCount() != 0 {
 		t.Fatalf("new state should be empty")
@@ -49,6 +50,7 @@ func TestStateTrackingAndFaults(t *testing.T) {
 }
 
 func TestEligibilityPredicates(t *testing.T) {
+	t.Parallel()
 	base := Eligibility{RunID: "run-1", IsDispatch: true}
 	if !IsStageEligible(base) {
 		t.Fatalf("unstaged dispatch should be stage-eligible")
@@ -90,6 +92,7 @@ func TestEligibilityPredicates(t *testing.T) {
 }
 
 func TestAcquireStageLockExclusion(t *testing.T) {
+	t.Parallel()
 	wt := filepath.Join(t.TempDir(), "worktree")
 	unlock, acquired, err := AcquireStageLock(wt)
 	if err != nil || !acquired {
@@ -113,6 +116,7 @@ func TestAcquireStageLockExclusion(t *testing.T) {
 }
 
 func TestRetryGitConfigLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wait := func(context.Context, time.Duration) bool { return true }
 

@@ -6,6 +6,7 @@ import (
 )
 
 func TestIsCodeLanding(t *testing.T) {
+	t.Parallel()
 	docs := []string{"docs/**/*.md"}
 	for _, tc := range []struct {
 		name    string
@@ -30,6 +31,7 @@ func TestIsCodeLanding(t *testing.T) {
 }
 
 func TestFormatDiff(t *testing.T) {
+	t.Parallel()
 	same := Candidate{BaseSHA: "b", WorkerHeadSHA: "h", HeadSHA: "h"}
 	if got := FormatDiff(same, "AUTHOR\n", "ignored"); got != "AUTHOR\n" {
 		t.Fatalf("one part: %q", got)
@@ -51,6 +53,7 @@ func TestFormatDiff(t *testing.T) {
 }
 
 func TestBrief(t *testing.T) {
+	t.Parallel()
 	full := Brief(BriefInput{
 		ItemTitle: "Title", ItemText: "Body text",
 		Criteria:      []Criterion{{"c1", "First"}, {"c2", "Second"}},
@@ -76,6 +79,7 @@ func TestBrief(t *testing.T) {
 }
 
 func TestEvidenceKey(t *testing.T) {
+	t.Parallel()
 	a := EvidenceKey([]string{"c2", "c1"}, []Finding{{"bug", "b.go"}, {"secret", "a.go"}})
 	b := EvidenceKey([]string{"c1", "c2"}, []Finding{{"secret", "a.go"}, {"bug", "b.go"}})
 	if a != b {

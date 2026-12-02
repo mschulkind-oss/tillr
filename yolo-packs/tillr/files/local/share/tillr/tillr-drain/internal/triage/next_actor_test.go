@@ -6,6 +6,7 @@ import "testing"
 // fixer wrote `NEXT-ACTOR: owner — resolve the obsolete fixer item ...` seven times, and
 // each was read as naming no actor and sent back to its worker.
 func TestNextActorLineWithItsReasonStillNamesTheActor(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ line, want string }{
 		{"NEXT-ACTOR: owner", DesignNextOwner},
 		{"NEXT-ACTOR: owner — resolve the obsolete fixer item and arrange the next heavy run.", DesignNextOwner},

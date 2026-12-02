@@ -75,6 +75,7 @@ func refusal(run, step string, causes ...string) ev {
 }
 
 func TestReadingsCountVerdictsOnly(t *testing.T) {
+	t.Parallel()
 	got := compute(t, "a", []ev{
 		{"item.add", "item", "a", map[string]any{"item_id": "a"}},
 		refusal("r1", "gate", "gate:x", "gate:y"),
@@ -101,6 +102,7 @@ func TestReadingsCountVerdictsOnly(t *testing.T) {
 }
 
 func TestReadingsResetOnEpochEvents(t *testing.T) {
+	t.Parallel()
 	resets := map[string]ev{
 		"split-filing":  {"item.update", "item", "a", map[string]any{"waiting_on": map[string]any{"source": "split"}}},
 		"split-answer":  {"item.split-answer", "item", "a", map[string]any{"status": "split"}},

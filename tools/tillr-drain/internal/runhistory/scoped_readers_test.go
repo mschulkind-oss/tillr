@@ -24,6 +24,7 @@ func openRunHistoryTestStore(t *testing.T) *store.Store {
 }
 
 func TestReadRepeatedCallsForRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRunHistoryTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -84,6 +85,7 @@ func TestReadRepeatedCallsForRuns(t *testing.T) {
 }
 
 func TestReadRetriesAndAcksForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRunHistoryTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -152,6 +154,7 @@ func TestReadRetriesAndAcksForItems(t *testing.T) {
 }
 
 func TestReadItemFaultsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRunHistoryTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)

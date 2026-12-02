@@ -39,6 +39,7 @@ func commitFile(t *testing.T, dir, name, content, msg string) string {
 }
 
 func TestEffectiveBase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("worker-rebased commit returns head parent", func(t *testing.T) {

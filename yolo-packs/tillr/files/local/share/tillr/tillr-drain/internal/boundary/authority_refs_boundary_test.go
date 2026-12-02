@@ -9,6 +9,7 @@ import (
 )
 
 func TestEnsureAuthorityDirsBoundary(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	for i := 0; i < 2; i++ {
 		if err := EnsureAuthorityDirs(dir); err != nil {
@@ -23,6 +24,7 @@ func TestEnsureAuthorityDirsBoundary(t *testing.T) {
 }
 
 func TestRefsTillrWriterLockBoundary(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := RequireRefsTillrWriterLock(dir); err != nil {
 		t.Fatalf("no lock files: %v", err)
@@ -45,6 +47,7 @@ func TestRefsTillrWriterLockBoundary(t *testing.T) {
 }
 
 func TestIsRefsTillrWriteBoundary(t *testing.T) {
+	t.Parallel()
 	if !IsRefsTillrWrite([]string{"update-ref", "--no-deref", "refs/tillr/runs/x", "abc"}) {
 		t.Fatal("want write")
 	}
@@ -54,6 +57,7 @@ func TestIsRefsTillrWriteBoundary(t *testing.T) {
 }
 
 func TestCheckRefsTillrWriteChecksTheRepositoryLock(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)
@@ -83,6 +87,7 @@ func TestCheckRefsTillrWriteChecksTheRepositoryLock(t *testing.T) {
 }
 
 func TestRunningLoopSettlePinAcceptedWhileOutsideWriterRefused(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
 		t.Fatalf("git init: %v\n%s", err, out)

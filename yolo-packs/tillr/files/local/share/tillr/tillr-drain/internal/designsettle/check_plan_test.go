@@ -11,6 +11,7 @@ import (
 )
 
 func TestValidateCompanionPlans(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("creates DECIDED plan with missing path refused", func(t *testing.T) {

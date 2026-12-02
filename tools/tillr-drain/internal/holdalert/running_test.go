@@ -17,6 +17,7 @@ func init() {
 }
 
 func TestSweepRunningWithoutRun(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

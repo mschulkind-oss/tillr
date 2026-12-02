@@ -21,6 +21,7 @@ func complianceIn() ComplianceInput {
 }
 
 func TestReviewCheckComplianceBriefBundlesPolicies(t *testing.T) {
+	t.Parallel()
 	b := ComplianceBrief(complianceIn())
 	for _, want := range []string{"Policy design-document-style", "Policy repo-pack", "Repaired by: designer", "Repaired by: worker",
 		"Options say what", "aaa..bbb", "Option A: bare label", "docs/a.md", "AGENTS.md"} {
@@ -31,6 +32,7 @@ func TestReviewCheckComplianceBriefBundlesPolicies(t *testing.T) {
 }
 
 func TestReviewCheckComplianceVerdict(t *testing.T) {
+	t.Parallel()
 	in := complianceIn()
 	good := `{"outcome":"objection","findings":[{"policy":"design-document-style","heading":"options","rule_quote":"Options say what  the person","file":"docs/a.md","place":"Q","line_quote":"- Option A: bare label","why":"bare label"}]}`
 	if _, err := ValidateCompliance([]byte(good), in); err != nil {
@@ -57,6 +59,7 @@ func TestReviewCheckComplianceVerdict(t *testing.T) {
 }
 
 func TestReviewCheckComplianceKey(t *testing.T) {
+	t.Parallel()
 	a := ComplianceFinding{Policy: "p", Heading: "h", File: "f", Place: "OQ-1", Why: "one wording", LineQuote: "x"}
 	b := ComplianceFinding{Policy: "p", Heading: "h", File: "g", Place: "OQ-2"}
 	a2 := a
@@ -83,6 +86,7 @@ const landingRaw = `{"outcome":"objection","criteria":[{"id":"c1","status":"met"
 "paths":[{"path":"config/x.toml","read":true},{"path":"main.go","read":true}]}`
 
 func TestReviewCheckLandingExemption(t *testing.T) {
+	t.Parallel()
 	crit := diffreview.Criterion{ID: "c1", Text: "Adds the option."}
 	if b := LandingBrief(landingIn(false, crit)); !strings.Contains(b, "D-RJ3") || !strings.Contains(b, "missing-test") {
 		t.Error("brief lacks the D-RJ3 rule")
@@ -108,6 +112,7 @@ func TestReviewCheckLandingExemption(t *testing.T) {
 }
 
 func TestReviewCheckLandingValidation(t *testing.T) {
+	t.Parallel()
 	crit := diffreview.Criterion{ID: "c1", Text: "x"}
 	in := landingIn(true, crit)
 	cases := map[string]string{
@@ -131,6 +136,7 @@ func TestReviewCheckLandingValidation(t *testing.T) {
 }
 
 func TestReviewCheckPlanReadiness(t *testing.T) {
+	t.Parallel()
 	in := PlanInput{PlanPath: "p-plan.md", TopicPath: "p.md", OpenQuestions: []string{"OQ-X1"}, VerdictPath: "v"}
 	if b := PlanBrief(in); !strings.Contains(b, "OQ-X1") || !strings.Contains(b, "Waits on questions") {
 		t.Error("brief incomplete")
@@ -156,6 +162,7 @@ func TestReviewCheckPlanReadiness(t *testing.T) {
 }
 
 func TestReviewCheckDesignAudit(t *testing.T) {
+	t.Parallel()
 	b := AuditBrief(AuditInput{DocPath: "d.md", Ledgers: []string{"l.md"}})
 	for _, c := range AuditCategories {
 		if !strings.Contains(b, c) {
@@ -183,6 +190,7 @@ func TestReviewCheckDesignAudit(t *testing.T) {
 }
 
 func TestReviewCheckCombineAndRepeat(t *testing.T) {
+	t.Parallel()
 	objs := []Objection{
 		{Reader: ReaderReview, Actor: ActorWorker, File: "z.go", Text: "bug"},
 		{Reader: ReaderCompliance, Actor: ActorDesigner, File: "docs/a.md", Text: "style"},

@@ -32,6 +32,7 @@ func openPolicyTestStore(t *testing.T) *store.Store {
 }
 
 func TestQueryBackendOutcomesForRuns(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -107,6 +108,7 @@ func TestQueryBackendOutcomesForRuns(t *testing.T) {
 }
 
 func TestReadInterruptedRunsFor(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -164,6 +166,7 @@ func TestReadInterruptedRunsFor(t *testing.T) {
 }
 
 func TestReadDispatchDeclinesAndEscalationsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -252,6 +255,7 @@ func TestReadDispatchDeclinesAndEscalationsForItems(t *testing.T) {
 }
 
 func TestReadPriorRunsAndJudgmentsForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	at := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
@@ -326,6 +330,7 @@ func TestReadPriorRunsAndJudgmentsForItems(t *testing.T) {
 }
 
 func TestReadEscalationsRejectsMalformedJSON(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openPolicyTestStore(t)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {

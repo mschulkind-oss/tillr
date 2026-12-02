@@ -86,6 +86,7 @@ func writeFakeCgroupV2(t *testing.T, procRoot, cgroupRoot string, selfPID int, r
 }
 
 func TestCgroupPidsRegistrationAndParsing(t *testing.T) {
+	t.Parallel()
 	if !slices.ContainsFunc(event.Kinds(), func(k event.Kind) bool {
 		return k.Name == CgroupPidsKind && k.Owner == drainmodel.Utility
 	}) {
@@ -146,6 +147,7 @@ func TestCgroupPidsRegistrationAndParsing(t *testing.T) {
 }
 
 func TestCgroupPidsCadenceAndDeltaRecording(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, storePath, true)

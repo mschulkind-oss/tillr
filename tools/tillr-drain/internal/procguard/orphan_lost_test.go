@@ -15,6 +15,7 @@ import (
 
 // S13: each unconfirmed resumable session is named by the confirmation that failed.
 func TestFailedSessionConfirmationNamesTheFailedConfirmation(t *testing.T) {
+	t.Parallel()
 	const session = "123e4567-e89b-12d3-a456-426614174000"
 	setup := func(t *testing.T) (root, lane, target string) {
 		root = t.TempDir()
@@ -78,12 +79,14 @@ func TestFailedSessionConfirmationNamesTheFailedConfirmation(t *testing.T) {
 }
 
 func TestNotRecordedSpelling(t *testing.T) {
+	t.Parallel()
 	if NotRecorded != "not recorded" {
 		t.Fatalf("NotRecorded = %q", NotRecorded)
 	}
 }
 
 func TestReapDeadLoopRunsPreservesLaneLeaseForDetachedGate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "board.sqlite3")
 	db, err := store.InitFixture(ctx, dbPath)

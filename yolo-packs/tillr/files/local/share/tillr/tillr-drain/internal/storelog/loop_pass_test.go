@@ -13,6 +13,7 @@ import (
 )
 
 func TestLoopPassTimerStepsAreSeparateFromPhases(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	pt := NewLoopPassTimer(func() time.Time { return now })
 	if pt.Steps() != nil {
@@ -45,6 +46,7 @@ func TestLoopPassTimerStepsAreSeparateFromPhases(t *testing.T) {
 }
 
 func TestLoopPassTimerNilStepIsNoop(t *testing.T) {
+	t.Parallel()
 	var pt *LoopPassTimer
 	pt.StartStep("x")()
 	if pt.Steps() != nil {
@@ -53,6 +55,7 @@ func TestLoopPassTimerNilStepIsNoop(t *testing.T) {
 }
 
 func TestSlowestStepNamesTheStepInsideDrainCompletions(t *testing.T) {
+	t.Parallel()
 	phases := map[string]int64{"drain_completions": 627918, "plan": 3516, "apply_plans": 161}
 	steps := map[string]int64{"finish_run_step": 627918, "take_completion": 236, "signal_gc_collect": 0}
 	if name, ms := SlowestStep(phases, steps); name != "finish_run_step" || ms != 627918 {
@@ -67,6 +70,7 @@ func TestSlowestStepNamesTheStepInsideDrainCompletions(t *testing.T) {
 }
 
 func TestLoopPassFactSerializesWriteBytesIncludingZero(t *testing.T) {
+	t.Parallel()
 	zeroBody, err := json.Marshal(LoopPassFact{
 		SessionID: "sess",
 		WallMS:    1,
@@ -94,6 +98,7 @@ func TestLoopPassFactSerializesWriteBytesIncludingZero(t *testing.T) {
 }
 
 func TestLoopPassTimerWriteBytesDelta(t *testing.T) {
+	t.Parallel()
 	var nilTimer *LoopPassTimer
 	if got := nilTimer.WriteBytesDelta(); got != 0 {
 		t.Fatalf("nil timer WriteBytesDelta = %d, want 0", got)
@@ -112,6 +117,7 @@ func TestLoopPassTimerWriteBytesDelta(t *testing.T) {
 }
 
 func TestRecordLoopPassRecordsWriteBytesAndZeroWithoutTimer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	storePath := filepath.Join(t.TempDir(), "state.db")
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)

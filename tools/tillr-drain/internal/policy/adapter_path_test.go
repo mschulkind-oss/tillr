@@ -11,16 +11,11 @@ func TestResolveAdapterPathFailsWhenWorkingDirectoryCannotBeResolved(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = os.Chdir(origWD)
-	})
 	gone := filepath.Join(t.TempDir(), "gone")
 	if err := os.MkdirAll(gone, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(gone); err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(gone)
 	if err := os.RemoveAll(gone); err != nil {
 		t.Fatal(err)
 	}

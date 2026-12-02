@@ -56,6 +56,7 @@ var def = definition.Definition{DocumentPaths: []string{"docs/**/*.md"}}
 const lines = "a\nb\nc\nd\ne\nf\ng\n"
 
 func TestSelectPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "docs/a.md", "a")
@@ -88,6 +89,7 @@ func TestSelectPaths(t *testing.T) {
 }
 
 func TestBuildCut(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "docs/mod.md", lines)
@@ -153,6 +155,7 @@ func TestBuildCut(t *testing.T) {
 }
 
 func TestVerifyCutCandidateRefusesUnselectedAndNonDocument(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "docs/a.md", "a")
@@ -169,6 +172,7 @@ func TestVerifyCutCandidateRefusesUnselectedAndNonDocument(t *testing.T) {
 }
 
 func TestTakeInMergeKeepsHeadsAndDropsLandedDocuments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "docs/d.md", lines)
@@ -196,6 +200,7 @@ func TestTakeInMergeKeepsHeadsAndDropsLandedDocuments(t *testing.T) {
 }
 
 func TestTakeInMergeConflictAbortsWithSortedPaths(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "b.md", "1\n")
@@ -228,6 +233,7 @@ func TestTakeInMergeConflictAbortsWithSortedPaths(t *testing.T) {
 }
 
 func TestRestoreRevertedDocuments(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := newRepo(t)
 	write(t, repo, "docs/keep.md", "v1")

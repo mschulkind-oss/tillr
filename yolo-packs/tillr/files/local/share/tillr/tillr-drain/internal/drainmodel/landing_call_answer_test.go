@@ -3,6 +3,7 @@ package drainmodel
 import "testing"
 
 func TestLandingCallAnswerChoice(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ outcome, kind, stage, close string }{
 		{"fence-refused", "refused", "fence", ""},
 		{"judge-refused", "refused", "judge", ""},

@@ -7,6 +7,7 @@ import (
 )
 
 func TestMeasureLaneRootAndRunLogs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	laneRoot := filepath.Join(root, ".tillr", "items")
 
@@ -93,6 +94,7 @@ func TestMeasureLaneRootAndRunLogs(t *testing.T) {
 }
 
 func TestFormatBytes(t *testing.T) {
+	t.Parallel()
 	if got := FormatBytes(512); got != "512 B" {
 		t.Fatalf("FormatBytes(512) = %q", got)
 	}
@@ -105,6 +107,7 @@ func TestFormatBytes(t *testing.T) {
 }
 
 func TestMeasureLaneRootIncludesNodeCheckoutsAndScratch(t *testing.T) {
+	t.Parallel()
 	laneRoot := t.TempDir()
 	nodeDir := filepath.Join(laneRoot, "item-a", "nodes", "work-p1-12345678")
 	if err := os.MkdirAll(filepath.Join(nodeDir, "worktree"), 0o755); err != nil {

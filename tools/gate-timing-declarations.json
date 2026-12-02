@@ -20,6 +20,13 @@
       "kind": "backlog",
       "reason": "regression test verifying waitForFileOrExit fails fast instead of waiting out 5m hangGuard on a dead child",
       "repair": "replace wall-clock assertion with a fake clock or channel signal once wait helpers accept an injected clock"
+    },
+    {
+      "file": "tools/tillr-drain/internal/runhistory/gathered_fairness_test.go",
+      "snippet": "time.Sleep(hold) // the reads fn makes before it reaches the fact it lacks",
+      "kind": "backlog",
+      "reason": "pre-existing sleep simulating tx read work while a child process contends on the SQLite write lock",
+      "repair": "replace with a deterministic lock-contention signal from the child process"
     }
   ]
 }

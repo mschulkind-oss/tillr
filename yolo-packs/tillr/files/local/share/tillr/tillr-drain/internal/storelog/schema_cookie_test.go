@@ -15,6 +15,7 @@ import (
 // of its schema stale, and turns their opens back into write-lock migrations. This applies
 // the drain binary's whole registered schema to a current store and compares the cookie.
 func TestMigratingACurrentStoreLeavesItsSchemaUnchanged(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	path := filepath.Join(scratchUnderDurable(t), "cookie.db")
 	s, err := store.Open(ctx, path, true)

@@ -116,6 +116,7 @@ func TestARealLandingDuringASiblingRunConvictsNothing(t *testing.T) {
 }
 
 func TestBoundaryExcusesNodeCheckoutsAndNodeRefs(t *testing.T) {
+	t.Parallel()
 	if !LanderRef("refs/tillr/item-nodes/item-a/work-p1-12345678") {
 		t.Fatal("LanderRef should excuse NodePinPrefix")
 	}

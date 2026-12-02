@@ -13,6 +13,7 @@ import (
 )
 
 func TestDeliveryPieces(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		decision DeliveryDecision
 		want     []string
@@ -32,6 +33,7 @@ func TestDeliveryPieces(t *testing.T) {
 }
 
 func TestReadDeliveriesForItems(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

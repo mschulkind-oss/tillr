@@ -3,6 +3,7 @@ package policy
 import "testing"
 
 func TestEscalationAppliesOnlyToTheProfileThatRecordedIt(t *testing.T) {
+	t.Parallel()
 	pref := &Policy{Profile: "pref", Backends: map[string]Backend{"fast": {}, "strong": {}}}
 	fall := &Policy{Profile: "fall", Backends: map[string]Backend{"cheap": {}, "cheap-strong": {}}}
 	list := []SeatEscalation{
@@ -22,6 +23,7 @@ func TestEscalationAppliesOnlyToTheProfileThatRecordedIt(t *testing.T) {
 }
 
 func TestLegacyEscalationAppliesOnlyWhenTheActiveProfileDefinesItsTarget(t *testing.T) {
+	t.Parallel()
 	pref := &Policy{Profile: "pref", Backends: map[string]Backend{"strong": {}}}
 	fall := &Policy{Profile: "fall", Backends: map[string]Backend{"cheap": {}}}
 	legacy := []SeatEscalation{{ItemID: "i", From: "fast", To: "strong"}}

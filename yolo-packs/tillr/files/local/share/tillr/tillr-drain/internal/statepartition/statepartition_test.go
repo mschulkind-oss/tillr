@@ -72,6 +72,7 @@ func kinds(fs []Fault) map[string]string {
 }
 
 func TestReconcileFlagsContradictoryTuples(t *testing.T) {
+	t.Parallel()
 	path := newStore(t,
 		item("blocked-run", "blocked"), run("r1", "blocked-run", "l1", "running"),
 		item("paused-lease", "paused"), run("r2", "paused-lease", "l2", "done"), lane("l2", "r2", "99"),
@@ -102,6 +103,7 @@ func TestReconcileFlagsContradictoryTuples(t *testing.T) {
 }
 
 func TestReconcilePassesLegitimateInFlightTuples(t *testing.T) {
+	t.Parallel()
 	path := newStore(t,
 		item("worker", "in-queue"), run("r1", "worker", "l1", "running"), lane("l1", "r1", "99"), attempt("worker", "1"),
 		item("verify", "in-queue"), run("r2", "verify", "l2", "done"), lane("l2", "r2", "NULL"),
@@ -122,6 +124,7 @@ func TestReconcilePassesLegitimateInFlightTuples(t *testing.T) {
 }
 
 func TestReconcileDoesNotMutateTheStore(t *testing.T) {
+	t.Parallel()
 	path := newStore(t, item("a", "blocked"), run("r1", "a", "l1", "running"))
 	count := func() (n int) {
 		read(t, path, func(r *store.Reader) {
@@ -146,6 +149,7 @@ func TestReconcileDoesNotMutateTheStore(t *testing.T) {
 }
 
 func TestPartitionPlacesEveryItemInOneBucket(t *testing.T) {
+	t.Parallel()
 	path := newStore(t,
 		item("terminal", "closed"),
 		item("active", "in-queue"), run("r1", "active", "l1", "running"),
@@ -186,6 +190,7 @@ func TestPartitionPlacesEveryItemInOneBucket(t *testing.T) {
 }
 
 func TestPartitionReadsAnEmptyStore(t *testing.T) {
+	t.Parallel()
 	path := newStore(t)
 	read(t, path, func(r *store.Reader) {
 		p, err := PartitionSnapshot(r)
@@ -196,6 +201,7 @@ func TestPartitionReadsAnEmptyStore(t *testing.T) {
 }
 
 func TestObserveRecordsAMismatchOnceAndLeavesItemsAlone(t *testing.T) {
+	t.Parallel()
 	path := newStore(t, item("a", "blocked"), run("r1", "a", "l1", "running"))
 	ctx := context.Background()
 	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)

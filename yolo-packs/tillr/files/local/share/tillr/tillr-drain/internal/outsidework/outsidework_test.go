@@ -56,6 +56,7 @@ func setupOutsideWorkStore(t *testing.T, itemIDs ...string) (string, time.Time) 
 }
 
 func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath, _ := setupOutsideWorkStore(t, "item-a")
 
@@ -100,6 +101,7 @@ func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
 }
 
 func TestOutsideWorkConcurrentSettleContinueAndSavedRef(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b")
 	cfg := settings.OutsideWorkSettings{
@@ -165,6 +167,7 @@ func TestOutsideWorkConcurrentSettleContinueAndSavedRef(t *testing.T) {
 }
 
 func TestOutsideWorkCycleAndDepthGuards(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b", "item-c")
 	cfg := settings.OutsideWorkSettings{

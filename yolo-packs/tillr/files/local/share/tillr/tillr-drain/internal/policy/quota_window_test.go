@@ -17,6 +17,7 @@ import (
 )
 
 func TestRefusedWindowRequiresPinnedHeaderAndRefusal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body string
 		state      string
@@ -49,6 +50,7 @@ func TestRefusedWindowRequiresPinnedHeaderAndRefusal(t *testing.T) {
 }
 
 func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
+	t.Parallel()
 	extractor := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "extract-report")
 	fixture := filepath.Join("..", "..", "..", "tillr-run", "backends", "claude", "testdata", "rate-limited.jsonl")
 	reportPath := filepath.Join(t.TempDir(), "report.md")
@@ -65,6 +67,7 @@ func TestRefusedWindowAcceptsClaudeRateLimitedFixture(t *testing.T) {
 }
 
 func TestRecordBackendWindowRaisesUnknownBackendStateAlarm(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
@@ -123,6 +126,7 @@ func TestRecordBackendWindowRaisesUnknownBackendStateAlarm(t *testing.T) {
 }
 
 func TestBackendClosureWindowGenRefusesStaleExpiryAndProbe(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	now := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	dir := t.TempDir()

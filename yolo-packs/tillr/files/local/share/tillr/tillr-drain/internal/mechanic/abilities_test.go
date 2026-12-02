@@ -62,6 +62,7 @@ func readMechanicActionPayloads(t *testing.T, storePath string) []map[string]any
 }
 
 func TestMechanicActionRecordAndCount(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := openTestStore(t, dir)
 	ctx := context.Background()
@@ -108,6 +109,7 @@ func TestMechanicActionRecordAndCount(t *testing.T) {
 }
 
 func TestInspectLogsPagedAndScoped(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := openTestStore(t, dir)
 	laneRoot := filepath.Join(dir, ".tillr", "lanes")
@@ -237,6 +239,7 @@ func initGitRepoForSuiteTest(t *testing.T, dir string) string {
 }
 
 func TestRunSuiteCapPriorityAndCleanup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := openTestStore(t, dir)
 	laneRoot := filepath.Join(dir, ".tillr", "lanes")

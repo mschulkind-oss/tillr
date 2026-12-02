@@ -12,6 +12,7 @@ import (
 )
 
 func TestCommonDenyListDeclarations(t *testing.T) {
+	t.Parallel()
 	const original = "<!-- tillr: item id=item-existing\n from=item-old -->\n"
 	const ideaOutput = "<!-- tillr: item id=item-new from=item-a -->\n"
 	const triageOutput = "<!-- tillr: item id=item-a -->\n"
@@ -115,6 +116,7 @@ func TestCommonDenyListDeclarations(t *testing.T) {
 }
 
 func TestCandidateDenyListRefusesCommittedChangeToDeniedPath(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := scratchUnderDurable(t)
 	root := filepath.Join(dir, "repo")
@@ -156,6 +158,7 @@ func TestCandidateDenyListRefusesCommittedChangeToDeniedPath(t *testing.T) {
 }
 
 func TestToolsBinaryViolation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		path     string

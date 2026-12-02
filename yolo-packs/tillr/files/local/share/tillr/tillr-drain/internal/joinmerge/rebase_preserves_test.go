@@ -8,6 +8,7 @@ import (
 )
 
 func TestRebasePreservesTreeCases(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 
 	t.Run("identical base and head without mutating dirty worktree", func(t *testing.T) {
@@ -364,6 +365,7 @@ func TestRebasePreservesTreeCases(t *testing.T) {
 }
 
 func TestInferPreUpgradeJudgedBase(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := t.TempDir()
 	gitTest(t, repo, "init", "-q", "-b", "main")

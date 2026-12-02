@@ -9,6 +9,7 @@ import (
 )
 
 func TestStateCachesAndWakes(t *testing.T) {
+	t.Parallel()
 	var s State
 	s.Ensure()
 
@@ -77,6 +78,7 @@ func TestStateCachesAndWakes(t *testing.T) {
 }
 
 func TestDocsWatcherSignalsMarkdownEdit(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "linux" {
 		t.Skip("linux inotify test")
 	}

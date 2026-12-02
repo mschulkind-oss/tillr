@@ -14,6 +14,7 @@ import (
 )
 
 func TestEvaluateCandidateMissingVerifyKeepsLaneRetainingCandidate(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.sqlite3"), true)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 )
 
 func TestParsePlannerFlawCall(t *testing.T) {
+	t.Parallel()
 	t.Run("valid-multiple", func(t *testing.T) {
 		raw := []byte(`{"flaws":[{"flaw":"F3","quote":"the count is 3","evidence":"the tree has 4"},{"flaw":"F1","quote":"","evidence":"design owns docs/"}]}`)
 		got, err := ParsePlannerFlawCall(raw)
@@ -52,6 +53,7 @@ func TestParsePlannerFlawCall(t *testing.T) {
 }
 
 func TestAmendmentAltersPlan(t *testing.T) {
+	t.Parallel()
 	readingsOnly := item.AmendmentStatement{
 		Reasons:  []item.AmendmentReason{{Flaw: "F3", Evidence: "ev"}},
 		Readings: []item.AmendmentReading{{Quote: "q", Reading: "r"}},

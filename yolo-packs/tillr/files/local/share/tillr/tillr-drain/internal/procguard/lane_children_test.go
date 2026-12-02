@@ -16,6 +16,7 @@ import (
 )
 
 func TestRecheckLaneChildrenPPID1TmpAndRestore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")
 	laneRoot := filepath.Join(dir, "lanes")

@@ -16,6 +16,7 @@ import (
 )
 
 func TestQuotaPoolKeyAndPeers(t *testing.T) {
+	t.Parallel()
 	sharedCmd := []string{"/usr/bin/probe-sub"}
 	otherCmd := []string{"/usr/bin/probe-sub", "--account", "b"}
 	p0 := &Policy{
@@ -58,6 +59,7 @@ func TestQuotaPoolKeyAndPeers(t *testing.T) {
 }
 
 func TestCheckQuotaGroupsRefusesConflictingCommands(t *testing.T) {
+	t.Parallel()
 	base := func(group string, quota []string) Backend {
 		return Backend{Adapter: "/bin/true", Model: "m", QuotaGroup: group, Quota: quota}
 	}
@@ -92,6 +94,7 @@ func TestCheckQuotaGroupsRefusesConflictingCommands(t *testing.T) {
 }
 
 func TestRefreshQuotasSharedPoolProbesOnceAndRetainsInactiveProfiles(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	storePath := filepath.Join(dir, "state.db")

@@ -8,6 +8,7 @@ import (
 )
 
 func TestNormalizeWritePaths(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, "dir"), 0o755); err != nil {
 		t.Fatal(err)
@@ -24,6 +25,7 @@ func TestNormalizeWritePaths(t *testing.T) {
 }
 
 func TestClaimCompanionPaths(t *testing.T) {
+	t.Parallel()
 	const m = "yolo-packs/tillr/files/local/share/tillr/"
 	cases := map[string][]string{
 		"tools/tillr-drain/a.go":                  {"tools/tillr-drain/a.go", m + "tillr-drain/a.go"},

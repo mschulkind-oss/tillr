@@ -29,6 +29,7 @@ const ledgerDoc = `## Decision Ledger
 `
 
 func TestIndexIsClosedAndVerifiesTokens(t *testing.T) {
+	t.Parallel()
 	idx := Build(
 		[]StoreRow{{ID: "ADR-04", Text: "store text", DecidedBy: "owner"}, {ID: "D-STORE", Text: "s", DecidedBy: "whale"}},
 		[]Doc{{Path: "docs/a.md", Body: []byte(ledgerDoc)}, {Path: "docs/yolo-packs/x.md", Body: []byte("## Decision Ledger\n\n| ID | D |\n| - | - |\n| R-PACK | x |\n")}},

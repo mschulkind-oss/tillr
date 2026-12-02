@@ -48,6 +48,7 @@ func openObstacleTestStore(t *testing.T) (*store.Store, string, string) {
 }
 
 func TestObstacleBriefBuilders(t *testing.T) {
+	t.Parallel()
 	c := item.Conflict{ConflictID: "c-1", ItemID: "item-1", RunID: "run-1"}
 	task := ObstacleBriefTask(c, "/tmp/conflict.json", "/tmp/durable")
 	for _, want := range []string{
@@ -78,6 +79,7 @@ func TestObstacleBriefBuilders(t *testing.T) {
 }
 
 func TestValidateAndRecordObstacleAmendment(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, dbPath, itemID := openObstacleTestStore(t)
 	now := time.Date(2026, 12, 1, 1, 0, 0, 0, time.UTC)
@@ -167,6 +169,7 @@ func TestValidateAndRecordObstacleAmendment(t *testing.T) {
 }
 
 func TestRecordObstacleNoAmendmentAndRefusal(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, _, itemID := openObstacleTestStore(t)
 	now := time.Date(2026, 12, 1, 2, 0, 0, 0, time.UTC)

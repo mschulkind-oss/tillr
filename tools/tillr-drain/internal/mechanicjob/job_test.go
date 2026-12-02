@@ -6,6 +6,7 @@ import (
 )
 
 func TestSectionNamesEachFailureWithItsSliceAndLandings(t *testing.T) {
+	t.Parallel()
 	text := Section(Proof{Proved: "abcdef1234", Since: "1234567890", Landings: []string{"aaa1111 feat: x"}, Failures: []Failure{{Selector: "go-test:m:p:TestA", FirstLine: "boom", Output: "line1\nline2"}}})
 	for _, want := range []string{"proof of abcdef1", "passed in the proof of 1234567", "Landing: aaa1111 feat: x", SelectorLabel + "go-test:m:p:TestA", "First line: boom", "line1\nline2"} {
 		if !strings.Contains(text, want) {
@@ -18,6 +19,7 @@ func TestSectionNamesEachFailureWithItsSliceAndLandings(t *testing.T) {
 }
 
 func TestAMassFailureIsBoundedButEveryTestIsNamed(t *testing.T) {
+	t.Parallel()
 	var fs []Failure
 	for i := 0; i < 200; i++ {
 		fs = append(fs, Failure{Selector: "go-test:m:p:T" + itoa(i), Output: strings.Repeat("x", 2000)})
@@ -32,6 +34,7 @@ func TestAMassFailureIsBoundedButEveryTestIsNamed(t *testing.T) {
 }
 
 func TestAnOutputSliceIsCutToItsBounds(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("l\n", 100)
 	got := Slice(long)
 	if strings.Count(got, "\n") > MaxOutputLines+1 || !strings.Contains(got, "output cut") {

@@ -32,6 +32,7 @@ func commitMechanicChange(t *testing.T, dir string, files map[string]string) str
 }
 
 func TestMechanicBoundaryViolationDisabledTests(t *testing.T) {
+	t.Parallel()
 	baseDisabled := `{
   "version": 1,
   "disabled": [
@@ -125,6 +126,7 @@ func TestMechanicBoundaryViolationDisabledTests(t *testing.T) {
 }
 
 func TestMechanicBoundaryViolationTomlDocsSkipsAndBudgets(t *testing.T) {
+	t.Parallel()
 	baseToml := `[gate]
 disabled_tests = ["TestX"]
 

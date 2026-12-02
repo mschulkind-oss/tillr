@@ -20,6 +20,7 @@ func writeForkFile(t *testing.T, path, body string) {
 }
 
 func TestFastVerdictSpansMergeWithoutReplacingForkChecks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := drainmodel.RunDir(root, "run-a")
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -42,6 +43,7 @@ func TestFastVerdictSpansMergeWithoutReplacingForkChecks(t *testing.T) {
 }
 
 func TestFastSpansRecordedWithoutRemainingSpans(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if err := os.MkdirAll(drainmodel.RunDir(root, "run-a"), 0755); err != nil {
 		t.Fatal(err)

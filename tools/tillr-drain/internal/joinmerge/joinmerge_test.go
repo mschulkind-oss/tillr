@@ -32,6 +32,7 @@ func writeTestFile(t *testing.T, path, content string) {
 }
 
 func TestFoldSiblingCommitsCleanAndConflict(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	gitTest(t, repo, "init", "-q", "-b", "main")
 	gitTest(t, repo, "config", "user.name", "tillr")

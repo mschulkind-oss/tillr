@@ -48,6 +48,7 @@ func childWriteBytes() int64 {
 }
 
 func TestLoopPassChildWriterHelper(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("TILLR_STORELOG_CHILD_WRITE_PATH")
 	if path == "" {
 		return

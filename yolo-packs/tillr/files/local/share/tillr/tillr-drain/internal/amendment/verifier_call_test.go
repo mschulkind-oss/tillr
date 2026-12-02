@@ -12,6 +12,7 @@ import (
 )
 
 func TestSplitCallBriefAddendaAndParse(t *testing.T) {
+	t.Parallel()
 	dir := "/tmp/durable/run-1"
 	task := SplitCallBriefTaskAddendum(dir)
 	if !strings.Contains(task, "amendment-statement.json") || !strings.Contains(task, "requires_candidate_change") || !strings.Contains(task, "deferred_cases") {
@@ -50,6 +51,7 @@ func TestSplitCallBriefAddendaAndParse(t *testing.T) {
 }
 
 func TestReadAmendedSplitCallsForPlanner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "state.db"), true)
 	if err != nil {

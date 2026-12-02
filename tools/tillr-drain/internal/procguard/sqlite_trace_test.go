@@ -14,6 +14,7 @@ func (failingTraceOutput) Write([]byte) (int, error) {
 }
 
 func TestSQLiteTraceForwarderHandlesSplitFinalAndOversizedLines(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 	f := &SQLiteTraceForwarder{Output: &output}
 	for _, part := range []string{"private secret\ntillr-", "sqlite pid=1 ", "tx=2\ntillr-sqlite-stack frame=blocked", "\n", "tillr-sqlite " + strings.Repeat("x", SQLiteTraceLineLimit), "discard remainder\n", "tillr-sqlite final"} {

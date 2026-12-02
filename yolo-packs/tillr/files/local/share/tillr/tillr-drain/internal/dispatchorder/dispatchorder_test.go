@@ -14,6 +14,7 @@ func items(ids ...string) []Item {
 }
 
 func TestBlockerPromotionPlacesBlockerAheadOfWaiters(t *testing.T) {
+	t.Parallel()
 	// c is the earliest place after a; d blocks b and c, e blocks d (transitive).
 	got := Promote(items("a", "b", "c", "d", "e"), map[string][]string{"b": {"d"}, "c": {"d"}, "d": {"e"}})
 	want := []string{"a", "e", "d", "b", "c"}
@@ -23,6 +24,7 @@ func TestBlockerPromotionPlacesBlockerAheadOfWaiters(t *testing.T) {
 }
 
 func TestBlockerPromotionIgnoresFinished(t *testing.T) {
+	t.Parallel()
 	in := items("a", "b", "c")
 	in[1].Finished = true
 	got := Promote(in, map[string][]string{"b": {"c"}})
@@ -32,6 +34,7 @@ func TestBlockerPromotionIgnoresFinished(t *testing.T) {
 }
 
 func TestInheritedExpressFollowsTheWait(t *testing.T) {
+	t.Parallel()
 	in := items("a", "b", "c")
 	in[0].Express = true
 	waits := map[string][]string{"a": {"c"}}
@@ -46,6 +49,7 @@ func TestInheritedExpressFollowsTheWait(t *testing.T) {
 }
 
 func TestWaitCycleOrderInheritsNothing(t *testing.T) {
+	t.Parallel()
 	in := items("a", "b", "c")
 	in[1].Express = true
 	got := Promote(in, map[string][]string{"b": {"c"}, "c": {"b"}})
@@ -63,6 +67,7 @@ func TestWaitCycleOrderInheritsNothing(t *testing.T) {
 }
 
 func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T) {
+	t.Parallel()
 	in := []Item{
 		{ID: "ord-1"},
 		{ID: "exp-1", Express: true},
@@ -80,6 +85,7 @@ func TestConflictReturnRanksAheadOfOrdinaryBehindExpressAndBlockers(t *testing.T
 }
 
 func TestFinishedConflictReturnIsNotPromoted(t *testing.T) {
+	t.Parallel()
 	in := []Item{
 		{ID: "ord-1"},
 		{ID: "cfix-done", ConflictReturn: true, Finished: true},

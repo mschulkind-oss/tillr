@@ -13,6 +13,7 @@ import (
 )
 
 func TestFormatVerifierAmendmentSectionWithDeferrals(t *testing.T) {
+	t.Parallel()
 	am := item.Amendment{
 		AmendmentID: "amend-item-1-1",
 		Seq:         1,
@@ -52,6 +53,7 @@ func TestFormatVerifierAmendmentSectionWithDeferrals(t *testing.T) {
 }
 
 func TestFormatAmendmentGapsBrief(t *testing.T) {
+	t.Parallel()
 	out := FormatAmendmentGapsBrief([]item.RecordedAmendmentGap{
 		{
 			GapID:         "agap-1",
@@ -69,6 +71,7 @@ func TestFormatAmendmentGapsBrief(t *testing.T) {
 }
 
 func TestReadDeferralSummariesAndOrigins(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "item.db"))
 	if err != nil {

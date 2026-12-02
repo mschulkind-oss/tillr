@@ -9,6 +9,7 @@ import (
 )
 
 func TestRegisterCompetitionDDL(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "state.db")
 	s, err := store.Open(ctx, dbPath, true)

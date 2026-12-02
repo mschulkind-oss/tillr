@@ -31,6 +31,7 @@ func plan(stamp string) string { return strings.Replace(livePlan, "%s", stamp, 1
 const liveDesign = "---\nstage: DECIDED\n---\n# Design\n"
 
 func TestClassifySkips(t *testing.T) {
+	t.Parallel()
 	books := []reviewrules.Rulebook{designBook()}
 	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	cases := []struct {
@@ -56,6 +57,7 @@ func TestClassifySkips(t *testing.T) {
 }
 
 func TestClassifyStampRefreshWithTaskChangeIsReviewed(t *testing.T) {
+	t.Parallel()
 	a, b := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	c := reviewrules.Candidate{Stage: reviewrules.StageEarlyCut, HeadSHA: head, Files: []reviewrules.FileChange{
 		{Path: "docs/design/x-plan.md", Before: plan(a), After: plan(b) + "### Task a2: more\n"},
@@ -75,6 +77,7 @@ func TestClassifyStampRefreshWithTaskChangeIsReviewed(t *testing.T) {
 }
 
 func TestClassifyConflictAnswerArtifactSatisfiesAudit(t *testing.T) {
+	t.Parallel()
 	c := reviewrules.Candidate{Stage: reviewrules.StageEarlyCut, HeadSHA: head, Files: []reviewrules.FileChange{
 		{Path: "docs/design/x.md", After: liveDesign},
 	}}
@@ -93,6 +96,7 @@ func TestClassifyConflictAnswerArtifactSatisfiesAudit(t *testing.T) {
 }
 
 func TestClassifyIsDeterministic(t *testing.T) {
+	t.Parallel()
 	c := reviewrules.Candidate{Stage: reviewrules.StageFinalMerge, HeadSHA: head, Files: []reviewrules.FileChange{
 		{Path: "docs/design/z.md", After: liveDesign}, {Path: "tools/a.go", After: "package a"}, {Path: "docs/design/a.md", After: liveDesign},
 	}}
@@ -164,6 +168,7 @@ func kinds(evs []Event) []string {
 }
 
 func TestRunReadersConcurrentReadOnlyAgainstHead(t *testing.T) {
+	t.Parallel()
 	readers := []Reader{fakeReader("compliance", reviewcheck.ReaderCompliance, ""), fakeReader("landing", reviewcheck.ReaderReview, "")}
 	var running, peak int32
 	both := make(chan struct{})
@@ -203,6 +208,7 @@ func TestRunReadersConcurrentReadOnlyAgainstHead(t *testing.T) {
 }
 
 func TestRunReadersDirtyReaderRestoredAndRetried(t *testing.T) {
+	t.Parallel()
 	readers := []Reader{fakeReader("compliance", reviewcheck.ReaderCompliance, ""), fakeReader("landing", reviewcheck.ReaderReview, "")}
 	tree := &fakeTree{state: map[string]WorktreeState{}}
 	var attempts sync.Map
@@ -242,6 +248,7 @@ func TestRunReadersDirtyReaderRestoredAndRetried(t *testing.T) {
 }
 
 func TestRunReadersSecondDirtyOrMalformedIsUnreadable(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"dirty", "malformed", "moved-head"} {
 		t.Run(mode, func(t *testing.T) {
 			readers := []Reader{fakeReader("compliance", reviewcheck.ReaderCompliance, "")}
@@ -278,6 +285,7 @@ func TestRunReadersSecondDirtyOrMalformedIsUnreadable(t *testing.T) {
 }
 
 func TestRunReadersSessionErrorRetries(t *testing.T) {
+	t.Parallel()
 	readers := []Reader{fakeReader("landing", reviewcheck.ReaderReview, "")}
 	tree := &fakeTree{state: map[string]WorktreeState{}}
 	h := tree.hooks(nil)
@@ -294,6 +302,7 @@ func TestRunReadersSessionErrorRetries(t *testing.T) {
 }
 
 func TestRunReadersRestoreFailureIsError(t *testing.T) {
+	t.Parallel()
 	readers := []Reader{fakeReader("landing", reviewcheck.ReaderReview, "")}
 	tree := &fakeTree{state: map[string]WorktreeState{"landing": {Head: head, Dirty: true}}}
 	h := tree.hooks(func(Session, *fakeTree) []byte { return []byte("pass") })
@@ -310,6 +319,7 @@ func objection(reader, seat, actorName, key, file string) Verdict {
 }
 
 func TestDecideRouting(t *testing.T) {
+	t.Parallel()
 	comp := objection("compliance", reviewcheck.ReaderCompliance, "", "compliance:k1", "b.go")
 	land := objection("landing", reviewcheck.ReaderReview, reviewcheck.ActorWorker, "landing:k2", "a.go")
 
@@ -361,6 +371,7 @@ func TestDecideRouting(t *testing.T) {
 }
 
 func TestComplianceReaderValidatesAndKeys(t *testing.T) {
+	t.Parallel()
 	in := reviewcheck.ComplianceInput{
 		HeadSHA: head, VerdictPath: "v.json",
 		Policies: []reviewrules.RulebookMatch{{Rulebook: designBook(), Files: []string{"docs/a.md"}}},
@@ -383,6 +394,7 @@ func TestComplianceReaderValidatesAndKeys(t *testing.T) {
 }
 
 func TestLandingReaderCannotJudgeIsMalformed(t *testing.T) {
+	t.Parallel()
 	r := LandingReader(reviewcheck.LandingInput{ChangedPaths: []string{"tools/a.go"}})
 	if _, err := r.Validate([]byte(`{"outcome":"cannot-judge","criteria":[],"findings":[],"paths":[{"path":"tools/a.go","read":false}]}`)); err == nil {
 		t.Fatal("cannot-judge is not a usable verdict")
@@ -394,6 +406,7 @@ func TestLandingReaderCannotJudgeIsMalformed(t *testing.T) {
 }
 
 func TestPlanAndAuditReadersRepairByDesigner(t *testing.T) {
+	t.Parallel()
 	p := PlanReader(reviewcheck.PlanInput{PlanPath: "docs/design/x-plan.md"})
 	v, err := p.Validate([]byte(`{"outcome":"objection","findings":[{"task":"a1","check":"verify-command","section":"","question":"","why":"no verify"}]}`))
 	if err != nil || v.Objections[0].Actor != reviewcheck.ActorDesigner || !strings.HasPrefix(v.Key, "plan:") {

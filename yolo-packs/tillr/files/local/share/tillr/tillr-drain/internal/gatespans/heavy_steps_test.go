@@ -14,6 +14,7 @@ import (
 )
 
 func TestReadDisabledFailuresBoundsPerTestAndPerCheckOutput(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "disabled.json")
 
@@ -90,6 +91,7 @@ func TestReadDisabledFailuresBoundsPerTestAndPerCheckOutput(t *testing.T) {
 }
 
 func TestRunHeavyLegacyNotOwedVsQuarantined(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	laneRoot := t.TempDir()
 	script := filepath.Join(dir, "legacy-gate.sh")

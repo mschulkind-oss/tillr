@@ -7,6 +7,7 @@ import "testing"
 // worktree under its lane directory and five other runs that ended while it existed were
 // each convicted of it, although the path named the lane and the run that wrote it.
 func TestARunIsNotConvictedOfAWorktreeInsideASiblingLanesDirectory(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/repo/.tillr/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	sibling := Worktree{Path: "/repo/.tillr/lanes/lane-5/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-5"}
@@ -42,6 +43,7 @@ func TestARunIsNotConvictedOfAWorktreeInsideASiblingLanesDirectory(t *testing.T)
 // information, since a worktree registration cannot be attributed to the run
 // (CompareRunObserved).
 func TestAWorktreeOutsideASiblingLanesDirectoryIsObserved(t *testing.T) {
+	t.Parallel()
 	mainWT := Worktree{Path: "/repo", Head: "aaa", Branch: "refs/heads/main"}
 	own := Worktree{Path: "/repo/.tillr/lanes/lane-1/worktree", Head: "aaa", Branch: "refs/heads/tillr/x/lane-1"}
 	for _, path := range []string{

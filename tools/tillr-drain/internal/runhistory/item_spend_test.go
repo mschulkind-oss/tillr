@@ -8,6 +8,7 @@ import (
 )
 
 func TestReadItemSpendsSplitsParentAndChild(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRunHistoryTestStore(t)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
@@ -50,6 +51,7 @@ func TestReadItemSpendsSplitsParentAndChild(t *testing.T) {
 }
 
 func TestReadItemSpendsOnMinimalRunsTable(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := openRunHistoryTestStore(t)
 	if err := s.WriteTx(ctx, func(tx *store.Tx) error {

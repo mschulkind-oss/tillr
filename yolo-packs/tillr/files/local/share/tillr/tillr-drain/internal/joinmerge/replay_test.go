@@ -7,6 +7,7 @@ import (
 )
 
 func TestReplayRangeCarriesCommitsOntoAMovedBaseOrNamesTheConflict(t *testing.T) {
+	t.Parallel()
 	repo := t.TempDir()
 	gitTest(t, repo, "init", "-q", "-b", "main")
 	gitTest(t, repo, "config", "user.name", "Replay Test")

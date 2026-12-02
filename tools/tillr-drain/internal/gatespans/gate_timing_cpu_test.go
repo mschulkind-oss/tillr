@@ -13,6 +13,7 @@ import (
 )
 
 func TestRecordGateTimingPreservesCPUAndBudget(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	runID := "run-cpu-1"
 	dir := drainmodel.RunDir(root, runID)
@@ -113,6 +114,7 @@ func TestRecordGateTimingPreservesCPUAndBudget(t *testing.T) {
 }
 
 func TestRecordGateTimingOmitsCPUWhenUnmeasured(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	runID := "run-no-cpu"
 	dir := drainmodel.RunDir(root, runID)

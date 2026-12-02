@@ -39,6 +39,7 @@ func fixture(t *testing.T) string {
 }
 
 func TestConcurrentAliasCreationAndReuse(t *testing.T) {
+	t.Parallel()
 	module := fixture(t)
 	start := make(chan struct{})
 	errors := make(chan error, 20)
@@ -63,6 +64,7 @@ func TestConcurrentAliasCreationAndReuse(t *testing.T) {
 }
 
 func TestUnexpectedAliasIsRejectedWithoutReplacement(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"file", "directory", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
 			module := fixture(t)
@@ -95,6 +97,7 @@ func TestUnexpectedAliasIsRejectedWithoutReplacement(t *testing.T) {
 }
 
 func TestMissingSiblingDirectoryIsAnError(t *testing.T) {
+	t.Parallel()
 	module := fixture(t)
 	name := Siblings()[0]
 	if err := os.RemoveAll(filepath.Join(module, "..", name)); err != nil {
