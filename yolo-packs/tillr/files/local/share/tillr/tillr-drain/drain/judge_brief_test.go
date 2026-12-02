@@ -99,6 +99,7 @@ func TestJudgeBriefScopeAndRefusalHistory(t *testing.T) {
 	for _, want := range []string{
 		wantCloneCmd,
 		"Do not export GIT_DIR or GIT_WORK_TREE",
+		"Targeted test selection (go test ./pkg -run '^TestName$', and tillr-gate shards only when granted) governs scratch clones too",
 		"Name any changed path that the item's words do not account for.",
 		"A refusal must rest on the item's words or criteria or a regression this change introduces in existing behavior.",
 		"Report defects outside that scope as proposed follow-ups, not refusals.",

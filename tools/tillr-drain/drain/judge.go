@@ -1241,7 +1241,10 @@ scratch directory (%s):
   git clone --shared --no-checkout . "%s" && git -C "%s" checkout --detach %s
 Do not export GIT_DIR or GIT_WORK_TREE (for example around a git archive copy): child
 processes such as git init inherit them and can write core.worktree into the trunk
-repository's .git/config. The verdict file above is your only deliverable.
+repository's .git/config. Targeted test selection (go test ./pkg -run '^TestName$',
+and tillr-gate shards only when granted) governs scratch clones too; never run
+unsharded whole-package go test inside a cloned repository module. The verdict file
+above is your only deliverable.
 
 ## Seats
 These are seats tillr runs as nodes; a worker cannot start one.

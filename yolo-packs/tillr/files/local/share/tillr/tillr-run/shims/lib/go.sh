@@ -50,19 +50,72 @@ shim__go_module() {
     done
 }
 
-# shim__go_repo_module <module dir>: is it a module of the repository (not a fixture under $TMPDIR
-# or the run scratch)? Prints its path relative to the lane target or the repository root.
+# shim__go_mod_path <go.mod>: prints the module path from <go.mod> (zero forks).
+shim__go_mod_path() {
+    [ -r "$1" ] || return 1
+    while IFS= read -r __mp_line || [ -n "$__mp_line" ]; do
+        case $__mp_line in
+            'module '* | 'module	'*)
+                __mp_rest=${__mp_line#module}
+                while :; do
+                    case $__mp_rest in
+                        ' '* | '	'*) __mp_rest=${__mp_rest#?} ;;
+                        *) break ;;
+                    esac
+                done
+                __mp_rest=${__mp_rest%%//*}
+                while :; do
+                    case $__mp_rest in
+                        *' ' | *'	') __mp_rest=${__mp_rest%?} ;;
+                        *) break ;;
+                    esac
+                done
+                case $__mp_rest in
+                    \"*\") __mp_rest=${__mp_rest#\"}; __mp_rest=${__mp_rest%\"} ;;
+                esac
+                [ -n "$__mp_rest" ] || return 1
+                printf '%s\n' "$__mp_rest"
+                return 0
+                ;;
+        esac
+    done <"$1"
+    return 1
+}
+
+# shim__go_match_repo_mod <module dir>: if <module dir>/go.mod declares the same module path as
+# <root>/go.mod or <root>/tools/*/go.mod under $TILLR_TARGET_DIR or $TILLR_REPO_ROOT, prints its
+# repository-relative path and returns 0.
+shim__go_match_repo_mod() {
+    __gm_target=$(shim__go_mod_path "$1/go.mod") || return 1
+    for __gz in "${TILLR_TARGET_DIR:-}" "${TILLR_REPO_ROOT:-}"; do
+        [ -n "$__gz" ] || continue
+        for __gm_file in "$__gz/go.mod" "$__gz"/tools/*/go.mod; do
+            [ -f "$__gm_file" ] || continue
+            __gm_cand=$(shim__go_mod_path "$__gm_file") || continue
+            if [ "$__gm_cand" = "$__gm_target" ]; then
+                if [ "$__gm_file" = "$__gz/go.mod" ]; then
+                    __gx=.
+                else
+                    __gx=${__gm_file#"$__gz/"}
+                    __gx=${__gx%/go.mod}
+                fi
+                printf '%s\n' "${__gx:-.}"
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# shim__go_repo_module <module dir>: is it a module of the repository (including a clone of a
+# repository module under $TILLR_SCRATCH_DIR or $TMPDIR, but not a synthetic fixture module)?
+# Prints its path relative to the lane target or the repository root.
 shim__go_repo_module() {
     __gq=$1
     [ "${TILLR_GIT_LANDING:-}" = 1 ] || return 1
-    shim_within "$__gq" "${TILLR_SCRATCH_DIR:-}" && return 1
-    if [ -n "${TMPDIR:-}" ]; then
-        __gt=$(shim_phys "$TMPDIR" 1)
-        # A TMPDIR that contains the lane or the repository is not a fixture directory.
-        if shim_within "$__gq" "$__gt" && ! shim_within "${TILLR_TARGET_DIR:-/nonexistent}" "$__gt" &&
-            ! shim_within "${TILLR_REPO_ROOT:-/nonexistent}" "$__gt"; then
-            return 1
-        fi
+    if shim_within "$__gq" "${TILLR_SCRATCH_DIR:-}"; then
+        shim__go_match_repo_mod "$__gq"
+        return $?
     fi
     for __gz in "${TILLR_TARGET_DIR:-}" "${TILLR_REPO_ROOT:-}"; do
         [ -n "$__gz" ] || continue
@@ -73,6 +126,13 @@ shim__go_repo_module() {
             return 0
         fi
     done
+    if [ -n "${TMPDIR:-}" ]; then
+        __gt=$(shim_phys "$TMPDIR" 1)
+        if shim_within "$__gq" "$__gt"; then
+            shim__go_match_repo_mod "$__gq"
+            return $?
+        fi
+    fi
     return 1
 }
 

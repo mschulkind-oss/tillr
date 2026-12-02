@@ -735,6 +735,106 @@ func TestNestedLaneShimsReachTheRealProgram(t *testing.T) {
 	}
 }
 
+func TestNestedLaneShimsOrdersAndZeroChildren(t *testing.T) {
+	r := newLaneRig(t)
+	countFile := filepath.Join(canonicalPath(t.TempDir()), "invocations")
+	mustWrite(t, filepath.Join(r.realBin, "git"), "#!/bin/sh\necho \"git $*\" >> \""+countFile+"\"\necho real-git \"$@\"\n", 0o755)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho \"go $*\" >> \""+countFile+"\"\necho real-go \"$@\"\n", 0o755)
+
+	// Downstream guards ahead of /usr/bin: # tillr-git-guard, triage-guard, and non-lane guard shim.
+	downstreamGuard := filepath.Join(filepath.Dir(r.realBin), "downstream-guard")
+	mustMkdir(t, downstreamGuard)
+	mustWrite(t, filepath.Join(downstreamGuard, "git"), "#!/bin/sh\n# tillr-git-guard\nexec \""+filepath.Join(r.realBin, "git")+"\" \"$@\"\n", 0o755)
+	nonLaneGuard := filepath.Join(filepath.Dir(r.realBin), "block-guard")
+	mustMkdir(t, nonLaneGuard)
+	mustWrite(t, filepath.Join(nonLaneGuard, "go"), "#!/bin/sh\nexec \""+filepath.Join(r.realBin, "go")+"\" \"$@\"\n", 0o755)
+
+	outerBin := lookupEnvValue(r.env, "TILLR_SHIM_BIN")
+	inner := filepath.Join(filepath.Dir(r.realBin), "inner-scratch")
+	mustMkdir(t, inner)
+	innerEnv, err := InstallLaneShims(LaneShimSpec{
+		DurableDir: inner, RepoRoot: r.root, LaneRoot: filepath.Join(r.root, ".tillr", "lanes"), TargetDir: r.lane1,
+		OutputDir: r.outputs, StoreDir: r.store, LaneBranch: "tillr/lane-01", ExecID: "exec-inner",
+		WorkDir: r.lane1, LogDir: filepath.Join(filepath.Dir(r.realBin), "loop"), GitLanding: true,
+	}, r.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	innerBin := lookupEnvValue(innerEnv, "TILLR_SHIM_BIN")
+
+	tailPath := downstreamGuard + ":" + nonLaneGuard + ":" + r.realBin + ":/usr/bin:/bin"
+	modes := []struct {
+		name string
+		env  []string
+	}{
+		{
+			name: "nested InstallLaneShims/WireLaneShimEnv",
+			env:  append(withoutEnv(innerEnv, "PATH"), "PATH="+innerBin+":"+tailPath),
+		},
+		{
+			name: "inner before outer",
+			env:  append(withoutEnv(innerEnv, "PATH"), "PATH="+innerBin+":"+outerBin+":"+tailPath),
+		},
+		{
+			name: "outer before inner",
+			env:  append(withoutEnv(innerEnv, "PATH"), "PATH="+outerBin+":"+innerBin+":"+tailPath),
+		},
+	}
+
+	cmds := []struct {
+		sh   string
+		want string
+	}{
+		{"git add .", "real-git add ."},
+		{"git status", "real-git status"},
+		{"go version", "real-go version"},
+	}
+
+	for _, mode := range modes {
+		for _, c := range cmds {
+			_ = os.Remove(countFile)
+			cmd := exec.Command("/bin/sh", "-c", c.sh)
+			cmd.Dir = r.lane1
+			cmd.Env = mode.env
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			var out, errOut strings.Builder
+			cmd.Stdout = &out
+			cmd.Stderr = &errOut
+			if err := cmd.Start(); err != nil {
+				t.Fatalf("%s %q: start: %v", mode.name, c.sh, err)
+			}
+			pgid := cmd.Process.Pid
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("%s %q: err=%v out=%q stderr=%q", mode.name, c.sh, err, out.String(), errOut.String())
+				}
+			case <-time.After(hangGuard):
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				<-done
+				t.Fatalf("%s %q: timed out waiting for shimmed command", mode.name, c.sh)
+			}
+			if !strings.Contains(out.String(), c.want) {
+				t.Errorf("%s %q: stdout=%q want %q", mode.name, c.sh, out.String(), c.want)
+			}
+			data, err := os.ReadFile(countFile)
+			if err != nil {
+				t.Fatalf("%s %q: reading countFile: %v", mode.name, c.sh, err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+			if len(lines) != 1 {
+				t.Errorf("%s %q: real binary invoked %d times (%q), want 1", mode.name, c.sh, len(lines), string(data))
+			}
+			if err := syscall.Kill(-pgid, 0); err != syscall.ESRCH {
+				_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				t.Errorf("%s %q: child process group %d still alive (kill 0 = %v)", mode.name, c.sh, pgid, err)
+			}
+		}
+	}
+}
+
 func TestProtectedSharedInstallPathsShimRules(t *testing.T) {
 	r := newLaneRig(t)
 	home := canonicalPath(lookupEnvValue(r.env, "HOME"))

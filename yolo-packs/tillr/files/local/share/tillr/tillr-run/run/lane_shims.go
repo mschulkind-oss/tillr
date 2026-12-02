@@ -154,7 +154,7 @@ func WireLaneShimEnv(durableDir string, env []string) []string {
 	triageBin := canonicalPath(filepath.Join(durable, triageBinDirName))
 	var rest []string
 	for _, dir := range filepath.SplitList(lookupEnvValue(env, "PATH")) {
-		if dir != "" && filepath.Clean(dir) == binDir {
+		if dir != "" && (filepath.Clean(dir) == binDir || isLaneShimBin(dir)) {
 			continue
 		}
 		rest = append(rest, dir)

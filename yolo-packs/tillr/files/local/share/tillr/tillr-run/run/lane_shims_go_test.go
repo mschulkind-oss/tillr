@@ -274,3 +274,59 @@ exit 1
 		})
 	}
 }
+
+func TestGoShimScratchCloneWholeSuite(t *testing.T) {
+	r := newLaneRig(t)
+	mustWrite(t, filepath.Join(r.realBin, "go"), "#!/bin/sh\necho real-go \"$@\"\n", 0o755)
+	repoMod := filepath.Join(r.lane1, "tools", "mod")
+	mustWrite(t, filepath.Join(repoMod, "go.mod"), "module github.com/example/repo-mod\n\ngo 1.21\n", 0o644)
+
+	tmpDir := canonicalPath(lookupEnvValue(r.env, "TMPDIR"))
+	scratchClone := filepath.Join(r.scratch, "cand", "tools", "mod")
+	tmpClone := filepath.Join(tmpDir, "cand", "tools", "mod")
+	for _, clone := range []string{scratchClone, tmpClone} {
+		mustWrite(t, filepath.Join(clone, "go.mod"), "module github.com/example/repo-mod\n\ngo 1.21\n", 0o644)
+		writeTests(t, filepath.Join(clone, "big"), 26)
+	}
+
+	scratchFx := filepath.Join(r.scratch, "fixture")
+	tmpFx := filepath.Join(tmpDir, "fixture")
+	for _, fx := range []string{scratchFx, tmpFx} {
+		mustWrite(t, filepath.Join(fx, "go.mod"), "module example.com/fixture\n\ngo 1.21\n", 0o644)
+		writeTests(t, filepath.Join(fx, "big"), 40)
+	}
+
+	for _, shell := range []string{"/bin/sh", "bash"} {
+		for _, clone := range []string{scratchClone, tmpClone} {
+			for _, cmd := range []string{"go test ./...", "go test ./big"} {
+				out, errOut, code := r.run(t, nil, shell, "-c", "cd "+clone+" && "+cmd)
+				if code != 1 || strings.Contains(out, "real-go") ||
+					!strings.Contains(errOut, "tillr-shim (go/whole-suite)") ||
+					!strings.Contains(errOut, "shards tools/mod -k 6") {
+					t.Errorf("%s %s (%s): exit %d out %q err %q", shell, cmd, clone, code, out, errOut)
+				}
+			}
+			out, errOut, code := r.run(t, nil, shell, "-c", "cd "+clone+" && go test ./big -run '^TestCase3$'")
+			if code != 0 || !strings.Contains(out, "real-go") {
+				t.Errorf("%s targeted in %s: exit %d out %q err %q", shell, clone, code, out, errOut)
+			}
+		}
+		for _, fx := range []string{scratchFx, tmpFx} {
+			out, errOut, code := r.run(t, nil, shell, "-c", "cd "+fx+" && go test ./...")
+			if code != 0 || !strings.Contains(out, "real-go") {
+				t.Errorf("%s synthetic fixture %s: exit %d out %q err %q", shell, fx, code, out, errOut)
+			}
+		}
+	}
+
+	// A matching loop-written suite grant allows one whole-suite run inside the scratch clone.
+	grant := filepath.Join(r.store, "suite-grants", "run-1", "tools__mod.json")
+	mustWrite(t, grant, `{"module":"tools/mod","reason":"scratch verify","granted_by":"drain"}`, 0o644)
+	out, errOut, code := r.sh(t, "cd "+scratchClone+" && go test ./...")
+	if code != 0 || !strings.Contains(out, "real-go") {
+		t.Errorf("granted scratch clone run: exit %d out %q err %q", code, out, errOut)
+	}
+	if !exists(grant+".used") || exists(grant) {
+		t.Errorf("grant was not spent")
+	}
+}

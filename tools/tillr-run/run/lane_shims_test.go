@@ -412,3 +412,53 @@ func TestShimEnteredTwiceInOneChainFailsNamingBoth(t *testing.T) {
 		}
 	}
 }
+
+func TestWireLaneShimEnvAndBashEnvDeduplicatePriorShimBins(t *testing.T) {
+	root := t.TempDir()
+	outer := canonicalPath(filepath.Join(root, "outer"))
+	inner := canonicalPath(filepath.Join(root, "inner"))
+	guard := canonicalPath(filepath.Join(root, "git-guard"))
+	triage := canonicalPath(filepath.Join(inner, triageBinDirName))
+	for _, d := range []string{outer, inner, guard, triage} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	outerEnv, err := InstallLaneShims(LaneShimSpec{DurableDir: outer, ExecID: "outer"}, []string{"PATH=" + guard + ":/usr/bin:/bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outerBin := filepath.Join(outer, "shims", "bin")
+	innerEnv, err := InstallLaneShims(LaneShimSpec{DurableDir: inner, ExecID: "inner"}, outerEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	innerBin := filepath.Join(inner, "shims", "bin")
+	wiredPath := lookupEnvValue(innerEnv, "PATH")
+	if strings.Contains(wiredPath, outerBin) {
+		t.Errorf("WireLaneShimEnv left prior lane shim bin %q on PATH: %q", outerBin, wiredPath)
+	}
+	if want := innerBin + ":" + guard + ":/usr/bin:/bin"; wiredPath != want {
+		t.Errorf("WireLaneShimEnv PATH = %q, want %q", wiredPath, want)
+	}
+
+	// With triage-guard first and outer shim on PATH, WireLaneShimEnv keeps triage-guard first and strips outerBin.
+	mixedEnv := append(withoutEnv(innerEnv, "PATH"), "PATH="+triage+":"+outerBin+":"+guard+":/usr/bin:/bin")
+	gotTriagePath := lookupEnvValue(WireLaneShimEnv(inner, mixedEnv), "PATH")
+	if want := triage + ":" + innerBin + ":" + guard + ":/usr/bin:/bin"; gotTriagePath != want {
+		t.Errorf("WireLaneShimEnv with triage PATH = %q, want %q", gotTriagePath, want)
+	}
+
+	// lane-bash-env.sh also strips foreign lane shim bin entries when bash starts with polluted PATH.
+	polluted := append(withoutEnv(innerEnv, "PATH"), "PATH="+outerBin+":"+innerBin+":"+guard+":/usr/bin:/bin")
+	out, errOut, code := runIn(t, polluted, nil, "bash", "-c", `printf '%s' "$PATH"`)
+	if code != 0 {
+		t.Fatalf("bash exit %d: %s", code, errOut)
+	}
+	if strings.Contains(out, outerBin) {
+		t.Errorf("lane-bash-env.sh left prior lane shim bin %q on PATH: %q", outerBin, out)
+	}
+	if want := innerBin + ":" + guard + ":/usr/bin:/bin"; out != want {
+		t.Errorf("lane-bash-env.sh PATH = %q, want %q", out, want)
+	}
+}

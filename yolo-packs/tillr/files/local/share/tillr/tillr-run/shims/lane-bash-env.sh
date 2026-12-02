@@ -33,17 +33,39 @@ if [ -n "$__tillr_lane_dir" ] && [ -r "$__tillr_lane_dir/config.env" ]; then
 fi
 
 if [ -n "${TILLR_SHIM_BIN:-}" ]; then
-    case ":$PATH:" in
-        *":$TILLR_SHIM_BIN:"*) ;;
-        *)
-            if [ -n "${TILLR_TRIAGE_GUARD_BIN:-}" ] && [ "${PATH%%:*}" = "$TILLR_TRIAGE_GUARD_BIN" ]; then
-                PATH=$TILLR_TRIAGE_GUARD_BIN:$TILLR_SHIM_BIN${PATH#"$TILLR_TRIAGE_GUARD_BIN"}
-            else
-                PATH=$TILLR_SHIM_BIN${PATH:+:$PATH}
-            fi
-            export PATH
-            ;;
-    esac
+    __tillr_new_path=
+    __tillr_seen_self=0
+    __tillr_ifs=$IFS
+    IFS=:
+    case $- in *f*) __tillr_f=1 ;; *) __tillr_f=0; set -f ;; esac
+    for __tillr_d in $PATH; do
+        [ -n "$__tillr_d" ] || continue
+        case $__tillr_d in
+            "$TILLR_SHIM_BIN" | "$TILLR_SHIM_BIN"/)
+                if [ "$__tillr_seen_self" = 0 ]; then
+                    __tillr_seen_self=1
+                    __tillr_new_path=${__tillr_new_path:+$__tillr_new_path:}$__tillr_d
+                fi
+                continue
+                ;;
+        esac
+        if [ -f "$__tillr_d/../lib/shim-lib.sh" ] && [ -f "$__tillr_d/../config.env" ]; then
+            continue
+        fi
+        __tillr_new_path=${__tillr_new_path:+$__tillr_new_path:}$__tillr_d
+    done
+    [ "$__tillr_f" = 1 ] || set +f
+    IFS=$__tillr_ifs
+    if [ "$__tillr_seen_self" = 0 ]; then
+        if [ -n "${TILLR_TRIAGE_GUARD_BIN:-}" ] && [ "${__tillr_new_path%%:*}" = "$TILLR_TRIAGE_GUARD_BIN" ]; then
+            __tillr_new_path=$TILLR_TRIAGE_GUARD_BIN:$TILLR_SHIM_BIN${__tillr_new_path#"$TILLR_TRIAGE_GUARD_BIN"}
+        else
+            __tillr_new_path=$TILLR_SHIM_BIN${__tillr_new_path:+:$__tillr_new_path}
+        fi
+    fi
+    PATH=$__tillr_new_path
+    export PATH
+    unset __tillr_new_path __tillr_seen_self __tillr_ifs __tillr_f __tillr_d
 fi
 
 __tillr_lane_prev_seat=${TILLR_PREV_SEAT_BASH_ENV:-}
