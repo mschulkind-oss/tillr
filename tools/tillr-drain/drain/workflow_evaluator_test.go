@@ -13,6 +13,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-item/item"
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -562,4 +563,99 @@ func TestWorkflowEvaluatorSingleVerdictReader(t *testing.T) {
 		constRefs["definition_already_fixed.go"] != 1 {
 		t.Fatalf("evalOutputFile references = %v, want only judge.go (4), ended_item_lane.go (1) and definition_already_fixed.go (1)", constRefs)
 	}
+}
+
+func TestSettleAfterEndingCallFailureWithoutErrNoRows(t *testing.T) {
+	f, l, _ := workflowLoopFixture(t, "")
+	ctx := context.Background()
+	var wf Workflow
+	if err := json.Unmarshal([]byte(evaluatorWorkflow), &wf); err != nil {
+		t.Fatal(err)
+	}
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runID := "run-item-a-a5-n2"
+	lane := l.cfg.Lanes[0]
+	laneDir := l.laneDirPath(lane)
+	if err := os.MkdirAll(laneDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(RunDir(f.root, runID), 0755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(laneDir, BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(RunDir(f.root, runID), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneTarget(lane), "work.txt"), "work\n")
+	runGit(t, l.laneTarget(lane), "add", "work.txt")
+	runGit(t, l.laneTarget(lane), "commit", "-qm", "work commit")
+	head := runGit(t, l.laneTarget(lane), "rev-parse", "HEAD")
+
+	d := Decision{
+		ItemID:      "item-a",
+		LaneID:      lane,
+		Attempt:     5,
+		Workflow:    &wf,
+		NodeIndex:   1,
+		NodeBaseSHA: base,
+		Seat:        "build",
+		RunRequest: &run.Request{
+			RunID:   runID,
+			ItemID:  "item-a",
+			LaneID:  lane,
+			Backend: "worker",
+			Command: []string{"pi"},
+		},
+	}
+
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		payload, err := json.Marshal(map[string]any{
+			"run_id": runID,
+			"tool":   "land",
+			"error":  "There is no commit to offer: HEAD is still the staged base.",
+			"count":  1,
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Append(event.Event{
+			Kind:       run.EndingCallFailedKind,
+			ObjectType: "run",
+			ObjectID:   &runID,
+			At:         l.cfg.Now().UTC(),
+			Payload:    payload,
+		}); err != nil {
+			return err
+		}
+		return startNode(tx, d)
+	})
+
+	// attachWorkflowJudge must not return sql.ErrNoRows when the evaluator node_runs row is absent.
+	cand := Candidate{ItemID: "item-a", LaneID: lane, RunID: runID, BaseSHA: base, HeadSHA: head}
+	if err := l.attachWorkflowJudge(ctx, d, &cand); err != nil {
+		t.Fatalf("attachWorkflowJudge with missing evaluator node_runs row: %v", err)
+	}
+
+	// Settling the run after run.ending-call-failed must not return sql.ErrNoRows or record settle-failed.
+	code := 0
+	rec := run.Record{
+		RunID:    runID,
+		ItemID:   "item-a",
+		LaneID:   lane,
+		Backend:  "worker",
+		State:    run.StateExited,
+		ExitCode: &code,
+	}
+	outcome := l.settle(ctx, d, rec, "RESULT: done\n", base, "tick-1", l.cfg.Now().UTC(), &LoopResult{}, &PassTiming{}, nil, false)
+	if outcome.err != nil {
+		t.Fatalf("settle after run.ending-call-failed returned error: %v", outcome.err)
+	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var faults int
+		if err := r.QueryRow(`SELECT COUNT(*) FROM events WHERE kind=? AND json_extract(payload,'$.reason')=?`, itemFaultKind, ReasonSettleFailed).Scan(&faults); err != nil {
+			return err
+		}
+		if faults != 0 {
+			t.Fatalf("settle-failed faults = %d, want 0", faults)
+		}
+		return nil
+	})
 }

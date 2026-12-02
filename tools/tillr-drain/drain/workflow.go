@@ -1744,7 +1744,7 @@ func (l *Loop) settleJoinStage(ctx context.Context, d Decision, rec run.Record, 
 	var hasDesignConflict bool
 	var latestWF *Workflow
 	if err := l.readStore(ctx, func(r *store.Reader) error {
-		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, d.RunRequest.RunID).Scan(&outcome); err != nil {
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, d.RunRequest.RunID).Scan(&outcome); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		var cnt int

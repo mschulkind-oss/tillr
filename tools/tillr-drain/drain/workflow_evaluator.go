@@ -2,6 +2,7 @@ package drain
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -161,7 +162,7 @@ func (l *Loop) settleEvaluator(ctx context.Context, d Decision, rec run.Record, 
 	var refused bool
 	var nonQuotaPaused bool
 	e = db.ReadTx(ctx, func(r *store.Reader) error {
-		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, d.RunRequest.RunID).Scan(&outcome); err != nil {
+		if err := r.QueryRow(`SELECT outcome FROM node_runs WHERE run_id=?`, d.RunRequest.RunID).Scan(&outcome); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM events WHERE kind=? AND object_type='run' AND object_id=? AND json_extract(payload,'$.step') IN (?, ?))`, RefusalKind, d.RunRequest.RunID, RefusalVerifyNotDone, RefusalGate).Scan(&refused); err != nil {
@@ -273,7 +274,12 @@ func (l *Loop) attachWorkflowJudge(ctx context.Context, d Decision, c *Candidate
 		if err != nil {
 			return err
 		}
-		return r.QueryRow(`SELECT run_id, outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, source, id).Scan(&runID, &outcome)
+		err = r.QueryRow(`SELECT run_id, outcome FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, source, id).Scan(&runID, &outcome)
+		if errors.Is(err, sql.ErrNoRows) {
+			outcome = "skipped"
+			return nil
+		}
+		return err
 	})
 	if err != nil {
 		return err

@@ -128,6 +128,9 @@ func (l *Loop) completeGraphWithoutCommit(ctx context.Context, d Decision, c Can
 			}
 			var runID string
 			if err := tx.QueryRow(`SELECT run_id FROM node_runs WHERE item_id=? AND attempt=? AND node_id=?`, d.ItemID, source, n.NodeID).Scan(&runID); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("graph exit node differs from store: %s", n.NodeID)
+				}
 				return err
 			}
 			if seen[n.NodeID] || outcomes[n.NodeID] != n.Outcome || runID != n.RunID {
