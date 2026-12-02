@@ -114,6 +114,8 @@ function QueueRow({
   const hold = item.projected_state.hold ?? "";
   const place = item.place;
   const open = typeof item.open_criteria === "number" ? item.open_criteria : null;
+  const waitingTargets = (item.projected_state.waiting_on ?? []).map((w) => w.replace(/^item:/, ""));
+  const unblocksCount = item.unblocks_count ?? 0;
   return (
     <li>
       <button
@@ -142,6 +144,12 @@ function QueueRow({
           <span className="queue-row__state" data-hold={hold === "" ? undefined : hold}>
             {hold === "" ? stateLabel(state) : hold}
           </span>
+          {waitingTargets.length > 0 ? (
+            <span className="queue-row__split">waiting on {waitingTargets.join(", ")}</span>
+          ) : null}
+          {unblocksCount > 0 ? (
+            <span className="queue-row__split">unblocks {unblocksCount}</span>
+          ) : null}
         </span>
         {open === null ? null : (
           <span className="queue-row__count" title={`${open} open criteria`}>
@@ -183,12 +191,18 @@ export function QueueRail({
   const rows = items ?? [];
 
   const atStoreTotal = storeTotal ?? total;
+  const heldOutsideWork = snapshot?.counts?.held_outside_work_count ?? 0;
   const viewWord = view === "archive" ? "finished" : "queue";
   const otherWord = view === "archive" ? "queue" : "finished";
   return (
     <aside className="pane pane--rail" aria-label={view === "archive" ? "Archive" : "Queue"}>
       <div className="pane__head">
         <h2 className="pane__title">{view === "archive" ? "Archive" : "Queue"}</h2>
+        {heldOutsideWork > 0 ? (
+          <span className="chip" title="Worker outside-work reports held at the configured limit">
+            {heldOutsideWork} held-at-limit
+          </span>
+        ) : null}
         {/* Where finished work went, in one control. On the queue it is the way into the
          * archive; on the archive it is the way back (design §4.5). */}
         {onSelectView === undefined ? null : view === "archive" ? (

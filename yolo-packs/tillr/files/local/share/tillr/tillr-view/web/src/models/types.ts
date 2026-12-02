@@ -293,6 +293,7 @@ export interface ItemView {
   open_criteria?: number | null;
   split_progress?: string;
   split_part?: WhySplitPart;
+  unblocks_count?: number;
 }
 
 export interface PipelineStep {
@@ -480,6 +481,7 @@ export interface ServerCounts {
    * question count is unknown rather than drawing zero. */
   question_holds?: number;
   open_landing_calls?: number;
+  held_outside_work_count?: number;
 }
 
 /** One question Vantage's index reports, as the board's questions route answers it. */
@@ -1120,6 +1122,31 @@ export interface LeftUndoneEntry {
   answered_at?: string;
 }
 
+export interface OutsideWorkRecord {
+  followup_link_id: string;
+  source_item_id: string;
+  source_run_id: string;
+  origin_kind: string;
+  mode: "continue" | "block" | string;
+  block_reason?: string;
+  saved_ref?: string;
+  entry_seq: number;
+  title: string;
+  words: string;
+  criteria?: string[];
+  paths?: string[];
+  seat: string;
+  dedup_key?: string;
+  disposition: "filed" | "deduplicated" | "held-at-limit" | "dismissed" | string;
+  target_item_id?: string;
+  limit_scope?: string;
+  limit_value?: number;
+  decided_by?: string;
+  decided_reason?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ItemData {
   graph_attempts?: ItemGraphAttempt[];
   progress?: ProgressClaim[];
@@ -1131,6 +1158,8 @@ export interface ItemData {
   deferred_from?: DeferralOrigin;
   amendment_gaps?: AmendmentGap[];
   left_undone?: LeftUndoneEntry[];
+  followups?: OutsideWorkRecord[];
+  followup_origins?: OutsideWorkRecord[];
   idea?: { words: string; words_path: string; in_tree: boolean; outcomes?: { item_id: string; title: string; state: string }[] };
   graph_revisions?: GraphRevisionView[];
   usage?: UsageSum;
@@ -1262,6 +1291,8 @@ export interface RunData {
   timing?: RunTiming;
   /** The drain's own scheduling decisions about the run, oldest first. */
   schedule?: ScheduleEntry[];
+  outside_work?: OutsideWorkRecord[];
+  outside_work_summary?: string;
 }
 
 /** One figure of the wall-time split. `ms` is null when the run's records do not carry it:

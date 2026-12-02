@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr-run/extract"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
@@ -43,14 +44,16 @@ type landingOfferFinding struct {
 }
 
 type landingOffer struct {
-	CallID     string                      `json:"call_id"`
-	Tool       string                      `json:"tool,omitempty"`
-	Commit     string                      `json:"commit,omitempty"`
-	Base       string                      `json:"base"`
-	Obstacle   *landingOfferObstacle       `json:"obstacle,omitempty"`
-	Finding    *landingOfferFinding        `json:"finding,omitempty"`
-	LeftUndone []item.LeftUndoneEntryInput `json:"left_undone,omitempty"`
-	Transcript string                      `json:"transcript,omitempty"`
+	CallID      string                      `json:"call_id"`
+	Tool        string                      `json:"tool,omitempty"`
+	Commit      string                      `json:"commit,omitempty"`
+	Base        string                      `json:"base"`
+	Obstacle    *landingOfferObstacle       `json:"obstacle,omitempty"`
+	Finding     *landingOfferFinding        `json:"finding,omitempty"`
+	LeftUndone  []item.LeftUndoneEntryInput `json:"left_undone,omitempty"`
+	OutsideWork []item.OutsideWorkEntry     `json:"outside_work,omitempty"`
+	SurfaceWork *item.OutsideWorkEntry      `json:"surface_work,omitempty"`
+	Transcript  string                      `json:"transcript,omitempty"`
 }
 
 func (o landingOffer) toolName() string {
@@ -59,6 +62,8 @@ func (o landingOffer) toolName() string {
 		return "obstacle"
 	case "no_change":
 		return "no_change"
+	case "surface_work":
+		return "surface_work"
 	default:
 		return "land"
 	}
@@ -68,7 +73,11 @@ func (o landingOffer) equalOffer(other landingOffer) bool {
 	if o.CallID != other.CallID || o.toolName() != other.toolName() || o.Commit != other.Commit || o.Base != other.Base || o.Transcript != other.Transcript {
 		return false
 	}
-	return reflect.DeepEqual(o.Obstacle, other.Obstacle) && reflect.DeepEqual(o.Finding, other.Finding) && reflect.DeepEqual(o.LeftUndone, other.LeftUndone)
+	return reflect.DeepEqual(o.Obstacle, other.Obstacle) &&
+		reflect.DeepEqual(o.Finding, other.Finding) &&
+		reflect.DeepEqual(o.LeftUndone, other.LeftUndone) &&
+		reflect.DeepEqual(o.OutsideWork, other.OutsideWork) &&
+		reflect.DeepEqual(o.SurfaceWork, other.SurfaceWork)
 }
 
 type landingCall struct {
@@ -112,6 +121,12 @@ type landingAnswer struct {
 	// and the trunk commit the candidate must be reconciled with.
 	ConflictPaths []string `json:"conflict_paths,omitempty"`
 	TrunkBefore   string   `json:"trunk_before,omitempty"`
+	// Surface-work response fields when Kind == "surfaced".
+	Mode           string `json:"mode,omitempty"`
+	Disposition    string `json:"disposition,omitempty"`
+	TargetItemID   string `json:"target_item_id,omitempty"`
+	FollowupLinkID string `json:"followup_link_id,omitempty"`
+	MatchedBy      string `json:"matched_by,omitempty"`
 }
 
 // The event stream is the call record. The existence check and append share the
@@ -223,6 +238,13 @@ func (l *Loop) intakeLandingOffer(ctx context.Context, d Decision, rec run.Recor
 		if offer.Finding == nil || strings.TrimSpace(offer.Finding.Cause) == "" || strings.TrimSpace(offer.Finding.Evidence) == "" || strings.TrimSpace(offer.Finding.WhyNoChange) == "" {
 			return landingOfferAbsent, Externalf("no_change call for %s is missing required finding fields", rec.RunID)
 		}
+	case "surface_work":
+		if offer.Commit != "" {
+			return landingOfferAbsent, Externalf("surface_work call for %s must not name a commit", rec.RunID)
+		}
+		if offer.SurfaceWork == nil || strings.TrimSpace(offer.SurfaceWork.Title) == "" {
+			return landingOfferAbsent, Externalf("surface_work call for %s is missing its surface_work payload", rec.RunID)
+		}
 	default:
 		if offer.Commit == "" {
 			return landingOfferAbsent, Externalf("landing offer for %s is missing its commit", rec.RunID)
@@ -331,6 +353,17 @@ func (l *Loop) validateLandingOffer(ctx context.Context, d Decision, rec run.Rec
 		}
 		if strings.TrimSpace(dirty) != "" {
 			return landingCall{}, Externalf("no_change call for %s requires a clean worktree", rec.RunID)
+		}
+	case "surface_work":
+		if offer.Commit != "" {
+			return landingCall{}, Externalf("surface_work call for %s must not name a commit", rec.RunID)
+		}
+		if offer.Base != base {
+			return landingCall{}, Externalf("surface_work call for %s does not match its staged base", rec.RunID)
+		}
+		entry := *offer.SurfaceWork
+		if err := item.ValidateOutsideWorkEntry(&entry, item.OutsideWorkModeContinue); err != nil {
+			return landingCall{}, Externalf("surface_work call for %s is invalid: %v", rec.RunID, err)
 		}
 	default:
 		if offer.Commit != head || offer.Base != base || head == base || head == settledBase ||
@@ -473,6 +506,276 @@ func (l *Loop) offeredLeftUndone(ctx context.Context, runID string) ([]item.Left
 		return nil, nil
 	}
 	return call.LeftUndone, nil
+}
+
+func (l *Loop) offeredOutsideWork(ctx context.Context, runID string) ([]item.OutsideWorkEntry, error) {
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	var raw []byte
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT payload FROM events WHERE kind=? AND object_type='call' AND json_extract(payload,'$.run_id')=? AND COALESCE(json_extract(payload,'$.tool'),'') IN ('land','no_change','') ORDER BY seq DESC LIMIT 1`,
+			callOffered, runID,
+		).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var call landingCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return nil, err
+	}
+	return call.OutsideWork, nil
+}
+
+func (l *Loop) offeredSurfaceWork(ctx context.Context, runID string) (landingCall, bool, error) {
+	db, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return landingCall{}, false, err
+	}
+	defer db.Close()
+	var raw []byte
+	err = db.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(
+			`SELECT o.payload FROM events o
+			 WHERE o.kind=? AND o.object_type='call' AND json_extract(o.payload,'$.run_id')=? AND json_extract(o.payload,'$.tool')='surface_work'
+			   AND NOT EXISTS (SELECT 1 FROM events e WHERE e.object_type='call' AND e.object_id=o.object_id AND e.kind IN (?,?))
+			 ORDER BY o.seq DESC LIMIT 1`,
+			callOffered, runID, callAnswered, callClosed,
+		).Scan(&raw)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return landingCall{}, false, nil
+	}
+	if err != nil {
+		return landingCall{}, false, err
+	}
+	var call landingCall
+	if err := json.Unmarshal(raw, &call); err != nil {
+		return landingCall{}, false, err
+	}
+	if call.Tool != "surface_work" || call.SurfaceWork == nil {
+		return landingCall{}, false, nil
+	}
+	return call, true, nil
+}
+
+func (l *Loop) answerSurfaceWorkCall(ctx context.Context, call landingCall, ans landingAnswer) error {
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	at := l.cfg.Now().UTC()
+	return db.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callAnswered, call.CallID, ans, at)
+	})
+}
+
+func (l *Loop) closeSurfaceWorkCall(ctx context.Context, callID, reason string) error {
+	db, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	at := l.cfg.Now().UTC()
+	return db.WriteTx(ctx, func(tx *store.Tx) error {
+		return appendLandingCallEvent(tx, callClosed, callID, landingCallClose{Reason: reason}, at)
+	})
+}
+
+func (l *Loop) stageSurfaceWorkAnswer(lane, runID string, call landingCall, ans landingAnswer) error {
+	dir := run.DurableDir(l.laneDirPath(lane), runID)
+	if err := writeLandingArtifact(dir, landingAnswerFile, ans); err != nil {
+		return err
+	}
+	if call.Transcript != "" {
+		if err := os.WriteFile(filepath.Join(dir, "landing-transcript"), []byte(call.Transcript+"\n"), 0600); err != nil {
+			return err
+		}
+	}
+	_ = os.Remove(filepath.Join(dir, landingOfferFile))
+	_ = os.Remove(filepath.Join(RunDir(l.cfg.Root, runID), landingOfferFile))
+	return nil
+}
+
+func (l *Loop) settleSurfaceWorkOffer(
+	ctx context.Context,
+	decision Decision,
+	request run.Request,
+	record run.Record,
+	lane, worktree, mainSHA, tick string,
+	at time.Time,
+	result *LoopResult,
+	timing *PassTiming,
+	watched []string,
+	deferJudge bool,
+	swCall landingCall,
+) laneOutcome {
+	entry := *swCall.SurfaceWork
+	if entry.Mode == item.OutsideWorkModeBlock {
+		settlement, err := l.settleSurfaceBlock(ctx, request.ItemID, request.RunID, entry)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		if settlement.Refused {
+			ans := landingAnswer{
+				CallID: swCall.CallID,
+				Kind:   "refused",
+				Mode:   item.OutsideWorkModeBlock,
+				Text:   settlement.RefusalDetail,
+			}
+			if err := l.answerSurfaceWorkCall(ctx, swCall, ans); err != nil {
+				return laneOutcome{err: err}
+			}
+			if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
+				return laneOutcome{err: err}
+			}
+			contReq := request
+			contReq.SessionTurn = true
+			resumed, resumedLog, stop, err := l.runContinuation(ctx, lane, contReq, worktree, record, tick, at, result, watched, "surface_work refused")
+			if err != nil || stop != "" {
+				return laneOutcome{err: err, stop: stop}
+			}
+			if resumed.RunID == "" {
+				return laneOutcome{}
+			}
+			return l.settle(ctx, decision, resumed, resumedLog, mainSHA, tick, at, result, timing, watched, deferJudge)
+		}
+		reasonTarget := settlement.TargetItemID
+		if reasonTarget == "" {
+			reasonTarget = settlement.Result.FollowupLinkID
+		}
+		saved, err := l.saveEndedItemWork(ctx, lane, request.RunID, request.ItemID, StateBlocked, "surfaced blocker "+reasonTarget)
+		if err != nil {
+			return laneOutcome{err: err}
+		}
+		if saved && settlement.Result.FollowupLinkID != "" {
+			if err := l.recordOutsideWorkSavedRef(ctx, settlement.Result.FollowupLinkID, "refs/tillr/ended/"+request.RunID); err != nil {
+				return laneOutcome{err: err}
+			}
+		}
+		if err := l.closeSurfaceWorkCall(ctx, swCall.CallID, "parked-on-blocker"); err != nil {
+			return laneOutcome{err: err}
+		}
+		_ = os.Remove(filepath.Join(run.DurableDir(l.laneDirPath(lane), request.RunID), landingOfferFile))
+		_ = os.Remove(filepath.Join(RunDir(l.cfg.Root, request.RunID), landingOfferFile))
+		l.reportf("loop: %s %s\n", request.RunID, formatOutsideWorkSummary(item.OutsideWorkResult{}, 1))
+		return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "parked on surfaced blocker "+reasonTarget)}
+	}
+
+	res, err := l.settleOutsideWorkContinue(ctx, request.ItemID, request.RunID, []item.OutsideWorkEntry{entry})
+	if err != nil {
+		return laneOutcome{err: err}
+	}
+	l.reportf("loop: %s %s\n", request.RunID, formatOutsideWorkSummary(res, 0))
+	var r item.OutsideWorkEntryResult
+	if len(res.Results) > 0 {
+		r = res.Results[0]
+	}
+	text := fmt.Sprintf("outside-work recorded (%s): followup_link_id=%s", r.Disposition, r.FollowupLinkID)
+	if r.TargetItemID != "" {
+		text = fmt.Sprintf("outside-work recorded (%s): target_item_id=%s followup_link_id=%s", r.Disposition, r.TargetItemID, r.FollowupLinkID)
+	}
+	ans := landingAnswer{
+		CallID:         swCall.CallID,
+		Kind:           "surfaced",
+		Mode:           item.OutsideWorkModeContinue,
+		Disposition:    r.Disposition,
+		TargetItemID:   r.TargetItemID,
+		FollowupLinkID: r.FollowupLinkID,
+		MatchedBy:      r.MatchedBy,
+		Text:           text,
+	}
+	if err := l.answerSurfaceWorkCall(ctx, swCall, ans); err != nil {
+		return laneOutcome{err: err}
+	}
+	if err := l.stageSurfaceWorkAnswer(lane, request.RunID, swCall, ans); err != nil {
+		return laneOutcome{err: err}
+	}
+	contReq := request
+	contReq.SessionTurn = true
+	resumed, resumedLog, stop, err := l.runContinuation(ctx, lane, contReq, worktree, record, tick, at, result, watched, "surface_work continue")
+	if err != nil || stop != "" {
+		return laneOutcome{err: err, stop: stop}
+	}
+	if resumed.RunID == "" {
+		return laneOutcome{}
+	}
+	return l.settle(ctx, decision, resumed, resumedLog, mainSHA, tick, at, result, timing, watched, deferJudge)
+}
+
+func (l *Loop) settleOfferedOutsideWork(ctx context.Context, itemID, runID string) error {
+	entries, err := l.offeredOutsideWork(ctx, runID)
+	if err != nil || len(entries) == 0 {
+		return err
+	}
+	res, err := l.settleOutsideWorkContinue(ctx, itemID, runID, entries)
+	if err != nil {
+		return err
+	}
+	l.reportf("loop: %s %s\n", runID, formatOutsideWorkSummary(res, 0))
+	return nil
+}
+
+func (l *Loop) settleFooterOutsideWork(ctx context.Context, itemID, runID, log string) error {
+	ow := extract.ExtractOutsideWork(log)
+	if ow.Malformed != "" {
+		return l.recordOutsideWorkMalformed(ctx, itemID, runID, ow.Malformed, ow.RawExcerpt)
+	}
+	if !ow.Found || len(ow.Entries) == 0 {
+		return nil
+	}
+	res, err := l.settleOutsideWorkContinue(ctx, itemID, runID, outsideWorkEntriesFromExtract(ow.Entries))
+	if err != nil {
+		return err
+	}
+	l.reportf("loop: %s %s\n", runID, formatOutsideWorkSummary(res, 0))
+	return nil
+}
+
+func (l *Loop) trySettleFooterSurfaceBlock(ctx context.Context, request run.Request, lane, log string) (laneOutcome, bool) {
+	sb := extract.ExtractSurfaceBlock(log)
+	if sb.Malformed != "" {
+		_ = l.recordOutsideWorkMalformed(ctx, request.ItemID, request.RunID, sb.Malformed, sb.RawExcerpt)
+		return laneOutcome{}, false
+	}
+	if !sb.Found || sb.Entry == nil {
+		return laneOutcome{}, false
+	}
+	entries := outsideWorkEntriesFromExtract([]extract.OutsideWorkEntry{*sb.Entry})
+	return l.settleFooterSurfaceBlock(ctx, request, lane, entries[0])
+}
+
+func (l *Loop) settleFooterSurfaceBlock(ctx context.Context, request run.Request, lane string, entry item.OutsideWorkEntry) (laneOutcome, bool) {
+	settlement, err := l.settleSurfaceBlock(ctx, request.ItemID, request.RunID, entry)
+	if err != nil {
+		return laneOutcome{err: err}, true
+	}
+	if settlement.Refused {
+		return laneOutcome{}, false
+	}
+	reasonTarget := settlement.TargetItemID
+	if reasonTarget == "" {
+		reasonTarget = settlement.Result.FollowupLinkID
+	}
+	saved, err := l.saveEndedItemWork(ctx, lane, request.RunID, request.ItemID, StateBlocked, "surfaced blocker "+reasonTarget)
+	if err != nil {
+		return laneOutcome{err: err}, true
+	}
+	if saved && settlement.Result.FollowupLinkID != "" {
+		if err := l.recordOutsideWorkSavedRef(ctx, settlement.Result.FollowupLinkID, "refs/tillr/ended/"+request.RunID); err != nil {
+			return laneOutcome{err: err}, true
+		}
+	}
+	l.reportf("loop: %s %s\n", request.RunID, formatOutsideWorkSummary(item.OutsideWorkResult{}, 1))
+	return laneOutcome{stop: l.abandon(ctx, lane, request.RunID, l.headOf(ctx, lane), "parked on surfaced blocker "+reasonTarget)}, true
 }
 
 const (

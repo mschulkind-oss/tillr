@@ -16,9 +16,11 @@ import (
 )
 
 type runFaceOutput struct {
-	Run      runDetail       `json:"run"`
-	Timing   runTiming       `json:"timing"`
-	Schedule []scheduleEntry `json:"schedule"`
+	Run                runDetail         `json:"run"`
+	Timing             runTiming         `json:"timing"`
+	Schedule           []scheduleEntry   `json:"schedule"`
+	OutsideWork        []outsideWorkView `json:"outside_work,omitempty"`
+	OutsideWorkSummary string            `json:"outside_work_summary,omitempty"`
 }
 
 func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
@@ -81,6 +83,10 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 		if err != nil {
 			return err
 		}
+		owRecords, owSummary, err := readRunOutsideWork(r, run.RunID)
+		if err != nil {
+			return err
+		}
 		result = runFaceOutput{
 			Run: runDetail{
 				RunID:       run.RunID,
@@ -97,8 +103,10 @@ func runFace(args []string, stdout io.Writer) (record.Envelope, int) {
 				UsageTokens: run.UsageTokens,
 				CostUSD:     run.CostUSD,
 			},
-			Timing:   computeRunTiming(run, usage, *laneRoot, *loopDir, now),
-			Schedule: schedule,
+			Timing:             computeRunTiming(run, usage, *laneRoot, *loopDir, now),
+			Schedule:           schedule,
+			OutsideWork:        owRecords,
+			OutsideWorkSummary: owSummary,
 		}
 		return nil
 	})
@@ -184,6 +192,27 @@ func printRunFace(w io.Writer, out runFaceOutput) error {
 		}
 		if _, err := fmt.Fprintf(w, "  %s  [%s] %s\n", stamp, entry.Category, entry.Summary); err != nil {
 			return err
+		}
+	}
+	if out.OutsideWorkSummary != "" || len(out.OutsideWork) > 0 {
+		if _, err := fmt.Fprintf(w, "\nOUTSIDE WORK\n  %s\n", out.OutsideWorkSummary); err != nil {
+			return err
+		}
+		for _, ow := range out.OutsideWork {
+			line := fmt.Sprintf("  %s  mode=%s  disposition=%s", ow.FollowupLinkID, ow.Mode, ow.Disposition)
+			if ow.TargetItemID != "" {
+				if ow.Mode == "block" {
+					line += fmt.Sprintf("  parked_on=%s", ow.TargetItemID)
+				} else {
+					line += fmt.Sprintf("  target=%s", ow.TargetItemID)
+				}
+			}
+			if ow.SavedRef != "" {
+				line += fmt.Sprintf("  saved_ref=%s", ow.SavedRef)
+			}
+			if _, err := fmt.Fprintln(w, line); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

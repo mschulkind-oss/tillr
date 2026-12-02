@@ -328,7 +328,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 			if wait, _, werr := item.ReadWaitingOn(tx.Reader(), id); werr == nil && wait != nil {
 				if blockerID, ok := strings.CutPrefix(wait.Waiter, "item:"); ok && blockerID != "" {
 					if landedID, berr := item.LandedBlocker(tx.Reader(), wait); berr == nil && landedID != "" {
-						if testFixHeldWait(*wait) || defectHeldWait(*wait) || pendingCandidates[id] != nil {
+						if testFixHeldWait(*wait) || defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) || pendingCandidates[id] != nil {
 							sha, _ := landedBlockerSHA(tx.Reader(), landedID)
 							landedFixes = append(landedFixes, landedTestFix{blockerID: landedID, sha: sha})
 						}
@@ -340,7 +340,7 @@ func (l *Loop) releaseTrunkAcquittals(ctx context.Context) error {
 					} else if (defectHeldWait(*wait) || trunkAcquittedWait(*wait)) && pendingCandidates[id] != nil {
 						landedFixes = append(landedFixes, landedTestFix{blockerID: blockerID})
 					}
-					if defectHeldWait(*wait) {
+					if defectHeldWait(*wait) || surfacedBlockerHeldWait(*wait) {
 						if _, delErr := tx.Exec(`DELETE FROM item_edges WHERE item_id = ? AND blocked_by = ? AND kind = ?`, id, blockerID, item.EdgeKindBlockedBy); delErr != nil {
 							return delErr
 						}

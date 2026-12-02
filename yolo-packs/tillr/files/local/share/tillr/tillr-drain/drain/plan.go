@@ -2256,7 +2256,7 @@ func namedWaitHold(def definition.Definition, hold obstacles.Hold, id string, wa
 			d.Reason, d.DeferredBy = ReasonTrunkBroken, dep
 		} else if IsDefectItem(dep) {
 			d.Reason, d.DeferredBy = ReasonToolingDefect, dep
-		} else if testFixHeldWait(wait) {
+		} else if testFixHeldWait(wait) || surfacedBlockerHeldWait(wait) {
 			d.Reason, d.DeferredBy = ReasonBlocked, dep
 		}
 	}

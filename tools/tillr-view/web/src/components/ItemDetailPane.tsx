@@ -121,7 +121,16 @@ function WhyBlocked({
       {why ? <p className="blocked-reason__why">{why}</p> : null}
       {waitingOn.length > 0 ? (
         <p className="blocked-reason__why">
-          waiting on {waitingOn.join(", ")}
+          waiting on{" "}
+          {waitingOn.map((w, idx) => {
+            const itemTarget = w.startsWith("item:") ? w.slice("item:".length) : "";
+            return (
+              <span key={w}>
+                {idx > 0 ? ", " : null}
+                {itemTarget ? <a href={`/items/${encodeURIComponent(itemTarget)}`}>{itemTarget}</a> : w}
+              </span>
+            );
+          })}
         </p>
       ) : null}
       {blockedBy.length > 0 ? (
@@ -710,6 +719,49 @@ export function ItemDetailPane({
                   ))}
                 </ul>
               ) : null}
+            </section>
+          ) : null}
+          {item.followups?.length ? (
+            <section className="section" aria-label="Outside-work follow-ups">
+              <div className="section__head">
+                <h2 className="section__title">Outside-work follow-ups</h2>
+                <span className="section__note chip">{item.followups.length}</span>
+              </div>
+              <ul>
+                {item.followups.map((f) => (
+                  <li key={f.followup_link_id}>
+                    <code>{f.followup_link_id}</code> · <strong>{f.mode}</strong> · {f.disposition}
+                    {f.target_item_id ? (
+                      <>
+                        {" → "}
+                        <a href={`/items/${encodeURIComponent(f.target_item_id)}`}>{f.target_item_id}</a>
+                      </>
+                    ) : null}
+                    {f.limit_scope ? <> ({f.limit_scope})</> : null}
+                    {f.title ? <> — {f.title}</> : null}
+                    {f.block_reason ? <> · reason: {f.block_reason}</> : null}
+                    {f.saved_ref ? <> · snapshot: <code>{f.saved_ref}</code></> : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {item.followup_origins?.length ? (
+            <section className="section" aria-label="Outside-work origins">
+              <div className="section__head">
+                <h2 className="section__title">Outside-work origins</h2>
+                <span className="section__note chip">{item.followup_origins.length}</span>
+              </div>
+              <ul>
+                {item.followup_origins.map((o) => (
+                  <li key={o.followup_link_id}>
+                    from <a href={`/items/${encodeURIComponent(o.source_item_id)}`}>{o.source_item_id}</a>{" "}
+                    (<code>{o.source_run_id}</code>) · <strong>{o.mode}</strong> · {o.disposition}
+                    {o.block_reason ? <> · reason: {o.block_reason}</> : null}
+                    {o.saved_ref ? <> · snapshot: <code>{o.saved_ref}</code></> : null}
+                  </li>
+                ))}
+              </ul>
             </section>
           ) : null}
           {item?.comments && <CommentThreads data={item.comments} />}

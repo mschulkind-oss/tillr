@@ -1065,6 +1065,12 @@ func why(r *store.Reader, tick Pass, policy *Policy, questions QuestionSource, n
 			} else if waiting != nil && waiting.Waiter != "" {
 				row.Class, row.Mover, row.Why = "waits on work", waiting.Waiter, waiting.Reason
 				row.ClassSource = "store"
+				if surfacedBlockerHeldWait(*waiting) {
+					if depID, ok := strings.CutPrefix(waiting.Waiter, "item:"); ok && depID != "" {
+						row.Mover = depID
+						row.Why = waiting.Reason + " (waiting on " + depID + ")"
+					}
+				}
 				if !slices.Contains(row.WaitingOn, waiting.Waiter) {
 					row.WaitingOn = append(row.WaitingOn, waiting.Waiter)
 				}

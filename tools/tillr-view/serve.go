@@ -457,6 +457,7 @@ func (s *server) routes() http.Handler {
 	// (vantagecache.go), so an answer written there leaves the list on the next read rather
 	// than after a restart.
 	mux.HandleFunc("GET /api/v1/questions", s.vantage.prefetch(s.get(s.questionsPayload)))
+	mux.HandleFunc("GET /api/v1/outside-work", s.get(s.outsideWorkPayload))
 	mux.HandleFunc("GET /api/v1/designs", s.get(s.designsPayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}", s.get(s.runPayload))
 	mux.HandleFunc("GET /api/v1/runs/{id}/exchanges", s.get(s.exchangesPayload))
@@ -893,6 +894,7 @@ type itemView struct {
 	SplitPart       *whySplitPart        `json:"split_part,omitempty"`
 	DeferralSummary *deferralSummaryView `json:"deferral_summary,omitempty"`
 	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
+	UnblocksCount   int                  `json:"unblocks_count,omitempty"`
 }
 
 // snapshotData is the two-item drain view: every item projected, with its runs and the
@@ -929,6 +931,8 @@ type boardCounts struct {
 	// OpenLandingCalls is the landing calls still parked on the worker: offered and neither
 	// answered nor closed, including one landed with the proof pending.
 	OpenLandingCalls int `json:"open_landing_calls"`
+	// HeldOutsideWorkCount is the count of item_followups rows with disposition = 'held-at-limit'.
+	HeldOutsideWorkCount int `json:"held_outside_work_count,omitempty"`
 }
 
 // terminalItemStates are the states an item waits no longer on: an edge naming one of
@@ -1282,8 +1286,14 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		return nil, unreadable(err)
 	}
 	counts.OpenLandingCalls = openLandingCalls(allCalls)
+	heldOW, err := readHeldOutsideWorkCount(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	counts.HeldOutsideWorkCount = heldOW
 	places := itemPlaces(items)
 	states := itemStates(items)
+	unblocksCounts := unblocksCountsForItems(declared.Parsed, items, edgesByItem)
 	splitProgress, splitParts, err := splitSnapshotDecorations(r)
 	if err != nil {
 		return nil, unreadable(err)
@@ -1318,12 +1328,13 @@ func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loop
 		projected := ProjectItemStateFromPartition(part.Of(it.ItemID), it, enqueuedCandidate, active, waitingOn, holds[it.ItemID])
 		projectClosedBlockers(&projected, closedBlockersFor(it, edgesByItem[it.ItemID], states))
 		view := itemView{
-			BlockedBy:   blockers,
-			ItemID:      it.ItemID,
-			Title:       it.Title,
-			Place:       places[it.ItemID],
-			UpdatedAtMS: it.UpdatedAtMS,
-			Projected:   projected,
+			BlockedBy:     blockers,
+			ItemID:        it.ItemID,
+			Title:         it.Title,
+			Place:         places[it.ItemID],
+			UpdatedAtMS:   it.UpdatedAtMS,
+			Projected:     projected,
+			UnblocksCount: unblocksCounts[it.ItemID],
 		}
 		if costSeenItem {
 			view.CostUSD = &cost
@@ -1758,6 +1769,8 @@ type itemData struct {
 	DeferredFrom    *deferralOriginView  `json:"deferred_from,omitempty"`
 	AmendmentGaps   []amendmentGapView   `json:"amendment_gaps,omitempty"`
 	LeftUndone      []leftUndoneView     `json:"left_undone,omitempty"`
+	Followups       []outsideWorkView    `json:"followups,omitempty"`
+	FollowupOrigins []outsideWorkView    `json:"followup_origins,omitempty"`
 	// Questions, QuestionsSource, and QuestionsState are the read-through of the design
 	// document the item points at (status_store.go). Omitted when the item names no
 	// design document.
@@ -1901,6 +1914,10 @@ func (s *server) itemPayload(r *store.Reader, req *http.Request) (any, *apiFailu
 		return nil, unreadable(err)
 	}
 	out.ClosedBlockers, err = readClosedBlockers(r, id, it.Waiter)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.Followups, out.FollowupOrigins, err = readItemFollowups(r, id)
 	if err != nil {
 		return nil, unreadable(err)
 	}
@@ -2100,8 +2117,10 @@ type runData struct {
 	Schedule []scheduleEntry `json:"schedule"`
 	// ShimRefusals and ShimBypasses are the lane shims' records for this run, read through tillr-trace.
 	// They appear on Run Detail only, never on status or Home (OQ-LS4).
-	ShimRefusals []shimRecord `json:"shim_refusals"`
-	ShimBypasses []shimRecord `json:"shim_bypasses"`
+	ShimRefusals       []shimRecord      `json:"shim_refusals"`
+	ShimBypasses       []shimRecord      `json:"shim_bypasses"`
+	OutsideWork        []outsideWorkView `json:"outside_work,omitempty"`
+	OutsideWorkSummary string            `json:"outside_work_summary,omitempty"`
 }
 
 type runDetail struct {
@@ -2204,6 +2223,9 @@ func (s *server) runPayload(r *store.Reader, req *http.Request) (any, *apiFailur
 	out.Stages = s.stages(r, run)
 	out.Timing = computeRunTiming(run, out.Usage, s.obs.laneRoot, s.obs.loopDir, s.clock().UnixMilli())
 	if out.Schedule, err = readRunSchedule(r, run, s.obs.loopDir); err != nil {
+		return nil, unreadable(err)
+	}
+	if out.OutsideWork, out.OutsideWorkSummary, err = readRunOutsideWork(r, id); err != nil {
 		return nil, unreadable(err)
 	}
 	// One read of the run's artifacts answers the claims, the turn count and the stream
@@ -3172,4 +3194,191 @@ func readItemLeftUndone(r *store.Reader, itemID string) ([]leftUndoneView, error
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+type outsideWorkView struct {
+	FollowupLinkID string   `json:"followup_link_id"`
+	SourceItemID   string   `json:"source_item_id"`
+	SourceRunID    string   `json:"source_run_id"`
+	OriginKind     string   `json:"origin_kind"`
+	Mode           string   `json:"mode"`
+	BlockReason    string   `json:"block_reason,omitempty"`
+	SavedRef       string   `json:"saved_ref,omitempty"`
+	EntrySeq       int      `json:"entry_seq"`
+	Title          string   `json:"title"`
+	Words          string   `json:"words"`
+	Criteria       []string `json:"criteria,omitempty"`
+	Paths          []string `json:"paths,omitempty"`
+	Seat           string   `json:"seat"`
+	DedupKey       string   `json:"dedup_key,omitempty"`
+	Disposition    string   `json:"disposition"`
+	TargetItemID   string   `json:"target_item_id,omitempty"`
+	LimitScope     string   `json:"limit_scope,omitempty"`
+	LimitValue     int64    `json:"limit_value,omitempty"`
+	DecidedBy      string   `json:"decided_by,omitempty"`
+	DecidedReason  string   `json:"decided_reason,omitempty"`
+	CreatedAt      string   `json:"created_at"`
+	UpdatedAt      string   `json:"updated_at"`
+}
+
+func itemFollowupsTableExists(r *store.Reader) (bool, error) {
+	var hasTable bool
+	if err := r.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='item_followups')`).Scan(&hasTable); err != nil {
+		return false, err
+	}
+	return hasTable, nil
+}
+
+func readHeldOutsideWorkCount(r *store.Reader) (int, error) {
+	ok, err := itemFollowupsTableExists(r)
+	if err != nil || !ok {
+		return 0, err
+	}
+	var count int
+	err = r.QueryRow(`SELECT count(*) FROM item_followups WHERE disposition = 'held-at-limit'`).Scan(&count)
+	return count, err
+}
+
+func listOutsideWork(r *store.Reader, disposition, mode, sourceItemID, targetItemID, sourceRunID string) ([]outsideWorkView, error) {
+	ok, err := itemFollowupsTableExists(r)
+	if err != nil || !ok {
+		return []outsideWorkView{}, err
+	}
+	var clauses []string
+	var args []any
+	if disposition != "" {
+		clauses = append(clauses, "disposition = ?")
+		args = append(args, disposition)
+	}
+	if mode != "" {
+		if mode != "continue" && mode != "block" {
+			return nil, fmt.Errorf("invalid outside-work mode %q", mode)
+		}
+		clauses = append(clauses, "mode = ?")
+		args = append(args, mode)
+	}
+	if sourceItemID != "" {
+		clauses = append(clauses, "source_item_id = ?")
+		args = append(args, sourceItemID)
+	}
+	if targetItemID != "" {
+		clauses = append(clauses, "target_item_id = ?")
+		args = append(args, targetItemID)
+	}
+	if sourceRunID != "" {
+		clauses = append(clauses, "source_run_id = ?")
+		args = append(args, sourceRunID)
+	}
+	query := `SELECT followup_link_id, source_item_id, source_run_id, origin_kind, mode, block_reason, saved_ref,
+		entry_seq, title, words, criteria_json, paths_json, seat, dedup_key, disposition,
+		COALESCE(target_item_id, ''), limit_scope, limit_value, decided_by, decided_reason,
+		created_at, updated_at
+		FROM item_followups`
+	if len(clauses) > 0 {
+		query += " WHERE " + strings.Join(clauses, " AND ")
+	}
+	query += " ORDER BY created_at, entry_seq, followup_link_id"
+	rows, err := r.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	records := []outsideWorkView{}
+	for rows.Next() {
+		var rec outsideWorkView
+		var words []byte
+		var criteriaRaw, pathsRaw string
+		if err := rows.Scan(
+			&rec.FollowupLinkID, &rec.SourceItemID, &rec.SourceRunID, &rec.OriginKind, &rec.Mode, &rec.BlockReason, &rec.SavedRef,
+			&rec.EntrySeq, &rec.Title, &words, &criteriaRaw, &pathsRaw, &rec.Seat, &rec.DedupKey, &rec.Disposition,
+			&rec.TargetItemID, &rec.LimitScope, &rec.LimitValue, &rec.DecidedBy, &rec.DecidedReason,
+			&rec.CreatedAt, &rec.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		rec.Words = string(words)
+		_ = json.Unmarshal([]byte(criteriaRaw), &rec.Criteria)
+		_ = json.Unmarshal([]byte(pathsRaw), &rec.Paths)
+		records = append(records, rec)
+	}
+	return records, rows.Err()
+}
+
+func readItemFollowups(r *store.Reader, itemID string) (followups, origins []outsideWorkView, err error) {
+	ok, err := itemFollowupsTableExists(r)
+	if err != nil || !ok {
+		return nil, nil, err
+	}
+	followups, err = listOutsideWork(r, "", "", itemID, "", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	origins, err = listOutsideWork(r, "", "", "", itemID, "")
+	if err != nil {
+		return nil, nil, err
+	}
+	return followups, origins, nil
+}
+
+func readRunOutsideWork(r *store.Reader, runID string) ([]outsideWorkView, string, error) {
+	records, err := listOutsideWork(r, "", "", "", "", runID)
+	if err != nil || len(records) == 0 {
+		return nil, "", err
+	}
+	var filed, dedup, held, blocked int
+	for _, rec := range records {
+		switch rec.Disposition {
+		case "filed":
+			filed++
+		case "deduplicated":
+			dedup++
+		case "held-at-limit":
+			held++
+		}
+		if rec.Mode == "block" {
+			blocked++
+		}
+	}
+	summary := fmt.Sprintf("outside_work: %d filed, %d deduplicated, %d held-at-limit, %d blocked-self", filed, dedup, held, blocked)
+	return records, summary, nil
+}
+
+func unblocksCountsForItems(def definition.Definition, items []storeItem, edgesByItem map[string][]storeEdge) map[string]int {
+	counts := make(map[string]int)
+	for _, it := range items {
+		if def.IsFinished(it.State) || it.State == def.Closed || it.State == "abandoned" || it.State == "deleted" {
+			continue
+		}
+		seen := make(map[string]bool)
+		for _, e := range edgesByItem[it.ItemID] {
+			if e.BlockedBy != "" && !seen[e.BlockedBy] {
+				seen[e.BlockedBy] = true
+				counts[e.BlockedBy]++
+			}
+		}
+		if dep, ok := strings.CutPrefix(it.Waiter, "item:"); ok && dep != "" && !seen[dep] {
+			counts[dep]++
+		}
+	}
+	return counts
+}
+
+func (s *server) outsideWorkPayload(r *store.Reader, req *http.Request) (any, *apiFailure) {
+	ok, err := itemFollowupsTableExists(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	if !ok {
+		return map[string]any{"records": []outsideWorkView{}, "held_count": 0}, nil
+	}
+	q := req.URL.Query()
+	records, err := listOutsideWork(r, q.Get("disposition"), q.Get("mode"), q.Get("source_item_id"), q.Get("target_item_id"), "")
+	if err != nil {
+		return nil, failure(codeBadQuery, "%v", err)
+	}
+	heldCount, err := readHeldOutsideWorkCount(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	return map[string]any{"records": records, "held_count": heldCount}, nil
 }

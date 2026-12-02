@@ -3622,6 +3622,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	recoveredOwnerQuestion := false
 	var offeredFinding *landingOfferFinding
 	if offered {
+		if swCall, isSW, swErr := l.offeredSurfaceWork(ctx, request.RunID); swErr != nil {
+			return laneOutcome{err: swErr}
+		} else if isSW {
+			return l.settleSurfaceWorkOffer(ctx, decision, request, record, lane, worktree, mainSHA, tick, at, result, timing, watched, deferJudge, swCall)
+		}
 		if obs, isObstacle, obsErr := l.offeredObstacle(ctx, request.RunID); obsErr != nil {
 			return laneOutcome{err: obsErr}
 		} else if isObstacle {
@@ -3654,6 +3659,14 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 			endingNote = missingOutputDetail(luErr.Error())
 		} else if found {
 			leftUndone = lu
+		}
+		if owErr := l.settleFooterOutsideWork(ctx, request.ItemID, request.RunID, log); owErr != nil {
+			return laneOutcome{err: owErr}
+		}
+	}
+	if offered && footer != "blocked" {
+		if owErr := l.settleOfferedOutsideWork(ctx, request.ItemID, request.RunID); owErr != nil {
+			return laneOutcome{err: owErr}
 		}
 	}
 	if footer == "no_change" && l.allowsNoChangeDecision(decision) {
@@ -3689,6 +3702,11 @@ func (l *Loop) settle(ctx context.Context, decision Decision, record run.Record,
 	}
 	contract := !offered && workerContract(decision, request) && !recoveredOwnerQuestion && endingNote == ""
 	if contract {
+		if (footer == "blocked" || footer == "trunk-broken") && parseObstacle(log).Kind == "" {
+			if outcome, handled := l.trySettleFooterSurfaceBlock(ctx, request, lane, log); handled {
+				return outcome
+			}
+		}
 		if problem := workerEndingProblem(log); problem != "" {
 			endingNote = missingOutputDetail(problem)
 		} else if parseObstacle(log).Kind == ObstacleSeat && !l.laneAttempted(ctx, lane, mainSHA) {

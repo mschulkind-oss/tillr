@@ -1,0 +1,247 @@
+package outsidework
+
+import (
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/mschulkind-oss/tillr-item/item"
+	"github.com/mschulkind-oss/tillr/record"
+	"github.com/mschulkind-oss/tillr/settings"
+	"github.com/mschulkind-oss/tillr/store"
+)
+
+func setupOutsideWorkStore(t *testing.T, itemIDs ...string) (string, time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "state.db")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		for _, id := range itemIDs {
+			payload, err := json.Marshal(map[string]any{
+				"item_id":       id,
+				"title":         "Title for " + id,
+				"state":         "in-queue",
+				"seat":          "build",
+				"workflow":      item.SingleWorkerWorkflow,
+				"allowed_paths": []string{},
+				"blocked_by":    []string{},
+				"criteria":      []map[string]string{{"criterion_id": "c1", "text": "Criterion one"}},
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := item.Apply(ctx, tx, record.Envelope{
+				Kind:      item.RecordKind,
+				ID:        id,
+				CreatedAt: now,
+				Payload:   payload,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed items: %v", err)
+	}
+	return dbPath, now
+}
+
+func TestOutsideWorkSettingsForStoreAndRuntimeOverride(t *testing.T) {
+	ctx := context.Background()
+	dbPath, _ := setupOutsideWorkStore(t, "item-a")
+
+	base := settings.OutsideWorkSettings{
+		MaxPerRun:             2,
+		MaxPerRunSet:          true,
+		MaxOpen:               5,
+		MaxOpenSet:            true,
+		MaxBlockChainDepth:    3,
+		MaxBlockChainDepthSet: true,
+	}
+	got, err := SettingsForStore(ctx, dbPath, base)
+	if err != nil {
+		t.Fatalf("SettingsForStore(no table): %v", err)
+	}
+	if got.MaxPerRun != 2 || got.MaxOpen != 5 || got.MaxBlockChainDepth != 3 {
+		t.Fatalf("got = %+v, want base settings", got)
+	}
+
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer s.Close()
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_runtime_config (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, source TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO drain_runtime_config(key, value_json, source, updated_at, updated_by) VALUES('outside_work', '{"max_per_run":7,"max_open":12,"max_block_chain_depth":4}', 'operator', 1000, 'owner')`)
+		return err
+	}); err != nil {
+		t.Fatalf("insert drain_runtime_config: %v", err)
+	}
+
+	got, err = SettingsForStore(ctx, dbPath, base)
+	if err != nil {
+		t.Fatalf("SettingsForStore(with override): %v", err)
+	}
+	if got.MaxPerRun != 7 || got.MaxOpen != 12 || got.MaxBlockChainDepth != 4 {
+		t.Fatalf("got = %+v, want overridden (7, 12, 4)", got)
+	}
+}
+
+func TestOutsideWorkConcurrentSettleContinueAndSavedRef(t *testing.T) {
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b")
+	cfg := settings.OutsideWorkSettings{
+		MaxPerRun:          3,
+		MaxOpen:            5,
+		MaxBlockChainDepth: 3,
+	}
+	entry := item.OutsideWorkEntry{
+		Title:    "Parser fails on trailing comment",
+		Words:    "Observed parser failure on multi-line block with trailing comment.",
+		CauseKey: "parser:trailing-comment",
+	}
+
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	results := make([]item.OutsideWorkResult, 2)
+	items := []string{"item-a", "item-b"}
+	runs := []string{"run-a-1", "run-b-1"}
+	for i := range items {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx], errs[idx] = SettleContinue(ctx, "", dbPath, items[idx], runs[idx], []item.OutsideWorkEntry{entry}, cfg, now)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("SettleContinue[%d]: %v", i, err)
+		}
+	}
+	filed := results[0].Filed + results[1].Filed
+	dedup := results[0].Deduplicated + results[1].Deduplicated
+	if filed != 1 || dedup != 1 {
+		t.Fatalf("filed=%d dedup=%d, want 1 and 1", filed, dedup)
+	}
+	if results[0].Results[0].TargetItemID != results[1].Results[0].TargetItemID {
+		t.Fatalf("targets differ: %q vs %q", results[0].Results[0].TargetItemID, results[1].Results[0].TargetItemID)
+	}
+
+	// Verify RecordSavedRef updates saved_ref on item_followups.
+	linkID := results[0].Results[0].FollowupLinkID
+	if err := RecordSavedRef(ctx, dbPath, linkID, "refs/tillr/ended/run-a-1", now); err != nil {
+		t.Fatalf("RecordSavedRef: %v", err)
+	}
+	s, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	defer s.Close()
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		recs, err := item.ListOutsideWork(r, item.OutsideWorkFilter{SourceItemID: "item-a"})
+		if err != nil {
+			return err
+		}
+		if len(recs) != 1 || recs[0].SavedRef != "refs/tillr/ended/run-a-1" {
+			t.Fatalf("recs = %+v, want saved_ref=refs/tillr/ended/run-a-1", recs)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ReadTx: %v", err)
+	}
+}
+
+func TestOutsideWorkCycleAndDepthGuards(t *testing.T) {
+	ctx := context.Background()
+	dbPath, now := setupOutsideWorkStore(t, "item-a", "item-b", "item-c")
+	cfg := settings.OutsideWorkSettings{
+		MaxPerRun:          5,
+		MaxOpen:            5,
+		MaxBlockChainDepth: 2,
+	}
+
+	// Wire item-c -> blocked_by item-a so self-blocking item-a on item-c creates a transitive cycle.
+	s, err := store.Open(ctx, dbPath, true)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	if err := s.WriteTx(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO item_edges(item_id, blocked_by, kind) VALUES('item-c', 'item-a', 'blocked_by')`)
+		return err
+	}); err != nil {
+		t.Fatalf("insert edge: %v", err)
+	}
+	s.Close()
+
+	res, err := SettleSurfaceBlock(ctx, "", dbPath, "item-a", "run-a-1", item.OutsideWorkEntry{
+		Title: "Title for item-c",
+		Words: "Needs item-c first.",
+	}, cfg, now)
+	if err != nil {
+		t.Fatalf("SettleSurfaceBlock(cycle): %v", err)
+	}
+	if !res.Refused || res.RefusalReason != "edge-cycle" {
+		t.Fatalf("res = %+v, want Refused with edge-cycle", res)
+	}
+
+	// Verify item-a remained in-queue (unparked).
+	sr, err := store.OpenRead(ctx, dbPath)
+	if err != nil {
+		t.Fatalf("store.OpenRead: %v", err)
+	}
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		var state string
+		if err := r.QueryRow(`SELECT state FROM items WHERE item_id='item-a'`).Scan(&state); err != nil {
+			return err
+		}
+		if state != "in-queue" {
+			t.Fatalf("item-a state = %q, want in-queue after refused cycle", state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("ReadTx: %v", err)
+	}
+	sr.Close()
+
+	// Chain depth test with max_block_chain_depth = 2:
+	// item-a self-blocks on item-b (depth 1: ok)
+	resAB, err := SettleSurfaceBlock(ctx, "", dbPath, "item-a", "run-a-2", item.OutsideWorkEntry{
+		Title: "Title for item-b",
+		Words: "Needs item-b.",
+	}, cfg, now)
+	if err != nil || resAB.Refused || resAB.TargetItemID != "item-b" {
+		t.Fatalf("SettleSurfaceBlock(A->B) = %+v, err=%v", resAB, err)
+	}
+	// item-b self-blocks on prereq-1 (depth 2: ok)
+	resBC, err := SettleSurfaceBlock(ctx, "", dbPath, "item-b", "run-b-1", item.OutsideWorkEntry{
+		Title: "Prereq 1",
+		Words: "Needs prereq 1.",
+	}, cfg, now)
+	if err != nil || resBC.Refused {
+		t.Fatalf("SettleSurfaceBlock(B->prereq1) = %+v, err=%v", resBC, err)
+	}
+	// prereq-1 self-blocks on prereq-2 (depth 3 > 2: refused)
+	resCD, err := SettleSurfaceBlock(ctx, "", dbPath, resBC.TargetItemID, "run-p-1", item.OutsideWorkEntry{
+		Title: "Prereq 2",
+		Words: "Needs prereq 2.",
+	}, cfg, now)
+	if err != nil {
+		t.Fatalf("SettleSurfaceBlock(depth 3): %v", err)
+	}
+	if !resCD.Refused || resCD.RefusalReason != "chain-depth-exceeded" {
+		t.Fatalf("SettleSurfaceBlock(depth 3) = %+v, want chain-depth-exceeded", resCD)
+	}
+}
