@@ -2861,6 +2861,8 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 					prevRun = decision.RepeatedCall.RunID
 				} else if decision.Returned != nil && decision.Returned.RunID != "" {
 					prevRun = decision.Returned.RunID
+				} else if decision.SupersedesRunID != "" {
+					prevRun = decision.SupersedesRunID
 				}
 			}
 			if p, pErr := l.preservedWorkForDecision(ctx, decision, prevRun); pErr != nil {
@@ -4553,7 +4555,15 @@ func (l *Loop) verifyStepOnce(ctx context.Context, prepared *Candidate, result *
 				return "", false, nil
 			}
 		}
-		changed, err := l.definitionChanged(ctx, worker, ref)
+		defCand := worker
+		if candidate.BlockConflict == nil && l.cfg.Store != "" {
+			if conflict, ok, cErr := l.conflictForItem(ctx, candidate.ItemID); cErr != nil {
+				return "", false, cErr
+			} else if ok && conflict.DesignBranchHeadSHA != "" {
+				defCand.BaseSHA = conflict.DesignBranchHeadSHA
+			}
+		}
+		changed, err := l.definitionChanged(ctx, defCand, ref)
 		if err != nil {
 			return "", false, err
 		}

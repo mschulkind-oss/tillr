@@ -200,6 +200,9 @@ func TestCommandStepRefusalHoldsItemAndNeverEndsLoop(t *testing.T) {
 			t.Fatal(err)
 		}
 		d2.Workflow = &wf
+		if err := os.MkdirAll(RunDir(f.root, d2.RunRequest.RunID), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := l.advanceNode(ctx, d2, d2.NodeBaseSHA, ""); err != nil {
 			t.Fatal(err)
 		}

@@ -66,6 +66,7 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f, l := passFixture(t, "item-a", "item-b", "item-c")
+			l.cfg.Stage = &itemContentStager{root: f.root, laneRoot: f.laneRoot}
 			steps := &schedulingSteps{t: t, fixture: f, wall: wall, blocked: make(chan struct{}), release: make(chan struct{}), third: make(chan struct{})}
 			l.cfg.Steps = steps
 			fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -81,7 +82,9 @@ func TestABlockedContinuationOrGateDoesNotHoldASiblingsNextItem(t *testing.T) {
 					t.Fatalf("dispatch %v / %v", ok, err)
 				}
 				dir := l.laneDirPath(d.LaneID)
+				seedRunRecordFiles(t, f.root, dir, d.RunRequest.RunID, "11111111-1111-4111-8111-111111111111", base)
 				writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+				writeForkFile(t, filepath.Join(dir, ItemFenceFile), "candidate.txt\n")
 				writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
 				state := run.StateExited
 				exit := 0

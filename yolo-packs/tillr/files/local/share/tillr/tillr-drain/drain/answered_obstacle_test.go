@@ -233,11 +233,6 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		if err != nil || !claimed {
 			t.Fatalf("claim first builder: %v %v", claimed, err)
 		}
-		settleReport(t, f, l, work1, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
-		c, ok := conflictOf(t, f, itemID)
-		if !ok || c.WaitingOn != "design" {
-			t.Fatalf("first obstacle: %+v", c)
-		}
 		laneDir := l.laneDirPath("lane-1")
 		if err := os.MkdirAll(laneDir, 0o700); err != nil {
 			t.Fatal(err)
@@ -247,6 +242,14 @@ func TestDesignAnswerReachesNewAndResumedBuilderBrief(t *testing.T) {
 		}
 		if err := os.WriteFile(filepath.Join(laneDir, BaseSHAFile), []byte(base+"\n"), 0o600); err != nil {
 			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(laneDir, FenceFile), []byte(""), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		settleReport(t, f, l, work1, "OBSTACLE: definition\nCRITERIA: c1\nEVIDENCE: API contract is unspecified\nRESULT: blocked")
+		c, ok := conflictOf(t, f, itemID)
+		if !ok || c.WaitingOn != "design" {
+			t.Fatalf("first obstacle: %+v", c)
 		}
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			return appendLandingCallEvent(tx, callOffered, "call-req-def", landingCall{
@@ -370,6 +373,7 @@ func TestLandedDesignRecordLogLineDoesNotSayItemLanded(t *testing.T) {
 		HeadSHA:       head,
 		BlockConflict: &c,
 	}
+	c.ObjectorHeadSHA = ""
 	var res LoopResult
 	stop, landed, err := l.Verify(ctx, cand, &res, nil)
 	if err != nil || stop != "" || !landed {

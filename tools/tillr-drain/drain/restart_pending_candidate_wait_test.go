@@ -270,8 +270,8 @@ func TestPendingRestartHoldsConflictedGatedCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Move trunk so conflictFix takes the moved-trunk conflict-repair path.
-	writeForkFile(t, filepath.Join(f.root, "conflict.txt"), "trunk-1\n")
-	runGit(t, f.root, "add", "conflict.txt")
+	writeForkFile(t, filepath.Join(f.root, "candidate.txt"), "trunk-1\n")
+	runGit(t, f.root, "add", "candidate.txt")
 	runGit(t, f.root, "commit", "-qm", "move trunk to conflict")
 
 	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
@@ -421,8 +421,8 @@ func TestConflictedCandidateNotRelandedWithoutRepairOrTrunkMove(t *testing.T) {
 	if err := appendJudgment(context.Background(), f.storePath, candidateGatedKind, "run", c.RunID, c, l.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
-	writeForkFile(t, filepath.Join(f.root, "conflict.txt"), "trunk-1\n")
-	runGit(t, f.root, "add", "conflict.txt")
+	writeForkFile(t, filepath.Join(f.root, "candidate.txt"), "trunk-1\n")
+	runGit(t, f.root, "add", "candidate.txt")
 	runGit(t, f.root, "commit", "-qm", "move trunk to conflict")
 
 	// Hold conflict-fix staging behind a binary roll (rollBlocksDispatch() == true)

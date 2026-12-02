@@ -104,7 +104,7 @@ fi
 exec "`+sibling(t, "run")+`" "$@"`)
 			cmd, out := startStopFixtureWithRun(t, f, 1, shortRun)
 			waitForFileOrExit(t, filepath.Join(markers, "resumed"), hangGuard, cmd, out.String)
-			if len(terminalRunRows(t, f.store)) != 1 {
+			if len(stopEventsOf(t, f.store, "run.finish")) != 1 {
 				t.Fatal("continuation test needs the previous terminal row")
 			}
 			stopFixture(t, f, cmd, out, end)

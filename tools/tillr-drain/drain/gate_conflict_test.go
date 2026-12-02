@@ -490,16 +490,22 @@ func TestTrunkSquashCheckRunsOneGitProcessPerCandidatePerTrunkMove(t *testing.T)
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) != 2 {
-		t.Fatalf("expected 2 git processes (1 per candidate per trunk move), got %d:\n%s", len(lines), raw)
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 git processes (effective-base + merge-tree per candidate per trunk move), got %d:\n%s", len(lines), raw)
 	}
+	var mergeTrees int
 	for _, line := range lines {
-		if !strings.Contains(line, "merge-tree --write-tree") {
+		if strings.Contains(line, "merge-tree --write-tree") {
+			mergeTrees++
+		} else if !strings.Contains(line, "show -s --format=%P") {
 			t.Fatalf("unexpected git command: %s", line)
 		}
 		if strings.Contains(line, "worktree") {
 			t.Fatalf("squash check must not touch worktrees: %s", line)
 		}
+	}
+	if mergeTrees != 2 {
+		t.Fatalf("expected 2 merge-tree processes, got %d:\n%s", mergeTrees, raw)
 	}
 	if ctx1.Err() == nil {
 		t.Fatal("conflicting candidate c1 gate was not canceled")

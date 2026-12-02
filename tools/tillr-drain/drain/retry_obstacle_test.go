@@ -72,7 +72,7 @@ func TestOperatorRetryRestoresObstacleCandidate(t *testing.T) {
 				}
 				return
 			}
-			available := state == "recorded head" || state == "legacy pin"
+			available := state == "recorded head"
 			if d.Action != ActionRetry || d.RetryCandidate == nil || d.RetryCandidate.Available != available {
 				t.Fatalf("retry: %+v candidate=%+v", d, d.RetryCandidate)
 			}

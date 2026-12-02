@@ -504,6 +504,13 @@ func (s *itemContentStager) Stage(_ context.Context, spec StageSpec) error {
 			return err
 		}
 	}
+	fenceBody := ""
+	if err := os.WriteFile(filepath.Join(laneDir, FenceFile), []byte(fenceBody), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(laneDir, ItemFenceFile), []byte(fenceBody), 0o644); err != nil {
+		return err
+	}
 	if spec.RunID != "" {
 		runDir := RunDir(s.root, spec.RunID)
 		if err := os.MkdirAll(runDir, 0o755); err != nil {

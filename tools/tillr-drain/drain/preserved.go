@@ -115,7 +115,7 @@ func (l *Loop) workflowPredecessorRun(ctx context.Context, d Decision) (string, 
 			return err
 		}
 		for _, n := range rows {
-			if n.RunID == "" || n.RunID == current {
+			if n.RunID == "" || n.RunID == current || n.Outcome == "" || n.Outcome == "running" || n.Outcome == "skipped" {
 				continue
 			}
 			latest = n.RunID

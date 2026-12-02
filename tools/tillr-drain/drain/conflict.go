@@ -452,7 +452,7 @@ func (l *Loop) conflictFix(ctx context.Context, candidate Candidate, landed Land
 	if err := l.handoffRepairWithStage(ctx, candidate, decision, base, heldFence, heldStage); err != nil {
 		return "", false, err
 	}
-	outcome := l.runLane(ctx, decision, base, candidate.TickID, l.cfg.Now().UTC(), result, timing, nil)
+	outcome := l.runLane(context.WithoutCancel(ctx), decision, base, candidate.TickID, l.cfg.Now().UTC(), result, timing, nil)
 	if outcome.err != nil {
 		return "", false, outcome.err
 	}

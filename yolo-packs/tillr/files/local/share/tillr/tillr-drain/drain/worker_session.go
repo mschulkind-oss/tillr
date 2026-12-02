@@ -468,7 +468,12 @@ func (l *Loop) retainedWorkerSession(ctx context.Context, runID string) (*Worker
 		}
 		session = p.WorkerSession
 		if session == nil {
-			return fmt.Errorf("refusal for %s has no worker_session", runID)
+			if p.Step == RefusalGate && p.DesignHeadSHA == "" {
+				if decision, found, err := l.startedDecision(ctx, runID); err != nil || !found || (decision.BlockConflict == nil && decision.DeskDocument == "") {
+					return fmt.Errorf("refusal for %s has no worker_session", runID)
+				}
+			}
+			return nil
 		}
 		if p.Step == RefusalGate && session.SessionID == "" {
 			// No resumable session is held on the lane; the refused candidate is pinned

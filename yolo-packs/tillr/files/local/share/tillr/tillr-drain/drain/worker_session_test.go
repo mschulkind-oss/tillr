@@ -37,6 +37,8 @@ func TestReturnedWorkerKeepsLaneAndSession(t *testing.T) {
 			writeForkFile(t, filepath.Join(dir, SessionIDFile), session+"\n")
 			writeForkFile(t, filepath.Join(dir, BaseSHAFile), base+"\n")
 			writeForkFile(t, filepath.Join(dir, ItemBaseSHAFile), base+"\n")
+			writeForkFile(t, filepath.Join(dir, FenceFile), "candidate.txt\n")
+			writeForkFile(t, filepath.Join(dir, ItemFenceFile), "candidate.txt\n")
 			target := l.laneTarget(lane)
 			writeForkFile(t, filepath.Join(target, "candidate.txt"), "first\n")
 			if cause != RefusalNoOp {

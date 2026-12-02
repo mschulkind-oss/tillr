@@ -14,6 +14,12 @@ A comment that rules on an open question is recorded by the answering protocol.
 A comment that only asks gets a reply and settles nothing.
 Never copy the thread into the document.
 
+Settlement accepts only two outcomes on a non-built, non-retired design:
+- Outcome 1 (questions remain open): keep >= 1 unanswered question directive (on the design or its #OQ-* depends-on), set `status: in-review` and `stage: DESIGN`, name the open question ID(s) in your reply summary, and state that nothing is built.
+  If a 🔒 question needs an out-of-scope investigation or tool defect fix, write /SCRATCH/needs_help.json with JSON fields: `kind` (`"investigation"` or `"defect"`), `question_id`, `title`, `prompt`, and optional `allowed_paths`.
+- Outcome 2 (zero open questions remain): resolve/compact all questions, set `status: accepted` and `stage: DECIDED`, and state in your reply summary that zero open questions remain, the design moved to planning, and the code is not built yet.
+  If a companion `<topic>-plan.md` exists: set it back to `stage: SKETCH` (or leave `**Design stamped at:**` unstamped) when requirements or decisions changed; on pure prose clarifications, restamp `**Design stamped at:** <new-blob-sha>` in the same commit to keep it `DECIDED`.
+
 What moved: unchanged
 Previous session transcript (optional reading): /PREVIOUS/transcript.jsonl
 Write one commit for a revision, and exactly one JSON line per comment to /SCRATCH/replies.jsonl. Each line carries id, round (the turn count above), and summary: one or two sentences answering the comment and naming the section changed. If the document already answers it, write the replies without a commit and end RESULT: done.

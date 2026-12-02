@@ -348,6 +348,8 @@ func TestSingleWorkerFirstPassRecoveryPreservesDirtyAndCleanCommittedWork(t *tes
 				// Even with no stream locator, !SameBoot proves the old run is gone.
 				steps = &recordingSteps{}
 			}
+			writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), "tools/item-a/\n")
+			writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), ItemFenceFile), "tools/item-a/\n")
 			next := f.loop(t, steps, &itemContentStager{})
 			d := mustPlan(t, next)[0].decision
 			if d.Action != ActionDispatch || !strings.Contains(d.Reason, "orphaned by a loop stop") {

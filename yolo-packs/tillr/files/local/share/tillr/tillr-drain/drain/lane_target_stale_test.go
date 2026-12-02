@@ -54,6 +54,7 @@ func TestALaneTargetTheFenceDoesNotNameIsNotTheLanesTarget(t *testing.T) {
 	writeForkFile(t, filepath.Join(laneDir, TargetFile), fork+"\n")
 	writeForkFile(t, filepath.Join(laneDir, PatchRefFile), "refs/heads/patch/pi\n")
 	writeForkFile(t, filepath.Join(laneDir, FenceFile), "tools/tillr-view/\ndocs/\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemFenceFile), "tools/tillr-view/\ndocs/\n")
 	loop := &Loop{cfg: LoopConfig{Root: root, LaneRoot: laneRoot}}
 
 	if got, want := loop.laneTarget("lane-9"), loop.lanePath("lane-9"); got != want {
@@ -66,6 +67,7 @@ func TestALaneTargetTheFenceDoesNotNameIsNotTheLanesTarget(t *testing.T) {
 	// The control: the same files with a fence inside the checkout are a fork lane.
 	for _, fence := range []string{".forks/lanes/lane-9/pi/\n", ".forks/lanes/lane-9/pi/src/\n", ".forks/lanes/lane-9/pi\n"} {
 		writeForkFile(t, filepath.Join(laneDir, FenceFile), fence)
+		writeForkFile(t, filepath.Join(laneDir, ItemFenceFile), fence)
 		if got := loop.laneTarget("lane-9"); got != fork {
 			t.Fatalf("fence %q: the fork lane's target is %q, want %q", fence, got, fork)
 		}

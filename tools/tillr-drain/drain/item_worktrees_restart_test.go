@@ -78,6 +78,9 @@ func TestItemWorktreesOrphanedRunPreservedAndReplacementJudgesOnce(t *testing.T)
 		if _, err := tx.Exec(`UPDATE lanes SET leased_until=NULL WHERE lane_id='item-a'`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES('dec-'||?, 'item-a', 'item-a', ?, 'dispatch', 'ready', 1)`, oldRunID, oldRunID); err != nil {
+			return err
+		}
 		return appendEffect(tx, dispatchStartedKind, oldRunID, &pendingWork{
 			Decision: oldDec,
 			Owner:    &deadOwner,

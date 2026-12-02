@@ -2344,7 +2344,7 @@ func terminalRunRows(t *testing.T, storePath string) []terminalRun {
 	defer s.Close()
 	var rows []terminalRun
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		found, err := r.Query(`SELECT state, exit_code FROM runs`)
+		found, err := r.Query(`SELECT state, exit_code FROM runs WHERE state != 'running'`)
 		if err != nil {
 			return err
 		}
@@ -2390,7 +2390,7 @@ func runsForItem(t *testing.T, storePath, itemID string) []itemRun {
 	defer s.Close()
 	var runs []itemRun
 	if err := s.ReadTx(ctx, func(r *store.Reader) error {
-		found, err := r.Query(`SELECT run_id, backend FROM runs WHERE item_id = ? ORDER BY started_at, run_id`, itemID)
+		found, err := r.Query(`SELECT run_id, backend FROM runs WHERE item_id = ? AND state != 'running' ORDER BY started_at, run_id`, itemID)
 		if err != nil {
 			return err
 		}

@@ -380,6 +380,8 @@ func refusedExpressDesign(t *testing.T, lane string) (refusalLoopFixture, *Loop,
 	base := runGit(t, f.root, "rev-parse", TrunkRef)
 	writeForkFile(t, filepath.Join(l.laneDirPath(lane), SessionIDFile), "22222222-2222-4222-8222-222222222222\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(lane), BaseSHAFile), base+"\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(lane), FenceFile), "")
+	writeForkFile(t, filepath.Join(l.laneDirPath(lane), ItemFenceFile), "")
 	target := l.laneTarget(lane)
 	if err := os.MkdirAll(filepath.Join(target, "briefs"), 0o755); err != nil {
 		t.Fatal(err)

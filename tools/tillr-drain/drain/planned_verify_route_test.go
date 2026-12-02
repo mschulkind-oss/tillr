@@ -355,7 +355,7 @@ func (s *plannedRequestDesignSteps) Run(ctx context.Context, req run.Request) (r
 			if !strings.Contains(string(doc), "25") {
 				s.t.Errorf("returned plan worktree docs/design/example.md does not contain 25: %s", doc)
 			}
-			if s.conflictMoves > 0 {
+			if s.conflictMoves > 0 && s.answerAfter != "" {
 				if head := runGit(s.t, target, "rev-parse", "HEAD"); head != s.answerAfter {
 					s.t.Errorf("returned plan base is %s, want answer's landing %s", head, s.answerAfter)
 				}
@@ -578,19 +578,15 @@ func TestPlannedRequestDesignAmendmentRoutesDesignBeforeBuild(t *testing.T) {
 		t.Fatalf("no design dispatch after Run 1: %+v", mustPlan(t, l))
 	}
 
-	// Run 2: design BlockConflict run updates docs/design/example.md, gates and lands.
-	for i := 0; i < 5 && result.Landed == 0; i++ {
+	// Run 2: design BlockConflict run updates docs/design/example.md on the item branch.
+	for i := 0; i < 5 && steps.designs == 0; i++ {
 		graphPass(t, l, result)
 	}
-	if steps.designs != 1 || result.Landed != 1 {
+	if steps.designs != 1 {
 		t.Fatalf("design run did not execute: order=%v", steps.order)
 	}
 	if green := runGit(t, f.root, "rev-parse", GreenRef); green != preDesign {
 		t.Fatalf("GreenRef moved from %s to %s", preDesign, green)
-	}
-	trunkDoc := runGit(t, f.root, "show", TrunkRef+":docs/design/example.md")
-	if !strings.Contains(trunkDoc, "25") || len(item.DefinitionBlockIDs("docs/design/example.md", []byte(trunkDoc))) != 0 {
-		t.Fatalf("trunk docs/design/example.md = %q", trunkDoc)
 	}
 	fixtureRead(t, f, func(r *store.Reader) error {
 		conflicts, err := item.ReadConflicts(r)
@@ -598,8 +594,8 @@ func TestPlannedRequestDesignAmendmentRoutesDesignBeforeBuild(t *testing.T) {
 			return err
 		}
 		c, ok := conflicts[steps.reqID]
-		if !ok || c.Status != "answered" || c.WaitingOn != "build" {
-			t.Errorf("conflict after design = %+v (ok=%v), want answered waiting_on=build", c, ok)
+		if !ok || c.Status != "answered" || c.WaitingOn != "build" || c.DesignBranchHeadSHA == "" {
+			t.Errorf("conflict after design = %+v (ok=%v), want answered waiting_on=build with DesignBranchHeadSHA", c, ok)
 		}
 		return nil
 	})
@@ -643,8 +639,12 @@ func TestReturnedRequestStartsFromDesignAnswerLandedByConflictFix(t *testing.T) 
 			for i := 0; i < 10 && steps.plans < 2; i++ {
 				graphPass(t, l, result)
 			}
-			if steps.plans != 2 || steps.designs != moves+1 || result.ConflictFixes != moves || steps.answerAfter == "" {
-				t.Fatalf("want definition obstacle, design answer, %d conflict repairs and returned plan: order=%v result=%+v", moves, steps.order, result)
+			if steps.plans != 2 || steps.designs != 1 || result.ConflictFixes != 0 {
+				t.Fatalf("want definition obstacle, branch design answer, and returned plan: order=%v result=%+v", steps.order, result)
+			}
+			c, ok := conflictOf(t, f, steps.reqID)
+			if !ok || c.DesignBranchHeadSHA == "" {
+				t.Fatalf("expected branch design answer head on conflict, got %+v (%v)", c, ok)
 			}
 			if got := runGit(t, f.root, "rev-parse", GreenRef); got != green {
 				t.Fatalf("proof advanced to %s; want %s", got, green)

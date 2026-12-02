@@ -545,6 +545,7 @@ func TestWhyNeverReportsRunLiveAfterFinalVerdictWithoutProcess(t *testing.T) {
 		runGit(t, path, "add", "candidate.txt")
 		runGit(t, path, "commit", "-qm", "candidate")
 		writeForkFile(t, filepath.Join(l.laneDirPath(p0.decision.LaneID), FenceFile), "candidate.txt\n")
+		writeForkFile(t, filepath.Join(l.laneDirPath(p0.decision.LaneID), ItemFenceFile), "candidate.txt\n")
 		seedRunRecordFiles(t, f.root, l.laneDirPath(p0.decision.LaneID), p0.decision.RunRequest.RunID, "", base)
 		c := Candidate{ItemID: "item-a", LaneID: p0.decision.LaneID, RunID: p0.decision.RunRequest.RunID, Worktree: path, BaseSHA: base, HeadSHA: runGit(t, path, "rev-parse", "HEAD")}
 		fixtureWrite(t, f, func(tx *store.Tx) error {

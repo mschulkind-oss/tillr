@@ -171,7 +171,7 @@ func TestWorktreeCollectProtectsInUseInterruptedAndReportsOvershoot(t *testing.T
 		if _, err := tx.Exec(`UPDATE lanes SET state='leased', run_id='run-inuse' WHERE lane_id='item-in-use'`); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE runs SET state=?, finished_at=0 WHERE run_id='run-paused'`, run.StatePaused); err != nil {
+		if _, err := tx.Exec(`UPDATE runs SET state=?, finished_at=0, event_seq=0 WHERE run_id='run-paused'`, run.StatePaused); err != nil {
 			return err
 		}
 		return nil

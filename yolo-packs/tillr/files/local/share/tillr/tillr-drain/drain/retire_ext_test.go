@@ -233,6 +233,7 @@ func TestPatchBranchRetirementDoesNotChangeTheExportedForkHead(t *testing.T) {
 	if err := writeFence(f.laneRoot, "lane-1", []string{".forks/lanes/lane-1/fixture/"}); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.ItemFenceFile), ".forks/lanes/lane-1/fixture/\n")
 	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.TargetFile), fork+"\n")
 	writeFile(t, filepath.Join(f.laneRoot, "lane-1", drain.PatchRefFile), "refs/heads/patch/fixture\n")
 	fixtureAt(t, f.store, itemRecord("item-target", "in-queue"))

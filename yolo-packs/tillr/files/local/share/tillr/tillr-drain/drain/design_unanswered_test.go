@@ -20,10 +20,12 @@ func designConflictFixture(t *testing.T) (refusalLoopFixture, *Loop) {
 	t.Helper()
 	f := newRefusalLoopFixture(t, "item-a")
 	commitBlock(t, f.root, "item-a", "- **c1:** the first criterion of item-a")
-	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	l := f.loop(t, &recordingSteps{}, &itemContentStager{root: f.root, laneRoot: f.laneRoot})
 	l.cfg.Policy.Seats = map[string]string{"design": "fixture"}
 	l.cfg.Policy.SeatLists = map[string][]string{"design": {"fixture"}}
 	holdWALKeeper(t, f.storePath)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), ItemFenceFile), "")
 	rec := run.Record{RunID: "run-item-a-a1", ItemID: "item-a", LaneID: "lane-1", Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format(time.RFC3339), FinishedAt: l.cfg.Now().Format(time.RFC3339), EndCause: run.EndNormalExit, ArtifactRefs: []run.ArtifactRef{}}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	recordItemAConflict(t, f, l, "raised", "design")

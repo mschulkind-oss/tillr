@@ -26,6 +26,9 @@ func TestAbandonPreservesUncommittedWork(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO dispatches (decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES ('dec-a','item-a','lane-1','run-a','dispatch','ready',1)`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('run-a','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
 		return err
 	})
@@ -190,9 +193,13 @@ func TestAbandonFromBaseAheadOfLaneHeadPreservesOnlyTheRunsOwnCommit(t *testing.
 		if _, err := tx.Exec(`INSERT INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO dispatches (decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES ('dec-a','item-a','lane-1','run-a','dispatch','ready',1)`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES ('run-a','item-a','lane-1','fixture','finished',1,2,'[]',1)`)
 		return err
 	})
+	writeForkFile(t, filepath.Join(f.laneRoot, "lane-1", FenceFile), "")
 	target := l.laneTarget("lane-1")
 	if err := writeItemPin(ctx, l.git, f.root, "item-a", runGit(t, target, "rev-parse", "HEAD")); err != nil {
 		t.Fatal(err)

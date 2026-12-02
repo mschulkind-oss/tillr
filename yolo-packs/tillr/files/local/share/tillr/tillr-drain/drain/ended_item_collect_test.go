@@ -52,6 +52,7 @@ func stageFixtureItemDir(t *testing.T, f refusalLoopFixture, itemID, runID strin
 	runGit(t, f.root, "update-ref", "refs/tillr/runs/"+runID, head)
 
 	// Populate scratch and legacy durable dirs.
+	writeCollectFile(t, filepath.Join(itemDir, FenceFile), "")
 	writeCollectFile(t, filepath.Join(scratchDir, "build.out"), "scratch bytes\n")
 	writeCollectFile(t, filepath.Join(durableDir, "legacy.out"), "durable bytes\n")
 

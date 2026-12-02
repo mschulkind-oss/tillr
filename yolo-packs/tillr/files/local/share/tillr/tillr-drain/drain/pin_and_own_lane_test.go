@@ -293,6 +293,7 @@ func TestPinLaneDoesNotCrossRepositoryBoundaries(t *testing.T) {
 	}
 	writeForkFile(t, filepath.Join(laneDir, TargetFile), fork+"\n")
 	writeForkFile(t, filepath.Join(laneDir, FenceFile), ".forks/lanes/lane-2/pi/\n")
+	writeForkFile(t, filepath.Join(laneDir, ItemFenceFile), ".forks/lanes/lane-2/pi/\n")
 	l := &Loop{cfg: LoopConfig{Root: root, LaneRoot: laneRoot}}
 	if l.laneTarget("lane-2") != fork {
 		t.Fatalf("lane target = %q, want the fork checkout %q", l.laneTarget("lane-2"), fork)

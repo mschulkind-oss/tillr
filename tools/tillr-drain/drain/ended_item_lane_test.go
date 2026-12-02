@@ -609,6 +609,7 @@ func TestReclaimEndedItemLanesReportsUnsavedWorkOnceUntilChanged(t *testing.T) {
 
 	// Use lane-1 worktree with a closed item's run and uncommitted work.
 	laneWorktree := l.lanePath("lane-1")
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	writeForkFile(t, filepath.Join(laneWorktree, "leftover.go"), "package main\n")
 
 	fixtureWrite(t, f, func(tx *store.Tx) error {
@@ -706,6 +707,7 @@ func TestSaveEndedItemWorkRecordsKeptFilesAndBytes(t *testing.T) {
 		f, l, _ := plannedFixture(t)
 		ctx := context.Background()
 		wt := l.lanePath("lane-1")
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 		writeForkFile(t, filepath.Join(wt, "scratch.tmp"), "ok")
 
 		saved, err := l.saveEndedItemWork(ctx, "lane-1", "run-item-a-a1-n1", "item-a", "closed", "ended-item-lane")
@@ -730,6 +732,7 @@ func TestSaveEndedItemWorkRecordsKeptFilesAndBytes(t *testing.T) {
 		f, l, _ := plannedFixture(t)
 		ctx := context.Background()
 		wt := l.lanePath("lane-1")
+		writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 
 		// Add a tracked file on HEAD so we can delete it cleanly.
 		writeForkFile(t, filepath.Join(wt, "tracked.txt"), "tracked")
@@ -874,6 +877,7 @@ func TestSnapshotWorkInventoriesUntrackedAndSkipsSpecialFiles(t *testing.T) {
 		t.Skipf("mkfifo: %v", err)
 	}
 	l := &Loop{cfg: LoopConfig{Root: wt, LaneRoot: laneRoot}}
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	snap, err := l.snapshotWork(context.Background(), "lane-1", "run-x")
 	if err != nil {
 		t.Fatalf("snapshotWork: %v", err)

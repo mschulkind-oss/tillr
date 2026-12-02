@@ -26,6 +26,8 @@ func savedFixture(t *testing.T) (refusalLoopFixture, *Loop, Decision, run.Record
 	}
 	d := plan.decision
 	seedRunRecordFiles(t, f.root, l.laneDirPath(d.LaneID), d.RunRequest.RunID, "", base)
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "")
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), ItemFenceFile), "")
 	rec := run.Record{RunID: d.RunRequest.RunID, ItemID: d.ItemID, LaneID: d.LaneID, Backend: "fixture", State: run.StateExited, ExitCode: countPtr(0), StartedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), FinishedAt: l.cfg.Now().Format("2006-01-02T15:04:05Z07:00"), ArtifactRefs: []run.ArtifactRef{}}
 	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
 	writeForkFile(t, filepath.Join(l.laneTarget(d.LaneID), "base.txt"), "earlier work\n")
@@ -161,7 +163,12 @@ func TestInfrastructureHoldPreservesWorkBeforeSameBackendSettlement(t *testing.T
 	next.RunID, next.State, next.ExitCode = markRunID(rec.RunID, "restart"), run.StateExited, countPtr(0)
 	d.RunRequest = l.cfg.Policy.Request(d.ItemID, d.LaneID, next.RunID, "fixture")
 	writeForkFile(t, filepath.Join(l.laneTarget(d.LaneID), "base.txt"), "restart work\n")
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, next) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES(?,?,?,?,?,?,?)`, "dec-"+next.RunID, d.ItemID, d.LaneID, next.RunID, "dispatch", "ready", 2); err != nil {
+			return err
+		}
+		return applyTerminal(tx, next)
+	})
 	out = l.settle(ctx, d, next, "RESULT: done\n", base, "tick-restart", l.cfg.Now(), &LoopResult{}, &PassTiming{}, nil, true)
 	if out.err != nil || out.stop != "" || started != 0 {
 		t.Fatalf("settle reopened backend: %+v, started=%d", out, started)

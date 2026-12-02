@@ -469,6 +469,7 @@ func TestSuccessorRunAppliesPreservedCommitAfterInterruptedRun(t *testing.T) {
 		_, err := tx.Exec(`INSERT INTO dispatches(decision_id, item_id, lane_id, run_id, action, reason, dispatched_at) VALUES('dec-prev', 'item-a', 'lane-1', 'run-prev', 'dispatch', 'ready', 1)`)
 		return err
 	})
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	if err := l.preserveWorkFromBase(context.Background(), "lane-1", "run-prev", base, "run interrupted by signal"); err != nil {
 		t.Fatal(err)
 	}
@@ -477,8 +478,9 @@ func TestSuccessorRunAppliesPreservedCommitAfterInterruptedRun(t *testing.T) {
 
 	d := Decision{
 		ItemID: "item-a", LaneID: "lane-1", Action: ActionDispatch,
-		Reason:     "earlier run orphaned by a loop stop",
-		RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-next", Backend: "fixture", WorkingDir: WorktreeDir},
+		Reason:          "earlier run orphaned by a loop stop",
+		SupersedesRunID: "run-prev",
+		RunRequest:      &run.Request{ItemID: "item-a", LaneID: "lane-1", RunID: "run-next", Backend: "fixture", WorkingDir: WorktreeDir},
 	}
 	if err := appendJudgment(context.Background(), f.storePath, dispatchStartedKind, "run", d.RunRequest.RunID, pendingWork{Decision: d}, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -508,8 +510,9 @@ func TestSuccessorRunAppliesPreservedCommitAfterInterruptedRun(t *testing.T) {
 
 	d2 := Decision{
 		ItemID: "item-a", LaneID: "lane-2", Action: ActionDispatch,
-		Reason:     "earlier run orphaned by a loop stop",
-		RunRequest: &run.Request{ItemID: "item-a", LaneID: "lane-2", RunID: "run-next-2", Backend: "fixture", WorkingDir: WorktreeDir},
+		Reason:          "earlier run orphaned by a loop stop",
+		SupersedesRunID: "run-prev",
+		RunRequest:      &run.Request{ItemID: "item-a", LaneID: "lane-2", RunID: "run-next-2", Backend: "fixture", WorkingDir: WorktreeDir},
 	}
 	if err := appendJudgment(context.Background(), f.storePath, dispatchStartedKind, "run", d2.RunRequest.RunID, pendingWork{Decision: d2}, time.Now().UTC()); err != nil {
 		t.Fatal(err)

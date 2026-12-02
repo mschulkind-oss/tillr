@@ -594,6 +594,7 @@ sys.exit(1)
 	runGit(t, laneWorktree, "add", "candidate.txt")
 	runGit(t, laneWorktree, "commit", "-qm", "candidate")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), ItemFenceFile), "candidate.txt\n")
 	c := Candidate{
 		ItemID:   "item-a",
 		LaneID:   p.decision.LaneID,

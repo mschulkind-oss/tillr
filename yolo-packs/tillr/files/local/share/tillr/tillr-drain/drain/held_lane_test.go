@@ -45,6 +45,7 @@ func heldCandidateFixtureInLane(t *testing.T, lane string) (refusalLoopFixture, 
 	runGit(t, path, "add", "candidate.txt")
 	runGit(t, path, "commit", "-qm", "candidate")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), FenceFile), "candidate.txt\n")
+	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), ItemFenceFile), "candidate.txt\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), BaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), ItemBaseSHAFile), base+"\n")
 	writeForkFile(t, filepath.Join(l.laneDirPath(p.decision.LaneID), SessionIDFile), "11111111-1111-4111-8111-111111111111\n")

@@ -40,6 +40,9 @@ func deliveryObstacleRun(t *testing.T, forks, report string, tool bool, dirty bo
 	if err := os.WriteFile(session, []byte("11111111-1111-4111-8111-111111111111\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(l.laneDirPath(d.LaneID), FenceFile), []byte(""), 0644); err != nil {
+		t.Fatal(err)
+	}
 	fixtureWrite(t, f, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO workflow_selections(item_id,workflow,source,graph,judge_graph,judge_attempt) VALUES('item-a','single-worker@v1','default','{}','{"x":1}',1)
 ON CONFLICT(item_id) DO UPDATE SET judge_graph='{"x":1}'`)

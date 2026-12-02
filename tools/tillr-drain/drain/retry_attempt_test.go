@@ -2,6 +2,9 @@ package drain
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,12 +44,21 @@ func (s *parallelConflictRetrySteps) Gate(ctx context.Context, c Candidate) (Gat
 func (s *parallelConflictRetrySteps) Land(ctx context.Context, c Candidate) (LandOutcome, error) {
 	if !s.conflicted && !isConflictFixRun(c.RunID) {
 		s.conflicted = true
-		writeForkFile(s.t, filepath.Join(s.root, "work.txt"), "trunk moved\n")
-		runGit(s.t, s.root, "add", ".")
-		runGit(s.t, s.root, "commit", "-qm", "trunk moved before landing")
+		p := filepath.Join(s.root, "tools/item-a/result.txt")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return LandOutcome{}, err
+		}
+		if err := os.WriteFile(p, []byte("trunk moved\n"), 0o644); err != nil {
+			return LandOutcome{}, err
+		}
+		for _, args := range [][]string{{"add", "tools/item-a/result.txt"}, {"commit", "-qm", "trunk moved before landing"}} {
+			if out, err := exec.Command("git", append([]string{"-C", s.root}, args...)...).CombinedOutput(); err != nil {
+				return LandOutcome{}, fmt.Errorf("git %v: %v: %s", args, err, out)
+			}
+		}
 		return LandOutcome{
 			Result:        "squash-conflict",
-			ConflictPaths: []string{"CONFLICT (content): Merge conflict in work.txt"},
+			ConflictPaths: []string{"CONFLICT (content): Merge conflict in tools/item-a/result.txt"},
 		}, nil
 	}
 	return s.parallelSteps.Land(ctx, c)

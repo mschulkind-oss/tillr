@@ -131,8 +131,8 @@ func TestConflictRepairPreservesDirtyOriginal(t *testing.T) {
 	runGit(t, target, "commit", "-qm", "candidate")
 	head := runGit(t, target, "rev-parse", "HEAD")
 	writeForkFile(t, filepath.Join(target, "base.txt"), "uncommitted after candidate\n")
-	writeForkFile(t, filepath.Join(f.root, "moved-trunk.txt"), "trunk moved\n")
-	runGit(t, f.root, "add", "moved-trunk.txt")
+	writeForkFile(t, filepath.Join(f.root, "base.txt"), "trunk moved\n")
+	runGit(t, f.root, "add", "base.txt")
 	runGit(t, f.root, "commit", "-qm", "trunk moved")
 	l.cfg.Stage = &itemContentStager{refusing: d.ItemID}
 	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: d.RunRequest.RunID, Worktree: target, BaseSHA: base, HeadSHA: head, Request: d.RunRequest}

@@ -461,6 +461,7 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	}
 
 	lane := l.lanePath(d.LaneID)
+	writeForkFile(t, filepath.Join(l.laneDirPath(d.LaneID), FenceFile), "")
 	runGit(t, lane, "checkout", "-q", "--detach", base)
 	writeForkFile(t, filepath.Join(lane, "briefs", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** calls MissingFunc\n")
 	runGit(t, lane, "add", ".")
@@ -513,7 +514,13 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 	checkBC.DesignRunID = checkDec.RunRequest.RunID
 	checkDec.BlockConflict = &checkBC
 	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, checkRec) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES(?,?,?,?,?,?,?)`, "dec-"+checkRec.RunID, checkRec.ItemID, checkRec.LaneID, checkRec.RunID, "dispatch", "ready", 2); err != nil {
+			return err
+		}
+		return applyTerminal(tx, checkRec)
+	})
+	writeForkFile(t, filepath.Join(l.laneDirPath(checkDec.LaneID), FenceFile), "")
 	if handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
 		t.Fatalf("check contradiction settleNode = (%v, %v)", handled, err)
 	}
@@ -589,7 +596,12 @@ func TestConflictCheckContradictionWarmReturnAndIdenticalRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	check2Rec := makeTerminalRunRecord(t, check2Dec, "RESULT: done\n", l.cfg.Now().UTC())
-	fixtureWrite(t, f, func(tx *store.Tx) error { return applyTerminal(tx, check2Rec) })
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO dispatches(decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES(?,?,?,?,?,?,?)`, "dec-"+check2Rec.RunID, check2Rec.ItemID, check2Rec.LaneID, check2Rec.RunID, "dispatch", "ready", 3); err != nil {
+			return err
+		}
+		return applyTerminal(tx, check2Rec)
+	})
 	if handled, err := l.settleNode(context.Background(), check2Dec, check2Rec, "RESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
 		t.Fatalf("check2 contradiction settleNode = (%v, %v)", handled, err)
 	}

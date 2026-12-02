@@ -20,6 +20,9 @@ func seedRefRun(t *testing.T, f refusalLoopFixture, id, item string, at int) {
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO lanes (lane_id,state) VALUES ('lane-1','idle')`); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO dispatches (decision_id,item_id,lane_id,run_id,action,reason,dispatched_at) VALUES (?,?,?,?,'dispatch','ready',?)`, "dec-"+id, item, "lane-1", id, at); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO runs (run_id,item_id,lane_id,backend,state,started_at,finished_at,artifact_refs,event_seq) VALUES (?,?,'lane-1','fixture','finished',?,?,'[]',1)`, id, item, at, at+1)
 		return err
 	})
@@ -437,6 +440,7 @@ func TestSavedEditCleanupDoesNotDeleteAnOperatorRefThroughAnAlias(t *testing.T) 
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	seedRefRun(t, f, "saved-alias", "item-a", 1)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	writeForkFile(t, filepath.Join(l.lanePath("lane-1"), "base.txt"), "saved bytes\n")
 	if stop := l.abandon(context.Background(), "lane-1", "saved-alias", l.headOf(context.Background(), "lane-1")); stop != "" {
 		t.Fatal(stop)
@@ -468,6 +472,7 @@ func TestRefSweepPassSurvivesVanishedRefAndRetriesFailures(t *testing.T) {
 			var report strings.Builder
 			l.cfg.Report = &report
 			seedRefRun(t, f, "saved", "item-a", 1)
+			writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 			writeForkFile(t, filepath.Join(l.lanePath("lane-1"), "base.txt"), "saved bytes\n")
 			if stop := l.abandon(ctx, "lane-1", "saved", l.headOf(ctx, "lane-1")); stop != "" {
 				t.Fatal(stop)
@@ -563,6 +568,7 @@ func TestRefSweepSavedEditsUseExistingRetention(t *testing.T) {
 	f := newRefusalLoopFixture(t, "item-a")
 	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
 	seedRefRun(t, f, "saved", "item-a", 1)
+	writeForkFile(t, filepath.Join(l.laneDirPath("lane-1"), FenceFile), "")
 	writeForkFile(t, filepath.Join(l.lanePath("lane-1"), "base.txt"), "uncommitted work\n")
 	if stop := l.abandon(context.Background(), "lane-1", "saved", l.headOf(context.Background(), "lane-1")); stop != "" {
 		t.Fatal(stop)

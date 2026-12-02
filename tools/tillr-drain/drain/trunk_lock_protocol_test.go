@@ -106,13 +106,13 @@ func TestHistoryLockRecoversDeadHolderButNotUnknownOrForeign(t *testing.T) {
 			// descriptor left in place) hold wherever in the attempt it falls, so load cannot
 			// change the verdict.
 			wait := 100 * time.Millisecond
-			if name == "dead-json" || name == "dead-plain" {
+			if name == "dead-json" {
 				wait = hangGuard
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), wait)
 			defer cancel()
 			release, err := l.lockTrunkHistory(ctx)
-			if name == "dead-json" || name == "dead-plain" {
+			if name == "dead-json" {
 				if err != nil {
 					t.Fatalf("dead holder not recovered: %v", err)
 				}
