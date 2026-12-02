@@ -67,7 +67,7 @@ func declarationComments(path, content string) []itemDeclaration {
 	return out
 }
 
-func DenyListViolation(ctx context.Context, req DenyListRequest) (string, error) {
+func loadDenyList(ctx context.Context, req DenyListRequest) ([]denyEntry, error) {
 	git := req.Git
 	if git == nil {
 		git = BoundaryGit
@@ -88,7 +88,7 @@ func DenyListViolation(ctx context.Context, req DenyListRequest) (string, error)
 		trunk = strings.TrimSpace(out)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var body []byte
 	if req.BlobAt != nil {
@@ -98,21 +98,56 @@ func DenyListViolation(ctx context.Context, req DenyListRequest) (string, error)
 		out, err = git(ctx, req.Env.Root, "show", trunk+":"+DenyListPath)
 		if err != nil {
 			// Repositories that do not track this policy have no repository deny-list.
-			return "", nil
+			return nil, nil
 		}
 		body = []byte(out)
 	}
 	if err != nil || body == nil {
-		return "", err
+		return nil, err
 	}
 	var list struct{ Entries []denyEntry }
 	if err := json.Unmarshal(body, &list); err != nil {
-		return "", fmt.Errorf("reading %s: %w", DenyListPath, err)
+		return nil, fmt.Errorf("reading %s: %w", DenyListPath, err)
 	}
 	for _, entry := range list.Entries {
 		if entry.Reason == "" || !((entry.Path != "" && entry.Content == "") || (entry.Path == "" && entry.Content == "item-declaration")) {
-			return "", fmt.Errorf("invalid entry in %s: %+v", DenyListPath, entry)
+			return nil, fmt.Errorf("invalid entry in %s: %+v", DenyListPath, entry)
 		}
+	}
+	return list.Entries, nil
+}
+
+// DenyListPathsViolation checks a list of repo-relative paths against path entries in the
+// repository deny-list.
+func DenyListPathsViolation(ctx context.Context, req DenyListRequest, paths []string) (string, error) {
+	if len(paths) == 0 {
+		return "", nil
+	}
+	entries, err := loadDenyList(ctx, req)
+	if err != nil || len(entries) == 0 {
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.Path == "" {
+			continue
+		}
+		for _, p := range paths {
+			if p == entry.Path || strings.HasPrefix(p, entry.Path+"/") {
+				return fmt.Sprintf("%s: %s matches denied entry %q (%s)", drainmodel.ReasonBoundaryScopeEscape, p, entry.Path, entry.Reason), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+func DenyListViolation(ctx context.Context, req DenyListRequest) (string, error) {
+	git := req.Git
+	if git == nil {
+		git = BoundaryGit
+	}
+	entries, err := loadDenyList(ctx, req)
+	if err != nil || len(entries) == 0 {
+		return "", err
 	}
 	raw, err := git(ctx, req.Worktree, "diff", "--no-renames", "--name-status", "-z", req.BaseSHA, req.HeadSHA, "--")
 	if err != nil {
@@ -125,7 +160,7 @@ func DenyListViolation(ctx context.Context, req DenyListRequest) (string, error)
 	if len(changes)%2 != 0 {
 		return "", fmt.Errorf("unexpected Git changed paths: %q", raw)
 	}
-	for _, entry := range list.Entries {
+	for _, entry := range entries {
 		if entry.Path != "" {
 			for i := 1; i < len(changes); i += 2 {
 				p := changes[i]

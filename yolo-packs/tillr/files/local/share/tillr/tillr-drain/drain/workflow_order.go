@@ -174,13 +174,15 @@ func commandNodeHold(r *store.Reader, id string) (string, error) {
 			return "", nil
 		}
 		// A piece that wrote outside its own write_scope but inside its item's goes back
-		// to that piece (verify_return.go).
+		// to that piece (verify_return.go), and a first read-only agent worktree violation
+		// goes back to the same read-only step (D-JL41).
 		var escapes sql.NullString
-		err = r.QueryRow(`SELECT json_extract(payload,'$.scope_escapes') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&escapes)
+		var readOnlyEscape sql.NullBool
+		err = r.QueryRow(`SELECT json_extract(payload,'$.scope_escapes'), json_extract(payload,'$.read_only_escape') FROM events WHERE kind=? AND object_id=? ORDER BY seq DESC LIMIT 1`, RefusalKind, runID).Scan(&escapes, &readOnlyEscape)
 		if err != nil && err != sql.ErrNoRows {
 			return "", err
 		}
-		if step == RefusalFence && escapes.Valid && escapes.String != "" && escapes.String != "[]" {
+		if step == RefusalFence && ((escapes.Valid && escapes.String != "" && escapes.String != "[]") || (readOnlyEscape.Valid && readOnlyEscape.Bool)) {
 			return "", nil
 		}
 		return ReasonBoundaryScopeEscape, nil

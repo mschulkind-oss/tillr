@@ -424,15 +424,20 @@ func TestWorkflowReadOnlyEscapeStopsNextNode(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			f, l, steps := workflowLoopFixture(t, mode)
 			result := &LoopResult{}
-			for i := 0; i < 2; i++ {
+			for i := 0; i < 4; i++ {
 				if _, err := l.pass(context.Background(), result); err != nil {
 					t.Fatal(err)
 				}
 				drainOwned(t, l, result)
 			}
 			plans := mustPlan(t, l)
-			if len(steps.runs) != 1 || steps.gates != 0 {
+			if len(steps.runs) != 2 || steps.gates != 0 {
 				t.Fatalf("runs %+v gates %d", steps.runs, steps.gates)
+			}
+			for _, r := range steps.runs {
+				if !strings.HasSuffix(r.RunID, "-n1") {
+					t.Fatalf("next node ran after read-only escape: %+v", steps.runs)
+				}
 			}
 			for _, p := range plans {
 				if p.decision.ItemID == "item-a" && p.decision.Reason != ScopeEscape {
@@ -440,12 +445,23 @@ func TestWorkflowReadOnlyEscapeStopsNextNode(t *testing.T) {
 				}
 			}
 			fixtureWrite(t, f, func(tx *store.Tx) error {
-				var outcome string
-				err := tx.QueryRow(`SELECT outcome FROM node_runs WHERE item_id='item-a'`).Scan(&outcome)
-				if outcome != "refused" {
-					t.Errorf("outcome %s", outcome)
+				rows, err := tx.Query(`SELECT outcome FROM node_runs WHERE item_id='item-a' ORDER BY attempt`)
+				if err != nil {
+					return err
 				}
-				return err
+				defer rows.Close()
+				var outcomes []string
+				for rows.Next() {
+					var outcome string
+					if err := rows.Scan(&outcome); err != nil {
+						return err
+					}
+					outcomes = append(outcomes, outcome)
+				}
+				if len(outcomes) != 2 || outcomes[0] != "refused" || outcomes[1] != "refused" {
+					t.Errorf("outcomes %v, want [refused refused]", outcomes)
+				}
+				return rows.Err()
 			})
 		})
 	}

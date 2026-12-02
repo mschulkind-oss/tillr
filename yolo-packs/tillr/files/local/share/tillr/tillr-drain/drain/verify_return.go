@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -387,4 +388,153 @@ func pieceScopeDetail(stage WorkflowStage, scopeFile string, paths []string, rep
 		b.WriteString("Redo the piece inside its write_scope. If it cannot be finished without the paths above, end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <the paths and why the piece needs them>.")
 	}
 	return b.String()
+}
+
+// readOnlyBoundaryReturn reports whether an ending sends a read-only agent stage back to
+// itself after its first worktree boundary violation (D-JL41).
+func readOnlyBoundaryReturn(e *ReturnedEnding) bool {
+	return e != nil && e.Cause == RefusalFence && e.ReadOnlyEscape && e.WorkerSession != nil && e.WorkerSession.Workflow != nil &&
+		e.WorkerSession.NodeIndex >= 0 && e.WorkerSession.NodeIndex < len(e.WorkerSession.Workflow.Stages)
+}
+
+// readOnlyBoundaryReturnTo reports whether d is the returned run of stage after a first
+// read-only worktree boundary violation. A later node dispatched under the same decision
+// carries the same ending, so the stage is compared by id.
+func readOnlyBoundaryReturnTo(d Decision, stage WorkflowStage) bool {
+	return readOnlyBoundaryReturn(d.Returned) && d.Returned.WorkerSession.Workflow.Stages[d.Returned.WorkerSession.NodeIndex].ID == stage.ID
+}
+
+func readOnlyBoundaryDetail(stageID, runID, nodeBase, head string, committedPaths, dirtyPaths []string, priorRunID string) string {
+	var b strings.Builder
+	if priorRunID != "" {
+		fmt.Fprintf(&b, "%s: node %s was already returned once for violating its read_only worktree boundary (run %s) and broke it again in run %s.", ScopeEscape, stageID, priorRunID, runID)
+	} else {
+		fmt.Fprintf(&b, "%s: node %s violated its read_only worktree boundary in run %s.", ScopeEscape, stageID, runID)
+	}
+	if head != "" && head != nodeBase {
+		fmt.Fprintf(&b, "\nUnauthorized commit: %s..%s (pinned at refs/tillr/runs/%s for inspection only).", nodeBase, head, runID)
+		if len(committedPaths) > 0 {
+			fmt.Fprintf(&b, "\nCommitted paths: %s", strings.Join(committedPaths, ", "))
+		}
+	}
+	if len(dirtyPaths) > 0 {
+		fmt.Fprintf(&b, "\nUncommitted or untracked paths: %s (preserved at %s%s for inspection only).", strings.Join(dirtyPaths, ", "), preservedPrefix, runID)
+	}
+	if priorRunID != "" {
+		fmt.Fprintf(&b, "\nPrior run preserved refs: refs/tillr/runs/%s and %s%s.", priorRunID, preservedPrefix, priorRunID)
+		fmt.Fprintf(&b, "\nCurrent run preserved refs: refs/tillr/runs/%s and %s%s.", runID, preservedPrefix, runID)
+		b.WriteString("\nInspect the node and confinement.jsonl before retrying.")
+	} else {
+		b.WriteString("\naccess: read_only forbids editing or committing in the worktree; write outputs only under $TILLR_OUTPUTS_DIR or $TILLR_SCRATCH_DIR.")
+	}
+	return b.String()
+}
+
+// preserveAndResetReadOnly preserves any uncommitted/untracked edits at
+// refs/tillr/preserved/<runID> and pins any unauthorized commit (head != nodeBase) at
+// refs/tillr/runs/<runID> without advancing refs/tillr/items/<itemID> past nodeBase (and
+// without creating an item pin when nodeBase == base), then resets the worktree cleanly
+// to nodeBase.
+func (l *Loop) preserveAndResetReadOnly(ctx context.Context, lane, target, runID, nodeBase, head, reason string) string {
+	if l.nonLanding {
+		return ""
+	}
+	if err := l.preserveWorkFromBase(ctx, lane, runID, nodeBase, reason); err != nil {
+		return l.retainUnpreserved(ctx, lane, runID, head, err)
+	}
+	if head != "" && head != nodeBase {
+		if err := writeRunPin(ctx, l.git, l.lanePinRepository(lane), runID, head, false); err != nil {
+			return l.retainUnpreserved(ctx, lane, runID, head, err)
+		}
+	}
+	_ = l.abortInProgress(ctx, target)
+	if _, err := l.git(ctx, target, "reset", "--hard", nodeBase); err != nil {
+		return l.retainUnpreserved(ctx, lane, runID, head, err)
+	}
+	if _, err := l.git(ctx, target, "clean", "-fd"); err != nil {
+		return l.retainUnpreserved(ctx, lane, runID, head, err)
+	}
+	return ""
+}
+
+func (l *Loop) settleReadOnlyBoundaryViolation(ctx context.Context, d Decision, stage WorkflowStage, rec run.Record, target, base, nodeBase, head, dirty string, result *LoopResult) error {
+	var committedPaths, dirtyPaths []string
+	if head != nodeBase {
+		raw, err := l.git(ctx, target, "diff", "--name-only", "-z", nodeBase, head, "--")
+		if err != nil {
+			return err
+		}
+		for _, p := range strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00") {
+			if p != "" {
+				committedPaths = append(committedPaths, p)
+			}
+		}
+	}
+	if strings.TrimSpace(dirty) != "" {
+		var err error
+		dirtyPaths, err = l.uncommittedPaths(ctx, target)
+		if err != nil {
+			return err
+		}
+	}
+	allPaths := append(append([]string(nil), committedPaths...), dirtyPaths...)
+
+	var escape string
+	if head != nodeBase {
+		var err error
+		escape, err = l.denyListViolation(ctx, Candidate{ItemID: d.ItemID, LaneID: d.LaneID, Worktree: target, BaseSHA: nodeBase, HeadSHA: head})
+		if err != nil {
+			return err
+		}
+	}
+	if escape == "" && len(dirtyPaths) > 0 {
+		var err error
+		escape, err = l.denyListPathsViolation(ctx, d.ItemID, dirtyPaths)
+		if err != nil {
+			return err
+		}
+	}
+	if escape == "" && len(allPaths) > 0 {
+		if fencePath, fErr := l.itemFencePath(d.LaneID); fErr == nil {
+			if body, rErr := os.ReadFile(fencePath); rErr == nil && len(fenceEntries(string(body))) > 0 {
+				inside, iErr := l.insideItemScope(d.LaneID, allPaths)
+				if iErr != nil {
+					return iErr
+				}
+				if !inside {
+					escape = fmt.Sprintf("%s: node %s changed paths outside the item's scope: %s", ScopeEscape, stage.ID, strings.Join(allPaths, ", "))
+				}
+			}
+		}
+	}
+
+	if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
+		return err
+	}
+	c := Candidate{ItemID: d.ItemID, LaneID: d.LaneID, RunID: rec.RunID, Worktree: target, BaseSHA: base, HeadSHA: head}
+	if escape != "" {
+		c.RefusalDetail = "node " + stage.ID + ": " + escape
+	} else if readOnlyBoundaryReturnTo(d, stage) {
+		c.RefusalDetail = readOnlyBoundaryDetail(stage.ID, rec.RunID, nodeBase, head, committedPaths, dirtyPaths, d.Returned.RunID)
+	} else {
+		c.RefusalDetail = readOnlyBoundaryDetail(stage.ID, rec.RunID, nodeBase, head, committedPaths, dirtyPaths, "")
+		c.readOnlyEscape = &WorkerSession{
+			RunID:       rec.RunID,
+			LaneDir:     l.laneDirPath(d.LaneID),
+			LaneID:      d.LaneID,
+			BaseSHA:     base,
+			HeadSHA:     nodeBase,
+			NodeBaseSHA: nodeBase,
+			Workflow:    d.Workflow,
+			NodeIndex:   d.NodeIndex,
+			Attempt:     d.Attempt,
+		}
+	}
+	if err := l.refuse(ctx, c, result, RefusalFence); err != nil {
+		return err
+	}
+	if stop := l.preserveAndResetReadOnly(ctx, d.LaneID, target, rec.RunID, nodeBase, head, c.RefusalDetail); stop != "" {
+		return retainedAfter(d.LaneID, stop)
+	}
+	return l.markExamined(ctx, d)
 }

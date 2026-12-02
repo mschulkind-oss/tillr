@@ -170,6 +170,7 @@ type refusalPayload struct {
 	// outside its own write_scope but inside its item's. A fence refusal that carries them
 	// goes back to that piece rather than holding the item (verify_return.go).
 	ScopeEscapes   []string        `json:"scope_escapes,omitempty"`
+	ReadOnlyEscape bool            `json:"read_only_escape,omitempty"`
 	VerifyFeedback *verifyFeedback `json:"verify_feedback,omitempty"`
 	// The size is advisory. A missing observation with an error is distinct from zero.
 	CandidateSize      *candidateSize     `json:"candidate_size,omitempty"`
@@ -364,6 +365,11 @@ func (l *Loop) recordRefusal(ctx context.Context, candidate Candidate, step stri
 			if candidate.pieceScope != nil {
 				// The piece runs again from its own start, with the escaped paths named.
 				payload.WorkerSession, payload.ScopeEscapes = candidate.pieceScope.session, candidate.pieceScope.paths
+				break
+			}
+			if candidate.readOnlyEscape != nil {
+				// A first read-only agent worktree violation returns cleanly to the same step.
+				payload.WorkerSession, payload.ReadOnlyEscape = candidate.readOnlyEscape, true
 				break
 			}
 			var err error

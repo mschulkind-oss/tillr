@@ -208,6 +208,9 @@ type Candidate struct {
 	// write_scope but inside its item's: the session names the piece to run again, and
 	// the refusal records the escaped paths (verify_return.go).
 	pieceScope *pieceScopeEscape
+	// readOnlyEscape is set on a first read-only agent stage worktree boundary refusal:
+	// the session names the same read-only stage to run again cleanly at nodeBase (D-JL41).
+	readOnlyEscape *WorkerSession
 	// Runtime-only observation, sampled when the gate records a stall.
 	gateCount     func() int
 	RefusalDetail string `json:"refusal_detail,omitempty"`
@@ -2607,7 +2610,7 @@ func (l *Loop) stageDispatches(ctx context.Context, decisions []Decision, mainSH
 			spec.KeptHeadSHA = decision.RetryCandidate.HeadSHA
 			spec.KeptItemBaseSHA = decision.RetryCandidate.BaseSHA
 		}
-		freshCandidateReturn := (decision.Reason == ReasonReturned || decision.Action == ActionRetry) && (verifyBuildReturn(decision.Returned) || verifyNoVerdictReturn(decision.Returned) || gateBuildReturn(decision.Returned) || pieceScopeReturn(decision.Returned)) && !request.SessionTurn
+		freshCandidateReturn := (decision.Reason == ReasonReturned || decision.Action == ActionRetry) && (verifyBuildReturn(decision.Returned) || verifyNoVerdictReturn(decision.Returned) || gateBuildReturn(decision.Returned) || pieceScopeReturn(decision.Returned) || readOnlyBoundaryReturn(decision.Returned)) && !request.SessionTurn
 		if freshCandidateReturn {
 			// A fresh build run keeps the candidate the verifier or gate read, even on a cold lane.
 			s := decision.Returned.WorkerSession

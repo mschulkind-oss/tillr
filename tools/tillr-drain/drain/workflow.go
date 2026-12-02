@@ -769,6 +769,9 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			}
 			return true, l.recordWorkflowRestart(ctx, d, base, rec, "readonly-reset", "", false)
 		}
+		if stage.Kind == "agent" && effectiveAccess == "read_only" && (head != nodeBase || strings.TrimSpace(dirty) != "") {
+			return true, l.settleReadOnlyBoundaryViolation(ctx, d, stage, rec, target, base, nodeBase, head, dirty, result)
+		}
 		if (effectiveAccess == "read_only" && head != nodeBase) || ((effectiveAccess == "read_only" || stage.Kind == "command") && strings.TrimSpace(dirty) != "") || uncleanNoChange {
 			if err := l.nodeOutcome(ctx, d, "refused"); err != nil {
 				return true, err

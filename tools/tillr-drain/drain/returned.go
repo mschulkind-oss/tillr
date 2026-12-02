@@ -41,7 +41,8 @@ type ReturnedEnding struct {
 	Replan bool `json:"replan,omitempty"`
 	// ScopeEscapes are the paths a piece wrote outside its own write_scope but inside its
 	// item's; the ending returns to that piece (pieceScopeReturn).
-	ScopeEscapes []string `json:"scope_escapes,omitempty"`
+	ScopeEscapes   []string `json:"scope_escapes,omitempty"`
+	ReadOnlyEscape bool     `json:"read_only_escape,omitempty"`
 }
 
 // returnedBrief is the brief's section for a run dispatched with an earlier run's ending:
@@ -95,6 +96,8 @@ func returnedBrief(e ReturnedEnding) string {
 	case RefusalFence:
 		if pieceScopeReturn(&e) {
 			b.WriteString("Its piece changed paths outside the piece's own write_scope, though inside the item's. This run is that piece again, from the piece's own start: do its work inside its write_scope. If it cannot be finished without the paths named below, end with RESULT: blocked, OBSTACLE: definition, CRITERIA: plan, and EVIDENCE: plan-wrong: <the paths and why the piece needs them>.")
+		} else if readOnlyBoundaryReturn(&e) {
+			fmt.Fprintf(&b, "Node `%s` violated its `read_only` worktree boundary; `access: read_only` forbids editing or committing in the worktree. Write outputs only under `$TILLR_OUTPUTS_DIR` or `$TILLR_SCRATCH_DIR`.", e.WorkerSession.Workflow.Stages[e.WorkerSession.NodeIndex].ID)
 		} else {
 			b.WriteString("Its candidate failed a boundary check before the gate. Read the specific refusal below.")
 		}
@@ -126,7 +129,11 @@ func returnedBrief(e ReturnedEnding) string {
 			}
 		}
 	}
-	fmt.Fprintf(&b, "\nThe previous run's committed head, when it committed, is pinned at `refs/tillr/runs/%s`, and uncommitted work it left is kept at `%s%s`. Read them with `git show` or `git diff`, and reuse what is sound; do not move either ref. Commit your own work on this lane as usual.\n", e.RunID, preservedPrefix, e.RunID)
+	if readOnlyBoundaryReturn(&e) {
+		fmt.Fprintf(&b, "\nAny unauthorized commit from %s is pinned at `refs/tillr/runs/%s`, and any uncommitted or untracked work is kept at `%s%s` for inspection only (do not move either ref; do not edit or commit in the worktree).\n", e.RunID, e.RunID, preservedPrefix, e.RunID)
+	} else {
+		fmt.Fprintf(&b, "\nThe previous run's committed head, when it committed, is pinned at `refs/tillr/runs/%s`, and uncommitted work it left is kept at `%s%s`. Read them with `git show` or `git diff`, and reuse what is sound; do not move either ref. Commit your own work on this lane as usual.\n", e.RunID, preservedPrefix, e.RunID)
+	}
 	b.WriteString("\n" + ObstacleContract + "\n")
 	return b.String()
 }

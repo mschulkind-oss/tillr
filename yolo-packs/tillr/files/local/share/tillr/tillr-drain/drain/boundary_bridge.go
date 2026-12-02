@@ -100,6 +100,15 @@ func (l *Loop) denyListViolation(ctx context.Context, c Candidate) (string, erro
 	})
 }
 
+func (l *Loop) denyListPathsViolation(ctx context.Context, itemID string, paths []string) (string, error) {
+	return boundary.DenyListPathsViolation(ctx, boundary.DenyListRequest{
+		Env: l.env(), TrunkRef: l.trunkRef(), ItemID: itemID, Git: l.git, RevParse: l.revParse,
+		BlobAt: func(ctx context.Context, worktree, rev, path string) ([]byte, error) {
+			return l.blobAt(ctx, Candidate{Worktree: worktree}, rev, path)
+		},
+	}, paths)
+}
+
 func (l *Loop) toolsBinaryViolation(ctx context.Context, c Candidate) (string, error) {
 	return boundary.ToolsBinaryViolation(ctx, c.Worktree, c.BaseSHA, c.HeadSHA, l.git)
 }
