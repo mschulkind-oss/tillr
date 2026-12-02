@@ -2,9 +2,9 @@
 title: "Implementation plan: settled-decision conflicts bypass the design seat"
 status: accepted
 stage: DECIDED
-updated: 2026-11-28
+updated: 2026-12-02
 planning-actions: none
-summary: "Companion task plan for docs/design/tillr-settled-decision-conflicts.md: unheld tasks s1, s2a, and s2b expose request_words and RequestFiler provenance, add optional DECISIONS obstacle citations and provenance-safe design instructions, and snapshot closed-index decision matches onto item.Conflict; tasks s3 and s4 hold on OQ-SDC1 and OQ-SDC2."
+summary: "Companion task plan for docs/design/tillr-settled-decision-conflicts.md: tasks s1, s2a, and s2b have landed; OQ-SDC1 and OQ-SDC2 are settled (Option A) under the open-question gate, releasing tasks s3 and s4 with no question holds."
 depends-on:
   - tillr-settled-decision-conflicts.md
 ---
@@ -12,7 +12,7 @@ depends-on:
 # Implementation plan: settled-decision conflicts bypass the design seat
 
 **Design:** [`docs/design/tillr-settled-decision-conflicts.md`](./tillr-settled-decision-conflicts.md)
-**Design stamped at:** `cc86cb4fa604b75fb8a6f4cfea7c2a6ccb94bd62`
+**Design stamped at:** `de4d8c47714783ca16ce11f8ed233ec7e7802e13`
 
 ## Guardrails for every task
 
@@ -23,12 +23,12 @@ depends-on:
 
 ## Scope & question holds
 
-- **Ready to build now (`Waits on questions: none`):**
-  - `s1` ([Slice 1](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone), [`D-SDC5`](./tillr-settled-decision-conflicts.md#decision-ledger)): add `RequestFiler` fallback (`request_words.filed_by` -> `items.filed_by` -> earliest `placed_by` on `item.update`, building on `b427f414`) and expose `request_words` and `filed_by` on `tillr item show` and `GET /api/v1/items/{id}`.
-  - `s2a` ([Slice 2](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone) part a, [`D-SDC3`](./tillr-settled-decision-conflicts.md#33-repairing-the-design-brief-instruction-d-sdc3), [`D-SDC4`](./tillr-settled-decision-conflicts.md#41-optional-decisions-field-plus-closed-index-verification-d-sdc4)): add optional `DECISIONS:` / `decisions` obstacle support across `tillr-drain` and `tillr-run` adapters/briefs, and repair `requestObstacleDesignInstruction` and `briefValuesFor` so `design` is never told to overwrite settled decisions unconditionally.
-  - `s2b` ([Slice 2](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone) part b, [`D-SDC4`](./tillr-settled-decision-conflicts.md#41-optional-decisions-field-plus-closed-index-verification-d-sdc4), [`D-SDC5`](./tillr-settled-decision-conflicts.md#42-recording-filed_by-and-snapshotting-conflict-fields-d-sdc5)): add `CitedDecision` and snapshot fields on `item.Conflict`, build the closed settled-decision index in `tools/tillr-drain/internal/settleddecisions/`, and populate `obstacle_kind`, `filed_by`, `cited_decision_ids`, `cited_decisions`, and `unverified_decisions` in `reportedBlock` without changing conflict routing yet.
-- **Held on open owner questions ([`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1), [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2)):**
-  - `s3` ([Slice 3](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone), [`D-SDC1`](./tillr-settled-decision-conflicts.md#31-why-design-has-no-move-on-a-blind-request-vs-decision-collision-d-sdc1), [`D-SDC2`](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2), [`D-SDC6`](./tillr-settled-decision-conflicts.md#43-closing-a-bypassed-conflict-on-tillr-drain-retry-d-sdc6)): first-conflict `design` bypass and `Mover` propagation in `blocked.go`, plus closing bypassed conflicts in `AuthorizeRetry` (`retries.go`).
+- **Landed (`0f90aae4`, `d5da0149`, `49f10c47`):**
+  - `s1` ([Slice 1](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone), [`D-SDC5`](./tillr-settled-decision-conflicts.md#decision-ledger)): `RequestFiler` fallback (`request_words.filed_by` -> `items.filed_by` -> earliest `placed_by` on `item.update`, building on `b427f414`) and `request_words` / `filed_by` on `tillr item show` and `GET /api/v1/items/{id}`.
+  - `s2a` ([Slice 2](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone) part a, [`D-SDC3`](./tillr-settled-decision-conflicts.md#33-repairing-the-design-brief-instruction-d-sdc3), [`D-SDC4`](./tillr-settled-decision-conflicts.md#41-optional-decisions-field-plus-closed-index-verification-d-sdc4)): optional `DECISIONS:` / `decisions` obstacle support across `tillr-drain` and `tillr-run` adapters/briefs, and provenance-safe `requestObstacleDesignInstruction` and `briefValuesFor`.
+  - `s2b` ([Slice 2](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone) part b, [`D-SDC4`](./tillr-settled-decision-conflicts.md#41-optional-decisions-field-plus-closed-index-verification-d-sdc4), [`D-SDC5`](./tillr-settled-decision-conflicts.md#42-recording-filed_by-and-snapshotting-conflict-fields-d-sdc5)): `CitedDecision` and snapshot fields on `item.Conflict`, the closed settled-decision index in `tools/tillr-drain/internal/settleddecisions/`, and `reportedBlock` snapshotting.
+- **Ready to build now (`Waits on questions: none`; [`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) and [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2) settled Option A under [Section 2.2a](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)):**
+  - `s3` ([Slice 3](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone), [`D-SDC1`](./tillr-settled-decision-conflicts.md#31-why-design-has-no-move-on-a-blind-request-vs-decision-collision-d-sdc1), [`D-SDC2`](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2), [`D-SDC6`](./tillr-settled-decision-conflicts.md#43-closing-a-bypassed-conflict-on-tillr-drain-retry-d-sdc6)): first-conflict `design` bypass and `Mover` propagation in `blocked.go` (`operator` when a foreground watch session is attached, `owner` with `filed_by` visible when unattended), plus closing bypassed conflicts in `AuthorizeRetry` (`retries.go`).
   - `s4` ([Slice 4](./tillr-settled-decision-conflicts.md#6-the-build-in-slices-that-each-land-alone), [`D-SDC7`](./tillr-settled-decision-conflicts.md#5-what-the-operator-or-owner-is-shown)): foreground watch rule `drain-settled-decision-conflict.toml`, structured conflict rendering across `why`, `waiting`, and Observatory, and the cross-document/README updates of [§7.3](./tillr-settled-decision-conflicts.md#73-what-this-does-not-cover-and-amendments-owed-once-ruled).
 
 ## Tasks
@@ -70,22 +70,19 @@ depends-on:
 
 - **Seat:** build
 - **After:** s2b
-- **Waits on questions:**
-  - [`docs/design/tillr-settled-decision-conflicts.md#OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) — first-conflict mover on non-owner filed requests
-  - [`docs/design/tillr-settled-decision-conflicts.md#OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2) — unattended mover when no foreground operator session is attached
-- **Writes:** `tools/tillr-drain/internal/settleddecisions/`, `tools/tillr-drain/drain/blocked.go`, `tools/tillr-drain/drain/blocked_test.go`, `tools/tillr-drain/drain/retries.go`, `tools/tillr-drain/drain/retries_test.go`, plus `just pack-sync` mirrors under `yolo-packs/tillr/files/local/share/tillr/`
+- **Waits on questions:** none
+- **Writes:** `tools/tillr-drain/internal/settleddecisions/`, `tools/tillr-drain/drain/blocked.go`, `tools/tillr-drain/drain/blocked_test.go`, `tools/tillr-drain/drain/retries.go`, `tools/tillr-drain/drain/retry_obstacle_test.go`, plus `just pack-sync` mirrors under `yolo-packs/tillr/files/local/share/tillr/`
 - **Criteria:**
-  - **c1:** `reportedBlock` in `tools/tillr-drain/drain/blocked.go` implements the first-conflict routing matrix of [§3.2](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) (`D-SDC1`, `D-SDC2`): bypassing `design` on the first report (`Status: "owner"`, `WaitingOn: "owner"`, `DesignRunID: ""`) on blind filed-request collisions, non-owner collisions with `authority == "owner"` decisions, and document-backed collisions with `authority == "owner"` decisions, setting `Mover` per the owner's rulings on [`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) and [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2), while routing targeted `D-*` revisions, owner-filed named-ruling revisions, and zero-decision conflicts to `design`.
+  - **c1:** `reportedBlock` in `tools/tillr-drain/drain/blocked.go` implements the first-conflict routing matrix of [§3.2](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) (`D-SDC1`, `D-SDC2`): bypassing `design` on the first report (`Status: "owner"`, `WaitingOn: "owner"`, `DesignRunID: ""`) on blind filed-request collisions, non-owner collisions with `authority == "owner"` decisions, and document-backed collisions with `authority == "owner"` decisions, setting `Mover` per [`OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) and [`OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2) (Option A: `"owner"` for owner-filed requests and document-backed items; for non-owner filed requests, `"operator"` when a foreground watch session is attached in `foreground_delivery` with `waiting_since IS NOT NULL`, and `"owner"` with `FiledBy` preserved when unattended), while routing targeted `D-*` revisions, owner-filed named-ruling revisions, and zero-decision conflicts to `design`.
   - **c2:** `conflictDecision` in `blocked.go` propagates non-empty `c.Mover` onto `Decision.Seat` under `ReasonConflictOwner` while preserving historical fallback behavior when `c.Mover == ""`, and `AuthorizeRetry` in `tools/tillr-drain/drain/retries.go` appends `item.Conflict{Status: "closed", WaitingOn: "worker", Mover: ""}` in the same transaction when releasing a blocked item whose latest conflict has `Status == "owner"` and `DesignRunID == ""` ([§4.3](./tillr-settled-decision-conflicts.md#43-closing-a-bypassed-conflict-on-tillr-drain-retry-d-sdc6), `D-SDC6`).
-  - **c3:** Unit tests in `tools/tillr-drain/drain` verify every row of the [§3.2](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) matrix, `AuthorizeRetry` conflict closure and subsequent re-raise behavior, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` passes with `just pack-sync` clean.
+  - **c3:** Unit tests in `tools/tillr-drain/drain` verify every row of the [§3.2](./tillr-settled-decision-conflicts.md#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) matrix (both attended and unattended foreground session states), `AuthorizeRetry` conflict closure and subsequent re-raise behavior, and `go -C tools/tillr-drain test . -run '^TestArchitecture$'` passes with `just pack-sync` clean.
 
 ### Task s4: Ship foreground watch rule, render conflict details on why/waiting/Observatory, and update docs
 
 - **Seat:** build
 - **After:** s3
-- **Waits on questions:**
-  - [`docs/design/tillr-settled-decision-conflicts.md#OQ-SDC1`](./tillr-settled-decision-conflicts.md#OQ-SDC1) — operator vs owner guidance and mover rendering
-  - [`docs/design/tillr-settled-decision-conflicts.md#OQ-SDC2`](./tillr-settled-decision-conflicts.md#OQ-SDC2) — unattended mover rendering and alert guidance
+- **Waits on questions:** none
+- **Creates:** `tools/tillr-watch/rules/drain-settled-decision-conflict.toml`
 - **Writes:** `tools/tillr-watch/rules/drain-settled-decision-conflict.toml`, `tools/tillr-watch/triage_cutover_test.go`, `tools/tillr-drain/internal/settleddecisions/`, `tools/tillr-drain/drain/why.go`, `tools/tillr-drain/drain/why_test.go`, `tools/tillr-view/waiting.go`, `tools/tillr-view/waiting_conflict.go`, `tools/tillr-view/serve.go`, `tools/tillr-view/web/src/components/Home.tsx`, `tools/tillr-view/web/src/components/ItemDetailPane.tsx`, `tools/tillr-drain/README.md`, `tools/tillr-view/README.md`, `docs/design/operator-decisions-inside-tillr.md`, `docs/design/tillr-request-amendment.md`, `docs/design/tillr-judge-and-lifecycle.md`, plus `just pack-sync` mirrors under `yolo-packs/tillr/`
 - **Criteria:**
   - **c1:** `tools/tillr-watch/rules/drain-settled-decision-conflict.toml` ships with `pattern = "predicate_match"`, `match = 'event.status == "owner" and not empty(event.cited_decisions) and item.state != charter.closed and item.state not in charter.finished'`, `clear_when = 'event.status != "owner"'`, and `receiver = "foreground"` ([§5.1](./tillr-settled-decision-conflicts.md#51-immediate-tillr-watch-alert-toolstillr-watchrulesdrain-settled-decision-conflicttoml)), passing `tillr watch lint` and `go -C tools/tillr-watch test ./...` ( firing on the first settled-decision conflict and clearing on retry/close).
