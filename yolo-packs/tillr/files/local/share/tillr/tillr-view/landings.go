@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -217,9 +218,14 @@ func (s *server) landingsPayload(r *store.Reader, req *http.Request) (any, *apiF
 	rows, err := readLandingHistory(r)
 	if err != nil {
 		if isMissingTable(err) {
-			return nil, failure(codeTableAbsent, "the landings history is unavailable: %v", err)
+			if declared, defErr := definition.ForReader(r); defErr == nil && declared.Parsed.Completes != "landing" {
+				rows = []landingRow{}
+			} else {
+				return nil, failure(codeTableAbsent, "the landings history is unavailable: %v", err)
+			}
+		} else {
+			return nil, failure(codeStoreUnreadable, "reading the landings history: %v", err)
 		}
-		return nil, failure(codeStoreUnreadable, "reading the landings history: %v", err)
 	}
 	if id := req.PathValue("id"); id != "" {
 		for _, row := range rows {

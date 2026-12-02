@@ -30,6 +30,7 @@ import (
 	"github.com/mschulkind-oss/tillr-drain/stop"
 	"github.com/mschulkind-oss/tillr-item/requestmeta"
 	"github.com/mschulkind-oss/tillr-item/workflowmeta"
+	"github.com/mschulkind-oss/tillr/definition"
 	"github.com/mschulkind-oss/tillr/notify"
 	"github.com/mschulkind-oss/tillr/record"
 	"github.com/mschulkind-oss/tillr/store"
@@ -890,8 +891,10 @@ type itemView struct {
 // snapshotData is the two-item drain view: every item projected, with its runs and the
 // stage each run reached.
 type snapshotData struct {
-	Push   *pushSummary   `json:"push,omitempty"`
-	Alarms []alarms.Alarm `json:"alarms,omitempty"`
+	Completes       string         `json:"completes,omitempty"`
+	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
+	Push            *pushSummary   `json:"push,omitempty"`
+	Alarms          []alarms.Alarm `json:"alarms,omitempty"`
 
 	Sources    sourceStates `json:"sources"`
 	Counts     boardCounts  `json:"counts"`
@@ -1054,17 +1057,20 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	if err != nil {
 		return nil, unreadable(err)
 	}
-	pushed, fail := s.pushShare.get(req.Context(), r, "push", nil, func() shareBuild {
-		// The git reads belong to the answer, not to the request that happened to build it.
-		ctx := context.WithoutCancel(req.Context())
-		summary := readPushSummary(ctx, r, s.root)
-		deps, ok := pushRefDeps(s.root, summary)
-		return shareBuild{value: summary, deps: deps, uncached: !ok}
-	})
-	if fail != nil {
-		return nil, fail
+	var pushVal *pushSummary
+	if built.data.Completes == "landing" {
+		pushed, fail := s.pushShare.get(req.Context(), r, "push", nil, func() shareBuild {
+			// The git reads belong to the answer, not to the request that happened to build it.
+			ctx := context.WithoutCancel(req.Context())
+			summary := readPushSummary(ctx, r, s.root)
+			deps, ok := pushRefDeps(s.root, summary)
+			return shareBuild{value: summary, deps: deps, uncached: !ok}
+		})
+		if fail != nil {
+			return nil, fail
+		}
+		pushVal = pushed.(*pushSummary)
 	}
-	pushVal := pushed.(*pushSummary)
 	cleanDrain, err := marshalClean(drain)
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot drain summary: %v", err)
@@ -1073,14 +1079,20 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 	if err != nil {
 		return nil, failure(codeStoreUnreadable, "encoding snapshot sources: %v", err)
 	}
+	cleanFinishedByState, err := marshalClean(built.data.FinishedByState)
+	if err != nil {
+		return nil, failure(codeStoreUnreadable, "encoding snapshot finished_by_state: %v", err)
+	}
 	wire := map[string]any{
-		"counts":        built.counts,
-		"drain_summary": cleanDrain,
-		"items":         built.items,
-		"lanes":         built.lanes,
-		"recent_runs":   built.recentRuns,
-		"running_work":  built.runningWork,
-		"sources":       cleanSources,
+		"completes":         built.data.Completes,
+		"counts":            built.counts,
+		"drain_summary":     cleanDrain,
+		"finished_by_state": cleanFinishedByState,
+		"items":             built.items,
+		"lanes":             built.lanes,
+		"recent_runs":       built.recentRuns,
+		"running_work":      built.runningWork,
+		"sources":           cleanSources,
 	}
 	if len(activeAlarms) > 0 {
 		cleanAlarms, err := marshalClean(activeAlarms)
@@ -1101,15 +1113,21 @@ func (s *server) snapshotPayload(r *store.Reader, req *http.Request) (any, *apiF
 
 func (s *server) snapshotBuild(r *store.Reader, req *http.Request, session *loopSession, active bool, sessionNote string) (*snapshotShared, *apiFailure) {
 	out := snapshotData{}
+	declared, err := definition.ForReader(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	items, err := readItems(r)
+	if err != nil {
+		return nil, unreadable(err)
+	}
+	out.Completes = declared.Parsed.Completes
+	out.FinishedByState = finishedByStateOf(declared.Parsed.Finished, items)
 	stored, err := alarms.ReadStored(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}
 	ideas, err := ideaIDs(r)
-	if err != nil {
-		return nil, unreadable(err)
-	}
-	items, err := readItems(r)
 	if err != nil {
 		return nil, unreadable(err)
 	}

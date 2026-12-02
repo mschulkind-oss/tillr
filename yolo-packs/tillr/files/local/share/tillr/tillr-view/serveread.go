@@ -197,6 +197,23 @@ func definitionFinished(r *store.Reader) map[string]bool {
 	return out
 }
 
+// finishedByStateOf counts items in each charter-declared finished state, seeded with 0
+// for every state in finished so zero-count outcomes remain countable.
+func finishedByStateOf(finished []string, items []storeItem) map[string]int {
+	counts := make(map[string]int, len(finished))
+	for _, state := range finished {
+		if state != "" {
+			counts[state] = 0
+		}
+	}
+	for _, it := range items {
+		if _, ok := counts[it.State]; ok {
+			counts[it.State]++
+		}
+	}
+	return counts
+}
+
 func readItems(r *store.Reader) ([]storeItem, error) {
 	items, err := readItemsBase(r)
 	if err != nil {

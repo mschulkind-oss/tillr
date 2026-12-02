@@ -249,3 +249,18 @@ export function shortId(id: string, keep = 30): string {
   if (id.length <= keep) return id;
   return `${id.slice(0, keep - 8)}…${id.slice(-7)}`;
 }
+
+/** True when the store's charter completes through a non-landing mechanism (such as a hook).
+ * An absent `completes` (loading or older server) is treated as landing-compatible so
+ * git-landing views remain visible by default. */
+export function isNonLandingStore(snapshot?: Pick<SnapshotData, "completes"> | null): boolean {
+  return snapshot?.completes !== undefined && snapshot.completes !== "" && snapshot.completes !== "landing";
+}
+
+/** Formats charter-declared finished-state counts in deterministic alphabetical order. */
+export function formatFinishedByState(finishedByState?: Record<string, number> | null): string | null {
+  if (!finishedByState) return null;
+  const entries = Object.entries(finishedByState).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return null;
+  return entries.map(([state, count]) => `${state} ${count}`).join(" · ");
+}

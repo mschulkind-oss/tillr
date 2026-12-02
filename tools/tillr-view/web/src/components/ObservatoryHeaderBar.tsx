@@ -14,6 +14,8 @@ import {
   boardCounts,
   filterActive,
   filterStatesLabel,
+  formatFinishedByState,
+  isNonLandingStore,
   seconds,
   stateLabel,
   storeState,
@@ -824,6 +826,8 @@ export function ObservatoryHeaderBar({
   const drain = snapshot.data.drain_summary;
   const counts = boardCounts(snapshot.data.items, drain, snapshot.data.counts);
   const absent = storeState(snapshot.data) !== "present";
+  const nonLanding = isNonLandingStore(snapshot.data);
+  const finishedSummary = formatFinishedByState(snapshot.data.finished_by_state);
 
   return (
     <header className="app-head">
@@ -859,7 +863,7 @@ export function ObservatoryHeaderBar({
           <LoopBand drain={drain} />
           <ProfilePill profile={drain.profile} />
           <RunningWorkPill runningWork={snapshot.data.running_work} lanes={snapshot.data.lanes} configured={drain.session?.lanes} />
-          <PushPill push={snapshot.data.push} />
+          {!nonLanding ? <PushPill push={snapshot.data.push} /> : null}
           <PauseControl
             paused={paused}
             onPause={onPause}
@@ -880,12 +884,19 @@ export function ObservatoryHeaderBar({
           </span>
           <span>·</span>
           <span>
-            {drain.ticks} ticks · {drain.dispatched} dispatched · {drain.landed} landed
+            {drain.ticks} ticks · {drain.dispatched} dispatched{!nonLanding ? ` · ${drain.landed} landed` : ""}
           </span>
         </div>
-        <div className="head-meta__row head-gate-row">
-          <GateLine drain={drain} />
-        </div>
+        {finishedSummary ? (
+          <div className="head-meta__row head-finished-row">
+            <span>finished: {finishedSummary}</span>
+          </div>
+        ) : null}
+        {!nonLanding ? (
+          <div className="head-meta__row head-gate-row">
+            <GateLine drain={drain} />
+          </div>
+        ) : null}
         <div className="head-meta__row head-artifact">
           <LiveSentence live={live} paused={paused} readAtMs={readAtMs} />
         </div>

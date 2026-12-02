@@ -157,3 +157,121 @@ func TestCommandRunWithoutWorkflowNotDrawnAsAgentNode(t *testing.T) {
 		t.Fatalf("node.Kind = %q, want %q", node.Kind, "command")
 	}
 }
+
+func TestNonLandingCompletesAndFinishedByState(t *testing.T) {
+	h := newServeHarness(t)
+	h.exec(`UPDATE items SET state = 'confirmed' WHERE item_id = 'item-seed-02'`)
+	h.exec(`UPDATE items SET state = 'rejected' WHERE item_id = 'item-seed-06'`)
+	// Ensure no items are in 'landed' so its finished_by_state count must be zero-seeded.
+	h.exec(`UPDATE items SET state = 'in-queue' WHERE state = 'landed'`)
+	setNonLandingDefinition(t, h.store)
+	plainDir := t.TempDir()
+
+	// 1. view.status includes completes="hook" and zero-seeded finished_by_state.
+	env, code := statusFace([]string{"--store", h.store, "--root", plainDir})
+	if code != record.ExitOK {
+		t.Fatalf("statusFace exit = %d, want %d", code, record.ExitOK)
+	}
+	var payload statusPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("unmarshal status payload: %v", err)
+	}
+	if payload.Completes != "hook" {
+		t.Fatalf("view.status completes = %q, want %q", payload.Completes, "hook")
+	}
+	wantCounts := map[string]int{"landed": 0, "confirmed": 1, "rejected": 1}
+	for state, want := range wantCounts {
+		got, ok := payload.FinishedByState[state]
+		if !ok || got != want {
+			t.Fatalf("view.status finished_by_state[%q] = %d (present=%v), want %d; full=%v", state, got, ok, want, payload.FinishedByState)
+		}
+	}
+	if len(payload.FinishedByState) != len(wantCounts) {
+		t.Fatalf("view.status finished_by_state = %v, want %v", payload.FinishedByState, wantCounts)
+	}
+
+	// 2. GET /api/v1/snapshot includes completes="hook" and zero-seeded finished_by_state.
+	status, _, raw := h.get("/api/v1/snapshot")
+	if status != 200 {
+		t.Fatalf("GET /api/v1/snapshot: %d %s", status, raw)
+	}
+	var snapResp struct {
+		Data struct {
+			Completes       string         `json:"completes"`
+			FinishedByState map[string]int `json:"finished_by_state"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &snapResp); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if snapResp.Data.Completes != "hook" {
+		t.Fatalf("snapshot completes = %q, want %q", snapResp.Data.Completes, "hook")
+	}
+	for state, want := range wantCounts {
+		got, ok := snapResp.Data.FinishedByState[state]
+		if !ok || got != want {
+			t.Fatalf("snapshot finished_by_state[%q] = %d (present=%v), want %d; full=%v", state, got, ok, want, snapResp.Data.FinishedByState)
+		}
+	}
+	if len(snapResp.Data.FinishedByState) != len(wantCounts) {
+		t.Fatalf("snapshot finished_by_state = %v, want %v", snapResp.Data.FinishedByState, wantCounts)
+	}
+
+	// 3. GET /api/v1/landings returns 200 with an empty list on non-landing stores.
+	status, _, raw = h.get("/api/v1/landings")
+	if status != 200 {
+		t.Fatalf("GET /api/v1/landings: %d %s", status, raw)
+	}
+	var landingsResp struct {
+		Data struct {
+			Rows []any `json:"rows"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &landingsResp); err != nil {
+		t.Fatalf("unmarshal landings: %v", err)
+	}
+	if landingsResp.Data.Rows == nil || len(landingsResp.Data.Rows) != 0 {
+		t.Fatalf("landings rows = %#v, want empty non-nil slice", landingsResp.Data.Rows)
+	}
+}
+
+func TestLandingCompletesAndFinishedByState(t *testing.T) {
+	h := newServeHarness(t)
+	// Default harness uses the default landing charter (completes: "landing", finished: ["landed"]).
+	h.exec(`UPDATE items SET state = 'in-queue' WHERE state = 'landed'`)
+
+	env, code := statusFace([]string{"--store", h.store, "--root", t.TempDir()})
+	if code != record.ExitOK {
+		t.Fatalf("statusFace exit = %d, want %d", code, record.ExitOK)
+	}
+	var payload statusPayload
+	if err := json.Unmarshal(env.Payload, &payload); err != nil {
+		t.Fatalf("unmarshal status payload: %v", err)
+	}
+	if payload.Completes != "landing" {
+		t.Fatalf("view.status completes = %q, want %q", payload.Completes, "landing")
+	}
+	if got, ok := payload.FinishedByState["landed"]; !ok || got != 0 {
+		t.Fatalf("view.status finished_by_state = %v, want landed=0", payload.FinishedByState)
+	}
+
+	status, _, raw := h.get("/api/v1/snapshot")
+	if status != 200 {
+		t.Fatalf("GET /api/v1/snapshot: %d %s", status, raw)
+	}
+	var snapResp struct {
+		Data struct {
+			Completes       string         `json:"completes"`
+			FinishedByState map[string]int `json:"finished_by_state"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &snapResp); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	if snapResp.Data.Completes != "landing" {
+		t.Fatalf("snapshot completes = %q, want %q", snapResp.Data.Completes, "landing")
+	}
+	if got, ok := snapResp.Data.FinishedByState["landed"]; !ok || got != 0 {
+		t.Fatalf("snapshot finished_by_state = %v, want landed=0", snapResp.Data.FinishedByState)
+	}
+}

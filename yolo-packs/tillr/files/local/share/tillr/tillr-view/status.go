@@ -86,6 +86,11 @@ type statusPayload struct {
 	// rows to count, and a subject report is one item rather than the board, so both answer
 	// null rather than a second arithmetic.
 	Counts *boardCounts `json:"counts"`
+	// Completes and FinishedByState reflect the store's declared charter when read from a
+	// store: Completes is "landing" or "hook", and FinishedByState seeds 0 for every
+	// charter-declared finished state so zero-count outcomes remain countable.
+	Completes       string         `json:"completes,omitempty"`
+	FinishedByState map[string]int `json:"finished_by_state,omitempty"`
 	// Only a board report from a store carries publication state.
 	Push    *pushSummary    `json:"push,omitempty"`
 	Profile *profileSummary `json:"profile,omitempty"`

@@ -591,6 +591,8 @@ export interface RunningWorkPayload {
 }
 
 export interface SnapshotData {
+  completes?: string;
+  finished_by_state?: Record<string, number>;
   push?: PushSummary;
   alarms?: BackendAlarm[];
   sources: SourceStates;
