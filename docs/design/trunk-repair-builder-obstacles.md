@@ -11,7 +11,7 @@ tags:
   - conflict
   - design
 summary: "Defines the builder obstacle contract for trunk-repair tasks: which obstacles remain open, which task-text or partial-failure discrepancies must be resolved by committing passing fixes and listing remaining tests, why a trunk obstacle on a trunk-repair task returns to the builder rather than the design seat, how uncommitted work is preserved before parking while forbidding pre-obstacle resets, and six single-worker build slices."
-next: "Build Tasks trb1 through trb4 in trunk-repair-builder-obstacles-plan.md (no open-question wait); rule OQ-TRB1 (mechanical symbol-name corrections, Task trb5) and OQ-TRB2 (concurrent conflict-design answers on distinct anchors, Task trb6)."
+next: "Build Tasks trb1 through trb5 in trunk-repair-builder-obstacles-plan.md (no open-question wait; trb6 cancelled under OQ-TRB2 Option A)."
 depends-on:
   - landing-principles.md
   - tillr-judge-and-lifecycle.md
@@ -24,7 +24,7 @@ vantage:
 
 # What a builder does on a trunk-repair task when the task text is wrong or the base is red
 
-**Status:** 2026-12-02. Nothing built; verified against `2127d3a570d1` (`rg -n 'trunk_repair|REMAINING-TESTS' tools/ config/` returns nothing). Decisions [`D-TRB1`](#D-TRB1) through [`D-TRB5`](#D-TRB5) in the [Decision Ledger](#decision-ledger) are designer's decisions from a 2026-12-01 operator request, which the owner may overturn. Companion build plan: [`trunk-repair-builder-obstacles-plan.md`](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb4` wait on no open question; Tasks `trb5`–`trb6` wait on [`OQ-TRB1`](#OQ-TRB1) and [`OQ-TRB2`](#OQ-TRB2)).
+**Status:** 2026-12-02. Nothing built; verified against `8bc4136faa53` (`rg -n 'trunk_repair|REMAINING-TESTS' tools/ config/` returns nothing). Decisions [`D-TRB1`](#D-TRB1) through [`D-TRB5`](#D-TRB5) (from a 2026-12-01 operator request) and [`OQ-TRB1`](#OQ-TRB1)–[`OQ-TRB2`](#OQ-TRB2) (pruned on 2026-12-02 under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents)) in the [Decision Ledger](#decision-ledger) are designer's decisions, which the owner may overturn. Companion build plan: [`trunk-repair-builder-obstacles-plan.md`](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb5` wait on no open question; `trb6` is cancelled under [`OQ-TRB2`](#OQ-TRB2) Option A).
 
 > **In short.** On a trunk-repair task, a red base is the work and stale task prose is normal: a builder must commit every passing fix that leaves the trunk better and list remaining or misattributed tests in its report, rather than stopping to dispute the task text or raising `OBSTACLE: trunk`. Any `trunk` obstacle raised on a trunk-repair task returns to the builder (never to the `design` seat), and every park path preserves uncommitted work while briefs forbid resetting the worktree before an obstacle.
 
@@ -36,9 +36,7 @@ vantage:
 
 **Start at [Section 3](#3-which-obstacles-a-trunk-repair-builder-may-raise-d-trb1-d-trb2)** for the trunk-repair obstacle contract, then [Section 4](#4-who-receives-a-trunk-obstacle-on-a-trunk-repair-task-d-trb3) for why `trunk` never goes to `design`.
 
-**Needs your ruling:** [OQ-TRB1](#OQ-TRB1), [OQ-TRB2](#OQ-TRB2).
-
-**Reads with:** [implementation plan](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb4` ready; `trb5`–`trb6` held on [`OQ-TRB1`](#OQ-TRB1)–[`OQ-TRB2`](#OQ-TRB2)), [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`planner.staticClaims` / `ConflictDocPaths`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
+**Reads with:** [implementation plan](./trunk-repair-builder-obstacles-plan.md) (Tasks `trb1`–`trb5` ready; `trb6` cancelled under [`OQ-TRB2`](#OQ-TRB2)), [Landing principles](./landing-principles.md) (durable rulings checked in [Section 2](#2-governing-principles-and-settled-rulings)), [drain README](../../tools/tillr-drain/README.md) (current `trunk` obstacle and unproved-base contract), [conflict-answer check](./tillr-conflict-answer-check.md) (`conflict-answer@v1`), [shared-path serialization](./tillr-shared-path-serialization.md) (`planner.staticClaims` / `ConflictDocPaths`), and [drain suite trunk recovery](../reference/drain-suite-trunk-recovery.md) (the recovery tasks that produced the 2026-12-01 measurement).
 
 ---
 
@@ -174,8 +172,8 @@ Each slice below is placed as a task in [`trunk-repair-builder-obstacles-plan.md
 | **`trb2`** | Route workflow and parallel `RESULT: blocked` reports through `routeObstacle` and return `OBSTACLE: trunk` to the builder on trunk-repair tasks | `tools/tillr-drain/internal/triage`, `tools/tillr-drain/drain/{workflow,parallel,obstacle_route}.go` | `trb1` |
 | **`trb3`** | Forbid pre-obstacle worktree resets in briefs and enforce `abandonFromBase` pre-park preservation on every blocked path | `tools/tillr-drain/internal/triage/obstacle.go`, `tools/tillr-drain/drain/{stage,workflow,parallel}.go`, `tools/tillr-drain/README.md` | None |
 | **`trb4`** | Accept partial-pass commits with `REMAINING-TESTS:` on trunk-repair tasks in `verify` and record remaining tests on landing | `tools/tillr-drain/drain/{judge,node_brief}.go` | `trb1` |
-| **`trb5`** | Apply bounded mechanical `wrong-symbol-or-type` corrections emitted by `conflict-answer@v1`'s `check` stage | `tools/tillr-drain/internal/conflictcheck`, `config/tillr/workflows/conflict-answer@v1.json`, `tools/tillr-drain/drain/` | [OQ-TRB1](#OQ-TRB1) (if approved) |
-| **`trb6`** | Allow concurrent `conflict-design` answers on distinct `BodyRef` anchors within one companion plan | `tools/tillr-drain/internal/pathclaims`, `tools/tillr-drain/drain/plan.go` | [OQ-TRB2](#OQ-TRB2) (if Option B chosen) |
+| **`trb5`** | Apply bounded mechanical `wrong-symbol-or-type` corrections emitted by `conflict-answer@v1`'s `check` stage | `tools/tillr-drain/internal/conflictcheck`, `config/tillr/workflows/conflict-answer@v1.json`, `tools/tillr-drain/drain/` | None ([OQ-TRB1](#OQ-TRB1)) |
+| **`trb6`** | Allow concurrent `conflict-design` answers on distinct `BodyRef` anchors within one companion plan | `tools/tillr-drain/internal/pathclaims`, `tools/tillr-drain/drain/plan.go` | Cancelled ([OQ-TRB2](#OQ-TRB2), Option A) |
 
 **What done looks like (observable outcomes):**
 - A trunk-repair item's brief contains no `Unproved base warning:` and states both the commit-what-passes rule and the no-reset rule.

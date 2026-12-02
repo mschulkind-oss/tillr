@@ -6,7 +6,7 @@ updated: 2026-12-02
 planning-actions: none
 depends-on:
   - trunk-repair-builder-obstacles.md
-summary: "Six-task implementation plan (trb1–trb6) for docs/design/trunk-repair-builder-obstacles.md: trunk_repair item metadata and brief swap (trb1), workflow/parallel routeObstacle parity and trunk-obstacle return to builder (trb2), pre-obstacle no-reset rule and mandatory abandonFromBase pre-park preservation (trb3), partial-pass verify acceptance with REMAINING-TESTS: recording (trb4), plus two question-gated tasks for bounded mechanical symbol-name corrections in conflict-answer@v1 (trb5, OQ-TRB1) and concurrent conflict-design answers on distinct BodyRef anchors (trb6, OQ-TRB2)."
+summary: "Implementation plan (trb1–trb6) for docs/design/trunk-repair-builder-obstacles.md: trunk_repair item metadata and brief swap (trb1), workflow/parallel routeObstacle parity and trunk-obstacle return to builder (trb2), pre-obstacle no-reset rule and mandatory abandonFromBase pre-park preservation (trb3), partial-pass verify acceptance with REMAINING-TESTS: recording (trb4), bounded mechanical symbol-name corrections in conflict-answer@v1 (trb5, unblocked by OQ-TRB1), and concurrent conflict-design answers on distinct BodyRef anchors (trb6, cancelled by OQ-TRB2 Option A)."
 vantage:
   status-chip: true
 ---
@@ -14,9 +14,9 @@ vantage:
 # What a builder does on a trunk-repair task when the task text is wrong or the base is red — implementation plan
 
 **Design:** [`trunk-repair-builder-obstacles.md`](./trunk-repair-builder-obstacles.md)
-**Design stamped at:** `e11d6c5dc0ede64ddf25037704f892590bc7832f`
+**Design stamped at:** `e708a0c871cee0e4cafd460d4f338b3f1d305733`
 
-**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`trb1` through `trb6`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TRB1`](./trunk-repair-builder-obstacles.md#D-TRB1)–[`D-TRB5`](./trunk-repair-builder-obstacles.md#D-TRB5)) translating [Section 8 of the parent design](./trunk-repair-builder-obstacles.md#8-follow-up-build-items). Tasks `trb1` through `trb4` wait on no open question (`Waits on questions: none`) and are immediately dispatchable; tasks `trb5` and `trb6` wait on [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1) and [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) respectively.
+**Provenance (`[designer]`; the owner may overturn any choice below):** Every task cut (`trb1` through `trb6`), seat, dependency edge, verification command, and acceptance criterion in this companion plan is a designer's decision (`[designer]`, [`D-TRB1`](./trunk-repair-builder-obstacles.md#D-TRB1)–[`D-TRB5`](./trunk-repair-builder-obstacles.md#D-TRB5), [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1), [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2)) translating [Section 7 of the parent design](./trunk-repair-builder-obstacles.md#7-follow-up-build-items). Tasks `trb1` through `trb5` wait on no open question (`Waits on questions: none`) and are immediately dispatchable (`trb5` unblocked by [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1) on 2026-12-02); task `trb6` is cancelled under [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) (Option A, keep whole-file serialization for `conflict-design` answers).
 
 Sequential `After:` edges (`trb1 -> trb2`, `trb1 -> trb4`, plus independent `trb3`, `trb5`, and `trb6`) keep each landing small ([Landing Principle 15](./landing-principles.md#15-land-the-smallest-functional-change)) and avoid concurrent-lane collisions across `tools/tillr-item/`, `tools/tillr-drain/`, and `config/tillr/`.
 
@@ -86,11 +86,11 @@ Every task below modifies `tools/tillr*` (and `trb5` also touches `config/tillr/
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
-- **Waits on questions:** [`docs/design/trunk-repair-builder-obstacles.md#OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1) — whether read-only `check` in `conflict-answer@v1` may emit mechanical symbol-name corrections applied by `tillr-drain`
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/conflictcheck ./drain -run 'ConflictCheck|Correction' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Built only if the owner approves bounded mechanical corrections under [`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1) (cancelled if rejected). Extend [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go) and [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) (keeping `check` `access: "read_only"`) to accept an optional `corrections` list in `artifacts/verdict` when every finding is an unambiguous `CategoryWrongSymbolOrType` substitution with an exact unique match in the diff and a live symbol at `head_sha` ([Section 7](./trunk-repair-builder-obstacles.md#7-open-questions)).
-  - **c2:** [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) applies validated mechanical replacements only to the candidate's changed `docs/` files as a fixup commit and proceeds to the gate; any structural, non-unique, or non-`docs/` finding still returns to `design` ([Section 7](./trunk-repair-builder-obstacles.md#7-open-questions)).
+  - **c1:** Extend [`tools/tillr-drain/internal/conflictcheck/conflictcheck.go`](../../tools/tillr-drain/internal/conflictcheck/conflictcheck.go) and [`config/tillr/workflows/conflict-answer@v1.json`](../../config/tillr/workflows/conflict-answer@v1.json) (keeping `check` `access: "read_only"`) to accept an optional `corrections` list in `artifacts/verdict` when every finding is an unambiguous `CategoryWrongSymbolOrType` substitution with an exact unique match in the diff and a live symbol at `head_sha` ([`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1)).
+  - **c2:** [`tools/tillr-drain/drain/workflow.go`](../../tools/tillr-drain/drain/workflow.go) applies validated mechanical replacements only to the candidate's changed `docs/` files as a fixup commit and proceeds to the gate; any structural, non-unique, or non-`docs/` finding still returns to `design` ([`OQ-TRB1`](./trunk-repair-builder-obstacles.md#OQ-TRB1)).
   - **c3:** Targeted tests cover unambiguous mechanical fixup, refusal/bounce on ambiguous or structural contradictions, `TestArchitecture`, `just format`, and `just pack-sync`.
 
 ### Task trb6: Allow concurrent `conflict-design` answers on distinct `BodyRef` anchors within one companion plan
@@ -98,8 +98,9 @@ Every task below modifies `tools/tillr*` (and `trb5` also touches `config/tillr/
 - **Seat:** build
 - **Workflow:** planned-build@v1
 - **After:** none
-- **Waits on questions:** [`docs/design/trunk-repair-builder-obstacles.md#OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) — whether concurrent `conflict-design` answers targeting distinct item blocks in one companion plan may run in parallel
+- **Cancelled by ruling:** [`docs/design/trunk-repair-builder-obstacles.md#OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) — designer's decision (Option A, 2026-12-02): keep whole-file serialization for conflict-design answers for now and let the trunk-repair obstacle contract eliminate unnecessary disputes first
+- **Waits on questions:** none
 - **Verify:** `go -C tools/tillr-drain test . -run '^TestArchitecture$' && go -C tools/tillr-drain test ./internal/pathclaims ./drain -run 'ConflictDocPaths|StaticClaims|Conflict' && tools/gate/repo-gate pack-sync`
 - **Criteria:**
-  - **c1:** Built only if the owner chooses Option B of [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2) (cancelled under Option A). Update `ConflictDocPaths` in [`tools/tillr-drain/internal/pathclaims/static.go`](../../tools/tillr-drain/internal/pathclaims/static.go) and `planner.staticClaims` in [`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go) to key `conflict-design` path claims on `<file>#<anchor>` when sibling runs carry distinct `BodyRef` anchors within the same companion plan, keeping whole-file serialization when anchors match or are absent ([Section 7](./trunk-repair-builder-obstacles.md#7-open-questions)).
-  - **c2:** Targeted tests in `tools/tillr-drain/internal/pathclaims` and `tools/tillr-drain/drain` verify concurrent dispatch for distinct `BodyRef` anchors, serialization on matching anchors, `TestArchitecture`, `just format`, and `just pack-sync`.
+  - **c1:** Cancelled under Option A of [`OQ-TRB2`](./trunk-repair-builder-obstacles.md#OQ-TRB2). Keeping whole-file serialization in `ConflictDocPaths` ([`tools/tillr-drain/internal/pathclaims/static.go`](../../tools/tillr-drain/internal/pathclaims/static.go)) and `planner.staticClaims` ([`tools/tillr-drain/drain/plan.go`](../../tools/tillr-drain/drain/plan.go)) requires no code change.
+  - **c2:** Targeted tests in `tools/tillr-drain/internal/pathclaims` and `tools/tillr-drain/drain` continue to pass unchanged.
