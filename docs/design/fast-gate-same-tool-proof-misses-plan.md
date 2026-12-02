@@ -3,7 +3,7 @@ title: "Implementation plan: catching same-tool documentation and contract regre
 status: accepted
 stage: DECIDED
 stage-since: 2026-11-30
-updated: 2026-11-30
+updated: 2026-12-02
 planning-actions: none
 tags:
   - tillr
@@ -24,7 +24,7 @@ vantage:
 
 # Implementation plan: catching same-tool documentation and contract regressions in the pre-merge gate
 
-**Design stamped at:** `54b32cab4b6a3e2d4187f89867751a68088c4986`
+**Design stamped at:** `5c5bab3881e7b8494540576c7855dea3034cfd41`
 
 **Status:** Staged companion plan for [`fast-gate-same-tool-proof-misses.md`](./fast-gate-same-tool-proof-misses.md) ([`D-FGM2`](./fast-gate-same-tool-proof-misses.md#D-FGM2), designer's decision, owner may overturn). Both tasks rest on [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) so `item-design-design-fast-gate-same-tool-proof-misses` rests cleanly on `question-open` until the owner rules.
 
@@ -53,6 +53,7 @@ vantage:
 Implementation notes for `fgm1`:
 
 - Keep `CheckRollingEnabled` (`git ls-files -z`) scoped in `go-test-edges.json` to `.justfile`, `config/tillr/`, `tools/tillr-*/`, `yolo-packs/tillr/README.md`, `yolo-packs/tillr/skills/`, and `yolo-packs/tillr/tasks/` rather than root `README.md` or `yolo-packs/tillr/files/`, preserving `TestCheckDeclarationsCoverSelectionInputs` in [`tools/tillr-gate/goaffected/selection_test.go`](../../tools/tillr-gate/goaffected/selection_test.go).
+- Note against `aed9e76b3d76` (2026-12-02): `tools/tillr/tillrdocs/` also gained `consumercontract.go` (`CheckConsumerContractStatic`, already wrapped in `consumercontract_test.go`) and `explicitstore.go` (`explicitstore_test.go`), so `tillrdocs.Main` now runs `15` `Check*` functions while the unwrapped count in `tillrdocs.go` remains `12`; include `docs/reference/tillr-consumer-contract.md` in `read_tests` if wiring `CheckConsumerContractStatic` into `go-affected`.
 - Because this task edits [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and [`tools/gate/checks/*.json`](../../tools/gate/checks/), `gate-adapters-test` and `change-checks-test` will run pre-merge outside the `9,000 ms` fast-tier budget ([`OQ-GR6`](../reference/gate.md#OQ-GR6)).
 
 ### Task fgm2: Promote the four fast tillr-drain contract tests into pre-merge go-affected
@@ -64,7 +65,7 @@ Implementation notes for `fgm1`:
   - [`docs/design/fast-gate-same-tool-proof-misses.md#OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1) — chooses between moving the four contract tests to root `tools/tillr-drain` (Option A), adding a `DeferredPackagePreMergeTests` allowlist in `tools/tillr-gate/goaffected` (Option B), re-enabling broader `drain` suites (Option D), or keeping [`OQ-DFG1`](../reference/fast-gate-tillr-drain-options.md#OQ-DFG1) Option C unchanged (Option E, which cancels this task)
 - **Criteria:**
   - **c1:** Under Option A of [`OQ-FGM1`](./fast-gate-same-tool-proof-misses.md#OQ-FGM1), add a read-only `IsClassifiedHoldReason(name string) bool` helper in [`tools/tillr-drain/drain/definition.go`](../../tools/tillr-drain/drain/definition.go), ensure every scanned `Reason*` constant across `tools/tillr-drain/drain/` and `tools/tillr-drain/internal/*` is classified or explicitly non-hold-scoped so `TestAllDefinedHoldReasonsAreClassified` passes, move `TestEveryReasonConstantHasAHoldRule`, `TestAllDefinedHoldReasonsAreClassified`, `TestWhyEmptyStoreAndMissingStore`, and `TestRecordedVerdictExampleREADME` from `tools/tillr-drain/drain/` into root `tools/tillr-drain/` with updated relative paths (`./drain`, `./internal/*`, `.sibling-inputs/`, `../tillr-run/`), and sync `yolo-packs/tillr/files/local/share/tillr/tillr-drain/` (or implement the ruled Option B `DeferredPackagePreMergeTests` allowlist or Option D selection change).
-  - **c2:** In the same commit, update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and [`tools/gate/checks/go-test-tillr-drain.json`](../../tools/gate/checks/go-test-tillr-drain.json) so `TestRecordedVerdictExampleREADME` moves cleanly out of `"github.com/mschulkind-oss/tillr-drain/drain"`'s `build_tests` (dropping `"github.com/mschulkind-oss/tillr-store"` there since no other `drain` test lists it) onto `"github.com/mschulkind-oss/tillr-drain"` with `"build_tests"` narrowing ([`D-GR51`](../reference/gate.md#D-GR51)) on `tillr-cli`, `tillr-store`, and `tillr-view` plus `"read_tests"` on `tools/tillr/examples/` and `tools/tillr-run/backends/`, `TestAllDefinedHoldReasonsAreClassified` and `TestEveryReasonConstantHasAHoldRule` join `"read_tests": {"tools/tillr-drain/": [...]}`, and `CheckDrainTestParity` ([`tools/tillr-drain/retired-tests.json`](../../tools/tillr-drain/retired-tests.json)), `TestEdgesFileHonestAndEnvRead`, and `TestCheckDeclarationsCoverSelectionInputs` all pass.
+  - **c2:** In the same commit, update [`tools/gate/go-test-edges.json`](../../tools/gate/go-test-edges.json) and [`tools/gate/checks/go-test-tillr-drain.json`](../../tools/gate/checks/go-test-tillr-drain.json) so `TestRecordedVerdictExampleREADME` and `TestWhyEmptyStoreAndMissingStore` move cleanly out of `"github.com/mschulkind-oss/tillr-drain/drain"`'s `build_tests` (dropping `"github.com/mschulkind-oss/tillr-store"` there since no other `drain` test lists it, and removing `TestWhyEmptyStoreAndMissingStore` from `drain`'s `build_tests["github.com/mschulkind-oss/tillr-drain"]`) onto `"github.com/mschulkind-oss/tillr-drain"` with `"build_tests"` narrowing ([`D-GR51`](../reference/gate.md#D-GR51)) on `tillr-cli`, `tillr-store`, and `tillr-view` plus `"read_tests"` on `tools/tillr/examples/` and `tools/tillr-run/backends/`, `TestAllDefinedHoldReasonsAreClassified` and `TestEveryReasonConstantHasAHoldRule` join `"read_tests": {"tools/tillr-drain/": [...]}`, and `CheckDrainTestParity` ([`tools/tillr-drain/retired-tests.json`](../../tools/tillr-drain/retired-tests.json)), `TestEdgesFileHonestAndEnvRead`, and `TestCheckDeclarationsCoverSelectionInputs` all pass.
   - **c3:** Verify that `go test -C tools/tillr-drain .` and `go run -C tools/tillr-gate . go-affected --select-only` select and pass all four promoted tests on edits to `tools/tillr-drain/drain/definition.go`, `tools/tillr-drain/why.go`, and `tools/tillr/examples/recorded-verdict/README.md` while keeping `github.com/mschulkind-oss/tillr-drain/drain`'s remaining `~2,507` integration tests deferred to `go-test-tillr-drain`.
 
 Implementation notes for `fgm2`:
