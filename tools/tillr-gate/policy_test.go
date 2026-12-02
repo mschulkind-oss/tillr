@@ -1,0 +1,47 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestReadTestBudgetsPolicy(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	p, absent, err := ReadTestBudgetsPolicy(root)
+	if err != nil || !absent || p.Present {
+		t.Fatalf("absent: p=%+v absent=%v err=%v", p, absent, err)
+	}
+
+	policyPath := filepath.Join(root, "config", "tillr", "gate-policy.json")
+	if err := os.MkdirAll(filepath.Dir(policyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(policyPath, []byte(`{
+		"test_budgets": {
+			"checks": {
+				"*": {"cpu_budget_ms": 10000, "wall_target_ms": 20000},
+				"go-affected": {"wall_target_ms": 15000}
+			}
+		}
+	}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p2, absent2, err := ReadTestBudgetsPolicy(root)
+	if err != nil || absent2 || !p2.Present {
+		t.Fatalf("valid: p=%+v absent=%v err=%v", p2, absent2, err)
+	}
+	ga := p2.ResolveCheck("go-affected")
+	if ga.CPUBudgetMS == nil || *ga.CPUBudgetMS != 10000 || ga.WallTargetMS == nil || *ga.WallTargetMS != 15000 {
+		t.Fatalf("ResolveCheck(go-affected) = %+v", ga)
+	}
+
+	if err := os.WriteFile(policyPath, []byte(`{"test_budgets":{"cpu_block_multiplier":2}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadTestBudgetsPolicy(root); err == nil || !strings.Contains(err.Error(), "cpu_block_multiplier") {
+		t.Fatalf("expected cpu_block_multiplier error, got %v", err)
+	}
+}

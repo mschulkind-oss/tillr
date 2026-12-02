@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 // GatePolicy is the repository's gate settings. Loading them is separate from
@@ -14,6 +16,7 @@ type GatePolicy struct {
 	AutoRevert      bool
 	BudgetMS        int64
 	LaneBase        string
+	TestBudgets     testbudgets.Policy
 }
 
 // ReadGatePolicy reads the fixed repository path, defaulting only absent files
@@ -22,6 +25,7 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 	policy.LandingStrategy = "before-merge"
 	policy.BudgetMS = 10000
 	policy.LaneBase = "green"
+	policy.TestBudgets = testbudgets.DefaultAbsent()
 	path := filepath.Join(root, "config", "tillr", "gate-policy.json")
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -71,6 +75,11 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 	if err := integer(fields, "budget_ms", "budget_ms", &policy.BudgetMS, 1); err != nil {
 		return policy, false, err
 	}
+	tb, err := testbudgets.ParseGatePolicyBytes(raw, path)
+	if err != nil {
+		return policy, false, err
+	}
+	policy.TestBudgets = tb
 	return policy, false, nil
 }
 

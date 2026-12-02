@@ -187,3 +187,69 @@ func TestGateBudgetDoesNotReadAClock(t *testing.T) {
 		}
 	}
 }
+
+func runGateBudgetInRepo(t *testing.T, bin string, checks []string, policyJSON string) (int, string) {
+	t.Helper()
+	repo := t.TempDir()
+	checksDir := filepath.Join(repo, "tools", "gate", "checks")
+	if err := os.MkdirAll(checksDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range checks {
+		decl, _ := json.Marshal(map[string]any{
+			"id": id, "label": id, "command": []string{"true"}, "scope": "tree", "tier": "fast", "budget_ms": 100,
+		})
+		if err := os.WriteFile(filepath.Join(checksDir, id+".json"), decl, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	policyDir := filepath.Join(repo, "config", "tillr")
+	if err := os.MkdirAll(policyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(policyDir, "gate-policy.json"), []byte(policyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "gate-budget", checksDir)
+	cmd.Dir = repo
+	out, err := cmd.CombinedOutput()
+	code := 0
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else {
+			t.Fatal(err)
+		}
+	}
+	return code, string(out)
+}
+
+func TestGateBudgetRejectsUnknownTestBudgetCheckKey(t *testing.T) {
+	bin := buildRepoGateForTest(t)
+	code, out := runGateBudgetInRepo(t, bin, []string{"go-affected", "go-vet"}, `{
+		"test_budgets": {
+			"checks": {
+				"*": {"cpu_budget_ms": 10000},
+				"go-afected": {"cpu_budget_ms": 5000}
+			}
+		}
+	}`)
+	if code != 1 || !strings.Contains(out, "go-afected") || !strings.Contains(out, "does not match any declared check ID") {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}
+
+func TestGateBudgetAcceptsWildcardAndDeclaredCheckKeys(t *testing.T) {
+	bin := buildRepoGateForTest(t)
+	code, out := runGateBudgetInRepo(t, bin, []string{"go-affected", "go-vet"}, `{
+		"test_budgets": {
+			"checks": {
+				"*": {"cpu_budget_ms": 10000, "wall_target_ms": 20000},
+				"go-affected": {"cpu_budget_ms": 5000}
+			}
+		}
+	}`)
+	if code != 0 {
+		t.Fatalf("code=%d out=%s", code, out)
+	}
+}

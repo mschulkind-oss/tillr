@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"os"
 	"os/exec"
@@ -15,6 +16,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
 const timingDeclarationsPath = "tools/gate-timing-declarations.json"
@@ -577,6 +580,526 @@ func blobBytes(root, rev, filePath string) ([]byte, bool, error) {
 	return stdout.Bytes(), true, nil
 }
 
+type structuralFinding struct {
+	Rule      string `json:"rule"`
+	File      string `json:"file"`
+	Line      int    `json:"line"`
+	Symbol    string `json:"symbol"`
+	Construct string `json:"construct"`
+	Snippet   string `json:"snippet,omitempty"`
+	Severity  string `json:"severity"`
+	Remedy    string `json:"remedy"`
+}
+
+func renderASTNode(fset *token.FileSet, node any) string {
+	var buf bytes.Buffer
+	if err := printer.Fprint(&buf, fset, node); err != nil {
+		return ""
+	}
+	return buf.String()
+}
+
+func renderASTSingleLine(fset *token.FileSet, node any) string {
+	return strings.Join(strings.Fields(renderASTNode(fset, node)), " ")
+}
+
+func funcDeclKey(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
+	}
+	return fn.Name.Name + "#" + strings.TrimSpace(fmt.Sprintf("%T", fn.Recv.List[0].Type))
+}
+
+func diffScopedGoTestFuncs(filePath string, baseBytes []byte, hasBase bool, headBytes []byte) (*token.FileSet, *ast.File, []*ast.FuncDecl) {
+	fsetHead := token.NewFileSet()
+	headFile, err := parser.ParseFile(fsetHead, filePath, headBytes, parser.ParseComments)
+	if err != nil {
+		return nil, nil, nil
+	}
+	baseFuncs := make(map[string]string)
+	if hasBase {
+		fsetBase := token.NewFileSet()
+		if baseFile, err := parser.ParseFile(fsetBase, filePath, baseBytes, parser.ParseComments); err == nil {
+			for _, decl := range baseFile.Decls {
+				if fn, ok := decl.(*ast.FuncDecl); ok {
+					baseFuncs[funcDeclKey(fn)] = renderASTNode(fsetBase, fn)
+				}
+			}
+		} else {
+			hasBase = false
+		}
+	}
+	var inScope []*ast.FuncDecl
+	for _, decl := range headFile.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if !hasBase {
+			inScope = append(inScope, fn)
+			continue
+		}
+		if prev, exists := baseFuncs[funcDeclKey(fn)]; !exists || prev != renderASTNode(fsetHead, fn) {
+			inScope = append(inScope, fn)
+		}
+	}
+	return fsetHead, headFile, inScope
+}
+
+func isTimeCall(call *ast.CallExpr, method string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != method {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "time"
+}
+
+func isExecGoBuildCall(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	pkg, ok := sel.X.(*ast.Ident)
+	if !ok || pkg.Name != "exec" {
+		return false
+	}
+	var cmdIdx int
+	switch sel.Sel.Name {
+	case "Command":
+		cmdIdx = 0
+	case "CommandContext":
+		cmdIdx = 1
+	default:
+		return false
+	}
+	if len(call.Args) <= cmdIdx+1 {
+		return false
+	}
+	cmdLit, ok := call.Args[cmdIdx].(*ast.BasicLit)
+	if !ok || cmdLit.Kind != token.STRING {
+		return false
+	}
+	cmdVal, err := strconv.Unquote(cmdLit.Value)
+	if err != nil || cmdVal != "go" {
+		return false
+	}
+	subLit, ok := call.Args[cmdIdx+1].(*ast.BasicLit)
+	if !ok || subLit.Kind != token.STRING {
+		return false
+	}
+	subVal, err := strconv.Unquote(subLit.Value)
+	if err != nil {
+		return false
+	}
+	if subVal == "build" {
+		return true
+	}
+	if subVal == "test" {
+		for _, arg := range call.Args[cmdIdx+2:] {
+			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if v, err := strconv.Unquote(lit.Value); err == nil && v == "-c" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func testingTParamName(fn *ast.FuncDecl) string {
+	if fn.Recv != nil || fn.Type == nil || fn.Type.Params == nil {
+		return ""
+	}
+	for _, field := range fn.Type.Params.List {
+		star, ok := field.Type.(*ast.StarExpr)
+		if !ok {
+			continue
+		}
+		sel, ok := star.X.(*ast.SelectorExpr)
+		if !ok {
+			continue
+		}
+		pkg, ok := sel.X.(*ast.Ident)
+		if !ok || pkg.Name != "testing" || sel.Sel.Name != "T" {
+			continue
+		}
+		if len(field.Names) > 0 {
+			return field.Names[0].Name
+		}
+	}
+	return ""
+}
+
+func hasOptOutComment(fset *token.FileSet, file *ast.File, fn *ast.FuncDecl, marker string) bool {
+	if marker == "" {
+		return false
+	}
+	if fn.Doc != nil {
+		for _, c := range fn.Doc.List {
+			if strings.Contains(c.Text, marker) {
+				return true
+			}
+		}
+	}
+	fnLine := fset.Position(fn.Pos()).Line
+	fnEnd := fn.End()
+	for _, cg := range file.Comments {
+		for _, c := range cg.List {
+			if !strings.Contains(c.Text, marker) {
+				continue
+			}
+			cLine := fset.Position(c.Pos()).Line
+			if cLine == fnLine || (c.Pos() >= fn.Pos() && c.End() <= fnEnd) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func callsMethodOnIdent(body *ast.BlockStmt, identName, methodName string) bool {
+	if body == nil || identName == "" || identName == "_" {
+		return false
+	}
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != methodName {
+			return true
+		}
+		id, ok := sel.X.(*ast.Ident)
+		if ok && id.Name == identName {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
+func matchesPackagePrefix(pkgDir string, prefixes []string) bool {
+	if len(prefixes) == 0 {
+		return true
+	}
+	normDir := strings.TrimSuffix(pkgDir, "/")
+	for _, raw := range prefixes {
+		p := strings.TrimSuffix(strings.TrimSpace(raw), "/")
+		if p == "" {
+			continue
+		}
+		if normDir == p || strings.HasPrefix(normDir+"/", p+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func collectStructuralFindingsForFile(
+	filePath string,
+	baseBytes []byte,
+	hasBase bool,
+	headBytes []byte,
+	tb testbudgets.Policy,
+	sleepDeclared map[[2]string]timingDeclaration,
+	buildDeclared map[[2]string]timingDeclaration,
+	matched map[[2]string]bool,
+) []structuralFinding {
+	fset, file, inScope := diffScopedGoTestFuncs(filePath, baseBytes, hasBase, headBytes)
+	if fset == nil || len(inScope) == 0 {
+		return nil
+	}
+	headLines := splitLines(string(headBytes))
+	snippetAt := func(line int) string {
+		if line >= 1 && line <= len(headLines) {
+			return strings.Join(strings.Fields(headLines[line-1]), " ")
+		}
+		return ""
+	}
+
+	sleepMode := tb.Structural.ForbidExplicitSleep.Mode
+	buildMode := tb.Structural.ForbidRedundantBuilds.Mode
+	parallelMode := tb.Structural.RequireParallelTests.Mode
+	optOut := tb.Structural.RequireParallelTests.OptOutMarker
+	if optOut == "" {
+		optOut = "tillr:serial"
+	}
+	pkgMatches := matchesPackagePrefix(path.Dir(filePath), tb.Structural.RequireParallelTests.Packages)
+
+	var findings []structuralFinding
+	for _, fn := range inScope {
+		if fn.Body == nil {
+			continue
+		}
+		if sleepMode == "profile" || sleepMode == "block" {
+			var commSkip ast.Node
+			var inspectSleep func(ast.Node)
+			inspectSleep = func(n ast.Node) {
+				if n == nil {
+					return
+				}
+				switch node := n.(type) {
+				case *ast.CommClause:
+					if node.Comm != nil {
+						switch comm := node.Comm.(type) {
+						case *ast.ExprStmt:
+							commSkip = comm.X
+						case *ast.AssignStmt:
+							if len(comm.Rhs) == 1 {
+								commSkip = comm.Rhs[0]
+							}
+						}
+					}
+					ast.Inspect(node, func(child ast.Node) bool {
+						if child == nil {
+							return false
+						}
+						if child == commSkip {
+							return false
+						}
+						if child != node {
+							if cc, ok := child.(*ast.CommClause); ok {
+								inspectSleep(cc)
+								return false
+							}
+						}
+						if call, ok := child.(*ast.CallExpr); ok && isTimeCall(call, "Sleep") {
+							line := fset.Position(call.Pos()).Line
+							snip := snippetAt(line)
+							if _, ok := sleepDeclared[[2]string{filePath, snip}]; ok {
+								matched[[2]string{filePath, snip}] = true
+								return false
+							}
+							findings = append(findings, structuralFinding{
+								Rule:      "forbid_explicit_sleep",
+								File:      filePath,
+								Line:      line,
+								Symbol:    fn.Name.Name,
+								Construct: renderASTSingleLine(fset, call),
+								Snippet:   snip,
+								Severity:  sleepMode,
+								Remedy:    "replace time.Sleep/<-time.After with a deterministic condition wait or channel signal, or declare it in tools/gate-timing-declarations.json",
+							})
+							return false
+						}
+						if un, ok := child.(*ast.UnaryExpr); ok && un.Op == token.ARROW {
+							if call, ok := un.X.(*ast.CallExpr); ok && isTimeCall(call, "After") {
+								line := fset.Position(un.Pos()).Line
+								snip := snippetAt(line)
+								if _, ok := sleepDeclared[[2]string{filePath, snip}]; ok {
+									matched[[2]string{filePath, snip}] = true
+									return false
+								}
+								findings = append(findings, structuralFinding{
+									Rule:      "forbid_explicit_sleep",
+									File:      filePath,
+									Line:      line,
+									Symbol:    fn.Name.Name,
+									Construct: renderASTSingleLine(fset, un),
+									Snippet:   snip,
+									Severity:  sleepMode,
+									Remedy:    "replace time.Sleep/<-time.After with a deterministic condition wait or channel signal, or declare it in tools/gate-timing-declarations.json",
+								})
+								return false
+							}
+						}
+						return true
+					})
+					commSkip = nil
+					return
+				}
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if n == nil {
+					return false
+				}
+				if cc, ok := n.(*ast.CommClause); ok {
+					inspectSleep(cc)
+					return false
+				}
+				if call, ok := n.(*ast.CallExpr); ok && isTimeCall(call, "Sleep") {
+					line := fset.Position(call.Pos()).Line
+					snip := snippetAt(line)
+					if _, ok := sleepDeclared[[2]string{filePath, snip}]; ok {
+						matched[[2]string{filePath, snip}] = true
+						return false
+					}
+					findings = append(findings, structuralFinding{
+						Rule:      "forbid_explicit_sleep",
+						File:      filePath,
+						Line:      line,
+						Symbol:    fn.Name.Name,
+						Construct: renderASTSingleLine(fset, call),
+						Snippet:   snip,
+						Severity:  sleepMode,
+						Remedy:    "replace time.Sleep/<-time.After with a deterministic condition wait or channel signal, or declare it in tools/gate-timing-declarations.json",
+					})
+					return false
+				}
+				if un, ok := n.(*ast.UnaryExpr); ok && un.Op == token.ARROW {
+					if call, ok := un.X.(*ast.CallExpr); ok && isTimeCall(call, "After") {
+						line := fset.Position(un.Pos()).Line
+						snip := snippetAt(line)
+						if _, ok := sleepDeclared[[2]string{filePath, snip}]; ok {
+							matched[[2]string{filePath, snip}] = true
+							return false
+						}
+						findings = append(findings, structuralFinding{
+							Rule:      "forbid_explicit_sleep",
+							File:      filePath,
+							Line:      line,
+							Symbol:    fn.Name.Name,
+							Construct: renderASTSingleLine(fset, un),
+							Snippet:   snip,
+							Severity:  sleepMode,
+							Remedy:    "replace time.Sleep/<-time.After with a deterministic condition wait or channel signal, or declare it in tools/gate-timing-declarations.json",
+						})
+						return false
+					}
+				}
+				return true
+			})
+		}
+
+		if (buildMode == "profile" || buildMode == "block") && fn.Name.Name != "TestMain" {
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if n == nil {
+					return false
+				}
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
+					return false
+				}
+				if isExecGoBuildCall(call) {
+					line := fset.Position(call.Pos()).Line
+					snip := snippetAt(line)
+					if _, ok := buildDeclared[[2]string{filePath, snip}]; ok {
+						matched[[2]string{filePath, snip}] = true
+						return false
+					}
+					findings = append(findings, structuralFinding{
+						Rule:      "forbid_redundant_builds",
+						File:      filePath,
+						Line:      line,
+						Symbol:    fn.Name.Name,
+						Construct: renderASTSingleLine(fset, call),
+						Snippet:   snip,
+						Severity:  buildMode,
+						Remedy:    "move the go build into TestMain or a shared sync.Once helper, or declare it in tools/gate-timing-declarations.json",
+					})
+					return false
+				}
+				return true
+			})
+		}
+
+		if (parallelMode == "profile" || parallelMode == "block") && pkgMatches {
+			if strings.HasPrefix(fn.Name.Name, "Test") && fn.Name.Name != "TestMain" {
+				tName := testingTParamName(fn)
+				if tName != "" && !hasOptOutComment(fset, file, fn, optOut) && !callsMethodOnIdent(fn.Body, tName, "Parallel") {
+					findings = append(findings, structuralFinding{
+						Rule:      "require_parallel_tests",
+						File:      filePath,
+						Line:      fset.Position(fn.Pos()).Line,
+						Symbol:    fn.Name.Name,
+						Construct: "missing " + tName + ".Parallel()",
+						Severity:  parallelMode,
+						Remedy:    fmt.Sprintf("call %s.Parallel() in %s or annotate with // %s <reason>", tName, fn.Name.Name, optOut),
+					})
+				}
+			}
+		}
+	}
+	return findings
+}
+
+func loadAllowlistMap(root, head, allowlistPath string, defaultDecls map[[2]string]timingDeclaration) (map[[2]string]timingDeclaration, error) {
+	if allowlistPath == "" || allowlistPath == timingDeclarationsPath {
+		return defaultDecls, nil
+	}
+	raw, ok, err := blobBytes(root, head, allowlistPath)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return map[[2]string]timingDeclaration{}, nil
+	}
+	decls, err := parseTimingDeclarations(raw, allowlistPath)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[[2]string]timingDeclaration, len(decls))
+	for _, d := range decls {
+		m[[2]string{d.File, d.Snippet}] = d
+	}
+	return m, nil
+}
+
+func structuralFindingsForDiff(root, base, head string, tb testbudgets.Policy) ([]structuralFinding, error) {
+	diffOut, err := gitRun(root, true, "diff", "--name-only", "--no-renames", "-z", base, head)
+	if err != nil {
+		return nil, err
+	}
+	var changedGoTests []string
+	for _, p := range strings.Split(diffOut, "\x00") {
+		if p != "" && isTimingTestPath(p) && strings.HasSuffix(p, "_test.go") {
+			changedGoTests = append(changedGoTests, p)
+		}
+	}
+	if len(changedGoTests) == 0 {
+		return nil, nil
+	}
+	sort.Strings(changedGoTests)
+
+	defaultDecls := make(map[[2]string]timingDeclaration)
+	if rawDecl, ok, err := blobBytes(root, head, timingDeclarationsPath); err != nil {
+		return nil, err
+	} else if ok {
+		decls, err := parseTimingDeclarations(rawDecl, timingDeclarationsPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range decls {
+			defaultDecls[[2]string{d.File, d.Snippet}] = d
+		}
+	}
+	sleepDeclared, err := loadAllowlistMap(root, head, tb.Structural.ForbidExplicitSleep.AllowlistFile, defaultDecls)
+	if err != nil {
+		return nil, err
+	}
+	buildDeclared, err := loadAllowlistMap(root, head, tb.Structural.ForbidRedundantBuilds.AllowlistFile, defaultDecls)
+	if err != nil {
+		return nil, err
+	}
+	matched := make(map[[2]string]bool)
+	var all []structuralFinding
+	for _, p := range changedGoTests {
+		headBytes, ok, err := blobBytes(root, head, p)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		baseBytes, hasBase, err := blobBytes(root, base, p)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, collectStructuralFindingsForFile(p, baseBytes, hasBase, headBytes, tb, sleepDeclared, buildDeclared, matched)...)
+	}
+	return all, nil
+}
+
 func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	diffOut, err := gitRun(root, true, "diff", "--name-only", "--no-renames", "-z", base, head)
 	if err != nil {
@@ -667,7 +1190,32 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 		declared[[2]string{d.File, d.Snippet}] = d
 	}
 
+	var tb testbudgets.Policy
+	rawPolicy, hasPolicy, err := blobBytes(root, head, "config/tillr/gate-policy.json")
+	if err != nil {
+		return nil, err
+	}
+	if hasPolicy {
+		tb, err = testbudgets.ParseGatePolicyBytes(rawPolicy, "config/tillr/gate-policy.json")
+		if err != nil {
+			return []string{err.Error()}, nil
+		}
+	} else {
+		tb = testbudgets.DefaultAbsent()
+	}
+
+	sleepDeclared, err := loadAllowlistMap(root, head, tb.Structural.ForbidExplicitSleep.AllowlistFile, declared)
+	if err != nil {
+		return []string{err.Error()}, nil
+	}
+	buildDeclared, err := loadAllowlistMap(root, head, tb.Structural.ForbidRedundantBuilds.AllowlistFile, declared)
+	if err != nil {
+		return []string{err.Error()}, nil
+	}
+
 	var elapsedHits, deadlineHits []timingHit
+	var structuralHits []structuralFinding
+	matched := make(map[[2]string]bool)
 	for _, name := range scanPaths {
 		content, ok, err := blobBytes(root, head, name)
 		if err != nil {
@@ -679,11 +1227,19 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 		text := string(content)
 		elapsedHits = append(elapsedHits, elapsedTimeHitsInText(name, text)...)
 		deadlineHits = append(deadlineHits, shortDeadlineHitsInText(name, text)...)
+		if tb.Present && changedTests[name] && strings.HasSuffix(name, "_test.go") {
+			baseBytes, hasBase, err := blobBytes(root, base, name)
+			if err != nil {
+				return nil, err
+			}
+			structuralHits = append(structuralHits, collectStructuralFindingsForFile(
+				name, baseBytes, hasBase, content, tb, sleepDeclared, buildDeclared, matched,
+			)...)
+		}
 	}
 
 	var findings []string
 	var undeclaredElapsed []string
-	matched := make(map[[2]string]bool, len(elapsedHits)+len(deadlineHits))
 	for _, h := range elapsedHits {
 		k := [2]string{h.name, h.snippet}
 		matched[k] = true
@@ -705,6 +1261,13 @@ func elapsedTimeFindings(root, base, head string) ([]string, error) {
 	}
 	if len(undeclaredDeadlines) > 0 {
 		findings = append(findings, shortDeadlinePrefix+strings.Join(undeclaredDeadlines, "; "))
+	}
+
+	for _, sf := range structuralHits {
+		if sf.Severity == "block" {
+			findings = append(findings, fmt.Sprintf("%s: %s:%d (%s): %s; %s",
+				sf.Rule, sf.File, sf.Line, sf.Symbol, sf.Construct, sf.Remedy))
+		}
 	}
 
 	var stale []string
