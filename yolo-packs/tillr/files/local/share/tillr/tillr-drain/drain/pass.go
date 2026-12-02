@@ -74,21 +74,22 @@ type pendingWork struct {
 	NeedsStage     bool           `json:"needs_stage,omitempty"`
 	ReleasePending string         `json:"release_pending,omitempty"`
 
-	ResumeAfterRestart   bool      `json:"-"`
-	RunLost              string    `json:"-"`
-	DesignQuotaBackend   string    `json:"-"`
-	ReopenedPausedJudge  bool      `json:"-"`
-	LaneBusyByOther      bool      `json:"-"`
-	ReopenedHeadSHA      string    `json:"-"`
-	ReopenedBaseSHA      string    `json:"-"`
-	ReopenedWriterRunID  string    `json:"-"`
-	ConflictHeadSHA      string    `json:"-"`
-	ConflictTrunkSHA     string    `json:"-"`
-	ConflictPaths        []string  `json:"-"`
-	StagedWorktree       string    `json:"-"`
-	StagedRequestPath    string    `json:"-"`
-	examinationStartedAt time.Time `json:"-"`
-	claimSeq             int64     `json:"-"`
+	ResumeAfterRestart    bool      `json:"-"`
+	InterruptedProvenance string    `json:"-"`
+	RunLost               string    `json:"-"`
+	DesignQuotaBackend    string    `json:"-"`
+	ReopenedPausedJudge   bool      `json:"-"`
+	LaneBusyByOther       bool      `json:"-"`
+	ReopenedHeadSHA       string    `json:"-"`
+	ReopenedBaseSHA       string    `json:"-"`
+	ReopenedWriterRunID   string    `json:"-"`
+	ConflictHeadSHA       string    `json:"-"`
+	ConflictTrunkSHA      string    `json:"-"`
+	ConflictPaths         []string  `json:"-"`
+	StagedWorktree        string    `json:"-"`
+	StagedRequestPath     string    `json:"-"`
+	examinationStartedAt  time.Time `json:"-"`
+	claimSeq              int64     `json:"-"`
 }
 
 func readPending(r *store.Reader) (map[string]*pendingWork, error) {
@@ -414,7 +415,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				// Standalone resume after examination settled stays unowned.
 				resumingOwner = nil
 			}
-			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.RunLost = false, false, false, false, ""
+			work.Done, work.Orphaned, work.Examining, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = false, false, false, false, "", ""
 			work.Owner, work.Examiner, work.Candidate, work.DirtyHold, work.RepairHold, work.GateStall = resumingOwner, nil, nil, nil, nil, nil
 			work.examinationStartedAt = time.Time{}
 		case examinationClaimedKind:
@@ -520,7 +521,7 @@ func foldPendingHistoryWithMeta(r *store.Reader, seq int64, s *pendingHistorySta
 				if err := json.Unmarshal(e.Payload, &interrupted); err != nil {
 					return err
 				}
-				work.Orphaned, work.ResumeAfterRestart, work.RunLost = true, interrupted.ResumeAfterRestart, interrupted.RunLost
+				work.Orphaned, work.ResumeAfterRestart, work.InterruptedProvenance, work.RunLost = true, interrupted.ResumeAfterRestart, interrupted.Provenance, interrupted.RunLost
 			}
 		case redCapHeldKind:
 			if work := byRun[*e.ObjectID]; work != nil {
@@ -4383,7 +4384,10 @@ func (l *Loop) examineClaimed(ctx context.Context, d Decision, work *pendingWork
 			if !evaluatorNode(work.Decision) && (rec.State == run.StatePaused || work.ResumeAfterRestart) && !quotaPaused && completion.outcome.err == nil {
 				reason := ""
 				if work.ResumeAfterRestart {
-					reason = "the previous loop lost its run face, but the staged session and worktree are intact"
+					reason = work.InterruptedProvenance
+					if reason == "" {
+						reason = "the previous loop lost its run face, but the staged session and worktree are intact"
+					}
 				}
 				endCont := timeHandoffPhase(ctx, "run_continuation")
 				resumed, resumedLog, stop, resumeErr := l.runContinuation(ctx, d.LaneID, *d.RunRequest, l.lanePath(d.LaneID), *rec, d.RunRequest.CorrelationID, at, local, watched, reason)

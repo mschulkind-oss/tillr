@@ -344,7 +344,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 			return record.Envelope{}, Usagef("run %q cannot be resumed: %s carries no session id, so there is no session to continue and a resume would start cold", req.RunID, filepath.Join(artifactDir, SessionIDFile))
 		}
 	}
-	mode, prompt, freshSession, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir)
+	mode, prompt, freshSession, resumeReason, err := prepareContinuationSession(req, pauseKind, artifactDir, workDir, durableDir)
 	if err != nil {
 		return record.Envelope{}, err
 	}
@@ -425,7 +425,7 @@ func Exec(ctx context.Context, s *store.Store, req Request, opts ExecOptions) (r
 	// planner or a reaper the lane is taken (design §5.6). Its clock is the injected
 	// one, because at claim time there is no process to take a start from; a run that
 	// does start one records that process's own timestamps in the terminal record.
-	if err := claimLaneWithExec(ctx, s, req, laneID, sessionID, freshReason, now, execID, runTmpDir); err != nil {
+	if err := claimLaneWithExec(ctx, s, req, laneID, sessionID, freshReason, resumeReason, now, execID, runTmpDir); err != nil {
 		logFile.Close()
 		return record.Envelope{}, err
 	}
@@ -1242,10 +1242,10 @@ func waitBusy(ctx context.Context, op func() error) error {
 // together, so a lane is never leased by a run whose start nobody can read, and a
 // refused claim leaves neither.
 func claimLane(ctx context.Context, s *store.Store, req Request, laneID, sessionID string, startedAt time.Time) error {
-	return claimLaneWithExec(ctx, s, req, laneID, sessionID, "", startedAt, "", "")
+	return claimLaneWithExec(ctx, s, req, laneID, sessionID, "", "", startedAt, "", "")
 }
 
-func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID, sessionID, freshReason string, startedAt time.Time, execID, runTmpDir string) error {
+func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID, sessionID, freshReason, resumeReason string, startedAt time.Time, execID, runTmpDir string) error {
 	runnerPID := os.Getpid()
 	runnerStart, _ := ProcessStart(runnerPID)
 	route := req.Route()
@@ -1261,7 +1261,7 @@ func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID,
 				if _, err := tx.Exec(`DELETE FROM quota_pauses WHERE run_id = ?`, req.RunID); err != nil {
 					return err
 				}
-				if err := appendResume(ctx, tx, req, laneID, sessionID, freshReason, startedAt); err != nil {
+				if err := appendResume(ctx, tx, req, laneID, sessionID, freshReason, resumeReason, startedAt); err != nil {
 					return err
 				}
 			}
@@ -1310,29 +1310,31 @@ func claimLaneWithExec(ctx context.Context, s *store.Store, req Request, laneID,
 type resume struct {
 	// Request records a backend handoff so a replacement loop continues the current
 	// command, not the command of the original segment.
-	Request     *Request `json:"request,omitempty"`
-	RunID       string   `json:"run_id"`
-	ItemID      string   `json:"item_id,omitempty"`
-	LaneID      string   `json:"lane_id"`
-	Backend     string   `json:"backend"`
-	SessionID   string   `json:"session_id"`
-	FreshReason string   `json:"fresh_reason,omitempty"`
-	ResumedAt   string   `json:"resumed_at"`
+	Request      *Request `json:"request,omitempty"`
+	RunID        string   `json:"run_id"`
+	ItemID       string   `json:"item_id,omitempty"`
+	LaneID       string   `json:"lane_id"`
+	Backend      string   `json:"backend"`
+	SessionID    string   `json:"session_id"`
+	FreshReason  string   `json:"fresh_reason,omitempty"`
+	ResumeReason string   `json:"resume_reason,omitempty"`
+	ResumedAt    string   `json:"resumed_at"`
 }
 
 // appendResume writes one run.resume event on the run it continues.
 // Keep subsecond precision in the payload: readers distinguish executions from
 // event replay even when the store's millisecond timestamps are identical.
-func appendResume(ctx context.Context, tx *store.Tx, req Request, laneID, sessionID, freshReason string, at time.Time) error {
+func appendResume(ctx context.Context, tx *store.Tx, req Request, laneID, sessionID, freshReason, resumeReason string, at time.Time) error {
 	body, err := json.Marshal(resume{
-		Request:     &req,
-		RunID:       req.RunID,
-		ItemID:      req.ItemID,
-		LaneID:      laneID,
-		Backend:     req.Backend,
-		SessionID:   sessionID,
-		FreshReason: freshReason,
-		ResumedAt:   at.UTC().Format(time.RFC3339Nano),
+		Request:      &req,
+		RunID:        req.RunID,
+		ItemID:       req.ItemID,
+		LaneID:       laneID,
+		Backend:      req.Backend,
+		SessionID:    sessionID,
+		FreshReason:  freshReason,
+		ResumeReason: resumeReason,
+		ResumedAt:    at.UTC().Format(time.RFC3339Nano),
 	})
 	if err != nil {
 		return Internalf("encoding the %s event for %q: %v", ResumeKind, req.RunID, err)

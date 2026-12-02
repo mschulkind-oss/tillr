@@ -499,3 +499,57 @@ func TestParallelReadersAfterWriterKeepOneCandidate(t *testing.T) {
 		t.Fatalf("builders=%d readers=%d gates=%d result=%+v", steps.builders, steps.started, steps.gates, result)
 	}
 }
+
+func TestParallelStrandedResumeRecordsInterruptedAndContinuedProvenance(t *testing.T) {
+	f, l, steps := parallelFixture(t)
+	steps.wallNode = "-n2"
+	steps.wallAgain = true
+	result := &LoopResult{}
+	if _, err := l.pass(context.Background(), result); err != nil {
+		t.Fatal(err)
+	}
+	drainOwned(t, l, result)
+	work := pendingForTest(t, f, "item-a")
+	req := *work.Decision.Parallel[0].RunRequest
+	req.Resume = true
+	session, err := ReadSessionID(run.NodeDir(l.laneDirPath(req.LaneID), req.RunID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{"run_id": req.RunID, "item_id": req.ItemID, "lane_id": req.LaneID, "backend": req.Backend, "session_id": session, "resumed_at": l.cfg.Now().UTC().Format(time.RFC3339Nano)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		if _, err := run.ClaimLease(context.Background(), tx, req, req.LaneID, l.cfg.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Append(event.Event{Kind: run.ResumeKind, ObjectType: "run", ObjectID: &req.RunID, Payload: body, At: l.cfg.Now()})
+		return err
+	})
+	reclaimed := []string{}
+	ev := reapEvidence{Live: map[string]bool{}, Faces: map[string]bool{}, Reclaimed: &reclaimed}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		handled, err := l.reapParallel(context.Background(), tx, work, ev)
+		if err != nil {
+			return err
+		}
+		if !handled {
+			t.Fatal("reapParallel did not handle parallel group")
+		}
+		return nil
+	})
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var payload string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, laneReleasedKind, work.Decision.RunRequest.RunID).Scan(&payload); err != nil {
+			return err
+		}
+		if !strings.Contains(payload, "interrupted-and-continued") {
+			t.Fatalf("lane-released payload = %s, want interrupted-and-continued provenance", payload)
+		}
+		return nil
+	})
+	if len(reclaimed) == 0 || !strings.Contains(reclaimed[0], "continuing recorded session") {
+		t.Fatalf("reclaimed = %v, want continuing recorded session message", reclaimed)
+	}
+}

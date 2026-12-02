@@ -298,43 +298,48 @@ func continuationSessionID(ctx context.Context, s *store.Store, req Request, lan
 // prepareContinuation supplies the adapter's first prompt without replacing the
 // staged brief. A non-resumable adapter gets a new UUID, but the run and lane stay.
 func prepareContinuation(req Request, kind, lane, worktree, durable string) (string, string, error) {
-	mode, prompt, _, err := prepareContinuationSession(req, kind, lane, worktree, durable)
+	mode, prompt, _, _, err := prepareContinuationSession(req, kind, lane, worktree, durable)
 	return mode, prompt, err
 }
 
 // Mint in memory. Publishing session-id before the resume claim would lose the
 // original session if the executor died before claiming a backend handoff.
-func prepareContinuationSession(req Request, kind, lane, worktree, durable string) (string, string, string, error) {
-	mode, session := "new", ""
+func prepareContinuationSession(req Request, kind, lane, worktree, durable string) (string, string, string, string, error) {
+	mode, session, resumeReason := "new", "", ""
 	if !req.Resume && !req.SessionTurn {
-		return mode, "", "", nil
+		return mode, "", "", "", nil
 	}
 	mode = "resume"
 	noticePath := filepath.Join(durable, "pause-notice")
 	notice, err := os.ReadFile(noticePath)
 	if err != nil && !os.IsNotExist(err) {
-		return "", "", "", Internalf("reading pause notice: %v", err)
+		return "", "", "", "", Internalf("reading pause notice: %v", err)
 	}
 	restarting := len(notice) > 0
 	if req.ResumePrompt != "" {
 		notice = []byte(req.ResumePrompt + "\n")
+		resumeReason = "resume-prompt"
+	} else if restarting {
+		resumeReason = "pause-notice"
 	}
 	if len(notice) == 0 {
-		notice = []byte("Continue the same attempt from where you stopped. The session was interrupted; keep existing work and make only the one requested commit.\n")
+		resumeReason = "interrupted-and-continued"
+		notice = []byte("Interrupted-and-continued: no pause notice or resume prompt was recorded; continuing the recorded session in the preserved worktree.\nContinue the same attempt from where you stopped. The session was interrupted; keep existing work and make only the one requested commit.\n")
 	}
 	if req.SessionTurn {
 		brief, err := os.ReadFile(filepath.Join(lane, "brief.md"))
 		if err != nil {
-			return "", "", "", Usagef("reading returned turn brief: %v", err)
+			return "", "", "", "", Usagef("reading returned turn brief: %v", err)
 		}
 		notice = append(notice, []byte("\nThis is a new run record in your existing session. Keep the earlier work, repair the refusal, and make one new commit for this turn; the prior commit is not the new candidate. The current run identity, scratch directory and requirements follow.\n")...)
 		notice = append(notice, brief...)
 	}
 	if req.FreshSession || kind == PauseCannotResume {
 		mode = "new"
+		resumeReason = ""
 		var uuid [16]byte
 		if _, err := rand.Read(uuid[:]); err != nil {
-			return "", "", "", Internalf("minting fresh session: %v", err)
+			return "", "", "", "", Internalf("minting fresh session: %v", err)
 		}
 		uuid[6] = (uuid[6] & 15) | 64
 		uuid[8] = (uuid[8] & 63) | 128
@@ -356,16 +361,16 @@ func prepareContinuationSession(req Request, kind, lane, worktree, durable strin
 		}
 		brief, err := os.ReadFile(filepath.Join(lane, "brief.md"))
 		if err != nil {
-			return "", "", "", Usagef("reading the fresh session's brief: %v", err)
+			return "", "", "", "", Usagef("reading the fresh session's brief: %v", err)
 		}
 		notice = append(notice, brief...)
 	}
 	prompt := filepath.Join(durable, "resume-prompt")
 	if err := os.WriteFile(prompt, notice, 0600); err != nil {
-		return "", "", "", Internalf("writing continuation prompt: %v", err)
+		return "", "", "", "", Internalf("writing continuation prompt: %v", err)
 	}
 	if err := os.Remove(noticePath); err != nil && !os.IsNotExist(err) {
-		return "", "", "", Internalf("consuming restart notice: %v", err)
+		return "", "", "", "", Internalf("consuming restart notice: %v", err)
 	}
-	return mode, prompt, session, nil
+	return mode, prompt, session, resumeReason, nil
 }

@@ -122,7 +122,7 @@ func TestContinuationRecordsFreshReasonInResumeEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	resumed := Request{RunID: "run-1", ItemID: "item-1", LaneID: "lane-1", Backend: "alpha", Resume: true}
-	if err := claimLaneWithExec(ctx, s, resumed, resumed.LaneID, "22222222-2222-4222-8222-222222222222", PauseCannotResume, now.Add(time.Second), "", ""); err != nil {
+	if err := claimLaneWithExec(ctx, s, resumed, resumed.LaneID, "22222222-2222-4222-8222-222222222222", PauseCannotResume, "", now.Add(time.Second), "", ""); err != nil {
 		t.Fatal(err)
 	}
 	var payload string
@@ -133,5 +133,56 @@ func TestContinuationRecordsFreshReasonInResumeEvent(t *testing.T) {
 	}
 	if !strings.Contains(payload, `"fresh_reason":"cannot-resume"`) {
 		t.Fatalf("run.resume missing fresh_reason cannot-resume: %s", payload)
+	}
+}
+
+func TestContinuationRecordsInterruptedAndContinuedProvenance(t *testing.T) {
+	dir := t.TempDir()
+	lane := filepath.Join(dir, "lane")
+	worktree := filepath.Join(lane, "worktree")
+	durable := filepath.Join(lane, "durable", "run")
+	for _, path := range []string{worktree, durable} {
+		if err := os.MkdirAll(path, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := Request{RunID: "run-ic", ItemID: "item-ic", LaneID: "lane-ic", Backend: "alpha", Resume: true}
+	mode, promptPath, freshSession, resumeReason, err := prepareContinuationSession(req, PauseAtGap, lane, worktree, durable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode != "resume" || freshSession != "" || resumeReason != "interrupted-and-continued" {
+		t.Fatalf("got mode=%q fresh=%q reason=%q, want resume / '' / interrupted-and-continued", mode, freshSession, resumeReason)
+	}
+	promptBody, err := os.ReadFile(promptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(promptBody), "Interrupted-and-continued:") {
+		t.Fatalf("prompt missing interrupted-and-continued provenance: %s", promptBody)
+	}
+
+	ctx := context.Background()
+	s, err := store.Open(ctx, filepath.Join(dir, "store.db"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	now := time.Now().UTC()
+	initial := Request{RunID: "run-ic", ItemID: "item-ic", LaneID: "lane-ic", Backend: "alpha"}
+	if err := claimLane(ctx, s, initial, initial.LaneID, "11111111-1111-4111-8111-111111111111", now); err != nil {
+		t.Fatal(err)
+	}
+	if err := claimLaneWithExec(ctx, s, req, req.LaneID, "11111111-1111-4111-8111-111111111111", "", resumeReason, now.Add(time.Second), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var payload string
+	if err := s.ReadTx(ctx, func(r *store.Reader) error {
+		return r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, ResumeKind, req.RunID).Scan(&payload)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload, `"resume_reason":"interrupted-and-continued"`) {
+		t.Fatalf("run.resume missing resume_reason interrupted-and-continued: %s", payload)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/event"
 	"github.com/mschulkind-oss/tillr/store"
 )
 
@@ -159,4 +160,170 @@ func TestReapDeadLoopRunsPreservesLaneLeaseForDetachedGate(t *testing.T) {
 			t.Fatalf("unexpected %s effect for detached-gate candidate: %v", LaneReleasedKind, effects)
 		}
 	}
+}
+
+// OQ-FB8 Option A: S15, S16, and X3 record explicit interrupted-and-continued provenance.
+func TestReapRecordsInterruptedAndContinuedProvenance(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	t.Run("S15 ReclaimOrphanedResume", func(t *testing.T) {
+		db, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "board.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		now := time.Now().UTC()
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s15"); err != nil {
+				return err
+			}
+			id := "run-s15"
+			_, err := tx.Append(event.Event{Kind: run.ResumeKind, ObjectType: "run", ObjectID: &id, Payload: []byte(`{}`), At: now})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var gotPayload laneReleasedPayload
+		host := ReapTxHost[int]{
+			AppendEffect: func(_ *store.Tx, kind, _ string, payload any, _ time.Time) error {
+				if kind == LaneReleasedKind {
+					gotPayload = payload.(laneReleasedPayload)
+				}
+				return nil
+			},
+		}
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			return ReclaimOrphanedResume(tx, PendingWorkView[int]{RunID: "run-s15", LaneID: "lane-1"}, now, host)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if gotPayload.Cause != LaneReleaseReap || !strings.Contains(gotPayload.Evidence, "interrupted-and-continued") {
+			t.Fatalf("laneReleasedPayload = %+v, want cause=reap and interrupted-and-continued evidence", gotPayload)
+		}
+	})
+
+	t.Run("S16 RestartSessions", func(t *testing.T) {
+		db, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "board.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		now := time.Now().UTC()
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, loop_owner BLOB, ended_at INTEGER)`); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS node_runs (run_id TEXT, outcome TEXT)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-s16")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var gotOrphaned orphanedRunEffectPayload
+		reclaimed := []string{}
+		ev := ReapEvidence[int]{
+			Prior:           map[string]string{"run-s16": "old-loop"},
+			RestartSessions: map[string]bool{"run-s16": true},
+			Live:            map[string]bool{},
+			Faces:           map[string]bool{},
+			Reclaimed:       &reclaimed,
+		}
+		host := ReapTxHost[int]{
+			ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) {
+				return []PendingWorkView[int]{{
+					ItemID:      "item-1",
+					LaneID:      "lane-1",
+					RunID:       "run-s16",
+					LoopID:      "old-loop",
+					HasWorkflow: true,
+				}}, nil
+			},
+			AppendEffect: func(_ *store.Tx, kind, _ string, payload any, _ time.Time) error {
+				if kind == LoopOrphanedKind {
+					gotOrphaned = payload.(orphanedRunEffectPayload)
+				}
+				return nil
+			},
+			ReapParallel: func(context.Context, *store.Tx, int, ReapEvidence[int]) (bool, error) { return false, nil },
+			CloneRaw:     func(v int) int { return v },
+		}
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			return ReapDeadLoopRuns(ctx, tx, now, ev, host)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !gotOrphaned.ResumeAfterRestart || !strings.Contains(gotOrphaned.Provenance, "interrupted-and-continued") {
+			t.Fatalf("orphaned effect = %+v, want ResumeAfterRestart and interrupted-and-continued provenance", gotOrphaned)
+		}
+		if len(reclaimed) == 0 || !strings.Contains(reclaimed[0], "interrupted-and-continued") {
+			t.Fatalf("reclaimed = %v, want interrupted-and-continued message", reclaimed)
+		}
+	})
+
+	t.Run("X3 ReclaimStuckLease and in-progress examination", func(t *testing.T) {
+		db, err := store.InitFixture(ctx, filepath.Join(t.TempDir(), "board.sqlite3"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		now := time.Now().UTC()
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS drain_sessions (session_id TEXT PRIMARY KEY, loop_owner BLOB, ended_at INTEGER)`); err != nil {
+				return err
+			}
+			_, err := tx.Exec(`INSERT INTO lanes (lane_id, state, run_id, leased_until) VALUES (?, ?, ?, NULL)`, "lane-1", run.LaneStateLeased, "run-x3")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		deadOwner := LoopOwner{PID: 999992, Start: "12345", Domain: "local"}
+		reclaimed := []string{}
+		var gotExamReleased examinationReleasedPayload
+		var gotLaneReleased laneReleasedPayload
+		ev := ReapEvidence[int]{
+			Dead:      map[LoopOwner]bool{deadOwner: true},
+			Faces:     map[string]bool{},
+			Live:      map[string]bool{},
+			Reclaimed: &reclaimed,
+		}
+		host := ReapTxHost[int]{
+			ReadPending: func(*store.Reader) ([]PendingWorkView[int], error) {
+				return []PendingWorkView[int]{{
+					ItemID:    "item-1",
+					LaneID:    "lane-1",
+					RunID:     "run-x3",
+					Owner:     &deadOwner,
+					Examining: true,
+				}}, nil
+			},
+			AppendEffect: func(_ *store.Tx, kind, _ string, payload any, _ time.Time) error {
+				switch kind {
+				case ExaminationReleasedKind:
+					gotExamReleased = payload.(examinationReleasedPayload)
+				case LaneReleasedKind:
+					gotLaneReleased = payload.(laneReleasedPayload)
+				}
+				return nil
+			},
+			ReapParallel: func(context.Context, *store.Tx, int, ReapEvidence[int]) (bool, error) { return false, nil },
+			CloneRaw:     func(v int) int { return v },
+		}
+		if err := db.WriteTx(ctx, func(tx *store.Tx) error {
+			return ReapDeadLoopRuns(ctx, tx, now, ev, host)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if gotExamReleased.Cause != LaneReleaseReap || !strings.Contains(gotExamReleased.Evidence, "interrupted-and-continued") {
+			t.Fatalf("examinationReleasedPayload = %+v, want cause=reap and interrupted-and-continued", gotExamReleased)
+		}
+		if gotLaneReleased.Cause != LaneReleaseReap || !strings.Contains(gotLaneReleased.Evidence, "interrupted-and-continued") {
+			t.Fatalf("laneReleasedPayload = %+v, want cause=reap and interrupted-and-continued", gotLaneReleased)
+		}
+		if len(reclaimed) == 0 || !strings.Contains(reclaimed[0], "reclaimed in-progress examination") {
+			t.Fatalf("reclaimed = %v, want in-progress examination message", reclaimed)
+		}
+	})
 }

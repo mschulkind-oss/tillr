@@ -70,6 +70,8 @@ func init() {
 
 type OrphanedRunEffect struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
+	// Provenance records why an orphaned run is continuing in its recorded session.
+	Provenance string `json:"provenance,omitempty"`
 	// RunLost names in words the confirmation that failed; the run is held, not restarted.
 	RunLost string `json:"run_lost,omitempty"`
 }

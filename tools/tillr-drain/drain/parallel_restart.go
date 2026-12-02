@@ -82,6 +82,18 @@ func (l *Loop) reapParallel(ctx context.Context, tx *store.Tx, work *pendingWork
 			if _, err := run.ReleaseLaneInTx(ctx, tx, d.LaneID, "read-only group owner died", l.cfg.Now()); err != nil {
 				return true, err
 			}
+			if strandedResume {
+				if err := appendEffect(tx, laneReleasedKind, d.RunRequest.RunID, map[string]any{
+					"lane_id":  d.LaneID,
+					"cause":    laneReleaseReap,
+					"evidence": "interrupted-and-continued: read-only group resume lost its run face; releasing lane to continue recorded session",
+				}, l.cfg.Now()); err != nil {
+					return true, err
+				}
+				if at.Reclaimed != nil {
+					*at.Reclaimed = append(*at.Reclaimed, "loop: reclaimed lane "+d.LaneID+": read-only group "+d.RunRequest.RunID+" resumed and its run face is gone with no end recorded; continuing recorded session\n")
+				}
+			}
 		}
 	}
 	if len(interrupted) > 0 && !work.Orphaned {

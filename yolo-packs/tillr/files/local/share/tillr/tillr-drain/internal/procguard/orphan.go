@@ -52,10 +52,17 @@ type StaleLease struct {
 
 type orphanedRunEffectPayload struct {
 	ResumeAfterRestart bool `json:"resume_after_restart,omitempty"`
+	// Provenance records why an orphaned run is continuing in its recorded session.
+	Provenance string `json:"provenance,omitempty"`
 	// RunLost states in words which confirmation of a resumable session failed for a
 	// run whose process vanished across a loop restart. A run that carries it is held
 	// as run-lost, not dispatched again from the start.
 	RunLost string `json:"run_lost,omitempty"`
+}
+
+type examinationReleasedPayload struct {
+	Cause    string `json:"cause,omitempty"`
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // NotRecorded is how a field of a reclaimed run's terminal record that nobody
@@ -764,7 +771,11 @@ func ReclaimOrphanedResume[W any](tx *store.Tx, work PendingWorkView[W], at time
 	if err != nil || !released {
 		return err
 	}
-	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{LaneID: lane, Cause: LaneReleaseReap}, at); err != nil {
+	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{
+		LaneID:   lane,
+		Cause:    LaneReleaseReap,
+		Evidence: "interrupted-and-continued: resumed run face vanished with no end recorded; releasing lane to continue recorded session",
+	}, at); err != nil {
 		return err
 	}
 	if h.Reportf != nil {
@@ -811,7 +822,11 @@ func ReclaimStuckLease[W any](tx *store.Tx, work PendingWorkView[W], at time.Tim
 	if err != nil || !released {
 		return err
 	}
-	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{LaneID: lane, Cause: LaneReleaseReap}, at); err != nil {
+	if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{
+		LaneID:   lane,
+		Cause:    LaneReleaseReap,
+		Evidence: "interrupted-and-continued: examination completed and its lane remained leased after loop exit",
+	}, at); err != nil {
 		return err
 	}
 	*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: reclaimed lane %s: run %s was examined but its lane was still leased to it, and its run face is gone\n", lane, id))
@@ -904,7 +919,10 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 						return err
 					}
 					if work.Examining {
-						if err := h.AppendEffect(tx, ExaminationReleasedKind, work.RunID, struct{}{}, at); err != nil {
+						if err := h.AppendEffect(tx, ExaminationReleasedKind, work.RunID, examinationReleasedPayload{
+							Cause:    LaneReleaseReap,
+							Evidence: "interrupted-and-continued: in-progress examination lost its examiner; releasing examination claim",
+						}, at); err != nil {
 							return err
 						}
 					}
@@ -914,7 +932,11 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 							return err
 						}
 						if released {
-							if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{LaneID: work.LaneID, Cause: LaneReleaseReap}, at); err != nil {
+							if err := h.AppendEffect(tx, LaneReleasedKind, work.RunID, laneReleasedPayload{
+								LaneID:   work.LaneID,
+								Cause:    LaneReleaseReap,
+								Evidence: "interrupted-and-continued: in-progress examination lost its examiner; releasing lane",
+							}, at); err != nil {
 								return err
 							}
 						}
@@ -939,13 +961,17 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 		}
 		markOrphaned := func() error {
 			effect := orphanedRunEffectPayload{ResumeAfterRestart: priorSession && ev.RestartSessions[id]}
-			if priorSession && !effect.ResumeAfterRestart {
+			if effect.ResumeAfterRestart {
+				effect.Provenance = "interrupted-and-continued: run face vanished across loop restart; session_id, brief, and worktree match"
+			} else if priorSession {
 				effect.RunLost = ev.LostSessions[id]
 			}
 			if err := h.AppendEffect(tx, LoopOrphanedKind, id, effect, at); err != nil {
 				return err
 			}
-			if effect.RunLost != "" && ev.Reclaimed != nil {
+			if effect.ResumeAfterRestart && ev.Reclaimed != nil {
+				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: continuing orphaned run %s on %s in recorded session: %s\n", id, work.LaneID, effect.Provenance))
+			} else if effect.RunLost != "" && ev.Reclaimed != nil {
 				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: holding run %s on %s as run-lost: its run face vanished across the loop restart and %s\n", id, work.LaneID, effect.RunLost))
 			} else if priorSession && !effect.ResumeAfterRestart && ev.Reclaimed != nil {
 				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: restarting run %s on %s: its run face vanished across the loop restart and no resumable session was confirmed\n", id, work.LaneID))
@@ -959,12 +985,29 @@ func ReapDeadLoopRuns[W any](ctx context.Context, tx *store.Tx, at time.Time, ev
 				continue
 			}
 			if !work.AwaitsPreservation && !ev.DetachedGates[id] {
-				if _, err := run.ReleaseLaneAnyRun(tx, work.LaneID, []string{id, work.ParentRunID, work.ReadOnlyGroup}, false, true, at); err != nil {
+				released, err := run.ReleaseLaneAnyRun(tx, work.LaneID, []string{id, work.ParentRunID, work.ReadOnlyGroup}, false, true, at)
+				if err != nil {
 					return err
 				}
+				if released {
+					if err := h.AppendEffect(tx, LaneReleasedKind, id, laneReleasedPayload{
+						LaneID:   work.LaneID,
+						RunID:    id,
+						Cause:    LaneReleaseReap,
+						Evidence: "interrupted-and-continued: in-progress examination lost its loop owner; releasing lane for re-examination",
+					}, at); err != nil {
+						return err
+					}
+				}
 			}
-			if err := h.AppendEffect(tx, ExaminationReleasedKind, id, struct{}{}, at); err != nil {
+			if err := h.AppendEffect(tx, ExaminationReleasedKind, id, examinationReleasedPayload{
+				Cause:    LaneReleaseReap,
+				Evidence: "interrupted-and-continued: in-progress examination lost its loop owner; releasing examination claim",
+			}, at); err != nil {
 				return err
+			}
+			if ev.Reclaimed != nil {
+				*ev.Reclaimed = append(*ev.Reclaimed, fmt.Sprintf("loop: reclaimed in-progress examination for run %s on %s: its loop owner died; releasing claim for re-examination\n", id, work.LaneID))
 			}
 			continue
 		}

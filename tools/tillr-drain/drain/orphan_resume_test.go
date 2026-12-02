@@ -62,6 +62,16 @@ func TestAResumedRunWhoseFaceDiedWithoutAnEndIsSettledAndResumedByTheNextPass(t 
 	if causes := laneReleases(t, f, d.RunRequest.RunID); len(causes) != 1 || causes[0] != laneReleaseReap {
 		t.Fatalf("lane releases %v, want one reap", causes)
 	}
+	fixtureRead(t, f, func(r *store.Reader) error {
+		var payload string
+		if err := r.QueryRow(`SELECT payload FROM events WHERE kind = ? AND object_id = ?`, laneReleasedKind, d.RunRequest.RunID).Scan(&payload); err != nil {
+			return err
+		}
+		if !strings.Contains(payload, "interrupted-and-continued") {
+			t.Fatalf("lane-released payload = %s, want interrupted-and-continued provenance", payload)
+		}
+		return nil
+	})
 }
 
 // A continuation this loop is still running keeps its lease: the face is not gone.
