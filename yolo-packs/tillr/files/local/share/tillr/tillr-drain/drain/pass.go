@@ -18,6 +18,7 @@ import (
 
 	"github.com/mschulkind-oss/tillr-drain/holdrules"
 	"github.com/mschulkind-oss/tillr-drain/internal/bgactors"
+	"github.com/mschulkind-oss/tillr-drain/internal/holdrelease"
 	"github.com/mschulkind-oss/tillr-drain/internal/lanepool"
 	"github.com/mschulkind-oss/tillr-drain/internal/worktreebudget"
 	"github.com/mschulkind-oss/tillr-item/item"
@@ -2229,6 +2230,57 @@ func (l *Loop) writeHolds(ctx context.Context, writes []func(*store.Tx) error) e
 	})
 }
 
+func (l *Loop) checkReleasedHolds(ctx context.Context, plans []plannedApplication, at time.Time) error {
+	if l.cfg.Store == "" || len(plans) == 0 {
+		return nil
+	}
+	open := make([]holdrelease.PlannedDecision, 0, len(plans))
+	for _, p := range plans {
+		if p.finished {
+			continue
+		}
+		open = append(open, holdrelease.PlannedDecision{
+			ItemID: p.decision.ItemID,
+			Action: p.decision.Action,
+			Reason: p.decision.Reason,
+			Seat:   p.decision.Seat,
+		})
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	sr, err := store.OpenRead(ctx, l.cfg.Store)
+	if err != nil {
+		return err
+	}
+	defer sr.Close()
+	var releases []holdrelease.Release
+	if err := sr.ReadTx(ctx, func(r *store.Reader) error {
+		var err error
+		releases, err = holdrelease.Detect(r, open)
+		return err
+	}); err != nil {
+		return err
+	}
+	if len(releases) == 0 {
+		return nil
+	}
+	sw, err := store.Open(ctx, l.cfg.Store, true)
+	if err != nil {
+		return err
+	}
+	defer sw.Close()
+	if err := l.writeTx(ctx, sw, func(tx *store.Tx) error {
+		return holdrelease.Record(tx, releases, at)
+	}); err != nil {
+		return err
+	}
+	for _, rel := range releases {
+		l.reportf("%s\n", rel.FormatLine())
+	}
+	return nil
+}
+
 func (l *Loop) applyPlanRecorded(ctx context.Context, p plannedApplication, mainSHA *string, at time.Time, generation *string) (ok bool, result *pendingWork, applyErr error) {
 	start := time.Now()
 	var reason, waitingOn string
@@ -3701,6 +3753,14 @@ func (l *Loop) passMode(ctx context.Context, result *LoopResult) (stop string, e
 	var restartWaiting []Decision
 	var restartConflictWaiting []Decision
 	coordinatorPending := false
+	if !l.releasedHoldsChecked {
+		if err := l.timePassPhase("check_released_holds", func() error {
+			return l.checkReleasedHolds(ctx, plans, at)
+		}); err != nil {
+			return "", err
+		}
+		l.releasedHoldsChecked = true
+	}
 plans:
 	for i := 0; i < len(plans); i++ {
 		if err := l.timePassPhase("check_stop_requested", func() error { return l.checkStopRequested(ctx) }); err != nil {

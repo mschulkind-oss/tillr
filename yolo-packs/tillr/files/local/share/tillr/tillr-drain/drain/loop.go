@@ -645,6 +645,7 @@ type Loop struct {
 	laneBootstrapReported                bool
 	staleRunsRepaired                    bool
 	orderWorkRetired                     bool // pass-owned check for interrupted pre-upgrade recorder work
+	releasedHoldsChecked                 bool // pass-owned check for prior hold reasons released on this start
 	// staleBaseChecked holds the owner conflicts already read for a stale base in this
 	// process: a conflict's run base and dispatch record never change, so one read answers.
 	staleBaseChecked            map[string]bool

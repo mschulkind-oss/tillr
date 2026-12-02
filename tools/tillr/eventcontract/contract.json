@@ -102,6 +102,7 @@
         "drain.heavy-fault",
         "drain.heavy-fault-cleared",
         "drain.heavy-progress",
+        "drain.hold-released",
         "drain.infrastructure-failure",
         "drain.inputs",
         "drain.invariant-alert",
