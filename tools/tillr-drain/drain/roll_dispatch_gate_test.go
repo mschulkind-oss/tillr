@@ -21,6 +21,7 @@ import (
 type rollDispatchTestSteps struct {
 	Steps
 	root        string
+	laneRoot    string
 	binDir      string
 	adapterPath string
 	storePath   string
@@ -70,12 +71,17 @@ func (s *rollDispatchTestSteps) Run(ctx context.Context, req run.Request) (run.R
 		db.Close()
 	}
 	if exitCode == 0 {
-		if f, err := os.Create(filepath.Join(req.WorkingDir, "candidate.txt")); err == nil {
+		target := filepath.Join(s.laneRoot, req.LaneID, WorktreeDir)
+		if f, err := os.Create(filepath.Join(target, "candidate.txt")); err == nil {
 			_, _ = f.WriteString(req.ItemID + "\n")
 			f.Close()
 		}
-		_, _ = actionCommand(ctx, req.WorkingDir, "git", "add", "candidate.txt")
-		_, _ = actionCommand(ctx, req.WorkingDir, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "candidate "+req.ItemID)
+		if _, err := actionCommand(ctx, target, "git", "add", "candidate.txt"); err != nil {
+			return run.Record{}, "", err
+		}
+		if _, err := actionCommand(ctx, target, "git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "candidate "+req.ItemID); err != nil {
+			return run.Record{}, "", err
+		}
 	}
 	return rec, stdout.String(), nil
 }
@@ -117,7 +123,8 @@ func (s *rollDispatchTestSteps) countFor(itemID string) int {
 
 func TestLandingAddsFaceAndAdapterCallDispatchesDuringRollWithNoFailureOrAlarm(t *testing.T) {
 	f := newRefusalLoopFixtureWithLanes(t, 1, "item-a-roll", "item-b-after")
-	l := f.loop(t, &recordingSteps{}, &itemContentStager{})
+	stage := &LaneStager{Root: f.root, LaneRoot: f.laneRoot, Store: f.storePath, Template: filepath.Join("..", "..", "tillr-run", "backends", "brief-template.md")}
+	l := f.loop(t, &recordingSteps{}, stage)
 	l.cfg.Lanes = []string{"lane-1"}
 	l.cfg.Policy.Backends = map[string]Backend{"fixture": {Adapter: "fixture"}}
 	holdWALKeeper(t, f.storePath)
@@ -164,6 +171,7 @@ exit 0
 	steps := &rollDispatchTestSteps{
 		Steps:       l.cfg.Steps,
 		root:        f.root,
+		laneRoot:    f.laneRoot,
 		binDir:      binDir,
 		adapterPath: adapterAbs,
 		storePath:   f.storePath,
@@ -188,6 +196,8 @@ exit 0
 	}()
 
 	// Wait until item-roll has landed and the roll command has started.
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
 	deadline := time.Now().Add(hangGuard)
 	for {
 		if _, err := os.Stat(rollStarted); err == nil {
@@ -196,16 +206,33 @@ exit 0
 		select {
 		case err := <-runDone:
 			t.Fatalf("Loop.Run exited before roll started: %v", err)
-		default:
+		case <-poll.C:
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for post-landing roll to start")
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
 
-	// While the roll is in progress, give the warm loop plenty of time to try dispatching item-b-after.
-	time.Sleep(300 * time.Millisecond)
+	// While the roll is in progress, wait until the loop has planned against the active roll.
+	for {
+		held := false
+		for _, p := range mustPlan(t, l) {
+			if p.decision.ItemID == "item-b-after" && p.decision.Action == ActionHold {
+				held = true
+			}
+		}
+		if held {
+			break
+		}
+		select {
+		case err := <-runDone:
+			t.Fatalf("Loop.Run exited while roll was still running: %v", err)
+		case <-poll.C:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for item-b-after to be held during roll")
+		}
+	}
 	if got := steps.countFor("item-b-after"); got != 0 {
 		_ = os.WriteFile(rollRelease, nil, 0600)
 		waitAction(t, &l.rollAction)

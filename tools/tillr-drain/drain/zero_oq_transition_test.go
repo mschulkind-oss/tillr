@@ -400,7 +400,7 @@ depends-on:
 
 	var logBuf bytes.Buffer
 	l.cfg.Report = &logBuf
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	res, err := l.Run(ctx)
 	if err != nil {
@@ -609,7 +609,7 @@ depends-on:
 
 	var logBuf bytes.Buffer
 	l.cfg.Report = &logBuf
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
 	defer cancel()
 	res, err := l.Run(ctx)
 	if err != nil {
