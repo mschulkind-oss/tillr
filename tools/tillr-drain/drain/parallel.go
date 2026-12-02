@@ -287,6 +287,14 @@ func (l *Loop) stageParallel(ctx context.Context, d Decision, base string) (Deci
 			return d, err
 		}
 		spec := StageSpec{Policy: l.currentPolicy(), Continue: true, Isolated: !isParallelWriterDecision(node), Node: &node.Workflow.Stages[node.NodeIndex], InputPaths: paths, LaneID: node.LaneID, ItemID: node.ItemID, RunID: node.RunRequest.RunID, Backend: node.RunRequest.Backend, BaseSHA: base, ItemBaseSHA: base, WorkingDir: node.RunRequest.WorkingDir, TimeoutMS: node.RunRequest.TimeoutMS, UnreadFooter: node.UnreadFooter}
+		if workflowProposalOnlyPredecessors(node.Workflow, node.NodeIndex) {
+			reportPath, reportText, reportErr := l.proposalPredecessorReport(ctx, node)
+			if reportErr != nil {
+				return d, reportErr
+			}
+			spec.PreviousReport = reportPath
+			spec.PreviousReportText = reportText
+		}
 		if err := l.stageInfrastructureSession(ctx, &node, &spec); err != nil {
 			return d, err
 		}

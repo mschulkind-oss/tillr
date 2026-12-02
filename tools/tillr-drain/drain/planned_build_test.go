@@ -615,23 +615,35 @@ func TestProposalOnlyPredecessors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, stage := range splitPlanned.Stages {
-		if workflowProposalOnlyPredecessors(splitPlanned, i) {
-			t.Fatalf("split planned-build stage %d (%s) unexpectedly matched proposalOnlyPredecessors", i, stage.ID)
+	for i, want := range []bool{false, true, true, false} {
+		if got := workflowProposalOnlyPredecessors(splitPlanned, i); got != want {
+			t.Fatalf("split planned-build stage %d (%s): proposalOnlyPredecessors=%v, want %v", i, splitPlanned.Stages[i].ID, got, want)
 		}
 	}
-	// Check parent/copy guard independently of Revision, and Revision guard independently of Parent.
-	zeroRevSplit := *splitPlanned
-	zeroRevSplit.Revision = 0
-	for i, stage := range zeroRevSplit.Stages {
-		if workflowProposalOnlyPredecessors(&zeroRevSplit, i) {
-			t.Fatalf("split planned-build with Revision=0 stage %d (%s) matched proposalOnlyPredecessors", i, stage.ID)
+
+	// planned-build with delivery output on plan (PlanDelivery) also matches.
+	plannedWithDelivery := *planned
+	plannedWithDelivery.Stages = append([]WorkflowStage(nil), planned.Stages...)
+	plannedWithDelivery.Stages[0].Outputs = map[string]string{"delivery": "json", "proposal": "graph.proposal"}
+	for i, want := range []bool{false, true, false} {
+		if got := workflowProposalOnlyPredecessors(&plannedWithDelivery, i); got != want {
+			t.Fatalf("planned-build with delivery stage %d (%s): proposalOnlyPredecessors=%v, want %v", i, plannedWithDelivery.Stages[i].ID, got, want)
 		}
 	}
-	revBumpedNoSplit := *planned
-	revBumpedNoSplit.Revision = 1
-	if workflowProposalOnlyPredecessors(&revBumpedNoSplit, 1) {
-		t.Fatal("planned-build with Revision>0 matched proposalOnlyPredecessors")
+
+	// single-worker (classify -> work) matches for work, not classify.
+	single := &Workflow{
+		Name: "single-worker", Version: 1,
+		Stages: []WorkflowStage{
+			{ID: "classify", Kind: "agent", Seat: "classify", Access: "read_only", Outputs: map[string]string{"delivery": "json"}},
+			{ID: "work", Kind: "agent", Seat: "build", Access: "write"},
+		},
+		Edges: []WorkflowEdge{{From: "classify", To: "work"}},
+	}
+	for i, want := range []bool{false, true} {
+		if got := workflowProposalOnlyPredecessors(single, i); got != want {
+			t.Fatalf("single-worker stage %d (%s): proposalOnlyPredecessors=%v, want %v", i, single.Stages[i].ID, got, want)
+		}
 	}
 
 	scouted, err := loadWorkflow(f.root, "scouted-design@v1", l.cfg.Policy)
@@ -998,7 +1010,7 @@ func TestPlannedBuildNoSplitWorkBriefContainsPlannerReport(t *testing.T) {
 		}
 	})
 
-	t.Run("split plan pieces receive no previous report", func(t *testing.T) {
+	t.Run("split plan pieces receive plan findings report", func(t *testing.T) {
 		f, l, base := plannedFixture(t)
 		fixtureWrite(t, f, func(tx *store.Tx) error {
 			_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
@@ -1021,14 +1033,14 @@ func TestPlannedBuildNoSplitWorkBriefContainsPlannerReport(t *testing.T) {
 			if len(briefs) != 1 {
 				t.Fatalf("%s briefs=%d, want 1", nodeID, len(briefs))
 			}
-			for _, forbidden := range []string{
+			for _, want := range []string{
 				"Read the previous node report:",
 				"Previous node report:",
-				"node-report.md",
-				"Planner analysis: single coherent edit",
+				"Planner analysis: single coherent edit in tools/item-a/built.go; no split needed.",
+				"Verify targeted package tests before committing.",
 			} {
-				if strings.Contains(briefs[0], forbidden) {
-					t.Fatalf("%s brief unexpectedly carried %q:\n%s", nodeID, forbidden, briefs[0])
+				if !strings.Contains(briefs[0], want) {
+					t.Fatalf("%s brief missing planner findings %q:\n%s", nodeID, want, briefs[0])
 				}
 			}
 		}

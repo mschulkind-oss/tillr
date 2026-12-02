@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mschulkind-oss/tillr-run/run"
+	"github.com/mschulkind-oss/tillr/store"
 )
 
 func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
@@ -58,6 +61,9 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 			if !strings.Contains(brief, "Classify delivery") {
 				t.Fatalf("classify brief missing classify task:\n%s", brief)
 			}
+			if !strings.Contains(brief, "write_paths") || !strings.Contains(brief, "do not run tests or diagnose") {
+				t.Fatalf("classify brief missing write_paths / no-test-or-diagnose guidance:\n%s", brief)
+			}
 			if !strings.Contains(brief, "Output delivery (json):") {
 				t.Fatalf("classify brief missing delivery output path:\n%s", brief)
 			}
@@ -86,5 +92,126 @@ func TestClassifyStepUsesShortBriefWithTaskAndForkList(t *testing.T) {
 				t.Fatalf("adapter preflight rejected classify brief: %v", err)
 			}
 		})
+	}
+}
+
+type classifyReportSteps struct {
+	*workflowSteps
+	classifyReport string
+	briefs         map[string][]string
+}
+
+func (s *classifyReportSteps) Run(ctx context.Context, req run.Request) (run.Record, string, error) {
+	if s.briefs == nil {
+		s.briefs = map[string][]string{}
+	}
+	lane := filepath.Join(s.f.laneRoot, req.LaneID)
+	target := filepath.Join(lane, WorktreeDir)
+	briefPath := filepath.Join(lane, BriefFile)
+	for i, arg := range req.Command {
+		if arg == "--brief" && i+1 < len(req.Command) {
+			briefPath = req.Command[i+1]
+		}
+	}
+	if raw, err := os.ReadFile(briefPath); err == nil {
+		s.briefs[req.NodeID] = append(s.briefs[req.NodeID], string(raw))
+	}
+	switch req.NodeID {
+	case "classify":
+		outDir := nodeOutputsDir(s.f.root, req.RunID)
+		if err := os.MkdirAll(outDir, 0o755); err != nil {
+			return run.Record{}, "", err
+		}
+		if err := os.WriteFile(filepath.Join(outDir, "delivery"), []byte(`{"kind":"repo","write_paths":["tools/item-a/built.go"]}`), 0o644); err != nil {
+			return run.Record{}, "", err
+		}
+		durable := run.DurableDir(lane, req.RunID)
+		reportPath := filepath.Join(durable, "report.md")
+		writeForkFile(s.t, reportPath, s.classifyReport)
+		rec := run.Record{
+			RunID:        req.RunID,
+			ItemID:       req.ItemID,
+			LaneID:       req.LaneID,
+			Backend:      req.Backend,
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			StartedAt:    "2026-11-20T10:00:00Z",
+			FinishedAt:   "2026-11-20T10:01:00Z",
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+		}
+		st, err := store.Open(ctx, s.f.storePath, true)
+		if err != nil {
+			return rec, s.classifyReport, err
+		}
+		defer st.Close()
+		err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		return rec, s.classifyReport, err
+	case "work":
+		s.firstHead = runGit(s.t, target, "rev-parse", "HEAD")
+		if err := os.MkdirAll(filepath.Join(target, "tools/item-a"), 0o755); err != nil {
+			return run.Record{}, "", err
+		}
+		writeForkFile(s.t, filepath.Join(target, "tools/item-a/built.go"), "package itema\n")
+		runGit(s.t, target, "add", "tools/item-a/built.go")
+		runGit(s.t, target, "commit", "-qm", "feat: implement tools/item-a/built.go")
+		durable := run.DurableDir(lane, req.RunID)
+		report := "Built.\nRESULT: done\n"
+		reportPath := filepath.Join(durable, "report.md")
+		writeForkFile(s.t, reportPath, report)
+		rec := run.Record{
+			RunID:        req.RunID,
+			ItemID:       req.ItemID,
+			LaneID:       req.LaneID,
+			Backend:      req.Backend,
+			State:        run.StateExited,
+			ExitCode:     countPtr(0),
+			StartedAt:    "2026-11-20T10:00:00Z",
+			FinishedAt:   "2026-11-20T10:01:00Z",
+			ArtifactRefs: []run.ArtifactRef{{Kind: "report", Ref: reportPath}},
+		}
+		st, err := store.Open(ctx, s.f.storePath, true)
+		if err != nil {
+			return rec, report, err
+		}
+		defer st.Close()
+		err = st.WriteTx(ctx, func(tx *store.Tx) error { return applyTerminal(tx, rec) })
+		return rec, report, err
+	default:
+		return s.workflowSteps.Run(ctx, req)
+	}
+}
+
+func TestSingleJobRequestWorkBriefContainsClassifyReport(t *testing.T) {
+	f, l, base := plannedFixture(t)
+	l.cfg.ClassifyUnanchored = true
+	l.cfg.Policy.Seats["classify"] = "fixture"
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE items SET state = 'closed' WHERE item_id = 'item-a'`)
+		return err
+	})
+	fileFixtureRequestWith(t, f, "Implement tools/item-a/built.go.\n", "build", singleWorkerWorkflow, nil, false)
+
+	classifyReport := "Classify findings: target is repo; touch only tools/item-a/built.go.\nRESULT: done\n"
+	steps := &classifyReportSteps{workflowSteps: base, classifyReport: classifyReport}
+	l.cfg.Steps = steps
+	result := &LoopResult{}
+	for i := 0; i < 8 && result.Landed == 0; i++ {
+		graphPass(t, l, result)
+	}
+	if result.Landed != 1 {
+		t.Fatalf("single-job request did not land: %+v", result)
+	}
+	workBriefs := steps.briefs["work"]
+	if len(workBriefs) != 1 {
+		t.Fatalf("work briefs=%d, want 1", len(workBriefs))
+	}
+	for _, want := range []string{
+		"Read the previous node report:",
+		"Previous node report:",
+		"Classify findings: target is repo; touch only tools/item-a/built.go.",
+	} {
+		if !strings.Contains(workBriefs[0], want) {
+			t.Fatalf("work brief missing classify report line %q:\n%s", want, workBriefs[0])
+		}
 	}
 }

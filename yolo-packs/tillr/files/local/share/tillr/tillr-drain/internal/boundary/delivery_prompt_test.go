@@ -23,4 +23,13 @@ func TestDeliveryPromptForOmitsMissingForkCatalog(t *testing.T) {
 	if !strings.Contains(withForks, "Valid forks: pi, zeta.") {
 		t.Fatalf("DeliveryPromptFor(forks) missing fork list:\n%s", withForks)
 	}
+	for name, prompt := range map[string]string{
+		"DeliveryPrompt":           DeliveryPrompt,
+		"DeliveryPromptFor(nil)":   noForks,
+		"DeliveryPromptFor(forks)": withForks,
+	} {
+		if !strings.Contains(prompt, "write_paths") || !strings.Contains(prompt, "do not run tests or diagnose") {
+			t.Fatalf("%s missing write_paths / no-test-or-diagnose guidance:\n%s", name, prompt)
+		}
+	}
 }

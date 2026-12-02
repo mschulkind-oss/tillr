@@ -44,25 +44,47 @@ func workflowHasNamedFiles(w *Workflow) bool {
 }
 
 // workflowProposalOnlyPredecessors reports whether stage index declares no explicit
-// inputs, no graph.proposal replacement has occurred, and every incoming edge
-// comes from a read-only sibling stage whose only declared outputs are optional
-// graph.proposal files.
+// inputs and should inherit the findings report from a read-only control predecessor
+// (such as classify, plan, or a plan replacement of stage.Parent).
 func workflowProposalOnlyPredecessors(w *Workflow, index int) bool {
 	_, ok := workflowProposalPredecessorIDs(w, index)
 	return ok
 }
 
 func workflowProposalPredecessorIDs(w *Workflow, index int) ([]string, bool) {
-	if w == nil || w.Revision != 0 || index < 0 || index >= len(w.Stages) {
+	if w == nil || index < 0 || index >= len(w.Stages) {
 		return nil, false
 	}
 	stage := w.Stages[index]
-	if len(stage.Inputs) > 0 || stage.CopiesOf != "" {
+	if len(stage.Inputs) > 0 {
 		return nil, false
 	}
 	byID := make(map[string]WorkflowStage, len(w.Stages))
 	for _, s := range w.Stages {
 		byID[s.ID] = s
+	}
+	if stage.CopiesOf != "" || stage.Parent != "" {
+		if stage.Parent == "" {
+			return nil, false
+		}
+		var preds []string
+		seen := map[string]bool{}
+		for _, s := range w.Stages {
+			if s.Seat != "plan" || s.Access != "read_only" || !hasOnlyControlOutputs(s) {
+				continue
+			}
+			if _, ok := s.MayReplace[stage.Parent]; !ok {
+				continue
+			}
+			if !seen[s.ID] {
+				seen[s.ID] = true
+				preds = append(preds, s.ID)
+			}
+		}
+		if len(preds) == 0 {
+			return nil, false
+		}
+		return preds, true
 	}
 	var preds []string
 	seen := map[string]bool{}
@@ -74,7 +96,7 @@ func workflowProposalPredecessorIDs(w *Workflow, index int) ([]string, bool) {
 			return nil, false
 		}
 		pred, ok := byID[e.From]
-		if !ok || pred.Access != "read_only" || pred.Parent != stage.Parent || !hasOnlyProposalOutputs(pred) {
+		if !ok || pred.Access != "read_only" || pred.Parent != stage.Parent || !hasOnlyControlOutputs(pred) {
 			return nil, false
 		}
 		if !seen[pred.ID] {
@@ -88,14 +110,18 @@ func workflowProposalPredecessorIDs(w *Workflow, index int) ([]string, bool) {
 	return preds, true
 }
 
-func hasOnlyProposalOutputs(stage WorkflowStage) bool {
+func hasOnlyControlOutputs(stage WorkflowStage) bool {
 	if len(stage.Outputs) == 0 {
 		return false
 	}
-	for _, typ := range stage.Outputs {
-		if typ != "graph.proposal" {
-			return false
+	for name, typ := range stage.Outputs {
+		if typ == "graph.proposal" {
+			continue
 		}
+		if name == deliveryOutput && typ == "json" && classificationNode(stage) {
+			continue
+		}
+		return false
 	}
 	return true
 }
@@ -112,14 +138,9 @@ func (l *Loop) proposalPredecessorReport(ctx context.Context, d Decision) (strin
 			return "", "", err
 		}
 		defer s.Close()
-		var split bool
 		err = s.ReadTx(ctx, func(r *store.Reader) error {
 			hasNodes, err := tableExists(r, "node_runs")
 			if err != nil || !hasNodes {
-				return err
-			}
-			hasRevisions, err := tableExists(r, "graph_revisions")
-			if err != nil {
 				return err
 			}
 			hasRuns, err := tableExists(r, "runs")
@@ -152,19 +173,6 @@ func (l *Loop) proposalPredecessorReport(ctx context.Context, d Decision) (strin
 				if err != nil {
 					return err
 				}
-				if hasRevisions {
-					var accepted bool
-					if err := r.QueryRow(
-						`SELECT EXISTS(SELECT 1 FROM graph_revisions WHERE proposing_run=? AND rule='')`,
-						runID,
-					).Scan(&accepted); err != nil {
-						return err
-					}
-					if accepted {
-						split = true
-						return nil
-					}
-				}
 				path, text, err := l.readNodeReportForRun(r, hasRuns, runID)
 				if err != nil {
 					return err
@@ -180,9 +188,6 @@ func (l *Loop) proposalPredecessorReport(ctx context.Context, d Decision) (strin
 		})
 		if err != nil {
 			return "", "", err
-		}
-		if split {
-			return "", "", nil
 		}
 	}
 	if len(paths) == 0 && d.PreviousReport != "" && d.BlockConflict == nil {

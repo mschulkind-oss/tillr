@@ -246,11 +246,11 @@ func (s *LaneStager) classifyBrief(spec StageSpec, recorded stagedItem, values b
 			fmt.Fprintf(&b, "Input %s from node %s: %s\n", name, input.Producer, input.Path)
 		}
 	}
-	b.WriteString("\n## Scope and boundaries\n\nRead only: change no file in the target, create no commits, do not run tests, and do not search past sessions. Write only the declared output file in the output directory above.\n\n")
+	b.WriteString("\n## Scope and boundaries\n\nRead only: change no file in the target, create no commits, do not run tests or diagnose, and do not search past sessions. Write only the declared output file in the output directory above.\n\n")
 	b.WriteString("## Seats\n\nThis step runs on the `classify` seat (read-only).\n\n")
 	b.WriteString("## Settled decisions\n\nNone.\n\n")
 	fmt.Fprintf(&b, "## Facts carried\n\n%s\n\n", strings.TrimSpace(facts))
-	b.WriteString("## Method\n\nRead the item's words (and inspect only the repository paths needed to list `write_paths`). Write the `delivery` JSON file and finish.\n\n")
+	b.WriteString("## Method\n\nRead the item's words, decide the `write_paths` (inspecting only the repository paths needed to list them), and do not run tests or diagnose. Write the `delivery` JSON file and finish.\n\n")
 	b.WriteString("## Verification commands\n\nNone.\n\n")
 	b.WriteString("## Report shape\n\nYour whole output is the delivery description and the result line (write the delivery JSON to the declared output file, state the classified delivery in your report, and end your final message with `RESULT: done`).\n\n")
 	b.WriteString("## Stop conditions\n\nIf an obstacle prevents classifying delivery, end with `RESULT: blocked` and `OBSTACLE: <kind>` with its required fields.\n")
