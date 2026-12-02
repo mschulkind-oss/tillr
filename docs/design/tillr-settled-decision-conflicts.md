@@ -1,8 +1,8 @@
 ---
 title: "A conflict that cites a settled decision goes to the operator or owner first"
-status: in-review
-stage: DESIGN
-updated: 2026-11-28
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - drain
@@ -11,7 +11,7 @@ tags:
   - operator
   - design
 summary: "When a worker's definition conflict cites a settled decision that a filed request did not name, or when a non-owner request cites an owner ruling, the design seat has no authority either to drop what was asked or to rewrite the settled decision for a blind filing. Routing it to design spends a design turn and returns the unchanged request to the next worker until the identical-repeat check fires. This design routes such conflicts straight to a person on the first report, resolves cited decision IDs against a closed index of active store decisions and tracked Markdown ledgers, snapshots the filer and broken decisions onto item.conflict, alerts immediately, and shows the request words beside the broken decisions. Only the request_words.filed_by column and CLI filed_by projection are built; the companion plan stages Slices 1 and 2 now while Slices 3 and 4 wait on OQ-SDC1 and OQ-SDC2."
-next: "Rule OQ-SDC1 (operator vs owner on a blind non-owner filing) and OQ-SDC2 (who moves an operator hold when no foreground session is attached), and review D-SDC1 through D-SDC7 in the Decision Ledger. Slices 1 and 2 (tasks s1, s2a, and s2b in tillr-settled-decision-conflicts-plan.md) wait on neither question and are ready to dispatch."
+next: "Implement Slices 1 through 4 in tillr-settled-decision-conflicts-plan.md (OQ-SDC1 and OQ-SDC2 settled under §2.2a)."
 depends-on:
   - operator-decisions-inside-tillr.md
   - tillr-request-amendment.md
@@ -298,45 +298,14 @@ Each slice lands as its own commit and leaves the trunk working if later slices 
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-SDC1: When a non-owner request conflicts with a settled decision it did not name, who gets the hold first?**
-
-   In the 2026-11-25 consumer report, the operator filed a request that broke two settled decisions without naming them. Closing or refiling that mistaken request within the existing decisions changes no policy of yours, whereas [`D-OD11`](./operator-decisions-inside-tillr.md#decision-ledger) in [operator decisions inside tillr](./operator-decisions-inside-tillr.md) proposes keeping zero `operator` holds, and only you may overturn an owner ruling if the conflict was meant to challenge one. Requests you file yourself (`filed_by == "owner"`) always go straight to you (`mover: "owner"`).
-
-   - **A — The operator first whenever `filed_by` is not `"owner"`.** Every blind collision on an operator-filed request (and any operator-filed collision with an owner ruling) holds on `mover: "operator"` first so the operator can withdraw or refile its own mistake at check-in without paging you, escalating to you only if the operator genuinely wants a ruling of yours overturned.
-   - **B — Split by whose decision was broken.** When any cited decision has `authority == "owner"`, the hold goes straight to you (`mover: "owner"`); when every cited decision has `authority == "designer"` (`D-*` or `decided_by == "whale"`), the hold goes to `mover: "operator"`.
-   - **C — Always you (`mover: "owner"`).** Keep zero `operator` holds (`D-OD11` strict): every conflict that bypasses `design` pages you, including mistaken operator filings.
-
-   <!-- vantage: question id=OQ-SDC1 leaning="A — in the 2026-11-25 incident the filing itself was the operator's mistake; letting the operator close or refile its own bad request avoids paging you when no ruling is being challenged, while still reserving any change to an owner ruling to you." -->
-
-   _Leaning:_ A — in the 2026-11-25 incident the filing itself was the operator's mistake; letting the operator close or refile its own bad request avoids paging you when no ruling is being challenged, while still reserving any change to an owner ruling to you.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-SDC2: When a settled-decision conflict names `mover: "operator"` and no foreground operator session is attached, who moves it?**
-
-   Under [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) and [the unattended-drain design](./unattended-drain.md#67-rule-7-a-hold-names-the-operator-only-for-a-decision-the-rulebook-reserves), a held item must name a mover that can still act. If [`OQ-SDC1`](#OQ-SDC1) chooses Option A or B and the drain is running overnight with no foreground operator session watching, an item held on `operator` has no active operator until the next attended session starts (other lanes keep draining). Under [`OQ-SDC1`](#OQ-SDC1) Option C this question is moot.
-
-   - **A — Surface to `mover: "owner"` when unattended, keeping `filed_by: "operator"` visible.** When no foreground watch session is attached (`foreground_delivery` / `watch.ReadStatus` in [`status.go`](../../tools/tillr/watch/status.go)), the hold and alert address you with `filed_by: "operator"` shown on the card so no item sits on an absent mover.
-   - **B — Keep `mover: "operator"` until the next operator session attaches.** The held item waits quietly for the next operator check-in without alerting you, while every other lane continues draining.
-
-   <!-- vantage: question id=OQ-SDC2 leaning="A — Landing Principle 13 forbids a hold addressed to a mover that cannot act, and showing filed_by: operator on the card lets you see immediately that an operator filing hit a settled rule." -->
-
-   _Leaning:_ A — [Landing Principle 13](./landing-principles.md#13-a-held-state-names-a-mover-that-can-still-act) forbids a hold addressed to a mover that cannot act, and showing `filed_by: "operator"` on the card lets you see immediately that an operator filing hit a settled rule.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-**Who decided each row.** Inherited owner rulings (`R-OD1`, `R-RA1`, and the provenance rule) remain in their home ledgers and are summarized in [§2](#2-standing-rulings-and-authority-boundaries). Every `D-SDC*` row below is the designer's decision (written in response to an operator-filed request), never an owner ruling, and the owner may overturn any of them.
+**Who decided each row.** Inherited owner rulings (`R-OD1`, `R-RA1`, and the provenance rule) remain in their home ledgers and are summarized in [§2](#2-standing-rulings-and-authority-boundaries). Rows [`OQ-SDC1`](#OQ-SDC1) and [`OQ-SDC2`](#OQ-SDC2) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as already decided by `R-OD1` and Landing Principle 13 (the owner may overturn any row).
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-SDC1"></a>[`OQ-SDC1`](#OQ-SDC1) | **Settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by `R-OD1` (Option A; owner may overturn).** A blind settled-decision collision on a non-owner filing holds on `mover: "operator"` first so the operator can close or refile its own mistake without paging the owner, escalating to the owner only when an owner ruling is genuinely challenged. | 2026-12-02, open-question gate | [§3.2](#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) | — |
+| <a id="OQ-SDC2"></a>[`OQ-SDC2`](#OQ-SDC2) | **Settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by Landing Principle 13 (Option A; owner may overturn).** When unattended (no foreground operator session attached), surface the hold to `mover: "owner"` with `filed_by: "operator"` visible so no item sits on an absent mover. | 2026-12-02, open-question gate | [§3.2](#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) | — |
 | `D-SDC1` | **Designer's decision; the owner may overturn it.** A `definition` conflict bypasses `design` on its **first** report (`Status: "owner"`, `WaitingOn: "owner"`, `DesignRunID: ""`) when: (1) the item is a filed request and `request_words` omits at least one cited settled decision ID (a blind collision); (2) the item is a filed request with `filed_by != "owner"` and any cited settled decision has `authority == "owner"`; or (3) the item is document-backed (`request_words` absent) and any cited settled decision has `authority == "owner"`. It routes to `design` when zero verified settled decisions are cited, when a filed request explicitly names every cited `D-*` decision (with no non-owner collision against an `owner` ruling), or when a document-backed item cites only `designer` decisions. **Rejected:** routing every settled-decision conflict through `design` first. | 2026-11-25, designer | [§3.1](#31-why-design-has-no-move-on-a-blind-request-vs-decision-collision-d-sdc1), [§3.2](#32-first-conflict-routing-matrix-d-sdc1-d-sdc2) | — |
 | `D-SDC2` | **Designer's decision; the owner may overturn it.** A bypassed conflict sets `Mover = "owner"` whenever `filed_by == "owner"` or the item has no `request_words`; for non-owner filed requests, `Mover` (`"operator"` vs `"owner"`) and unattended behavior follow the owner's rulings on [`OQ-SDC1`](#OQ-SDC1) and [`OQ-SDC2`](#OQ-SDC2) (designer leaning: `operator` when attended, `owner` when unattended). | 2026-11-25, designer | [§3.2](#32-first-conflict-routing-matrix-d-sdc1-d-sdc2), [`OQ-SDC1`](#OQ-SDC1), [`OQ-SDC2`](#OQ-SDC2) | — |
 | `D-SDC3` | **Designer's decision; the owner may overturn it.** Replace the ledger-overwriting sentence in `requestObstacleDesignInstruction` ([`obstacle.go`](../../tools/tillr-drain/drain/obstacle.go)) and `briefValuesFor` ([`stage.go`](../../tools/tillr-drain/drain/stage.go)) with provenance-respecting guidance: answer tree-fact obstacles within settled decisions, revise `D-*` rows only when explicitly targeted or disproved by the tree (marked as designer decisions), never overwrite an owner ruling without dated verbatim owner words, and otherwise end with `NEXT-ACTOR: build` or `NEXT-ACTOR: owner`. | 2026-11-25, designer | [§3.3](#33-repairing-the-design-brief-instruction-d-sdc3) | — |

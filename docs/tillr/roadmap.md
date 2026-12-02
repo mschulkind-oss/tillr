@@ -38,19 +38,14 @@ which entry waits. A question that blocks nothing yet is reached through its des
 
 | Decision | Owner of the question | Blocks |
 | :--- | :--- | :--- |
-| Whether candidates keep landing while a heavy check is red on the trunk | [`OQ-TRM1`](../design/trunk-repair-on-moving-trunk.md#OQ-TRM1) | Task `s3` of entry 12; tasks `s1` and `s2` do not wait |
 | Releasing queue rescue from the [Icebox](#icebox) ([`OQ-QR1`](../design/tillr-queue-rescue.md#OQ-QR1)–[`OQ-QR3`](../design/tillr-queue-rescue.md#OQ-QR3) settled 2026-12-02) | [Queue rescue design](../design/tillr-queue-rescue.md#decision-ledger) | Releasing queue rescue from the [Icebox](#icebox) is itself the owner's step |
 | The five build slices for bringing the fast gate back under its forty-second median (in the [Icebox](#icebox) although the design says it needs no ruling; the only step is the owner releasing them) | [Five build slices](../design/fast-gate-runtime.md#5-five-soundness-preserving-build-slices-and-runtime-budget) | Tasks `fgs1` to `fgs5` in the [Icebox](#icebox); the only step is the owner releasing them |
 | How a fresh clone gets its first proved commit: the build accepts an unproved commit when no proved one exists, the first full-suite pass creates the ref, or the ref is published with the repository | Unfiled; no design owns it yet, and [the build-commit reference](../reference/tillr-build-commit.md) describes the ref it concerns | Entry 1 |
-| Whether a blind non-owner filing holds on the operator first or goes to the owner, and who moves an operator hold when unattended | [`OQ-SDC1`](../design/tillr-settled-decision-conflicts.md#OQ-SDC1), [`OQ-SDC2`](../design/tillr-settled-decision-conflicts.md#OQ-SDC2) | The later slices of entry 31 |
-| Accepted ten-lane `/tmp` ceiling and mount cap, and whether workspace-backed check and suite scratch moves to `tmpfs` | [`OQ-WT1`](../design/workspace-tmpfs-scratch.md#OQ-WT1), [`OQ-WT2`](../design/workspace-tmpfs-scratch.md#OQ-WT2) | Slices 5 and 6 of entry 32 |
 | Which fallbacks are kept | [`OQ-FB1`](../design/tillr-fallback-inventory.md#OQ-FB1) to [`OQ-FB8`](../design/tillr-fallback-inventory.md#OQ-FB8) | Entry 34 |
-| Whether a worker's `seat` obstacle still moves an item to a stronger model | [`OQ-JL5`](../design/tillr-judge-and-lifecycle.md#OQ-JL5) | Part of entry 35; the removal does not wait |
 | Whether every new request is read for flaws before its first worker | [`OQ-RA1`](../design/tillr-request-amendment.md#OQ-RA1) | The last slice of entry 43 |
 | What happens to running slices when a review comment arrives, and how the existing backlog is treated | [`OQ-DT1`](../design/tillr-design-to-planning-transition.md#OQ-DT1), [`OQ-DT2`](../design/tillr-design-to-planning-transition.md#OQ-DT2) | The later slices of entry 45 |
 | Whether this repository's queue still accepts a bare `tillr item apply` once the missing-block triage route is deleted | [`OQ-IN1`](../design/tillr-intake-paths.md#OQ-IN1) | The last slice of entry 49 |
 | Who writes a provisional design, and how it is marked | [`OQ-PD1`](../design/provisional-design-docs.md#OQ-PD1) to [`OQ-PD4`](../design/provisional-design-docs.md#OQ-PD4) | Entry 50 |
-| Where the companion-plan rulebook belongs | [`OQ-RJ5`](../design/tillr-review-rules.md#OQ-RJ5) | Part of entry 55 |
 | Whether a build run has a strict ceiling at the build tier | [`OQ-PSS3`](../design/tillr-plan-step-and-seat-selection.md#OQ-PSS3) | Entry 57 |
 | How a design item starts, and how strictly a designer is pushed to scouts | [`OQ-RD1`](../design/tillr-designer-scouts.md#OQ-RD1) to [`OQ-RD3`](../design/tillr-designer-scouts.md#OQ-RD3) | Entry 58 |
 | Which models the held subscription profile uses, and what it does at its reserve | [`OQ-DSP1`](../design/tillr-seat-profiles.md#OQ-DSP1) and [`OQ-DSP2`](../design/tillr-seat-profiles.md#OQ-DSP2) | Entry 60 |

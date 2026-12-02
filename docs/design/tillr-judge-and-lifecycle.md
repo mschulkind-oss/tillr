@@ -1,7 +1,7 @@
 ---
 title: "The Item Judge and Lifecycle in Tillr"
-status: in-review
-stage: DESIGN
+status: accepted
+stage: DECIDED
 updated: 2026-12-02
 tags:
   - tillr
@@ -11,8 +11,8 @@ tags:
   - state-machine
   - drain
   - design
-summary: "Who may record a verdict on an item's criterion, what an item's stored state means, and what each ending of a run does to its item. A judge is a step of the workflow and needs no grant, and a failed run is never moved to another model automatically. One question on seat escalation is open."
-next: "Rule OQ-JL5 (does a worker's seat obstacle still move the item to a stronger model); all other ready tasks in tillr-judge-and-lifecycle-plan.md are built."
+summary: "Who may record a verdict on an item's criterion, what an item's stored state means, and what each ending of a run does to its item. A judge is a step of the workflow and needs no grant, and a failed run is never moved to another model automatically. OQ-JL5 settled under §2.2a by the owner's no-fallback ruling and OQ-OD3."
+next: "Implement the remaining seat-escalation removal task in tillr-judge-and-lifecycle-plan.md (all other tasks are built)."
 depends-on:
   - ../reference/tillr-item-graphs.md
   - escalation-ladder.md
@@ -20,7 +20,7 @@ depends-on:
 
 # The Item Judge and Lifecycle in Tillr
 
-**Status:** in review. The Built column of the [decision ledger](#decision-ledger) says what is in the code, and [Section 7](#7-what-is-built-and-what-is-owed) lists what is not. One question is open, [OQ-JL5](#OQ-JL5).
+**Status:** accepted (2026-12-02). The Built column of the [decision ledger](#decision-ledger) says what is in the code, and [Section 7](#7-what-is-built-and-what-is-owed) lists what is not. [`OQ-JL5`](#OQ-JL5) was settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by the owner's no-fallback ruling and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3).
 
 > **In short.** A criterion is retired only by an actor with authority over its class, and an item's stored state says what its owner wants done with it, never what a run is doing. Everything a run does short of landing is evidence returned to whoever can act on it: it neither retires a criterion nor spends a retry budget.
 
@@ -675,31 +675,13 @@ A landing that did not take is recorded against the run like a failed gate, and 
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-JL5: When a build worker reports that a task is beyond its model, should the loop automatically retry on a stronger model?**
-
-   When a build worker makes and tests an attempt and still cannot finish, it can stop with a capability report explaining what it tried and what is missing. Under your November 20, 2026 ruling against fallbacks, a model that errors is never swapped for another, because failures are diagnosed and fixed rather than routed around. A capability report is different because the model did not crash—it asked for a stronger model from a pre-written escalation list in the policy. Three of the tracked model policies list only one model, so nothing escalates there today, while the others list two or more.
-
-   - **A — Stop automatic escalation.** Send the task straight to the design reviewer to write a plan or split the work into smaller pieces, and remove the model escalation list. A stronger model runs only when a person edits the policy, which avoids masking poorly scoped tasks at the cost of an extra design step.
-   - **B — Keep automatic escalation.** Move the task to the next stronger model on the policy's escalation list whenever a worker makes a tested attempt and reports the task is beyond it. This honors the escalation list as a deliberate human choice, though it risks spending larger models on tasks that needed splitting first.
-   - **C — Hold and ask the operator each time.** Keep the escalation list, but pause the task and show the operator what the worker tried alongside the next model on the list. The operator approves the jump with one command, trading hands-off speed for explicit control over model cost.
-
-   <!-- vantage: question id=OQ-JL5 leaning="A (Stop automatic escalation) — it matches what already happens on single-model policies and follows the rule to fix or split hard work rather than routing around it." -->
-
-   _Leaning:_ A (Stop automatic escalation) — it matches what already happens on single-model policies and follows the rule to fix or split hard work rather than routing around it.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
 A row dated "owner" is the owner's ruling. Every other row is the designer's decision, which the owner may overturn.
 
 | ID | Ruling / Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-JL5"></a>[`OQ-JL5`](#OQ-JL5) | **Settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by the 2026-11-20 no-fallback ruling (`R-BP2`) and [`OQ-OD3`](./operator-decisions-inside-tillr.md#OQ-OD3) (Option A; owner may overturn).** Stop automatic escalation to a stronger model on a `seat` obstacle; route the task to the `design` seat to plan or split the work instead. | 2026-12-02, open-question gate | [Section 4.15](#415-no-automatic-move-to-another-model-d-jl24-to-d-jl27) | — |
 | `D-JL1` | A judge runs after the writers and before the gate. One intake checks its file, the drain stamps the judge's identity, and `done` verdicts are recorded only after the landing. | 2026-11-14, designer | [Section 2.1](#21-topology-relative-to-gate-and-land-d-jl1) | ✅ |
 | `D-JL2` | No second judge runs after the gate when a workflow has an evaluator. The claim class is stored on the criterion; a mechanical actor retires only `verification-only`, and `owner-only` is retired by a person. | 2026-11-14, designer | [Section 2.2](#22-when-generic-judging-survives--and-closing-the-mechanical-stamp-hole-d-jl2) | ✅ |
 | `D-JL3` | `in-progress` is not a stored state. Six stored states say what the owner wants; `working` is derived. | 2026-11-14, designer | [Section 3.1](#31-stored-owner-disposition-vs-derived-execution-projection-d-jl3) | ✅ |

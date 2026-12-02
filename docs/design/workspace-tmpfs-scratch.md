@@ -1,8 +1,8 @@
 ---
 title: "RAM-backed /tmp for tillr's workspace, with /tmp use measured and shrunk to fit"
-status: in-review
-stage: DESIGN
-updated: 2026-11-28
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - workspace
@@ -12,7 +12,7 @@ tags:
   - watch
   - design
 summary: "Moving ephemeral storage to tmpfs in tillr's separate repository stops /tmp churn from hitting btrfs, provided concurrent /tmp occupancy and leaks stay small enough for host RAM. Measuring all 15 candidate-gate checks and all 28 trunk-proof checks in an isolated mount namespace shows a 1,142,629,379-byte serial proof peak (go-test-tillr-drain), a 137,276,802-byte cold-gate peak (go-build), and 13,307,888 bytes across 2,117 files leaked per clean proof pass (plus 1,034,861,473 bytes across 44,151 entries accumulated on the live ten-lane drain). Per-execution /tmp directories with lifeline cleanup, single-binary package compilation in tillr-gate shards, NODE_DISABLE_COMPILE_CACHE=1, and notify lockfile cleanup cut ten-lane /tmp bursts below 1.3 GiB with zero steady-state leaks, within a 2 GiB (2,147,483,648-byte) ceiling watched on drain.tmp-usage. Nothing is built; Slices 1 through 4 are planned in workspace-tmpfs-scratch-plan.md with no question wait."
-next: "Build Slices 1 through 4 from workspace-tmpfs-scratch-plan.md; rule OQ-WT1 (the 2 GiB ten-lane /tmp ceiling and whether tmpfs also carries a hard mount cap) and OQ-WT2 (whether ephemeral check and suite scratch under the workspace's durable root moves to RAM-backed /tmp or stays on disk) to release Slices 5 and 6, and review D-WT1 through D-WT7 in the Decision Ledger."
+next: "Implement Slices 1 through 6 in workspace-tmpfs-scratch-plan.md (OQ-WT1 and OQ-WT2 pruned under §2.2a as standard infrastructure engineering)."
 depends-on:
   - gate-test-capacity.md
   - tillr-per-step-question-holds.md
@@ -404,46 +404,14 @@ Per the request boundaries, three adjacent topics are intentionally left to thei
 
 ---
 
-## Open Questions
-
-1. 💬 **OQ-WT1: Does `2 GiB` (`2,147,483,648` bytes) stand as the accepted ten-lane `/tmp` ceiling, and should `tmpfs` rely on the watch alert alone or also carry a hard mount size cap?**
-
-   After Slices 1–4 (`D-WT1`–`D-WT5`), ten worker lanes plus one serial trunk proof have a simultaneous worst-case `/tmp` burst of `~1.27 GiB` (`150–450 MiB` typical steady state) and `0 B` cumulative leak across completed checks ([§4.1](#41-accepted-ten-lane-peak-2147483648-bytes-2-gib-d-wt7)). On the 125 GiB host (`52 GiB` 2026-11-24 `MemAvailable` low-water mark), `yolo`'s `ephemeral_storage = "tmpfs"` mounts `tmpfs` without a custom small `size=` cap by default, so an unchecked runaway writer could grow past `2 GiB` until `drain-tmp-usage-high` is answered unless the kernel mount itself also caps `/tmp`.
-
-   - **A — Accept `2 GiB` (`2,147,483,648` bytes) watched by `drain.tmp-usage`, over `yolo`'s default `ephemeral_storage = "tmpfs"` mount.** `drain-tmp-usage-high` alerts whenever `event.tmp_used_bytes > 2147483648`; no kernel `ENOSPC` kills in-flight lanes during a transient spike above `2 GiB`.
-   - **B — Accept `2 GiB` (`2,147,483,648` bytes) for the watch alert, AND cap the jail's `/tmp` `tmpfs` mount at `4 GiB` (`4,294,967,296` bytes).** Alert at `2 GiB` and fail a runaway `/tmp` writer with `ENOSPC` at `4 GiB` (`3.2%` of host RAM) so `/tmp` can never OOM the host overnight (requires `yolo` `tmpfs` size support if not already exposed in `yolo-jail.toml`).
-   - **C — Set a tighter `1 GiB` (`1,073,741,824`-byte) alert ceiling.** Requires keeping workspace-backed suite scratch on disk ([`OQ-WT2`](#OQ-WT2) Option B) or serializing cold `go-build` across lanes so simultaneous bursts never pass `1 GiB`.
-
-   <!-- vantage: question id=OQ-WT1 leaning="A — 2 GiB (1.6% of 125 GiB RAM) gives headroom over the ~1.27 GiB ten-lane + proof burst without false alarms, works with yolo's existing ephemeral_storage = tmpfs setting today, and catches any leak regression on the next 60-second sample." -->
-
-   _Leaning:_ A — `2 GiB` (`1.6%` of `125 GiB` RAM) gives headroom over the `~1.27 GiB` ten-lane + proof burst without false alarms, works with `yolo`'s existing `ephemeral_storage = "tmpfs"` setting today, and catches any leak regression on the next 60-second sample.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
-2. 💬 **OQ-WT2: What happens to ephemeral check and suite scratch currently written under the workspace's durable root on disk (`.go-affected-scratch`, `go-test-shards-slots`, and `TestMain` `scratch()`)?**
-
-   Durable workspace state — `.tillr/state.db*`, `.tillr/loop/`, `.tillr/lanes/<item-or-lane>/worktree`, `.tillr/lanes/<item-or-lane>/scratch/` (and legacy `durable/`), `.tillr/lanes/.rolling`, `<git-common-dir>/tillr-gate/`, and content-addressed `bin/` + `tillr-observatory/` — stays on disk (`D-WT6`). By contrast, `go-affected` ([`tools/tillr-gate/goaffected/`](../../tools/tillr-gate/goaffected/), `/.go-affected-scratch/slot-*`, `646 MB` on disk on 2026-11-25), `go-test-shards-slots`, `sibling-cache-*` (`737 MB`), and six `TestMain` suites (`scratch(t, ...)`) create and `rm -rf` short-lived compiler objects, binaries, and SQLite stores under `/workspace` because of the founding `TestMain` rule (`never /tmp: a suite that writes to /tmp loses its evidence when the box is cleaned, and the owner refuses it`). Because `t.Cleanup` already deletes those directories on both pass and fail, keeping them on `/workspace` preserves no failure evidence today while continuing heavy btrfs file churn on every gate.
-
-   - **A — Make ephemeral check and suite scratch part of this change: move it into per-check `/tmp` (`tmpfs`), and copy failure logs/artifacts to disk only when a check fails.** `.go-affected-scratch` slots, `go-test-shards` slots, check temp directories, and `TestMain` `scratch(t, ...)` use the check's private `/tmp/tc-*` / `/tmp/th-*` directory on `tmpfs` (already included in the `~1.27 GiB` burst math under `2 GiB`), while a failing check copies bounded diagnostic logs/artifacts (`<= 16 MiB`) into `.tillr/lanes/.gates/` or `<git-common-dir>/tillr-gate/` on disk before `/tmp/tc-*` is deleted — eliminating steady-state btrfs churn without losing red-check evidence.
-   - **B — Leave all workspace-backed scratch on disk.** Keep `.go-affected-scratch`, `go-test-shards-slots`, and `TestMain` `scratch()` under the workspace's disk durable root unchanged, scoping this change strictly to writers that currently target `/tmp` (Slices 1–5).
-   - **C — Split: move `go-affected` and `go-test-shards` compiler/runtime slots (`TMPDIR` + `GOTMPDIR`) to `/tmp`, while keeping `TestMain` helper binaries cached by tree hash on disk under `<durable-root>/bin/`.** Stops per-gate `go-build` churn under `.go-affected-scratch` while keeping Go test helper binaries on disk.
-
-   <!-- vantage: question id=OQ-WT2 leaning="A — moving ephemeral slot and suite scratch onto tmpfs eliminates ~1.8 GiB and thousands of files per gate of btrfs churn on /workspace while preserving red-check evidence on disk when a check actually fails." -->
-
-   _Leaning:_ A — moving ephemeral slot and suite scratch onto `tmpfs` eliminates `~1.8 GiB` and thousands of files per gate of btrfs churn on `/workspace` while preserving red-check evidence on disk when a check actually fails.
-
-   **Answer:**
-   > _(empty — fill in when decided)_
-
----
-
 ## Decision Ledger
 
-**Who decided each row.** `R-WT1` and `R-WT2` record dated verbatim statements by the owner; inherited rulings on test concurrency and process priority remain in [gate test capacity](./gate-test-capacity.md). Every `D-WT*` row below is the designer's decision, never an owner ruling, and the owner may overturn any of them.
+**Who decided each row.** `R-WT1` and `R-WT2` record dated verbatim statements by the owner; inherited rulings on test concurrency and process priority remain in [gate test capacity](./gate-test-capacity.md). Rows [`OQ-WT1`](#OQ-WT1) and [`OQ-WT2`](#OQ-WT2) were pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) as standard infrastructure engineering decisions (the owner may overturn any `D-WT*` or `OQ-WT*` row).
 
 | ID | Decision | Date | Settled in | Built |
 | :--- | :--- | :--- | :--- | :--- |
+| <a id="OQ-WT1"></a>[`OQ-WT1`](#OQ-WT1) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard infrastructure engineering; owner may overturn).** Accept the `2 GiB` (`2,147,483,648`-byte) ten-lane `/tmp` ceiling watched by `drain.tmp-usage` over `yolo`'s default `ephemeral_storage = "tmpfs"` mount (Option A). | 2026-12-02, designer | [§4.1](#41-accepted-ten-lane-peak-2147483648-bytes-2-gib-d-wt7) | — |
+| <a id="OQ-WT2"></a>[`OQ-WT2`](#OQ-WT2) | **Designer's decision (pruned under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) — standard infrastructure engineering; owner may overturn).** Move ephemeral check and suite scratch (`.go-affected-scratch`, `go-test-shards-slots`, and `TestMain` `scratch()`) into per-check `/tmp` (`tmpfs`), copying bounded failure logs/artifacts to disk only on failure (Option A). | 2026-12-02, designer | [§3.1](#31-why-short-lived-scratch-stays-in-ram-backed-tmp-instead-of-moving-to-workspace), [§6.2](#62-subsequent-slices) | — |
 | `R-WT1` | **Owner ruling (verbatim).** *"we're chrning a ton of files that is causing btrfs issues, and we can eithe rget our own subvlume, or fix this churn, or both."* | 2026-11-24, owner | [§1.1](#11-standing-owner-rulings) | — |
 | `R-WT2` | **Owner ruling (verbatim).** *"when we move to the separate repo, you can set ephemeral storage to tmpfs so we don't destroy btrfs with our /tmp usage and if we shrink /tmp usage enough we won't destroy ram either."* | 2026-11-24, owner | [§1.1](#11-standing-owner-rulings) | — |
 | `D-WT1` | **Designer's decision; the owner may overturn it.** Every gate check (`tillr-gate`), heavy trunk-proof check (`JudgeHeavy`), and worker run (`tillr-run`) allocates a short private `/tmp` directory (`/tmp/tc-<pid>-<seq>`, `/tmp/th-<pid>-<seq>`, `/tmp/tr-<pid>-<seq>`) exported as `TMPDIR` (and `GOTMPDIR` for checks), removes it unconditionally on completion/timeout/cancellation and via the lifeline guard on `SIGKILL`, and sweeps dead-owner `/tmp/t[chr]-<pid>-*` directories on `tillr-drain loop` startup. **Rejected:** redirecting `TMPDIR`/`GOTMPDIR` onto `/workspace` btrfs. | 2026-11-25 (updated 2026-11-28), designer | [§3.1](#31-why-short-lived-scratch-stays-in-ram-backed-tmp-instead-of-moving-to-workspace), [§3.2](#32-writer-by-writer-disposition-d-wt1-through-d-wt5), [§6](#6-the-first-slice-and-the-build-order) | — |

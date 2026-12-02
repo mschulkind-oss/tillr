@@ -1,8 +1,8 @@
 ---
 title: "Review rules: which rulebooks apply, which projects get landing review, and when plans and designs are checked"
-status: in-review
-stage: DESIGN
-updated: 2026-11-30
+status: accepted
+stage: DECIDED
+updated: 2026-12-02
 tags:
   - tillr
   - review
@@ -10,7 +10,7 @@ tags:
   - compliance
   - design
 summary: "Add companion-plan, evergreen-reference and repository pack checkers. One compliance run checks several rulebooks, built into tillr or supplied by its repository. Limit landing review to tillr and its pi backend and extensions; review plans once at dispatch readiness and audit design facts and ledger conflicts on the review seat. Slices rj1 through rj4 are built (7324c8b2, 6c788339, 850ea0dd, ff8c177d); implementation-plan-style registration awaits OQ-RJ5."
-next: "Owner rules on OQ-RJ5 (whether implementation-plan-style.toml ships built into tillr or lives in the consuming repository); task rj6 in tillr-review-rules-plan.md waits on OQ-RJ5."
+next: "Implement rj6 (implementation-plan-style.toml built into tillr with optional repo override, OQ-RJ5 settled under §2.2a) in tillr-review-rules-plan.md."
 depends-on:
   - tillr-diff-review.md
   - tillr-design-document-check.md
@@ -276,18 +276,4 @@ This design inherits the owner's rulings in [the landing review](./tillr-diff-re
 | OQ-RJ2 | **Owner ruling** (`c92f06c1`). `"We can have an in-scope and an out-of-scope. Let's keep the PyFork stuff and PyExtensions in scope. Tiller is in scope. Everything else is out of scope. Out-of-scope stuff can skip whatever landing review."` Landing review covers in-scope project paths and skips everything else. | 2026-11-20, owner | [Section 5.1](#51-config-only-pack-only-skill-and-readme-only-commits) | Built (`7324c8b2`, `850ea0dd`, `ff8c177d`) |
 | OQ-RJ3 | **Owner ruling** (`c92f06c1`, selected Option A). `"A — Review the companion plan once on the review seat when it becomes ready to dispatch."` | 2026-11-20, owner | [Section 5.2](#52-companion-implementation-plans-docsdesigntopic-planmd) | Built (`850ea0dd`, `ff8c177d`) |
 | OQ-RJ4 | **Owner ruling** (`c92f06c1`, selected Option B). `"B — Add a narrow fact-and-ledger audit on the review seat."` | 2026-11-20, owner | [Section 6.3](#63-why-the-audit-checks-facts-rather-than-design-choices) | Built (`51f6fa8a`, `850ea0dd`, `ff8c177d`) |
-
-## Open Questions
-
-1. 💬 **OQ-RJ5: Does the companion-plan rulebook ship with tillr, or belong to the repository tillr runs in?**
-
-   Companion plans will be checked either way, and tillr itself already parses their task headers, question holds, and verification lines to build queue items. What remains open is whether the companion-plan compliance rulebook ships inside tillr for every project that uses tillr, or lives in each repository alongside its own pack rules.
-
-   - **A — Build the rulebook into tillr.** Every repository running tillr gets companion-plan compliance out of the box alongside the built-in design and reference checks, while still allowing a repository override.
-   - **B — Keep the rulebook in the repository tillr runs in.** Each repository supplies its own companion-plan style policy if it wants one, so house prose conventions never become requirements for other projects.
-
-   <!-- vantage: question id=OQ-RJ5 -->
-
-   **Answer:**
-
-   > _(empty — fill in when decided)_
+| <a id="OQ-RJ5"></a>[`OQ-RJ5`](#OQ-RJ5) | **Settled under the [open-question gate](../reference/operating-rulings.md#22a-open-question-gate-for-design-documents) by generic-core / convention-over-configuration (Option A; owner may overturn).** Ship a generic `implementation-plan-style.toml` default built into tillr (matching tillr's own plan parser), with optional repository override in `config/tillr/compliance/`. | 2026-12-02, open-question gate | [Section 4.1](#41-policies-that-fit-the-contract) | Unbuilt (`rj6` unblocked) |
