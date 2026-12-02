@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -399,5 +400,145 @@ func TestWaitingClosedBlockerNamesItemAndMover(t *testing.T) {
 	}
 	if unmetBlocker(states, waiting, "wait-after-closed") {
 		t.Errorf("unmetBlocker treated closed after dependency as unmet")
+	}
+}
+
+func TestWaitingBlockedWaiterParity(t *testing.T) {
+	dir := plannerFixtureDir(t)
+	gitRoot(t, dir)
+	viewBin, drainBin := buildPairInto(t, dir)
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	storePath := filepath.Join(dir, "state.db")
+	input := filepath.Join(dir, "pass.json")
+	passRaw := `{"record_version":1,"kind":"drain.pass","id":"fixture","producer":{"system":"tillr","utility":"drain","version":"0.1.0"},"created_at":"2026-11-16T00:00:00Z","payload":{}}`
+	if err := os.WriteFile(input, []byte(passRaw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(drainBin, "once", "--store", storePath, "--input", input, "--runner", "record-sink", "--runner-output", filepath.Join(dir, "sink.json")).CombinedOutput(); err != nil {
+		t.Fatalf("init: %v %s", err, out)
+	}
+	db, err := sql.Open("sqlite", "file:"+storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	statements := []string{
+		`INSERT INTO lanes(lane_id,state) VALUES ('lane-1','idle')`,
+		`INSERT INTO items(item_id,title,state,rank,allowed_paths,waiting_on,updated_at) VALUES
+			('item-dep-open','open dep','in-queue','a','["tools/a/"]','',1000),
+			('item-wait-owner','owner wait','blocked','b','[]','{"waiter":"owner","reason":"owner ruling needed"}',2000),
+			('item-wait-design','design wait','blocked','c','[]','{"waiter":"design","reason":"design answer needed"}',3000),
+			('item-wait-item','item wait','blocked','d','[]','{"waiter":"item:item-dep-open","reason":"waits on item-dep-open"}',4000)`,
+		`INSERT INTO dispatches(decision_id,item_id,action,reason,dispatched_at) VALUES
+			('d-owner','item-wait-owner','hold','blocked',2000),
+			('d-design','item-wait-design','hold','blocked',3000),
+			('d-item','item-wait-item','hold','blocked',4000)`,
+		`INSERT INTO events(ts,kind,object_type,object_id,payload) VALUES
+			(1000,'item.record','item','item-dep-open','{"state":"in-queue"}'),
+			(2000,'item.record','item','item-wait-owner','{"state":"blocked","waiting_on":{"waiter":"owner","reason":"owner ruling needed"}}'),
+			(3000,'item.record','item','item-wait-design','{"state":"blocked","waiting_on":{"waiter":"design","reason":"design answer needed"}}'),
+			(4000,'item.record','item','item-wait-item','{"state":"blocked","waiting_on":{"waiter":"item:item-dep-open","reason":"waits on item-dep-open"}}')`,
+	}
+	for _, stmt := range statements {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("exec %s: %v", stmt, err)
+		}
+	}
+
+	srv := newServer(context.Background(), storePath, "", "", filepath.Join(dir, "no-tillr-trace"), dir, "", nil)
+	defer srv.close()
+	httpServer := httptest.NewServer(srv.routes())
+	defer httpServer.Close()
+
+	resp, err := httpServer.Client().Get(httpServer.URL + "/api/v1/waiting")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("GET /api/v1/waiting status = %d", resp.StatusCode)
+	}
+	var apiEnv struct {
+		Data []waitingRow `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&apiEnv); err != nil {
+		t.Fatal(err)
+	}
+
+	histOut, err := exec.Command(viewBin, "waiting", "--history", "--store", storePath, "--root", dir, "--json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("waiting --history: %v: %s", err, histOut)
+	}
+	var histRows []waitingRow
+	if err := json.Unmarshal(histOut, &histRows); err != nil {
+		t.Fatalf("history JSON: %v: %s", err, histOut)
+	}
+
+	liveOut, err := exec.Command(viewBin, "waiting", "--store", storePath, "--root", dir, "--tillr-drain", drainBin, "--json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("waiting live: %v: %s", err, liveOut)
+	}
+	var liveRows []waitingRow
+	if err := json.Unmarshal(liveOut, &liveRows); err != nil {
+		t.Fatalf("live JSON: %v: %s", err, liveOut)
+	}
+
+	indexByID := func(rows []waitingRow) map[string]waitingRow {
+		m := make(map[string]waitingRow, len(rows))
+		for _, r := range rows {
+			m[r.ItemID] = r
+		}
+		return m
+	}
+	apiByID := indexByID(apiEnv.Data)
+	histByID := indexByID(histRows)
+	liveByID := indexByID(liveRows)
+
+	want := map[string]struct {
+		class, where, why, mover, source string
+	}{
+		"item-wait-owner":  {"needs you", "queue", "owner ruling needed", "operator; resolve the recorded hold", "store"},
+		"item-wait-design": {"waits on work", "queue", "design answer needed", "design seat; resolve the recorded planning hold", "store"},
+		"item-wait-item":   {"waits on work", "queue", "waits on item-dep-open", "drain; item:item-dep-open", "store"},
+	}
+
+	for _, id := range []string{"item-wait-owner", "item-wait-design", "item-wait-item"} {
+		w := want[id]
+		apiRow, ok := apiByID[id]
+		if !ok {
+			t.Fatalf("%s missing from GET /api/v1/waiting: %+v", id, apiEnv.Data)
+		}
+		histRow, ok := histByID[id]
+		if !ok {
+			t.Fatalf("%s missing from tillr view waiting --history: %+v", id, histRows)
+		}
+		liveRow, ok := liveByID[id]
+		if !ok {
+			t.Fatalf("%s missing from tillr view waiting: %+v", id, liveRows)
+		}
+		for _, pair := range []struct {
+			name string
+			row  waitingRow
+		}{
+			{"api", apiRow},
+			{"cli-history", histRow},
+			{"cli-live", liveRow},
+		} {
+			if pair.row.Class != w.class {
+				t.Errorf("%s %s class = %q, want %q", id, pair.name, pair.row.Class, w.class)
+			}
+			if pair.row.Where != w.where {
+				t.Errorf("%s %s where = %q, want %q", id, pair.name, pair.row.Where, w.where)
+			}
+			if pair.row.Why != w.why {
+				t.Errorf("%s %s why = %q, want %q", id, pair.name, pair.row.Why, w.why)
+			}
+			if pair.row.Mover != w.mover {
+				t.Errorf("%s %s mover = %q, want %q", id, pair.name, pair.row.Mover, w.mover)
+			}
+			if pair.row.ClassSource != w.source {
+				t.Errorf("%s %s class_source = %q, want %q", id, pair.name, pair.row.ClassSource, w.source)
+			}
+		}
 	}
 }
