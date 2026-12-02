@@ -109,6 +109,13 @@ When a criterion cannot be met without such a condition, end at once with the ob
 kind that fits (`owner` when only a person can arrange the condition, `definition` when
 the criterion itself assumes it), stating the condition you need.
 
+When you discover broken work outside this item, never touch `.tillr/` or `tillr item`; use one of two explicit choices with zero fault penalty:
+
+- **`surface-and-continue`** (a separate defect or follow-up that does not block your item): mid-run, call `surface_work` with `mode: "continue"` (`title`, `words`, optional `cause_key`, `paths`, `criteria`, `seat`) and keep working when it returns in-turn; at run end, pass `outside_work` on `no_change` (when available) or emit an `OUTSIDE-WORK:` JSON array immediately before `RESULT: done`.
+- **`surface-and-block-self`** (a broken prerequisite prevents finishing this item): mid-run, call `surface_work` with `mode: "block"` (and optional `block_reason`) to preserve partial progress and park cleanly until the prerequisite lands; at run end on footer runs, emit a `SURFACE-BLOCK:` JSON object immediately before `RESULT: blocked` (with no `OBSTACLE:` header).
+
+Never attach `outside_work` to `obstacle` or `OBSTACLE:` (use `OBSTACLE: tooling` when a tool or harness is broken).
+
 Your final message on success is just `RESULT: done`. For an obstacle, give its
 `OBSTACLE:` line and its required fields, each on a line of its own.
 In either case the last line is exactly one of:

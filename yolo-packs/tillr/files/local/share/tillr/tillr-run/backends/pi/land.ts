@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
+import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 
 function readRecord(path: string) {
 	try {
@@ -71,7 +72,7 @@ function validateLeftUndone(raw: unknown) {
 export function executeLand(
 	callId: string, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
-	leftUndone?: unknown,
+	leftUndone?: unknown, outsideWork?: unknown, briefPath?: string,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const answer = readRecord(join(durable, "landing-answer.json"));
@@ -124,9 +125,11 @@ export function executeLand(
 	}
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling land: ${wakes.join(", ")}.`);
 	const normalizedLeftUndone = validateLeftUndone(leftUndone);
+	const normalizedOutsideWork = validateOutsideWorkList(outsideWork, currentItemTitle(briefPath));
 
 	const payload: Record<string, unknown> = { call_id: callId, commit, base, transcript };
 	if (normalizedLeftUndone) payload.left_undone = normalizedLeftUndone;
+	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
 
 	const temp = `${path}.${randomUUID()}`;
 	try {
@@ -162,18 +165,23 @@ export default function land(pi: any) {
 						additionalProperties: false,
 					},
 				},
+				outside_work: {
+					type: "array",
+					description: "Optional list of outside-work defects discovered while working (surface-and-continue).",
+					items: outsideWorkEntrySchema,
+				},
 			},
 			additionalProperties: false,
 		},
 		// Pi settles execute's value with `.then`, so it must be a promise; async also turns a
 		// throw into a rejection.
-		async execute(callId: string, args: { left_undone?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
+		async execute(callId: string, args: { left_undone?: unknown; outside_work?: unknown }, _signal: unknown, _update: unknown, ctx: { cwd: string; sessionManager: { getSessionId?(): string; getSessionFile(): string | undefined; getBranch(): { type: string; message?: { role: string; toolCallId?: string } }[] } }) {
 			const { YOLO_DURABLE_DIR, TILLR_GOAL_BASE } = process.env;
 			if (!YOLO_DURABLE_DIR || !TILLR_GOAL_BASE) throw new Error("The run's scratch or base is not staged.");
 			const sessionId = typeof ctx.sessionManager.getSessionId === "function" ? ctx.sessionManager.getSessionId() : "";
 			return executeLand(callId, ctx.cwd, YOLO_DURABLE_DIR, TILLR_GOAL_BASE, () => queryOwedWakes(since, "offering", sessionId),
 				(id) => ctx.sessionManager.getBranch().some((entry) =>
-					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone);
+					entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolCallId === id), ctx.sessionManager.getSessionFile() ?? "", args?.left_undone, args?.outside_work);
 		},
 	});
 }

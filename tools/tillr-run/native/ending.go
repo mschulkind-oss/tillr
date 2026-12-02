@@ -14,9 +14,10 @@ import (
 )
 
 const (
-	toolLand     = "land"
-	toolObstacle = "obstacle"
-	toolNoChange = "no_change"
+	toolLand        = "land"
+	toolObstacle    = "obstacle"
+	toolNoChange    = "no_change"
+	toolSurfaceWork = "surface_work"
 
 	landingOfferFile  = "landing-offer.json"
 	landingAnswerFile = "landing-answer.json"
@@ -28,6 +29,7 @@ type endingConfig struct {
 	WorkDir             string
 	DurableDir          string
 	BaseSHA             string
+	BriefPath           string
 	ReadOnly            bool
 	NonLanding          bool
 	AllowNoChange       bool
@@ -74,6 +76,7 @@ func resolveEndingConfig(cfg Config) endingConfig {
 		WorkDir:             strings.TrimSpace(cfg.WorkDir),
 		DurableDir:          strings.TrimSpace(cfg.DurableDir),
 		BaseSHA:             baseSHA,
+		BriefPath:           strings.TrimSpace(cfg.BriefPath),
 		ReadOnly:            cfg.ReadOnly,
 		NonLanding:          cfg.NonLanding,
 		AllowNoChange:       allowNoChange,
@@ -88,7 +91,7 @@ func (ec endingConfig) CallSuspends() bool {
 }
 
 func isEndingTool(name string) bool {
-	return name == toolLand || name == toolObstacle || name == toolNoChange
+	return name == toolLand || name == toolObstacle || name == toolNoChange || name == toolSurfaceWork
 }
 
 func endingToolDefinitions(ec endingConfig) []ToolDef {
@@ -100,7 +103,7 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 		defs = append(defs, ToolDef{
 			Name:        toolLand,
 			Description: "Offer the commit at HEAD for landing, suspending this run until the gate answers.",
-			InputSchema: json.RawMessage(`{"type":"object","properties":{"left_undone":{"type":"array","description":"Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.","items":{"type":"object","properties":{"quote":{"type":"string"},"criterion_id":{"type":"string"},"reason":{"type":"string","enum":["other-seat","tree-does-not-establish","tree-contradicts","ruling-forbids"]},"evidence":{"type":"string"}},"required":["reason","evidence"],"additionalProperties":false}}},"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","properties":{"left_undone":{"type":"array","description":"Optional list of sentences or criteria left undone due to a request flaw, with reason and evidence.","items":{"type":"object","properties":{"quote":{"type":"string"},"criterion_id":{"type":"string"},"reason":{"type":"string","enum":["other-seat","tree-does-not-establish","tree-contradicts","ruling-forbids"]},"evidence":{"type":"string"}},"required":["reason","evidence"],"additionalProperties":false}},"outside_work":{"type":"array","description":"Optional list of outside-work defects discovered while working (surface-and-continue).","items":{"type":"object","properties":{"title":{"type":"string"},"words":{"type":"string"},"cause_key":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"seat":{"type":"string","enum":["build","design"]}},"required":["title","words"],"additionalProperties":false}}},"additionalProperties":false}`),
 		})
 	}
 	defs = append(defs, ToolDef{
@@ -108,11 +111,18 @@ func endingToolDefinitions(ec endingConfig) []ToolDef {
 		Description: "Report an obstacle that prevents finishing this run. Provide kind and that kind's required fields.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["kind"],"properties":{"kind":{"type":"string","enum":["access","definition","owner","seat","tooling","trunk"]},"criteria":{"type":"string"},"evidence":{"type":"string"},"decisions":{"type":"string","description":"For a definition obstacle, optionally list the settled decision IDs the request breaks: <id>, ... or <path>#<id>."},"paths":{"type":"string","description":"For a tooling obstacle, name the tool's repository-relative paths."},"checks":{"type":"string"},"base":{"type":"string"},"command":{"type":"string"},"tried":{"type":"string"},"missing":{"type":"string"},"question":{"type":"string"}},"additionalProperties":false}`),
 	})
+	if ec.CallSuspends() {
+		defs = append(defs, ToolDef{
+			Name:        toolSurfaceWork,
+			Description: "Surface broken work outside this item mid-run: mode \"continue\" files/attaches and resumes in-turn; mode \"block\" preserves progress and parks on the prerequisite.",
+			InputSchema: json.RawMessage(`{"type":"object","required":["mode","title","words"],"properties":{"mode":{"type":"string","enum":["continue","block"]},"block_reason":{"type":"string"},"title":{"type":"string"},"words":{"type":"string"},"cause_key":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"seat":{"type":"string","enum":["build","design"]}},"additionalProperties":false}`),
+		})
+	}
 	if ec.AllowNoChange {
 		defs = append(defs, ToolDef{
 			Name:        toolNoChange,
 			Description: "Report a reproduced finding that nothing in the repository needs changing.",
-			InputSchema: json.RawMessage(`{"type":"object","required":["cause","evidence","why_no_change"],"properties":{"cause":{"type":"string"},"evidence":{"type":"string"},"why_no_change":{"type":"string"}},"additionalProperties":false}`),
+			InputSchema: json.RawMessage(`{"type":"object","required":["cause","evidence","why_no_change"],"properties":{"cause":{"type":"string"},"evidence":{"type":"string"},"why_no_change":{"type":"string"},"outside_work":{"type":"array","description":"Optional list of outside-work defects discovered while working (surface-and-continue).","items":{"type":"object","properties":{"title":{"type":"string"},"words":{"type":"string"},"cause_key":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"seat":{"type":"string","enum":["build","design"]}},"required":["title","words"],"additionalProperties":false}}},"additionalProperties":false}`),
 		})
 	}
 	return defs
@@ -191,7 +201,8 @@ func executeEndingTool(ec endingConfig, sess *Session, call ContentBlock, batche
 				return fmt.Sprintf("%s: the staged landing answer has no text", call.Name), true, false
 			}
 			_ = os.Remove(filepath.Join(ec.DurableDir, landingAnswerFile))
-			return text, true, false
+			kind, _ := answer["kind"].(string)
+			return text, kind != "surfaced", false
 		}
 	}
 
@@ -225,6 +236,7 @@ func executeEndingTool(ec endingConfig, sess *Session, call ContentBlock, batche
 		Transcript:    transcript,
 		DurableDir:    ec.DurableDir,
 		BaseSHA:       ec.BaseSHA,
+		BriefPath:     ec.BriefPath,
 		AllowNoChange: ec.AllowNoChange,
 		Input:         input,
 		Answered: func(id string) bool {
@@ -303,6 +315,8 @@ func executeFooterEndingTool(ec endingConfig, name string, input map[string]any)
 		}
 		return fmt.Sprintf("CAUSE: %s\nEVIDENCE: %s\nWHY_NO_CHANGE: %s\nRESULT: no_change",
 			parsed["cause"], parsed["evidence"], parsed["why_no_change"]), false
+	case toolSurfaceWork:
+		return "`surface_work` is not available in footer mode; end with `SURFACE-BLOCK:` before `RESULT: blocked`, or `OUTSIDE-WORK:` before `RESULT: done`.", true
 	default:
 		return fmt.Sprintf("unknown ending tool %q", name), true
 	}
@@ -345,6 +359,7 @@ func replayLandingAnswer(sess *Session, durableDir, resumePromptPath string) (bo
 		return false, nil
 	}
 
+	answerKind, _ := answer["kind"].(string)
 	blocks := make([]ContentBlock, 0, len(last.Content)+1)
 	for _, blk := range last.Content {
 		if blk.Type != BlockToolUse || blk.ID == "" {
@@ -355,7 +370,7 @@ func replayLandingAnswer(sess *Session, durableDir, resumePromptPath string) (bo
 				Type:      BlockToolResult,
 				ToolUseID: blk.ID,
 				Content:   answerText,
-				IsError:   true,
+				IsError:   answerKind != "surfaced",
 			})
 		} else {
 			blocks = append(blocks, ContentBlock{

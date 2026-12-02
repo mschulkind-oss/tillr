@@ -11,8 +11,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,11 +22,22 @@ import (
 )
 
 const (
-	landTool     = "mcp__tillr__land"
-	obstacleTool = "mcp__tillr__obstacle"
-	noChangeTool = "mcp__tillr__no_change"
-	serverName   = "tillr"
-	tailWindow   = 1 << 20 // the window Claude Code scans for a deferred-tool marker
+	landTool        = "mcp__tillr__land"
+	obstacleTool    = "mcp__tillr__obstacle"
+	noChangeTool    = "mcp__tillr__no_change"
+	surfaceWorkTool = "mcp__tillr__surface_work"
+	serverName      = "tillr"
+	tailWindow      = 1 << 20 // the window Claude Code scans for a deferred-tool marker
+
+	MaxOutsideWorkPerCall          = 16
+	MaxOutsideWorkTitleBytes       = 200
+	MaxOutsideWorkWordsBytes       = 16 * 1024
+	MaxOutsideWorkCauseKeyBytes    = 160
+	MaxOutsideWorkPaths            = 32
+	MaxOutsideWorkCriteria         = 4
+	MaxOutsideWorkCriterionBytes   = 500
+	MaxOutsideWorkBlockReasonBytes = 200
+	surfaceWorkCallsFile           = "surface-work-calls.json"
 
 	instructions = "`mcp__tillr__land` is the brief's `land` call and `mcp__tillr__obstacle` is its `obstacle` call. " +
 		"Call one of them by itself, never in a batch with another tool. The call returns at once when a " +
@@ -329,7 +342,15 @@ func ValidateNoChange(args map[string]any) (map[string]string, error) {
 
 // WriteLandingOffer atomically writes offer as JSON to path (mode 0600).
 func WriteLandingOffer(path string, offer map[string]any) error {
-	return writeOffer(path, offer)
+	if err := writeOffer(path, offer); err != nil {
+		return err
+	}
+	if strField(offer, "tool") == "surface_work" {
+		if err := recordSurfaceWorkCall(filepath.Dir(path), strField(offer, "call_id")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RecordOpenLandingState updates landing-state.json in durable so the newly
@@ -375,15 +396,16 @@ func RecordOpenLandingState(durable string, offer map[string]any) error {
 }
 
 // EndingOfferRequest carries the inputs needed to validate and build a
-// landing-offer.json record for land, obstacle, or no_change.
+// landing-offer.json record for land, obstacle, no_change, or surface_work.
 type EndingOfferRequest struct {
-	Tool          string // "land", "obstacle", or "no_change"
+	Tool          string // "land", "obstacle", "no_change", or "surface_work"
 	LandLabel     string // display name for land in error messages (default "land")
 	CallID        string
 	CWD           string
 	Transcript    string
 	DurableDir    string
 	BaseSHA       string
+	BriefPath     string
 	AllowNoChange bool
 	Input         map[string]any
 	Answered      func(callID string) bool
@@ -446,6 +468,33 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 	if toolInput == nil {
 		toolInput = map[string]any{}
 	}
+	briefPath := req.BriefPath
+	if briefPath == "" {
+		briefPath = os.Getenv("BOARD_DRAIN_BRIEF")
+	}
+	curTitle := currentItemTitle(briefPath)
+
+	if req.Tool == "surface_work" {
+		calls, err := readSurfaceWorkCalls(req.DurableDir)
+		if err != nil {
+			return nil, err
+		}
+		if len(calls) >= MaxOutsideWorkPerCall && !slices.Contains(calls, req.CallID) {
+			return nil, &RefusalError{fmt.Sprintf("surface_work may be called at most %d times per run.", MaxOutsideWorkPerCall)}
+		}
+		parsed, err := ValidateOutsideWorkEntry(toolInput, "surface_work", true, curTitle)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"call_id":      req.CallID,
+			"tool":         "surface_work",
+			"base":         req.BaseSHA,
+			"surface_work": parsed,
+			"transcript":   req.Transcript,
+		}, nil
+	}
+
 	head, err := headOf(req.CWD)
 	if err != nil {
 		return nil, err
@@ -486,6 +535,10 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
+		outsideWork, err := validateOutsideWorkList(toolInput["outside_work"], curTitle)
+		if err != nil {
+			return nil, err
+		}
 		offer := map[string]any{
 			"call_id":    req.CallID,
 			"commit":     head,
@@ -495,10 +548,17 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 		if len(leftUndone) > 0 {
 			offer["left_undone"] = leftUndone
 		}
+		if len(outsideWork) > 0 {
+			offer["outside_work"] = outsideWork
+		}
 		return offer, nil
 
 	case "no_change":
 		parsed, err := validateNoChange(toolInput)
+		if err != nil {
+			return nil, err
+		}
+		outsideWork, err := validateOutsideWorkList(toolInput["outside_work"], curTitle)
 		if err != nil {
 			return nil, err
 		}
@@ -532,13 +592,17 @@ func BuildEndingOffer(req EndingOfferRequest) (map[string]any, error) {
 				}
 			}
 		}
-		return map[string]any{
+		offer := map[string]any{
 			"call_id":    req.CallID,
 			"tool":       "no_change",
 			"base":       req.BaseSHA,
 			"finding":    parsed,
 			"transcript": req.Transcript,
-		}, nil
+		}
+		if len(outsideWork) > 0 {
+			offer["outside_work"] = outsideWork
+		}
+		return offer, nil
 
 	default: // "obstacle"
 		parsed, err := validateObstacle(toolInput)
@@ -675,6 +739,259 @@ func validateLeftUndone(raw any) ([]map[string]any, error) {
 	return out, nil
 }
 
+// NormalizeOutsideWorkTitle trims, strips backticks, lowercases, and collapses
+// internal whitespace runs to a single space.
+func NormalizeOutsideWorkTitle(s string) string {
+	s = strings.ReplaceAll(s, "`", "")
+	s = strings.ToLower(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func currentItemTitle(briefPath string) string {
+	if envTitle := strings.TrimSpace(os.Getenv("TILLR_ITEM_TITLE")); envTitle != "" {
+		return envTitle
+	}
+	if briefPath == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(briefPath)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "# ") {
+			if _, title, ok := strings.Cut(trimmed[2:], " — "); ok {
+				return strings.TrimSpace(title)
+			}
+		}
+		break
+	}
+	return ""
+}
+
+func readSurfaceWorkCalls(durable string) ([]string, error) {
+	if durable == "" {
+		return nil, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(durable, surfaceWorkCallsFile))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var calls []string
+	if err := json.Unmarshal(raw, &calls); err != nil {
+		return nil, err
+	}
+	return calls, nil
+}
+
+func recordSurfaceWorkCall(durable, callID string) error {
+	if durable == "" || callID == "" {
+		return nil
+	}
+	calls, err := readSurfaceWorkCalls(durable)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(calls, callID) {
+		return nil
+	}
+	calls = append(calls, callID)
+	encoded, err := json.Marshal(calls)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(durable, surfaceWorkCallsFile)
+	temp := target + ".tmp." + randomHex16()
+	if err := os.WriteFile(temp, append(encoded, '\n'), 0600); err != nil {
+		return err
+	}
+	return os.Rename(temp, target)
+}
+
+func ValidateOutsideWorkEntry(args map[string]any, prefix string, requireMode bool, currentTitle string) (map[string]any, error) {
+	if args == nil {
+		return nil, &RefusalError{fmt.Sprintf("%s must be an object.", prefix)}
+	}
+	title := strings.TrimSpace(strField(args, "title"))
+	if len(title) == 0 || len(title) > MaxOutsideWorkTitleBytes {
+		return nil, &RefusalError{fmt.Sprintf("%s.title must be 1..%d UTF-8 bytes.", prefix, MaxOutsideWorkTitleBytes)}
+	}
+	if strings.ContainsAny(title, "\r\n") {
+		return nil, &RefusalError{fmt.Sprintf("%s.title must be a single line.", prefix)}
+	}
+	if strings.Contains(title, "{{") {
+		return nil, &RefusalError{fmt.Sprintf("%s.title must not contain `{{`.", prefix)}
+	}
+	if currentTitle != "" && NormalizeOutsideWorkTitle(title) == NormalizeOutsideWorkTitle(currentTitle) {
+		return nil, &RefusalError{fmt.Sprintf("%s.title must not match the current item's own title.", prefix)}
+	}
+
+	words, _ := args["words"].(string)
+	if strings.TrimSpace(words) == "" || len(words) > MaxOutsideWorkWordsBytes {
+		return nil, &RefusalError{fmt.Sprintf("%s.words must be non-empty and at most %d UTF-8 bytes.", prefix, MaxOutsideWorkWordsBytes)}
+	}
+
+	causeKey := strings.TrimSpace(strField(args, "cause_key"))
+	if causeKey != "" {
+		if len(causeKey) > MaxOutsideWorkCauseKeyBytes {
+			return nil, &RefusalError{fmt.Sprintf("%s.cause_key must be at most %d bytes.", prefix, MaxOutsideWorkCauseKeyBytes)}
+		}
+		for i := 0; i < len(causeKey); i++ {
+			b := causeKey[i]
+			if b < 0x21 || b > 0x7e {
+				return nil, &RefusalError{fmt.Sprintf("%s.cause_key must contain only ASCII graphic characters.", prefix)}
+			}
+		}
+	}
+
+	var cleanPaths []string
+	if rawPaths, hasPaths := args["paths"]; hasPaths && rawPaths != nil {
+		arr, ok := rawPaths.([]any)
+		if !ok {
+			if strs, okStr := rawPaths.([]string); okStr {
+				for _, s := range strs {
+					arr = append(arr, s)
+				}
+			} else {
+				return nil, &RefusalError{fmt.Sprintf("%s.paths must be an array of strings.", prefix)}
+			}
+		}
+		if len(arr) > MaxOutsideWorkPaths {
+			return nil, &RefusalError{fmt.Sprintf("%s.paths may have at most %d entries.", prefix, MaxOutsideWorkPaths)}
+		}
+		for j, rawP := range arr {
+			s, ok := rawP.(string)
+			if !ok {
+				return nil, &RefusalError{fmt.Sprintf("%s.paths[%d] must be a string.", prefix, j)}
+			}
+			p := filepath.ToSlash(strings.TrimSpace(s))
+			if p == "" || strings.HasPrefix(p, "/") {
+				return nil, &RefusalError{fmt.Sprintf("%s.paths[%d] %q must be repo-relative.", prefix, j, s)}
+			}
+			cleaned := path.Clean(p)
+			if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+				return nil, &RefusalError{fmt.Sprintf("%s.paths[%d] %q must not escape the repository.", prefix, j, s)}
+			}
+			cleanPaths = append(cleanPaths, cleaned)
+		}
+	}
+
+	var cleanCriteria []string
+	if rawCriteria, hasCriteria := args["criteria"]; hasCriteria && rawCriteria != nil {
+		arr, ok := rawCriteria.([]any)
+		if !ok {
+			if strs, okStr := rawCriteria.([]string); okStr {
+				for _, s := range strs {
+					arr = append(arr, s)
+				}
+			} else {
+				return nil, &RefusalError{fmt.Sprintf("%s.criteria must be an array of strings.", prefix)}
+			}
+		}
+		if len(arr) > MaxOutsideWorkCriteria {
+			return nil, &RefusalError{fmt.Sprintf("%s.criteria may have at most %d entries.", prefix, MaxOutsideWorkCriteria)}
+		}
+		for j, rawC := range arr {
+			s, ok := rawC.(string)
+			if !ok {
+				return nil, &RefusalError{fmt.Sprintf("%s.criteria[%d] must be a string.", prefix, j)}
+			}
+			c := strings.TrimSpace(s)
+			if len(c) == 0 || len(c) > MaxOutsideWorkCriterionBytes {
+				return nil, &RefusalError{fmt.Sprintf("%s.criteria[%d] must be 1..%d UTF-8 bytes.", prefix, j, MaxOutsideWorkCriterionBytes)}
+			}
+			if strings.ContainsAny(c, "\r\n") {
+				return nil, &RefusalError{fmt.Sprintf("%s.criteria[%d] must be a single line.", prefix, j)}
+			}
+			if strings.Contains(c, "{{") {
+				return nil, &RefusalError{fmt.Sprintf("%s.criteria[%d] must not contain `{{`.", prefix, j)}
+			}
+			cleanCriteria = append(cleanCriteria, c)
+		}
+	}
+
+	seat := strings.TrimSpace(strField(args, "seat"))
+	if seat == "" {
+		seat = "build"
+	}
+	if seat != "build" && seat != "design" {
+		return nil, &RefusalError{fmt.Sprintf("%s.seat %q must be \"build\" or \"design\".", prefix, seat)}
+	}
+
+	out := map[string]any{
+		"title": title,
+		"words": words,
+		"seat":  seat,
+	}
+	if causeKey != "" {
+		out["cause_key"] = causeKey
+	}
+	if len(cleanPaths) > 0 {
+		out["paths"] = cleanPaths
+	}
+	if len(cleanCriteria) > 0 {
+		out["criteria"] = cleanCriteria
+	}
+
+	if requireMode {
+		mode := strings.TrimSpace(strField(args, "mode"))
+		if mode != "continue" && mode != "block" {
+			return nil, &RefusalError{fmt.Sprintf("%s.mode %q must be \"continue\" or \"block\".", prefix, mode)}
+		}
+		out["mode"] = mode
+		if mode == "block" {
+			reason := strings.TrimSpace(strField(args, "block_reason"))
+			if reason == "" {
+				reason = title
+			}
+			if strings.ContainsAny(reason, "\r\n") {
+				return nil, &RefusalError{fmt.Sprintf("%s.block_reason must be a single line.", prefix)}
+			}
+			if len(reason) > MaxOutsideWorkBlockReasonBytes {
+				return nil, &RefusalError{fmt.Sprintf("%s.block_reason must be at most %d UTF-8 bytes.", prefix, MaxOutsideWorkBlockReasonBytes)}
+			}
+			out["block_reason"] = reason
+		}
+	}
+	return out, nil
+}
+
+func validateOutsideWorkList(raw any, currentTitle string) ([]map[string]any, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil, &RefusalError{"outside_work must be an array."}
+	}
+	if len(arr) > MaxOutsideWorkPerCall {
+		return nil, &RefusalError{fmt.Sprintf("outside_work may have at most %d entries.", MaxOutsideWorkPerCall)}
+	}
+	out := make([]map[string]any, 0, len(arr))
+	for i, item := range arr {
+		m, ok := item.(map[string]any)
+		if !ok || m == nil {
+			return nil, &RefusalError{fmt.Sprintf("outside_work[%d] must be an object.", i)}
+		}
+		entry, err := ValidateOutsideWorkEntry(m, fmt.Sprintf("outside_work[%d]", i), false, currentTitle)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
 func validateNoChange(args map[string]any) (map[string]string, error) {
 	cause := strings.TrimSpace(strField(args, "cause"))
 	evidence := strings.TrimSpace(strField(args, "evidence"))
@@ -737,7 +1054,7 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		}
 	}
 	transcript := strField(event, "transcript_path")
-	ending := name == landTool || name == obstacleTool || name == noChangeTool
+	ending := name == landTool || name == obstacleTool || name == noChangeTool || name == surfaceWorkTool
 	if ending {
 		// The server never sees the transcript; this record is how it learns where the call
 		// sits if the harness runs the call without a deferral. A failed write is not a
@@ -787,7 +1104,7 @@ func preToolUse(event map[string]any, durable, base string, allowNoChange bool) 
 		// Already open in landing-state.json for this call_id.
 		return "defer", "", nil
 	}
-	if err := writeOffer(offerPath, record); err != nil {
+	if err := WriteLandingOffer(offerPath, record); err != nil {
 		return "", "", err
 	}
 	return "defer", "", nil
@@ -805,6 +1122,8 @@ func buildEndingOffer(
 		tool = "land"
 	case noChangeTool:
 		tool = "no_change"
+	case surfaceWorkTool:
+		tool = "surface_work"
 	}
 	toolInput, _ := event["tool_input"].(map[string]any)
 	return BuildEndingOffer(EndingOfferRequest{
@@ -1194,6 +1513,24 @@ func mcpTools(allowNoChange bool) []map[string]any {
 		obsProps[f] = map[string]any{"type": "string"}
 	}
 
+	outsideWorkSchema := map[string]any{
+		"type":        "array",
+		"description": "Optional list of outside-work defects discovered while working (surface-and-continue).",
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"title":     map[string]any{"type": "string"},
+				"words":     map[string]any{"type": "string"},
+				"cause_key": map[string]any{"type": "string"},
+				"paths":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"criteria":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"seat":      map[string]any{"type": "string", "enum": []string{"build", "design"}},
+			},
+			"required":             []string{"title", "words"},
+			"additionalProperties": false,
+		},
+	}
+
 	items := []map[string]any{
 		{
 			"name":        "land",
@@ -1216,6 +1553,7 @@ func mcpTools(allowNoChange bool) []map[string]any {
 							"additionalProperties": false,
 						},
 					},
+					"outside_work": outsideWorkSchema,
 				},
 				"additionalProperties": false,
 			},
@@ -1227,6 +1565,25 @@ func mcpTools(allowNoChange bool) []map[string]any {
 				"type":                 "object",
 				"required":             []string{"kind"},
 				"properties":           obsProps,
+				"additionalProperties": false,
+			},
+		},
+		{
+			"name":        "surface_work",
+			"description": "Surface broken work outside this item mid-run: mode \"continue\" files/attaches and resumes in-turn; mode \"block\" preserves progress and parks on the prerequisite.",
+			"inputSchema": map[string]any{
+				"type":     "object",
+				"required": []string{"mode", "title", "words"},
+				"properties": map[string]any{
+					"mode":         map[string]any{"type": "string", "enum": []string{"continue", "block"}},
+					"block_reason": map[string]any{"type": "string"},
+					"title":        map[string]any{"type": "string"},
+					"words":        map[string]any{"type": "string"},
+					"cause_key":    map[string]any{"type": "string"},
+					"paths":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"criteria":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+					"seat":         map[string]any{"type": "string", "enum": []string{"build", "design"}},
+				},
 				"additionalProperties": false,
 			},
 		},
@@ -1242,6 +1599,7 @@ func mcpTools(allowNoChange bool) []map[string]any {
 					"cause":         map[string]any{"type": "string"},
 					"evidence":      map[string]any{"type": "string"},
 					"why_no_change": map[string]any{"type": "string"},
+					"outside_work":  outsideWorkSchema,
 				},
 				"additionalProperties": false,
 			},
@@ -1372,7 +1730,7 @@ func callTool(params map[string]any, durable string) map[string]any {
 		if text, ok := answer["text"].(string); ok && strings.TrimSpace(text) != "" {
 			return map[string]any{
 				"content": []any{map[string]any{"type": "text", "text": text}},
-				"isError": true,
+				"isError": strField(answer, "kind") != "surfaced",
 			}
 		}
 	}
@@ -1619,7 +1977,7 @@ func RunLanding(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			// Exit 1 is a non-blocking hook error: the harness would run the call unparked
 			// and the server would answer "not parked" to every repeat. Exit 2 blocks it.
 			name := strField(event, "tool_name")
-			if name != landTool && name != obstacleTool && name != noChangeTool {
+			if name != landTool && name != obstacleTool && name != noChangeTool && name != surfaceWorkTool {
 				fmt.Fprintf(stderr, "landing: %v\n", err)
 				return 1 // another tool's call is not this hook's to block
 			}

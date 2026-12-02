@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { queryOwedWakes, writeAdapterFault } from "./keep-going.ts";
+import { currentItemTitle, outsideWorkEntrySchema, validateOutsideWorkList } from "./outside_work.ts";
 
 function readRecord(path: string) {
 	try { return JSON.parse(readFileSync(path, "utf8")); }
@@ -11,7 +12,7 @@ function readRecord(path: string) {
 
 const park = { content: [], details: {}, park: true };
 
-export interface NoChangeArgs { cause?: string; evidence?: string; why_no_change?: string; }
+export interface NoChangeArgs { cause?: string; evidence?: string; why_no_change?: string; outside_work?: unknown; }
 
 export function validateNoChangeArgs(args: NoChangeArgs): { cause: string; evidence: string; why_no_change: string } {
 	const cause = typeof args?.cause === "string" ? args.cause.trim() : "";
@@ -25,6 +26,7 @@ export function validateNoChangeArgs(args: NoChangeArgs): { cause: string; evide
 export function executeNoChange(
 	callId: string, args: NoChangeArgs, cwd: string, durable: string, base: string,
 	owedWakes: () => string[], answered: (id: string) => boolean = () => false, transcript = "",
+	briefPath?: string,
 ) {
 	if (!durable || !base) throw new Error("The run's scratch or base is not staged.");
 	const answer = readRecord(join(durable, "landing-answer.json"));
@@ -53,6 +55,7 @@ export function executeNoChange(
 	if (wakes.length) throw new Error(`Wait for these background task wakes before calling no_change: ${wakes.join(", ")}.`);
 
 	const finding = validateNoChangeArgs(args);
+	const normalizedOutsideWork = validateOutsideWorkList(args?.outside_work, currentItemTitle(briefPath));
 	const git = (...gitArgs: string[]) => execFileSync("git", gitArgs, { cwd, encoding: "utf8" });
 	if (git("rev-parse", "--verify", "HEAD").trim() !== base) {
 		throw new Error("A commit exists at HEAD (HEAD is not the staged base); call `land` instead.");
@@ -70,9 +73,11 @@ export function executeNoChange(
 	if (refusal) {
 		throw new Error(`This no_change finding was already refused. Provide new evidence or make the required change.\n${refusal.answer ?? ""}`);
 	}
+	const payload: Record<string, unknown> = { call_id: callId, tool: "no_change", base, finding, transcript };
+	if (normalizedOutsideWork) payload.outside_work = normalizedOutsideWork;
 	const temp = `${path}.${randomUUID()}`;
 	try {
-		writeFileSync(temp, JSON.stringify({ call_id: callId, tool: "no_change", base, finding, transcript }) + "\n", { mode: 0o600, flag: "wx" });
+		writeFileSync(temp, JSON.stringify(payload) + "\n", { mode: 0o600, flag: "wx" });
 		renameSync(temp, path);
 	} finally {
 		try { unlinkSync(temp); } catch (error: any) { if (error.code !== "ENOENT") throw error; }
@@ -89,7 +94,16 @@ export default function noChange(pi: any) {
 		parameters: {
 			type: "object",
 			required: ["cause", "evidence", "why_no_change"],
-			properties: { cause: { type: "string" }, evidence: { type: "string" }, why_no_change: { type: "string" } },
+			properties: {
+				cause: { type: "string" },
+				evidence: { type: "string" },
+				why_no_change: { type: "string" },
+				outside_work: {
+					type: "array",
+					description: "Optional list of outside-work defects discovered while working (surface-and-continue).",
+					items: outsideWorkEntrySchema,
+				},
+			},
 			additionalProperties: false,
 		},
 		async execute(callId: string, args: NoChangeArgs, _signal: unknown, _update: unknown, ctx: any) {

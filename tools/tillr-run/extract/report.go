@@ -116,6 +116,189 @@ func SplitLines(s string) []string {
 	return lines
 }
 
+// OutsideWorkEntry is one structured outside-work report extracted from a footer block.
+type OutsideWorkEntry struct {
+	Title       string   `json:"title"`
+	Words       string   `json:"words"`
+	CauseKey    string   `json:"cause_key,omitempty"`
+	Paths       []string `json:"paths,omitempty"`
+	Criteria    []string `json:"criteria,omitempty"`
+	Seat        string   `json:"seat,omitempty"`
+	Mode        string   `json:"mode,omitempty"`
+	BlockReason string   `json:"block_reason,omitempty"`
+}
+
+// FooterOutsideWork is the result of extracting an OUTSIDE-WORK: block above RESULT: done.
+type FooterOutsideWork struct {
+	Found      bool
+	Entries    []OutsideWorkEntry
+	Malformed  string
+	RawExcerpt string
+}
+
+// FooterSurfaceBlock is the result of extracting a SURFACE-BLOCK: block above RESULT: blocked.
+type FooterSurfaceBlock struct {
+	Found      bool
+	Entry      *OutsideWorkEntry
+	Malformed  string
+	RawExcerpt string
+}
+
+func cutFoldPrefix(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return "", false
+	}
+	return s[len(prefix):], true
+}
+
+func isFooterHeaderLine(trimmed string) bool {
+	upper := strings.ToUpper(trimmed)
+	return strings.HasPrefix(upper, "RESULT:") ||
+		strings.HasPrefix(upper, "OBSTACLE:") ||
+		strings.HasPrefix(upper, "OUTSIDE-WORK:") ||
+		strings.HasPrefix(upper, "SURFACE-BLOCK:") ||
+		strings.HasPrefix(upper, "LEFT-UNDONE:")
+}
+
+func extractFooterJSONBlock(text, headerPrefix string) (rawJSON, rawExcerpt string, found bool) {
+	lines := SplitLines(text)
+	end := len(lines)
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "" {
+			continue
+		}
+		if footerPattern.MatchString(trimmed) {
+			end = i
+		}
+		break
+	}
+
+	var collected []string
+	inBlock := false
+	inFence := false
+	for i := 0; i < end; i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if !inBlock {
+			if rest, ok := cutFoldPrefix(trimmed, headerPrefix); ok {
+				found = true
+				inBlock = true
+				inFence = false
+				collected = nil
+				rest = strings.TrimSpace(rest)
+				if rest != "" {
+					if strings.HasPrefix(rest, "```") {
+						inFence = true
+					} else {
+						collected = append(collected, rest)
+					}
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") {
+			if inFence {
+				inBlock = false
+				inFence = false
+				continue
+			}
+			inFence = true
+			continue
+		}
+		if !inFence && isFooterHeaderLine(trimmed) {
+			inBlock = false
+			i--
+			continue
+		}
+		if !inFence && trimmed == "" && len(collected) > 0 {
+			inBlock = false
+			continue
+		}
+		if trimmed != "" || len(collected) > 0 {
+			collected = append(collected, lines[i])
+		}
+	}
+	if !found {
+		return "", "", false
+	}
+	joined := strings.TrimSpace(strings.Join(collected, "\n"))
+	excerpt := joined
+	if len(excerpt) > 512 {
+		excerpt = excerpt[:512]
+	}
+	return joined, excerpt, true
+}
+
+// ExtractOutsideWork extracts an optional OUTSIDE-WORK: JSON array above RESULT: done.
+// Malformed JSON is reported in Malformed without invalidating RESULT: done.
+// Any OUTSIDE-WORK: block above OBSTACLE: + RESULT: blocked is ignored.
+func ExtractOutsideWork(text string) FooterOutsideWork {
+	if FooterResult(text) != "done" {
+		return FooterOutsideWork{}
+	}
+	rawJSON, excerpt, found := extractFooterJSONBlock(text, "OUTSIDE-WORK:")
+	if !found {
+		return FooterOutsideWork{}
+	}
+	if rawJSON == "" {
+		return FooterOutsideWork{
+			Found:      true,
+			Malformed:  "OUTSIDE-WORK block is empty",
+			RawExcerpt: excerpt,
+		}
+	}
+	var entries []OutsideWorkEntry
+	if err := json.Unmarshal([]byte(rawJSON), &entries); err != nil {
+		return FooterOutsideWork{
+			Found:      true,
+			Malformed:  fmt.Sprintf("OUTSIDE-WORK JSON is malformed: %v", err),
+			RawExcerpt: excerpt,
+		}
+	}
+	return FooterOutsideWork{
+		Found:      true,
+		Entries:    entries,
+		RawExcerpt: excerpt,
+	}
+}
+
+// ExtractSurfaceBlock extracts an optional SURFACE-BLOCK: JSON object above RESULT: blocked
+// when no OBSTACLE: header is present.
+func ExtractSurfaceBlock(text string) FooterSurfaceBlock {
+	if FooterResult(text) != "blocked" {
+		return FooterSurfaceBlock{}
+	}
+	for _, line := range SplitLines(text) {
+		if _, ok := cutFoldPrefix(strings.TrimSpace(line), "OBSTACLE:"); ok {
+			return FooterSurfaceBlock{}
+		}
+	}
+	rawJSON, excerpt, found := extractFooterJSONBlock(text, "SURFACE-BLOCK:")
+	if !found {
+		return FooterSurfaceBlock{}
+	}
+	if rawJSON == "" {
+		return FooterSurfaceBlock{
+			Found:      true,
+			Malformed:  "SURFACE-BLOCK block is empty",
+			RawExcerpt: excerpt,
+		}
+	}
+	var entry OutsideWorkEntry
+	if err := json.Unmarshal([]byte(rawJSON), &entry); err != nil {
+		return FooterSurfaceBlock{
+			Found:      true,
+			Malformed:  fmt.Sprintf("SURFACE-BLOCK JSON is malformed: %v", err),
+			RawExcerpt: excerpt,
+		}
+	}
+	return FooterSurfaceBlock{
+		Found:      true,
+		Entry:      &entry,
+		RawExcerpt: excerpt,
+	}
+}
+
 func FooterResult(text string) string {
 	lines := SplitLines(text)
 	for i := len(lines) - 1; i >= 0; i-- {

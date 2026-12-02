@@ -481,8 +481,8 @@ func TestMcpListsBothToolsAndCarriesTheNamingInstruction(t *testing.T) {
 	for _, item := range toolsRes {
 		names = append(names, strField(item.(map[string]any), "name"))
 	}
-	if !reflect.DeepEqual(names, []string{"land", "obstacle"}) {
-		t.Fatalf("tools = %v, want [land obstacle]", names)
+	if !reflect.DeepEqual(names, []string{"land", "obstacle", "surface_work"}) {
+		t.Fatalf("tools = %v, want [land obstacle surface_work]", names)
 	}
 }
 

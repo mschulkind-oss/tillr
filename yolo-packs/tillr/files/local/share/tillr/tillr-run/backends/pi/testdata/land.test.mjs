@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,6 +8,7 @@ import test from 'node:test';
 import landTool, { executeLand } from '../land.ts';
 import noChangeTool, { executeNoChange } from '../no_change.ts';
 import obstacleTool, { executeObstacle } from '../obstacle.ts';
+import surfaceWorkTool, { executeSurfaceWork } from '../surface_work.ts';
 import keepGoing from '../keep-going.ts';
 
 const adapter = fileURLToPath(new URL('../', import.meta.url));
@@ -271,7 +272,7 @@ test('run-pi keeps footer argv and opens an answer session without stdin', (t) =
   assert.equal(run(), footer);
   put('ending-capability', 'call-suspends\n');
   put('brief.md', brief.replace('## Report shape', '## Finishing'));
-  const chosen = footer.replace('## Report shape', '## Finishing').replace('--no-extensions', `-e\n${adapter}land.ts\n-e\n${adapter}obstacle.ts\n--no-extensions`);
+  const chosen = footer.replace('## Report shape', '## Finishing').replace('--no-extensions', `-e\n${adapter}land.ts\n-e\n${adapter}obstacle.ts\n-e\n${adapter}surface_work.ts\n--no-extensions`);
   assert.equal(run(), chosen);
   put('landing-answer.json', JSON.stringify({ call_id: 'call', text: 'answer' }));
   put('session.jsonl', [JSON.stringify({ type: 'session', id: 's' }), JSON.stringify({ type: 'message', id: 'a', parentId: null, message: { role: 'assistant', content: [{ type: 'toolCall', id: 'call' }] } })].join('\n') + '\n');
@@ -735,4 +736,114 @@ test('land accepts optional left_undone entries and rejects malformed ones befor
   const recorded = JSON.parse(readFileSync(offer, 'utf8'));
   assert.equal(recorded.commit, head);
   assert.deepEqual(recorded.left_undone, entries);
+});
+
+test('surface_work and outside_work on land and no_change enforce bounds, persist offers, and leave obstacle unchanged', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pi-outside-work-'));
+  const cwd = join(dir, 'repo');
+  mkdirSync(cwd);
+  const run = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
+  run('init', '-q');
+  run('config', 'user.name', 'Test');
+  run('config', 'user.email', 'test@example.com');
+  writeFileSync(join(cwd, 'a.txt'), 'base\n');
+  run('add', 'a.txt');
+  run('commit', '-q', '-m', 'base');
+  const base = run('rev-parse', 'HEAD').trim();
+  const briefPath = join(dir, 'brief.md');
+  writeFileSync(briefPath, '# item-pi — Pi `Current` Title\n\n## Task\n');
+  const offerPath = join(dir, 'landing-offer.json');
+
+  // Mid-run surface_work works at base SHA and validates all bounds synchronously pre-park.
+  assert.throws(
+    () => executeSurfaceWork('sw-1', { mode: 'continue', title: 'pi current title', words: 'details' }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /current item's own title/,
+  );
+  assert.throws(
+    () => executeSurfaceWork('sw-1', { mode: 'continue', title: 'Valid', words: 'ok', cause_key: 'bad key' }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /ASCII graphic/,
+  );
+  assert.throws(
+    () => executeSurfaceWork('sw-1', { mode: 'continue', title: 'Valid', words: 'ok', paths: ['../escape.go'] }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /must not escape/,
+  );
+  assert.throws(
+    () => executeSurfaceWork('sw-1', { mode: 'continue', title: 'Valid', words: 'ok', criteria: ['1', '2', '3', '4', '5'] }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /at most 4/,
+  );
+  assert.throws(
+    () => executeSurfaceWork('sw-1', { mode: 'continue', title: 'Valid', words: 'ok', seat: 'owner' }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /must be "build" or "design"/,
+  );
+  assert.equal(existsSync(offerPath), false);
+
+  const swPark = executeSurfaceWork(
+    'sw-block',
+    { mode: 'block', title: 'Broken prereq', words: 'fails in build', cause_key: 'pkg/a.go:fail', paths: ['pkg/a.go'], seat: 'design' },
+    cwd, dir, base, () => [], () => false, '/tmp/s.jsonl', briefPath,
+  );
+  assert.equal(swPark.park, true);
+  const swRecorded = JSON.parse(readFileSync(offerPath, 'utf8'));
+  assert.equal(swRecorded.tool, 'surface_work');
+  assert.equal(swRecorded.surface_work.mode, 'block');
+  assert.equal(swRecorded.surface_work.block_reason, 'Broken prereq');
+  assert.equal(swRecorded.surface_work.seat, 'design');
+  unlinkSync(offerPath);
+
+  // Answer kind=surfaced returns isError: false; kind=refused returns isError: true.
+  writeFileSync(join(dir, 'landing-answer.json'), JSON.stringify({ call_id: 'sw-ok', kind: 'surfaced', text: 'filed item-1' }));
+  const ansOk = executeSurfaceWork('sw-ok', { mode: 'continue', title: 'x', words: 'y' }, cwd, dir, base, () => []);
+  assert.equal(ansOk.isError, false);
+  writeFileSync(join(dir, 'landing-answer.json'), JSON.stringify({ call_id: 'sw-ref', kind: 'refused', text: 'cycle' }));
+  const ansRef = executeSurfaceWork('sw-ref', { mode: 'block', title: 'x', words: 'y' }, cwd, dir, base, () => []);
+  assert.equal(ansRef.isError, true);
+  unlinkSync(join(dir, 'landing-answer.json'));
+
+  // 16-call bound on surface_work.
+  writeFileSync(join(dir, 'surface-work-calls.json'), JSON.stringify(Array.from({ length: 16 }, (_, i) => `prev-${i}`)));
+  assert.throws(
+    () => executeSurfaceWork('sw-17', { mode: 'continue', title: 'Valid', words: 'ok' }, cwd, dir, base, () => [], () => false, '', briefPath),
+    /at most 16 times/,
+  );
+
+  // no_change accepts outside_work and persists it.
+  const ncPark = executeNoChange(
+    'nc-1',
+    { cause: 'c', evidence: 'e', why_no_change: 'w', outside_work: [{ title: 'Followup', words: 'details' }] },
+    cwd, dir, base, () => [], () => false, '', briefPath,
+  );
+  assert.equal(ncPark.park, true);
+  const ncRecorded = JSON.parse(readFileSync(offerPath, 'utf8'));
+  assert.equal(ncRecorded.tool, 'no_change');
+  assert.equal(ncRecorded.outside_work.length, 1);
+  unlinkSync(offerPath);
+
+  // land accepts outside_work and rejects > 16 entries.
+  writeFileSync(join(cwd, 'a.txt'), 'changed\n');
+  run('add', 'a.txt');
+  run('commit', '-q', '-m', 'change');
+  assert.throws(
+    () => executeLand('l-bad', cwd, dir, base, () => [], () => false, '', undefined, Array.from({ length: 17 }, (_, i) => ({ title: `T${i}`, words: 'w' })), briefPath),
+    /at most 16 entries/,
+  );
+  const landPark = executeLand(
+    'l-ok', cwd, dir, base, () => [], () => false, '', undefined,
+    [{ title: 'Separate defect', words: 'repro command' }], briefPath,
+  );
+  assert.equal(landPark.park, true);
+  const landRecorded = JSON.parse(readFileSync(offerPath, 'utf8'));
+  assert.equal(landRecorded.outside_work.length, 1);
+  assert.equal(landRecorded.outside_work[0].title, 'Separate defect');
+
+  // Tool registration leaves obstacle without outside_work and exposes surface_work.
+  const registered = new Map();
+  const fakePi = { registerTool: (def) => registered.set(def.name, def) };
+  landTool(fakePi);
+  noChangeTool(fakePi);
+  obstacleTool(fakePi);
+  surfaceWorkTool(fakePi);
+  assert.ok(registered.get('land').parameters.properties.outside_work);
+  assert.ok(registered.get('no_change').parameters.properties.outside_work);
+  assert.ok(registered.get('surface_work'));
+  assert.equal(registered.get('obstacle').parameters.properties.outside_work, undefined);
 });
