@@ -272,6 +272,7 @@ func syncFace(args []string) int {
 	now := fs.String("now", "", "the injected clock, RFC 3339 (default: the wall clock)")
 	dryRun := fs.Bool("dry-run", false, "read and report, write nothing")
 	checkPlan := fs.String("check-plan", "", "validate one companion *-plan.md against its parent design without opening the store")
+	trunkRef := fs.String("trunk", "", "git tree/commit ref to check companion plan paths against (used with --check-plan)")
 	asJSON := fs.Bool("json", false, "print the item.sync record instead of the text report")
 	questionsCmd := fs.String("questions-cmd", "", "the program that answers Vantage's index, as one command line (default: "+vantage.IndexCommandName(nil)+")")
 	var roadmaps []string
@@ -290,8 +291,13 @@ func syncFace(args []string) int {
 		}
 		at = parsed.UTC()
 	}
+	if *trunkRef != "" && *checkPlan == "" {
+		return fail(item.Usagef("--trunk is only valid with --check-plan"))
+	}
 	if *checkPlan != "" {
-		report, err := item.CheckCompanionPlan(*root, *checkPlan)
+		report, err := item.CheckCompanionPlanWithOptions(*root, *checkPlan, item.CheckPlanOptions{
+			TrunkRef: *trunkRef,
+		})
 		if err != nil {
 			return fail(err)
 		}

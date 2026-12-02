@@ -85,6 +85,7 @@ type SyncNote struct {
 	Line    int    `json:"line"`
 	ItemID  string `json:"item_id,omitempty"`
 	Roadmap string `json:"roadmap,omitempty"`
+	Path    string `json:"path,omitempty"`
 	Rule    string `json:"rule"`
 	Message string `json:"message"`
 }
