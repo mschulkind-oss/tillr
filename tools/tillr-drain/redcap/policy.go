@@ -9,6 +9,14 @@ import (
 	"github.com/mschulkind-oss/tillr/testbudgets"
 )
 
+// RedCapPolicy configures scope-aware per-check red_cap landing holds.
+// Disabled by default (enabled=false, landings=0, minutes=0).
+type RedCapPolicy struct {
+	Enabled  bool
+	Landings int64
+	Minutes  int64
+}
+
 // GatePolicy is the repository's gate settings. Loading them is separate from
 // executing a landing strategy; subsequent gate slices consume these values.
 type GatePolicy struct {
@@ -16,6 +24,7 @@ type GatePolicy struct {
 	AutoRevert      bool
 	BudgetMS        int64
 	LaneBase        string
+	RedCap          RedCapPolicy
 	TestBudgets     testbudgets.Policy
 }
 
@@ -74,6 +83,26 @@ func ReadGatePolicy(root string) (policy GatePolicy, absent bool, err error) {
 	}
 	if err := integer(fields, "budget_ms", "budget_ms", &policy.BudgetMS, 1); err != nil {
 		return policy, false, err
+	}
+	if value, ok := fields["red_cap"]; ok {
+		var rcFields map[string]json.RawMessage
+		if string(value) == "null" || json.Unmarshal(value, &rcFields) != nil || rcFields == nil {
+			return policy, false, invalid("red_cap", value, "a JSON object")
+		}
+		if v, ok := rcFields["enabled"]; ok {
+			if json.Unmarshal(v, &policy.RedCap.Enabled) != nil || string(v) == "null" {
+				return policy, false, invalid("red_cap.enabled", v, "a boolean")
+			}
+		}
+		if err := integer(rcFields, "landings", "red_cap.landings", &policy.RedCap.Landings, 0); err != nil {
+			return policy, false, err
+		}
+		if err := integer(rcFields, "minutes", "red_cap.minutes", &policy.RedCap.Minutes, 0); err != nil {
+			return policy, false, err
+		}
+		if policy.RedCap.Enabled && policy.RedCap.Landings == 0 && policy.RedCap.Minutes == 0 {
+			return policy, false, fmt.Errorf("gate policy %s: red_cap.enabled=true requires red_cap.landings > 0 or red_cap.minutes > 0", path)
+		}
 	}
 	tb, err := testbudgets.ParseGatePolicyBytes(raw, path)
 	if err != nil {

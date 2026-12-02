@@ -3,6 +3,11 @@
   "auto_revert": true,
   "budget_ms": 10000,
   "lane_base": "tip",
+  "red_cap": {
+    "enabled": false,
+    "landings": 5,
+    "minutes": 30
+  },
   "test_budgets": {
     "top_slowest_tests": 10,
     "checks": {

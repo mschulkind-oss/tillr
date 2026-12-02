@@ -89,3 +89,73 @@ func TestReadGatePolicyTestBudgetsRejectsInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestReadGatePolicyRedCapDefaultsAndValidation(t *testing.T) {
+	t.Parallel()
+	// Absent file defaults red_cap to disabled (false, 0, 0).
+	root := t.TempDir()
+	p, absent, err := ReadGatePolicy(root)
+	if err != nil || !absent {
+		t.Fatalf("absent: p=%+v absent=%v err=%v", p, absent, err)
+	}
+	if p.RedCap.Enabled || p.RedCap.Landings != 0 || p.RedCap.Minutes != 0 {
+		t.Fatalf("absent red_cap defaults = %+v, want {false 0 0}", p.RedCap)
+	}
+
+	// Omitted red_cap key defaults to disabled (false, 0, 0).
+	writePolicyFile(t, root, `{"landing_strategy":"after-merge"}`)
+	p, absent, err = ReadGatePolicy(root)
+	if err != nil || absent {
+		t.Fatalf("omitted: p=%+v absent=%v err=%v", p, absent, err)
+	}
+	if p.RedCap.Enabled || p.RedCap.Landings != 0 || p.RedCap.Minutes != 0 {
+		t.Fatalf("omitted red_cap defaults = %+v, want {false 0 0}", p.RedCap)
+	}
+
+	// Valid configurations.
+	writePolicyFile(t, root, `{"red_cap":{"enabled":false,"landings":5,"minutes":30}}`)
+	p, _, err = ReadGatePolicy(root)
+	if err != nil || p.RedCap.Enabled || p.RedCap.Landings != 5 || p.RedCap.Minutes != 30 {
+		t.Fatalf("disabled with bounds: p=%+v err=%v", p.RedCap, err)
+	}
+
+	writePolicyFile(t, root, `{"red_cap":{"enabled":true,"landings":3}}`)
+	p, _, err = ReadGatePolicy(root)
+	if err != nil || !p.RedCap.Enabled || p.RedCap.Landings != 3 || p.RedCap.Minutes != 0 {
+		t.Fatalf("enabled landings only: p=%+v err=%v", p.RedCap, err)
+	}
+
+	writePolicyFile(t, root, `{"red_cap":{"enabled":true,"minutes":15}}`)
+	p, _, err = ReadGatePolicy(root)
+	if err != nil || !p.RedCap.Enabled || p.RedCap.Landings != 0 || p.RedCap.Minutes != 15 {
+		t.Fatalf("enabled minutes only: p=%+v err=%v", p.RedCap, err)
+	}
+
+	// Invalid configurations.
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"null red_cap", `{"red_cap":null}`, "red_cap=null"},
+		{"non-object red_cap", `{"red_cap":true}`, "JSON object"},
+		{"null enabled", `{"red_cap":{"enabled":null,"landings":1}}`, "red_cap.enabled=null"},
+		{"null landings", `{"red_cap":{"landings":null}}`, "red_cap.landings=null"},
+		{"null minutes", `{"red_cap":{"minutes":null}}`, "red_cap.minutes=null"},
+		{"negative landings", `{"red_cap":{"landings":-1}}`, "non-negative integer"},
+		{"negative minutes", `{"red_cap":{"minutes":-5}}`, "non-negative integer"},
+		{"enabled both zero", `{"red_cap":{"enabled":true,"landings":0,"minutes":0}}`, "requires red_cap.landings > 0 or red_cap.minutes > 0"},
+		{"enabled omitted bounds", `{"red_cap":{"enabled":true}}`, "requires red_cap.landings > 0 or red_cap.minutes > 0"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writePolicyFile(t, dir, tc.raw)
+			_, _, err := ReadGatePolicy(dir)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}

@@ -49,6 +49,21 @@ func (t *Trunk) Head(ref string) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
+// ChangedPaths returns the repository-relative paths changed between baseSHA and headSHA.
+func (t *Trunk) ChangedPaths(baseSHA, headSHA string) ([]string, error) {
+	out, err := t.git("diff-tree", "--no-commit-id", "--name-only", "-r", baseSHA, headSHA)
+	if err != nil {
+		return nil, Externalf("diffing %s..%s in %s: %v", baseSHA, headSHA, t.repo, err)
+	}
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			paths = append(paths, line)
+		}
+	}
+	return paths, nil
+}
+
 // HasCommit answers whether a sha names a commit in this repository. A candidate whose
 // base or head the repository does not hold is malformed input, not a refusal: there is
 // nothing to evaluate.

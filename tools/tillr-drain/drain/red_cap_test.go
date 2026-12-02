@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/heavy"
 	"github.com/mschulkind-oss/tillr-drain/redcap"
 	"github.com/mschulkind-oss/tillr-run/run"
 	"github.com/mschulkind-oss/tillr/store"
@@ -200,5 +201,139 @@ func TestRedCapRetainsCandidateAndLandsAfterFixerWithEveryOfferedLaneOccupied(t 
 	if result.Rejected != 0 || result.Landed != 1 || steps.gates != 1 || steps.lands != 1 || steps.verdicts != 1 || itemStateOf(t, f.storePath, c.ItemID) != StateLanded {
 		raw, _ := json.Marshal(result)
 		t.Fatalf("candidate did not land when red cap removed: %s / %+v", raw, steps)
+	}
+}
+
+func TestRedCapHoldLiftsWhenOverlappingChecksTurnGreen(t *testing.T) {
+	f, l := passFixture(t, "item-a")
+	base := runGit(t, f.root, "rev-parse", TrunkRef)
+	if err := os.MkdirAll(filepath.Join(f.root, "pkg/a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "pkg/a/a.go"), "package a\n")
+	runGit(t, f.root, "add", "pkg/a/a.go")
+	runGit(t, f.root, "commit", "-qm", "seed pkg/a")
+	tip := runGit(t, f.root, "rev-parse", TrunkRef)
+
+	if err := os.MkdirAll(filepath.Join(f.root, "config/tillr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/gate-policy.json"), `{"landing_strategy":"after-merge","red_cap":{"enabled":true,"landings":1,"minutes":30}}`)
+	common := runGit(t, f.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	gateDir := filepath.Join(common, "tillr-gate")
+	if err := os.MkdirAll(gateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	writeWM := func(aStatus, bStatus string) {
+		wm := heavy.CheckWatermarks{
+			Version:   heavy.CheckWatermarksVersion,
+			UpdatedAt: now,
+			Checks: map[string]heavy.CheckWatermark{
+				"check-a": {
+					CheckID:        "check-a",
+					Status:         aStatus,
+					GreenCommit:    base,
+					RedSinceCommit: tip,
+					RedSinceAt:     now.Add(-45 * time.Minute),
+					EffectiveReads: []string{"pkg/a/"},
+					FixerItem:      "fixer-main-a",
+				},
+				"check-b": {
+					CheckID:        "check-b",
+					Status:         bStatus,
+					GreenCommit:    base,
+					RedSinceCommit: tip,
+					RedSinceAt:     now.Add(-45 * time.Minute),
+					EffectiveReads: []string{"pkg/b/"},
+					FixerItem:      "fixer-main-b",
+				},
+			},
+		}
+		raw, err := json.Marshal(wm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeForkFile(t, filepath.Join(gateDir, heavy.CheckWatermarksFile), string(raw))
+	}
+
+	// Both check-a and check-b are red; candidate only touches pkg/a/a.go.
+	writeWM("red", "red")
+
+	// Prepare candidate touching pkg/a/a.go with ObservedTrunk = tip.
+	lane := l.lanePath("lane-1")
+	if _, err := os.Stat(lane); os.IsNotExist(err) {
+		if err := os.MkdirAll(l.laneDirPath("lane-1"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runGit(t, f.root, "worktree", "add", "-B", LaneBranch(l.cfg.LaneRoot, "lane-1"), lane, tip)
+	} else {
+		runGit(t, lane, "reset", "--hard", tip)
+	}
+	if err := os.MkdirAll(filepath.Join(lane, "pkg/a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(lane, "pkg/a/a.go"), "package a\n// changed\n")
+	runGit(t, lane, "add", "pkg/a/a.go")
+	runGit(t, lane, "commit", "-qm", "change pkg/a")
+	head := runGit(t, lane, "rev-parse", "HEAD")
+
+	c := Candidate{
+		ItemID:        "item-a",
+		RunID:         "run-a1",
+		LaneID:        "lane-1",
+		Worktree:      lane,
+		BaseRef:       TrunkRef,
+		BaseSHA:       tip,
+		ObservedTrunk: tip,
+		HeadSHA:       head,
+	}
+
+	// Evaluate CheckRepo -> holds on check-a only, with OverlappingChecks/OverlappingPaths/FixerItems.
+	capHold, err := redcap.CheckRepo(context.Background(), f.root, f.storePath, TrunkRef, tip, []string{"pkg/a/a.go"}, nil, c.ItemID, now)
+	if err != nil || capHold == nil {
+		t.Fatalf("expected redcap hold, got hold=%+v err=%v", capHold, err)
+	}
+	if len(capHold.OverlappingChecks) != 1 || capHold.OverlappingChecks[0] != "check-a" {
+		t.Fatalf("OverlappingChecks = %v, want [check-a]", capHold.OverlappingChecks)
+	}
+	if len(capHold.OverlappingPaths) != 1 || capHold.OverlappingPaths[0] != "pkg/a/a.go" {
+		t.Fatalf("OverlappingPaths = %v, want [pkg/a/a.go]", capHold.OverlappingPaths)
+	}
+	if len(capHold.FixerItems) != 1 || capHold.FixerItems[0] != "fixer-main-a" {
+		t.Fatalf("FixerItems = %v, want [fixer-main-a]", capHold.FixerItems)
+	}
+
+	hold := &redCapHold{Root: f.root, Store: f.storePath, Candidate: c, Cap: *capHold}
+	// While check-a is still red, hold remains active.
+	cur, err := hold.current(context.Background(), nil, now)
+	if err != nil || cur == nil {
+		t.Fatalf("expected hold to remain while check-a is red, got cur=%+v err=%v", cur, err)
+	}
+
+	// Verify tillr drain why displays check IDs, intersecting paths, and active fixer(s).
+	d := Decision{ItemID: "item-a", Action: ActionHold, Reason: capHold.Reason(), DeferredBy: capDeferredBy(capHold)}
+	class, where, mover := whyPresentation(d)
+	if class != "waits on work" || where != "land" || mover == "" {
+		t.Fatalf("whyPresentation = (%q, %q, %q)", class, where, mover)
+	}
+	if !strings.Contains(d.Reason, "check-a") || !strings.Contains(d.Reason, "pkg/a/a.go") || !strings.Contains(d.Reason, "fixer-main-a") {
+		t.Fatalf("why reason missing check/path/fixer: %q", d.Reason)
+	}
+
+	// Turn check-a green while unrelated check-b remains red -> hold lifts immediately!
+	writeWM("green", "red")
+	cur, err = hold.current(context.Background(), nil, now)
+	if err != nil || cur != nil {
+		t.Fatalf("expected hold to lift when check-a turned green (even with check-b red), got cur=%+v err=%v", cur, err)
+	}
+
+	// Re-arm hold with check-a red again, then disable red_cap.enabled -> hold lifts immediately!
+	writeWM("red", "red")
+	writeForkFile(t, filepath.Join(f.root, "config/tillr/gate-policy.json"), `{"landing_strategy":"after-merge","red_cap":{"enabled":false,"landings":1,"minutes":30}}`)
+	cur, err = hold.current(context.Background(), nil, now)
+	if err != nil || cur != nil {
+		t.Fatalf("expected hold to lift when red_cap.enabled=false, got cur=%+v err=%v", cur, err)
 	}
 }

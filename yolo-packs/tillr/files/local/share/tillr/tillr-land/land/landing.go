@@ -69,6 +69,9 @@ const (
 	// the refusal about the candidate rather than reporting verdict-mismatch when a fork
 	// gate skipped its build or already-on-trunk when a trunk squash would be empty.
 	ReasonUnchangedTree = "unchanged-tree"
+	// ReasonRedCap means the candidate overlaps a red-capped trunk check past its
+	// configured landing or time bound and did not already prove that check green.
+	ReasonRedCap = redcap.Reason
 )
 
 // Reasons answers every refusal reason this utility can emit.
@@ -80,6 +83,7 @@ func Reasons() []string {
 		ReasonTrunkUncommitted,
 		ReasonPatchRewind,
 		ReasonPatchAtHead,
+		ReasonRedCap,
 		ReasonItemNotLandable,
 		ReasonTrunkRewritten,
 		ReasonAlreadyOnTrunk,
@@ -886,6 +890,38 @@ func prepareLanding(ctx context.Context, s *store.Store, t *Trunk, landing Landi
 		} else if len(failures) > 0 {
 			p.landing.Result, p.landing.ConflictPaths = ResultSquashConflict, failures
 		} else if p.landing.Landed() {
+			if PatchRef(req.BaseRef) == "" {
+				candidateScope, cerr := t.ChangedPaths(req.BaseSHA, req.HeadSHA)
+				if cerr != nil {
+					return p, cerr
+				}
+				passedOnCandidate := make(map[string]bool, len(req.Verdict.Checks))
+				for _, chk := range req.Verdict.Checks {
+					if chk.Result == VerdictPass {
+						passedOnCandidate[chk.CheckID] = true
+					}
+				}
+				capNow := time.Now()
+				if req.CapNow != nil {
+					capNow = req.CapNow()
+				}
+				hold, rerr := redcap.CheckRepo(ctx, t.repo, s.Path(), req.BaseRef, trunkBefore, candidateScope, passedOnCandidate, req.ItemID, capNow)
+				if rerr != nil {
+					return p, Externalf("red-cap: %v", rerr)
+				}
+				if hold != nil {
+					p.landing.Result, p.landing.Reason = ResultRefused, ReasonRedCap
+					p.landing.RedCap = hold
+					p.landing.TrunkBefore, p.landing.TrunkAfter, p.landing.LandedTree = trunkBefore, trunkBefore, ""
+					if err := t.Pin(req.RunID, req.HeadSHA); err != nil {
+						return p, err
+					}
+					if p.staleClaims, err = t.staleClaims(ctx, s); err != nil {
+						return p, err
+					}
+					return p, ctx.Err()
+				}
+			}
 			p.landing.LandedTree = p.squash.Tree
 			if p.plan, err = t.PlanOwner(req.BaseRef, req.RunID, trunkBefore, p.squash.Commit); err != nil {
 				return p, err

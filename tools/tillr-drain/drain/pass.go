@@ -899,7 +899,7 @@ func finishPendingDecision(pre pendingStoreDecision, work *pendingWork, at time.
 			}
 			if cap != nil {
 				hold := work.Decision
-				hold.From, hold.To, hold.Action, hold.Reason, hold.DeferredBy = "candidate", "", ActionHold, cap.Reason(), cap.FixerItem
+				hold.From, hold.To, hold.Action, hold.Reason, hold.DeferredBy = "candidate", "", ActionHold, cap.Reason(), capDeferredBy(cap)
 				identifyDecision(&hold)
 				return hold, nil
 			}
@@ -1263,7 +1263,7 @@ func pendingDecisionInternal(r *store.Reader, work *pendingWork, at time.Time, i
 			return Decision{}, err
 		}
 		if cap != nil {
-			d.From, d.To, d.Action, d.Reason, d.DeferredBy = "candidate", "", ActionHold, cap.Reason(), cap.FixerItem
+			d.From, d.To, d.Action, d.Reason, d.DeferredBy = "candidate", "", ActionHold, cap.Reason(), capDeferredBy(cap)
 			identifyDecision(&d)
 			return d, nil
 		}
