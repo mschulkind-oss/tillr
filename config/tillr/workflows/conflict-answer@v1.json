@@ -17,7 +17,7 @@
       "outputs": {
         "verdict": "json"
       },
-      "prompt": "Audit the committed conflict answer against conflict.json and the live repository tree across the five factual categories (missing-path, wrong-symbol-or-type, wrong-schema-or-decoder, breaks-tracked-config, ledger-or-conflict-mismatch). Write artifacts/verdict as strict JSON; never critique design taste or scope."
+      "prompt": "Audit the committed conflict answer against conflict.json and the live repository tree across the five factual categories (missing-path, wrong-symbol-or-type, wrong-schema-or-decoder, breaks-tracked-config, ledger-or-conflict-mismatch). Write artifacts/verdict as strict JSON; when every finding is an unambiguous wrong-symbol-or-type substitution in a changed docs/ file with an exact unique match in the diff and a live symbol at head_sha, you may also emit an optional corrections list ([{\"path\": \"...\", \"old\": \"...\", \"new\": \"...\"}]) for tillr-drain to apply; never critique design taste or scope."
     }
   ],
   "edges": [

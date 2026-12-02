@@ -301,3 +301,208 @@ func findWorkflow(t *testing.T) string {
 		dir = parent
 	}
 }
+
+func TestValidateVerdictCorrectionsShape(t *testing.T) {
+	t.Parallel()
+	changed := []string{"docs/design/a.md"}
+	valid := Verdict{
+		Verdict:        OutcomeContradiction,
+		ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+		Contradictions: []Contradiction{entry(CategoryWrongSymbolOrType, "tools/a.go#RightSym", "WrongSym")},
+		Corrections:    []Correction{{Path: "./docs/design/a.md", Old: "WrongSym", New: "RightSym"}},
+	}
+	v, err := ValidateVerdict(encode(t, valid), Inputs{ChangedFiles: changed})
+	if err != nil {
+		t.Fatalf("ValidateVerdict accepted valid corrections failed: %v", err)
+	}
+	if len(v.Corrections) != 1 || v.Corrections[0].Path != "docs/design/a.md" {
+		t.Fatalf("normalized corrections = %+v", v.Corrections)
+	}
+
+	cases := map[string]string{
+		"pass with corrections": `{"verdict":"pass","read_paths":["docs/design/a.md"],"contradictions":[],"corrections":[{"path":"docs/design/a.md","old":"A","new":"B"}]}`,
+		"empty old":             `{"verdict":"contradiction","read_paths":["docs/design/a.md"],"contradictions":[{"category":"wrong-symbol-or-type","path":"docs/design/a.md","claim":"c","checked":"tools/a.go","symbol_or_key":"A","actual":"B"}],"corrections":[{"path":"docs/design/a.md","old":" ","new":"B"}]}`,
+		"empty new":             `{"verdict":"contradiction","read_paths":["docs/design/a.md"],"contradictions":[{"category":"wrong-symbol-or-type","path":"docs/design/a.md","claim":"c","checked":"tools/a.go","symbol_or_key":"A","actual":"B"}],"corrections":[{"path":"docs/design/a.md","old":"A","new":""}]}`,
+		"identical old and new": `{"verdict":"contradiction","read_paths":["docs/design/a.md"],"contradictions":[{"category":"wrong-symbol-or-type","path":"docs/design/a.md","claim":"c","checked":"tools/a.go","symbol_or_key":"A","actual":"B"}],"corrections":[{"path":"docs/design/a.md","old":"A","new":"A"}]}`,
+		"outside repo":          `{"verdict":"contradiction","read_paths":["docs/design/a.md"],"contradictions":[{"category":"wrong-symbol-or-type","path":"docs/design/a.md","claim":"c","checked":"tools/a.go","symbol_or_key":"A","actual":"B"}],"corrections":[{"path":"../a.md","old":"A","new":"B"}]}`,
+		"unknown field":         `{"verdict":"contradiction","read_paths":["docs/design/a.md"],"contradictions":[{"category":"wrong-symbol-or-type","path":"docs/design/a.md","claim":"c","checked":"tools/a.go","symbol_or_key":"A","actual":"B"}],"corrections":[{"path":"docs/design/a.md","old":"A","new":"B","extra":"x"}]}`,
+	}
+	for name, raw := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ValidateVerdict([]byte(raw), Inputs{ChangedFiles: changed}); err == nil {
+				t.Fatalf("ValidateVerdict accepted %s", name)
+			}
+		})
+	}
+}
+
+func TestApplyCorrectionsUnambiguousAndRefusals(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, docBody string) string {
+		t.Helper()
+		root := t.TempDir()
+		docPath := filepath.Join(root, "docs", "design", "a.md")
+		if err := os.MkdirAll(filepath.Dir(docPath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(docPath, []byte(docBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		codePath := filepath.Join(root, "tools", "a.go")
+		if err := os.MkdirAll(filepath.Dir(codePath), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(codePath, []byte("package tools\n\nfunc LiveSym() {}\nfunc OtherSym() {}\nfunc FooBar() {}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return root
+	}
+
+	t.Run("applies unique docs/ substitution with live symbol", func(t *testing.T) {
+		doc := "# Title\n\nCall `WrongSym` and `SecondWrong` here.\n"
+		root := setup(t, doc)
+		diff := "diff --git a/docs/design/a.md b/docs/design/a.md\n--- a/docs/design/a.md\n+++ b/docs/design/a.md\n@@ -1,2 +1,3 @@\n # Title\n+\n+Call `WrongSym` and `SecondWrong` here.\n"
+		c1 := entry(CategoryWrongSymbolOrType, "tools/a.go#LiveSym", "WrongSym")
+		c1.Path = "docs/design/a.md"
+		c2 := entry(CategoryWrongSymbolOrType, "tools/a.go#OtherSym", "SecondWrong")
+		c2.Path = "docs/design/a.md"
+		v := Verdict{
+			Verdict:        OutcomeContradiction,
+			ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+			Contradictions: []Contradiction{c1, c2},
+			Corrections: []Correction{
+				{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"},
+				{Path: "docs/design/a.md", Old: "SecondWrong", New: "OtherSym"},
+			},
+		}
+		mod, err := ApplyCorrections(root, v, CorrectionInputs{
+			ChangedFiles: []string{"docs/design/a.md"},
+			DiffText:     diff,
+		})
+		if err != nil {
+			t.Fatalf("ApplyCorrections: %v", err)
+		}
+		if !reflect.DeepEqual(mod, []string{"docs/design/a.md"}) {
+			t.Fatalf("modified = %v", mod)
+		}
+		got, err := os.ReadFile(filepath.Join(root, "docs", "design", "a.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "# Title\n\nCall `LiveSym` and `OtherSym` here.\n"
+		if string(got) != want {
+			t.Fatalf("doc = %q, want %q", string(got), want)
+		}
+	})
+
+	t.Run("refuses structural contradiction without modifying files", func(t *testing.T) {
+		doc := "# Title\n\nCall `WrongSym` here.\n"
+		root := setup(t, doc)
+		diff := "--- a/docs/design/a.md\n+++ b/docs/design/a.md\n@@ -1 +1,2 @@\n+Call `WrongSym` here.\n"
+		v := Verdict{
+			Verdict:   OutcomeContradiction,
+			ReadPaths: []string{"docs/design/a.md", "tools/a.go"},
+			Contradictions: []Contradiction{
+				entry(CategoryWrongSymbolOrType, "tools/a.go#LiveSym", "WrongSym"),
+				entry(CategoryMissingPath, "tools/missing.go", "tools/missing.go"),
+			},
+			Corrections: []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, v, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md"}, DiffText: diff}); err == nil {
+			t.Fatal("expected structural contradiction to be refused")
+		}
+		got, _ := os.ReadFile(filepath.Join(root, "docs", "design", "a.md"))
+		if string(got) != doc {
+			t.Fatalf("file modified on refusal: %q", string(got))
+		}
+	})
+
+	t.Run("refuses non-unique match in diff or file", func(t *testing.T) {
+		doc := "# Title\n\nCall `WrongSym` and `WrongSym` here.\n"
+		root := setup(t, doc)
+		diff := "--- a/docs/design/a.md\n+++ b/docs/design/a.md\n@@ -1 +1,2 @@\n+Call `WrongSym` and `WrongSym` here.\n"
+		v := Verdict{
+			Verdict:        OutcomeContradiction,
+			ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+			Contradictions: []Contradiction{entry(CategoryWrongSymbolOrType, "tools/a.go#LiveSym", "WrongSym")},
+			Corrections:    []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, v, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md"}, DiffText: diff}); err == nil {
+			t.Fatal("expected non-unique match to be refused")
+		}
+	})
+
+	t.Run("refuses non-docs path", func(t *testing.T) {
+		root := setup(t, "Call `WrongSym` here.\n")
+		diff := "--- a/tools/a.go\n+++ b/tools/a.go\n@@ -1 +1,2 @@\n+WrongSym\n"
+		v := Verdict{
+			Verdict:        OutcomeContradiction,
+			ReadPaths:      []string{"tools/a.go"},
+			Contradictions: []Contradiction{entry(CategoryWrongSymbolOrType, "tools/a.go#LiveSym", "WrongSym")},
+			Corrections:    []Correction{{Path: "tools/a.go", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, v, CorrectionInputs{ChangedFiles: []string{"tools/a.go"}, DiffText: diff}); err == nil {
+			t.Fatal("expected non-docs/ path to be refused")
+		}
+	})
+
+	t.Run("refuses non-live symbol including partial identifier match", func(t *testing.T) {
+		root := setup(t, "Call `WrongSym` here.\n")
+		diff := "--- a/docs/design/a.md\n+++ b/docs/design/a.md\n@@ -1 +1,2 @@\n+Call `WrongSym` here.\n"
+		c := entry(CategoryWrongSymbolOrType, "tools/a.go", "WrongSym")
+		c.Path = "docs/design/a.md"
+		for _, sym := range []string{"MissingSym", "Foo"} {
+			v := Verdict{
+				Verdict:        OutcomeContradiction,
+				ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+				Contradictions: []Contradiction{c},
+				Corrections:    []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: sym}},
+			}
+			if _, err := ApplyCorrections(root, v, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md"}, DiffText: diff}); err == nil {
+				t.Fatalf("expected non-live symbol %q to be refused", sym)
+			}
+		}
+	})
+
+	t.Run("refuses uncorrected second finding or non-docs contradiction", func(t *testing.T) {
+		doc := "# Title\n\nCall `WrongSym` and `SecondWrong` here.\n"
+		root := setup(t, doc)
+		diff := "--- a/docs/design/a.md\n+++ b/docs/design/a.md\n@@ -1 +1,2 @@\n+Call `WrongSym` and `SecondWrong` here.\n"
+		c1 := entry(CategoryWrongSymbolOrType, "tools/a.go#LiveSym", "WrongSym")
+		c1.Path = "docs/design/a.md"
+		c2 := entry(CategoryWrongSymbolOrType, "tools/a.go#OtherSym", "SecondWrong")
+		c2.Path = "docs/design/a.md"
+		uncorrectedSameFile := Verdict{
+			Verdict:        OutcomeContradiction,
+			ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+			Contradictions: []Contradiction{c1, c2},
+			Corrections:    []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, uncorrectedSameFile, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md"}, DiffText: diff}); err == nil {
+			t.Fatal("expected uncorrected second finding on same file to be refused")
+		}
+		nonDocs := entry(CategoryWrongSymbolOrType, "tools/a.go#OtherSym", "OtherSym")
+		nonDocs.Path = "tools/a.go"
+		uncorrectedNonDocs := Verdict{
+			Verdict:        OutcomeContradiction,
+			ReadPaths:      []string{"docs/design/a.md", "tools/a.go"},
+			Contradictions: []Contradiction{c1, nonDocs},
+			Corrections:    []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, uncorrectedNonDocs, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md", "tools/a.go"}, DiffText: diff}); err == nil {
+			t.Fatal("expected non-docs contradiction alongside docs correction to be refused")
+		}
+		emptyContradictions := Verdict{
+			Verdict:     OutcomeContradiction,
+			ReadPaths:   []string{"docs/design/a.md", "tools/a.go"},
+			Corrections: []Correction{{Path: "docs/design/a.md", Old: "WrongSym", New: "LiveSym"}},
+		}
+		if _, err := ApplyCorrections(root, emptyContradictions, CorrectionInputs{ChangedFiles: []string{"docs/design/a.md"}, DiffText: diff}); err == nil {
+			t.Fatal("expected empty contradictions list to be refused")
+		}
+		got, _ := os.ReadFile(filepath.Join(root, "docs", "design", "a.md"))
+		if string(got) != doc {
+			t.Fatalf("file modified on refusal: %q", string(got))
+		}
+	})
+}

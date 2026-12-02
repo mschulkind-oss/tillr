@@ -710,3 +710,255 @@ func TestConflictCheckPassCopiesConflictToCandidateAndSkipsJudgeAndRetire(t *tes
 		t.Fatal(err)
 	}
 }
+
+func TestConflictCheckMechanicalCorrectionAppliesFixupAndProceedsToGate(t *testing.T) {
+	f, l := conflictAnswerFixture(t, true)
+	l.cfg.Lanes = []string{"lane-1"}
+	steps := &landingDesignSteps{root: f.root, storePath: f.storePath}
+	l.cfg.Steps = steps
+	if err := os.MkdirAll(filepath.Join(f.root, "tools", "item-a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(f.root, "tools", "item-a", "live.go"), "package itema\n\nfunc LiveHelper() {}\n")
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-qm", "add live symbol")
+	d, base := seedAnswerNodeDispatch(t, f, l, "docs/design/item-a.md")
+
+	lane := l.lanePath(d.LaneID)
+	runGit(t, lane, "checkout", "-q", "--detach", base)
+	if err := os.MkdirAll(filepath.Join(lane, "docs", "design"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeForkFile(t, filepath.Join(lane, "docs", "design", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n- **c1:** call `WrongHelper` in tools/item-a/live.go\n")
+	runGit(t, lane, "add", ".")
+	runGit(t, lane, "commit", "-qm", "design answer with typo")
+	answerHead := runGit(t, lane, "rev-parse", "HEAD")
+
+	ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+	if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+		t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+	}
+	fixtureWrite(t, f, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+		return err
+	})
+	if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+		t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+	}
+	drainOwned(t, l, &LoopResult{})
+	var checkDec Decision
+	s := openFixture(t, f.storePath)
+	defer s.Close()
+	if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+		works, _, err := readPendingHistory(r)
+		if err != nil {
+			return err
+		}
+		checkDec = works["item-a"].Decision
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	verdictPath := filepath.Join(nodeOutputsDir(f.root, checkDec.RunRequest.RunID), "verdict")
+	if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), SessionIDFile), []byte("22222222-2222-4222-8222-222222222222\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), ItemBaseSHAFile), []byte(base+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rawVerdict, _ := json.Marshal(conflictcheck.Verdict{
+		Verdict:   conflictcheck.OutcomeContradiction,
+		ReadPaths: []string{"docs/design/item-a.md", "tools/item-a/live.go"},
+		Contradictions: []conflictcheck.Contradiction{{
+			Category:    conflictcheck.CategoryWrongSymbolOrType,
+			Path:        "docs/design/item-a.md",
+			Claim:       "calls WrongHelper",
+			Checked:     "tools/item-a/live.go",
+			SymbolOrKey: "WrongHelper",
+			Actual:      "symbol is LiveHelper",
+		}},
+		Corrections: []conflictcheck.Correction{{
+			Path: "docs/design/item-a.md",
+			Old:  "WrongHelper",
+			New:  "LiveHelper",
+		}},
+	})
+	if err := os.WriteFile(verdictPath, rawVerdict, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+	handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false)
+	if err != nil || handled {
+		t.Fatalf("check settleNode = (%v, %v), want (false, nil)", handled, err)
+	}
+
+	fixupHead := runGit(t, lane, "rev-parse", "HEAD")
+	if fixupHead == answerHead {
+		t.Fatalf("expected fixup commit after corrections, still at %s", answerHead)
+	}
+	if parent := runGit(t, lane, "rev-parse", fixupHead+"^"); parent != answerHead {
+		t.Fatalf("fixup parent = %s, want %s", parent, answerHead)
+	}
+	docBytes, err := os.ReadFile(filepath.Join(lane, "docs", "design", "item-a.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(docBytes), "LiveHelper") || strings.Contains(string(docBytes), "WrongHelper") {
+		t.Fatalf("doc after fixup = %q", string(docBytes))
+	}
+
+	cand := Candidate{
+		ItemID:        checkDec.ItemID,
+		LaneID:        checkDec.LaneID,
+		RunID:         checkDec.RunRequest.RunID,
+		Worktree:      lane,
+		BaseSHA:       base,
+		HeadSHA:       fixupHead,
+		BlockConflict: copyBlockConflict(checkDec.BlockConflict, checkDec.ConflictID),
+	}
+	arts, err := l.conflictAnswerArtifacts(context.Background(), cand)
+	if err != nil || len(arts) != 1 || !arts[0].Passed || arts[0].HeadSHA != fixupHead {
+		t.Fatalf("conflictAnswerArtifacts = %+v, err=%v (want Passed=true, HeadSHA=%s)", arts, err, fixupHead)
+	}
+	var res LoopResult
+	if stop, landed, err := l.verify(context.Background(), &cand, &res, nil); err != nil || stop != "" || !landed {
+		t.Fatalf("verify = (stop=%q, landed=%v, err=%v), want ('', true, nil)", stop, landed, err)
+	}
+	if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "answered" || c.WaitingOn != "build" || c.AnswerHead != fixupHead {
+		t.Fatalf("conflict = %+v (ok=%v), want answered/build head=%s", c, ok, fixupHead)
+	}
+}
+
+func TestConflictCheckCorrectionsBounceOnAmbiguousOrStructural(t *testing.T) {
+	cases := []struct {
+		name           string
+		docLine        string
+		contradictions []conflictcheck.Contradiction
+		corrections    []conflictcheck.Correction
+	}{
+		{
+			name:    "ambiguous non-unique match",
+			docLine: "- **c1:** call `WrongHelper` and `WrongHelper` in tools/item-a/live.go\n",
+			contradictions: []conflictcheck.Contradiction{{
+				Category: conflictcheck.CategoryWrongSymbolOrType, Path: "docs/design/item-a.md",
+				Claim: "WrongHelper", Checked: "tools/item-a/live.go", SymbolOrKey: "WrongHelper", Actual: "LiveHelper",
+			}},
+			corrections: []conflictcheck.Correction{{Path: "docs/design/item-a.md", Old: "WrongHelper", New: "LiveHelper"}},
+		},
+		{
+			name:    "structural contradiction alongside correction",
+			docLine: "- **c1:** call `WrongHelper` in tools/item-a/missing.go\n",
+			contradictions: []conflictcheck.Contradiction{
+				{Category: conflictcheck.CategoryWrongSymbolOrType, Path: "docs/design/item-a.md", Claim: "WrongHelper", Checked: "tools/item-a/live.go", SymbolOrKey: "WrongHelper", Actual: "LiveHelper"},
+				{Category: conflictcheck.CategoryMissingPath, Path: "docs/design/item-a.md", Claim: "missing.go", Checked: "tools/item-a/missing.go", SymbolOrKey: "tools/item-a/missing.go", Actual: "missing"},
+			},
+			corrections: []conflictcheck.Correction{{Path: "docs/design/item-a.md", Old: "WrongHelper", New: "LiveHelper"}},
+		},
+		{
+			name:    "non-live target symbol",
+			docLine: "- **c1:** call `WrongHelper` in tools/item-a/live.go\n",
+			contradictions: []conflictcheck.Contradiction{{
+				Category: conflictcheck.CategoryWrongSymbolOrType, Path: "docs/design/item-a.md",
+				Claim: "WrongHelper", Checked: "tools/item-a/live.go", SymbolOrKey: "WrongHelper", Actual: "NoSuchLiveHelper",
+			}},
+			corrections: []conflictcheck.Correction{{Path: "docs/design/item-a.md", Old: "WrongHelper", New: "NoSuchLiveHelper"}},
+		},
+		{
+			name:    "uncorrected second wrong-symbol-or-type finding",
+			docLine: "- **c1:** call `WrongHelper` and `OtherWrong` in tools/item-a/live.go\n",
+			contradictions: []conflictcheck.Contradiction{
+				{Category: conflictcheck.CategoryWrongSymbolOrType, Path: "docs/design/item-a.md", Claim: "WrongHelper", Checked: "tools/item-a/live.go", SymbolOrKey: "WrongHelper", Actual: "LiveHelper"},
+				{Category: conflictcheck.CategoryWrongSymbolOrType, Path: "docs/design/item-a.md", Claim: "OtherWrong", Checked: "tools/item-a/live.go", SymbolOrKey: "OtherWrong", Actual: "ambiguous"},
+			},
+			corrections: []conflictcheck.Correction{{Path: "docs/design/item-a.md", Old: "WrongHelper", New: "LiveHelper"}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, l := conflictAnswerFixture(t, true)
+			l.cfg.Lanes = []string{"lane-1"}
+			if err := os.MkdirAll(filepath.Join(f.root, "tools", "item-a"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(f.root, "tools", "item-a", "live.go"), "package itema\n\nfunc LiveHelper() {}\n")
+			runGit(t, f.root, "add", ".")
+			runGit(t, f.root, "commit", "-qm", "add live symbol")
+			d, base := seedAnswerNodeDispatch(t, f, l, "docs/design/item-a.md")
+
+			lane := l.lanePath(d.LaneID)
+			runGit(t, lane, "checkout", "-q", "--detach", base)
+			if err := os.MkdirAll(filepath.Join(lane, "docs", "design"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeForkFile(t, filepath.Join(lane, "docs", "design", "item-a.md"), "# Clarify item-a\n\n<!-- tillr: item id=\"item-a\" paths=\"tools/item-a/\" -->\n"+tc.docLine)
+			runGit(t, lane, "add", ".")
+			runGit(t, lane, "commit", "-qm", "design answer")
+			answerHead := runGit(t, lane, "rev-parse", "HEAD")
+
+			ansRec := makeTerminalRunRecord(t, d, "Updated.\nRESULT: done\n", l.cfg.Now().UTC())
+			if handled, err := l.settleNode(context.Background(), d, ansRec, "Updated.\nRESULT: done\n", base, &LoopResult{}, false); err != nil || !handled {
+				t.Fatalf("answer settleNode = (%v, %v)", handled, err)
+			}
+			fixtureWrite(t, f, func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE lanes SET state='idle', run_id=NULL, leased_until=NULL WHERE lane_id=?`, d.LaneID)
+				return err
+			})
+			if stop, err := l.pass(context.Background(), &LoopResult{}); err != nil || stop != "" {
+				t.Fatalf("check dispatch pass: stop=%q err=%v", stop, err)
+			}
+			drainOwned(t, l, &LoopResult{})
+			var checkDec Decision
+			s := openFixture(t, f.storePath)
+			defer s.Close()
+			if err := s.ReadTx(context.Background(), func(r *store.Reader) error {
+				works, _, err := readPendingHistory(r)
+				if err != nil {
+					return err
+				}
+				checkDec = works["item-a"].Decision
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			verdictPath := filepath.Join(nodeOutputsDir(f.root, checkDec.RunRequest.RunID), "verdict")
+			if err := os.MkdirAll(filepath.Dir(verdictPath), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), SessionIDFile), []byte("22222222-2222-4222-8222-222222222222\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(RunDir(f.root, checkDec.RunRequest.RunID), ItemBaseSHAFile), []byte(base+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rawVerdict, _ := json.Marshal(conflictcheck.Verdict{
+				Verdict:        conflictcheck.OutcomeContradiction,
+				ReadPaths:      []string{"docs/design/item-a.md", "tools/item-a/live.go"},
+				Contradictions: tc.contradictions,
+				Corrections:    tc.corrections,
+			})
+			if err := os.WriteFile(verdictPath, rawVerdict, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			checkRec := makeTerminalRunRecord(t, checkDec, "RESULT: done\n", l.cfg.Now().UTC())
+			handled, err := l.settleNode(context.Background(), checkDec, checkRec, "RESULT: done\n", base, &LoopResult{}, false)
+			if err != nil || !handled {
+				t.Fatalf("check settleNode = (%v, %v), want (true, nil)", handled, err)
+			}
+			if head := runGit(t, lane, "rev-parse", "HEAD"); head != base {
+				t.Fatalf("expected lane reset to base %s on refusal (not fixup), head=%s", base, head)
+			}
+			if pinned := runGit(t, lane, "show", answerHead+":docs/design/item-a.md"); !strings.Contains(pinned, "WrongHelper") {
+				t.Fatalf("pinned answer commit %s unexpectedly modified: %q", answerHead, pinned)
+			}
+			if c, ok := conflictOf(t, f, "item-a"); !ok || c.Status != "raised" || c.WaitingOn != "design" {
+				t.Fatalf("conflict = %+v (ok=%v), want raised/design", c, ok)
+			}
+		})
+	}
+}

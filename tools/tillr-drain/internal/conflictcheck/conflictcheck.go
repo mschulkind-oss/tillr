@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -53,11 +54,20 @@ type Contradiction struct {
 	Actual      string `json:"actual"`
 }
 
+// Correction is one bounded mechanical wrong-symbol-or-type substitution emitted by
+// `check` for tillr-drain to apply to a changed docs/ file.
+type Correction struct {
+	Path string `json:"path"`
+	Old  string `json:"old"`
+	New  string `json:"new"`
+}
+
 // Verdict is the decoded artifacts/verdict of the `check` stage.
 type Verdict struct {
 	Verdict        string          `json:"verdict"`
 	ReadPaths      []string        `json:"read_paths"`
 	Contradictions []Contradiction `json:"contradictions"`
+	Corrections    []Correction    `json:"corrections,omitempty"`
 }
 
 // Inputs carries the facts about the candidate that a verdict is checked against.
@@ -132,6 +142,9 @@ func ValidateVerdict(raw []byte, in Inputs) (Verdict, error) {
 		if len(v.Contradictions) > 0 {
 			return Verdict{}, fmt.Errorf("verdict: pass carries %d contradictions", len(v.Contradictions))
 		}
+		if len(v.Corrections) > 0 {
+			return Verdict{}, fmt.Errorf("verdict: pass carries %d corrections", len(v.Corrections))
+		}
 		if in.DiffCitesCodeOrConfig {
 			if in.Exists == nil {
 				return Verdict{}, fmt.Errorf("verdict: no existence check for a diff citing code or config")
@@ -156,6 +169,13 @@ func ValidateVerdict(raw []byte, in Inputs) (Verdict, error) {
 		if err := validateContradiction(c); err != nil {
 			return Verdict{}, fmt.Errorf("verdict: contradictions[%d]: %w", i, err)
 		}
+	}
+	for i, corr := range v.Corrections {
+		norm, err := validateCorrectionShape(corr)
+		if err != nil {
+			return Verdict{}, fmt.Errorf("verdict: corrections[%d]: %w", i, err)
+		}
+		v.Corrections[i].Path = norm
 	}
 	return v, nil
 }
@@ -289,4 +309,315 @@ func cell(s string) string {
 	s = strings.ReplaceAll(s, "\n", " ")
 	s = strings.ReplaceAll(s, "\r", " ")
 	return strings.ReplaceAll(s, "|", `\|`)
+}
+
+func validateCorrectionShape(c Correction) (string, error) {
+	norm, err := NormalizePath(c.Path)
+	if err != nil {
+		return "", fmt.Errorf("path: %w", err)
+	}
+	if strings.TrimSpace(c.Old) == "" {
+		return "", fmt.Errorf("old is empty")
+	}
+	if strings.TrimSpace(c.New) == "" {
+		return "", fmt.Errorf("new is empty")
+	}
+	if c.Old == c.New {
+		return "", fmt.Errorf("old and new are identical")
+	}
+	return norm, nil
+}
+
+// CorrectionInputs carries the diff and checkout facts needed to validate and apply
+// bounded mechanical wrong-symbol-or-type corrections.
+type CorrectionInputs struct {
+	// ChangedFiles lists every file changed in item_base_sha..head_sha, repo-relative.
+	ChangedFiles []string
+	// DiffText is the unified diff of item_base_sha..head_sha.
+	DiffText string
+	// ReadFile reads a normalized repo-relative path from the checkout at head_sha.
+	ReadFile func(string) ([]byte, error)
+	// SymbolExists reports whether a symbol name is live at head_sha.
+	SymbolExists func(string) bool
+}
+
+// RootReadFile returns a ReadFile function reading from the checkout at root.
+func RootReadFile(root string) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
+	}
+}
+
+// RootSymbolExists reports whether a symbol name appears as a live symbol in non-docs/
+// repository files at root.
+func RootSymbolExists(root string) func(string) bool {
+	return func(sym string) bool {
+		sym = strings.TrimSpace(sym)
+		if sym == "" {
+			return false
+		}
+		var prefix, member string
+		if dot := strings.LastIndex(sym, "."); dot > 0 && dot < len(sym)-1 {
+			prefix, member = sym[:dot], sym[dot+1:]
+		}
+		found := false
+		_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			name := d.Name()
+			if d.IsDir() {
+				if name == ".git" || name == ".tillr" || name == ".forks" || name == "node_modules" || name == "vendor" {
+					return filepath.SkipDir
+				}
+				rel, relErr := filepath.Rel(root, p)
+				if relErr == nil && filepath.ToSlash(rel) == "docs" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			info, statErr := d.Info()
+			if statErr != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
+				return nil
+			}
+			raw, readErr := os.ReadFile(p)
+			if readErr != nil || bytes.IndexByte(raw, 0) >= 0 {
+				return nil
+			}
+			text := string(raw)
+			if containsSymbol(text, sym) {
+				found = true
+				return fs.SkipAll
+			}
+			if member != "" && containsSymbol(text, member) {
+				rel, _ := filepath.Rel(root, p)
+				if containsSymbol(text, prefix) || strings.Contains(filepath.ToSlash(rel), prefix) {
+					found = true
+					return fs.SkipAll
+				}
+			}
+			return nil
+		})
+		return found
+	}
+}
+
+func isIdentByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func containsSymbol(text, sym string) bool {
+	if sym == "" {
+		return false
+	}
+	checkStart := isIdentByte(sym[0])
+	checkEnd := isIdentByte(sym[len(sym)-1])
+	offset := 0
+	for {
+		idx := strings.Index(text[offset:], sym)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		end := pos + len(sym)
+		startOK := !checkStart || pos == 0 || !isIdentByte(text[pos-1])
+		endOK := !checkEnd || end == len(text) || !isIdentByte(text[end])
+		if startOK && endOK {
+			return true
+		}
+		offset = pos + 1
+	}
+}
+
+type replacementSpan struct {
+	start int
+	end   int
+	new   string
+}
+
+type fileReplacementPlan struct {
+	path    string
+	content string
+	spans   []replacementSpan
+}
+
+// ValidateCorrections checks that v carries a non-empty corrections list where every
+// contradiction is CategoryWrongSymbolOrType and every correction is an unambiguous,
+// unique substitution on a changed docs/ file targeting a live symbol at head_sha.
+func ValidateCorrections(v Verdict, in CorrectionInputs) error {
+	_, err := planCorrections(v, in)
+	return err
+}
+
+// ApplyCorrections validates v.Corrections and applies the mechanical replacements to
+// the changed docs/ files under root, returning the sorted list of modified paths.
+func ApplyCorrections(root string, v Verdict, in CorrectionInputs) ([]string, error) {
+	if in.ReadFile == nil {
+		in.ReadFile = RootReadFile(root)
+	}
+	if in.SymbolExists == nil {
+		in.SymbolExists = RootSymbolExists(root)
+	}
+	plans, err := planCorrections(v, in)
+	if err != nil {
+		return nil, err
+	}
+	modified := make([]string, 0, len(plans))
+	for _, fp := range plans {
+		sort.Slice(fp.spans, func(i, j int) bool {
+			return fp.spans[i].start > fp.spans[j].start
+		})
+		updated := fp.content
+		for _, sp := range fp.spans {
+			updated = updated[:sp.start] + sp.new + updated[sp.end:]
+		}
+		target := filepath.Join(root, filepath.FromSlash(fp.path))
+		mode := fs.FileMode(0o644)
+		if info, statErr := os.Stat(target); statErr == nil {
+			mode = info.Mode().Perm()
+		}
+		if err := os.WriteFile(target, []byte(updated), mode); err != nil {
+			return nil, fmt.Errorf("corrections: write %s: %w", fp.path, err)
+		}
+		modified = append(modified, fp.path)
+	}
+	return modified, nil
+}
+
+func planCorrections(v Verdict, in CorrectionInputs) ([]fileReplacementPlan, error) {
+	if v.Verdict != OutcomeContradiction {
+		return nil, fmt.Errorf("corrections: verdict is %q, want %q", v.Verdict, OutcomeContradiction)
+	}
+	if len(v.Contradictions) == 0 {
+		return nil, fmt.Errorf("corrections: contradictions list is empty")
+	}
+	if len(v.Corrections) == 0 {
+		return nil, fmt.Errorf("corrections: list is empty")
+	}
+	if in.ReadFile == nil {
+		return nil, fmt.Errorf("corrections: ReadFile is required")
+	}
+	if in.SymbolExists == nil {
+		return nil, fmt.Errorf("corrections: SymbolExists is required")
+	}
+	changedSet := make(map[string]bool, len(in.ChangedFiles))
+	for _, p := range in.ChangedFiles {
+		n, err := NormalizePath(p)
+		if err != nil {
+			return nil, fmt.Errorf("corrections: changed file: %w", err)
+		}
+		changedSet[n] = true
+	}
+	contrPerPath := map[string]int{}
+	for i, c := range v.Contradictions {
+		if c.Category != CategoryWrongSymbolOrType {
+			return nil, fmt.Errorf("corrections: contradictions[%d] has category %q, want %q", i, c.Category, CategoryWrongSymbolOrType)
+		}
+		normCPath, err := NormalizePath(c.Path)
+		if err != nil {
+			return nil, fmt.Errorf("corrections: contradictions[%d]: path: %w", i, err)
+		}
+		if !strings.HasPrefix(normCPath, "docs/") {
+			return nil, fmt.Errorf("corrections: contradictions[%d]: path %q is outside docs/", i, normCPath)
+		}
+		if !changedSet[normCPath] {
+			return nil, fmt.Errorf("corrections: contradictions[%d]: path %q is not in changed files", i, normCPath)
+		}
+		contrPerPath[normCPath]++
+	}
+	addedByFile := diffAddedByFile(in.DiffText)
+	corrPerPath := map[string]int{}
+	byFile := map[string]*fileReplacementPlan{}
+	for i, corr := range v.Corrections {
+		normPath, err := validateCorrectionShape(corr)
+		if err != nil {
+			return nil, fmt.Errorf("corrections[%d]: %w", i, err)
+		}
+		if !strings.HasPrefix(normPath, "docs/") {
+			return nil, fmt.Errorf("corrections[%d]: path %q is outside docs/", i, normPath)
+		}
+		if !changedSet[normPath] {
+			return nil, fmt.Errorf("corrections[%d]: path %q is not in changed files", i, normPath)
+		}
+		added := addedByFile[normPath]
+		if n := strings.Count(added, corr.Old); n != 1 {
+			return nil, fmt.Errorf("corrections[%d]: old %q matched %d times in diff for %s, want 1", i, corr.Old, n, normPath)
+		}
+		fp := byFile[normPath]
+		if fp == nil {
+			raw, err := in.ReadFile(normPath)
+			if err != nil {
+				return nil, fmt.Errorf("corrections[%d]: read %s: %w", i, normPath, err)
+			}
+			fp = &fileReplacementPlan{path: normPath, content: string(raw)}
+			byFile[normPath] = fp
+		}
+		if n := strings.Count(fp.content, corr.Old); n != 1 {
+			return nil, fmt.Errorf("corrections[%d]: old %q matched %d times in %s, want 1", i, corr.Old, n, normPath)
+		}
+		start := strings.Index(fp.content, corr.Old)
+		end := start + len(corr.Old)
+		for _, prev := range fp.spans {
+			if start < prev.end && prev.start < end {
+				return nil, fmt.Errorf("corrections[%d]: overlaps an earlier correction in %s", i, normPath)
+			}
+		}
+		if !in.SymbolExists(corr.New) {
+			return nil, fmt.Errorf("corrections[%d]: new symbol %q is not live at head_sha", i, corr.New)
+		}
+		fp.spans = append(fp.spans, replacementSpan{start: start, end: end, new: corr.New})
+		corrPerPath[normPath]++
+	}
+	for p, count := range contrPerPath {
+		if corrPerPath[p] < count {
+			return nil, fmt.Errorf("corrections: %s has %d contradiction(s) but only %d correction(s)", p, count, corrPerPath[p])
+		}
+	}
+	paths := make([]string, 0, len(byFile))
+	for p := range byFile {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	plans := make([]fileReplacementPlan, 0, len(paths))
+	for _, p := range paths {
+		plans = append(plans, *byFile[p])
+	}
+	return plans, nil
+}
+
+func diffAddedByFile(diff string) map[string]string {
+	out := map[string]string{}
+	var current string
+	var buf strings.Builder
+	flush := func() {
+		if current != "" && buf.Len() > 0 {
+			out[current] += buf.String()
+		}
+		buf.Reset()
+	}
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			flush()
+			current = ""
+		case strings.HasPrefix(line, "+++ "):
+			flush()
+			p := strings.TrimPrefix(line, "+++ ")
+			if p == "/dev/null" {
+				current = ""
+				continue
+			}
+			p = strings.TrimPrefix(p, "b/")
+			if norm, err := NormalizePath(p); err == nil {
+				current = norm
+			} else {
+				current = ""
+			}
+		case strings.HasPrefix(line, "+") && !strings.HasPrefix(line, "+++") && current != "":
+			buf.WriteString(line[1:])
+			buf.WriteByte('\n')
+		}
+	}
+	flush()
+	return out
 }

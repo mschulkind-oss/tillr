@@ -1379,7 +1379,14 @@ func (l *Loop) settleNodeFormat(ctx context.Context, d Decision, rec run.Record,
 			return true, l.markExamined(ctx, d)
 		}
 		if verdict.Verdict == conflictcheck.OutcomeContradiction {
-			return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, verdict.Contradictions)
+			applied, fixupHead, fixErr := l.tryApplyConflictCorrections(ctx, d, rec, target, checkBase, head, verdict)
+			if fixErr != nil {
+				return true, fixErr
+			}
+			if !applied {
+				return true, l.settleConflictAnswerContradiction(ctx, d, rec, base, head, verdict.Contradictions)
+			}
+			head = fixupHead
 		}
 	}
 	if outputErr != nil {
@@ -1917,7 +1924,56 @@ func isConflictAnswerNode(d Decision, nodeID string) bool {
 }
 
 func malformedConflictVerdictPrompt(err error) string {
-	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict so it is strict JSON with verdict in {\"pass\", \"contradiction\"}, read_paths covering every changed file in item_base_sha..head_sha (and at least one existing path outside docs/ when the diff cites code or config), and valid contradictions entries on \"contradiction\". End with RESULT: done."
+	return "Your artifacts/verdict output was invalid: " + err.Error() + ". Fix artifacts/verdict so it is strict JSON with verdict in {\"pass\", \"contradiction\"}, read_paths covering every changed file in item_base_sha..head_sha (and at least one existing path outside docs/ when the diff cites code or config), and valid contradictions entries on \"contradiction\" (plus optional corrections entries {\"path\", \"old\", \"new\"} only on unambiguous wrong-symbol-or-type substitutions). End with RESULT: done."
+}
+
+func (l *Loop) tryApplyConflictCorrections(ctx context.Context, d Decision, rec run.Record, target, base, head string, verdict conflictcheck.Verdict) (bool, string, error) {
+	if l.nonLanding || len(verdict.Corrections) == 0 {
+		return false, "", nil
+	}
+	changedRaw, err := l.git(ctx, target, "diff", "--name-only", base+".."+head)
+	if err != nil {
+		return false, "", err
+	}
+	var changed []string
+	for _, line := range strings.Split(strings.TrimSpace(changedRaw), "\n") {
+		if p := strings.TrimSpace(line); p != "" {
+			changed = append(changed, p)
+		}
+	}
+	diffText, err := l.git(ctx, target, "diff", base+".."+head)
+	if err != nil {
+		return false, "", err
+	}
+	modified, err := conflictcheck.ApplyCorrections(target, verdict, conflictcheck.CorrectionInputs{
+		ChangedFiles: changed,
+		DiffText:     diffText,
+		ReadFile:     conflictcheck.RootReadFile(target),
+		SymbolExists: conflictcheck.RootSymbolExists(target),
+	})
+	if err != nil {
+		l.reportf("loop: %s conflict check corrections rejected (%v); returning to design\n", d.ItemID, err)
+		return false, "", nil
+	}
+	if len(modified) == 0 {
+		return false, "", nil
+	}
+	addArgs := append([]string{"add", "--"}, modified...)
+	if _, err := l.git(ctx, target, addArgs...); err != nil {
+		return false, "", err
+	}
+	if _, err := l.git(ctx, target, "commit", "-m", "fixup! conflict-answer mechanical symbol correction"); err != nil {
+		return false, "", err
+	}
+	fixupHead, err := l.revParse(ctx, target, "HEAD")
+	if err != nil {
+		return false, "", err
+	}
+	if err := l.pinLane(ctx, d.LaneID, d.ItemID, rec.RunID, fixupHead); err != nil {
+		return false, "", err
+	}
+	l.reportf("loop: %s applied %d mechanical conflict check correction(s) at %s\n", d.ItemID, len(verdict.Corrections), shortSHA(fixupHead))
+	return true, fixupHead, nil
 }
 
 func (l *Loop) validateConflictCheckVerdict(ctx context.Context, target, base, head, runID string, outputErr error) (conflictcheck.Verdict, error) {

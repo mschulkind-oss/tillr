@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mschulkind-oss/tillr-drain/internal/conflictcheck"
 	"github.com/mschulkind-oss/tillr-drain/internal/diffreview"
 	"github.com/mschulkind-oss/tillr-drain/internal/gateland"
 	"github.com/mschulkind-oss/tillr-drain/internal/postgatereview"
@@ -894,12 +895,21 @@ func (l *Loop) conflictAnswerArtifacts(ctx context.Context, c Candidate) ([]revi
 		return nil, nil
 	}
 	var v struct {
-		Verdict string `json:"verdict"`
+		Verdict     string                     `json:"verdict"`
+		Corrections []conflictcheck.Correction `json:"corrections"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return nil, nil
 	}
-	return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: v.Verdict == "pass"}}, nil
+	if v.Verdict == conflictcheck.OutcomePass {
+		return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: true}}, nil
+	}
+	if v.Verdict == conflictcheck.OutcomeContradiction && len(v.Corrections) > 0 && c.Worktree != "" && c.HeadSHA != "" {
+		if parent, err := l.revParse(ctx, c.Worktree, c.HeadSHA+"^"); err == nil && parent == checkHead {
+			return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: c.HeadSHA, Passed: true}}, nil
+		}
+	}
+	return []reviewrules.CheckArtifact{{Workflow: reviewrules.ConflictAnswerWorkflow, HeadSHA: checkHead, Passed: false}}, nil
 }
 
 // postGateReaders builds each triggered reader with its brief and strict validator.
